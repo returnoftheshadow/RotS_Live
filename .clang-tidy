@@ -1,0 +1,58 @@
+# The deep tier of the changed-line linter (make lint-deep). Its findings are advisory and are
+# reported only on the lines a change adds or edits; docs/style-reference.md explains each rule.
+# The files that own platform code may include POSIX headers: scripts/lint/tidy_check.py drops
+# their portability-restrict-system-includes findings, so the exemption is listed once.
+Checks: >
+  -*,
+  readability-identifier-length,
+  readability-identifier-naming,
+  readability-braces-around-statements,
+  readability-function-size,
+  modernize-use-nullptr,
+  modernize-avoid-c-arrays,
+  google-readability-casting,
+  misc-use-anonymous-namespace,
+  bugprone-unsafe-functions,
+  bugprone-use-after-move,
+  cert-err34-c,
+  portability-restrict-system-includes,
+  cppcoreguidelines-no-malloc,
+  cppcoreguidelines-macro-usage,
+  performance-unnecessary-copy-initialization
+# A list of key/value pairs, not a mapping: clang-tidy 14, the container's, reads only this form.
+CheckOptions:
+  - key: readability-identifier-length.MinimumVariableNameLength
+    value: 3
+  - key: readability-identifier-length.MinimumParameterNameLength
+    value: 3
+  - key: readability-identifier-length.MinimumLoopCounterNameLength
+    value: 3
+  - key: readability-identifier-naming.FunctionCase
+    value: lower_case
+  - key: readability-identifier-naming.VariableCase
+    value: lower_case
+  - key: readability-identifier-naming.ParameterCase
+    value: lower_case
+  - key: readability-identifier-naming.ClassCase
+    value: CamelCase
+  - key: readability-identifier-naming.StructCase
+    value: CamelCase
+  - key: readability-identifier-naming.EnumCase
+    value: CamelCase
+  - key: readability-identifier-naming.GlobalConstantCase
+    value: UPPER_CASE
+  - key: readability-identifier-naming.ConstexprVariableCase
+    value: UPPER_CASE
+  - key: readability-identifier-naming.EnumConstantCase
+    value: UPPER_CASE
+  - key: readability-function-size.LineThreshold
+    value: 80
+  - key: readability-function-size.NestingThreshold
+    value: 4
+  - key: portability-restrict-system-includes.Includes
+    value: '*,-unistd.h,-sys/*,-dirent.h,-fcntl.h,-pwd.h,-grp.h,-netinet/*,-arpa/*,-netdb.h,-signal.h,-crypt.h'
+# Headers under src/ are checked when a changed source includes them. clang-tidy matches the
+# header's full path, which the compile database makes absolute, so the pattern is not anchored
+# at the start. src/protocol.* is vendored: the linter never puts it in the line filter, so its
+# diagnostics are never reported.
+HeaderFilterRegex: '(^|/)src/'

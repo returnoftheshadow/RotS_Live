@@ -41,7 +41,7 @@ INTEGRATION_CHANGED_BASE := origin/release-frodo
 endif
 
 .DEFAULT_GOAL := help
-.PHONY: help configure setup build test run smoke-account integration-unit integration world-catalogue lint-setup lint lint-test format clean
+.PHONY: help configure setup build test run smoke-account integration-unit integration world-catalogue lint-setup lint lint-deep lint-test format clean
 .PHONY: integration-build integration-changed integration-plan integration-shard-durations
 
 help:
@@ -65,6 +65,7 @@ help:
 	@printf "                         from downloaded CI results (RESULTS=<folder>)\n"
 	@printf "  make lint-setup        Create .venv and install the C++ linter's Python packages\n"
 	@printf "  make lint              Check the C++ lines changed since the base branch against the style reference\n"
+	@printf "  make lint-deep         Also run clang-tidy on those lines, using the compile database in BUILD_DIR\n"
 	@printf "  make lint-test         Run the C++ linter's own unit tests\n"
 	@printf "  make format            clang-format the WHOLE tree with .clang-format -- see the warning above the target\n"
 	@printf "                         use git clang-format on your changes instead\n"
@@ -142,6 +143,10 @@ lint-setup:
 
 lint:
 	$(LINT_PYTHON) -m scripts.lint.lint_changed
+
+# clang-tidy reads the compile database, so configure BUILD_DIR first (make configure).
+lint-deep:
+	$(LINT_PYTHON) -m scripts.lint.lint_changed --deep --build-dir $(BUILD_DIR)
 
 lint-test:
 	$(LINT_PYTHON) -m unittest discover -s scripts/lint -p '*_tests.py' -t .

@@ -28,8 +28,10 @@ RUN printf '%s\n' \
 #
 # The 32-bit build needs gcc-multilib, g++-multilib, libc6-dev-i386 and libcrypt-dev:i386
 # (crypt() is linked 32-bit). cmake drives the CMake build (src/CMakeLists.txt) and
-# pkg-config is a CMake convenience. python3 and python3-venv run the integration harness.
-# telnet and procps are dev conveniences. The retries cover transient snapshot fetch failures.
+# pkg-config is a CMake convenience. clang-tidy runs the linter's deep tier (make lint-deep)
+# against the CMake compile database, and git finds the lines it checks. python3 and
+# python3-venv run the integration harness. telnet and procps are dev conveniences. The
+# retries cover transient snapshot fetch failures.
 RUN apt-get -o Acquire::Retries=3 -o Acquire::https::Verify-Peer=false update \
     && apt-get -o Acquire::Retries=3 -o Acquire::https::Verify-Peer=false install -y --no-install-recommends \
         ca-certificates \
@@ -37,7 +39,7 @@ RUN apt-get -o Acquire::Retries=3 -o Acquire::https::Verify-Peer=false update \
     && apt-get -o Acquire::Retries=3 update \
     && apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
         g++ gcc-multilib g++-multilib libc6-dev-i386 libcrypt-dev libcrypt-dev:i386 \
-        make cmake pkg-config python3 python3-venv telnet procps ca-certificates \
+        make cmake pkg-config clang-tidy git python3 python3-venv telnet procps ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /rots
