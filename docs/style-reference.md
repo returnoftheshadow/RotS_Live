@@ -1,8 +1,9 @@
 # C++ style reference
 
 This is the team's style guide for the C++ in `src/`: the server, its unit tests,
-`src/harness` and `src/tools`. People read it to learn the rules. Agents follow it, and the linter and reviewer agents
-cite its section numbers. The Rust proxy and the Python harness keep their own conventions.
+`src/harness` and `src/tools`. People read it to learn the rules. Agents follow it, and the
+linter and reviewer agents cite its section numbers. The Rust proxy and the Python harness
+keep their own conventions.
 
 ## How to use this guide
 
@@ -12,7 +13,8 @@ cite its section numbers. The Rust proxy and the Python harness keep their own c
   protocol snippet. They keep their upstream form and are never formatted or checked.
 - **Line endings.** About 70 files from 2017 use CRLF line endings. Edit them byte-preserving,
   so every line keeps its CR.
-- **Naming.** `AGENTS.md` ("Coding Style & Naming Conventions") owns the naming conventions.
+- **Naming.** [AGENTS.md](../AGENTS.md) ("Coding Style & Naming Conventions") owns the
+  naming conventions.
   Section 2 adds only what enforcement adds.
 - **Checked by.** A rule that a tool checks ends with a `Checked by:` line. It names the
   linter rule and its severity:
@@ -35,7 +37,7 @@ Rules without a `Checked by:` line are judgment calls. The reviewer agents check
   - `} else {` on one line;
   - `case` labels flush with their `switch`;
   - pointers and references written `char_data* character`;
-  - namespace contents not indented.
+  - top-level namespace contents are not indented.
 - **Braces on every block.** Every `if`, `else`, `for`, `while` and `do` body has braces, a
   single statement included. `InsertBraces` adds them when you format.
 - **Line length.** Aim for 100 columns. `ColumnLimit` is 0, so the formatter never rewraps a
@@ -65,7 +67,8 @@ std::string_view item_type_label(int item_type)
 
 }
 
-// Sends character one line for each object they carry, up to MAX_LISTED_OBJECTS.
+// Sends character one line for each object they carry, up to MAX_LISTED_OBJECTS. When
+// character is null, nothing is sent and the call is logged.
 void send_inventory_summary(const char_data* character)
 {
     if (character == nullptr) {
@@ -78,7 +81,8 @@ void send_inventory_summary(const char_data* character)
     };
 
     int listed_count = 0;
-    for (const obj_data* object = character->carrying; object != nullptr; object = object->next_content) {
+    for (const obj_data* object = character->carrying; object != nullptr;
+        object = object->next_content) {
         if (listed_count == MAX_LISTED_OBJECTS) {
             send_to_char("...and more.\r\n", character);
             break;
@@ -105,12 +109,14 @@ for (int index = 0; index < count; ++index)
 **Format only the lines you changed.** Stage your work, then run:
 
 ```sh
-git clang-format origin/release-frodo-next
+git clang-format $(git merge-base HEAD origin/release-frodo-next)
 ```
 
-This formats only the lines your branch changed since that base. It never touches an
-untouched line. `git clang-format` refuses a file with unstaged changes unless you add `-f`.
-Add `--diff` to see the changes without applying them. To format one range by hand, use
+This formats only the lines your branch changed since it left the base. It never touches an
+untouched line. Use the merge-base, not `origin/release-frodo-next` itself: given a branch
+tip, `git clang-format` also reformats every upstream change made after your branch began.
+`git clang-format` refuses a file with unstaged changes unless you add `-f`. Add `--diff` to
+see the changes without applying them. To format one range by hand, use
 `clang-format --lines=<first>:<last> -i <file>`.
 
 **Never format the whole tree.** `make format` runs clang-format over every file. It is a
@@ -559,9 +565,10 @@ Do these once per clone:
 
 The linter checks only the C++ lines a change adds or edits. It compares the working tree,
 uncommitted and untracked files included, with the merge-base of `HEAD` and
-`origin/release-frodo-next`. Set `ROTS_LINT_BASE` to another base, such as
-`origin/release-frodo`, for a branch made from it. Each finding names the file and line, the
-rule, and the section of this guide.
+`origin/release-frodo-next`. For a branch made from another base, set `ROTS_LINT_BASE` to
+its merge-base, such as `ROTS_LINT_BASE=$(git merge-base HEAD origin/release-frodo)`. The
+linter diffs against that value as given, so a branch tip would also report upstream
+changes. Each finding names the file and line, the rule, and the section of this guide.
 
 | Command | What it runs |
 |---|---|

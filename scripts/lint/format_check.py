@@ -22,6 +22,9 @@ from scripts.lint.findings import Finding, Severity, guide_section
 # The style-reference section every format finding cites.
 FORMATTING_SECTION = 1
 
+# The rule id of a place clang-format would rewrite a changed line.
+FORMAT_RULE = "format"
+
 # Where Homebrew's LLVM keeps clang-format on a Mac, used when PATH has none.
 HOMEBREW_CLANG_FORMAT = Path("/opt/homebrew/opt/llvm/bin/clang-format")
 
@@ -238,7 +241,7 @@ def format_findings(repo_root: Path, base: Optional[str], staged: bool, changed:
         Finding(
             path=hunk.path,
             line=hunk.line,
-            rule="format",
+            rule=FORMAT_RULE,
             message=_hunk_message(hunk),
             guide_section=guide_section(FORMATTING_SECTION),
             severity=Severity.BLOCKING,

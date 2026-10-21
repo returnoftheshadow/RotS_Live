@@ -8,12 +8,13 @@ from pathlib import Path
 from typing import Dict, List, Set, Tuple
 
 from scripts.lint.declaration_checks import (
+    COMMENTS_SECTION,
     CONTRACT_ON_DEFINITION_RULE,
     NAME_ECHO_RULE,
     REQUIRED_COMMENT_RULES,
 )
 from scripts.lint.findings import GUIDE_SECTIONS, Severity, guide_section
-from scripts.lint.format_check import FORMATTING_SECTION
+from scripts.lint.format_check import FORMAT_RULE, FORMATTING_SECTION
 from scripts.lint.lexical_checks import LEXICAL_RULES
 from scripts.lint.tidy_check import RULE_PREFIX, SECTION_BY_CHECK
 
@@ -29,12 +30,6 @@ CHECKED_BY_PREFIX = "Checked by:"
 # One rule on a Checked by line: the rule id in backticks, then its severity in parentheses.
 CHECKED_RULE = re.compile(r"`(?P<rule>[a-z0-9:-]+)` \((?P<severity>blocking|advisory)\)")
 
-# The format check's rule id, which format_check.py writes inline.
-FORMAT_RULE = "format"
-
-# The section every declaration rule cites.
-DECLARATION_SECTION = 11
-
 
 def guide_lines() -> List[str]:
     """The style reference's lines."""
@@ -49,7 +44,7 @@ def known_rules() -> Dict[str, Set[Tuple[Severity, str]]]:
     declaration_rules = REQUIRED_COMMENT_RULES + (NAME_ECHO_RULE, CONTRACT_ON_DEFINITION_RULE)
     for declaration_rule in declaration_rules:
         rules.setdefault(declaration_rule.rule, set()).add(
-            (declaration_rule.severity, guide_section(DECLARATION_SECTION))
+            (declaration_rule.severity, guide_section(COMMENTS_SECTION))
         )
     for check, section in SECTION_BY_CHECK.items():
         rules.setdefault(RULE_PREFIX + check, set()).add((Severity.ADVISORY, guide_section(section)))
@@ -83,7 +78,7 @@ class GuideSectionsTest(unittest.TestCase):
         self.assertTrue(cited, "the guide names no rule on a Checked by line")
         for section, rule, severity in cited:
             with self.subTest(section=section, rule=rule):
-                self.assertTrue(rule in rules, f"{rule} is not a linter rule id")
+                self.assertIn(rule, rules.keys(), f"{rule} is not a linter rule id")
                 self.assertIn((Severity(severity), section), rules[rule])
 
     def test_every_blocking_rule_is_named_on_a_checked_by_line(self) -> None:

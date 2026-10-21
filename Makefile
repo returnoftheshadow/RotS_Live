@@ -152,10 +152,10 @@ lint-test:
 	$(LINT_PYTHON) -m unittest discover -s scripts/lint -p '*_tests.py' -t .
 
 # DO NOT RUN THIS on a change you are about to commit. It is clang-format over the WHOLE
-# tree: ~1200 lines nobody touched get rewritten (db.cpp and act_wiz.cpp worst), and the
-# fragment #includes in account_management.cpp get reordered into something that does not
-# compile. That warning stays. Format only your changes:
-#     git clang-format origin/release-frodo-next
+# tree: thousands of lines nobody touched get rewritten, with braces added across the tree.
+# Include order is kept as written (.clang-format sets SortIncludes: Never). Format only your
+# changes:
+#     git clang-format $(git merge-base HEAD origin/release-frodo-next)
 # The repo-root .clang-format is the authority for both.
 format: $(CMAKE_CACHE)
 	+$(CMAKE) --build $(BUILD_DIR) --target format
