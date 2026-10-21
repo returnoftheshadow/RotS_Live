@@ -22,8 +22,8 @@ keep their own conventions.
     hooks in section 14;
   - **advisory** findings are reported and never block.
   - CI reports both kinds on a pull request's changed lines and never fails on them.
-- **Setup.** Run `make lint-setup` once, then optionally
-  `git config core.hooksPath scripts/githooks`. Section 14 has the full steps.
+- **Setup.** Run `make lint-setup` once, then optionally link the pre-commit hook. Section 14
+  has the full steps.
 
 Rules without a `Checked by:` line are judgment calls. The reviewer agents check them.
 
@@ -123,6 +123,9 @@ see the changes without applying them. To format one range by hand, use
 deliberate whole-tree tool, and its output would rewrite thousands of untouched lines, adding
 braces across the tree. Do not run it on a change.
 
+**No format-on-save.** Do not let an editor format whole files on save: with braces inserted, it
+rewrites a legacy file. Format only the changed lines.
+
 **Version.** Use clang-format 18 or later. `InsertBraces` needs 15, `LineEnding` 16 and
 `.clang-format-ignore` 18. CI installs Ubuntu 24.04's clang-format 18. A newer local version
 can disagree with it on edge cases; CI's result is the one that counts.
@@ -179,8 +182,8 @@ Follow the naming conventions in `AGENTS.md`. Enforcement adds these points.
 - **Output parameters.** A parameter a function writes its result through is a reference
   with an `out_` prefix: `std::string& out_message`, never `std::string* message`. Prefer a
   returned value (section 5) where one fits.
-- **Abbreviations.** Use full words. Abbreviate only established game terms such as `hp`,
-  `vnum` and `rnum`.
+- **Abbreviations.** Use full words. Abbreviate only the established game terms `vnum` and
+  `rnum`. A one- or two-character name is never allowed, `hp` included.
 
 Checked by: `short-name` (blocking), `kcamel-constant` (blocking)
 
@@ -556,8 +559,17 @@ Do these once per clone:
 
 1. Run `make lint-setup`. It creates `.venv` with `tree-sitter`, which the comment checks
    need. Without it those checks report one advisory saying how to install it.
-2. Optionally, run `git config core.hooksPath scripts/githooks` to check staged lines before
-   each commit.
+2. Optionally, have a pre-commit hook check staged lines before each commit. In the main
+   checkout, link the hook into the hooks folder that every worktree of the clone shares:
+
+   ```sh
+   ln -s "$(git rev-parse --show-toplevel)/scripts/githooks/pre-commit" \
+       "$(git rev-parse --git-common-dir)/hooks/pre-commit"
+   ```
+
+   The link runs that checkout's copy of the hook. In a clone with no other hooks,
+   `git config core.hooksPath scripts/githooks` also works, but it replaces `.git/hooks`, so
+   every hook there stops running.
 3. Codex users trust the project's `.codex/hooks.json` once with `/hooks`. Trust it again when
    the hook file changes. Claude Code loads its hook from `.claude/settings.json`.
 
@@ -576,6 +588,9 @@ changes. Each finding names the file and line, the rule, and the section of this
 | `make lint-deep` | The fast tier plus `clang-tidy`, which reads the compile database. Run `make configure` first, normally in the Docker development image. |
 | `make lint-test` | The linter's own unit tests. |
 
+- From a worktree, git in the container also needs the main checkout's `.git` mounted at its
+  host path (`-v <main checkout>/.git:<main checkout>/.git`), because a worktree's `.git` file
+  points there. `docs/BUILD.md` describes the Docker workflow.
 - The container's clang-tidy 14 lacks `bugprone-unsafe-functions` and
   `misc-use-anonymous-namespace`. CI's clang-tidy 18 runs every check.
 - A missing tool never blocks. clang-format, tree-sitter or clang-tidy being absent, or a
@@ -592,11 +607,15 @@ changes. Each finding names the file and line, the rule, and the section of this
 | Pre-commit | `scripts/githooks/pre-commit` runs the fast tier on staged lines, once you opt in. |
 | CI | Both tiers on a pull request's changed lines. Findings go to the job summary and never fail the job. |
 
-- While a blocking finding remains, the Stop hook sends the agent back to fix it. Advisory
+- The Stop hook is in the repository's tracked settings, so it runs for every Claude Code and
+  Codex user of the repository. Set `ROTS_LINT_SKIP=1` in the agent's environment to turn it
+  off.
+- While a blocking finding remains, the Stop hook sends the agent back to fix it. The agent
+  fixes only lines it wrote or changed, and names any other writer's lines it left. Advisory
   findings are shown once and never block.
 - After three blocked stops in a row with no fewer blocking findings, the hook lets the agent
   stop and reports what is left.
-- When the base does not resolve, the hook says so and lets the agent stop.
+- When the base does not resolve, the hook says so once per session and lets the agent stop.
 - A blocking finding rejects a commit. `git commit --no-verify` skips the hook for one
   commit. When the linter cannot run at all, the hook warns and lets the commit through.
 

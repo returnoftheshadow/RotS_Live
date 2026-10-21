@@ -42,5 +42,8 @@ RUN apt-get -o Acquire::Retries=3 -o Acquire::https::Verify-Peer=false update \
         make cmake pkg-config clang-tidy git python3 python3-venv telnet procps ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
+# The bind-mounted checkout belongs to the host user, so git would refuse it as unsafe.
+RUN git config --system --add safe.directory '*'
+
 WORKDIR /rots
 CMD ["bash"]

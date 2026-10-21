@@ -16,7 +16,7 @@ On your Unix based system you'll need to install the following packages.
 
 1. gcc (This is needed to create the C files)
 2. g++ (This is needed for the main game compiler)
-3. clang-format (We use  this to format all the code base)
+3. clang-format 18 or later (Formats only the lines a change touches; see `docs/style-reference.md`)
 4. make (This is just something you should have in general)
 5. cmake 3.18 or newer (Used by the root Makefile and the direct CMake workflow)
 6. Network access the first time the tests are configured (CMake downloads GoogleTest 1.17.0). Tests are on by default, so this applies to `make configure` too. To build offline, pass `-DFETCHCONTENT_SOURCE_DIR_GOOGLETEST=<unpacked googletest-1.17.0>`, or `-DBUILD_TESTING=OFF` for the server alone; through the root Makefile, put either in `CMAKE_CONFIGURE_ARGS` along with `-DCMAKE_CXX_COMPILER=g++`. If a configure has already failed, use a fresh build directory (delete `build/` or set a new `BUILD_DIR`), because an existing one is not reconfigured

@@ -28,7 +28,10 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # compile_commands.json in the build tree lets clang-tidy and editors see each file's flags.
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-option(ROTS_SUPPRESS_TEST_WARNINGS "Suppress compiler warnings when building the test target" ON)
+option(ROTS_SUPPRESS_TEST_WARNINGS
+    "Build test sources not in ROTS_WARNING_CLEAN_SOURCES with -w; OFF builds every test source, not the server sources, with -Wall -Wextra"
+    ON
+)
 
 include(CheckCXXSourceCompiles)
 # A 64-bit host needs its 32-bit C++ toolchain and 32-bit libcrypt (g++-multilib and
