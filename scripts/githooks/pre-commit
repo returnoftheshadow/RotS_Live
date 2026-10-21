@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Checks the staged C++ lines against docs/style-reference.md before each commit and stops the
+# commit when a finding blocks.
+# Opt in once per clone: git config core.hooksPath scripts/githooks
+# Skip it for one commit: git commit --no-verify
+set -euo pipefail
+
+repo_root="$(git rev-parse --show-toplevel)"
+python="${repo_root}/.venv/bin/python"
+if [ ! -x "${python}" ]; then
+    python=python3
+fi
+PYTHONPATH="${repo_root}${PYTHONPATH:+:${PYTHONPATH}}" exec "${python}" -m scripts.lint.lint_changed --staged

@@ -1,0 +1,139 @@
+"""Tests for the command line: the fast tier, the exit codes, the reports and the deep-tier fallback."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from scripts.lint import lint_changed
+from scripts.lint.changed_lines import BASE_ENVIRONMENT_VARIABLE
+from scripts.lint.changed_lines_tests import run_git, write_file
+from scripts.lint.findings import MARKDOWN_TABLE_HEADER, Severity, guide_section
+from scripts.lint.format_check_tests import (
+    FORMATTED_EDIT_SOURCE,
+    FORMATTER_AVAILABLE,
+    UNBRACED_IF_SOURCE,
+    make_formatted_repository,
+)
+
+# The root of the repository holding the linter, so a subprocess can import scripts.lint.
+LINTER_ROOT = Path(__file__).resolve().parents[2]
+
+# The summary line of a report with no blocking finding; without tree-sitter one advisory says so.
+NO_BLOCKING_SUMMARY = r"^0 blocking, \d+ advisory$"
+
+
+def run_cli(repo_root: Path, *arguments: str) -> subprocess.CompletedProcess:
+    """Runs the linter's command line in repo_root, as a user would, and returns the finished process."""
+    environment = dict(os.environ)
+    environment["PYTHONPATH"] = str(LINTER_ROOT)
+    environment.pop(BASE_ENVIRONMENT_VARIABLE, None)
+    return subprocess.run(
+        [sys.executable, "-m", "scripts.lint.lint_changed", *arguments],
+        cwd=repo_root,
+        env=environment,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+
+@unittest.skipUnless(FORMATTER_AVAILABLE, "git clang-format is not installed")
+class CommandLineTest(unittest.TestCase):
+    def test_cli_exits_one_on_a_blocking_finding_and_zero_with_report_only(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            repo_root = Path(folder)
+            make_formatted_repository(repo_root)
+            write_file(repo_root, "src/compute.cpp", UNBRACED_IF_SOURCE)
+            blocking_run = run_cli(repo_root, "--base", "HEAD")
+            report_only_run = run_cli(repo_root, "--base", "HEAD", "--report-only")
+        self.assertEqual(blocking_run.returncode, 1, blocking_run.stderr)
+        self.assertIn("src/compute.cpp:3: [blocking] format:", blocking_run.stdout)
+        self.assertRegex(blocking_run.stdout.splitlines()[-1], r"^[1-9]\d* blocking, \d+ advisory$")
+        self.assertEqual(report_only_run.returncode, 0, report_only_run.stderr)
+        self.assertEqual(report_only_run.stdout, blocking_run.stdout)
+
+    def test_a_clean_change_exits_zero(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            repo_root = Path(folder)
+            make_formatted_repository(repo_root)
+            write_file(repo_root, "src/compute.cpp", FORMATTED_EDIT_SOURCE)
+            clean_run = run_cli(repo_root, "--base", "HEAD")
+        self.assertEqual(clean_run.returncode, 0, clean_run.stderr)
+        self.assertNotIn("[blocking]", clean_run.stdout)
+        self.assertRegex(clean_run.stdout.splitlines()[-1], NO_BLOCKING_SUMMARY)
+
+    def test_cli_markdown_report_has_a_table_row_per_finding(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            repo_root = Path(folder)
+            make_formatted_repository(repo_root)
+            write_file(repo_root, "src/compute.cpp", UNBRACED_IF_SOURCE)
+            findings = lint_changed.run_fast_tier(repo_root, "HEAD", False)
+            markdown_run = run_cli(repo_root, "--base", "HEAD", "--report", "markdown", "--report-only")
+        table_lines = [line for line in markdown_run.stdout.splitlines() if line.startswith("| ")]
+        self.assertEqual(markdown_run.returncode, 0, markdown_run.stderr)
+        self.assertGreater(len(findings), 0)
+        self.assertEqual(table_lines[: len(MARKDOWN_TABLE_HEADER)], list(MARKDOWN_TABLE_HEADER))
+        self.assertEqual(len(table_lines) - len(MARKDOWN_TABLE_HEADER), len(findings))
+        self.assertNotIn(" blocking, ", markdown_run.stdout)
+
+    def test_staged_mode_ignores_unstaged_edits(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            repo_root = Path(folder)
+            make_formatted_repository(repo_root)
+            write_file(repo_root, "src/compute.cpp", FORMATTED_EDIT_SOURCE)
+            run_git(repo_root, "add", "src/compute.cpp")
+            write_file(repo_root, "src/compute.cpp", UNBRACED_IF_SOURCE)
+            staged_run = run_cli(repo_root, "--staged")
+            working_tree_run = run_cli(repo_root, "--base", "HEAD")
+        self.assertEqual(staged_run.returncode, 0, staged_run.stdout + staged_run.stderr)
+        self.assertNotIn("[blocking]", staged_run.stdout)
+        self.assertRegex(staged_run.stdout.splitlines()[-1], NO_BLOCKING_SUMMARY)
+        self.assertEqual(working_tree_run.returncode, 1)
+
+    def test_a_deleted_file_is_skipped(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            repo_root = Path(folder)
+            make_formatted_repository(repo_root)
+            (repo_root / "src/compute.cpp").unlink()
+            deleted_run = run_cli(repo_root, "--base", "HEAD")
+        self.assertEqual(deleted_run.returncode, 0, deleted_run.stderr)
+
+
+class BaseResolutionTest(unittest.TestCase):
+    def test_an_unresolvable_base_exits_two_naming_the_variable(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            repo_root = Path(folder)
+            make_formatted_repository(repo_root)
+            unresolved_run = run_cli(repo_root)
+        self.assertEqual(unresolved_run.returncode, 2)
+        self.assertIn(BASE_ENVIRONMENT_VARIABLE, unresolved_run.stderr)
+
+
+class DeepTierTest(unittest.TestCase):
+    def test_a_missing_deep_tier_gives_one_advisory(self) -> None:
+        with mock.patch.object(lint_changed.importlib, "import_module", side_effect=ImportError("no tidy_check")):
+            findings = lint_changed.deep_tier_findings(Path("."), Path("build"), {"src/compute.cpp": {4, 2}})
+        self.assertEqual(len(findings), 1)
+        finding = findings[0]
+        self.assertEqual((finding.path, finding.line, finding.rule), ("src/compute.cpp", 2, "deep-tier-missing"))
+        self.assertIs(finding.severity, Severity.ADVISORY)
+        self.assertEqual(finding.guide_section, guide_section(14))
+
+    def test_the_deep_tier_is_called_with_the_build_folder_and_changes(self) -> None:
+        tidy_module = mock.Mock()
+        tidy_module.tidy_findings.return_value = []
+        changed = {"src/compute.cpp": {2}}
+        with mock.patch.object(lint_changed.importlib, "import_module", return_value=tidy_module):
+            findings = lint_changed.deep_tier_findings(Path("/repo"), Path("/repo/build"), changed)
+        self.assertEqual(findings, [])
+        tidy_module.tidy_findings.assert_called_once_with(Path("/repo"), Path("/repo/build"), changed)
+
+
+if __name__ == "__main__":
+    unittest.main()
