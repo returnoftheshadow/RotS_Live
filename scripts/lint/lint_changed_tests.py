@@ -149,6 +149,25 @@ class BaseResolutionTest(unittest.TestCase):
         self.assertIn(BASE_ENVIRONMENT_VARIABLE, unresolved_run.stderr)
 
 
+class CrashTest(unittest.TestCase):
+    def test_a_crashing_check_exits_three_not_the_blocking_code(self) -> None:
+        captured_stdout = io.StringIO()
+        captured_stderr = io.StringIO()
+        with tempfile.TemporaryDirectory() as folder:
+            repo_root = Path(folder)
+            make_formatted_repository(repo_root)
+            write_file(repo_root, "src/compute.cpp", FORMATTED_EDIT_SOURCE)
+            with mock.patch.object(lint_changed, "_repository_root", return_value=repo_root), mock.patch.object(
+                lint_changed, "lexical_findings", side_effect=ValueError("check exploded")
+            ):
+                with contextlib.redirect_stdout(captured_stdout), contextlib.redirect_stderr(captured_stderr):
+                    exit_code = lint_changed.main(["--base", "HEAD"])
+        self.assertEqual(exit_code, lint_changed.EXIT_CRASHED)
+        self.assertEqual(lint_changed.EXIT_CRASHED, 3)
+        self.assertNotEqual(exit_code, lint_changed.EXIT_BLOCKING)
+        self.assertIn("check exploded", captured_stderr.getvalue())
+
+
 class DeepTierTest(unittest.TestCase):
     def test_a_missing_deep_tier_gives_one_advisory(self) -> None:
         with mock.patch.object(lint_changed.importlib, "import_module", side_effect=ImportError("no tidy_check")):

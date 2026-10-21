@@ -7,7 +7,8 @@ inside the repository:
     python -m scripts.lint.lint_changed [--base REF | --staged] [--deep] [--report markdown]
 
 Exit codes: 1 when a finding blocks (unless --report-only), 2 when there is no base to diff
-against, otherwise 0.
+against, 3 when the linter itself crashes, otherwise 0. Only 1 means the change breaks the
+style; a pre-commit hook lets any other failure through.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ import argparse
 import importlib
 import subprocess
 import sys
+import traceback
 from pathlib import Path
 from typing import List, Optional, Tuple
 
@@ -49,6 +51,16 @@ EXIT_BLOCKING = 1
 
 # The exit code when there is no base to diff against.
 EXIT_NO_BASE = 2
+
+# The exit code when the linter itself crashes, kept apart from EXIT_BLOCKING so a crash never
+# reads as a finding that blocks.
+EXIT_CRASHED = 3
+
+# The exit codes, as the command line's help lists them.
+EXIT_CODES_HELP = (
+    "exit status: 0 when nothing blocks, 1 when a finding blocks (unless --report-only), "
+    "2 when there is no base to diff against, 3 when the linter crashes"
+)
 
 # The suffix of a source file whose paired header sits beside it.
 SOURCE_SUFFIX = ".cpp"
@@ -189,6 +201,7 @@ def _argument_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m scripts.lint.lint_changed",
         description="Check the C++ lines a change adds or edits against docs/style-reference.md.",
+        epilog=EXIT_CODES_HELP,
     )
     parser.add_argument(
         "--base",
@@ -204,9 +217,8 @@ def _argument_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: Optional[List[str]] = None) -> int:
-    """Runs the linter with argv (default: the process arguments), prints the report and returns the exit code."""
-    arguments = _argument_parser().parse_args(argv)
+def _run(arguments: argparse.Namespace) -> int:
+    """Runs the linter with the parsed arguments, prints the report and returns the exit code."""
     repo_root = _repository_root()
     if repo_root is None:
         print("lint_changed: not inside a git repository", file=sys.stderr)
@@ -244,6 +256,21 @@ def main(argv: Optional[List[str]] = None) -> int:
     if blocking_count > 0 and not arguments.report_only:
         return EXIT_BLOCKING
     return 0
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    """Runs the linter with argv (default: the process arguments), prints the report and returns the exit code.
+
+    A crash prints its traceback to stderr and returns EXIT_CRASHED.
+    """
+    arguments = _argument_parser().parse_args(argv)
+    try:
+        return _run(arguments)
+    # Python exits 1 on an uncaught exception, the blocking code, so a crash would stop a commit.
+    except Exception:
+        print("lint_changed: the linter crashed, so nothing was checked:", file=sys.stderr)
+        traceback.print_exc(file=sys.stderr)
+        return EXIT_CRASHED
 
 
 if __name__ == "__main__":

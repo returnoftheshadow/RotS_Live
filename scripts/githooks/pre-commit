@@ -1,12 +1,22 @@
 #!/usr/bin/env bash
 # Checks the staged C++ lines against docs/style-reference.md before each commit and stops the
 # commit only when a finding blocks (the linter's exit 1). When the linter cannot check, such
-# as with no Python or no HEAD yet, it warns and lets the commit through.
-# Opt in once per clone: git config core.hooksPath scripts/githooks
+# as with no Python, no HEAD yet (exit 2) or a linter crash (exit 3), it warns and lets the
+# commit through. A checkout whose branch has no linter is let through silently.
+# Opt in once per clone by linking this file into the hooks folder that every worktree of the
+# clone shares. The link runs the copy in the checkout it was made in, so make it in the main
+# checkout:
+#   ln -s "$(git rev-parse --show-toplevel)/scripts/githooks/pre-commit" "$(git rev-parse --git-common-dir)/hooks/pre-commit"
+# In a clone with no other hooks, `git config core.hooksPath scripts/githooks` also works, but
+# it replaces .git/hooks: every hook there stops running.
 # Skip it for one commit: git commit --no-verify
 set -euo pipefail
 
 repo_root="$(git rev-parse --show-toplevel)"
+# The link is shared by every worktree, including those on branches from before the linter.
+if [ ! -f "${repo_root}/scripts/lint/lint_changed.py" ]; then
+    exit 0
+fi
 python="${repo_root}/.venv/bin/python"
 if [ ! -x "${python}" ]; then
     python=python3
