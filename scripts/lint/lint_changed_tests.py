@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import os
 import subprocess
 import sys
@@ -23,6 +25,14 @@ from scripts.lint.format_check_tests import (
 
 # The root of the repository holding the linter, so a subprocess can import scripts.lint.
 LINTER_ROOT = Path(__file__).resolve().parents[2]
+
+# A formatter configuration clang-format rejects, standing in for a broken or too-new .clang-format.
+BROKEN_CLANG_FORMAT = "BasedOnStyle: Bogus\n"
+
+# A correctly formatted edit that calls a banned function on line 4.
+BANNED_CALL_SOURCE = (
+    "int compute(int value)\n{\n    char text[16];\n    sprintf(text, \"%d\", value);\n    return value;\n}\n"
+)
 
 # The summary line of a report with no blocking finding; without tree-sitter one advisory says so.
 NO_BLOCKING_SUMMARY = r"^0 blocking, \d+ advisory$"
@@ -105,6 +115,30 @@ class CommandLineTest(unittest.TestCase):
         self.assertEqual(deleted_run.returncode, 0, deleted_run.stderr)
 
 
+    def test_a_failing_formatter_is_an_advisory_that_does_not_block(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            repo_root = Path(folder)
+            make_formatted_repository(repo_root)
+            write_file(repo_root, ".clang-format", BROKEN_CLANG_FORMAT)
+            write_file(repo_root, "src/compute.cpp", FORMATTED_EDIT_SOURCE)
+            failing_run = run_cli(repo_root, "--base", "HEAD")
+        self.assertEqual(failing_run.returncode, 0, failing_run.stdout + failing_run.stderr)
+        self.assertIn("[advisory] formatter-failed:", failing_run.stdout)
+        self.assertNotIn("[blocking]", failing_run.stdout)
+        self.assertIn("Bogus", failing_run.stderr)
+
+    def test_other_checks_still_block_when_the_formatter_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            repo_root = Path(folder)
+            make_formatted_repository(repo_root)
+            write_file(repo_root, ".clang-format", BROKEN_CLANG_FORMAT)
+            write_file(repo_root, "src/compute.cpp", BANNED_CALL_SOURCE)
+            failing_run = run_cli(repo_root, "--base", "HEAD")
+        self.assertEqual(failing_run.returncode, 1, failing_run.stdout + failing_run.stderr)
+        self.assertIn("[blocking] banned-call:", failing_run.stdout)
+        self.assertIn("[advisory] formatter-failed:", failing_run.stdout)
+
+
 class BaseResolutionTest(unittest.TestCase):
     def test_an_unresolvable_base_exits_two_naming_the_variable(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
@@ -133,6 +167,23 @@ class DeepTierTest(unittest.TestCase):
             findings = lint_changed.deep_tier_findings(Path("/repo"), Path("/repo/build"), changed)
         self.assertEqual(findings, [])
         tidy_module.tidy_findings.assert_called_once_with(Path("/repo"), Path("/repo/build"), changed)
+
+
+    def test_a_failing_deep_tier_gives_one_advisory(self) -> None:
+        tidy_module = mock.Mock()
+        tidy_module.tidy_findings.side_effect = RuntimeError("clang-tidy crashed\nwith a long trace")
+        captured_error = io.StringIO()
+        with contextlib.redirect_stderr(captured_error):
+            with mock.patch.object(lint_changed.importlib, "import_module", return_value=tidy_module):
+                findings = lint_changed.deep_tier_findings(Path("."), Path("build"), {"src/compute.cpp": {4, 2}})
+        self.assertIn("with a long trace", captured_error.getvalue())
+        self.assertEqual(len(findings), 1)
+        finding = findings[0]
+        self.assertEqual((finding.path, finding.line, finding.rule), ("src/compute.cpp", 2, "deep-tier-failed"))
+        self.assertIs(finding.severity, Severity.ADVISORY)
+        self.assertEqual(finding.guide_section, guide_section(14))
+        self.assertIn("clang-tidy crashed", finding.message)
+        self.assertNotIn("long trace", finding.message)
 
 
 if __name__ == "__main__":

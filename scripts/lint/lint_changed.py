@@ -17,7 +17,7 @@ import importlib
 import subprocess
 import sys
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from scripts.lint.changed_lines import (
     BASE_ENVIRONMENT_VARIABLE,
@@ -35,8 +35,11 @@ from scripts.lint.lexical_checks import lexical_findings
 # The module that supplies the deep tier's tidy_findings, imported only when --deep asks for it.
 DEEP_TIER_MODULE = "scripts.lint.tidy_check"
 
-# The style-reference section the deep-tier-missing advisory cites.
+# The style-reference section the deep tier's own advisories cite.
 REVIEWING_SECTION = 14
+
+# The style-reference section the formatter-failed advisory cites.
+FORMATTING_SECTION = 1
 
 # What --deep reports when the deep tier is not installed.
 DEEP_TIER_MISSING_MESSAGE = "the clang-tidy deep tier is not installed in this checkout, so --deep checked nothing more"
@@ -52,6 +55,35 @@ SOURCE_SUFFIX = ".cpp"
 
 # The suffix of that paired header.
 HEADER_SUFFIX = ".h"
+
+
+def _first_changed_line(changed: ChangedLines) -> Tuple[str, int]:
+    """The first changed file, by path, and its first changed line; changed must not be empty."""
+    first_path = min(changed)
+    return first_path, min(changed[first_path])
+
+
+def _tool_failure(changed: ChangedLines, rule: str, section: int, tool: str, error: Exception) -> List[Finding]:
+    """One advisory on the first changed line saying tool failed, with the error's first line; the whole error goes to stderr.
+
+    A tool that breaks, such as clang-format rejecting .clang-format, must never block a commit
+    or an agent's stop, so its failure is reported rather than raised. No changes give no finding.
+    """
+    print(f"lint_changed: {tool} failed: {error}", file=sys.stderr)
+    if not changed:
+        return []
+    path, line = _first_changed_line(changed)
+    first_error_line = str(error).splitlines()[0] if str(error) else type(error).__name__
+    return [
+        Finding(
+            path=path,
+            line=line,
+            rule=rule,
+            message=f"{tool} failed, so it checked nothing: {first_error_line}",
+            guide_section=guide_section(section),
+            severity=Severity.ADVISORY,
+        )
+    ]
 
 
 def changed_lines(repo_root: Path, base: Optional[str], staged: bool) -> ChangedLines:
@@ -87,7 +119,8 @@ def fast_tier_findings(repo_root: Path, base: Optional[str], staged: bool, chang
     """The lexical, declaration and format findings on changed, read from the index with staged.
 
     A .cpp file's paired header is the .h beside it, read from the same place. A file that is no
-    longer there is skipped.
+    longer there is skipped. A formatter that fails gives one formatter-failed advisory instead
+    of format findings.
     """
     findings: List[Finding] = []
     for path in sorted(changed):
@@ -99,7 +132,10 @@ def fast_tier_findings(repo_root: Path, base: Optional[str], staged: bool, chang
             paired_header = _file_content(repo_root, path[: -len(SOURCE_SUFFIX)] + HEADER_SUFFIX, staged)
         findings.extend(lexical_findings(path, _source_lines(content), changed[path]))
         findings.extend(declaration_findings(path, content, changed[path], paired_header))
-    findings.extend(format_findings(repo_root, base, staged, changed))
+    try:
+        findings.extend(format_findings(repo_root, base, staged, changed))
+    except (RuntimeError, OSError) as error:
+        findings.extend(_tool_failure(changed, "formatter-failed", FORMATTING_SECTION, "clang-format", error))
     return findings
 
 
@@ -112,24 +148,32 @@ def run_fast_tier(repo_root: Path, base: Optional[str], staged: bool) -> List[Fi
 
 
 def deep_tier_findings(repo_root: Path, build_dir: Path, changed: ChangedLines) -> List[Finding]:
-    """The deep tier's clang-tidy findings on changed; without the deep tier, one advisory on the first changed line."""
+    """The deep tier's clang-tidy findings on changed.
+
+    Without the deep tier, one deep-tier-missing advisory on the first changed line; when it
+    raises, one deep-tier-failed advisory there instead.
+    """
     try:
         tidy_check = importlib.import_module(DEEP_TIER_MODULE)
     except ImportError:
         if not changed:
             return []
-        first_path = min(changed)
+        first_path, first_line = _first_changed_line(changed)
         return [
             Finding(
                 path=first_path,
-                line=min(changed[first_path]),
+                line=first_line,
                 rule="deep-tier-missing",
                 message=DEEP_TIER_MISSING_MESSAGE,
                 guide_section=guide_section(REVIEWING_SECTION),
                 severity=Severity.ADVISORY,
             )
         ]
-    return tidy_check.tidy_findings(repo_root, build_dir, changed)
+    try:
+        return tidy_check.tidy_findings(repo_root, build_dir, changed)
+    # The deep tier is a separate tool boundary; whatever it raises must not block.
+    except Exception as error:
+        return _tool_failure(changed, "deep-tier-failed", REVIEWING_SECTION, "the clang-tidy deep tier", error)
 
 
 def _repository_root() -> Optional[Path]:

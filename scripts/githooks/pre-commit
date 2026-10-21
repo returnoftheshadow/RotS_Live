@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Checks the staged C++ lines against docs/style-reference.md before each commit and stops the
-# commit when a finding blocks.
+# commit only when a finding blocks (the linter's exit 1). When the linter cannot check, such
+# as with no Python or no HEAD yet, it warns and lets the commit through.
 # Opt in once per clone: git config core.hooksPath scripts/githooks
 # Skip it for one commit: git commit --no-verify
 set -euo pipefail
@@ -10,4 +11,12 @@ python="${repo_root}/.venv/bin/python"
 if [ ! -x "${python}" ]; then
     python=python3
 fi
-PYTHONPATH="${repo_root}${PYTHONPATH:+:${PYTHONPATH}}" exec "${python}" -m scripts.lint.lint_changed --staged
+status=0
+PYTHONPATH="${repo_root}${PYTHONPATH:+:${PYTHONPATH}}" "${python}" -m scripts.lint.lint_changed --staged || status=$?
+if [ "${status}" -eq 1 ]; then
+    exit 1
+fi
+if [ "${status}" -ne 0 ]; then
+    echo "pre-commit: the C++ linter could not check this commit (exit ${status}); committing without it" >&2
+fi
+exit 0

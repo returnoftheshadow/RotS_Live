@@ -25,6 +25,9 @@ UNBRACED_IF_SOURCE = "int compute(int value)\n{\n    if (value > 0) return value
 # BASE_SOURCE with a correctly formatted line added on line 3.
 FORMATTED_EDIT_SOURCE = "int compute(int value)\n{\n    int doubled = value * 2;\n    return doubled;\n}\n"
 
+# A source path git quotes in diff headers unless core.quotePath is off.
+NON_ASCII_PATH = "src/na\u00efve.cpp"
+
 # Whether git clang-format can run here; the git-backed tests need it.
 FORMATTER_AVAILABLE = format_check.formatter_command() is not None
 
@@ -84,6 +87,18 @@ class FormatFindingsTest(unittest.TestCase):
             findings = format_check.format_findings(repo_root, "HEAD", False, changed)
         self.assertEqual([(finding.path, finding.line, finding.rule) for finding in findings], [("src/fresh.cpp", 3, "format")])
         self.assertIn("if (value > 0) {", findings[0].message)
+
+    def test_a_non_ascii_path_is_reported_under_its_own_name(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            repo_root = Path(folder)
+            make_formatted_repository(repo_root)
+            write_file(repo_root, NON_ASCII_PATH, BASE_SOURCE)
+            run_git(repo_root, "add", "--all")
+            run_git(repo_root, "commit", "--quiet", "-m", "non-ascii name")
+            write_file(repo_root, NON_ASCII_PATH, UNBRACED_IF_SOURCE)
+            changed = working_tree_changes(repo_root, "HEAD")
+            findings = format_check.format_findings(repo_root, "HEAD", False, changed)
+        self.assertEqual([(finding.path, finding.line, finding.rule) for finding in findings], [(NON_ASCII_PATH, 3, "format")])
 
     def test_staged_mode_formats_the_index_not_the_working_tree(self) -> None:
         with tempfile.TemporaryDirectory() as folder:

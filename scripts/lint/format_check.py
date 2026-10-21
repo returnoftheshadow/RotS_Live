@@ -74,8 +74,9 @@ def formatter_command() -> Optional[List[str]]:
     binary = formatter_binary()
     if binary is None:
         return None
-    # git clang-format writes its diff with git diff, which reads diff.context from the command line.
-    return ["git", "-c", f"diff.context={CONTEXT_LINES}", "clang-format", "--binary", binary]
+    # git clang-format writes its diff with git diff, which reads both settings from the command
+    # line; core.quotePath off keeps non-ASCII paths unquoted in the file headers.
+    return ["git", "-c", f"diff.context={CONTEXT_LINES}", "-c", "core.quotePath=false", "clang-format", "--binary", binary]
 
 
 def _lf_lines(text: str) -> List[str]:
