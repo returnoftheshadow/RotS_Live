@@ -56,6 +56,9 @@ CLASS_SCOPE = "field_declaration_list"
 # them documents the class or enum they define.
 TYPE_DECLARATION_WRAPPERS = frozenset(("declaration", "type_definition", "field_declaration"))
 
+# The specifiers that mark a method as overriding a base-class method.
+OVERRIDE_SPECIFIERS = frozenset((b"override", b"final"))
+
 # Declarator nodes that wrap the declared name or function without changing what is declared.
 DECLARATOR_WRAPPERS = frozenset(("pointer_declarator", "reference_declarator", "init_declarator"))
 
@@ -147,10 +150,21 @@ def _declarators(node: Node) -> List[Node]:
     return node.children_by_field_name("declarator")
 
 
+def _inner_declarator(declarator: Node) -> Optional[Node]:
+    """The declarator a wrapper declarator wraps, or None.
+
+    A reference declarator has no declarator field; what it wraps is its only named child.
+    """
+    inner = declarator.child_by_field_name("declarator")
+    if inner is None and declarator.type == "reference_declarator":
+        inner = next(iter(declarator.named_children), None)
+    return inner
+
+
 def _function_declarator(declarator: Optional[Node]) -> Optional[Node]:
     """The function declarator a declarator declares a function with, or None for a variable or function pointer."""
     while declarator is not None and declarator.type in DECLARATOR_WRAPPERS:
-        declarator = declarator.child_by_field_name("declarator")
+        declarator = _inner_declarator(declarator)
     if declarator is None or declarator.type != "function_declarator":
         return None
     inner = declarator.child_by_field_name("declarator")
@@ -179,7 +193,7 @@ def _is_macro_declaration(function: Node, source: bytes) -> bool:
 def _name_node(declarator: Optional[Node]) -> Optional[Node]:
     """The node naming what a declarator declares."""
     while declarator is not None and declarator.type not in NAME_NODES:
-        inner = declarator.child_by_field_name("declarator")
+        inner = _inner_declarator(declarator)
         if inner is None:
             inner = next((child for child in declarator.named_children if child.type in NAME_NODES), None)
         declarator = inner
@@ -231,10 +245,10 @@ def _is_header_enumerator(node: Node, source_file: SourceFile) -> bool:
 
 
 def _is_exempt_function(node: Node, function: Node) -> bool:
-    """Whether a function is defaulted, deleted or an override, which need no comment of their own."""
+    """Whether a function is defaulted, deleted or an override (marked override or final), which need no comment of their own."""
     if any(child.type in ("default_method_clause", "delete_method_clause") for child in node.children):
         return True
-    return any(child.type == "virtual_specifier" and child.text == b"override" for child in function.children)
+    return any(child.type == "virtual_specifier" and child.text in OVERRIDE_SPECIFIERS for child in function.children)
 
 
 def _is_header_function(node: Node, source_file: SourceFile) -> bool:

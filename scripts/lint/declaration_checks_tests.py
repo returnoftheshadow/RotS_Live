@@ -121,6 +121,60 @@ class DeclarationCheckTest(unittest.TestCase):
 
         self.assertEqual([finding for finding in findings if finding.severity is Severity.BLOCKING], [])
 
+    def test_a_parse_error_inside_a_class_skips_only_the_broken_member(self) -> None:
+        source = "// Holds rooms.\nstruct room_data\n{\n    int broken[;\n    int vnum;\n};\n"
+
+        self.assert_single(lint(source), "member-comment", 5, Severity.BLOCKING)
+
+    def test_a_macro_declaration_in_a_header_is_not_flagged(self) -> None:
+        self.assertEqual(lint("ACMD(do_look);\nSPECIAL(guild);\n"), [])
+
+    def test_a_method_returning_a_reference_is_a_header_function(self) -> None:
+        source = "// Holds rooms.\nclass room_data\n{\npublic:\n    room_data& chain(int count);\n};\n"
+
+        findings = lint(source)
+
+        self.assert_single(findings, "header-function-comment", 5, Severity.BLOCKING)
+        self.assertIn("chain", findings[0].message)
+
+    def test_a_method_returning_an_rvalue_reference_is_a_header_function(self) -> None:
+        source = "// Holds rooms.\nclass room_data\n{\npublic:\n    std::string&& take();\n};\n"
+
+        self.assert_single(lint(source), "header-function-comment", 5, Severity.BLOCKING)
+
+    def test_a_reference_returning_assignment_operator_is_a_header_function(self) -> None:
+        source = "// Holds rooms.\nclass room_data\n{\npublic:\n    room_data& operator=(const room_data& other);\n};\n"
+
+        self.assert_single(lint(source), "header-function-comment", 5, Severity.BLOCKING)
+
+    def test_a_reference_returning_override_is_not_flagged(self) -> None:
+        source = (
+            "// Holds rooms.\nclass room_data : public base_data\n{\npublic:\n"
+            "    base_data& get() override;\n    const base_data& peek() const override;\n};\n"
+        )
+
+        self.assertEqual(lint(source), [])
+
+    def test_a_final_method_is_not_flagged(self) -> None:
+        source = "// Holds rooms.\nclass room_data : public base_data\n{\npublic:\n    void update() final;\n};\n"
+
+        self.assertEqual(lint(source), [])
+
+    def test_a_reference_returning_method_ends_a_member_group(self) -> None:
+        source = (
+            "// Holds rooms.\nclass room_data\n{\n    // Grid coordinates.\n    int x_pos;\n"
+            "    room_data& chain(int count);\n};\n"
+        )
+
+        self.assert_single(lint(source), "header-function-comment", 6, Severity.BLOCKING)
+
+    def test_a_free_function_returning_a_reference_is_flagged(self) -> None:
+        findings = lint("std::string& free_ref(int count);\nstd::string&& take_ref(int count);\n")
+
+        self.assertEqual(rules_of(findings), ["header-function-comment", "header-function-comment"])
+        self.assertIn("free_ref", findings[0].message)
+        self.assertIn("take_ref", findings[1].message)
+
     def test_unchanged_declarations_are_not_reported(self) -> None:
         source = "struct room_data\n{\n    int vnum;\n    // The zone that resets it.\n    int zone;\n};\n"
 
