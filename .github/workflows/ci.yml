@@ -56,6 +56,15 @@ jobs:
       - name: Configure build tree
         run: make configure
 
+      - name: Run C++ unit tests
+        run: make test
+
+      - name: Run account smoke flow
+        # lib/world is git-ignored, so a plain checkout has no world for the smoke server to boot.
+        # The step is skipped then; run `make smoke-account` by hand where a world is installed.
+        if: hashFiles('lib/world/**') != ''
+        run: make smoke-account
+
       - name: Set up the lint tools
         run: python3 -m venv .venv && .venv/bin/pip install -r scripts/lint/requirements.txt
 
@@ -65,23 +74,16 @@ jobs:
       - name: Report lint findings on changed lines (advisory)
         # Lint and formatting findings never fail CI: the report goes to the job summary, and a
         # linter that cannot run writes one line there instead. --deep reads the compile database
-        # that make configure wrote to build/.
+        # that make configure wrote to build/. The step's own time limit stops a hung clang-tidy
+        # before the job's limit, which would fail the job.
         if: github.event_name == 'pull_request'
         continue-on-error: true
+        timeout-minutes: 10
         run: |
           printf '## Style lint (advisory)\n\n' >> "$GITHUB_STEP_SUMMARY"
           .venv/bin/python -m scripts.lint.lint_changed --base "origin/${{ github.base_ref }}" \
             --deep --build-dir build --report markdown --report-only >> "$GITHUB_STEP_SUMMARY" \
             || { printf 'The linter could not run (exit status %s); see the step log.\n' "$?" >> "$GITHUB_STEP_SUMMARY" || true; }
-
-      - name: Run C++ unit tests
-        run: make test
-
-      - name: Run account smoke flow
-        # lib/world is git-ignored, so a plain checkout has no world for the smoke server to boot.
-        # The step is skipped then; run `make smoke-account` by hand where a world is installed.
-        if: hashFiles('lib/world/**') != ''
-        run: make smoke-account
 
   image-build-test:
     name: Build and Unit Tests (Ubuntu 22.04 image)
