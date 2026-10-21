@@ -25,6 +25,9 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+# compile_commands.json in the build tree lets clang-tidy and editors see each file's flags.
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
 option(ROTS_SUPPRESS_TEST_WARNINGS "Suppress compiler warnings when building the test target" ON)
 
 include(CheckCXXSourceCompiles)
@@ -176,6 +179,22 @@ set(ROTS_SERVER_SOURCES
     world_clock.cpp
     zone.cpp
 )
+
+# Sources, relative to src/, that compile with -Wall -Wextra; every other source compiles with
+# -w. Add a new source file here when it is added to the build.
+set(ROTS_WARNING_CLEAN_SOURCES)
+
+# GCC's -w overrides -Wall wherever both appear, so warnings are chosen per source file
+# rather than per target.
+function(rots_set_source_warnings)
+    foreach(ROTS_SOURCE IN LISTS ARGN)
+        if(ROTS_SOURCE IN_LIST ROTS_WARNING_CLEAN_SOURCES)
+            set_source_files_properties(${ROTS_SOURCE} PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra")
+        else()
+            set_source_files_properties(${ROTS_SOURCE} PROPERTIES COMPILE_OPTIONS -w)
+        endif()
+    endforeach()
+endfunction()
 
 set(ROTS_TEST_SOURCES
     tests/barter_vendor_tests.cpp
@@ -332,10 +351,8 @@ target_link_libraries(rots_net PUBLIC rots_codegen)
 
 # The server's code, compiled once for every program built from it.
 add_library(rots_server_objects OBJECT ${ROTS_SERVER_SOURCES})
-target_compile_options(rots_server_objects PRIVATE
-    -w
-    -g
-)
+rots_set_source_warnings(${ROTS_SERVER_SOURCES})
+target_compile_options(rots_server_objects PRIVATE -g)
 target_link_libraries(rots_server_objects PUBLIC rots_codegen RotS::net)
 
 # The live server is built from these objects and must not contain the integration harness's
@@ -349,10 +366,8 @@ foreach(server_source IN LISTS ROTS_SERVER_OBJECT_SOURCES)
 endforeach()
 
 add_executable(ageland main.cpp)
-target_compile_options(ageland PRIVATE
-    -w
-    -g
-)
+rots_set_source_warnings(main.cpp)
+target_compile_options(ageland PRIVATE -g)
 # -rdynamic exports the server's symbols so backtrace_symbols() can name crash frames.
 target_link_options(ageland PRIVATE -g -rdynamic)
 # A bare "crypt" lets the linker find the libcrypt that matches -m32; a find_library() path
@@ -377,10 +392,8 @@ target_include_directories(rotstool PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}"
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/rotstool"
 )
-target_compile_options(rotstool PRIVATE
-    -w
-    -g
-)
+rots_set_source_warnings(tools/rotstool/main.cpp ${ROTSTOOL_COMMAND_SOURCES})
+target_compile_options(rotstool PRIVATE -g)
 target_link_libraries(rotstool PRIVATE rots_server_objects rots_codegen crypt)
 set_target_properties(rotstool PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${ROTS_BIN_DIR}"
@@ -413,10 +426,8 @@ target_include_directories(ageland_harness PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}"
     "${CMAKE_CURRENT_SOURCE_DIR}/harness"
 )
-target_compile_options(ageland_harness PRIVATE
-    -w
-    -g
-)
+rots_set_source_warnings(harness/main.cpp ${HARNESS_SOURCES})
+target_compile_options(ageland_harness PRIVATE -g)
 # -rdynamic exports the server's symbols so backtrace_symbols() can name crash frames.
 target_link_options(ageland_harness PRIVATE -g -rdynamic)
 target_link_libraries(ageland_harness PRIVATE
@@ -454,16 +465,14 @@ if(BUILD_TESTING)
         "${CMAKE_CURRENT_SOURCE_DIR}/harness"
     )
     target_compile_definitions(ageland_tests PRIVATE TESTING)
+    # The server, rotstool and harness sources keep the warnings chosen above.
     if(ROTS_SUPPRESS_TEST_WARNINGS)
-        target_compile_options(ageland_tests PRIVATE -w)
+        rots_set_source_warnings(${ROTS_TEST_SOURCES})
     else()
         # A discarded [[nodiscard]] result, such as whether a wait freed its character, fails the
         # build. GCC's -w silences this error too, so only this configuration enforces it.
-        target_compile_options(ageland_tests PRIVATE
-            -Wall
-            -Wextra
-            -Werror=unused-result
-        )
+        set_source_files_properties(${ROTS_TEST_SOURCES} PROPERTIES
+            COMPILE_OPTIONS "-Wall;-Wextra;-Werror=unused-result")
     endif()
     # rots_net has no test-only code, so the tests link the same library the server does; its
     # reads and writes still reach the scripted sockets through the --wrap options below.
