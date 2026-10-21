@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# The Stop hook launcher for Claude Code and Codex: runs scripts.lint.stop_hook with the hook
+# payload on stdin, using the checkout's .venv when it has one. It always exits 0, so a missing
+# Python or a broken linter lets the agent stop; only the hook's JSON on stdout can block.
+set -u
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)" || exit 0
+python="${repo_root}/.venv/bin/python"
+if [ ! -x "${python}" ]; then
+    python=python3
+fi
+PYTHONPATH="${repo_root}${PYTHONPATH:+:${PYTHONPATH}}" "${python}" -m scripts.lint.stop_hook \
+    || echo "stop-hook: the style check could not run (exit $?); letting the agent stop" >&2
+exit 0

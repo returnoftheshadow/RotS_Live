@@ -1,0 +1,16 @@
+{
+  "description": "Keep working until the changed C++ lines pass the blocking style checks (docs/style-reference.md).",
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$(git rev-parse --show-toplevel)/scripts/lint/stop-hook\"",
+            "timeout": 60
+          }
+        ]
+      }
+    ]
+  }
+}
