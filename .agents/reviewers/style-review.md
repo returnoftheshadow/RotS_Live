@@ -28,11 +28,15 @@ finding.
 
 1. Run `make lint`. It checks the working tree against the merge-base above. For another
    base, set `ROTS_LINT_BASE` as section 14 of the guide describes. For the staged changes,
-   run the module `make lint` runs, `scripts.lint.lint_changed`, with `--staged`.
+   run `.venv/bin/python -m scripts.lint.lint_changed --staged`. Fall back to `python3`
+   only when `.venv` is missing, and then say under "Checks run" that the comment checks
+   were skipped.
 2. When `build/compile_commands.json` exists (or the compile database in the `BUILD_DIR`
    you were given), run `make lint-deep` instead. It runs the same checks plus clang-tidy.
 3. Keep only the findings on lines inside the scope, and report them tagged `[lint]`. A
    linter advisory that a tool or the compile database is missing goes under "Checks run".
+4. The linter sees the working tree. When the scope is an older commit range, say so under
+   "Checks run".
 
 ## 2. Judge the changed lines
 
@@ -48,7 +52,9 @@ Judge the changed lines against these sections of the guide, the rules without a
 - section 8, Readability, except its one-level-of-abstraction rule;
 - section 11, Comments.
 
-Hold changed test code to the same sections and to section 13's portable-tests rule.
+Hold changed test code to the same sections and to section 13's Names, Constants, Fixtures
+and Portable-tests rules and its Build entry (a new test file's registration in
+`src/CMakeLists.txt`).
 
 How to check:
 

@@ -18,6 +18,8 @@ section for every finding.
 - **Code.** Review the scope you are given: a commit range, a list of files, or the staged
   changes. With no scope, review the branch's changes against
   `$(git merge-base HEAD origin/release-frodo-next)`, plus uncommitted and untracked work.
+  When `origin/release-frodo-next` cannot be resolved, say so under "Checks run" and review
+  `HEAD~1..HEAD` plus uncommitted work.
 - **A design document.** Review a design or plan only when it is named explicitly. Assess
   the proposal against the current code, and label proposed and implemented behaviour
   apart. Never review a document in place of a requested code review.
@@ -29,10 +31,12 @@ section for every finding.
 
 Judge the change against:
 
-- section 4, Ownership and lifetime;
+- section 4, Ownership and lifetime; game objects (`char_data`, `obj_data`, `room_data`)
+  follow the exception stated there, so never recommend smart pointers for them, and check
+  that code which may run after an extraction re-checks before use;
 - section 8, Readability: its one-level-of-abstraction rule only;
 - section 9, Responsibilities and files;
-- section 10, No duplication;
+- section 10, No duplication, including in tests;
 - section 12, Hot paths;
 - **API contracts:** what each changed interface promises its callers, its error
   behaviour, and whether existing callers still get what they rely on;

@@ -609,9 +609,10 @@ or Advisory, with the file and line, the section of this guide and a concrete fi
 the checks it ran.
 
 - **`rots-style-reviewer`** runs the linter, then checks formatting, names, comments and
-  documentation, and the C++17 idioms on changed lines (sections 1-3, 5-8 and 11), including
-  portability in tests. It never flags untouched legacy lines. It hands design questions to
-  the architecture reviewer.
+  documentation, and the C++17 idioms on changed lines (sections 1-3, 5-8 and 11), plus
+  section 13's rules for test names, constants, fixtures, portability and build
+  registration. It never flags untouched legacy lines. It hands design questions to the
+  architecture reviewer.
 - **`rots-architecture-reviewer`** checks ownership and lifetime including the game-object
   rule, responsibilities and file splits, duplication and hot-path cost (sections 4, 9, 10
   and 12), and section 8's one-level-of-abstraction rule. It also checks API contracts and
