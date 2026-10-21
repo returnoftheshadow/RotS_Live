@@ -29,6 +29,7 @@
 
 ## Coding Style & Naming Conventions
 - Formatter: `.clang-format` is the authority (WebKit layout, braces on every block). Format only your changes: `git clang-format $(git merge-base HEAD origin/release-frodo-next)`. Never format the whole tree; `make format` exists for deliberate whole-file passes.
+- Full rules: `docs/style-reference.md`. Run `make lint` on your changes; agents run it automatically when they stop.
 - Filenames: lower_snake_case for `.cpp`/`.h` (e.g., `act_comm.cpp`, `protocol.h`).
 - C/C++: functions/variables lower_snake_case; constants UPPER_SNAKE_CASE; types TitleCase where applicable.
 - Rust (proxy): follow `rustfmt` defaults; module/file lowercase with underscores.
@@ -54,6 +55,7 @@
 - `Bazarat` should focus on adversarial test questions such as: what assumption is unproven, what malformed input is untested, what rollback path is uncovered, what assertion is too weak, and what realistic regression would still slip through the current tests.
 - Give both reviewers the relevant changed files or diff context, ask for findings first with severity, file references, and concrete recommendations, and do not treat the work as complete until their feedback has been reviewed.
 - Address their findings in code or docs when appropriate, or explicitly document why a recommendation is being deferred.
+- Style and architecture reviews use the `rots-style-reviewer` and `rots-architecture-reviewer` agents; their shared prompts live in `.agents/reviewers/`.
 
 ## Commit & Pull Request Guidelines
 - Commits: concise, imperative subject (<=72 chars). Reference issues/PRs, e.g., "ranger: fix stun timing (#255)".
