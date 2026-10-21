@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import subprocess
 import tempfile
@@ -207,18 +209,56 @@ class TidyFindingsTest(unittest.TestCase):
             sorted((finding.path, finding.line) for finding in findings), [("src/a.cpp", 4), ("src/shared.h", 2)]
         )
 
-    def test_a_clang_tidy_failure_without_diagnostics_raises(self) -> None:
+    def test_a_failing_source_gives_one_advisory_and_keeps_the_other_findings(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             repo_root = Path(folder)
             build_dir = make_build_folder(repo_root, with_database=True)
             (repo_root / "src").mkdir()
-            (repo_root / "src" / "a.cpp").write_text("int value = 0;\n")
-            failed = subprocess.CompletedProcess(args=["clang-tidy"], returncode=1, stdout="", stderr="bad config")
+            for name in ("a.cpp", "b.cpp"):
+                (repo_root / "src" / name).write_text("int value = 0;\n")
+            changed = {"src/a.cpp": {7, 3}, "src/b.cpp": {4}}
+            processes = {
+                str(repo_root / "src" / "a.cpp"): subprocess.CompletedProcess(
+                    args=["clang-tidy"], returncode=1, stdout="", stderr="bad config\nmore detail"
+                ),
+                str(repo_root / "src" / "b.cpp"): finished_process(
+                    SHORT_NAME_DIAGNOSTIC.format(path=repo_root / "src" / "b.cpp", line=4)
+                ),
+            }
+            captured_error = io.StringIO()
             with mock.patch.object(tidy_check, "tidy_binary", return_value="clang-tidy"):
-                with mock.patch.object(tidy_check.subprocess, "run", return_value=failed):
-                    with self.assertRaises(RuntimeError) as raised:
-                        tidy_check.tidy_findings(repo_root, build_dir, {"src/a.cpp": {1}})
-        self.assertIn("bad config", str(raised.exception))
+                with mock.patch.object(
+                    tidy_check.subprocess, "run", side_effect=lambda command, **keywords: processes[command[-1]]
+                ):
+                    with contextlib.redirect_stderr(captured_error):
+                        findings = tidy_check.tidy_findings(repo_root, build_dir, changed)
+        self.assertIn("more detail", captured_error.getvalue())
+        self.assertEqual(
+            [(finding.path, finding.line, finding.rule) for finding in findings],
+            [("src/a.cpp", 3, "deep-tier-failed"), ("src/b.cpp", 4, "tidy:readability-identifier-length")],
+        )
+        failure = findings[0]
+        self.assertIs(failure.severity, Severity.ADVISORY)
+        self.assertEqual(failure.guide_section, guide_section(14))
+        self.assertIn("src/a.cpp", failure.message)
+        self.assertIn("bad config", failure.message)
+
+    def test_distinct_diagnostics_of_one_rule_on_one_line_are_both_kept(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            repo_root = Path(folder)
+            build_dir = make_build_folder(repo_root, with_database=True)
+            (repo_root / "src").mkdir()
+            source = repo_root / "src" / "a.cpp"
+            source.write_text("int ab = 0, cd = 0;\n")
+            output = SHORT_NAME_DIAGNOSTIC.format(path=source, line=1) + SHORT_NAME_DIAGNOSTIC.format(
+                path=source, line=1
+            ).replace("'ab'", "'cd'")
+            with mock.patch.object(tidy_check, "tidy_binary", return_value="clang-tidy"):
+                with mock.patch.object(tidy_check.subprocess, "run", return_value=finished_process(output)):
+                    findings = tidy_check.tidy_findings(repo_root, build_dir, {"src/a.cpp": {1}})
+        self.assertEqual(len(findings), 2)
+        self.assertIn("'ab'", findings[0].message)
+        self.assertIn("'cd'", findings[1].message)
 
 
 if __name__ == "__main__":

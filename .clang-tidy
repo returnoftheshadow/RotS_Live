@@ -39,10 +39,15 @@ CheckOptions:
     value: CamelCase
   - key: readability-identifier-naming.EnumCase
     value: CamelCase
+  # Namespace- and file-scope constants and static class constants are UPPER_CASE; constants
+  # inside a function, constexpr included, stay lower_case. There is no ConstexprVariableCase,
+  # because clang-tidy would apply it to function-local constexpr before LocalConstantCase.
   - key: readability-identifier-naming.GlobalConstantCase
     value: UPPER_CASE
-  - key: readability-identifier-naming.ConstexprVariableCase
+  - key: readability-identifier-naming.ClassConstantCase
     value: UPPER_CASE
+  - key: readability-identifier-naming.LocalConstantCase
+    value: lower_case
   - key: readability-identifier-naming.EnumConstantCase
     value: UPPER_CASE
   - key: readability-function-size.LineThreshold

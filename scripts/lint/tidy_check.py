@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
@@ -173,27 +174,44 @@ def parse_tidy_output(text: str, repo_root: Optional[Path] = None) -> List[Findi
     ]
 
 
+def _advisory(path: str, line: int, rule: str, message: str) -> Finding:
+    """An advisory about the deep tier itself, citing REVIEWING_SECTION."""
+    return Finding(
+        path=path,
+        line=line,
+        rule=rule,
+        message=message,
+        guide_section=guide_section(REVIEWING_SECTION),
+        severity=Severity.ADVISORY,
+    )
+
+
 def _tool_missing(changed: ChangedLines, rule: str, message: str) -> List[Finding]:
     """One advisory on the first changed line of the first changed file."""
     first_path = min(changed)
-    return [
-        Finding(
-            path=first_path,
-            line=min(changed[first_path]),
-            rule=rule,
-            message=message,
-            guide_section=guide_section(REVIEWING_SECTION),
-            severity=Severity.ADVISORY,
-        )
-    ]
+    return [_advisory(first_path, min(changed[first_path]), rule, message)]
+
+
+def _source_failed(source: str, lines: Set[int], process: subprocess.CompletedProcess) -> Finding:
+    """The deep-tier-failed advisory on source's first changed line; the whole error goes to stderr."""
+    error = process.stderr.strip()
+    print(f"tidy_check: clang-tidy failed on {source} with exit code {process.returncode}: {error}", file=sys.stderr)
+    first_error_line = error.splitlines()[0] if error else f"exit code {process.returncode}"
+    return _advisory(
+        source,
+        min(lines),
+        "deep-tier-failed",
+        f"clang-tidy failed on {source}, so the deep tier checked nothing there: {first_error_line}",
+    )
 
 
 def tidy_findings(repo_root: Path, build_dir: Path, changed: ChangedLines) -> List[Finding]:
     """The clang-tidy findings on changed lines, from one clang-tidy run per changed .cpp file.
 
     A header finding reached through several sources is reported once. A missing clang-tidy or
-    compile database gives one advisory on the first changed line instead. Raises RuntimeError
-    when clang-tidy fails without printing a diagnostic, such as on a broken .clang-tidy.
+    compile database gives one advisory on the first changed line instead. A source on which
+    clang-tidy fails without printing a diagnostic, such as with a broken .clang-tidy, gives one
+    deep-tier-failed advisory, and the other sources' findings are kept.
     """
     if not changed:
         return []
@@ -209,8 +227,8 @@ def tidy_findings(repo_root: Path, build_dir: Path, changed: ChangedLines) -> Li
         )
     filter_argument = "--line-filter=" + line_filter(repo_root, changed)
     findings: List[Finding] = []
-    # The locations and rules already reported, so a shared header's findings appear once.
-    reported: Set[Tuple[str, int, str]] = set()
+    # The findings already reported, so a shared header's findings appear once.
+    reported: Set[Finding] = set()
     sources = sorted(path for path in changed if path.endswith(SOURCE_SUFFIX) and (repo_root / path).is_file())
     for source in sources:
         process = subprocess.run(
@@ -225,12 +243,10 @@ def tidy_findings(repo_root: Path, build_dir: Path, changed: ChangedLines) -> Li
         # clang-tidy exits non-zero when a check reports an error, so only silence is a failure.
         printed_diagnostic = any(DIAGNOSTIC_LINE.match(text_line) for text_line in process.stdout.splitlines())
         if process.returncode != 0 and not printed_diagnostic:
-            raise RuntimeError(
-                f"clang-tidy failed on {source} with exit code {process.returncode}: {process.stderr.strip()}"
-            )
+            findings.append(_source_failed(source, changed[source], process))
+            continue
         for finding in source_findings:
-            key = (finding.path, finding.line, finding.rule)
-            if finding.line in changed.get(finding.path, set()) and key not in reported:
-                reported.add(key)
+            if finding.line in changed.get(finding.path, set()) and finding not in reported:
+                reported.add(finding)
                 findings.append(finding)
     return findings
