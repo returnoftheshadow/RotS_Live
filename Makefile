@@ -60,8 +60,8 @@ help:
 	@printf "                         (BASE=<branch>, default origin/release-frodo)\n"
 	@printf "  make integration-shard-durations  Refresh the times CI's shards are balanced by\n"
 	@printf "                         from downloaded CI results (RESULTS=<folder>)\n"
-	@printf "  make format            clang-format the WHOLE tree -- see the warning above the target;\n"
-	@printf "                         format only your changed files instead\n"
+	@printf "  make format            clang-format the WHOLE tree with .clang-format -- see the warning above the target\n"
+	@printf "                         use git clang-format on your changes instead\n"
 	@printf "  make run               Build and start the server in the foreground\n"
 	@printf "  make clean             Clean the configured CMake build tree\n"
 	@printf "\nVariables: BUILD_DIR (%s), JOBS (%s), CMAKE_CONFIGURE_ARGS, CTEST_ARGS, PYTHON, GROUP, SKIP_GROUPS, CONFIRM, ZONE, CATEGORY, BASE, RESULTS\n" "$(BUILD_DIR)" "$(JOBS)"
@@ -132,10 +132,9 @@ integration-shard-durations:
 # DO NOT RUN THIS on a change you are about to commit. It is clang-format over the WHOLE
 # tree: ~1200 lines nobody touched get rewritten (db.cpp and act_wiz.cpp worst), and the
 # fragment #includes in account_management.cpp get reordered into something that does not
-# compile. Format only what you changed:
-#     cd src && clang-format -i -style=WebKit <files you changed>
-# (-style=WebKit is passed on the command line here too, which overrides the repo-root
-# .clang-format, so that file is effectively unused -- match WebKit.)
+# compile. That warning stays. Format only your changes:
+#     git clang-format origin/release-frodo-next
+# The repo-root .clang-format is the authority for both.
 format: $(CMAKE_CACHE)
 	+$(CMAKE) --build $(BUILD_DIR) --target format
 

@@ -533,13 +533,14 @@ add_custom_target(setup
 
 find_program(CLANG_FORMAT_EXECUTABLE clang-format)
 if(CLANG_FORMAT_EXECUTABLE)
-    file(GLOB ROTS_FORMAT_FILES CONFIGURE_DEPENDS
+    file(GLOB_RECURSE ROTS_FORMAT_FILES CONFIGURE_DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/*.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/*.h"
-        "${CMAKE_CURRENT_SOURCE_DIR}/intrusive/*.h"
     )
+    # The files are passed explicitly, so .clang-format-ignore does not apply here.
+    list(FILTER ROTS_FORMAT_FILES EXCLUDE REGEX "/src/protocol\\.(cpp|h)$")
     add_custom_target(format
-        COMMAND "${CLANG_FORMAT_EXECUTABLE}" -i -style=WebKit ${ROTS_FORMAT_FILES}
+        COMMAND "${CLANG_FORMAT_EXECUTABLE}" -i -style=file ${ROTS_FORMAT_FILES}
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
         COMMENT "Formatting source files with clang-format"
         VERBATIM
