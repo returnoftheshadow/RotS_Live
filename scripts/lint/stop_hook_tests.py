@@ -72,6 +72,11 @@ class DecideStopTest(unittest.TestCase):
         self.assertNotIn(stop_hook.ADVISORY_HEADING, output["reason"])
         self.assertEqual(new_state, StopState(blocked_stops=1, last_blocking_count=1, advisory_shown=False))
 
+    def test_a_block_limits_the_agent_to_lines_it_wrote(self) -> None:
+        output, _ = decide_stop([make_finding(3)], StopState())
+        self.assertIn("only on lines you wrote or changed in this session", output["reason"])
+        self.assertIn("say which ones you left", output["reason"])
+
     def test_advisory_findings_ride_along_in_a_block(self) -> None:
         findings = [make_finding(3), make_finding(7, Severity.ADVISORY, "parse-error")]
         output, _ = decide_stop(findings, StopState())
@@ -133,6 +138,7 @@ class MainTest(unittest.TestCase):
         environment.start()
         self.addCleanup(environment.stop)
         os.environ.pop(BASE_ENVIRONMENT_VARIABLE, None)
+        os.environ.pop(stop_hook.SKIP_ENVIRONMENT_VARIABLE, None)
 
     def state_file(self) -> Path:
         """Where the hook keeps this test's session state."""
@@ -144,6 +150,41 @@ class MainTest(unittest.TestCase):
         self.assertEqual(exit_code, 0)
         self.assertNotIn("decision", output)
         self.assertIn(BASE_ENVIRONMENT_VARIABLE, output["systemMessage"])
+
+    def test_the_unresolvable_base_message_is_shown_once_per_session(self) -> None:
+        _, first_stdout, _ = run_main(stop_payload(self.repo_root))
+        _, second_stdout, _ = run_main(stop_payload(self.repo_root, stop_hook_active=True))
+        _, third_stdout, _ = run_main(stop_payload(self.repo_root))
+        other_session = dict(stop_payload(self.repo_root), session_id="other-session")
+        _, other_session_stdout, _ = run_main(other_session)
+        self.assertIn(BASE_ENVIRONMENT_VARIABLE, hook_output(first_stdout)["systemMessage"])
+        self.assertEqual(second_stdout, "")
+        self.assertEqual(third_stdout, "")
+        self.assertIn(BASE_ENVIRONMENT_VARIABLE, hook_output(other_session_stdout)["systemMessage"])
+
+    def test_a_clean_stop_keeps_the_base_message_shown(self) -> None:
+        run_main(stop_payload(self.repo_root))
+        os.environ[BASE_ENVIRONMENT_VARIABLE] = "HEAD"
+        with mock.patch.object(stop_hook, "run_fast_tier", return_value=[]):
+            run_main(stop_payload(self.repo_root))
+        del os.environ[BASE_ENVIRONMENT_VARIABLE]
+        _, stdout_text, _ = run_main(stop_payload(self.repo_root))
+        self.assertEqual(stdout_text, "")
+
+    def test_the_skip_variable_lets_the_agent_stop_silently(self) -> None:
+        os.environ[BASE_ENVIRONMENT_VARIABLE] = "HEAD"
+        os.environ[stop_hook.SKIP_ENVIRONMENT_VARIABLE] = "1"
+        with mock.patch.object(stop_hook, "run_fast_tier", return_value=[make_finding(3)]) as fast_tier:
+            exit_code, stdout_text, stderr_text = run_main(stop_payload(self.repo_root))
+        self.assertEqual((exit_code, stdout_text, stderr_text), (0, "", ""))
+        fast_tier.assert_not_called()
+
+    def test_another_skip_value_still_checks(self) -> None:
+        os.environ[BASE_ENVIRONMENT_VARIABLE] = "HEAD"
+        os.environ[stop_hook.SKIP_ENVIRONMENT_VARIABLE] = "0"
+        with mock.patch.object(stop_hook, "run_fast_tier", return_value=[make_finding(3)]):
+            _, stdout_text, _ = run_main(stop_payload(self.repo_root))
+        self.assertEqual(hook_output(stdout_text)["decision"], "block")
 
     def test_a_crash_inside_the_linter_lets_the_agent_stop(self) -> None:
         os.environ[BASE_ENVIRONMENT_VARIABLE] = "HEAD"

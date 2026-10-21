@@ -7,7 +7,9 @@ the linter's fast tier on the working tree and prints one line of hook JSON, or 
 - after MAX_STOPS_WITHOUT_PROGRESS blocked stops without fewer blocking findings, the agent may
   stop, and is told what remains;
 - advisory findings alone are shown once;
-- a base that does not resolve, or anything that breaks, never blocks.
+- a base that does not resolve, or anything that breaks, never blocks; the missing base is
+  reported once per session;
+- with ROTS_LINT_SKIP set to 1 it checks nothing and prints nothing.
 
 Its per-session state lives in <git-dir>/rots-lint/stop-<session_id>.json.
 """
@@ -16,6 +18,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -33,8 +36,13 @@ MAX_STOPS_WITHOUT_PROGRESS = 3
 # The most findings a block reason or message lists before summarizing the rest.
 MAX_LISTED_FINDINGS = 30
 
-# The first line of a block reason.
-BLOCK_LEAD = "Fix these style findings on your changed lines before finishing (docs/style-reference.md):"
+# The first line of a block reason. The hook runs for every agent in the repository, and the
+# working tree can hold another writer's edits, so the agent is kept to its own lines.
+BLOCK_LEAD = (
+    "Fix these style findings on your changed lines before finishing (docs/style-reference.md). "
+    "Fix findings only on lines you wrote or changed in this session; leave lines another writer owns, "
+    "and say which ones you left:"
+)
 
 # The line that introduces the advisory findings in a block reason.
 ADVISORY_HEADING = "Advisory (no action required):"
@@ -60,6 +68,12 @@ UNKNOWN_SESSION = "unknown"
 # The prefix of every diagnostic the hook writes to stderr.
 DIAGNOSTIC_PREFIX = "stop_hook:"
 
+# The environment variable that turns the hook off when it is SKIP_VALUE.
+SKIP_ENVIRONMENT_VARIABLE = "ROTS_LINT_SKIP"
+
+# The value of SKIP_ENVIRONMENT_VARIABLE that turns the hook off.
+SKIP_VALUE = "1"
+
 
 @dataclass
 class StopState:
@@ -71,6 +85,8 @@ class StopState:
     last_blocking_count: int = 0
     # Whether the advisory-only findings have been shown since the last clean stop.
     advisory_shown: bool = False
+    # Whether this session has been told that the base does not resolve.
+    base_message_shown: bool = False
 
 
 def _listed(findings: List[Finding], budget: int) -> Tuple[List[Finding], int]:
@@ -102,7 +118,8 @@ def _findings_text(blocking_findings: List[Finding], advisory_findings: List[Fin
 def decide_stop(findings: List[Finding], state: StopState) -> Tuple[Optional[dict], StopState]:
     """The hook's JSON output for a stop with findings (None for silence) and the state to remember.
 
-    No findings give None and a fresh state, which the caller deletes rather than saves.
+    No findings give None and a fresh state, which the caller deletes rather than saves unless
+    it must remember base_message_shown.
     """
     blocking_findings = blocking(findings)
     advisory_findings = [finding for finding in findings if finding.severity is Severity.ADVISORY]
@@ -142,6 +159,7 @@ def _load_state(state_path: Path) -> StopState:
             blocked_stops=int(saved["blocked_stops"]),
             last_blocking_count=int(saved["last_blocking_count"]),
             advisory_shown=bool(saved["advisory_shown"]),
+            base_message_shown=bool(saved.get("base_message_shown", False)),
         )
     except (OSError, ValueError, TypeError, KeyError):
         return StopState()
@@ -193,11 +211,15 @@ def _hook_output(payload: dict) -> Optional[dict]:
     git_dir = _git_path(cwd, "--absolute-git-dir")
     if repo_root is None or git_dir is None:
         return None
-    base = default_base(repo_root)
-    if base is None:
-        return {"systemMessage": UNRESOLVABLE_BASE_MESSAGE}
     state_path = git_dir / STATE_FOLDER / state_file_name(str(payload.get("session_id") or ""))
     state = _load_state(state_path)
+    base = default_base(repo_root)
+    if base is None:
+        if state.base_message_shown:
+            return None
+        state.base_message_shown = True
+        _save_state(state_path, state)
+        return {"systemMessage": UNRESOLVABLE_BASE_MESSAGE}
     if payload.get("stop_hook_active") is not True:
         # A fresh stop, not one the hook caused, starts a new count.
         state.blocked_stops = 0
@@ -205,7 +227,8 @@ def _hook_output(payload: dict) -> Optional[dict]:
     with contextlib.redirect_stdout(sys.stderr):
         findings = run_fast_tier(repo_root, base, False)
     output, new_state = decide_stop(findings, state)
-    if findings:
+    new_state.base_message_shown = state.base_message_shown
+    if findings or new_state.base_message_shown:
         _save_state(state_path, new_state)
     else:
         _delete_state(state_path)
@@ -216,8 +239,10 @@ def main() -> int:
     """Reads the Stop payload from stdin, prints the hook's one-line JSON output or nothing, and returns 0.
 
     Anything that goes wrong is written to stderr and lets the agent stop: a broken linter must
-    never trap an agent.
+    never trap an agent. With SKIP_ENVIRONMENT_VARIABLE set to SKIP_VALUE it does nothing.
     """
+    if os.environ.get(SKIP_ENVIRONMENT_VARIABLE) == SKIP_VALUE:
+        return 0
     try:
         payload = _read_payload()
         if payload is None:
