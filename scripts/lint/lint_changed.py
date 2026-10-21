@@ -43,6 +43,13 @@ REVIEWING_SECTION = 14
 # The style-reference section the formatter-failed advisory cites.
 FORMATTING_SECTION = 1
 
+# What clang-format's error says when .clang-format sets an option it does not know.
+UNKNOWN_FORMATTER_KEY = "unknown key"
+
+# What a formatter-failed advisory adds when the error is an unknown key: .clang-format uses
+# options from clang-format 18.
+FORMATTER_VERSION_HINT = "(needs clang-format 18 or later)"
+
 # What --deep reports when the deep tier is not installed.
 DEEP_TIER_MISSING_MESSAGE = "the clang-tidy deep tier is not installed in this checkout, so --deep checked nothing more"
 
@@ -75,23 +82,29 @@ def _first_changed_line(changed: ChangedLines) -> Tuple[str, int]:
     return first_path, min(changed[first_path])
 
 
-def _tool_failure(changed: ChangedLines, rule: str, section: int, tool: str, error: Exception) -> List[Finding]:
-    """One advisory on the first changed line saying tool failed, with the error's first line; the whole error goes to stderr.
+def _tool_failure(
+    changed: ChangedLines, rule: str, section: int, tool: str, error: Exception, hint: str = ""
+) -> List[Finding]:
+    """One advisory on the first changed line saying tool failed, with the error's first line and any hint.
 
-    A tool that breaks, such as clang-format rejecting .clang-format, must never block a commit
-    or an agent's stop, so its failure is reported rather than raised. No changes give no finding.
+    The whole error goes to stderr. A tool that breaks, such as clang-format rejecting
+    .clang-format, must never block a commit or an agent's stop, so its failure is reported
+    rather than raised. No changes give no finding.
     """
     print(f"lint_changed: {tool} failed: {error}", file=sys.stderr)
     if not changed:
         return []
     path, line = _first_changed_line(changed)
     first_error_line = str(error).splitlines()[0] if str(error) else type(error).__name__
+    message = f"{tool} failed, so it checked nothing: {first_error_line}"
+    if hint:
+        message += f" {hint}"
     return [
         Finding(
             path=path,
             line=line,
             rule=rule,
-            message=f"{tool} failed, so it checked nothing: {first_error_line}",
+            message=message,
             guide_section=guide_section(section),
             severity=Severity.ADVISORY,
         )
@@ -147,7 +160,8 @@ def fast_tier_findings(repo_root: Path, base: Optional[str], staged: bool, chang
     try:
         findings.extend(format_findings(repo_root, base, staged, changed))
     except (RuntimeError, OSError) as error:
-        findings.extend(_tool_failure(changed, "formatter-failed", FORMATTING_SECTION, "clang-format", error))
+        hint = FORMATTER_VERSION_HINT if UNKNOWN_FORMATTER_KEY in str(error) else ""
+        findings.extend(_tool_failure(changed, "formatter-failed", FORMATTING_SECTION, "clang-format", error, hint))
     return findings
 
 

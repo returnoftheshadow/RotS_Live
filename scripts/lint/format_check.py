@@ -10,11 +10,12 @@ is a changed line becomes one finding quoting the formatted text.
 from __future__ import annotations
 
 import difflib
+import os
 import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from scripts.lint.changed_lines import HUNK_HEADER, NEW_FILE_HEADER, NEW_PATH_PREFIX, ChangedLines
 from scripts.lint.findings import Finding, Severity, guide_section
@@ -28,6 +29,9 @@ FORMAT_RULE = "format"
 # Where Homebrew's LLVM keeps clang-format on a Mac, used when PATH has none.
 HOMEBREW_CLANG_FORMAT = Path("/opt/homebrew/opt/llvm/bin/clang-format")
 
+# Where Homebrew's LLVM keeps git-clang-format, run directly when git finds none on PATH.
+HOMEBREW_GIT_CLANG_FORMAT = Path("/opt/homebrew/opt/llvm/bin/git-clang-format")
+
 # The most formatted lines a finding quotes.
 MAX_QUOTED_LINES = 6
 
@@ -35,10 +39,15 @@ MAX_QUOTED_LINES = 6
 # hunks and each is reported on its own line.
 CONTEXT_LINES = 0
 
+# The git settings the formatter's diff is written with: CONTEXT_LINES, and core.quotePath off
+# so non-ASCII paths stay unquoted in the file headers. They go through the environment, not
+# `git -c`, so they also reach the git commands a directly run git-clang-format starts.
+FORMATTER_GIT_SETTINGS = (("diff.context", str(CONTEXT_LINES)), ("core.quotePath", "false"))
+
 # What a missing formatter reports, and how to install it.
 FORMATTER_MISSING_MESSAGE = (
     "git clang-format is not installed, so formatting was not checked; install clang-format 18 or later "
-    "(macOS: brew install llvm; Ubuntu: apt install clang-format)"
+    "(macOS: brew install clang-format; Linux: apt install clang-format)"
 )
 
 # What a hunk that only removes lines reports, since it has no formatted text to quote.
@@ -66,20 +75,42 @@ def formatter_binary() -> Optional[str]:
     return binary
 
 
-def formatter_command() -> Optional[List[str]]:
-    """The `git clang-format --binary <clang-format>` command prefix, with no context lines; None when either tool is missing.
+def _git_clang_format_installed() -> bool:
+    """Whether git finds a git-clang-format, which answers `git clang-format -h`."""
+    return subprocess.run(["git", "clang-format", "-h"], check=False, capture_output=True).returncode == 0
 
-    git clang-format is present when it answers `-h`; the binary comes from formatter_binary.
+
+def formatter_command() -> Optional[List[str]]:
+    """The `git clang-format --binary <clang-format>` command prefix; None when either tool is missing.
+
+    It is `git clang-format` when git finds one, else Homebrew LLVM's git-clang-format run
+    directly; the binary comes from formatter_binary. Run it with formatter_environment.
     """
-    help_process = subprocess.run(["git", "clang-format", "-h"], check=False, capture_output=True)
-    if help_process.returncode != 0:
+    if _git_clang_format_installed():
+        git_clang_format = ["git", "clang-format"]
+    elif HOMEBREW_GIT_CLANG_FORMAT.is_file():
+        git_clang_format = [str(HOMEBREW_GIT_CLANG_FORMAT)]
+    else:
         return None
     binary = formatter_binary()
     if binary is None:
         return None
-    # git clang-format writes its diff with git diff, which reads both settings from the command
-    # line; core.quotePath off keeps non-ASCII paths unquoted in the file headers.
-    return ["git", "-c", f"diff.context={CONTEXT_LINES}", "-c", "core.quotePath=false", "clang-format", "--binary", binary]
+    return [*git_clang_format, "--binary", binary]
+
+
+def formatter_environment() -> Dict[str, str]:
+    """This process's environment with FORMATTER_GIT_SETTINGS added after any git settings it already passes."""
+    environment = dict(os.environ)
+    try:
+        setting_count = int(environment.get("GIT_CONFIG_COUNT", "0"))
+    except ValueError:
+        setting_count = 0
+    for key, value in FORMATTER_GIT_SETTINGS:
+        environment[f"GIT_CONFIG_KEY_{setting_count}"] = key
+        environment[f"GIT_CONFIG_VALUE_{setting_count}"] = value
+        setting_count += 1
+    environment["GIT_CONFIG_COUNT"] = str(setting_count)
+    return environment
 
 
 def _lf_lines(text: str) -> List[str]:
@@ -201,7 +232,9 @@ def _formatter_diff(repo_root: Path, command: List[str], base: Optional[str], st
     diffs = list(whole_file_diffs)
     if git_paths:
         # Bytes, not text mode, so CRLF line endings reach the parser as they are.
-        process = subprocess.run([*git_command, "--", *git_paths], cwd=repo_root, check=False, capture_output=True)
+        process = subprocess.run(
+            [*git_command, "--", *git_paths], cwd=repo_root, env=formatter_environment(), check=False, capture_output=True
+        )
         diff_text = process.stdout.decode("utf-8", errors="replace")
         # git clang-format exits 1 when it has a diff to show, so only an exit without one is a failure.
         if process.returncode != 0 and "diff --git " not in diff_text:

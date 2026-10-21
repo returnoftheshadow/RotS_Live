@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import tempfile
 import unittest
@@ -25,11 +26,22 @@ UNBRACED_IF_SOURCE = "int compute(int value)\n{\n    if (value > 0) return value
 # BASE_SOURCE with a correctly formatted line added on line 3.
 FORMATTED_EDIT_SOURCE = "int compute(int value)\n{\n    int doubled = value * 2;\n    return doubled;\n}\n"
 
+# BASE_SOURCE with two unbraced ifs, on lines 3 and 6, close enough that diff context would
+# join their rewrites into one hunk.
+TWO_REWRITES_SOURCE = (
+    "int compute(int value)\n{\n    if (value > 0) return value;\n    int doubled = value * 2;\n"
+    "    int tripled = value * 3;\n    if (doubled > tripled) return doubled;\n    return tripled;\n}\n"
+)
+
 # A source path git quotes in diff headers unless core.quotePath is off.
 NON_ASCII_PATH = "src/na\u00efve.cpp"
 
 # Whether git clang-format can run here; the git-backed tests need it.
 FORMATTER_AVAILABLE = format_check.formatter_command() is not None
+
+# Whether Homebrew LLVM's git-clang-format and a clang-format are both here, so the fallback
+# that runs git-clang-format directly can be tested for real.
+HOMEBREW_FALLBACK_AVAILABLE = format_check.HOMEBREW_GIT_CLANG_FORMAT.is_file() and format_check.formatter_binary() is not None
 
 
 def make_formatted_repository(repo_root: Path) -> None:
@@ -63,6 +75,15 @@ class FormatFindingsTest(unittest.TestCase):
             write_file(repo_root, "src/compute.cpp", UNBRACED_IF_SOURCE)
             findings = format_check.format_findings(repo_root, "HEAD", False, {"src/compute.cpp": {5}})
         self.assertEqual(findings, [])
+
+    def test_nearby_rewrites_are_separate_findings(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            repo_root = Path(folder)
+            make_formatted_repository(repo_root)
+            write_file(repo_root, "src/compute.cpp", TWO_REWRITES_SOURCE)
+            changed = working_tree_changes(repo_root, "HEAD")
+            findings = format_check.format_findings(repo_root, "HEAD", False, changed)
+        self.assertEqual([finding.line for finding in findings], [3, 6])
 
     def test_a_crlf_file_edit_gives_no_line_ending_finding(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
@@ -125,6 +146,83 @@ class FormatterMissingTest(unittest.TestCase):
     def test_no_changes_need_no_formatter(self) -> None:
         with mock.patch.object(format_check, "formatter_command", return_value=None):
             self.assertEqual(format_check.format_findings(Path("."), "HEAD", False, {}), [])
+
+
+class FormatterCommandTest(unittest.TestCase):
+    def test_git_clang_format_is_preferred_when_git_finds_it(self) -> None:
+        with mock.patch.object(format_check, "_git_clang_format_installed", return_value=True), mock.patch.object(
+            format_check, "formatter_binary", return_value="/usr/bin/clang-format"
+        ):
+            command = format_check.formatter_command()
+        self.assertEqual(command, ["git", "clang-format", "--binary", "/usr/bin/clang-format"])
+
+    def test_homebrew_git_clang_format_runs_directly_when_git_cannot_find_one(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            homebrew_script = Path(folder) / "git-clang-format"
+            homebrew_script.write_text("", encoding="utf-8")
+            with mock.patch.object(format_check, "_git_clang_format_installed", return_value=False), mock.patch.object(
+                format_check, "HOMEBREW_GIT_CLANG_FORMAT", homebrew_script
+            ), mock.patch.object(format_check, "formatter_binary", return_value="/usr/bin/clang-format"):
+                command = format_check.formatter_command()
+        self.assertEqual(command, [str(homebrew_script), "--binary", "/usr/bin/clang-format"])
+
+    def test_no_git_clang_format_anywhere_is_missing(self) -> None:
+        with mock.patch.object(format_check, "_git_clang_format_installed", return_value=False), mock.patch.object(
+            format_check, "HOMEBREW_GIT_CLANG_FORMAT", Path("/nonexistent/git-clang-format")
+        ):
+            self.assertIsNone(format_check.formatter_command())
+
+    def test_the_missing_hint_names_each_platforms_package(self) -> None:
+        self.assertIn("brew install clang-format", format_check.FORMATTER_MISSING_MESSAGE)
+        self.assertIn("apt install clang-format", format_check.FORMATTER_MISSING_MESSAGE)
+
+    def test_the_git_settings_follow_any_the_environment_already_passes(self) -> None:
+        inherited = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "user.name", "GIT_CONFIG_VALUE_0": "Tester"}
+        with mock.patch.dict(os.environ, inherited):
+            environment = format_check.formatter_environment()
+        self.assertEqual(environment["GIT_CONFIG_COUNT"], "3")
+        self.assertEqual((environment["GIT_CONFIG_KEY_0"], environment["GIT_CONFIG_VALUE_0"]), ("user.name", "Tester"))
+        self.assertEqual((environment["GIT_CONFIG_KEY_1"], environment["GIT_CONFIG_VALUE_1"]), ("diff.context", "0"))
+        self.assertEqual((environment["GIT_CONFIG_KEY_2"], environment["GIT_CONFIG_VALUE_2"]), ("core.quotePath", "false"))
+
+
+@unittest.skipUnless(HOMEBREW_FALLBACK_AVAILABLE, "Homebrew LLVM's git-clang-format is not installed")
+class HomebrewFallbackTest(unittest.TestCase):
+    def setUp(self) -> None:
+        fallback = mock.patch.object(format_check, "_git_clang_format_installed", return_value=False)
+        fallback.start()
+        self.addCleanup(fallback.stop)
+
+    def test_the_fallback_reports_an_unbraced_if(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            repo_root = Path(folder)
+            make_formatted_repository(repo_root)
+            write_file(repo_root, "src/compute.cpp", UNBRACED_IF_SOURCE)
+            changed = working_tree_changes(repo_root, "HEAD")
+            findings = format_check.format_findings(repo_root, "HEAD", False, changed)
+        self.assertEqual([(finding.path, finding.line, finding.rule) for finding in findings], [("src/compute.cpp", 3, "format")])
+        self.assertIn("if (value > 0) {", findings[0].message)
+
+    def test_the_fallback_keeps_nearby_rewrites_separate(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            repo_root = Path(folder)
+            make_formatted_repository(repo_root)
+            write_file(repo_root, "src/compute.cpp", TWO_REWRITES_SOURCE)
+            changed = working_tree_changes(repo_root, "HEAD")
+            findings = format_check.format_findings(repo_root, "HEAD", False, changed)
+        self.assertEqual([finding.line for finding in findings], [3, 6])
+
+    def test_the_fallback_keeps_a_non_ascii_path_unquoted(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            repo_root = Path(folder)
+            make_formatted_repository(repo_root)
+            write_file(repo_root, NON_ASCII_PATH, BASE_SOURCE)
+            run_git(repo_root, "add", "--all")
+            run_git(repo_root, "commit", "--quiet", "-m", "non-ascii name")
+            write_file(repo_root, NON_ASCII_PATH, UNBRACED_IF_SOURCE)
+            changed = working_tree_changes(repo_root, "HEAD")
+            findings = format_check.format_findings(repo_root, "HEAD", False, changed)
+        self.assertEqual([(finding.path, finding.line, finding.rule) for finding in findings], [(NON_ASCII_PATH, 3, "format")])
 
 
 class ParseFormatDiffTest(unittest.TestCase):

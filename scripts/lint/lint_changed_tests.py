@@ -29,6 +29,10 @@ LINTER_ROOT = Path(__file__).resolve().parents[2]
 # A formatter configuration clang-format rejects, standing in for a broken or too-new .clang-format.
 BROKEN_CLANG_FORMAT = "BasedOnStyle: Bogus\n"
 
+# A formatter configuration with a key clang-format does not know, as an older clang-format
+# reads a newer .clang-format.
+UNKNOWN_KEY_CLANG_FORMAT = "BasedOnStyle: WebKit\nOptionFromTheFuture: true\n"
+
 # A correctly formatted edit that calls a banned function on line 4.
 BANNED_CALL_SOURCE = (
     "int compute(int value)\n{\n    char text[16];\n    sprintf(text, \"%d\", value);\n    return value;\n}\n"
@@ -126,6 +130,19 @@ class CommandLineTest(unittest.TestCase):
         self.assertIn("[advisory] formatter-failed:", failing_run.stdout)
         self.assertNotIn("[blocking]", failing_run.stdout)
         self.assertIn("Bogus", failing_run.stderr)
+        self.assertNotIn(lint_changed.FORMATTER_VERSION_HINT, failing_run.stdout)
+
+    def test_an_unknown_formatter_key_names_the_version_needed(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            repo_root = Path(folder)
+            make_formatted_repository(repo_root)
+            write_file(repo_root, ".clang-format", UNKNOWN_KEY_CLANG_FORMAT)
+            write_file(repo_root, "src/compute.cpp", FORMATTED_EDIT_SOURCE)
+            failing_run = run_cli(repo_root, "--base", "HEAD")
+        self.assertEqual(failing_run.returncode, 0, failing_run.stdout + failing_run.stderr)
+        advisory_lines = [line for line in failing_run.stdout.splitlines() if "[advisory] formatter-failed:" in line]
+        self.assertEqual(len(advisory_lines), 1, failing_run.stdout)
+        self.assertIn("(needs clang-format 18 or later)", advisory_lines[0])
 
     def test_other_checks_still_block_when_the_formatter_fails(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
