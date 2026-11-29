@@ -304,6 +304,9 @@ struct MSSP_t {
     std::string_view value; // Its value, as text.
 };
 
+// protocol_t::room_sight_sent before the connection's player has been sent a room.
+constexpr int MSDP_ROOM_SIGHT_UNSENT = -1;
+
 // The protocol state of one connection: what was negotiated, what the client is and its MSDP
 // variables. ProtocolCreate makes it and ProtocolDestroy frees it.
 struct protocol_t {
@@ -322,6 +325,9 @@ struct protocol_t {
     support_t xterm_256_support;
     int screen_width; // The client's window width in characters from NAWS; 0 until it is sent.
     int screen_height; // The client's window height in lines from NAWS; 0 until it is sent.
+    // What the player could see of its room when the server last sent the room, as
+    // msdp_room_refresh() (act_move.h) summarises it, to resend the room when that changes.
+    int room_sight_sent = MSDP_ROOM_SIGHT_UNSENT;
     // The start of a telnet command or MXP line tag that ended a read, put before the next read.
     std::array<char, PENDING_INPUT_CAPACITY> pending_input;
     // The subnegotiation collected so far, kept across reads until its IAC SE.

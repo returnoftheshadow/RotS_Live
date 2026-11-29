@@ -767,8 +767,33 @@ void set_msdp_room_identity(const descriptor_data* desc, const char_data& ch, bo
     MSDPSetNumber(desc, eMSDP_ROOM_VNUM, room.number);
 }
 
+// What ch can see of the room it stands in, given whether it sees the room and the exits the
+// protocols show it there, as one number that changes exactly when the room ch would be sent
+// does: one bit for seeing the room and, for each direction, one bit for a shown exit and one for
+// a room ch can tell it leads to. It is never MSDP_ROOM_SIGHT_UNSENT.
+int msdp_room_sight(const char_data& ch, bool sees_room, const room_exit_view& seen_exits)
+{
+    int sight = 0;
+    if (sees_room) {
+        sight |= 1;
+    }
+
+    for (int direction = 0; direction < NUM_OF_DIRS; ++direction) {
+        const room_exit& exit = seen_exits[direction];
+        const int exit_bits_shift = 1 + 2 * direction;
+        if (exit.to_room) {
+            sight |= 1 << exit_bits_shift;
+        }
+        if (sees_destination(ch, exit)) {
+            sight |= 1 << (exit_bits_shift + 1);
+        }
+    }
+
+    return sight;
+}
+
 // Sends desc, the protocol-capable connection of ch, a player standing in a room of the world,
-// what ch can see of that room, as msdp_room_update() describes.
+// what ch can see of that room, as msdp_room_update() describes, and records that sight on desc.
 void send_msdp_room(const descriptor_data* desc, const char_data& ch)
 {
     const bool sees_room = can_see_room(ch);
@@ -776,6 +801,8 @@ void send_msdp_room(const descriptor_data* desc, const char_data& ch)
 
     const room_exit_view room_view = room_exits(ch.in_room);
     const room_exit_view seen_exits = exits_seen_by(ch, room_view, exit_view_purpose::protocol);
+    desc->pProtocol->room_sight_sent = msdp_room_sight(ch, sees_room, seen_exits);
+
     const std::string exit_letters = msdp_exit_letters(seen_exits);
     std::string exits_value;
     if (PRF_FLAGGED(&ch, PRF_LEGACY_EXITS)) {
@@ -827,11 +854,14 @@ void msdp_room_update(const char_data* ch)
 void msdp_room_refresh(const descriptor_data* desc, const char_data& ch)
 {
     const bool sees_room = can_see_room(ch);
-    const bool sent_unseen
-        = desc->pProtocol->variables.number(eMSDP_ROOM_VNUM) == MSDP_UNSEEN_ROOM_VNUM;
-    if (sees_room == sent_unseen) {
-        send_msdp_room(desc, ch);
-        return;
+    const int sight_sent = desc->pProtocol->room_sight_sent;
+    if (sight_sent != MSDP_ROOM_SIGHT_UNSENT) {
+        const room_exit_view room_view = room_exits(ch.in_room);
+        const room_exit_view seen_exits = exits_seen_by(ch, room_view, exit_view_purpose::protocol);
+        if (msdp_room_sight(ch, sees_room, seen_exits) != sight_sent) {
+            send_msdp_room(desc, ch);
+            return;
+        }
     }
 
     set_msdp_room_identity(desc, ch, sees_room);

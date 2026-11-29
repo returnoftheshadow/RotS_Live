@@ -23,9 +23,11 @@ constexpr int MSDP_UNSEEN_ROOM_VNUM = -1;
 void msdp_room_update(const char_data* ch);
 
 // For the periodic MSDP update of desc, the protocol-capable connection playing ch, a player
-// standing in a room of the world: when whether ch can see its room differs from the room last
-// sent on desc, sends the room again as msdp_room_update() does; otherwise stores its ROOM_NAME
-// and ROOM_VNUM again, which sends nothing while they are unchanged.
+// standing in a room of the world: when what ch can see of its room differs from the room last
+// sent on desc (whether it sees the room, which exits are shown, which of their rooms it can
+// tell), sends the room again as msdp_room_update() does. Otherwise, and before any room has been
+// sent, it stores ROOM_NAME and ROOM_VNUM again, which sends nothing while they are unchanged.
+// It allocates nothing unless it sends.
 void msdp_room_refresh(const descriptor_data* desc, const char_data& ch);
 
 #endif /* ACT_MOVE_H */

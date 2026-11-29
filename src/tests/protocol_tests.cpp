@@ -2798,6 +2798,78 @@ TEST_F(MsdpRoomUpdateTest, MsdpUpdateResendsTheWholeRoomOnceThePlayerCanSeeAgain
     EXPECT_EQ(m_context.read_output(), expected_room_frames(mortal_hall_exits_table()));
 }
 
+TEST_F(MsdpRoomUpdateTest, FallingAsleepClearsTheExitsAndWhichRoomItIs)
+{
+    msdp_room_update(&m_context.character);
+    m_context.read_output();
+    m_context.character.specials.position = POSITION_SLEEPING;
+
+    msdp_room_update(&m_context.character);
+
+    EXPECT_EQ(m_context.read_output(),
+        expected_msdp_pair("ROOM_EXITS", "") + expected_unseen_room_frames(msdp_table_value("")));
+}
+
+TEST_F(MsdpRoomUpdateTest, MsdpUpdateResendsTheRoomOnceThePlayerFallsAsleepInTheDark)
+{
+    descriptor_list = &m_context.descriptor;
+    ScopedExitTestRooms::make_dark(ScopedExitTestRooms::HALL);
+    msdp_room_update(&m_context.character);
+    m_context.read_output();
+    m_context.character.specials.position = POSITION_SLEEPING;
+
+    msdp_update();
+
+    // ROOM_NAME and ROOM_VNUM already say the room is unseen, so only the exits change.
+    EXPECT_EQ(m_context.read_output(),
+        expected_msdp_pair("ROOM_EXITS", "")
+            + expected_msdp_table_pair("ROOM", unseen_room_table(msdp_table_value(""))));
+}
+
+TEST_F(MsdpRoomUpdateTest, MsdpUpdateResendsTheRoomOnceThePlayerWakesInTheDark)
+{
+    descriptor_list = &m_context.descriptor;
+    ScopedExitTestRooms::make_dark(ScopedExitTestRooms::HALL);
+    m_context.character.specials.position = POSITION_SLEEPING;
+    msdp_room_update(&m_context.character);
+    m_context.read_output();
+    m_context.character.specials.position = POSITION_STANDING;
+
+    msdp_update();
+
+    EXPECT_EQ(m_context.read_output(),
+        expected_msdp_array_pair("ROOM_EXITS", { "n", "e", "u", "d" })
+            + expected_msdp_table_pair("ROOM", unseen_room_table(mortal_hall_exits_table())));
+}
+
+TEST_F(MsdpRoomUpdateTest, MsdpUpdateResendsTheRoomOnceThePlayerGoesBlindInTheDark)
+{
+    descriptor_list = &m_context.descriptor;
+    ScopedExitTestRooms::make_dark(ScopedExitTestRooms::HALL);
+    msdp_room_update(&m_context.character);
+    m_context.read_output();
+    SET_BIT(m_context.character.specials.affected_by, AFF_BLIND);
+
+    msdp_update();
+
+    // The exit letters do not change, so ROOM_EXITS is not sent again.
+    EXPECT_EQ(m_context.read_output(),
+        expected_msdp_table_pair("ROOM", unseen_room_table(mortal_hall_exits_without_rooms())));
+}
+
+TEST_F(MsdpRoomUpdateTest, MsdpUpdateResendsTheRoomOnceARoomAnExitLeadsToGoesDark)
+{
+    descriptor_list = &m_context.descriptor;
+    msdp_room_update(&m_context.character);
+    m_context.read_output();
+    ScopedExitTestRooms::make_dark(ScopedExitTestRooms::destination(NORTH));
+
+    msdp_update();
+
+    EXPECT_EQ(m_context.read_output(),
+        expected_msdp_table_pair("ROOM", hall_room_table(mortal_hall_exits_table(NORTH))));
+}
+
 TEST_F(MsdpRoomUpdateTest, AnExitToRealRoomZeroIsSent)
 {
     for (int direction = NORTH; direction <= DOWN; ++direction) {
@@ -4914,6 +4986,7 @@ TEST(ProtocolLayout, ProtocolHasNoPaddingBetweenFields)
         + sizeof(protocol_t::write_oob) + sizeof(protocol_t::pending_input_length)
         + sizeof(protocol_t::subnegotiation_input_length) + sizeof(protocol_t::xterm_256_support)
         + sizeof(protocol_t::screen_width) + sizeof(protocol_t::screen_height)
+        + sizeof(protocol_t::room_sight_sent)
         + sizeof(protocol_t::option_states) + sizeof(protocol_t::in_subnegotiation)
         + sizeof(protocol_t::negotiated) + sizeof(protocol_t::renegotiate)
         + sizeof(protocol_t::needs_mxp_version) + sizeof(protocol_t::mxp_blocked)
