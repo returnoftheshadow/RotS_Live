@@ -275,6 +275,9 @@ set(ROTS_TEST_SOURCES
     tests/protocol_output_tests.cpp
     tests/protocol_allocation_tests.cpp
     tests/real_time_tick_schedule_tests.cpp
+    net/tests/rots_net_tests.cpp
+    tests/scripted_socket.cpp
+    tests/comm_socket_io_tests.cpp
     tests/harness_affect_hours_schedule_tests.cpp
     tests/harness_advance_hours_request_tests.cpp
     tests/harness_request_dispatch_tests.cpp
@@ -315,13 +318,18 @@ set(ROTS_TEST_SOURCES
     tests/rotstool_fixtures_write_tests.cpp
 )
 
+# The socket layer, its own project in net/ so it also builds on its own on any platform. Inside
+# the server it is built with the server's 32-bit settings, like everything it links into.
+add_subdirectory(net)
+target_link_libraries(rots_net PUBLIC rots_codegen)
+
 # The server's code, compiled once for every program built from it.
 add_library(rots_server_objects OBJECT ${ROTS_SERVER_SOURCES})
 target_compile_options(rots_server_objects PRIVATE
     -w
     -g
 )
-target_link_libraries(rots_server_objects PUBLIC rots_codegen)
+target_link_libraries(rots_server_objects PUBLIC rots_codegen RotS::net)
 
 # The live server is built from these objects and must not contain the integration harness's
 # code, which lives under harness/.
@@ -415,17 +423,9 @@ set_target_properties(ageland_harness PROPERTIES
 )
 
 if(BUILD_TESTING)
-    # Built from source with the server's settings, so GoogleTest and the tests agree on -m32 and
-    # char signedness; a system GoogleTest on a 64-bit host is 64-bit. To build offline, set
-    # FETCHCONTENT_SOURCE_DIR_GOOGLETEST to an unpacked copy of this release.
-    include(FetchContent)
-    FetchContent_Declare(googletest
-        URL https://github.com/google/googletest/releases/download/v1.17.0/googletest-1.17.0.tar.gz
-        URL_HASH SHA256=65fab701d9829d38cb77c14acdc431d2108bfdbf8979e40eb8ae567edf10b27c
-    )
-    set(BUILD_GMOCK OFF CACHE BOOL "" FORCE)
-    set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
-    FetchContent_MakeAvailable(googletest)
+    # Built with the server's settings, so GoogleTest and the tests agree on -m32 and char
+    # signedness; a system GoogleTest on a 64-bit host is 64-bit.
+    include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/RotsGoogleTest.cmake")
     target_link_libraries(gtest PRIVATE rots_codegen)
     target_link_libraries(gtest_main PRIVATE rots_codegen)
     # GoogleTest turns on its own warnings; its sources are not ours to fix, so keep test
@@ -458,11 +458,24 @@ if(BUILD_TESTING)
             -Werror=unused-result
         )
     endif()
-    target_link_libraries(ageland_tests PRIVATE rots_codegen GTest::gtest crypt Threads::Threads)
-    # Routes both number() overloads through the seeded test RNG in tests/test_random_utils.cpp.
+    # rots_net has no test-only code, so the tests link the same library the server does; its
+    # reads and writes still reach the scripted sockets through the --wrap options below.
+    target_link_libraries(ageland_tests PRIVATE
+        RotS::net
+        RotS::net_test_support
+        rots_codegen
+        GTest::gtest
+        crypt
+        Threads::Threads
+    )
+    # Routes both number() overloads through the seeded test RNG in tests/test_random_utils.cpp,
+    # and rots_net's socket reads and writes through the scripted sockets in
+    # tests/scripted_socket.cpp.
     target_link_options(ageland_tests PRIVATE
         -Wl,--wrap=_Z6numberv
         -Wl,--wrap=_Z6numberii
+        -Wl,--wrap=_ZN8rots_net11read_socketEiPvj
+        -Wl,--wrap=_ZN8rots_net12write_socketEiPKvj
     )
     set_target_properties(ageland_tests PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${ROTS_BIN_DIR}"

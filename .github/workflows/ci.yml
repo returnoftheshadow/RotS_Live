@@ -88,3 +88,29 @@ jobs:
         run: >-
           docker run --rm --user "$(id -u):$(id -g)" --volume "$PWD:/rots" --workdir /rots
           rots-dev:ci make test
+
+  rots-net:
+    name: rots_net on ${{ matrix.os }}
+    # The socket layer builds on its own (src/net/CMakeLists.txt), natively and 64-bit, so its
+    # Linux, macOS and Windows code is compiled and tested without the rest of the server.
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Configure rots_net
+        run: cmake -S src/net -B build-net -DCMAKE_BUILD_TYPE=Debug
+
+      - name: Build rots_net and its tests
+        run: cmake --build build-net --config Debug
+
+      - name: Run rots_net tests
+        run: ctest --test-dir build-net -C Debug --output-on-failure
