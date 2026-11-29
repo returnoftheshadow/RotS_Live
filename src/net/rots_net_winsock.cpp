@@ -56,12 +56,14 @@ void set_nonblocking(SocketType socket_handle)
 
 ssize_type read_socket(SocketType socket_handle, void* out_buffer, size_t length)
 {
-    return ::recv(socket_handle, static_cast<char*>(out_buffer), winsock_length(length), 0);
+    const int request_length = winsock_length(length);
+    return ::recv(socket_handle, static_cast<char*>(out_buffer), request_length, 0);
 }
 
 ssize_type write_socket(SocketType socket_handle, const void* buffer, size_t length)
 {
-    return ::send(socket_handle, static_cast<const char*>(buffer), winsock_length(length), 0);
+    const int request_length = winsock_length(length);
+    return ::send(socket_handle, static_cast<const char*>(buffer), request_length, 0);
 }
 
 int last_error()

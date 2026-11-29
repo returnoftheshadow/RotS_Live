@@ -5,19 +5,20 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <cstdint>
 #include <cstring>
 #include <string>
-
-#if defined(PREDEF_PLATFORM_POSIX)
-#include <netinet/in.h>
-#include <netinet/tcp.h>
-#include <sys/socket.h>
-#endif
 
 namespace {
 
 using socket_test_support::DELIVERY_WAIT;
 using socket_test_support::LoopbackConnection;
+
+// 127.0.0.1 in network byte order, as resolve_host_name takes it.
+uint32_t loopback_address()
+{
+    return htonl(INADDR_LOOPBACK);
+}
 
 // Reads one int-valued socket option; -1 when it cannot be read.
 int read_int_option(SocketType socket_handle, int level, int option_name)
@@ -67,7 +68,7 @@ TEST(RotsNet, StartupSucceedsAgainWhileTheSocketLibraryIsInUse)
     EXPECT_TRUE(connection.is_open());
 }
 
-TEST(RotsNet, BytesWrittenAtOneEndAreReadAtTheOther)
+TEST(RotsNet, BytesWrittenAtTheClientAreReadAtTheAcceptedEnd)
 {
     LoopbackConnection connection;
     ASSERT_TRUE(connection.is_open());
@@ -206,8 +207,9 @@ TEST(RotsNet, ResolveHostNameNamesTheLoopbackAddress)
 {
     char host_name[256];
     std::memset(host_name, 'x', sizeof(host_name));
+    const uint32_t address = loopback_address();
 
-    ASSERT_TRUE(rots_net::resolve_host_name(htonl(INADDR_LOOPBACK), host_name, sizeof(host_name)));
+    ASSERT_TRUE(rots_net::resolve_host_name(address, host_name, sizeof(host_name)));
 
     const void* terminator = std::memchr(host_name, '\0', sizeof(host_name));
     ASSERT_NE(terminator, nullptr);
@@ -217,22 +219,24 @@ TEST(RotsNet, ResolveHostNameNamesTheLoopbackAddress)
 TEST(RotsNet, ResolveHostNameFailsWithoutAUsableBuffer)
 {
     char host_name[1] = { 'x' };
+    const uint32_t address = loopback_address();
 
-    EXPECT_FALSE(rots_net::resolve_host_name(htonl(INADDR_LOOPBACK), host_name, 0));
-    EXPECT_FALSE(rots_net::resolve_host_name(htonl(INADDR_LOOPBACK), nullptr, 16));
+    EXPECT_FALSE(rots_net::resolve_host_name(address, host_name, 0));
+    EXPECT_FALSE(rots_net::resolve_host_name(address, nullptr, 16));
     EXPECT_EQ(host_name[0], 'x');
 }
 
 TEST(RotsNet, ResolveHostNameFailsWhenTheNameLeavesNoRoomForItsTerminator)
 {
     char full_name[256];
-    ASSERT_TRUE(rots_net::resolve_host_name(htonl(INADDR_LOOPBACK), full_name, sizeof(full_name)));
+    const uint32_t address = loopback_address();
+    ASSERT_TRUE(rots_net::resolve_host_name(address, full_name, sizeof(full_name)));
     const size_t name_length = std::strlen(full_name);
     ASSERT_GT(name_length, 0u);
 
     // Room for every character of the name, but not the null after it.
     std::string short_buffer(name_length, 'x');
-    EXPECT_FALSE(rots_net::resolve_host_name(htonl(INADDR_LOOPBACK), short_buffer.data(), short_buffer.size()));
+    EXPECT_FALSE(rots_net::resolve_host_name(address, short_buffer.data(), short_buffer.size()));
 }
 
 } // namespace

@@ -28,7 +28,7 @@ public:
     SocketType handle() const;
 
     // Queue what later reads see, in order. Each read returns bytes from at most one queue_input()
-    // call, as many as fit, and leaves the rest for the next read. An end-of-file step makes its
+    // call, as many as fit, and leaves the rest for the next read; empty `bytes` queues nothing. An end-of-file step makes its
     // read return 0, and a failure step fails it with "connection reset". Once the queue is
     // empty, reads fail with "would block".
     void queue_input(std::string_view bytes);
@@ -41,7 +41,8 @@ public:
     void queue_write_would_block();
     void queue_write_failure();
 
-    // Limits each successful write to at most `max_bytes` bytes, as a full send buffer would.
+    // Limits each successful write to at most `max_bytes` bytes, as a full send buffer would; 0
+    // removes the limit.
     void limit_write_size(size_t max_bytes);
 
     // While `full` is true, every write fails with "would block", as a socket whose send buffer is

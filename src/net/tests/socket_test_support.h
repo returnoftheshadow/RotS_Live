@@ -28,9 +28,8 @@ SocketType connect_loopback_client(uint16_t port);
 // handle select() cannot wait on: INVALID_SOCKET_HANDLE, or on POSIX one at FD_SETSIZE or above.
 bool wait_for_readable(SocketType socket_handle, std::chrono::milliseconds timeout);
 
-// Sets the error rots_net::last_error() reports next to one the platform uses for: a
-// nonblocking socket with nothing to do, a call a signal interrupted, and a peer that reset the
-// connection.
+// Make rots_net::last_error() report the platform's code for, in turn: a nonblocking socket
+// with nothing to do, a call a signal interrupted, and a peer that reset the connection.
 void set_would_block_error();
 void set_interrupted_error();
 void set_connection_reset_error();

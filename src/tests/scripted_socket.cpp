@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstring>
 #include <map>
+#include <string_view>
 #include <type_traits>
 
 namespace socket_test_support {
@@ -167,7 +168,7 @@ namespace {
 
     // Fails the test for a read or write on a scripted handle whose socket is destroyed, then
     // returns -1 with a connection-reset error, as a socket would.
-    rots_net::ssize_type fail_on_stale_handle(SocketType socket_handle, const char* operation)
+    rots_net::ssize_type fail_on_stale_handle(SocketType socket_handle, std::string_view operation)
     {
         ADD_FAILURE() << "The server tried to " << operation << " scripted socket "
                       << static_cast<long long>(socket_handle) << " after it was destroyed.";
