@@ -1,4 +1,4 @@
-#include "../rots_net.h"
+#include "rots_net.h"
 
 #include "socket_test_support.h"
 

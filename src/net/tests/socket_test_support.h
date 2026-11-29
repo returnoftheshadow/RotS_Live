@@ -3,7 +3,7 @@
 // Real TCP sockets on the loopback interface for tests, built only from calls POSIX and Winsock
 // share, plus setters for the socket error rots_net::last_error() reports.
 
-#include "../rots_net.h"
+#include "rots_net.h"
 
 #include <chrono>
 #include <cstdint>

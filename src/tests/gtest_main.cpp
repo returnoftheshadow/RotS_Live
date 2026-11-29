@@ -1,4 +1,4 @@
-#include "../rots_net.h"
+#include "rots_net.h"
 #include "../structs.h"
 #include <gtest/gtest.h>
 #include <cstdio>

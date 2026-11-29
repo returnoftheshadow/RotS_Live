@@ -1,6 +1,6 @@
 #include "../comm.h"
 #include "../protocol.h"
-#include "../rots_net.h"
+#include "rots_net.h"
 #include "../structs.h"
 
 #include "scripted_socket.h"

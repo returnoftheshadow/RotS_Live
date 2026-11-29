@@ -1,6 +1,6 @@
 #include "../comm.h"
 #include "../db.h"
-#include "../rots_net.h"
+#include "rots_net.h"
 #include "../structs.h"
 
 #include "scoped_socket.h"

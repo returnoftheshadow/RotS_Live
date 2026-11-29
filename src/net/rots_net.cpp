@@ -1,5 +1,5 @@
-// The rots_net functions every platform implements the same way. platdef.h, through rots_net.h,
-// includes each platform's socket headers. Each platform's own functions are in
+// The rots_net functions every platform implements the same way. rots_platform.h, through
+// rots_net.h, includes each platform's socket headers. Each platform's own functions are in
 // rots_net_posix.cpp or rots_net_winsock.cpp, whichever the build selects.
 
 #include "rots_net.h"

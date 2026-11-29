@@ -8,7 +8,7 @@
 // functions every platform shares; rots_net_posix.cpp (Linux and Apple) and rots_net_winsock.cpp
 // implement the rest, and the build compiles exactly one of the two.
 
-#include "platdef.h"
+#include "rots_platform.h"
 
 #include <cstddef>
 #include <cstdint>
