@@ -42,9 +42,10 @@ constexpr bool is_valid_socket(SocketType socket_handle)
     return socket_handle != INVALID_SOCKET_HANDLE;
 }
 
-// Prepares the process for socket calls; call once before the first one. Returns false, with
-// last_error() set, when Windows refuses to start Winsock. Always true on POSIX.
-bool startup();
+// Prepares the process for socket calls; call once before the first one. Returns 0 on success,
+// or the error code when Windows refuses to start Winsock: last_error() cannot report that
+// failure, because Winsock is not running. Always 0 on POSIX.
+[[nodiscard]] int startup();
 
 // Releases what startup() acquired; call once for each successful startup(), after the last
 // socket call. Does nothing on POSIX.

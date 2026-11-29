@@ -15,9 +15,9 @@
 
 namespace rots_net {
 
-bool startup()
+int startup()
 {
-    return true;
+    return 0;
 }
 
 void shutdown()

@@ -3,6 +3,7 @@
 #include "../rots_net.h"
 #include "../structs.h"
 
+#include "scoped_socket.h"
 #include "socket_test_support.h"
 
 #include <gtest/gtest.h>
@@ -30,6 +31,7 @@ extern ban_list_element* ban_list;
 namespace {
 
 using socket_test_support::DELIVERY_WAIT;
+using socket_test_support::ScopedSocket;
 
 std::vector<char*> build_argv(std::vector<std::string>* storage)
 {
@@ -429,76 +431,67 @@ TEST_F(RandomSeedTest, SeedsAndLogsAFreshSeedWhenNoneIsRequested)
 TEST_F(AcceptPathTest, DirectConnectionsReceiveGreetingWithoutWaitingForInput)
 {
     uint16_t port = 0;
-    const SocketType listener = socket_test_support::open_loopback_listener(port);
-    ASSERT_TRUE(rots_net::is_valid_socket(listener));
-    const SocketType client = socket_test_support::connect_loopback_client(port);
-    ASSERT_TRUE(rots_net::is_valid_socket(client));
+    const ScopedSocket listener(socket_test_support::open_loopback_listener(port));
+    ASSERT_TRUE(listener.is_valid());
+    const ScopedSocket client(socket_test_support::connect_loopback_client(port));
+    ASSERT_TRUE(client.is_valid());
 
     has_proxy = 0;
-    ASSERT_EQ(pnew_descriptor(listener), 1);
+    ASSERT_EQ(pnew_descriptor(listener.get()), 1);
 
-    const std::string initial_output = read_client_data(client);
+    const std::string initial_output = read_client_data(client.get());
     EXPECT_NE(initial_output.find("RETURN OF THE SHADOW"), std::string::npos);
     EXPECT_NE(initial_output.find("Account email:"), std::string::npos);
-
-    rots_net::close_socket(client);
-    rots_net::close_socket(listener);
 }
 
 TEST_F(AcceptPathTest, ProxyConnectionsWaitForCompleteSplitHeaderBeforeSendingGreeting)
 {
     uint16_t port = 0;
-    const SocketType listener = socket_test_support::open_loopback_listener(port);
-    ASSERT_TRUE(rots_net::is_valid_socket(listener));
-    const SocketType client = socket_test_support::connect_loopback_client(port);
-    ASSERT_TRUE(rots_net::is_valid_socket(client));
+    const ScopedSocket listener(socket_test_support::open_loopback_listener(port));
+    ASSERT_TRUE(listener.is_valid());
+    const ScopedSocket client(socket_test_support::connect_loopback_client(port));
+    ASSERT_TRUE(client.is_valid());
 
     has_proxy = 1;
-    ASSERT_EQ(pnew_descriptor(listener), 1);
+    ASSERT_EQ(pnew_descriptor(listener.get()), 1);
 
     const uint32_t proxy_header = htonl(INADDR_LOOPBACK);
     const unsigned char* header_bytes = reinterpret_cast<const unsigned char*>(&proxy_header);
-    ASSERT_EQ(rots_net::write_socket(client, header_bytes, 2), 2);
+    ASSERT_EQ(rots_net::write_socket(client.get(), header_bytes, 2), 2);
     wait_for_game_side_data(descriptor_list);
     ASSERT_EQ(process_input(descriptor_list), 0);
-    expect_no_client_data_yet(client);
-    ASSERT_EQ(rots_net::write_socket(client, header_bytes + 2, 2), 2);
+    expect_no_client_data_yet(client.get());
+    ASSERT_EQ(rots_net::write_socket(client.get(), header_bytes + 2, 2), 2);
     wait_for_game_side_data(descriptor_list);
     ASSERT_EQ(process_input(descriptor_list), 0);
 
-    const std::string initial_output = read_client_data(client);
+    const std::string initial_output = read_client_data(client.get());
     EXPECT_NE(initial_output.find("RETURN OF THE SHADOW"), std::string::npos);
     EXPECT_NE(initial_output.find("Account email:"), std::string::npos);
-
-    rots_net::close_socket(client);
-    rots_net::close_socket(listener);
 }
 
 TEST_F(AcceptPathTest, ProxyConnectionsWaitForHeaderBeforeSendingGreeting)
 {
     uint16_t port = 0;
-    const SocketType listener = socket_test_support::open_loopback_listener(port);
-    ASSERT_TRUE(rots_net::is_valid_socket(listener));
-    const SocketType client = socket_test_support::connect_loopback_client(port);
-    ASSERT_TRUE(rots_net::is_valid_socket(client));
+    const ScopedSocket listener(socket_test_support::open_loopback_listener(port));
+    ASSERT_TRUE(listener.is_valid());
+    const ScopedSocket client(socket_test_support::connect_loopback_client(port));
+    ASSERT_TRUE(client.is_valid());
 
     has_proxy = 1;
-    ASSERT_EQ(pnew_descriptor(listener), 1);
+    ASSERT_EQ(pnew_descriptor(listener.get()), 1);
 
-    expect_no_client_data_yet(client);
+    expect_no_client_data_yet(client.get());
 
     const uint32_t proxy_header = htonl(INADDR_LOOPBACK);
-    ASSERT_EQ(rots_net::write_socket(client, &proxy_header, sizeof(proxy_header)),
+    ASSERT_EQ(rots_net::write_socket(client.get(), &proxy_header, sizeof(proxy_header)),
         static_cast<rots_net::ssize_type>(sizeof(proxy_header)));
     wait_for_game_side_data(descriptor_list);
     ASSERT_EQ(process_input(descriptor_list), 0);
 
-    const std::string initial_output = read_client_data(client);
+    const std::string initial_output = read_client_data(client.get());
     EXPECT_NE(initial_output.find("RETURN OF THE SHADOW"), std::string::npos);
     EXPECT_NE(initial_output.find("Account email:"), std::string::npos);
-
-    rots_net::close_socket(client);
-    rots_net::close_socket(listener);
 }
 
 TEST_F(AcceptPathTest, ProxyConnectionsRejectBannedHostsBeforeGreeting)
@@ -510,43 +503,40 @@ TEST_F(AcceptPathTest, ProxyConnectionsRejectBannedHostsBeforeGreeting)
     ban_list = &banned;
 
     uint16_t port = 0;
-    const SocketType listener = socket_test_support::open_loopback_listener(port);
-    ASSERT_TRUE(rots_net::is_valid_socket(listener));
-    const SocketType client = socket_test_support::connect_loopback_client(port);
-    ASSERT_TRUE(rots_net::is_valid_socket(client));
+    const ScopedSocket listener(socket_test_support::open_loopback_listener(port));
+    ASSERT_TRUE(listener.is_valid());
+    const ScopedSocket client(socket_test_support::connect_loopback_client(port));
+    ASSERT_TRUE(client.is_valid());
 
     has_proxy = 1;
-    ASSERT_EQ(pnew_descriptor(listener), 1);
+    ASSERT_EQ(pnew_descriptor(listener.get()), 1);
 
     const uint32_t proxy_header = htonl(INADDR_LOOPBACK);
-    ASSERT_EQ(rots_net::write_socket(client, &proxy_header, sizeof(proxy_header)),
+    ASSERT_EQ(rots_net::write_socket(client.get(), &proxy_header, sizeof(proxy_header)),
         static_cast<rots_net::ssize_type>(sizeof(proxy_header)));
     wait_for_game_side_data(descriptor_list);
     EXPECT_EQ(process_input(descriptor_list), -1);
-    expect_no_client_data_yet(client);
-
-    rots_net::close_socket(client);
-    rots_net::close_socket(listener);
+    expect_no_client_data_yet(client.get());
 }
 
 TEST_F(AcceptPathTest, ProxyConnectionsGreetWhenTheHeaderArrivesLate)
 {
     uint16_t port = 0;
-    const SocketType listener = socket_test_support::open_loopback_listener(port);
-    ASSERT_TRUE(rots_net::is_valid_socket(listener));
-    const SocketType client = socket_test_support::connect_loopback_client(port);
-    ASSERT_TRUE(rots_net::is_valid_socket(client));
+    const ScopedSocket listener(socket_test_support::open_loopback_listener(port));
+    ASSERT_TRUE(listener.is_valid());
+    const ScopedSocket client(socket_test_support::connect_loopback_client(port));
+    ASSERT_TRUE(client.is_valid());
 
     has_proxy = 1;
-    ASSERT_EQ(pnew_descriptor(listener), 1);
+    ASSERT_EQ(pnew_descriptor(listener.get()), 1);
 
     // The header reaches the game side only after the test has started waiting for it, which is
     // what a slow loopback delivery looks like to the game.
     const uint32_t proxy_header = htonl(INADDR_LOOPBACK);
     rots_net::ssize_type header_bytes_sent = -1;
-    std::thread late_sender([client, proxy_header, &header_bytes_sent]() -> void {
+    std::thread late_sender([client_handle = client.get(), proxy_header, &header_bytes_sent]() -> void {
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        header_bytes_sent = rots_net::write_socket(client, &proxy_header, sizeof(proxy_header));
+        header_bytes_sent = rots_net::write_socket(client_handle, &proxy_header, sizeof(proxy_header));
     });
     wait_for_game_side_data(descriptor_list);
     const int input_result = process_input(descriptor_list);
@@ -554,12 +544,9 @@ TEST_F(AcceptPathTest, ProxyConnectionsGreetWhenTheHeaderArrivesLate)
     ASSERT_EQ(header_bytes_sent, static_cast<rots_net::ssize_type>(sizeof(proxy_header)));
     ASSERT_EQ(input_result, 0);
 
-    const std::string initial_output = read_client_data(client);
+    const std::string initial_output = read_client_data(client.get());
     EXPECT_NE(initial_output.find("RETURN OF THE SHADOW"), std::string::npos);
     EXPECT_NE(initial_output.find("Account email:"), std::string::npos);
-
-    rots_net::close_socket(client);
-    rots_net::close_socket(listener);
 }
 
 } // namespace

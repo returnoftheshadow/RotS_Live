@@ -60,7 +60,7 @@ TEST(RotsNet, HandleZeroIsAValidSocket)
 TEST(RotsNet, StartupSucceedsAgainWhileTheSocketLibraryIsInUse)
 {
     // The test main has already started the library once.
-    ASSERT_TRUE(rots_net::startup());
+    ASSERT_EQ(rots_net::startup(), 0);
     rots_net::shutdown();
 
     LoopbackConnection connection;
@@ -221,6 +221,18 @@ TEST(RotsNet, ResolveHostNameFailsWithoutAUsableBuffer)
     EXPECT_FALSE(rots_net::resolve_host_name(htonl(INADDR_LOOPBACK), host_name, 0));
     EXPECT_FALSE(rots_net::resolve_host_name(htonl(INADDR_LOOPBACK), nullptr, 16));
     EXPECT_EQ(host_name[0], 'x');
+}
+
+TEST(RotsNet, ResolveHostNameFailsWhenTheNameLeavesNoRoomForItsTerminator)
+{
+    char full_name[256];
+    ASSERT_TRUE(rots_net::resolve_host_name(htonl(INADDR_LOOPBACK), full_name, sizeof(full_name)));
+    const size_t name_length = std::strlen(full_name);
+    ASSERT_GT(name_length, 0u);
+
+    // Room for every character of the name, but not the null after it.
+    std::string short_buffer(name_length, 'x');
+    EXPECT_FALSE(rots_net::resolve_host_name(htonl(INADDR_LOOPBACK), short_buffer.data(), short_buffer.size()));
 }
 
 } // namespace

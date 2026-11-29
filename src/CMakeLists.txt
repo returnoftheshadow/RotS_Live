@@ -277,6 +277,7 @@ set(ROTS_TEST_SOURCES
     tests/real_time_tick_schedule_tests.cpp
     tests/rots_net_tests.cpp
     tests/socket_test_support.cpp
+    tests/scoped_socket.cpp
     tests/scripted_socket.cpp
     tests/comm_socket_io_tests.cpp
     tests/harness_affect_hours_schedule_tests.cpp
@@ -330,9 +331,11 @@ add_library(rots_net STATIC
     rots_net.cpp
     ${ROTS_NET_PLATFORM_SOURCE}
 )
+# New code, so unlike the legacy server objects it keeps its warnings.
 target_compile_options(rots_net PRIVATE
-    -w
     -g
+    -Wall
+    -Wextra
 )
 target_link_libraries(rots_net PUBLIC rots_codegen $<$<PLATFORM_ID:Windows>:ws2_32>)
 

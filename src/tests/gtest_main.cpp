@@ -33,8 +33,9 @@ int main(int argc, char* argv[])
     // suite happens to run first.
     world.create_bulk(1024);
     // Tests open real sockets, which Windows allows only after the socket library has started.
-    if (!rots_net::startup()) {
-        std::fprintf(stderr, "Could not start the socket library: error %d\n", rots_net::last_error());
+    const int socket_startup_error = rots_net::startup();
+    if (socket_startup_error != 0) {
+        std::fprintf(stderr, "Could not start the socket library: error %d\n", socket_startup_error);
         return 1;
     }
     const int test_result = RUN_ALL_TESTS();

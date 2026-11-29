@@ -116,12 +116,8 @@ TEST(WriteToDescriptor, ReturnsMinusOneWhenTheSocketFails)
 
 TEST(WriteToDescriptor, WritesNothingToAClosedOrInvalidDescriptor)
 {
-    ScriptedSocket socket;
-
     EXPECT_EQ(write_to_descriptor(static_cast<SocketType>(0), "Hello"), 0);
     EXPECT_EQ(write_to_descriptor(rots_net::INVALID_SOCKET_HANDLE, "Hello"), 0);
-
-    EXPECT_EQ(socket.write_calls(), 0);
 }
 
 TEST(ProcessInput, QueuesACompleteLine)

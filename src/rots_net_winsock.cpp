@@ -26,16 +26,12 @@ namespace {
 
 } // namespace
 
-bool startup()
+int startup()
 {
     WSADATA winsock_data;
-    const int startup_result = WSAStartup(MAKEWORD(2, 2), &winsock_data);
-    if (startup_result != 0) {
-        // WSAStartup reports its error as the return value; WSAGetLastError needs Winsock.
-        WSASetLastError(startup_result);
-        return false;
-    }
-    return true;
+    // WSAStartup returns its error code; WSAGetLastError and WSASetLastError both need Winsock
+    // to have started, so the code goes straight back to the caller.
+    return WSAStartup(MAKEWORD(2, 2), &winsock_data);
 }
 
 void shutdown()

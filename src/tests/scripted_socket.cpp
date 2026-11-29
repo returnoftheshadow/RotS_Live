@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstring>
 #include <map>
+#include <type_traits>
 
 namespace socket_test_support {
 
@@ -181,9 +182,11 @@ namespace {
 // The test binary links with --wrap for both functions (src/CMakeLists.txt): every call to
 // rots_net::read_socket or rots_net::write_socket from another object file arrives here, and
 // __real_ names the original. The names are the functions' mangled names for the 32-bit build,
-// where size_t is unsigned int; a build where it is not stops here.
-static_assert(sizeof(size_t) == sizeof(unsigned int),
+// where size_t is unsigned int (mangled j) and SocketType is int (mangled i); a build where either
+// differs stops here.
+static_assert(std::is_same_v<size_t, unsigned int>,
     "the --wrap names in src/CMakeLists.txt mangle size_t as unsigned int");
+static_assert(std::is_same_v<SocketType, int>, "the --wrap names in src/CMakeLists.txt mangle SocketType as int");
 extern "C" rots_net::ssize_type __real__ZN8rots_net11read_socketEiPvj(
     SocketType socket_handle, void* out_buffer, size_t length);
 extern "C" rots_net::ssize_type __real__ZN8rots_net12write_socketEiPKvj(

@@ -24,7 +24,8 @@ SocketType open_loopback_listener(uint16_t& out_port);
 SocketType connect_loopback_client(uint16_t port);
 
 // Waits up to `timeout` for `socket_handle` to have bytes to read, or for its peer to close.
-// Returns false when the time runs out first.
+// Returns false when the time runs out first, and also, after reporting a test failure, for a
+// handle select() cannot wait on: INVALID_SOCKET_HANDLE, or on POSIX one at FD_SETSIZE or above.
 bool wait_for_readable(SocketType socket_handle, std::chrono::milliseconds timeout);
 
 // Sets the error rots_net::last_error() reports next to one the platform uses for: a

@@ -1,7 +1,7 @@
 # Plain-make build of the ageland server, for hosts without CMake and for
 # scripts/rots-docker.sh. The CMake build driven by the root Makefile is the primary one.
-# SOURCES must list the same files as ROTS_SERVER_SOURCES in CMakeLists.txt, plus main.cpp; the
-# order is the link order.
+# SOURCES must list the same files as ROTS_SERVER_SOURCES and the rots_net library's POSIX sources
+# in CMakeLists.txt, plus main.cpp; the order is the link order.
 
 MAKEFLAGS += --no-builtin-rules
 .SUFFIXES:

@@ -66,6 +66,9 @@
 #define MAX_PLAYERS 255
 #define MAX_DESCRIPTORS_AVAILABLE 256
 
+// select() waits on every player connection and the listening socket in one fd_set.
+static_assert(MAX_PLAYERS + 1 <= FD_SETSIZE, "an fd_set cannot hold every connection and the listener");
+
 /* externs */
 extern int restrict;
 extern int mini_mud;
@@ -527,8 +530,9 @@ void run_the_game(GameRunSettings settings)
     log("Signal trapping.");
     signal_setup();
 
-    if (!rots_net::startup()) {
-        fprintf(stderr, "Could not start the socket library: error %d\n", rots_net::last_error());
+    const int socket_startup_error = rots_net::startup();
+    if (socket_startup_error != 0) {
+        fprintf(stderr, "Could not start the socket library: error %d\n", socket_startup_error);
         exit(1);
     }
 

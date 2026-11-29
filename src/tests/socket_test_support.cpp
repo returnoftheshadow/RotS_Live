@@ -79,6 +79,17 @@ SocketType connect_loopback_client(uint16_t port)
 
 bool wait_for_readable(SocketType socket_handle, std::chrono::milliseconds timeout)
 {
+    // FD_SET writes past the set for an invalid handle, or on POSIX one at FD_SETSIZE or above.
+    bool fits_in_set = rots_net::is_valid_socket(socket_handle);
+#if defined(PREDEF_PLATFORM_POSIX)
+    fits_in_set = fits_in_set && socket_handle < FD_SETSIZE;
+#endif
+    if (!fits_in_set) {
+        ADD_FAILURE() << "wait_for_readable() was given socket " << static_cast<long long>(socket_handle)
+                      << ", which select() cannot wait on.";
+        return false;
+    }
+
     fd_set readable_set;
     FD_ZERO(&readable_set);
     FD_SET(socket_handle, &readable_set);
