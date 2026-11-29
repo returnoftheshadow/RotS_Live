@@ -31,7 +31,7 @@ This variable displays the name of the room or location your character is
 currently in. Room names help you navigate the world, remember important
 places, and communicate your location to others. The name may also hint at the
 area's theme, danger level, or notable features. It is empty while you cannot
-see the room: when it is dark, or you are blind, asleep or writing a note.
+see the room: when it is dark, or you are blind or asleep.
 
 #
 ROOM_VNUM
@@ -42,7 +42,7 @@ specific locations and are especially useful for builders, developers, and
 advanced players using maps, triggers, or scripts. While not always needed for
 casual play, knowing the room VNUM can help with navigation, bug reporting, and
 quest tracking. It is -1 while you cannot see the room: when it is dark, or you
-are blind, asleep or writing a note.
+are blind or asleep.
 
 #
 ROOM
@@ -63,11 +63,15 @@ EXITS lists the same exits as the "Exits are:" line under the room's name,
 closed doors included. An exit into a room too dark for you to see is listed
 with an empty room number, where the EXITS command says "Too dark to tell".
 
-When you cannot see the room you are in, because it is dark or you are blind
-or writing a note, only EXITS is sent, so VNUM, NAME and TERRAIN are missing
-from the table. It holds the exits you would see if you could see, each with a
-room number only where you can see that room. Asleep, only EXITS is sent, and
-it is empty. Immortals are always sent every exit's room number.
+When you cannot see the room you are in, because it is dark or you are blind,
+only EXITS is sent, so VNUM, NAME and TERRAIN are missing from the table. It
+holds the exits you would see if you could see, each with a room number only
+where you can see that room. Asleep, only EXITS is sent, and it is empty.
+Immortals are always sent every exit's room number.
+
+While you write a note or mail, no room is sent: ROOM, ROOM_NAME, ROOM_VNUM
+and ROOM_EXITS keep the room you were in when you started. Once you finish,
+the room is sent again if it changed meanwhile.
 
 If an older script expects EXITS as a plain list of room numbers, type
 SET LEGACYEXITS ON. EXITS is then sent as a list such as [ 3001 3005 ], in

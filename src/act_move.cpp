@@ -848,11 +848,21 @@ void msdp_room_update(const char_data* ch)
         return;
     }
 
+    // A note's writer counts as unable to see, so its client would otherwise lose the room.
+    if (PLR_FLAGGED(ch, PLR_WRITING)) {
+        ch->desc->pProtocol->room_sight_sent = MSDP_ROOM_SIGHT_HELD;
+        return;
+    }
+
     send_msdp_room(ch->desc, *ch);
 }
 
 void msdp_room_refresh(const descriptor_data* desc, const char_data& ch)
 {
+    if (PLR_FLAGGED(&ch, PLR_WRITING)) {
+        return;
+    }
+
     const bool sees_room = can_see_room(ch);
     const int sight_sent = desc->pProtocol->room_sight_sent;
     if (sight_sent != MSDP_ROOM_SIGHT_UNSENT) {

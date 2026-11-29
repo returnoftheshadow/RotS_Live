@@ -306,6 +306,9 @@ struct MSSP_t {
 
 // protocol_t::room_sight_sent before the connection's player has been sent a room.
 constexpr int MSDP_ROOM_SIGHT_UNSENT = -1;
+// protocol_t::room_sight_sent once a room was held back while the player wrote, so the periodic
+// update sends the room when the writing ends.
+constexpr int MSDP_ROOM_SIGHT_HELD = -2;
 
 // The protocol state of one connection: what was negotiated, what the client is and its MSDP
 // variables. ProtocolCreate makes it and ProtocolDestroy frees it.

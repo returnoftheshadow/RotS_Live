@@ -2870,6 +2870,58 @@ TEST_F(MsdpRoomUpdateTest, MsdpUpdateResendsTheRoomOnceARoomAnExitLeadsToGoesDar
         expected_msdp_table_pair("ROOM", hall_room_table(mortal_hall_exits_table(NORTH))));
 }
 
+TEST_F(MsdpRoomUpdateTest, WhileThePlayerWritesANoteNoRoomIsSentAndTheClientKeepsItsRoom)
+{
+    descriptor_list = &m_context.descriptor;
+    msdp_room_update(&m_context.character);
+    m_context.read_output();
+    SET_BIT(PLR_FLAGS(&m_context.character), PLR_WRITING);
+
+    msdp_update();
+    msdp_room_update(&m_context.character);
+
+    EXPECT_EQ(m_context.read_output(), "");
+    const protocol_t& protocol = *m_context.descriptor.pProtocol;
+    EXPECT_EQ(protocol.variables.text(eMSDP_ROOM_NAME), HALL_NAME);
+    EXPECT_EQ(protocol.variables.number(eMSDP_ROOM_VNUM), ScopedExitTestRooms::HALL_VNUM);
+}
+
+TEST_F(MsdpRoomUpdateTest, FinishingANoteInTheSameRoomSendsNoRoom)
+{
+    descriptor_list = &m_context.descriptor;
+    msdp_room_update(&m_context.character);
+    m_context.read_output();
+    SET_BIT(PLR_FLAGS(&m_context.character), PLR_WRITING);
+    msdp_update();
+    REMOVE_BIT(PLR_FLAGS(&m_context.character), PLR_WRITING);
+
+    msdp_update();
+
+    EXPECT_EQ(m_context.read_output(), "");
+}
+
+TEST_F(MsdpRoomUpdateTest, ARoomHeldBackWhileThePlayerWroteIsSentOnceTheWritingEnds)
+{
+    descriptor_list = &m_context.descriptor;
+    msdp_room_update(&m_context.character);
+    m_context.read_output();
+    SET_BIT(PLR_FLAGS(&m_context.character), PLR_WRITING);
+    // A room with the hall's exits but another name, as a teleport into a like room would give;
+    // ScopedExitTestRooms restores the hall's own name when the test ends.
+    char other_name[] = "Exit Test Annex";
+    world[ScopedExitTestRooms::HALL].name = other_name;
+    msdp_room_update(&m_context.character);
+    EXPECT_EQ(m_context.read_output(), "");
+    REMOVE_BIT(PLR_FLAGS(&m_context.character), PLR_WRITING);
+
+    msdp_update();
+
+    // Only the changed values are sent: the exits and the room's number are the same.
+    EXPECT_EQ(m_context.read_output(),
+        expected_msdp_table_pair("ROOM", hall_room_table(mortal_hall_exits_table(), other_name))
+            + expected_msdp_pair("ROOM_NAME", other_name));
+}
+
 TEST_F(MsdpRoomUpdateTest, AnExitToRealRoomZeroIsSent)
 {
     for (int direction = NORTH; direction <= DOWN; ++direction) {
