@@ -1,16 +1,24 @@
 
 #pragma once
 
-#if defined(__linux__) || defined(unix) || defined(__unix) || defined(__unix__) || defined(__FreeBSD__) \
-    || defined(__APPLE__)
+// Exactly one of PREDEF_PLATFORM_LINUX, PREDEF_PLATFORM_APPLE and PREDEF_PLATFORM_WINDOWS is
+// defined. Linux and Apple are separate platforms that share the POSIX API, so both also define
+// PREDEF_PLATFORM_POSIX; code that needs only POSIX tests that instead of naming both.
+#if defined(__APPLE__) && defined(__MACH__)
+#define PREDEF_PLATFORM_APPLE
+#elif defined(__linux__) || defined(unix) || defined(__unix) || defined(__unix__) || defined(__FreeBSD__)
 #define PREDEF_PLATFORM_LINUX
-#endif
-
-#if defined(_WIN32)
+#elif defined(_WIN32)
 #define PREDEF_PLATFORM_WINDOWS
+#else
+#error "platdef.h does not recognise this platform"
 #endif
 
-#if defined PREDEF_PLATFORM_LINUX
+#if defined(PREDEF_PLATFORM_LINUX) || defined(PREDEF_PLATFORM_APPLE)
+#define PREDEF_PLATFORM_POSIX
+#endif
+
+#if defined PREDEF_PLATFORM_POSIX
 
 #include <netdb.h>
 #include <netinet/in.h>

@@ -4,14 +4,16 @@
 // The game's select() loop and the calls both platforms share (socket, bind, listen, accept,
 // select, setsockopt with a portable option, getpeername) are used directly; everything else
 // goes through this namespace. On POSIX each function makes the libc call of the same purpose,
-// with the argument checks and failure handling its comment states.
+// with the argument checks and failure handling its comment states. rots_net.cpp implements the
+// functions every platform shares; rots_net_posix.cpp (Linux and Apple) and rots_net_winsock.cpp
+// implement the rest, and the build compiles exactly one of the two.
 
 #include "platdef.h"
 
 #include <cstddef>
 #include <cstdint>
 
-#if !defined(PREDEF_PLATFORM_WINDOWS)
+#if defined(PREDEF_PLATFORM_POSIX)
 #include <sys/types.h>
 #endif
 

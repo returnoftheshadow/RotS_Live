@@ -8,7 +8,7 @@
 #include <cstring>
 #include <string>
 
-#if !defined(PREDEF_PLATFORM_WINDOWS)
+#if defined(PREDEF_PLATFORM_POSIX)
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <sys/socket.h>

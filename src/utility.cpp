@@ -22,7 +22,7 @@
 
 #include "platdef.h"
 
-#if defined PREDEF_PLATFORM_LINUX
+#if defined PREDEF_PLATFORM_POSIX
 #include <arpa/telnet.h>
 #endif
 

@@ -150,7 +150,6 @@ set(ROTS_SERVER_SOURCES
     ranger.cpp
     real_time_tick_schedule.cpp
     room_exits.cpp
-    rots_net.cpp
     save_benchmark.cpp
     savebench.cpp
     script.cpp
@@ -320,13 +319,30 @@ set(ROTS_TEST_SOURCES
     tests/rotstool_fixtures_write_tests.cpp
 )
 
+# The socket calls that differ between platforms (rots_net.h). rots_net.cpp holds what every
+# platform shares, and exactly one platform file is compiled: Linux and Apple share the POSIX one.
+if(WIN32)
+    set(ROTS_NET_PLATFORM_SOURCE rots_net_winsock.cpp)
+else()
+    set(ROTS_NET_PLATFORM_SOURCE rots_net_posix.cpp)
+endif()
+add_library(rots_net STATIC
+    rots_net.cpp
+    ${ROTS_NET_PLATFORM_SOURCE}
+)
+target_compile_options(rots_net PRIVATE
+    -w
+    -g
+)
+target_link_libraries(rots_net PUBLIC rots_codegen $<$<PLATFORM_ID:Windows>:ws2_32>)
+
 # The server's code, compiled once for every program built from it.
 add_library(rots_server_objects OBJECT ${ROTS_SERVER_SOURCES})
 target_compile_options(rots_server_objects PRIVATE
     -w
     -g
 )
-target_link_libraries(rots_server_objects PUBLIC rots_codegen)
+target_link_libraries(rots_server_objects PUBLIC rots_codegen rots_net)
 
 # The live server is built from these objects and must not contain the integration harness's
 # code, which lives under harness/.
@@ -463,7 +479,9 @@ if(BUILD_TESTING)
             -Werror=unused-result
         )
     endif()
-    target_link_libraries(ageland_tests PRIVATE rots_codegen GTest::gtest crypt Threads::Threads)
+    # rots_net has no test-only code, so the tests link the same library the server does; its
+    # reads and writes still reach the scripted sockets through the --wrap options below.
+    target_link_libraries(ageland_tests PRIVATE rots_net rots_codegen GTest::gtest crypt Threads::Threads)
     # Routes both number() overloads through the seeded test RNG in tests/test_random_utils.cpp,
     # and rots_net's socket reads and writes through the scripted sockets in
     # tests/scripted_socket.cpp.

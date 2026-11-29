@@ -104,6 +104,7 @@ SOURCES := \
     real_time_tick_schedule.cpp \
     room_exits.cpp \
     rots_net.cpp \
+    rots_net_posix.cpp \
     save_benchmark.cpp \
     savebench.cpp \
     script.cpp \
