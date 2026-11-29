@@ -1625,18 +1625,28 @@ void reshuffle(int* arr, int len)
  */
 int CAN_SEE(const struct char_data* sub)
 {
-    if ((sub)->in_room == NOWHERE)
-        return 0;
-    if (IS_AFFECTED((sub), AFF_BLIND) || PLR_FLAGGED(sub, PLR_WRITING))
-        return 0;
+    return can_see_in_room(*sub, sub->in_room);
+}
 
-    if (IS_SHADOW(sub))
-        return 1;
+bool can_see_in_room(const char_data& viewer, int real_room)
+{
+    if (real_room == NOWHERE) {
+        return false;
+    }
+    if (IS_AFFECTED(&viewer, AFF_BLIND) || PLR_FLAGGED(&viewer, PLR_WRITING)) {
+        return false;
+    }
+    if (IS_SHADOW(&viewer)) {
+        return true;
+    }
+    if (IS_LIGHT(real_room)) {
+        return true;
+    }
 
-    if (!IS_LIGHT((sub)->in_room) && (!IS_AFFECTED((sub), AFF_INFRARED) && !PRF_FLAGGED((sub), PRF_HOLYLIGHT) && !(OUTSIDE(sub) && IS_AFFECTED((sub), AFF_MOONVISION) && weather_info.moonlight)))
-        return 0;
-
-    return 1;
+    const bool outdoors = !IS_SET(world[real_room].room_flags, INDOORS);
+    const bool sees_by_moon
+        = outdoors && IS_AFFECTED(&viewer, AFF_MOONVISION) && weather_info.moonlight;
+    return IS_AFFECTED(&viewer, AFF_INFRARED) || PRF_FLAGGED(&viewer, PRF_HOLYLIGHT) || sees_by_moon;
 }
 
 /*

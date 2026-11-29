@@ -21,6 +21,7 @@
 #include <signal.h>
 #include <string.h>
 
+#include "act_move.h"
 #include "big_brother.h"
 #include "char_utils.h"
 #include "color.h"
@@ -753,8 +754,7 @@ void msdp_update()
         MSDPSetNumber(desc, eMSDP_HEALTH, GET_HIT(desc->character));
         MSDPSetNumber(desc, eMSDP_HEALTH_MAX, GET_MAX_HIT(desc->character));
 
-        MSDPSetString(desc, eMSDP_ROOM_NAME, world[desc->character->in_room].name);
-        MSDPSetNumber(desc, eMSDP_ROOM_VNUM, world[desc->character->in_room].number);
+        msdp_room_refresh(desc, *desc->character);
         MSDPSetNumber(desc, eMSDP_LEVEL, GET_LEVEL(desc->character));
         MSDPSetNumber(desc, eMSDP_MANA, GET_MANA(desc->character));
         MSDPSetNumber(desc, eMSDP_MANA_MAX, GET_MAX_MANA(desc->character));

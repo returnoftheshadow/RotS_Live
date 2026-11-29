@@ -1,3 +1,4 @@
+#include "../act_move.h"
 #include "../char_utils.h"
 #include "../game_time_text.h"
 #include "../interpre.h"
@@ -37,7 +38,6 @@ extern int average_mob_life;
 
 void clear_char(struct char_data* ch, int mode);
 void msdp_update();
-void msdp_room_update(const char_data* ch);
 void do_gen_tog(
     char_data* character, char* argument, waiting_type* wait_list, int command, int subcommand);
 void another_hour(int mode);
@@ -2512,6 +2512,12 @@ std::string hall_room_table(const std::string& exits_value, const std::string& s
         + msdp_table_entry("TERRAIN", sector_types[SECT_INSIDE]);
 }
 
+// The ROOM table a player who cannot see the hall is sent: EXITS alone, holding exits_value.
+std::string unseen_room_table(const std::string& exits_value)
+{
+    return msdp_table_entry("EXITS", exits_value);
+}
+
 // The vnum ScopedExitTestRooms gives the room its hall's exit in direction leads to.
 std::string destination_vnum(int direction)
 {
@@ -2543,18 +2549,38 @@ std::vector<std::string> mortal_hall_exit_vnums()
     return vnums;
 }
 
-// The EXITS table of the hall's exits a mortal sees.
-std::string mortal_hall_exits_table()
+// The direction mortal_hall_exits_table() is given when the player can tell every exit's room.
+constexpr int NO_UNKNOWN_DIRECTION = -1;
+
+// The EXITS table of the hall's exits a mortal sees, each with the vnum it leads to except the
+// direction unknown_direction, whose room the player cannot tell.
+std::string mortal_hall_exits_table(int unknown_direction = NO_UNKNOWN_DIRECTION)
 {
     std::string table;
     for (int direction : MORTAL_HALL_EXITS) {
-        table += msdp_table_entry(msdp_letter(direction), destination_vnum(direction));
+        std::string destination;
+        if (direction != unknown_direction) {
+            destination = destination_vnum(direction);
+        }
+        table += msdp_table_entry(msdp_letter(direction), destination);
+    }
+    return msdp_table_value(table);
+}
+
+// The EXITS table of the hall's exits a mortal sees when it can tell none of their rooms.
+std::string mortal_hall_exits_without_rooms()
+{
+    std::string table;
+    for (int direction : MORTAL_HALL_EXITS) {
+        table += msdp_table_entry(msdp_letter(direction), "");
     }
     return msdp_table_value(table);
 }
 
 // A player standing in ScopedExitTestRooms' hall whose connection reports the four room
-// variables.
+// variables. Its tests read the wire through ProtocolDescriptor's socket pair: the setters write
+// only through write_to_descriptor, which takes a socket, so no portable capture can see the
+// sent bytes.
 class MsdpRoomUpdateTest : public ::testing::Test {
 protected:
     void SetUp() override
@@ -2574,6 +2600,15 @@ protected:
         return expected_msdp_table_pair("ROOM", hall_room_table(exits_value, sent_name))
             + expected_msdp_pair("ROOM_NAME", sent_name)
             + expected_msdp_pair("ROOM_VNUM", std::to_string(ScopedExitTestRooms::HALL_VNUM));
+    }
+
+    // The frames that tell the client it cannot see the hall: the ROOM table with exits_value
+    // alone, then an empty ROOM_NAME and the unseen ROOM_VNUM.
+    static std::string expected_unseen_room_frames(const std::string& exits_value)
+    {
+        return expected_msdp_table_pair("ROOM", unseen_room_table(exits_value))
+            + expected_msdp_pair("ROOM_NAME", "")
+            + expected_msdp_pair("ROOM_VNUM", std::to_string(MSDP_UNSEEN_ROOM_VNUM));
     }
 
     // Empties descriptor_list for the test and restores it after.
@@ -2621,19 +2656,76 @@ TEST_F(MsdpRoomUpdateTest, AGodIsSentTheHiddenDoorsAndWindowsItSees)
             + expected_room_frames(msdp_table_value(exits_table)));
 }
 
-TEST_F(MsdpRoomUpdateTest, InTheDarkTheRoomNameAndNumberAreSentWithNoExits)
+// Fix pin: #611 made a room the player cannot see send its exits but not which room it is;
+// before it, the room's name and number were sent with no exits.
+TEST_F(MsdpRoomUpdateTest, InTheDarkTheExitsAreSentButNotWhichRoomItIs)
 {
-    room_data& hall = world[ScopedExitTestRooms::HALL];
-    hall.light = 0;
-    hall.room_flags = INDOORS | DARK;
+    ScopedExitTestRooms::make_dark(ScopedExitTestRooms::HALL);
 
     msdp_room_update(&m_context.character);
 
-    // ROOM_EXITS starts empty, so an empty list is no change and is not sent.
-    EXPECT_EQ(m_context.read_output(), expected_room_frames(msdp_table_value("")));
+    // ROOM_NAME starts empty, so an empty name is no change and is not sent.
+    EXPECT_EQ(m_context.read_output(),
+        expected_msdp_array_pair("ROOM_EXITS", { "n", "e", "u", "d" })
+            + expected_msdp_table_pair("ROOM", unseen_room_table(mortal_hall_exits_table()))
+            + expected_msdp_pair("ROOM_VNUM", std::to_string(MSDP_UNSEEN_ROOM_VNUM)));
 }
 
-TEST_F(MsdpRoomUpdateTest, GoingBlindEmptiesTheExitsAndLeavesTheNameAndNumberAsSent)
+TEST_F(MsdpRoomUpdateTest, InTheDarkAnExitIntoADarkRoomIsSentWithoutTheRoomItLeadsTo)
+{
+    ScopedExitTestRooms::make_dark(ScopedExitTestRooms::HALL);
+    ScopedExitTestRooms::make_dark(ScopedExitTestRooms::destination(NORTH));
+
+    msdp_room_update(&m_context.character);
+
+    EXPECT_EQ(m_context.read_output(),
+        expected_msdp_array_pair("ROOM_EXITS", { "n", "e", "u", "d" })
+            + expected_msdp_table_pair("ROOM", unseen_room_table(mortal_hall_exits_table(NORTH)))
+            + expected_msdp_pair("ROOM_VNUM", std::to_string(MSDP_UNSEEN_ROOM_VNUM)));
+}
+
+TEST_F(MsdpRoomUpdateTest, FromALitRoomAnExitIntoADarkRoomIsSentWithoutTheRoomItLeadsTo)
+{
+    ScopedExitTestRooms::make_dark(ScopedExitTestRooms::destination(NORTH));
+
+    msdp_room_update(&m_context.character);
+
+    EXPECT_EQ(m_context.read_output(),
+        expected_msdp_array_pair("ROOM_EXITS", { "n", "e", "u", "d" })
+            + expected_room_frames(mortal_hall_exits_table(NORTH)));
+}
+
+TEST_F(MsdpRoomUpdateTest, WithLegacyExitsAnExitIntoADarkRoomHasAnEmptyRoomNumber)
+{
+    SET_BIT(PRF_FLAGS(&m_context.character), PRF_LEGACY_EXITS);
+    ScopedExitTestRooms::make_dark(ScopedExitTestRooms::destination(NORTH));
+
+    msdp_room_update(&m_context.character);
+
+    std::vector<std::string> vnums = mortal_hall_exit_vnums();
+    vnums.front().clear();
+    EXPECT_EQ(m_context.read_output(),
+        expected_msdp_array_pair("ROOM_EXITS", { "n", "e", "u", "d" })
+            + expected_room_frames(msdp_array_value(vnums)));
+}
+
+TEST_F(MsdpRoomUpdateTest, AnImmortalInTheDarkIsToldEveryRoomItsExitsLeadTo)
+{
+    m_context.character.player.level = LEVEL_IMMORT;
+    ScopedExitTestRooms::make_dark(ScopedExitTestRooms::HALL);
+    ScopedExitTestRooms::make_dark(ScopedExitTestRooms::destination(NORTH));
+
+    msdp_room_update(&m_context.character);
+
+    EXPECT_EQ(m_context.read_output(),
+        expected_msdp_array_pair("ROOM_EXITS", { "n", "e", "u", "d" })
+            + expected_msdp_table_pair("ROOM", unseen_room_table(mortal_hall_exits_table()))
+            + expected_msdp_pair("ROOM_VNUM", std::to_string(MSDP_UNSEEN_ROOM_VNUM)));
+}
+
+// Fix pin: #611 made going blind clear the room's name and number and keep its exits without
+// their rooms; before it, the exits emptied and the name and number stayed.
+TEST_F(MsdpRoomUpdateTest, GoingBlindKeepsTheExitsWithoutTheirRoomsAndClearsWhichRoomItIs)
 {
     msdp_room_update(&m_context.character);
     m_context.read_output();
@@ -2641,18 +2733,69 @@ TEST_F(MsdpRoomUpdateTest, GoingBlindEmptiesTheExitsAndLeavesTheNameAndNumberAsS
 
     msdp_room_update(&m_context.character);
 
-    EXPECT_EQ(m_context.read_output(),
-        expected_msdp_pair("ROOM_EXITS", "")
-            + expected_msdp_table_pair("ROOM", hall_room_table(msdp_table_value(""))));
+    // The exit letters do not change, so ROOM_EXITS is not sent again.
+    EXPECT_EQ(m_context.read_output(), expected_unseen_room_frames(mortal_hall_exits_without_rooms()));
 }
 
-TEST_F(MsdpRoomUpdateTest, AsleepThePlayerIsSentNoExits)
+// Fix pin: #611 made a sleeper's room unnamed and unnumbered; before it, the name and number
+// were sent, and as now no exits.
+TEST_F(MsdpRoomUpdateTest, AsleepThePlayerIsSentNoExitsAndNotWhichRoomItIs)
 {
     m_context.character.specials.position = POSITION_SLEEPING;
 
     msdp_room_update(&m_context.character);
 
-    EXPECT_EQ(m_context.read_output(), expected_room_frames(msdp_table_value("")));
+    EXPECT_EQ(m_context.read_output(),
+        expected_msdp_table_pair("ROOM", unseen_room_table(msdp_table_value("")))
+            + expected_msdp_pair("ROOM_VNUM", std::to_string(MSDP_UNSEEN_ROOM_VNUM)));
+}
+
+TEST_F(MsdpRoomUpdateTest, MsdpUpdateStoresTheRoomsNameAndNumber)
+{
+    descriptor_list = &m_context.descriptor;
+
+    msdp_update();
+
+    const protocol_t& protocol = *m_context.descriptor.pProtocol;
+    EXPECT_EQ(protocol.variables.text(eMSDP_ROOM_NAME), HALL_NAME);
+    EXPECT_EQ(protocol.variables.number(eMSDP_ROOM_VNUM), ScopedExitTestRooms::HALL_VNUM);
+}
+
+TEST_F(MsdpRoomUpdateTest, MsdpUpdateSendsNoRoomWhileWhatThePlayerSeesIsUnchanged)
+{
+    descriptor_list = &m_context.descriptor;
+    msdp_room_update(&m_context.character);
+    m_context.read_output();
+
+    msdp_update();
+
+    EXPECT_EQ(m_context.read_output(), "");
+}
+
+TEST_F(MsdpRoomUpdateTest, MsdpUpdateResendsTheWholeRoomOnceTheRoomGoesDark)
+{
+    descriptor_list = &m_context.descriptor;
+    msdp_room_update(&m_context.character);
+    m_context.read_output();
+    ScopedExitTestRooms::make_dark(ScopedExitTestRooms::HALL);
+
+    msdp_update();
+
+    // The exit letters do not change, so ROOM_EXITS is not sent again.
+    EXPECT_EQ(m_context.read_output(), expected_unseen_room_frames(mortal_hall_exits_table()));
+}
+
+TEST_F(MsdpRoomUpdateTest, MsdpUpdateResendsTheWholeRoomOnceThePlayerCanSeeAgain)
+{
+    descriptor_list = &m_context.descriptor;
+    SET_BIT(m_context.character.specials.affected_by, AFF_BLIND);
+    msdp_room_update(&m_context.character);
+    m_context.read_output();
+    REMOVE_BIT(m_context.character.specials.affected_by, AFF_BLIND);
+
+    msdp_update();
+
+    EXPECT_EQ(m_context.read_output(), expected_room_frames(mortal_hall_exits_table()));
 }
 
 TEST_F(MsdpRoomUpdateTest, AnExitToRealRoomZeroIsSent)

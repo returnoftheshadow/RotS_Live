@@ -139,9 +139,10 @@ ROOM_FRAME_START = bytes([MSDP_VAR]) + ROOM_VARIABLE.encode("ascii") + bytes([MS
 ROOM_ARENA_CORRIDOR = 1134
 
 # ROOM's EXITS from ROOM_ARENA_CENTRE: each direction letter with the vnum it leads to, in the
-# server's direction order (n, e, s, w), which the legacy list keeps.
+# server's direction order (n, e, s, w), which the legacy list keeps. The north exit leads to the
+# Dark Cell, which a human mage cannot see into, so it has no vnum.
 ARENA_CENTRE_EXITS = {
-    "n": str(world.ROOM_DARK_CELL),
+    "n": "",
     "e": str(world.ROOM_ARENA_EAST),
     "s": str(ROOM_ARENA_CORRIDOR),
     "w": str(world.ROOM_ARENA_WEST),
@@ -601,7 +602,10 @@ def test_an_msdp_client_hides_the_password_and_gets_its_room_vnum_in_game(server
 
 @pytest.mark.characters(MAGE)
 def test_an_msdp_client_gets_its_rooms_exits_as_directions_with_room_numbers(server) -> None:
-    """Pins ROOM's EXITS as a table of each exit's direction letter to the vnum it leads to."""
+    """Fix pin (#611): ROOM's EXITS gives each exit's letter the vnum of a room the mage can see.
+
+    #611 made an exit into a room too dark to see carry an empty vnum; before it, every exit's did.
+    """
     mage = server.login(MAGE.name, client=MSDP_CLIENT)
     reply = mage.command(MSDP_ON_COMMAND)
     assert MSDP_ON_REPLY in reply.text, reply.text
@@ -613,7 +617,10 @@ def test_an_msdp_client_gets_its_rooms_exits_as_directions_with_room_numbers(ser
 
 @pytest.mark.characters(MAGE)
 def test_legacy_exits_sends_the_rooms_exits_as_a_list_of_room_numbers(server) -> None:
-    """Pins ROOM's EXITS under set legacyexits on: the vnums alone, in ROOM_EXITS' order."""
+    """Pins ROOM's EXITS under set legacyexits on: the vnums alone, in ROOM_EXITS' order.
+
+    A room the mage cannot see into is an empty entry, keeping the list in step with ROOM_EXITS.
+    """
     mage = server.login(MAGE.name, client=MSDP_CLIENT)
     reply = mage.command(MSDP_ON_COMMAND)
     assert MSDP_ON_REPLY in reply.text, reply.text
