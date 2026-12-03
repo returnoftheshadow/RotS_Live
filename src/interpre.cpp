@@ -4474,11 +4474,13 @@ void nanny(struct descriptor_data* d, char* arg)
                   "If you wish to create a custom class, enter 'o'. Otherwise,\r\n"
                   "we invite you to choose amongst the following standard\r\n"
                   "classes:\r\n"
-                  "\r\n"
-                  "  Mys[T]ic     [R]anger     [W]arrior     [M]age\r\n"
-                  "  Co[N]jurer   W[I]zard     [H]ealer      [S]washbuckler\r\n"
-                  "  [B]arbarian  [A]dventurer\r\n"
-                  "\r\n"
+                  "\r\n",
+            d);
+        {
+            const std::string class_menu = standard_class_menu();
+            SEND_TO_Q(class_menu.c_str(), d);
+        }
+        SEND_TO_Q("\r\n"
                   "Enter '? <class>' for help on a class\r\n"
                   "\r\n"
                   "Class: ",
@@ -4491,39 +4493,37 @@ void nanny(struct descriptor_data* d, char* arg)
 
         *arg = LOWER(*arg);
 
-        if (*arg != 'm' && *arg != 't' && *arg != 'w' && *arg != 'r' && *arg != 'n' && *arg != 'i' && *arg != 'h' && *arg != 's' && *arg != 'b' && *arg != 'a' && *arg != 'o' && *arg != '?') {
-            SEND_TO_Q("\n\rThat's not a class\n\rClass: ", d);
-            return;
-        }
-
-        if (*arg == '?') {
-            do_help(d->character, arg + 1, 0, 0, 0);
-            SEND_TO_Q("\n\rClass: ", d);
-            STATE(d) = CON_QPROF;
-            return;
-        }
-
-        /* chose custom class */
-        if (*arg == 'o') {
-            SEND_TO_Q("\n\r"
-                      "You are given 150 points to work with, and you can split\r\n"
-                      "them however you choose between the four classes.  But be\r\n"
-                      "warned: the more points you spend on any class, the less\r\n"
-                      "each following point will benefit you.\r\n"
-                      "\r\n"
-                      "Enter 'l' to list your choices or '=' to finalize your\r\n"
-                      "class selection\r\n\r\n"
-                      "Your choice: ",
-                d);
-            STATE(d) = CON_CREATE;
-            return;
-        }
-
         {
-            const std::optional<CreationPoints> standard_class = CreationPoints::standard_class(*arg);
-            if (standard_class) {
-                standard_class->apply_to(*d->character);
+            const std::optional<CreationPoints> chosen_class = CreationPoints::standard_class(*arg);
+            if (!chosen_class && *arg != 'o' && *arg != '?') {
+                SEND_TO_Q("\n\rThat's not a class\n\rClass: ", d);
+                return;
             }
+
+            if (*arg == '?') {
+                do_help(d->character, arg + 1, 0, 0, 0);
+                SEND_TO_Q("\n\rClass: ", d);
+                STATE(d) = CON_QPROF;
+                return;
+            }
+
+            /* chose custom class */
+            if (*arg == 'o') {
+                SEND_TO_Q("\n\r"
+                          "You are given 150 points to work with, and you can split\r\n"
+                          "them however you choose between the four classes.  But be\r\n"
+                          "warned: the more points you spend on any class, the less\r\n"
+                          "each following point will benefit you.\r\n"
+                          "\r\n"
+                          "Enter 'l' to list your choices or '=' to finalize your\r\n"
+                          "class selection\r\n\r\n"
+                          "Your choice: ",
+                    d);
+                STATE(d) = CON_CREATE;
+                return;
+            }
+
+            chosen_class->apply_to(*d->character);
         }
         STATE(d) = begin_creation_appearance_prompts(d);
         break;

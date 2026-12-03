@@ -134,14 +134,15 @@ TEST(CreationDialogue, EachStandardClassLetterSetsItsPointsAndReportsWhatRemains
     }
 }
 
-// Legacy pin: the class menu shown after the race, as typed out in nanny() today.
+// #613 builds the class menu from the standard class table; before it, the third column sat one
+// space further right.
 TEST(CreationDialogue, ClassMenuListsTheStandardClasses)
 {
     CreationDialogueConnection connection(CON_QRACE);
     connection.send("h");
 
-    EXPECT_NE(connection.output().find("  Mys[T]ic     [R]anger     [W]arrior     [M]age\r\n"
-                                       "  Co[N]jurer   W[I]zard     [H]ealer      [S]washbuckler\r\n"
+    EXPECT_NE(connection.output().find("  Mys[T]ic     [R]anger     [W]arrior    [M]age\r\n"
+                                       "  Co[N]jurer   W[I]zard     [H]ealer     [S]washbuckler\r\n"
                                        "  [B]arbarian  [A]dventurer\r\n"),
         std::string::npos)
         << connection.output();
@@ -150,7 +151,8 @@ TEST(CreationDialogue, ClassMenuListsTheStandardClasses)
 
 TEST(CreationDialogue, EveryStandardClassLetterAtTheClassPromptMovesOn)
 {
-    for (const char letter : std::string_view("mtrwnihsba")) {
+    constexpr std::string_view class_letters = "mtrwnihsba";
+    for (const char letter : class_letters) {
         CreationDialogueConnection connection(CON_QPROF);
         connection.send(std::string(1, letter));
 

@@ -30,19 +30,6 @@ constexpr std::array<int, 10> OFFERED_RACES = {
     RACE_ORC, RACE_MAGUS, RACE_BEORNING, RACE_OLOGHAI, RACE_HARADRIM,
 };
 
-// A standard class by the name the creation menu shows and the letter that picks it.
-struct NamedClass {
-    // The class name as typed in a spec, lower case.
-    std::string_view name;
-    // The creation-menu letter.
-    char letter;
-};
-
-constexpr std::array<NamedClass, 10> NAMED_CLASSES = { {
-    { "mystic", 't' }, { "ranger", 'r' }, { "warrior", 'w' }, { "mage", 'm' }, { "conjurer", 'n' },
-    { "wizard", 'i' }, { "healer", 'h' }, { "swashbuckler", 's' }, { "barbarian", 'b' }, { "adventurer", 'a' },
-} };
-
 // Most practice sessions one skill can store, because a character file keeps them in a byte.
 constexpr int MAX_PRACTICES = std::numeric_limits<unsigned char>::max();
 
@@ -144,18 +131,9 @@ bool resolve_sex(std::string_view sex_name, int& out_sex, std::string& out_error
 bool resolve_class(
     std::string_view class_name, std::optional<CreationPoints>& out_creation_points, std::string& out_error_message)
 {
-    const std::string wanted = lower_case(class_name);
-    const auto named_class = std::find_if(NAMED_CLASSES.begin(), NAMED_CLASSES.end(),
-        [&wanted](const NamedClass& candidate) -> bool { return candidate.name == wanted; });
-    if (named_class == NAMED_CLASSES.end()) {
-        out_error_message = "'class': '" + std::string(class_name) + "' is not a class the creation menu offers.";
-        return false;
-    }
-
-    std::optional<CreationPoints> creation_points = CreationPoints::standard_class(named_class->letter);
+    std::optional<CreationPoints> creation_points = CreationPoints::standard_class_named(class_name);
     if (!creation_points) {
-        out_error_message = "'class': no standard class has the menu letter '" + std::string(1, named_class->letter)
-            + "' that '" + std::string(class_name) + "' maps to.";
+        out_error_message = "'class': '" + std::string(class_name) + "' is not a class the creation menu offers.";
         return false;
     }
     out_creation_points = creation_points;

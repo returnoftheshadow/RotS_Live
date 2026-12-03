@@ -28,6 +28,10 @@ public:
     // Returns the standard class with this creation-menu letter, or nothing if no class has it.
     [[nodiscard]] static std::optional<CreationPoints> standard_class(char letter);
 
+    // Returns the standard class with this name, ignoring ASCII case, such as "barbarian"; nothing
+    // if no class has it.
+    [[nodiscard]] static std::optional<CreationPoints> standard_class_named(std::string_view name);
+
     // Returns the split if a player could finish creation with it; otherwise nothing, with the
     // reason in out_error_message. Slot 0 is ignored.
     [[nodiscard]] static std::optional<CreationPoints> custom(const Split& split, std::string& out_error_message);
@@ -49,6 +53,9 @@ public:
 private:
     explicit CreationPoints(const Split& split);
 
+    // Returns the split a standard class's table entry gives.
+    static CreationPoints from_standard_class(const prof_type& standard_class_entry);
+
     // Points per profession, indexed like prof_coof, slot 0 zero; within the budget (see the
     // class comment).
     Split split;
@@ -57,6 +64,10 @@ private:
 // Returns the points a character in the creation dialogue has allotted so far, which may still be
 // over budget while the player is adjusting. 0 for a character without profession data.
 int points_used(const char_data& character);
+
+// Returns the creation menu's list of the standard classes: four to a row, each name with its menu
+// letter in brackets, such as "Mys[T]ic", and each row ending in "\r\n".
+std::string standard_class_menu();
 
 // Returns the name of the standard class whose points equal character's profession points, such
 // as "Barbarian"; nothing for any other split or for a character without profession data. The

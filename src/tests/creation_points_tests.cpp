@@ -166,3 +166,20 @@ TEST(CreationPoints, StandardClassNameIsNothingForACustomSplit)
 
     EXPECT_FALSE(standard_class_name(*character).has_value());
 }
+
+TEST(CreationPoints, StandardClassNamedIgnoresCaseAndRefusesOtherNames)
+{
+    const std::optional<CreationPoints> barbarian = CreationPoints::standard_class('b');
+    ASSERT_TRUE(barbarian.has_value());
+
+    for (const std::string_view spelling : { "Barbarian", "barbarian", "BARBARIAN" }) {
+        const std::optional<CreationPoints> named = CreationPoints::standard_class_named(spelling);
+        ASSERT_TRUE(named.has_value()) << spelling;
+        for (int profession = PROF_MAGE; profession <= PROF_WARRIOR; ++profession) {
+            EXPECT_EQ(named->points(profession), barbarian->points(profession)) << spelling;
+        }
+    }
+    EXPECT_FALSE(CreationPoints::standard_class_named("necromancer").has_value());
+    EXPECT_FALSE(CreationPoints::standard_class_named("barbarians").has_value());
+    EXPECT_FALSE(CreationPoints::standard_class_named("").has_value());
+}
