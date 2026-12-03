@@ -28,6 +28,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -375,7 +376,8 @@ std::string msdp_table_value(const std::string& table_payload)
     return value;
 }
 
-// values joined by MSDP_VAL, the value of a pair that gives each value its own MSDP_VAL.
+// values joined by MSDP_VAL: a pair's value that gives each value its own MSDP_VAL, without an
+// array.
 std::string msdp_repeated_values(const std::vector<std::string>& values)
 {
     std::string joined;
@@ -1846,30 +1848,34 @@ TEST(MSDPProtocol, AnArrayArgumentActsOnEveryElement)
     ProtocolDescriptor context;
     msdp_variables_t& variables = context.descriptor.pProtocol->variables;
     disable_all_msdp_reports(context.descriptor.pProtocol);
+    const std::string health_and_mana = msdp_array_value({ "HEALTH", "MANA" });
 
-    feed_msdp_command(&context.descriptor, "REPORT", msdp_array_value({ "HEALTH", "MANA" }));
+    feed_msdp_command(&context.descriptor, "REPORT", health_and_mana);
     EXPECT_TRUE(variables.is_reported(eMSDP_HEALTH));
     EXPECT_TRUE(variables.is_reported(eMSDP_MANA));
 
-    feed_msdp_command(&context.descriptor, "UNREPORT", msdp_array_value({ "HEALTH", "MANA" }));
+    feed_msdp_command(&context.descriptor, "UNREPORT", health_and_mana);
     EXPECT_FALSE(variables.is_reported(eMSDP_HEALTH));
     EXPECT_FALSE(variables.is_reported(eMSDP_MANA));
 
     MSDPSetNumber(&context.descriptor, eMSDP_HEALTH, 45);
     MSDPSetNumber(&context.descriptor, eMSDP_MANA, 12);
-    feed_msdp_command(&context.descriptor, "SEND", msdp_array_value({ "HEALTH", "MANA" }));
-    EXPECT_EQ(context.read_output(),
-        expected_msdp_pair("HEALTH", "45") + expected_msdp_pair("MANA", "12"));
+    feed_msdp_command(&context.descriptor, "SEND", health_and_mana);
+    const std::string expected_health = expected_msdp_pair("HEALTH", "45");
+    const std::string expected_mana = expected_msdp_pair("MANA", "12");
+    EXPECT_EQ(context.read_output(), expected_health + expected_mana);
 
-    feed_msdp_command(&context.descriptor, "LIST", msdp_array_value({ "COMMANDS", "LISTS" }));
+    const std::string two_lists = msdp_array_value({ "COMMANDS", "LISTS" });
+    feed_msdp_command(&context.descriptor, "LIST", two_lists);
     const std::string list_output = context.read_output();
-    EXPECT_EQ(list_output.find(expected_msdp_array_start("COMMANDS", "LIST")), 0U) << list_output;
-    EXPECT_NE(list_output.find(expected_msdp_array_start("LISTS", "COMMANDS")), std::string::npos)
-        << list_output;
+    const std::string commands_start = expected_msdp_array_start("COMMANDS", "LIST");
+    const std::string lists_start = expected_msdp_array_start("LISTS", "COMMANDS");
+    EXPECT_EQ(list_output.find(commands_start), 0U) << list_output;
+    EXPECT_NE(list_output.find(lists_start), std::string::npos) << list_output;
 
     variables.set_reported(eMSDP_HEALTH, true);
-    feed_msdp_command(
-        &context.descriptor, "RESET", msdp_array_value({ "NOT_A_LIST", "REPORTED_VARIABLES" }));
+    const std::string reset_lists = msdp_array_value({ "NOT_A_LIST", "REPORTED_VARIABLES" });
+    feed_msdp_command(&context.descriptor, "RESET", reset_lists);
     EXPECT_FALSE(variables.is_reported(eMSDP_HEALTH));
 }
 
@@ -1891,7 +1897,7 @@ TEST(MSDPProtocol, ClientIdNamesTheClient)
     EXPECT_EQ(context.descriptor.pProtocol->variables.text(eMSDP_CLIENT_NAME), "Mudlet");
 }
 
-TEST(MSDPProtocol, ClientIdIsAnotherNameForClientNameInEveryCommand)
+TEST(MSDPProtocol, ClientIdIsAnotherNameForClientNameInSendReportAndUnreport)
 {
     ProtocolDescriptor context;
     msdp_variables_t& variables = context.descriptor.pProtocol->variables;
@@ -1909,7 +1915,7 @@ TEST(MSDPProtocol, ClientIdIsAnotherNameForClientNameInEveryCommand)
     EXPECT_FALSE(variables.is_reported(eMSDP_CLIENT_NAME));
 }
 
-TEST(MSDPProtocol, LowerCaseNamesWork)
+TEST(MSDPProtocol, CommandAndVariableNamesAreMatchedIgnoringCase)
 {
     ProtocolDescriptor context;
     disable_all_msdp_reports(context.descriptor.pProtocol);
@@ -1921,14 +1927,17 @@ TEST(MSDPProtocol, LowerCaseNamesWork)
     EXPECT_EQ(context.descriptor.pProtocol->variables.text(eMSDP_CLIENT_NAME), "Mudlet");
 }
 
-TEST(MSDPProtocol, UnknownNamesAmongKnownOnesLeaveTheKnownOnesCarriedOut)
+TEST(MSDPProtocol, KnownNamesAreCarriedOutAmongUnknownOnes)
 {
     const std::vector<std::string> names = { "FOO", "HEALTH", "BAR", "MANA" };
-    const std::string array_values = msdp_array_value(names);
-    const std::string value_forms[] = { msdp_repeated_values(names), array_values };
+    const std::pair<const char*, std::string> value_forms[] = {
+        { "repeated MSDP_VAL", msdp_repeated_values(names) },
+        { "an array", msdp_array_value(names) },
+    };
 
-    for (const std::string& values : value_forms) {
-        SCOPED_TRACE(values == array_values ? "an array" : "repeated MSDP_VAL");
+    for (const std::pair<const char*, std::string>& value_form : value_forms) {
+        SCOPED_TRACE(value_form.first);
+        const std::string& values = value_form.second;
         ProtocolDescriptor context;
         msdp_variables_t& variables = context.descriptor.pProtocol->variables;
         disable_all_msdp_reports(context.descriptor.pProtocol);
@@ -1946,9 +1955,12 @@ TEST(MSDPProtocol, ATableValueIsSkippedWholeAndTheValuesAfterItAreCarriedOut)
     msdp_variables_t& variables = context.descriptor.pProtocol->variables;
     disable_all_msdp_reports(context.descriptor.pProtocol);
 
-    const std::string nested_table = msdp_table_value(msdp_pair_payload("VALUES",
-        msdp_table_value(msdp_pair_payload("NAME", "HEALTH")) + msdp_array_value({ "MOVEMENT" })));
-    std::string values = msdp_table_value(msdp_pair_payload("NAME", "HEALTH"));
+    const std::string health_payload = msdp_pair_payload("NAME", "HEALTH");
+    const std::string health_table = msdp_table_value(health_payload);
+    const std::string movement_array = msdp_array_value({ "MOVEMENT" });
+    const std::string nested_payload = msdp_pair_payload("VALUES", health_table + movement_array);
+    const std::string nested_table = msdp_table_value(nested_payload);
+    std::string values = health_table;
     values.push_back(static_cast<char>(MSDP_VAL));
     values += nested_table;
     values.push_back(static_cast<char>(MSDP_VAL));
@@ -1959,8 +1971,9 @@ TEST(MSDPProtocol, ATableValueIsSkippedWholeAndTheValuesAfterItAreCarriedOut)
     EXPECT_FALSE(variables.is_reported(eMSDP_MOVEMENT));
     EXPECT_TRUE(variables.is_reported(eMSDP_MANA));
 
-    feed_msdp_command(
-        &context.descriptor, "CLIENT_NAME", msdp_table_value(msdp_pair_payload("NAME", "Mudlet")));
+    const std::string client_payload = msdp_pair_payload("NAME", "Mudlet");
+    const std::string client_table = msdp_table_value(client_payload);
+    feed_msdp_command(&context.descriptor, "CLIENT_NAME", client_table);
     EXPECT_EQ(variables.text(eMSDP_CLIENT_NAME), "Unknown");
 }
 

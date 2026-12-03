@@ -55,11 +55,11 @@ constexpr int RGB_COLOUR_CODE_LENGTH = 4;
 constexpr unsigned char FIRST_PRINTABLE_ASCII = 0x20;
 constexpr unsigned char LAST_PRINTABLE_ASCII = 0x7e;
 
-// An MSDP or ATCP pair has two parts, the variable and the value, indexed by MSDP_VAR - 1 and
+// An ATCP pair has two parts, the variable and the value, indexed by MSDP_VAR - 1 and
 // MSDP_VAL - 1.
 constexpr int MSDP_PAIR_PARTS = 2;
 static_assert(MSDP_VAR - 1 < MSDP_PAIR_PARTS && MSDP_VAL - 1 < MSDP_PAIR_PARTS,
-    "An MSDP pair part's index is outside the parsed pair.");
+    "An ATCP pair part's index is outside the parsed pair.");
 
 #include "comm.h"
 
@@ -2641,7 +2641,8 @@ static void perform_subnegotiation(
 
     case static_cast<char>(TELOPT_MSDP):
         if (protocol->msdp_enabled) {
-            parse_msdp(descriptor, std::string_view(data, static_cast<std::size_t>(size)));
+            const std::string_view payload(data, static_cast<std::size_t>(size));
+            parse_msdp(descriptor, payload);
         }
         break;
 
@@ -2746,19 +2747,20 @@ static constexpr bool is_msdp_marker(char byte)
     return byte >= MSDP_VAR && byte <= MSDP_ARRAY_CLOSE;
 }
 
-// The bytes of payload from position to the next MSDP marker or the payload's end, cut to
-// MAX_MSDP_SIZE. Sets out_end to the position of that marker or end.
-static std::string_view msdp_part_at(
-    std::string_view payload, std::size_t position, std::size_t& out_end)
+// The bytes of payload from in_out_position to the next MSDP marker or the payload's end, cut to
+// MAX_MSDP_SIZE. Moves in_out_position to that marker or end.
+static std::string_view take_msdp_part(std::string_view payload, std::size_t& in_out_position)
 {
-    const std::string_view::const_iterator part_start = payload.begin() + position;
+    const std::size_t part_position = in_out_position;
+    const std::string_view::const_iterator part_start = payload.begin() + part_position;
     const std::string_view::const_iterator part_end
         = std::find_if(part_start, payload.end(), is_msdp_marker);
-    out_end = static_cast<std::size_t>(part_end - payload.begin());
+    in_out_position = static_cast<std::size_t>(part_end - payload.begin());
 
     const std::size_t part_length = static_cast<std::size_t>(part_end - part_start);
     constexpr std::size_t longest_part = MAX_MSDP_SIZE;
-    return payload.substr(position, std::min(part_length, longest_part));
+    const std::size_t kept_length = std::min(part_length, longest_part);
+    return payload.substr(part_position, kept_length);
 }
 
 // The position just past the MSDP table that opens at position in payload, nested tables
@@ -2795,11 +2797,12 @@ static void parse_msdp(const descriptor_t* descriptor, std::string_view payload)
         ++position;
         const bool opens_table = position < payload.size() && payload[position] == MSDP_TABLE_OPEN;
         if (payload_byte == MSDP_VAR) {
-            name = msdp_part_at(payload, position, position);
+            name = take_msdp_part(payload, position);
         } else if (payload_byte == MSDP_VAL && opens_table) {
             position = skip_msdp_table(payload, position);
         } else if (payload_byte == MSDP_VAL) {
-            execute_msdp_pair(descriptor, name, msdp_part_at(payload, position, position));
+            const std::string_view value = take_msdp_part(payload, position);
+            execute_msdp_pair(descriptor, name, value);
         } else if (payload_byte == MSDP_TABLE_OPEN) {
             position = skip_msdp_table(payload, position - 1);
         }
@@ -2839,7 +2842,8 @@ struct variable_alias_t {
     variable_t variable; // The variable that name sets, sends or reports.
 };
 
-// Older clients and the web proxy name themselves with CLIENT_ID. No list shows an alias.
+// Other names find_variable accepts for variables; LIST shows only VARIABLE_NAME_TABLE's names.
+// Some older clients and web proxies send CLIENT_ID.
 static constexpr std::array<variable_alias_t, 1> VARIABLE_ALIASES = { {
     { "CLIENT_ID", eMSDP_CLIENT_NAME },
 } };
@@ -2868,6 +2872,7 @@ static variable_t find_variable(std::string_view name)
             return static_cast<variable_t>(variable_index);
         }
     }
+
     for (const variable_alias_t& alias : VARIABLE_ALIASES) {
         if (ascii::equals_ignoring_case(name, alias.name)) {
             return alias.variable;
@@ -2940,7 +2945,8 @@ static void send_variable_list(
         }
     }
 
-    MSDPSendList(descriptor, list_name, std::string_view(name_list, list_length));
+    const std::string_view names(name_list, list_length);
+    MSDPSendList(descriptor, list_name, names);
 }
 
 // Carries out LIST: sends the list list_name names. An unknown list sends nothing.
