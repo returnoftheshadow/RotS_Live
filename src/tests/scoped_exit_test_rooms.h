@@ -99,6 +99,15 @@ public:
     ScopedExitTestRooms(const ScopedExitTestRooms&) = delete;
     ScopedExitTestRooms& operator=(const ScopedExitTestRooms&) = delete;
 
+    // Makes real_room, the hall or one of its destinations, dark to a viewer without infravision
+    // until the scope ends.
+    static void make_dark(int real_room)
+    {
+        room_data& room = world[real_room];
+        room.light = 0;
+        room.room_flags = INDOORS | DARK;
+    }
+
     // Gives the hall an exit in direction with these EX_ flags, leading to real room to_room.
     void set_exit(int direction, int exit_info, int to_room)
     {

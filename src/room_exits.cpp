@@ -88,8 +88,7 @@ room_exit_view room_exits(int real_room)
 
 bool can_see_room(const char_data& viewer)
 {
-    return GET_POS(&viewer) > POSITION_SLEEPING && !IS_AFFECTED(&viewer, AFF_BLIND)
-        && CAN_SEE(&viewer);
+    return GET_POS(&viewer) > POSITION_SLEEPING && can_see_in_room(viewer, viewer.in_room);
 }
 
 room_exit_view exits_seen_by(const char_data& viewer, const room_exit_view& exits,
@@ -97,7 +96,10 @@ room_exit_view exits_seen_by(const char_data& viewer, const room_exit_view& exit
 {
     room_exit_view seen {};
     if (!can_see_room(viewer)) {
-        return seen;
+        const bool awake = GET_POS(&viewer) > POSITION_SLEEPING;
+        if (purpose == exit_view_purpose::room_line || !awake) {
+            return seen;
+        }
     }
 
     for (int direction = 0; direction < NUM_OF_DIRS; ++direction) {
@@ -105,6 +107,7 @@ room_exit_view exits_seen_by(const char_data& viewer, const room_exit_view& exit
         bool shown = false;
         switch (purpose) {
         case exit_view_purpose::room_line:
+        case exit_view_purpose::protocol:
             shown = room_line_shows(viewer, exit);
             break;
         }
@@ -115,4 +118,15 @@ room_exit_view exits_seen_by(const char_data& viewer, const room_exit_view& exit
     }
 
     return seen;
+}
+
+bool sees_destination(const char_data& viewer, const room_exit& exit)
+{
+    if (!exit.to_room) {
+        return false;
+    }
+    if (GET_LEVEL(&viewer) >= LEVEL_IMMORT || PRF_FLAGGED(&viewer, PRF_HOLYLIGHT)) {
+        return true;
+    }
+    return can_see_in_room(viewer, *exit.to_room);
 }

@@ -39,6 +39,7 @@ extern struct index_data* obj_index;
 extern int rev_dir[];
 extern char* dirs[];
 extern char* refer_dirs[];
+extern char* sector_types[];
 extern int movement_loss[];
 extern struct time_info_data time_info;
 extern struct skill_data skills[];
@@ -661,9 +662,21 @@ std::string msdp_exit_letters(const room_exit_view& exits)
     return letters;
 }
 
+// Appends to out_value the number of the room exit leads to when viewer can tell which room that
+// is, and nothing otherwise.
+void append_msdp_destination(std::string& out_value, const char_data& viewer, const room_exit& exit)
+{
+    if (!sees_destination(viewer, exit)) {
+        return;
+    }
+
+    const std::string destination_vnum = std::to_string(world[*exit.to_room].number);
+    out_value += destination_vnum;
+}
+
 // ROOM's EXITS value: a table of each exit's direction letter to the number of the room it leads
-// to.
-std::string msdp_exits_table(const room_exit_view& exits)
+// to, left empty where viewer cannot tell that room.
+std::string msdp_exits_table(const char_data& viewer, const room_exit_view& exits)
 {
     std::string table;
     table += (char)MSDP_TABLE_OPEN;
@@ -676,7 +689,7 @@ std::string msdp_exits_table(const room_exit_view& exits)
         table += (char)MSDP_VAR;
         table += MSDP_DIRECTION_LETTERS[direction];
         table += (char)MSDP_VAL;
-        table += std::to_string(world[*exit.to_room].number);
+        append_msdp_destination(table, viewer, exit);
     }
     table += (char)MSDP_TABLE_CLOSE;
 
@@ -684,8 +697,8 @@ std::string msdp_exits_table(const room_exit_view& exits)
 }
 
 // ROOM's EXITS value for a player with legacyexits set: an array of the numbers of the rooms the
-// exits lead to, in ROOM_EXITS' order.
-std::string msdp_exits_legacy_array(const room_exit_view& exits)
+// exits lead to, in ROOM_EXITS' order, each left empty where viewer cannot tell that room.
+std::string msdp_exits_legacy_array(const char_data& viewer, const room_exit_view& exits)
 {
     std::string array;
     array += (char)MSDP_ARRAY_OPEN;
@@ -696,11 +709,120 @@ std::string msdp_exits_legacy_array(const room_exit_view& exits)
         }
 
         array += (char)MSDP_VAL;
-        array += std::to_string(world[*exit.to_room].number);
+        append_msdp_destination(array, viewer, exit);
     }
     array += (char)MSDP_ARRAY_CLOSE;
 
     return array;
+}
+
+// Appends VAR name VAL to an MSDP table being built in out_table, then value escaped as
+// MSDPAppendSanitized does; a null value appends nothing after VAL.
+void append_msdp_table_entry(std::string& out_table, std::string_view name, const char* value)
+{
+    out_table += (char)MSDP_VAR;
+    out_table += name;
+    out_table += (char)MSDP_VAL;
+    MSDPAppendSanitized(out_table, value);
+}
+
+// The ROOM table for the room viewer stands in, with exits_value as its EXITS entry: VNUM, NAME,
+// EXITS and TERRAIN when sees_room is true, and EXITS alone otherwise.
+std::string msdp_room_table(const char_data& viewer, bool sees_room, std::string_view exits_value)
+{
+    const room_data& room = world[viewer.in_room];
+
+    std::string table;
+    if (sees_room) {
+        const std::string room_vnum = std::to_string(room.number);
+        append_msdp_table_entry(table, "VNUM", room_vnum.c_str());
+        append_msdp_table_entry(table, "NAME", room.name);
+    }
+
+    // The exits value is already MSDP, so it is not escaped.
+    table += (char)MSDP_VAR;
+    table += "EXITS";
+    table += (char)MSDP_VAL;
+    table += exits_value;
+
+    if (sees_room) {
+        append_msdp_table_entry(table, "TERRAIN", sector_types[room.sector_type]);
+    }
+
+    return table;
+}
+
+// Stores ROOM_NAME and ROOM_VNUM on desc, ch's connection: the name and number of the room ch
+// stands in when sees_room is true, and an empty name and MSDP_UNSEEN_ROOM_VNUM otherwise.
+void set_msdp_room_identity(const descriptor_data* desc, const char_data& ch, bool sees_room)
+{
+    if (!sees_room) {
+        MSDPSetString(desc, eMSDP_ROOM_NAME, "");
+        MSDPSetNumber(desc, eMSDP_ROOM_VNUM, MSDP_UNSEEN_ROOM_VNUM);
+        return;
+    }
+
+    const room_data& room = world[ch.in_room];
+    MSDPSetString(desc, eMSDP_ROOM_NAME, room.name);
+    MSDPSetNumber(desc, eMSDP_ROOM_VNUM, room.number);
+}
+
+// What ch can see of the room it stands in, given whether it sees the room and the exits the
+// protocols show it there, as one number that changes exactly when the room ch would be sent
+// does: one bit for seeing the room and, for each direction, one bit for a shown exit and one for
+// a room ch can tell it leads to. It is never MSDP_ROOM_SIGHT_UNSENT.
+int msdp_room_sight(const char_data& ch, bool sees_room, const room_exit_view& seen_exits)
+{
+    int sight = 0;
+    if (sees_room) {
+        sight |= 1;
+    }
+
+    for (int direction = 0; direction < NUM_OF_DIRS; ++direction) {
+        const room_exit& exit = seen_exits[direction];
+        const int exit_bits_shift = 1 + 2 * direction;
+        if (exit.to_room) {
+            sight |= 1 << exit_bits_shift;
+        }
+        if (sees_destination(ch, exit)) {
+            sight |= 1 << (exit_bits_shift + 1);
+        }
+    }
+
+    return sight;
+}
+
+// Sends desc, the protocol-capable connection of ch, a player standing in a room of the world,
+// what ch can see of that room, as msdp_room_update() describes, and records that sight on desc.
+void send_msdp_room(const descriptor_data* desc, const char_data& ch)
+{
+    const bool sees_room = can_see_room(ch);
+    set_msdp_room_identity(desc, ch, sees_room);
+
+    const room_exit_view room_view = room_exits(ch.in_room);
+    const room_exit_view seen_exits = exits_seen_by(ch, room_view, exit_view_purpose::protocol);
+    desc->pProtocol->room_sight_sent = msdp_room_sight(ch, sees_room, seen_exits);
+
+    const std::string exit_letters = msdp_exit_letters(seen_exits);
+    std::string exits_value;
+    if (PRF_FLAGGED(&ch, PRF_LEGACY_EXITS)) {
+        exits_value = msdp_exits_legacy_array(ch, seen_exits);
+    } else {
+        exits_value = msdp_exits_table(ch, seen_exits);
+    }
+
+    const std::string msdp_room = msdp_room_table(ch, sees_room, exits_value);
+
+    // Room exits need to be sent first before anything else
+    MSDPSetArray(desc, eMSDP_ROOM_EXITS, exit_letters);
+    MSDPFlush(desc, eMSDP_ROOM_EXITS);
+    MSDPSetTable(desc, eMSDP_ROOM, msdp_room);
+
+    /* Not MSDPUpdate(): on a fresh connection the other variables still hold
+       ProtocolCreate()'s 0/"" placeholders until msdp_update() computes them. */
+    MSDPFlush(desc, eMSDP_ROOM);
+    MSDPFlush(desc, eMSDP_ROOM_NAME);
+    MSDPFlush(desc, eMSDP_ROOM_VNUM);
 }
 
 } // namespace
@@ -726,50 +848,33 @@ void msdp_room_update(const char_data* ch)
         return;
     }
 
-    const room_data& room = world[ch->in_room];
-    MSDPSetString(ch->desc, eMSDP_ROOM_NAME, room.name);
-    MSDPSetNumber(ch->desc, eMSDP_ROOM_VNUM, room.number);
-
-    const room_exit_view room_view = room_exits(ch->in_room);
-    const room_exit_view seen_exits = exits_seen_by(*ch, room_view, exit_view_purpose::room_line);
-    const std::string exit_letters = msdp_exit_letters(seen_exits);
-    std::string exits_value;
-    if (PRF_FLAGGED(ch, PRF_LEGACY_EXITS)) {
-        exits_value = msdp_exits_legacy_array(seen_exits);
-    } else {
-        exits_value = msdp_exits_table(seen_exits);
+    // A note's writer counts as unable to see, so its client would otherwise lose the room.
+    if (PLR_FLAGGED(ch, PLR_WRITING)) {
+        ch->desc->pProtocol->room_sight_sent = MSDP_ROOM_SIGHT_HELD;
+        return;
     }
 
-    std::string msdp_room = {};
-    msdp_room += (char)MSDP_VAR;
-    msdp_room += "VNUM";
-    msdp_room += (char)MSDP_VAL;
-    msdp_room += std::to_string(room.number);
-    msdp_room += (char)MSDP_VAR;
-    msdp_room += "NAME";
-    msdp_room += (char)MSDP_VAL;
-    MSDPAppendSanitized(msdp_room, room.name);
-    msdp_room += (char)MSDP_VAR;
-    msdp_room += "EXITS";
-    msdp_room += (char)MSDP_VAL;
-    msdp_room += exits_value;
-    msdp_room += (char)MSDP_VAR;
-    msdp_room += "TERRAIN";
-    msdp_room += (char)MSDP_VAL;
+    send_msdp_room(ch->desc, *ch);
+}
 
-    extern char* sector_types[];
-    MSDPAppendSanitized(msdp_room, sector_types[room.sector_type]);
+void msdp_room_refresh(const descriptor_data* desc, const char_data& ch)
+{
+    if (PLR_FLAGGED(&ch, PLR_WRITING)) {
+        return;
+    }
 
-    // Room exits need to be sent first before anything else
-    MSDPSetArray(ch->desc, eMSDP_ROOM_EXITS, exit_letters);
-    MSDPFlush(ch->desc, eMSDP_ROOM_EXITS);
-    MSDPSetTable(ch->desc, eMSDP_ROOM, msdp_room);
+    const bool sees_room = can_see_room(ch);
+    const int sight_sent = desc->pProtocol->room_sight_sent;
+    if (sight_sent != MSDP_ROOM_SIGHT_UNSENT) {
+        const room_exit_view room_view = room_exits(ch.in_room);
+        const room_exit_view seen_exits = exits_seen_by(ch, room_view, exit_view_purpose::protocol);
+        if (msdp_room_sight(ch, sees_room, seen_exits) != sight_sent) {
+            send_msdp_room(desc, ch);
+            return;
+        }
+    }
 
-    /* Not MSDPUpdate(): on a fresh connection the other variables still hold
-       ProtocolCreate()'s 0/"" placeholders until msdp_update() computes them. */
-    MSDPFlush(ch->desc, eMSDP_ROOM);
-    MSDPFlush(ch->desc, eMSDP_ROOM_NAME);
-    MSDPFlush(ch->desc, eMSDP_ROOM_VNUM);
+    set_msdp_room_identity(desc, ch, sees_room);
 }
 
 bool mob_opens_door_on_move(const char_data* ch, int dir)

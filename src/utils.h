@@ -565,6 +565,11 @@ extern struct race_bodypart_data bodyparts[MAX_BODYTYPES];
 
 int CAN_GO(const char_data* ch, int door);
 int CAN_SEE(const char_data* sub);
+// Whether viewer could see in real_room: not blind or writing, and the room lit for it by light,
+// infravision, holylight or, outdoors, moonvision under the moon. A shadow always can, and no one
+// can in NOWHERE. CAN_SEE(sub) asks this of the room sub stands in. Holylight is a player
+// preference; an NPC's preference bits mean something else.
+bool can_see_in_room(const char_data& viewer, int real_room);
 int CAN_SEE(char_data* sub, char_data* obj, int light_mode = 0);
 int can_sense(const char_data* sub, const char_data* obj);
 int CAN_SEE_OBJ(const char_data* sub, const obj_data* obj);

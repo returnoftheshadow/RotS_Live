@@ -214,6 +214,16 @@ protected:
         return exits_seen_by(m_viewer, room_view, exit_view_purpose::room_line);
     }
 
+    // The exits the client protocols send m_viewer for the hall.
+    room_exit_view protocol_view() const
+    {
+        const room_exit_view room_view = room_exits(ScopedExitTestRooms::HALL);
+        return exits_seen_by(m_viewer, room_view, exit_view_purpose::protocol);
+    }
+
+    // The hall's north exit, which leads to a lit room by default.
+    room_exit north_exit() const { return room_exits(ScopedExitTestRooms::HALL)[NORTH]; }
+
     // Sets the hall's north exit to exit_info and returns the flags room_exits() gives it.
     exit_flags flags_for(int exit_info)
     {
@@ -398,4 +408,120 @@ TEST_F(ExitViewTest, AViewerWhoCannotSeeSeesNoExits)
     hall.room_flags = INDOORS | DARK;
     EXPECT_FALSE(can_see_room(m_viewer));
     EXPECT_EQ(exits_present(room_line_view()), no_exits) << "dark";
+}
+
+namespace {
+
+// The hall's exits a mortal sees in the room line, north to down.
+const std::vector<bool> MORTAL_ROOM_LINE = { true, true, false, false, true, true };
+
+} // namespace
+
+TEST_F(ExitViewTest, InALitRoomTheProtocolsGetTheRoomLinesExits)
+{
+    EXPECT_EQ(exits_present(protocol_view()), MORTAL_ROOM_LINE);
+
+    m_viewer.player.level = LEVEL_GOD;
+    EXPECT_EQ(exits_present(protocol_view()), std::vector<bool>(NUM_OF_DIRS, true)) << "god";
+}
+
+TEST_F(ExitViewTest, AnAwakeViewerWhoCannotSeeStillGetsTheRoomLinesExitsForTheProtocols)
+{
+    ScopedExitTestRooms::make_dark(ScopedExitTestRooms::HALL);
+    EXPECT_FALSE(can_see_room(m_viewer));
+    EXPECT_EQ(exits_present(protocol_view()), MORTAL_ROOM_LINE) << "dark";
+
+    world[ScopedExitTestRooms::HALL].light = 1;
+    SET_BIT(m_viewer.specials.affected_by, AFF_BLIND);
+    EXPECT_FALSE(can_see_room(m_viewer));
+    EXPECT_EQ(exits_present(protocol_view()), MORTAL_ROOM_LINE) << "blind";
+}
+
+TEST_F(ExitViewTest, AsleepTheProtocolsGetNoExits)
+{
+    m_viewer.specials.position = POSITION_SLEEPING;
+
+    EXPECT_EQ(exits_present(protocol_view()), std::vector<bool>(NUM_OF_DIRS, false));
+}
+
+TEST_F(ExitViewTest, AViewerCanTellTheRoomAnExitLeadsToOnlyWhenThatRoomIsLitForIt)
+{
+    EXPECT_TRUE(sees_destination(m_viewer, north_exit())) << "lit";
+
+    ScopedExitTestRooms::make_dark(ScopedExitTestRooms::destination(NORTH));
+    EXPECT_FALSE(sees_destination(m_viewer, north_exit())) << "dark";
+
+    SET_BIT(m_viewer.specials.affected_by, AFF_INFRARED);
+    EXPECT_TRUE(sees_destination(m_viewer, north_exit())) << "infravision";
+}
+
+TEST_F(ExitViewTest, ABlindViewerCannotTellTheRoomAnExitLeadsTo)
+{
+    SET_BIT(m_viewer.specials.affected_by, AFF_BLIND);
+
+    EXPECT_FALSE(sees_destination(m_viewer, north_exit()));
+}
+
+TEST_F(ExitViewTest, AnImmortalOrHolylightUserCanTellTheRoomADarkExitLeadsTo)
+{
+    ScopedExitTestRooms::make_dark(ScopedExitTestRooms::destination(NORTH));
+
+    m_viewer.player.level = LEVEL_IMMORT;
+    EXPECT_TRUE(sees_destination(m_viewer, north_exit())) << "immortal";
+
+    m_viewer.player.level = 10;
+    SET_BIT(PRF_FLAGS(&m_viewer), PRF_HOLYLIGHT);
+    EXPECT_TRUE(sees_destination(m_viewer, north_exit())) << "holylight";
+}
+
+TEST_F(ExitViewTest, NoExitLeadsToNoRoomAViewerCanTell)
+{
+    m_viewer.player.level = LEVEL_IMMORT;
+
+    EXPECT_FALSE(sees_destination(m_viewer, room_exit {}));
+}
+
+TEST_F(ExitViewTest, NoOneCanSeeInNowhere)
+{
+    m_viewer.player.level = LEVEL_IMPL;
+    SET_BIT(PRF_FLAGS(&m_viewer), PRF_HOLYLIGHT);
+
+    EXPECT_FALSE(can_see_in_room(m_viewer, NOWHERE));
+}
+
+TEST_F(ExitViewTest, APlayerWritingANoteCannotSeeEvenInALitRoom)
+{
+    SET_BIT(PLR_FLAGS(&m_viewer), PLR_WRITING);
+
+    EXPECT_FALSE(can_see_in_room(m_viewer, ScopedExitTestRooms::HALL));
+    EXPECT_FALSE(CAN_SEE(&m_viewer)) << "CAN_SEE asks the same of the viewer's own room";
+}
+
+TEST_F(ExitViewTest, HolylightSeesInADarkRoom)
+{
+    ScopedExitTestRooms::make_dark(ScopedExitTestRooms::HALL);
+    EXPECT_FALSE(can_see_in_room(m_viewer, ScopedExitTestRooms::HALL));
+
+    SET_BIT(PRF_FLAGS(&m_viewer), PRF_HOLYLIGHT);
+
+    EXPECT_TRUE(can_see_in_room(m_viewer, ScopedExitTestRooms::HALL));
+    EXPECT_TRUE(CAN_SEE(&m_viewer));
+}
+
+TEST_F(ExitViewTest, MoonvisionSeesADarkRoomOutdoorsUnderTheMoonButNotIndoors)
+{
+    ScopedGameClock clock_scope;
+    weather_info.moonlight = 1;
+    SET_BIT(m_viewer.specials.affected_by, AFF_MOONVISION);
+    const int outdoor_room = ScopedExitTestRooms::destination(NORTH);
+    ScopedExitTestRooms::make_dark(outdoor_room);
+    world[outdoor_room].room_flags = DARK;
+    const int indoor_room = ScopedExitTestRooms::destination(EAST);
+    ScopedExitTestRooms::make_dark(indoor_room);
+
+    EXPECT_TRUE(can_see_in_room(m_viewer, outdoor_room)) << "outdoors, moon up";
+    EXPECT_FALSE(can_see_in_room(m_viewer, indoor_room)) << "indoors";
+
+    weather_info.moonlight = 0;
+    EXPECT_FALSE(can_see_in_room(m_viewer, outdoor_room)) << "outdoors, no moon";
 }

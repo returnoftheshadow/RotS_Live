@@ -80,17 +80,26 @@ room_exit_view room_exits(int real_room);
 
 // The display an exit view is built for.
 enum class exit_view_purpose {
-    // The "Exits are:" line under a room's name, which the client protocols also send.
+    // The "Exits are:" line under a room's name. It shows nothing in a room viewer cannot see.
     room_line,
+    // The exits the client protocols send: the room line's exits, which an awake viewer also gets
+    // in a room it cannot see, as the exit command lists them there too.
+    protocol,
 };
 
-// Whether viewer can see the room it stands in: awake, not blind, and the room lit for it.
+// Whether viewer can see the room it stands in: awake, and can_see_in_room() for that room.
 bool can_see_room(const char_data& viewer);
 
 // The exits viewer sees for purpose, built from exits, the view of the room viewer stands in.
-// An exit viewer cannot see becomes an empty room_exit, and when viewer cannot see the room at
-// all every exit does.
+// An exit viewer cannot see becomes an empty room_exit. Every exit does for the room line when
+// viewer cannot see the room, and for the protocols when viewer is asleep.
 room_exit_view exits_seen_by(const char_data& viewer, const room_exit_view& exits,
     exit_view_purpose purpose);
+
+// Whether viewer, a player, can tell from where it stands which room exit leads to: an immortal or
+// a holylight user always can, anyone else when that room is lit for it, as the exit command
+// decides for an open exit. A shut door is judged the same way, though the exit command names
+// only the door. False when exit leads nowhere.
+bool sees_destination(const char_data& viewer, const room_exit& exit);
 
 #endif /* ROOM_EXITS_H */
