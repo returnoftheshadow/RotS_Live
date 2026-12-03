@@ -164,9 +164,19 @@ LEGACY_EXITS_ON_COMMAND = "set legacyexits on"
 # The game's reply when the legacyexits preference turns on.
 LEGACY_EXITS_ON_REPLY = "MSDP will now send room exits as a list of room numbers."
 
+# The server's name (MUD_NAME, protocol.h), sent as MSDP SERVER_ID and MSSP NAME.
+SERVER_NAME = "Return of the Shadow"
+
+# The MSDP variable holding the server's name.
+SERVER_ID_VARIABLE = "SERVER_ID"
+
+# How long a test reads for MSDP frames that must not come: several pulses, each of which runs
+# an MSDP update.
+MSDP_UPDATES_SECONDS = 2.0
+
 # The MSSP status the server sends once a client accepts MSSP.
 SERVER_STATUS = {
-    "NAME": ["Return of the Shadow"],
+    "NAME": [SERVER_NAME],
     "PLAYERS": ["0"],
     "UPTIME": ["0"],
     "CRAWL DELAY": ["-1"],
@@ -529,6 +539,7 @@ def test_a_silent_client_is_offered_only_ttype(server) -> None:
 
 
 @pytest.mark.characters(MAGE)
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="MSDP waits for the client's DO")
 def test_a_silent_client_with_msdp_on_is_sent_msdp_it_never_agreed_to(server) -> None:
     """Legacy pin: a client that never answers WILL MSDP is sent MSDP frames once msdp is on.
 
@@ -540,6 +551,38 @@ def test_a_silent_client_with_msdp_on_is_sent_msdp_it_never_agreed_to(server) ->
     assert reply.text, wire_listing(mage)
 
     mage.expect_subnegotiation(OPTION_MSDP)
+
+
+@pytest.mark.characters(MAGE)
+def test_a_silent_client_with_msdp_on_is_sent_no_msdp(server) -> None:
+    """Pins no MSDP frame reaching a client that never answers WILL MSDP, with msdp on.
+
+    The reads run through several MSDP updates, which run every pulse.
+    """
+    mage = server.login(MAGE.name)
+    turn_msdp_on(mage)
+    reply = mage.command(LOOK_COMMAND)
+    assert reply.text, wire_listing(mage)
+    mage.drain(MSDP_UPDATES_SECONDS)
+
+    received = events_in_direction(mage, TelnetDirection.RECEIVED)
+    assert not subnegotiation_payloads(received, OPTION_MSDP), wire_listing(mage)
+
+
+@pytest.mark.characters(MAGE)
+def test_an_msdp_client_is_sent_the_server_id_only_when_it_asks(server) -> None:
+    """Pins SERVER_ID arriving only in answer to SEND SERVER_ID at the login prompt.
+
+    The server reads the client's DO MSDP before its second terminal type, so once the last
+    terminal type request has arrived, anything sent when MSDP came on has arrived too.
+    """
+    mage = server.connect(MAGE.name, client=MSDP_CLIENT)
+    wait_for_ttype_cycle(mage, MSDP_CLIENT_TTYPE_REQUESTS)
+    assert not received_msdp_values(mage, SERVER_ID_VARIABLE), wire_listing(mage)
+
+    mage.send_msdp("SEND", SERVER_ID_VARIABLE)
+    server_id = next_msdp_value(mage, SERVER_ID_VARIABLE)
+    assert server_id == SERVER_NAME, wire_listing(mage)
 
 
 @pytest.mark.characters(MAGE)
@@ -704,8 +747,8 @@ def test_a_full_client_receives_mssp_and_the_mxp_acknowledgement(server) -> None
 def test_a_tintin_client_is_identified_from_its_terminal_types(server) -> None:
     """Legacy pin: the client variables the server takes from TinTin++'s terminal types.
 
-    CLIENT_VERSION stays Unknown. The server answers MSDP SEND only for a character in game with
-    msdp on. This becomes a strict xfail when the server reads more of MTTS.
+    CLIENT_VERSION stays Unknown. In game the server answers MSDP SEND only with msdp on. This
+    becomes a strict xfail when the server reads more of MTTS.
     """
     mage = server.connect(MAGE.name, client=TINTIN_CLIENT)
     wait_for_ttype_cycle(mage, TINTIN_CLIENT_TTYPE_REQUESTS)

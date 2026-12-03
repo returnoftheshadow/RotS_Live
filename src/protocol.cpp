@@ -135,27 +135,31 @@ constexpr std::string_view GUI_GAUGE_5
 
 // VARIABLE_NAME_TABLE entries for each kind of variable.
 #define NUMBER_READ_ONLY(variable, name) \
-    { name, std::nullopt, variable, 0, -1, 0, false, false, false, false }
+    { name, std::nullopt, variable, 0, -1, 0, false, false, false, false, false }
 #define NUMBER_READ_ONLY_SET_TO(variable, name, default_value) \
-    { name, std::nullopt, variable, 0, -1, default_value, false, false, false, false }
+    { name, std::nullopt, variable, 0, -1, default_value, false, false, false, false, false }
 #define STRING_READ_ONLY(variable, name) \
-    { name, std::nullopt, variable, 0, -1, 0, true, false, false, false }
+    { name, std::nullopt, variable, 0, -1, 0, true, false, false, false, false }
+#define STRING_DESCRIBING_CONNECTION(variable, name) \
+    { name, std::nullopt, variable, 0, -1, 0, true, false, false, false, true }
+#define NUMBER_DESCRIBING_CONNECTION_SET_TO(variable, name, default_value) \
+    { name, std::nullopt, variable, 0, -1, default_value, false, false, false, false, true }
 #define BOOLEAN_SET_TO(variable, name, default_value) \
-    { name, std::nullopt, variable, 0, 1, default_value, false, true, false, false }
+    { name, std::nullopt, variable, 0, 1, default_value, false, true, false, false, true }
 #define STRING_WITH_LENGTH_OF(variable, name, min_length, max_length) \
-    { name, std::nullopt, variable, min_length, max_length, 0, true, true, false, false }
+    { name, std::nullopt, variable, min_length, max_length, 0, true, true, false, false, true }
 #define STRING_WRITE_ONCE(variable, name, min_length, max_length) \
-    { name, std::nullopt, variable, min_length, max_length, 0, true, true, true, false }
+    { name, std::nullopt, variable, min_length, max_length, 0, true, true, true, false, true }
 #define STRING_GUI(variable, name, default_text) \
-    { name, default_text, variable, 0, -1, 0, true, false, false, true }
+    { name, default_text, variable, 0, -1, 0, true, false, false, true, true }
 
 // Each variable's description, at its variable_t index; ProtocolCreate checks the order.
 static constexpr variable_name_t VARIABLE_NAME_TABLE[eMSDP_MAX + 1] = {
     // General
     STRING_READ_ONLY(eMSDP_CHARACTER_NAME, "CHARACTER_NAME"),
-    STRING_READ_ONLY(eMSDP_SERVER_ID, "SERVER_ID"),
+    STRING_DESCRIBING_CONNECTION(eMSDP_SERVER_ID, "SERVER_ID"),
     NUMBER_READ_ONLY(eMSDP_SERVER_TIME, "SERVER_TIME"),
-    NUMBER_READ_ONLY_SET_TO(eMSDP_SNIPPET_VERSION, "SNIPPET_VERSION", SNIPPET_VERSION),
+    NUMBER_DESCRIBING_CONNECTION_SET_TO(eMSDP_SNIPPET_VERSION, "SNIPPET_VERSION", SNIPPET_VERSION),
 
     // Character
     STRING_READ_ONLY(eMSDP_AFFECTS, "AFFECTS"),
@@ -261,6 +265,9 @@ static constexpr variable_name_t VARIABLE_NAME_TABLE[eMSDP_MAX + 1] = {
     // Fills the eMSDP_MAX slot; no variable has it.
     NUMBER_READ_ONLY(eMSDP_MAX, "")
 };
+
+static_assert(VARIABLE_NAME_TABLE[eMSDP_SERVER_ID].describes_connection,
+    "SEND and REPORT must answer SERVER_ID before a character enters the game.");
 
 // The most characters a client may store in a configurable string variable.
 constexpr int MAX_CONFIGURABLE_STRING_LENGTH = 40;
@@ -533,7 +540,7 @@ protocol_t* ProtocolCreate()
     protocol->echo_enabled = false;
     protocol->naws_enabled = false;
     protocol->charset_enabled = false;
-    protocol->msdp_enabled = true;
+    protocol->msdp_enabled = false;
     protocol->mssp_enabled = false;
     protocol->atcp_enabled = false;
     protocol->msp_enabled = false;
@@ -546,6 +553,8 @@ protocol_t* ProtocolCreate()
     protocol->screen_height = 0;
     protocol->mxp_version = "Unknown";
     protocol->last_ttype = std::nullopt;
+    // Held from creation, so SEND and REPORT can answer it at any time.
+    protocol->variables.stored_text(eMSDP_SERVER_ID).assign(MUD_NAME);
 
     return protocol;
 }
@@ -1491,7 +1500,9 @@ void ProtocolNegotiate(const descriptor_t* descriptor)
 // How a send of one MSDP variable ended.
 enum class send_outcome {
     sent, // The whole message was written.
-    not_ready, // Nothing was sent: no character with PRF_MSDP on, or neither MSDP nor ATCP.
+    // Nothing was sent: the character has PRF_MSDP off, the variable needs a character and there
+    // is none, or the client has neither MSDP nor ATCP.
+    not_ready,
     write_failed, // The write failed, so the client has none or only part of the message.
     too_long, // The message is longer than MAX_VARIABLE_LENGTH; it was logged and not sent.
 };
@@ -1503,11 +1514,14 @@ static send_outcome send_variable(const descriptor_t* descriptor, variable_t var
     char msdp_text[MAX_VARIABLE_LENGTH + 1] = { '\0' };
     protocol_t* protocol = protocol_of(descriptor);
 
-    if (protocol == nullptr || descriptor->character == nullptr) {
+    if (protocol == nullptr) {
         return send_outcome::not_ready;
     }
-    const bool wants_msdp = PRF_FLAGGED(descriptor->character, PRF_MSDP);
-    if (!wants_msdp) {
+    const bool has_character = descriptor->character != nullptr;
+    if (!has_character && !VARIABLE_NAME_TABLE[variable].describes_connection) {
+        return send_outcome::not_ready;
+    }
+    if (has_character && !PRF_FLAGGED(descriptor->character, PRF_MSDP)) {
         return send_outcome::not_ready;
     }
 
@@ -2279,24 +2293,12 @@ static void answer_charset(const descriptor_t* descriptor, char command, char op
     }
 }
 
-// Answers command for MSDP, which the server performs, sending SERVER_ID when MSDP comes on.
+// Answers command for MSDP, which the server performs: a DO turns MSDP on and a DONT turns it off.
+// Nothing is sent beyond the reply.
 static void answer_msdp(const descriptor_t* descriptor, char command, char option)
 {
-    protocol_t* protocol = descriptor->pProtocol;
-    const option_answer answer = answer_option(descriptor, command, option, option_side::server,
-        eNEGOTIATED_MSDP, protocol->msdp_enabled);
-    if (answer == option_answer::accept) {
-        // Stored on every DO, for a later SEND SERVER_ID: msdp_enabled starts true, so the check
-        // below passes only after a DONT.
-        MSDPSetString(descriptor, eMSDP_SERVER_ID, MUD_NAME);
-
-        if (!protocol->msdp_enabled) {
-            protocol->msdp_enabled = true;
-
-            // MSDPSendPair, unlike MSDPSend, works before login.
-            MSDPSendPair(descriptor, "SERVER_ID", MUD_NAME);
-        }
-    }
+    answer_plain_option(descriptor, command, option, option_side::server, eNEGOTIATED_MSDP,
+        descriptor->pProtocol->msdp_enabled);
 }
 
 // Answers command for MSSP, which the server performs, sending the status message on the first
@@ -2312,7 +2314,7 @@ static void answer_mssp(const descriptor_t* descriptor, char command, char optio
     }
 }
 
-// Answers command for ATCP, which the client performs, sending SERVER_ID when ATCP comes on.
+// Answers command for ATCP, which the client performs. Nothing is sent beyond the reply.
 static void answer_atcp(const descriptor_t* descriptor, char command, char option)
 {
     protocol_t* protocol = descriptor->pProtocol;
@@ -2320,12 +2322,8 @@ static void answer_atcp(const descriptor_t* descriptor, char command, char optio
         eNEGOTIATED_ATCP, protocol->atcp_enabled);
 
     // ATCP carries the MSDP variables only for a client without MSDP.
-    if (answer == option_answer::accept && !protocol->msdp_enabled && !protocol->atcp_enabled) {
+    if (answer == option_answer::accept && !protocol->msdp_enabled) {
         protocol->atcp_enabled = true;
-
-        // Sent now, before login, and stored for a later SEND SERVER_ID.
-        MSDPSendPair(descriptor, "SERVER_ID", MUD_NAME);
-        MSDPSetString(descriptor, eMSDP_SERVER_ID, MUD_NAME);
     }
 }
 
@@ -2868,13 +2866,15 @@ static void send_variable_named(const descriptor_t* descriptor, const char* vari
 }
 
 // Carries out REPORT: marks the variable named variable_name, if there is one, reported and due
-// to be sent.
+// to be sent, then sends it at once when it can be sent; otherwise the next update sends it.
 static void report_variable_named(const descriptor_t* descriptor, const char* variable_name)
 {
     const variable_t variable = find_variable(variable_name);
-    if (variable != eMSDP_NONE) {
-        descriptor->pProtocol->variables.report(variable);
+    if (variable == eMSDP_NONE) {
+        return;
     }
+    descriptor->pProtocol->variables.report(variable);
+    MSDPFlush(descriptor, variable);
 }
 
 // Carries out UNREPORT: stops reporting the variable named variable_name, if there is one.

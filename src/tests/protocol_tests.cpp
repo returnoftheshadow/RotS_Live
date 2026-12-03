@@ -71,16 +71,31 @@ private:
     char_data* m_character;
 };
 
+// Whether a test's client has agreed to MSDP before the test starts.
+enum class msdp_agreement {
+    none, // The client has sent nothing, so MSDP is off.
+    agreed, // The client has sent DO MSDP, so MSDP is on.
+};
+
 // A connection with protocol state whose socket is a scripted socket, so a test can read back
-// exactly what the protocol layer wrote to it.
+// exactly what the protocol layer wrote to it. With msdp_agreement::agreed the client's DO MSDP
+// has been read and the server's WILL reply discarded.
 class ProtocolDescriptor {
 public:
-    ProtocolDescriptor()
+    explicit ProtocolDescriptor(msdp_agreement agreement = msdp_agreement::agreed)
     {
         descriptor.descriptor = m_socket.handle();
         descriptor.pProtocol = ProtocolCreate();
         descriptor.character = &character;
         SET_BIT(character.specials2.pref, PRF_MSDP);
+
+        if (agreement == msdp_agreement::agreed) {
+            const char do_msdp[] = { static_cast<char>(IAC), static_cast<char>(DO),
+                static_cast<char>(TELOPT_MSDP) };
+            char player_text[MAX_INPUT_LENGTH] = { '\0' };
+            ProtocolInput(&descriptor, std::string_view(do_msdp, sizeof(do_msdp)), player_text);
+            read_output();
+        }
     }
 
     ~ProtocolDescriptor()
@@ -558,10 +573,10 @@ TEST(MSDPProtocol, AppendSanitizedAddsTheEscapedValueAfterExistingTextAndNothing
 
 TEST(MSDPProtocol, ProtocolCreateInitializesExpectedDefaults)
 {
-    ProtocolDescriptor context;
+    ProtocolDescriptor context(msdp_agreement::none);
     protocol_t* protocol = context.descriptor.pProtocol;
 
-    EXPECT_TRUE(protocol->msdp_enabled);
+    EXPECT_FALSE(protocol->msdp_enabled);
     EXPECT_FALSE(protocol->negotiated);
     EXPECT_FALSE(protocol->renegotiate);
     EXPECT_FALSE(protocol->ttype_enabled);
@@ -604,6 +619,7 @@ TEST(MSDPProtocol, ProtocolCreateInitializesExpectedDefaults)
         EXPECT_FALSE(protocol->variables.is_dirty(variable)) << "MSDP enum " << variable;
 
     EXPECT_EQ(protocol->variables.number(eMSDP_SNIPPET_VERSION), 8);
+    EXPECT_EQ(protocol->variables.text(eMSDP_SERVER_ID), MUD_NAME);
     EXPECT_EQ(protocol->variables.text(eMSDP_CLIENT_ID), "Unknown");
     EXPECT_EQ(protocol->variables.text(eMSDP_CLIENT_VERSION), "Unknown");
     EXPECT_EQ(protocol->variables.text(eMSDP_PLUGIN_ID), "Unknown");
@@ -627,7 +643,7 @@ TEST(MSDPProtocol, ScoreButtonSendsScore)
 
 TEST(MSDPProtocol, TTypeNegotiationRequestsFullProtocolSet)
 {
-    ProtocolDescriptor context;
+    ProtocolDescriptor context(msdp_agreement::none);
     char output[MAX_INPUT_LENGTH] = { '\0' };
 
     feed_protocol_input(&context.descriptor, telnet_sequence(WILL, TELOPT_TTYPE), output);
@@ -653,7 +669,7 @@ TEST(MSDPProtocol, TTypeNegotiationRequestsFullProtocolSet)
 
 TEST(MSDPProtocol, NegotiatesAndRejectsMSDPSupport)
 {
-    ProtocolDescriptor context;
+    ProtocolDescriptor context(msdp_agreement::none);
     char output[MAX_INPUT_LENGTH] = { '\0' };
 
     feed_protocol_input(&context.descriptor, telnet_sequence(DO, TELOPT_MSDP), output);
@@ -662,6 +678,12 @@ TEST(MSDPProtocol, NegotiatesAndRejectsMSDPSupport)
     EXPECT_TRUE(context.descriptor.pProtocol->option_states[eNEGOTIATED_MSDP]);
     EXPECT_TRUE(context.descriptor.pProtocol->msdp_enabled);
     EXPECT_EQ(context.read_output(), telnet_sequence(WILL, TELOPT_MSDP));
+
+    feed_protocol_input(&context.descriptor, telnet_sequence(DO, TELOPT_MSDP), output);
+
+    EXPECT_STREQ(output, "");
+    EXPECT_TRUE(context.descriptor.pProtocol->msdp_enabled);
+    EXPECT_EQ(context.read_output(), "");
 
     feed_protocol_input(&context.descriptor, telnet_sequence(DONT, TELOPT_MSDP), output);
 
@@ -675,8 +697,7 @@ TEST(MSDPProtocol, NegotiatesAndRejectsMSDPSupport)
     EXPECT_STREQ(output, "");
     EXPECT_TRUE(context.descriptor.pProtocol->option_states[eNEGOTIATED_MSDP]);
     EXPECT_TRUE(context.descriptor.pProtocol->msdp_enabled);
-    EXPECT_EQ(context.read_output(),
-        telnet_sequence(WILL, TELOPT_MSDP) + expected_msdp_pair("SERVER_ID", MUD_NAME));
+    EXPECT_EQ(context.read_output(), telnet_sequence(WILL, TELOPT_MSDP));
 }
 
 TEST(MSDPProtocol, AcceptsOfferedEndOfRecordWithoutAnotherOffer)
@@ -1500,11 +1521,12 @@ TEST(MSDPProtocol, ParsesReportUnreportResetAndSendCommands)
     ProtocolDescriptor context;
 
     context.descriptor.pProtocol->variables.set_reported(eMSDP_HEALTH, false);
+    MSDPSetNumber(&context.descriptor, eMSDP_HEALTH, 60);
     feed_msdp_command(&context.descriptor, "REPORT", "HEALTH");
     EXPECT_TRUE(context.descriptor.pProtocol->variables.is_reported(eMSDP_HEALTH));
-    EXPECT_TRUE(context.descriptor.pProtocol->variables.is_dirty(eMSDP_HEALTH));
+    EXPECT_EQ(context.read_output(), expected_msdp_pair("HEALTH", "60"));
+    EXPECT_FALSE(context.descriptor.pProtocol->variables.is_dirty(eMSDP_HEALTH));
 
-    context.read_output();
     MSDPSetNumber(&context.descriptor, eMSDP_HEALTH, 75);
     feed_msdp_command(&context.descriptor, "SEND", "HEALTH");
     EXPECT_EQ(context.read_output(), expected_msdp_pair("HEALTH", "75"));
@@ -1731,7 +1753,7 @@ TEST(MSDPProtocol, CompletesSplitMSDPSubnegotiationAcrossProtocolInputCalls)
     EXPECT_STREQ(output, "");
     EXPECT_FALSE(context.descriptor.pProtocol->in_subnegotiation);
     EXPECT_TRUE(context.descriptor.pProtocol->variables.is_reported(eMSDP_HEALTH));
-    EXPECT_TRUE(context.descriptor.pProtocol->variables.is_dirty(eMSDP_HEALTH));
+    EXPECT_EQ(context.read_output(), expected_msdp_pair("HEALTH", "0"));
 }
 
 TEST(MSDPProtocol, CompletesMSDPSubnegotiationSplitBetweenIacAndSe)
@@ -1755,7 +1777,7 @@ TEST(MSDPProtocol, CompletesMSDPSubnegotiationSplitBetweenIacAndSe)
     EXPECT_FALSE(context.descriptor.pProtocol->in_subnegotiation);
     EXPECT_EQ(context.descriptor.pProtocol->pending_input_length, 0);
     EXPECT_TRUE(context.descriptor.pProtocol->variables.is_reported(eMSDP_HEALTH));
-    EXPECT_TRUE(context.descriptor.pProtocol->variables.is_dirty(eMSDP_HEALTH));
+    EXPECT_EQ(context.read_output(), expected_msdp_pair("HEALTH", "0"));
 }
 
 TEST(MSDPProtocol, RecoversAfterOversizedUnterminatedSubnegotiation)
@@ -3745,7 +3767,7 @@ TEST(ProtocolHandshake, ProtocolNegotiateOffersTerminalTypeOnce)
 
 TEST(ProtocolHandshake, TerminalTypeRefusalOffersEveryOtherProtocolWithoutAskingForTheType)
 {
-    ProtocolDescriptor context;
+    ProtocolDescriptor context(msdp_agreement::none);
     ProtocolNegotiate(&context.descriptor);
     context.read_output();
 
@@ -3845,10 +3867,60 @@ TEST(ProtocolHandshake, CharsetAgreementAfterTheServerOfferRequestsLatin1Alone)
 
 TEST(ProtocolHandshake, MsdpOfferedByTheClientIsRefused)
 {
-    ProtocolDescriptor context;
+    ProtocolDescriptor context(msdp_agreement::none);
 
     EXPECT_EQ(reply_to(context, telnet_sequence(WILL, TELOPT_MSDP)), telnet_sequence(DONT, TELOPT_MSDP));
-    EXPECT_TRUE(context.descriptor.pProtocol->msdp_enabled);
+    EXPECT_FALSE(context.descriptor.pProtocol->msdp_enabled);
+}
+
+TEST(ProtocolHandshake, MsdpCommandsBeforeTheClientsDoAreIgnored)
+{
+    ProtocolDescriptor context(msdp_agreement::none);
+    protocol_t* protocol = context.descriptor.pProtocol;
+    protocol->variables.set_reported(eMSDP_HEALTH, false);
+
+    EXPECT_EQ(reply_to(context, msdp_packet(msdp_pair_payload("REPORT", "HEALTH"))), "");
+    EXPECT_EQ(reply_to(context, msdp_packet(msdp_pair_payload("SEND", "SERVER_ID"))), "");
+    EXPECT_EQ(reply_to(context, msdp_packet(msdp_pair_payload("LIST", "COMMANDS"))), "");
+
+    EXPECT_FALSE(protocol->variables.is_reported(eMSDP_HEALTH));
+}
+
+TEST(ProtocolHandshake, SendAtTheLoginScreenAnswersOnlyVariablesThatDescribeTheConnection)
+{
+    ProtocolDescriptor context;
+    context.descriptor.character = nullptr;
+
+    EXPECT_EQ(reply_to(context, msdp_packet(msdp_pair_payload("SEND", "SERVER_ID"))),
+        expected_msdp_pair("SERVER_ID", MUD_NAME));
+    EXPECT_EQ(reply_to(context, msdp_packet(msdp_pair_payload("SEND", "HEALTH"))), "");
+}
+
+TEST(ProtocolHandshake, ReportAtTheLoginScreenSendsAConnectionVariableAtOnce)
+{
+    ProtocolDescriptor context;
+    context.descriptor.character = nullptr;
+    protocol_t* protocol = context.descriptor.pProtocol;
+
+    EXPECT_EQ(reply_to(context, msdp_packet(msdp_pair_payload("REPORT", "SERVER_ID"))),
+        expected_msdp_pair("SERVER_ID", MUD_NAME));
+    EXPECT_FALSE(protocol->variables.is_dirty(eMSDP_SERVER_ID));
+
+    EXPECT_EQ(reply_to(context, msdp_packet(msdp_pair_payload("REPORT", "HEALTH"))), "");
+    EXPECT_TRUE(protocol->variables.is_reported(eMSDP_HEALTH));
+    EXPECT_TRUE(protocol->variables.is_dirty(eMSDP_HEALTH));
+}
+
+TEST(ProtocolHandshake, ANewConnectionStartsWithoutMsdpAndWithDefaultReports)
+{
+    ProtocolDescriptor first_connection;
+    reply_to(first_connection, msdp_packet(msdp_pair_payload("UNREPORT", "HEALTH")));
+    ASSERT_FALSE(first_connection.descriptor.pProtocol->variables.is_reported(eMSDP_HEALTH));
+
+    ProtocolDescriptor second_connection(msdp_agreement::none);
+
+    EXPECT_FALSE(second_connection.descriptor.pProtocol->msdp_enabled);
+    EXPECT_TRUE(second_connection.descriptor.pProtocol->variables.is_reported(eMSDP_HEALTH));
 }
 
 TEST(ProtocolMssp, RequestSendsTheStatusTableAgainEachTimeItIsReenabled)
@@ -3976,23 +4048,24 @@ TEST(ProtocolHandshake, AtcpIsAgreedButOnlyUsedWhileMsdpIsOff)
         << "an unused ATCP is withdrawn without a reply";
     EXPECT_FALSE(protocol->option_states[eNEGOTIATED_ATCP]);
 
-    EXPECT_EQ(reply_to(context, telnet_sequence(DONT, TELOPT_MSDP)), "");
-    EXPECT_FALSE(protocol->msdp_enabled);
+    ProtocolDescriptor without_msdp(msdp_agreement::none);
+    protocol_t* atcp_protocol = without_msdp.descriptor.pProtocol;
 
-    EXPECT_EQ(reply_to(context, telnet_sequence(WILL, TELOPT_ATCP)),
-        telnet_sequence(DO, TELOPT_ATCP) + expected_atcp_pair("SERVER_ID", MUD_NAME));
-    EXPECT_TRUE(protocol->atcp_enabled);
-    EXPECT_EQ(protocol->variables.text(eMSDP_SERVER_ID), MUD_NAME);
-    EXPECT_EQ(reply_to(context, telnet_sequence(WILL, TELOPT_ATCP)), "");
+    EXPECT_EQ(reply_to(without_msdp, telnet_sequence(WILL, TELOPT_ATCP)),
+        telnet_sequence(DO, TELOPT_ATCP));
+    EXPECT_TRUE(atcp_protocol->atcp_enabled);
+    EXPECT_EQ(reply_to(without_msdp, telnet_sequence(WILL, TELOPT_ATCP)), "");
 
-    EXPECT_EQ(reply_to(context, telnet_sequence(WONT, TELOPT_ATCP)), telnet_sequence(DONT, TELOPT_ATCP));
-    EXPECT_FALSE(protocol->atcp_enabled);
-    EXPECT_EQ(reply_to(context, telnet_sequence(DO, TELOPT_ATCP)), telnet_sequence(WONT, TELOPT_ATCP));
+    EXPECT_EQ(reply_to(without_msdp, telnet_sequence(WONT, TELOPT_ATCP)),
+        telnet_sequence(DONT, TELOPT_ATCP));
+    EXPECT_FALSE(atcp_protocol->atcp_enabled);
+    EXPECT_EQ(reply_to(without_msdp, telnet_sequence(DO, TELOPT_ATCP)),
+        telnet_sequence(WONT, TELOPT_ATCP));
 }
 
 TEST(ProtocolHandshake, RefusalsOfWhatWasNeverAgreedGetNoReply)
 {
-    ProtocolDescriptor context;
+    ProtocolDescriptor context(msdp_agreement::none);
     const std::vector<std::string> refusals = { telnet_sequence(DONT, TELOPT_TTYPE),
         telnet_sequence(DONT, TELOPT_ECHO), telnet_sequence(WONT, TELOPT_ECHO),
         telnet_sequence(WONT, TELOPT_NAWS), telnet_sequence(DONT, TELOPT_NAWS),
@@ -4912,7 +4985,7 @@ TEST(ProtocolLayout, VariableNameHasNoPaddingBetweenFields)
         + sizeof(variable_name_t::minimum) + sizeof(variable_name_t::maximum)
         + sizeof(variable_name_t::default_number) + sizeof(variable_name_t::is_string)
         + sizeof(variable_name_t::configurable) + sizeof(variable_name_t::write_once)
-        + sizeof(variable_name_t::gui);
+        + sizeof(variable_name_t::gui) + sizeof(variable_name_t::describes_connection);
 
     EXPECT_EQ(sizeof(variable_name_t), unpadded_size(members_size, alignof(variable_name_t)));
 }

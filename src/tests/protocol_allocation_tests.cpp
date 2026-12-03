@@ -245,6 +245,8 @@ public:
     {
         descriptor.descriptor = NO_SOCKET;
         descriptor.pProtocol = ProtocolCreate();
+        // The client has agreed to MSDP.
+        descriptor.pProtocol->msdp_enabled = true;
         descriptor.character = &character;
         SET_BIT(character.specials2.pref, PRF_MSDP);
     }

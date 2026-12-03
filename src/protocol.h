@@ -238,6 +238,9 @@ struct variable_name_t {
     bool configurable; // Whether a client may set the variable.
     bool write_once; // Whether a client may set it only while its value is "Unknown".
     bool gui; // Whether it is a GUI layout, listed under GUI_VARIABLES, not with the others.
+    // Set for a value that exists before a character enters the game: the server's identity, the
+    // client's configuration and the GUI layouts. SEND and REPORT answer it with no character.
+    bool describes_connection;
 };
 
 // One MSDP variable's value: the std::string alternative for a string variable, the int for a
@@ -351,7 +354,7 @@ struct protocol_t {
     bool echo_enabled; // The client agreed that the server echoes its input (DO ECHO).
     bool naws_enabled; // The client agreed to send its window size.
     bool charset_enabled; // The client agreed to CHARSET and was offered ISO-8859-1.
-    bool msdp_enabled; // The server may send MSDP; true from creation until the client sends DONT.
+    bool msdp_enabled; // The server may send and accept MSDP: from the client's DO until its DONT.
     bool mssp_enabled; // The client asked for MSSP and was sent the status message.
     bool atcp_enabled; // The client uses ATCP, which carries the MSDP variables when MSDP is off.
     bool msp_enabled; // The client accepts MSP sound.
@@ -362,8 +365,9 @@ struct protocol_t {
 };
 
 // Returns new protocol state for one connection, with nothing negotiated; free it with
-// ProtocolDestroy. Every MSDP variable starts reported, and the server's own variables start
-// dirty, so the first update sends them even at their default.
+// ProtocolDestroy. MSDP stays off until the client sends DO MSDP. Every MSDP variable starts
+// reported, and the server's own variables start dirty, so the first update sends them even at
+// their default. SERVER_ID holds MUD_NAME.
 protocol_t* ProtocolCreate();
 
 // Frees protocol and everything it owns. protocol must not be null.
@@ -439,8 +443,9 @@ void MSDPFlush(const descriptor_t* descriptor, variable_t variable);
 void MSDPMarkAllReportedDirty(const descriptor_t* descriptor);
 
 // Sends variable's value over MSDP, or over ATCP for a client without MSDP, and returns whether the
-// whole message was written; a descriptor without a socket counts as written. It sends only for a
-// logged-in character with PRF_MSDP on. It returns false, sending nothing, for a null descriptor,
+// whole message was written; a descriptor without a socket counts as written. It sends for a
+// character with PRF_MSDP on, and with no character only a variable whose table entry has
+// describes_connection. It returns false, sending nothing, for a null descriptor,
 // an invalid variable (a caller bug), a client with neither protocol, or a message too long for
 // MAX_VARIABLE_LENGTH, which is logged; and it returns false when the write fails. The dirty flag
 // is left alone.
