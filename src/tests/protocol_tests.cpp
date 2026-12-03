@@ -2048,6 +2048,41 @@ TEST(MSDPProtocol, MsdpUpdateClampsNegativeProfessionMaximumForUrukWithoutMagePo
     EXPECT_EQ(protocol->variables.number(eMSDP_WARRIOR_LEVEL_MAX), 30);
 }
 
+// Legacy pin: the variable lists name five variables the game never sets.
+TEST(MSDPProtocol, VariableListsNameVariablesTheGameNeverSets)
+{
+    ProtocolDescriptor context;
+
+    feed_msdp_command(&context.descriptor, "LIST", "REPORTABLE_VARIABLES");
+    const std::string reportable_output = context.read_output();
+
+    for (const char* never_set : { "AFFECTS", "AREA_NAME", "AC", "HITROLL", "DAMROLL" }) {
+        EXPECT_TRUE(output_contains_array_value(reportable_output, never_set))
+            << never_set << " in " << reportable_output;
+    }
+}
+
+// Legacy pin: msdp_update leaves CLASS, PRACTICE and SERVER_TIME at their defaults.
+TEST(MSDPProtocol, MsdpUpdateLeavesClassPracticeAndServerTimeUnset)
+{
+    ScopedDescriptorList descriptor_list_scope;
+    ScopedMSDPTestRoom room_scope;
+    ProtocolDescriptor context;
+
+    initialize_msdp_player(&context.character, "Aragorn");
+    context.character.specials2.spells_to_learn = 7;
+    enable_msdp_reports(
+        context.descriptor.pProtocol, { eMSDP_CLASS, eMSDP_PRACTICE, eMSDP_SERVER_TIME });
+    descriptor_list = &context.descriptor;
+
+    msdp_update();
+
+    protocol_t* protocol = context.descriptor.pProtocol;
+    EXPECT_EQ(protocol->variables.text(eMSDP_CLASS), "");
+    EXPECT_EQ(protocol->variables.number(eMSDP_PRACTICE), 0);
+    EXPECT_EQ(protocol->variables.number(eMSDP_SERVER_TIME), 0);
+}
+
 TEST(MSDPProtocol, MsdpUpdateReportsNoSpecializationAsNothing)
 {
     ScopedDescriptorList descriptor_list_scope;
