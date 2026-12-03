@@ -19,6 +19,13 @@ from rots_harness.immortal_commands import goto, load_mob
 from rots_harness.launcher import LOGIN_EMAIL_PROMPT
 from rots_harness.replies import reply_to
 from rots_harness.session import CSI_PATTERN, GameSession
+from rots_harness.shaping import (
+    EDITOR_SETTLE_SECONDS,
+    IMMORTAL_START_ROOM_PROMPT,
+    ROOM_IMPLEMENTED_REPLY,
+    ROOM_RELEASED_REPLY,
+    release_editor,
+)
 from rots_harness.telnet import (
     DO,
     DONT,
@@ -157,6 +164,29 @@ DARK_CELL_ROOM = {"EXITS": {"s": str(world.ROOM_ARENA_CENTRE)}}
 
 # The ROOM_VNUM a player is sent while it cannot see its room.
 UNSEEN_ROOM_VNUM = "-1"
+
+# The variable carrying the name of the character's room.
+ROOM_NAME_VARIABLE = "ROOM_NAME"
+
+# The name the implementor gives the immortal start room in the room editor: a builder's text
+# holding quote marks.
+QUOTED_ROOM_NAME = 'The "Quoted" Hall'
+
+# The word in QUOTED_ROOM_NAME that tells its ROOM_NAME frame from the frames before the renaming.
+QUOTED_ROOM_NAME_WORD = b"Quoted"
+
+# QUOTED_ROOM_NAME with each quote mark behind a backslash.
+QUOTED_ROOM_NAME_ESCAPED = 'The \\"Quoted\\" Hall'
+
+# What shape room prints once it has read the immortal start room (load_room, shaperom.cpp).
+IMMORTAL_START_ROOM_LOADED_REPLY = f"loading room #{world.ROOM_IMMORTAL_START}"
+
+# The start of the room editor's prompt for the room's name (LINECHANGE, shaperom.cpp).
+ROOM_NAME_FIELD_PROMPT = "Enter line NAME"
+
+# What /implement prints in place of ROOM_IMPLEMENTED_REPLY when it refuses (implement_room,
+# shaperom.cpp).
+IMPLEMENT_REFUSALS = ["You may not do that in this zone.", "You have nothing to implement"]
 
 # The command that turns the legacyexits preference on.
 LEGACY_EXITS_ON_COMMAND = "set legacyexits on"
@@ -476,6 +506,54 @@ def turn_msdp_on(game_session: GameSession) -> None:
     assert MSDP_ON_REPLY in reply.text, reply.text
 
 
+def name_the_immortal_start_room(implementor: GameSession, room_name: str) -> None:
+    """Give the immortal start room room_name in the room editor, implement it and release it."""
+    loaded = reply_to(
+        implementor,
+        f"shape room {world.ROOM_IMMORTAL_START}",
+        [IMMORTAL_START_ROOM_LOADED_REPLY, IMMORTAL_START_ROOM_PROMPT],
+        settle=EDITOR_SETTLE_SECONDS,
+    )
+    assert IMMORTAL_START_ROOM_LOADED_REPLY in loaded, loaded
+    prompt = reply_to(
+        implementor,
+        "/1",
+        [ROOM_NAME_FIELD_PROMPT, IMMORTAL_START_ROOM_PROMPT],
+        settle=EDITOR_SETTLE_SECONDS,
+    )
+    assert ROOM_NAME_FIELD_PROMPT in prompt, prompt
+    reply_to(implementor, room_name, [IMMORTAL_START_ROOM_PROMPT], settle=EDITOR_SETTLE_SECONDS)
+    implemented = reply_to(
+        implementor,
+        "/implement",
+        [ROOM_IMPLEMENTED_REPLY, *IMPLEMENT_REFUSALS],
+        settle=EDITOR_SETTLE_SECONDS,
+    )
+    assert ROOM_IMPLEMENTED_REPLY in implemented, implemented
+    release_editor(implementor, ROOM_RELEASED_REPLY, settle=EDITOR_SETTLE_SECONDS)
+
+
+def room_name_after_renaming(server, room_name: str) -> MsdpValue:
+    """Rename the implementor's room to room_name, look, and return the ROOM_NAME the look sends.
+
+    The implementor uses an MSDP client with msdp on. room_name must hold QUOTED_ROOM_NAME_WORD,
+    which tells the renamed room's frame from the login's.
+    """
+    implementor = server.login(IMPLEMENTOR.name, client=MSDP_CLIENT)
+    turn_msdp_on(implementor)
+    name_the_immortal_start_room(implementor, room_name)
+    reply = implementor.command(LOOK_COMMAND)
+    assert reply.text, wire_listing(implementor)
+
+    start = frame_start(ROOM_NAME_VARIABLE)
+
+    def is_renamed_room_name(payload: bytes) -> bool:
+        return payload.startswith(start) and QUOTED_ROOM_NAME_WORD in payload
+
+    frame = implementor.expect_subnegotiation(OPTION_MSDP, matching=is_renamed_room_name)
+    return decode_msdp(frame.event.payload)[ROOM_NAME_VARIABLE]
+
+
 def start_fight_reporting_opponent_gauge(server) -> tuple[GameSession, GameSession]:
     """Set the mage, reporting the opponent gauge's variables, on the hardy target orc.
 
@@ -723,6 +801,17 @@ def test_an_msdp_client_in_a_dark_room_gets_its_exits_but_not_which_room_it_is(s
     vnum_frame = mage.expect_subnegotiation(OPTION_MSDP, matching=sets_room_vnum)
     room_vnum = decode_msdp(vnum_frame.event.payload)[ROOM_VNUM_VARIABLE]
     assert room_vnum == UNSEEN_ROOM_VNUM, wire_listing(mage)
+
+
+@pytest.mark.characters(IMPLEMENTOR)
+def test_a_room_name_with_a_quote_reaches_an_msdp_client_escaped(server) -> None:
+    """Legacy pin: a room name holding quote marks reaches an MSDP client with each one escaped.
+
+    The implementor names its room in the room editor, and ROOM_NAME carries a backslash before
+    each quote mark. This becomes a strict xfail when MSDP values are sent as they are.
+    """
+    room_name = room_name_after_renaming(server, QUOTED_ROOM_NAME)
+    assert room_name == QUOTED_ROOM_NAME_ESCAPED
 
 
 @pytest.mark.characters(MAGE)
