@@ -140,9 +140,9 @@ constexpr std::string_view GUI_GAUGE_5
     { name, std::nullopt, variable, 0, -1, default_value, false, false, false, false, false }
 #define STRING_READ_ONLY(variable, name) \
     { name, std::nullopt, variable, 0, -1, 0, true, false, false, false, false }
-#define STRING_DESCRIBING_CONNECTION(variable, name) \
+#define STRING_NEEDING_NO_CHARACTER(variable, name) \
     { name, std::nullopt, variable, 0, -1, 0, true, false, false, false, true }
-#define NUMBER_DESCRIBING_CONNECTION_SET_TO(variable, name, default_value) \
+#define NUMBER_NEEDING_NO_CHARACTER_SET_TO(variable, name, default_value) \
     { name, std::nullopt, variable, 0, -1, default_value, false, false, false, false, true }
 #define BOOLEAN_SET_TO(variable, name, default_value) \
     { name, std::nullopt, variable, 0, 1, default_value, false, true, false, false, true }
@@ -157,9 +157,9 @@ constexpr std::string_view GUI_GAUGE_5
 static constexpr variable_name_t VARIABLE_NAME_TABLE[eMSDP_MAX + 1] = {
     // General
     STRING_READ_ONLY(eMSDP_CHARACTER_NAME, "CHARACTER_NAME"),
-    STRING_DESCRIBING_CONNECTION(eMSDP_SERVER_ID, "SERVER_ID"),
+    STRING_NEEDING_NO_CHARACTER(eMSDP_SERVER_ID, "SERVER_ID"),
     NUMBER_READ_ONLY(eMSDP_SERVER_TIME, "SERVER_TIME"),
-    NUMBER_DESCRIBING_CONNECTION_SET_TO(eMSDP_SNIPPET_VERSION, "SNIPPET_VERSION", SNIPPET_VERSION),
+    NUMBER_NEEDING_NO_CHARACTER_SET_TO(eMSDP_SNIPPET_VERSION, "SNIPPET_VERSION", SNIPPET_VERSION),
 
     // Character
     STRING_READ_ONLY(eMSDP_AFFECTS, "AFFECTS"),
@@ -266,8 +266,25 @@ static constexpr variable_name_t VARIABLE_NAME_TABLE[eMSDP_MAX + 1] = {
     NUMBER_READ_ONLY(eMSDP_MAX, "")
 };
 
-static_assert(VARIABLE_NAME_TABLE[eMSDP_SERVER_ID].describes_connection,
-    "SEND and REPORT must answer SERVER_ID before a character enters the game.");
+// Whether exactly the configurable and GUI variables, SERVER_ID and SNIPPET_VERSION need no
+// character in VARIABLE_NAME_TABLE.
+static constexpr bool only_connection_variables_need_no_character()
+{
+    for (int variable_index = eMSDP_NONE + 1; variable_index < eMSDP_MAX; ++variable_index) {
+        const variable_name_t& description = VARIABLE_NAME_TABLE[variable_index];
+        const bool describes_server = description.variable == eMSDP_SERVER_ID
+            || description.variable == eMSDP_SNIPPET_VERSION;
+        const bool should_need_no_character
+            = description.configurable || description.gui || describes_server;
+        if (description.needs_no_character != should_need_no_character) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static_assert(only_connection_variables_need_no_character(),
+    "A VARIABLE_NAME_TABLE entry's needs_no_character does not match its kind.");
 
 // The most characters a client may store in a configurable string variable.
 constexpr int MAX_CONFIGURABLE_STRING_LENGTH = 40;
@@ -553,7 +570,7 @@ protocol_t* ProtocolCreate()
     protocol->screen_height = 0;
     protocol->mxp_version = "Unknown";
     protocol->last_ttype = std::nullopt;
-    // Held from creation, so SEND and REPORT can answer it at any time.
+    // Held from creation, so SEND and REPORT can answer it before a character enters the game.
     protocol->variables.stored_text(eMSDP_SERVER_ID).assign(MUD_NAME);
 
     return protocol;
@@ -1500,8 +1517,8 @@ void ProtocolNegotiate(const descriptor_t* descriptor)
 // How a send of one MSDP variable ended.
 enum class send_outcome {
     sent, // The whole message was written.
-    // Nothing was sent: the character has PRF_MSDP off, the variable needs a character and there
-    // is none, or the client has neither MSDP nor ATCP.
+    // Nothing was sent: the character in the game has PRF_MSDP off, the variable needs a character
+    // in the game and there is none, or the client has neither MSDP nor ATCP.
     not_ready,
     write_failed, // The write failed, so the client has none or only part of the message.
     too_long, // The message is longer than MAX_VARIABLE_LENGTH; it was logged and not sent.
@@ -1517,11 +1534,13 @@ static send_outcome send_variable(const descriptor_t* descriptor, variable_t var
     if (protocol == nullptr) {
         return send_outcome::not_ready;
     }
-    const bool has_character = descriptor->character != nullptr;
-    if (!has_character && !VARIABLE_NAME_TABLE[variable].describes_connection) {
+    // At the login and account menus the descriptor may hold a stand-in or loaded character that
+    // is not playing, whose values are placeholders.
+    const bool in_game = descriptor->character != nullptr && descriptor->connected == CON_PLYNG;
+    if (!in_game && !VARIABLE_NAME_TABLE[variable].needs_no_character) {
         return send_outcome::not_ready;
     }
-    if (has_character && !PRF_FLAGGED(descriptor->character, PRF_MSDP)) {
+    if (in_game && !PRF_FLAGGED(descriptor->character, PRF_MSDP)) {
         return send_outcome::not_ready;
     }
 
@@ -2314,17 +2333,12 @@ static void answer_mssp(const descriptor_t* descriptor, char command, char optio
     }
 }
 
-// Answers command for ATCP, which the client performs. Nothing is sent beyond the reply.
+// Answers command for ATCP, which the client performs. Nothing is sent beyond the reply. ATCP
+// carries the MSDP variables only while MSDP is off, which each send and read checks.
 static void answer_atcp(const descriptor_t* descriptor, char command, char option)
 {
-    protocol_t* protocol = descriptor->pProtocol;
-    const option_answer answer = answer_option(descriptor, command, option, option_side::client,
-        eNEGOTIATED_ATCP, protocol->atcp_enabled);
-
-    // ATCP carries the MSDP variables only for a client without MSDP.
-    if (answer == option_answer::accept && !protocol->msdp_enabled) {
-        protocol->atcp_enabled = true;
-    }
+    answer_plain_option(descriptor, command, option, option_side::client, eNEGOTIATED_ATCP,
+        descriptor->pProtocol->atcp_enabled);
 }
 
 // Turns MXP on: tells the client, locks secure mode and asks for the client's MXP version when
@@ -2677,7 +2691,8 @@ static void perform_subnegotiation(
         break;
 
     case static_cast<char>(TELOPT_ATCP):
-        if (protocol->atcp_enabled) {
+        // A client with MSDP on speaks MSDP only.
+        if (protocol->atcp_enabled && !protocol->msdp_enabled) {
             parse_atcp(descriptor, data);
         }
         break;
@@ -2866,8 +2881,8 @@ static void send_variable_named(const descriptor_t* descriptor, const char* vari
 }
 
 // Carries out REPORT: marks the variable named variable_name, if there is one, reported and due
-// to be sent. A variable that describes the connection is sent at once when it can be sent; any
-// other waits for the next update.
+// to be sent. A variable that needs no character is sent at once when it can be sent; any other
+// waits for the next update.
 static void report_variable_named(const descriptor_t* descriptor, const char* variable_name)
 {
     const variable_t variable = find_variable(variable_name);
@@ -2875,9 +2890,8 @@ static void report_variable_named(const descriptor_t* descriptor, const char* va
         return;
     }
     descriptor->pProtocol->variables.report(variable);
-    // A value that describes the connection is sent at once; a character's value waits for the
-    // next update, which first refreshes it from the character.
-    if (VARIABLE_NAME_TABLE[variable].describes_connection) {
+    // A character's value is left to the next update, which refreshes it from the character first.
+    if (VARIABLE_NAME_TABLE[variable].needs_no_character) {
         MSDPFlush(descriptor, variable);
     }
 }

@@ -236,7 +236,8 @@ std::string array_payload(std::string_view last_exit)
     return payload;
 }
 
-// A descriptor with a fresh protocol and a character that asks for MSDP, writing to no socket.
+// A descriptor with a fresh protocol, MSDP on and a character that asks for MSDP, writing to no
+// socket.
 class AllocationDescriptor {
 public:
     AllocationDescriptor()
@@ -245,7 +246,7 @@ public:
     {
         descriptor.descriptor = NO_SOCKET;
         descriptor.pProtocol = ProtocolCreate();
-        // The client has agreed to MSDP.
+        // Stands in for the client's DO MSDP.
         descriptor.pProtocol->msdp_enabled = true;
         descriptor.character = &character;
         SET_BIT(character.specials2.pref, PRF_MSDP);

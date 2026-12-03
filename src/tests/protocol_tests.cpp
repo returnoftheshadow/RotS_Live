@@ -3904,10 +3904,39 @@ TEST(ProtocolHandshake, ReportAtTheLoginScreenSendsAConnectionVariableAtOnce)
     EXPECT_EQ(reply_to(context, msdp_packet(msdp_pair_payload("REPORT", "SERVER_ID"))),
         expected_msdp_pair("SERVER_ID", MUD_NAME));
     EXPECT_FALSE(protocol->variables.is_dirty(eMSDP_SERVER_ID));
+}
+
+TEST(ProtocolHandshake, ReportAtTheLoginScreenHoldsACharacterVariable)
+{
+    ProtocolDescriptor context;
+    context.descriptor.character = nullptr;
+    protocol_t* protocol = context.descriptor.pProtocol;
+    protocol->variables.set_reported(eMSDP_HEALTH, false);
+    protocol->variables.mark_clean(eMSDP_HEALTH);
 
     EXPECT_EQ(reply_to(context, msdp_packet(msdp_pair_payload("REPORT", "HEALTH"))), "");
     EXPECT_TRUE(protocol->variables.is_reported(eMSDP_HEALTH));
     EXPECT_TRUE(protocol->variables.is_dirty(eMSDP_HEALTH));
+}
+
+TEST(ProtocolHandshake, SendAtAMenuWithAStandInCharacterAnswersOnlyVariablesThatNeedNoCharacter)
+{
+    ProtocolDescriptor context;
+    context.descriptor.connected = CON_ACCTMENU;
+    REMOVE_BIT(context.character.specials2.pref, PRF_MSDP);
+
+    EXPECT_EQ(reply_to(context, msdp_packet(msdp_pair_payload("SEND", "SERVER_ID"))),
+        expected_msdp_pair("SERVER_ID", MUD_NAME));
+    EXPECT_EQ(reply_to(context, msdp_packet(msdp_pair_payload("SEND", "HEALTH"))), "");
+}
+
+TEST(ProtocolHandshake, SendAtAMenuWithALoadedCharacterAnswersNoCharacterVariable)
+{
+    ProtocolDescriptor context;
+    context.descriptor.connected = CON_ACCTMENU;
+    MSDPSetNumber(&context.descriptor, eMSDP_HEALTH, 87);
+
+    EXPECT_EQ(reply_to(context, msdp_packet(msdp_pair_payload("SEND", "HEALTH"))), "");
 }
 
 TEST(ProtocolHandshake, ReportOfACharacterVariableWaitsForTheNextUpdate)
@@ -4059,26 +4088,71 @@ TEST(ProtocolHandshake, AtcpIsAgreedButOnlyUsedWhileMsdpIsOff)
 {
     ProtocolDescriptor context;
     protocol_t* protocol = context.descriptor.pProtocol;
+    MSDPSetNumber(&context.descriptor, eMSDP_HEALTH, 87);
 
     EXPECT_EQ(reply_to(context, telnet_sequence(WILL, TELOPT_ATCP)), telnet_sequence(DO, TELOPT_ATCP));
+    EXPECT_TRUE(protocol->atcp_enabled);
+    EXPECT_EQ(reply_to(context, telnet_sequence(WILL, TELOPT_ATCP)), "");
+    EXPECT_EQ(reply_to(context, msdp_packet(msdp_pair_payload("SEND", "HEALTH"))),
+        expected_msdp_pair("HEALTH", "87"));
+
+    EXPECT_EQ(reply_to(context, telnet_sequence(WONT, TELOPT_ATCP)), telnet_sequence(DONT, TELOPT_ATCP));
     EXPECT_FALSE(protocol->atcp_enabled);
-    EXPECT_EQ(reply_to(context, telnet_sequence(WONT, TELOPT_ATCP)), "")
-        << "an unused ATCP is withdrawn without a reply";
     EXPECT_FALSE(protocol->option_states[eNEGOTIATED_ATCP]);
+    EXPECT_EQ(reply_to(context, telnet_sequence(DO, TELOPT_ATCP)), telnet_sequence(WONT, TELOPT_ATCP));
+}
 
-    ProtocolDescriptor without_msdp(msdp_agreement::none);
-    protocol_t* atcp_protocol = without_msdp.descriptor.pProtocol;
+TEST(ProtocolHandshake, AtcpAgreedBeforeMsdpCarriesTheVariablesOnceMsdpIsOff)
+{
+    ProtocolDescriptor context(msdp_agreement::none);
+    MSDPSetNumber(&context.descriptor, eMSDP_HEALTH, 87);
 
-    EXPECT_EQ(reply_to(without_msdp, telnet_sequence(WILL, TELOPT_ATCP)),
-        telnet_sequence(DO, TELOPT_ATCP));
-    EXPECT_TRUE(atcp_protocol->atcp_enabled);
-    EXPECT_EQ(reply_to(without_msdp, telnet_sequence(WILL, TELOPT_ATCP)), "");
+    EXPECT_EQ(reply_to(context, telnet_sequence(WILL, TELOPT_ATCP)), telnet_sequence(DO, TELOPT_ATCP));
+    EXPECT_EQ(reply_to(context, telnet_sequence(DO, TELOPT_MSDP)), telnet_sequence(WILL, TELOPT_MSDP));
+    EXPECT_EQ(reply_to(context, telnet_sequence(DONT, TELOPT_MSDP)), telnet_sequence(WONT, TELOPT_MSDP));
 
-    EXPECT_EQ(reply_to(without_msdp, telnet_sequence(WONT, TELOPT_ATCP)),
-        telnet_sequence(DONT, TELOPT_ATCP));
-    EXPECT_FALSE(atcp_protocol->atcp_enabled);
-    EXPECT_EQ(reply_to(without_msdp, telnet_sequence(DO, TELOPT_ATCP)),
-        telnet_sequence(WONT, TELOPT_ATCP));
+    EXPECT_EQ(reply_to(context, telnet_subnegotiation(TELOPT_ATCP, "@SEND HEALTH")),
+        expected_atcp_pair("HEALTH", "87"));
+}
+
+TEST(ProtocolHandshake, AtcpAgreedAfterMsdpCarriesTheVariablesOnceMsdpIsOff)
+{
+    ProtocolDescriptor context(msdp_agreement::none);
+    MSDPSetNumber(&context.descriptor, eMSDP_HEALTH, 87);
+
+    EXPECT_EQ(reply_to(context, telnet_sequence(DO, TELOPT_MSDP)), telnet_sequence(WILL, TELOPT_MSDP));
+    EXPECT_EQ(reply_to(context, telnet_sequence(WILL, TELOPT_ATCP)), telnet_sequence(DO, TELOPT_ATCP));
+    EXPECT_EQ(reply_to(context, telnet_sequence(DONT, TELOPT_MSDP)), telnet_sequence(WONT, TELOPT_MSDP));
+
+    EXPECT_EQ(reply_to(context, telnet_subnegotiation(TELOPT_ATCP, "@SEND HEALTH")),
+        expected_atcp_pair("HEALTH", "87"));
+}
+
+TEST(ProtocolHandshake, AtcpCommandsChangeNothingWhileMsdpIsOn)
+{
+    ProtocolDescriptor context;
+    protocol_t* protocol = context.descriptor.pProtocol;
+    reply_to(context, telnet_sequence(WILL, TELOPT_ATCP));
+    ASSERT_TRUE(protocol->atcp_enabled);
+    protocol->variables.set_reported(eMSDP_HEALTH, false);
+    MSDPSetNumber(&context.descriptor, eMSDP_HEALTH, 87);
+
+    EXPECT_EQ(reply_to(context, telnet_subnegotiation(TELOPT_ATCP, "@REPORT HEALTH")), "");
+    EXPECT_EQ(reply_to(context, telnet_subnegotiation(TELOPT_ATCP, "@SEND HEALTH")), "");
+
+    EXPECT_FALSE(protocol->variables.is_reported(eMSDP_HEALTH));
+}
+
+TEST(ProtocolHandshake, AnUnaskedDoMsdpGetsNoSecondWillWhenTheOtherOptionsAreOffered)
+{
+    ProtocolDescriptor context(msdp_agreement::none);
+    EXPECT_EQ(reply_to(context, telnet_sequence(DO, TELOPT_MSDP)), telnet_sequence(WILL, TELOPT_MSDP));
+
+    const std::string offers = reply_to(context, telnet_sequence(WILL, TELOPT_TTYPE));
+
+    EXPECT_NE(offers.find(telnet_sequence(WILL, TELOPT_MSSP)), std::string::npos) << "the offers were made";
+    EXPECT_EQ(offers.find(telnet_sequence(WILL, TELOPT_MSDP)), std::string::npos);
+    EXPECT_TRUE(context.descriptor.pProtocol->msdp_enabled);
 }
 
 TEST(ProtocolHandshake, RefusalsOfWhatWasNeverAgreedGetNoReply)
@@ -5003,7 +5077,7 @@ TEST(ProtocolLayout, VariableNameHasNoPaddingBetweenFields)
         + sizeof(variable_name_t::minimum) + sizeof(variable_name_t::maximum)
         + sizeof(variable_name_t::default_number) + sizeof(variable_name_t::is_string)
         + sizeof(variable_name_t::configurable) + sizeof(variable_name_t::write_once)
-        + sizeof(variable_name_t::gui) + sizeof(variable_name_t::describes_connection);
+        + sizeof(variable_name_t::gui) + sizeof(variable_name_t::needs_no_character);
 
     EXPECT_EQ(sizeof(variable_name_t), unpadded_size(members_size, alignof(variable_name_t)));
 }

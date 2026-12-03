@@ -555,7 +555,7 @@ def test_a_silent_client_with_msdp_on_is_sent_msdp_it_never_agreed_to(server) ->
 
 @pytest.mark.characters(MAGE)
 def test_a_silent_client_with_msdp_on_is_sent_no_msdp(server) -> None:
-    """Pins no MSDP frame reaching a client that never answers WILL MSDP, with msdp on.
+    """Fix pin (#616): no MSDP frame reaches a client that never answers WILL MSDP, with msdp on.
 
     The reads run through several MSDP updates, which run every pulse.
     """
@@ -571,7 +571,7 @@ def test_a_silent_client_with_msdp_on_is_sent_no_msdp(server) -> None:
 
 @pytest.mark.characters(MAGE)
 def test_an_msdp_client_is_sent_the_server_id_only_when_it_asks(server) -> None:
-    """Pins SERVER_ID arriving only in answer to SEND SERVER_ID at the login prompt.
+    """Fix pin (#616): SERVER_ID arrives only in answer to SEND SERVER_ID at the login prompt.
 
     The server reads the client's DO MSDP before its second terminal type, so once the last
     terminal type request has arrived, anything sent when MSDP came on has arrived too.
