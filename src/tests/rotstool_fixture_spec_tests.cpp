@@ -2,6 +2,7 @@
 
 #include "account_management.h"
 #include "character_json.h"
+#include "creation_points.h"
 #include "spells.h"
 #include "structs.h"
 #include "utils.h"
@@ -11,7 +12,9 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -264,6 +267,36 @@ TEST(RotstoolFixtureSpec, RefusesAnUnknownSex)
 {
     const std::string error_message = parse_error_of(spec_with_character("sex", R"("sex": "neuter")"));
     EXPECT_TRUE(contains(error_message, "'neuter' is not 'male' or 'female'")) << error_message;
+}
+
+TEST(RotstoolFixtureSpec, AcceptsEveryStandardClassNameInAnyCase)
+{
+    // A class name as a spec might spell it, and the creation-menu letter of that class.
+    struct SpelledClass {
+        // The class name as a spec might spell it.
+        std::string_view name;
+        // The creation-menu letter of that class.
+        char letter;
+    };
+    constexpr SpelledClass spelled_classes[] = { { "mystic", 't' }, { "Ranger", 'r' },
+        { "WARRIOR", 'w' }, { "mage", 'm' }, { "Conjurer", 'n' }, { "wizard", 'i' },
+        { "HEALER", 'h' }, { "swashbuckler", 's' }, { "BarBarian", 'b' }, { "adventurer", 'a' } };
+
+    for (const SpelledClass& spelled : spelled_classes) {
+        const std::string class_field = R"("class": ")" + std::string(spelled.name) + "\"";
+        FixtureSpec spec;
+        std::string error_message;
+        ASSERT_TRUE(parse_fixture_spec(spec_with_character("class", class_field), spec, error_message))
+            << spelled.name << ": " << error_message;
+        ASSERT_TRUE(spec.characters[0].creation_points.has_value()) << spelled.name;
+
+        const std::optional<CreationPoints> expected = CreationPoints::standard_class(spelled.letter);
+        ASSERT_TRUE(expected.has_value()) << spelled.letter;
+        for (int profession = PROF_MAGE; profession <= PROF_WARRIOR; ++profession) {
+            EXPECT_EQ(spec.characters[0].creation_points->points(profession), expected->points(profession))
+                << spelled.name << " profession " << profession;
+        }
+    }
 }
 
 TEST(RotstoolFixtureSpec, RefusesAnUnknownClass)
