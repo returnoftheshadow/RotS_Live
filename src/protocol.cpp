@@ -1790,19 +1790,20 @@ static constexpr bool is_allowed_in_msdp_value(unsigned char byte)
 // forbidden byte, or its size when it has none.
 static std::size_t allowed_run_length(std::string_view value)
 {
-    const auto forbidden = std::find_if(value.begin(), value.end(), [](char character) -> bool {
-        return !is_allowed_in_msdp_value(static_cast<unsigned char>(character));
-    });
+    const std::string_view::const_iterator forbidden
+        = std::find_if(value.begin(), value.end(), [](char character) -> bool {
+              return !is_allowed_in_msdp_value(static_cast<unsigned char>(character));
+          });
     return static_cast<std::size_t>(forbidden - value.begin());
 }
 
-// Removes value's first run of allowed bytes and the forbidden byte after it, if any, and returns
-// the run.
-static std::string_view take_allowed_run(std::string_view& value)
+// Removes remaining's first run of allowed bytes and the forbidden byte after it, if any, and
+// returns the run.
+static std::string_view take_allowed_run(std::string_view& remaining)
 {
-    const std::size_t run_length = allowed_run_length(value);
-    const std::string_view run = value.substr(0, run_length);
-    value.remove_prefix(std::min(run_length + 1, value.size()));
+    const std::size_t run_length = allowed_run_length(remaining);
+    const std::string_view run = remaining.substr(0, run_length);
+    remaining.remove_prefix(std::min(run_length + 1, remaining.size()));
     return run;
 }
 

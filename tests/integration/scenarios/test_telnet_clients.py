@@ -175,7 +175,7 @@ QUOTED_ROOM_NAME = 'The "Quoted" Hall'
 # The word in QUOTED_ROOM_NAME that tells its ROOM_NAME frame from the frames before the renaming.
 QUOTED_ROOM_NAME_WORD = b"Quoted"
 
-# QUOTED_ROOM_NAME with each quote mark behind a backslash.
+# QUOTED_ROOM_NAME with each quote mark behind a backslash, as the legacy pin expects.
 QUOTED_ROOM_NAME_ESCAPED = 'The \\"Quoted\\" Hall'
 
 # What shape room prints once it has read the immortal start room (load_room, shaperom.cpp).
@@ -548,6 +548,7 @@ def room_name_after_renaming(server, room_name: str) -> MsdpValue:
     start = frame_start(ROOM_NAME_VARIABLE)
 
     def is_renamed_room_name(payload: bytes) -> bool:
+        """Return whether an MSDP frame sets ROOM_NAME to the renamed room's name."""
         return payload.startswith(start) and QUOTED_ROOM_NAME_WORD in payload
 
     frame = implementor.expect_subnegotiation(OPTION_MSDP, matching=is_renamed_room_name)

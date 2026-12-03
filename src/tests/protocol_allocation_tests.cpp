@@ -193,7 +193,8 @@ constexpr char SHORT_ROOM_NAME[] = "Bree Gate";
 
 // A room name holding bytes MSDPSanitizeValue keeps (a quote, a backslash and a line break) and
 // bytes it drops (IAC and MSDP_VAR).
-constexpr char FILTERED_ROOM_NAME[] = "The \"Prancing Pony\"\377 C:\\Bree\nCellar\001 Stairs";
+constexpr char ROOM_NAME_WITH_FORBIDDEN_BYTES[]
+    = "The \"Prancing Pony\"\377 C:\\Bree\nCellar\001 Stairs";
 
 // The value a client's MSDPSendList call carries: exits separated by spaces, one holding IAC.
 constexpr char EXIT_LIST[] = "north east south west up down \"hidden\"\377";
@@ -391,12 +392,12 @@ TEST_F(ProtocolAllocation, SetStringDoesNotAllocateForAnUnchangedFilteredValue)
 {
     AllocationDescriptor context;
     msdp_variables_t& msdp_variables = context.variables();
-    MSDPSetString(&context.descriptor, eMSDP_ROOM_NAME, FILTERED_ROOM_NAME);
+    MSDPSetString(&context.descriptor, eMSDP_ROOM_NAME, ROOM_NAME_WITH_FORBIDDEN_BYTES);
     msdp_variables.mark_clean(eMSDP_ROOM_NAME);
     const char* const stored = msdp_variables.text(eMSDP_ROOM_NAME).data();
 
     const std::size_t allocations = allocations_made_by([&context]() -> void {
-        MSDPSetString(&context.descriptor, eMSDP_ROOM_NAME, FILTERED_ROOM_NAME);
+        MSDPSetString(&context.descriptor, eMSDP_ROOM_NAME, ROOM_NAME_WITH_FORBIDDEN_BYTES);
     });
 
     EXPECT_EQ(allocations, 0u) << "An unchanged value is filtered and compared run by run.";
@@ -446,7 +447,7 @@ TEST_F(ProtocolAllocation, SetStringReusesItsBufferForAChangedValueThatFits)
     MSDPSetString(&context.descriptor, eMSDP_ROOM_NAME, OTHER_ROOM_NAME);
     const char* const buffer = msdp_variables.text(eMSDP_ROOM_NAME).data();
     // A shorter value, a much shorter one and a filtered one.
-    for (const char* const value : { ROOM_NAME, SHORT_ROOM_NAME, FILTERED_ROOM_NAME }) {
+    for (const char* const value : { ROOM_NAME, SHORT_ROOM_NAME, ROOM_NAME_WITH_FORBIDDEN_BYTES }) {
         const std::string sanitized = MSDPSanitizeValue(value);
         ASSERT_LE(sanitized.size(), msdp_variables.text(eMSDP_ROOM_NAME).capacity()) << value;
         msdp_variables.mark_clean(eMSDP_ROOM_NAME);
@@ -511,7 +512,7 @@ TEST_F(ProtocolAllocation, SetTableDoesNotAllocateForAnUnchangedValue)
     AllocationDescriptor context;
     msdp_variables_t& msdp_variables = context.variables();
     // A quote, a backslash, a line break and bytes MSDP forbids, which a table keeps as they are.
-    const std::string payload = table_payload(FILTERED_ROOM_NAME);
+    const std::string payload = table_payload(ROOM_NAME_WITH_FORBIDDEN_BYTES);
     MSDPSetTable(&context.descriptor, eMSDP_ROOM, payload.c_str());
     msdp_variables.mark_clean(eMSDP_ROOM);
     const char* const stored = msdp_variables.text(eMSDP_ROOM).data();
@@ -551,7 +552,7 @@ TEST_F(ProtocolAllocation, SetTableReusesItsBufferForAChangedValueThatFits)
     const std::string payloads[] = {
         table_payload(ROOM_NAME),
         table_payload(SHORT_ROOM_NAME),
-        table_payload(MSDPSanitizeValue(FILTERED_ROOM_NAME)),
+        table_payload(MSDPSanitizeValue(ROOM_NAME_WITH_FORBIDDEN_BYTES)),
     };
     for (const std::string& payload : payloads) {
         const std::string wrapped = wrapped_value(MSDP_TABLE_OPEN, payload, MSDP_TABLE_CLOSE);
@@ -677,7 +678,7 @@ TEST_F(ProtocolAllocation, SetArrayAllocatesOnceForALongerValue)
 // send_to_client.
 void expect_send_does_not_allocate(AllocationDescriptor& context)
 {
-    MSDPSetString(&context.descriptor, eMSDP_ROOM_NAME, FILTERED_ROOM_NAME);
+    MSDPSetString(&context.descriptor, eMSDP_ROOM_NAME, ROOM_NAME_WITH_FORBIDDEN_BYTES);
     MSDPSetNumber(&context.descriptor, eMSDP_HEALTH, 125);
 
     for (const variable_t msdp_variable : { eMSDP_ROOM_NAME, eMSDP_HEALTH }) {
@@ -710,7 +711,7 @@ TEST_F(ProtocolAllocation, SendDoesNotAllocateOverAtcp)
 // MSDPUpdate's allocations while it sends every variable ProtocolCreate left dirty.
 void expect_update_does_not_allocate(AllocationDescriptor& context)
 {
-    MSDPSetString(&context.descriptor, eMSDP_ROOM_NAME, FILTERED_ROOM_NAME);
+    MSDPSetString(&context.descriptor, eMSDP_ROOM_NAME, ROOM_NAME_WITH_FORBIDDEN_BYTES);
     MSDPSetTable(&context.descriptor, eMSDP_ROOM, table_payload(ROOM_NAME).c_str());
     ASSERT_TRUE(context.variables().is_dirty(eMSDP_HEALTH))
         << "ProtocolCreate primes server variables.";
@@ -743,7 +744,7 @@ TEST_F(ProtocolAllocation, UpdateDoesNotAllocateWhileSendingDirtyVariablesOverAt
 // MSDPFlush's allocations while it sends one dirty reported variable.
 void expect_flush_does_not_allocate(AllocationDescriptor& context)
 {
-    MSDPSetString(&context.descriptor, eMSDP_ROOM_NAME, FILTERED_ROOM_NAME);
+    MSDPSetString(&context.descriptor, eMSDP_ROOM_NAME, ROOM_NAME_WITH_FORBIDDEN_BYTES);
     context.watch_for_write();
 
     const std::size_t allocations = allocations_made_by(
@@ -773,7 +774,7 @@ void expect_send_pair_does_not_allocate(AllocationDescriptor& context)
     context.watch_for_write();
 
     const std::size_t allocations = allocations_made_by([&context]() -> void {
-        MSDPSendPair(&context.descriptor, "ROOM_NAME", FILTERED_ROOM_NAME);
+        MSDPSendPair(&context.descriptor, "ROOM_NAME", ROOM_NAME_WITH_FORBIDDEN_BYTES);
     });
 
     EXPECT_EQ(allocations, 0u) << "The value is filtered straight into the packet buffer.";
@@ -826,11 +827,11 @@ TEST_F(ProtocolAllocation, AppendSanitizedDoesNotAllocateIntoAStringWithRoom)
 
     const std::size_t allocations = allocations_made_by([&payload]() -> void {
         payload.clear();
-        MSDPAppendSanitized(payload, FILTERED_ROOM_NAME);
+        MSDPAppendSanitized(payload, ROOM_NAME_WITH_FORBIDDEN_BYTES);
     });
 
     EXPECT_EQ(allocations, 0u);
-    EXPECT_EQ(payload, MSDPSanitizeValue(FILTERED_ROOM_NAME));
+    EXPECT_EQ(payload, MSDPSanitizeValue(ROOM_NAME_WITH_FORBIDDEN_BYTES));
 }
 
 TEST_F(ProtocolAllocation, ProtocolInputDoesNotAllocateForACommandLine)

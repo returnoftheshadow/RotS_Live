@@ -574,7 +574,11 @@ TEST(MSDPProtocol, SanitizeKeepsQuotesBackslashesAndLineBreaksAndDropsForbiddenB
 {
     EXPECT_EQ(MSDPSanitizeValue("plain"), "plain");
     EXPECT_EQ(MSDPSanitizeValue("quote\"slash\\\n\r\t"), "quote\"slash\\\n\r\t");
-    EXPECT_EQ(MSDPSanitizeValue(std::string_view("a\0b\001c\377d", 8)), "abcd");
+    // NUL, MSDP_VAR and IAC between the letters; the array's own terminating NUL is left out.
+    constexpr char with_forbidden_bytes[] = "a\0b\001c\377d";
+    EXPECT_EQ(MSDPSanitizeValue(
+                  std::string_view(with_forbidden_bytes, sizeof(with_forbidden_bytes) - 1)),
+        "abcd");
     EXPECT_EQ(MSDPSanitizeValue(nullptr), "");
 }
 
@@ -940,7 +944,8 @@ TEST(MSDPProtocol, SetStringComparesTheFilteredFormOfAValue)
 {
     MsdpSetterDescriptor context;
     msdp_variables_t& msdp_variables = context.variables();
-    const std::string raw = "say \"hi\" \\ \n\r\t" + forbidden_msdp_value_bytes() + " caf\xc3\xa9 \x7f";
+    const std::string raw
+        = "say \"hi\" \\ \n\r\t" + forbidden_msdp_value_bytes() + " caf\xc3\xa9 \x7f";
     const std::string filtered = "say \"hi\" \\ \n\r\t caf\xc3\xa9 \x7f";
 
     MSDPSetString(&context.descriptor, eMSDP_ROOM_NAME, std::string_view(raw));
@@ -963,7 +968,8 @@ TEST(MSDPProtocol, SetStringComparesTheFilteredFormOfAValue)
         const char* value;
         // The text stored for it.
         const char* stored;
-        // Whether that text differs from the case before it's, so the variable turns dirty.
+        // Whether that text differs from the text the case before it stored, so the variable
+        // turns dirty.
         bool changes;
     } filter_cases[] = {
         { "a\001", "a", true },
@@ -1250,7 +1256,8 @@ TEST(MSDPProtocol, SendPairAndListDropForbiddenBytesForMSDPAndATCP)
     EXPECT_EQ(context.read_output(), expected_msdp_pair("PLAY_SOUND", "say \"hi\"\n"));
 
     MSDPSendList(&context.descriptor, "COMMANDS", "LIST \"RE\005PORT\"");
-    EXPECT_EQ(context.read_output(), expected_msdp_array_pair("COMMANDS", { "LIST", "\"REPORT\"" }));
+    EXPECT_EQ(
+        context.read_output(), expected_msdp_array_pair("COMMANDS", { "LIST", "\"REPORT\"" }));
 
     context.descriptor.pProtocol->msdp_enabled = false;
     context.descriptor.pProtocol->atcp_enabled = true;
