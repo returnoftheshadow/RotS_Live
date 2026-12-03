@@ -529,6 +529,20 @@ def test_a_silent_client_is_offered_only_ttype(server) -> None:
 
 
 @pytest.mark.characters(MAGE)
+def test_a_silent_client_with_msdp_on_is_sent_msdp_it_never_agreed_to(server) -> None:
+    """Legacy pin: a client that never answers WILL MSDP is sent MSDP frames once msdp is on.
+
+    This becomes a strict xfail when MSDP waits for the client's DO.
+    """
+    mage = server.login(MAGE.name)
+    turn_msdp_on(mage)
+    reply = mage.command(LOOK_COMMAND)
+    assert reply.text, wire_listing(mage)
+
+    mage.expect_subnegotiation(OPTION_MSDP)
+
+
+@pytest.mark.characters(MAGE)
 def test_a_refusing_client_is_offered_every_other_option_and_refuses_each(server) -> None:
     """Pins the server's eight offers, in order, to a client that refuses every option.
 
