@@ -2866,7 +2866,8 @@ static void send_variable_named(const descriptor_t* descriptor, const char* vari
 }
 
 // Carries out REPORT: marks the variable named variable_name, if there is one, reported and due
-// to be sent, then sends it at once when it can be sent; otherwise the next update sends it.
+// to be sent. A variable that describes the connection is sent at once when it can be sent; any
+// other waits for the next update.
 static void report_variable_named(const descriptor_t* descriptor, const char* variable_name)
 {
     const variable_t variable = find_variable(variable_name);
@@ -2874,7 +2875,11 @@ static void report_variable_named(const descriptor_t* descriptor, const char* va
         return;
     }
     descriptor->pProtocol->variables.report(variable);
-    MSDPFlush(descriptor, variable);
+    // A value that describes the connection is sent at once; a character's value waits for the
+    // next update, which first refreshes it from the character.
+    if (VARIABLE_NAME_TABLE[variable].describes_connection) {
+        MSDPFlush(descriptor, variable);
+    }
 }
 
 // Carries out UNREPORT: stops reporting the variable named variable_name, if there is one.

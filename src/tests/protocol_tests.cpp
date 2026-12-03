@@ -1521,12 +1521,11 @@ TEST(MSDPProtocol, ParsesReportUnreportResetAndSendCommands)
     ProtocolDescriptor context;
 
     context.descriptor.pProtocol->variables.set_reported(eMSDP_HEALTH, false);
-    MSDPSetNumber(&context.descriptor, eMSDP_HEALTH, 60);
     feed_msdp_command(&context.descriptor, "REPORT", "HEALTH");
     EXPECT_TRUE(context.descriptor.pProtocol->variables.is_reported(eMSDP_HEALTH));
-    EXPECT_EQ(context.read_output(), expected_msdp_pair("HEALTH", "60"));
-    EXPECT_FALSE(context.descriptor.pProtocol->variables.is_dirty(eMSDP_HEALTH));
+    EXPECT_TRUE(context.descriptor.pProtocol->variables.is_dirty(eMSDP_HEALTH));
 
+    context.read_output();
     MSDPSetNumber(&context.descriptor, eMSDP_HEALTH, 75);
     feed_msdp_command(&context.descriptor, "SEND", "HEALTH");
     EXPECT_EQ(context.read_output(), expected_msdp_pair("HEALTH", "75"));
@@ -1753,7 +1752,7 @@ TEST(MSDPProtocol, CompletesSplitMSDPSubnegotiationAcrossProtocolInputCalls)
     EXPECT_STREQ(output, "");
     EXPECT_FALSE(context.descriptor.pProtocol->in_subnegotiation);
     EXPECT_TRUE(context.descriptor.pProtocol->variables.is_reported(eMSDP_HEALTH));
-    EXPECT_EQ(context.read_output(), expected_msdp_pair("HEALTH", "0"));
+    EXPECT_TRUE(context.descriptor.pProtocol->variables.is_dirty(eMSDP_HEALTH));
 }
 
 TEST(MSDPProtocol, CompletesMSDPSubnegotiationSplitBetweenIacAndSe)
@@ -1777,7 +1776,7 @@ TEST(MSDPProtocol, CompletesMSDPSubnegotiationSplitBetweenIacAndSe)
     EXPECT_FALSE(context.descriptor.pProtocol->in_subnegotiation);
     EXPECT_EQ(context.descriptor.pProtocol->pending_input_length, 0);
     EXPECT_TRUE(context.descriptor.pProtocol->variables.is_reported(eMSDP_HEALTH));
-    EXPECT_EQ(context.read_output(), expected_msdp_pair("HEALTH", "0"));
+    EXPECT_TRUE(context.descriptor.pProtocol->variables.is_dirty(eMSDP_HEALTH));
 }
 
 TEST(MSDPProtocol, RecoversAfterOversizedUnterminatedSubnegotiation)
@@ -3909,6 +3908,25 @@ TEST(ProtocolHandshake, ReportAtTheLoginScreenSendsAConnectionVariableAtOnce)
     EXPECT_EQ(reply_to(context, msdp_packet(msdp_pair_payload("REPORT", "HEALTH"))), "");
     EXPECT_TRUE(protocol->variables.is_reported(eMSDP_HEALTH));
     EXPECT_TRUE(protocol->variables.is_dirty(eMSDP_HEALTH));
+}
+
+TEST(ProtocolHandshake, ReportOfACharacterVariableWaitsForTheNextUpdate)
+{
+    ProtocolDescriptor context;
+    protocol_t* protocol = context.descriptor.pProtocol;
+    protocol->variables.set_reported(eMSDP_HEALTH, false);
+    MSDPSetNumber(&context.descriptor, eMSDP_HEALTH, 60);
+    context.read_output();
+
+    EXPECT_EQ(reply_to(context, msdp_packet(msdp_pair_payload("REPORT", "HEALTH"))), "");
+    EXPECT_TRUE(protocol->variables.is_reported(eMSDP_HEALTH));
+    EXPECT_TRUE(protocol->variables.is_dirty(eMSDP_HEALTH));
+
+    MSDPUpdate(&context.descriptor);
+
+    const std::string update = context.read_output();
+    EXPECT_NE(update.find(expected_msdp_pair("HEALTH", "60")), std::string::npos);
+    EXPECT_FALSE(protocol->variables.is_dirty(eMSDP_HEALTH));
 }
 
 TEST(ProtocolHandshake, ANewConnectionStartsWithoutMsdpAndWithDefaultReports)
