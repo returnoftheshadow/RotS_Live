@@ -13,6 +13,7 @@
 
 #include <array>
 #include <cstddef>
+#include <ctime>
 #include <memory>
 #include <optional>
 #include <string>
@@ -67,6 +68,17 @@ inline constexpr std::size_t MOB_AGE_MESSAGE_SIZE = 255;
 // The "has been here for ..." line for victim, without a line break; empty (first byte NUL) for
 // players and orc-friend pets, which show no age. A name too long for the buffer is cut short.
 std::array<char, MOB_AGE_MESSAGE_SIZE> mob_age_message(const struct char_data* victim);
+// The capacity of msdp_class_value's result, NUL included.
+inline constexpr std::size_t MSDP_CLASS_VALUE_SIZE = 32;
+// The MSDP CLASS value for character: the standard class's name when its profession points match
+// one, otherwise its level in each profession at the level cap, as "27w 18r 12t 12m" (warrior,
+// ranger, mystic, mage, by their creation-menu letters). Empty for a character without
+// profession data.
+std::array<char, MSDP_CLASS_VALUE_SIZE> msdp_class_value(const struct char_data& character);
+// The capacity of msdp_server_time_value's result: "HH:MM" and its NUL.
+inline constexpr std::size_t MSDP_SERVER_TIME_SIZE = 6;
+// The MSDP SERVER_TIME value for clock_time: its 24-hour clock, as "HH:MM".
+std::array<char, MSDP_SERVER_TIME_SIZE> msdp_server_time_value(const std::tm& clock_time);
 struct txt_block* get_from_txt_block_pool(const char* line = 0);
 void put_to_txt_block_pool(struct txt_block*);
 

@@ -1,5 +1,7 @@
 #include "../act_move.h"
 #include "../char_utils.h"
+#include "../comm.h"
+#include "../creation_points.h"
 #include "../game_time_text.h"
 #include "../interpre.h"
 #include "../limits.h"
@@ -17,8 +19,11 @@
 #include "test_cleanup.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstring>
+#include <ctime>
 #include <iterator>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -2048,22 +2053,29 @@ TEST(MSDPProtocol, MsdpUpdateClampsNegativeProfessionMaximumForUrukWithoutMagePo
     EXPECT_EQ(protocol->variables.number(eMSDP_WARRIOR_LEVEL_MAX), 30);
 }
 
-// Legacy pin: the variable lists name five variables the game never sets.
-TEST(MSDPProtocol, VariableListsNameVariablesTheGameNeverSets)
+// #613 made the lists leave out variables the game never sends; before it, they named AFFECTS,
+// AREA_NAME, AC, HITROLL and DAMROLL.
+TEST(MSDPProtocol, VariableListsLeaveOutVariablesTheGameNeverSends)
 {
     ProtocolDescriptor context;
 
-    feed_msdp_command(&context.descriptor, "LIST", "REPORTABLE_VARIABLES");
-    const std::string reportable_output = context.read_output();
+    for (const char* list_name : { "REPORTABLE_VARIABLES", "SENDABLE_VARIABLES" }) {
+        feed_msdp_command(&context.descriptor, "LIST", list_name);
+        const std::string list_output = context.read_output();
 
-    for (const char* never_set : { "AFFECTS", "AREA_NAME", "AC", "HITROLL", "DAMROLL" }) {
-        EXPECT_TRUE(output_contains_array_value(reportable_output, never_set))
-            << never_set << " in " << reportable_output;
+        for (const char* never_sent : { "AFFECTS", "AREA_NAME", "AC", "HITROLL", "DAMROLL" }) {
+            EXPECT_FALSE(output_contains_array_value(list_output, never_sent))
+                << never_sent << " in " << list_name << ": " << list_output;
+        }
+        for (const char* filled : { "CLASS", "PRACTICE", "SERVER_TIME" }) {
+            EXPECT_TRUE(output_contains_array_value(list_output, filled))
+                << filled << " missing from " << list_name << ": " << list_output;
+        }
     }
 }
 
-// Legacy pin: msdp_update leaves CLASS, PRACTICE and SERVER_TIME at their defaults.
-TEST(MSDPProtocol, MsdpUpdateLeavesClassPracticeAndServerTimeUnset)
+// #613 made msdp_update fill CLASS, PRACTICE and SERVER_TIME; before it, they stayed "", 0 and 0.
+TEST(MSDPProtocol, MsdpUpdateSendsClassPracticeAndServerTime)
 {
     ScopedDescriptorList descriptor_list_scope;
     ScopedMSDPTestRoom room_scope;
@@ -2071,6 +2083,9 @@ TEST(MSDPProtocol, MsdpUpdateLeavesClassPracticeAndServerTimeUnset)
 
     initialize_msdp_player(&context.character, "Aragorn");
     context.character.specials2.spells_to_learn = 7;
+    const std::optional<CreationPoints> barbarian = CreationPoints::standard_class('b');
+    ASSERT_TRUE(barbarian.has_value());
+    barbarian->apply_to(context.character);
     enable_msdp_reports(
         context.descriptor.pProtocol, { eMSDP_CLASS, eMSDP_PRACTICE, eMSDP_SERVER_TIME });
     descriptor_list = &context.descriptor;
@@ -2078,9 +2093,58 @@ TEST(MSDPProtocol, MsdpUpdateLeavesClassPracticeAndServerTimeUnset)
     msdp_update();
 
     protocol_t* protocol = context.descriptor.pProtocol;
-    EXPECT_EQ(protocol->variables.text(eMSDP_CLASS), "");
-    EXPECT_EQ(protocol->variables.number(eMSDP_PRACTICE), 0);
-    EXPECT_EQ(protocol->variables.number(eMSDP_SERVER_TIME), 0);
+    EXPECT_EQ(protocol->variables.text(eMSDP_CLASS), "Barbarian");
+    EXPECT_EQ(protocol->variables.number(eMSDP_PRACTICE), 7);
+    const std::string server_time = protocol->variables.text(eMSDP_SERVER_TIME);
+    ASSERT_EQ(server_time.size(), 5U) << server_time;
+    EXPECT_TRUE(std::isdigit(static_cast<unsigned char>(server_time[0]))) << server_time;
+    EXPECT_TRUE(std::isdigit(static_cast<unsigned char>(server_time[1]))) << server_time;
+    EXPECT_EQ(server_time[2], ':') << server_time;
+    EXPECT_TRUE(std::isdigit(static_cast<unsigned char>(server_time[3]))) << server_time;
+    EXPECT_TRUE(std::isdigit(static_cast<unsigned char>(server_time[4]))) << server_time;
+}
+
+TEST(MSDPProtocol, ClassValueListsProfessionLevelsForACustomSplit)
+{
+    ProtocolDescriptor context;
+
+    initialize_msdp_player(&context.character, "Aragorn");
+    // A 149-point split a player can build, and the example in man msdp class. square_root[n]
+    // is 100*sqrt(n): coefficients of 900, 600, 400 and 400, so levels 27, 18, 12 and 12 at the
+    // cap.
+    context.character.profs->prof_coof[PROF_WARRIOR] = 81;
+    context.character.profs->prof_coof[PROF_RANGER] = 36;
+    context.character.profs->prof_coof[PROF_CLERIC] = 16;
+    context.character.profs->prof_coof[PROF_MAGE] = 16;
+
+    EXPECT_STREQ(msdp_class_value(context.character).data(), "27w 18r 12t 12m");
+}
+
+TEST(MSDPProtocol, ClassValueFloorsAnUruksNegativeMageLevelAtZero)
+{
+    ProtocolDescriptor context;
+
+    initialize_msdp_player(&context.character, "Uglook");
+    context.character.player.race = RACE_URUK;
+    context.character.profs->prof_coof[PROF_WARRIOR] = 100;
+    context.character.profs->prof_coof[PROF_RANGER] = 0;
+    context.character.profs->prof_coof[PROF_CLERIC] = 0;
+    context.character.profs->prof_coof[PROF_MAGE] = 0;
+
+    EXPECT_STREQ(msdp_class_value(context.character).data(), "30w 0r 0t 0m");
+}
+
+TEST(MSDPProtocol, ServerTimeValueIsTheTwentyFourHourClock)
+{
+    std::tm morning {};
+    morning.tm_hour = 9;
+    morning.tm_min = 5;
+    std::tm late_evening {};
+    late_evening.tm_hour = 23;
+    late_evening.tm_min = 59;
+
+    EXPECT_STREQ(msdp_server_time_value(morning).data(), "09:05");
+    EXPECT_STREQ(msdp_server_time_value(late_evening).data(), "23:59");
 }
 
 TEST(MSDPProtocol, MsdpUpdateReportsNoSpecializationAsNothing)

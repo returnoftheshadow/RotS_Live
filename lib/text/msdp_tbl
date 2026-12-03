@@ -3,6 +3,26 @@ CHARACTER_NAME
 This variable displays the name of your current character. 
 
 #
+SERVER_ID
+
+This variable holds the game's name, the same on every connection.
+
+#
+SERVER_TIME
+
+This variable shows the time on the game's server as a 24-hour clock, hours
+and minutes, such as 21:05. It is the server's own clock, not the time in the
+game world.
+
+See also: WORLD_TIME
+
+#
+SNIPPET_VERSION
+
+This variable holds the version of the protocol code the game is built on. It
+only changes when that code is upgraded.
+
+#
 ALIGNMENT
 
 This variable represents your character’s moral and ethical standing, ranging
@@ -104,6 +124,28 @@ increases, you may gain access to new skills, spells, equipment, and areas.
 See also: help levels
 
 #
+CLASS
+
+This variable shows your character's class. For one of the standard classes
+you could pick at creation, it is that class's name: Mage, Mystic, Ranger,
+Warrior, Conjurer, Wizard, Healer, Swashbuckler, Barbarian or Adventurer.
+
+For a class you built yourself, it is the level you can reach in each
+profession at level 30, with the class letters from the creation menu: w for
+warrior, r for ranger, t for mystic and m for mage, for example
+27w 18r 12t 12m.
+
+See also: help class, WARRIOR_LEVEL_MAX
+
+#
+PRACTICE
+
+This variable shows how many practice sessions you have left to spend at a
+guild, the same number the practice list shows.
+
+See also: help practice
+
+#
 EXPERIENCE
 
 This variable shows how much more experience points (XP) your character needs
@@ -114,11 +156,6 @@ EXPERIENCE_MAX
 
 This variable shows the maximum amount of experience points needed to reach
 the next level.
-
-#
-WIMPY
-
-This variable shows your character’s current wimpy setting.
 
 #
 WORLD_TIME
@@ -247,7 +284,7 @@ This variable shows your character’s maximum intelligence stat.
 See also: help intelligence, man msdp int
 
 #
-WILL_PERM
+WIL_PERM WILL_PERM
 
 This variable shows your character’s maximum will stat, representing mental
 strength, focus, and resistance.
@@ -368,6 +405,77 @@ This variable shows your character's current movement encumbrance.
 See also: help encumbrance
 
 #
+CARRIED_WEIGHT
+
+This variable shows the total weight your character is carrying.
+
+See also: help encumbrance
+
+#
+SPECIALIZATION
+
+This variable shows your character's specialization, or "nothing" when you
+have not chosen one.
+
+See also: help specializations
+
+#
+WARRIOR_LEVEL
+
+This variable shows your character's current level as a warrior.
+
+See also: WARRIOR_LEVEL_MAX, help class
+
+#
+WARRIOR_LEVEL_MAX
+
+This variable shows the warrior level your character can reach at level 30.
+
+See also: WARRIOR_LEVEL, CLASS
+
+#
+RANGER_LEVEL
+
+This variable shows your character's current level as a ranger.
+
+See also: RANGER_LEVEL_MAX, help class
+
+#
+RANGER_LEVEL_MAX
+
+This variable shows the ranger level your character can reach at level 30.
+
+See also: RANGER_LEVEL, CLASS
+
+#
+MYSTIC_LEVEL
+
+This variable shows your character's current level as a mystic.
+
+See also: MYSTIC_LEVEL_MAX, help class
+
+#
+MYSTIC_LEVEL_MAX
+
+This variable shows the mystic level your character can reach at level 30.
+
+See also: MYSTIC_LEVEL, CLASS
+
+#
+MAGE_LEVEL
+
+This variable shows your character's current level as a mage.
+
+See also: MAGE_LEVEL_MAX, help class
+
+#
+MAGE_LEVEL_MAX
+
+This variable shows the mage level your character can reach at level 30.
+
+See also: MAGE_LEVEL, CLASS
+
+#
 HEALTH_REGENERATION
 
 This variable shows your character's current health regeneration per minute.
@@ -431,4 +539,61 @@ SPIRIT
 This variable shows your current spirits available to your character.
 
 See also: help spirit
+
+#
+CLIENT_ID
+
+Your client sets this to its name when it connects, or the game works it out
+from what your client tells it. It can be set only once per connection.
+
+See also: CLIENT_VERSION
+
+#
+CLIENT_VERSION
+
+Your client sets this to its version when it connects, or the game works it
+out from what your client tells it. It can be set only once per connection.
+
+See also: CLIENT_ID
+
+#
+PLUGIN_ID
+
+A client plugin or script can set this to its own name and version.
+
+#
+ANSI_COLORS
+
+Your client sets this to 1 if it shows ANSI colour, or 0 if it does not. It
+starts at 1.
+
+See also: XTERM_256_COLORS
+
+#
+XTERM_256_COLORS
+
+Your client sets this to 1 if it shows the 256 xterm colours, or 0 if it does
+not. It starts at 0, and the game sets it when your client says it supports
+them.
+
+See also: ANSI_COLORS
+
+#
+UTF_8
+
+Your client sets this to 1 if it shows UTF-8 text, or 0 if it does not. It
+starts at 0, and the game sets it when your client says it supports UTF-8.
+
+#
+SOUND
+
+Your client sets this to 1 if it plays sounds, or 0 if it does not. It starts
+at 0.
+
+#
+MXP
+
+Your client sets this to 1 if it understands MXP, the MUD eXtension Protocol,
+or 0 if it does not. It starts at 0, and the game sets it when your client
+agrees to use MXP.
 #~

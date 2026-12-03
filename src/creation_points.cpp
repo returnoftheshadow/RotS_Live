@@ -13,16 +13,16 @@ namespace {
 // The standard classes the creation menu offers, by menu letter, with their points per
 // profession indexed like prof_coof.
 const prof_type STANDARD_CLASSES[DEFAULT_PROFS] = {
-    { 'm', { 0, 100, 25, 16, 9 } },
-    { 't', { 0, 25, 100, 9, 16 } },
-    { 'r', { 0, 16, 9, 100, 25 } },
-    { 'w', { 0, 9, 16, 25, 100 } },
-    { 'n', { 0, 64, 64, 9, 13 } },
-    { 'i', { 0, 121, 16, 9, 4 } },
-    { 'h', { 0, 25, 121, 0, 4 } },
-    { 's', { 0, 9, 13, 64, 64 } },
-    { 'b', { 0, 0, 4, 25, 121 } },
-    { 'a', { 0, 36, 36, 36, 42 } },
+    { 'm', "Mage", { 0, 100, 25, 16, 9 } },
+    { 't', "Mystic", { 0, 25, 100, 9, 16 } },
+    { 'r', "Ranger", { 0, 16, 9, 100, 25 } },
+    { 'w', "Warrior", { 0, 9, 16, 25, 100 } },
+    { 'n', "Conjurer", { 0, 64, 64, 9, 13 } },
+    { 'i', "Wizard", { 0, 121, 16, 9, 4 } },
+    { 'h', "Healer", { 0, 25, 121, 0, 4 } },
+    { 's', "Swashbuckler", { 0, 9, 13, 64, 64 } },
+    { 'b', "Barbarian", { 0, 0, 4, 25, 121 } },
+    { 'a', "Adventurer", { 0, 36, 36, 36, 42 } },
 };
 
 static_assert(std::size(prof_type {}.Class_points) == MAX_PROFS + 1,
@@ -145,4 +145,25 @@ int points_used(const char_data& character)
         total_points += character.profs->prof_coof[profession];
     }
     return total_points;
+}
+
+std::optional<std::string_view> standard_class_name(const char_data& character)
+{
+    if (character.profs == nullptr) {
+        log_failure(__func__, "the character has no profession data.");
+        return std::nullopt;
+    }
+
+    const int* const character_points = character.profs->prof_coof;
+    const auto matches_character = [character_points](const prof_type& standard) -> bool {
+        return std::equal(std::begin(standard.Class_points) + PROF_MAGE,
+            std::end(standard.Class_points), character_points + PROF_MAGE);
+    };
+    const prof_type* const classes_end = std::end(STANDARD_CLASSES);
+    const prof_type* const found
+        = std::find_if(std::begin(STANDARD_CLASSES), classes_end, matches_character);
+    if (found == classes_end) {
+        return std::nullopt;
+    }
+    return found->name;
 }

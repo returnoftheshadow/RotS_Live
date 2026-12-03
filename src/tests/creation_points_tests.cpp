@@ -7,7 +7,9 @@
 
 #include <gtest/gtest.h>
 
+#include <optional>
 #include <string>
+#include <string_view>
 
 namespace {
 
@@ -129,4 +131,38 @@ TEST(CreationPoints, FromCharacterRefusesACharacterOverTheBudget)
     GET_PROF_POINTS(PROF_MAGE, character) = CREATION_POINT_STEP_CAP;
     std::string error_message;
     EXPECT_FALSE(CreationPoints::from_character(*character, error_message).has_value());
+}
+
+TEST(CreationPoints, StandardClassNameNamesEachStandardClass)
+{
+    // A creation-menu letter and the name standard_class_name reports for that class.
+    struct NamedClass {
+        char letter;
+        std::string_view name;
+    };
+    constexpr NamedClass NAMED_CLASSES[] = { { 'm', "Mage" }, { 't', "Mystic" }, { 'r', "Ranger" },
+        { 'w', "Warrior" }, { 'n', "Conjurer" }, { 'i', "Wizard" }, { 'h', "Healer" },
+        { 's', "Swashbuckler" }, { 'b', "Barbarian" }, { 'a', "Adventurer" } };
+
+    for (const NamedClass& named_class : NAMED_CLASSES) {
+        owned_character character;
+        const std::optional<CreationPoints> standard = CreationPoints::standard_class(named_class.letter);
+        ASSERT_TRUE(standard.has_value()) << named_class.letter;
+        standard->apply_to(*character);
+
+        const std::optional<std::string_view> name = standard_class_name(*character);
+        ASSERT_TRUE(name.has_value()) << named_class.letter;
+        EXPECT_EQ(*name, named_class.name);
+    }
+}
+
+TEST(CreationPoints, StandardClassNameIsNothingForACustomSplit)
+{
+    owned_character character;
+    std::string error_message;
+    const std::optional<CreationPoints> split = CreationPoints::custom(make_split(70, 20, 0, 60), error_message);
+    ASSERT_TRUE(split.has_value()) << error_message;
+    split->apply_to(*character);
+
+    EXPECT_FALSE(standard_class_name(*character).has_value());
 }

@@ -6,6 +6,7 @@
 #include <array>
 #include <optional>
 #include <string>
+#include <string_view>
 
 struct char_data;
 
@@ -56,5 +57,10 @@ private:
 // Returns the points a character in the creation dialogue has allotted so far, which may still be
 // over budget while the player is adjusting. 0 for a character without profession data.
 int points_used(const char_data& character);
+
+// Returns the name of the standard class whose points equal character's profession points, such
+// as "Barbarian"; nothing for any other split or for a character without profession data. The
+// name is static and stays valid for the whole run.
+[[nodiscard]] std::optional<std::string_view> standard_class_name(const char_data& character);
 
 #endif /* CREATION_POINTS_H */
