@@ -375,6 +375,19 @@ std::string msdp_table_value(const std::string& table_payload)
     return value;
 }
 
+// An MSDP array value holding values.
+std::string msdp_array_value(const std::vector<std::string>& values)
+{
+    std::string array;
+    array.push_back(static_cast<char>(MSDP_ARRAY_OPEN));
+    for (const std::string& value : values) {
+        array.push_back(static_cast<char>(MSDP_VAL));
+        array += value;
+    }
+    array.push_back(static_cast<char>(MSDP_ARRAY_CLOSE));
+    return array;
+}
+
 std::string expected_msdp_table_pair(const std::string& variable, const std::string& table_payload)
 {
     return expected_msdp_pair(variable, msdp_table_value(table_payload));
@@ -1815,6 +1828,45 @@ TEST(MSDPProtocol, IgnoresMalformedMarkerOrderWithoutUsingStalePairs)
     EXPECT_EQ(context.read_output(), "");
 }
 
+TEST(MSDPProtocol, AnArrayArgumentLosesItsLastElement)
+{
+    ProtocolDescriptor context;
+    disable_all_msdp_reports(context.descriptor.pProtocol);
+
+    feed_msdp_command(&context.descriptor, "REPORT", msdp_array_value({ "HEALTH", "MANA" }));
+
+    EXPECT_TRUE(context.descriptor.pProtocol->variables.is_reported(eMSDP_HEALTH));
+    EXPECT_FALSE(context.descriptor.pProtocol->variables.is_reported(eMSDP_MANA));
+}
+
+TEST(MSDPProtocol, ClientNameIsIgnored)
+{
+    ProtocolDescriptor context;
+
+    feed_msdp_command(&context.descriptor, "CLIENT_NAME", "Mudlet");
+
+    EXPECT_EQ(context.descriptor.pProtocol->variables.text(eMSDP_CLIENT_ID), "Unknown");
+}
+
+TEST(MSDPProtocol, ClientIdNamesTheClient)
+{
+    ProtocolDescriptor context;
+
+    feed_msdp_command(&context.descriptor, "CLIENT_ID", "Mudlet");
+
+    EXPECT_EQ(context.descriptor.pProtocol->variables.text(eMSDP_CLIENT_ID), "Mudlet");
+}
+
+TEST(MSDPProtocol, LowerCaseNamesWork)
+{
+    ProtocolDescriptor context;
+    disable_all_msdp_reports(context.descriptor.pProtocol);
+
+    feed_msdp_command(&context.descriptor, "report", "health");
+
+    EXPECT_TRUE(context.descriptor.pProtocol->variables.is_reported(eMSDP_HEALTH));
+}
+
 TEST(MSDPProtocol, CompletesSplitMSDPSubnegotiationAcrossProtocolInputCalls)
 {
     ProtocolDescriptor context;
@@ -2701,19 +2753,6 @@ namespace {
 std::string msdp_table_entry(const std::string& name, const std::string& value)
 {
     return msdp_pair_payload(name, value);
-}
-
-// An MSDP array value holding values.
-std::string msdp_array_value(const std::vector<std::string>& values)
-{
-    std::string array;
-    array.push_back(static_cast<char>(MSDP_ARRAY_OPEN));
-    for (const std::string& value : values) {
-        array.push_back(static_cast<char>(MSDP_VAL));
-        array += value;
-    }
-    array.push_back(static_cast<char>(MSDP_ARRAY_CLOSE));
-    return array;
 }
 
 // The name ScopedExitTestRooms gives its hall, which holds no byte MSDP forbids.
