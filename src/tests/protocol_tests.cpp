@@ -630,6 +630,15 @@ TEST(MSDPProtocol, ScoreButtonSendsScore)
         "\005\002Score\002score\006");
 }
 
+// Legacy pin: the Exp TNL gauge reads EXPERIENCE and EXPERIENCE_MAX.
+TEST(MSDPProtocol, ExperienceGaugeReadsExperienceAndExperienceMax)
+{
+    ProtocolDescriptor context;
+
+    EXPECT_EQ(context.descriptor.pProtocol->variables.text(eMSDP_GAUGE_4),
+        "\005\002Exp TNL\002yellow\002EXPERIENCE\002EXPERIENCE_MAX\006");
+}
+
 TEST(MSDPProtocol, TTypeNegotiationRequestsFullProtocolSet)
 {
     ProtocolDescriptor context;
