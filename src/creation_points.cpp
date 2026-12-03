@@ -1,5 +1,6 @@
 #include "creation_points.h"
 
+#include "ascii.h"
 #include "structs.h"
 #include "utils.h"
 
@@ -39,43 +40,14 @@ constexpr std::string_view CLASS_MENU_INDENT = "  ";
 constexpr std::size_t CLASS_MENU_COLUMN_WIDTH = 13;
 constexpr std::size_t CLASS_MENU_MIN_GAP = 2;
 
-// character in lower case if it is an ASCII capital, whatever the locale; otherwise unchanged.
-char ascii_lower(char character)
-{
-    if (character >= 'A' && character <= 'Z') {
-        return static_cast<char>(character - 'A' + 'a');
-    }
-    return character;
-}
-
-// character in upper case if it is an ASCII small letter, whatever the locale; otherwise
-// unchanged.
-char ascii_upper(char character)
-{
-    if (character >= 'a' && character <= 'z') {
-        return static_cast<char>(character - 'a' + 'A');
-    }
-    return character;
-}
-
-// Whether two ASCII strings are equal, ignoring case.
-bool equals_ignoring_ascii_case(std::string_view first, std::string_view second)
-{
-    const auto same_letter = [](char first_character, char second_character) -> bool {
-        return ascii_lower(first_character) == ascii_lower(second_character);
-    };
-    return first.size() == second.size()
-        && std::equal(first.begin(), first.end(), second.begin(), same_letter);
-}
-
 // Appends standard's menu label to out_menu: its name with the menu letter in brackets and upper
 // case, such as "Mys[T]ic", or the bracketed letter before the name when the name lacks it.
 void append_menu_label(const prof_type& standard, std::string& out_menu)
 {
-    const char upper_letter = ascii_upper(standard.letter);
+    const char upper_letter = ascii::to_upper(standard.letter);
     const std::string_view name = standard.name;
     const auto is_menu_letter = [upper_letter](char name_character) -> bool {
-        return ascii_upper(name_character) == upper_letter;
+        return ascii::to_upper(name_character) == upper_letter;
     };
     const auto letter_iterator = std::find_if(name.begin(), name.end(), is_menu_letter);
 
@@ -138,7 +110,7 @@ std::optional<CreationPoints> CreationPoints::standard_class_named(std::string_v
     const prof_type* const classes_end = std::end(STANDARD_CLASSES);
     const prof_type* const found = std::find_if(classes_begin, classes_end,
         [name](const prof_type& standard) -> bool {
-            return equals_ignoring_ascii_case(standard.name, name);
+            return ascii::equals_ignoring_case(standard.name, name);
         });
     if (found == classes_end) {
         return std::nullopt;
