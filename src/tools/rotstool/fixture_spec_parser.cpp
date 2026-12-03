@@ -10,7 +10,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <cstddef>
 #include <fstream>
 #include <ios>
@@ -161,9 +160,7 @@ bool is_letters_only_name(std::string_view name)
         || name.size() > static_cast<std::size_t>(MAX_NAME_LENGTH)) {
         return false;
     }
-    return std::all_of(name.begin(), name.end(), [](unsigned char character) -> bool {
-        return std::isalpha(character) != 0;
-    });
+    return std::all_of(name.begin(), name.end(), ascii::is_alpha);
 }
 
 bool parse_account_object(JsonReader& reader, FixtureSpec& out_spec, std::string& out_error_message)
@@ -530,7 +527,10 @@ bool parse_fixture_spec(const std::string& json, FixtureSpec& out_spec, std::str
             character_failed = true;
             return false;
         }
-        if (!lower_case_names.insert(ascii::to_lower_copy(character.name)).second) {
+
+        const std::string lower_case_name = ascii::to_lower_copy(character.name);
+        const bool is_new_name = lower_case_names.insert(lower_case_name).second;
+        if (!is_new_name) {
             out_error_message = index_prefix + "'name': '" + character.name
                 + "' is already the name of another character in the spec, regardless of case.";
             character_failed = true;

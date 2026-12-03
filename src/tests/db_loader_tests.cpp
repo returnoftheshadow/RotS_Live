@@ -22,7 +22,6 @@
 
 #include <gtest/gtest.h>
 
-#include <cctype>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -156,7 +155,11 @@ std::string replace_once(std::string text, const std::string& from, const std::s
 
 std::string rooted_account_json_path(const std::string& root_directory, const std::string& normalized_email)
 {
-    const char first = normalized_email.empty() ? 'A' : ascii::to_upper(normalized_email[0]);
+    char first = 'A';
+    if (!normalized_email.empty()) {
+        first = ascii::to_upper(normalized_email[0]);
+    }
+
     std::string bucket = "U-Z";
     if (first >= 'A' && first <= 'E')
         bucket = "A-E";

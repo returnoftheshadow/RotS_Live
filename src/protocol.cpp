@@ -2042,7 +2042,7 @@ std::string_view ColourRGB(const descriptor_t* descriptor, std::string_view rgb_
         = protocol != nullptr && protocol->variables.number(eMSDP_ANSI_COLORS) != 0;
     if (uses_ansi_colour) {
         if (is_valid_colour(rgb_code)) {
-            bool background = (ascii::to_lower(rgb_code[0]) == 'b');
+            const bool background = ascii::to_lower(rgb_code[0]) == 'b';
             int red = rgb_code[1] - '0';
             int green = rgb_code[2] - '0';
             int blue = rgb_code[3] - '0';

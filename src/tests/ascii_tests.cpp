@@ -88,7 +88,9 @@ TEST(AsciiCase, LessIgnoringCaseSortsAsTheLowerCaseCopiesDo)
     } };
 
     for (const auto& [first, second] : pairs) {
-        const bool lower_copies_less = ascii::to_lower_copy(first) < ascii::to_lower_copy(second);
+        const std::string lower_first = ascii::to_lower_copy(first);
+        const std::string lower_second = ascii::to_lower_copy(second);
+        const bool lower_copies_less = lower_first < lower_second;
         EXPECT_EQ(ascii::less_ignoring_case(first, second), lower_copies_less) << first << " < " << second;
     }
 }

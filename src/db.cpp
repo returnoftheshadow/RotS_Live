@@ -585,8 +585,9 @@ int find_player_table_index_by_name(const char* name)
         return -1;
 
     for (int index = 0; index <= top_of_p_table; ++index) {
-        if (player_table[index].name && ascii::equals_ignoring_case(player_table[index].name, name))
+        if (player_table[index].name && ascii::equals_ignoring_case(player_table[index].name, name)) {
             return index;
+        }
     }
 
     return -1;
@@ -3168,8 +3169,9 @@ int ensure_player_index_entry(const char* name)
         return -1;
 
     for (int index = 0; index <= top_of_p_table; ++index) {
-        if (ascii::equals_ignoring_case((player_table + index)->name, name))
+        if (ascii::equals_ignoring_case((player_table + index)->name, name)) {
             return index;
+        }
     }
 
     char normalized_name[MAX_NAME_LENGTH + 1];
@@ -5649,8 +5651,10 @@ int rename_char(struct char_data* ch, char* newname, std::string* error_message)
     }
 
     /* make the name file-ready */
-    for (c = newname; *c; ++c)
-        *c = ascii::to_lower(unaccent(*c));
+    for (c = newname; *c; ++c) {
+        const char plain_character = unaccent(*c);
+        *c = ascii::to_lower(plain_character);
+    }
 
     if (!renamed_in_account_storage) {
         /* get the name of the new exploit file */
@@ -5660,8 +5664,10 @@ int rename_char(struct char_data* ch, char* newname, std::string* error_message)
         /* get the name of the old exploit file */
         get_char_directory(GET_NAME(ch), namebuf);
         strcpy(buf, GET_NAME(ch));
-        for (c = buf; *c; ++c)
-            *c = ascii::to_lower(unaccent(*c));
+        for (c = buf; *c; ++c) {
+            const char plain_character = unaccent(*c);
+            *c = ascii::to_lower(plain_character);
+        }
 
         sprintf(old_exploit_file, "exploits%s%s.exploits", namebuf, buf);
 

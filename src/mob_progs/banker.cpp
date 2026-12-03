@@ -1,8 +1,8 @@
 #include "banker.h"
 
-#include "../ascii.h"
 #include "../account_management_identity.h"
 #include "../account_management_storage.h"
+#include "../ascii.h"
 #include "../comm.h"
 #include "../db.h"
 #include "../game_boot_options.h"

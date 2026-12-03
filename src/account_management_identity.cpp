@@ -10,12 +10,14 @@ std::string format_character_name_for_display(const std::string& character_name)
 
 std::string normalize_account_name(const std::string& account_name)
 {
-    return ascii::to_lower_copy(trim_copy(account_name));
+    const std::string trimmed_name = trim_copy(account_name);
+    return ascii::to_lower_copy(trimmed_name);
 }
 
 std::string normalize_email(const std::string& email)
 {
-    return ascii::to_lower_copy(trim_copy(email));
+    const std::string trimmed_email = trim_copy(email);
+    return ascii::to_lower_copy(trimmed_email);
 }
 
 bool is_valid_account_name(const std::string& account_name, std::string* error_message)

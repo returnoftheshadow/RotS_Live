@@ -220,9 +220,11 @@ void recalc_skills(struct char_data* ch)
 /* The first skill whose name starts with name, ignoring case, or MAX_SKILLS. */
 int find_practice_skill(const char* name)
 {
-    for (int request = 0; request < MAX_SKILLS; request++)
-        if (ascii::starts_with_ignoring_case(skills[request].name, name))
+    for (int request = 0; request < MAX_SKILLS; request++) {
+        if (ascii::starts_with_ignoring_case(skills[request].name, name)) {
             return request;
+        }
+    }
     return MAX_SKILLS;
 }
 

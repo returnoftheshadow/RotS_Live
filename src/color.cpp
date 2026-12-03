@@ -1,6 +1,5 @@
 /* color.cc */
 
-#include <ctype.h>
 #include <cstdio>
 #include <limits>
 #include <stdlib.h>

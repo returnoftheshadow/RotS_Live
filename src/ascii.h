@@ -7,8 +7,8 @@
 #include <string_view>
 
 // Letter case and character tests for ASCII text. Unlike <cctype>, these give the same answer in
-// every locale and are defined for every char value, including the bytes from 0x80 that are
-// negative where char is signed; such bytes are never letters or digits and keep their case.
+// every locale and are defined for every char value, including those negative where char is
+// signed.
 namespace ascii {
 
 // Whether character is an ASCII letter, 'A' to 'Z' or 'a' to 'z'.
@@ -59,14 +59,21 @@ constexpr bool equals_ignoring_case(std::string_view first, std::string_view sec
 // Whether text starts with prefix, ignoring ASCII case. An empty prefix starts every text.
 constexpr bool starts_with_ignoring_case(std::string_view text, std::string_view prefix)
 {
-    return prefix.size() <= text.size() && equals_ignoring_case(text.substr(0, prefix.size()), prefix);
+    if (prefix.size() > text.size()) {
+        return false;
+    }
+
+    const std::string_view text_start = text.substr(0, prefix.size());
+    return equals_ignoring_case(text_start, prefix);
 }
 
 // Whether first sorts before second once both are in lower case. Bytes compare as unsigned char
 // and a prefix sorts first, as std::string's operator< orders the lower-case copies.
 constexpr bool less_ignoring_case(std::string_view first, std::string_view second)
 {
-    const std::size_t shorter_size = std::min(first.size(), second.size());
+    const std::size_t first_size = first.size();
+    const std::size_t second_size = second.size();
+    const std::size_t shorter_size = std::min(first_size, second_size);
     for (std::size_t character_index = 0; character_index < shorter_size; ++character_index) {
         const auto first_byte = static_cast<unsigned char>(to_lower(first[character_index]));
         const auto second_byte = static_cast<unsigned char>(to_lower(second[character_index]));
@@ -74,37 +81,37 @@ constexpr bool less_ignoring_case(std::string_view first, std::string_view secon
             return first_byte < second_byte;
         }
     }
-    return first.size() < second.size();
+    return first_size < second_size;
 }
 
-// Puts every ASCII capital letter of the null-terminated text in lower case.
-inline void to_lower_in_place(char* text)
+// Puts every ASCII capital letter of the null-terminated in_out_text in lower case.
+inline void to_lower_in_place(char* in_out_text)
 {
-    for (; *text != '\0'; ++text) {
-        *text = to_lower(*text);
+    for (; *in_out_text != '\0'; ++in_out_text) {
+        *in_out_text = to_lower(*in_out_text);
     }
 }
 
-// Puts every ASCII capital letter of text in lower case.
-inline void to_lower_in_place(std::string& text)
+// Puts every ASCII capital letter of in_out_text in lower case.
+inline void to_lower_in_place(std::string& in_out_text)
 {
-    for (char& character : text) {
+    for (char& character : in_out_text) {
         character = to_lower(character);
     }
 }
 
-// Puts every ASCII small letter of the null-terminated text in upper case.
-inline void to_upper_in_place(char* text)
+// Puts every ASCII small letter of the null-terminated in_out_text in upper case.
+inline void to_upper_in_place(char* in_out_text)
 {
-    for (; *text != '\0'; ++text) {
-        *text = to_upper(*text);
+    for (; *in_out_text != '\0'; ++in_out_text) {
+        *in_out_text = to_upper(*in_out_text);
     }
 }
 
-// Puts every ASCII small letter of text in upper case.
-inline void to_upper_in_place(std::string& text)
+// Puts every ASCII small letter of in_out_text in upper case.
+inline void to_upper_in_place(std::string& in_out_text)
 {
-    for (char& character : text) {
+    for (char& character : in_out_text) {
         character = to_upper(character);
     }
 }
