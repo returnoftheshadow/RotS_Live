@@ -630,13 +630,14 @@ TEST(MSDPProtocol, ScoreButtonSendsScore)
         "\005\002Score\002score\006");
 }
 
-// Legacy pin: the Exp TNL gauge reads EXPERIENCE and EXPERIENCE_MAX.
-TEST(MSDPProtocol, ExperienceGaugeReadsExperienceAndExperienceMax)
+// #614 moved the Exp TNL gauge to EXPERIENCE_TNL and EXPERIENCE_TNL_MAX; before it, the gauge
+// read EXPERIENCE and EXPERIENCE_MAX.
+TEST(MSDPProtocol, ExperienceGaugeReadsExperienceToNextLevel)
 {
     ProtocolDescriptor context;
 
     EXPECT_EQ(context.descriptor.pProtocol->variables.text(eMSDP_GAUGE_4),
-        "\005\002Exp TNL\002yellow\002EXPERIENCE\002EXPERIENCE_MAX\006");
+        "\005\002Exp TNL\002yellow\002EXPERIENCE_TNL\002EXPERIENCE_TNL_MAX\006");
 }
 
 TEST(MSDPProtocol, TTypeNegotiationRequestsFullProtocolSet)
@@ -2173,13 +2174,16 @@ TEST(MSDPProtocol, MsdpUpdateReportsNoSpecializationAsNothing)
         context.descriptor.pProtocol->variables.text(eMSDP_SPECIALIZATION), "nothing");
 }
 
+// #614 made EXPERIENCE the total experience and EXPERIENCE_MAX the next level's total; before it,
+// they carried what EXPERIENCE_TNL and EXPERIENCE_TNL_MAX now carry.
 TEST(MSDPProtocol, MsdpUpdateEmitsBroadCharacterStats)
 {
     ScopedDescriptorList descriptor_list_scope;
     ScopedMSDPTestRoom room_scope;
     ProtocolDescriptor context;
     const std::vector<variable_t> variables = {
-        eMSDP_ALIGNMENT, eMSDP_EXPERIENCE, eMSDP_EXPERIENCE_MAX, eMSDP_MANA,
+        eMSDP_ALIGNMENT, eMSDP_EXPERIENCE, eMSDP_EXPERIENCE_MAX, eMSDP_EXPERIENCE_TNL,
+        eMSDP_EXPERIENCE_TNL_MAX, eMSDP_MANA,
         eMSDP_MANA_MAX, eMSDP_WIMPY, eMSDP_MONEY, eMSDP_MOVEMENT, eMSDP_MOVEMENT_MAX,
         eMSDP_STR, eMSDP_INT, eMSDP_WILL, eMSDP_DEX, eMSDP_CON, eMSDP_LEA,
         eMSDP_STR_PERM, eMSDP_INT_PERM, eMSDP_WIL_PERM, eMSDP_DEX_PERM,
@@ -2201,10 +2205,12 @@ TEST(MSDPProtocol, MsdpUpdateEmitsBroadCharacterStats)
     const int next_level_xp = xp_to_level(GET_LEVEL(&context.character) + 1);
     const int current_level_xp = xp_to_level(GET_LEVEL(&context.character));
     EXPECT_EQ(protocol->variables.number(eMSDP_ALIGNMENT), 250);
-    EXPECT_EQ(protocol->variables.number(eMSDP_EXPERIENCE_MAX),
-        next_level_xp - current_level_xp);
-    EXPECT_EQ(protocol->variables.number(eMSDP_EXPERIENCE),
+    EXPECT_EQ(protocol->variables.number(eMSDP_EXPERIENCE), GET_EXP(&context.character));
+    EXPECT_EQ(protocol->variables.number(eMSDP_EXPERIENCE_MAX), next_level_xp);
+    EXPECT_EQ(protocol->variables.number(eMSDP_EXPERIENCE_TNL),
         next_level_xp - GET_EXP(&context.character));
+    EXPECT_EQ(protocol->variables.number(eMSDP_EXPERIENCE_TNL_MAX),
+        next_level_xp - current_level_xp);
     EXPECT_EQ(protocol->variables.number(eMSDP_MANA), 90);
     EXPECT_EQ(protocol->variables.number(eMSDP_MANA_MAX), 110);
     EXPECT_EQ(protocol->variables.number(eMSDP_MOVEMENT), 80);
@@ -2249,9 +2255,11 @@ TEST(MSDPProtocol, MsdpUpdateEmitsBroadCharacterStats)
 
     EXPECT_EQ(context.read_output(),
         expected_msdp_pair("ALIGNMENT", "250")
-            + expected_msdp_pair("EXPERIENCE",
+            + expected_msdp_pair("EXPERIENCE", std::to_string(GET_EXP(&context.character)))
+            + expected_msdp_pair("EXPERIENCE_MAX", std::to_string(next_level_xp))
+            + expected_msdp_pair("EXPERIENCE_TNL",
                 std::to_string(next_level_xp - GET_EXP(&context.character)))
-            + expected_msdp_pair("EXPERIENCE_MAX",
+            + expected_msdp_pair("EXPERIENCE_TNL_MAX",
                 std::to_string(next_level_xp - current_level_xp))
             + expected_msdp_pair("MANA", "90") + expected_msdp_pair("MANA_MAX", "110")
             + expected_msdp_pair("WIMPY", "33") + expected_msdp_pair("MONEY", "543")
