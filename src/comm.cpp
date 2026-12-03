@@ -35,6 +35,7 @@
 #include "handler.h"
 #include "interpre.h"
 #include "limits.h"
+#include "log_once.h"
 #include "mob_progs/banker.h"
 #include "note_writing.h"
 #include "prompt_marker.h"
@@ -745,12 +746,7 @@ std::array<char, MSDP_CLASS_VALUE_SIZE> msdp_class_value(const char_data& charac
 {
     std::array<char, MSDP_CLASS_VALUE_SIZE> value {};
     if (character.profs == nullptr) {
-        // Logged once: msdp_update asks again every pulse.
-        static bool logged_missing_profession_data = false;
-        if (!logged_missing_profession_data) {
-            vmudlog(NRM, "%s: a character has no profession data; CLASS is sent empty.", __func__);
-            logged_missing_profession_data = true;
-        }
+        logMudErrorOnce("a character has no profession data; CLASS is sent empty");
         return value;
     }
 
@@ -790,13 +786,7 @@ void msdp_update()
     if (local_now != nullptr) {
         server_time = msdp_server_time_value(*local_now);
     } else {
-        // Logged once: the clock is read again every pulse.
-        static bool logged_missing_local_time = false;
-        if (!logged_missing_local_time) {
-            vmudlog(NRM, "%s: the server's local time is unavailable; SERVER_TIME is not updated.",
-                __func__);
-            logged_missing_local_time = true;
-        }
+        logMudErrorOnce("the server's local time is unavailable; SERVER_TIME is not updated");
     }
 
     for (auto desc = descriptor_list; desc; desc = desc->next) {
