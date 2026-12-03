@@ -1,5 +1,6 @@
 #include "account_management.h"
 #include "account_cache.h"
+#include "ascii.h"
 #include "account_errors.h"
 #include "account_index.h"
 #include "character_json.h"
@@ -58,14 +59,6 @@ namespace {
             --end;
 
         return value.substr(start, end - start);
-    }
-
-    std::string to_lower_copy(const std::string& value)
-    {
-        std::string normalized = value;
-        std::transform(normalized.begin(), normalized.end(), normalized.begin(),
-            [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
-        return normalized;
     }
 
     void set_error(std::string* error_message, const std::string& message)
@@ -1880,7 +1873,7 @@ std::vector<size_t> ordered_roster_indices(const std::string& root_directory,
                     return false;
 
                 if (sort == RosterSort::Name)
-                    return to_lower_copy(account.characters[left]) < to_lower_copy(account.characters[right]);
+                    return ascii::less_ignoring_case(account.characters[left], account.characters[right]);
                 if (sort == RosterSort::Level)
                     return a.level > b.level;
                 if (sort == RosterSort::Race)
@@ -1892,7 +1885,7 @@ std::vector<size_t> ordered_roster_indices(const std::string& root_directory,
                 const int right_side = side_rank_for_race(b.race);
                 if (left_side != right_side)
                     return left_side < right_side;
-                return to_lower_copy(account.characters[left]) < to_lower_copy(account.characters[right]);
+                return ascii::less_ignoring_case(account.characters[left], account.characters[right]);
             });
     }
 

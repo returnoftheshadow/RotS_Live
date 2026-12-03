@@ -80,7 +80,6 @@ inline constexpr int SPECIAL_DEATH = 64;
 void command_interpreter(struct char_data* ch, char* arg_chr, struct waiting_type* arg_wtl = 0);
 int search_block(char* arg, char** list, char exact);
 int old_search_block(const char* argument, int begin, unsigned int length, const char** list, int mode);
-char lower(char c);
 void argument_interpreter(const char* argument, char* first_arg, char* second_arg);
 /* Offers <cmd> by <ch> to the special procedures that <callflag> asks: for SPECIAL_DEATH ch's
  * own; for SPECIAL_TARGET and SPECIAL_DAMAGE those of wtl's targets; otherwise <in_room>'s

@@ -1,5 +1,6 @@
 #include "banker.h"
 
+#include "../ascii.h"
 #include "../account_management_identity.h"
 #include "../account_management_storage.h"
 #include "../comm.h"
@@ -1328,8 +1329,7 @@ bool lookup_name(const std::string& text, bank_account_ref* out)
 bool lookup_character(const std::string& text, bank_account_ref* out, int* race)
 {
     std::string name = text;
-    for (char& c : name)
-        c = (char)tolower((unsigned char)c);
+    ascii::to_lower_in_place(name);
     return g_lookup_character ? g_lookup_character(name, out, race) : game_lookup_character(name, out, race);
 }
 
@@ -1379,9 +1379,8 @@ void vault_view(const struct char_data* ch, const char* identifier, const char* 
             return;
         }
         character = identifier;
-        for (char& c : character)
-            c = (char)tolower((unsigned char)c);
-        character[0] = (char)toupper((unsigned char)character[0]);
+        ascii::to_lower_in_place(character);
+        character[0] = ascii::to_upper(character[0]);
     }
     /* One string, sent once: a second page_string would replace the first. */
     std::string view = "Account: " + account.name + " (" + account.email + ")\n\r";

@@ -9,6 +9,7 @@
 
 #include <string>
 
+#include "ascii.h"
 #include "comm.h"
 #include "db.h"
 #include "handler.h"
@@ -1188,7 +1189,7 @@ void shape_center_zone(struct char_data* ch, char* arg)
                 case '=':
                     /* The old numbers mean other things under a new letter,
                      * so the row starts from zeros. */
-                    if (SHAPE_ZONE(ch)->curr->comm.command != toupper(st1[0])) {
+                    if (SHAPE_ZONE(ch)->curr->comm.command != ascii::to_upper(st1[0])) {
                         letter_changed = 1;
                         SHAPE_ZONE(ch)->curr->comm.if_flag = 0;
                         SHAPE_ZONE(ch)->curr->comm.arg1 = SHAPE_ZONE(ch)->curr->comm.arg2 = 0;
@@ -1198,7 +1199,7 @@ void shape_center_zone(struct char_data* ch, char* arg)
                     }
                     SHAPE_ZONE(ch)
                         ->curr->comm.command
-                        = toupper(st1[0]);
+                        = ascii::to_upper(st1[0]);
                     SHAPE_ZONE(ch)
                         ->editflag
                         = 4;

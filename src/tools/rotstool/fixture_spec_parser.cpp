@@ -1,6 +1,7 @@
 #include "fixture_spec_parser.h"
 
 #include "account_management.h"
+#include "ascii.h"
 #include "character_json.h"
 #include "json_utils.h"
 #include "spells.h"
@@ -60,15 +61,6 @@ static_assert(FIXTURE_SPEC_READ_LIMIT <= std::numeric_limits<std::size_t>::max()
 
 using json_utils::JsonReader;
 
-std::string lower_case(std::string_view text)
-{
-    std::string lowered(text);
-    std::transform(lowered.begin(), lowered.end(), lowered.begin(), [](unsigned char character) -> char {
-        return static_cast<char>(std::tolower(character));
-    });
-    return lowered;
-}
-
 // Records key as seen in the current object; refuses a key the object already had.
 bool note_new_key(const std::string& key, std::set<std::string>& seen_keys, std::string& out_error_message)
 {
@@ -115,9 +107,8 @@ bool read_bounded_integer(JsonReader& reader, std::string_view key, int minimum,
 
 bool resolve_race(std::string_view race_name, int& out_race, std::string& out_error_message)
 {
-    const std::string wanted = lower_case(race_name);
     for (const int race : OFFERED_RACES) {
-        if (lower_case(pc_races[race]) == wanted) {
+        if (ascii::equals_ignoring_case(pc_races[race], race_name)) {
             out_race = race;
             return true;
         }
@@ -128,7 +119,7 @@ bool resolve_race(std::string_view race_name, int& out_race, std::string& out_er
 
 bool resolve_sex(std::string_view sex_name, int& out_sex, std::string& out_error_message)
 {
-    const std::string wanted = lower_case(sex_name);
+    const std::string wanted = ascii::to_lower_copy(sex_name);
     if (wanted == "male") {
         out_sex = SEX_MALE;
         return true;
@@ -144,7 +135,7 @@ bool resolve_sex(std::string_view sex_name, int& out_sex, std::string& out_error
 bool resolve_class(
     std::string_view class_name, std::optional<CreationPoints>& out_creation_points, std::string& out_error_message)
 {
-    const std::string wanted = lower_case(class_name);
+    const std::string wanted = ascii::to_lower_copy(class_name);
     const auto named_class = std::find_if(NAMED_CLASSES.begin(), NAMED_CLASSES.end(),
         [&wanted](const NamedClass& candidate) -> bool { return candidate.name == wanted; });
     if (named_class == NAMED_CLASSES.end()) {
@@ -289,7 +280,7 @@ bool parse_skills_object(
 bool resolve_specialization(std::string_view specialization_name, int& out_specialization,
     std::string& out_error_message)
 {
-    const std::string wanted = lower_case(specialization_name);
+    const std::string wanted = ascii::to_lower_copy(specialization_name);
     for (int specialization = 0; specialization < game_types::PS_Count; ++specialization) {
         if (wanted == specialize_name[specialization]) {
             out_specialization = specialization;
@@ -539,7 +530,7 @@ bool parse_fixture_spec(const std::string& json, FixtureSpec& out_spec, std::str
             character_failed = true;
             return false;
         }
-        if (!lower_case_names.insert(lower_case(character.name)).second) {
+        if (!lower_case_names.insert(ascii::to_lower_copy(character.name)).second) {
             out_error_message = index_prefix + "'name': '" + character.name
                 + "' is already the name of another character in the spec, regardless of case.";
             character_failed = true;

@@ -92,6 +92,7 @@ Send comments, bug reports, etc. to jelson@server.cs.jhu.edu
 #include <string.h>
 #include <time.h>
 
+#include "ascii.h"
 #include "comm.h"
 #include "db.h"
 #include "handler.h"
@@ -214,7 +215,7 @@ void index_mail(char* raw_name_to_index, long pos)
     }
 
     for (src = raw_name_to_index, i = 0; *src;)
-        name_to_index[i++] = tolower(*src++);
+        name_to_index[i++] = ascii::to_lower(*src++);
     name_to_index[i] = 0;
 
     if (!(new_index = find_char_in_index(name_to_index))) {
@@ -319,7 +320,7 @@ void store_mail(char* to, const char* from, char* message_pointer)
     strncpy(header.from, from, NAME_SIZE);
     strncpy(header.to, to, NAME_SIZE);
     for (tmp = header.to; *tmp; tmp++)
-        *tmp = tolower(*tmp);
+        *tmp = ascii::to_lower(*tmp);
     header.mail_time = time(0);
     header.txt[HEADER_BLOCK_DATASIZE] = header.from[NAME_SIZE] = header.to[NAME_SIZE] = '\0';
 
@@ -575,7 +576,7 @@ void postmaster_send_mail(struct char_data* ch, int cmd, const char* arg, char_d
     }
 
     for (tmp = recipient; *tmp; tmp++)
-        *tmp = tolower(*tmp);
+        *tmp = ascii::to_lower(*tmp);
 
     act("$n starts to write some mail.", TRUE, ch, 0, 0, TO_ROOM);
 
@@ -606,7 +607,7 @@ void postmaster_check_mail(struct char_data* ch, int cmd, const char* arg, char_
     _parse_name(GET_NAME(ch), recipient);
 
     for (tmp = recipient; *tmp; tmp++)
-        *tmp = tolower(*tmp);
+        *tmp = ascii::to_lower(*tmp);
 
     if (has_mail(recipient))
         sprintf(buf, "$n tells you, 'You have mail waiting.'");
@@ -626,7 +627,7 @@ void postmaster_receive_mail(struct char_data* ch, int cmd, const char* arg, cha
     _parse_name(GET_NAME(ch), recipient);
 
     for (tmp = recipient; *tmp; tmp++)
-        *tmp = tolower(*tmp);
+        *tmp = ascii::to_lower(*tmp);
 
     if (!has_mail(recipient)) {
         sprintf(buf, "$n tells you, 'Sorry, you don't have any mail waiting.'");

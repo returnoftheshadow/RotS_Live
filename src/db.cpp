@@ -12,6 +12,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "ascii.h"
 #include "color.h"
 #include "comm.h"
 #include "db.h"
@@ -584,7 +585,7 @@ int find_player_table_index_by_name(const char* name)
         return -1;
 
     for (int index = 0; index <= top_of_p_table; ++index) {
-        if (player_table[index].name && strcasecmp(player_table[index].name, name) == 0)
+        if (player_table[index].name && ascii::equals_ignoring_case(player_table[index].name, name))
             return index;
     }
 
@@ -1990,7 +1991,7 @@ void load_mobiles(FILE* mob_f)
 
             if (tmpptr && *tmpptr)
                 if (!str_cmp(fname(tmpptr), "a") || !str_cmp(fname(tmpptr), "an") || !str_cmp(fname(tmpptr), "the"))
-                    *tmpptr = tolower(*tmpptr);
+                    *tmpptr = ascii::to_lower(*tmpptr);
 
             mob_proto[i].player.long_descr = fread_string(mob_f, buf2);
             mob_proto[i].player.description = fread_string(mob_f, buf2);
@@ -2218,11 +2219,11 @@ void load_objects(FILE* obj_f)
             tmpptr = fread_string(obj_f, buf2);
             if (*tmpptr)
                 if (!str_cmp(fname(tmpptr), "a") || !str_cmp(fname(tmpptr), "an") || !str_cmp(fname(tmpptr), "the"))
-                    *tmpptr = tolower(*tmpptr);
+                    *tmpptr = ascii::to_lower(*tmpptr);
             text.short_description = take_allocated_string(tmpptr);
             tmpptr = fread_string(obj_f, buf2);
             if (tmpptr && *tmpptr)
-                *tmpptr = toupper(*tmpptr);
+                *tmpptr = ascii::to_upper(*tmpptr);
             text.description = take_allocated_string(tmpptr);
             text.action_description = take_allocated_string(fread_string(obj_f, buf2));
 
@@ -2557,7 +2558,7 @@ int load_player_from_text(char* name, const char* player_text, struct char_file_
     memset((char*)char_element, 0, sizeof(struct char_file_u));
 
     for (tmpchar = name; *tmpchar; tmpchar++)
-        *tmpchar = tolower(*tmpchar);
+        *tmpchar = ascii::to_lower(*tmpchar);
 
     for (tmp = 0; tmp <= top_of_p_table; tmp++)
         if (!str_cmp((player_table + tmp)->name, name))
@@ -2848,7 +2849,7 @@ int load_player(char* name, struct char_file_u* char_element)
     char* pf = 0;
 
     for (tmp = 0; name[tmp]; ++tmp)
-        name[tmp] = tolower(name[tmp]);
+        name[tmp] = ascii::to_lower(name[tmp]);
 
     for (tmp = 0; tmp <= top_of_p_table; tmp++)
         if (!str_cmp((player_table + tmp)->name, name))
@@ -3167,7 +3168,7 @@ int ensure_player_index_entry(const char* name)
         return -1;
 
     for (int index = 0; index <= top_of_p_table; ++index) {
-        if (strcasecmp((player_table + index)->name, name) == 0)
+        if (ascii::equals_ignoring_case((player_table + index)->name, name))
             return index;
     }
 
@@ -3482,9 +3483,9 @@ void save_player(struct char_data* ch, int load_room, int index_pos)
 
     strcpy(name, GET_NAME(ch));
     for (tmpchar = name; *tmpchar; tmpchar++)
-        *tmpchar = tolower(*tmpchar);
+        *tmpchar = ascii::to_lower(*tmpchar);
 
-    switch (tolower(*name)) {
+    switch (ascii::to_lower(*name)) {
     case 'a':
     case 'b':
     case 'c':
@@ -4053,9 +4054,9 @@ int get_char_directory(const char* orig_name, char* filename)
 
     strcpy(name, orig_name);
     for (ptr = name; *ptr; ptr++)
-        *ptr = tolower(*ptr);
+        *ptr = ascii::to_lower(*ptr);
 
-    switch (tolower(*name)) {
+    switch (ascii::to_lower(*name)) {
     case 'a':
     case 'b':
     case 'c':
@@ -5432,9 +5433,9 @@ int delete_exploits_file(const char* name)
     char temp[100];
     strcpy(tname, name);
     for (tmpchar = tname; *tmpchar; tmpchar++)
-        *tmpchar = tolower(*tmpchar);
+        *tmpchar = ascii::to_lower(*tmpchar);
 
-    switch (tolower(*tname)) {
+    switch (ascii::to_lower(*tname)) {
     case 'a':
     case 'b':
     case 'c':
@@ -5649,7 +5650,7 @@ int rename_char(struct char_data* ch, char* newname, std::string* error_message)
 
     /* make the name file-ready */
     for (c = newname; *c; ++c)
-        *c = tolower(unaccent(*c));
+        *c = ascii::to_lower(unaccent(*c));
 
     if (!renamed_in_account_storage) {
         /* get the name of the new exploit file */
@@ -5660,7 +5661,7 @@ int rename_char(struct char_data* ch, char* newname, std::string* error_message)
         get_char_directory(GET_NAME(ch), namebuf);
         strcpy(buf, GET_NAME(ch));
         for (c = buf; *c; ++c)
-            *c = tolower(unaccent(*c));
+            *c = ascii::to_lower(unaccent(*c));
 
         sprintf(old_exploit_file, "exploits%s%s.exploits", namebuf, buf);
 
@@ -5687,7 +5688,7 @@ int rename_char(struct char_data* ch, char* newname, std::string* error_message)
     CREATE(ch->player.name, char, i + 1);
 
     /* first letter uppercase */
-    *newname = toupper(*newname);
+    *newname = ascii::to_upper(*newname);
     /* assign and terminate */
     strncpy(player_table[player_i].name, newname, i);
     player_table[player_i].name[i] = 0;

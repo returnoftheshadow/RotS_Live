@@ -1,6 +1,7 @@
 #include "fixture_lib_writer.h"
 
 #include "account_management.h"
+#include "ascii.h"
 #include "fixture_character_maker.h"
 #include "structs.h"
 
@@ -77,16 +78,6 @@ private:
     bool changed = false;
 };
 
-// Returns text in lower case.
-std::string lower_case_copy(std::string_view text)
-{
-    std::string lowered(text);
-    std::transform(lowered.begin(), lowered.end(), lowered.begin(), [](unsigned char letter) -> char {
-        return static_cast<char>(std::tolower(letter));
-    });
-    return lowered;
-}
-
 // Sets out_lib to lib_directory made absolute, so the server's writers find it after the working
 // directory changes to it. Returns false, with the reason in out_error_message, when it is not a
 // directory.
@@ -140,7 +131,7 @@ bool collect_account_characters(const std::filesystem::path& lib, std::set<std::
             return;
         }
         for (const std::string& character_name : record.account.characters) {
-            out_names_lower.insert(lower_case_copy(character_name));
+            out_names_lower.insert(ascii::to_lower_copy(character_name));
             char_file_u stored {};
             std::string read_error;
             if (!account::read_account_character_file_from_record(root, record.account, character_name, &stored,
@@ -235,7 +226,7 @@ bool collect_legacy_characters(const std::filesystem::path& lib, std::set<std::s
             const std::string file_name = entry->path().filename().string();
             const std::string_view indexed_name = legacy_player_entry_name(file_name);
             if (!indexed_name.empty()) {
-                out_names_lower.insert(lower_case_copy(indexed_name));
+                out_names_lower.insert(ascii::to_lower_copy(indexed_name));
                 raise_to_legacy_idnum(file_name, out_highest_idnum);
             }
             entry.increment(error);
@@ -266,7 +257,7 @@ bool refuse_names_in_lib(const FixtureSpec& spec, const std::set<std::string>& e
     std::string& out_error_message)
 {
     for (const FixtureSpec::Character& character : spec.characters) {
-        const std::string name_lower = lower_case_copy(character.name);
+        const std::string name_lower = ascii::to_lower_copy(character.name);
         if (existing_names_lower.count(name_lower) != 0) {
             out_error_message = "A character named " + character.name + " is already in the lib.";
             return false;
@@ -412,7 +403,7 @@ bool read_back_character(const std::filesystem::path& lib, const std::string& ac
         return false;
     }
     const std::string stored_name = stored.name;
-    if (lower_case_copy(stored_name) != lower_case_copy(name) || stored.level != character.level
+    if (!ascii::equals_ignoring_case(stored_name, name) || stored.level != character.level
         || stored.specials2.idnum != written_character.idnum) {
         out_error_message = "The character file read back for " + name + " holds " + stored_name + " at level "
             + std::to_string(stored.level) + " with idnum " + std::to_string(stored.specials2.idnum) + ".";

@@ -13,6 +13,7 @@
 
 #include "platdef.h" /* For byte, sh_int, ush_int, etc. */
 #include "structs.h" /* For time_info_data */
+#include "ascii.h"
 
 #include <initializer_list>
 #include <string>
@@ -66,7 +67,6 @@ int number(int from, int to);
 int dice(int number, int size);
 void sprintbit(long vektor, char* names[], char* result, int var);
 void sprinttype(int type, char* names[], char* result);
-void lowercase(char* str);
 void remove_pattern(const char* str, char* result, const char* patern);
 void sprintbit_resistances(const char_data* ch, long vektor, char* names[], char* result,
     int default_percent, int use_affect_magnitudes);
@@ -189,9 +189,10 @@ inline constexpr int CMP = 4;
 #define YESNO_INV(a) ((a) ? "NO" : "YES")
 #define ONOFF_INV(a) ((a) ? "OFF" : "ON")
 
-#define LOWER(c) (((c) >= 'A' && (c) <= 'Z') ? ((c) + ('a' - 'A')) : (c))
+// The ascii::to_lower and ascii::to_upper of the char c, for legacy callers.
+#define LOWER(c) (ascii::to_lower(c))
 
-#define UPPER(c) (((c) >= 'a' && (c) <= 'z') ? ((c) + ('A' - 'a')) : (c))
+#define UPPER(c) (ascii::to_upper(c))
 
 /* Functions in utility.c
  #define MAX(a,b) (((a) > (b)) ? (a) : (b))

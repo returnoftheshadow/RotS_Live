@@ -35,6 +35,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "ascii.h"
 #include "color.h"
 #include "comm.h"
 #include "db.h"
@@ -1294,12 +1295,6 @@ void sprinttype(int type, char* names[], char* result)
         strcpy(result, "UNDEFINED");
 }
 
-void lowercase(char* str)
-{
-    for (int i = 0; str[i]; i++)
-        str[i] = tolower(str[i]);
-}
-
 /* Copy str into result with every occurrence of patern removed.
 
    The previous form consumed the pattern and then unconditionally copied the character sitting
@@ -1362,7 +1357,7 @@ void sprintbit_resistances(const char_data* ch, long vektor, char* names[], char
             continue;
 
         remove_pattern(names[nr], tmp, (char*)"V-");
-        lowercase(tmp);
+        ascii::to_lower_in_place(tmp);
 
         const int magnitude = use_affect_magnitudes ? effective_resist_magnitude(ch, nr, nr == RESIST_PHYS) : 0;
         const int percent = magnitude > 0 ? magnitude : default_percent;

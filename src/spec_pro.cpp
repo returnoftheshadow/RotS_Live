@@ -19,6 +19,7 @@
 #include <strings.h>
 #include <vector>
 
+#include "ascii.h"
 #include "comm.h"
 #include "db.h"
 #include "freed_watch.h"
@@ -219,9 +220,8 @@ void recalc_skills(struct char_data* ch)
 /* The first skill whose name starts with name, ignoring case, or MAX_SKILLS. */
 int find_practice_skill(const char* name)
 {
-    size_t len = strlen(name);
     for (int request = 0; request < MAX_SKILLS; request++)
-        if (!strncasecmp(name, skills[request].name, len))
+        if (ascii::starts_with_ignoring_case(skills[request].name, name))
             return request;
     return MAX_SKILLS;
 }
@@ -229,7 +229,7 @@ int find_practice_skill(const char* name)
 static bool is_all_word(const std::string& word)
 {
     static const char all[] = "all";
-    return word.size() < sizeof(all) && !strncasecmp(word.c_str(), all, word.size());
+    return ascii::starts_with_ignoring_case(all, word);
 }
 
 /* Reads the words after "practice" at a guildmaster: a number is how many

@@ -1,5 +1,6 @@
 #include "character_json.h"
 
+#include "ascii.h"
 #include "json_utils.h"
 #include "spells.h"
 #include "utils.h"
@@ -626,7 +627,7 @@ namespace {
             for (const char* current = raw_name; *current != '\0'; ++current) {
                 const unsigned char ch = static_cast<unsigned char>(*current);
                 if (std::isalnum(ch))
-                    slug.push_back(static_cast<char>(std::tolower(ch)));
+                    slug.push_back(ascii::to_lower(*current));
                 else if (!slug.empty() && slug.back() != '_')
                     slug.push_back('_');
             }

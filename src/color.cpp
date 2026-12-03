@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "account_ppc.h"
+#include "ascii.h"
 #include "color.h"
 #include "comm.h"
 #include "db.h"
@@ -140,7 +141,7 @@ namespace {
         auto decode = [](char value) -> int {
             if (value >= '0' && value <= '9')
                 return value - '0';
-            value = static_cast<char>(tolower(value));
+            value = ascii::to_lower(value);
             if (value >= 'a' && value <= 'f')
                 return 10 + (value - 'a');
             return -1;
@@ -572,8 +573,8 @@ static void do_color_impl(struct char_data* ch, const char* argument, const stru
     }
 
     half_chop(arg, option, remainder);
-    if (!strcasecmp(option, "fg") || !strcasecmp(option, "bg")) {
-        const bool foreground = !strcasecmp(option, "fg");
+    if (ascii::equals_ignoring_case(option, "fg") || ascii::equals_ignoring_case(option, "bg")) {
+        const bool foreground = ascii::equals_ignoring_case(option, "fg");
         char mode[MAX_INPUT_LENGTH];
         char value_arguments[MAX_INPUT_LENGTH];
         half_chop(remainder, mode, value_arguments);
@@ -583,7 +584,7 @@ static void do_color_impl(struct char_data* ch, const char* argument, const stru
             return;
         }
 
-        if (!strcasecmp(mode, "default")) {
+        if (ascii::equals_ignoring_case(mode, "default")) {
             if (foreground) {
                 clear_color_foreground(ch, num);
                 vsend_to_char(ch, "You set %s foreground to default.\n\r", color_fields[num]);
@@ -594,7 +595,7 @@ static void do_color_impl(struct char_data* ch, const char* argument, const stru
             return;
         }
 
-        if (!strcasecmp(mode, "ansi")) {
+        if (ascii::equals_ignoring_case(mode, "ansi")) {
             col = old_search_block(value_arguments, 0, strlen(value_arguments), color_color, TRUE) - 1;
             if (col < 0) {
                 send_to_char("Possible colours are:", ch);
@@ -618,7 +619,7 @@ static void do_color_impl(struct char_data* ch, const char* argument, const stru
             return;
         }
 
-        if (!strcasecmp(mode, "rgb")) {
+        if (ascii::equals_ignoring_case(mode, "rgb")) {
             int red, green, blue;
             if (!parse_rgb_triplet(value_arguments, &red, &green, &blue)) {
                 send_to_char("RGB colours must be provided as three integers.\n\r", ch);
@@ -639,7 +640,7 @@ static void do_color_impl(struct char_data* ch, const char* argument, const stru
             return;
         }
 
-        if (!strcasecmp(mode, "hex")) {
+        if (ascii::equals_ignoring_case(mode, "hex")) {
             int red, green, blue;
             if (!parse_hex_triplet(value_arguments, &red, &green, &blue)) {
                 send_to_char("Hex colours must look like #RRGGBB.\n\r", ch);
