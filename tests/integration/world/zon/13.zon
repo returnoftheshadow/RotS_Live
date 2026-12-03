@@ -21,3 +21,5 @@ O 0 1305 1308 0 100 1 lead ingot stocks the odd store room
 M 0 1308 1309 0 100 100 1 1 broken banker waits in the broken market
 M 0 1309 1309 0 100 100 1 1 broken trader waits in the broken market
 S
+#99999
+$~

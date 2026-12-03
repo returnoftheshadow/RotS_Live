@@ -27,6 +27,8 @@ A zone for the catalogue tests.
 2
 M 0 2101 2102 0 100 100 1 1 the keeper waits
 S
+#99999
+$~
 """
 # Two rooms joined by a door one way and a plain exit back; the first has an extra description.
 ROOMS_TEXT = """#2101

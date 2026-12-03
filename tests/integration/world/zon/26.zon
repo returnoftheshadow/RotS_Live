@@ -16,3 +16,5 @@ K 2 2613 2614 2615 0 0 0 0 sabatons, tabard and whetstone given, then worn
 G 2 2616 0 0 100 0 leather satchel carried
 P 2 -1 2617 -1 0 100 0 acorn into the last object loaded: the satchel
 S
+#99999
+$~

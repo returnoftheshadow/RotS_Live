@@ -752,12 +752,14 @@ S
 
 A zone (`load_zones`, `zone.cpp`): `#<n>`, name `~`, description `~`, map `~`, an owner list
 ending in `0`, `<symbol> <x> <y> <level>`, the top room, the lifespan, the reset mode, then reset
-rows ending with `S`. An `M` row is `M <if> <mob> <room> <max in world> <percent> <difficulty>
-<max existing> <trophy> <comment>`; an `O` row is `O <if> <object> <room> ...`.
+rows ending with `S`, followed by `#99999` and `$~` (matching the base-game zone files, which
+`replace_zone` in `shapezon.cpp` expects). An `M` row is `M <if> <mob> <room> <max in world>
+<percent> <difficulty> <max existing> <trophy> <comment>`; an `O` row is `O <if> <object> <room> ...`.
 
 Mobs (`load_mobiles`) and objects (`load_objects`) in `db.cpp`: copy an existing entry and read
-the loader before changing a field you do not know. Every room, mob, object, script and mudlle
-file ends with a `#99999` record, which `count_hash_records` (`db.cpp`) counts on.
+the loader before changing a field you do not know. Every room, mob, object, zone, script and
+mudlle file ends with a `#99999` record (which `count_hash_records` in `db.cpp` expects for the
+non-zone files, and `replace_zone` expects for zones).
 
 ### Adding to the world
 

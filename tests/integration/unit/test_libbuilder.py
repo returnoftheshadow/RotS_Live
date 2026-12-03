@@ -160,7 +160,9 @@ def test_each_seed_gets_its_own_template(tmp_path: Path) -> None:
 
 def make_world_with_one_zone(world: Path) -> None:
     """Write zone 11 with room 1131 and mob 1130 into the minimal repo's world."""
-    (world / "zon" / "11.zon").write_text("#11\nZone~\n~\n~\n0\n? 0 0 5\n1199\n999\n2\nS\n", encoding="latin-1")
+    (world / "zon" / "11.zon").write_text(
+        "#11\nZone~\n~\n~\n0\n? 0 0 5\n1199\n999\n2\nS\n#99999\n$~\n", encoding="latin-1"
+    )
     (world / "zon" / "index").write_text("11.zon\n$\n", encoding="latin-1")
     (world / "wld" / "11.wld").write_text("#1131\nroom~\n#99999\n", encoding="latin-1")
     (world / "wld" / "index").write_text("11.wld\n$\n", encoding="latin-1")
