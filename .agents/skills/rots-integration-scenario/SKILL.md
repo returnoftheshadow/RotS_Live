@@ -110,8 +110,9 @@ Find what the test world has with `make world-catalogue PYTHON=.venv/bin/python`
 are in the reference, "The test world".
 
 - A new scenario area adds its own zone: the next zone number (19 today), its own world files,
-  vnums from `n * 100` and map square, and its notes file `world/notes/zone-<n>.md`. It appends
-  to zone 11's files only for a fixture zone 11's existing scenarios need.
+  vnums from `n * 100` and map square, and its notes file `world/notes/zone-<n>.md`. End every
+  zone file with `S`, `#99999` and `$~` to match the base-game zones (reference, "File formats").
+  It appends to zone 11's files only for a fixture zone 11's existing scenarios need.
 - List each new file in its category's `index` by first vnum, keep vnums ascending, and write
   each fixture's purpose and quirks in its zone's notes.
 - Run `make integration-unit` (its world check catches order, index and zone mistakes), then

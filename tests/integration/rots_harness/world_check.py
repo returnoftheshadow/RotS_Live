@@ -35,8 +35,9 @@ from rots_harness.world_files import (
 NOTES_DIRECTORY_NAME = "notes"
 # A zone's notes file name; {number} is the zone number.
 ZONE_NOTES_NAME = "zone-{number}.md"
-# Categories whose files end with the #99999 record that count_hash_records (db.cpp) expects.
-TERMINATED_CATEGORIES = ("wld", "mob", "obj", "scr", "mdl")
+# Categories whose files end with a closing #99999 record (count_hash_records in db.cpp;
+# replace_zone in shapezon.cpp for zones).
+TERMINATED_CATEGORIES = ("wld", "mob", "obj", "zon", "scr", "mdl")
 # The room category, whose every vnum must lie inside some zone or the boot stops.
 ROOM_CATEGORY = "wld"
 # A line git writes when a merge leaves a conflict: <<<<<<<, |||||||, ======= or >>>>>>>.
@@ -92,7 +93,7 @@ def vnum_order_problems(world_dir: Path) -> list[str]:
 
 
 def end_record_problems(world_dir: Path) -> list[str]:
-    """Return each room, mob, object, script or mudlle file whose last record is not #99999."""
+    """Return each room, mob, object, zone, script or mudlle file whose last record is not #99999."""
     problems = []
     for category in TERMINATED_CATEGORIES:
         for path in world_files(world_dir / category):

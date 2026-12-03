@@ -11,6 +11,8 @@ from pathlib import Path
 from typing import Sequence, Union
 
 from rots_harness.world_files import (
+    END_OF_FILE_MARKER,
+    END_OF_FILE_VNUM,
     RESET_END_COMMAND,
     WORLD_ENCODING,
     ZONE_CATEGORY,
@@ -24,6 +26,8 @@ from rots_harness.world_files import (
 # The comment every written reset row ends with, so a kept run's zone file shows which rows the test
 # added.
 RESET_COMMENT = "placed for this test"
+# The closing record line that follows S in base-game and test zone files.
+_ZONE_END_RECORD = f"#{END_OF_FILE_VNUM}"
 
 
 class WorldResetError(ValueError):
@@ -115,17 +119,37 @@ def check_resets(world_dir: Path, resets: Sequence[WorldReset]) -> None:
             raise WorldResetError(f"{reset}: the test world has no object {reset.object_vnum}")
 
 
+def _last_non_blank_index(lines: Sequence[str], end_index: int) -> int:
+    """Return the last index at or below end_index whose line is not blank, or -1."""
+    index = end_index
+    while index >= 0 and not lines[index].strip():
+        index -= 1
+    return index
+
+
 def with_rows_before_end(zone_text: str, rows: list[str], context: str) -> str:
     """Return zone_text with rows inserted before its closing S line, in the file's own line ends.
 
-    Raises WorldResetError when its last line that is not blank is not the closing S.
+    Accepts an optional closing #99999 record (with optional $~ marker) after S. Raises
+    WorldResetError when no closing S line precedes them.
     """
     lines = zone_text.splitlines(keepends=True)
-    index = len(lines) - 1
-    while index >= 0 and not lines[index].strip():
-        index -= 1
-    if index < 0 or not lines[index].strip().startswith(RESET_END_COMMAND):
+    last_index = len(lines) - 1
+    index = _last_non_blank_index(lines, last_index)
+
+    saw_eof_marker = index >= 0 and lines[index].strip() == END_OF_FILE_MARKER
+    if saw_eof_marker:
+        index = _last_non_blank_index(lines, index - 1)
+
+    if index >= 0 and lines[index].rstrip("\r\n") == _ZONE_END_RECORD:
+        index = _last_non_blank_index(lines, index - 1)
+    elif saw_eof_marker:
+        raise WorldResetError(f"{context}: {END_OF_FILE_MARKER} without a preceding {_ZONE_END_RECORD} record")
+
+    closing_line = lines[index].strip() if index >= 0 else ""
+    if not closing_line.startswith(RESET_END_COMMAND):
         raise WorldResetError(f"{context}: no closing {RESET_END_COMMAND} line to add reset rows before")
+
     line_end = "\r\n" if lines[index].endswith("\r\n") else "\n"
     inserted = [f"{row}{line_end}" for row in rows]
     return "".join(lines[:index] + inserted + lines[index:])
