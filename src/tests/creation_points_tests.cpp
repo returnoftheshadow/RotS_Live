@@ -183,3 +183,17 @@ TEST(CreationPoints, StandardClassNamedIgnoresCaseAndRefusesOtherNames)
     EXPECT_FALSE(CreationPoints::standard_class_named("barbarians").has_value());
     EXPECT_FALSE(CreationPoints::standard_class_named("").has_value());
 }
+
+TEST(CreationPoints, StandardClassNameIsNothingWithoutProfessionData)
+{
+    owned_character character;
+    char_prof_data* const profession_data = character->profs;
+    character->profs = nullptr;
+
+    testing::internal::CaptureStderr();
+    const std::optional<std::string_view> name = standard_class_name(*character);
+    testing::internal::GetCapturedStderr();
+    character->profs = profession_data;
+
+    EXPECT_FALSE(name.has_value());
+}

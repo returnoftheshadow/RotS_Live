@@ -768,7 +768,11 @@ std::array<char, MSDP_CLASS_VALUE_SIZE> msdp_class_value(const char_data& charac
 std::array<char, MSDP_SERVER_TIME_SIZE> msdp_server_time_value(const std::tm& clock_time)
 {
     std::array<char, MSDP_SERVER_TIME_SIZE> value {};
-    std::strftime(value.data(), value.size(), "%H:%M", &clock_time);
+    // strftime leaves the buffer unspecified when it fails, so a failure sends an empty value.
+    const std::size_t written = std::strftime(value.data(), value.size(), "%H:%M", &clock_time);
+    if (written == 0) {
+        return {};
+    }
     return value;
 }
 
@@ -779,14 +783,17 @@ void msdp_update()
     static std::string group_payload;
 
     // One clock reading serves every player this pulse. Without a local time, SERVER_TIME keeps
-    // its last value.
+    // its last value. The failure goes to standard error, because vmudlog reads the clock too.
     const std::time_t now = std::time(nullptr);
-    const std::tm* const local_now = std::localtime(&now);
+    const std::tm* local_now = nullptr;
+    if (now != static_cast<std::time_t>(-1)) {
+        local_now = std::localtime(&now);
+    }
     std::array<char, MSDP_SERVER_TIME_SIZE> server_time {};
     if (local_now != nullptr) {
         server_time = msdp_server_time_value(*local_now);
     } else {
-        logMudErrorOnce("the server's local time is unavailable; SERVER_TIME is not updated");
+        logStdErrorOnce("the server's local time is unavailable; SERVER_TIME is not updated");
     }
 
     for (auto desc = descriptor_list; desc; desc = desc->next) {

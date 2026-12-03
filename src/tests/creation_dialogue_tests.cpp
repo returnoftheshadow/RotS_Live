@@ -134,7 +134,7 @@ TEST(CreationDialogue, EachStandardClassLetterSetsItsPointsAndReportsWhatRemains
     }
 }
 
-// #613 builds the class menu from the standard class table; before it, the third column sat one
+// #613 builds the class menu from the standard class table; before it, the fourth column sat one
 // space further right.
 TEST(CreationDialogue, ClassMenuListsTheStandardClasses)
 {

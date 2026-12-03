@@ -37,9 +37,9 @@
 // The helpers below are called only through the macros, so no pointer they receive is null.
 namespace log_once_detail {
 
-// The capacity of a formatted line, NUL included: vmudlog's own buffer size, so vmudlog never
-// cuts the line.
-inline constexpr std::size_t LINE_SIZE = 2048;
+// The capacity of a formatted line, NUL included. vmudlog keeps at most 2046 characters (it
+// formats into one byte less than its 2048-byte buffer), so it never cuts a line this size.
+inline constexpr std::size_t LINE_SIZE = 2047;
 
 // The capacity of the caller's message, NUL included. It leaves the rest of LINE_SIZE for the
 // "SYSERR: " label and the location.
@@ -95,11 +95,14 @@ inline void log_std_error(const char* file, int line, const char* function, cons
 } // namespace log_once_detail
 
 // Each expansion is its own lambda, so its static flag belongs to that call site alone. __func__
-// is passed in because inside the lambda it would name the lambda's call operator.
+// is passed in because inside the lambda it would name the lambda's call operator. The plain
+// load lets a call site that has already logged skip the exchange; the flag guards only the log
+// line, so relaxed ordering is enough.
 #define LOG_ONCE_DETAIL_CALL(log_function, ...)                                                   \
     [&](const char* log_once_function) -> void {                                                  \
         static std::atomic<bool> log_once_done { false };                                         \
-        if (!log_once_done.exchange(true)) {                                                      \
+        if (!log_once_done.load(std::memory_order_relaxed)                                        \
+            && !log_once_done.exchange(true, std::memory_order_relaxed)) {                        \
             log_function(__FILE__, __LINE__, log_once_function, __VA_ARGS__);                     \
         }                                                                                         \
     }(__func__)

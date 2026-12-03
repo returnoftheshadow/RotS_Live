@@ -4,7 +4,6 @@
 #include "utils.h"
 
 #include <algorithm>
-#include <cctype>
 #include <cstddef>
 #include <iterator>
 #include <string>
@@ -40,13 +39,30 @@ constexpr std::string_view CLASS_MENU_INDENT = "  ";
 constexpr std::size_t CLASS_MENU_COLUMN_WIDTH = 13;
 constexpr std::size_t CLASS_MENU_MIN_GAP = 2;
 
+// character in lower case if it is an ASCII capital, whatever the locale; otherwise unchanged.
+char ascii_lower(char character)
+{
+    if (character >= 'A' && character <= 'Z') {
+        return static_cast<char>(character - 'A' + 'a');
+    }
+    return character;
+}
+
+// character in upper case if it is an ASCII small letter, whatever the locale; otherwise
+// unchanged.
+char ascii_upper(char character)
+{
+    if (character >= 'a' && character <= 'z') {
+        return static_cast<char>(character - 'a' + 'A');
+    }
+    return character;
+}
+
 // Whether two ASCII strings are equal, ignoring case.
 bool equals_ignoring_ascii_case(std::string_view first, std::string_view second)
 {
     const auto same_letter = [](char first_character, char second_character) -> bool {
-        const int first_lower = std::tolower(static_cast<unsigned char>(first_character));
-        const int second_lower = std::tolower(static_cast<unsigned char>(second_character));
-        return first_lower == second_lower;
+        return ascii_lower(first_character) == ascii_lower(second_character);
     };
     return first.size() == second.size()
         && std::equal(first.begin(), first.end(), second.begin(), same_letter);
@@ -56,11 +72,10 @@ bool equals_ignoring_ascii_case(std::string_view first, std::string_view second)
 // case, such as "Mys[T]ic", or the bracketed letter before the name when the name lacks it.
 void append_menu_label(const prof_type& standard, std::string& out_menu)
 {
-    const char upper_letter
-        = static_cast<char>(std::toupper(static_cast<unsigned char>(standard.letter)));
+    const char upper_letter = ascii_upper(standard.letter);
     const std::string_view name = standard.name;
     const auto is_menu_letter = [upper_letter](char name_character) -> bool {
-        return std::toupper(static_cast<unsigned char>(name_character)) == upper_letter;
+        return ascii_upper(name_character) == upper_letter;
     };
     const auto letter_iterator = std::find_if(name.begin(), name.end(), is_menu_letter);
 
