@@ -528,8 +528,8 @@ bool parse_fixture_spec(const std::string& json, FixtureSpec& out_spec, std::str
             return false;
         }
 
-        const std::string lower_case_name = ascii::to_lower_copy(character.name);
-        const bool is_new_name = lower_case_names.insert(lower_case_name).second;
+        std::string lower_case_name = ascii::to_lower_copy(character.name);
+        const bool is_new_name = lower_case_names.insert(std::move(lower_case_name)).second;
         if (!is_new_name) {
             out_error_message = index_prefix + "'name': '" + character.name
                 + "' is already the name of another character in the spec, regardless of case.";

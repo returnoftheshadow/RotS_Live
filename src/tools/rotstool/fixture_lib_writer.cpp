@@ -130,8 +130,8 @@ bool collect_account_characters(const std::filesystem::path& lib, std::set<std::
             return;
         }
         for (const std::string& character_name : record.account.characters) {
-            const std::string lower_name = ascii::to_lower_copy(character_name);
-            out_names_lower.insert(lower_name);
+            std::string lower_name = ascii::to_lower_copy(character_name);
+            out_names_lower.insert(std::move(lower_name));
             char_file_u stored {};
             std::string read_error;
             if (!account::read_account_character_file_from_record(root, record.account, character_name, &stored,
@@ -226,8 +226,8 @@ bool collect_legacy_characters(const std::filesystem::path& lib, std::set<std::s
             const std::string file_name = entry->path().filename().string();
             const std::string_view indexed_name = legacy_player_entry_name(file_name);
             if (!indexed_name.empty()) {
-                const std::string lower_name = ascii::to_lower_copy(indexed_name);
-                out_names_lower.insert(lower_name);
+                std::string lower_name = ascii::to_lower_copy(indexed_name);
+                out_names_lower.insert(std::move(lower_name));
                 raise_to_legacy_idnum(file_name, out_highest_idnum);
             }
             entry.increment(error);
