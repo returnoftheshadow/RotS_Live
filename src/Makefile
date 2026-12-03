@@ -72,6 +72,7 @@ SOURCES := \
     objects_json.cpp \
     lap_timer.cpp \
     limits.cpp \
+    log_once.cpp \
     main.cpp \
     mail.cpp \
     mystic.cpp \

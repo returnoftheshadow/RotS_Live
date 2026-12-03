@@ -118,6 +118,7 @@ set(ROTS_SERVER_SOURCES
     interpre.cpp
     lap_timer.cpp
     limits.cpp
+    log_once.cpp
     mage.cpp
     mail.cpp
     mob_csv_extract.cpp
@@ -230,6 +231,7 @@ set(ROTS_TEST_SOURCES
     tests/kill_experience_tests.cpp
     tests/lap_timer_tests.cpp
     tests/limits_tests.cpp
+    tests/log_once_tests.cpp
     tests/affect_join_tests.cpp
     tests/affect_tick_tests.cpp
     tests/raw_kill_kit_flag_tests.cpp
