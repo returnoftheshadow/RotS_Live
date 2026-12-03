@@ -30,8 +30,11 @@ WORLD_ENCODING = "latin-1"
 RECORD_LINE = re.compile(r"^[ \t]*#(\d+)", re.MULTILINE)
 # A number as %d reads one.
 NUMBER_PATTERN = re.compile(r"[-+]?\d+")
-# The vnum of the record that ends a room, mob, object, script or mudlle file; never a fixture.
+# The vnum of the record that ends a room, mob, object, zone, script or mudlle file; never a
+# fixture.
 END_OF_FILE_VNUM = 99999
+# The closing line after #99999 in room and zone files.
+END_OF_FILE_MARKER = "$~"
 # The world file and zone a vnum belongs to are named after vnum / 100: the shaping editors open
 # <vnum / 100>.<extension> (shapeobj.cpp, shapemob.cpp, shaperom.cpp) and check zone vnum / 100.
 VNUMS_PER_ZONE_NUMBER = 100

@@ -16,6 +16,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "ascii.h"
 #include "comm.h"
 #include "db.h"
 #include "handler.h"
@@ -71,7 +72,7 @@ int isbanned(char* hostname)
 
     i = 0;
     for (nextchar = hostname; *nextchar; nextchar++)
-        *nextchar = tolower(*nextchar);
+        *nextchar = ascii::to_lower(*nextchar);
 
     for (banned_node = ban_list; banned_node; banned_node = banned_node->next)
         if (strstr(hostname, banned_node->site)) /* if hostname is a substring */
@@ -187,7 +188,7 @@ ACMD(do_ban)
     CREATE(ban_node, struct ban_list_element, 1);
     strncpy(ban_node->site, site, BANNED_SITE_LENGTH);
     for (nextchar = ban_node->site; *nextchar; nextchar++)
-        *nextchar = tolower(*nextchar);
+        *nextchar = ascii::to_lower(*nextchar);
     ban_node->site[BANNED_SITE_LENGTH] = '\0';
     strncpy(ban_node->name, GET_NAME(ch), MAX_NAME_LENGTH);
     ban_node->name[MAX_NAME_LENGTH] = '\0';
@@ -307,7 +308,7 @@ int valid_name(char* newname)
 
     /* CHANGE THE INPUT STRING TO BE LOWERCASE SO WE ONLY HAVE TO COMPARE ONCE */
     for (i = 0, cptr = newname; *cptr && i < MAX_NAME_LENGTH;)
-        tempname[i++] = tolower(*cptr++);
+        tempname[i++] = ascii::to_lower(*cptr++);
     tempname[i] = 0;
 
     /*

@@ -495,15 +495,20 @@ def test_a_negative_zone_lifespan_or_level_is_refused(server, field_line: str, a
 def test_saving_a_zone_unedited_keeps_the_files_words(server) -> None:
     """Bug: zone /save with no edit ends a zone file that the zone ends with two S lines.
 
-    replace_zone reads on to the line after the zone (shapezon.cpp:2420-2423) and writes it after
-    the new zone (:2439); when the zone ends the file, as the test world's does, fgets leaves the
-    zone's own S line in the buffer. A zone file that ends with a #99999 record, as the real
-    world's do, is not affected.
+    replace_zone reads on to the line after the zone (shapezon.cpp:2427-2431) and writes it after
+    the new zone (:2447); when the zone ends the file without a closing #99999 record, fgets leaves
+    the zone's own S line in the buffer. A zone file that ends with a #99999 record, as the real
+    and test worlds' do, is not affected.
     """
     implementor = server.login(IMPLEMENTOR.name)
     zone_file = server.lib_dir / ZONE_FILE_RELATIVE
     booted_text = zone_file.read_text(encoding="latin-1")
-    booted_words = booted_text.split()
+    # Strip the closing #99999 record from this run's copy so the zone ends the file.
+    end_record_offset = booted_text.rindex("\n#99999") + 1
+    unterminated_text = booted_text[:end_record_offset]
+    assert unterminated_text.endswith("S\n"), unterminated_text
+    zone_file.write_text(unterminated_text, encoding="latin-1")
+    booted_words = unterminated_text.split()
 
     open_zone_editor(implementor)
     reply_to(implementor, "/save", [EDITOR_COMMAND_PART], settle=EDITOR_SETTLE_SECONDS)

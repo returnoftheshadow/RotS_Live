@@ -109,15 +109,6 @@ def zone_reset_rows(zone_text: str) -> list[str]:
     return lines[last_header_text + 6:lines.index("S")]
 
 
-def zone_record_tokens(zone_text: str) -> list[str]:
-    """Return the zone record's words, from its number to the S that ends its rows.
-
-    Words rather than lines, since /save rewrites the spacing of the header lines (write_zone).
-    """
-    tokens = zone_text.split()
-    return tokens[:tokens.index("S") + 1]
-
-
 # The zone's rows as the test world has them.
 ZONE_ROWS = zone_reset_rows(WORLD_ZONE_TEXT)
 # The number of a new row, which lands after the last.
@@ -447,7 +438,8 @@ def test_saving_a_zone_writes_its_section_row_to_the_zone_file(server) -> None:
     saved_rows = [line for line in saved_lines if line[:1] in ("M", "=")]
     assert saved_rows == ZONE_ROWS + [section_row], saved_text
     without_section = "\n".join(line for line in saved_lines if line != section_row)
-    assert zone_record_tokens(without_section) == zone_record_tokens(pre_save_text), saved_text
+    assert without_section.split() == pre_save_text.split(), saved_text
+    assert saved_lines[-3:] == ["S", "#99999", "$~"], saved_text
 
 
 def where_rows(implementor: GameSession, keyword: str) -> list[str]:

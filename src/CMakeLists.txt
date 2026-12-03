@@ -300,6 +300,7 @@ set(ROTS_TEST_SOURCES
     tests/gtest_main.cpp
     tests/olog_hai_tests.cpp
     tests/password_login_only_tests.cpp
+    tests/ascii_tests.cpp
     tests/number_text_tests.cpp
     tests/prompt_marker_tests.cpp
     tests/obj_flag_data_tests.cpp
