@@ -292,6 +292,17 @@ void seed_msdp_numbers(descriptor_data* descriptor, const std::vector<variable_t
         MSDPSetNumber(descriptor, variable, value);
 }
 
+// Every byte MSDP forbids in a value, in order: NUL, MSDP_VAR to MSDP_ARRAY_CLOSE, then IAC.
+std::string forbidden_msdp_value_bytes()
+{
+    std::string bytes(1, '\0');
+    for (int marker = MSDP_VAR; marker <= MSDP_ARRAY_CLOSE; ++marker) {
+        bytes.push_back(static_cast<char>(marker));
+    }
+    bytes.push_back(static_cast<char>(IAC));
+    return bytes;
+}
+
 std::string msdp_packet(const std::string& payload)
 {
     std::string packet;
@@ -559,23 +570,41 @@ TEST(ProtocolInput, BuffersLoneEscapeByteUntilMxpPrefixContinues)
     ProtocolDestroy(descriptor.pProtocol);
 }
 
-TEST(MSDPProtocol, SanitizesStringValuesForJsonLikeConsumers)
+TEST(MSDPProtocol, SanitizeKeepsQuotesBackslashesAndLineBreaksAndDropsForbiddenBytes)
 {
     EXPECT_EQ(MSDPSanitizeValue("plain"), "plain");
-    EXPECT_EQ(MSDPSanitizeValue("quote\"slash\\\n\r\t\001"),
-        "quote\\\"slash\\\\\\n\\r\\t\\u0001");
+    EXPECT_EQ(MSDPSanitizeValue("quote\"slash\\\n\r\t"), "quote\"slash\\\n\r\t");
+    EXPECT_EQ(MSDPSanitizeValue(std::string_view("a\0b\001c\377d", 8)), "abcd");
     EXPECT_EQ(MSDPSanitizeValue(nullptr), "");
 }
 
-TEST(MSDPProtocol, AppendSanitizedAddsTheEscapedValueAfterExistingTextAndNothingForNull)
+TEST(MSDPProtocol, SanitizeDropsEveryForbiddenByteAndKeepsEveryOther)
+{
+    const std::string forbidden = forbidden_msdp_value_bytes();
+    std::string every_byte;
+    std::string allowed;
+    for (int byte_value = 0; byte_value <= 255; ++byte_value) {
+        const char byte = static_cast<char>(byte_value);
+        every_byte.push_back(byte);
+        if (forbidden.find(byte) == std::string::npos) {
+            allowed.push_back(byte);
+        }
+    }
+
+    EXPECT_EQ(MSDPSanitizeValue(std::string_view(every_byte)), allowed);
+    EXPECT_EQ(MSDPSanitizeValue(std::string_view(forbidden)), "");
+    EXPECT_EQ(MSDPSanitizeValue(std::string_view(forbidden + "x" + forbidden)), "x");
+}
+
+TEST(MSDPProtocol, AppendSanitizedAddsTheFilteredValueAfterExistingTextAndNothingForNull)
 {
     std::string text = "NAME=";
 
-    MSDPAppendSanitized(text, "orc \"guard\"\n");
-    EXPECT_EQ(text, "NAME=orc \\\"guard\\\"\\n");
+    MSDPAppendSanitized(text, "orc \"guard\"\377\n");
+    EXPECT_EQ(text, "NAME=orc \"guard\"\n");
 
     MSDPAppendSanitized(text, nullptr);
-    EXPECT_EQ(text, "NAME=orc \\\"guard\\\"\\n");
+    EXPECT_EQ(text, "NAME=orc \"guard\"\n");
 }
 
 TEST(MSDPProtocol, ProtocolCreateInitializesExpectedDefaults)
@@ -817,14 +846,13 @@ TEST(MSDPProtocol, SetStringSanitizesAndMarksDirtyOnlyWhenValueChanges)
 {
     ProtocolDescriptor context;
 
-    MSDPSetString(&context.descriptor, eMSDP_CHARACTER_NAME, "A \"B\"\n");
+    MSDPSetString(&context.descriptor, eMSDP_CHARACTER_NAME, "A \"B\"\001\n");
 
     EXPECT_TRUE(context.descriptor.pProtocol->variables.is_dirty(eMSDP_CHARACTER_NAME));
-    EXPECT_EQ(context.descriptor.pProtocol->variables.text(eMSDP_CHARACTER_NAME),
-        "A \\\"B\\\"\\n");
+    EXPECT_EQ(context.descriptor.pProtocol->variables.text(eMSDP_CHARACTER_NAME), "A \"B\"\n");
 
     context.descriptor.pProtocol->variables.mark_clean(eMSDP_CHARACTER_NAME);
-    MSDPSetString(&context.descriptor, eMSDP_CHARACTER_NAME, "A \"B\"\n");
+    MSDPSetString(&context.descriptor, eMSDP_CHARACTER_NAME, "A \"B\"\001\n");
     EXPECT_FALSE(context.descriptor.pProtocol->variables.is_dirty(eMSDP_CHARACTER_NAME));
 }
 
@@ -859,8 +887,7 @@ std::string msdp_wrapped_value(unsigned char open_marker, std::string_view paylo
     return value;
 }
 
-// A one-pair NAME table payload for room_name; tables store it unescaped, so any quote or
-// backslash in it stays raw.
+// A one-pair NAME table payload for room_name; tables store it as it is.
 std::string msdp_test_table_payload(std::string_view room_name)
 {
     std::string payload;
@@ -909,44 +936,49 @@ TEST(MSDPProtocol, SetStringReplacesAValueThatDiffersAnywhere)
     }
 }
 
-TEST(MSDPProtocol, SetStringComparesTheEscapedFormOfAValue)
+TEST(MSDPProtocol, SetStringComparesTheFilteredFormOfAValue)
 {
     MsdpSetterDescriptor context;
     msdp_variables_t& msdp_variables = context.variables();
-    const char* const raw = "say \"hi\" \\ \n\r\t\001\037 caf\xc3\xa9 \x7f";
-    const char* const escaped = "say \\\"hi\\\" \\\\ \\n\\r\\t\\u0001\\u001f caf\xc3\xa9 \x7f";
+    const std::string raw = "say \"hi\" \\ \n\r\t" + forbidden_msdp_value_bytes() + " caf\xc3\xa9 \x7f";
+    const std::string filtered = "say \"hi\" \\ \n\r\t caf\xc3\xa9 \x7f";
 
-    MSDPSetString(&context.descriptor, eMSDP_ROOM_NAME, raw);
+    MSDPSetString(&context.descriptor, eMSDP_ROOM_NAME, std::string_view(raw));
     EXPECT_TRUE(msdp_variables.is_dirty(eMSDP_ROOM_NAME));
-    EXPECT_EQ(msdp_variables.text(eMSDP_ROOM_NAME), escaped);
+    EXPECT_EQ(msdp_variables.text(eMSDP_ROOM_NAME), filtered);
 
     msdp_variables.mark_clean(eMSDP_ROOM_NAME);
     const char* stored = msdp_variables.text(eMSDP_ROOM_NAME).data();
-    MSDPSetString(&context.descriptor, eMSDP_ROOM_NAME, raw);
+    MSDPSetString(&context.descriptor, eMSDP_ROOM_NAME, std::string_view(raw));
     EXPECT_FALSE(msdp_variables.is_dirty(eMSDP_ROOM_NAME));
     EXPECT_EQ(msdp_variables.text(eMSDP_ROOM_NAME).data(), stored);
 
-    // The stored text itself, set as a value, escapes again and so differs.
-    MSDPSetString(&context.descriptor, eMSDP_ROOM_NAME, escaped);
-    EXPECT_TRUE(msdp_variables.is_dirty(eMSDP_ROOM_NAME));
-    EXPECT_EQ(msdp_variables.text(eMSDP_ROOM_NAME),
-        "say \\\\\\\"hi\\\\\\\" \\\\\\\\ \\\\n\\\\r\\\\t\\\\u0001\\\\u001f caf\xc3\xa9 \x7f");
+    // The stored text itself, set as a value, filters to the same text and so is unchanged.
+    MSDPSetString(&context.descriptor, eMSDP_ROOM_NAME, std::string_view(filtered));
+    EXPECT_FALSE(msdp_variables.is_dirty(eMSDP_ROOM_NAME));
+    EXPECT_EQ(msdp_variables.text(eMSDP_ROOM_NAME).data(), stored);
 
     const struct {
+        // The value set.
         const char* value;
+        // The text stored for it.
         const char* stored;
-    } control_cases[] = {
-        { "a\001", "a\\u0001" },
-        { "a\002", "a\\u0002" },
-        { "a\\u0002", "a\\\\u0002" },
-        { "a\n", "a\\n" },
-        { "a\\n", "a\\\\n" },
+        // Whether that text differs from the case before it's, so the variable turns dirty.
+        bool changes;
+    } filter_cases[] = {
+        { "a\001", "a", true },
+        { "a\002b", "ab", true },
+        { "a\377", "a", true },
+        { "a\n", "a\n", true },
+        { "a\\n", "a\\n", true },
+        { "\005a\006\\n\003", "a\\n", false },
     };
-    for (const auto& control_case : control_cases) {
+    for (const auto& filter_case : filter_cases) {
         msdp_variables.mark_clean(eMSDP_ROOM_NAME);
-        MSDPSetString(&context.descriptor, eMSDP_ROOM_NAME, control_case.value);
-        EXPECT_TRUE(msdp_variables.is_dirty(eMSDP_ROOM_NAME)) << control_case.stored;
-        EXPECT_EQ(msdp_variables.text(eMSDP_ROOM_NAME), control_case.stored);
+        MSDPSetString(&context.descriptor, eMSDP_ROOM_NAME, filter_case.value);
+        EXPECT_EQ(msdp_variables.is_dirty(eMSDP_ROOM_NAME), filter_case.changes)
+            << filter_case.stored;
+        EXPECT_EQ(msdp_variables.text(eMSDP_ROOM_NAME), filter_case.stored);
     }
 }
 
@@ -977,7 +1009,7 @@ TEST(MSDPProtocol, SetStringTakesAValueThatIsNotNulTerminated)
 
     MSDPSetString(&context.descriptor, eMSDP_WEATHER, without_break);
     EXPECT_TRUE(msdp_variables.is_dirty(eMSDP_WEATHER));
-    EXPECT_EQ(msdp_variables.text(eMSDP_WEATHER), "Clouds \\\"race\\\" by.");
+    EXPECT_EQ(msdp_variables.text(eMSDP_WEATHER), "Clouds \"race\" by.");
 
     msdp_variables.mark_clean(eMSDP_WEATHER);
     const char* stored = msdp_variables.text(eMSDP_WEATHER).data();
@@ -1093,7 +1125,7 @@ TEST(MSDPProtocol, SetArrayWrapsThePayloadAndKeepsAnUnchangedArray)
         msdp_wrapped_value(MSDP_TABLE_OPEN, longer, MSDP_TABLE_CLOSE));
 }
 
-TEST(MSDPProtocol, SendsTheStoredBytesOfEscapedStringsAndTables)
+TEST(MSDPProtocol, SendsTheStoredBytesOfFilteredStringsAndTables)
 {
     ProtocolDescriptor context;
     protocol_t* protocol = context.descriptor.pProtocol;
@@ -1101,7 +1133,7 @@ TEST(MSDPProtocol, SendsTheStoredBytesOfEscapedStringsAndTables)
 
     MSDPSetString(&context.descriptor, eMSDP_ROOM_NAME, "The \"Pony\"\t\001");
     MSDPSend(&context.descriptor, eMSDP_ROOM_NAME);
-    EXPECT_EQ(context.read_output(), expected_msdp_pair("ROOM_NAME", "The \\\"Pony\\\"\\t\\u0001"));
+    EXPECT_EQ(context.read_output(), expected_msdp_pair("ROOM_NAME", "The \"Pony\"\t"));
 
     const std::string payload = msdp_test_table_payload("The \"Pony\" \\ Inn");
     MSDPSetTable(&context.descriptor, eMSDP_ROOM, payload.c_str());
@@ -1210,45 +1242,70 @@ TEST(MSDPProtocol, SendPairAndListRejectOversizedPayloads)
     EXPECT_EQ(context.read_output(), "");
 }
 
-TEST(MSDPProtocol, SendPairAndListEscapeTheirValuesForMSDPAndATCP)
+TEST(MSDPProtocol, SendPairAndListDropForbiddenBytesForMSDPAndATCP)
 {
     ProtocolDescriptor context;
 
-    MSDPSendPair(&context.descriptor, "PLAY_SOUND", "say \"hi\"\n");
-    EXPECT_EQ(context.read_output(), expected_msdp_pair("PLAY_SOUND", "say \\\"hi\\\"\\n"));
+    MSDPSendPair(&context.descriptor, "PLAY_SOUND", "say \"hi\"\377\n");
+    EXPECT_EQ(context.read_output(), expected_msdp_pair("PLAY_SOUND", "say \"hi\"\n"));
 
-    MSDPSendList(&context.descriptor, "COMMANDS", "LIST \"REPORT\"");
-    EXPECT_EQ(context.read_output(),
-        expected_msdp_array_pair("COMMANDS", { "LIST", "\\\"REPORT\\\"" }));
+    MSDPSendList(&context.descriptor, "COMMANDS", "LIST \"RE\005PORT\"");
+    EXPECT_EQ(context.read_output(), expected_msdp_array_pair("COMMANDS", { "LIST", "\"REPORT\"" }));
 
     context.descriptor.pProtocol->msdp_enabled = false;
     context.descriptor.pProtocol->atcp_enabled = true;
 
-    MSDPSendPair(&context.descriptor, "PLAY_SOUND", "say \"hi\"\n");
-    EXPECT_EQ(context.read_output(), expected_atcp_pair("PLAY_SOUND", "say \\\"hi\\\"\\n"));
+    MSDPSendPair(&context.descriptor, "PLAY_SOUND", "say \"hi\"\377\n");
+    EXPECT_EQ(context.read_output(), expected_atcp_pair("PLAY_SOUND", "say \"hi\"\n"));
 
-    MSDPSendList(&context.descriptor, "COMMANDS", "LIST \"REPORT\"");
-    EXPECT_EQ(context.read_output(), expected_atcp_pair("COMMANDS", "LIST \\\"REPORT\\\""));
+    MSDPSendList(&context.descriptor, "COMMANDS", "LIST \"RE\005PORT\"");
+    EXPECT_EQ(context.read_output(), expected_atcp_pair("COMMANDS", "LIST \"REPORT\""));
 }
 
-TEST(MSDPProtocol, SendPairMeasuresItsLimitWithTheEscapedValue)
+TEST(MSDPProtocol, SendPairMeasuresItsLimitWithTheFilteredValue)
 {
     ProtocolDescriptor context;
     // The framing allowance MSDPSendPair's limit adds to the variable and value lengths.
     constexpr std::size_t packet_overhead = 12;
     const std::string variable = "HEALTH";
-    const std::size_t largest_escaped_value
+    const std::size_t largest_filtered_value
         = MAX_VARIABLE_LENGTH - 1 - variable.size() - packet_overhead;
-    // A quote escapes to two bytes, so the raw value is one byte shorter than what is sent.
-    const std::string padding(largest_escaped_value - 2, 'X');
-    const std::string largest_value = padding + "\"";
+    // The forbidden bytes are dropped, so the raw value is longer than what is sent.
+    const std::string padding(largest_filtered_value, 'X');
+    const std::string largest_value = padding + "\001\377";
 
     MSDPSendPair(&context.descriptor, variable.c_str(), largest_value.c_str());
-    EXPECT_EQ(context.read_output(), expected_msdp_pair(variable, padding + "\\\""));
+    EXPECT_EQ(context.read_output(), expected_msdp_pair(variable, padding));
 
     const std::string one_too_long = "X" + largest_value;
     MSDPSendPair(&context.descriptor, variable.c_str(), one_too_long.c_str());
     EXPECT_EQ(context.read_output(), "");
+}
+
+TEST(MSDPProtocol, AValueHoldingByte255IsSentWithoutIt)
+{
+    ProtocolDescriptor context;
+    disable_all_msdp_reports(context.descriptor.pProtocol);
+    // A latin-1 name holding y with diaeresis, byte 255, which is IAC on the wire.
+    const std::string latin1_name = "Th\xffoden";
+
+    MSDPSetString(&context.descriptor, eMSDP_ROOM_NAME, latin1_name.c_str());
+    MSDPSend(&context.descriptor, eMSDP_ROOM_NAME);
+    EXPECT_EQ(context.read_output(), expected_msdp_pair("ROOM_NAME", "Thoden"));
+
+    std::string table_payload;
+    table_payload.push_back(static_cast<char>(MSDP_VAR));
+    table_payload += "NAME";
+    table_payload.push_back(static_cast<char>(MSDP_VAL));
+    MSDPAppendSanitized(table_payload, latin1_name.c_str());
+    MSDPSetTable(&context.descriptor, eMSDP_ROOM, table_payload.c_str());
+    MSDPSend(&context.descriptor, eMSDP_ROOM);
+    EXPECT_EQ(context.read_output(),
+        expected_msdp_table_pair("ROOM", msdp_test_table_payload("Thoden")));
+
+    MSDPSendList(&context.descriptor, "GROUP_NAMES", ("Aragorn " + latin1_name).c_str());
+    EXPECT_EQ(context.read_output(),
+        expected_msdp_array_pair("GROUP_NAMES", { "Aragorn", "Thoden" }));
 }
 
 TEST(MSDPProtocol, PublicSetHelpersIgnoreInvalidVariables)
@@ -2467,7 +2524,7 @@ TEST(MSDPProtocol, MsdpUpdateEmitsAllGroupMembersWithPercentages)
     initialize_msdp_player(&player_member, "Boromir");
     clear_char(&npc_member, MOB_ISNPC);
     SET_BIT(npc_member.specials2.act, MOB_ISNPC);
-    npc_member.player.short_descr = strdup("orc \"guard\"\n");
+    npc_member.player.short_descr = strdup("orc \"guard\"\377\n");
 
     context.character.abilities.hit = 200;
     context.character.tmpabilities.hit = 150;
@@ -2502,7 +2559,7 @@ TEST(MSDPProtocol, MsdpUpdateEmitsAllGroupMembersWithPercentages)
     const std::string expected_group = expected_group_table({
         expected_group_member_table("Aragorn", 75, 50, 25),
         expected_group_member_table("Boromir", 50, 75, 100),
-        expected_group_member_table("orc \\\"guard\\\"\\n", 25, 0, 0),
+        expected_group_member_table("orc \"guard\"\n", 25, 0, 0),
     });
     EXPECT_EQ(context.read_output(), expected_msdp_table_pair("GROUP", expected_group));
     EXPECT_EQ(context.descriptor.pProtocol->variables.text(eMSDP_GROUP),
@@ -2519,7 +2576,7 @@ TEST(MSDPProtocol, MsdpUpdateEmitsAllGroupMembersWithPercentages)
     const std::string updated_group = expected_group_table({
         expected_group_member_table("Aragorn", 75, 50, 25),
         expected_group_member_table("Boromir", 50, 25, 100),
-        expected_group_member_table("orc \\\"guard\\\"\\n", 25, 0, 0),
+        expected_group_member_table("orc \"guard\"\n", 25, 0, 0),
     });
     EXPECT_EQ(context.read_output(), expected_msdp_table_pair("GROUP", updated_group));
 }
@@ -2652,7 +2709,7 @@ std::string msdp_array_value(const std::vector<std::string>& values)
     return array;
 }
 
-// The name ScopedExitTestRooms gives its hall, which needs no escaping.
+// The name ScopedExitTestRooms gives its hall, which holds no byte MSDP forbids.
 constexpr const char* HALL_NAME = "Exit Test Hall";
 
 // The ROOM table ScopedExitTestRooms' hall is sent, with exits_value as its EXITS entry and
@@ -3109,18 +3166,17 @@ TEST_F(MsdpRoomUpdateTest, SettingLegacyExitsResendsTheRoomAtOnce)
     EXPECT_NE(sent_text.find("list of room numbers"), std::string::npos);
 }
 
-TEST_F(MsdpRoomUpdateTest, EscapesQuotesAndBackslashesInTheRoomName)
+TEST_F(MsdpRoomUpdateTest, SendsQuotesAndBackslashesInTheRoomNameAsTheyAre)
 {
     // ScopedExitTestRooms restores the hall's own name when the test ends.
     char quoted_name[] = "The \"Pony\" \\ Inn";
     world[ScopedExitTestRooms::HALL].name = quoted_name;
-    const std::string escaped_name = "The \\\"Pony\\\" \\\\ Inn";
 
     msdp_room_update(&m_context.character);
 
     EXPECT_EQ(m_context.read_output(),
         expected_msdp_array_pair("ROOM_EXITS", { "n", "e", "u", "d" })
-            + expected_room_frames(mortal_hall_exits_table(), escaped_name));
+            + expected_room_frames(mortal_hall_exits_table(), quoted_name));
 }
 
 TEST_F(MsdpRoomUpdateTest, SendsNothingForAnNpc)

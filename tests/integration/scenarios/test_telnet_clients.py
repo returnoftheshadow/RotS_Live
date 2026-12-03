@@ -804,6 +804,7 @@ def test_an_msdp_client_in_a_dark_room_gets_its_exits_but_not_which_room_it_is(s
 
 
 @pytest.mark.characters(IMPLEMENTOR)
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="MSDP values are sent as they are")
 def test_a_room_name_with_a_quote_reaches_an_msdp_client_escaped(server) -> None:
     """Legacy pin: a room name holding quote marks reaches an MSDP client with each one escaped.
 
@@ -812,6 +813,17 @@ def test_a_room_name_with_a_quote_reaches_an_msdp_client_escaped(server) -> None
     """
     room_name = room_name_after_renaming(server, QUOTED_ROOM_NAME)
     assert room_name == QUOTED_ROOM_NAME_ESCAPED
+
+
+@pytest.mark.characters(IMPLEMENTOR)
+def test_a_room_name_with_a_quote_reaches_an_msdp_client_as_it_is(server) -> None:
+    """Fix pin (#619): a room name holding quote marks reaches an MSDP client as it was written.
+
+    The implementor names its room in the room editor, and ROOM_NAME carries the quote marks with
+    no backslash before them.
+    """
+    room_name = room_name_after_renaming(server, QUOTED_ROOM_NAME)
+    assert room_name == QUOTED_ROOM_NAME
 
 
 @pytest.mark.characters(MAGE)
