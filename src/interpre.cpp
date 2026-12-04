@@ -22,6 +22,7 @@
 #include "account_errors.h"
 #include "account_management.h"
 #include "account_ppc.h"
+#include "class_menu.h"
 #include "color.h"
 #include "comm.h"
 #include "db.h"
@@ -35,12 +36,13 @@
 #include "mob_progs/banker.h"
 #include "mob_csv_extract.h"
 #include "pkill.h"
+#include "profession_points.h"
 #include "profs.h"
-#include "creation_points.h"
 #include "protos.h"
 #include "savebench.h"
 #include "script.h"
 #include "spells.h"
+#include "standard_classes.h"
 #include "structs.h"
 #include "utils.h"
 
@@ -4494,7 +4496,7 @@ void nanny(struct descriptor_data* d, char* arg)
         *arg = LOWER(*arg);
 
         {
-            const std::optional<CreationPoints> chosen_class = CreationPoints::standard_class(*arg);
+            const StandardClass* const chosen_class = find_standard_class(*arg);
             if (!chosen_class && *arg != 'o' && *arg != '?') {
                 SEND_TO_Q("\n\rThat's not a class\n\rClass: ", d);
                 return;
@@ -4523,7 +4525,7 @@ void nanny(struct descriptor_data* d, char* arg)
                 return;
             }
 
-            chosen_class->apply_to(*d->character);
+            chosen_class->points.apply_to(*d->character);
         }
         STATE(d) = begin_creation_appearance_prompts(d);
         break;
@@ -4864,9 +4866,9 @@ int new_player_select(struct descriptor_data* d, char* arg)
         }
 
         if (*(arg + 1) == '\0') {
-            const std::optional<CreationPoints> standard_class = CreationPoints::standard_class(*arg);
-            if (standard_class) {
-                standard_class->apply_to(*d->character);
+            const StandardClass* const standard_class = find_standard_class(*arg);
+            if (standard_class != nullptr) {
+                standard_class->points.apply_to(*d->character);
                 draw_coofs(buf, d->character);
                 SEND_TO_Q("Ok, your abilities are now as follows:\n\r", d);
                 SEND_TO_Q(buf, d);
@@ -4887,7 +4889,7 @@ int new_player_select(struct descriptor_data* d, char* arg)
 
         if (*arg == '=') {
             std::string finish_error;
-            if (CreationPoints::from_character(*d->character, finish_error)) {
+            if (ProfessionPoints::from_character(*d->character, finish_error)) {
                 return begin_creation_appearance_prompts(d);
             } else {
                 SEND_TO_Q("You've allocated more than 150 creation points.\r\n"

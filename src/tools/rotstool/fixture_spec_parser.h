@@ -46,7 +46,7 @@ constexpr int MAX_BASE_STAMINA = 5000;
 
 // Checks fixture spec JSON and resolves its names into out_spec. Refuses, with the reason in
 // out_error_message: an unknown or repeated key, a missing field,
-// a race the creation menu does not offer, an unknown class or skill key, a split CreationPoints
+// a race the creation menu does not offer, an unknown class or skill key, a split ProfessionPoints
 // refuses, a level outside 1 to LEVEL_IMPL, practices outside 1 to 255, a set hit, mana or move
 // outside 1 to 32767, a stored value outside its limit above, a name that is not MIN_NAME_LENGTH to MAX_NAME_LENGTH (3 to 12) letters, two names that
 // differ only in case, an email or password the account rules refuse, or no characters.

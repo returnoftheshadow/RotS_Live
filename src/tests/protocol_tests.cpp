@@ -1,11 +1,12 @@
 #include "../act_move.h"
 #include "../char_utils.h"
 #include "../comm.h"
-#include "../creation_points.h"
 #include "../game_time_text.h"
 #include "../interpre.h"
 #include "../limits.h"
+#include "../profession_points.h"
 #include "../protocol.h"
+#include "../standard_classes.h"
 #include "../structs.h"
 #include "../utils.h"
 
@@ -2085,9 +2086,9 @@ TEST(MSDPProtocol, MsdpUpdateSendsClassPracticeAndServerTime)
 
     initialize_msdp_player(&context.character, "Aragorn");
     context.character.specials2.spells_to_learn = 7;
-    const std::optional<CreationPoints> barbarian = CreationPoints::standard_class('b');
-    ASSERT_TRUE(barbarian.has_value());
-    barbarian->apply_to(context.character);
+    const StandardClass* const barbarian = find_standard_class('b');
+    ASSERT_NE(barbarian, nullptr);
+    barbarian->points.apply_to(context.character);
     enable_msdp_reports(
         context.descriptor.pProtocol, { eMSDP_CLASS, eMSDP_PRACTICE, eMSDP_SERVER_TIME });
     descriptor_list = &context.descriptor;

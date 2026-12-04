@@ -26,7 +26,6 @@
 #include "color.h"
 #include "comm.h"
 #include "connection_entry_policy.h"
-#include "creation_points.h"
 #include "db.h"
 #include "freed_watch.h"
 #include "game_heartbeat.h"
@@ -45,6 +44,7 @@
 #include "signal_requests.h"
 #include "signals.h"
 #include "spells.h"
+#include "standard_classes.h"
 #include "structs.h"
 #include "utils.h"
 #include "warrior_spec_handlers.h"
@@ -750,9 +750,12 @@ std::array<char, MSDP_CLASS_VALUE_SIZE> msdp_class_value(const char_data& charac
         return value;
     }
 
-    const std::optional<std::string_view> class_name = standard_class_name(character);
-    if (class_name) {
-        class_name->copy(value.data(), value.size() - 1);
+    const StandardClass* const standard_class = find_standard_class_matching(character);
+    if (standard_class != nullptr) {
+        const std::string_view class_name = standard_class->name;
+        char* const value_text = value.data();
+        const std::size_t value_capacity = value.size() - 1;
+        class_name.copy(value_text, value_capacity);
         return value;
     }
 

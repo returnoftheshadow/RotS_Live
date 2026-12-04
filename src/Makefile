@@ -41,11 +41,11 @@ SOURCES := \
     boards.cpp \
     char_utils.cpp \
     char_utils_combat.cpp \
+    class_menu.cpp \
     clerics.cpp \
     color.cpp \
     combat_manager.cpp \
     comm.cpp \
-    creation_points.cpp \
     config.cpp \
     consts.cpp \
     crashsave_schedule.cpp \
@@ -100,6 +100,7 @@ SOURCES := \
     owned_character.cpp \
     pkill.cpp \
     player_file_finalize.cpp \
+    profession_points.cpp \
     profs.cpp \
     prompt_marker.cpp \
     protocol.cpp \
@@ -125,6 +126,7 @@ SOURCES := \
     spec_ass.cpp \
     spec_pro.cpp \
     spell_pa.cpp \
+    standard_classes.cpp \
     utility.cpp \
     wait_functions.cpp \
     weapon_master_handler.cpp \

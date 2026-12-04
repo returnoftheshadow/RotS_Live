@@ -1,9 +1,9 @@
 #include "fixture_character_maker.h"
 
 #include "account_management.h"
-#include "creation_points.h"
 #include "db.h"
 #include "owned_character.h"
+#include "profession_points.h"
 #include "spells.h"
 #include "structs.h"
 #include "test_random_utils.h"
@@ -161,7 +161,7 @@ protected:
         spec.race = RACE_HUMAN;
         spec.sex = SEX_FEMALE;
         std::string split_error;
-        spec.creation_points = CreationPoints::custom({ 0, 70, 20, 0, 60 }, split_error);
+        spec.profession_points = ProfessionPoints::create({ 0, 70, 20, 0, 60 }, split_error);
         spec.level = level;
         spec.load_room = fixture_load_room;
         return spec;
@@ -180,7 +180,7 @@ protected:
 TEST_F(RotstoolFixtureMaker, MakesACustomMageAtTheRequestedLevel)
 {
     const FixtureSpec::Character spec = make_spec(30);
-    ASSERT_TRUE(spec.creation_points.has_value());
+    ASSERT_TRUE(spec.profession_points.has_value());
     char_file_u stored {};
     std::vector<int> knowledge;
     std::string error_message;

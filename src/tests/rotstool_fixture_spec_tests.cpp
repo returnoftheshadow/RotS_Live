@@ -2,8 +2,9 @@
 
 #include "account_management.h"
 #include "character_json.h"
-#include "creation_points.h"
+#include "profession_points.h"
 #include "spells.h"
+#include "standard_classes.h"
 #include "structs.h"
 #include "utils.h"
 
@@ -125,16 +126,16 @@ TEST(RotstoolFixtureSpec, ParsesAValidSpecIntoGameNumbers)
     EXPECT_EQ(spec.characters[0].sex, SEX_FEMALE);
     EXPECT_EQ(spec.characters[0].level, 30);
     EXPECT_EQ(spec.characters[0].load_room, 1101);
-    ASSERT_TRUE(spec.characters[0].creation_points.has_value());
-    EXPECT_EQ(spec.characters[0].creation_points->points(PROF_MAGE), 121);
+    ASSERT_TRUE(spec.characters[0].profession_points.has_value());
+    EXPECT_EQ(spec.characters[0].profession_points->points(PROF_MAGE), 121);
     ASSERT_EQ(spec.characters[0].skill_practices.size(), 1u);
     EXPECT_EQ(spec.characters[0].skill_practices[0].first, SPELL_MAGIC_MISSILE);
     EXPECT_EQ(spec.characters[0].skill_practices[0].second, 5);
     EXPECT_EQ(spec.characters[1].race, RACE_WOOD);
     EXPECT_EQ(spec.characters[1].sex, SEX_MALE);
-    ASSERT_TRUE(spec.characters[1].creation_points.has_value());
-    EXPECT_EQ(spec.characters[1].creation_points->points(PROF_CLERIC), 20);
-    EXPECT_EQ(spec.characters[1].creation_points->points(PROF_WARRIOR), 70);
+    ASSERT_TRUE(spec.characters[1].profession_points.has_value());
+    EXPECT_EQ(spec.characters[1].profession_points->points(PROF_CLERIC), 20);
+    EXPECT_EQ(spec.characters[1].profession_points->points(PROF_WARRIOR), 70);
     EXPECT_EQ(spec.characters[1].hit, 300);
     EXPECT_FALSE(spec.characters[1].mana.has_value());
     EXPECT_EQ(spec.characters[1].move, 150);
@@ -288,12 +289,12 @@ TEST(RotstoolFixtureSpec, AcceptsEveryStandardClassNameInAnyCase)
         std::string error_message;
         ASSERT_TRUE(parse_fixture_spec(spec_with_character("class", class_field), spec, error_message))
             << spelled.name << ": " << error_message;
-        ASSERT_TRUE(spec.characters[0].creation_points.has_value()) << spelled.name;
+        ASSERT_TRUE(spec.characters[0].profession_points.has_value()) << spelled.name;
 
-        const std::optional<CreationPoints> expected = CreationPoints::standard_class(spelled.letter);
-        ASSERT_TRUE(expected.has_value()) << spelled.letter;
+        const StandardClass* const expected_class = find_standard_class(spelled.letter);
+        ASSERT_NE(expected_class, nullptr) << spelled.letter;
         for (int profession = PROF_MAGE; profession <= PROF_WARRIOR; ++profession) {
-            EXPECT_EQ(spec.characters[0].creation_points->points(profession), expected->points(profession))
+            EXPECT_EQ(spec.characters[0].profession_points->points(profession), expected_class->points.points(profession))
                 << spelled.name << " profession " << profession;
         }
     }
