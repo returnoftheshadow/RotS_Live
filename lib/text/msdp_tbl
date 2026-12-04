@@ -148,14 +148,39 @@ See also: help practice
 #
 EXPERIENCE
 
-This variable shows how much more experience points (XP) your character needs
-to reach the next level.
+This variable shows your character's total experience points (XP), the same
+number the score command shows.
+
+See also: EXPERIENCE_MAX, EXPERIENCE_TNL
 
 #
 EXPERIENCE_MAX
 
-This variable shows the maximum amount of experience points needed to reach
-the next level.
+This variable shows the total experience points your character needs to reach
+the next level. You reach the next level when EXPERIENCE reaches this number,
+except at the highest mortal level.
+
+See also: EXPERIENCE, EXPERIENCE_TNL_MAX
+
+#
+EXPERIENCE_TNL
+
+This variable shows how many more experience points your character needs to
+reach the next level. TNL stands for "to next level". It is EXPERIENCE_MAX
+minus EXPERIENCE.
+
+See also: EXPERIENCE_TNL_MAX
+
+#
+EXPERIENCE_TNL_MAX
+
+This variable shows how many experience points your current level spans, from
+its start to the next level. EXPERIENCE_TNL starts at this number when you
+reach a level and counts down as you gain experience; it can be higher after
+you lose experience. Clients that draw the game's built-in gauges show the two
+as the Exp TNL bar.
+
+See also: EXPERIENCE_TNL
 
 #
 WORLD_TIME
