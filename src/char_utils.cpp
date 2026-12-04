@@ -297,6 +297,15 @@ const char* get_name(const char_data& character)
     return character.player.name;
 }
 
+const char* get_name_or_someone(const char_data& character)
+{
+    const char* const name = get_name(character);
+    if (name == nullptr || *name == '\0') {
+        return UNNAMED_CHARACTER_NAME;
+    }
+    return name;
+}
+
 //============================================================================
 namespace {
     // The world time that one game hour (tick) lasts.

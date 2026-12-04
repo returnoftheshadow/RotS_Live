@@ -36,6 +36,8 @@ M 0 {mob} {room} 0 100 100 1 1 a mob waits
 = Section title
 O 0 {mob} {room} 0 100 1
 S
+#99999
+$~
 """
 
 
@@ -162,6 +164,14 @@ def test_a_repeated_vnum_is_reported(world: Path) -> None:
 def test_a_file_without_its_closing_record_is_reported(world: Path) -> None:
     (world / "wld" / "12.wld").write_text("#1201\nrecord~\n", encoding="latin-1")
     assert world_check.end_record_problems(world) == ["wld/12.wld: the last record must be #99999"]
+
+
+def test_a_zone_file_without_its_closing_record_is_reported(world: Path) -> None:
+    zone_path = world / "zon" / "12.zon"
+    zone_text = zone_path.read_text(encoding="latin-1")
+    end_offset = zone_text.rindex("\n#99999") + 1
+    zone_path.write_text(zone_text[:end_offset], encoding="latin-1")
+    assert world_check.end_record_problems(world) == ["zon/12.zon: the last record must be #99999"]
 
 
 def test_a_shared_map_square_is_reported(world: Path) -> None:

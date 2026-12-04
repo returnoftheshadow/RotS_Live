@@ -163,8 +163,8 @@ void apply_stored_values(const FixtureSpec::StoredValues& stored, char_data& cha
 bool make_fixture_character(const FixtureSpec::Character& spec, const std::string& account_name, long idnum,
     long now, char_file_u& out_stored_character, std::vector<int>& out_knowledge, std::string& out_error_message)
 {
-    if (!spec.creation_points) {
-        out_error_message = "The character has no creation points.";
+    if (!spec.profession_points) {
+        out_error_message = "The character has no profession points.";
         return false;
     }
 
@@ -195,7 +195,7 @@ bool make_fixture_character(const FixtureSpec::Character& spec, const std::strin
     stand_in.character = character.get();
     character->desc = &stand_in;
 
-    spec.creation_points->apply_to(*character);
+    spec.profession_points->apply_to(*character);
     init_char(character.get());
     character->specials2.idnum = idnum;
     // The two start-of-life steps of finalize_new_character_start_state(), without its load-room

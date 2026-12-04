@@ -17,6 +17,7 @@
 #include <time.h>
 
 #include "act_move.h"
+#include "ascii.h"
 #include "boards.h"
 #include "color.h"
 #include "comm.h"
@@ -2446,7 +2447,7 @@ ACMD(do_users)
                 playing = 1;
                 half_chop(buf1, arg, buf);
                 for (i = 0; i < strlen(arg); i++) {
-                    switch (tolower(arg[i])) {
+                    switch (ascii::to_lower(arg[i])) {
                     case 'm':
                         showprof = showprof | 1;
                         break;
@@ -2799,7 +2800,7 @@ std::array<char, MOB_AGE_MESSAGE_SIZE> mob_age_message(const struct char_data* v
         snprintf(text, size, "%s has been here for a long time already.", GET_NAME(victim));
     else
         snprintf(text, size, "%s has been here for a very long time.", GET_NAME(victim));
-    text[0] = toupper(text[0]);
+    text[0] = ascii::to_upper(text[0]);
     return message;
 }
 
@@ -3240,7 +3241,7 @@ ACMD(do_whois)
                     get_level_abbr(t_level, t_race), t_retired);
     }
 
-    *str = toupper(*str);
+    *str = ascii::to_upper(*str);
     send_to_char(str, ch);
 
     return;
@@ -4619,7 +4620,7 @@ void do_food_display(const struct char_data* ch, const struct obj_data* j)
 
     message_num = get_value_ranges(make_full, 0, 2, 4, 6, 10, 14, 18, 24);
     sprintf(buf, "%s %s. %s\r\n", j->short_description, food_messages[message_num], buf1);
-    buf[0] = toupper((unsigned char)buf[0]); // short descriptions start lowercase ("a piece of ...")
+    buf[0] = ascii::to_upper(buf[0]); // short descriptions start lowercase ("a piece of ...")
     send_to_char(buf, ch);
 }
 

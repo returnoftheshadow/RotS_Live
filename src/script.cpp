@@ -26,6 +26,7 @@
 #include <string.h>
 #include <utility>
 
+#include "ascii.h"
 #include "comm.h"
 #include "db.h"
 #include "freed_watch.h"
@@ -2143,7 +2144,7 @@ static int run_script(struct info_script* info, struct script_data* position,
                     // strcpy(txt2, txt1);
                     txt2 = str_dup(txt1);
                     for (txt3 = txt2; *txt3; txt3++)
-                        *txt3 = toupper(*txt3);
+                        *txt3 = ascii::to_upper(*txt3);
                     if (strstr(txt2, curr->text)) {
                         RELEASE(txt2);
                         txt2 = 0;
@@ -2170,7 +2171,7 @@ static int run_script(struct info_script* info, struct script_data* position,
             if (curr->param[0]) {
                 txt1 = get_text_param(curr->param[0], info);
                 if (txt1) {
-                    if (!strcasecmp(txt1, curr->text)) {
+                    if (ascii::equals_ignoring_case(txt1, curr->text)) {
                         curr = curr->next;
                     } else {
                         if (script_guarded(curr)) {

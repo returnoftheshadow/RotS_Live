@@ -7,6 +7,7 @@
 
 #include <array>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // The pool write_to_output takes large output buffers from (comm.cpp).
@@ -131,6 +132,42 @@ TEST(CreationDialogue, EachStandardClassLetterSetsItsPointsAndReportsWhatRemains
         const std::string remaining_line = "Points remaining: " + std::to_string(150 - total);
         EXPECT_NE(connection.output().find(remaining_line), std::string::npos) << standard_class.letter;
     }
+}
+
+// #613 builds the class menu from the standard class table; before it, the fourth column sat one
+// space further right.
+TEST(CreationDialogue, ClassMenuListsTheStandardClasses)
+{
+    CreationDialogueConnection connection(CON_QRACE);
+    connection.send("h");
+
+    EXPECT_NE(connection.output().find("  Mys[T]ic     [R]anger     [W]arrior    [M]age\r\n"
+                                       "  Co[N]jurer   W[I]zard     [H]ealer     [S]washbuckler\r\n"
+                                       "  [B]arbarian  [A]dventurer\r\n"),
+        std::string::npos)
+        << connection.output();
+    EXPECT_EQ(connection.state(), CON_QPROF);
+}
+
+TEST(CreationDialogue, EveryStandardClassLetterAtTheClassPromptMovesOn)
+{
+    constexpr std::string_view class_letters = "mtrwnihsba";
+    for (const char letter : class_letters) {
+        CreationDialogueConnection connection(CON_QPROF);
+        connection.send(std::string(1, letter));
+
+        EXPECT_EQ(connection.state(), CON_COLOR) << letter;
+    }
+}
+
+TEST(CreationDialogue, ClassPromptRefusesALetterNoClassUses)
+{
+    CreationDialogueConnection connection(CON_QPROF);
+    connection.send("x");
+
+    EXPECT_NE(connection.output().find("That's not a class"), std::string::npos)
+        << connection.output();
+    EXPECT_EQ(connection.state(), CON_QPROF);
 }
 
 TEST(CreationDialogue, StandardClassAtTheClassPromptMovesOnToTheColourPrompt)

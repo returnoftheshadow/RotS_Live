@@ -1,9 +1,12 @@
 #include "../act_move.h"
 #include "../char_utils.h"
+#include "../comm.h"
 #include "../game_time_text.h"
 #include "../interpre.h"
 #include "../limits.h"
+#include "../profession_points.h"
 #include "../protocol.h"
+#include "../standard_classes.h"
 #include "../structs.h"
 #include "../utils.h"
 
@@ -17,8 +20,12 @@
 #include "test_cleanup.h"
 
 #include <algorithm>
+#include <array>
+#include <cctype>
 #include <cstring>
+#include <ctime>
 #include <iterator>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -2067,6 +2074,142 @@ TEST(MSDPProtocol, MsdpUpdateClampsNegativeProfessionMaximumForUrukWithoutMagePo
     protocol_t* protocol = context.descriptor.pProtocol;
     EXPECT_EQ(protocol->variables.number(eMSDP_MAGE_LEVEL_MAX), 0);
     EXPECT_EQ(protocol->variables.number(eMSDP_WARRIOR_LEVEL_MAX), 30);
+}
+
+// #613 made the lists leave out variables the game never sends; before it, they named AFFECTS,
+// AREA_NAME, AC, HITROLL and DAMROLL.
+TEST(MSDPProtocol, VariableListsLeaveOutVariablesTheGameNeverSends)
+{
+    ProtocolDescriptor context;
+
+    for (const char* list_name : { "REPORTABLE_VARIABLES", "SENDABLE_VARIABLES" }) {
+        feed_msdp_command(&context.descriptor, "LIST", list_name);
+        const std::string list_output = context.read_output();
+
+        for (const char* never_sent : { "AFFECTS", "AREA_NAME", "AC", "HITROLL", "DAMROLL" }) {
+            EXPECT_FALSE(output_contains_array_value(list_output, never_sent))
+                << never_sent << " in " << list_name << ": " << list_output;
+        }
+
+        for (const char* filled : { "CLASS", "PRACTICE", "SERVER_TIME" }) {
+            EXPECT_TRUE(output_contains_array_value(list_output, filled))
+                << filled << " missing from " << list_name << ": " << list_output;
+        }
+    }
+}
+
+// #613 made msdp_update fill CLASS, PRACTICE and SERVER_TIME; before it, they stayed "", 0 and 0.
+TEST(MSDPProtocol, MsdpUpdateSendsClassPracticeAndServerTime)
+{
+    ScopedDescriptorList descriptor_list_scope;
+    ScopedMSDPTestRoom room_scope;
+    ProtocolDescriptor context;
+
+    initialize_msdp_player(&context.character, "Aragorn");
+    context.character.specials2.spells_to_learn = 7;
+    const StandardClass* const barbarian = find_standard_class('b');
+    ASSERT_NE(barbarian, nullptr);
+    barbarian->points.apply_to(context.character);
+    enable_msdp_reports(
+        context.descriptor.pProtocol, { eMSDP_CLASS, eMSDP_PRACTICE, eMSDP_SERVER_TIME });
+    descriptor_list = &context.descriptor;
+
+    msdp_update();
+
+    protocol_t* protocol = context.descriptor.pProtocol;
+    EXPECT_EQ(protocol->variables.text(eMSDP_CLASS), "Barbarian");
+    EXPECT_EQ(protocol->variables.number(eMSDP_PRACTICE), 7);
+    const std::string server_time = protocol->variables.text(eMSDP_SERVER_TIME);
+    ASSERT_EQ(server_time.size(), 5U) << server_time;
+    EXPECT_TRUE(std::isdigit(static_cast<unsigned char>(server_time[0]))) << server_time;
+    EXPECT_TRUE(std::isdigit(static_cast<unsigned char>(server_time[1]))) << server_time;
+    EXPECT_EQ(server_time[2], ':') << server_time;
+    EXPECT_TRUE(std::isdigit(static_cast<unsigned char>(server_time[3]))) << server_time;
+    EXPECT_TRUE(std::isdigit(static_cast<unsigned char>(server_time[4]))) << server_time;
+}
+
+TEST(MSDPProtocol, RemovedVariablesGetNoReplyToSendOrReport)
+{
+    ProtocolDescriptor context;
+
+    for (const char* removed : { "AFFECTS", "AREA_NAME", "AC", "HITROLL", "DAMROLL" }) {
+        feed_msdp_command(&context.descriptor, "SEND", removed);
+        EXPECT_EQ(context.read_output(), "") << "SEND " << removed;
+
+        feed_msdp_command(&context.descriptor, "REPORT", removed);
+        EXPECT_EQ(context.read_output(), "") << "REPORT " << removed;
+    }
+
+    feed_msdp_command(&context.descriptor, "LIST", "REPORTED_VARIABLES");
+    const std::string reported_output = context.read_output();
+    for (const char* removed : { "AFFECTS", "AREA_NAME", "AC", "HITROLL", "DAMROLL" }) {
+        EXPECT_FALSE(output_contains_array_value(reported_output, removed))
+            << removed << " in " << reported_output;
+    }
+}
+
+TEST(MSDPProtocol, ClassValueIsEmptyAndLoggedOnceWithoutProfessionData)
+{
+    ProtocolDescriptor context;
+    initialize_msdp_player(&context.character, "Aragorn");
+    char_prof_data* const profession_data = context.character.profs;
+    context.character.profs = nullptr;
+
+    testing::internal::CaptureStderr();
+    const std::array<char, MSDP_CLASS_VALUE_SIZE> first_value = msdp_class_value(context.character);
+    const std::array<char, MSDP_CLASS_VALUE_SIZE> second_value = msdp_class_value(context.character);
+    const std::string log_output = testing::internal::GetCapturedStderr();
+    context.character.profs = profession_data;
+
+    EXPECT_STREQ(first_value.data(), "");
+    EXPECT_STREQ(second_value.data(), "");
+    const std::string log_line = "SYSERR: a character has no profession data";
+    const std::size_t first_log = log_output.find(log_line);
+    ASSERT_NE(first_log, std::string::npos) << log_output;
+    EXPECT_EQ(log_output.find(log_line, first_log + 1), std::string::npos) << log_output;
+}
+
+TEST(MSDPProtocol, ClassValueListsProfessionLevelsForACustomSplit)
+{
+    ProtocolDescriptor context;
+
+    initialize_msdp_player(&context.character, "Aragorn");
+    // A 149-point split a player can build, and the example in man msdp class. square_root[n]
+    // is 100*sqrt(n): coefficients of 900, 600, 400 and 400, so levels 27, 18, 12 and 12 at the
+    // cap.
+    context.character.profs->prof_coof[PROF_WARRIOR] = 81;
+    context.character.profs->prof_coof[PROF_RANGER] = 36;
+    context.character.profs->prof_coof[PROF_CLERIC] = 16;
+    context.character.profs->prof_coof[PROF_MAGE] = 16;
+
+    EXPECT_STREQ(msdp_class_value(context.character).data(), "27w 18r 12t 12m");
+}
+
+TEST(MSDPProtocol, ClassValueFloorsAnUruksNegativeMageLevelAtZero)
+{
+    ProtocolDescriptor context;
+
+    initialize_msdp_player(&context.character, "Uglook");
+    context.character.player.race = RACE_URUK;
+    context.character.profs->prof_coof[PROF_WARRIOR] = 100;
+    context.character.profs->prof_coof[PROF_RANGER] = 0;
+    context.character.profs->prof_coof[PROF_CLERIC] = 0;
+    context.character.profs->prof_coof[PROF_MAGE] = 0;
+
+    EXPECT_STREQ(msdp_class_value(context.character).data(), "30w 0r 0t 0m");
+}
+
+TEST(MSDPProtocol, ServerTimeValueIsTheTwentyFourHourClock)
+{
+    std::tm morning {};
+    morning.tm_hour = 9;
+    morning.tm_min = 5;
+    std::tm late_evening {};
+    late_evening.tm_hour = 23;
+    late_evening.tm_min = 59;
+
+    EXPECT_STREQ(msdp_server_time_value(morning).data(), "09:05");
+    EXPECT_STREQ(msdp_server_time_value(late_evening).data(), "23:59");
 }
 
 TEST(MSDPProtocol, MsdpUpdateReportsNoSpecializationAsNothing)

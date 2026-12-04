@@ -1,6 +1,7 @@
 #include <iostream>
 #include <string>
 
+#include "ascii.h"
 #include "base_utils.h"
 #include "big_brother.h"
 #include "char_utils.h"
@@ -519,8 +520,7 @@ bool is_direction_valid(const char_data* ch, int cmd)
 
 int get_direction(std::string direction)
 {
-    for (auto& c : direction)
-        c = toupper(c);
+    ascii::to_upper_in_place(direction);
 
     if (direction == "WEST" || direction == "W") {
         return WEST;

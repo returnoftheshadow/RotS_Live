@@ -14,6 +14,7 @@ from rots_harness.world_resets import (
     WorldResetError,
     reset_rows,
     resets_key_text,
+    with_rows_before_end,
     write_world_resets,
 )
 
@@ -54,13 +55,49 @@ def test_an_object_reset_is_an_o_row_and_repeats_raise_the_floor_count(world_cop
     ]
 
 
-def test_the_zone_still_ends_with_its_closing_s(world_copy: Path) -> None:
+def test_the_zone_still_ends_with_its_closing_s_and_eof_record(world_copy: Path) -> None:
     write_world_resets(world_copy, [MobReset(ORC_VNUM, world.ROOM_ARENA_CENTRE)])
     assert (
         (world_copy / "zon" / "11.zon")
         .read_text(encoding="latin-1")
-        .endswith(f"M 0 {ORC_VNUM} {world.ROOM_ARENA_CENTRE} 0 100 100 1 1 {RESET_COMMENT}\nS\n")
+        .endswith(f"M 0 {ORC_VNUM} {world.ROOM_ARENA_CENTRE} 0 100 100 1 1 {RESET_COMMENT}\nS\n#99999\n$~\n")
     )
+
+
+def test_rows_are_inserted_before_s_with_crlf_and_eof_record() -> None:
+    zone_text = "#11\r\nZone~\r\nS\r\n#99999\r\n$~\r\n"
+    updated = with_rows_before_end(zone_text, ["O 0 1130 1131 0 100 1"], "11.zon")
+    assert updated == "#11\r\nZone~\r\nO 0 1130 1131 0 100 1\r\nS\r\n#99999\r\n$~\r\n"
+
+
+def test_rows_are_inserted_before_a_bare_s_without_eof_record() -> None:
+    zone_text = "#11\nZone~\nS\n"
+    updated = with_rows_before_end(zone_text, ["O 0 1130 1131 0 100 1"], "11.zon")
+    assert updated == "#11\nZone~\nO 0 1130 1131 0 100 1\nS\n"
+
+
+def test_rows_are_inserted_with_eof_record_only_and_trailing_blank_lines() -> None:
+    zone_text = "#11\nZone~\nS\n#99999\n\n"
+    updated = with_rows_before_end(zone_text, ["O 0 1130 1131 0 100 1"], "11.zon")
+    assert updated == "#11\nZone~\nO 0 1130 1131 0 100 1\nS\n#99999\n\n"
+
+
+def test_orphan_eof_marker_without_end_record_is_refused() -> None:
+    zone_text = "#11\nZone~\nS\n$~\n"
+    with pytest.raises(WorldResetError, match=r"\$~ without a preceding #99999 record"):
+        with_rows_before_end(zone_text, ["O 0 1130 1131 0 100 1"], "11.zon")
+
+
+def test_indented_eof_record_is_refused() -> None:
+    zone_text = "#11\nZone~\nS\n  #99999\n$~\n"
+    with pytest.raises(WorldResetError, match=r"\$~ without a preceding #99999 record"):
+        with_rows_before_end(zone_text, ["O 0 1130 1131 0 100 1"], "11.zon")
+
+
+def test_missing_closing_s_is_refused_even_when_eof_record_is_present() -> None:
+    zone_text = "#11\nZone~\n#99999\n$~\n"
+    with pytest.raises(WorldResetError, match="no closing S line"):
+        with_rows_before_end(zone_text, ["O 0 1130 1131 0 100 1"], "11.zon")
 
 
 @pytest.mark.parametrize(

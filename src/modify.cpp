@@ -19,6 +19,7 @@
 #include <optional>
 #include <string_view>
 
+#include "ascii.h"
 #include "comm.h"
 #include "db.h"
 #include "handler.h"
@@ -388,7 +389,7 @@ void string_add(struct descriptor_data* d, char* str)
     }
 
     if (*scan == '%' || *scan == '~') {
-        switch (tolower(*(scan + 1))) {
+        switch (ascii::to_lower(*(scan + 1))) {
 
         case 'q':
             *str = 0;

@@ -34,6 +34,7 @@
 #include "handler.h"
 #include "interpre.h"
 #include "limits.h"
+#include "log_once.h"
 #include "mob_progs/banker.h"
 #include "note_writing.h"
 #include "prompt_marker.h"
@@ -43,6 +44,7 @@
 #include "signal_requests.h"
 #include "signals.h"
 #include "spells.h"
+#include "standard_classes.h"
 #include "structs.h"
 #include "utils.h"
 #include "warrior_spec_handlers.h"
@@ -52,6 +54,7 @@
 #include <charconv>
 #include <chrono>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <ctime>
 #include <limits>
@@ -732,11 +735,69 @@ static void build_group_msdp_table(std::string& out_payload, const group_data* g
 // OPPONENT_HEALTH_MAX while fighting: OPPONENT_HEALTH is a percentage.
 constexpr int OPPONENT_HEALTH_MAX_IN_FIGHT = 100;
 
+// character's level in profession at the level cap. Floored at 0, because an Uruk with no mage
+// points has a negative mage coefficient.
+static int max_profession_level(int profession, const char_data& character)
+{
+    return std::max(0, utils::get_prof_coof(profession, character) * LEVEL_MAX / 1000);
+}
+
+std::array<char, MSDP_CLASS_VALUE_SIZE> msdp_class_value(const char_data& character)
+{
+    std::array<char, MSDP_CLASS_VALUE_SIZE> value {};
+    if (character.profs == nullptr) {
+        logMudErrorOnce("a character has no profession data; CLASS is sent empty");
+        return value;
+    }
+
+    const StandardClass* const standard_class = find_standard_class_matching(character);
+    if (standard_class != nullptr) {
+        const std::string_view class_name = standard_class->name;
+        char* const value_text = value.data();
+        const std::size_t value_capacity = value.size() - 1;
+        class_name.copy(value_text, value_capacity);
+        return value;
+    }
+
+    const int warrior_level = max_profession_level(PROF_WARRIOR, character);
+    const int ranger_level = max_profession_level(PROF_RANGER, character);
+    const int mystic_level = max_profession_level(PROF_CLERIC, character);
+    const int mage_level = max_profession_level(PROF_MAGE, character);
+    std::snprintf(value.data(), value.size(), "%dw %dr %dt %dm", warrior_level, ranger_level,
+        mystic_level, mage_level);
+    return value;
+}
+
+std::array<char, MSDP_SERVER_TIME_SIZE> msdp_server_time_value(const std::tm& clock_time)
+{
+    std::array<char, MSDP_SERVER_TIME_SIZE> value {};
+    // strftime leaves the buffer unspecified when it fails, so a failure sends an empty value.
+    const std::size_t written = std::strftime(value.data(), value.size(), "%H:%M", &clock_time);
+    if (written == 0) {
+        return {};
+    }
+    return value;
+}
+
 void msdp_update()
 {
     // Reused for every player's GROUP table. MSDPSetTable copies the text, so nothing keeps it, and
     // building a table allocates only when a group outgrows every earlier one.
     static std::string group_payload;
+
+    // One clock reading serves every player this pulse. Without a local time, SERVER_TIME keeps
+    // its last value. The failure goes to standard error, because vmudlog reads the clock too.
+    const std::time_t now = std::time(nullptr);
+    const std::tm* local_now = nullptr;
+    if (now != static_cast<std::time_t>(-1)) {
+        local_now = std::localtime(&now);
+    }
+    std::array<char, MSDP_SERVER_TIME_SIZE> server_time {};
+    if (local_now != nullptr) {
+        server_time = msdp_server_time_value(*local_now);
+    } else {
+        logStdErrorOnce("the server's local time is unavailable; SERVER_TIME is not updated");
+    }
 
     for (auto desc = descriptor_list; desc; desc = desc->next) {
         if (!desc->character || IS_NPC(desc->character)) {
@@ -767,6 +828,9 @@ void msdp_update()
         }
 
         MSDPSetString(desc, eMSDP_CHARACTER_NAME, GET_NAME(desc->character));
+        if (local_now != nullptr) {
+            MSDPSetString(desc, eMSDP_SERVER_TIME, server_time.data());
+        }
         MSDPSetNumber(desc, eMSDP_ALIGNMENT, GET_ALIGNMENT(desc->character));
         MSDPSetNumber(desc, eMSDP_EXPERIENCE_MAX,
             xp_to_level(GET_LEVEL(desc->character) + 1) - xp_to_level(GET_LEVEL(desc->character)));
@@ -796,6 +860,10 @@ void msdp_update()
         MSDPSetNumber(desc, eMSDP_CON_PERM, GET_CON_BASE(desc->character));
         MSDPSetNumber(desc, eMSDP_LEA_PERM, GET_LEA_BASE(desc->character));
         MSDPSetNumber(desc, eMSDP_WIMPY, WIMP_LEVEL(desc->character));
+        MSDPSetNumber(desc, eMSDP_PRACTICE, SPELLS_TO_LEARN(desc->character));
+        const std::array<char, MSDP_CLASS_VALUE_SIZE> class_value
+            = msdp_class_value(*desc->character);
+        MSDPSetString(desc, eMSDP_CLASS, class_value.data());
         MSDPSetNumber(desc, eMSDP_SPELL_SAVE, GET_SAVE(desc->character));
 
         player_spec::battle_mage_handler battle_mage_handler(desc->character);
@@ -828,21 +896,15 @@ void msdp_update()
             utils::get_leg_encumbrance(*desc->character));
         MSDPSetNumber(desc, eMSDP_CARRIED_WEIGHT, IS_CARRYING_W(desc->character));
 
-        /* The coefficient can go negative -- an Uruk with no mage points takes a
-           flat -100 mage penalty in GET_PROF_COOF (utils.h) with no floor at
-           zero -- so clamp before reporting a maximum. */
-        auto max_prof_level = [](int prof, char_data* ch) {
-            return std::max(0, GET_PROF_COOF(prof, ch) * LEVEL_MAX / 1000);
-        };
         MSDPSetNumber(desc, eMSDP_WARRIOR_LEVEL, GET_PROF_LEVEL(PROF_WARRIOR, desc->character));
         MSDPSetNumber(
-            desc, eMSDP_WARRIOR_LEVEL_MAX, max_prof_level(PROF_WARRIOR, desc->character));
+            desc, eMSDP_WARRIOR_LEVEL_MAX, max_profession_level(PROF_WARRIOR, *desc->character));
         MSDPSetNumber(desc, eMSDP_RANGER_LEVEL, GET_PROF_LEVEL(PROF_RANGER, desc->character));
-        MSDPSetNumber(desc, eMSDP_RANGER_LEVEL_MAX, max_prof_level(PROF_RANGER, desc->character));
+        MSDPSetNumber(desc, eMSDP_RANGER_LEVEL_MAX, max_profession_level(PROF_RANGER, *desc->character));
         MSDPSetNumber(desc, eMSDP_MYSTIC_LEVEL, GET_PROF_LEVEL(PROF_CLERIC, desc->character));
-        MSDPSetNumber(desc, eMSDP_MYSTIC_LEVEL_MAX, max_prof_level(PROF_CLERIC, desc->character));
+        MSDPSetNumber(desc, eMSDP_MYSTIC_LEVEL_MAX, max_profession_level(PROF_CLERIC, *desc->character));
         MSDPSetNumber(desc, eMSDP_MAGE_LEVEL, GET_PROF_LEVEL(PROF_MAGE, desc->character));
-        MSDPSetNumber(desc, eMSDP_MAGE_LEVEL_MAX, max_prof_level(PROF_MAGE, desc->character));
+        MSDPSetNumber(desc, eMSDP_MAGE_LEVEL_MAX, max_profession_level(PROF_MAGE, *desc->character));
         MSDPSetNumber(desc, eMSDP_HEALTH_REGENERATION, (int)hit_gain(desc->character));
         MSDPSetNumber(desc, eMSDP_STAMINA_REGENERATION, (int)mana_gain(desc->character));
         MSDPSetNumber(desc, eMSDP_MOVEMENT_REGENERATION, (int)move_gain(desc->character));
