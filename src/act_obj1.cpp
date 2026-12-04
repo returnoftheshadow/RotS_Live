@@ -17,6 +17,7 @@
 
 #include "platdef.h"
 
+#include "ascii.h"
 #include "big_brother.h"
 #include "comm.h"
 #include "db.h"
@@ -1052,13 +1053,13 @@ obj_data* load_scalp(int number)
         sprintf(buf2, "A severed head of %s is lying here.",
             (w_type) ? player_table[trophy_num].name : mob_proto[trophy_num].player.short_descr);
         if (w_type)
-            buf2[18] = toupper(buf2[18]);
+            buf2[18] = ascii::to_upper(buf2[18]);
         text.description = buf2;
 
         sprintf(buf2, "A severed head of %s",
             (w_type) ? player_table[trophy_num].name : mob_proto[trophy_num].player.short_descr);
         if (w_type)
-            buf2[18] = toupper(buf2[18]);
+            buf2[18] = ascii::to_upper(buf2[18]);
         text.short_description = buf2;
     }
     scalp->set_text(create_object_text(std::move(text)));

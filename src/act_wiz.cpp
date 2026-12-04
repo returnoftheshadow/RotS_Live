@@ -18,6 +18,7 @@
 #include "account_index.h"
 #include "account_management.h"
 #include "account_management_storage.h"
+#include "ascii.h"
 #include "char_utils.h"
 #include "color.h"
 #include "comm.h"
@@ -1145,7 +1146,7 @@ ACMD(do_zone)
                 sprintf(tmpstr, "%s", (player_table + numname)->name);
             } else
                 sprintf(tmpstr, "lost(%d)", tmpowner->owner);
-            *tmpstr = toupper(*tmpstr);
+            *tmpstr = ascii::to_upper(*tmpstr);
             strcat(buf, " ");
             strcat(buf, tmpstr);
             tmpowner = tmpowner->next;

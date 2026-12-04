@@ -61,6 +61,13 @@ int get_index(const char_data& character);
 
 const char* get_name(const char_data& character);
 
+// The name get_name_or_someone() gives a character without one.
+inline constexpr const char* UNNAMED_CHARACTER_NAME = "<someone>";
+
+// Returns character's name as get_name() does, or UNNAMED_CHARACTER_NAME when that is null or
+// empty, such as for a character still being built; never null.
+const char* get_name_or_someone(const char_data& character);
+
 // Returns how many whole game hours (ticks) a mobile has been in the world at now; an age that
 // starts later than now reads as 0. Meaningful only after set_mob_age_in_ticks() has set the
 // mobile's age.

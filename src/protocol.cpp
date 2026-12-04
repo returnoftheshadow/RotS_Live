@@ -24,6 +24,8 @@
 
 #include "protocol.h"
 
+#include "ascii.h"
+
 // The telnet command bytes from <arpa/telnet.h>, as the char values the input and output buffers
 // hold.
 constexpr char TELNET_IAC = static_cast<char>(IAC);
@@ -51,30 +53,6 @@ constexpr int RGB_COLOUR_CODE_LENGTH = 4;
 // The printable ASCII range kept from client-supplied names and values.
 constexpr unsigned char FIRST_PRINTABLE_ASCII = 0x20;
 constexpr unsigned char LAST_PRINTABLE_ASCII = 0x7e;
-
-// The ASCII tests below give the C locale's answers and are defined for every char value,
-// including the bytes from 0x80 that are negative where char is signed.
-
-// Whether character is an ASCII decimal digit.
-static constexpr bool is_ascii_digit(char character)
-{
-    return character >= '0' && character <= '9';
-}
-
-// Whether character is an ASCII letter.
-static constexpr bool is_ascii_alpha(char character)
-{
-    return (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z');
-}
-
-// The lower-case form of character if it is an ASCII capital letter; otherwise character.
-static constexpr char ascii_lower(char character)
-{
-    if (character >= 'A' && character <= 'Z') {
-        return static_cast<char>(character - 'A' + 'a');
-    }
-    return character;
-}
 
 // An MSDP or ATCP pair has two parts, the variable and the value, indexed by MSDP_VAR - 1 and
 // MSDP_VAL - 1.
@@ -459,8 +437,6 @@ static const char* get_ansi_colour(bool background, int red, int green, int blue
 static const char* get_xterm_colour(bool background, int red, int green, int blue);
 static bool is_valid_colour(std::string_view rgb_code);
 
-static bool equals_ignoring_case(std::string_view first, std::string_view second);
-static bool starts_with_ignoring_case(const char* prefix, const char* text);
 static bool is_all_digits(const char* text);
 static std::size_t msdp_sanitized_length(std::string_view value);
 static char* msdp_write_sanitized(std::string_view value, char* out_text);
@@ -788,7 +764,7 @@ static input_step read_escape_near_end(input_scan& scan)
     const char* escape = scan.data + scan.position;
     const int remaining = scan.size - scan.position;
     const bool may_start_mxp_line_tag = remaining == 1 || (remaining >= 2 && escape[1] == '[')
-        || (remaining >= 3 && escape[1] == '[' && is_ascii_digit(escape[2]));
+        || (remaining >= 3 && escape[1] == '[' && ascii::is_digit(escape[2]));
     if (may_start_mxp_line_tag) {
         return hold_for_next_read(scan, remaining);
     }
@@ -800,7 +776,7 @@ static bool is_mxp_line_tag_at(const char* data, int position, int size)
 {
     const bool has_three_more = (position + 3) < size;
     return data[position] == ANSI_ESCAPE && has_three_more && data[position + 1] == '['
-        && is_ascii_digit(data[position + 2]) && data[position + 3] == 'z';
+        && ascii::is_digit(data[position + 2]) && data[position + 3] == 'z';
 }
 
 // Records that the client supports XTerm 256 colours.
@@ -839,11 +815,11 @@ static void apply_mxp_version_reply(
 
         protocol->variables.stored_text(eMSDP_CLIENT_VERSION).assign(tag_value);
 
-        if (equals_ignoring_case("MUSHCLIENT", client_name)) {
+        if (ascii::equals_ignoring_case("MUSHCLIENT", client_name)) {
             apply_minimum_256_colour_version(protocol, tag_value, "4.02");
-        } else if (equals_ignoring_case("CMUD", client_name)) {
+        } else if (ascii::equals_ignoring_case("CMUD", client_name)) {
             apply_minimum_256_colour_version(protocol, tag_value, "3.04");
-        } else if (equals_ignoring_case("ATLANTIS", client_name)) {
+        } else if (ascii::equals_ignoring_case("ATLANTIS", client_name)) {
             // Every Atlantis that answers <VERSION> supports 256 colours.
             enable_xterm_256(protocol);
         }
@@ -1226,7 +1202,7 @@ static void append_unicode_code(output_scan& scan)
     int code_point = 0;
 
     ++scan.position;
-    while (is_ascii_digit(scan.current())) {
+    while (ascii::is_digit(scan.current())) {
         code_point *= 10;
         code_point += scan.take() - '0';
     }
@@ -1264,7 +1240,7 @@ static void append_rgb_code(output_scan& scan)
         scan, &code_text[1], RGB_COLOUR_CODE_LENGTH - 1, bracket_overflow::stop);
 
     const char* layer_name = "back";
-    if (ascii_lower(code_text[0]) == 'f') {
+    if (ascii::to_lower(code_text[0]) == 'f') {
         layer_name = "fore";
     }
 
@@ -1315,7 +1291,7 @@ static void apply_required_mxp_version(output_scan& scan)
 static void append_bracket_code(output_scan& scan)
 {
     ++scan.position;
-    const char code_letter = ascii_lower(scan.current());
+    const char code_letter = ascii::to_lower(scan.current());
     if (code_letter == 'u') {
         append_unicode_code(scan);
     } else if (code_letter == 'f' || code_letter == 'b') {
@@ -1411,7 +1387,7 @@ static bool is_old_msp_trigger_at(const output_scan& scan)
     }
     for (std::size_t prefix_index = 0; prefix_index < MSP_SOUND_PREFIX.size(); ++prefix_index) {
         const char character = scan.at(scan.position + 1 + prefix_index);
-        if (ascii_lower(character) != ascii_lower(MSP_SOUND_PREFIX[prefix_index])) {
+        if (ascii::to_lower(character) != ascii::to_lower(MSP_SOUND_PREFIX[prefix_index])) {
             return false;
         }
     }
@@ -2063,7 +2039,7 @@ std::string_view ColourRGB(const descriptor_t* descriptor, std::string_view rgb_
         = protocol != nullptr && protocol->variables.number(eMSDP_ANSI_COLORS) != 0;
     if (uses_ansi_colour) {
         if (is_valid_colour(rgb_code)) {
-            bool background = (ascii_lower(rgb_code[0]) == 'b');
+            const bool background = ascii::to_lower(rgb_code[0]) == 'b';
             int red = rgb_code[1] - '0';
             int green = rgb_code[2] - '0';
             int blue = rgb_code[3] - '0';
@@ -2506,7 +2482,7 @@ static void request_next_ttype(
     protocol->last_ttype = client_name;
 
     const bool names_xterm_256
-        = type_suffix != nullptr && equals_ignoring_case(type_suffix, "-256color");
+        = type_suffix != nullptr && ascii::equals_ignoring_case(type_suffix, "-256color");
     if (names_xterm_256) {
         // TinTin++, WinTin++ and BlowTorch show 256-colour support this way.
         enable_xterm_256(protocol);
@@ -2563,7 +2539,7 @@ static bool sometimes_supports_xterm_256(const char* client_name)
 {
     static constexpr const char* client_names[] = { "CMUD", "ATLANTIS", "KILDCLIENT", "TINYFUGUE" };
     for (const char* candidate : client_names) {
-        if (equals_ignoring_case(client_name, candidate)) {
+        if (ascii::equals_ignoring_case(client_name, candidate)) {
             return true;
         }
     }
@@ -2578,10 +2554,10 @@ static void apply_client_name_capabilities(protocol_t* protocol, char* client_na
     static constexpr char mudlet_name[] = "Mudlet";
     static constexpr char decafmud_name[] = "DecafMUD";
 
-    if (starts_with_ignoring_case(mtts_prefix, client_name)) {
+    if (ascii::starts_with_ignoring_case(client_name, mtts_prefix)) {
         constexpr std::size_t mtts_prefix_length = std::char_traits<char>::length(mtts_prefix);
         apply_mtts_capabilities(protocol, client_name, mtts_prefix_length);
-    } else if (starts_with_ignoring_case(mudlet_name, client_name)) {
+    } else if (ascii::starts_with_ignoring_case(client_name, mudlet_name)) {
         // Mudlet beta 15 and later support 256 colours, but every Mudlet before 1.1 reports
         // version 1.0.
         protocol->xterm_256_support = eSOMETIMES;
@@ -2596,9 +2572,9 @@ static void apply_client_name_capabilities(protocol_t* protocol, char* client_na
                 enable_xterm_256(protocol);
             }
         }
-    } else if (equals_ignoring_case(client_name, "EMACS-RINZAI")) {
+    } else if (ascii::equals_ignoring_case(client_name, "EMACS-RINZAI")) {
         enable_xterm_256(protocol);
-    } else if (starts_with_ignoring_case(decafmud_name, client_name)) {
+    } else if (ascii::starts_with_ignoring_case(client_name, decafmud_name)) {
         enable_xterm_256(protocol);
 
         constexpr std::size_t decafmud_name_length
@@ -2606,7 +2582,7 @@ static void apply_client_name_capabilities(protocol_t* protocol, char* client_na
         split_client_version(protocol, client_name, decafmud_name_length);
     } else if (sometimes_supports_xterm_256(client_name)) {
         protocol->xterm_256_support = eSOMETIMES;
-    } else if (equals_ignoring_case(client_name, "ZMUD")) {
+    } else if (ascii::equals_ignoring_case(client_name, "ZMUD")) {
         protocol->xterm_256_support = eNO;
     }
 }
@@ -2805,25 +2781,10 @@ static void parse_msdp(const descriptor_t* descriptor, const char* data)
 // Whether list_name asks for the list of variables a client can SEND or REPORT.
 static bool names_sendable_variables(const char* list_name)
 {
-    if (equals_ignoring_case(list_name, "SENDABLE_VARIABLES")) {
+    if (ascii::equals_ignoring_case(list_name, "SENDABLE_VARIABLES")) {
         return true;
     }
-    return equals_ignoring_case(list_name, "REPORTABLE_VARIABLES");
-}
-
-// Whether first and second are equal, ignoring ASCII case; usable at compile time.
-static constexpr bool equals_ignoring_ascii_case(std::string_view first, std::string_view second)
-{
-    if (first.size() != second.size()) {
-        return false;
-    }
-
-    for (std::size_t character_index = 0; character_index < first.size(); ++character_index) {
-        if (ascii_lower(first[character_index]) != ascii_lower(second[character_index])) {
-            return false;
-        }
-    }
-    return true;
+    return ascii::equals_ignoring_case(list_name, "REPORTABLE_VARIABLES");
 }
 
 // Whether no two variable names in VARIABLE_NAME_TABLE are equal, ignoring case.
@@ -2833,7 +2794,7 @@ static constexpr bool variable_names_differ_ignoring_case()
         for (int second_index = first_index + 1; second_index < eMSDP_MAX; ++second_index) {
             const std::string_view first_name = VARIABLE_NAME_TABLE[first_index].name;
             const std::string_view second_name = VARIABLE_NAME_TABLE[second_index].name;
-            if (equals_ignoring_ascii_case(first_name, second_name)) {
+            if (ascii::equals_ignoring_case(first_name, second_name)) {
                 return false;
             }
         }
@@ -2848,7 +2809,7 @@ static_assert(variable_names_differ_ignoring_case(),
 static variable_t find_variable(const char* name)
 {
     for (int variable_index = eMSDP_NONE + 1; variable_index < eMSDP_MAX; ++variable_index) {
-        if (equals_ignoring_case(name, VARIABLE_NAME_TABLE[variable_index].name)) {
+        if (ascii::equals_ignoring_case(name, VARIABLE_NAME_TABLE[variable_index].name)) {
             return static_cast<variable_t>(variable_index);
         }
     }
@@ -2887,9 +2848,9 @@ static void unreport_variable_named(const descriptor_t* descriptor, const char* 
 // REPORTABLE_VARIABLES, REPORTED_VARIABLES or VARIABLES.
 static void reset_reported_variables(const descriptor_t* descriptor, const char* list_name)
 {
-    const bool resets_variables = equals_ignoring_case(list_name, "REPORTABLE_VARIABLES")
-        || equals_ignoring_case(list_name, "REPORTED_VARIABLES")
-        || equals_ignoring_case(list_name, "VARIABLES");
+    const bool resets_variables = ascii::equals_ignoring_case(list_name, "REPORTABLE_VARIABLES")
+        || ascii::equals_ignoring_case(list_name, "REPORTED_VARIABLES")
+        || ascii::equals_ignoring_case(list_name, "VARIABLES");
     if (!resets_variables) {
         return;
     }
@@ -2922,10 +2883,10 @@ static void send_msdp_list(const descriptor_t* descriptor, const char* list_name
 {
     const protocol_t* protocol = descriptor->pProtocol;
 
-    if (equals_ignoring_case(list_name, "COMMANDS")) {
+    if (ascii::equals_ignoring_case(list_name, "COMMANDS")) {
         static constexpr char name_list[] = "LIST REPORT RESET SEND UNREPORT";
         MSDPSendList(descriptor, "COMMANDS", name_list);
-    } else if (equals_ignoring_case(list_name, "LISTS")) {
+    } else if (ascii::equals_ignoring_case(list_name, "LISTS")) {
         static constexpr char name_list[]
             = "COMMANDS LISTS CONFIGURABLE_VARIABLES REPORTABLE_VARIABLES "
               "REPORTED_VARIABLES SENDABLE_VARIABLES GUI_VARIABLES";
@@ -2934,15 +2895,15 @@ static void send_msdp_list(const descriptor_t* descriptor, const char* list_name
         send_variable_list(descriptor, list_name, [](int variable_index) -> bool {
             return !VARIABLE_NAME_TABLE[variable_index].gui;
         });
-    } else if (equals_ignoring_case(list_name, "REPORTED_VARIABLES")) {
+    } else if (ascii::equals_ignoring_case(list_name, "REPORTED_VARIABLES")) {
         send_variable_list(descriptor, list_name, [protocol](int variable_index) -> bool {
             return protocol->variables.is_reported(static_cast<variable_t>(variable_index));
         });
-    } else if (equals_ignoring_case(list_name, "CONFIGURABLE_VARIABLES")) {
+    } else if (ascii::equals_ignoring_case(list_name, "CONFIGURABLE_VARIABLES")) {
         send_variable_list(descriptor, "CONFIGURABLE_VARIABLES", [](int variable_index) -> bool {
             return VARIABLE_NAME_TABLE[variable_index].configurable;
         });
-    } else if (equals_ignoring_case(list_name, "GUI_VARIABLES")) {
+    } else if (ascii::equals_ignoring_case(list_name, "GUI_VARIABLES")) {
         send_variable_list(descriptor, list_name, [](int variable_index) -> bool {
             return VARIABLE_NAME_TABLE[variable_index].gui;
         });
@@ -3027,15 +2988,15 @@ static void execute_msdp_pair(
         return;
     }
 
-    if (equals_ignoring_case(name, "SEND")) {
+    if (ascii::equals_ignoring_case(name, "SEND")) {
         send_variable_named(descriptor, value);
-    } else if (equals_ignoring_case(name, "REPORT")) {
+    } else if (ascii::equals_ignoring_case(name, "REPORT")) {
         report_variable_named(descriptor, value);
-    } else if (equals_ignoring_case(name, "RESET")) {
+    } else if (ascii::equals_ignoring_case(name, "RESET")) {
         reset_reported_variables(descriptor, value);
-    } else if (equals_ignoring_case(name, "UNREPORT")) {
+    } else if (ascii::equals_ignoring_case(name, "UNREPORT")) {
         unreport_variable_named(descriptor, value);
-    } else if (equals_ignoring_case(name, "LIST")) {
+    } else if (ascii::equals_ignoring_case(name, "LIST")) {
         send_msdp_list(descriptor, value);
     } else {
         // Otherwise name may be a configurable variable.
@@ -3150,7 +3111,7 @@ static char* find_mxp_tag_value(const char* tag, const char* text)
 
             for (; cursor < text_end && value_length < max_value_length; ++cursor) {
                 char letter = *cursor;
-                if (letter == '.' || is_ascii_digit(letter) || is_ascii_alpha(letter)) {
+                if (letter == '.' || ascii::is_digit(letter) || ascii::is_alpha(letter)) {
                     tag_value[value_length++] = letter;
                 } else {
                     tag_value[value_length] = '\0';
@@ -3246,7 +3207,7 @@ static bool is_valid_colour(std::string_view rgb_code)
         return false;
     }
 
-    if (ascii_lower(rgb_code[0]) != 'f' && ascii_lower(rgb_code[0]) != 'b') {
+    if (ascii::to_lower(rgb_code[0]) != 'f' && ascii::to_lower(rgb_code[0]) != 'b') {
         return false;
     }
 
@@ -3259,32 +3220,10 @@ static bool is_valid_colour(std::string_view rgb_code)
     return true;
 }
 
-// Whether first and second are equal, ignoring case.
-static bool equals_ignoring_case(std::string_view first, std::string_view second)
-{
-    if (first.size() != second.size()) {
-        return false;
-    }
-    return std::equal(first.begin(), first.end(), second.begin(),
-        [](char first_character, char second_character) -> bool {
-            return ascii_lower(first_character) == ascii_lower(second_character);
-        });
-}
-
-// Whether text starts with prefix, ignoring case. The prefix comes first.
-static bool starts_with_ignoring_case(const char* prefix, const char* text)
-{
-    while (*prefix != '\0' && ascii_lower(*prefix) == ascii_lower(*text)) {
-        ++prefix;
-        ++text;
-    }
-    return (*prefix == '\0');
-}
-
 // Whether every character of text is a decimal digit; true for an empty string.
 static bool is_all_digits(const char* text)
 {
-    while (*text != '\0' && is_ascii_digit(*text)) {
+    while (*text != '\0' && ascii::is_digit(*text)) {
         ++text;
     }
     return (*text == '\0');

@@ -26,7 +26,6 @@
 #include "color.h"
 #include "comm.h"
 #include "connection_entry_policy.h"
-#include "creation_points.h"
 #include "db.h"
 #include "freed_watch.h"
 #include "game_heartbeat.h"
@@ -35,6 +34,7 @@
 #include "handler.h"
 #include "interpre.h"
 #include "limits.h"
+#include "log_once.h"
 #include "mob_progs/banker.h"
 #include "note_writing.h"
 #include "prompt_marker.h"
@@ -44,6 +44,7 @@
 #include "signal_requests.h"
 #include "signals.h"
 #include "spells.h"
+#include "standard_classes.h"
 #include "structs.h"
 #include "utils.h"
 #include "warrior_spec_handlers.h"
@@ -745,18 +746,16 @@ std::array<char, MSDP_CLASS_VALUE_SIZE> msdp_class_value(const char_data& charac
 {
     std::array<char, MSDP_CLASS_VALUE_SIZE> value {};
     if (character.profs == nullptr) {
-        // Logged once: msdp_update asks again every pulse.
-        static bool logged_missing_profession_data = false;
-        if (!logged_missing_profession_data) {
-            vmudlog(NRM, "%s: a character has no profession data; CLASS is sent empty.", __func__);
-            logged_missing_profession_data = true;
-        }
+        logMudErrorOnce("a character has no profession data; CLASS is sent empty");
         return value;
     }
 
-    const std::optional<std::string_view> class_name = standard_class_name(character);
-    if (class_name) {
-        class_name->copy(value.data(), value.size() - 1);
+    const StandardClass* const standard_class = find_standard_class_matching(character);
+    if (standard_class != nullptr) {
+        const std::string_view class_name = standard_class->name;
+        char* const value_text = value.data();
+        const std::size_t value_capacity = value.size() - 1;
+        class_name.copy(value_text, value_capacity);
         return value;
     }
 
@@ -772,7 +771,11 @@ std::array<char, MSDP_CLASS_VALUE_SIZE> msdp_class_value(const char_data& charac
 std::array<char, MSDP_SERVER_TIME_SIZE> msdp_server_time_value(const std::tm& clock_time)
 {
     std::array<char, MSDP_SERVER_TIME_SIZE> value {};
-    std::strftime(value.data(), value.size(), "%H:%M", &clock_time);
+    // strftime leaves the buffer unspecified when it fails, so a failure sends an empty value.
+    const std::size_t written = std::strftime(value.data(), value.size(), "%H:%M", &clock_time);
+    if (written == 0) {
+        return {};
+    }
     return value;
 }
 
@@ -783,20 +786,17 @@ void msdp_update()
     static std::string group_payload;
 
     // One clock reading serves every player this pulse. Without a local time, SERVER_TIME keeps
-    // its last value.
+    // its last value. The failure goes to standard error, because vmudlog reads the clock too.
     const std::time_t now = std::time(nullptr);
-    const std::tm* const local_now = std::localtime(&now);
+    const std::tm* local_now = nullptr;
+    if (now != static_cast<std::time_t>(-1)) {
+        local_now = std::localtime(&now);
+    }
     std::array<char, MSDP_SERVER_TIME_SIZE> server_time {};
     if (local_now != nullptr) {
         server_time = msdp_server_time_value(*local_now);
     } else {
-        // Logged once: the clock is read again every pulse.
-        static bool logged_missing_local_time = false;
-        if (!logged_missing_local_time) {
-            vmudlog(NRM, "%s: the server's local time is unavailable; SERVER_TIME is not updated.",
-                __func__);
-            logged_missing_local_time = true;
-        }
+        logStdErrorOnce("the server's local time is unavailable; SERVER_TIME is not updated");
     }
 
     for (auto desc = descriptor_list; desc; desc = desc->next) {

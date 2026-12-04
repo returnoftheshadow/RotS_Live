@@ -1,7 +1,7 @@
 #include "fixture_lib_writer.h"
 
 #include "account_management.h"
-#include "creation_points.h"
+#include "profession_points.h"
 #include "spells.h"
 #include "structs.h"
 #include "test_random_utils.h"
@@ -99,7 +99,7 @@ FixtureSpec::Character make_character(std::string_view name, int level)
     character.race = RACE_HUMAN;
     character.sex = SEX_FEMALE;
     std::string split_error;
-    character.creation_points = CreationPoints::custom({ 0, 70, 20, 0, 60 }, split_error);
+    character.profession_points = ProfessionPoints::create({ 0, 70, 20, 0, 60 }, split_error);
     character.level = level;
     character.load_room = fixture_load_room;
     return character;

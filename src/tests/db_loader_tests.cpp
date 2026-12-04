@@ -2,6 +2,7 @@
 #include "../account_errors.h"
 #include "../account_index.h"
 #include "../account_management.h"
+#include "../ascii.h"
 #include "../char_utils.h"
 #include "../color.h"
 #include "../db.h"
@@ -21,7 +22,6 @@
 
 #include <gtest/gtest.h>
 
-#include <cctype>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -155,7 +155,11 @@ std::string replace_once(std::string text, const std::string& from, const std::s
 
 std::string rooted_account_json_path(const std::string& root_directory, const std::string& normalized_email)
 {
-    const char first = normalized_email.empty() ? 'A' : static_cast<char>(std::toupper(static_cast<unsigned char>(normalized_email[0])));
+    char first = 'A';
+    if (!normalized_email.empty()) {
+        first = ascii::to_upper(normalized_email[0]);
+    }
+
     std::string bucket = "U-Z";
     if (first >= 'A' && first <= 'E')
         bucket = "A-E";
@@ -455,8 +459,7 @@ std::string write_valid_legacy_player_file(const std::string& root_directory, co
         if (slash != std::string::npos) {
             const std::string bucket_dir = generated_path.substr(0, slash);
             std::string base_lower = stored_character.name;
-            for (char& c : base_lower)
-                c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            ascii::to_lower_in_place(base_lower);
             EXPECT_EQ(count_versioned_files_for(bucket_dir, base_lower), 1);
         }
     }

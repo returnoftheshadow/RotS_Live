@@ -16,6 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "ascii.h"
 #include "char_utils.h"
 #include "damage_meters.h"
 #include "comm.h"
@@ -120,8 +121,7 @@ std::string account_backed_object_stage_key(const char_data* character)
         return "";
 
     std::string key = GET_NAME(character);
-    for (char& ch : key)
-        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    ascii::to_lower_in_place(key);
     return key;
 }
 
@@ -319,9 +319,9 @@ int Crash_get_filename(const char* orig_name, char* filename)
         return 0;
     strcpy(name, orig_name);
     for (ptr = name; *ptr; ptr++)
-        *ptr = tolower(*ptr);
+        *ptr = ascii::to_lower(*ptr);
 
-    switch (tolower(*name)) {
+    switch (ascii::to_lower(*name)) {
     case 'a':
     case 'b':
     case 'c':
@@ -2178,7 +2178,7 @@ int gen_receptionist(struct char_data* ch, int cmd, const char* arg, int mode)
                 namechanger = 0;
                 return TRUE;
             }
-            *tmpname = toupper(*tmpname);
+            *tmpname = ascii::to_upper(*tmpname);
 
             if (ch->specials2.idnum != namechanger) {
                 strncpy(newname, tmpname, MAX_NAME_LENGTH);

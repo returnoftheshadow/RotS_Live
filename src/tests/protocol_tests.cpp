@@ -1,11 +1,12 @@
 #include "../act_move.h"
 #include "../char_utils.h"
 #include "../comm.h"
-#include "../creation_points.h"
 #include "../game_time_text.h"
 #include "../interpre.h"
 #include "../limits.h"
+#include "../profession_points.h"
 #include "../protocol.h"
+#include "../standard_classes.h"
 #include "../structs.h"
 #include "../utils.h"
 
@@ -19,6 +20,7 @@
 #include "test_cleanup.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstring>
 #include <ctime>
@@ -2077,6 +2079,7 @@ TEST(MSDPProtocol, VariableListsLeaveOutVariablesTheGameNeverSends)
             EXPECT_FALSE(output_contains_array_value(list_output, never_sent))
                 << never_sent << " in " << list_name << ": " << list_output;
         }
+
         for (const char* filled : { "CLASS", "PRACTICE", "SERVER_TIME" }) {
             EXPECT_TRUE(output_contains_array_value(list_output, filled))
                 << filled << " missing from " << list_name << ": " << list_output;
@@ -2093,9 +2096,9 @@ TEST(MSDPProtocol, MsdpUpdateSendsClassPracticeAndServerTime)
 
     initialize_msdp_player(&context.character, "Aragorn");
     context.character.specials2.spells_to_learn = 7;
-    const std::optional<CreationPoints> barbarian = CreationPoints::standard_class('b');
-    ASSERT_TRUE(barbarian.has_value());
-    barbarian->apply_to(context.character);
+    const StandardClass* const barbarian = find_standard_class('b');
+    ASSERT_NE(barbarian, nullptr);
+    barbarian->points.apply_to(context.character);
     enable_msdp_reports(
         context.descriptor.pProtocol, { eMSDP_CLASS, eMSDP_PRACTICE, eMSDP_SERVER_TIME });
     descriptor_list = &context.descriptor;
@@ -2112,6 +2115,47 @@ TEST(MSDPProtocol, MsdpUpdateSendsClassPracticeAndServerTime)
     EXPECT_EQ(server_time[2], ':') << server_time;
     EXPECT_TRUE(std::isdigit(static_cast<unsigned char>(server_time[3]))) << server_time;
     EXPECT_TRUE(std::isdigit(static_cast<unsigned char>(server_time[4]))) << server_time;
+}
+
+TEST(MSDPProtocol, RemovedVariablesGetNoReplyToSendOrReport)
+{
+    ProtocolDescriptor context;
+
+    for (const char* removed : { "AFFECTS", "AREA_NAME", "AC", "HITROLL", "DAMROLL" }) {
+        feed_msdp_command(&context.descriptor, "SEND", removed);
+        EXPECT_EQ(context.read_output(), "") << "SEND " << removed;
+
+        feed_msdp_command(&context.descriptor, "REPORT", removed);
+        EXPECT_EQ(context.read_output(), "") << "REPORT " << removed;
+    }
+
+    feed_msdp_command(&context.descriptor, "LIST", "REPORTED_VARIABLES");
+    const std::string reported_output = context.read_output();
+    for (const char* removed : { "AFFECTS", "AREA_NAME", "AC", "HITROLL", "DAMROLL" }) {
+        EXPECT_FALSE(output_contains_array_value(reported_output, removed))
+            << removed << " in " << reported_output;
+    }
+}
+
+TEST(MSDPProtocol, ClassValueIsEmptyAndLoggedOnceWithoutProfessionData)
+{
+    ProtocolDescriptor context;
+    initialize_msdp_player(&context.character, "Aragorn");
+    char_prof_data* const profession_data = context.character.profs;
+    context.character.profs = nullptr;
+
+    testing::internal::CaptureStderr();
+    const std::array<char, MSDP_CLASS_VALUE_SIZE> first_value = msdp_class_value(context.character);
+    const std::array<char, MSDP_CLASS_VALUE_SIZE> second_value = msdp_class_value(context.character);
+    const std::string log_output = testing::internal::GetCapturedStderr();
+    context.character.profs = profession_data;
+
+    EXPECT_STREQ(first_value.data(), "");
+    EXPECT_STREQ(second_value.data(), "");
+    const std::string log_line = "SYSERR: a character has no profession data";
+    const std::size_t first_log = log_output.find(log_line);
+    ASSERT_NE(first_log, std::string::npos) << log_output;
+    EXPECT_EQ(log_output.find(log_line, first_log + 1), std::string::npos) << log_output;
 }
 
 TEST(MSDPProtocol, ClassValueListsProfessionLevelsForACustomSplit)
