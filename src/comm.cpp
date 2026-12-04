@@ -832,10 +832,14 @@ void msdp_update()
             MSDPSetString(desc, eMSDP_SERVER_TIME, server_time.data());
         }
         MSDPSetNumber(desc, eMSDP_ALIGNMENT, GET_ALIGNMENT(desc->character));
-        MSDPSetNumber(desc, eMSDP_EXPERIENCE_MAX,
-            xp_to_level(GET_LEVEL(desc->character) + 1) - xp_to_level(GET_LEVEL(desc->character)));
-        MSDPSetNumber(desc, eMSDP_EXPERIENCE,
-            xp_to_level(GET_LEVEL(desc->character) + 1) - GET_EXP(desc->character));
+        const int experience = GET_EXP(desc->character);
+        const int level_start_experience = xp_to_level(GET_LEVEL(desc->character));
+        const int next_level_experience = xp_to_level(GET_LEVEL(desc->character) + 1);
+        MSDPSetNumber(desc, eMSDP_EXPERIENCE, experience);
+        MSDPSetNumber(desc, eMSDP_EXPERIENCE_MAX, next_level_experience);
+        MSDPSetNumber(desc, eMSDP_EXPERIENCE_TNL, next_level_experience - experience);
+        MSDPSetNumber(
+            desc, eMSDP_EXPERIENCE_TNL_MAX, next_level_experience - level_start_experience);
         MSDPSetNumber(desc, eMSDP_HEALTH, GET_HIT(desc->character));
         MSDPSetNumber(desc, eMSDP_HEALTH_MAX, GET_MAX_HIT(desc->character));
 
