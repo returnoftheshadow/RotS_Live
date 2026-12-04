@@ -42,6 +42,8 @@ TEST(AsciiCase, ToLowerAndToUpperChangeOnlyAsciiLettersForEveryCharValue)
 TEST(AsciiCase, LettersAndDigitsAreOnlyTheAsciiRanges)
 {
     EXPECT_TRUE(ascii::is_alpha('A'));
+    EXPECT_TRUE(ascii::is_alpha('Z'));
+    EXPECT_TRUE(ascii::is_alpha('a'));
     EXPECT_TRUE(ascii::is_alpha('z'));
     EXPECT_TRUE(ascii::is_digit('0'));
     EXPECT_TRUE(ascii::is_digit('9'));
@@ -77,7 +79,8 @@ TEST(AsciiCase, StartsWithIgnoringCaseNeedsTheWholePrefix)
 TEST(AsciiCase, LessIgnoringCaseSortsAsTheLowerCaseCopiesDo)
 {
     const std::string accented_name = std::string("Andr") + LATIN1_SMALL_E_ACUTE;
-    const std::array<std::pair<std::string, std::string>, 7> pairs = { {
+    // The last two pairs first differ at the accented byte, which must sort after every ASCII byte.
+    const std::array<std::pair<std::string, std::string>, 9> pairs = { {
         { "alice", "Bob" },
         { "Bob", "alice" },
         { "Gandalf", "gandalf" },
@@ -85,6 +88,8 @@ TEST(AsciiCase, LessIgnoringCaseSortsAsTheLowerCaseCopiesDo)
         { "Frodon", "frodo" },
         { "zed", accented_name },
         { accented_name, "zed" },
+        { accented_name, "ANDRZ" },
+        { "andrz", accented_name },
     } };
 
     for (const auto& [first, second] : pairs) {
