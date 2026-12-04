@@ -121,7 +121,6 @@ enum variable_t {
     eMSDP_SNIPPET_VERSION,
 
     // The player's character.
-    eMSDP_AFFECTS,
     eMSDP_ALIGNMENT,
     eMSDP_EXPERIENCE,
     eMSDP_EXPERIENCE_MAX,
@@ -129,7 +128,7 @@ enum variable_t {
     eMSDP_HEALTH_MAX,
     eMSDP_LEVEL,
     eMSDP_RACE,
-    eMSDP_CLASS, // Never set, so it always reports its default.
+    eMSDP_CLASS,
     eMSDP_MANA,
     eMSDP_MANA_MAX,
     eMSDP_WIMPY,
@@ -137,10 +136,7 @@ enum variable_t {
     eMSDP_MONEY,
     eMSDP_MOVEMENT,
     eMSDP_MOVEMENT_MAX,
-    eMSDP_HITROLL, // Never set, so it always reports its default.
-    eMSDP_DAMROLL, // Never set, so it always reports its default.
     eMSDP_SPIRIT,
-    eMSDP_AC, // Never set, so it always reports its default.
     eMSDP_STR,
     eMSDP_INT,
     eMSDP_WILL,
@@ -187,8 +183,7 @@ enum variable_t {
     eMSDP_OPPONENT_NAME,
     eMSDP_OPPONENT_AGE,
 
-    // The character's room and area, and the game's time and weather.
-    eMSDP_AREA_NAME,
+    // The character's room, and the game's time and weather.
     eMSDP_ROOM,
     eMSDP_ROOM_EXITS,
     eMSDP_ROOM_NAME,

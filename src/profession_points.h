@@ -1,5 +1,5 @@
-#ifndef CREATION_POINTS_H
-#define CREATION_POINTS_H
+#ifndef PROFESSION_POINTS_H
+#define PROFESSION_POINTS_H
 
 #include "professions.h"
 
@@ -8,6 +8,7 @@
 #include <string>
 
 struct char_data;
+struct char_prof_data;
 
 // Most points a new character may spread across the four professions.
 constexpr int CREATION_POINT_BUDGET = 150;
@@ -16,23 +17,20 @@ constexpr int CREATION_POINT_BUDGET = 150;
 // A finished split never reaches it, because the budget is lower.
 constexpr int CREATION_POINT_STEP_CAP = 165;
 
-// A split of creation points across mage, mystic, ranger and warrior that a player could finish
-// creation with: none below zero and no more than CREATION_POINT_BUDGET in total. Instances
+// A character class: points across mage, mystic, ranger and warrior that a player could finish
+// creation with, none below zero and no more than CREATION_POINT_BUDGET in total. Instances
 // come only from the factories, which enforce that.
-class CreationPoints {
+class ProfessionPoints {
 public:
     // Points per profession, indexed like prof_coof: PROF_MAGE to PROF_WARRIOR, slot 0 unused.
     using Split = std::array<int, MAX_PROFS + 1>;
 
-    // Returns the standard class with this creation-menu letter, or nothing if no class has it.
-    [[nodiscard]] static std::optional<CreationPoints> standard_class(char letter);
-
     // Returns the split if a player could finish creation with it; otherwise nothing, with the
     // reason in out_error_message. Slot 0 is ignored.
-    [[nodiscard]] static std::optional<CreationPoints> custom(const Split& split, std::string& out_error_message);
+    [[nodiscard]] static std::optional<ProfessionPoints> create(const Split& split, std::string& out_error_message);
 
-    // Returns the points a character has allotted, under the same rule as custom().
-    [[nodiscard]] static std::optional<CreationPoints> from_character(
+    // Returns the points a character has allotted, under the same rule as create().
+    [[nodiscard]] static std::optional<ProfessionPoints> from_character(
         const char_data& character, std::string& out_error_message);
 
     // Returns the points in one profession, PROF_MAGE to PROF_WARRIOR; 0 for any other value.
@@ -45,11 +43,16 @@ public:
     // is left unchanged and the problem is logged.
     void apply_to(char_data& character) const;
 
-private:
-    explicit CreationPoints(const Split& split);
+    // Returns whether profession_data holds exactly these points in the four professions. The
+    // data may be any spread, including one over budget while a player is still adjusting.
+    [[nodiscard]] bool matches(const char_prof_data& profession_data) const;
 
-    // Points per profession, indexed like prof_coof, slot 0 zero; within the budget (see the
-    // class comment).
+private:
+    // Wraps a split create() has already checked.
+    explicit ProfessionPoints(const Split& split);
+
+    // The checked points; slot 0 is zero and the total is within the budget (see the class
+    // comment).
     Split split;
 };
 
@@ -57,4 +60,4 @@ private:
 // over budget while the player is adjusting. 0 for a character without profession data.
 int points_used(const char_data& character);
 
-#endif /* CREATION_POINTS_H */
+#endif /* PROFESSION_POINTS_H */

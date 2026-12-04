@@ -141,6 +141,19 @@ TEST(CharUtils, ReturnsPlayerNameForPlayersAndShortDescriptionForNpcs) {
     EXPECT_STREQ(utils::get_name(npc_context.character), "mob-name");
 }
 
+TEST(CharUtils, NameOrSomeoneGivesTheNameOrAPlaceholderWhenThereIsNone) {
+    CharUtilsTestContext named_context;
+    EXPECT_STREQ(utils::get_name_or_someone(named_context.character), "player-name");
+
+    CharUtilsTestContext unnamed_context;
+    unnamed_context.character.player.name = nullptr;
+    EXPECT_STREQ(utils::get_name_or_someone(unnamed_context.character), utils::UNNAMED_CHARACTER_NAME);
+
+    char empty_name[] = "";
+    unnamed_context.character.player.name = empty_name;
+    EXPECT_STREQ(utils::get_name_or_someone(unnamed_context.character), utils::UNNAMED_CHARACTER_NAME);
+}
+
 TEST(CharUtils, ReturnsCharacterLevelForGeneralOrInvalidProfessionQueries) {
     CharUtilsTestContext context;
     context.character.player.level = 31;

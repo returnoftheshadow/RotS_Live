@@ -1,7 +1,7 @@
 #ifndef FIXTURE_SPEC_H
 #define FIXTURE_SPEC_H
 
-#include "creation_points.h"
+#include "profession_points.h"
 
 #include <optional>
 #include <string>
@@ -47,8 +47,8 @@ struct FixtureSpec {
         int race = 0;
         // SEX_MALE or SEX_FEMALE.
         int sex = 0;
-        // The creation points; always set on a parsed spec.
-        std::optional<CreationPoints> creation_points;
+        // The character's profession points; always set on a parsed spec.
+        std::optional<ProfessionPoints> profession_points;
         // The level to reach, 1 to LEVEL_IMPL.
         int level = 0;
         // Virtual number of the room the character enters the game in.
