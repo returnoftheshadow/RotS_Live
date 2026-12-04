@@ -11,6 +11,7 @@
 #include "limits.h"
 #include "mob_walker.h"
 #include "game_boot_options.h"
+#include "ascii.h"
 #include "comm.h"
 #include "db.h"
 #include "freed_watch.h"
@@ -376,7 +377,7 @@ void set_title(char_data* character)
     CREATE(GET_TITLE(character), char, strlen(READ_TITLE(character)) + 5);
 
     sprintf(GET_TITLE(character), "the %s", READ_TITLE(character));
-    *(GET_TITLE(character) + 4) = toupper(*(GET_TITLE(character) + 4));
+    *(GET_TITLE(character) + 4) = ascii::to_upper(*(GET_TITLE(character) + 4));
 }
 
 void check_autowiz(const struct char_data* ch)

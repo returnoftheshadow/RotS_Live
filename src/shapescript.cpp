@@ -44,6 +44,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "ascii.h"
 #include "comm.h"
 #include "db.h"
 #include "handler.h"
@@ -1728,7 +1729,7 @@ void shape_center_script(struct char_data* ch, char* arg)
                     return;
                 }
                 for (ptr = st1; *ptr; ptr++)
-                    *ptr = toupper(*ptr);
+                    *ptr = ascii::to_upper(*ptr);
                 if (!get_command(st1)) {
                     send_to_char("Unknown command type. dropped.\n\r", ch);
                     REMOVE_BIT(SHAPE_SCRIPT(ch)->flags, SHAPE_DIGIT_ACTIVE);
@@ -2945,7 +2946,7 @@ int get_parameter(char* param)
     char* ptr;
 
     for (ptr = param; *ptr; ptr++)
-        *ptr = toupper(*ptr);
+        *ptr = ascii::to_upper(*ptr);
 
     switch (*param) {
 

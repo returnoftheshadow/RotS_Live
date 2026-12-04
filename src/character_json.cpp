@@ -1,11 +1,11 @@
 #include "character_json.h"
 
+#include "ascii.h"
 #include "json_utils.h"
 #include "spells.h"
 #include "utils.h"
 
 #include <algorithm>
-#include <cctype>
 #include <charconv>
 #include <cstddef>
 #include <functional>
@@ -624,11 +624,13 @@ namespace {
         std::string slug;
         if (raw_name != nullptr) {
             for (const char* current = raw_name; *current != '\0'; ++current) {
-                const unsigned char ch = static_cast<unsigned char>(*current);
-                if (std::isalnum(ch))
-                    slug.push_back(static_cast<char>(std::tolower(ch)));
-                else if (!slug.empty() && slug.back() != '_')
+                const char character = *current;
+                if (ascii::is_alpha(character) || ascii::is_digit(character)) {
+                    const char lower_character = ascii::to_lower(character);
+                    slug.push_back(lower_character);
+                } else if (!slug.empty() && slug.back() != '_') {
                     slug.push_back('_');
+                }
             }
         }
 

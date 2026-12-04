@@ -4,18 +4,20 @@ std::string format_character_name_for_display(const std::string& character_name)
         return character_name;
 
     std::string formatted_name = character_name;
-    formatted_name[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(formatted_name[0])));
+    formatted_name[0] = ascii::to_upper(formatted_name[0]);
     return formatted_name;
 }
 
 std::string normalize_account_name(const std::string& account_name)
 {
-    return to_lower_copy(trim_copy(account_name));
+    const std::string trimmed_name = trim_copy(account_name);
+    return ascii::to_lower_copy(trimmed_name);
 }
 
 std::string normalize_email(const std::string& email)
 {
-    return to_lower_copy(trim_copy(email));
+    const std::string trimmed_email = trim_copy(email);
+    return ascii::to_lower_copy(trimmed_email);
 }
 
 bool is_valid_account_name(const std::string& account_name, std::string* error_message)

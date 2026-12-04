@@ -22,6 +22,7 @@
 #include "account_management.h"
 #include "account_ppc.h"
 #include "act_move.h"
+#include "ascii.h"
 #include "char_utils.h"
 #include "color.h"
 #include "comm.h"
@@ -642,7 +643,7 @@ ACMD(do_report)
                                            : prompt_move[tmp3].message + 4); // Add 4 because of MV:
 
     for (tmpchar = &str[1]; *tmpchar != '\0'; tmpchar++)
-        *tmpchar = tolower(*tmpchar);
+        *tmpchar = ascii::to_lower(*tmpchar);
 
     if (ch->group) {
         do_gsay(ch, str, 0, 0, 0);
@@ -1008,7 +1009,7 @@ ACMD(do_gen_tog)
 
     if (len) {
         for (tmp = 0; tmp < len && tmp < 9; tmp++)
-            str[tmp] = tolower(argument[tmp]);
+            str[tmp] = ascii::to_lower(argument[tmp]);
         str[tmp] = 0;
         len = tmp;
         if (!strncmp("on", str, len)) {
