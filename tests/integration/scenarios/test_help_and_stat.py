@@ -1,7 +1,7 @@
 """Pins on help, color, set, stat and wizset, and controls for the bugs found beside them.
 
 The colour, ANSI, SET, MSDP and uruk help entries, the colour slots and their replies, every
-preference stat names, the MSDP modes `set msdp` chooses, wizset's field matching and stat obj's
+preference's stat name, the MSDP modes `set msdp` chooses, wizset's field matching and stat obj's
 flag names.
 """
 
@@ -77,7 +77,7 @@ MSDP_ENTRY_PARTS = (
     "REPORT ALL",
     "MAN MSDP <name>",
 )
-# What `set msdp` with no value shows a player in the standard mode (set_msdp_mode, act_othe.cpp).
+# What `set msdp` with no value shows a player in the standard mode (do_set_msdp, act_othe.cpp).
 MSDP_STANDARD_OPTIONS_REPLY = (
     "MSDP mode: standard. Options: always, standard, off. See 'help msdp'."
 )
@@ -90,7 +90,7 @@ MSDP_STANDARD_REPLY = (
 # What `set msdp off` answers.
 MSDP_OFF_REPLY = "MSDP mode is now off: your MUD client gets no MSDP data."
 # The stat names of the two preference bits that hold the MSDP mode (preference_bits, consts.cpp).
-MSDP_MODE_FLAG_NAMES = {"MSDP", "MSDPSTD"}
+MSDP_MODE_FLAG_NAMES = frozenset({"MSDP", "MSDPSTD"})
 # A name SET's See-also list and the help index must not carry; no set option has it either.
 AUTOEXIT_NAME = "AUTOEXIT"
 # What `help autoexit` answers (do_help, act_info.cpp).
@@ -135,7 +135,7 @@ PREFERENCE_NAMES_IN_BIT_ORDER = (
 DEFAULT_PREFERENCE_NAMES = [
     "NARR", "PRMPT", "MSDPSTD", "ECHO", "SING", "WIZ", "CHAT", "SPAM", "MSDP", "SPINNER",
 ]
-# Names stat must not show for bits 10, 21 and 28 to 31.
+# Names the preference table gave before it matched structs.h, which stat must not show.
 RETIRED_PREFERENCE_NAMES = ("!AUC", "AUTOEX", "!GTZ", "QUEST", "!UNUS1", "!UNUS2", "!UNUS3")
 # The name stat gives PRF_ADVANCED_PROMPT, bit 31 of the preference flags.
 ADVANCED_PROMPT_FLAG_NAME = "ADVPRMPT"
@@ -558,7 +558,7 @@ def test_a_new_characters_set_listing_shows_the_standard_msdp_mode(server) -> No
 def test_set_msdp_chooses_each_mode_and_stat_shows_its_bits(server) -> None:
     """Fix pin (#624): `set msdp` shows the mode, and always, on, standard and off choose one.
 
-    set_msdp_mode (act_othe.cpp) answers no value with the mode and the options. Always is MSDP
+    do_set_msdp (act_othe.cpp) answers no value with the mode and the options. Always is MSDP
     alone on stat's PRF line, standard MSDP with MSDPSTD, and off neither; `set` shows the word.
     """
     implementor = server.login(IMPLEMENTOR.name)

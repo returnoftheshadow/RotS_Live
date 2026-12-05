@@ -134,18 +134,18 @@ MSDP_OFF_COMMAND = "set msdp off"
 # The game's reply when the off MSDP mode is chosen.
 MSDP_OFF_REPLY = "MSDP mode is now off: your MUD client gets no MSDP data."
 
-# What a player in the standard MSDP mode is told when its client agreed to MSDP but has reported
-# nothing about ten seconds after entering the game (MSDPCountInGameUpdate, protocol.cpp).
+# What a player in the standard MSDP mode is told when its client agreed to MSDP but has sent
+# neither REPORT nor SEND ten seconds after entering the game (MSDPNoteInGamePulse, protocol.cpp).
 NOTHING_REPORTED_HINT = (
     "Your MUD client supports MSDP but has not asked for any data. If its gauges or map stay "
-    "empty, type 'set msdp always'."
+    "empty, type 'set msdp always'; 'set msdp off' stops this message."
 )
 
-# What a player in the always MSDP mode is told when its client sends UNREPORT
-# (unreport_variable_named, protocol.cpp).
+# What a player in the always MSDP mode is told when its client sends UNREPORT or RESET
+# (tell_unreport_ignored, protocol.cpp).
 UNREPORT_IGNORED_NOTICE = (
-    "Your MUD client asked to stop some MSDP data, but 'set msdp always' sends everything. "
-    "Type 'set msdp standard' to let your client choose."
+    "Your MUD client asked to stop receiving some MSDP data, but 'set msdp always' sends "
+    "everything. Type 'set msdp standard' to let your client choose."
 )
 
 # How long a test waits for the standard mode hint: its ten seconds and a margin.
@@ -806,10 +806,10 @@ def test_report_reportable_variables_reports_the_whole_list_and_unreport_drops_o
 
 @pytest.mark.characters(MAGE)
 def test_a_standard_mode_client_that_reports_nothing_is_told_how_to_get_data(server) -> None:
-    """Fix pin (#624): about ten seconds in the game, the player hears its client asked for nothing.
+    """Fix pin (#624): ten seconds into the game, the player is told its client asked for no data.
 
-    The MSDP client agrees to MSDP and never sends REPORT; a new character starts in the standard
-    mode.
+    The MSDP client agrees to MSDP and never sends REPORT or SEND; a new character starts in the
+    standard mode.
     """
     mage = server.login(MAGE.name, client=MSDP_CLIENT)
     hint = mage.expect([NOTHING_REPORTED_HINT], timeout=NOTHING_REPORTED_HINT_WAIT_SECONDS)

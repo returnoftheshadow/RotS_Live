@@ -500,8 +500,9 @@ The profiles live in `rots_harness/telnet_profile.py`:
   client reports it, `session.send_msdp("REPORT", name)`. A REPORT of a variable that needs no
   character takes effect at the login screen; a character's variables wait for the game.
   `set msdp always` (or `on`) sends every variable unasked, and `set msdp off` sends nothing in
-  the game. About ten seconds into the game, a standard-mode client that agreed to MSDP and
-  reports nothing makes the server print a hint line to the player.
+  the game. Ten seconds after a character enters the game, a standard-mode client that agreed
+  to MSDP and has sent neither REPORT nor SEND makes the server print a hint line to the player,
+  once per connection.
 - A server `SB MCCP2` raises `TelnetCompressionUnsupported` (a `ConnectionError`); a malformed
   CHARSET request raises `TelnetPayloadError`.
 

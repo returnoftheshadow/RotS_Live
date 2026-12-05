@@ -1046,8 +1046,7 @@ inline constexpr int PRF_NOTHING2 = (1 << 6);
 inline constexpr int PRF_PROMPT = (1 << 7);
 inline constexpr int PRF_DISPTEXT = (1 << 8);
 inline constexpr int PRF_NOHASSLE = (1 << 9);
-// With PRF_MSDP, the 'standard' MSDP mode: only the variables the client reports are sent. See
-// msdp_mode_of (protocol.h).
+// One of the two bits that hold the MSDP mode; see msdp_mode_of (msdp_mode.h).
 inline constexpr int PRF_MSDP_STANDARD = (1 << 10);
 inline constexpr int PRF_SUMMONABLE = (1 << 11);
 inline constexpr int PRF_ECHO = (1 << 12);
@@ -1063,8 +1062,7 @@ inline constexpr int PRF_CHAT = (1 << 20);
 inline constexpr int PRF_LEGACY_EXITS = (1 << 21);
 inline constexpr int PRF_ROOMFLAGS = (1 << 22);
 inline constexpr int PRF_SPAM = (1 << 23);
-// MSDP data is sent to the player's client in the game: the 'always' MSDP mode, or 'standard'
-// with PRF_MSDP_STANDARD. See msdp_mode_of (protocol.h).
+// One of the two bits that hold the MSDP mode; see msdp_mode_of (msdp_mode.h).
 inline constexpr int PRF_MSDP = (1 << 24);
 inline constexpr int PRF_WRAP = (1 << 25);
 inline constexpr int PRF_LATIN1 = (1 << 26);

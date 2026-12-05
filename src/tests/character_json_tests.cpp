@@ -1,4 +1,5 @@
 #include "../character_json.h"
+#include "../msdp_mode.h"
 #include "../spells.h"
 #include "../utils.h"
 

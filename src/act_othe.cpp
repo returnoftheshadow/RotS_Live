@@ -32,6 +32,7 @@
 #include "handler.h"
 #include "interpre.h"
 #include "limits.h"
+#include "msdp_mode.h"
 #include "profs.h"
 #include "protocol.h"
 #include "spells.h"
@@ -996,31 +997,6 @@ char* tog_messages[][4] = {
         "MSDP sends room exits as directions with their room numbers.\r\n" }
 };
 
-// A value 'set msdp' takes and the MSDP mode it chooses.
-struct msdp_mode_value {
-    std::string_view value; // The word the player types, in any case.
-    msdp_mode mode; // The mode it chooses.
-};
-
-// Every value 'set msdp' takes; "on" is the older name of "always".
-constexpr std::array<msdp_mode_value, 4> MSDP_MODE_VALUES = { {
-    { "always", msdp_mode::always },
-    { "on", msdp_mode::always },
-    { "standard", msdp_mode::standard },
-    { "off", msdp_mode::off },
-} };
-
-// The MSDP mode a 'set msdp' value names, if it names one.
-static std::optional<msdp_mode> msdp_mode_named(std::string_view value)
-{
-    for (const msdp_mode_value& mode_value : MSDP_MODE_VALUES) {
-        if (ascii::equals_ignoring_case(value, mode_value.value)) {
-            return mode_value.mode;
-        }
-    }
-    return std::nullopt;
-}
-
 // What 'set msdp' tells the player once it has chosen mode.
 static const char* msdp_mode_chosen_message(msdp_mode mode)
 {
@@ -1035,37 +1011,32 @@ static const char* msdp_mode_chosen_message(msdp_mode mode)
     return "MSDP mode is now off: your MUD client gets no MSDP data.\r\n";
 }
 
-// Carries out 'set msdp value' for character. A value naming a mode sets it and tells the player;
-// switching into 'always' marks every MSDP variable dirty, so the client gets a full snapshot. No
-// value, or one naming no mode, shows the mode and the options.
-static void set_msdp_mode(char_data* character, std::string_view value)
+// Carries out 'set msdp value' for character. A value naming a mode puts the character in it,
+// tells the player and copies the choice to the account's other characters. No value, or one
+// naming no mode, shows the mode and the options. An NPC changes nothing and is told nothing.
+static void do_set_msdp(char_data* character, std::string_view value)
 {
+    if (IS_NPC(character)) {
+        return;
+    }
+
+    std::string_view trimmed_value;
     const std::size_t value_end = value.find_last_not_of(' ');
-    const std::string_view trimmed_value
-        = value_end == std::string_view::npos ? std::string_view() : value.substr(0, value_end + 1);
+    if (value_end != std::string_view::npos) {
+        trimmed_value = value.substr(0, value_end + 1);
+    }
     const std::optional<msdp_mode> chosen = msdp_mode_named(trimmed_value);
-    const msdp_mode current = msdp_mode_of(*character);
     if (!chosen.has_value()) {
+        const msdp_mode current = msdp_mode_of(*character);
+        const char* const current_name = msdp_mode_name(current);
         char options[MAX_STRING_LENGTH];
         std::snprintf(options, sizeof(options),
-            "MSDP mode: %s. Options: always, standard, off. See 'help msdp'.\r\n",
-            msdp_mode_name(current));
+            "MSDP mode: %s. Options: always, standard, off. See 'help msdp'.\r\n", current_name);
         send_to_char(options, character);
         return;
     }
 
-    if (*chosen == msdp_mode::off) {
-        REMOVE_BIT(PRF_FLAGS(character), PRF_MSDP | PRF_MSDP_STANDARD);
-    } else if (*chosen == msdp_mode::standard) {
-        SET_BIT(PRF_FLAGS(character), PRF_MSDP | PRF_MSDP_STANDARD);
-    } else {
-        SET_BIT(PRF_FLAGS(character), PRF_MSDP);
-        REMOVE_BIT(PRF_FLAGS(character), PRF_MSDP_STANDARD);
-    }
-    if (current != msdp_mode::always && *chosen == msdp_mode::always) {
-        MSDPMarkAllDirty(character->desc);
-    }
-
+    set_msdp_mode(*character, *chosen);
     const char* const message = msdp_mode_chosen_message(*chosen);
     send_to_char(message, character);
     ppc_propagate_from(character);
@@ -1081,11 +1052,6 @@ ACMD(do_gen_tog)
 
     if (IS_NPC(ch))
         return;
-
-    if (subcmd == SCMD_MSDP) {
-        set_msdp_mode(ch, argument);
-        return;
-    }
 
     len = strlen(argument);
     mod = 0;
@@ -1705,7 +1671,7 @@ ACMD(do_set)
         break;
 
     case 13:
-        do_gen_tog(ch, arg, wtl, 0, SCMD_MSDP);
+        do_set_msdp(ch, arg);
         break;
 
     case 14:

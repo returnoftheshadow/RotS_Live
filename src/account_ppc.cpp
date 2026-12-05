@@ -2,7 +2,6 @@
 
 #include "account_management.h"
 #include "color.h"
-#include "protocol.h"
 #include "structs.h"
 #include "utils.h"
 
@@ -282,15 +281,7 @@ void ppc_propagate_from(const struct char_data* ch)
         if (other == nullptr)
             continue;
 
-        const bool sibling_was_always = msdp_mode_of(*other) == msdp_mode::always;
         ppc_copy_between_characters(ch, other);
-
-        /* The same thing 'set msdp' does for the character that typed it, for the same reason:
-           a client switched into 'always' mode has to be sent every variable, including the
-           login-time constants (name, level, race, profession caps) that are set once and would
-           otherwise never be sent again. */
-        if (!sibling_was_always && msdp_mode_of(*other) == msdp_mode::always)
-            MSDPMarkAllDirty(descriptor);
     }
 }
 

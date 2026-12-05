@@ -184,7 +184,6 @@ inline constexpr int SCMD_ECHO = 213;
 inline constexpr int SCMD_HOLYLIGHT = 214;
 inline constexpr int SCMD_SLOWNS = 215;
 inline constexpr int SCMD_WRAP = 216;
-inline constexpr int SCMD_MSDP = 217;
 inline constexpr int SCMD_DESCRIP = 218;
 inline constexpr int SCMD_INCOGNITO = 219;
 inline constexpr int SCMD_TIME = 220;

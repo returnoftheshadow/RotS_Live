@@ -18,28 +18,14 @@
 #include <string_view>
 #include <variant>
 
+#include "msdp_mode.h"
+
 // The server's name, sent as MSDP SERVER_ID and MSSP NAME.
 inline constexpr char MUD_NAME[] = "Return of the Shadow";
 
 struct descriptor_data;
 // A connection. Its pProtocol member is the protocol state these functions read and change.
 using descriptor_t = descriptor_data;
-struct char_data;
-
-// How MSDP data reaches a character's client in the game, chosen with 'set msdp'. Outside the
-// game every mode answers only the variables that need no character.
-enum class msdp_mode {
-    off, // Nothing is sent.
-    always, // Every variable is sent as it changes, reported or not.
-    standard, // Only the variables the client reports are sent.
-};
-
-// The mode character's preferences choose: PRF_MSDP alone is always, PRF_MSDP with
-// PRF_MSDP_STANDARD is standard, and without PRF_MSDP it is off.
-msdp_mode msdp_mode_of(const char_data& character);
-
-// The word players type and read for mode: "off", "always" or "standard".
-const char* msdp_mode_name(msdp_mode mode);
 
 // The protocol snippet's version, sent to clients as MSDP SNIPPET_VERSION.
 inline constexpr int SNIPPET_VERSION = 8;
@@ -287,10 +273,8 @@ public:
     // The stored text of a string variable, to change without marking the variable dirty.
     std::string& stored_text(variable_t variable);
 
-    // Whether the client reports the variable, so updates send it in every mode but off.
+    // Whether the client reports the variable.
     bool is_reported(variable_t variable) const;
-    // Whether the client reports any variable.
-    bool reports_any() const;
     // Whether the variable has changed since it was last sent.
     bool is_dirty(variable_t variable) const;
     // Sets whether the client reports the variable, leaving its dirty flag alone.
@@ -307,8 +291,9 @@ public:
     // Carries out RESET: every reported variable becomes unreported and clean; the dirty flags of
     // the others are left alone.
     void unreport_all();
-    // Marks every variable dirty.
-    void mark_all_dirty();
+    // Marks every variable the server fills in itself dirty: all but the client-set and GUI ones.
+    // The constructor starts them dirty this way.
+    void mark_server_variables_dirty();
 
 private:
     std::array<msdp_value_t, eMSDP_MAX> m_values; // Each variable's value, indexed by variable_t.
@@ -349,9 +334,12 @@ struct protocol_t {
     // What the player could see of its room when the server last sent the room, as
     // msdp_room_refresh() (act_move.h) summarises it, to resend the room when that changes.
     int room_sight_sent = MSDP_ROOM_SIGHT_UNSENT;
-    // The MSDP updates that found this connection's character in the game, counted up to
-    // NOTHING_REPORTED_HINT_UPDATES for the 'standard' mode hint.
-    int in_game_updates;
+    // The MSDP pulses that have found this connection's character in the game since it last
+    // entered it, counted up to the hint's delay (NOTHING_REPORTED_HINT_SECONDS).
+    int in_game_updates = 0;
+    // The MSDP mode the last update served the character in the game in; off while the client has
+    // neither MSDP nor ATCP.
+    msdp_mode served_mode = msdp_mode::off;
     // The start of a telnet command or MXP line tag that ended a read, put before the next read.
     std::array<char, PENDING_INPUT_CAPACITY> pending_input;
     // The subnegotiation collected so far, kept across reads until its IAC SE.
@@ -372,9 +360,7 @@ struct protocol_t {
     bool echo_enabled; // The client agreed that the server echoes its input (DO ECHO).
     bool naws_enabled; // The client agreed to send its window size.
     bool charset_enabled; // The client agreed to CHARSET and was offered ISO-8859-1.
-    // The server may send and accept MSDP: from the client's DO until its DONT. Reports survive a
-    // DONT; a client sends REPORT again after a later DO to be sent every value again.
-    bool msdp_enabled;
+    bool msdp_enabled; // The server may send and accept MSDP: from the client's DO until its DONT.
     bool mssp_enabled; // The client asked for MSSP and was sent the status message.
     bool atcp_enabled; // The client agreed to ATCP, which carries MSDP variables while MSDP is off.
     bool msp_enabled; // The client accepts MSP sound.
@@ -382,13 +368,17 @@ struct protocol_t {
     bool mccp_enabled; // The client sent DO MCCP; the server does not compress.
     bool eor_enabled; // The client agreed to IAC EOR after each prompt.
     bool sga_enabled; // The client asked the server to suppress go-ahead.
-    // Whether this connection's player was told that UNREPORT changes nothing in 'always' mode.
-    bool told_unreport_ignored;
+    // Whether this connection's player was told that UNREPORT and RESET change nothing in
+    // 'always' mode.
+    bool told_unreport_ignored = false;
+    bool client_asked_for_data = false; // Whether the client has sent REPORT or SEND.
+    // Whether this connection's player was told that its client has asked for no data.
+    bool told_nothing_asked = false;
 };
 
-// The MSDP updates, one each pulse, a character spends in the game in 'standard' mode with nothing
-// reported before MSDPCountInGameUpdate tells the player how to get data: about ten seconds.
-extern const int NOTHING_REPORTED_HINT_UPDATES;
+// How long a character is in the game in 'standard' mode, with its client having asked for no
+// data, before MSDPNoteInGamePulse tells the player how to get data.
+inline constexpr int NOTHING_REPORTED_HINT_SECONDS = 10;
 
 // Returns new protocol state for one connection, with nothing negotiated; free it with
 // ProtocolDestroy. MSDP stays off until the client sends DO MSDP. No MSDP variable is reported
@@ -458,23 +448,25 @@ void ProtocolClearLoggedCallerBugs();
 // whether reported or not. A value too long to send is logged and marked clean too, so it is logged
 // again only once something marks it dirty. Any other variable not sent stays dirty for a later
 // call, and a failed write also ends the call, so the variables after it stay dirty as well. A
-// null descriptor does nothing.
+// null descriptor does nothing. When the character in the game is in 'always' mode and the last
+// update served it in another mode, or the client has since turned MSDP or ATCP off and on, every
+// variable the server fills in itself is marked dirty first, so the client gets a full snapshot,
+// including values that will not change again.
 void MSDPUpdate(const descriptor_t* descriptor);
 
 // MSDPUpdate for one variable; an invalid variable is a caller bug. Call it after setting a
 // variable to send it now rather than on the next update.
 void MSDPFlush(const descriptor_t* descriptor, variable_t variable);
 
-// Marks every variable dirty, so the next update sends a full snapshot to a client in 'always'
-// mode, including values that will not change again. Call it when a character's mode becomes
-// 'always'. A null descriptor or one without protocol state is ignored.
-void MSDPMarkAllDirty(const descriptor_t* descriptor);
+// Starts the hint's delay (NOTHING_REPORTED_HINT_SECONDS) again. Call it each time a character
+// enters the game on descriptor. A null descriptor or one without protocol state is ignored.
+void MSDPNoteGameEntry(const descriptor_t* descriptor);
 
-// Counts one MSDP update that found descriptor's character in the game. When the count reaches
-// NOTHING_REPORTED_HINT_UPDATES, it tells a player in 'standard' mode whose client agreed to MSDP
-// but reports nothing how to get data; so the hint comes at most once per connection. A null
-// descriptor, or one without protocol state or character, is ignored.
-void MSDPCountInGameUpdate(const descriptor_t* descriptor);
+// Counts one pulse of descriptor's character in the game. When the count reaches the hint's delay,
+// a player in 'standard' mode whose client agreed to MSDP but has sent neither REPORT nor SEND is
+// told how to get data; the hint comes at most once per connection. A null descriptor, one without
+// protocol state, and one whose character is missing, not playing or an NPC are ignored.
+void MSDPNoteInGamePulse(const descriptor_t* descriptor);
 
 // Sends variable's value over MSDP, or over ATCP for a client without MSDP, and returns whether the
 // whole message was written; a descriptor without a socket counts as written. In the game it sends

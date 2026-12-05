@@ -1960,7 +1960,8 @@ commands:
 
   LIST REPORTABLE_VARIABLES -- the names of the values the game can send
   REPORT <name>             -- send the value, then again each time it changes
-  REPORT REPORTABLE_VARIABLES -- the same for every value; REPORT ALL works too
+  REPORT REPORTABLE_VARIABLES
+                            -- the same for every value; REPORT ALL works too
   UNREPORT <name>           -- stop sending the value
   SEND <name>               -- send the value once
 

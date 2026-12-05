@@ -21,6 +21,7 @@
 #include "interpre.h"
 #include "limits.h"
 #include "mail.h"
+#include "msdp_mode.h"
 #include "mudlle.h"
 #include "note_writing.h"
 #include "pkill.h"
@@ -4240,9 +4241,9 @@ void init_char(struct char_data* ch)
 
     reset_damage_meter(*ch);
 
-    /* The default preference flags, the 'standard' MSDP mode among them */
-    PRF_FLAGS(ch) |= PRF_SPAM | PRF_NARRATE | PRF_CHAT | PRF_WIZ | PRF_SING | PRF_PROMPT | PRF_ECHO
-        | PRF_SPINNER | PRF_MSDP | PRF_MSDP_STANDARD;
+    // The default preferences.
+    PRF_FLAGS(ch) |= PRF_SPAM | PRF_NARRATE | PRF_CHAT | PRF_WIZ | PRF_SING | PRF_PROMPT | PRF_ECHO | PRF_SPINNER;
+    set_msdp_mode(*ch, NEW_CHARACTER_MSDP_MODE);
 }
 
 int checked_sector_type(int sector_type, int room_number)
