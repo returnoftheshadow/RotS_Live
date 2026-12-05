@@ -16,6 +16,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "ascii.h"
 #include "comm.h"
 #include "db.h"
 #include "handler.h"
@@ -71,7 +72,7 @@ int isbanned(char* hostname)
 
     i = 0;
     for (nextchar = hostname; *nextchar; nextchar++)
-        *nextchar = tolower(*nextchar);
+        *nextchar = ascii::to_lower(*nextchar);
 
     for (banned_node = ban_list; banned_node; banned_node = banned_node->next)
         if (strstr(hostname, banned_node->site)) /* if hostname is a substring */
@@ -80,7 +81,7 @@ int isbanned(char* hostname)
     return i;
 }
 
-void _write_one_node(FILE* fp, struct ban_list_element* node)
+void _write_one_node(FILE* fp, const struct ban_list_element* node)
 {
     if (node) {
         _write_one_node(fp, node->next);
@@ -101,6 +102,19 @@ void write_ban_list(void)
     _write_one_node(fl, ban_list); /* recursively write from end to start */
     fclose(fl);
     return;
+}
+
+/* The ban file is read back with fscanf("%s"), so whitespace inside a site
+ * would drop it and every later ban. Trims trailing blanks in place; false
+ * when any whitespace is left inside. */
+bool ban_site_ok(char* site)
+{
+    for (char* end = site + strlen(site); end > site && isspace((unsigned char)end[-1]); *--end = 0)
+        ;
+    for (const char* p = site; *p; p++)
+        if (isspace((unsigned char)*p))
+            return false;
+    return true;
 }
 
 ACMD(do_ban)
@@ -153,6 +167,10 @@ ACMD(do_ban)
         send_to_char("Usage: ban {all | select | new} site_name\n\r", ch);
         return;
     }
+    if (!ban_site_ok(site)) {
+        send_to_char("A banned site can't contain spaces.\n\r", ch);
+        return;
+    }
 
     if (!(!str_cmp(flag, "select") || !str_cmp(flag, "all") || !str_cmp(flag, "new"))) {
         send_to_char("Flag must be ALL, SELECT, or NEW.\n\r", ch);
@@ -170,7 +188,7 @@ ACMD(do_ban)
     CREATE(ban_node, struct ban_list_element, 1);
     strncpy(ban_node->site, site, BANNED_SITE_LENGTH);
     for (nextchar = ban_node->site; *nextchar; nextchar++)
-        *nextchar = tolower(*nextchar);
+        *nextchar = ascii::to_lower(*nextchar);
     ban_node->site[BANNED_SITE_LENGTH] = '\0';
     strncpy(ban_node->name, GET_NAME(ch), MAX_NAME_LENGTH);
     ban_node->name[MAX_NAME_LENGTH] = '\0';
@@ -282,7 +300,7 @@ int valid_name(char* newname)
 
     if (str_cmp(newname, "all") == 0) {
         sprintf(buf, "Invalid name '%s' (matched '%s')",
-                newname, "all");
+            newname, "all");
         mudlog(buf, NRM, LEVEL_GOD, TRUE);
         clear_invalid_list();
         return 0;
@@ -290,7 +308,7 @@ int valid_name(char* newname)
 
     /* CHANGE THE INPUT STRING TO BE LOWERCASE SO WE ONLY HAVE TO COMPARE ONCE */
     for (i = 0, cptr = newname; *cptr && i < MAX_NAME_LENGTH;)
-        tempname[i++] = tolower(*cptr++);
+        tempname[i++] = ascii::to_lower(*cptr++);
     tempname[i] = 0;
 
     /*
