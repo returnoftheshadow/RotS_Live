@@ -3365,6 +3365,50 @@ TEST_F(MsdpRoomUpdateTest, SettingLegacyExitsResendsTheRoomAtOnce)
     EXPECT_NE(sent_text.find("list of room numbers"), std::string::npos);
 }
 
+namespace {
+
+// A player in the game on a connection whose client agreed to MSDP, choosing its MSDP setting.
+class SetMsdpTest : public ::testing::Test {
+protected:
+    void SetUp() override
+    {
+        initialize_msdp_player(&m_context.character, "Chooser");
+        m_context.character.desc = &m_context.descriptor;
+        m_context.descriptor.connected = CON_PLYNG;
+    }
+
+    // Sends 'set msdp argument' for the player and returns the text the game sends the player.
+    std::string set_msdp(std::string argument)
+    {
+        m_context.descriptor.output = m_context.descriptor.small_outbuf;
+        m_context.descriptor.small_outbuf[0] = '\0';
+        m_context.descriptor.bufptr = 0;
+        m_context.descriptor.bufspace = SMALL_BUFSIZE - 1;
+        do_gen_tog(&m_context.character, argument.data(), nullptr, 0, SCMD_MSDP);
+        return std::string(m_context.descriptor.output);
+    }
+
+    // Empties descriptor_list for the test and restores it after.
+    ScopedDescriptorList m_descriptor_list_scope;
+    // The player and its connection.
+    ProtocolDescriptor m_context;
+};
+
+} // namespace
+
+TEST_F(SetMsdpTest, SetMsdpAnswersWithTheOnOffAndToggleMessages)
+{
+    EXPECT_EQ(set_msdp(""), "Msdp mode is on.\n\r");
+
+    EXPECT_EQ(set_msdp("off"), "Msdp mode is now off.\n\r");
+    EXPECT_FALSE(PRF_FLAGGED(&m_context.character, PRF_MSDP));
+
+    EXPECT_EQ(set_msdp("on"), "Msdp mode is now on.\n\r");
+    EXPECT_TRUE(PRF_FLAGGED(&m_context.character, PRF_MSDP));
+
+    EXPECT_EQ(set_msdp("standard"), "Options are on | off | toggle.\n\r");
+}
+
 TEST_F(MsdpRoomUpdateTest, SendsQuotesAndBackslashesInTheRoomNameAsTheyAre)
 {
     // ScopedExitTestRooms restores the hall's own name when the test ends.

@@ -148,6 +148,8 @@ TOGGLE_OPTIONS_REPLY = "Options are on | off | toggle."
 SET_ARGUMENTS_REPLY = "Possible arguments are:"
 # The `set` line for the chat channel (do_toggle, act_info.cpp).
 CHAT_CHANNEL_PATTERN = re.compile(r"Chat Channel: (ON|OFF)")
+# The `set` line for the MSDP setting (do_toggle, act_info.cpp).
+MSDP_MODE_PATTERN = re.compile(r"MSDP Mode: (\S+)")
 # What `set chat off` answers (tog_messages, act_othe.cpp).
 CHAT_OFF_REPLY = "You are now deaf to chat."
 # What `set incognito on` answers.
@@ -479,6 +481,19 @@ def test_set_shows_the_chat_channel_and_stat_shows_incognito(server) -> None:
     stat = read_stat(implementor, f"player {PLAYER_KEYWORD}")
     player_flags = flag_names(stat, PLAYER_FLAG_LINE_PATTERN)
     assert INCOGNITO_FLAG_NAME in player_flags, stat
+
+
+@pytest.mark.characters(IMPLEMENTOR, PLAYER)
+def test_a_new_characters_set_listing_shows_msdp_off(server) -> None:
+    """Legacy pin: a new character's `set` listing shows MSDP Mode OFF.
+
+    The default preference flags (init_char, db.cpp) leave PRF_MSDP off. This becomes a strict
+    xfail when new characters start in the standard MSDP mode.
+    """
+    player = server.login(PLAYER.name)
+
+    msdp_mode = set_display(player, MSDP_MODE_PATTERN)
+    assert msdp_mode == "OFF", msdp_mode
 
 
 @pytest.mark.characters(IMPLEMENTOR, PLAYER)

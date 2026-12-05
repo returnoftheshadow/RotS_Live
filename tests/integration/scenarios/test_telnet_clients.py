@@ -128,6 +128,12 @@ MSDP_ON_COMMAND = "set msdp on"
 # The game's reply when the msdp preference turns on.
 MSDP_ON_REPLY = "Msdp mode is now on."
 
+# The command that turns the msdp preference off.
+MSDP_OFF_COMMAND = "set msdp off"
+
+# The game's reply when the msdp preference turns off.
+MSDP_OFF_REPLY = "Msdp mode is now off."
+
 # The variable carrying the vnum of the character's room.
 ROOM_VNUM_VARIABLE = "ROOM_VNUM"
 
@@ -193,6 +199,9 @@ LEGACY_EXITS_ON_COMMAND = "set legacyexits on"
 
 # The game's reply when the legacyexits preference turns on.
 LEGACY_EXITS_ON_REPLY = "MSDP will now send room exits as a list of room numbers."
+
+# The variable carrying the character's hit points.
+HEALTH_VARIABLE = "HEALTH"
 
 # The server's name (MUD_NAME, protocol.h), sent as MSDP SERVER_ID and MSSP NAME.
 SERVER_NAME = "Return of the Shadow"
@@ -662,6 +671,32 @@ def test_an_msdp_client_is_sent_the_server_id_only_when_it_asks(server) -> None:
     mage.send_msdp("SEND", SERVER_ID_VARIABLE)
     server_id = next_msdp_value(mage, SERVER_ID_VARIABLE)
     assert server_id == SERVER_NAME, wire_listing(mage)
+
+
+@pytest.mark.characters(MAGE)
+def test_an_msdp_client_that_never_reports_is_sent_its_health_with_msdp_on(server) -> None:
+    """Pins that an MSDP client that never sends REPORT is sent HEALTH after `set msdp on`."""
+    mage = server.login(MAGE.name, client=MSDP_CLIENT)
+    turn_msdp_on(mage)
+    health = next_msdp_value(mage, HEALTH_VARIABLE)
+    assert isinstance(health, str) and health.isdigit(), wire_listing(mage)
+
+
+@pytest.mark.characters(MAGE)
+def test_an_msdp_client_with_msdp_off_is_sent_no_health_it_reports(server) -> None:
+    """Pins that with `set msdp off` an MSDP client reporting HEALTH is sent no HEALTH.
+
+    The reads run through several MSDP updates, which run every pulse.
+    """
+    mage = server.login(MAGE.name, client=MSDP_CLIENT)
+    reply = mage.command(MSDP_OFF_COMMAND)
+    assert MSDP_OFF_REPLY in reply.text, reply.text
+    mage.send_msdp("REPORT", HEALTH_VARIABLE)
+    reply = mage.command(LOOK_COMMAND)
+    assert reply.text, wire_listing(mage)
+    mage.drain(MSDP_UPDATES_SECONDS)
+
+    assert not received_msdp_values(mage, HEALTH_VARIABLE), wire_listing(mage)
 
 
 @pytest.mark.characters(MAGE)
