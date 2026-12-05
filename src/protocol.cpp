@@ -16,7 +16,6 @@
 #include <cstring>
 #include <iterator>
 #include <limits>
-#include <numeric>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -1780,57 +1779,42 @@ bool MSDPIsValidVariable(variable_t variable)
     return variable > eMSDP_NONE && variable < eMSDP_MAX;
 }
 
-// The longest text MSDPSanitizeValue returns for one byte: a "\u001f" escape.
-constexpr std::size_t MSDP_LONGEST_ESCAPE = 6;
-
-// Writes the text MSDPSanitizeValue returns for byte into out_escape and returns its length. The
-// text never holds a NUL.
-static std::size_t msdp_escape_byte(unsigned char byte, char (&out_escape)[MSDP_LONGEST_ESCAPE])
+// Whether byte may appear in an MSDP value: every byte but NUL, the six MSDP marker bytes and IAC.
+static constexpr bool is_allowed_in_msdp_value(unsigned char byte)
 {
-    static constexpr char hex_digits[] = "0123456789abcdef";
+    const bool is_marker = byte >= MSDP_VAR && byte <= MSDP_ARRAY_CLOSE;
+    return byte != '\0' && !is_marker && byte != IAC;
+}
 
-    out_escape[0] = '\\';
-    switch (byte) {
-    case '\"':
-        out_escape[1] = '\"';
-        return 2;
-    case '\\':
-        out_escape[1] = '\\';
-        return 2;
-    case '\n':
-        out_escape[1] = 'n';
-        return 2;
-    case '\r':
-        out_escape[1] = 'r';
-        return 2;
-    case '\t':
-        out_escape[1] = 't';
-        return 2;
-    default:
-        break;
-    }
+// The length of value's first run of bytes allowed in an MSDP value: the position of its first
+// forbidden byte, or its size when it has none.
+static std::size_t allowed_run_length(std::string_view value)
+{
+    const std::string_view::const_iterator forbidden
+        = std::find_if(value.begin(), value.end(), [](char character) -> bool {
+              return !is_allowed_in_msdp_value(static_cast<unsigned char>(character));
+          });
+    return static_cast<std::size_t>(forbidden - value.begin());
+}
 
-    if (byte >= 0x20) {
-        out_escape[0] = static_cast<char>(byte);
-        return 1;
-    }
-
-    out_escape[1] = 'u';
-    out_escape[2] = '0';
-    out_escape[3] = '0';
-    out_escape[4] = hex_digits[byte >> 4];
-    out_escape[5] = hex_digits[byte & 0x0f];
-    return MSDP_LONGEST_ESCAPE;
+// Removes remaining's first run of allowed bytes and the forbidden byte after it, if any, and
+// returns the run.
+static std::string_view take_allowed_run(std::string_view& remaining)
+{
+    const std::size_t run_length = allowed_run_length(remaining);
+    const std::string_view run = remaining.substr(0, run_length);
+    remaining.remove_prefix(std::min(run_length + 1, remaining.size()));
+    return run;
 }
 
 // The length of the MSDPSanitizeValue text for value.
 static std::size_t msdp_sanitized_length(std::string_view value)
 {
-    char escape[MSDP_LONGEST_ESCAPE];
-    return std::accumulate(value.begin(), value.end(), std::size_t { 0 },
-        [&escape](std::size_t length, char character) -> std::size_t {
-            return length + msdp_escape_byte(static_cast<unsigned char>(character), escape);
-        });
+    std::size_t length = 0;
+    while (!value.empty()) {
+        length += take_allowed_run(value).size();
+    }
+    return length;
 }
 
 // Writes the MSDPSanitizeValue text for value to out_text, which is never null and has room for
@@ -1838,27 +1822,23 @@ static std::size_t msdp_sanitized_length(std::string_view value)
 // terminating NUL.
 static char* msdp_write_sanitized(std::string_view value, char* out_text)
 {
-    char escape[MSDP_LONGEST_ESCAPE];
-    std::for_each(value.begin(), value.end(), [&escape, &out_text](char character) -> void {
-        const std::size_t escape_length
-            = msdp_escape_byte(static_cast<unsigned char>(character), escape);
-        out_text = std::copy_n(escape, escape_length, out_text);
-    });
+    while (!value.empty()) {
+        const std::string_view run = take_allowed_run(value);
+        out_text = std::copy(run.begin(), run.end(), out_text);
+    }
     return out_text;
 }
 
 // Whether stored is exactly the MSDPSanitizeValue text for value, compared without building it.
 static bool equals_sanitized(std::string_view stored, std::string_view value)
 {
-    char escape[MSDP_LONGEST_ESCAPE];
-    for (const char character : value) {
-        const std::size_t escape_length
-            = msdp_escape_byte(static_cast<unsigned char>(character), escape);
-        // A stored text too short for the escape gives a shorter substring, which mismatches.
-        if (stored.substr(0, escape_length) != std::string_view(escape, escape_length)) {
+    while (!value.empty()) {
+        const std::string_view run = take_allowed_run(value);
+        // A stored text shorter than the run gives a shorter substring, which mismatches.
+        if (stored.substr(0, run.size()) != run) {
             return false;
         }
-        stored.remove_prefix(escape_length);
+        stored.remove_prefix(run.size());
     }
     return stored.empty();
 }

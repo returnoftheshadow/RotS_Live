@@ -716,7 +716,7 @@ std::string msdp_exits_legacy_array(const char_data& viewer, const room_exit_vie
     return array;
 }
 
-// Appends VAR name VAL to an MSDP table being built in out_table, then value escaped as
+// Appends VAR name VAL to an MSDP table being built in out_table, then value filtered as
 // MSDPAppendSanitized does; a null value appends nothing after VAL.
 void append_msdp_table_entry(std::string& out_table, std::string_view name, const char* value)
 {
@@ -739,7 +739,7 @@ std::string msdp_room_table(const char_data& viewer, bool sees_room, std::string
         append_msdp_table_entry(table, "NAME", room.name);
     }
 
-    // The exits value is already MSDP, so it is not escaped.
+    // The exits value is already MSDP, with markers of its own, so it is not filtered.
     table += (char)MSDP_VAR;
     table += "EXITS";
     table += (char)MSDP_VAL;

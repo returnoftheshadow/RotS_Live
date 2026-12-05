@@ -449,10 +449,10 @@ void MSDPMarkAllReportedDirty(const descriptor_t* descriptor);
 bool MSDPSend(const descriptor_t* descriptor, variable_t variable);
 
 // Sends name and value at once as an MSDP variable, or over ATCP for a client without MSDP, with
-// value escaped as by MSDPSanitizeValue. Once the client has agreed to MSDP or ATCP it sends with
+// value filtered as by MSDPSanitizeValue. Once the client has agreed to MSDP or ATCP it sends with
 // no login or PRF_MSDP check, and nothing is stored. A null descriptor, or a client with neither
 // protocol, sends nothing; so does a message too long for MAX_VARIABLE_LENGTH, which is logged.
-// name and value must hold no NUL.
+// name must hold no NUL.
 void MSDPSendPair(const descriptor_t* descriptor, std::string_view name, std::string_view value);
 
 // MSDPSendPair for NUL-terminated text; a null name or value is a caller bug.
@@ -470,7 +470,7 @@ void MSDPSendList(const descriptor_t* descriptor, const char* name, const char* 
 // enum.
 void MSDPSetNumber(const descriptor_t* descriptor, variable_t variable, int value);
 
-// Stores value, escaped as by MSDPSanitizeValue, as a string variable's value, and marks the
+// Stores value, filtered as by MSDPSanitizeValue, as a string variable's value, and marks the
 // variable dirty if the value changed. Storing the value already held allocates nothing and
 // stays clean; a changed value is written into the stored string, which allocates only when it
 // outgrows its capacity, so value must not point into it. There is no login or PRF_MSDP check:
@@ -479,13 +479,13 @@ void MSDPSetNumber(const descriptor_t* descriptor, variable_t variable, int valu
 void MSDPSetString(const descriptor_t* descriptor, variable_t variable, const char* value);
 
 // MSDPSetString for a value that need not be NUL-terminated, such as a message without its line
-// break. value must hold no NUL.
+// break.
 void MSDPSetString(const descriptor_t* descriptor, variable_t variable, std::string_view value);
 
-// Returns value with '"', '\' and control characters such as \n and \r replaced by their JSON
-// escapes, so clients that turn MSDP into JSON get a valid string. MSDPSetString and
-// MSDPSendPair apply it themselves. Call it for free text in a table or array value, since
-// MSDPSetTable and MSDPSetArray store their value as it is.
+// Returns value without the bytes MSDP forbids in a value: NUL, the six MSDP marker bytes and IAC
+// (255). Every other byte, quotes, backslashes and line breaks included, is kept as it is.
+// MSDPSetString and MSDPSendPair apply it themselves. Call it for free text in a table or array
+// value, since MSDPSetTable and MSDPSetArray store their value as it is.
 std::string MSDPSanitizeValue(std::string_view value);
 
 // MSDPSanitizeValue for NUL-terminated text; a null value gives an empty string.
