@@ -1046,6 +1046,9 @@ inline constexpr int PRF_NOTHING2 = (1 << 6);
 inline constexpr int PRF_PROMPT = (1 << 7);
 inline constexpr int PRF_DISPTEXT = (1 << 8);
 inline constexpr int PRF_NOHASSLE = (1 << 9);
+// With PRF_MSDP, the 'standard' MSDP mode: only the variables the client reports are sent. See
+// msdp_mode_of (protocol.h).
+inline constexpr int PRF_MSDP_STANDARD = (1 << 10);
 inline constexpr int PRF_SUMMONABLE = (1 << 11);
 inline constexpr int PRF_ECHO = (1 << 12);
 inline constexpr int PRF_HOLYLIGHT = (1 << 13);
@@ -1060,7 +1063,9 @@ inline constexpr int PRF_CHAT = (1 << 20);
 inline constexpr int PRF_LEGACY_EXITS = (1 << 21);
 inline constexpr int PRF_ROOMFLAGS = (1 << 22);
 inline constexpr int PRF_SPAM = (1 << 23);
-inline constexpr int PRF_MSDP = (1 << 24); // TODO: Replace this is PRF_MSDP
+// MSDP data is sent to the player's client in the game: the 'always' MSDP mode, or 'standard'
+// with PRF_MSDP_STANDARD. See msdp_mode_of (protocol.h).
+inline constexpr int PRF_MSDP = (1 << 24);
 inline constexpr int PRF_WRAP = (1 << 25);
 inline constexpr int PRF_LATIN1 = (1 << 26);
 inline constexpr int PRF_SPINNER = (1 << 27);
@@ -1076,7 +1081,7 @@ inline constexpr int PRF_ADVANCED_PROMPT = (1 << 31);
    This mask is the single definition of PPC membership -- every apply, read and compare
    against the account is masked with it, so no other preference bit is ever touched. */
 inline constexpr int PPC_PRF_MASK = (PRF_PROMPT | PRF_ADVANCED_PROMPT | PRF_ADVANCED_VIEW
-    | PRF_BRIEF | PRF_COMPACT | PRF_SPAM | PRF_WRAP | PRF_ECHO | PRF_MSDP
+    | PRF_BRIEF | PRF_COMPACT | PRF_SPAM | PRF_WRAP | PRF_ECHO | PRF_MSDP | PRF_MSDP_STANDARD
     | PRF_LATIN1 | PRF_SPINNER | PRF_INV_SORT1 | PRF_INV_SORT2 | PRF_COLOR | PRF_LEGACY_EXITS);
 
 struct memory_rec {

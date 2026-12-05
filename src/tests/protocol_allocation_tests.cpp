@@ -612,14 +612,13 @@ TEST_F(ProtocolAllocation, SetArrayDoesNotAllocateForAnUnchangedEmptyValue)
 {
     AllocationDescriptor context;
     msdp_variables_t& msdp_variables = context.variables();
-    ASSERT_EQ(msdp_variables.text(eMSDP_ROOM_EXITS), "")
-        << "ProtocolCreate stores an empty exit array.";
+    MSDPSetArray(&context.descriptor, eMSDP_ROOM_EXITS, "");
     msdp_variables.mark_clean(eMSDP_ROOM_EXITS);
 
     const std::size_t allocations = allocations_made_by(
         [&context]() -> void { MSDPSetArray(&context.descriptor, eMSDP_ROOM_EXITS, ""); });
 
-    EXPECT_EQ(allocations, 0u) << "An empty array goes through MSDPSetString's comparison.";
+    EXPECT_EQ(allocations, 0u);
     EXPECT_FALSE(msdp_variables.is_dirty(eMSDP_ROOM_EXITS));
 }
 

@@ -282,16 +282,15 @@ void ppc_propagate_from(const struct char_data* ch)
         if (other == nullptr)
             continue;
 
-        const bool sibling_msdp_was_on = PRF_FLAGGED(other, PRF_MSDP) != 0;
+        const bool sibling_was_always = msdp_mode_of(*other) == msdp_mode::always;
         ppc_copy_between_characters(ch, other);
 
-        /* The same thing do_gen_tog does for the character that typed the command, for the
-           same reason: on a genuine off->on transition the client has to be re-sent every
-           reported variable, including the login-time constants (name, level, race, profession
-           caps) that are set once and would otherwise never be sent again. A sibling switched
-           on by propagation needs that snapshot just as much as the player who typed it. */
-        if (!sibling_msdp_was_on && PRF_FLAGGED(other, PRF_MSDP) && descriptor->pProtocol != nullptr)
-            MSDPMarkAllReportedDirty(descriptor);
+        /* The same thing 'set msdp' does for the character that typed it, for the same reason:
+           a client switched into 'always' mode has to be sent every variable, including the
+           login-time constants (name, level, race, profession caps) that are set once and would
+           otherwise never be sent again. */
+        if (!sibling_was_always && msdp_mode_of(*other) == msdp_mode::always)
+            MSDPMarkAllDirty(descriptor);
     }
 }
 

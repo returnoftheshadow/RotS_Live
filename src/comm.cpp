@@ -944,6 +944,7 @@ void msdp_update()
         build_group_msdp_table(group_payload, desc->character->group);
         MSDPSetTable(desc, eMSDP_GROUP, group_payload);
 
+        MSDPCountInGameUpdate(desc);
         MSDPUpdate(desc);
     }
 }

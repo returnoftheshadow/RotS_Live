@@ -4240,8 +4240,9 @@ void init_char(struct char_data* ch)
 
     reset_damage_meter(*ch);
 
-    /* The default preference flags */
-    PRF_FLAGS(ch) |= PRF_SPAM | PRF_NARRATE | PRF_CHAT | PRF_WIZ | PRF_SING | PRF_PROMPT | PRF_ECHO | PRF_SPINNER;
+    /* The default preference flags, the 'standard' MSDP mode among them */
+    PRF_FLAGS(ch) |= PRF_SPAM | PRF_NARRATE | PRF_CHAT | PRF_WIZ | PRF_SING | PRF_PROMPT | PRF_ECHO
+        | PRF_SPINNER | PRF_MSDP | PRF_MSDP_STANDARD;
 }
 
 int checked_sector_type(int sector_type, int room_number)

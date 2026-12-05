@@ -13,10 +13,12 @@
 #include <array>
 #include <ctype.h>
 #include <iostream>
+#include <optional>
 #include <sstream>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <string_view>
 #include <time.h>
 
 #include "account_management.h"
@@ -964,6 +966,7 @@ char* tog_messages[][4] = {
         "Nameserver_is_slow is set to YES; sitenames will not be resolved.\n\r" },
     { "Line wrapping is now on.\n\r", "Line wrapping is now off.\n\r", "Line wrapping is on.\n\r",
         "Line wrapping is off.\n\r" },
+    // Kept so the later rows keep their indices; 'set msdp' prints its own messages.
     { "Msdp mode is now on.\n\r", "Msdp mode is now off.\n\r", "Msdp mode is on.\n\r",
         "Msdp mode is off.\n\r" },
     { "AutoMental mode is now on.\n\r", "AutoMental mode is now off.\n\r",
@@ -993,6 +996,81 @@ char* tog_messages[][4] = {
         "MSDP sends room exits as directions with their room numbers.\r\n" }
 };
 
+// A value 'set msdp' takes and the MSDP mode it chooses.
+struct msdp_mode_value {
+    std::string_view value; // The word the player types, in any case.
+    msdp_mode mode; // The mode it chooses.
+};
+
+// Every value 'set msdp' takes; "on" is the older name of "always".
+constexpr std::array<msdp_mode_value, 4> MSDP_MODE_VALUES = { {
+    { "always", msdp_mode::always },
+    { "on", msdp_mode::always },
+    { "standard", msdp_mode::standard },
+    { "off", msdp_mode::off },
+} };
+
+// The MSDP mode a 'set msdp' value names, if it names one.
+static std::optional<msdp_mode> msdp_mode_named(std::string_view value)
+{
+    for (const msdp_mode_value& mode_value : MSDP_MODE_VALUES) {
+        if (ascii::equals_ignoring_case(value, mode_value.value)) {
+            return mode_value.mode;
+        }
+    }
+    return std::nullopt;
+}
+
+// What 'set msdp' tells the player once it has chosen mode.
+static const char* msdp_mode_chosen_message(msdp_mode mode)
+{
+    switch (mode) {
+    case msdp_mode::always:
+        return "MSDP mode is now always: your MUD client gets all MSDP data as it changes.\r\n";
+    case msdp_mode::standard:
+        return "MSDP mode is now standard: your MUD client chooses which MSDP data it gets.\r\n";
+    case msdp_mode::off:
+        break;
+    }
+    return "MSDP mode is now off: your MUD client gets no MSDP data.\r\n";
+}
+
+// Carries out 'set msdp value' for character. A value naming a mode sets it and tells the player;
+// switching into 'always' marks every MSDP variable dirty, so the client gets a full snapshot. No
+// value, or one naming no mode, shows the mode and the options.
+static void set_msdp_mode(char_data* character, std::string_view value)
+{
+    const std::size_t value_end = value.find_last_not_of(' ');
+    const std::string_view trimmed_value
+        = value_end == std::string_view::npos ? std::string_view() : value.substr(0, value_end + 1);
+    const std::optional<msdp_mode> chosen = msdp_mode_named(trimmed_value);
+    const msdp_mode current = msdp_mode_of(*character);
+    if (!chosen.has_value()) {
+        char options[MAX_STRING_LENGTH];
+        std::snprintf(options, sizeof(options),
+            "MSDP mode: %s. Options: always, standard, off. See 'help msdp'.\r\n",
+            msdp_mode_name(current));
+        send_to_char(options, character);
+        return;
+    }
+
+    if (*chosen == msdp_mode::off) {
+        REMOVE_BIT(PRF_FLAGS(character), PRF_MSDP | PRF_MSDP_STANDARD);
+    } else if (*chosen == msdp_mode::standard) {
+        SET_BIT(PRF_FLAGS(character), PRF_MSDP | PRF_MSDP_STANDARD);
+    } else {
+        SET_BIT(PRF_FLAGS(character), PRF_MSDP);
+        REMOVE_BIT(PRF_FLAGS(character), PRF_MSDP_STANDARD);
+    }
+    if (current != msdp_mode::always && *chosen == msdp_mode::always) {
+        MSDPMarkAllDirty(character->desc);
+    }
+
+    const char* const message = msdp_mode_chosen_message(*chosen);
+    send_to_char(message, character);
+    ppc_propagate_from(character);
+}
+
 ACMD(do_gen_tog)
 {
     long result;
@@ -1003,6 +1081,11 @@ ACMD(do_gen_tog)
 
     if (IS_NPC(ch))
         return;
+
+    if (subcmd == SCMD_MSDP) {
+        set_msdp_mode(ch, argument);
+        return;
+    }
 
     len = strlen(argument);
     mod = 0;
@@ -1131,17 +1214,6 @@ ACMD(do_gen_tog)
     case SCMD_WRAP:
         result = flag_modify(ch, PRF_WRAP, tog_messages[13], 0);
         break;
-
-    case SCMD_MSDP: {
-        bool was_msdp_on = PRF_FLAGGED(ch, PRF_MSDP);
-        result = flag_modify(ch, PRF_MSDP, tog_messages[14], 0);
-        /* Only on a genuine off->on transition: re-prime every reported variable so the
-           client receives a full snapshot -- including login-time constants (name, level,
-           race, profession caps) that are set once and would otherwise never be sent again. */
-        if (!was_msdp_on && PRF_FLAGGED(ch, PRF_MSDP) && ch->desc != NULL && ch->desc->pProtocol != NULL)
-            MSDPMarkAllReportedDirty(ch->desc);
-        break;
-    }
 
     case SCMD_MENTAL:
         result = flag_modify(ch, PRF_MENTAL, tog_messages[15], 0);
@@ -1633,7 +1705,7 @@ ACMD(do_set)
         break;
 
     case 13:
-        do_gen_tog(ch, arg, wtl, 0, SCMD_MSDP); // TODO: Remove this
+        do_gen_tog(ch, arg, wtl, 0, SCMD_MSDP);
         break;
 
     case 14:

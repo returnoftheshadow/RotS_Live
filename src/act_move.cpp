@@ -818,8 +818,9 @@ void send_msdp_room(const descriptor_data* desc, const char_data& ch)
     MSDPFlush(desc, eMSDP_ROOM_EXITS);
     MSDPSetTable(desc, eMSDP_ROOM, msdp_room);
 
-    /* Not MSDPUpdate(): on a fresh connection the other variables still hold
-       ProtocolCreate()'s 0/"" placeholders until msdp_update() computes them. */
+    /* Not MSDPUpdate(): until msdp_update() computes them, the other variables hold
+       ProtocolCreate()'s 0/"" placeholders on a fresh connection, or the previous
+       character's values on a connection whose player has switched characters. */
     MSDPFlush(desc, eMSDP_ROOM);
     MSDPFlush(desc, eMSDP_ROOM_NAME);
     MSDPFlush(desc, eMSDP_ROOM_VNUM);

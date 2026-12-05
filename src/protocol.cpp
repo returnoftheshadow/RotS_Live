@@ -465,6 +465,7 @@ static bool is_valid_colour(std::string_view rgb_code);
 static bool is_all_digits(std::string_view text);
 static std::size_t msdp_sanitized_length(std::string_view value);
 static char* msdp_write_sanitized(std::string_view value, char* out_text);
+static bool equals_sanitized(std::string_view stored, std::string_view value);
 
 // Resets every colour attribute.
 static const char ANSI_CLEAR[] = "\033[0;00m";
@@ -544,6 +545,8 @@ protocol_t* ProtocolCreate()
     protocol->screen_height = 0;
     protocol->mxp_version = "Unknown";
     protocol->last_ttype = std::nullopt;
+    protocol->told_unreport_ignored = false;
+    protocol->in_game_updates = 0;
     // Held from creation, so SEND and REPORT can answer it before a character enters the game.
     protocol->variables.stored_text(eMSDP_SERVER_ID).assign(MUD_NAME);
 
@@ -567,12 +570,13 @@ msdp_variables_t::msdp_variables_t()
                 alignof(msdp_variables_t)),
         "msdp_variables_t has padding between its fields.");
 
-    m_reported.set();
+    // Nothing is reported until the client asks with REPORT.
+    m_reported.reset();
     for (int variable_index = eMSDP_NONE + 1; variable_index < eMSDP_MAX; ++variable_index) {
         const variable_name_t& description = VARIABLE_NAME_TABLE[variable_index];
-        // Server-reported variables start dirty so the first update sends them even at their
-        // default, since a client takes a stat it is never sent, such as a spell power of 0, as
-        // unsupported. Client-set and GUI variables start clean.
+        // Server-reported variables start dirty so the first update in 'always' mode sends them
+        // even at their default, since a client takes a stat it is never sent, such as a spell
+        // power of 0, as unsupported. Client-set and GUI variables start clean.
         m_dirty[variable_index] = !description.configurable && !description.gui;
 
         msdp_value_t& value = m_values[variable_index];
@@ -632,6 +636,8 @@ std::string& msdp_variables_t::stored_text(variable_t variable)
 
 bool msdp_variables_t::is_reported(variable_t variable) const { return m_reported[variable]; }
 
+bool msdp_variables_t::reports_any() const { return m_reported.any(); }
+
 bool msdp_variables_t::is_dirty(variable_t variable) const { return m_dirty[variable]; }
 
 void msdp_variables_t::set_reported(variable_t variable, bool reported)
@@ -645,6 +651,8 @@ void msdp_variables_t::mark_clean(variable_t variable) { m_dirty[variable] = fal
 
 void msdp_variables_t::report(variable_t variable)
 {
+    // Dirty even at its default value, so the value is sent: a client takes a stat it is never
+    // sent, such as a spell power of 0, as unsupported.
     m_reported[variable] = true;
     m_dirty[variable] = true;
 }
@@ -661,7 +669,7 @@ void msdp_variables_t::unreport_all()
     m_reported.reset();
 }
 
-void msdp_variables_t::mark_reported_dirty() { m_dirty |= m_reported; }
+void msdp_variables_t::mark_all_dirty() { m_dirty.set(); }
 
 // What one step of ProtocolInput's scan tells its loop to do next.
 enum class input_step {
@@ -806,10 +814,35 @@ static bool is_mxp_line_tag_at(const char* data, int position, int size)
         && ascii::is_digit(data[position + 2]) && data[position + 3] == 'z';
 }
 
+// The variables the server fills in from what it detects about the client while negotiating.
+constexpr std::array<variable_t, 6> DETECTED_VARIABLES = { eMSDP_CLIENT_NAME, eMSDP_CLIENT_VERSION,
+    eMSDP_ANSI_COLORS, eMSDP_XTERM_256_COLORS, eMSDP_UTF_8, eMSDP_MXP };
+
+// Stores value, detected about the client, as a string variable's value without the bytes MSDP
+// forbids in a value, and marks the variable dirty if that changed it. It allocates only when the
+// stored string outgrows its capacity.
+static void set_detected_text(protocol_t* protocol, variable_t variable, std::string_view value)
+{
+    if (!equals_sanitized(protocol->variables.text(variable), value)) {
+        std::string& stored = protocol->variables.text_to_change(variable);
+        stored.resize(msdp_sanitized_length(value));
+        msdp_write_sanitized(value, stored.data());
+    }
+}
+
+// Sends each detected variable that is due and has changed, so a client that reported it before
+// the server detected its value is sent the detected value at once.
+static void flush_detected_variables(const descriptor_t* descriptor)
+{
+    for (const variable_t variable : DETECTED_VARIABLES) {
+        MSDPFlush(descriptor, variable);
+    }
+}
+
 // Records that the client supports XTerm 256 colours.
 static void enable_xterm_256(protocol_t* protocol)
 {
-    protocol->variables.stored_number(eMSDP_XTERM_256_COLORS) = 1;
+    protocol->variables.set_number(eMSDP_XTERM_256_COLORS, 1);
     protocol->xterm_256_support = eYES;
 }
 
@@ -833,14 +866,14 @@ static void apply_mxp_version_reply(
     char* tag_value = find_mxp_tag_value("CLIENT=", tag_text);
     if (tag_value != nullptr) {
         // Replace any earlier client name: an MXP <VERSION> reply is harder to fake.
-        protocol->variables.stored_text(eMSDP_CLIENT_NAME).assign(tag_value);
+        set_detected_text(protocol, eMSDP_CLIENT_NAME, tag_value);
     }
 
     tag_value = find_mxp_tag_value("VERSION=", tag_text);
     if (tag_value != nullptr) {
         const std::string& client_name = protocol->variables.text(eMSDP_CLIENT_NAME);
 
-        protocol->variables.stored_text(eMSDP_CLIENT_VERSION).assign(tag_value);
+        set_detected_text(protocol, eMSDP_CLIENT_VERSION, tag_value);
 
         if (ascii::equals_ignoring_case("MUSHCLIENT", client_name)) {
             apply_minimum_256_colour_version(protocol, tag_value, "4.02");
@@ -856,6 +889,8 @@ static void apply_mxp_version_reply(
     if (tag_value != nullptr) {
         protocol->mxp_version.assign(tag_value);
     }
+
+    flush_detected_variables(descriptor);
 
     if (protocol->mxp_version != "Unknown") {
         char message[MXP_BUFFER_SIZE];
@@ -1491,12 +1526,53 @@ void ProtocolNegotiate(const descriptor_t* descriptor)
 // How a send of one MSDP variable ended.
 enum class send_outcome {
     sent, // The whole message was written.
-    // Nothing was sent: the character in the game has PRF_MSDP off, the variable needs a character
-    // in the game and there is none, or the client has neither MSDP nor ATCP.
+    // Nothing was sent: the character in the game is in the 'off' MSDP mode, the variable needs a
+    // character in the game and there is none, or the client has neither MSDP nor ATCP.
     not_ready,
     write_failed, // The write failed, so the client has none or only part of the message.
     too_long, // The message is longer than MAX_VARIABLE_LENGTH; it was logged and not sent.
 };
+
+// Whether descriptor's character is playing. At the login and account menus the descriptor may
+// hold a stand-in or loaded character that is not playing, whose values are placeholders.
+static bool is_in_game(const descriptor_t* descriptor)
+{
+    return descriptor->character != nullptr && descriptor->connected == CON_PLYNG;
+}
+
+msdp_mode msdp_mode_of(const char_data& character)
+{
+    if (!PRF_FLAGGED(&character, PRF_MSDP)) {
+        return msdp_mode::off;
+    }
+    if (PRF_FLAGGED(&character, PRF_MSDP_STANDARD)) {
+        return msdp_mode::standard;
+    }
+    return msdp_mode::always;
+}
+
+const char* msdp_mode_name(msdp_mode mode)
+{
+    switch (mode) {
+    case msdp_mode::always:
+        return "always";
+    case msdp_mode::standard:
+        return "standard";
+    case msdp_mode::off:
+        break;
+    }
+    return "off";
+}
+
+// Whether descriptor's character is in the game in 'always' mode, so every dirty variable is sent,
+// reported or not.
+static bool sends_every_variable(const descriptor_t* descriptor)
+{
+    if (!is_in_game(descriptor)) {
+        return false;
+    }
+    return msdp_mode_of(*descriptor->character) == msdp_mode::always;
+}
 
 // Sends variable's value as MSDPSend describes and says how the send ended. variable must
 // satisfy MSDPIsValidVariable.
@@ -1508,13 +1584,11 @@ static send_outcome send_variable(const descriptor_t* descriptor, variable_t var
     if (protocol == nullptr) {
         return send_outcome::not_ready;
     }
-    // At the login and account menus the descriptor may hold a stand-in or loaded character that
-    // is not playing, whose values are placeholders.
-    const bool in_game = descriptor->character != nullptr && descriptor->connected == CON_PLYNG;
+    const bool in_game = is_in_game(descriptor);
     if (!in_game && !VARIABLE_NAME_TABLE[variable].needs_no_character) {
         return send_outcome::not_ready;
     }
-    if (in_game && !PRF_FLAGGED(descriptor->character, PRF_MSDP)) {
+    if (in_game && msdp_mode_of(*descriptor->character) == msdp_mode::off) {
         return send_outcome::not_ready;
     }
 
@@ -1561,7 +1635,7 @@ static send_outcome send_variable(const descriptor_t* descriptor, variable_t var
     return send_outcome::sent;
 }
 
-// Sends a reported, dirty variable for MSDPUpdate and MSDPFlush, and returns false when the write
+// Sends a dirty variable that is due for MSDPUpdate and MSDPFlush, and returns false when the write
 // failed, so that MSDPUpdate sends no more variables in this call.
 static bool send_dirty_variable(
     const descriptor_t* descriptor, protocol_t* protocol, variable_t variable)
@@ -1584,14 +1658,14 @@ void MSDPUpdate(const descriptor_t* descriptor)
         return;
     }
 
+    const bool sends_unreported = sends_every_variable(descriptor);
     for (int variable_index = eMSDP_NONE + 1; variable_index < eMSDP_MAX; ++variable_index) {
         const variable_t variable = static_cast<variable_t>(variable_index);
-        if (protocol->variables.is_reported(variable)) {
-            if (protocol->variables.is_dirty(variable)) {
-                const bool can_send_more = send_dirty_variable(descriptor, protocol, variable);
-                if (!can_send_more) {
-                    return;
-                }
+        const bool is_due = sends_unreported || protocol->variables.is_reported(variable);
+        if (is_due && protocol->variables.is_dirty(variable)) {
+            const bool can_send_more = send_dirty_variable(descriptor, protocol, variable);
+            if (!can_send_more) {
+                return;
             }
         }
     }
@@ -1604,21 +1678,59 @@ void MSDPFlush(const descriptor_t* descriptor, variable_t variable)
     }
 
     protocol_t* protocol = protocol_of(descriptor);
-    if (protocol != nullptr && protocol->variables.is_reported(variable)) {
-        if (protocol->variables.is_dirty(variable)) {
-            send_dirty_variable(descriptor, protocol, variable);
-        }
+    if (protocol == nullptr || !protocol->variables.is_dirty(variable)) {
+        return;
+    }
+    bool is_due = protocol->variables.is_reported(variable);
+    if (!is_due) {
+        is_due = sends_every_variable(descriptor);
+    }
+    if (is_due) {
+        send_dirty_variable(descriptor, protocol, variable);
     }
 }
 
-void MSDPMarkAllReportedDirty(const descriptor_t* descriptor)
+void MSDPMarkAllDirty(const descriptor_t* descriptor)
 {
     protocol_t* protocol = protocol_of(descriptor);
     if (protocol == nullptr) {
         return;
     }
 
-    protocol->variables.mark_reported_dirty();
+    protocol->variables.mark_all_dirty();
+}
+
+// About how long a character is in the game in 'standard' mode with nothing reported before the
+// player is told how to get MSDP data.
+constexpr int NOTHING_REPORTED_HINT_SECONDS = 10;
+
+const int NOTHING_REPORTED_HINT_UPDATES = NOTHING_REPORTED_HINT_SECONDS * TICS_PER_SECOND;
+
+// What a player in 'standard' mode is told when its client agreed to MSDP but reports nothing.
+constexpr char NOTHING_REPORTED_HINT[]
+    = "Your MUD client supports MSDP but has not asked for any data. If its gauges or map stay "
+      "empty, type 'set msdp always'.\r\n";
+
+void MSDPCountInGameUpdate(const descriptor_t* descriptor)
+{
+    protocol_t* protocol = protocol_of(descriptor);
+    if (protocol == nullptr || descriptor->character == nullptr) {
+        return;
+    }
+    // The hint is weighed once, when the count reaches the delay, so it comes at most once per
+    // connection.
+    if (protocol->in_game_updates >= NOTHING_REPORTED_HINT_UPDATES) {
+        return;
+    }
+    ++protocol->in_game_updates;
+    if (protocol->in_game_updates < NOTHING_REPORTED_HINT_UPDATES) {
+        return;
+    }
+
+    const bool is_standard = msdp_mode_of(*descriptor->character) == msdp_mode::standard;
+    if (protocol->msdp_enabled && is_standard && !protocol->variables.reports_any()) {
+        send_to_char(NOTHING_REPORTED_HINT, descriptor->character);
+    }
 }
 
 bool MSDPSend(const descriptor_t* descriptor, variable_t variable)
@@ -1734,10 +1846,14 @@ void MSDPSendList(const descriptor_t* descriptor, std::string_view name, std::st
         report_bug(msdp_text);
         msdp_text[0] = '\0';
     } else if (protocol->msdp_enabled) {
-        const int prefix_length
-            = std::snprintf(msdp_text, sizeof(msdp_text), "%c%c%c%c%.*s%c%c%c", IAC, SB,
-                TELOPT_MSDP, MSDP_VAR, printf_precision(name), name.data(), MSDP_VAL,
-                MSDP_ARRAY_OPEN, MSDP_VAL);
+        int prefix_length = std::snprintf(msdp_text, sizeof(msdp_text), "%c%c%c%c%.*s%c%c", IAC,
+            SB, TELOPT_MSDP, MSDP_VAR, printf_precision(name), name.data(), MSDP_VAL,
+            MSDP_ARRAY_OPEN);
+        // An empty list is an array with no element.
+        if (value_length != 0) {
+            msdp_text[prefix_length] = static_cast<char>(MSDP_VAL);
+            ++prefix_length;
+        }
         char* const value_end = msdp_write_sanitized(value, msdp_text + prefix_length);
         const std::size_t room_left
             = sizeof(msdp_text) - static_cast<std::size_t>(value_end - msdp_text);
@@ -1980,13 +2096,9 @@ void MSDPSetArray(const descriptor_t* descriptor, variable_t variable, std::stri
     if (protocol == nullptr) {
         return;
     }
-    if (value.empty()) {
-        // An empty value is stored empty, without the markers.
-        MSDPSetString(descriptor, variable, value);
-    } else {
-        msdp_set_wrapped(protocol->variables, variable, static_cast<char>(MSDP_ARRAY_OPEN), value,
-            static_cast<char>(MSDP_ARRAY_CLOSE));
-    }
+    // An empty value is an array with no element, so it keeps its markers too.
+    msdp_set_wrapped(protocol->variables, variable, static_cast<char>(MSDP_ARRAY_OPEN), value,
+        static_cast<char>(MSDP_ARRAY_CLOSE));
 }
 
 void MXPSendTag(const descriptor_t* descriptor, const char* tag)
@@ -2308,7 +2420,8 @@ static void start_mxp(const descriptor_t* descriptor)
     // Lock secure mode, in which the client accepts MXP tags.
     send_to_client(descriptor, "\033[7z");
     protocol->mxp_enabled = true;
-    protocol->variables.stored_number(eMSDP_MXP) = 1;
+    protocol->variables.set_number(eMSDP_MXP, 1);
+    flush_detected_variables(descriptor);
 
     if (protocol->needs_mxp_version) {
         MXPSendTag(descriptor, "<VERSION>");
@@ -2439,12 +2552,12 @@ static int read_ttype_name(const char* data, char (&out_name)[MAX_CLIENT_NAME_LE
 static bool record_first_client_name(
     protocol_t* protocol, const char* client_name, int name_length)
 {
-    std::string& stored_client_name = protocol->variables.stored_text(eMSDP_CLIENT_NAME);
-    if (stored_client_name != "Unknown") {
+    if (protocol->variables.text(eMSDP_CLIENT_NAME) != "Unknown") {
         return false;
     }
 
-    stored_client_name.assign(client_name, static_cast<std::size_t>(name_length));
+    const std::string_view first_name(client_name, static_cast<std::size_t>(name_length));
+    set_detected_text(protocol, eMSDP_CLIENT_NAME, first_name);
 
     // Cycling TTYPE locks up Windows telnet, whose first name is "ANSI"; no client worth cycling
     // sends that first.
@@ -2498,11 +2611,11 @@ static void apply_mtts_capabilities(
     constexpr int mtts_xterm_256 = 8;
     const int mtts_bits = std::atoi(client_name + mtts_prefix_length);
     if ((mtts_bits & mtts_ansi) != 0) {
-        protocol->variables.stored_number(eMSDP_ANSI_COLORS) = 1;
+        protocol->variables.set_number(eMSDP_ANSI_COLORS, 1);
     }
 
     if ((mtts_bits & mtts_utf_8) != 0) {
-        protocol->variables.stored_number(eMSDP_UTF_8) = 1;
+        protocol->variables.set_number(eMSDP_UTF_8, 1);
     }
 
     if ((mtts_bits & mtts_xterm_256) != 0) {
@@ -2523,8 +2636,9 @@ static bool split_client_version(protocol_t* protocol, char* client_name, std::s
     }
 
     client_name[name_length] = '\0';
-    protocol->variables.stored_text(eMSDP_CLIENT_NAME).assign(client_name, name_length);
-    protocol->variables.stored_text(eMSDP_CLIENT_VERSION).assign(client_name + version_start);
+    const std::string_view name(client_name, name_length);
+    set_detected_text(protocol, eMSDP_CLIENT_NAME, name);
+    set_detected_text(protocol, eMSDP_CLIENT_VERSION, client_name + version_start);
     return true;
 }
 
@@ -2591,6 +2705,7 @@ static void answer_ttype_subnegotiation(const descriptor_t* descriptor, const ch
     const bool stop_cyclic_ttype = record_first_client_name(protocol, client_name, name_length);
     request_next_ttype(descriptor, client_name, stop_cyclic_ttype);
     apply_client_name_capabilities(protocol, client_name);
+    flush_detected_variables(descriptor);
 }
 
 // The bytes a NAWS report carries: the width, then the height, each as two bytes.
@@ -2890,15 +3005,27 @@ static void send_variable_named(const descriptor_t* descriptor, std::string_view
     }
 }
 
-// Carries out REPORT: marks the variable named variable_name, if there is one, reported and due
-// to be sent. A variable that needs no character is sent at once when it can be sent; any other
-// waits for the next update.
-static void report_variable_named(const descriptor_t* descriptor, std::string_view variable_name)
+// Whether LIST REPORTABLE_VARIABLES and LIST SENDABLE_VARIABLES name the variable at
+// variable_index: every variable but the GUI layouts.
+static bool is_listed_as_sendable(int variable_index)
 {
-    const variable_t variable = find_variable(variable_name);
-    if (variable == eMSDP_NONE) {
-        return;
+    return !VARIABLE_NAME_TABLE[variable_index].gui;
+}
+
+// Whether a REPORT of name asks for every variable LIST REPORTABLE_VARIABLES names: the name is
+// REPORTABLE_VARIABLES or ALL.
+static bool names_every_reportable_variable(std::string_view name)
+{
+    if (ascii::equals_ignoring_case(name, "ALL")) {
+        return true;
     }
+    return ascii::equals_ignoring_case(name, "REPORTABLE_VARIABLES");
+}
+
+// Marks variable reported and due to be sent. A variable that needs no character is sent at once
+// when it can be sent; any other waits for the next update.
+static void report_variable(const descriptor_t* descriptor, variable_t variable)
+{
     descriptor->pProtocol->variables.report(variable);
     // A character's value is left to the next update, which refreshes it from the character first.
     if (VARIABLE_NAME_TABLE[variable].needs_no_character) {
@@ -2906,12 +3033,50 @@ static void report_variable_named(const descriptor_t* descriptor, std::string_vi
     }
 }
 
-// Carries out UNREPORT: stops reporting the variable named variable_name, if there is one.
+// Carries out REPORT: reports the variable named variable_name, if there is one. The name
+// REPORTABLE_VARIABLES, or ALL, reports every variable LIST REPORTABLE_VARIABLES names.
+static void report_variable_named(const descriptor_t* descriptor, std::string_view variable_name)
+{
+    if (names_every_reportable_variable(variable_name)) {
+        for (int variable_index = eMSDP_NONE + 1; variable_index < eMSDP_MAX; ++variable_index) {
+            if (is_listed_as_sendable(variable_index)) {
+                report_variable(descriptor, static_cast<variable_t>(variable_index));
+            }
+        }
+        return;
+    }
+
+    const variable_t variable = find_variable(variable_name);
+    if (variable != eMSDP_NONE) {
+        report_variable(descriptor, variable);
+    }
+}
+
+// What a player in 'always' mode is told, once per connection, when its client sends UNREPORT.
+constexpr char UNREPORT_IGNORED_NOTICE[]
+    = "Your MUD client asked to stop some MSDP data, but 'set msdp always' sends everything. "
+      "Type 'set msdp standard' to let your client choose.\r\n";
+
+// Carries out UNREPORT: stops reporting the variable named variable_name, if there is one. For a
+// character in the game in 'always' mode the variable is still sent, with its dirty flag kept, and
+// the player is told once per connection; the variable stays unreported for 'standard' mode.
 static void unreport_variable_named(const descriptor_t* descriptor, std::string_view variable_name)
 {
     const variable_t variable = find_variable(variable_name);
-    if (variable != eMSDP_NONE) {
-        descriptor->pProtocol->variables.unreport(variable);
+    if (variable == eMSDP_NONE) {
+        return;
+    }
+
+    protocol_t* protocol = descriptor->pProtocol;
+    if (!sends_every_variable(descriptor)) {
+        protocol->variables.unreport(variable);
+        return;
+    }
+
+    protocol->variables.set_reported(variable, false);
+    if (!protocol->told_unreport_ignored) {
+        protocol->told_unreport_ignored = true;
+        send_to_char(UNREPORT_IGNORED_NOTICE, descriptor->character);
     }
 }
 
@@ -2963,9 +3128,7 @@ static void send_msdp_list(const descriptor_t* descriptor, std::string_view list
               "REPORTED_VARIABLES SENDABLE_VARIABLES GUI_VARIABLES";
         MSDPSendList(descriptor, "LISTS", name_list);
     } else if (names_sendable_variables(list_name)) {
-        send_variable_list(descriptor, list_name, [](int variable_index) -> bool {
-            return !VARIABLE_NAME_TABLE[variable_index].gui;
-        });
+        send_variable_list(descriptor, list_name, is_listed_as_sendable);
     } else if (ascii::equals_ignoring_case(list_name, "REPORTED_VARIABLES")) {
         send_variable_list(descriptor, list_name, [protocol](int variable_index) -> bool {
             return protocol->variables.is_reported(static_cast<variable_t>(variable_index));

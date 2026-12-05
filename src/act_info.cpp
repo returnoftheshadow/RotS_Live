@@ -2896,13 +2896,14 @@ ACMD(do_toggle)
         break;
     }
 
+    const msdp_mode character_msdp_mode = msdp_mode_of(*ch);
     sprintf(buf,
         "         Prompt: %-3s    "
         "     Brief Mode: %-3s    "
         "         NoTell: %-3s\r\n"
         "   Compact Mode: %-3s    "
         "Narrate Channel: %-3s    "
-        "      MSDP Mode: %-3s\r\n"
+        "      MSDP Mode: %s\r\n"
         "      Spam Mode: %-3s    "
         "   Chat Channel: %-3s    "
         " Incognito Mode: %-3s\r\n"
@@ -2920,7 +2921,7 @@ ACMD(do_toggle)
         "   Legacy Exits: %-3s",
         ONOFF(PRF_FLAGGED(ch, PRF_PROMPT)), ONOFF(PRF_FLAGGED(ch, PRF_BRIEF)),
         ONOFF(PRF_FLAGGED(ch, PRF_NOTELL)), ONOFF(PRF_FLAGGED(ch, PRF_COMPACT)),
-        ONOFF(PRF_FLAGGED(ch, PRF_NARRATE)), ONOFF(PRF_FLAGGED(ch, PRF_MSDP)),
+        ONOFF(PRF_FLAGGED(ch, PRF_NARRATE)), msdp_mode_name(character_msdp_mode),
         ONOFF(PRF_FLAGGED(ch, PRF_SPAM)), ONOFF(PRF_FLAGGED(ch, PRF_CHAT)),
         ONOFF(!PRF_FLAGGED(ch, PLR_INCOGNITO)), ONOFF(PRF_FLAGGED(ch, PRF_ECHO)),
         ONOFF(PRF_FLAGGED(ch, PRF_SING)), ONOFF(PRF_FLAGGED(ch, PRF_MENTAL)),

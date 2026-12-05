@@ -110,7 +110,7 @@ TEST(AccountPpcMask, CoversEveryPpcOptionAndNothingElse)
 {
     const long expected = PRF_PROMPT | PRF_ADVANCED_PROMPT | PRF_ADVANCED_VIEW
         | PRF_BRIEF | PRF_COMPACT | PRF_SPAM | PRF_WRAP | PRF_ECHO
-        | PRF_MSDP | PRF_LATIN1 | PRF_SPINNER
+        | PRF_MSDP | PRF_MSDP_STANDARD | PRF_LATIN1 | PRF_SPINNER
         | PRF_INV_SORT1 | PRF_INV_SORT2 | PRF_COLOR | PRF_LEGACY_EXITS;
     EXPECT_EQ(PPC_PRF_MASK, expected);
 }
@@ -1553,10 +1553,10 @@ TEST(AccountPpcPropagate, ASwitchedImmortalsMobIsNeverAPropagationSource)
     EXPECT_EQ(PRF_FLAGS(switched_mob.character) & PPC_PRF_MASK, 0);
 }
 
-// do_gen_tog re-primes every reported MSDP variable when the player turns MSDP on, so the
-// client gets a full snapshot including the login-time constants that are sent once and never
-// again. A sibling switched on by propagation needs exactly the same treatment.
-TEST(AccountPpcPropagate, ASiblingSwitchedOntoMsdpGetsAFullSnapshot)
+// 'set msdp always' marks every MSDP variable dirty, so the client gets a full snapshot including
+// the login-time constants that are sent once and never again. A sibling switched into 'always'
+// mode by propagation needs exactly the same treatment.
+TEST(AccountPpcPropagate, ASiblingSwitchedIntoAlwaysModeGetsAFullSnapshot)
 {
     PpcTestCharacter source;
     PpcTestCharacter sibling;
@@ -1580,7 +1580,7 @@ TEST(AccountPpcPropagate, ASiblingSwitchedOntoMsdpGetsAFullSnapshot)
 
     mark_account_ppc_read(source.character);
     PRF_FLAGS(source.character) = PRF_MSDP;
-    PRF_FLAGS(sibling.character) = 0;
+    PRF_FLAGS(sibling.character) = PRF_MSDP | PRF_MSDP_STANDARD;
     PRF_FLAGS(already_on_sibling.character) = PRF_MSDP;
 
     for (int index = eMSDP_NONE + 1; index < eMSDP_MAX; ++index) {
@@ -1590,11 +1590,11 @@ TEST(AccountPpcPropagate, ASiblingSwitchedOntoMsdpGetsAFullSnapshot)
 
     ppc_propagate_from(source.character);
 
-    ASSERT_TRUE(PRF_FLAGGED(sibling.character, PRF_MSDP));
+    ASSERT_EQ(msdp_mode_of(*sibling.character), msdp_mode::always);
     EXPECT_TRUE(sibling_desc.pProtocol->variables.is_dirty(eMSDP_CHARACTER_NAME))
-        << "An off->on transition on a sibling must re-prime its reported variables.";
+        << "A sibling switched from standard into always mode must be sent every variable.";
     EXPECT_FALSE(already_on_desc.pProtocol->variables.is_dirty(eMSDP_CHARACTER_NAME))
-        << "A sibling that already had MSDP on has not transitioned and needs no snapshot.";
+        << "A sibling already in always mode has not switched and needs no snapshot.";
 
     ProtocolDestroy(sibling_desc.pProtocol);
     ProtocolDestroy(already_on_desc.pProtocol);
