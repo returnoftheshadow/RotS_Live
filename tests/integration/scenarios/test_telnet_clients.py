@@ -259,11 +259,11 @@ TINTIN_CLIENT = TelnetClientProfile(
 TINTIN_CLIENT_TTYPE_REQUESTS = 4
 
 # The client variables MSDP SEND reports for TINTIN_CLIENT's terminal types. The first terminal
-# type becomes CLIENT_ID, and MTTS 2831 holds the ANSI (1), UTF-8 (4) and 256-colour (8) bits.
+# type becomes CLIENT_NAME, and MTTS 2831 holds the ANSI (1), UTF-8 (4) and 256-colour (8) bits.
 # CLIENT_VERSION keeps its default: the MTTS number goes only to the variable's number, and the
 # variable is sent as text.
 TINTIN_CLIENT_VARIABLES = {
-    "CLIENT_ID": "TINTIN++",
+    "CLIENT_NAME": "TINTIN++",
     "CLIENT_VERSION": "Unknown",
     "ANSI_COLORS": "1",
     "XTERM_256_COLORS": "1",
