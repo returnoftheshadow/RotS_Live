@@ -235,6 +235,9 @@ struct variable_name_t {
     bool configurable; // Whether a client may set the variable.
     bool write_once; // Whether a client may set it only while its value is "Unknown".
     bool gui; // Whether it is a GUI layout, listed under GUI_VARIABLES, not with the others.
+    // Whether the value exists before a character enters the game, so SEND answers it outside the
+    // game and REPORT sends it at once.
+    bool needs_no_character;
 };
 
 // One MSDP variable's value: the std::string alternative for a string variable, the int for a
@@ -348,9 +351,9 @@ struct protocol_t {
     bool echo_enabled; // The client agreed that the server echoes its input (DO ECHO).
     bool naws_enabled; // The client agreed to send its window size.
     bool charset_enabled; // The client agreed to CHARSET and was offered ISO-8859-1.
-    bool msdp_enabled; // The server may send MSDP; true from creation until the client sends DONT.
+    bool msdp_enabled; // The server may send and accept MSDP: from the client's DO until its DONT.
     bool mssp_enabled; // The client asked for MSSP and was sent the status message.
-    bool atcp_enabled; // The client uses ATCP, which carries the MSDP variables when MSDP is off.
+    bool atcp_enabled; // The client agreed to ATCP, which carries MSDP variables while MSDP is off.
     bool msp_enabled; // The client accepts MSP sound.
     bool mxp_enabled; // MXP is on for this connection.
     bool mccp_enabled; // The client sent DO MCCP; the server does not compress.
@@ -359,8 +362,9 @@ struct protocol_t {
 };
 
 // Returns new protocol state for one connection, with nothing negotiated; free it with
-// ProtocolDestroy. Every MSDP variable starts reported, and the server's own variables start
-// dirty, so the first update sends them even at their default.
+// ProtocolDestroy. MSDP stays off until the client sends DO MSDP. Every MSDP variable starts
+// reported, and the server's own variables start dirty, so the first update sends them even at
+// their default. SERVER_ID holds MUD_NAME.
 protocol_t* ProtocolCreate();
 
 // Frees protocol and everything it owns. protocol must not be null.
@@ -436,18 +440,19 @@ void MSDPFlush(const descriptor_t* descriptor, variable_t variable);
 void MSDPMarkAllReportedDirty(const descriptor_t* descriptor);
 
 // Sends variable's value over MSDP, or over ATCP for a client without MSDP, and returns whether the
-// whole message was written; a descriptor without a socket counts as written. It sends only for a
-// logged-in character with PRF_MSDP on. It returns false, sending nothing, for a null descriptor,
-// an invalid variable (a caller bug), a client with neither protocol, or a message too long for
-// MAX_VARIABLE_LENGTH, which is logged; and it returns false when the write fails. The dirty flag
-// is left alone.
+// whole message was written; a descriptor without a socket counts as written. In the game it sends
+// only for a character with PRF_MSDP on; outside the game, only a variable whose
+// variable_name_t::needs_no_character is set. It returns false, sending nothing, for a null
+// descriptor, an invalid variable (a caller bug), a client with neither protocol, or a message too
+// long for MAX_VARIABLE_LENGTH, which is logged; and it returns false when the write fails. The
+// dirty flag is left alone.
 bool MSDPSend(const descriptor_t* descriptor, variable_t variable);
 
 // Sends name and value at once as an MSDP variable, or over ATCP for a client without MSDP, with
-// value escaped as by MSDPSanitizeValue. There is no login or PRF_MSDP check, so it works during
-// negotiation, and nothing is stored. A null descriptor, or a client with neither protocol, sends
-// nothing; so does a message too long for MAX_VARIABLE_LENGTH, which is logged. name and value
-// must hold no NUL.
+// value escaped as by MSDPSanitizeValue. Once the client has agreed to MSDP or ATCP it sends with
+// no login or PRF_MSDP check, and nothing is stored. A null descriptor, or a client with neither
+// protocol, sends nothing; so does a message too long for MAX_VARIABLE_LENGTH, which is logged.
+// name and value must hold no NUL.
 void MSDPSendPair(const descriptor_t* descriptor, std::string_view name, std::string_view value);
 
 // MSDPSendPair for NUL-terminated text; a null name or value is a caller bug.
