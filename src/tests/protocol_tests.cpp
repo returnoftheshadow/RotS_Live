@@ -28,6 +28,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -375,6 +376,33 @@ std::string msdp_table_value(const std::string& table_payload)
     return value;
 }
 
+// values joined by MSDP_VAL: a pair's value that gives each value its own MSDP_VAL, without an
+// array.
+std::string msdp_repeated_values(const std::vector<std::string>& values)
+{
+    std::string joined;
+    for (std::size_t value_index = 0; value_index < values.size(); ++value_index) {
+        if (value_index != 0) {
+            joined.push_back(static_cast<char>(MSDP_VAL));
+        }
+        joined += values[value_index];
+    }
+    return joined;
+}
+
+// An MSDP array value holding values.
+std::string msdp_array_value(const std::vector<std::string>& values)
+{
+    std::string array;
+    array.push_back(static_cast<char>(MSDP_ARRAY_OPEN));
+    for (const std::string& value : values) {
+        array.push_back(static_cast<char>(MSDP_VAL));
+        array += value;
+    }
+    array.push_back(static_cast<char>(MSDP_ARRAY_CLOSE));
+    return array;
+}
+
 std::string expected_msdp_table_pair(const std::string& variable, const std::string& table_payload)
 {
     return expected_msdp_pair(variable, msdp_table_value(table_payload));
@@ -652,7 +680,7 @@ TEST(MSDPProtocol, ProtocolCreateInitializesExpectedDefaults)
         EXPECT_TRUE(protocol->variables.is_dirty(variable)) << "MSDP enum " << variable;
 
     /* Client-owned configuration and GUI template variables are not primed. */
-    const std::vector<variable_t> not_primed = { eMSDP_CLIENT_ID, eMSDP_ANSI_COLORS,
+    const std::vector<variable_t> not_primed = { eMSDP_CLIENT_NAME, eMSDP_ANSI_COLORS,
         eMSDP_XTERM_256_COLORS, eMSDP_UTF_8, eMSDP_SOUND, eMSDP_MXP, eMSDP_BUTTON_1,
         eMSDP_GAUGE_1 };
     for (variable_t variable : not_primed)
@@ -660,7 +688,7 @@ TEST(MSDPProtocol, ProtocolCreateInitializesExpectedDefaults)
 
     EXPECT_EQ(protocol->variables.number(eMSDP_SNIPPET_VERSION), 8);
     EXPECT_EQ(protocol->variables.text(eMSDP_SERVER_ID), MUD_NAME);
-    EXPECT_EQ(protocol->variables.text(eMSDP_CLIENT_ID), "Unknown");
+    EXPECT_EQ(protocol->variables.text(eMSDP_CLIENT_NAME), "Unknown");
     EXPECT_EQ(protocol->variables.text(eMSDP_CLIENT_VERSION), "Unknown");
     EXPECT_EQ(protocol->variables.text(eMSDP_PLUGIN_ID), "Unknown");
     EXPECT_EQ(protocol->variables.number(eMSDP_ANSI_COLORS), 1);
@@ -1692,7 +1720,7 @@ TEST(MSDPProtocol, ListsConfigurableAndGuiVariables)
     feed_msdp_command(&context.descriptor, "LIST", "CONFIGURABLE_VARIABLES");
     EXPECT_EQ(context.read_output(),
         expected_msdp_array_pair("CONFIGURABLE_VARIABLES",
-            { "CLIENT_ID", "CLIENT_VERSION", "PLUGIN_ID", "ANSI_COLORS",
+            { "CLIENT_NAME", "CLIENT_VERSION", "PLUGIN_ID", "ANSI_COLORS",
                 "XTERM_256_COLORS", "UTF_8", "SOUND", "MXP" }));
 
     feed_msdp_command(&context.descriptor, "LIST", "GUI_VARIABLES");
@@ -1733,10 +1761,10 @@ TEST(MSDPProtocol, ConfigurableVariablesValidateRangeLengthAndWriteOnceRules)
     EXPECT_EQ(context.descriptor.pProtocol->variables.text(eMSDP_PLUGIN_ID),
         "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
 
-    feed_msdp_command(&context.descriptor, "CLIENT_ID", "Mudlet");
-    EXPECT_EQ(context.descriptor.pProtocol->variables.text(eMSDP_CLIENT_ID), "Mudlet");
-    feed_msdp_command(&context.descriptor, "CLIENT_ID", "TinTin");
-    EXPECT_EQ(context.descriptor.pProtocol->variables.text(eMSDP_CLIENT_ID), "Mudlet");
+    feed_msdp_command(&context.descriptor, "CLIENT_NAME", "Mudlet");
+    EXPECT_EQ(context.descriptor.pProtocol->variables.text(eMSDP_CLIENT_NAME), "Mudlet");
+    feed_msdp_command(&context.descriptor, "CLIENT_NAME", "TinTin");
+    EXPECT_EQ(context.descriptor.pProtocol->variables.text(eMSDP_CLIENT_NAME), "Mudlet");
 }
 
 TEST(MSDPProtocol, UnknownCommandsAndVariablesDoNotChangeKnownState)
@@ -1812,6 +1840,183 @@ TEST(MSDPProtocol, IgnoresMalformedMarkerOrderWithoutUsingStalePairs)
     EXPECT_STREQ(output, "");
     EXPECT_FALSE(context.descriptor.pProtocol->variables.is_reported(eMSDP_HEALTH));
     EXPECT_FALSE(context.descriptor.pProtocol->variables.is_dirty(eMSDP_HEALTH));
+    EXPECT_EQ(context.read_output(), "");
+}
+
+TEST(MSDPProtocol, AnArrayArgumentActsOnEveryElement)
+{
+    ProtocolDescriptor context;
+    msdp_variables_t& variables = context.descriptor.pProtocol->variables;
+    disable_all_msdp_reports(context.descriptor.pProtocol);
+    const std::string health_and_mana = msdp_array_value({ "HEALTH", "MANA" });
+
+    feed_msdp_command(&context.descriptor, "REPORT", health_and_mana);
+    EXPECT_TRUE(variables.is_reported(eMSDP_HEALTH));
+    EXPECT_TRUE(variables.is_reported(eMSDP_MANA));
+
+    feed_msdp_command(&context.descriptor, "UNREPORT", health_and_mana);
+    EXPECT_FALSE(variables.is_reported(eMSDP_HEALTH));
+    EXPECT_FALSE(variables.is_reported(eMSDP_MANA));
+
+    MSDPSetNumber(&context.descriptor, eMSDP_HEALTH, 45);
+    MSDPSetNumber(&context.descriptor, eMSDP_MANA, 12);
+    feed_msdp_command(&context.descriptor, "SEND", health_and_mana);
+    const std::string expected_health = expected_msdp_pair("HEALTH", "45");
+    const std::string expected_mana = expected_msdp_pair("MANA", "12");
+    EXPECT_EQ(context.read_output(), expected_health + expected_mana);
+
+    const std::string two_lists = msdp_array_value({ "COMMANDS", "LISTS" });
+    feed_msdp_command(&context.descriptor, "LIST", two_lists);
+    const std::string list_output = context.read_output();
+    const std::string commands_start = expected_msdp_array_start("COMMANDS", "LIST");
+    const std::string lists_start = expected_msdp_array_start("LISTS", "COMMANDS");
+    EXPECT_EQ(list_output.find(commands_start), 0U) << list_output;
+    EXPECT_NE(list_output.find(lists_start), std::string::npos) << list_output;
+
+    variables.set_reported(eMSDP_HEALTH, true);
+    const std::string reset_lists = msdp_array_value({ "NOT_A_LIST", "REPORTED_VARIABLES" });
+    feed_msdp_command(&context.descriptor, "RESET", reset_lists);
+    EXPECT_FALSE(variables.is_reported(eMSDP_HEALTH));
+}
+
+TEST(MSDPProtocol, ClientNameNamesTheClient)
+{
+    ProtocolDescriptor context;
+
+    feed_msdp_command(&context.descriptor, "CLIENT_NAME", "Mudlet");
+
+    EXPECT_EQ(context.descriptor.pProtocol->variables.text(eMSDP_CLIENT_NAME), "Mudlet");
+}
+
+TEST(MSDPProtocol, ClientIdNamesTheClient)
+{
+    ProtocolDescriptor context;
+
+    feed_msdp_command(&context.descriptor, "CLIENT_ID", "Mudlet");
+
+    EXPECT_EQ(context.descriptor.pProtocol->variables.text(eMSDP_CLIENT_NAME), "Mudlet");
+}
+
+TEST(MSDPProtocol, ClientIdIsAnotherNameForClientNameInSendReportAndUnreport)
+{
+    ProtocolDescriptor context;
+    msdp_variables_t& variables = context.descriptor.pProtocol->variables;
+    disable_all_msdp_reports(context.descriptor.pProtocol);
+    feed_msdp_command(&context.descriptor, "CLIENT_NAME", "Mudlet");
+
+    feed_msdp_command(&context.descriptor, "SEND", "CLIENT_ID");
+    EXPECT_EQ(context.read_output(), expected_msdp_pair("CLIENT_NAME", "Mudlet"));
+
+    feed_msdp_command(&context.descriptor, "REPORT", "CLIENT_ID");
+    EXPECT_TRUE(variables.is_reported(eMSDP_CLIENT_NAME));
+    EXPECT_EQ(context.read_output(), expected_msdp_pair("CLIENT_NAME", "Mudlet"));
+
+    feed_msdp_command(&context.descriptor, "UNREPORT", "CLIENT_ID");
+    EXPECT_FALSE(variables.is_reported(eMSDP_CLIENT_NAME));
+}
+
+TEST(MSDPProtocol, CommandAndVariableNamesAreMatchedIgnoringCase)
+{
+    ProtocolDescriptor context;
+    disable_all_msdp_reports(context.descriptor.pProtocol);
+
+    feed_msdp_command(&context.descriptor, "report", "health");
+    EXPECT_TRUE(context.descriptor.pProtocol->variables.is_reported(eMSDP_HEALTH));
+
+    feed_msdp_command(&context.descriptor, "Client_Id", "Mudlet");
+    EXPECT_EQ(context.descriptor.pProtocol->variables.text(eMSDP_CLIENT_NAME), "Mudlet");
+}
+
+TEST(MSDPProtocol, KnownNamesAreCarriedOutAmongUnknownOnes)
+{
+    const std::vector<std::string> names = { "FOO", "HEALTH", "BAR", "MANA" };
+    const std::pair<const char*, std::string> value_forms[] = {
+        { "repeated MSDP_VAL", msdp_repeated_values(names) },
+        { "an array", msdp_array_value(names) },
+    };
+
+    for (const std::pair<const char*, std::string>& value_form : value_forms) {
+        SCOPED_TRACE(value_form.first);
+        const std::string& values = value_form.second;
+        ProtocolDescriptor context;
+        msdp_variables_t& variables = context.descriptor.pProtocol->variables;
+        disable_all_msdp_reports(context.descriptor.pProtocol);
+
+        feed_msdp_command(&context.descriptor, "REPORT", values);
+
+        EXPECT_TRUE(variables.is_reported(eMSDP_HEALTH));
+        EXPECT_TRUE(variables.is_reported(eMSDP_MANA));
+    }
+}
+
+TEST(MSDPProtocol, ATableValueIsSkippedWholeAndTheValuesAfterItAreCarriedOut)
+{
+    ProtocolDescriptor context;
+    msdp_variables_t& variables = context.descriptor.pProtocol->variables;
+    disable_all_msdp_reports(context.descriptor.pProtocol);
+
+    const std::string health_payload = msdp_pair_payload("NAME", "HEALTH");
+    const std::string health_table = msdp_table_value(health_payload);
+    const std::string movement_array = msdp_array_value({ "MOVEMENT" });
+    const std::string nested_payload = msdp_pair_payload("VALUES", health_table + movement_array);
+    const std::string nested_table = msdp_table_value(nested_payload);
+    std::string values = health_table;
+    values.push_back(static_cast<char>(MSDP_VAL));
+    values += nested_table;
+    values.push_back(static_cast<char>(MSDP_VAL));
+    values += "MANA";
+    feed_msdp_command(&context.descriptor, "REPORT", values);
+
+    EXPECT_FALSE(variables.is_reported(eMSDP_HEALTH));
+    EXPECT_FALSE(variables.is_reported(eMSDP_MOVEMENT));
+    EXPECT_TRUE(variables.is_reported(eMSDP_MANA));
+
+    const std::string client_payload = msdp_pair_payload("NAME", "Mudlet");
+    const std::string client_table = msdp_table_value(client_payload);
+    feed_msdp_command(&context.descriptor, "CLIENT_NAME", client_table);
+    EXPECT_EQ(variables.text(eMSDP_CLIENT_NAME), "Unknown");
+}
+
+TEST(MSDPProtocol, MalformedArraysAndTablesAreReadWithinThePayloadWithoutStalePairs)
+{
+    ProtocolDescriptor context;
+    msdp_variables_t& variables = context.descriptor.pProtocol->variables;
+    disable_all_msdp_reports(context.descriptor.pProtocol);
+    char output[MAX_INPUT_LENGTH] = { '\0' };
+
+    // A table that never closes takes the rest of the payload with it.
+    std::string unclosed_table = msdp_pair_payload("REPORT", "");
+    unclosed_table.push_back(static_cast<char>(MSDP_TABLE_OPEN));
+    unclosed_table += msdp_pair_payload("REPORT", "HEALTH");
+    feed_protocol_input(&context.descriptor, msdp_packet(unclosed_table), output);
+    EXPECT_FALSE(variables.is_reported(eMSDP_HEALTH));
+
+    // Closes with nothing open are skipped.
+    std::string stray_closes;
+    stray_closes.push_back(static_cast<char>(MSDP_ARRAY_CLOSE));
+    stray_closes.push_back(static_cast<char>(MSDP_TABLE_CLOSE));
+    stray_closes += msdp_pair_payload("REPORT", "MANA");
+    stray_closes.push_back(static_cast<char>(MSDP_ARRAY_CLOSE));
+    stray_closes.push_back(static_cast<char>(MSDP_TABLE_CLOSE));
+    feed_protocol_input(&context.descriptor, msdp_packet(stray_closes), output);
+    EXPECT_TRUE(variables.is_reported(eMSDP_MANA));
+
+    // A name and values belong to their own subnegotiation only.
+    feed_protocol_input(
+        &context.descriptor, msdp_packet(msdp_pair_payload("UNREPORT", "")), output);
+    std::string value_without_name;
+    value_without_name.push_back(static_cast<char>(MSDP_VAL));
+    value_without_name += "MANA";
+    feed_protocol_input(&context.descriptor, msdp_packet(value_without_name), output);
+    EXPECT_TRUE(variables.is_reported(eMSDP_MANA));
+
+    // An array open with no MSDP_VAL before it, at the end of the payload.
+    std::string trailing_array_open = msdp_pair_payload("UNREPORT", "MANA");
+    trailing_array_open.push_back(static_cast<char>(MSDP_ARRAY_OPEN));
+    feed_protocol_input(&context.descriptor, msdp_packet(trailing_array_open), output);
+    EXPECT_FALSE(variables.is_reported(eMSDP_MANA));
+
+    EXPECT_STREQ(output, "");
     EXPECT_EQ(context.read_output(), "");
 }
 
@@ -2701,19 +2906,6 @@ namespace {
 std::string msdp_table_entry(const std::string& name, const std::string& value)
 {
     return msdp_pair_payload(name, value);
-}
-
-// An MSDP array value holding values.
-std::string msdp_array_value(const std::vector<std::string>& values)
-{
-    std::string array;
-    array.push_back(static_cast<char>(MSDP_ARRAY_OPEN));
-    for (const std::string& value : values) {
-        array.push_back(static_cast<char>(MSDP_VAL));
-        array += value;
-    }
-    array.push_back(static_cast<char>(MSDP_ARRAY_CLOSE));
-    return array;
 }
 
 // The name ScopedExitTestRooms gives its hall, which holds no byte MSDP forbids.
@@ -4430,7 +4622,7 @@ TEST(ProtocolSubnegotiation, TerminalTypeIsIgnoredUntilTheClientAgreesToSendIt)
 
     EXPECT_EQ(reply_to(context, ttype_reply("Mudlet 4.17.2")), "");
 
-    EXPECT_EQ(context.descriptor.pProtocol->variables.text(eMSDP_CLIENT_ID), "Unknown");
+    EXPECT_EQ(context.descriptor.pProtocol->variables.text(eMSDP_CLIENT_NAME), "Unknown");
     EXPECT_FALSE(context.descriptor.pProtocol->last_ttype.has_value());
 }
 
@@ -4441,12 +4633,12 @@ TEST(ProtocolSubnegotiation, FirstTerminalTypeNamesTheClientAndEachNewTypeAsksFo
     protocol->ttype_enabled = true;
 
     EXPECT_EQ(reply_to(context, ttype_reply("TinTin++")), ttype_send_sequence());
-    EXPECT_EQ(protocol->variables.text(eMSDP_CLIENT_ID), "TinTin++");
+    EXPECT_EQ(protocol->variables.text(eMSDP_CLIENT_NAME), "TinTin++");
     EXPECT_EQ(protocol->last_ttype, "TinTin++");
     EXPECT_EQ(protocol->xterm_256_support, eUNKNOWN);
 
     EXPECT_EQ(reply_to(context, ttype_reply("XTERM-256COLOR")), ttype_send_sequence());
-    EXPECT_EQ(protocol->variables.text(eMSDP_CLIENT_ID), "TinTin++");
+    EXPECT_EQ(protocol->variables.text(eMSDP_CLIENT_NAME), "TinTin++");
     EXPECT_EQ(protocol->last_ttype, "XTERM-256COLOR");
     EXPECT_EQ(protocol->xterm_256_support, eYES);
     EXPECT_EQ(protocol->variables.number(eMSDP_XTERM_256_COLORS), 1);
@@ -4474,10 +4666,10 @@ TEST(ProtocolSubnegotiation, ClientNameSetEarlierIsKeptWhileTheTypesStillCycle)
     ProtocolDescriptor context;
     protocol_t* protocol = context.descriptor.pProtocol;
     protocol->ttype_enabled = true;
-    feed_msdp_command(&context.descriptor, "CLIENT_ID", "MyClient");
+    feed_msdp_command(&context.descriptor, "CLIENT_NAME", "MyClient");
 
     EXPECT_EQ(reply_to(context, ttype_reply("XTERM")), ttype_send_sequence());
-    EXPECT_EQ(protocol->variables.text(eMSDP_CLIENT_ID), "MyClient");
+    EXPECT_EQ(protocol->variables.text(eMSDP_CLIENT_NAME), "MyClient");
 
     EXPECT_EQ(reply_to(context, ttype_reply("MyClient")), "");
     EXPECT_EQ(protocol->last_ttype, "XTERM");
@@ -4490,7 +4682,7 @@ TEST(ProtocolSubnegotiation, AnsiAsTheFirstTerminalTypeAsksForNoOther)
     protocol->ttype_enabled = true;
 
     EXPECT_EQ(reply_to(context, ttype_reply("ANSI")), "");
-    EXPECT_EQ(protocol->variables.text(eMSDP_CLIENT_ID), "ANSI");
+    EXPECT_EQ(protocol->variables.text(eMSDP_CLIENT_NAME), "ANSI");
     EXPECT_EQ(protocol->last_ttype, "ANSI");
 
     EXPECT_EQ(reply_to(context, ttype_reply("VT100")), ttype_send_sequence())
@@ -4509,7 +4701,7 @@ TEST(ProtocolSubnegotiation, TerminalTypeKeepsTheFirst64PrintableBytes)
 
     EXPECT_EQ(reply_to(context, ttype_reply(terminal_type)), ttype_send_sequence());
 
-    EXPECT_EQ(protocol->variables.text(eMSDP_CLIENT_ID),
+    EXPECT_EQ(protocol->variables.text(eMSDP_CLIENT_NAME),
         "TinTin" + std::string(58, 'A'));
 }
 
@@ -4520,7 +4712,7 @@ TEST(ProtocolSubnegotiation, EmptyTerminalTypeBecomesAnEmptyClientName)
 
     EXPECT_EQ(reply_to(context, ttype_reply("")), ttype_send_sequence());
 
-    EXPECT_EQ(context.descriptor.pProtocol->variables.text(eMSDP_CLIENT_ID), "");
+    EXPECT_EQ(context.descriptor.pProtocol->variables.text(eMSDP_CLIENT_NAME), "");
     EXPECT_EQ(context.descriptor.pProtocol->last_ttype, "");
 }
 
@@ -4531,7 +4723,7 @@ TEST(ProtocolSubnegotiation, MudletTypeIsSplitIntoClientAndVersionAndItsVersionD
     reply_to(current_mudlet, ttype_reply("Mudlet 4.17.2"));
     protocol_t* current_protocol = current_mudlet.descriptor.pProtocol;
 
-    EXPECT_EQ(current_protocol->variables.text(eMSDP_CLIENT_ID), "Mudlet");
+    EXPECT_EQ(current_protocol->variables.text(eMSDP_CLIENT_NAME), "Mudlet");
     EXPECT_EQ(current_protocol->variables.text(eMSDP_CLIENT_VERSION), "4.17.2");
     EXPECT_EQ(current_protocol->last_ttype, "Mudlet 4.17.2");
     EXPECT_EQ(current_protocol->xterm_256_support, eYES);
@@ -4551,7 +4743,7 @@ TEST(ProtocolSubnegotiation, MudletTypeIsSplitIntoClientAndVersionAndItsVersionD
     reply_to(unversioned_mudlet, ttype_reply("Mudlet"));
     protocol_t* unversioned_protocol = unversioned_mudlet.descriptor.pProtocol;
 
-    EXPECT_EQ(unversioned_protocol->variables.text(eMSDP_CLIENT_ID), "Mudlet");
+    EXPECT_EQ(unversioned_protocol->variables.text(eMSDP_CLIENT_NAME), "Mudlet");
     EXPECT_EQ(unversioned_protocol->variables.text(eMSDP_CLIENT_VERSION), "Unknown");
     EXPECT_EQ(unversioned_protocol->xterm_256_support, eSOMETIMES);
 }
@@ -4562,7 +4754,7 @@ TEST(ProtocolSubnegotiation, DecafMudTypeIsSplitIntoClientAndVersionAndAlwaysHas
     versioned.descriptor.pProtocol->ttype_enabled = true;
     reply_to(versioned, ttype_reply("DecafMUD 0.9.0"));
 
-    EXPECT_EQ(versioned.descriptor.pProtocol->variables.text(eMSDP_CLIENT_ID), "DecafMUD");
+    EXPECT_EQ(versioned.descriptor.pProtocol->variables.text(eMSDP_CLIENT_NAME), "DecafMUD");
     EXPECT_EQ(versioned.descriptor.pProtocol->variables.text(eMSDP_CLIENT_VERSION), "0.9.0");
     EXPECT_EQ(versioned.descriptor.pProtocol->xterm_256_support, eYES);
     EXPECT_EQ(versioned.descriptor.pProtocol->variables.number(eMSDP_XTERM_256_COLORS), 1);
@@ -4571,7 +4763,7 @@ TEST(ProtocolSubnegotiation, DecafMudTypeIsSplitIntoClientAndVersionAndAlwaysHas
     unversioned.descriptor.pProtocol->ttype_enabled = true;
     reply_to(unversioned, ttype_reply("DecafMUD"));
 
-    EXPECT_EQ(unversioned.descriptor.pProtocol->variables.text(eMSDP_CLIENT_ID), "DecafMUD");
+    EXPECT_EQ(unversioned.descriptor.pProtocol->variables.text(eMSDP_CLIENT_NAME), "DecafMUD");
     EXPECT_EQ(unversioned.descriptor.pProtocol->variables.text(eMSDP_CLIENT_VERSION), "Unknown");
     EXPECT_EQ(unversioned.descriptor.pProtocol->xterm_256_support, eYES);
 }
@@ -4584,7 +4776,7 @@ TEST(ProtocolSubnegotiation, MttsBitsTurnOnAnsiUtf8And256ColoursAndLeaveTheClien
     all_bits_protocol->variables.stored_number(eMSDP_ANSI_COLORS) = 0;
     reply_to(all_bits, ttype_reply("MTTS 13"));
 
-    EXPECT_EQ(all_bits_protocol->variables.text(eMSDP_CLIENT_ID), "MTTS 13");
+    EXPECT_EQ(all_bits_protocol->variables.text(eMSDP_CLIENT_NAME), "MTTS 13");
     EXPECT_EQ(all_bits_protocol->variables.text(eMSDP_CLIENT_VERSION), "Unknown");
     EXPECT_EQ(all_bits_protocol->variables.number(eMSDP_ANSI_COLORS), 1);
     EXPECT_EQ(all_bits_protocol->variables.number(eMSDP_UTF_8), 1);
@@ -4782,7 +4974,7 @@ TEST(ProtocolMxp, VersionReplyRecordsTheClientAndAnnouncesTheMxpVersion)
     EXPECT_EQ(reply_to(context, mxp_version_reply("MXP=1.0 CLIENT=MUSHclient VERSION=4.94")),
         expected_mxp_announcement("1.0"));
 
-    EXPECT_EQ(protocol->variables.text(eMSDP_CLIENT_ID), "MUSHclient");
+    EXPECT_EQ(protocol->variables.text(eMSDP_CLIENT_NAME), "MUSHclient");
     EXPECT_EQ(protocol->variables.text(eMSDP_CLIENT_VERSION), "4.94");
     EXPECT_EQ(protocol->mxp_version, "1.0");
     EXPECT_EQ(protocol->xterm_256_support, eYES);
@@ -4825,7 +5017,7 @@ TEST(ProtocolMxp, VersionReplyWithoutAnMxpVersionAnnouncesNothing)
 
     EXPECT_EQ(reply_to(context, mxp_version_reply("CLIENT=zMUD VERSION=7.21")), "");
 
-    EXPECT_EQ(protocol->variables.text(eMSDP_CLIENT_ID), "zMUD");
+    EXPECT_EQ(protocol->variables.text(eMSDP_CLIENT_NAME), "zMUD");
     EXPECT_EQ(protocol->variables.text(eMSDP_CLIENT_VERSION), "7.21");
     EXPECT_EQ(protocol->mxp_version, "Unknown");
 }
@@ -4836,12 +5028,12 @@ TEST(ProtocolMxp, ValuesSkipAnOpeningQuoteAndEndAtTheFirstByteNotALetterDigitOrD
 
     EXPECT_EQ(reply_to(quoted, mxp_version_reply("MXP=\"1.0\" CLIENT=\"TinTin++\" VERSION=\"2.02\"")),
         expected_mxp_announcement("1.0"));
-    EXPECT_EQ(quoted.descriptor.pProtocol->variables.text(eMSDP_CLIENT_ID), "TinTin");
+    EXPECT_EQ(quoted.descriptor.pProtocol->variables.text(eMSDP_CLIENT_NAME), "TinTin");
     EXPECT_EQ(quoted.descriptor.pProtocol->variables.text(eMSDP_CLIENT_VERSION), "2.02");
 
     ProtocolDescriptor empty_value;
     reply_to(empty_value, mxp_version_reply("CLIENT= VERSION=\"\""));
-    EXPECT_EQ(empty_value.descriptor.pProtocol->variables.text(eMSDP_CLIENT_ID), "");
+    EXPECT_EQ(empty_value.descriptor.pProtocol->variables.text(eMSDP_CLIENT_NAME), "");
     EXPECT_EQ(empty_value.descriptor.pProtocol->variables.text(eMSDP_CLIENT_VERSION), "");
 }
 
@@ -4850,12 +5042,12 @@ TEST(ProtocolMxp, ValueOfSixtyCharactersIsIgnoredAndOneOfFiftyNineKept)
     ProtocolDescriptor longest_kept;
     const std::string fifty_nine(59, 'A');
     reply_to(longest_kept, mxp_version_reply("CLIENT=" + fifty_nine));
-    EXPECT_EQ(longest_kept.descriptor.pProtocol->variables.text(eMSDP_CLIENT_ID),
+    EXPECT_EQ(longest_kept.descriptor.pProtocol->variables.text(eMSDP_CLIENT_NAME),
         fifty_nine);
 
     ProtocolDescriptor too_long;
     reply_to(too_long, mxp_version_reply("CLIENT=" + std::string(60, 'A')));
-    EXPECT_EQ(too_long.descriptor.pProtocol->variables.text(eMSDP_CLIENT_ID), "Unknown");
+    EXPECT_EQ(too_long.descriptor.pProtocol->variables.text(eMSDP_CLIENT_NAME), "Unknown");
 }
 
 TEST(ProtocolMxp, TextAroundTheReplyIsPlayerInputAndEveryLaterSequenceRepeatsTheAnnouncement)
@@ -4884,7 +5076,7 @@ TEST(ProtocolMxp, ReplySplitAcrossReadsKeepsTheFirstPartAndPassesTheRestToThePla
 
     EXPECT_STREQ(output, "");
     EXPECT_EQ(context.read_output(), expected_mxp_announcement("1.0"));
-    EXPECT_EQ(context.descriptor.pProtocol->variables.text(eMSDP_CLIENT_ID), "CMUD");
+    EXPECT_EQ(context.descriptor.pProtocol->variables.text(eMSDP_CLIENT_NAME), "CMUD");
 
     feed_protocol_input(&context.descriptor, " VERSION=3.04>look", output);
 

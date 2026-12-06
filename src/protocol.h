@@ -194,7 +194,7 @@ enum variable_t {
     eMSDP_WEATHER,
 
     // The client and its features, set by the client over MSDP or found by client detection.
-    eMSDP_CLIENT_ID,
+    eMSDP_CLIENT_NAME,
     eMSDP_CLIENT_VERSION,
     eMSDP_PLUGIN_ID,
     eMSDP_ANSI_COLORS,
