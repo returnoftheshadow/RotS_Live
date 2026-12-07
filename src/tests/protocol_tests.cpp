@@ -4167,6 +4167,104 @@ TEST(ProtocolInput, IgnoresASubnegotiationWithNoDataAfterItsOption)
     EXPECT_FALSE(context.descriptor.pProtocol->in_subnegotiation);
 }
 
+// The log line ProtocolInput writes when a read or subnegotiation is too long for its buffer.
+constexpr std::string_view INPUT_OVERFLOW_LOG
+    = "ProtocolInput: Too much incoming data to store in the buffer.";
+
+// How many times wanted appears in text.
+std::size_t count_occurrences(const std::string& text, std::string_view wanted)
+{
+    std::size_t count = 0;
+    std::size_t found = text.find(wanted);
+    while (found != std::string::npos) {
+        ++count;
+        found = text.find(wanted, found + wanted.size());
+    }
+    return count;
+}
+
+// Feeds descriptor, over two reads, an MSDP subnegotiation with no IAC SE whose last byte is one
+// more than the subnegotiation buffer holds.
+void feed_oversized_subnegotiation(descriptor_data* descriptor, char* output)
+{
+    std::string first_read;
+    first_read.push_back(static_cast<char>(IAC));
+    first_read.push_back(static_cast<char>(SB));
+    first_read.push_back(static_cast<char>(TELOPT_MSDP));
+    first_read.append(MAX_PROTOCOL_BUFFER / 2, 'X');
+    const std::string second_read(MAX_PROTOCOL_BUFFER / 2, 'X');
+
+    feed_protocol_input(descriptor, first_read, output);
+    feed_protocol_input(descriptor, second_read, output);
+}
+
+TEST(ProtocolInput, ACarriageReturnNulLineEndCutsOffTheNextCommandInTheSameRead)
+{
+    descriptor_data descriptor = make_protocol_input_descriptor();
+    char output[MAX_INPUT_LENGTH] = { '\0' };
+    const std::string input("n\r\0s\r\0", 6);
+
+    feed_protocol_input(&descriptor, input, output);
+
+    EXPECT_EQ(std::string(output), "n\r");
+
+    ProtocolDestroy(descriptor.pProtocol);
+}
+
+TEST(ProtocolInput, ALoneNulCutsOffTheTextAfterIt)
+{
+    descriptor_data descriptor = make_protocol_input_descriptor();
+    char output[MAX_INPUT_LENGTH] = { '\0' };
+    const std::string input("lo\0ok", 5);
+
+    feed_protocol_input(&descriptor, input, output);
+
+    EXPECT_EQ(std::string(output), "lo");
+
+    ProtocolDestroy(descriptor.pProtocol);
+}
+
+TEST(ProtocolInput, EveryOversizedSubnegotiationIsLogged)
+{
+    ScopedDescriptorList descriptor_list_scope;
+    descriptor_data descriptor = make_protocol_input_descriptor();
+    char output[MAX_INPUT_LENGTH] = { '\0' };
+    std::string terminator;
+    terminator.push_back(static_cast<char>(IAC));
+    terminator.push_back(static_cast<char>(SE));
+
+    testing::internal::CaptureStderr();
+    feed_oversized_subnegotiation(&descriptor, output);
+    feed_protocol_input(&descriptor, terminator, output);
+    feed_oversized_subnegotiation(&descriptor, output);
+    const std::string logged = testing::internal::GetCapturedStderr();
+
+    EXPECT_EQ(count_occurrences(logged, INPUT_OVERFLOW_LOG), 2U) << logged;
+
+    ProtocolDestroy(descriptor.pProtocol);
+}
+
+TEST(ProtocolInput, TheRestOfAnAbandonedSubnegotiationReachesThePlayer)
+{
+    ScopedDescriptorList descriptor_list_scope;
+    descriptor_data descriptor = make_protocol_input_descriptor();
+    char output[MAX_INPUT_LENGTH] = { '\0' };
+    testing::internal::CaptureStderr();
+    feed_oversized_subnegotiation(&descriptor, output);
+    testing::internal::GetCapturedStderr();
+    std::string rest = "YYY";
+    rest.push_back(static_cast<char>(IAC));
+    rest.push_back(static_cast<char>(SE));
+    rest += "look";
+
+    output[0] = '\0';
+    feed_protocol_input(&descriptor, rest, output);
+
+    EXPECT_STREQ(output, "YYYlook");
+
+    ProtocolDestroy(descriptor.pProtocol);
+}
+
 TEST(ProtocolHandshake, ProtocolNegotiateOffersTerminalTypeOnce)
 {
     ProtocolDescriptor context;
@@ -4964,6 +5062,72 @@ TEST(ProtocolAtcp, SendAnswersInAtcpForm)
 
     EXPECT_EQ(reply_to(context, telnet_subnegotiation(TELOPT_ATCP, "@SEND HEALTH")),
         expected_atcp_pair("HEALTH", "87"));
+}
+
+// A connection that speaks ATCP and not MSDP, whose HEALTH is 87 and MANA 12.
+class AtcpDescriptor : public ProtocolDescriptor {
+public:
+    AtcpDescriptor()
+    {
+        descriptor.pProtocol->msdp_enabled = false;
+        descriptor.pProtocol->atcp_enabled = true;
+        MSDPSetNumber(&descriptor, eMSDP_HEALTH, 87);
+        MSDPSetNumber(&descriptor, eMSDP_MANA, 12);
+    }
+};
+
+TEST(ProtocolAtcp, SendWithTwoValuesSendsEachOnce)
+{
+    AtcpDescriptor context;
+
+    const std::string reply
+        = reply_to(context, telnet_subnegotiation(TELOPT_ATCP, "@SEND HEALTH MANA"));
+
+    EXPECT_EQ(reply, expected_atcp_pair("HEALTH", "87") + expected_atcp_pair("MANA", "12"));
+}
+
+TEST(ProtocolAtcp, AnAtWithNoNameKeepsTheNameBeforeIt)
+{
+    AtcpDescriptor context;
+
+    const std::string reply
+        = reply_to(context, telnet_subnegotiation(TELOPT_ATCP, "@SEND HEALTH@ MANA"));
+
+    EXPECT_EQ(reply, expected_atcp_pair("HEALTH", "87") + expected_atcp_pair("MANA", "12"));
+}
+
+TEST(ProtocolAtcp, AnAtWithNoNameAndNothingBeforeItDoesNothing)
+{
+    AtcpDescriptor context;
+
+    EXPECT_EQ(reply_to(context, telnet_subnegotiation(TELOPT_ATCP, "@ HEALTH")), "");
+}
+
+TEST(ProtocolMxp, VersionReplyIsActedOnWhileMxpIsOff)
+{
+    ProtocolDescriptor context;
+    protocol_t* protocol = context.descriptor.pProtocol;
+    ASSERT_FALSE(protocol->mxp_enabled);
+
+    EXPECT_EQ(reply_to(context, mxp_version_reply("MXP=1.0 CLIENT=Faked VERSION=9.9")),
+        expected_mxp_announcement("1.0"));
+
+    EXPECT_EQ(protocol->variables.text(eMSDP_CLIENT_NAME), "Faked");
+    EXPECT_EQ(protocol->variables.text(eMSDP_CLIENT_VERSION), "9.9");
+}
+
+TEST(ProtocolMxp, VersionReplyIsActedOnWhileMxpIsOn)
+{
+    ProtocolDescriptor context;
+    protocol_t* protocol = context.descriptor.pProtocol;
+    protocol->mxp_enabled = true;
+
+    EXPECT_EQ(reply_to(context, mxp_version_reply("MXP=1.0 CLIENT=CMUD VERSION=3.04")),
+        expected_mxp_announcement("1.0"));
+
+    EXPECT_EQ(protocol->variables.text(eMSDP_CLIENT_NAME), "CMUD");
+    EXPECT_EQ(protocol->variables.text(eMSDP_CLIENT_VERSION), "3.04");
+    EXPECT_EQ(protocol->mxp_version, "1.0");
 }
 
 TEST(ProtocolMxp, VersionReplyRecordsTheClientAndAnnouncesTheMxpVersion)
