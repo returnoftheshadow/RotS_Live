@@ -343,11 +343,6 @@ struct protocol_t {
     bool discarding_subnegotiation;
     bool input_overflow_logged; // Whether input too long for its buffer has been logged.
     bool negotiated; // Whether the client has answered TTYPE, so the other options were offered.
-    // Set when the TTYPE answer starts negotiation and cleared when the client answers NAWS. While
-    // it is set, MXPSendTag offers every option again, for clients such as MUSHclient that miss
-    // the first offers when they connect automatically.
-    bool renegotiate;
-    bool needs_mxp_version; // Whether to send <VERSION> when MXP comes on; set by renegotiation.
     // Set by a ProtocolOutput \t[X...] code whose MXP version the client lacks; it suppresses the
     // next MXP link or tag.
     bool mxp_blocked;
@@ -379,8 +374,8 @@ void ProtocolDestroy(protocol_t* protocol);
 // must not be null.
 void ProtocolNegotiate(const descriptor_t* descriptor);
 
-// Acts on the telnet negotiation, subnegotiations and MXP <VERSION> replies in data, and appends
-// the rest to out_text with a NUL. out_text must be NUL-terminated and have room for
+// Acts on the telnet negotiation and subnegotiations in data, and on MXP <VERSION> replies while
+// MXP is on, and appends the rest to out_text with a NUL. out_text must be NUL-terminated and have room for
 // MAX_PROTOCOL_BUFFER more characters and the NUL. A sequence split across reads is held for the
 // next call. NUL bytes outside subnegotiations are dropped. A read of more than
 // MAX_PROTOCOL_BUFFER bytes is ignored whole, its negotiation included, and bytes held from an
@@ -526,9 +521,7 @@ void MSDPSetArray(const descriptor_t* descriptor, variable_t variable, const cha
 bool MSDPIsValidVariable(variable_t variable);
 
 // Sends tag, such as "<VERSION>", on a secure MXP line when the client has MXP on. A tag of 1000
-// characters or more is a caller bug. When MXP is off and renegotiation is pending (see
-// protocol_t::renegotiate), it offers every option except TTYPE again and sends <VERSION> once
-// MXP comes on; tag itself is not sent. A null descriptor does nothing. tag must hold no NUL.
+// characters or more is a caller bug. A null descriptor does nothing. tag must hold no NUL.
 void MXPSendTag(const descriptor_t* descriptor, std::string_view tag);
 
 // MXPSendTag for a NUL-terminated tag; a null tag is a caller bug.

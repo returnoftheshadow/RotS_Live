@@ -646,7 +646,6 @@ TEST(MSDPProtocol, ProtocolCreateInitializesExpectedDefaults)
 
     EXPECT_FALSE(protocol->msdp_enabled);
     EXPECT_FALSE(protocol->negotiated);
-    EXPECT_FALSE(protocol->renegotiate);
     EXPECT_FALSE(protocol->ttype_enabled);
     EXPECT_FALSE(protocol->echo_enabled);
     EXPECT_FALSE(protocol->naws_enabled);
@@ -729,7 +728,6 @@ TEST(MSDPProtocol, TTypeNegotiationRequestsFullProtocolSet)
     std::string negotiation = context.read_output();
     EXPECT_STREQ(output, "");
     EXPECT_TRUE(context.descriptor.pProtocol->negotiated);
-    EXPECT_TRUE(context.descriptor.pProtocol->renegotiate);
     EXPECT_TRUE(context.descriptor.pProtocol->ttype_enabled);
     EXPECT_TRUE(context.descriptor.pProtocol->option_states[eNEGOTIATED_TTYPE]);
     EXPECT_EQ(negotiation,
@@ -4338,7 +4336,6 @@ TEST(ProtocolHandshake, TerminalTypeRefusalOffersEveryOtherProtocolWithoutAsking
     EXPECT_FALSE(protocol->ttype_enabled);
     EXPECT_FALSE(protocol->option_states[eNEGOTIATED_TTYPE]);
     EXPECT_TRUE(protocol->negotiated);
-    EXPECT_TRUE(protocol->renegotiate);
     EXPECT_TRUE(protocol->option_states[eNEGOTIATED_MCCP]) << "MCCP is recorded as offered unsent";
 
     EXPECT_EQ(reply_to(context, telnet_sequence(WONT, TELOPT_TTYPE)), "");
@@ -4380,20 +4377,16 @@ TEST(ProtocolHandshake, EchoIsAgreedWithdrawnAndRefused)
     EXPECT_EQ(reply_to(context, telnet_sequence(WONT, TELOPT_ECHO)), "");
 }
 
-TEST(ProtocolHandshake, WindowSizeIsAgreedWithdrawnAndRefusedAndEitherAnswerCancelsRenegotiation)
+TEST(ProtocolHandshake, WindowSizeIsAgreedWithdrawnAndRefused)
 {
     ProtocolDescriptor context;
     protocol_t* protocol = context.descriptor.pProtocol;
 
-    protocol->renegotiate = true;
     EXPECT_EQ(reply_to(context, telnet_sequence(WILL, TELOPT_NAWS)), telnet_sequence(DO, TELOPT_NAWS));
     EXPECT_TRUE(protocol->naws_enabled);
-    EXPECT_FALSE(protocol->renegotiate);
 
-    protocol->renegotiate = true;
     EXPECT_EQ(reply_to(context, telnet_sequence(WONT, TELOPT_NAWS)), telnet_sequence(DONT, TELOPT_NAWS));
     EXPECT_FALSE(protocol->naws_enabled);
-    EXPECT_FALSE(protocol->renegotiate);
 
     EXPECT_EQ(reply_to(context, telnet_sequence(DO, TELOPT_NAWS)), telnet_sequence(WONT, TELOPT_NAWS));
 }
@@ -5152,17 +5145,23 @@ TEST(ProtocolAtcp, AnAtWithNoNameAndNothingBeforeItDoesNothing)
     EXPECT_EQ(reply_to(context, telnet_subnegotiation(TELOPT_ATCP, "@ HEALTH")), "");
 }
 
-TEST(ProtocolMxp, VersionReplyIsActedOnWhileMxpIsOff)
+// Fix pin (#630): while MXP is off, an MXP version reply is typed text like any other. #630 made
+// it so; before it, the reply renamed the client and announced an MXP version.
+TEST(ProtocolMxp, VersionReplyIsPlayerTextWhileMxpIsOff)
 {
     ProtocolDescriptor context;
     protocol_t* protocol = context.descriptor.pProtocol;
     ASSERT_FALSE(protocol->mxp_enabled);
+    char output[MAX_INPUT_LENGTH] = { '\0' };
+    const std::string reply = mxp_version_reply("MXP=1.0 CLIENT=Faked VERSION=9.9");
 
-    EXPECT_EQ(reply_to(context, mxp_version_reply("MXP=1.0 CLIENT=Faked VERSION=9.9")),
-        expected_mxp_announcement("1.0"));
+    feed_protocol_input(&context.descriptor, reply, output);
 
-    EXPECT_EQ(protocol->variables.text(eMSDP_CLIENT_NAME), "Faked");
-    EXPECT_EQ(protocol->variables.text(eMSDP_CLIENT_VERSION), "9.9");
+    EXPECT_EQ(std::string(output), reply);
+    EXPECT_EQ(context.read_output(), "");
+    EXPECT_EQ(protocol->variables.text(eMSDP_CLIENT_NAME), "Unknown");
+    EXPECT_EQ(protocol->variables.text(eMSDP_CLIENT_VERSION), "Unknown");
+    EXPECT_EQ(protocol->mxp_version, "Unknown");
 }
 
 TEST(ProtocolMxp, VersionReplyIsActedOnWhileMxpIsOn)
@@ -5182,6 +5181,7 @@ TEST(ProtocolMxp, VersionReplyIsActedOnWhileMxpIsOn)
 TEST(ProtocolMxp, VersionReplyRecordsTheClientAndAnnouncesTheMxpVersion)
 {
     ProtocolDescriptor context;
+    context.descriptor.pProtocol->mxp_enabled = true;
     protocol_t* protocol = context.descriptor.pProtocol;
 
     EXPECT_EQ(reply_to(context, mxp_version_reply("MXP=1.0 CLIENT=MUSHclient VERSION=4.94")),
@@ -5214,6 +5214,7 @@ TEST(ProtocolMxp, VersionComparedAsTextDecides256ColoursForMushclientCmudAndAtla
 
     for (const MxpClientVersion& reply : replies) {
         ProtocolDescriptor context;
+        context.descriptor.pProtocol->mxp_enabled = true;
         reply_to(context, mxp_version_reply(reply.attributes));
 
         EXPECT_EQ(context.descriptor.pProtocol->xterm_256_support, reply.support) << reply.attributes;
@@ -5226,6 +5227,7 @@ TEST(ProtocolMxp, VersionComparedAsTextDecides256ColoursForMushclientCmudAndAtla
 TEST(ProtocolMxp, VersionReplyWithoutAnMxpVersionAnnouncesNothing)
 {
     ProtocolDescriptor context;
+    context.descriptor.pProtocol->mxp_enabled = true;
     protocol_t* protocol = context.descriptor.pProtocol;
 
     EXPECT_EQ(reply_to(context, mxp_version_reply("CLIENT=zMUD VERSION=7.21")), "");
@@ -5238,6 +5240,7 @@ TEST(ProtocolMxp, VersionReplyWithoutAnMxpVersionAnnouncesNothing)
 TEST(ProtocolMxp, ValuesSkipAnOpeningQuoteAndEndAtTheFirstByteNotALetterDigitOrDot)
 {
     ProtocolDescriptor quoted;
+    quoted.descriptor.pProtocol->mxp_enabled = true;
 
     EXPECT_EQ(reply_to(quoted, mxp_version_reply("MXP=\"1.0\" CLIENT=\"TinTin++\" VERSION=\"2.02\"")),
         expected_mxp_announcement("1.0"));
@@ -5245,6 +5248,7 @@ TEST(ProtocolMxp, ValuesSkipAnOpeningQuoteAndEndAtTheFirstByteNotALetterDigitOrD
     EXPECT_EQ(quoted.descriptor.pProtocol->variables.text(eMSDP_CLIENT_VERSION), "2.02");
 
     ProtocolDescriptor empty_value;
+    empty_value.descriptor.pProtocol->mxp_enabled = true;
     reply_to(empty_value, mxp_version_reply("CLIENT= VERSION=\"\""));
     EXPECT_EQ(empty_value.descriptor.pProtocol->variables.text(eMSDP_CLIENT_NAME), "");
     EXPECT_EQ(empty_value.descriptor.pProtocol->variables.text(eMSDP_CLIENT_VERSION), "");
@@ -5253,12 +5257,14 @@ TEST(ProtocolMxp, ValuesSkipAnOpeningQuoteAndEndAtTheFirstByteNotALetterDigitOrD
 TEST(ProtocolMxp, ValueOfSixtyCharactersIsIgnoredAndOneOfFiftyNineKept)
 {
     ProtocolDescriptor longest_kept;
+    longest_kept.descriptor.pProtocol->mxp_enabled = true;
     const std::string fifty_nine(59, 'A');
     reply_to(longest_kept, mxp_version_reply("CLIENT=" + fifty_nine));
     EXPECT_EQ(longest_kept.descriptor.pProtocol->variables.text(eMSDP_CLIENT_NAME),
         fifty_nine);
 
     ProtocolDescriptor too_long;
+    too_long.descriptor.pProtocol->mxp_enabled = true;
     reply_to(too_long, mxp_version_reply("CLIENT=" + std::string(60, 'A')));
     EXPECT_EQ(too_long.descriptor.pProtocol->variables.text(eMSDP_CLIENT_NAME), "Unknown");
 }
@@ -5266,6 +5272,7 @@ TEST(ProtocolMxp, ValueOfSixtyCharactersIsIgnoredAndOneOfFiftyNineKept)
 TEST(ProtocolMxp, TextAroundTheReplyIsPlayerInputAndEveryLaterSequenceRepeatsTheAnnouncement)
 {
     ProtocolDescriptor context;
+    context.descriptor.pProtocol->mxp_enabled = true;
     char output[MAX_INPUT_LENGTH] = { '\0' };
 
     feed_protocol_input(&context.descriptor, "say " + mxp_version_reply("MXP=1.0") + "hello", output);
@@ -5283,6 +5290,7 @@ TEST(ProtocolMxp, TextAroundTheReplyIsPlayerInputAndEveryLaterSequenceRepeatsThe
 TEST(ProtocolMxp, ReplySplitAcrossReadsKeepsTheFirstPartAndPassesTheRestToThePlayer)
 {
     ProtocolDescriptor context;
+    context.descriptor.pProtocol->mxp_enabled = true;
     char output[MAX_INPUT_LENGTH] = { '\0' };
 
     feed_protocol_input(&context.descriptor, "\033[1z<VERSION MXP=1.0 CLIENT=CMUD", output);
@@ -5300,6 +5308,7 @@ TEST(ProtocolMxp, ReplySplitAcrossReadsKeepsTheFirstPartAndPassesTheRestToThePla
 TEST(ProtocolMxp, ReplyLongerThanAThousandBytesSwallowsTheNextByteAndPassesTheRest)
 {
     ProtocolDescriptor context;
+    context.descriptor.pProtocol->mxp_enabled = true;
     char output[MAX_INPUT_LENGTH] = { '\0' };
 
     feed_protocol_input(&context.descriptor, "\033[1z" + std::string(1000, 'A') + "BC>", output);
@@ -5329,51 +5338,24 @@ TEST(ProtocolMxp, SendTagWrapsTagsUnderAThousandBytesInSecureLineEscapes)
     EXPECT_EQ(context.read_output(), "");
 }
 
-TEST(ProtocolMxp, SendTagWithoutMxpSendsNothingUnlessRenegotiationIsPending)
+TEST(ProtocolMxp, SendTagWithoutMxpSendsNothingEvenAfterNegotiation)
 {
     ProtocolDescriptor context;
+    reply_to(context, telnet_sequence(WILL, TELOPT_TTYPE));
 
     MXPSendTag(&context.descriptor, "<VERSION>");
 
     EXPECT_EQ(context.read_output(), "");
-    EXPECT_FALSE(context.descriptor.pProtocol->needs_mxp_version);
+    EXPECT_FALSE(context.descriptor.pProtocol->echo_enabled);
 }
 
-TEST(ProtocolMxp, SendTagWhileRenegotiationIsPendingOffersEverythingAgainIncludingEchoAndSga)
-{
-    ProtocolDescriptor context;
-    protocol_t* protocol = context.descriptor.pProtocol;
-    reply_to(context, telnet_sequence(WILL, TELOPT_TTYPE));
-    ASSERT_TRUE(protocol->renegotiate);
-
-    MXPSendTag(&context.descriptor, "<VERSION>");
-
-    EXPECT_EQ(context.read_output(),
-        telnet_sequence(WILL, TELOPT_ECHO) + telnet_sequence(DO, TELOPT_NAWS)
-            + telnet_sequence(DO, TELOPT_CHARSET) + telnet_sequence(WILL, TELOPT_MSDP)
-            + telnet_sequence(WILL, TELOPT_MSSP) + telnet_sequence(DO, TELOPT_ATCP)
-            + telnet_sequence(WILL, TELOPT_MSP) + telnet_sequence(DO, TELOPT_MXP)
-            + telnet_sequence(WILL, TELOPT_MXP) + telnet_sequence(WILL, TELOPT_EOR)
-            + telnet_sequence(WILL, TELOPT_SGA) + ttype_send_sequence());
-    EXPECT_FALSE(protocol->renegotiate);
-    EXPECT_TRUE(protocol->needs_mxp_version);
-    EXPECT_TRUE(protocol->option_states[eNEGOTIATED_ECHO]);
-    EXPECT_FALSE(protocol->echo_enabled);
-    EXPECT_TRUE(protocol->option_states[eNEGOTIATED_SGA]);
-
-    MXPSendTag(&context.descriptor, "<VERSION>");
-    EXPECT_EQ(context.read_output(), "") << "renegotiation happens once";
-}
-
-TEST(ProtocolMxp, MxpAgreedAfterRenegotiationAsksTheClientForItsVersion)
+TEST(ProtocolMxp, MxpAgreedAfterNegotiationOnlyStartsTheSecureLine)
 {
     ProtocolDescriptor context;
     reply_to(context, telnet_sequence(WILL, TELOPT_TTYPE));
     MXPSendTag(&context.descriptor, "<VERSION>");
-    context.read_output();
 
-    EXPECT_EQ(reply_to(context, telnet_sequence(WILL, TELOPT_MXP)),
-        expected_mxp_start() + expected_mxp_tag("<VERSION>"));
+    EXPECT_EQ(reply_to(context, telnet_sequence(WILL, TELOPT_MXP)), expected_mxp_start());
     EXPECT_TRUE(context.descriptor.pProtocol->mxp_enabled);
 }
 
@@ -5688,8 +5670,7 @@ TEST(ProtocolLayout, ProtocolHasNoPaddingBetweenFields)
         + sizeof(protocol_t::room_sight_sent)
         + sizeof(protocol_t::option_states) + sizeof(protocol_t::in_subnegotiation)
         + sizeof(protocol_t::discarding_subnegotiation) + sizeof(protocol_t::input_overflow_logged)
-        + sizeof(protocol_t::negotiated) + sizeof(protocol_t::renegotiate)
-        + sizeof(protocol_t::needs_mxp_version) + sizeof(protocol_t::mxp_blocked)
+        + sizeof(protocol_t::negotiated) + sizeof(protocol_t::mxp_blocked)
         + sizeof(protocol_t::pending_input) + sizeof(protocol_t::subnegotiation_input)
         + sizeof(protocol_t::ttype_enabled) + sizeof(protocol_t::echo_enabled) + sizeof(protocol_t::naws_enabled)
         + sizeof(protocol_t::charset_enabled) + sizeof(protocol_t::msdp_enabled) + sizeof(protocol_t::mssp_enabled)

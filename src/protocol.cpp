@@ -522,8 +522,6 @@ protocol_t* ProtocolCreate()
     protocol->discarding_subnegotiation = false;
     protocol->input_overflow_logged = false;
     protocol->negotiated = false;
-    protocol->renegotiate = false;
-    protocol->needs_mxp_version = false;
     protocol->mxp_blocked = false;
     protocol->pending_input_length = 0;
     protocol->pending_input.fill('\0');
@@ -975,7 +973,7 @@ static input_step read_input_byte(input_scan& scan)
     if (is_escape_in_last_three_bytes(scan)) {
         return read_escape_near_end(scan);
     }
-    if (is_mxp_line_tag_at(scan.data, scan.position, scan.size)) {
+    if (scan.protocol->mxp_enabled && is_mxp_line_tag_at(scan.data, scan.position, scan.size)) {
         return read_mxp_line_tag(scan);
     }
     if (scan.data[scan.position] == TELNET_IAC) {
@@ -2055,26 +2053,11 @@ void MXPSendTag(const descriptor_t* descriptor, std::string_view tag)
     }
 
     protocol_t* protocol = protocol_of(descriptor);
-    if (protocol != nullptr) {
-        if (protocol->variables.number(eMSDP_MXP) != 0) {
-            char tag_text[MXP_BUFFER_SIZE];
-            std::snprintf(tag_text, sizeof(tag_text), "\033[1z%.*s\033[7z\r\n",
-                printf_precision(tag), tag.data());
-            send_to_client(descriptor, tag_text);
-        } else if (protocol->renegotiate) {
-            // A client that connects automatically, such as MUSHclient, can miss the first
-            // offers, so make them again now that the character has connected, except TTYPE.
-            for (int option_index = eNEGOTIATED_TTYPE + 1; option_index < eNEGOTIATED_MAX;
-                ++option_index) {
-                protocol->option_states[option_index] = false;
-                confirm_negotiation(
-                    descriptor, static_cast<negotiated_t>(option_index), true, true);
-            }
-
-            protocol->renegotiate = false;
-            protocol->needs_mxp_version = true;
-            negotiate(descriptor);
-        }
+    if (protocol != nullptr && protocol->variables.number(eMSDP_MXP) != 0) {
+        char tag_text[MXP_BUFFER_SIZE];
+        std::snprintf(tag_text, sizeof(tag_text), "\033[1z%.*s\033[7z\r\n",
+            printf_precision(tag), tag.data());
+        send_to_client(descriptor, tag_text);
     }
 }
 
@@ -2251,15 +2234,13 @@ static option_answer answer_plain_option(const descriptor_t* descriptor, char co
     return answer;
 }
 
-// Offers the other options the first time the client answers TTYPE, and marks the connection
-// for renegotiation, which a NAWS answer cancels.
+// Offers the other options the first time the client answers TTYPE.
 static void start_negotiation_once(const descriptor_t* descriptor)
 {
     protocol_t* protocol = descriptor->pProtocol;
     if (!protocol->negotiated) {
         protocol->negotiated = true;
         negotiate(descriptor);
-        protocol->renegotiate = true;
     }
 }
 
@@ -2282,13 +2263,8 @@ static void answer_ttype(const descriptor_t* descriptor, char command, char opti
 // Answers command for NAWS, which the client performs.
 static void answer_naws(const descriptor_t* descriptor, char command, char option)
 {
-    protocol_t* protocol = descriptor->pProtocol;
-    const option_answer answer = answer_plain_option(descriptor, command, option,
-        option_side::client, eNEGOTIATED_NAWS, protocol->naws_enabled);
-    if (answer == option_answer::accept || answer == option_answer::decline) {
-        // The client answers negotiation, so it needs no renegotiation.
-        protocol->renegotiate = false;
-    }
+    answer_plain_option(descriptor, command, option, option_side::client, eNEGOTIATED_NAWS,
+        descriptor->pProtocol->naws_enabled);
 }
 
 // Answers command for CHARSET, which the client performs, offering ISO-8859-1 on the first
@@ -2337,8 +2313,7 @@ static void answer_atcp(const descriptor_t* descriptor, char command, char optio
         descriptor->pProtocol->atcp_enabled);
 }
 
-// Turns MXP on: tells the client, locks secure mode and asks for the client's MXP version when
-// renegotiation wants it.
+// Turns MXP on: tells the client and locks secure mode.
 static void start_mxp(const descriptor_t* descriptor)
 {
     protocol_t* protocol = descriptor->pProtocol;
@@ -2350,10 +2325,6 @@ static void start_mxp(const descriptor_t* descriptor)
     send_to_client(descriptor, "\033[7z");
     protocol->mxp_enabled = true;
     protocol->variables.stored_number(eMSDP_MXP) = 1;
-
-    if (protocol->needs_mxp_version) {
-        MXPSendTag(descriptor, "<VERSION>");
-    }
 }
 
 // Answers command for MXP, which either side may perform: WILL answers the server's DO MXP
