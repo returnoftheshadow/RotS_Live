@@ -284,10 +284,28 @@ static constexpr std::size_t all_variable_names_length()
     return length;
 }
 
-// The longest name a variable list is sent under.
-constexpr std::size_t LONGEST_VARIABLE_LIST_NAME_LENGTH = sizeof("CONFIGURABLE_VARIABLES") - 1;
+// The names of the variable lists send_msdp_list answers.
+constexpr std::string_view SENDABLE_VARIABLES_LIST = "SENDABLE_VARIABLES";
+constexpr std::string_view REPORTABLE_VARIABLES_LIST = "REPORTABLE_VARIABLES";
+constexpr std::string_view REPORTED_VARIABLES_LIST = "REPORTED_VARIABLES";
+constexpr std::string_view CONFIGURABLE_VARIABLES_LIST = "CONFIGURABLE_VARIABLES";
+constexpr std::string_view GUI_VARIABLES_LIST = "GUI_VARIABLES";
+constexpr std::array<std::string_view, 5> VARIABLE_LIST_NAMES = { SENDABLE_VARIABLES_LIST,
+    REPORTABLE_VARIABLES_LIST, REPORTED_VARIABLES_LIST, CONFIGURABLE_VARIABLES_LIST,
+    GUI_VARIABLES_LIST };
 
-static_assert(LONGEST_VARIABLE_LIST_NAME_LENGTH + all_variable_names_length() + MSDP_FRAMING_LENGTH
+// The length of the longest name in VARIABLE_LIST_NAMES.
+static constexpr std::size_t longest_variable_list_name_length()
+{
+    std::size_t longest = 0;
+    for (const std::string_view list_name : VARIABLE_LIST_NAMES) {
+        longest = std::max(longest, list_name.size());
+    }
+    return longest;
+}
+
+static_assert(longest_variable_list_name_length() + all_variable_names_length()
+            + MSDP_FRAMING_LENGTH
         < static_cast<std::size_t>(MAX_VARIABLE_LENGTH),
     "send_variable_list's variable lists are too long for MSDPSendList's MAX_VARIABLE_LENGTH.");
 
@@ -450,7 +468,7 @@ static void parse_msdp(const descriptor_t* descriptor, std::string_view payload)
 static void execute_msdp_pair(
     const descriptor_t* descriptor, std::string_view name, std::string_view value);
 
-static void parse_atcp(const descriptor_t* descriptor, const char* data);
+static void parse_atcp(const descriptor_t* descriptor, std::string_view payload);
 
 static void send_mssp(const descriptor_t* descriptor);
 
@@ -2050,7 +2068,7 @@ void MXPSendTag(const descriptor_t* descriptor, std::string_view tag)
         return;
     }
 
-    protocol_t* protocol = protocol_of(descriptor);
+    const protocol_t* protocol = protocol_of(descriptor);
     if (protocol != nullptr && protocol->variables.number(eMSDP_MXP) != 0) {
         char tag_text[MXP_BUFFER_SIZE];
         std::snprintf(tag_text, sizeof(tag_text), "\033[1z%.*s\033[7z\r\n",
@@ -2659,7 +2677,8 @@ static void perform_subnegotiation(
     case static_cast<char>(TELOPT_ATCP):
         // A client with MSDP on speaks MSDP only.
         if (protocol->atcp_enabled && !protocol->msdp_enabled) {
-            parse_atcp(descriptor, data);
+            const std::string_view payload(data, static_cast<std::size_t>(size));
+            parse_atcp(descriptor, payload);
         }
         break;
 
@@ -2822,10 +2841,10 @@ static void parse_msdp(const descriptor_t* descriptor, std::string_view payload)
 // Whether list_name asks for the list of variables a client can SEND or REPORT.
 static bool names_sendable_variables(std::string_view list_name)
 {
-    if (ascii::equals_ignoring_case(list_name, "SENDABLE_VARIABLES")) {
+    if (ascii::equals_ignoring_case(list_name, SENDABLE_VARIABLES_LIST)) {
         return true;
     }
-    return ascii::equals_ignoring_case(list_name, "REPORTABLE_VARIABLES");
+    return ascii::equals_ignoring_case(list_name, REPORTABLE_VARIABLES_LIST);
 }
 
 // Whether no two variable names in VARIABLE_NAME_TABLE are equal, ignoring case.
@@ -2976,15 +2995,15 @@ static void send_msdp_list(const descriptor_t* descriptor, std::string_view list
         send_variable_list(descriptor, list_name, [](int variable_index) -> bool {
             return !VARIABLE_NAME_TABLE[variable_index].gui;
         });
-    } else if (ascii::equals_ignoring_case(list_name, "REPORTED_VARIABLES")) {
+    } else if (ascii::equals_ignoring_case(list_name, REPORTED_VARIABLES_LIST)) {
         send_variable_list(descriptor, list_name, [protocol](int variable_index) -> bool {
             return protocol->variables.is_reported(static_cast<variable_t>(variable_index));
         });
-    } else if (ascii::equals_ignoring_case(list_name, "CONFIGURABLE_VARIABLES")) {
-        send_variable_list(descriptor, "CONFIGURABLE_VARIABLES", [](int variable_index) -> bool {
+    } else if (ascii::equals_ignoring_case(list_name, CONFIGURABLE_VARIABLES_LIST)) {
+        send_variable_list(descriptor, CONFIGURABLE_VARIABLES_LIST, [](int variable_index) -> bool {
             return VARIABLE_NAME_TABLE[variable_index].configurable;
         });
-    } else if (ascii::equals_ignoring_case(list_name, "GUI_VARIABLES")) {
+    } else if (ascii::equals_ignoring_case(list_name, GUI_VARIABLES_LIST)) {
         send_variable_list(descriptor, list_name, [](int variable_index) -> bool {
             return VARIABLE_NAME_TABLE[variable_index].gui;
         });
@@ -3090,7 +3109,7 @@ static void execute_msdp_pair(
     }
 }
 
-// text cut to MAX_MSDP_SIZE characters, the longest ATCP name or value read.
+// text cut to MAX_MSDP_SIZE characters.
 static std::string_view limit_to_msdp_size(std::string_view text)
 {
     constexpr std::size_t longest_part = MAX_MSDP_SIZE;
@@ -3123,11 +3142,9 @@ static void execute_atcp_command(const descriptor_t* descriptor, std::string_vie
 }
 
 // Carries out each command in an ATCP payload: '@' starts a command, which runs to the next '@'
-// or the payload's end. Text before the first '@' does nothing. The payload ends at its first
-// NUL.
-static void parse_atcp(const descriptor_t* descriptor, const char* data)
+// or the payload's end. Text before the first '@' does nothing.
+static void parse_atcp(const descriptor_t* descriptor, std::string_view payload)
 {
-    const std::string_view payload(data);
     std::size_t command_start = payload.find('@');
     while (command_start != std::string_view::npos) {
         const std::size_t text_start = command_start + 1;

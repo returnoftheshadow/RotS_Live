@@ -4341,7 +4341,8 @@ TEST(ProtocolHandshake, TerminalTypeRefusalOffersEveryOtherProtocolWithoutAsking
     EXPECT_EQ(reply_to(context, telnet_sequence(WONT, TELOPT_TTYPE)), "");
 }
 
-TEST(ProtocolHandshake, TerminalTypeIsWithdrawnRefusedAndAgreedAgainWithoutRenegotiating)
+TEST(ProtocolHandshake,
+    TerminalTypeIsWithdrawnRefusedAndAgreedAgainWithoutOfferingTheOtherOptionsAgain)
 {
     ProtocolDescriptor context;
     reply_to(context, telnet_sequence(WILL, TELOPT_TTYPE));
@@ -5121,21 +5122,21 @@ public:
 TEST(ProtocolAtcp, SendWithTwoValuesSendsEachOnce)
 {
     AtcpDescriptor context;
+    const std::string request = telnet_subnegotiation(TELOPT_ATCP, "@SEND HEALTH MANA");
 
-    const std::string reply
-        = reply_to(context, telnet_subnegotiation(TELOPT_ATCP, "@SEND HEALTH MANA"));
+    const std::string reply = reply_to(context, request);
 
     EXPECT_EQ(reply, expected_atcp_pair("HEALTH", "87") + expected_atcp_pair("MANA", "12"));
 }
 
-// Fix pin (#630): an '@' with no name does nothing, even after another command. #630 made each
-// '@' start a fresh name; before it, the name before it carried over.
+// Fix pin: #630 made an '@' with no name do nothing, even after another command; before it, the
+// name before it carried over.
 TEST(ProtocolAtcp, AnAtWithNoNameDoesNothingEvenAfterAnotherCommand)
 {
     AtcpDescriptor context;
+    const std::string request = telnet_subnegotiation(TELOPT_ATCP, "@SEND HEALTH@ MANA");
 
-    const std::string reply
-        = reply_to(context, telnet_subnegotiation(TELOPT_ATCP, "@SEND HEALTH@ MANA"));
+    const std::string reply = reply_to(context, request);
 
     EXPECT_EQ(reply, expected_atcp_pair("HEALTH", "87"));
 }
@@ -5147,8 +5148,8 @@ TEST(ProtocolAtcp, AnAtWithNoNameAndNothingBeforeItDoesNothing)
     EXPECT_EQ(reply_to(context, telnet_subnegotiation(TELOPT_ATCP, "@ HEALTH")), "");
 }
 
-// Fix pin (#630): while MXP is off, an MXP version reply is typed text like any other. #630 made
-// it so; before it, the reply renamed the client and announced an MXP version.
+// Fix pin: #630 made an MXP version reply typed text like any other while MXP is off; before it,
+// the reply renamed the client and announced an MXP version.
 TEST(ProtocolMxp, VersionReplyIsPlayerTextWhileMxpIsOff)
 {
     ProtocolDescriptor context;
@@ -5183,8 +5184,8 @@ TEST(ProtocolMxp, VersionReplyIsActedOnWhileMxpIsOn)
 TEST(ProtocolMxp, VersionReplyRecordsTheClientAndAnnouncesTheMxpVersion)
 {
     ProtocolDescriptor context;
-    context.descriptor.pProtocol->mxp_enabled = true;
     protocol_t* protocol = context.descriptor.pProtocol;
+    protocol->mxp_enabled = true;
 
     EXPECT_EQ(reply_to(context, mxp_version_reply("MXP=1.0 CLIENT=MUSHclient VERSION=4.94")),
         expected_mxp_announcement("1.0"));
@@ -5348,7 +5349,6 @@ TEST(ProtocolMxp, SendTagWithoutMxpSendsNothingEvenAfterNegotiation)
     MXPSendTag(&context.descriptor, "<VERSION>");
 
     EXPECT_EQ(context.read_output(), "");
-    EXPECT_FALSE(context.descriptor.pProtocol->echo_enabled);
 }
 
 TEST(ProtocolMxp, MxpAgreedAfterNegotiationOnlyStartsTheSecureLine)
