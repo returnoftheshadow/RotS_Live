@@ -477,6 +477,11 @@ void ProtocolClearLoggedCallerBugs();
 // the next update sends the reported values again without the client reporting them again.
 void MSDPUpdate(const descriptor_t* descriptor);
 
+// Whether an update can send descriptor's character's values: the client has agreed to MSDP or
+// ATCP, and the character is in the game in a mode other than 'off'. msdp_update (comm.cpp)
+// computes the values only then. A null descriptor, or one without protocol state, cannot.
+bool MSDPCanSendCharacterValues(const descriptor_t* descriptor);
+
 // MSDPUpdate for one variable; an invalid variable is a caller bug. Call it after setting a
 // variable to send it now rather than on the next update.
 void MSDPFlush(const descriptor_t* descriptor, variable_t variable);

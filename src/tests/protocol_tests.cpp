@@ -2735,7 +2735,8 @@ TEST(MSDPProtocol, MsdpUpdateGivesEachPlayerOnlyTheirOwnGroup)
 {
     ScopedDescriptorList descriptor_list_scope;
     ScopedMSDPTestRoom room_scope;
-    // Neither player has MSDP turned on, so the update stores each value without sending it.
+    // Both clients agreed to MSDP but report nothing, so the update stores each value without
+    // sending it.
     MsdpSetterDescriptor grouped_context;
     MsdpSetterDescriptor ungrouped_context;
     char_data grouped_player {};
@@ -2755,6 +2756,9 @@ TEST(MSDPProtocol, MsdpUpdateGivesEachPlayerOnlyTheirOwnGroup)
     ungrouped_context.descriptor.character = &ungrouped_player;
     grouped_context.descriptor.next = &ungrouped_context.descriptor;
     descriptor_list = &grouped_context.descriptor;
+    // Stand in for each client's DO MSDP.
+    grouped_context.descriptor.pProtocol->msdp_enabled = true;
+    ungrouped_context.descriptor.pProtocol->msdp_enabled = true;
 
     msdp_update();
 
@@ -3002,6 +3006,55 @@ TEST(MSDPProtocol, AFreshLoginInAlwaysModeSendsEachRoomVariableOnceExitsFirst)
     }
     EXPECT_EQ(count_msdp_frames(output, "CHARACTER_NAME"), 1);
     EXPECT_LT(output.find(msdp_frame_start("ROOM_EXITS")), output.find(msdp_frame_start("ROOM")));
+}
+
+TEST(MSDPProtocol, NoValuesAreComputedUntilTheClientAgreesToMsdp)
+{
+    ScopedDescriptorList descriptor_list_scope;
+    ScopedMSDPTestRoom room_scope;
+    ProtocolDescriptor context(msdp_agreement::none);
+    initialize_msdp_player(&context.character, "Aragorn");
+    context.character.desc = &context.descriptor;
+    context.descriptor.connected = CON_PLYNG;
+    descriptor_list = &context.descriptor;
+
+    msdp_update();
+
+    const msdp_variables_t& variables = context.descriptor.pProtocol->variables;
+    EXPECT_EQ(variables.text(eMSDP_CHARACTER_NAME), "");
+    EXPECT_EQ(variables.number(eMSDP_HEALTH), 0);
+
+    char player_input[MAX_INPUT_LENGTH] = { '\0' };
+    feed_protocol_input(&context.descriptor, telnet_sequence(DO, TELOPT_MSDP), player_input);
+    feed_msdp_command(&context.descriptor, "REPORT", "HEALTH");
+    context.read_output();
+    msdp_update();
+
+    EXPECT_EQ(variables.text(eMSDP_CHARACTER_NAME), "Aragorn");
+    EXPECT_EQ(context.read_output(), expected_msdp_pair("HEALTH", "125"));
+}
+
+TEST(MSDPProtocol, NoValuesAreComputedInOffModeAndChoosingStandardSendsTheReportedOnes)
+{
+    ScopedDescriptorList descriptor_list_scope;
+    ScopedMSDPTestRoom room_scope;
+    ProtocolDescriptor context;
+    initialize_msdp_player(&context.character, "Aragorn");
+    set_msdp_mode(context.character, msdp_mode::off);
+    context.character.desc = &context.descriptor;
+    context.descriptor.connected = CON_PLYNG;
+    descriptor_list = &context.descriptor;
+    feed_msdp_command(&context.descriptor, "REPORT", "HEALTH");
+
+    msdp_update();
+
+    EXPECT_EQ(context.descriptor.pProtocol->variables.number(eMSDP_HEALTH), 0);
+    EXPECT_EQ(context.read_output(), "");
+
+    set_msdp_mode(context.character, msdp_mode::standard);
+    msdp_update();
+
+    EXPECT_EQ(context.read_output(), expected_msdp_pair("HEALTH", "125"));
 }
 
 TEST(MSDPProtocol, ACharacterEnteringAfterAnotherOnOneConnectionIsSentOnlyItsOwnValues)

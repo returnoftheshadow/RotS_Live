@@ -827,6 +827,15 @@ void msdp_update()
             continue;
         }
 
+        // Values no update can send are not computed. The pulse that finds them sendable again
+        // computes them afresh, and its update sends what is due: a snapshot in 'always' mode, or
+        // the reported values that changed, or that MSDP turning on marked dirty.
+        if (!MSDPCanSendCharacterValues(desc)) {
+            MSDPNoteInGamePulse(desc);
+            MSDPUpdate(desc);
+            continue;
+        }
+
         MSDPSetString(desc, eMSDP_CHARACTER_NAME, GET_NAME(desc->character));
         if (local_now != nullptr) {
             MSDPSetString(desc, eMSDP_SERVER_TIME, server_time.data());

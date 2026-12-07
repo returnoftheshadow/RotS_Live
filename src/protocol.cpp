@@ -1728,6 +1728,19 @@ constexpr char NOTHING_REPORTED_HINT[]
     = "Your MUD client supports MSDP but has not asked for any data. If its gauges or map stay "
       "empty, type 'set msdp always'; 'set msdp off' stops this message.\r\n";
 
+bool MSDPCanSendCharacterValues(const descriptor_t* descriptor)
+{
+    const protocol_t* protocol = protocol_of(descriptor);
+    if (protocol == nullptr || !is_in_game(descriptor)) {
+        return false;
+    }
+
+    if (!protocol->msdp_enabled && !protocol->atcp_enabled) {
+        return false;
+    }
+    return msdp_mode_of(*descriptor->character) != msdp_mode::off;
+}
+
 void MSDPNoteGameEntry(const descriptor_t* descriptor)
 {
     protocol_t* protocol = protocol_of(descriptor);
