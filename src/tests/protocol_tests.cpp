@@ -5128,14 +5128,16 @@ TEST(ProtocolAtcp, SendWithTwoValuesSendsEachOnce)
     EXPECT_EQ(reply, expected_atcp_pair("HEALTH", "87") + expected_atcp_pair("MANA", "12"));
 }
 
-TEST(ProtocolAtcp, AnAtWithNoNameKeepsTheNameBeforeIt)
+// Fix pin (#630): an '@' with no name does nothing, even after another command. #630 made each
+// '@' start a fresh name; before it, the name before it carried over.
+TEST(ProtocolAtcp, AnAtWithNoNameDoesNothingEvenAfterAnotherCommand)
 {
     AtcpDescriptor context;
 
     const std::string reply
         = reply_to(context, telnet_subnegotiation(TELOPT_ATCP, "@SEND HEALTH@ MANA"));
 
-    EXPECT_EQ(reply, expected_atcp_pair("HEALTH", "87") + expected_atcp_pair("MANA", "12"));
+    EXPECT_EQ(reply, expected_atcp_pair("HEALTH", "87"));
 }
 
 TEST(ProtocolAtcp, AnAtWithNoNameAndNothingBeforeItDoesNothing)

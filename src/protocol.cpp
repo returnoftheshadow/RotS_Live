@@ -55,12 +55,6 @@ constexpr int RGB_COLOUR_CODE_LENGTH = 4;
 constexpr unsigned char FIRST_PRINTABLE_ASCII = 0x20;
 constexpr unsigned char LAST_PRINTABLE_ASCII = 0x7e;
 
-// An ATCP pair has two parts, the variable and the value, indexed by MSDP_VAR - 1 and
-// MSDP_VAL - 1.
-constexpr int MSDP_PAIR_PARTS = 2;
-static_assert(MSDP_VAR - 1 < MSDP_PAIR_PARTS && MSDP_VAL - 1 < MSDP_PAIR_PARTS,
-    "An ATCP pair part's index is outside the parsed pair.");
-
 #include "comm.h"
 
 // Writes bytes to descriptor's socket, which must not be null, and raises a positive write_oob to
@@ -3092,40 +3086,54 @@ static void execute_msdp_pair(
     }
 }
 
-// Passes each value in an ATCP payload to execute_msdp_pair with the name before it: '@' starts
-// the name and a space the value. Names and values are cut to MAX_MSDP_SIZE characters.
+// text cut to MAX_MSDP_SIZE characters, the longest ATCP name or value read.
+static std::string_view limit_to_msdp_size(std::string_view text)
+{
+    constexpr std::size_t longest_part = MAX_MSDP_SIZE;
+    return text.substr(0, longest_part);
+}
+
+// Carries out one ATCP command, the text after its '@': its name runs to the first space, and
+// each space-separated value after it is passed once to execute_msdp_pair with that name. A
+// command with no name or no value does nothing.
+static void execute_atcp_command(const descriptor_t* descriptor, std::string_view command)
+{
+    const std::size_t name_end = command.find(' ');
+    if (name_end == std::string_view::npos) {
+        return;
+    }
+    const std::string_view name = limit_to_msdp_size(command.substr(0, name_end));
+
+    std::size_t value_start = name_end + 1;
+    while (value_start <= command.size()) {
+        std::size_t value_end = command.find(' ', value_start);
+        if (value_end == std::string_view::npos) {
+            value_end = command.size();
+        }
+        const std::string_view value_text = command.substr(value_start, value_end - value_start);
+        const std::string_view value = limit_to_msdp_size(value_text);
+        execute_msdp_pair(descriptor, name, value);
+        value_start = value_end + 1;
+    }
+}
+
+// Carries out each command in an ATCP payload: '@' starts a command, which runs to the next '@'
+// or the payload's end. Text before the first '@' does nothing. The payload ends at its first
+// NUL.
 static void parse_atcp(const descriptor_t* descriptor, const char* data)
 {
-    char pair_parts[MSDP_PAIR_PARTS][MAX_MSDP_SIZE + 1] = { { '\0' }, { '\0' } };
-    char* write_position = nullptr;
-    char* part_start = nullptr;
-
-    while (*data != '\0') {
-        switch (*data) {
-        case '@':
-            part_start = pair_parts[0];
-            write_position = part_start;
-            data++;
-            break;
-        case ' ':
-            part_start = pair_parts[1];
-            write_position = part_start;
-            data++;
-            break;
-        default:
-            if (write_position != nullptr && write_position - part_start < MAX_MSDP_SIZE) {
-                *write_position++ = *data;
-                *write_position = '\0';
-            }
-
-            ++data;
-            if (*data != '\0') {
-                continue;
-            }
+    const std::string_view payload(data);
+    std::size_t command_start = payload.find('@');
+    while (command_start != std::string_view::npos) {
+        const std::size_t text_start = command_start + 1;
+        const std::size_t next_command = payload.find('@', text_start);
+        std::size_t text_end = payload.size();
+        if (next_command != std::string_view::npos) {
+            text_end = next_command;
         }
-
-        execute_msdp_pair(descriptor, pair_parts[MSDP_VAR - 1], pair_parts[MSDP_VAL - 1]);
-        pair_parts[MSDP_VAL - 1][0] = '\0';
+        const std::string_view command = payload.substr(text_start, text_end - text_start);
+        execute_atcp_command(descriptor, command);
+        command_start = next_command;
     }
 }
 
