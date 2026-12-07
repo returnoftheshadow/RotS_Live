@@ -3106,7 +3106,8 @@ static void execute_atcp_command(const descriptor_t* descriptor, std::string_vie
     if (name_end == std::string_view::npos) {
         return;
     }
-    const std::string_view name = limit_to_msdp_size(command.substr(0, name_end));
+    const std::string_view name_text = command.substr(0, name_end);
+    const std::string_view name = limit_to_msdp_size(name_text);
 
     std::size_t value_start = name_end + 1;
     while (value_start <= command.size()) {
