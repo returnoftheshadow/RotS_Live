@@ -2120,9 +2120,18 @@ TEST(MSDPProtocol, AbandonsASubnegotiationThatFillsItsBufferAcrossReads)
         std::string::npos)
         << logged;
     EXPECT_FALSE(descriptor.pProtocol->in_subnegotiation);
+    EXPECT_TRUE(descriptor.pProtocol->discarding_subnegotiation);
     EXPECT_EQ(descriptor.pProtocol->subnegotiation_input_length, 0);
 
     feed_protocol_input(&descriptor, "look", output);
+
+    EXPECT_STREQ(output, "") << "the rest of the subnegotiation is discarded";
+
+    std::string end_then_text;
+    end_then_text.push_back(static_cast<char>(IAC));
+    end_then_text.push_back(static_cast<char>(SE));
+    end_then_text += "look";
+    feed_protocol_input(&descriptor, end_then_text, output);
 
     EXPECT_STREQ(output, "look");
 
@@ -4198,7 +4207,9 @@ void feed_oversized_subnegotiation(descriptor_data* descriptor, char* output)
     feed_protocol_input(descriptor, second_read, output);
 }
 
-TEST(ProtocolInput, ACarriageReturnNulLineEndCutsOffTheNextCommandInTheSameRead)
+// Fix pin (#630): every command in a read whose lines end in CR NUL reaches the game. #630
+// dropped the NULs; before it, the first NUL cut off the rest of the read.
+TEST(ProtocolInput, CarriageReturnNulLineEndsDeliverEveryCommandInTheRead)
 {
     descriptor_data descriptor = make_protocol_input_descriptor();
     char output[MAX_INPUT_LENGTH] = { '\0' };
@@ -4206,12 +4217,13 @@ TEST(ProtocolInput, ACarriageReturnNulLineEndCutsOffTheNextCommandInTheSameRead)
 
     feed_protocol_input(&descriptor, input, output);
 
-    EXPECT_EQ(std::string(output), "n\r");
+    EXPECT_EQ(std::string(output), "n\rs\r");
 
     ProtocolDestroy(descriptor.pProtocol);
 }
 
-TEST(ProtocolInput, ALoneNulCutsOffTheTextAfterIt)
+// Fix pin (#630): a NUL in typed text is dropped and the text after it kept.
+TEST(ProtocolInput, ALoneNulIsDroppedFromTheText)
 {
     descriptor_data descriptor = make_protocol_input_descriptor();
     char output[MAX_INPUT_LENGTH] = { '\0' };
@@ -4219,12 +4231,14 @@ TEST(ProtocolInput, ALoneNulCutsOffTheTextAfterIt)
 
     feed_protocol_input(&descriptor, input, output);
 
-    EXPECT_EQ(std::string(output), "lo");
+    EXPECT_EQ(std::string(output), "look");
 
     ProtocolDestroy(descriptor.pProtocol);
 }
 
-TEST(ProtocolInput, EveryOversizedSubnegotiationIsLogged)
+// Fix pin (#630): only the first oversized subnegotiation on a connection is logged. #630 made
+// the log once per connection; before it, every one was logged.
+TEST(ProtocolInput, OnlyTheFirstOversizedSubnegotiationIsLogged)
 {
     ScopedDescriptorList descriptor_list_scope;
     descriptor_data descriptor = make_protocol_input_descriptor();
@@ -4239,12 +4253,15 @@ TEST(ProtocolInput, EveryOversizedSubnegotiationIsLogged)
     feed_oversized_subnegotiation(&descriptor, output);
     const std::string logged = testing::internal::GetCapturedStderr();
 
-    EXPECT_EQ(count_occurrences(logged, INPUT_OVERFLOW_LOG), 2U) << logged;
+    EXPECT_EQ(count_occurrences(logged, INPUT_OVERFLOW_LOG), 1U) << logged;
 
     ProtocolDestroy(descriptor.pProtocol);
 }
 
-TEST(ProtocolInput, TheRestOfAnAbandonedSubnegotiationReachesThePlayer)
+// Fix pin (#630): the rest of an abandoned subnegotiation, up to its IAC SE, never reaches the
+// player, and the text after it does. #630 discarded the rest; before it, the rest reached the
+// player's text.
+TEST(ProtocolInput, TheRestOfAnAbandonedSubnegotiationIsDiscardedUpToItsEnd)
 {
     ScopedDescriptorList descriptor_list_scope;
     descriptor_data descriptor = make_protocol_input_descriptor();
@@ -4260,7 +4277,39 @@ TEST(ProtocolInput, TheRestOfAnAbandonedSubnegotiationReachesThePlayer)
     output[0] = '\0';
     feed_protocol_input(&descriptor, rest, output);
 
-    EXPECT_STREQ(output, "YYYlook");
+    EXPECT_STREQ(output, "look");
+    EXPECT_FALSE(descriptor.pProtocol->discarding_subnegotiation);
+
+    ProtocolDestroy(descriptor.pProtocol);
+}
+
+TEST(ProtocolInput, DiscardingAnAbandonedSubnegotiationReadsIacIacAsDataAndHoldsATrailingIac)
+{
+    ScopedDescriptorList descriptor_list_scope;
+    descriptor_data descriptor = make_protocol_input_descriptor();
+    char output[MAX_INPUT_LENGTH] = { '\0' };
+    testing::internal::CaptureStderr();
+    feed_oversized_subnegotiation(&descriptor, output);
+    testing::internal::GetCapturedStderr();
+    std::string doubled_iac_then_se;
+    doubled_iac_then_se.push_back(static_cast<char>(IAC));
+    doubled_iac_then_se.push_back(static_cast<char>(IAC));
+    doubled_iac_then_se.push_back(static_cast<char>(SE));
+    doubled_iac_then_se += "a";
+    doubled_iac_then_se.push_back(static_cast<char>(IAC));
+
+    feed_protocol_input(&descriptor, doubled_iac_then_se, output);
+
+    EXPECT_STREQ(output, "");
+    EXPECT_TRUE(descriptor.pProtocol->discarding_subnegotiation);
+    EXPECT_EQ(descriptor.pProtocol->pending_input_length, 1);
+
+    std::string se_then_text(1, static_cast<char>(SE));
+    se_then_text += "look";
+    feed_protocol_input(&descriptor, se_then_text, output);
+
+    EXPECT_STREQ(output, "look");
+    EXPECT_FALSE(descriptor.pProtocol->discarding_subnegotiation);
 
     ProtocolDestroy(descriptor.pProtocol);
 }
@@ -5638,6 +5687,7 @@ TEST(ProtocolLayout, ProtocolHasNoPaddingBetweenFields)
         + sizeof(protocol_t::screen_width) + sizeof(protocol_t::screen_height)
         + sizeof(protocol_t::room_sight_sent)
         + sizeof(protocol_t::option_states) + sizeof(protocol_t::in_subnegotiation)
+        + sizeof(protocol_t::discarding_subnegotiation) + sizeof(protocol_t::input_overflow_logged)
         + sizeof(protocol_t::negotiated) + sizeof(protocol_t::renegotiate)
         + sizeof(protocol_t::needs_mxp_version) + sizeof(protocol_t::mxp_blocked)
         + sizeof(protocol_t::pending_input) + sizeof(protocol_t::subnegotiation_input)

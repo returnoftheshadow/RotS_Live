@@ -338,6 +338,10 @@ struct protocol_t {
     // Each negotiated_t option's last offered or agreed state; an offer is sent only on a change.
     std::array<bool, eNEGOTIATED_MAX> option_states;
     bool in_subnegotiation; // Whether input is inside IAC SB ... IAC SE, which may span reads.
+    // Whether input is the rest of a subnegotiation too long for its buffer, dropped up to its
+    // IAC SE.
+    bool discarding_subnegotiation;
+    bool input_overflow_logged; // Whether input too long for its buffer has been logged.
     bool negotiated; // Whether the client has answered TTYPE, so the other options were offered.
     // Set when the TTYPE answer starts negotiation and cleared when the client answers NAWS. While
     // it is set, MXPSendTag offers every option again, for clients such as MUSHclient that miss
@@ -378,9 +382,11 @@ void ProtocolNegotiate(const descriptor_t* descriptor);
 // Acts on the telnet negotiation, subnegotiations and MXP <VERSION> replies in data, and appends
 // the rest to out_text with a NUL. out_text must be NUL-terminated and have room for
 // MAX_PROTOCOL_BUFFER more characters and the NUL. A sequence split across reads is held for the
-// next call. A read of more than MAX_PROTOCOL_BUFFER bytes is logged and ignored whole, its
-// negotiation included, and bytes held from an earlier read stay held. A read with more text or
-// subnegotiation than MAX_PROTOCOL_BUFFER is logged, and its text is not appended. A null
+// next call. NUL bytes outside subnegotiations are dropped. A read of more than
+// MAX_PROTOCOL_BUFFER bytes is ignored whole, its negotiation included, and bytes held from an
+// earlier read stay held. A read with more text than MAX_PROTOCOL_BUFFER is dropped. A
+// subnegotiation longer than MAX_PROTOCOL_BUFFER is dropped, with the rest of it up to its
+// IAC SE. Only the first input too long for its buffer on a connection is logged. A null
 // descriptor or out_text, or empty data, does nothing.
 void ProtocolInput(const descriptor_t* descriptor, std::string_view data, char* out_text);
 
