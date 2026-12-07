@@ -1723,7 +1723,14 @@ void MSDPNoteInGamePulse(const descriptor_t* descriptor)
         return;
     }
 
-    // It is weighed once per game entry, when the count reaches the delay.
+    // A switch into 'standard' since the last update starts the delay again.
+    const bool is_standard = msdp_mode_of(*descriptor->character) == msdp_mode::standard;
+    const bool was_served_standard = protocol->served_mode == msdp_mode::standard;
+    if (is_standard && protocol->served_mode.has_value() && !was_served_standard) {
+        protocol->in_game_updates = 0;
+    }
+
+    // It is weighed once per game entry or switch, when the count reaches the delay.
     if (protocol->in_game_updates >= NOTHING_REPORTED_HINT_PULSES) {
         return;
     }
@@ -1733,8 +1740,8 @@ void MSDPNoteInGamePulse(const descriptor_t* descriptor)
         return;
     }
 
-    const bool is_standard = msdp_mode_of(*descriptor->character) == msdp_mode::standard;
-    if (protocol->msdp_enabled && is_standard && !protocol->client_asked_for_data) {
+    const bool carries_msdp = protocol->msdp_enabled || protocol->atcp_enabled;
+    if (carries_msdp && is_standard && !protocol->client_asked_for_data) {
         protocol->told_nothing_asked = true;
         send_to_char(NOTHING_REPORTED_HINT, descriptor->character);
     }
@@ -3041,13 +3048,13 @@ static variable_t find_variable(std::string_view name)
     return eMSDP_NONE;
 }
 
-// Carries out SEND: sends the variable named variable_name, if there is one, and records that the
-// client has asked for data.
+// Carries out SEND: sends the variable named variable_name, if there is one, and then records that
+// the client has asked for data.
 static void send_variable_named(const descriptor_t* descriptor, std::string_view variable_name)
 {
-    descriptor->pProtocol->client_asked_for_data = true;
     const variable_t variable = find_variable(variable_name);
     if (variable != eMSDP_NONE) {
+        descriptor->pProtocol->client_asked_for_data = true;
         MSDPSend(descriptor, variable);
     }
 }
@@ -3080,13 +3087,13 @@ static void report_variable(const descriptor_t* descriptor, variable_t variable)
     }
 }
 
-// Carries out REPORT: reports the variable named variable_name, if there is one, and records that
-// the client has asked for data. The name REPORTABLE_VARIABLES, or ALL, reports every variable
-// LIST REPORTABLE_VARIABLES names.
+// Carries out REPORT: reports the variable named variable_name, if there is one, and then records
+// that the client has asked for data. The name REPORTABLE_VARIABLES, or ALL, reports every
+// variable LIST REPORTABLE_VARIABLES names.
 static void report_variable_named(const descriptor_t* descriptor, std::string_view variable_name)
 {
-    descriptor->pProtocol->client_asked_for_data = true;
     if (names_every_reportable_variable(variable_name)) {
+        descriptor->pProtocol->client_asked_for_data = true;
         for (int variable_index = eMSDP_NONE + 1; variable_index < eMSDP_MAX; ++variable_index) {
             if (is_listed_as_sendable(variable_index)) {
                 report_variable(descriptor, static_cast<variable_t>(variable_index));
@@ -3097,6 +3104,7 @@ static void report_variable_named(const descriptor_t* descriptor, std::string_vi
 
     const variable_t variable = find_variable(variable_name);
     if (variable != eMSDP_NONE) {
+        descriptor->pProtocol->client_asked_for_data = true;
         report_variable(descriptor, variable);
     }
 }

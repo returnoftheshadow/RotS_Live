@@ -3598,6 +3598,18 @@ protected:
         return player_text();
     }
 
+    // Runs pulses of the player in the game as msdp_update does, counting each and then updating
+    // the client, and returns the text the player was sent by them.
+    std::string text_after_updates(int pulses)
+    {
+        clear_player_text();
+        for (int pulse = 0; pulse < pulses; ++pulse) {
+            MSDPNoteInGamePulse(&m_context.descriptor);
+            MSDPUpdate(&m_context.descriptor);
+        }
+        return player_text();
+    }
+
     // Counts the pulses that bring the 'standard' mode hint's delay to an end, and returns the
     // text the player was sent by the last of them.
     std::string text_after_hint_delay()
@@ -3977,6 +3989,65 @@ TEST_F(MsdpModeTest, AReportAfterTheHintBringsNothingFurther)
     EXPECT_EQ(text_after_pulses(HINT_DELAY_PULSES), "");
     MSDPNoteGameEntry(&m_context.descriptor);
     EXPECT_EQ(text_after_pulses(HINT_DELAY_PULSES), "");
+}
+
+TEST_F(MsdpModeTest, AReportOrSendOfUnknownNamesOnlyStillHints)
+{
+    feed_msdp_command(&m_context.descriptor, "REPORT", "NO_SUCH_VARIABLE");
+    feed_msdp_command(&m_context.descriptor, "SEND", "NOR_THIS_ONE");
+
+    EXPECT_EQ(text_after_hint_delay(), NOTHING_REPORTED_HINT);
+}
+
+TEST_F(MsdpModeTest, NoHintWhenTheClientReportsAll)
+{
+    feed_msdp_command(&m_context.descriptor, "REPORT", "ALL");
+
+    EXPECT_EQ(text_after_hint_delay(), "");
+}
+
+TEST_F(MsdpModeTest, TheHintAlsoComesForAClientThatAgreedToAtcp)
+{
+    char player_input[MAX_INPUT_LENGTH] = { '\0' };
+    const std::string atcp_instead
+        = telnet_sequence(DONT, TELOPT_MSDP) + telnet_sequence(WILL, TELOPT_ATCP);
+    feed_protocol_input(&m_context.descriptor, atcp_instead, player_input);
+    ASSERT_FALSE(m_context.descriptor.pProtocol->msdp_enabled);
+    ASSERT_TRUE(m_context.descriptor.pProtocol->atcp_enabled);
+
+    // Turning MSDP off and ATCP on starts the delay again.
+    EXPECT_EQ(text_after_updates(HINT_DELAY_PULSES - 1), "");
+    EXPECT_EQ(text_after_updates(1), NOTHING_REPORTED_HINT);
+}
+
+TEST_F(MsdpModeTest, ChoosingStandardInTheGameStartsTheHintDelayAgain)
+{
+    use_mode(msdp_mode::always);
+    EXPECT_EQ(text_after_updates(HINT_DELAY_PULSES - 1), "");
+
+    set_msdp("standard");
+
+    EXPECT_EQ(text_after_updates(HINT_DELAY_PULSES - 1), "")
+        << "The hint came before the delay after the switch ended.";
+    EXPECT_EQ(text_after_updates(1), NOTHING_REPORTED_HINT);
+
+    // The hint still comes at most once per connection.
+    set_msdp("always");
+    text_after_updates(1);
+    set_msdp("standard");
+    EXPECT_EQ(text_after_updates(HINT_DELAY_PULSES), "");
+}
+
+TEST_F(MsdpModeTest, StandardCopiedFromAnotherCharacterStartsTheHintDelayAgain)
+{
+    use_mode(msdp_mode::off);
+    EXPECT_EQ(text_after_updates(HINT_DELAY_PULSES), "");
+
+    // The account-wide copy of another character's choice sets the bits directly.
+    set_msdp_mode(m_context.character, msdp_mode::standard);
+
+    EXPECT_EQ(text_after_updates(HINT_DELAY_PULSES - 1), "");
+    EXPECT_EQ(text_after_updates(1), NOTHING_REPORTED_HINT);
 }
 
 TEST_F(MsdpModeTest, NoHintInAlwaysOrOffMode)

@@ -337,7 +337,8 @@ struct protocol_t {
     // msdp_room_refresh() (act_move.h) summarises it, to resend the room when that changes.
     int room_sight_sent = MSDP_ROOM_SIGHT_UNSENT;
     // The MSDP pulses that have found this connection's character in the game since it last
-    // entered it, counted up to the hint's delay (NOTHING_REPORTED_HINT_SECONDS).
+    // entered it or switched into 'standard' mode, counted up to the hint's delay
+    // (NOTHING_REPORTED_HINT_SECONDS).
     int in_game_updates = 0;
     // The MSDP mode the last update served the character in the game in. None before the
     // connection's first update in the game, which takes the mode without a snapshot, since
@@ -380,7 +381,9 @@ struct protocol_t {
     // Whether this connection's player was told that UNREPORT and RESET change nothing in
     // 'always' mode.
     bool told_unreport_ignored = false;
-    bool client_asked_for_data = false; // Whether the client has sent REPORT or SEND.
+    // Whether the client has sent a REPORT or SEND naming a variable the server knows, or a REPORT
+    // of ALL or REPORTABLE_VARIABLES.
+    bool client_asked_for_data = false;
     // Whether this connection's player was told that its client has asked for no data.
     bool told_nothing_asked = false;
 };
@@ -475,8 +478,11 @@ void MSDPFlush(const descriptor_t* descriptor, variable_t variable);
 void MSDPNoteGameEntry(const descriptor_t* descriptor);
 
 // Counts one pulse of descriptor's character in the game. When the count reaches the hint's delay,
-// a player in 'standard' mode whose client agreed to MSDP but has sent neither REPORT nor SEND is
-// told how to get data; the hint comes at most once per connection. A null descriptor, one without
+// a player in 'standard' mode whose client agreed to MSDP or ATCP but has asked for no variable
+// (protocol_t::client_asked_for_data) is told how to get data; the hint comes at most once per
+// connection. The count starts again when the pulse finds the character in 'standard' mode and the
+// last update served it in another mode: after 'set msdp standard', its account-wide copy from
+// another character, or the client turning MSDP or ATCP on or off. A null descriptor, one without
 // protocol state, and one whose character is missing, not playing or an NPC are ignored.
 void MSDPNoteInGamePulse(const descriptor_t* descriptor);
 
