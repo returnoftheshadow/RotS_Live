@@ -666,6 +666,8 @@ void msdp_variables_t::unreport_all()
     m_reported.reset();
 }
 
+void msdp_variables_t::mark_reported_dirty() { m_dirty |= m_reported; }
+
 void msdp_variables_t::mark_server_variables_dirty()
 {
     for (int variable_index = eMSDP_NONE + 1; variable_index < eMSDP_MAX; ++variable_index) {
@@ -1636,12 +1638,10 @@ static bool is_due(const protocol_t* protocol, variable_t variable, bool sends_u
 // 'always'. A switch into 'always' since the last update marks every variable the server fills in
 // itself dirty, for a full snapshot; the connection's first update in the game is no switch, since
 // ProtocolCreate's dirty variables already are one, and the room the game sent on entering is not
-// sent again. While the client has neither MSDP nor ATCP the served mode goes back to off, so a
-// client that turns MSDP off and on again in 'always' mode gets a snapshot.
+// sent again. A client with neither MSDP nor ATCP is served nothing, so the served mode is kept.
 static bool serve_current_mode(const descriptor_t* descriptor, protocol_t* protocol)
 {
     if (!protocol->msdp_enabled && !protocol->atcp_enabled) {
-        protocol->served_mode = msdp_mode::off;
         return false;
     }
 
@@ -2398,13 +2398,32 @@ static void answer_charset(const descriptor_t* descriptor, char command, char op
     }
 }
 
-// Answers command for MSDP, which the server performs: a DO turns MSDP on and a DONT turns it off.
-// Nothing is sent beyond the reply. Reports survive a DONT, and values that changed while MSDP was
-// off are still dirty, so updates send them after a later DO.
+// Records that the client turned MSDP or ATCP on, when turned_on is set, or off. Once an update
+// has served the character in the game, the served mode becomes off, so the next update in
+// 'always' mode sends a snapshot. Turning one on marks every reported variable dirty, so the next
+// update sends the reported values again.
+static void note_msdp_carrier_change(protocol_t* protocol, bool turned_on)
+{
+    if (protocol->served_mode.has_value()) {
+        protocol->served_mode = msdp_mode::off;
+    }
+    if (turned_on) {
+        protocol->variables.mark_reported_dirty();
+    }
+}
+
+// Answers command for MSDP, which the server performs: a DO turns MSDP on and a DONT turns it off,
+// each noted as note_msdp_carrier_change describes. Nothing is sent beyond the reply. Reports
+// survive a DONT, and values that changed while MSDP was off are still dirty.
 static void answer_msdp(const descriptor_t* descriptor, char command, char option)
 {
+    protocol_t* protocol = descriptor->pProtocol;
+    const bool was_enabled = protocol->msdp_enabled;
     answer_plain_option(descriptor, command, option, option_side::server, eNEGOTIATED_MSDP,
-        descriptor->pProtocol->msdp_enabled);
+        protocol->msdp_enabled);
+    if (protocol->msdp_enabled != was_enabled) {
+        note_msdp_carrier_change(protocol, protocol->msdp_enabled);
+    }
 }
 
 // Answers command for MSSP, which the server performs, sending the status message on the first
@@ -2420,12 +2439,18 @@ static void answer_mssp(const descriptor_t* descriptor, char command, char optio
     }
 }
 
-// Answers command for ATCP, which the client performs. Nothing is sent beyond the reply. ATCP
-// carries the MSDP variables only while MSDP is off, which each send and read checks.
+// Answers command for ATCP, which the client performs; turning it on or off is noted as
+// note_msdp_carrier_change describes. Nothing is sent beyond the reply. ATCP carries the MSDP
+// variables only while MSDP is off, which each send and read checks.
 static void answer_atcp(const descriptor_t* descriptor, char command, char option)
 {
+    protocol_t* protocol = descriptor->pProtocol;
+    const bool was_enabled = protocol->atcp_enabled;
     answer_plain_option(descriptor, command, option, option_side::client, eNEGOTIATED_ATCP,
-        descriptor->pProtocol->atcp_enabled);
+        protocol->atcp_enabled);
+    if (protocol->atcp_enabled != was_enabled) {
+        note_msdp_carrier_change(protocol, protocol->atcp_enabled);
+    }
 }
 
 // Turns MXP on: tells the client, locks secure mode and asks for the client's MXP version when

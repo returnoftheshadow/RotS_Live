@@ -3747,6 +3747,39 @@ TEST_F(MsdpModeTest, TurningMsdpOffAndOnAgainInAlwaysModeSendsASnapshot)
         std::string::npos);
 }
 
+TEST_F(MsdpModeTest, DontAndDoInOneReadInAlwaysModeSendsASnapshot)
+{
+    use_mode(msdp_mode::always);
+    mark_every_variable_sent();
+    const std::string off_and_on
+        = telnet_sequence(DONT, TELOPT_MSDP) + telnet_sequence(DO, TELOPT_MSDP);
+
+    char player_input[MAX_INPUT_LENGTH] = { '\0' };
+    feed_protocol_input(&m_context.descriptor, off_and_on, player_input);
+    m_context.read_output();
+    MSDPUpdate(&m_context.descriptor);
+
+    EXPECT_NE(m_context.read_output().find(expected_msdp_pair("CHARACTER_NAME", "Chooser")),
+        std::string::npos);
+}
+
+TEST_F(MsdpModeTest, DontAndDoInOneReadInStandardModeSendsTheReportedValuesAgain)
+{
+    feed_msdp_command(&m_context.descriptor, "REPORT", "HEALTH");
+    MSDPSetNumber(&m_context.descriptor, eMSDP_HEALTH, 40);
+    MSDPUpdate(&m_context.descriptor);
+    ASSERT_EQ(m_context.read_output(), expected_msdp_pair("HEALTH", "40"));
+    const std::string off_and_on
+        = telnet_sequence(DONT, TELOPT_MSDP) + telnet_sequence(DO, TELOPT_MSDP);
+
+    char player_input[MAX_INPUT_LENGTH] = { '\0' };
+    feed_protocol_input(&m_context.descriptor, off_and_on, player_input);
+    m_context.read_output();
+    MSDPUpdate(&m_context.descriptor);
+
+    EXPECT_EQ(m_context.read_output(), expected_msdp_pair("HEALTH", "40"));
+}
+
 TEST_F(MsdpModeTest, AlwaysSendsEveryDirtyVariableReportedOrNot)
 {
     use_mode(msdp_mode::always);

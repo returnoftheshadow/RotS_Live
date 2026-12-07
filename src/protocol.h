@@ -291,6 +291,8 @@ public:
     // Carries out RESET: every reported variable becomes unreported and clean; the dirty flags of
     // the others are left alone.
     void unreport_all();
+    // Marks every reported variable dirty.
+    void mark_reported_dirty();
     // Marks every variable the server fills in itself dirty: all but the client-set and GUI ones.
     // The constructor starts them dirty this way.
     void mark_server_variables_dirty();
@@ -337,9 +339,11 @@ struct protocol_t {
     // The MSDP pulses that have found this connection's character in the game since it last
     // entered it, counted up to the hint's delay (NOTHING_REPORTED_HINT_SECONDS).
     int in_game_updates = 0;
-    // The MSDP mode the last update served the character in the game in; off while the client has
-    // neither MSDP nor ATCP. None before the connection's first update in the game, which takes the
-    // mode without a snapshot, since ProtocolCreate's dirty variables already are one.
+    // The MSDP mode the last update served the character in the game in. None before the
+    // connection's first update in the game, which takes the mode without a snapshot, since
+    // ProtocolCreate's dirty variables already are one. Once an update has served the character,
+    // the client turning MSDP or ATCP on or off sets it to off, so the next update in 'always' mode
+    // sends a snapshot.
     std::optional<msdp_mode> served_mode;
     // The start of a telnet command or MXP line tag that ended a read, put before the next read.
     std::array<char, PENDING_INPUT_CAPACITY> pending_input;
@@ -361,9 +365,13 @@ struct protocol_t {
     bool echo_enabled; // The client agreed that the server echoes its input (DO ECHO).
     bool naws_enabled; // The client agreed to send its window size.
     bool charset_enabled; // The client agreed to CHARSET and was offered ISO-8859-1.
-    bool msdp_enabled; // The server may send and accept MSDP: from the client's DO until its DONT.
+    // The server may send and accept MSDP: from the client's DO until its DONT. Turning it on marks
+    // every reported variable dirty, so updates send the client its reported values again.
+    bool msdp_enabled;
     bool mssp_enabled; // The client asked for MSSP and was sent the status message.
-    bool atcp_enabled; // The client agreed to ATCP, which carries MSDP variables while MSDP is off.
+    // The client agreed to ATCP, which carries MSDP variables while MSDP is off. Turning it on marks
+    // every reported variable dirty, as for msdp_enabled.
+    bool atcp_enabled;
     bool msp_enabled; // The client accepts MSP sound.
     bool mxp_enabled; // MXP is on for this connection.
     bool mccp_enabled; // The client sent DO MCCP; the server does not compress.
@@ -453,7 +461,9 @@ void ProtocolClearLoggedCallerBugs();
 // update served it in another mode, or the client has since turned MSDP or ATCP off and on, every
 // variable the server fills in itself is marked dirty first, so the client gets a full snapshot,
 // including values that will not change again. The connection's first update in the game takes
-// the mode as it finds it, since ProtocolCreate's dirty variables already are a snapshot.
+// the mode as it finds it, since ProtocolCreate's dirty variables already are a snapshot. The
+// client turning MSDP or ATCP on also marks every reported variable dirty, so in 'standard' mode
+// the next update sends the reported values again without the client reporting them again.
 void MSDPUpdate(const descriptor_t* descriptor);
 
 // MSDPUpdate for one variable; an invalid variable is a caller bug. Call it after setting a
