@@ -2,7 +2,7 @@
 
 #include "msdp_mode.h"
 
-void replace_autoexits_msdp_bit(char_data& character, std::time_t saved_last_logon)
+void apply_pre_msdp_save_mode(char_data& character, std::time_t saved_last_logon)
 {
     if (saved_last_logon >= MSDP_PREFERENCE_INTRODUCED_AT) {
         return;

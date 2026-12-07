@@ -36,13 +36,18 @@ constexpr std::time_t NEVER_SAVED = 0;
 // The two preference bits that hold a character's MSDP mode.
 constexpr long MSDP_MODE_BITS = PRF_MSDP | PRF_MSDP_STANDARD;
 
+// Legolas's level; any mortal level will do.
+constexpr int LEGOLAS_LEVEL = 45;
+// Legolas's player id; any id will do.
+constexpr long LEGOLAS_IDNUM = 5252;
+
 // The account's existing character, legolas, entering the game through the account roster.
 class MsdpAutoexitsBitTest : public LoginWorldTest {
 protected:
     // Links legolas to the account, last saved at last_logon with preference_flags.
     ::testing::AssertionResult link_legolas(std::time_t last_logon, long preference_flags)
     {
-        char_file_u stored_legolas = make_stored_character("legolas", 45, 5252);
+        char_file_u stored_legolas = make_stored_character("legolas", LEGOLAS_LEVEL, LEGOLAS_IDNUM);
         stored_legolas.last_logon = last_logon;
         stored_legolas.specials2.pref = preference_flags;
         return link_character(stored_legolas);
@@ -87,6 +92,7 @@ protected:
         return stored_legolas;
     }
 
+private:
     // The connection logging in, waiting at the account roster.
     TestConnection connection { CON_ACCTSLCT };
 };
@@ -130,7 +136,6 @@ TEST_F(MsdpAutoexitsBitTest, ACharacterSavedBeforeTheCutoffSeedsTheAccountWithSt
     EXPECT_EQ(seeded.preference_flags & MSDP_MODE_BITS, MSDP_MODE_BITS);
 }
 
-// Pins that a character whose save records no time counts as saved before the cutoff.
 TEST_F(MsdpAutoexitsBitTest, ACharacterWithNoSavedTimeLoadsInStandard)
 {
     ASSERT_TRUE(link_legolas(NEVER_SAVED, PRF_MSDP));
@@ -141,7 +146,6 @@ TEST_F(MsdpAutoexitsBitTest, ACharacterWithNoSavedTimeLoadsInStandard)
     EXPECT_EQ(msdp_mode_of(*legolas), msdp_mode::standard);
 }
 
-// Pins that a character saved at the cutoff keeps 'always'.
 TEST_F(MsdpAutoexitsBitTest, ACharacterSavedAtTheCutoffKeepsAlways)
 {
     ASSERT_TRUE(link_legolas(MSDP_PREFERENCE_INTRODUCED_AT, PRF_MSDP));
@@ -152,7 +156,6 @@ TEST_F(MsdpAutoexitsBitTest, ACharacterSavedAtTheCutoffKeepsAlways)
     EXPECT_EQ(msdp_mode_of(*legolas), msdp_mode::always);
 }
 
-// Pins that a character saved after the cutoff keeps 'always'.
 TEST_F(MsdpAutoexitsBitTest, ACharacterSavedAfterTheCutoffKeepsAlways)
 {
     ASSERT_TRUE(link_legolas(A_DAY_AFTER_THE_CUTOFF, PRF_MSDP));
@@ -163,7 +166,6 @@ TEST_F(MsdpAutoexitsBitTest, ACharacterSavedAfterTheCutoffKeepsAlways)
     EXPECT_EQ(msdp_mode_of(*legolas), msdp_mode::always);
 }
 
-// Pins that a character saved before the cutoff with its MSDP bit clear stays in 'off'.
 TEST_F(MsdpAutoexitsBitTest, ACharacterSavedBeforeTheCutoffWithItsBitClearStaysOff)
 {
     ASSERT_TRUE(link_legolas(JUST_BEFORE_THE_CUTOFF, PRF_COMPACT));
