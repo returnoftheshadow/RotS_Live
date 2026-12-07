@@ -284,8 +284,12 @@ static constexpr std::size_t all_variable_names_length()
     return length;
 }
 
-static_assert(all_variable_names_length() <= MAX_OUTPUT_BUFFER,
-    "send_variable_list's variable lists do not fit in MAX_OUTPUT_BUFFER.");
+// The longest name a variable list is sent under.
+constexpr std::size_t LONGEST_VARIABLE_LIST_NAME_LENGTH = sizeof("CONFIGURABLE_VARIABLES") - 1;
+
+static_assert(LONGEST_VARIABLE_LIST_NAME_LENGTH + all_variable_names_length() + MSDP_FRAMING_LENGTH
+        < static_cast<std::size_t>(MAX_VARIABLE_LENGTH),
+    "send_variable_list's variable lists are too long for MSDPSendList's MAX_VARIABLE_LENGTH.");
 
 // Appends name to the space-separated list of list_length characters in out_list, which has room,
 // and returns the list's new length. Writes no NUL.
@@ -2941,7 +2945,7 @@ template <typename Includes>
 static void send_variable_list(
     const descriptor_t* descriptor, std::string_view list_name, Includes includes)
 {
-    char name_list[MAX_OUTPUT_BUFFER];
+    char name_list[MAX_VARIABLE_LENGTH];
     std::size_t list_length = 0;
 
     for (int variable_index = eMSDP_NONE + 1; variable_index < eMSDP_MAX; ++variable_index) {

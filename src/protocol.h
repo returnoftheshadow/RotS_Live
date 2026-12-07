@@ -35,7 +35,7 @@ inline constexpr int MAX_PROTOCOL_BUFFER = 2048;
 inline constexpr int PENDING_INPUT_CAPACITY = 4;
 // The limit on one MSDP or ATCP message, framing included; a longer one is logged and not sent.
 inline constexpr int MAX_VARIABLE_LENGTH = 4096;
-// The limit on ProtocolOutput's result and on the variable lists sent for MSDP LIST.
+// The limit on ProtocolOutput's result.
 inline constexpr int MAX_OUTPUT_BUFFER = 8192;
 // The size of the MSSP status message.
 inline constexpr int MAX_MSSP_BUFFER = 4096;
@@ -375,9 +375,9 @@ void ProtocolDestroy(protocol_t* protocol);
 void ProtocolNegotiate(const descriptor_t* descriptor);
 
 // Acts on the telnet negotiation and subnegotiations in data, and on MXP <VERSION> replies while
-// MXP is on, and appends the rest to out_text with a NUL. out_text must be NUL-terminated and have room for
-// MAX_PROTOCOL_BUFFER more characters and the NUL. A sequence split across reads is held for the
-// next call. NUL bytes outside subnegotiations are dropped. A read of more than
+// MXP is on, and appends the rest to out_text with a NUL. out_text must be NUL-terminated and
+// have room for MAX_PROTOCOL_BUFFER more characters and the NUL. A sequence split across reads is
+// held for the next call. NUL bytes outside subnegotiations are dropped. A read of more than
 // MAX_PROTOCOL_BUFFER bytes is ignored whole, its negotiation included, and bytes held from an
 // earlier read stay held. A read with more text than MAX_PROTOCOL_BUFFER is dropped. A
 // subnegotiation longer than MAX_PROTOCOL_BUFFER is dropped, with the rest of it up to its
