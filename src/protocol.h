@@ -31,6 +31,9 @@ inline constexpr int SNIPPET_VERSION = 8;
 // The most bytes one ProtocolInput call reads, the most characters it passes on, and the most
 // bytes one subnegotiation may hold.
 inline constexpr int MAX_PROTOCOL_BUFFER = 2048;
+// The most bytes ProtocolInput drops after a subnegotiation too long for its buffer before it
+// reads input as text again.
+inline constexpr int MAX_DISCARDED_INPUT_LENGTH = 4 * MAX_PROTOCOL_BUFFER;
 // The size of protocol_t::pending_input; ProtocolInput holds at most three bytes there.
 inline constexpr int PENDING_INPUT_CAPACITY = 4;
 // The limit on one MSDP or ATCP message, framing included; a longer one is logged and not sent.
@@ -310,6 +313,14 @@ constexpr int MSDP_ROOM_SIGHT_UNSENT = -1;
 // update sends the room when the writing ends.
 constexpr int MSDP_ROOM_SIGHT_HELD = -2;
 
+// How ProtocolInput reads the next byte from a client.
+enum class input_mode : unsigned char {
+    text, // As text, telnet commands or MXP line tags.
+    subnegotiation, // As part of a subnegotiation, up to its IAC SE.
+    // As the dropped rest of a subnegotiation too long for its buffer.
+    discarding,
+};
+
 // The protocol state of one connection: what was negotiated, what the client is and its MSDP
 // variables. ProtocolCreate makes it and ProtocolDestroy frees it.
 struct protocol_t {
@@ -323,6 +334,7 @@ struct protocol_t {
     int write_oob;
     int pending_input_length; // The bytes held in pending_input.
     int subnegotiation_input_length; // The bytes held in subnegotiation_input.
+    int discarded_input_length; // The bytes dropped since the read_mode became discarding.
     // What client detection found about XTerm 256 colours; colour output follows the
     // XTERM_256_COLORS variable instead.
     support_t xterm_256_support;
@@ -337,10 +349,7 @@ struct protocol_t {
     std::array<char, MAX_PROTOCOL_BUFFER + 1> subnegotiation_input;
     // Each negotiated_t option's last offered or agreed state; an offer is sent only on a change.
     std::array<bool, eNEGOTIATED_MAX> option_states;
-    bool in_subnegotiation; // Whether input is inside IAC SB ... IAC SE, which may span reads.
-    // Whether input is the rest of a subnegotiation too long for its buffer, dropped up to its
-    // IAC SE.
-    bool discarding_subnegotiation;
+    input_mode read_mode; // How the next byte is read; a subnegotiation may span reads.
     bool input_overflow_logged; // Whether input too long for its buffer has been logged.
     bool negotiated; // Whether the client has answered TTYPE, so the other options were offered.
     // Set by a ProtocolOutput \t[X...] code whose MXP version the client lacks; it suppresses the
@@ -379,10 +388,13 @@ void ProtocolNegotiate(const descriptor_t* descriptor);
 // have room for MAX_PROTOCOL_BUFFER more characters and the NUL. A sequence split across reads is
 // held for the next call. NUL bytes outside subnegotiations are dropped. A read of more than
 // MAX_PROTOCOL_BUFFER bytes is ignored whole, its negotiation included, and bytes held from an
-// earlier read stay held. A read with more text than MAX_PROTOCOL_BUFFER is dropped. A
-// subnegotiation longer than MAX_PROTOCOL_BUFFER is dropped, with the rest of it up to its
-// IAC SE. Only the first input too long for its buffer on a connection is logged. A null
-// descriptor or out_text, or empty data, does nothing.
+// earlier read stay held. A read with any byte after its MAX_PROTOCOL_BUFFER-th character of text,
+// held bytes included, is dropped with its text. A subnegotiation of MAX_PROTOCOL_BUFFER bytes or
+// more, its option byte included, is dropped, and so are the bytes after it until the first of:
+// its IAC SE; an IAC followed by any byte but IAC or SE, read as a telnet command; or
+// MAX_DISCARDED_INPUT_LENGTH dropped bytes, after which input is read as text. Only the first
+// input too long for its buffer on a connection is logged, with its cause and the connection. A
+// null descriptor or out_text, or empty data, does nothing.
 void ProtocolInput(const descriptor_t* descriptor, std::string_view data, char* out_text);
 
 // ProtocolInput for the size bytes at data. A null data or a size of 0 or less does nothing.

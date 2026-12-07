@@ -141,6 +141,19 @@ descriptor_data make_protocol_input_descriptor()
     return descriptor;
 }
 
+// The words in every line ProtocolInput logs when input is too long for its buffer.
+constexpr std::string_view INPUT_OVERFLOW_LOG_WORDS = ") was too long for its buffer and dropped;";
+
+// The start of the line ProtocolInput logs when input from descriptor 0 is too long for its
+// buffer, cause naming what was too long.
+std::string input_overflow_log_start(std::string_view cause)
+{
+    std::string log_start = "ProtocolInput: ";
+    log_start += cause;
+    log_start += " from descriptor 0 (";
+    return log_start;
+}
+
 class ScopedDescriptorList {
 public:
     ScopedDescriptorList()
@@ -566,6 +579,7 @@ TEST(ProtocolInput, CompletesSplitHandshakeAcrossCallsWithoutLeakingTelnetBytes)
 TEST(ProtocolInput, BuffersTruncatedMxpSequenceWithoutReadingPastBuffer)
 {
     descriptor_data descriptor = make_protocol_input_descriptor();
+    descriptor.pProtocol->mxp_enabled = true;
     char output[MAX_INPUT_LENGTH] = { '\0' };
     std::string input = "\x1b[1";
 
@@ -580,6 +594,7 @@ TEST(ProtocolInput, BuffersTruncatedMxpSequenceWithoutReadingPastBuffer)
 TEST(ProtocolInput, BuffersLoneEscapeByteUntilMxpPrefixContinues)
 {
     descriptor_data descriptor = make_protocol_input_descriptor();
+    descriptor.pProtocol->mxp_enabled = true;
     char output[MAX_INPUT_LENGTH] = { '\0' };
     std::string first = "\x1b";
     std::string second = "[1";
@@ -1798,7 +1813,7 @@ TEST(MSDPProtocol, IgnoresMalformedAndOversizedSubnegotiationInput)
     feed_protocol_input(&context.descriptor, truncated, output);
 
     EXPECT_STREQ(output, "");
-    EXPECT_TRUE(context.descriptor.pProtocol->in_subnegotiation);
+    EXPECT_EQ(context.descriptor.pProtocol->read_mode, input_mode::subnegotiation);
     EXPECT_FALSE(context.descriptor.pProtocol->variables.is_reported(eMSDP_HEALTH));
     EXPECT_EQ(context.read_output(), "");
 
@@ -1808,7 +1823,7 @@ TEST(MSDPProtocol, IgnoresMalformedAndOversizedSubnegotiationInput)
     feed_protocol_input(&context.descriptor, terminator, output);
 
     EXPECT_STREQ(output, "");
-    EXPECT_FALSE(context.descriptor.pProtocol->in_subnegotiation);
+    EXPECT_EQ(context.descriptor.pProtocol->read_mode, input_mode::text);
     EXPECT_TRUE(context.descriptor.pProtocol->variables.is_reported(eMSDP_HEALTH));
 }
 
@@ -2028,13 +2043,13 @@ TEST(MSDPProtocol, CompletesSplitMSDPSubnegotiationAcrossProtocolInputCalls)
     feed_protocol_input(&context.descriptor, packet.substr(0, 5), output);
 
     EXPECT_STREQ(output, "");
-    EXPECT_TRUE(context.descriptor.pProtocol->in_subnegotiation);
+    EXPECT_EQ(context.descriptor.pProtocol->read_mode, input_mode::subnegotiation);
     EXPECT_FALSE(context.descriptor.pProtocol->variables.is_reported(eMSDP_HEALTH));
 
     feed_protocol_input(&context.descriptor, packet.substr(5), output);
 
     EXPECT_STREQ(output, "");
-    EXPECT_FALSE(context.descriptor.pProtocol->in_subnegotiation);
+    EXPECT_EQ(context.descriptor.pProtocol->read_mode, input_mode::text);
     EXPECT_TRUE(context.descriptor.pProtocol->variables.is_reported(eMSDP_HEALTH));
     EXPECT_TRUE(context.descriptor.pProtocol->variables.is_dirty(eMSDP_HEALTH));
 }
@@ -2049,7 +2064,7 @@ TEST(MSDPProtocol, CompletesMSDPSubnegotiationSplitBetweenIacAndSe)
     feed_protocol_input(&context.descriptor, packet.substr(0, packet.size() - 1), output);
 
     EXPECT_STREQ(output, "");
-    EXPECT_TRUE(context.descriptor.pProtocol->in_subnegotiation);
+    EXPECT_EQ(context.descriptor.pProtocol->read_mode, input_mode::subnegotiation);
     EXPECT_EQ(context.descriptor.pProtocol->pending_input_length, 1);
     EXPECT_FALSE(context.descriptor.pProtocol->variables.is_reported(eMSDP_HEALTH));
 
@@ -2057,7 +2072,7 @@ TEST(MSDPProtocol, CompletesMSDPSubnegotiationSplitBetweenIacAndSe)
     feed_protocol_input(&context.descriptor, packet.substr(packet.size() - 1), output);
 
     EXPECT_STREQ(output, "");
-    EXPECT_FALSE(context.descriptor.pProtocol->in_subnegotiation);
+    EXPECT_EQ(context.descriptor.pProtocol->read_mode, input_mode::text);
     EXPECT_EQ(context.descriptor.pProtocol->pending_input_length, 0);
     EXPECT_TRUE(context.descriptor.pProtocol->variables.is_reported(eMSDP_HEALTH));
     EXPECT_TRUE(context.descriptor.pProtocol->variables.is_dirty(eMSDP_HEALTH));
@@ -2076,7 +2091,7 @@ TEST(MSDPProtocol, RecoversAfterOversizedUnterminatedSubnegotiation)
     feed_protocol_input(&context.descriptor, oversized, output);
 
     EXPECT_STREQ(output, "");
-    EXPECT_FALSE(context.descriptor.pProtocol->in_subnegotiation);
+    EXPECT_EQ(context.descriptor.pProtocol->read_mode, input_mode::text);
     EXPECT_EQ(context.descriptor.pProtocol->subnegotiation_input_length, 0);
 
     std::string terminator;
@@ -2086,7 +2101,7 @@ TEST(MSDPProtocol, RecoversAfterOversizedUnterminatedSubnegotiation)
     feed_protocol_input(&context.descriptor, terminator, output);
 
     EXPECT_STREQ(output, "");
-    EXPECT_FALSE(context.descriptor.pProtocol->in_subnegotiation);
+    EXPECT_EQ(context.descriptor.pProtocol->read_mode, input_mode::text);
     EXPECT_EQ(context.descriptor.pProtocol->subnegotiation_input_length, 0);
 
     output[0] = '\0';
@@ -2108,17 +2123,16 @@ TEST(MSDPProtocol, AbandonsASubnegotiationThatFillsItsBufferAcrossReads)
     const std::string second_read(MAX_PROTOCOL_BUFFER / 2, 'X');
 
     feed_protocol_input(&descriptor, first_read, output);
-    ASSERT_TRUE(descriptor.pProtocol->in_subnegotiation);
+    ASSERT_EQ(descriptor.pProtocol->read_mode, input_mode::subnegotiation);
     testing::internal::CaptureStderr();
     feed_protocol_input(&descriptor, second_read, output);
     const std::string logged = testing::internal::GetCapturedStderr();
 
     EXPECT_STREQ(output, "");
-    EXPECT_NE(logged.find("ProtocolInput: Too much incoming data to store in the buffer."),
+    EXPECT_NE(logged.find(input_overflow_log_start("a subnegotiation")),
         std::string::npos)
         << logged;
-    EXPECT_FALSE(descriptor.pProtocol->in_subnegotiation);
-    EXPECT_TRUE(descriptor.pProtocol->discarding_subnegotiation);
+    EXPECT_EQ(descriptor.pProtocol->read_mode, input_mode::discarding);
     EXPECT_EQ(descriptor.pProtocol->subnegotiation_input_length, 0);
 
     feed_protocol_input(&descriptor, "look", output);
@@ -3981,7 +3995,7 @@ TEST(ProtocolInput, SkipsTelnetCommandsThatAreNotNegotiation)
     feed_protocol_input(&descriptor, input, output);
 
     EXPECT_STREQ(output, "abcd");
-    EXPECT_FALSE(descriptor.pProtocol->in_subnegotiation);
+    EXPECT_EQ(descriptor.pProtocol->read_mode, input_mode::text);
     EXPECT_EQ(descriptor.pProtocol->pending_input_length, 0);
 
     ProtocolDestroy(descriptor.pProtocol);
@@ -4012,10 +4026,10 @@ TEST(ProtocolInput, DropsAndLogsAWholeReadLongerThanTheCommandBuffer)
     const std::string logged = testing::internal::GetCapturedStderr();
 
     EXPECT_STREQ(output.data(), "") << "none of the read reaches the player, not even its start";
-    EXPECT_NE(logged.find("ProtocolInput: Too much incoming data to store in the buffer."),
+    EXPECT_NE(logged.find(input_overflow_log_start("a read")),
         std::string::npos)
         << logged;
-    EXPECT_FALSE(descriptor.pProtocol->in_subnegotiation);
+    EXPECT_EQ(descriptor.pProtocol->read_mode, input_mode::text);
 
     ProtocolDestroy(descriptor.pProtocol);
 }
@@ -4023,6 +4037,7 @@ TEST(ProtocolInput, DropsAndLogsAWholeReadLongerThanTheCommandBuffer)
 TEST(ProtocolInput, KeepsAnEscapeMidInputButDropsOneNearTheEndWithoutABracket)
 {
     descriptor_data descriptor = make_protocol_input_descriptor();
+    descriptor.pProtocol->mxp_enabled = true;
     char output[MAX_INPUT_LENGTH] = { '\0' };
 
     feed_protocol_input(&descriptor, "\033[0mlook", output);
@@ -4047,6 +4062,7 @@ TEST(ProtocolInput, KeepsAnEscapeMidInputButDropsOneNearTheEndWithoutABracket)
 TEST(ProtocolInput, BuffersAnEscapeAndBracketEvenWhenNoDigitFollows)
 {
     descriptor_data descriptor = make_protocol_input_descriptor();
+    descriptor.pProtocol->mxp_enabled = true;
     char output[MAX_INPUT_LENGTH] = { '\0' };
 
     feed_protocol_input(&descriptor, "\033[a", output);
@@ -4085,6 +4101,7 @@ TEST(ProtocolInput, DropsAndLogsAFullSizeReadWhoseHeldBytesOverflowTheCommandBuf
 {
     ScopedDescriptorList descriptor_list_scope;
     descriptor_data descriptor = make_protocol_input_descriptor();
+    descriptor.pProtocol->mxp_enabled = true;
     std::vector<char> output(MAX_PROTOCOL_BUFFER + 1, '\0');
     feed_protocol_input(&descriptor, "\033[a", output.data());
     ASSERT_EQ(descriptor.pProtocol->pending_input_length, 3);
@@ -4095,7 +4112,7 @@ TEST(ProtocolInput, DropsAndLogsAFullSizeReadWhoseHeldBytesOverflowTheCommandBuf
     const std::string logged = testing::internal::GetCapturedStderr();
 
     EXPECT_STREQ(output.data(), "") << "the held bytes and the read are both dropped";
-    EXPECT_NE(logged.find("ProtocolInput: Too much incoming data to store in the buffer."),
+    EXPECT_NE(logged.find(input_overflow_log_start("the text of a read")),
         std::string::npos)
         << logged;
     EXPECT_EQ(descriptor.pProtocol->pending_input_length, 0);
@@ -4124,7 +4141,7 @@ TEST(ProtocolInput, DropsAndLogsAReadOverTheLimitEvenWhenItsTextWouldFit)
     const std::string logged = testing::internal::GetCapturedStderr();
 
     EXPECT_STREQ(output, "");
-    EXPECT_NE(logged.find("ProtocolInput: Too much incoming data to store in the buffer."),
+    EXPECT_NE(logged.find(input_overflow_log_start("a read")),
         std::string::npos)
         << logged;
 
@@ -4171,19 +4188,15 @@ TEST(ProtocolInput, IgnoresASubnegotiationWithNoDataAfterItsOption)
 
     EXPECT_EQ(context.descriptor.pProtocol->screen_width, 7);
     EXPECT_EQ(context.descriptor.pProtocol->screen_height, 9);
-    EXPECT_FALSE(context.descriptor.pProtocol->in_subnegotiation);
+    EXPECT_EQ(context.descriptor.pProtocol->read_mode, input_mode::text);
 }
 
-// The log line ProtocolInput writes when a read or subnegotiation is too long for its buffer.
-constexpr std::string_view INPUT_OVERFLOW_LOG
-    = "ProtocolInput: Too much incoming data to store in the buffer.";
-
 // How many times wanted appears in text.
-std::size_t count_occurrences(const std::string& text, std::string_view wanted)
+std::size_t count_occurrences(std::string_view text, std::string_view wanted)
 {
     std::size_t count = 0;
     std::size_t found = text.find(wanted);
-    while (found != std::string::npos) {
+    while (found != std::string_view::npos) {
         ++count;
         found = text.find(wanted, found + wanted.size());
     }
@@ -4205,8 +4218,8 @@ void feed_oversized_subnegotiation(descriptor_data* descriptor, char* output)
     feed_protocol_input(descriptor, second_read, output);
 }
 
-// Fix pin (#630): every command in a read whose lines end in CR NUL reaches the game. #630
-// dropped the NULs; before it, the first NUL cut off the rest of the read.
+// Fix pin: #630 made every command in a read whose lines end in CR NUL reach the game; before
+// it, the first NUL cut off the rest of the read.
 TEST(ProtocolInput, CarriageReturnNulLineEndsDeliverEveryCommandInTheRead)
 {
     descriptor_data descriptor = make_protocol_input_descriptor();
@@ -4220,7 +4233,8 @@ TEST(ProtocolInput, CarriageReturnNulLineEndsDeliverEveryCommandInTheRead)
     ProtocolDestroy(descriptor.pProtocol);
 }
 
-// Fix pin (#630): a NUL in typed text is dropped and the text after it kept.
+// Fix pin: #630 made a NUL in typed text dropped and the text after it kept; before it, the NUL
+// cut off the text after it.
 TEST(ProtocolInput, ALoneNulIsDroppedFromTheText)
 {
     descriptor_data descriptor = make_protocol_input_descriptor();
@@ -4234,8 +4248,8 @@ TEST(ProtocolInput, ALoneNulIsDroppedFromTheText)
     ProtocolDestroy(descriptor.pProtocol);
 }
 
-// Fix pin (#630): only the first oversized subnegotiation on a connection is logged. #630 made
-// the log once per connection; before it, every one was logged.
+// Fix pin: #630 made only the first oversized subnegotiation on a connection logged; before it,
+// every one was logged.
 TEST(ProtocolInput, OnlyTheFirstOversizedSubnegotiationIsLogged)
 {
     ScopedDescriptorList descriptor_list_scope;
@@ -4251,14 +4265,13 @@ TEST(ProtocolInput, OnlyTheFirstOversizedSubnegotiationIsLogged)
     feed_oversized_subnegotiation(&descriptor, output);
     const std::string logged = testing::internal::GetCapturedStderr();
 
-    EXPECT_EQ(count_occurrences(logged, INPUT_OVERFLOW_LOG), 1U) << logged;
+    EXPECT_EQ(count_occurrences(logged, INPUT_OVERFLOW_LOG_WORDS), 1U) << logged;
 
     ProtocolDestroy(descriptor.pProtocol);
 }
 
-// Fix pin (#630): the rest of an abandoned subnegotiation, up to its IAC SE, never reaches the
-// player, and the text after it does. #630 discarded the rest; before it, the rest reached the
-// player's text.
+// Fix pin: #630 made the rest of an abandoned subnegotiation, up to its IAC SE, discarded and the
+// text after it reach the player; before it, the rest reached the player's text.
 TEST(ProtocolInput, TheRestOfAnAbandonedSubnegotiationIsDiscardedUpToItsEnd)
 {
     ScopedDescriptorList descriptor_list_scope;
@@ -4276,7 +4289,7 @@ TEST(ProtocolInput, TheRestOfAnAbandonedSubnegotiationIsDiscardedUpToItsEnd)
     feed_protocol_input(&descriptor, rest, output);
 
     EXPECT_STREQ(output, "look");
-    EXPECT_FALSE(descriptor.pProtocol->discarding_subnegotiation);
+    EXPECT_EQ(descriptor.pProtocol->read_mode, input_mode::text);
 
     ProtocolDestroy(descriptor.pProtocol);
 }
@@ -4299,7 +4312,7 @@ TEST(ProtocolInput, DiscardingAnAbandonedSubnegotiationReadsIacIacAsDataAndHolds
     feed_protocol_input(&descriptor, doubled_iac_then_se, output);
 
     EXPECT_STREQ(output, "");
-    EXPECT_TRUE(descriptor.pProtocol->discarding_subnegotiation);
+    EXPECT_EQ(descriptor.pProtocol->read_mode, input_mode::discarding);
     EXPECT_EQ(descriptor.pProtocol->pending_input_length, 1);
 
     std::string se_then_text(1, static_cast<char>(SE));
@@ -4307,7 +4320,118 @@ TEST(ProtocolInput, DiscardingAnAbandonedSubnegotiationReadsIacIacAsDataAndHolds
     feed_protocol_input(&descriptor, se_then_text, output);
 
     EXPECT_STREQ(output, "look");
-    EXPECT_FALSE(descriptor.pProtocol->discarding_subnegotiation);
+    EXPECT_EQ(descriptor.pProtocol->read_mode, input_mode::text);
+
+    ProtocolDestroy(descriptor.pProtocol);
+}
+
+// Fix pin: #630 made the overflow log line name its cause and the connection; before it, the
+// line named neither.
+TEST(ProtocolInput, TheOverflowLogNamesTheCauseAndTheConnection)
+{
+    ScopedDescriptorList descriptor_list_scope;
+    descriptor_data descriptor = make_protocol_input_descriptor();
+    std::strcpy(descriptor.host, "players.example.org");
+    char output[MAX_INPUT_LENGTH] = { '\0' };
+
+    testing::internal::CaptureStderr();
+    feed_oversized_subnegotiation(&descriptor, output);
+    const std::string logged = testing::internal::GetCapturedStderr();
+
+    EXPECT_NE(logged.find("ProtocolInput: a subnegotiation from descriptor 0 (players.example.org) "
+                          "was too long for its buffer and dropped; later input too long on this "
+                          "connection is not logged."),
+        std::string::npos)
+        << logged;
+
+    ProtocolDestroy(descriptor.pProtocol);
+}
+
+TEST(ProtocolInput, AnIacBeforeAnotherCommandEndsTheDiscardAndTheCommandTakesEffect)
+{
+    ScopedDescriptorList descriptor_list_scope;
+    descriptor_data descriptor = make_protocol_input_descriptor();
+    char output[MAX_INPUT_LENGTH] = { '\0' };
+    testing::internal::CaptureStderr();
+    feed_oversized_subnegotiation(&descriptor, output);
+    testing::internal::GetCapturedStderr();
+    const std::string will_ttype = telnet_sequence(WILL, TELOPT_TTYPE);
+    const std::string rest = "YYY" + will_ttype + "look";
+
+    feed_protocol_input(&descriptor, rest, output);
+
+    EXPECT_STREQ(output, "look");
+    EXPECT_EQ(descriptor.pProtocol->read_mode, input_mode::text);
+    EXPECT_TRUE(descriptor.pProtocol->ttype_enabled);
+
+    ProtocolDestroy(descriptor.pProtocol);
+}
+
+TEST(ProtocolInput, AnIacSbInsideTheDiscardStartsANewSubnegotiation)
+{
+    ScopedDescriptorList descriptor_list_scope;
+    descriptor_data descriptor = make_protocol_input_descriptor();
+    descriptor.pProtocol->naws_enabled = true;
+    char output[MAX_INPUT_LENGTH] = { '\0' };
+    testing::internal::CaptureStderr();
+    feed_oversized_subnegotiation(&descriptor, output);
+    testing::internal::GetCapturedStderr();
+    const std::string window_size("\0\x50\0\x18", 4);
+    const std::string naws_report = telnet_subnegotiation(TELOPT_NAWS, window_size);
+    const std::string rest = "YYY" + naws_report + "look";
+
+    feed_protocol_input(&descriptor, rest, output);
+
+    EXPECT_STREQ(output, "look");
+    EXPECT_EQ(descriptor.pProtocol->read_mode, input_mode::text);
+    EXPECT_EQ(descriptor.pProtocol->screen_width, 80);
+    EXPECT_EQ(descriptor.pProtocol->screen_height, 24);
+
+    ProtocolDestroy(descriptor.pProtocol);
+}
+
+TEST(ProtocolInput, TheDiscardEndsAfterMaxDiscardedInputLengthBytesAndTheTextAfterThemIsRead)
+{
+    ScopedDescriptorList descriptor_list_scope;
+    descriptor_data descriptor = make_protocol_input_descriptor();
+    char output[MAX_INPUT_LENGTH] = { '\0' };
+    testing::internal::CaptureStderr();
+    feed_oversized_subnegotiation(&descriptor, output);
+    testing::internal::GetCapturedStderr();
+    ASSERT_EQ(descriptor.pProtocol->discarded_input_length, 1)
+        << "the byte past the full buffer is the first discarded";
+
+    int bytes_left = MAX_DISCARDED_INPUT_LENGTH - 2;
+    while (bytes_left > 0) {
+        const int read_length = std::min(bytes_left, MAX_PROTOCOL_BUFFER);
+        const std::string discarded_read(static_cast<std::size_t>(read_length), 'Y');
+        feed_protocol_input(&descriptor, discarded_read, output);
+        bytes_left -= read_length;
+    }
+
+    EXPECT_STREQ(output, "");
+    EXPECT_EQ(descriptor.pProtocol->read_mode, input_mode::discarding);
+
+    feed_protocol_input(&descriptor, "Ylook", output);
+
+    EXPECT_STREQ(output, "look") << "the Y is the last byte discarded";
+    EXPECT_EQ(descriptor.pProtocol->read_mode, input_mode::text);
+
+    ProtocolDestroy(descriptor.pProtocol);
+}
+
+// Fix pin: #630 made an ESC near the end of a read text like any other while MXP is off; before
+// it, the ESC and the bytes after it were held for the next read.
+TEST(ProtocolInput, AnEscapeNearTheEndOfAReadIsTextWhileMxpIsOff)
+{
+    descriptor_data descriptor = make_protocol_input_descriptor();
+    ASSERT_FALSE(descriptor.pProtocol->mxp_enabled);
+    char output[MAX_INPUT_LENGTH] = { '\0' };
+
+    feed_protocol_input(&descriptor, "look\033[1", output);
+
+    EXPECT_STREQ(output, "look\033[1");
+    EXPECT_EQ(descriptor.pProtocol->pending_input_length, 0);
 
     ProtocolDestroy(descriptor.pProtocol);
 }
@@ -5034,7 +5158,7 @@ TEST(ProtocolSubnegotiation, CharsetReplyAndUnknownSubnegotiationsChangeNothing)
 
     EXPECT_EQ(protocol->variables.number(eMSDP_UTF_8), 0);
     EXPECT_TRUE(protocol->charset_enabled);
-    EXPECT_FALSE(protocol->in_subnegotiation);
+    EXPECT_EQ(protocol->read_mode, input_mode::text);
 }
 
 TEST(ProtocolSubnegotiation, MsdpCommandsAreIgnoredWhileMsdpIsOff)
@@ -5667,11 +5791,12 @@ TEST(ProtocolLayout, ProtocolHasNoPaddingBetweenFields)
     constexpr std::size_t members_size = sizeof(protocol_t::variables)
         + sizeof(protocol_t::mxp_version) + sizeof(protocol_t::last_ttype)
         + sizeof(protocol_t::write_oob) + sizeof(protocol_t::pending_input_length)
-        + sizeof(protocol_t::subnegotiation_input_length) + sizeof(protocol_t::xterm_256_support)
+        + sizeof(protocol_t::subnegotiation_input_length)
+        + sizeof(protocol_t::discarded_input_length) + sizeof(protocol_t::xterm_256_support)
         + sizeof(protocol_t::screen_width) + sizeof(protocol_t::screen_height)
         + sizeof(protocol_t::room_sight_sent)
-        + sizeof(protocol_t::option_states) + sizeof(protocol_t::in_subnegotiation)
-        + sizeof(protocol_t::discarding_subnegotiation) + sizeof(protocol_t::input_overflow_logged)
+        + sizeof(protocol_t::option_states) + sizeof(protocol_t::read_mode)
+        + sizeof(protocol_t::input_overflow_logged)
         + sizeof(protocol_t::negotiated) + sizeof(protocol_t::mxp_blocked)
         + sizeof(protocol_t::pending_input) + sizeof(protocol_t::subnegotiation_input)
         + sizeof(protocol_t::ttype_enabled) + sizeof(protocol_t::echo_enabled) + sizeof(protocol_t::naws_enabled)

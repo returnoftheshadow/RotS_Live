@@ -534,8 +534,8 @@ protocol_t* ProtocolCreate()
     protocol = new protocol_t;
     protocol->write_oob = 0;
     protocol->option_states.fill(false);
-    protocol->in_subnegotiation = false;
-    protocol->discarding_subnegotiation = false;
+    protocol->discarded_input_length = 0;
+    protocol->read_mode = input_mode::text;
     protocol->input_overflow_logged = false;
     protocol->negotiated = false;
     protocol->mxp_blocked = false;
@@ -723,53 +723,64 @@ static input_step hold_for_next_read(input_scan& scan, int count)
     return input_step::stop;
 }
 
-// Logs that input was too long for its buffer, the first time only for each connection.
-static void report_input_overflow_once(protocol_t* protocol)
+// Which of ProtocolInput's limits input went over.
+enum class input_overflow {
+    whole_read, // A read of more than MAX_PROTOCOL_BUFFER bytes.
+    text, // A read's text, which filled its buffer.
+    subnegotiation, // A subnegotiation, which filled its buffer.
+};
+
+// The log line's words for overflow.
+static const char* input_overflow_cause(input_overflow overflow)
 {
-    if (!protocol->input_overflow_logged) {
-        protocol->input_overflow_logged = true;
-        report_bug("ProtocolInput: Too much incoming data to store in the buffer.");
+    switch (overflow) {
+    case input_overflow::whole_read:
+        return "a read";
+    case input_overflow::text:
+        return "the text of a read";
+    case input_overflow::subnegotiation:
+        return "a subnegotiation";
     }
+    return "input";
+}
+
+// Logs that input from descriptor went over overflow's limit, the first time only for each
+// connection.
+static void report_input_overflow_once(const descriptor_t* descriptor, input_overflow overflow)
+{
+    protocol_t* protocol = descriptor->pProtocol;
+    if (protocol->input_overflow_logged) {
+        return;
+    }
+
+    protocol->input_overflow_logged = true;
+    const char* cause = input_overflow_cause(overflow);
+    constexpr int host_size = static_cast<int>(sizeof(descriptor->host));
+    char bug_text[256];
+    std::snprintf(bug_text, sizeof(bug_text),
+        "ProtocolInput: %s from descriptor %d (%.*s) was too long for its buffer and dropped; "
+        "later input too long on this connection is not logged.",
+        cause, descriptor->descriptor, host_size, descriptor->host);
+    report_bug(bug_text);
 }
 
 // Drops the text of a read whose text filled its buffer, and reports the overflow once.
 static input_step abandon_full_read(const input_scan& scan)
 {
-    report_input_overflow_once(scan.protocol);
+    report_input_overflow_once(scan.descriptor, input_overflow::text);
     return input_step::abandon;
 }
 
-// Drops the subnegotiation that filled its buffer, and reports the overflow once; the rest of it,
-// up to its IAC SE, is discarded as it arrives.
+// Drops the subnegotiation that filled its buffer, and reports the overflow once; the bytes after
+// it are discarded as they arrive.
 static void abandon_full_subnegotiation(input_scan& scan)
 {
-    report_input_overflow_once(scan.protocol);
-    scan.protocol->in_subnegotiation = false;
-    scan.protocol->discarding_subnegotiation = true;
+    report_input_overflow_once(scan.descriptor, input_overflow::subnegotiation);
+    scan.protocol->read_mode = input_mode::discarding;
+    scan.protocol->discarded_input_length = 0;
     scan.subnegotiation_length = 0;
     scan.protocol->subnegotiation_input_length = 0;
     scan.protocol->subnegotiation_input[0] = '\0';
-}
-
-// Reads a byte of an abandoned subnegotiation's rest, which is dropped: IAC SE ends the rest,
-// IAC IAC is one data byte, and a trailing IAC is held since it may start IAC SE.
-static input_step read_discarded_byte(input_scan& scan)
-{
-    if (scan.data[scan.position] != TELNET_IAC) {
-        return input_step::next_byte;
-    }
-    if (!has_bytes_after(scan, 1)) {
-        return hold_for_next_read(scan, 1);
-    }
-
-    const char command = scan.data[scan.position + 1];
-    if (command == TELNET_SE) {
-        scan.protocol->discarding_subnegotiation = false;
-        ++scan.position;
-    } else if (command == TELNET_IAC) {
-        ++scan.position;
-    }
-    return input_step::next_byte;
 }
 
 // Whether IAC IAC, a literal 255 byte, starts at the scan's position.
@@ -782,7 +793,7 @@ static bool is_doubled_iac_at(const input_scan& scan)
 // Adds the 255 byte of an IAC IAC to the subnegotiation or the text, and moves onto the second IAC.
 static input_step append_literal_iac(input_scan& scan)
 {
-    if (scan.protocol->in_subnegotiation) {
+    if (scan.protocol->read_mode == input_mode::subnegotiation) {
         scan.subnegotiation[scan.subnegotiation_length++] = TELNET_IAC;
     } else {
         scan.command_text[scan.command_length++] = TELNET_IAC;
@@ -796,7 +807,7 @@ static input_step append_literal_iac(input_scan& scan)
 static void end_subnegotiation(input_scan& scan)
 {
     ++scan.position;
-    scan.protocol->in_subnegotiation = false;
+    scan.protocol->read_mode = input_mode::text;
     scan.subnegotiation[scan.subnegotiation_length] = '\0';
     if (scan.subnegotiation_length >= 2) {
         perform_subnegotiation(scan.descriptor, scan.subnegotiation[0], &scan.subnegotiation[1],
@@ -946,7 +957,7 @@ static input_step read_telnet_command(input_scan& scan)
     switch (command) {
     case TELNET_SB:
         ++scan.position;
-        scan.protocol->in_subnegotiation = true;
+        scan.protocol->read_mode = input_mode::subnegotiation;
         return input_step::next_byte;
 
     case TELNET_DO:
@@ -966,6 +977,47 @@ static input_step read_telnet_command(input_scan& scan)
     }
 }
 
+// Counts count more discarded bytes, and reads input as text again once
+// MAX_DISCARDED_INPUT_LENGTH have been dropped.
+static void count_discarded_bytes(protocol_t* protocol, int count)
+{
+    protocol->discarded_input_length += count;
+    if (protocol->discarded_input_length >= MAX_DISCARDED_INPUT_LENGTH) {
+        protocol->read_mode = input_mode::text;
+    }
+}
+
+// Reads a byte after an abandoned subnegotiation, which is dropped: IAC SE ends the discard,
+// IAC IAC is one dropped data byte, a trailing IAC is held since it may start IAC SE, and an IAC
+// before any other byte ends the discard and is read as a telnet command.
+static input_step read_discarded_byte(input_scan& scan)
+{
+    if (scan.data[scan.position] != TELNET_IAC) {
+        count_discarded_bytes(scan.protocol, 1);
+        return input_step::next_byte;
+    }
+
+    if (!has_bytes_after(scan, 1)) {
+        return hold_for_next_read(scan, 1);
+    }
+
+    const char command = scan.data[scan.position + 1];
+    if (command == TELNET_SE) {
+        scan.protocol->read_mode = input_mode::text;
+        ++scan.position;
+        return input_step::next_byte;
+    }
+
+    if (command == TELNET_IAC) {
+        ++scan.position;
+        count_discarded_bytes(scan.protocol, 2);
+        return input_step::next_byte;
+    }
+
+    scan.protocol->read_mode = input_mode::text;
+    return read_telnet_command(scan);
+}
+
 // Reads the byte at the scan's position and any that follow it in the same sequence, leaving the
 // position where the loop's step moves on from. The order of the checks decides which bytes each
 // one sees.
@@ -974,27 +1026,36 @@ static input_step read_input_byte(input_scan& scan)
     if (scan.subnegotiation_length >= MAX_PROTOCOL_BUFFER) {
         abandon_full_subnegotiation(scan);
     }
+
     if (scan.command_length >= MAX_PROTOCOL_BUFFER) {
         return abandon_full_read(scan);
     }
-    if (scan.protocol->discarding_subnegotiation) {
+
+    const protocol_t* protocol = scan.protocol;
+    if (protocol->read_mode == input_mode::discarding) {
         return read_discarded_byte(scan);
     }
+
     if (is_doubled_iac_at(scan)) {
         return append_literal_iac(scan);
     }
-    if (scan.protocol->in_subnegotiation) {
+
+    if (protocol->read_mode == input_mode::subnegotiation) {
         return read_subnegotiation_byte(scan);
     }
-    if (is_escape_in_last_three_bytes(scan)) {
+
+    if (protocol->mxp_enabled && is_escape_in_last_three_bytes(scan)) {
         return read_escape_near_end(scan);
     }
-    if (scan.protocol->mxp_enabled && is_mxp_line_tag_at(scan.data, scan.position, scan.size)) {
+
+    if (protocol->mxp_enabled && is_mxp_line_tag_at(scan.data, scan.position, scan.size)) {
         return read_mxp_line_tag(scan);
     }
+
     if (scan.data[scan.position] == TELNET_IAC) {
         return read_telnet_command(scan);
     }
+
     // A NUL, which telnet clients send after a CR, would end the text before the bytes after it.
     const char input_byte = scan.data[scan.position];
     if (input_byte != '\0') {
@@ -1009,7 +1070,7 @@ static void finish_input_scan(const input_scan& scan, char* out_text)
 {
     scan.subnegotiation[scan.subnegotiation_length] = '\0';
     scan.command_text[scan.command_length] = '\0';
-    if (scan.protocol->in_subnegotiation) {
+    if (scan.protocol->read_mode == input_mode::subnegotiation) {
         scan.protocol->subnegotiation_input_length = scan.subnegotiation_length;
     } else {
         scan.protocol->subnegotiation_input_length = 0;
@@ -1034,7 +1095,7 @@ void ProtocolInput(const descriptor_t* descriptor, std::string_view input, char*
         return;
     }
     if (input.size() > static_cast<std::size_t>(MAX_PROTOCOL_BUFFER)) {
-        report_input_overflow_once(protocol);
+        report_input_overflow_once(descriptor, input_overflow::whole_read);
         return;
     }
 
@@ -1045,7 +1106,7 @@ void ProtocolInput(const descriptor_t* descriptor, std::string_view input, char*
     scan.size = static_cast<int>(input.size());
     scan.command_text = command_text;
     scan.subnegotiation = protocol->subnegotiation_input.data();
-    if (protocol->in_subnegotiation) {
+    if (protocol->read_mode == input_mode::subnegotiation) {
         scan.subnegotiation_length = protocol->subnegotiation_input_length;
     }
 
