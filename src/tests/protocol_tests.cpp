@@ -3876,6 +3876,101 @@ TEST_F(MsdpModeTest, ReportReportableVariablesOrAllReportsEveryVariableTheListNa
     EXPECT_FALSE(variables.is_reported(eMSDP_BUTTON_1));
 }
 
+namespace {
+
+// Feeds descriptor one MSDP message carrying payload, in one read.
+void feed_msdp_message(descriptor_data* descriptor, const std::string& payload)
+{
+    char player_input[MAX_INPUT_LENGTH] = { '\0' };
+    feed_protocol_input(descriptor, msdp_packet(payload), player_input);
+}
+
+// A pair's value naming value copies times, each with its own MSDP_VAL.
+std::string repeated_values(const std::string& value, int copies)
+{
+    const std::vector<std::string> values(static_cast<std::size_t>(copies), value);
+    return msdp_repeated_values(values);
+}
+
+} // namespace
+
+TEST_F(MsdpModeTest, RepeatedReportAllInOneMessageSendsEachVariableOnce)
+{
+    // Outside the game, where only the variables that need no character are sent at once.
+    ProtocolDescriptor reference;
+    reference.descriptor.connected = CON_ACCTMENU;
+    feed_msdp_message(&reference.descriptor, msdp_pair_payload("REPORT", "ALL"));
+    const std::string single_report_output = reference.read_output();
+    ASSERT_EQ(count_msdp_frames(single_report_output, "SERVER_ID"), 1);
+    m_context.descriptor.connected = CON_ACCTMENU;
+
+    const std::string repeated_reports = msdp_pair_payload("REPORT", repeated_values("ALL", 50))
+        + msdp_pair_payload("REPORT", "REPORTABLE_VARIABLES");
+    feed_msdp_message(&m_context.descriptor, repeated_reports);
+
+    EXPECT_EQ(m_context.read_output(), single_report_output);
+}
+
+TEST_F(MsdpModeTest, ASecondReportOfACleanReportedVariableSendsNothing)
+{
+    feed_msdp_command(&m_context.descriptor, "REPORT", "SERVER_ID");
+    ASSERT_EQ(m_context.read_output(), expected_msdp_pair("SERVER_ID", MUD_NAME));
+
+    feed_msdp_command(&m_context.descriptor, "REPORT", "SERVER_ID");
+    feed_msdp_command(&m_context.descriptor, "REPORT", "ALL");
+
+    EXPECT_EQ(count_msdp_frames(m_context.read_output(), "SERVER_ID"), 0);
+    EXPECT_TRUE(m_context.descriptor.pProtocol->variables.is_reported(eMSDP_SERVER_ID));
+}
+
+TEST_F(MsdpModeTest, RepeatedSendInOneMessageSendsTheVariableOnce)
+{
+    feed_msdp_message(&m_context.descriptor,
+        msdp_pair_payload("SEND", repeated_values("SERVER_ID", 20))
+            + msdp_pair_payload("REPORT", "SERVER_ID") + msdp_pair_payload("SEND", "server_id"));
+
+    EXPECT_EQ(m_context.read_output(), expected_msdp_pair("SERVER_ID", MUD_NAME));
+}
+
+TEST_F(MsdpModeTest, RepeatedListInOneMessageAnswersEachListOnce)
+{
+    ProtocolDescriptor reference;
+    feed_msdp_message(&reference.descriptor,
+        msdp_pair_payload("LIST", "COMMANDS") + msdp_pair_payload("LIST", "LISTS"));
+    const std::string single_lists_output = reference.read_output();
+
+    feed_msdp_message(&m_context.descriptor,
+        msdp_pair_payload("LIST", repeated_values("COMMANDS", 20))
+            + msdp_pair_payload("LIST", repeated_values("LISTS", 20))
+            + msdp_pair_payload("LIST", "commands"));
+
+    EXPECT_EQ(m_context.read_output(), single_lists_output);
+}
+
+TEST_F(MsdpModeTest, AMessageCarriesOutAtMost256CommandsAndLogsTheRestOnce)
+{
+    EXPECT_EQ(MAX_MSDP_COMMANDS_PER_MESSAGE, 256);
+    const std::string unknown_sends
+        = msdp_pair_payload("SEND", repeated_values("NOPE", 255));
+
+    testing::internal::CaptureStderr();
+    const std::string at_limit = unknown_sends + msdp_pair_payload("SEND", "SERVER_ID");
+    feed_msdp_message(&m_context.descriptor, at_limit);
+    EXPECT_EQ(testing::internal::GetCapturedStderr(), "") << "The 256th command was refused.";
+    EXPECT_EQ(m_context.read_output(), expected_msdp_pair("SERVER_ID", MUD_NAME));
+
+    const std::string over_limit = unknown_sends + msdp_pair_payload("SEND", "X")
+        + msdp_pair_payload("SEND", "SERVER_ID");
+    testing::internal::CaptureStderr();
+    feed_msdp_message(&m_context.descriptor, over_limit);
+    feed_msdp_message(&m_context.descriptor, over_limit);
+    const std::string logged = testing::internal::GetCapturedStderr();
+
+    EXPECT_EQ(m_context.read_output(), "") << "A command past the limit was carried out.";
+    EXPECT_EQ(std::count(logged.begin(), logged.end(), '\n'), 1) << logged;
+    EXPECT_NE(logged.find("carried more than 256 commands"), std::string::npos) << logged;
+}
+
 TEST_F(MsdpModeTest, UnreportInAlwaysModeKeepsSendingAndTellsThePlayerOnce)
 {
     use_mode(msdp_mode::always);
@@ -6198,7 +6293,8 @@ TEST(ProtocolLayout, ProtocolHasNoPaddingBetweenFields)
         + sizeof(protocol_t::atcp_enabled) + sizeof(protocol_t::msp_enabled) + sizeof(protocol_t::mxp_enabled)
         + sizeof(protocol_t::mccp_enabled) + sizeof(protocol_t::eor_enabled)
         + sizeof(protocol_t::sga_enabled) + sizeof(protocol_t::told_unreport_ignored)
-        + sizeof(protocol_t::client_asked_for_data) + sizeof(protocol_t::told_nothing_asked);
+        + sizeof(protocol_t::client_asked_for_data) + sizeof(protocol_t::told_nothing_asked)
+        + sizeof(protocol_t::logged_command_limit);
 
     EXPECT_EQ(sizeof(protocol_t), unpadded_size(members_size, alignof(protocol_t)));
 }

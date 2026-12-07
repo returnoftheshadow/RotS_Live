@@ -370,8 +370,8 @@ struct protocol_t {
     // every reported variable dirty, so updates send the client its reported values again.
     bool msdp_enabled;
     bool mssp_enabled; // The client asked for MSSP and was sent the status message.
-    // The client agreed to ATCP, which carries MSDP variables while MSDP is off. Turning it on marks
-    // every reported variable dirty, as for msdp_enabled.
+    // The client agreed to ATCP, which carries MSDP variables while MSDP is off. Turning it on
+    // marks every reported variable dirty, as for msdp_enabled.
     bool atcp_enabled;
     bool msp_enabled; // The client accepts MSP sound.
     bool mxp_enabled; // MXP is on for this connection.
@@ -386,7 +386,15 @@ struct protocol_t {
     bool client_asked_for_data = false;
     // Whether this connection's player was told that its client has asked for no data.
     bool told_nothing_asked = false;
+    // Whether a message from this connection's client was logged for carrying more MSDP commands
+    // than the server carries out in one message.
+    bool logged_command_limit = false;
 };
+
+// The most commands one MSDP or ATCP message from a client carries out; the rest are ignored and
+// logged once per connection. Real clients send far fewer: Mudlet's interface reports about 12
+// variables, and Axmud each of about 82.
+inline constexpr int MAX_MSDP_COMMANDS_PER_MESSAGE = 256;
 
 // How long a character is in the game in 'standard' mode, with its client having asked for no
 // data, before MSDPNoteInGamePulse tells the player how to get data.

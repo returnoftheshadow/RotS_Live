@@ -449,9 +449,34 @@ static void send_negotiation_sequence(const descriptor_t* descriptor, char comma
 static bool confirm_negotiation(
     const descriptor_t* descriptor, negotiated_t option, bool will_do, bool send_reply);
 
+// The lists LIST answers.
+enum class msdp_list {
+    commands, // COMMANDS: the commands the server carries out.
+    lists, // LISTS: the lists LIST answers.
+    sendable_variables, // SENDABLE_VARIABLES: every variable but the GUI layouts.
+    reportable_variables, // REPORTABLE_VARIABLES: the same variables as SENDABLE_VARIABLES.
+    reported_variables, // REPORTED_VARIABLES: the variables the client reports.
+    configurable_variables, // CONFIGURABLE_VARIABLES: the variables a client may set.
+    gui_variables, // GUI_VARIABLES: the GUI layouts.
+    count, // How many lists there are; it names none.
+};
+
+// How many lists LIST answers.
+constexpr std::size_t MSDP_LIST_COUNT = static_cast<std::size_t>(msdp_list::count);
+
+// What the commands of one MSDP or ATCP message have asked for. The variables they ask for are
+// sent once the whole message is read, each at most once, and each list is answered at most once.
+struct msdp_message_requests {
+    std::bitset<eMSDP_MAX> sends; // The variables SEND asked for.
+    // The variables REPORT newly reported that need no character, to send at once when due.
+    std::bitset<eMSDP_MAX> reports;
+    std::bitset<MSDP_LIST_COUNT> lists_answered; // The lists LIST answered, indexed by msdp_list.
+    int commands = 0; // The commands carried out so far.
+};
+
 static void parse_msdp(const descriptor_t* descriptor, std::string_view payload);
-static void execute_msdp_pair(
-    const descriptor_t* descriptor, std::string_view name, std::string_view value);
+static void execute_msdp_pair(const descriptor_t* descriptor, std::string_view name,
+    std::string_view value, msdp_message_requests& requests);
 
 static void parse_atcp(const descriptor_t* descriptor, const char* data);
 
@@ -2948,11 +2973,33 @@ static std::size_t skip_msdp_table(std::string_view payload, std::size_t positio
     return payload.size();
 }
 
-// Passes each value in an MSDP payload to execute_msdp_pair with the name before it. A value that
-// is an array passes each element; a value that is a table is skipped whole. Names and values are
-// cut to MAX_MSDP_SIZE bytes.
+// Sends the variables requests asks for, in variable order: each one SEND asked for as MSDPSend
+// does, and each one REPORT newly reported that needs no character as MSDPFlush does. A variable
+// both sent and reported is sent once, by SEND.
+static void send_requested_variables(
+    const descriptor_t* descriptor, const msdp_message_requests& requests)
+{
+    if (requests.sends.none() && requests.reports.none()) {
+        return;
+    }
+
+    for (int variable_index = eMSDP_NONE + 1; variable_index < eMSDP_MAX; ++variable_index) {
+        const variable_t variable = static_cast<variable_t>(variable_index);
+        if (requests.sends[variable_index]) {
+            MSDPSend(descriptor, variable);
+        } else if (requests.reports[variable_index]) {
+            MSDPFlush(descriptor, variable);
+        }
+    }
+}
+
+// Passes each value in an MSDP payload to execute_msdp_pair with the name before it, then sends
+// the variables the payload asked for, each at most once. A value that is an array passes each
+// element; a value that is a table is skipped whole. Names and values are cut to MAX_MSDP_SIZE
+// bytes.
 static void parse_msdp(const descriptor_t* descriptor, std::string_view payload)
 {
+    msdp_message_requests requests;
     // The name the values that follow belong to; empty until an MSDP_VAR names one.
     std::string_view name;
     std::size_t position = 0;
@@ -2969,20 +3016,13 @@ static void parse_msdp(const descriptor_t* descriptor, std::string_view payload)
             position = skip_msdp_table(payload, position);
         } else if (payload_byte == MSDP_VAL) {
             const std::string_view value = take_msdp_part(payload, position);
-            execute_msdp_pair(descriptor, name, value);
+            execute_msdp_pair(descriptor, name, value, requests);
         } else if (payload_byte == MSDP_TABLE_OPEN) {
             position = skip_msdp_table(payload, position - 1);
         }
     }
-}
 
-// Whether list_name asks for the list of variables a client can SEND or REPORT.
-static bool names_sendable_variables(std::string_view list_name)
-{
-    if (ascii::equals_ignoring_case(list_name, "SENDABLE_VARIABLES")) {
-        return true;
-    }
-    return ascii::equals_ignoring_case(list_name, "REPORTABLE_VARIABLES");
+    send_requested_variables(descriptor, requests);
 }
 
 // Whether no two variable names in VARIABLE_NAME_TABLE are equal, ignoring case.
@@ -3048,14 +3088,15 @@ static variable_t find_variable(std::string_view name)
     return eMSDP_NONE;
 }
 
-// Carries out SEND: sends the variable named variable_name, if there is one, and then records that
-// the client has asked for data.
-static void send_variable_named(const descriptor_t* descriptor, std::string_view variable_name)
+// Carries out SEND: asks in requests for the variable named variable_name to be sent, if there is
+// one, and then records that the client has asked for data.
+static void send_variable_named(const descriptor_t* descriptor, std::string_view variable_name,
+    msdp_message_requests& requests)
 {
     const variable_t variable = find_variable(variable_name);
     if (variable != eMSDP_NONE) {
         descriptor->pProtocol->client_asked_for_data = true;
-        MSDPSend(descriptor, variable);
+        requests.sends.set(variable);
     }
 }
 
@@ -3076,27 +3117,35 @@ static bool names_every_reportable_variable(std::string_view name)
     return ascii::equals_ignoring_case(name, "REPORTABLE_VARIABLES");
 }
 
-// Marks variable reported and due to be sent. A variable that needs no character is sent at once
-// when it can be sent; any other waits for the next update.
-static void report_variable(const descriptor_t* descriptor, variable_t variable)
+// Marks variable reported and due to be sent. A variable that needs no character is asked for in
+// requests, to send at once when it can be sent; any other waits for the next update. A variable
+// already reported and clean has nothing new to send, so it changes nothing.
+static void report_variable(
+    const descriptor_t* descriptor, variable_t variable, msdp_message_requests& requests)
 {
-    descriptor->pProtocol->variables.report(variable);
+    msdp_variables_t& variables = descriptor->pProtocol->variables;
+    if (variables.is_reported(variable) && !variables.is_dirty(variable)) {
+        return;
+    }
+
+    variables.report(variable);
     // A character's value is left to the next update, which refreshes it from the character first.
     if (VARIABLE_NAME_TABLE[variable].needs_no_character) {
-        MSDPFlush(descriptor, variable);
+        requests.reports.set(variable);
     }
 }
 
 // Carries out REPORT: reports the variable named variable_name, if there is one, and then records
 // that the client has asked for data. The name REPORTABLE_VARIABLES, or ALL, reports every
 // variable LIST REPORTABLE_VARIABLES names.
-static void report_variable_named(const descriptor_t* descriptor, std::string_view variable_name)
+static void report_variable_named(const descriptor_t* descriptor, std::string_view variable_name,
+    msdp_message_requests& requests)
 {
     if (names_every_reportable_variable(variable_name)) {
         descriptor->pProtocol->client_asked_for_data = true;
         for (int variable_index = eMSDP_NONE + 1; variable_index < eMSDP_MAX; ++variable_index) {
             if (is_listed_as_sendable(variable_index)) {
-                report_variable(descriptor, static_cast<variable_t>(variable_index));
+                report_variable(descriptor, static_cast<variable_t>(variable_index), requests);
             }
         }
         return;
@@ -3105,7 +3154,7 @@ static void report_variable_named(const descriptor_t* descriptor, std::string_vi
     const variable_t variable = find_variable(variable_name);
     if (variable != eMSDP_NONE) {
         descriptor->pProtocol->client_asked_for_data = true;
-        report_variable(descriptor, variable);
+        report_variable(descriptor, variable, requests);
     }
 }
 
@@ -3191,34 +3240,81 @@ static void send_variable_list(
     MSDPSendList(descriptor, list_name, names);
 }
 
-// Carries out LIST: sends the list list_name names. An unknown list sends nothing.
-static void send_msdp_list(const descriptor_t* descriptor, std::string_view list_name)
+// The name of each list LIST answers, indexed by msdp_list.
+constexpr std::array<std::string_view, MSDP_LIST_COUNT> MSDP_LIST_NAMES = { "COMMANDS", "LISTS",
+    "SENDABLE_VARIABLES", "REPORTABLE_VARIABLES", "REPORTED_VARIABLES", "CONFIGURABLE_VARIABLES",
+    "GUI_VARIABLES" };
+
+// The list list_name names, in any case, or msdp_list::count when it names none.
+static msdp_list find_msdp_list(std::string_view list_name)
+{
+    for (std::size_t list_index = 0; list_index < MSDP_LIST_COUNT; ++list_index) {
+        if (ascii::equals_ignoring_case(list_name, MSDP_LIST_NAMES[list_index])) {
+            return static_cast<msdp_list>(list_index);
+        }
+    }
+    return msdp_list::count;
+}
+
+// Sends list, which the client asked for as list_name.
+static void send_msdp_list(
+    const descriptor_t* descriptor, msdp_list list, std::string_view list_name)
 {
     const protocol_t* protocol = descriptor->pProtocol;
 
-    if (ascii::equals_ignoring_case(list_name, "COMMANDS")) {
+    switch (list) {
+    case msdp_list::commands: {
         static constexpr char name_list[] = "LIST REPORT RESET SEND UNREPORT";
         MSDPSendList(descriptor, "COMMANDS", name_list);
-    } else if (ascii::equals_ignoring_case(list_name, "LISTS")) {
+        break;
+    }
+    case msdp_list::lists: {
         static constexpr char name_list[]
             = "COMMANDS LISTS CONFIGURABLE_VARIABLES REPORTABLE_VARIABLES "
               "REPORTED_VARIABLES SENDABLE_VARIABLES GUI_VARIABLES";
         MSDPSendList(descriptor, "LISTS", name_list);
-    } else if (names_sendable_variables(list_name)) {
+        break;
+    }
+    case msdp_list::sendable_variables:
+    case msdp_list::reportable_variables:
         send_variable_list(descriptor, list_name, is_listed_as_sendable);
-    } else if (ascii::equals_ignoring_case(list_name, "REPORTED_VARIABLES")) {
+        break;
+    case msdp_list::reported_variables:
         send_variable_list(descriptor, list_name, [protocol](int variable_index) -> bool {
             return protocol->variables.is_reported(static_cast<variable_t>(variable_index));
         });
-    } else if (ascii::equals_ignoring_case(list_name, "CONFIGURABLE_VARIABLES")) {
+        break;
+    case msdp_list::configurable_variables:
         send_variable_list(descriptor, "CONFIGURABLE_VARIABLES", [](int variable_index) -> bool {
             return VARIABLE_NAME_TABLE[variable_index].configurable;
         });
-    } else if (ascii::equals_ignoring_case(list_name, "GUI_VARIABLES")) {
+        break;
+    case msdp_list::gui_variables:
         send_variable_list(descriptor, list_name, [](int variable_index) -> bool {
             return VARIABLE_NAME_TABLE[variable_index].gui;
         });
+        break;
+    case msdp_list::count:
+        break;
     }
+}
+
+// Carries out LIST: sends the list list_name names, unless requests shows this message has already
+// answered it. An unknown list sends nothing.
+static void answer_msdp_list(const descriptor_t* descriptor, std::string_view list_name,
+    msdp_message_requests& requests)
+{
+    const msdp_list list = find_msdp_list(list_name);
+    if (list == msdp_list::count) {
+        return;
+    }
+
+    const std::size_t list_index = static_cast<std::size_t>(list);
+    if (requests.lists_answered[list_index]) {
+        return;
+    }
+    requests.lists_answered.set(list_index);
+    send_msdp_list(descriptor, list, list_name);
 }
 
 // Stores the printable bytes of value, cut to description's maximum, as variable's text when
@@ -3295,35 +3391,62 @@ static void set_configurable_variable(
     }
 }
 
-// Carries out a client's MSDP command (SEND, REPORT, RESET, UNREPORT or LIST) or sets a
-// configurable variable. An empty name or value does nothing.
-static void execute_msdp_pair(
-    const descriptor_t* descriptor, std::string_view name, std::string_view value)
+// Logs, once per connection, that a message from descriptor's client carried more commands than
+// MAX_MSDP_COMMANDS_PER_MESSAGE.
+static void log_command_limit_once(const descriptor_t* descriptor)
+{
+    protocol_t* protocol = descriptor->pProtocol;
+    if (protocol->logged_command_limit) {
+        return;
+    }
+
+    protocol->logged_command_limit = true;
+    char log_text[192];
+    std::snprintf(log_text, sizeof(log_text),
+        "MSDP: a message from %s carried more than %d commands; the rest were ignored.",
+        descriptor->host, MAX_MSDP_COMMANDS_PER_MESSAGE);
+    report_bug(log_text);
+}
+
+// Carries out a client's MSDP command (SEND, REPORT, RESET, UNREPORT or LIST), or sets a
+// configurable variable, as one of the commands of the message requests belongs to. An empty name
+// or value does nothing; so does every command past MAX_MSDP_COMMANDS_PER_MESSAGE in one message,
+// which is logged once per connection.
+static void execute_msdp_pair(const descriptor_t* descriptor, std::string_view name,
+    std::string_view value, msdp_message_requests& requests)
 {
     if (name.empty() || value.empty()) {
         return;
     }
 
+    if (requests.commands >= MAX_MSDP_COMMANDS_PER_MESSAGE) {
+        log_command_limit_once(descriptor);
+        return;
+    }
+    ++requests.commands;
+
     if (ascii::equals_ignoring_case(name, "SEND")) {
-        send_variable_named(descriptor, value);
+        send_variable_named(descriptor, value, requests);
     } else if (ascii::equals_ignoring_case(name, "REPORT")) {
-        report_variable_named(descriptor, value);
+        report_variable_named(descriptor, value, requests);
     } else if (ascii::equals_ignoring_case(name, "RESET")) {
         reset_reported_variables(descriptor, value);
     } else if (ascii::equals_ignoring_case(name, "UNREPORT")) {
         unreport_variable_named(descriptor, value);
     } else if (ascii::equals_ignoring_case(name, "LIST")) {
-        send_msdp_list(descriptor, value);
+        answer_msdp_list(descriptor, value, requests);
     } else {
         // Otherwise name may be a configurable variable.
         set_configurable_variable(descriptor, name, value);
     }
 }
 
-// Passes each value in an ATCP payload to execute_msdp_pair with the name before it: '@' starts
-// the name and a space the value. Names and values are cut to MAX_MSDP_SIZE characters.
+// Passes each value in an ATCP payload to execute_msdp_pair with the name before it, then sends
+// the variables the payload asked for, each at most once: '@' starts the name and a space the
+// value. Names and values are cut to MAX_MSDP_SIZE characters.
 static void parse_atcp(const descriptor_t* descriptor, const char* data)
 {
+    msdp_message_requests requests;
     char pair_parts[MSDP_PAIR_PARTS][MAX_MSDP_SIZE + 1] = { { '\0' }, { '\0' } };
     char* write_position = nullptr;
     char* part_start = nullptr;
@@ -3352,9 +3475,12 @@ static void parse_atcp(const descriptor_t* descriptor, const char* data)
             }
         }
 
-        execute_msdp_pair(descriptor, pair_parts[MSDP_VAR - 1], pair_parts[MSDP_VAL - 1]);
+        execute_msdp_pair(
+            descriptor, pair_parts[MSDP_VAR - 1], pair_parts[MSDP_VAL - 1], requests);
         pair_parts[MSDP_VAL - 1][0] = '\0';
     }
+
+    send_requested_variables(descriptor, requests);
 }
 
 // Sends the MSSP status message.
