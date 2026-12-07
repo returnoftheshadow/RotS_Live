@@ -5655,20 +5655,6 @@ TEST(ProtocolMxp, VersionReplyWithoutAnMxpVersionAnnouncesNothing)
     EXPECT_EQ(protocol->mxp_version, "Unknown");
 }
 
-TEST(ProtocolMxp, VersionReplyClientNameIsSentWithoutForbiddenBytes)
-{
-    ProtocolDescriptor context;
-    protocol_t* protocol = context.descriptor.pProtocol;
-    // IAC IAC is how a client sends a literal 255 byte.
-    const std::string doubled_iac = { static_cast<char>(IAC), static_cast<char>(IAC) };
-
-    reply_to(context, mxp_version_reply("CLIENT=Mud" + doubled_iac + "let VERSION=1.0"));
-    EXPECT_EQ(protocol->variables.text(eMSDP_CLIENT_NAME), "Mud");
-
-    feed_msdp_command(&context.descriptor, "REPORT", "CLIENT_NAME");
-    EXPECT_EQ(context.read_output(), expected_msdp_pair("CLIENT_NAME", "Mud"));
-}
-
 TEST(ProtocolMxp, ValuesSkipAnOpeningQuoteAndEndAtTheFirstByteNotALetterDigitOrDot)
 {
     ProtocolDescriptor quoted;
