@@ -272,6 +272,26 @@ public:
     // Whether a packet reached send_to_client since watch_for_write.
     bool wrote() const { return descriptor.pProtocol->write_oob == 2; }
 
+    // Puts the character in mode, as if the last update had served it in served_mode.
+    void use_mode(msdp_mode mode, msdp_mode served_mode)
+    {
+        set_msdp_mode(character, mode);
+        descriptor.pProtocol->served_mode = served_mode;
+    }
+
+    // Keeps the text the game sends the player in the descriptor's small output buffer, emptied.
+    void keep_player_text()
+    {
+        character.desc = &descriptor;
+        descriptor.output = descriptor.small_outbuf;
+        descriptor.small_outbuf[0] = '\0';
+        descriptor.bufptr = 0;
+        descriptor.bufspace = SMALL_BUFSIZE - 1;
+    }
+
+    // The text the game has sent the player since keep_player_text.
+    std::string_view player_text() const { return descriptor.output; }
+
     // The descriptor given to the functions under test; its protocol is released at scope end.
     descriptor_data descriptor {};
 
@@ -831,6 +851,147 @@ TEST_F(ProtocolAllocation, AppendSanitizedDoesNotAllocateIntoAStringWithRoom)
 
     EXPECT_EQ(allocations, 0u);
     EXPECT_EQ(payload, MSDPSanitizeValue(ROOM_NAME_WITH_FORBIDDEN_BYTES));
+}
+
+// The telnet byte that starts a command.
+constexpr char TELNET_COMMAND_IAC = static_cast<char>(255);
+// The telnet command that starts a subnegotiation.
+constexpr char TELNET_COMMAND_SB = static_cast<char>(250);
+// The telnet command that ends a subnegotiation.
+constexpr char TELNET_COMMAND_SE = static_cast<char>(240);
+
+// The client's MSDP message IAC SB MSDP payload IAC SE.
+std::string client_msdp_message(std::string_view payload)
+{
+    std::string message;
+    message.push_back(TELNET_COMMAND_IAC);
+    message.push_back(TELNET_COMMAND_SB);
+    message.push_back(static_cast<char>(TELOPT_MSDP));
+    message += payload;
+    message.push_back(TELNET_COMMAND_IAC);
+    message.push_back(TELNET_COMMAND_SE);
+    return message;
+}
+
+// An MSDP payload naming command with value copies times, each copy after its own MSDP_VAL.
+std::string repeated_command(std::string_view command, std::string_view value, int copies)
+{
+    std::string payload;
+    payload.push_back(static_cast<char>(MSDP_VAR));
+    payload += command;
+    for (int copy = 0; copy < copies; ++copy) {
+        payload.push_back(static_cast<char>(MSDP_VAL));
+        payload += value;
+    }
+    return payload;
+}
+
+// ProtocolInput's allocations for message, read in one call.
+std::size_t allocations_reading(AllocationDescriptor& context, const std::string& message)
+{
+    char filtered[MAX_PROTOCOL_BUFFER + 1] = "";
+    return allocations_made_by([&context, &message, &filtered]() -> void {
+        ProtocolInput(&context.descriptor, message, filtered);
+    });
+}
+
+TEST_F(ProtocolAllocation, AlwaysModeSnapshotOnASwitchDoesNotAllocate)
+{
+    AllocationDescriptor context;
+    MSDPSetString(&context.descriptor, eMSDP_ROOM_NAME, ROOM_NAME_WITH_FORBIDDEN_BYTES);
+    context.use_mode(msdp_mode::always, msdp_mode::always);
+    MSDPUpdate(&context.descriptor);
+    ASSERT_FALSE(context.variables().is_dirty(eMSDP_ROOM_NAME));
+    context.use_mode(msdp_mode::always, msdp_mode::standard);
+    context.watch_for_write();
+
+    const std::size_t allocations
+        = allocations_made_by([&context]() -> void { MSDPUpdate(&context.descriptor); });
+
+    EXPECT_EQ(allocations, 0u);
+    EXPECT_TRUE(context.wrote());
+    EXPECT_FALSE(context.variables().is_dirty(eMSDP_ROOM_NAME)) << "No snapshot was sent.";
+}
+
+TEST_F(ProtocolAllocation, ReportAllDoesNotAllocate)
+{
+    AllocationDescriptor context;
+    const std::string message = client_msdp_message(repeated_command("REPORT", "ALL", 1));
+    context.watch_for_write();
+
+    const std::size_t allocations = allocations_reading(context, message);
+
+    EXPECT_EQ(allocations, 0u);
+    EXPECT_TRUE(context.wrote());
+    EXPECT_TRUE(context.variables().is_reported(eMSDP_HEALTH));
+}
+
+TEST_F(ProtocolAllocation, RepeatedReportSendAndListInOneMessageDoNotAllocate)
+{
+    AllocationDescriptor context;
+    const std::string payload = repeated_command("REPORT", "ALL", 20)
+        + repeated_command("SEND", "SERVER_ID", 20) + repeated_command("LIST", "COMMANDS", 20)
+        + repeated_command("LIST", "REPORTED_VARIABLES", 20);
+    const std::string message = client_msdp_message(payload);
+    context.watch_for_write();
+
+    const std::size_t allocations = allocations_reading(context, message);
+
+    EXPECT_EQ(allocations, 0u);
+    EXPECT_TRUE(context.wrote());
+}
+
+TEST_F(ProtocolAllocation, TheStandardModeHintDoesNotAllocate)
+{
+    AllocationDescriptor context;
+    context.use_mode(msdp_mode::standard, msdp_mode::standard);
+    context.keep_player_text();
+    constexpr int hint_delay_pulses = NOTHING_REPORTED_HINT_SECONDS * TICS_PER_SECOND;
+    for (int pulse = 1; pulse < hint_delay_pulses; ++pulse) {
+        MSDPNoteInGamePulse(&context.descriptor);
+    }
+    ASSERT_TRUE(context.player_text().empty());
+
+    const std::size_t allocations = allocations_made_by(
+        [&context]() -> void { MSDPNoteInGamePulse(&context.descriptor); });
+
+    EXPECT_EQ(allocations, 0u);
+    EXPECT_FALSE(context.player_text().empty()) << "The hint was not sent.";
+}
+
+TEST_F(ProtocolAllocation, UnreportAndResetInAlwaysModeDoNotAllocate)
+{
+    AllocationDescriptor context;
+    context.use_mode(msdp_mode::always, msdp_mode::always);
+    context.keep_player_text();
+    const std::string unreport = client_msdp_message(repeated_command("UNREPORT", "HEALTH", 1));
+    const std::string reset
+        = client_msdp_message(repeated_command("RESET", "REPORTED_VARIABLES", 1));
+
+    const std::size_t allocations = allocations_reading(context, unreport + reset);
+
+    EXPECT_EQ(allocations, 0u);
+    EXPECT_FALSE(context.player_text().empty()) << "The notice was not sent.";
+}
+
+TEST_F(ProtocolAllocation, StandardModeUpdateOfReportedVariablesDoesNotAllocate)
+{
+    AllocationDescriptor context;
+    context.use_mode(msdp_mode::standard, msdp_mode::standard);
+    context.variables().report(eMSDP_ROOM_NAME);
+    context.variables().report(eMSDP_HEALTH);
+    MSDPSetString(&context.descriptor, eMSDP_ROOM_NAME, ROOM_NAME_WITH_FORBIDDEN_BYTES);
+    MSDPSetNumber(&context.descriptor, eMSDP_HEALTH, 125);
+    context.watch_for_write();
+
+    const std::size_t allocations
+        = allocations_made_by([&context]() -> void { MSDPUpdate(&context.descriptor); });
+
+    EXPECT_EQ(allocations, 0u);
+    EXPECT_TRUE(context.wrote());
+    EXPECT_FALSE(context.variables().is_dirty(eMSDP_ROOM_NAME));
+    EXPECT_FALSE(context.variables().is_dirty(eMSDP_HEALTH));
+    EXPECT_TRUE(context.variables().is_dirty(eMSDP_MANA)) << "An unreported variable was sent.";
 }
 
 TEST_F(ProtocolAllocation, ProtocolInputDoesNotAllocateForACommandLine)
