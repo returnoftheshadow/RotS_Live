@@ -1021,7 +1021,7 @@ static void do_set_msdp(char_data* character, std::string_view value)
     }
 
     std::string_view trimmed_value;
-    const std::size_t value_end = value.find_last_not_of(' ');
+    const std::size_t value_end = value.find_last_not_of(" \t");
     if (value_end != std::string_view::npos) {
         trimmed_value = value.substr(0, value_end + 1);
     }

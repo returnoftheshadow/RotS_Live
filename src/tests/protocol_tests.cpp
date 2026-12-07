@@ -3689,6 +3689,15 @@ TEST_F(MsdpModeTest, SetMsdpChoosesEachModeInAnyCaseAndTellsThePlayer)
     EXPECT_EQ(msdp_mode_of(m_context.character), msdp_mode::standard);
 }
 
+TEST_F(MsdpModeTest, SetMsdpIgnoresTrailingSpacesAndTabs)
+{
+    EXPECT_EQ(set_msdp("off \t"), OFF_CHOSEN);
+    EXPECT_EQ(msdp_mode_of(m_context.character), msdp_mode::off);
+
+    EXPECT_EQ(set_msdp("always\t \t"), ALWAYS_CHOSEN);
+    EXPECT_EQ(msdp_mode_of(m_context.character), msdp_mode::always);
+}
+
 TEST_F(MsdpModeTest, SetMsdpAlwaysSendsEveryServerVariableOnTheNextUpdate)
 {
     MSDPUpdate(&m_context.descriptor);
@@ -4355,8 +4364,8 @@ TEST(MSDPProtocol, MsdpUpdateSetsOpponentHealthMaxTo0WhenNotFighting)
 }
 
 // --- Regression tests for the "dirty flag dropped while MSDP is off" bug -------------------------
-// MSDP is off by default for new characters; a client may enable it after login. Values dirtied
-// while MSDP was off (notably login-time constants like CHARACTER_NAME) must NOT be marked clean
+// A character in the 'off' MSDP mode is sent nothing until it chooses another mode. Values dirtied
+// while it was off (notably login-time constants like CHARACTER_NAME) must NOT be marked clean
 // without actually being sent, or they are lost for the session.
 
 TEST(MSDPProtocol, MsdpUpdateKeepsVariableDirtyWhenMsdpIsOff)
