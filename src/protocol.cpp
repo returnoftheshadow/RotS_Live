@@ -1634,8 +1634,10 @@ static bool is_due(const protocol_t* protocol, variable_t variable, bool sends_u
 
 // Records the MSDP mode this update serves descriptor's character in and returns whether it is
 // 'always'. A switch into 'always' since the last update marks every variable the server fills in
-// itself dirty, for a full snapshot. While the client has neither MSDP nor ATCP the served mode
-// goes back to off, so a client that turns MSDP off and on again in 'always' mode gets a snapshot.
+// itself dirty, for a full snapshot; the connection's first update in the game is no switch, since
+// ProtocolCreate's dirty variables already are one, and the room the game sent on entering is not
+// sent again. While the client has neither MSDP nor ATCP the served mode goes back to off, so a
+// client that turns MSDP off and on again in 'always' mode gets a snapshot.
 static bool serve_current_mode(const descriptor_t* descriptor, protocol_t* protocol)
 {
     if (!protocol->msdp_enabled && !protocol->atcp_enabled) {
@@ -1649,7 +1651,8 @@ static bool serve_current_mode(const descriptor_t* descriptor, protocol_t* proto
 
     const msdp_mode mode = msdp_mode_of(*descriptor->character);
     const bool is_always = mode == msdp_mode::always;
-    if (is_always && protocol->served_mode != msdp_mode::always) {
+    const bool is_first_update = !protocol->served_mode.has_value();
+    if (is_always && !is_first_update && *protocol->served_mode != msdp_mode::always) {
         protocol->variables.mark_server_variables_dirty();
     }
     protocol->served_mode = mode;

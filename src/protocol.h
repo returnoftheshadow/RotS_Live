@@ -338,8 +338,9 @@ struct protocol_t {
     // entered it, counted up to the hint's delay (NOTHING_REPORTED_HINT_SECONDS).
     int in_game_updates = 0;
     // The MSDP mode the last update served the character in the game in; off while the client has
-    // neither MSDP nor ATCP.
-    msdp_mode served_mode = msdp_mode::off;
+    // neither MSDP nor ATCP. None before the connection's first update in the game, which takes the
+    // mode without a snapshot, since ProtocolCreate's dirty variables already are one.
+    std::optional<msdp_mode> served_mode;
     // The start of a telnet command or MXP line tag that ended a read, put before the next read.
     std::array<char, PENDING_INPUT_CAPACITY> pending_input;
     // The subnegotiation collected so far, kept across reads until its IAC SE.
@@ -451,7 +452,8 @@ void ProtocolClearLoggedCallerBugs();
 // null descriptor does nothing. When the character in the game is in 'always' mode and the last
 // update served it in another mode, or the client has since turned MSDP or ATCP off and on, every
 // variable the server fills in itself is marked dirty first, so the client gets a full snapshot,
-// including values that will not change again.
+// including values that will not change again. The connection's first update in the game takes
+// the mode as it finds it, since ProtocolCreate's dirty variables already are a snapshot.
 void MSDPUpdate(const descriptor_t* descriptor);
 
 // MSDPUpdate for one variable; an invalid variable is a caller bug. Call it after setting a

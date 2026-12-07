@@ -2951,6 +2951,59 @@ TEST(MSDPProtocol, RoomUpdateOnEnteringGameSendsNoPlaceholderCharacterValues)
         << "A value that really is 0 must still reach the client once.";
 }
 
+namespace {
+
+// The bytes that start an MSDP frame for variable_name, up to its first MSDP_VAL.
+std::string msdp_frame_start(std::string_view variable_name)
+{
+    std::string frame_start;
+    frame_start.push_back(static_cast<char>(IAC));
+    frame_start.push_back(static_cast<char>(SB));
+    frame_start.push_back(static_cast<char>(TELOPT_MSDP));
+    frame_start.push_back(static_cast<char>(MSDP_VAR));
+    frame_start += variable_name;
+    frame_start.push_back(static_cast<char>(MSDP_VAL));
+    return frame_start;
+}
+
+// How many MSDP frames for variable_name text holds.
+int count_msdp_frames(std::string_view text, std::string_view variable_name)
+{
+    const std::string frame_start = msdp_frame_start(variable_name);
+    int frames = 0;
+    std::size_t position = text.find(frame_start);
+    while (position != std::string_view::npos) {
+        ++frames;
+        position = text.find(frame_start, position + frame_start.size());
+    }
+    return frames;
+}
+
+} // namespace
+
+TEST(MSDPProtocol, AFreshLoginInAlwaysModeSendsEachRoomVariableOnceExitsFirst)
+{
+    ScopedDescriptorList descriptor_list_scope;
+    ScopedMSDPTestRoom room_scope;
+    ProtocolDescriptor context;
+    initialize_msdp_player(&context.character, "Aragorn");
+    set_msdp_mode(context.character, msdp_mode::always);
+    context.character.desc = &context.descriptor;
+    context.descriptor.connected = CON_PLYNG;
+    descriptor_list = &context.descriptor;
+
+    // Entering the game sends the room, then the first pulse sends the rest.
+    msdp_room_update(&context.character);
+    msdp_update();
+
+    const std::string output = context.read_output();
+    for (const char* variable_name : { "ROOM_EXITS", "ROOM", "ROOM_NAME", "ROOM_VNUM" }) {
+        EXPECT_EQ(count_msdp_frames(output, variable_name), 1) << variable_name;
+    }
+    EXPECT_EQ(count_msdp_frames(output, "CHARACTER_NAME"), 1);
+    EXPECT_LT(output.find(msdp_frame_start("ROOM_EXITS")), output.find(msdp_frame_start("ROOM")));
+}
+
 TEST(MSDPProtocol, ACharacterEnteringAfterAnotherOnOneConnectionIsSentOnlyItsOwnValues)
 {
     ScopedDescriptorList descriptor_list_scope;
