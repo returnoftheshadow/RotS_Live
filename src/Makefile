@@ -81,6 +81,7 @@ SOURCES := \
     mage.cpp \
     mobact.cpp \
     modify.cpp \
+    msdp_autoexits_bit.cpp \
     msdp_mode.cpp \
     mudlle.cpp \
     mudlle2.cpp \
