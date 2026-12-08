@@ -3,18 +3,16 @@
 
 #include <ctime>
 
-// Gives a character saved before its MSDP preference bit meant MSDP the mode a new character
-// starts in.
+// One-time migration for character saves written before the MSDP preference existed.
 
 struct char_data;
 
-// The start of 2025-09-26 UTC, the day the MSDP preference replaced autoexits in its bit. A
-// character last saved before it holds the autoexits default, set for every new character, in
-// that bit.
+// 2025-09-26 00:00:00 UTC: when PRF_MSDP replaced the legacy autoexits bit. Saves written before
+// this timestamp carry the old autoexits default (set on every new character).
 inline constexpr std::time_t MSDP_PREFERENCE_INTRODUCED_AT = 1758844800;
 
-// Puts character in NEW_CHARACTER_MSDP_MODE when saved_last_logon, the time its save was written,
-// is before MSDP_PREFERENCE_INTRODUCED_AT and its MSDP bit is set.
+// Switches `character` to NEW_CHARACTER_MSDP_MODE if `saved_last_logon` precedes
+// MSDP_PREFERENCE_INTRODUCED_AT and `msdp_mode_of(character)` is not `msdp_mode::off`.
 void apply_pre_msdp_save_mode(char_data& character, std::time_t saved_last_logon);
 
 #endif // MSDP_AUTOEXITS_BIT_H

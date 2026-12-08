@@ -19,32 +19,26 @@ namespace {
 
 using namespace login_tests;
 
-// Seconds in a day.
 constexpr std::time_t SECONDS_PER_DAY = 24 * 60 * 60;
-// Days from 1970-01-01 to 2025-01-01: 55 years, 14 of them leap years (1972 to 2024).
+// Days from 1970-01-01 to 2025-01-01: 55 years including 14 leap years (1972-2024).
 constexpr std::time_t DAYS_TO_2025 = 55 * 365 + 14;
-// Days from 2025-01-01 to 2025-09-26: January to August, then 25 days of September.
+// Days from 2025-01-01 to 2025-09-26 (Jan-Aug plus 25 days of September).
 constexpr std::time_t DAYS_TO_SEPTEMBER_26_IN_2025 = 31 + 28 + 31 + 30 + 31 + 30 + 31 + 31 + 25;
 
-// The last second before the cutoff.
 constexpr std::time_t JUST_BEFORE_THE_CUTOFF = MSDP_PREFERENCE_INTRODUCED_AT - 1;
-// A day after the cutoff.
 constexpr std::time_t A_DAY_AFTER_THE_CUTOFF = MSDP_PREFERENCE_INTRODUCED_AT + SECONDS_PER_DAY;
-// The save time of a character whose save never recorded one.
-constexpr std::time_t NEVER_SAVED = 0;
+constexpr std::time_t NEVER_SAVED = 0; // Save with no recorded last_logon timestamp.
 
-// The two preference bits that hold a character's MSDP mode.
 constexpr long MSDP_MODE_BITS = PRF_MSDP | PRF_MSDP_STANDARD;
 
-// Legolas's level; any mortal level will do.
+// Arbitrary mortal character attributes for the test fixture.
 constexpr int LEGOLAS_LEVEL = 45;
-// Legolas's player id; any id will do.
 constexpr long LEGOLAS_IDNUM = 5252;
 
-// The account's existing character, legolas, entering the game through the account roster.
+// Test fixture driving a linked character ("legolas") through account roster selection and login.
 class MsdpAutoexitsBitTest : public LoginWorldTest {
 protected:
-    // Links legolas to the account, last saved at last_logon with preference_flags.
+    // Links a saved "legolas" character with the given `last_logon` timestamp and preference flags.
     ::testing::AssertionResult link_legolas(std::time_t last_logon, long preference_flags)
     {
         char_file_u stored_legolas = make_stored_character("legolas", LEGOLAS_LEVEL, LEGOLAS_IDNUM);
@@ -53,7 +47,7 @@ protected:
         return link_character(stored_legolas);
     }
 
-    // Selects legolas at the roster, which loads its save, and returns the loaded character.
+    // Selects "legolas" from the account roster (loading its save) and returns the character.
     char_data* select_legolas()
     {
         connection.send("legolas");
@@ -61,7 +55,7 @@ protected:
         return connection.character();
     }
 
-    // Selects legolas at the roster and enters the game, returning the character in the game.
+    // Selects "legolas" from the roster, enters the game, and returns the playing character.
     char_data* enter_the_game()
     {
         select_legolas();
@@ -70,7 +64,7 @@ protected:
         return connection.character();
     }
 
-    // The account's stored preferences.
+    // Reads the test account's stored preferences from disk.
     account::AccountPreferences account_preferences()
     {
         account::AccountData account_data;
@@ -81,7 +75,7 @@ protected:
         return account_data.preferences;
     }
 
-    // Legolas's save as the account holds it.
+    // Reads the saved `char_file_u` record for "legolas" from the test account.
     char_file_u saved_legolas()
     {
         char_file_u stored_legolas { };
@@ -93,7 +87,7 @@ protected:
     }
 
 private:
-    // The connection logging in, waiting at the account roster.
+    // Simulated client connection positioned at the account roster prompt.
     TestConnection connection { CON_ACCTSLCT };
 };
 
@@ -106,8 +100,7 @@ TEST(MsdpAutoexitsBitCutoff, IsTheStartOf2025September26Utc)
     EXPECT_EQ(MSDP_PREFERENCE_INTRODUCED_AT, days_to_the_cutoff * SECONDS_PER_DAY);
 }
 
-// Pins that a character saved before the cutoff with its MSDP bit set loads in 'standard', its
-// other preferences untouched.
+// Pre-cutoff save with PRF_MSDP set migrates to `standard` without disturbing other flags.
 TEST_F(MsdpAutoexitsBitTest, ACharacterSavedBeforeTheCutoffWithItsBitSetLoadsInStandard)
 {
     ASSERT_TRUE(link_legolas(JUST_BEFORE_THE_CUTOFF, PRF_MSDP | PRF_COMPACT));
@@ -119,8 +112,7 @@ TEST_F(MsdpAutoexitsBitTest, ACharacterSavedBeforeTheCutoffWithItsBitSetLoadsInS
     EXPECT_TRUE(PRF_FLAGGED(legolas, PRF_COMPACT));
 }
 
-// Pins that such a character enters the game in 'standard' and seeds an account that has no
-// stored preferences with it.
+// Entering the game migrates the character before seeding an unseeded account's preferences.
 TEST_F(MsdpAutoexitsBitTest, ACharacterSavedBeforeTheCutoffSeedsTheAccountWithStandard)
 {
     ASSERT_TRUE(link_legolas(JUST_BEFORE_THE_CUTOFF, PRF_MSDP));
@@ -177,8 +169,7 @@ TEST_F(MsdpAutoexitsBitTest, ACharacterSavedBeforeTheCutoffWithItsBitClearStaysO
     EXPECT_TRUE(PRF_FLAGGED(legolas, PRF_COMPACT));
 }
 
-// Pins that an account's stored 'always' is kept: the character saved before the cutoff takes
-// the account's mode in the game, as any character does, and the account's copy is unchanged.
+// Existing account-level `always` preference overrides the pre-cutoff character and stays intact.
 TEST_F(MsdpAutoexitsBitTest, AnAccountsStoredAlwaysIsKeptForACharacterSavedBeforeTheCutoff)
 {
     ASSERT_TRUE(link_legolas(JUST_BEFORE_THE_CUTOFF, PRF_MSDP));
@@ -192,8 +183,7 @@ TEST_F(MsdpAutoexitsBitTest, AnAccountsStoredAlwaysIsKeptForACharacterSavedBefor
     EXPECT_EQ(kept.preference_flags & MSDP_MODE_BITS, PRF_MSDP);
 }
 
-// Pins that loading the character saves it with a time after the cutoff, so the change is made
-// once and a later choice of 'always' is kept.
+// Entering the game saves a post-cutoff timestamp, so switching to `always` afterward persists.
 TEST_F(MsdpAutoexitsBitTest, ALaterChoiceOfAlwaysIsKept)
 {
     ASSERT_TRUE(link_legolas(JUST_BEFORE_THE_CUTOFF, PRF_MSDP));
