@@ -3964,15 +3964,15 @@ TEST_F(MsdpModeTest, RepeatedReportAllInOneMessageSendsEachVariableOnce)
     EXPECT_EQ(m_context.read_output(), single_report_output);
 }
 
-TEST_F(MsdpModeTest, ASecondReportOfACleanReportedVariableSendsNothing)
+TEST_F(MsdpModeTest, AReportInALaterMessageSendsTheValueAgain)
 {
     feed_msdp_command(&m_context.descriptor, "REPORT", "SERVER_ID");
     ASSERT_EQ(m_context.read_output(), expected_msdp_pair("SERVER_ID", MUD_NAME));
 
+    // A client reloading its scripts reports again and expects the current value.
     feed_msdp_command(&m_context.descriptor, "REPORT", "SERVER_ID");
-    feed_msdp_command(&m_context.descriptor, "REPORT", "ALL");
 
-    EXPECT_EQ(count_msdp_frames(m_context.read_output(), "SERVER_ID"), 0);
+    EXPECT_EQ(m_context.read_output(), expected_msdp_pair("SERVER_ID", MUD_NAME));
     EXPECT_TRUE(m_context.descriptor.pProtocol->variables.is_reported(eMSDP_SERVER_ID));
 }
 

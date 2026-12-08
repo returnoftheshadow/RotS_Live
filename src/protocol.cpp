@@ -3130,18 +3130,14 @@ static bool names_every_reportable_variable(std::string_view name)
     return ascii::equals_ignoring_case(name, "REPORTABLE_VARIABLES");
 }
 
-// Marks variable reported and due to be sent. A variable that needs no character is asked for in
-// requests, to send at once when it can be sent; any other waits for the next update. A variable
-// already reported and clean has nothing new to send, so it changes nothing.
+// Marks variable reported and due to be sent, even when it is already reported: a client that
+// reloads its scripts reports again to get the current values. A variable that needs no character
+// is asked for in requests, to send at once when it can be sent; any other waits for the next
+// update.
 static void report_variable(
     const descriptor_t* descriptor, variable_t variable, msdp_message_requests& requests)
 {
-    msdp_variables_t& variables = descriptor->pProtocol->variables;
-    if (variables.is_reported(variable) && !variables.is_dirty(variable)) {
-        return;
-    }
-
-    variables.report(variable);
+    descriptor->pProtocol->variables.report(variable);
     // A character's value is left to the next update, which refreshes it from the character first.
     if (VARIABLE_NAME_TABLE[variable].needs_no_character) {
         requests.reports.set(variable);
