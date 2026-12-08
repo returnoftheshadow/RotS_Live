@@ -2128,7 +2128,7 @@ char* player_bits[] = { "", "IS_NCHANGED", "FROZEN", "DONTSET", "WRITING", "MAIL
 // const
 // One name per PRF_* bit in structs.h, in bit order.
 char* preference_bits[] = { "BRIEF", "COMPACT", "NARR", "!TELL", "MENTAL", "SWIM", "NOTH2",
-    "PRMPT", "D_TEXT", "!HASS", "!UNUS10", "SUMN", "ECHO", "LIGHT",
+    "PRMPT", "D_TEXT", "!HASS", "MSDPSTD", "SUMN", "ECHO", "LIGHT",
     "COLOR", "SING", "WIZ", "LOG1", "LOG2", "LOG3", "CHAT",
     "!UNUS21", "RMFLG", "SPAM", "MSDP", "WRAP", "LATIN1", "SPINNER",
     "SORT1", "SORT2", "ADVVIEW", "ADVPRMPT", "\n" };

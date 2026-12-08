@@ -1,7 +1,8 @@
 """Pins on help, color, set, stat and wizset, and controls for the bugs found beside them.
 
-The colour, ANSI, SET and uruk help entries, the colour slots and their replies, every preference
-stat names, wizset's field matching and stat obj's flag names.
+The colour, ANSI, SET, MSDP and uruk help entries, the colour slots and their replies, every
+preference's stat name, the MSDP modes `set msdp` chooses, wizset's field matching and stat obj's
+flag names.
 """
 
 from __future__ import annotations
@@ -59,7 +60,37 @@ ANSI_POINTER_SENTENCE = "This page covers the classic ANSI colours only."
 # The SET entry's keyword line.
 SET_ENTRY_KEYWORD_LINE = "SET"
 # The end of the SET entry's See-also list.
-SET_SEE_ALSO_TAIL = "NOSUMMON, ECHO, INCOGNITO, SWIM, LATIN1"
+SET_SEE_ALSO_TAIL = "NOSUMMON, ECHO, INCOGNITO, SWIM, LATIN1, MSDP"
+# The MSDP entry's keyword line.
+MSDP_ENTRY_KEYWORD_LINE = "MSDP"
+# Parts of the MSDP entry: the three modes, the commands a client asks with, reporting everything
+# and the manual.
+MSDP_ENTRY_PARTS = (
+    "set msdp always",
+    "set msdp standard",
+    "set msdp off",
+    "LIST REPORTABLE_VARIABLES",
+    "REPORT <name>",
+    "UNREPORT <name>",
+    "SEND <name>",
+    "REPORT REPORTABLE_VARIABLES",
+    "REPORT ALL",
+    "MAN MSDP <name>",
+)
+# What `set msdp` with no value shows a player in the standard mode (do_set_msdp, act_othe.cpp).
+MSDP_STANDARD_OPTIONS_REPLY = (
+    "MSDP mode: standard. Options: always, standard, off. See 'help msdp'."
+)
+# What `set msdp always` (or `on`) answers.
+MSDP_ALWAYS_REPLY = "MSDP mode is now always: your MUD client gets all MSDP data as it changes."
+# What `set msdp standard` answers.
+MSDP_STANDARD_REPLY = (
+    "MSDP mode is now standard: your MUD client chooses which MSDP data it gets."
+)
+# What `set msdp off` answers.
+MSDP_OFF_REPLY = "MSDP mode is now off: your MUD client gets no MSDP data."
+# The stat names of the two preference bits that hold the MSDP mode (preference_bits, consts.cpp).
+MSDP_MODE_FLAG_NAMES = frozenset({"MSDP", "MSDPSTD"})
 # A name SET's See-also list and the help index must not carry; no set option has it either.
 AUTOEXIT_NAME = "AUTOEXIT"
 # What `help autoexit` answers (do_help, act_info.cpp).
@@ -95,19 +126,23 @@ SPRINTBIT_ERROR_PART = "SPRINTBIT ERROR"
 # preference_bits (consts.cpp): one name per PRF_* bit, in bit order.
 PREFERENCE_NAMES_IN_BIT_ORDER = (
     "BRIEF", "COMPACT", "NARR", "!TELL", "MENTAL", "SWIM", "NOTH2", "PRMPT", "D_TEXT", "!HASS",
-    "!UNUS10", "SUMN", "ECHO", "LIGHT", "COLOR", "SING", "WIZ", "LOG1", "LOG2", "LOG3", "CHAT",
+    "MSDPSTD", "SUMN", "ECHO", "LIGHT", "COLOR", "SING", "WIZ", "LOG1", "LOG2", "LOG3", "CHAT",
     "!UNUS21", "RMFLG", "SPAM", "MSDP", "WRAP", "LATIN1", "SPINNER", "SORT1", "SORT2", "ADVVIEW",
     "ADVPRMPT",
 )
-# The preferences a new character starts with (the default flags in db.cpp), in bit order.
-DEFAULT_PREFERENCE_NAMES = ["NARR", "PRMPT", "ECHO", "SING", "WIZ", "CHAT", "SPAM", "SPINNER"]
-# Names stat must not show for bits 10, 21 and 28 to 31.
+# The preferences a new character starts with (the default flags in db.cpp), in bit order: the
+# standard MSDP mode is MSDPSTD with MSDP.
+DEFAULT_PREFERENCE_NAMES = [
+    "NARR", "PRMPT", "MSDPSTD", "ECHO", "SING", "WIZ", "CHAT", "SPAM", "MSDP", "SPINNER",
+]
+# Names the preference table gave before it matched structs.h, which stat must not show.
 RETIRED_PREFERENCE_NAMES = ("!AUC", "AUTOEX", "!GTZ", "QUEST", "!UNUS1", "!UNUS2", "!UNUS3")
 # The name stat gives PRF_ADVANCED_PROMPT, bit 31 of the preference flags.
 ADVANCED_PROMPT_FLAG_NAME = "ADVPRMPT"
 # Each preference a mortal turns on and off with `set`: its keyword (change_comm, act_othe.cpp),
 # its stat name and the replies tog_messages (act_othe.cpp) gives for on and off. Advanced
-# prompt is last because it changes the prompt.
+# prompt is last because it changes the prompt. `set msdp` chooses a mode instead, pinned on its
+# own.
 PREFERENCE_TOGGLES = (
     ("brief", "BRIEF", "Brief mode now on.", "Brief mode now off."),
     ("compact", "COMPACT", "Compact mode now on.", "Compact mode now off."),
@@ -123,7 +158,6 @@ PREFERENCE_TOGGLES = (
     ("sing", "SING", "You can now hear singing.", "You are now deaf to singing."),
     ("chat", "CHAT", "You can now hear chat.", "You are now deaf to chat."),
     ("spam", "SPAM", "Spam mode now on.", "Spam mode now off."),
-    ("msdp", "MSDP", "Msdp mode is now on.", "Msdp mode is now off."),
     ("latin1", "LATIN1", "You will now use the latin-1 character set.",
      "You will no longer use the latin-1 character set."),
     ("spinner", "SPINNER", "You will now see a spinner during skill and spell delays.",
@@ -148,6 +182,8 @@ TOGGLE_OPTIONS_REPLY = "Options are on | off | toggle."
 SET_ARGUMENTS_REPLY = "Possible arguments are:"
 # The `set` line for the chat channel (do_toggle, act_info.cpp).
 CHAT_CHANNEL_PATTERN = re.compile(r"Chat Channel: (ON|OFF)")
+# The `set` line for the MSDP setting (do_toggle, act_info.cpp).
+MSDP_MODE_PATTERN = re.compile(r"MSDP Mode: (\S+)")
 # What `set chat off` answers (tog_messages, act_othe.cpp).
 CHAT_OFF_REPLY = "You are now deaf to chat."
 # What `set incognito on` answers.
@@ -382,6 +418,18 @@ def test_help_set_no_longer_points_to_autoexit(server) -> None:
 
 
 @pytest.mark.characters(IMPLEMENTOR, PLAYER)
+def test_help_msdp_explains_the_modes_and_the_client_commands(server) -> None:
+    """Fix pin (#624): help msdp names the three modes, the MSDP commands and MAN MSDP."""
+    player = server.login(PLAYER.name)
+
+    entry_lines = help_entry_lines(server.lib_dir, MSDP_ENTRY_KEYWORD_LINE)
+    entry = read_help_entry(player, "msdp", entry_lines)
+    assert NO_ENTRY_START not in entry, entry
+    for part in MSDP_ENTRY_PARTS:
+        assert part in entry, entry
+
+
+@pytest.mark.characters(IMPLEMENTOR, PLAYER)
 def test_help_uruk_hai_shows_the_uruk_hai_entry(server) -> None:
     """Pins the control for the uruk bug: the full keyword `uruk-hai` reaches the uruk-hai entry.
 
@@ -479,6 +527,62 @@ def test_set_shows_the_chat_channel_and_stat_shows_incognito(server) -> None:
     stat = read_stat(implementor, f"player {PLAYER_KEYWORD}")
     player_flags = flag_names(stat, PLAYER_FLAG_LINE_PATTERN)
     assert INCOGNITO_FLAG_NAME in player_flags, stat
+
+
+@pytest.mark.characters(IMPLEMENTOR, PLAYER)
+@pytest.mark.xfail(
+    strict=True, raises=AssertionError, reason="new characters start in the standard MSDP mode"
+)
+def test_a_new_characters_set_listing_shows_msdp_off(server) -> None:
+    """Legacy pin: a new character's `set` listing shows MSDP Mode OFF.
+
+    The default preference flags (init_char, db.cpp) leave PRF_MSDP off. This becomes a strict
+    xfail when new characters start in the standard MSDP mode.
+    """
+    player = server.login(PLAYER.name)
+
+    msdp_mode = set_display(player, MSDP_MODE_PATTERN)
+    assert msdp_mode == "OFF", msdp_mode
+
+
+@pytest.mark.characters(IMPLEMENTOR, PLAYER)
+def test_a_new_characters_set_listing_shows_the_standard_msdp_mode(server) -> None:
+    """Fix pin (#624): a new character's `set` listing shows MSDP Mode standard."""
+    player = server.login(PLAYER.name)
+
+    msdp_mode = set_display(player, MSDP_MODE_PATTERN)
+    assert msdp_mode == "standard", msdp_mode
+
+
+@pytest.mark.characters(IMPLEMENTOR, PLAYER)
+def test_set_msdp_chooses_each_mode_and_stat_shows_its_bits(server) -> None:
+    """Fix pin (#624): `set msdp` shows the mode, and always, on, standard and off choose one.
+
+    do_set_msdp (act_othe.cpp) answers no value with the mode and the options. Always is MSDP
+    alone on stat's PRF line, standard MSDP with MSDPSTD, and off neither; `set` shows the word.
+    """
+    implementor = server.login(IMPLEMENTOR.name)
+    player = server.login(PLAYER.name)
+
+    shown = set_preference(player, "msdp", "", (MSDP_STANDARD_OPTIONS_REPLY,))
+    assert MSDP_STANDARD_OPTIONS_REPLY in shown, shown
+
+    modes = (
+        ("always", MSDP_ALWAYS_REPLY, {"MSDP"}),
+        ("off", MSDP_OFF_REPLY, set()),
+        ("on", MSDP_ALWAYS_REPLY, {"MSDP"}),
+        ("standard", MSDP_STANDARD_REPLY, MSDP_MODE_FLAG_NAMES),
+    )
+    replies = (MSDP_ALWAYS_REPLY, MSDP_OFF_REPLY, MSDP_STANDARD_REPLY)
+    for value, expected_reply, expected_flags in modes:
+        reply = set_preference(player, "msdp", value, replies)
+        assert expected_reply in reply, reply
+        stat = read_stat(implementor, f"player {PLAYER_KEYWORD}")
+        preferences = flag_names(stat, PREFERENCE_LINE_PATTERN)
+        assert set(preferences) & MSDP_MODE_FLAG_NAMES == expected_flags, preferences
+
+    msdp_mode = set_display(player, MSDP_MODE_PATTERN)
+    assert msdp_mode == "standard", msdp_mode
 
 
 @pytest.mark.characters(IMPLEMENTOR, PLAYER)

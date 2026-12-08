@@ -4,6 +4,7 @@
 #include "../game_time_text.h"
 #include "../interpre.h"
 #include "../limits.h"
+#include "../msdp_mode.h"
 #include "../profession_points.h"
 #include "../protocol.h"
 #include "../standard_classes.h"
@@ -44,6 +45,8 @@ extern int average_mob_life;
 void clear_char(struct char_data* ch, int mode);
 void msdp_update();
 void do_gen_tog(
+    char_data* character, char* argument, waiting_type* wait_list, int command, int subcommand);
+void do_set(
     char_data* character, char* argument, waiting_type* wait_list, int command, int subcommand);
 void another_hour(int mode);
 int get_percent_absorb(const char_data* character);
@@ -86,8 +89,9 @@ enum class msdp_agreement {
 };
 
 // A connection with protocol state whose socket is a scripted socket, so a test can read back
-// exactly what the protocol layer wrote to it. With msdp_agreement::agreed the client's DO MSDP
-// has been read and the server's WILL reply discarded.
+// exactly what the protocol layer wrote to it. Its character is in the 'standard' MSDP mode and
+// its client reports nothing. With msdp_agreement::agreed the client's DO MSDP has been read and
+// the server's WILL reply discarded.
 class ProtocolDescriptor {
 public:
     explicit ProtocolDescriptor(msdp_agreement agreement = msdp_agreement::agreed)
@@ -95,7 +99,7 @@ public:
         descriptor.descriptor = m_socket.handle();
         descriptor.pProtocol = ProtocolCreate();
         descriptor.character = &character;
-        SET_BIT(character.specials2.pref, PRF_MSDP);
+        SET_BIT(character.specials2.pref, PRF_MSDP | PRF_MSDP_STANDARD);
 
         if (agreement == msdp_agreement::agreed) {
             const char do_msdp[] = { static_cast<char>(IAC), static_cast<char>(DO),
@@ -282,7 +286,7 @@ void initialize_msdp_player(char_data* character, const char* name, int room = 0
     character->profs->prof_level[PROF_CLERIC] = 3;
     character->profs->prof_level[PROF_RANGER] = 2;
     character->profs->prof_level[PROF_WARRIOR] = 5;
-    SET_BIT(character->specials2.pref, PRF_MSDP);
+    SET_BIT(character->specials2.pref, PRF_MSDP | PRF_MSDP_STANDARD);
 }
 
 void disable_all_msdp_reports(protocol_t* protocol)
@@ -298,6 +302,15 @@ void enable_msdp_reports(protocol_t* protocol, const std::vector<variable_t>& va
     disable_all_msdp_reports(protocol);
     for (variable_t variable : variables)
         protocol->variables.set_reported(variable, true);
+}
+
+// Reports each of variables as the client's REPORT does, marking it dirty; the other variables'
+// reported state is left alone.
+void report_msdp_variables(protocol_t* protocol, const std::vector<variable_t>& variables)
+{
+    for (variable_t variable : variables) {
+        protocol->variables.report(variable);
+    }
 }
 
 void seed_msdp_numbers(descriptor_data* descriptor, const std::vector<variable_t>& variables, int value)
@@ -682,11 +695,11 @@ TEST(MSDPProtocol, ProtocolCreateInitializesExpectedDefaults)
     EXPECT_EQ(protocol->subnegotiation_input_length, 0);
 
     for (int i = eMSDP_NONE + 1; i < eMSDP_MAX; ++i)
-        EXPECT_TRUE(protocol->variables.is_reported(static_cast<variable_t>(i)))
+        EXPECT_FALSE(protocol->variables.is_reported(static_cast<variable_t>(i)))
             << "MSDP enum " << i;
 
-    /* Server-reported variables start dirty so the first update after login
-       transmits them even when their value is still the default. */
+    // Server-reported variables start dirty, so the first update in 'always' mode sends them even
+    // at their default; client-set and GUI variables start clean.
     const std::vector<variable_t> primed = { eMSDP_CHARACTER_NAME, eMSDP_HEALTH, eMSDP_LEVEL,
         eMSDP_SPELL_PEN, eMSDP_SPELL_POWER, eMSDP_CARRIED_WEIGHT, eMSDP_MAGE_LEVEL,
         eMSDP_SPECIALIZATION, eMSDP_ROOM_NAME };
@@ -1108,7 +1121,7 @@ TEST(MSDPProtocol, SetTableWrapsThePayloadAndKeepsAnUnchangedTable)
         msdp_wrapped_value(MSDP_ARRAY_OPEN, payloads[3], MSDP_ARRAY_CLOSE));
 }
 
-TEST(MSDPProtocol, SetTableAndArrayStoreAnEmptyValueUnwrapped)
+TEST(MSDPProtocol, SetTableStoresAnEmptyValueUnwrappedAndSetArrayAsAnEmptyArray)
 {
     MsdpSetterDescriptor context;
     msdp_variables_t& msdp_variables = context.variables();
@@ -1127,7 +1140,8 @@ TEST(MSDPProtocol, SetTableAndArrayStoreAnEmptyValueUnwrapped)
     msdp_variables.mark_clean(eMSDP_ROOM_EXITS);
     MSDPSetArray(&context.descriptor, eMSDP_ROOM_EXITS, "");
     EXPECT_TRUE(msdp_variables.is_dirty(eMSDP_ROOM_EXITS));
-    EXPECT_EQ(msdp_variables.text(eMSDP_ROOM_EXITS), "");
+    EXPECT_EQ(msdp_variables.text(eMSDP_ROOM_EXITS),
+        msdp_wrapped_value(MSDP_ARRAY_OPEN, "", MSDP_ARRAY_CLOSE));
     msdp_variables.mark_clean(eMSDP_ROOM_EXITS);
     MSDPSetArray(&context.descriptor, eMSDP_ROOM_EXITS, "");
     EXPECT_FALSE(msdp_variables.is_dirty(eMSDP_ROOM_EXITS));
@@ -1308,6 +1322,24 @@ TEST(MSDPProtocol, SendPairAndListDropForbiddenBytesForMSDPAndATCP)
 
     MSDPSendList(&context.descriptor, "COMMANDS", "LIST \"RE\005PORT\"");
     EXPECT_EQ(context.read_output(), expected_atcp_pair("COMMANDS", "LIST \"REPORT\""));
+}
+
+TEST(MSDPProtocol, SendListSendsAnEmptyListAsAnArrayWithNoElementOrAnEmptyAtcpValue)
+{
+    ProtocolDescriptor context;
+
+    MSDPSendList(&context.descriptor, "REPORTED_VARIABLES", "");
+    EXPECT_EQ(context.read_output(), expected_msdp_array_pair("REPORTED_VARIABLES", {}));
+
+    // Nothing is left once the forbidden bytes are dropped, so the list is empty.
+    MSDPSendList(&context.descriptor, "REPORTED_VARIABLES", "\005\377");
+    EXPECT_EQ(context.read_output(), expected_msdp_array_pair("REPORTED_VARIABLES", {}));
+
+    context.descriptor.pProtocol->msdp_enabled = false;
+    context.descriptor.pProtocol->atcp_enabled = true;
+
+    MSDPSendList(&context.descriptor, "REPORTED_VARIABLES", "");
+    EXPECT_EQ(context.read_output(), expected_atcp_pair("REPORTED_VARIABLES", ""));
 }
 
 TEST(MSDPProtocol, SendPairMeasuresItsLimitWithTheFilteredValue)
@@ -1627,6 +1659,7 @@ TEST(MSDPProtocol, UpdateFlushesOnlyDirtyReportedVariables)
 TEST(MSDPProtocol, FlushSendsOnlyTheRequestedDirtyReportedVariable)
 {
     ProtocolDescriptor context;
+    report_msdp_variables(context.descriptor.pProtocol, { eMSDP_HEALTH, eMSDP_MANA });
 
     MSDPSetNumber(&context.descriptor, eMSDP_HEALTH, 45);
     MSDPSetNumber(&context.descriptor, eMSDP_MANA, 12);
@@ -1689,6 +1722,20 @@ TEST(MSDPProtocol, ListsCommandsAndReportedVariables)
     feed_msdp_command(&context.descriptor, "LIST", "REPORTED_VARIABLES");
     EXPECT_EQ(context.read_output(),
         expected_msdp_array_pair("REPORTED_VARIABLES", { "HEALTH", "MANA" }));
+}
+
+TEST(MSDPProtocol, ANewConnectionAndAResetListNoReportedVariable)
+{
+    ProtocolDescriptor context;
+    const std::string no_reported_variable = expected_msdp_array_pair("REPORTED_VARIABLES", {});
+
+    feed_msdp_command(&context.descriptor, "LIST", "REPORTED_VARIABLES");
+    EXPECT_EQ(context.read_output(), no_reported_variable);
+
+    feed_msdp_command(&context.descriptor, "REPORT", "HEALTH");
+    feed_msdp_command(&context.descriptor, "RESET", "REPORTED_VARIABLES");
+    feed_msdp_command(&context.descriptor, "LIST", "REPORTED_VARIABLES");
+    EXPECT_EQ(context.read_output(), no_reported_variable);
 }
 
 TEST(MSDPProtocol, ListsReportableAndSendableVariablesWithoutAnEmptyName)
@@ -2289,11 +2336,11 @@ TEST(MSDPProtocol, MsdpUpdateEmitsZeroValuedStatsOnFirstUpdate)
     ScopedMSDPTestRoom room_scope;
     ProtocolDescriptor context;
 
-    /* A character with no spell-pen/power gear and nothing carried. Without the
-       priming in ProtocolCreate these variables never reach the client at all,
-       because MSDPSetNumber only marks a variable dirty when its value changes
-       and they are already 0. */
+    // A character in 'always' mode with no spell-pen/power gear and nothing carried. Without the
+    // priming in ProtocolCreate these variables never reach the client at all, because
+    // MSDPSetNumber only marks a variable dirty when its value changes and they are already 0.
     initialize_msdp_player(&context.character, "Aragorn");
+    REMOVE_BIT(context.character.specials2.pref, PRF_MSDP_STANDARD);
     context.character.points.spell_pen = 0;
     context.character.points.spell_power = 0;
     context.character.specials.carry_weight = 0;
@@ -2306,11 +2353,11 @@ TEST(MSDPProtocol, MsdpUpdateEmitsZeroValuedStatsOnFirstUpdate)
     EXPECT_NE(output.find(expected_msdp_pair("SPELL_POWER", "0")), std::string::npos);
     EXPECT_NE(output.find(expected_msdp_pair("CARRIED_WEIGHT", "0")), std::string::npos);
 
-    /* Client-owned configuration variables stay out of the primed burst. */
+    // Client-owned configuration variables stay out of the primed burst.
     EXPECT_EQ(output.find(expected_msdp_pair("ANSI_COLORS", "1")), std::string::npos);
     EXPECT_EQ(output.find(expected_msdp_pair("SOUND", "0")), std::string::npos);
 
-    /* Priming is a one-shot: an unchanged value is not resent. */
+    // Priming is a one-shot: an unchanged value is not resent.
     msdp_update();
     EXPECT_EQ(context.read_output(), "");
 }
@@ -2709,7 +2756,8 @@ TEST(MSDPProtocol, MsdpUpdateGivesEachPlayerOnlyTheirOwnGroup)
 {
     ScopedDescriptorList descriptor_list_scope;
     ScopedMSDPTestRoom room_scope;
-    // Neither player has MSDP turned on, so the update stores each value without sending it.
+    // Both clients agreed to MSDP but report nothing, so the update stores each value without
+    // sending it.
     MsdpSetterDescriptor grouped_context;
     MsdpSetterDescriptor ungrouped_context;
     char_data grouped_player {};
@@ -2729,6 +2777,9 @@ TEST(MSDPProtocol, MsdpUpdateGivesEachPlayerOnlyTheirOwnGroup)
     ungrouped_context.descriptor.character = &ungrouped_player;
     grouped_context.descriptor.next = &ungrouped_context.descriptor;
     descriptor_list = &grouped_context.descriptor;
+    // Stand in for each client's DO MSDP.
+    grouped_context.descriptor.pProtocol->msdp_enabled = true;
+    ungrouped_context.descriptor.pProtocol->msdp_enabled = true;
 
     msdp_update();
 
@@ -2894,6 +2945,10 @@ TEST(MSDPProtocol, RoomUpdateOnEnteringGameSendsNoPlaceholderCharacterValues)
     /* The enter-game and reconnect paths call msdp_room_update() on a fresh protocol
        before msdp_update() has computed any character value. */
     initialize_msdp_player(&context.character, "Aragorn");
+    report_msdp_variables(context.descriptor.pProtocol,
+        { eMSDP_ROOM_NAME, eMSDP_ROOM_VNUM, eMSDP_CHARACTER_NAME, eMSDP_LEVEL, eMSDP_HEALTH,
+            eMSDP_STR, eMSDP_WILL, eMSDP_WIL_PERM, eMSDP_WILLPOWER, eMSDP_WARRIOR_LEVEL,
+            eMSDP_WARRIOR_LEVEL_MAX, eMSDP_MAGE_LEVEL, eMSDP_SPELL_PEN });
     context.character.points.spell_pen = 0;
     context.character.desc = &context.descriptor;
     context.descriptor.connected = CON_PLYNG;
@@ -2919,6 +2974,147 @@ TEST(MSDPProtocol, RoomUpdateOnEnteringGameSendsNoPlaceholderCharacterValues)
     EXPECT_NE(update_output.find(expected_msdp_pair("WARRIOR_LEVEL", "5")), std::string::npos);
     EXPECT_NE(update_output.find(expected_msdp_pair("SPELL_PEN", "0")), std::string::npos)
         << "A value that really is 0 must still reach the client once.";
+}
+
+namespace {
+
+// The bytes that start an MSDP frame for variable_name, up to its first MSDP_VAL.
+std::string msdp_frame_start(std::string_view variable_name)
+{
+    std::string frame_start;
+    frame_start.push_back(static_cast<char>(IAC));
+    frame_start.push_back(static_cast<char>(SB));
+    frame_start.push_back(static_cast<char>(TELOPT_MSDP));
+    frame_start.push_back(static_cast<char>(MSDP_VAR));
+    frame_start += variable_name;
+    frame_start.push_back(static_cast<char>(MSDP_VAL));
+    return frame_start;
+}
+
+// How many MSDP frames for variable_name text holds.
+int count_msdp_frames(std::string_view text, std::string_view variable_name)
+{
+    const std::string frame_start = msdp_frame_start(variable_name);
+    int frames = 0;
+    std::size_t position = text.find(frame_start);
+    while (position != std::string_view::npos) {
+        ++frames;
+        position = text.find(frame_start, position + frame_start.size());
+    }
+    return frames;
+}
+
+} // namespace
+
+TEST(MSDPProtocol, AFreshLoginInAlwaysModeSendsEachRoomVariableOnceExitsFirst)
+{
+    ScopedDescriptorList descriptor_list_scope;
+    ScopedMSDPTestRoom room_scope;
+    ProtocolDescriptor context;
+    initialize_msdp_player(&context.character, "Aragorn");
+    set_msdp_mode(context.character, msdp_mode::always);
+    context.character.desc = &context.descriptor;
+    context.descriptor.connected = CON_PLYNG;
+    descriptor_list = &context.descriptor;
+
+    // Entering the game sends the room, then the first pulse sends the rest.
+    msdp_room_update(&context.character);
+    msdp_update();
+
+    const std::string output = context.read_output();
+    for (const char* variable_name : { "ROOM_EXITS", "ROOM", "ROOM_NAME", "ROOM_VNUM" }) {
+        EXPECT_EQ(count_msdp_frames(output, variable_name), 1) << variable_name;
+    }
+    EXPECT_EQ(count_msdp_frames(output, "CHARACTER_NAME"), 1);
+    EXPECT_LT(output.find(msdp_frame_start("ROOM_EXITS")), output.find(msdp_frame_start("ROOM")));
+}
+
+TEST(MSDPProtocol, NoValuesAreComputedUntilTheClientAgreesToMsdp)
+{
+    ScopedDescriptorList descriptor_list_scope;
+    ScopedMSDPTestRoom room_scope;
+    ProtocolDescriptor context(msdp_agreement::none);
+    initialize_msdp_player(&context.character, "Aragorn");
+    context.character.desc = &context.descriptor;
+    context.descriptor.connected = CON_PLYNG;
+    descriptor_list = &context.descriptor;
+
+    msdp_update();
+
+    const msdp_variables_t& variables = context.descriptor.pProtocol->variables;
+    EXPECT_EQ(variables.text(eMSDP_CHARACTER_NAME), "");
+    EXPECT_EQ(variables.number(eMSDP_HEALTH), 0);
+
+    char player_input[MAX_INPUT_LENGTH] = { '\0' };
+    feed_protocol_input(&context.descriptor, telnet_sequence(DO, TELOPT_MSDP), player_input);
+    feed_msdp_command(&context.descriptor, "REPORT", "HEALTH");
+    context.read_output();
+    msdp_update();
+
+    EXPECT_EQ(variables.text(eMSDP_CHARACTER_NAME), "Aragorn");
+    EXPECT_EQ(context.read_output(), expected_msdp_pair("HEALTH", "125"));
+}
+
+TEST(MSDPProtocol, NoValuesAreComputedInOffModeAndChoosingStandardSendsTheReportedOnes)
+{
+    ScopedDescriptorList descriptor_list_scope;
+    ScopedMSDPTestRoom room_scope;
+    ProtocolDescriptor context;
+    initialize_msdp_player(&context.character, "Aragorn");
+    set_msdp_mode(context.character, msdp_mode::off);
+    context.character.desc = &context.descriptor;
+    context.descriptor.connected = CON_PLYNG;
+    descriptor_list = &context.descriptor;
+    feed_msdp_command(&context.descriptor, "REPORT", "HEALTH");
+
+    msdp_update();
+
+    EXPECT_EQ(context.descriptor.pProtocol->variables.number(eMSDP_HEALTH), 0);
+    EXPECT_EQ(context.read_output(), "");
+
+    set_msdp_mode(context.character, msdp_mode::standard);
+    msdp_update();
+
+    EXPECT_EQ(context.read_output(), expected_msdp_pair("HEALTH", "125"));
+}
+
+TEST(MSDPProtocol, ACharacterEnteringAfterAnotherOnOneConnectionIsSentOnlyItsOwnValues)
+{
+    ScopedDescriptorList descriptor_list_scope;
+    ScopedMSDPTestRoom room_scope;
+    ProtocolDescriptor context;
+    char_data second_character {};
+    MsdpCharacterRelease second_character_release(&second_character);
+    // Boromir's hit points, which differ from the first character's.
+    constexpr int second_character_hit = 99;
+
+    initialize_msdp_player(&context.character, "Aragorn");
+    initialize_msdp_player(&second_character, "Boromir");
+    second_character.tmpabilities.hit = second_character_hit;
+    context.character.desc = &context.descriptor;
+    context.descriptor.connected = CON_PLYNG;
+    descriptor_list = &context.descriptor;
+    msdp_update();
+    ASSERT_EQ(context.descriptor.pProtocol->variables.text(eMSDP_CHARACTER_NAME), "Aragorn");
+
+    // Aragorn leaves for the account menu, where the client reports.
+    context.descriptor.connected = CON_ACCTMENU;
+    feed_msdp_command(&context.descriptor, "REPORT", "CHARACTER_NAME");
+    feed_msdp_command(&context.descriptor, "REPORT", "HEALTH");
+    EXPECT_EQ(context.read_output(), "");
+
+    // Boromir enters the game on the same connection.
+    context.descriptor.character = &second_character;
+    second_character.desc = &context.descriptor;
+    context.descriptor.connected = CON_PLYNG;
+    msdp_room_update(&second_character);
+    EXPECT_EQ(context.read_output(), "") << "The room update sent a character variable.";
+
+    msdp_update();
+
+    EXPECT_EQ(context.read_output(),
+        expected_msdp_pair("CHARACTER_NAME", "Boromir")
+            + expected_msdp_pair("HEALTH", std::to_string(second_character_hit)));
 }
 
 namespace {
@@ -3168,14 +3364,15 @@ TEST_F(MsdpRoomUpdateTest, GoingBlindKeepsTheExitsWithoutTheirRoomsAndClearsWhic
 
 // Fix pin: #611 made a sleeper's room unnamed and unnumbered; before it, the name and number
 // were sent, and as now no exits.
-TEST_F(MsdpRoomUpdateTest, AsleepThePlayerIsSentNoExitsAndNotWhichRoomItIs)
+TEST_F(MsdpRoomUpdateTest, AsleepThePlayerIsSentAnEmptyExitArrayAndNotWhichRoomItIs)
 {
     m_context.character.specials.position = POSITION_SLEEPING;
 
     msdp_room_update(&m_context.character);
 
     EXPECT_EQ(m_context.read_output(),
-        expected_msdp_table_pair("ROOM", unseen_room_table(msdp_table_value("")))
+        expected_msdp_array_pair("ROOM_EXITS", {})
+            + expected_msdp_table_pair("ROOM", unseen_room_table(msdp_table_value("")))
             + expected_msdp_pair("ROOM_VNUM", std::to_string(MSDP_UNSEEN_ROOM_VNUM)));
 }
 
@@ -3236,7 +3433,8 @@ TEST_F(MsdpRoomUpdateTest, FallingAsleepClearsTheExitsAndWhichRoomItIs)
     msdp_room_update(&m_context.character);
 
     EXPECT_EQ(m_context.read_output(),
-        expected_msdp_pair("ROOM_EXITS", "") + expected_unseen_room_frames(msdp_table_value("")));
+        expected_msdp_array_pair("ROOM_EXITS", {})
+            + expected_unseen_room_frames(msdp_table_value("")));
 }
 
 TEST_F(MsdpRoomUpdateTest, MsdpUpdateResendsTheRoomOnceThePlayerFallsAsleepInTheDark)
@@ -3251,7 +3449,7 @@ TEST_F(MsdpRoomUpdateTest, MsdpUpdateResendsTheRoomOnceThePlayerFallsAsleepInThe
 
     // ROOM_NAME and ROOM_VNUM already say the room is unseen, so only the exits change.
     EXPECT_EQ(m_context.read_output(),
-        expected_msdp_pair("ROOM_EXITS", "")
+        expected_msdp_array_pair("ROOM_EXITS", {})
             + expected_msdp_table_pair("ROOM", unseen_room_table(msdp_table_value(""))));
 }
 
@@ -3384,6 +3582,669 @@ TEST_F(MsdpRoomUpdateTest, SettingLegacyExitsResendsTheRoomAtOnce)
             "ROOM", hall_room_table(msdp_array_value(mortal_hall_exit_vnums()))));
     const std::string sent_text(m_context.descriptor.output);
     EXPECT_NE(sent_text.find("list of room numbers"), std::string::npos);
+}
+
+namespace {
+
+// What 'set msdp' with no value shows a player in 'standard' mode.
+const std::string STANDARD_MODE_OPTIONS
+    = "MSDP mode: standard. Options: always, standard, off. See 'help msdp'.\r\n";
+// What 'set msdp always' tells the player.
+const std::string ALWAYS_CHOSEN = "MSDP mode is now always: your MUD client gets all MSDP data as "
+                                  "it changes.\r\n";
+// What 'set msdp standard' tells the player.
+const std::string STANDARD_CHOSEN = "MSDP mode is now standard: your MUD client chooses which MSDP "
+                                    "data it gets.\r\n";
+// What 'set msdp off' tells the player.
+const std::string OFF_CHOSEN = "MSDP mode is now off: your MUD client gets no MSDP data.\r\n";
+// What a player in 'always' mode is told when its client sends UNREPORT or RESET.
+const std::string UNREPORT_IGNORED_NOTICE
+    = "Your MUD client asked to stop receiving some MSDP data, but 'set msdp always' sends "
+      "everything. Type 'set msdp standard' to let your client choose.\r\n";
+// What a player in 'standard' mode is told when its client agreed to MSDP but asked for no data.
+const std::string NOTHING_REPORTED_HINT
+    = "Your MUD client supports MSDP but has not asked for any data. If its gauges or map stay "
+      "empty, type 'set msdp always'; 'set msdp off' stops this message.\r\n";
+// The pulses a character spends in the game before the 'standard' mode hint is weighed.
+constexpr int HINT_DELAY_PULSES = NOTHING_REPORTED_HINT_SECONDS * TICS_PER_SECOND;
+
+// A player in the game, in the 'standard' MSDP mode, on a connection whose client agreed to MSDP,
+// with the text the game sends the player kept in the connection's output buffer.
+class MsdpModeTest : public ::testing::Test {
+protected:
+    void SetUp() override
+    {
+        initialize_msdp_player(&m_context.character, "Chooser");
+        m_context.character.desc = &m_context.descriptor;
+        m_context.descriptor.connected = CON_PLYNG;
+        m_context.descriptor.pProtocol->served_mode = msdp_mode::standard;
+        clear_player_text();
+    }
+
+    // Empties the text kept for the player.
+    void clear_player_text()
+    {
+        m_context.descriptor.output = m_context.descriptor.small_outbuf;
+        m_context.descriptor.small_outbuf[0] = '\0';
+        m_context.descriptor.bufptr = 0;
+        m_context.descriptor.bufspace = SMALL_BUFSIZE - 1;
+    }
+
+    // The text the game has sent the player since it was last cleared.
+    std::string player_text() const { return std::string(m_context.descriptor.output); }
+
+    // Sends 'set msdp argument' for the player and returns the text the game sends the player.
+    std::string set_msdp(std::string_view argument)
+    {
+        clear_player_text();
+        std::string command = "msdp ";
+        command.append(argument);
+        do_set(&m_context.character, command.data(), nullptr, 0, 0);
+        return player_text();
+    }
+
+    // Puts the player in mode as if the last update had already served it in mode, so the next
+    // update finds no switch of mode.
+    void use_mode(msdp_mode mode)
+    {
+        set_msdp_mode(m_context.character, mode);
+        m_context.descriptor.pProtocol->served_mode = mode;
+    }
+
+    // Stores the player's name as CHARACTER_NAME, then marks every variable clean, so an update
+    // sends only what changes after it, or a snapshot.
+    void mark_every_variable_sent()
+    {
+        MSDPSetString(&m_context.descriptor, eMSDP_CHARACTER_NAME, "Chooser");
+        for (int variable_index = eMSDP_NONE + 1; variable_index < eMSDP_MAX; ++variable_index) {
+            m_context.descriptor.pProtocol->variables.mark_clean(
+                static_cast<variable_t>(variable_index));
+        }
+    }
+
+    // Counts pulses of the player in the game, and returns the text the player was sent by them.
+    std::string text_after_pulses(int pulses)
+    {
+        clear_player_text();
+        for (int pulse = 0; pulse < pulses; ++pulse) {
+            MSDPNoteInGamePulse(&m_context.descriptor);
+        }
+        return player_text();
+    }
+
+    // Runs pulses of the player in the game as msdp_update does, counting each and then updating
+    // the client, and returns the text the player was sent by them.
+    std::string text_after_updates(int pulses)
+    {
+        clear_player_text();
+        for (int pulse = 0; pulse < pulses; ++pulse) {
+            MSDPNoteInGamePulse(&m_context.descriptor);
+            MSDPUpdate(&m_context.descriptor);
+        }
+        return player_text();
+    }
+
+    // Counts the pulses that bring the 'standard' mode hint's delay to an end, and returns the
+    // text the player was sent by the last of them.
+    std::string text_after_hint_delay()
+    {
+        text_after_pulses(HINT_DELAY_PULSES - 1);
+        return text_after_pulses(1);
+    }
+
+    // Empties descriptor_list for the test and restores it after.
+    ScopedDescriptorList m_descriptor_list_scope;
+    // The player and its connection.
+    ProtocolDescriptor m_context;
+};
+
+} // namespace
+
+TEST(MsdpMode, ThePreferenceBitsChooseTheMode)
+{
+    char_data character {};
+
+    EXPECT_EQ(msdp_mode_of(character), msdp_mode::off);
+    PRF_FLAGS(&character) = PRF_MSDP_STANDARD;
+    EXPECT_EQ(msdp_mode_of(character), msdp_mode::off);
+    PRF_FLAGS(&character) = PRF_MSDP;
+    EXPECT_EQ(msdp_mode_of(character), msdp_mode::always);
+    PRF_FLAGS(&character) = PRF_MSDP | PRF_MSDP_STANDARD;
+    EXPECT_EQ(msdp_mode_of(character), msdp_mode::standard);
+
+    EXPECT_STREQ(msdp_mode_name(msdp_mode::off), "off");
+    EXPECT_STREQ(msdp_mode_name(msdp_mode::always), "always");
+    EXPECT_STREQ(msdp_mode_name(msdp_mode::standard), "standard");
+}
+
+TEST(MsdpMode, AnNpcIsAlwaysOff)
+{
+    char_data mob {};
+    SET_BIT(mob.specials2.act, MOB_ISNPC);
+    PRF_FLAGS(&mob) = PRF_MSDP;
+
+    EXPECT_EQ(msdp_mode_of(mob), msdp_mode::off);
+}
+
+TEST(MsdpMode, SettingAModeWritesOnlyItsTwoBits)
+{
+    char_data character {};
+    PRF_FLAGS(&character) = PRF_BRIEF;
+
+    set_msdp_mode(character, msdp_mode::standard);
+    EXPECT_EQ(PRF_FLAGS(&character), PRF_BRIEF | PRF_MSDP | PRF_MSDP_STANDARD);
+    set_msdp_mode(character, msdp_mode::always);
+    EXPECT_EQ(PRF_FLAGS(&character), PRF_BRIEF | PRF_MSDP);
+    set_msdp_mode(character, msdp_mode::off);
+    EXPECT_EQ(PRF_FLAGS(&character), PRF_BRIEF);
+}
+
+TEST(MsdpMode, EachModeIsNamedInAnyCaseAndOnNamesAlways)
+{
+    EXPECT_EQ(msdp_mode_named("Always"), msdp_mode::always);
+    EXPECT_EQ(msdp_mode_named("ON"), msdp_mode::always);
+    EXPECT_EQ(msdp_mode_named("standard"), msdp_mode::standard);
+    EXPECT_EQ(msdp_mode_named("off"), msdp_mode::off);
+    EXPECT_FALSE(msdp_mode_named("toggle").has_value());
+    EXPECT_FALSE(msdp_mode_named("").has_value());
+}
+
+TEST_F(MsdpModeTest, SetMsdpWithNoValueOrAnUnknownOneShowsTheModeAndTheOptions)
+{
+    EXPECT_EQ(set_msdp(""), STANDARD_MODE_OPTIONS);
+    EXPECT_EQ(set_msdp("toggle"), STANDARD_MODE_OPTIONS);
+    EXPECT_EQ(msdp_mode_of(m_context.character), msdp_mode::standard);
+
+    use_mode(msdp_mode::off);
+    EXPECT_EQ(set_msdp(""), "MSDP mode: off. Options: always, standard, off. See 'help msdp'.\r\n");
+}
+
+TEST_F(MsdpModeTest, SetMsdpChoosesEachModeInAnyCaseAndTellsThePlayer)
+{
+    EXPECT_EQ(set_msdp("ALWAYS"), ALWAYS_CHOSEN);
+    EXPECT_EQ(msdp_mode_of(m_context.character), msdp_mode::always);
+
+    EXPECT_EQ(set_msdp("off"), OFF_CHOSEN);
+    EXPECT_EQ(msdp_mode_of(m_context.character), msdp_mode::off);
+    EXPECT_FALSE(PRF_FLAGGED(&m_context.character, PRF_MSDP_STANDARD));
+
+    EXPECT_EQ(set_msdp("on"), ALWAYS_CHOSEN);
+    EXPECT_EQ(msdp_mode_of(m_context.character), msdp_mode::always);
+
+    EXPECT_EQ(set_msdp("Standard"), STANDARD_CHOSEN);
+    EXPECT_EQ(msdp_mode_of(m_context.character), msdp_mode::standard);
+}
+
+TEST_F(MsdpModeTest, SetMsdpIgnoresTrailingSpacesAndTabs)
+{
+    EXPECT_EQ(set_msdp("off \t"), OFF_CHOSEN);
+    EXPECT_EQ(msdp_mode_of(m_context.character), msdp_mode::off);
+
+    EXPECT_EQ(set_msdp("always\t \t"), ALWAYS_CHOSEN);
+    EXPECT_EQ(msdp_mode_of(m_context.character), msdp_mode::always);
+}
+
+TEST_F(MsdpModeTest, SetMsdpAlwaysSendsEveryServerVariableOnTheNextUpdate)
+{
+    MSDPUpdate(&m_context.descriptor);
+    mark_every_variable_sent();
+    m_context.read_output();
+
+    set_msdp("always");
+    MSDPUpdate(&m_context.descriptor);
+
+    const std::string snapshot = m_context.read_output();
+    EXPECT_NE(snapshot.find(expected_msdp_pair("CHARACTER_NAME", "Chooser")), std::string::npos);
+    EXPECT_NE(snapshot.find(expected_msdp_pair("SPELL_POWER", "0")), std::string::npos);
+    EXPECT_EQ(snapshot.find("ANSI_COLORS"), std::string::npos) << "A client-set value was sent.";
+    EXPECT_EQ(snapshot.find("BUTTON_1"), std::string::npos) << "A GUI layout was sent.";
+
+    // Choosing 'always' again is no switch, so it brings no second snapshot.
+    set_msdp("on");
+    MSDPUpdate(&m_context.descriptor);
+    EXPECT_EQ(m_context.read_output(), "");
+}
+
+TEST_F(MsdpModeTest, AModeChangedOutsideTheGameSendsASnapshotOnEnteringIt)
+{
+    MSDPUpdate(&m_context.descriptor);
+    mark_every_variable_sent();
+    m_context.read_output();
+
+    // At the account menu the mode changes, as the account-wide copy from a sibling does.
+    m_context.descriptor.connected = CON_ACCTMENU;
+    set_msdp_mode(m_context.character, msdp_mode::always);
+    MSDPUpdate(&m_context.descriptor);
+    EXPECT_EQ(m_context.read_output(), "");
+
+    m_context.descriptor.connected = CON_PLYNG;
+    MSDPUpdate(&m_context.descriptor);
+
+    EXPECT_NE(m_context.read_output().find(expected_msdp_pair("CHARACTER_NAME", "Chooser")),
+        std::string::npos);
+}
+
+TEST_F(MsdpModeTest, TurningMsdpOffAndOnAgainInAlwaysModeSendsASnapshot)
+{
+    use_mode(msdp_mode::always);
+    mark_every_variable_sent();
+    MSDPUpdate(&m_context.descriptor);
+    EXPECT_EQ(m_context.read_output(), "") << "No switch of mode, so no snapshot.";
+
+    char player_input[MAX_INPUT_LENGTH] = { '\0' };
+    feed_protocol_input(&m_context.descriptor, telnet_sequence(DONT, TELOPT_MSDP), player_input);
+    MSDPUpdate(&m_context.descriptor);
+    feed_protocol_input(&m_context.descriptor, telnet_sequence(DO, TELOPT_MSDP), player_input);
+    m_context.read_output();
+    MSDPUpdate(&m_context.descriptor);
+
+    EXPECT_NE(m_context.read_output().find(expected_msdp_pair("CHARACTER_NAME", "Chooser")),
+        std::string::npos);
+}
+
+TEST_F(MsdpModeTest, DontAndDoInOneReadInAlwaysModeSendsASnapshot)
+{
+    use_mode(msdp_mode::always);
+    mark_every_variable_sent();
+    const std::string off_and_on
+        = telnet_sequence(DONT, TELOPT_MSDP) + telnet_sequence(DO, TELOPT_MSDP);
+
+    char player_input[MAX_INPUT_LENGTH] = { '\0' };
+    feed_protocol_input(&m_context.descriptor, off_and_on, player_input);
+    m_context.read_output();
+    MSDPUpdate(&m_context.descriptor);
+
+    EXPECT_NE(m_context.read_output().find(expected_msdp_pair("CHARACTER_NAME", "Chooser")),
+        std::string::npos);
+}
+
+TEST_F(MsdpModeTest, DontAndDoInOneReadInStandardModeSendsTheReportedValuesAgain)
+{
+    feed_msdp_command(&m_context.descriptor, "REPORT", "HEALTH");
+    MSDPSetNumber(&m_context.descriptor, eMSDP_HEALTH, 40);
+    MSDPUpdate(&m_context.descriptor);
+    ASSERT_EQ(m_context.read_output(), expected_msdp_pair("HEALTH", "40"));
+    const std::string off_and_on
+        = telnet_sequence(DONT, TELOPT_MSDP) + telnet_sequence(DO, TELOPT_MSDP);
+
+    char player_input[MAX_INPUT_LENGTH] = { '\0' };
+    feed_protocol_input(&m_context.descriptor, off_and_on, player_input);
+    m_context.read_output();
+    MSDPUpdate(&m_context.descriptor);
+
+    EXPECT_EQ(m_context.read_output(), expected_msdp_pair("HEALTH", "40"));
+}
+
+TEST_F(MsdpModeTest, AlwaysSendsEveryDirtyVariableReportedOrNot)
+{
+    use_mode(msdp_mode::always);
+    enable_msdp_reports(m_context.descriptor.pProtocol, { eMSDP_MANA });
+    MSDPSetNumber(&m_context.descriptor, eMSDP_HEALTH, 87);
+    MSDPSetNumber(&m_context.descriptor, eMSDP_MANA, 12);
+
+    MSDPUpdate(&m_context.descriptor);
+
+    EXPECT_EQ(m_context.read_output(),
+        expected_msdp_pair("HEALTH", "87") + expected_msdp_pair("MANA", "12"));
+}
+
+TEST_F(MsdpModeTest, StandardSendsOnlyTheReportedVariables)
+{
+    enable_msdp_reports(m_context.descriptor.pProtocol, { eMSDP_MANA });
+    MSDPSetNumber(&m_context.descriptor, eMSDP_HEALTH, 87);
+    MSDPSetNumber(&m_context.descriptor, eMSDP_MANA, 12);
+
+    MSDPUpdate(&m_context.descriptor);
+    MSDPFlush(&m_context.descriptor, eMSDP_HEALTH);
+
+    EXPECT_EQ(m_context.read_output(), expected_msdp_pair("MANA", "12"));
+}
+
+TEST_F(MsdpModeTest, OffSendsNothingEvenWhenAskedAndKeepsTheVariablesDirty)
+{
+    use_mode(msdp_mode::off);
+    enable_msdp_reports(m_context.descriptor.pProtocol, { eMSDP_HEALTH });
+    MSDPSetNumber(&m_context.descriptor, eMSDP_HEALTH, 87);
+
+    MSDPUpdate(&m_context.descriptor);
+    feed_msdp_command(&m_context.descriptor, "SEND", "HEALTH");
+
+    EXPECT_EQ(m_context.read_output(), "");
+    EXPECT_TRUE(m_context.descriptor.pProtocol->variables.is_dirty(eMSDP_HEALTH));
+}
+
+TEST_F(MsdpModeTest, OutsideTheGameAlwaysSendsOnlyReportedVariablesThatNeedNoCharacter)
+{
+    use_mode(msdp_mode::always);
+    m_context.descriptor.connected = CON_ACCTMENU;
+    for (int variable_index = eMSDP_NONE + 1; variable_index < eMSDP_MAX; ++variable_index) {
+        m_context.descriptor.pProtocol->variables.mark_dirty(
+            static_cast<variable_t>(variable_index));
+    }
+
+    MSDPUpdate(&m_context.descriptor);
+    feed_msdp_command(&m_context.descriptor, "REPORT", "HEALTH");
+    EXPECT_EQ(m_context.read_output(), "");
+
+    feed_msdp_command(&m_context.descriptor, "REPORT", "SERVER_ID");
+    EXPECT_EQ(m_context.read_output(), expected_msdp_pair("SERVER_ID", MUD_NAME));
+}
+
+TEST_F(MsdpModeTest, ReportReportableVariablesOrAllReportsEveryVariableTheListNames)
+{
+    feed_msdp_command(&m_context.descriptor, "REPORT", "REPORTABLE_VARIABLES");
+
+    const msdp_variables_t& variables = m_context.descriptor.pProtocol->variables;
+    EXPECT_TRUE(variables.is_reported(eMSDP_HEALTH));
+    EXPECT_TRUE(variables.is_reported(eMSDP_SERVER_ID));
+    EXPECT_TRUE(variables.is_reported(eMSDP_CLIENT_NAME));
+    EXPECT_FALSE(variables.is_reported(eMSDP_BUTTON_1)) << "GUI layouts are not listed.";
+    EXPECT_FALSE(variables.is_reported(eMSDP_GAUGE_1)) << "GUI layouts are not listed.";
+    // A variable that needs no character is sent at once, as for its own REPORT.
+    EXPECT_NE(m_context.read_output().find(expected_msdp_pair("SERVER_ID", MUD_NAME)),
+        std::string::npos);
+
+    feed_msdp_command(&m_context.descriptor, "RESET", "REPORTED_VARIABLES");
+    feed_msdp_command(&m_context.descriptor, "REPORT", "all");
+    EXPECT_TRUE(variables.is_reported(eMSDP_HEALTH));
+    EXPECT_FALSE(variables.is_reported(eMSDP_BUTTON_1));
+}
+
+namespace {
+
+// Feeds descriptor one MSDP message carrying payload, in one read.
+void feed_msdp_message(descriptor_data* descriptor, const std::string& payload)
+{
+    char player_input[MAX_INPUT_LENGTH] = { '\0' };
+    feed_protocol_input(descriptor, msdp_packet(payload), player_input);
+}
+
+// A pair's value naming value copies times, each with its own MSDP_VAL.
+std::string repeated_values(const std::string& value, int copies)
+{
+    const std::vector<std::string> values(static_cast<std::size_t>(copies), value);
+    return msdp_repeated_values(values);
+}
+
+} // namespace
+
+TEST_F(MsdpModeTest, RepeatedReportAllInOneMessageSendsEachVariableOnce)
+{
+    // Outside the game, where only the variables that need no character are sent at once.
+    ProtocolDescriptor reference;
+    reference.descriptor.connected = CON_ACCTMENU;
+    feed_msdp_message(&reference.descriptor, msdp_pair_payload("REPORT", "ALL"));
+    const std::string single_report_output = reference.read_output();
+    ASSERT_EQ(count_msdp_frames(single_report_output, "SERVER_ID"), 1);
+    m_context.descriptor.connected = CON_ACCTMENU;
+
+    const std::string repeated_reports = msdp_pair_payload("REPORT", repeated_values("ALL", 50))
+        + msdp_pair_payload("REPORT", "REPORTABLE_VARIABLES");
+    feed_msdp_message(&m_context.descriptor, repeated_reports);
+
+    EXPECT_EQ(m_context.read_output(), single_report_output);
+}
+
+TEST_F(MsdpModeTest, AReportInALaterMessageSendsTheValueAgain)
+{
+    feed_msdp_command(&m_context.descriptor, "REPORT", "SERVER_ID");
+    ASSERT_EQ(m_context.read_output(), expected_msdp_pair("SERVER_ID", MUD_NAME));
+
+    // A client reloading its scripts reports again and expects the current value.
+    feed_msdp_command(&m_context.descriptor, "REPORT", "SERVER_ID");
+
+    EXPECT_EQ(m_context.read_output(), expected_msdp_pair("SERVER_ID", MUD_NAME));
+    EXPECT_TRUE(m_context.descriptor.pProtocol->variables.is_reported(eMSDP_SERVER_ID));
+}
+
+TEST_F(MsdpModeTest, RepeatedSendInOneMessageSendsTheVariableOnce)
+{
+    feed_msdp_message(&m_context.descriptor,
+        msdp_pair_payload("SEND", repeated_values("SERVER_ID", 20))
+            + msdp_pair_payload("REPORT", "SERVER_ID") + msdp_pair_payload("SEND", "server_id"));
+
+    EXPECT_EQ(m_context.read_output(), expected_msdp_pair("SERVER_ID", MUD_NAME));
+}
+
+TEST_F(MsdpModeTest, RepeatedListInOneMessageAnswersEachListOnce)
+{
+    ProtocolDescriptor reference;
+    feed_msdp_message(&reference.descriptor,
+        msdp_pair_payload("LIST", "COMMANDS") + msdp_pair_payload("LIST", "LISTS"));
+    const std::string single_lists_output = reference.read_output();
+
+    feed_msdp_message(&m_context.descriptor,
+        msdp_pair_payload("LIST", repeated_values("COMMANDS", 20))
+            + msdp_pair_payload("LIST", repeated_values("LISTS", 20))
+            + msdp_pair_payload("LIST", "commands"));
+
+    EXPECT_EQ(m_context.read_output(), single_lists_output);
+}
+
+TEST_F(MsdpModeTest, AMessageCarriesOutAtMost256CommandsAndLogsTheRestOnce)
+{
+    EXPECT_EQ(MAX_MSDP_COMMANDS_PER_MESSAGE, 256);
+    const std::string unknown_sends
+        = msdp_pair_payload("SEND", repeated_values("NOPE", 255));
+
+    testing::internal::CaptureStderr();
+    const std::string at_limit = unknown_sends + msdp_pair_payload("SEND", "SERVER_ID");
+    feed_msdp_message(&m_context.descriptor, at_limit);
+    EXPECT_EQ(testing::internal::GetCapturedStderr(), "") << "The 256th command was refused.";
+    EXPECT_EQ(m_context.read_output(), expected_msdp_pair("SERVER_ID", MUD_NAME));
+
+    const std::string over_limit = unknown_sends + msdp_pair_payload("SEND", "X")
+        + msdp_pair_payload("SEND", "SERVER_ID");
+    testing::internal::CaptureStderr();
+    feed_msdp_message(&m_context.descriptor, over_limit);
+    feed_msdp_message(&m_context.descriptor, over_limit);
+    const std::string logged = testing::internal::GetCapturedStderr();
+
+    EXPECT_EQ(m_context.read_output(), "") << "A command past the limit was carried out.";
+    EXPECT_EQ(std::count(logged.begin(), logged.end(), '\n'), 1) << logged;
+    EXPECT_NE(logged.find("carried more than 256 commands"), std::string::npos) << logged;
+}
+
+TEST_F(MsdpModeTest, UnreportInAlwaysModeKeepsSendingAndTellsThePlayerOnce)
+{
+    use_mode(msdp_mode::always);
+    disable_all_msdp_reports(m_context.descriptor.pProtocol);
+    feed_msdp_command(&m_context.descriptor, "REPORT", "HEALTH");
+    MSDPUpdate(&m_context.descriptor);
+    m_context.read_output();
+    MSDPSetNumber(&m_context.descriptor, eMSDP_HEALTH, 40);
+    clear_player_text();
+
+    feed_msdp_command(&m_context.descriptor, "UNREPORT", "HEALTH");
+    feed_msdp_command(&m_context.descriptor, "UNREPORT", "MANA");
+
+    EXPECT_EQ(player_text(), UNREPORT_IGNORED_NOTICE);
+    EXPECT_FALSE(m_context.descriptor.pProtocol->variables.is_reported(eMSDP_HEALTH));
+    MSDPUpdate(&m_context.descriptor);
+    EXPECT_EQ(m_context.read_output(), expected_msdp_pair("HEALTH", "40"));
+
+    // The unreport is kept for 'standard' mode.
+    use_mode(msdp_mode::standard);
+    MSDPSetNumber(&m_context.descriptor, eMSDP_HEALTH, 41);
+    MSDPUpdate(&m_context.descriptor);
+    EXPECT_EQ(m_context.read_output(), "");
+}
+
+TEST_F(MsdpModeTest, ResetInAlwaysModeKeepsSendingAndSharesTheUnreportNotice)
+{
+    use_mode(msdp_mode::always);
+    disable_all_msdp_reports(m_context.descriptor.pProtocol);
+    feed_msdp_command(&m_context.descriptor, "REPORT", "HEALTH");
+    MSDPSetNumber(&m_context.descriptor, eMSDP_HEALTH, 40);
+    clear_player_text();
+
+    feed_msdp_command(&m_context.descriptor, "RESET", "REPORTED_VARIABLES");
+    EXPECT_EQ(player_text(), UNREPORT_IGNORED_NOTICE);
+    clear_player_text();
+    feed_msdp_command(&m_context.descriptor, "UNREPORT", "MANA");
+    EXPECT_EQ(player_text(), "") << "The notice came twice on one connection.";
+
+    EXPECT_FALSE(m_context.descriptor.pProtocol->variables.is_reported(eMSDP_HEALTH));
+    EXPECT_TRUE(m_context.descriptor.pProtocol->variables.is_dirty(eMSDP_HEALTH));
+    MSDPUpdate(&m_context.descriptor);
+    EXPECT_EQ(m_context.read_output(), expected_msdp_pair("HEALTH", "40"));
+}
+
+TEST_F(MsdpModeTest, UnreportInStandardModeTellsThePlayerNothing)
+{
+    feed_msdp_command(&m_context.descriptor, "REPORT", "HEALTH");
+    clear_player_text();
+
+    feed_msdp_command(&m_context.descriptor, "UNREPORT", "HEALTH");
+
+    EXPECT_EQ(player_text(), "");
+    EXPECT_FALSE(m_context.descriptor.pProtocol->variables.is_reported(eMSDP_HEALTH));
+}
+
+TEST_F(MsdpModeTest, StandardModeWithNothingAskedHintsOnceAfterTheDelay)
+{
+    EXPECT_EQ(NOTHING_REPORTED_HINT_SECONDS, 10);
+
+    EXPECT_EQ(text_after_pulses(HINT_DELAY_PULSES - 1), "")
+        << "The hint came before the delay ended.";
+    EXPECT_EQ(text_after_pulses(1), NOTHING_REPORTED_HINT);
+
+    EXPECT_EQ(text_after_pulses(HINT_DELAY_PULSES), "");
+    MSDPNoteGameEntry(&m_context.descriptor);
+    EXPECT_EQ(text_after_pulses(HINT_DELAY_PULSES), "") << "The hint came twice on one connection.";
+}
+
+TEST_F(MsdpModeTest, TheHintDelayCountsFromTheLatestEntryIntoTheGame)
+{
+    EXPECT_EQ(text_after_pulses(HINT_DELAY_PULSES - 1), "");
+
+    // The player leaves for the account menu, where nothing counts, and enters again.
+    m_context.descriptor.connected = CON_ACCTMENU;
+    EXPECT_EQ(text_after_pulses(HINT_DELAY_PULSES), "");
+    m_context.descriptor.connected = CON_PLYNG;
+    MSDPNoteGameEntry(&m_context.descriptor);
+
+    EXPECT_EQ(text_after_pulses(HINT_DELAY_PULSES - 1), "");
+    EXPECT_EQ(text_after_pulses(1), NOTHING_REPORTED_HINT);
+}
+
+TEST_F(MsdpModeTest, NoHintWhenTheClientReportsSomething)
+{
+    feed_msdp_command(&m_context.descriptor, "REPORT", "HEALTH");
+
+    EXPECT_EQ(text_after_hint_delay(), "");
+}
+
+TEST_F(MsdpModeTest, NoHintWhenTheClientOnlySends)
+{
+    feed_msdp_command(&m_context.descriptor, "SEND", "HEALTH");
+
+    EXPECT_EQ(text_after_hint_delay(), "");
+}
+
+TEST_F(MsdpModeTest, ListingAndSettingAClientValueAreNotAskingForData)
+{
+    feed_msdp_command(&m_context.descriptor, "LIST", "COMMANDS");
+    feed_msdp_command(&m_context.descriptor, "CLIENT_NAME", "Mudlet");
+
+    EXPECT_EQ(text_after_hint_delay(), NOTHING_REPORTED_HINT);
+}
+
+TEST_F(MsdpModeTest, AReportAfterTheHintBringsNothingFurther)
+{
+    ASSERT_EQ(text_after_hint_delay(), NOTHING_REPORTED_HINT);
+    feed_msdp_command(&m_context.descriptor, "REPORT", "HEALTH");
+
+    EXPECT_EQ(text_after_pulses(HINT_DELAY_PULSES), "");
+    MSDPNoteGameEntry(&m_context.descriptor);
+    EXPECT_EQ(text_after_pulses(HINT_DELAY_PULSES), "");
+}
+
+TEST_F(MsdpModeTest, AReportOrSendOfUnknownNamesOnlyStillHints)
+{
+    feed_msdp_command(&m_context.descriptor, "REPORT", "NO_SUCH_VARIABLE");
+    feed_msdp_command(&m_context.descriptor, "SEND", "NOR_THIS_ONE");
+
+    EXPECT_EQ(text_after_hint_delay(), NOTHING_REPORTED_HINT);
+}
+
+TEST_F(MsdpModeTest, NoHintWhenTheClientReportsAll)
+{
+    feed_msdp_command(&m_context.descriptor, "REPORT", "ALL");
+
+    EXPECT_EQ(text_after_hint_delay(), "");
+}
+
+TEST_F(MsdpModeTest, TheHintAlsoComesForAClientThatAgreedToAtcp)
+{
+    char player_input[MAX_INPUT_LENGTH] = { '\0' };
+    const std::string atcp_instead
+        = telnet_sequence(DONT, TELOPT_MSDP) + telnet_sequence(WILL, TELOPT_ATCP);
+    feed_protocol_input(&m_context.descriptor, atcp_instead, player_input);
+    ASSERT_FALSE(m_context.descriptor.pProtocol->msdp_enabled);
+    ASSERT_TRUE(m_context.descriptor.pProtocol->atcp_enabled);
+
+    // Turning MSDP off and ATCP on starts the delay again.
+    EXPECT_EQ(text_after_updates(HINT_DELAY_PULSES - 1), "");
+    EXPECT_EQ(text_after_updates(1), NOTHING_REPORTED_HINT);
+}
+
+TEST_F(MsdpModeTest, ChoosingStandardInTheGameStartsTheHintDelayAgain)
+{
+    use_mode(msdp_mode::always);
+    EXPECT_EQ(text_after_updates(HINT_DELAY_PULSES - 1), "");
+
+    set_msdp("standard");
+
+    EXPECT_EQ(text_after_updates(HINT_DELAY_PULSES - 1), "")
+        << "The hint came before the delay after the switch ended.";
+    EXPECT_EQ(text_after_updates(1), NOTHING_REPORTED_HINT);
+
+    // The hint still comes at most once per connection.
+    set_msdp("always");
+    text_after_updates(1);
+    set_msdp("standard");
+    EXPECT_EQ(text_after_updates(HINT_DELAY_PULSES), "");
+}
+
+TEST_F(MsdpModeTest, StandardCopiedFromAnotherCharacterStartsTheHintDelayAgain)
+{
+    use_mode(msdp_mode::off);
+    EXPECT_EQ(text_after_updates(HINT_DELAY_PULSES), "");
+
+    // The account-wide copy of another character's choice sets the bits directly.
+    set_msdp_mode(m_context.character, msdp_mode::standard);
+
+    EXPECT_EQ(text_after_updates(HINT_DELAY_PULSES - 1), "");
+    EXPECT_EQ(text_after_updates(1), NOTHING_REPORTED_HINT);
+}
+
+TEST_F(MsdpModeTest, NoHintInAlwaysOrOffMode)
+{
+    use_mode(msdp_mode::always);
+    EXPECT_EQ(text_after_hint_delay(), "");
+
+    MSDPNoteGameEntry(&m_context.descriptor);
+    use_mode(msdp_mode::off);
+    EXPECT_EQ(text_after_hint_delay(), "");
+}
+
+TEST(MsdpModeHint, NoHintForAClientThatNeverAgreedToMsdp)
+{
+    ScopedDescriptorList descriptor_list_scope;
+    ProtocolDescriptor context(msdp_agreement::none);
+    initialize_msdp_player(&context.character, "Chooser");
+    context.character.desc = &context.descriptor;
+    context.descriptor.connected = CON_PLYNG;
+    context.descriptor.output = context.descriptor.small_outbuf;
+    context.descriptor.small_outbuf[0] = '\0';
+    context.descriptor.bufspace = SMALL_BUFSIZE - 1;
+
+    for (int pulse = 0; pulse < HINT_DELAY_PULSES; ++pulse) {
+        MSDPNoteInGamePulse(&context.descriptor);
+    }
+
+    EXPECT_STREQ(context.descriptor.output, "");
 }
 
 TEST_F(MsdpRoomUpdateTest, SendsQuotesAndBackslashesInTheRoomNameAsTheyAre)
@@ -3743,8 +4604,8 @@ TEST(MSDPProtocol, MsdpUpdateSetsOpponentHealthMaxTo0WhenNotFighting)
 }
 
 // --- Regression tests for the "dirty flag dropped while MSDP is off" bug -------------------------
-// MSDP is off by default for new characters; a client may enable it after login. Values dirtied
-// while MSDP was off (notably login-time constants like CHARACTER_NAME) must NOT be marked clean
+// A character in the 'off' MSDP mode is sent nothing until it chooses another mode. Values dirtied
+// while it was off (notably login-time constants like CHARACTER_NAME) must NOT be marked clean
 // without actually being sent, or they are lost for the session.
 
 TEST(MSDPProtocol, MsdpUpdateKeepsVariableDirtyWhenMsdpIsOff)
@@ -3796,24 +4657,6 @@ TEST(MSDPProtocol, MsdpFlushKeepsVariableDirtyWhenMsdpIsOff)
 
     EXPECT_EQ(context.read_output(), "");
     EXPECT_TRUE(context.descriptor.pProtocol->variables.is_dirty(eMSDP_CHARACTER_NAME));
-}
-
-TEST(MSDPProtocol, MarkAllReportedDirtyForcesResendOnNextUpdate)
-{
-    ScopedDescriptorList descriptor_list_scope;
-    ProtocolDescriptor context;
-
-    initialize_msdp_player(&context.character, "Aragorn");
-    enable_msdp_reports(context.descriptor.pProtocol, { eMSDP_CHARACTER_NAME });
-    MSDPSetString(&context.descriptor, eMSDP_CHARACTER_NAME, "Aragorn");
-    MSDPUpdate(&context.descriptor);
-    context.read_output();
-    ASSERT_FALSE(context.descriptor.pProtocol->variables.is_dirty(eMSDP_CHARACTER_NAME));
-
-    MSDPMarkAllReportedDirty(&context.descriptor);
-    MSDPUpdate(&context.descriptor);
-
-    EXPECT_EQ(context.read_output(), expected_msdp_pair("CHARACTER_NAME", "Aragorn"));
 }
 
 // The telnet IS code that starts a client's TTYPE reply.
@@ -4638,16 +5481,16 @@ TEST(ProtocolHandshake, ReportOfACharacterVariableWaitsForTheNextUpdate)
     EXPECT_FALSE(protocol->variables.is_dirty(eMSDP_HEALTH));
 }
 
-TEST(ProtocolHandshake, ANewConnectionStartsWithoutMsdpAndWithDefaultReports)
+TEST(ProtocolHandshake, ANewConnectionStartsWithoutMsdpAndWithNothingReported)
 {
     ProtocolDescriptor first_connection;
-    reply_to(first_connection, msdp_packet(msdp_pair_payload("UNREPORT", "HEALTH")));
-    ASSERT_FALSE(first_connection.descriptor.pProtocol->variables.is_reported(eMSDP_HEALTH));
+    reply_to(first_connection, msdp_packet(msdp_pair_payload("REPORT", "HEALTH")));
+    ASSERT_TRUE(first_connection.descriptor.pProtocol->variables.is_reported(eMSDP_HEALTH));
 
     ProtocolDescriptor second_connection(msdp_agreement::none);
 
     EXPECT_FALSE(second_connection.descriptor.pProtocol->msdp_enabled);
-    EXPECT_TRUE(second_connection.descriptor.pProtocol->variables.is_reported(eMSDP_HEALTH));
+    EXPECT_FALSE(second_connection.descriptor.pProtocol->variables.is_reported(eMSDP_HEALTH));
 }
 
 TEST(ProtocolMssp, RequestSendsTheStatusTableAgainEachTimeItIsReenabled)
@@ -4889,6 +5732,24 @@ TEST(ProtocolSubnegotiation, TerminalTypeIsIgnoredUntilTheClientAgreesToSendIt)
 
     EXPECT_EQ(context.descriptor.pProtocol->variables.text(eMSDP_CLIENT_NAME), "Unknown");
     EXPECT_FALSE(context.descriptor.pProtocol->last_ttype.has_value());
+}
+
+TEST(ProtocolSubnegotiation, ClientValuesReportedBeforeTheTerminalTypeAreSentOnceDetected)
+{
+    ProtocolDescriptor context;
+    context.descriptor.character = nullptr;
+    context.descriptor.pProtocol->ttype_enabled = true;
+
+    EXPECT_EQ(reply_to(context, msdp_packet(msdp_pair_payload("REPORT", "CLIENT_NAME"))),
+        expected_msdp_pair("CLIENT_NAME", "Unknown"));
+    EXPECT_EQ(reply_to(context, msdp_packet(msdp_pair_payload("REPORT", "XTERM_256_COLORS"))),
+        expected_msdp_pair("XTERM_256_COLORS", "0"));
+
+    EXPECT_EQ(reply_to(context, ttype_reply("TinTin++")),
+        ttype_send_sequence() + expected_msdp_pair("CLIENT_NAME", "TinTin++"));
+    EXPECT_EQ(reply_to(context, ttype_reply("XTERM-256COLOR")),
+        ttype_send_sequence() + expected_msdp_pair("XTERM_256_COLORS", "1"));
+    EXPECT_EQ(reply_to(context, ttype_reply("XTERM-256COLOR")), "");
 }
 
 TEST(ProtocolSubnegotiation, FirstTerminalTypeNamesTheClientAndEachNewTypeAsksForTheNext)
@@ -5688,19 +6549,21 @@ TEST(MSDPProtocol, WriteMarksPendingOutOfBandDataAsWritten)
     EXPECT_EQ(context.read_output(), expected_msdp_pair("HEALTH", "1") + expected_msdp_pair("HEALTH", "2"));
 }
 
-TEST(MSDPProtocol, MarkAllReportedDirtyIgnoresAMissingProtocolAndSkipsUnreportedVariables)
+TEST(MSDPProtocol, MarkingServerVariablesDirtyLeavesClientSetAndGuiVariablesClean)
 {
-    descriptor_data descriptor_without_protocol {};
-    MSDPMarkAllReportedDirty(nullptr);
-    MSDPMarkAllReportedDirty(&descriptor_without_protocol);
+    msdp_variables_t variables;
+    for (int variable_index = eMSDP_NONE + 1; variable_index < eMSDP_MAX; ++variable_index) {
+        variables.mark_clean(static_cast<variable_t>(variable_index));
+    }
 
-    ProtocolDescriptor context;
-    enable_msdp_reports(context.descriptor.pProtocol, { eMSDP_HEALTH });
+    variables.mark_server_variables_dirty();
 
-    MSDPMarkAllReportedDirty(&context.descriptor);
-
-    EXPECT_TRUE(context.descriptor.pProtocol->variables.is_dirty(eMSDP_HEALTH));
-    EXPECT_FALSE(context.descriptor.pProtocol->variables.is_dirty(eMSDP_MANA));
+    EXPECT_TRUE(variables.is_dirty(eMSDP_CHARACTER_NAME));
+    EXPECT_TRUE(variables.is_dirty(eMSDP_SERVER_ID));
+    EXPECT_TRUE(variables.is_dirty(eMSDP_GROUP));
+    EXPECT_FALSE(variables.is_dirty(eMSDP_CLIENT_NAME));
+    EXPECT_FALSE(variables.is_dirty(eMSDP_SOUND));
+    EXPECT_FALSE(variables.is_dirty(eMSDP_BUTTON_1));
 }
 
 TEST(MSDPProtocol, NumericConfigurableValueMaySkipLeadingSpacesButNotBeOnlySpaces)
@@ -5794,7 +6657,8 @@ TEST(ProtocolLayout, ProtocolHasNoPaddingBetweenFields)
         + sizeof(protocol_t::subnegotiation_input_length)
         + sizeof(protocol_t::discarded_input_length) + sizeof(protocol_t::xterm_256_support)
         + sizeof(protocol_t::screen_width) + sizeof(protocol_t::screen_height)
-        + sizeof(protocol_t::room_sight_sent)
+        + sizeof(protocol_t::room_sight_sent) + sizeof(protocol_t::in_game_updates)
+        + sizeof(protocol_t::served_mode)
         + sizeof(protocol_t::option_states) + sizeof(protocol_t::read_mode)
         + sizeof(protocol_t::input_overflow_logged)
         + sizeof(protocol_t::negotiated) + sizeof(protocol_t::mxp_blocked)
@@ -5802,7 +6666,10 @@ TEST(ProtocolLayout, ProtocolHasNoPaddingBetweenFields)
         + sizeof(protocol_t::ttype_enabled) + sizeof(protocol_t::echo_enabled) + sizeof(protocol_t::naws_enabled)
         + sizeof(protocol_t::charset_enabled) + sizeof(protocol_t::msdp_enabled) + sizeof(protocol_t::mssp_enabled)
         + sizeof(protocol_t::atcp_enabled) + sizeof(protocol_t::msp_enabled) + sizeof(protocol_t::mxp_enabled)
-        + sizeof(protocol_t::mccp_enabled) + sizeof(protocol_t::eor_enabled) + sizeof(protocol_t::sga_enabled);
+        + sizeof(protocol_t::mccp_enabled) + sizeof(protocol_t::eor_enabled)
+        + sizeof(protocol_t::sga_enabled) + sizeof(protocol_t::told_unreport_ignored)
+        + sizeof(protocol_t::client_asked_for_data) + sizeof(protocol_t::told_nothing_asked)
+        + sizeof(protocol_t::logged_command_limit);
 
     EXPECT_EQ(sizeof(protocol_t), unpadded_size(members_size, alignof(protocol_t)));
 }

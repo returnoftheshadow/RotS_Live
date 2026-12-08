@@ -3102,6 +3102,7 @@ static bool reconnect_to_body_in_game(struct descriptor_data* d)
             if (!d->pProtocol)
                 d->pProtocol = ProtocolCreate();
             ProtocolNegotiate(d);
+            MSDPNoteGameEntry(d);
             msdp_room_update(d->character);
             return true;
         }
@@ -3261,6 +3262,7 @@ Admission admit_selected_character(descriptor_data& connection)
             if (!d->pProtocol)
                 d->pProtocol = ProtocolCreate();
             ProtocolNegotiate(d);
+            MSDPNoteGameEntry(d);
             msdp_room_update(d->character);
             vmudlog(NRM, "%s [%s] has reconnected.", GET_NAME(d->character), d->host);
             return Admission::Reconnected;
@@ -3345,6 +3347,7 @@ void enter_game(descriptor_data& connection)
     if (!d->pProtocol)
         d->pProtocol = ProtocolCreate();
     ProtocolNegotiate(d);
+    MSDPNoteGameEntry(d);
 
     // This look also sends the MSDP room information.
     do_look(d->character, "", 0, 0, 0);

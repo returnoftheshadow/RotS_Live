@@ -122,11 +122,34 @@ COMMANDS_FRAME_START = (
 # The server's answer to MSDP LIST COMMANDS.
 MSDP_COMMANDS_REPLY = {MSDP_COMMANDS_VARIABLE: ["LIST", "REPORT", "RESET", "SEND", "UNREPORT"]}
 
-# The command that turns the msdp preference on; the server sends in-game MSDP frames only with it.
+# The command that chooses the always MSDP mode, in which every variable is sent unasked.
 MSDP_ON_COMMAND = "set msdp on"
 
-# The game's reply when the msdp preference turns on.
-MSDP_ON_REPLY = "Msdp mode is now on."
+# The game's reply when the always MSDP mode is chosen.
+MSDP_ON_REPLY = "MSDP mode is now always: your MUD client gets all MSDP data as it changes."
+
+# The command that chooses the off MSDP mode, in which nothing is sent in the game.
+MSDP_OFF_COMMAND = "set msdp off"
+
+# The game's reply when the off MSDP mode is chosen.
+MSDP_OFF_REPLY = "MSDP mode is now off: your MUD client gets no MSDP data."
+
+# What a player in the standard MSDP mode is told when its client agreed to MSDP but has sent
+# neither REPORT nor SEND ten seconds after entering the game (MSDPNoteInGamePulse, protocol.cpp).
+NOTHING_REPORTED_HINT = (
+    "Your MUD client supports MSDP but has not asked for any data. If its gauges or map stay "
+    "empty, type 'set msdp always'; 'set msdp off' stops this message."
+)
+
+# What a player in the always MSDP mode is told when its client sends UNREPORT or RESET
+# (tell_unreport_ignored, protocol.cpp).
+UNREPORT_IGNORED_NOTICE = (
+    "Your MUD client asked to stop receiving some MSDP data, but 'set msdp always' sends "
+    "everything. Type 'set msdp standard' to let your client choose."
+)
+
+# How long a test waits for the standard mode hint: its ten seconds and a margin.
+NOTHING_REPORTED_HINT_WAIT_SECONDS = 20.0
 
 # The variable carrying the vnum of the character's room.
 ROOM_VNUM_VARIABLE = "ROOM_VNUM"
@@ -193,6 +216,9 @@ LEGACY_EXITS_ON_COMMAND = "set legacyexits on"
 
 # The game's reply when the legacyexits preference turns on.
 LEGACY_EXITS_ON_REPLY = "MSDP will now send room exits as a list of room numbers."
+
+# The variable carrying the character's hit points.
+HEALTH_VARIABLE = "HEALTH"
 
 # The server's name (MUD_NAME, protocol.h), sent as MSDP SERVER_ID and MSSP NAME.
 SERVER_NAME = "Return of the Shadow"
@@ -300,8 +326,12 @@ PROMPT_ENDINGS = (">", "]")
 # A command whose reply ends at the in-game prompt.
 LOOK_COMMAND = "look"
 
-# The variable an MSDP LIST REPORTABLE_VARIABLES reply sets.
+# The variable an MSDP LIST REPORTABLE_VARIABLES reply sets, and the name REPORT takes for every
+# variable that list names.
 MSDP_REPORTABLE_VARIABLE = "REPORTABLE_VARIABLES"
+
+# The variable LIST REPORTED_VARIABLES sets: the names the client has reported.
+REPORTED_VARIABLES_LIST = "REPORTED_VARIABLES"
 
 # The start of the MSDP frame that sets REPORTABLE_VARIABLES.
 REPORTABLE_FRAME_START = (
@@ -501,9 +531,21 @@ def received_msdp_values(game_session: GameSession, variable: str) -> list[MsdpV
 
 
 def turn_msdp_on(game_session: GameSession) -> None:
-    """Turn the session's msdp preference on, asserting the game's reply."""
+    """Choose the always MSDP mode for the session, asserting the game's reply."""
     reply = game_session.command(MSDP_ON_COMMAND)
     assert MSDP_ON_REPLY in reply.text, reply.text
+
+
+def report(game_session: GameSession, *variables: str) -> None:
+    """Send MSDP REPORT for each of variables, one frame each."""
+    for variable in variables:
+        game_session.send_msdp("REPORT", variable)
+
+
+def list_reported_variables(game_session: GameSession) -> MsdpValue:
+    """Send MSDP LIST REPORTED_VARIABLES and return the list the server answers."""
+    game_session.send_msdp("LIST", REPORTED_VARIABLES_LIST)
+    return next_msdp_value(game_session, REPORTED_VARIABLES_LIST)
 
 
 def name_the_immortal_start_room(implementor: GameSession, room_name: str) -> None:
@@ -536,11 +578,11 @@ def name_the_immortal_start_room(implementor: GameSession, room_name: str) -> No
 def room_name_after_renaming(server, room_name: str) -> MsdpValue:
     """Rename the implementor's room to room_name, look, and return the ROOM_NAME the look sends.
 
-    The implementor uses an MSDP client with msdp on. room_name must hold QUOTED_ROOM_NAME_WORD,
-    which tells the renamed room's frame from the login's.
+    The implementor uses an MSDP client reporting ROOM_NAME. room_name must hold
+    QUOTED_ROOM_NAME_WORD, which tells the renamed room's frame from the login's.
     """
     implementor = server.login(IMPLEMENTOR.name, client=MSDP_CLIENT)
-    turn_msdp_on(implementor)
+    report(implementor, ROOM_NAME_VARIABLE)
     name_the_immortal_start_room(implementor, room_name)
     reply = implementor.command(LOOK_COMMAND)
     assert reply.text, wire_listing(implementor)
@@ -559,8 +601,8 @@ def start_fight_reporting_opponent_gauge(server) -> tuple[GameSession, GameSessi
     """Set the mage, reporting the opponent gauge's variables, on the hardy target orc.
 
     Returns the implementor and the mage; end the fight with end_fight, since a fighting
-    character cannot quit. The mage reports both variables before turning msdp on, so each
-    arrives once as 0 before the attack, and OPPONENT_HEALTH arrives as a percentage after it.
+    character cannot quit. The mage reports both variables, so each arrives once as 0 before the
+    attack, and OPPONENT_HEALTH arrives as a percentage after it.
 
     do_hit (act_offe.cpp) runs one hit(), and every way out of hit() sets both sides fighting: a
     dodge or parry falls through to set_fighting, and a blow calls damage(), which sets them. The
@@ -573,9 +615,7 @@ def start_fight_reporting_opponent_gauge(server) -> tuple[GameSession, GameSessi
 
     mage = server.login(MAGE.name, client=MSDP_CLIENT)
     gauge_variables = (OPPONENT_HEALTH_VARIABLE, OPPONENT_HEALTH_MAX_VARIABLE)
-    for variable in gauge_variables:
-        mage.send_msdp("REPORT", variable)
-    turn_msdp_on(mage)
+    report(mage, *gauge_variables)
     for variable in gauge_variables:
         reported = next_msdp_value(mage, variable)
         assert reported == NO_OPPONENT_VALUE, wire_listing(mage)
@@ -665,6 +705,128 @@ def test_an_msdp_client_is_sent_the_server_id_only_when_it_asks(server) -> None:
 
 
 @pytest.mark.characters(MAGE)
+def test_an_msdp_client_that_never_reports_is_sent_its_health_with_msdp_on(server) -> None:
+    """Pins that an MSDP client that never sends REPORT is sent HEALTH after `set msdp on`."""
+    mage = server.login(MAGE.name, client=MSDP_CLIENT)
+    turn_msdp_on(mage)
+    health = next_msdp_value(mage, HEALTH_VARIABLE)
+    assert isinstance(health, str) and health.isdigit(), wire_listing(mage)
+
+
+@pytest.mark.characters(MAGE)
+def test_an_msdp_client_with_msdp_off_is_sent_no_health_it_reports(server) -> None:
+    """Pins that with `set msdp off` an MSDP client reporting HEALTH is sent no HEALTH.
+
+    The reads run through several MSDP updates, which run every pulse.
+    """
+    mage = server.login(MAGE.name, client=MSDP_CLIENT)
+    reply = mage.command(MSDP_OFF_COMMAND)
+    assert MSDP_OFF_REPLY in reply.text, reply.text
+    mage.send_msdp("REPORT", HEALTH_VARIABLE)
+    reply = mage.command(LOOK_COMMAND)
+    assert reply.text, wire_listing(mage)
+    mage.drain(MSDP_UPDATES_SECONDS)
+
+    assert not received_msdp_values(mage, HEALTH_VARIABLE), wire_listing(mage)
+
+
+@pytest.mark.characters(MAGE)
+def test_an_msdp_client_is_sent_only_what_it_reports(server) -> None:
+    """Fix pin (#624): in the standard mode an MSDP client reporting HEALTH is sent HEALTH alone.
+
+    A new character starts in the standard mode. The reads run through several MSDP updates,
+    which run every pulse, and a look, which sends the room to a client reporting it.
+    """
+    mage = server.login(MAGE.name, client=MSDP_CLIENT)
+    report(mage, HEALTH_VARIABLE)
+    health = next_msdp_value(mage, HEALTH_VARIABLE)
+    assert isinstance(health, str) and health.isdigit(), wire_listing(mage)
+
+    reply = mage.command(LOOK_COMMAND)
+    assert reply.text, wire_listing(mage)
+    mage.drain(MSDP_UPDATES_SECONDS)
+    received = events_in_direction(mage, TelnetDirection.RECEIVED)
+    payloads = subnegotiation_payloads(received, OPTION_MSDP)
+    sent_variables: set[str] = set()
+    for payload in payloads:
+        frame_variables = decode_msdp(payload)
+        sent_variables.update(frame_variables)
+    assert sent_variables == {HEALTH_VARIABLE}, wire_listing(mage)
+
+
+@pytest.mark.characters(MAGE)
+def test_health_reported_at_the_login_screen_arrives_in_the_game(server) -> None:
+    """Fix pin (#624): HEALTH reported before login arrives in the game with no further request.
+
+    The server reads the client's DO MSDP before its second terminal type, so once the last
+    terminal type request has arrived, MSDP is on. The server answers the LIST COMMANDS sent after
+    the REPORT once it has read the REPORT; HEALTH needs a character, so it has not arrived then.
+    """
+    mage = server.connect(MAGE.name, client=MSDP_CLIENT)
+    wait_for_ttype_cycle(mage, MSDP_CLIENT_TTYPE_REQUESTS)
+    report(mage, HEALTH_VARIABLE)
+    mage.send_msdp("LIST", MSDP_COMMANDS_VARIABLE)
+    mage.expect_subnegotiation(OPTION_MSDP, matching=sets_msdp_commands)
+    assert not received_msdp_values(mage, HEALTH_VARIABLE), wire_listing(mage)
+
+    mage.login()
+    health = next_msdp_value(mage, HEALTH_VARIABLE)
+    assert isinstance(health, str) and int(health) > 0, wire_listing(mage)
+
+
+@pytest.mark.characters(MAGE)
+def test_a_new_msdp_client_lists_no_reported_variables(server) -> None:
+    """Fix pin (#624): LIST REPORTED_VARIABLES before any REPORT answers an empty array."""
+    mage = server.connect(MAGE.name, client=MSDP_CLIENT)
+    mage.expect_subnegotiation(OPTION_CHARSET)
+    reported = list_reported_variables(mage)
+    assert reported == [], wire_listing(mage)
+
+
+@pytest.mark.characters(MAGE)
+def test_report_reportable_variables_reports_the_whole_list_and_unreport_drops_one(server) -> None:
+    """Fix pin (#624): REPORT REPORTABLE_VARIABLES reports every name the list holds.
+
+    LIST REPORTED_VARIABLES then answers the reportable list, and after UNREPORT HEALTH the same
+    list without HEALTH. Both lists are in the variable table's order.
+    """
+    mage = server.login(MAGE.name, client=MSDP_CLIENT)
+    mage.send_msdp("LIST", MSDP_REPORTABLE_VARIABLE)
+    reportable = next_msdp_value(mage, MSDP_REPORTABLE_VARIABLE)
+    assert isinstance(reportable, list) and HEALTH_VARIABLE in reportable, wire_listing(mage)
+
+    report(mage, MSDP_REPORTABLE_VARIABLE)
+    reported = list_reported_variables(mage)
+    assert reported == reportable, wire_listing(mage)
+
+    mage.send_msdp("UNREPORT", HEALTH_VARIABLE)
+    reported = list_reported_variables(mage)
+    assert reported == [name for name in reportable if name != HEALTH_VARIABLE], wire_listing(mage)
+
+
+@pytest.mark.characters(MAGE)
+def test_a_standard_mode_client_that_reports_nothing_is_told_how_to_get_data(server) -> None:
+    """Fix pin (#624): ten seconds into the game, the player is told its client asked for no data.
+
+    The MSDP client agrees to MSDP and never sends REPORT or SEND; a new character starts in the
+    standard mode.
+    """
+    mage = server.login(MAGE.name, client=MSDP_CLIENT)
+    hint = mage.expect([NOTHING_REPORTED_HINT], timeout=NOTHING_REPORTED_HINT_WAIT_SECONDS)
+    assert NOTHING_REPORTED_HINT in hint, hint
+
+
+@pytest.mark.characters(MAGE)
+def test_unreport_in_the_always_mode_tells_the_player_it_changes_nothing(server) -> None:
+    """Fix pin (#624): UNREPORT with `set msdp always` tells the player to choose standard."""
+    mage = server.login(MAGE.name, client=MSDP_CLIENT)
+    turn_msdp_on(mage)
+    mage.send_msdp("UNREPORT", HEALTH_VARIABLE)
+    notice = mage.expect([UNREPORT_IGNORED_NOTICE])
+    assert UNREPORT_IGNORED_NOTICE in notice, notice
+
+
+@pytest.mark.characters(MAGE)
 def test_a_refusing_client_is_offered_every_other_option_and_refuses_each(server) -> None:
     """Pins the server's eight offers, in order, to a client that refuses every option.
 
@@ -733,12 +895,11 @@ def test_an_msdp_client_lists_commands_at_the_login_prompt(server) -> None:
 # Only the account-menu login reaches the password prompt that sends WILL ECHO.
 @pytest.mark.real_login
 def test_an_msdp_client_hides_the_password_and_gets_its_room_vnum_in_game(server) -> None:
-    """Pins WILL ECHO at the password prompt and, with msdp on, an MSDP frame of the room's vnum."""
+    """Pins WILL ECHO at the password prompt and, on REPORT, an MSDP frame of the room's vnum."""
     mage = server.login(MAGE.name, client=MSDP_CLIENT)
     # The password prompt's WILL ECHO; the wait fails the test when it never arrived.
     mage.expect_negotiation(WILL, OPTION_ECHO)
-    reply = mage.command(MSDP_ON_COMMAND)
-    assert MSDP_ON_REPLY in reply.text, reply.text
+    report(mage, ROOM_VNUM_VARIABLE)
 
     room_frame = mage.expect_subnegotiation(OPTION_MSDP, matching=sets_room_vnum)
     room_variables = decode_msdp(room_frame.event.payload)
@@ -753,8 +914,7 @@ def test_an_msdp_client_gets_its_rooms_exits_as_directions_with_room_numbers(ser
     #611 made an exit into a room too dark to see carry an empty vnum; before it, every exit's did.
     """
     mage = server.login(MAGE.name, client=MSDP_CLIENT)
-    reply = mage.command(MSDP_ON_COMMAND)
-    assert MSDP_ON_REPLY in reply.text, reply.text
+    report(mage, ROOM_VARIABLE)
 
     room_frame = mage.expect_subnegotiation(OPTION_MSDP, matching=sets_room)
     room = decode_msdp(room_frame.event.payload)[ROOM_VARIABLE]
@@ -768,8 +928,7 @@ def test_legacy_exits_sends_the_rooms_exits_as_a_list_of_room_numbers(server) ->
     A room the mage cannot see into is an empty entry, keeping the list in step with ROOM_EXITS.
     """
     mage = server.login(MAGE.name, client=MSDP_CLIENT)
-    reply = mage.command(MSDP_ON_COMMAND)
-    assert MSDP_ON_REPLY in reply.text, reply.text
+    report(mage, ROOM_VARIABLE)
     mage.expect_subnegotiation(OPTION_MSDP, matching=sets_room)
 
     reply = mage.command(LEGACY_EXITS_ON_COMMAND)
@@ -788,8 +947,7 @@ def test_an_msdp_client_in_a_dark_room_gets_its_exits_but_not_which_room_it_is(s
     number were sent with no exits.
     """
     mage = server.login(MAGE.name, client=MSDP_CLIENT)
-    reply = mage.command(MSDP_ON_COMMAND)
-    assert MSDP_ON_REPLY in reply.text, reply.text
+    report(mage, ROOM_VARIABLE, ROOM_VNUM_VARIABLE)
     # The arena centre's own frames, claimed so the waits below take the Dark Cell's.
     mage.expect_subnegotiation(OPTION_MSDP, matching=sets_room)
     mage.expect_subnegotiation(OPTION_MSDP, matching=sets_room_vnum)
@@ -849,14 +1007,11 @@ def test_a_full_client_receives_mssp_and_the_mxp_acknowledgement(server) -> None
 def test_a_tintin_client_is_identified_from_its_terminal_types(server) -> None:
     """Legacy pin: the client variables the server takes from TinTin++'s terminal types.
 
-    CLIENT_VERSION stays Unknown. In game the server answers MSDP SEND only with msdp on. This
-    becomes a strict xfail when the server reads more of MTTS.
+    CLIENT_VERSION stays Unknown. This becomes a strict xfail when the server reads more of MTTS.
     """
     mage = server.connect(MAGE.name, client=TINTIN_CLIENT)
     wait_for_ttype_cycle(mage, TINTIN_CLIENT_TTYPE_REQUESTS)
     mage.login()
-    reply = mage.command(MSDP_ON_COMMAND)
-    assert MSDP_ON_REPLY in reply.text, reply.text
 
     reported: dict[str, object] = {}
     for variable in TINTIN_CLIENT_VARIABLES:
@@ -1058,7 +1213,6 @@ def test_the_score_button_sends_help(server) -> None:
     This becomes a strict xfail when the button sends score.
     """
     mage = server.login(MAGE.name, client=MSDP_CLIENT)
-    turn_msdp_on(mage)
     mage.send_msdp("SEND", SCORE_BUTTON_VARIABLE)
     button = next_msdp_value(mage, SCORE_BUTTON_VARIABLE)
     assert button == SCORE_BUTTON_SENDING_HELP, wire_listing(mage)
@@ -1087,7 +1241,6 @@ def test_the_opponent_gauge_has_no_maximum_in_a_fight(server) -> None:
 def test_the_score_button_sends_score(server) -> None:
     """Fix pin (#590): MSDP SEND BUTTON_3 answers the Score button with score as its command."""
     mage = server.login(MAGE.name, client=MSDP_CLIENT)
-    turn_msdp_on(mage)
     mage.send_msdp("SEND", SCORE_BUTTON_VARIABLE)
     button = next_msdp_value(mage, SCORE_BUTTON_VARIABLE)
     assert button == SCORE_BUTTON_SENDING_SCORE, wire_listing(mage)

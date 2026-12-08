@@ -198,6 +198,21 @@ TEST_F(RotstoolFixtureMaker, MakesACustomMageAtTheRequestedLevel)
     EXPECT_EQ(stored.profs.prof_coof[PROF_WARRIOR], 60);
 }
 
+TEST_F(RotstoolFixtureMaker, ANewCharacterStartsInTheStandardMsdpMode)
+{
+    const FixtureSpec::Character spec = make_spec(1);
+    char_file_u stored {};
+    std::vector<int> knowledge;
+    std::string error_message;
+    ASSERT_TRUE(make_fixture_character(
+        spec, account_name, fixture_idnum, now, stored, knowledge, error_message))
+        << error_message;
+
+    // init_char (db.cpp) gives every new character the default preferences.
+    const long standard_mode_bits = PRF_MSDP | PRF_MSDP_STANDARD;
+    EXPECT_EQ(stored.specials2.pref & standard_mode_bits, standard_mode_bits);
+}
+
 TEST_F(RotstoolFixtureMaker, StoresPracticesAndReportsKnowledge)
 {
     FixtureSpec::Character spec = make_spec(30);
