@@ -6297,10 +6297,11 @@ TEST(ProtocolMxp, ReplySplitAcrossReadsIsReadWhole)
     EXPECT_EQ(context.descriptor.pProtocol->variables.text(eMSDP_CLIENT_VERSION), "3.04");
 }
 
-TEST(ProtocolMxp, LineEndEndsAReplyWithNoClosingBracketAndThenReadsAsText)
+TEST(ProtocolMxp, LineEndEndsAnAwaitedReplyWithNoClosingBracketAndIsDropped)
 {
     ProtocolDescriptor context;
     context.descriptor.pProtocol->mxp_enabled = true;
+    context.descriptor.pProtocol->reply_wait = mxp_reply_wait::awaiting_reply;
     char output[MAX_INPUT_LENGTH] = { '\0' };
 
     feed_protocol_input(&context.descriptor, "\033[1z<VERSION MXP=1.0\nlook\n", output);
@@ -6459,16 +6460,19 @@ public:
 
 // Feeds input to context in two reads, split before byte split_at, and returns the player's text.
 std::string typed_text_of_split_reads(
-    MxpAgreedDescriptor& context, std::string_view input, std::size_t split_at)
+    ProtocolDescriptor& context, std::string_view input, std::size_t split_at)
 {
     char output[MAX_INPUT_LENGTH] = { '\0' };
-    feed_protocol_input(&context.descriptor, std::string(input.substr(0, split_at)), output);
-    feed_protocol_input(&context.descriptor, std::string(input.substr(split_at)), output);
+    const std::string first_read(input.substr(0, split_at));
+    const std::string second_read(input.substr(split_at));
+    feed_protocol_input(&context.descriptor, first_read, output);
+    feed_protocol_input(&context.descriptor, second_read, output);
     return output;
 }
 
-// Expects context to have read Mudlet's reply: its name and version recorded and announced.
-void expect_mudlet_reply_read(MxpAgreedDescriptor& context, const std::string& label)
+// Expects context to have read Mudlet's reply: its name and version recorded and announced. The
+// announcement must be all context wrote since its output was last read.
+void expect_mudlet_reply_read(ProtocolDescriptor& context, std::string_view label)
 {
     const protocol_t* protocol = context.descriptor.pProtocol;
     EXPECT_EQ(protocol->variables.text(eMSDP_CLIENT_NAME), "Mudlet") << label;
@@ -6536,19 +6540,22 @@ TEST(ProtocolMxp, TypedLinesAroundTheReplyReachTheGameIntact)
         "look\r\n" + reply + "say hi\r\n" };
     // A typed line's CR passes and the LF after it is dropped with the reply's line ends; the game
     // reads a CR alone as a line end.
-    const std::vector<std::string> typed = { "look\n", "look\n", "look\rsay hi\r\n" };
+    const std::vector<std::string> expected_typed_text
+        = { "look\n", "look\n", "look\rsay hi\r\n" };
 
     for (std::size_t index = 0; index < inputs.size(); ++index) {
         MxpAgreedDescriptor one_read;
         char output[MAX_INPUT_LENGTH] = { '\0' };
+        const std::string label = "input " + std::to_string(index);
         feed_protocol_input(&one_read.descriptor, inputs[index], output);
-        EXPECT_EQ(std::string(output), typed[index]) << "input " << index << " in one read";
-        expect_mudlet_reply_read(one_read, "input " + std::to_string(index));
+        EXPECT_EQ(std::string(output), expected_typed_text[index]) << label << " in one read";
+        expect_mudlet_reply_read(one_read, label);
 
         for (std::size_t split_at = 1; split_at < inputs[index].size(); ++split_at) {
             MxpAgreedDescriptor split;
-            EXPECT_EQ(typed_text_of_split_reads(split, inputs[index], split_at), typed[index])
-                << "input " << index << " split before byte " << split_at;
+            EXPECT_EQ(typed_text_of_split_reads(split, inputs[index], split_at),
+                expected_typed_text[index])
+                << label << " split before byte " << split_at;
         }
     }
 }
@@ -6592,6 +6599,115 @@ TEST(ProtocolMxp, BlankLinesAreDroppedOnlyUntilTheSecondTypedLineWhenNoReplyCome
     EXPECT_STREQ(output, "Bob\npassword\n\n");
     EXPECT_EQ(context.read_output(), "");
     EXPECT_EQ(context.descriptor.pProtocol->variables.text(eMSDP_CLIENT_NAME), "Unknown");
+}
+
+TEST(ProtocolMxp, EnteringTheGameEndsTheWaitSoBlankLinesReachTheGame)
+{
+    MxpAgreedDescriptor context;
+    ASSERT_EQ(context.descriptor.pProtocol->reply_wait, mxp_reply_wait::awaiting_reply);
+    char output[MAX_INPUT_LENGTH] = { '\0' };
+
+    MSDPNoteGameEntry(&context.descriptor);
+    feed_protocol_input(&context.descriptor, "\n", output);
+
+    EXPECT_STREQ(output, "\n") << "a blank line in the game interrupts a spell being cast";
+    EXPECT_EQ(context.descriptor.pProtocol->reply_wait, mxp_reply_wait::none);
+}
+
+TEST(ProtocolMxp, UnrequestedReplyIsReadButLeavesTheLineEndsAfterItAlone)
+{
+    ProtocolDescriptor context;
+    context.descriptor.pProtocol->mxp_enabled = true;
+    ASSERT_EQ(context.descriptor.pProtocol->reply_wait, mxp_reply_wait::none);
+    char output[MAX_INPUT_LENGTH] = { '\0' };
+
+    feed_protocol_input(
+        &context.descriptor, mxp_version_reply("MXP=1.0 CLIENT=Mudlet VERSION=4.19.1") + "\n", output);
+
+    EXPECT_STREQ(output, "\n");
+    EXPECT_EQ(context.descriptor.pProtocol->reply_wait, mxp_reply_wait::none);
+    expect_mudlet_reply_read(context, "unrequested reply");
+}
+
+TEST(ProtocolMxp, LiteralFfTypedWhileTheReplyIsAwaitedStartsATypedLine)
+{
+    MxpAgreedDescriptor context;
+    char output[MAX_INPUT_LENGTH] = { '\0' };
+
+    feed_protocol_input(&context.descriptor, "\xff\xff\n", output);
+
+    EXPECT_STREQ(output, "\xff\n") << "the line end after typed text reaches the game";
+}
+
+// The start of Mudlet's <VERSION> reply, up to where the tests below interrupt it.
+constexpr std::string_view MUDLET_REPLY_START = "\033[1z<VERSION MXP=1.0";
+
+TEST(ProtocolMxp, MxpSwitchedOffInsideAReplyAbandonsItAndStopsMxp)
+{
+    MxpAgreedDescriptor context;
+    protocol_t* protocol = context.descriptor.pProtocol;
+    char output[MAX_INPUT_LENGTH] = { '\0' };
+    feed_protocol_input(&context.descriptor, std::string(MUDLET_REPLY_START), output);
+    ASSERT_EQ(protocol->read_mode, input_mode::mxp_line_tag);
+
+    feed_protocol_input(&context.descriptor, telnet_sequence(DONT, TELOPT_MXP), output);
+
+    EXPECT_STREQ(output, "");
+    EXPECT_EQ(context.read_output(), telnet_sequence(WONT, TELOPT_MXP));
+    EXPECT_FALSE(protocol->mxp_enabled);
+    EXPECT_EQ(protocol->read_mode, input_mode::text);
+    EXPECT_EQ(protocol->mxp_tag_input, "");
+
+    feed_protocol_input(&context.descriptor, " CLIENT=Mudlet>", output);
+
+    EXPECT_STREQ(output, " CLIENT=Mudlet>") << "the rest of an abandoned reply is typed text";
+    EXPECT_EQ(protocol->variables.text(eMSDP_CLIENT_NAME), "Unknown");
+    EXPECT_EQ(ProtocolOutput(&context.descriptor, "\t(north\t)"), "north");
+    MXPSendTag(&context.descriptor, "<B>");
+    EXPECT_EQ(context.read_output(), "");
+}
+
+TEST(ProtocolMxp, WindowSizeInsideAReplyAbandonsItAndIsApplied)
+{
+    for (const int height : { 10, 13, 62 }) {
+        MxpAgreedDescriptor context;
+        protocol_t* protocol = context.descriptor.pProtocol;
+        protocol->naws_enabled = true;
+        char output[MAX_INPUT_LENGTH] = { '\0' };
+        std::string window_size("\0\x50\0", 3);
+        window_size.push_back(static_cast<char>(height));
+        const std::string label = "height " + std::to_string(height);
+        feed_protocol_input(&context.descriptor, std::string(MUDLET_REPLY_START), output);
+
+        feed_protocol_input(&context.descriptor, naws_report(window_size), output);
+
+        EXPECT_STREQ(output, "") << label;
+        EXPECT_EQ(protocol->screen_width, 80) << label;
+        EXPECT_EQ(protocol->screen_height, height) << label;
+        EXPECT_EQ(protocol->read_mode, input_mode::text) << label;
+        EXPECT_EQ(protocol->mxp_version, "Unknown") << "an abandoned reply is not read; " << label;
+        EXPECT_EQ(context.read_output(), "") << label;
+    }
+}
+
+TEST(ProtocolMxp, DoubledIacInsideAReplyIsPartOfItHoweverSplit)
+{
+    const std::string reply = "\033[1z<VERSION MXP=1.0 CLIENT=Mudlet\xff\xff VERSION=4.19.1>";
+    const std::size_t first_iac = reply.find('\xff');
+    MxpAgreedDescriptor partway;
+    char output[MAX_INPUT_LENGTH] = { '\0' };
+    feed_protocol_input(&partway.descriptor, reply.substr(0, first_iac + 2), output);
+    EXPECT_EQ(partway.descriptor.pProtocol->mxp_tag_input, "<VERSION MXP=1.0 CLIENT=Mudlet\xff")
+        << "IAC IAC is one 0xFF in the reply";
+
+    for (const std::size_t split_at : { reply.size(), first_iac, first_iac + 1, first_iac + 2 }) {
+        MxpAgreedDescriptor context;
+        const std::string label = "split before byte " + std::to_string(split_at);
+
+        EXPECT_EQ(typed_text_of_split_reads(context, reply, split_at), "") << label;
+        EXPECT_EQ(context.descriptor.pProtocol->read_mode, input_mode::text) << label;
+        expect_mudlet_reply_read(context, label);
+    }
 }
 
 TEST(MSDPProtocol, SendReturnsWhetherItWroteAndFallsBackToAtcpForStrings)

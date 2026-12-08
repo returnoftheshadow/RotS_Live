@@ -305,19 +305,18 @@ enum class input_mode : unsigned char {
     text, // Reading normal text, telnet commands, or the start of MXP line tags.
     subnegotiation, // Accumulating a telnet subnegotiation payload until IAC SE.
     discarding, // Dropping the remainder of an oversized subnegotiation.
-    mxp_line_tag, // Accumulating an MXP line tag (a <VERSION> reply) until `>` or a line end.
+    // Accumulating an MXP line tag (a <VERSION> reply) until `>` or a line end; a telnet command
+    // abandons it.
+    mxp_line_tag,
 };
 
-// How ProtocolInput treats typed line ends around the client's reply to the MXP <VERSION>
-// request. Clients wrap the reply in line ends (Mudlet sends "\n<reply>\n"), and a blank line at
-// the name prompt disconnects the player, so those line ends must not reach the game.
+// ProtocolInput's progress through the line ends around the client's reply to the MXP <VERSION>
+// request.
 enum class mxp_reply_wait : unsigned char {
     none, // No reply expected: line ends pass.
     awaiting_reply, // Request sent and nothing typed on this line: line ends are dropped.
     awaiting_reply_in_line, // Request sent and a line is being typed: its line end passes.
-    // After a typed line while awaiting, or after a reply: line ends are dropped until other
-    // text arrives, which ends the wait.
-    dropping_line_ends,
+    dropping_line_ends, // Line ends are dropped; the next other byte ends the wait.
 };
 
 // Per-connection telnet, MXP, colour, and MSDP protocol state.
@@ -355,7 +354,7 @@ struct protocol_t {
     // Last offered/agreed state per negotiated_t option, used to suppress redundant offers/replies.
     std::array<bool, eNEGOTIATED_MAX> option_states;
     input_mode read_mode; // Current ProtocolInput parser state (persists across reads).
-    // Line-end handling around the MXP <VERSION> reply; set when MXP starts.
+    // Where ProtocolInput is in its wait for the MXP <VERSION> reply; persists across reads.
     mxp_reply_wait reply_wait;
     bool input_overflow_logged; // True once an input overflow has been logged for this connection.
     bool negotiated; // True after the client answers TTYPE and remaining options are offered.
@@ -369,8 +368,7 @@ struct protocol_t {
     bool mssp_enabled; // Client enabled MSSP and was sent the status payload.
     bool atcp_enabled; // Client enabled ATCP (fallback MSDP carrier while MSDP is off).
     bool msp_enabled; // Client accepts MSP sound triggers.
-    // The client agreed to MXP; MXP is sent only while this and MSDP's MXP are both on.
-    bool mxp_enabled;
+    bool mxp_enabled; // The client agreed to MXP (accepted DO or WILL MXP).
     bool mccp_enabled; // Client sent DO MCCP (server does not compress).
     bool eor_enabled; // Client agreed to IAC EOR after prompts.
     bool sga_enabled; // Client asked the server to suppress go-ahead (DO SGA).
@@ -403,8 +401,9 @@ void ProtocolDestroy(protocol_t* protocol);
 void ProtocolNegotiate(const descriptor_t* descriptor);
 
 // Parses telnet negotiation, subnegotiations, and (when MXP is on) MXP <VERSION> replies from
-// `data`, appending NUL-terminated plain text (NUL bytes stripped) to `out_text`. Line ends around
-// a <VERSION> reply are dropped (see mxp_reply_wait).
+// `data`, appending NUL-terminated plain text (NUL bytes stripped) to `out_text`. Once MXP starts,
+// line ends around the client's <VERSION> reply, and blank lines typed while the reply is awaited
+// (until the game is entered), are dropped (see mxp_reply_wait).
 // `out_text` must be NUL-terminated with room for MAX_PROTOCOL_BUFFER more bytes plus NUL.
 // Null descriptor/`out_text` or empty `data` is a no-op; incomplete trailing sequences carry over.
 //
@@ -474,8 +473,9 @@ bool MSDPCanSendCharacterValues(const descriptor_t* descriptor);
 // `variable` is a caller bug.
 void MSDPFlush(const descriptor_t* descriptor, variable_t variable);
 
-// Resets the silent-client hint timer (NOTHING_REPORTED_HINT_SECONDS). Call whenever a character
-// enters the game on `descriptor`. Null descriptor or protocol state is ignored.
+// Resets the silent-client hint timer (NOTHING_REPORTED_HINT_SECONDS) and ends any wait for the
+// MXP <VERSION> reply, so blank lines reach the game. Call whenever a character enters the game
+// on `descriptor`. Null descriptor or protocol state is ignored.
 void MSDPNoteGameEntry(const descriptor_t* descriptor);
 
 // Advances the silent-client hint timer by one pulse for an in-game PC. After

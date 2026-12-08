@@ -814,6 +814,39 @@ static void abandon_full_subnegotiation(input_scan& scan)
     scan.protocol->subnegotiation_input[0] = '\0';
 }
 
+// Returns true for the bytes that end a typed line.
+static bool is_line_end(char input_byte) { return input_byte == '\r' || input_byte == '\n'; }
+
+// Steps `protocol->reply_wait` past one typed byte and returns false if the byte is a line end
+// to drop. Clients wrap their <VERSION> reply in line ends (Mudlet sends "\n<reply>\n"), and a
+// blank line at the login prompt disconnects the player, so those line ends must not reach the
+// game.
+static bool passes_mxp_reply_wait(protocol_t* protocol, char input_byte)
+{
+    assert(protocol != nullptr);
+    const bool line_end = is_line_end(input_byte);
+    switch (protocol->reply_wait) {
+    case mxp_reply_wait::none:
+        return true;
+    case mxp_reply_wait::awaiting_reply:
+        if (!line_end) {
+            protocol->reply_wait = mxp_reply_wait::awaiting_reply_in_line;
+        }
+        return !line_end;
+    case mxp_reply_wait::awaiting_reply_in_line:
+        if (line_end) {
+            protocol->reply_wait = mxp_reply_wait::dropping_line_ends;
+        }
+        return true;
+    case mxp_reply_wait::dropping_line_ends:
+        if (!line_end) {
+            protocol->reply_wait = mxp_reply_wait::none;
+        }
+        return !line_end;
+    }
+    return true;
+}
+
 // Returns true if `scan.position` starts an escaped literal 0xFF (`IAC IAC`).
 static bool is_doubled_iac_at(const input_scan& scan)
 {
@@ -826,7 +859,7 @@ static input_step append_literal_iac(input_scan& scan)
 {
     if (scan.protocol->read_mode == input_mode::subnegotiation) {
         scan.subnegotiation[scan.subnegotiation_length++] = TELNET_IAC;
-    } else {
+    } else if (passes_mxp_reply_wait(scan.protocol, TELNET_IAC)) {
         scan.command_text[scan.command_length++] = TELNET_IAC;
     }
     ++scan.position;
@@ -972,37 +1005,6 @@ static void apply_mxp_version_reply(
     }
 }
 
-// Returns true for the bytes that end a typed line.
-static bool is_line_end(char input_byte) { return input_byte == '\r' || input_byte == '\n'; }
-
-// Steps `protocol->reply_wait` past one typed byte and returns false if the byte is a line end
-// wrapped around the MXP <VERSION> reply, which must not reach the game as a blank line.
-static bool passes_mxp_reply_wait(protocol_t* protocol, char input_byte)
-{
-    assert(protocol != nullptr);
-    const bool line_end = is_line_end(input_byte);
-    switch (protocol->reply_wait) {
-    case mxp_reply_wait::none:
-        return true;
-    case mxp_reply_wait::awaiting_reply:
-        if (!line_end) {
-            protocol->reply_wait = mxp_reply_wait::awaiting_reply_in_line;
-        }
-        return !line_end;
-    case mxp_reply_wait::awaiting_reply_in_line:
-        if (line_end) {
-            protocol->reply_wait = mxp_reply_wait::dropping_line_ends;
-        }
-        return true;
-    case mxp_reply_wait::dropping_line_ends:
-        if (!line_end) {
-            protocol->reply_wait = mxp_reply_wait::none;
-        }
-        return !line_end;
-    }
-    return true;
-}
-
 // Appends the typed byte at `scan.position` to the plain text, dropping NUL bytes (e.g., telnet
 // CR NUL, so they do not truncate following input in this read) and line ends wrapped around
 // the MXP <VERSION> reply.
@@ -1012,51 +1014,6 @@ static input_step append_typed_byte(input_scan& scan)
     if (input_byte != '\0' && passes_mxp_reply_wait(scan.protocol, input_byte)) {
         scan.command_text[scan.command_length++] = input_byte;
     }
-    return input_step::next_byte;
-}
-
-// Enters input_mode::mxp_line_tag at an MXP line tag (`ESC [ <digit> z`), leaving
-// `scan.position` on the `z` so the caller's loop increment moves to the tag text.
-static input_step start_mxp_line_tag(input_scan& scan)
-{
-    constexpr int line_tag_prefix_last = 3;
-    scan.position += line_tag_prefix_last;
-    scan.protocol->read_mode = input_mode::mxp_line_tag;
-    scan.protocol->mxp_tag_input.clear();
-    return input_step::next_byte;
-}
-
-// Parses the accumulated MXP line tag as a <VERSION> reply, returns to text mode, and drops the
-// line ends that directly follow the reply.
-static void finish_mxp_line_tag(const descriptor_t* descriptor, protocol_t* protocol)
-{
-    assert(protocol != nullptr);
-    protocol->mxp_tag_input.push_back('>');
-    protocol->read_mode = input_mode::text;
-    protocol->reply_wait = mxp_reply_wait::dropping_line_ends;
-    apply_mxp_version_reply(descriptor, protocol, protocol->mxp_tag_input.c_str());
-}
-
-// Reads one byte of an MXP line tag, across reads if need be. `>` ends the tag; a line end ends
-// it too and is then read as typed text. A tag reaching MAX_MXP_TAG_LENGTH bytes ends at the next
-// byte, which is dropped.
-static input_step read_mxp_line_tag_byte(input_scan& scan)
-{
-    protocol_t* protocol = scan.protocol;
-    const char input_byte = scan.data[scan.position];
-    if (is_line_end(input_byte)) {
-        finish_mxp_line_tag(scan.descriptor, protocol);
-        return append_typed_byte(scan);
-    }
-
-    const bool tag_has_room
-        = protocol->mxp_tag_input.size() < static_cast<std::size_t>(MAX_MXP_TAG_LENGTH);
-    if (input_byte != '>' && tag_has_room) {
-        protocol->mxp_tag_input.push_back(input_byte);
-        return input_step::next_byte;
-    }
-
-    finish_mxp_line_tag(scan.descriptor, protocol);
     return input_step::next_byte;
 }
 
@@ -1091,6 +1048,88 @@ static input_step read_telnet_command(input_scan& scan)
         ++scan.position;
         return input_step::next_byte;
     }
+}
+
+// Enters input_mode::mxp_line_tag at an MXP line tag (`ESC [ <digit> z`), leaving
+// `scan.position` on the `z` so the caller's loop increment moves to the tag text.
+static input_step start_mxp_line_tag(input_scan& scan)
+{
+    constexpr int line_tag_prefix_last = 3;
+    scan.position += line_tag_prefix_last;
+    scan.protocol->read_mode = input_mode::mxp_line_tag;
+    scan.protocol->mxp_tag_input.clear();
+    return input_step::next_byte;
+}
+
+// Parses the accumulated MXP line tag as a <VERSION> reply and returns to text mode. When the reply
+// was awaited, the line ends that directly follow it are dropped.
+static void finish_mxp_line_tag(const descriptor_t* descriptor, protocol_t* protocol)
+{
+    assert(protocol != nullptr);
+    protocol->mxp_tag_input.push_back('>');
+    protocol->read_mode = input_mode::text;
+    if (protocol->reply_wait != mxp_reply_wait::none) {
+        protocol->reply_wait = mxp_reply_wait::dropping_line_ends;
+    }
+    apply_mxp_version_reply(descriptor, protocol, protocol->mxp_tag_input.c_str());
+    protocol->mxp_tag_input.clear();
+}
+
+// Drops a partial MXP line tag without reading it as a reply and returns to text mode.
+static void abandon_mxp_line_tag(protocol_t* protocol)
+{
+    assert(protocol != nullptr);
+    protocol->mxp_tag_input.clear();
+    protocol->read_mode = input_mode::text;
+}
+
+// Reads an IAC inside an MXP line tag: `IAC IAC` adds one literal 0xFF to the tag; any other
+// telnet command abandons the tag and is read as a telnet command. A trailing IAC is held for
+// the next read.
+static input_step read_mxp_line_tag_iac(input_scan& scan)
+{
+    if (!has_bytes_after(scan, 1)) {
+        return hold_for_next_read(scan, 1);
+    }
+
+    if (is_doubled_iac_at(scan)) {
+        ++scan.position;
+        if (scan.protocol->mxp_tag_input.size() < static_cast<std::size_t>(MAX_MXP_TAG_LENGTH)) {
+            scan.protocol->mxp_tag_input.push_back(TELNET_IAC);
+        }
+        return input_step::next_byte;
+    }
+
+    abandon_mxp_line_tag(scan.protocol);
+    return read_telnet_command(scan);
+}
+
+// Reads one byte of an MXP line tag, across reads if need be. `>` ends the tag; a line end ends
+// it too and is then a typed line end (dropped when the reply was awaited). A tag reaching
+// MAX_MXP_TAG_LENGTH bytes ends at the next byte, which is dropped. An IAC is read by
+// read_mxp_line_tag_iac().
+static input_step read_mxp_line_tag_byte(input_scan& scan)
+{
+    protocol_t* protocol = scan.protocol;
+    const char input_byte = scan.data[scan.position];
+    if (input_byte == TELNET_IAC) {
+        return read_mxp_line_tag_iac(scan);
+    }
+
+    if (is_line_end(input_byte)) {
+        finish_mxp_line_tag(scan.descriptor, protocol);
+        return append_typed_byte(scan);
+    }
+
+    const bool tag_has_room
+        = protocol->mxp_tag_input.size() < static_cast<std::size_t>(MAX_MXP_TAG_LENGTH);
+    if (input_byte != '>' && tag_has_room) {
+        protocol->mxp_tag_input.push_back(input_byte);
+        return input_step::next_byte;
+    }
+
+    finish_mxp_line_tag(scan.descriptor, protocol);
+    return input_step::next_byte;
 }
 
 // Adds `count` to the discarded-byte total and returns to normal text mode once
@@ -1251,7 +1290,9 @@ void ProtocolInput(const descriptor_t* descriptor, std::string_view input, char*
     finish_input_scan(scan, out_text);
 }
 
-// Returns true if MXP may be sent: the client agreed to MXP and MSDP's MXP is on.
+// Returns true if MXP may be sent: the client agreed to MXP and MSDP's MXP is on. Input reads
+// <VERSION> replies on `mxp_enabled` alone, on purpose, so a client that turned MXP output off
+// over MSDP is still understood.
 static bool sends_mxp(const protocol_t* protocol)
 {
     assert(protocol != nullptr);
@@ -1910,6 +1951,7 @@ void MSDPNoteGameEntry(const descriptor_t* descriptor)
     protocol_t* protocol = protocol_of(descriptor);
     if (protocol != nullptr) {
         protocol->in_game_updates = 0;
+        protocol->reply_wait = mxp_reply_wait::none;
     }
 }
 
@@ -2656,17 +2698,24 @@ static void start_mxp(const descriptor_t* descriptor)
     send_to_client(descriptor, "\033[7z");
     protocol->mxp_enabled = true;
     protocol->variables.set_number(eMSDP_MXP, 1);
+    // Sent after eMSDP_MXP is set, since MXPSendTag sends nothing while it is off.
     MXPSendTag(descriptor, "<VERSION>");
+    // Armed on every agreement, in the game too: Mudlet's leading "\n" would otherwise be a blank
+    // line, which interrupts a spell being cast.
     protocol->reply_wait = mxp_reply_wait::awaiting_reply;
     flush_detected_variables(descriptor);
 }
 
-// Turns MXP off after the client refuses it, so no MXP is sent and no <VERSION> reply awaited.
+// Turns MXP off after the client refuses it, so no MXP is sent, no <VERSION> reply is awaited and
+// no partial reply is kept.
 static void stop_mxp(protocol_t* protocol)
 {
     assert(protocol != nullptr);
     protocol->mxp_enabled = false;
     protocol->reply_wait = mxp_reply_wait::none;
+    if (protocol->read_mode == input_mode::mxp_line_tag) {
+        abandon_mxp_line_tag(protocol);
+    }
 }
 
 // Handles client negotiation for MXP. Because clients disagree on whether the server should
