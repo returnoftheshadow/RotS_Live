@@ -827,6 +827,13 @@ void msdp_update()
             continue;
         }
 
+        // Skip computing character values while unsent; the next sendable pulse recomputes them.
+        if (!MSDPCanSendCharacterValues(desc)) {
+            MSDPNoteInGamePulse(desc);
+            MSDPUpdate(desc);
+            continue;
+        }
+
         MSDPSetString(desc, eMSDP_CHARACTER_NAME, GET_NAME(desc->character));
         if (local_now != nullptr) {
             MSDPSetString(desc, eMSDP_SERVER_TIME, server_time.data());
@@ -944,6 +951,7 @@ void msdp_update()
         build_group_msdp_table(group_payload, desc->character->group);
         MSDPSetTable(desc, eMSDP_GROUP, group_payload);
 
+        MSDPNoteInGamePulse(desc);
         MSDPUpdate(desc);
     }
 }

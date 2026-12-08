@@ -1,4 +1,5 @@
 #include "../character_json.h"
+#include "../msdp_mode.h"
 #include "../spells.h"
 #include "../utils.h"
 
@@ -356,6 +357,30 @@ TEST(CharacterJson, LegacyExitsIsNamedAndStartsOffWhenAbsent)
     ASSERT_TRUE(character_json::decode_preference_flags({ "brief", "msdp" }, &flags, &error_message))
         << error_message;
     EXPECT_EQ(flags & PRF_LEGACY_EXITS, 0);
+}
+
+TEST(CharacterJson, TheStandardMsdpModeRoundTripsAndOlderSavesKeepTheirMode)
+{
+    EXPECT_EQ(character_json::encode_preference_flags(PRF_MSDP | PRF_MSDP_STANDARD),
+        (std::vector<std::string> { "msdp", "msdp_standard" }));
+
+    long flags = 0;
+    std::string error_message;
+    ASSERT_TRUE(character_json::decode_preference_flags(
+        { "msdp_standard", "msdp" }, &flags, &error_message))
+        << error_message;
+    EXPECT_EQ(flags, PRF_MSDP | PRF_MSDP_STANDARD);
+
+    // A save made before the standard mode existed holds "msdp" alone when MSDP was on.
+    char_data character {};
+    ASSERT_TRUE(character_json::decode_preference_flags({ "msdp" }, &flags, &error_message))
+        << error_message;
+    PRF_FLAGS(&character) = flags;
+    EXPECT_EQ(msdp_mode_of(character), msdp_mode::always);
+    ASSERT_TRUE(character_json::decode_preference_flags({ "brief" }, &flags, &error_message))
+        << error_message;
+    PRF_FLAGS(&character) = flags;
+    EXPECT_EQ(msdp_mode_of(character), msdp_mode::off);
 }
 
 TEST(CharacterJson, RejectsUnknownFlagNamesWhenDecoding)

@@ -131,6 +131,7 @@ set(ROTS_SERVER_SOURCES
     game_boot_options.cpp
     mobact.cpp
     modify.cpp
+    msdp_mode.cpp
     mudlle.cpp
     mudlle2.cpp
     mystic.cpp

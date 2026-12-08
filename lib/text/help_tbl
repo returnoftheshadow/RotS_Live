@@ -1932,11 +1932,48 @@ set <parameter> [on|off|number|toggle]
 > set <parameter> on/off
 > set <parameter> toggle    -- will toggle from on to off and from off to on.
 
+> set msdp always/standard/off -- chooses how MSDP data reaches your MUD
+                                  client; see HELP MSDP.
 > set legacyexits on/off -- sends MSDP room exits as a list of room
                             numbers, for older mapping scripts.
 
 See also: PROMPT, WIMPY, BRIEF, COMPACT, SPAM, NOTELL, NOCHAT, NONARRATE,
-NOSUMMON, ECHO, INCOGNITO, SWIM, LATIN1
+NOSUMMON, ECHO, INCOGNITO, SWIM, LATIN1, MSDP
+#
+MSDP
+
+MSDP (the MUD Server Data Protocol) lets your MUD client show your health,
+mana, room and other values in gauges, maps and status windows. Choose how
+the game sends them with 'set msdp':
+
+  set msdp always   -- send every value, whether your client asks or not.
+                       'set msdp on' does the same.
+  set msdp standard -- send only the values your client asks for. New
+                       characters start with this.
+  set msdp off      -- send nothing.
+  set msdp          -- show which one you have.
+
+The setting is shared by every character on your account.
+
+In standard mode a client or script asks for values with these MSDP
+commands:
+
+  LIST REPORTABLE_VARIABLES -- the names of the values the game can send
+  REPORT <name>             -- send the value, then again each time it changes
+  REPORT REPORTABLE_VARIABLES
+                            -- the same for every value; REPORT ALL works too
+  UNREPORT <name>           -- stop sending the value
+  SEND <name>               -- send the value once
+
+Most MSDP scripts and client packages send these for you; see their own
+documentation. A REPORT sent before you enter the game takes effect once you
+are in it. If your client's gauges or map stay empty in standard mode, type
+'set msdp always'.
+
+MAN MSDP lists the values, and MAN MSDP <name> describes one, for example
+MAN MSDP HEALTH.
+
+See also: SET
 #
 AFK
 

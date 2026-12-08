@@ -5,10 +5,13 @@
 #include "../color.h"
 #include "../db.h"
 #include "../json_utils.h"
+#include "../msdp_mode.h"
 #include "../owned_character.h"
 #include "../protocol.h"
 #include "../structs.h"
 #include "../utils.h"
+#include "scripted_socket.h"
+#include "test_cleanup.h"
 
 #include <gtest/gtest.h>
 
@@ -110,7 +113,7 @@ TEST(AccountPpcMask, CoversEveryPpcOptionAndNothingElse)
 {
     const long expected = PRF_PROMPT | PRF_ADVANCED_PROMPT | PRF_ADVANCED_VIEW
         | PRF_BRIEF | PRF_COMPACT | PRF_SPAM | PRF_WRAP | PRF_ECHO
-        | PRF_MSDP | PRF_LATIN1 | PRF_SPINNER
+        | PRF_MSDP | PRF_MSDP_STANDARD | PRF_LATIN1 | PRF_SPINNER
         | PRF_INV_SORT1 | PRF_INV_SORT2 | PRF_COLOR | PRF_LEGACY_EXITS;
     EXPECT_EQ(PPC_PRF_MASK, expected);
 }
@@ -1553,10 +1556,10 @@ TEST(AccountPpcPropagate, ASwitchedImmortalsMobIsNeverAPropagationSource)
     EXPECT_EQ(PRF_FLAGS(switched_mob.character) & PPC_PRF_MASK, 0);
 }
 
-// do_gen_tog re-primes every reported MSDP variable when the player turns MSDP on, so the
-// client gets a full snapshot including the login-time constants that are sent once and never
-// again. A sibling switched on by propagation needs exactly the same treatment.
-TEST(AccountPpcPropagate, ASiblingSwitchedOntoMsdpGetsAFullSnapshot)
+// A sibling switched into 'always' mode by propagation gets a full MSDP snapshot on its next
+// update, as the character that typed 'set msdp always' does, so its client is sent the login-time
+// constants that are sent once and never again.
+TEST(AccountPpcPropagate, ASiblingSwitchedIntoAlwaysModeGetsAFullSnapshot)
 {
     PpcTestCharacter source;
     PpcTestCharacter sibling;
@@ -1565,6 +1568,8 @@ TEST(AccountPpcPropagate, ASiblingSwitchedOntoMsdpGetsAFullSnapshot)
     descriptor_data source_desc {};
     descriptor_data sibling_desc {};
     descriptor_data already_on_desc {};
+    TestDescriptorRelease sibling_release(&sibling_desc);
+    TestDescriptorRelease already_on_release(&already_on_desc);
     attach_descriptor(&source_desc, &source, "PpcTester", CON_PLYNG);
     attach_descriptor(&sibling_desc, &sibling, "PpcTester", CON_PLYNG);
     attach_descriptor(&already_on_desc, &already_on_sibling, "PpcTester", CON_PLYNG);
@@ -1573,31 +1578,43 @@ TEST(AccountPpcPropagate, ASiblingSwitchedOntoMsdpGetsAFullSnapshot)
     already_on_desc.next = nullptr;
     ScopedDescriptorList scoped(&source_desc);
 
+    // Each sibling's client, which agreed to MSDP.
+    socket_test_support::ScriptedSocket sibling_socket;
+    socket_test_support::ScriptedSocket already_on_socket;
+    sibling_desc.descriptor = sibling_socket.handle();
+    already_on_desc.descriptor = already_on_socket.handle();
     sibling_desc.pProtocol = ProtocolCreate();
     already_on_desc.pProtocol = ProtocolCreate();
     ASSERT_NE(sibling_desc.pProtocol, nullptr);
     ASSERT_NE(already_on_desc.pProtocol, nullptr);
+    sibling_desc.pProtocol->msdp_enabled = true;
+    already_on_desc.pProtocol->msdp_enabled = true;
 
     mark_account_ppc_read(source.character);
     PRF_FLAGS(source.character) = PRF_MSDP;
-    PRF_FLAGS(sibling.character) = 0;
+    PRF_FLAGS(sibling.character) = PRF_MSDP | PRF_MSDP_STANDARD;
     PRF_FLAGS(already_on_sibling.character) = PRF_MSDP;
 
+    // Each sibling is served in its mode, and everything is sent.
+    MSDPUpdate(&sibling_desc);
+    MSDPUpdate(&already_on_desc);
     for (int index = eMSDP_NONE + 1; index < eMSDP_MAX; ++index) {
         sibling_desc.pProtocol->variables.mark_clean(static_cast<variable_t>(index));
         already_on_desc.pProtocol->variables.mark_clean(static_cast<variable_t>(index));
     }
+    const std::size_t sibling_sent_before = sibling_socket.written().size();
+    const std::size_t already_on_sent_before = already_on_socket.written().size();
 
     ppc_propagate_from(source.character);
+    MSDPUpdate(&sibling_desc);
+    MSDPUpdate(&already_on_desc);
 
-    ASSERT_TRUE(PRF_FLAGGED(sibling.character, PRF_MSDP));
-    EXPECT_TRUE(sibling_desc.pProtocol->variables.is_dirty(eMSDP_CHARACTER_NAME))
-        << "An off->on transition on a sibling must re-prime its reported variables.";
-    EXPECT_FALSE(already_on_desc.pProtocol->variables.is_dirty(eMSDP_CHARACTER_NAME))
-        << "A sibling that already had MSDP on has not transitioned and needs no snapshot.";
-
-    ProtocolDestroy(sibling_desc.pProtocol);
-    ProtocolDestroy(already_on_desc.pProtocol);
+    ASSERT_EQ(msdp_mode_of(*sibling.character), msdp_mode::always);
+    const std::string sibling_sent = sibling_socket.written().substr(sibling_sent_before);
+    EXPECT_NE(sibling_sent.find("CHARACTER_NAME"), std::string::npos)
+        << "A sibling switched from standard into always mode must be sent every variable.";
+    EXPECT_EQ(already_on_socket.written().size(), already_on_sent_before)
+        << "A sibling already in always mode has not switched and needs no snapshot.";
 }
 
 TEST(AccountPpcQuery, ReportsWhetherAnAccountHasPreferences)
