@@ -80,8 +80,9 @@ void unretire(struct char_data* ch)
 }
 
 // Maps an 8-bit Latin-1 accented character to 7-bit ASCII.
-// Bug: checks c < 128, which is always true when char is signed (-128..127), leaving accented
-// bytes untouched; fallback returns 255 instead of 0.
+// Bug: unmapped high bytes (128-191, 253-255) return 255 (0xFF) rather than 0. The c < 128 test
+// relies on the build's -funsigned-char; with a signed char every byte would pass through
+// unchanged.
 char unaccent(char c)
 {
 #define B(bottom, c, top) ((c) >= (bottom) && (c) <= (top))
@@ -135,8 +136,9 @@ char unaccent(char c)
     return 255;
 }
 
-// Linearly interpolates 4 * square_root[i / 4] using the precomputed square_root table
-// (clamping i / 4 to 170; ch is unused).
+// Returns about 200 * sqrt(i) by interpolating square_root[] (ch is unused).
+// Bug: square_root[] has 171 elements, so any i >= 680 reads square_root[171] out of bounds
+// (unreachable from get_weapon_damage today).
 inline int
 do_squareroot(int i, struct char_data* ch)
 {
@@ -1320,8 +1322,11 @@ void remove_pattern(const char* str, char* result, const char* patern)
 
 // Formats set bits of vektor into result, one per line with percentages.
 // - When use_affect_magnitudes != 0 (resistances), uses effective_resist_magnitude() (falling
-//   back to default_percent when 0).
-// - When use_affect_magnitudes == 0 (vulnerabilities), always displays default_percent.
+//   back to default_percent when 0). The physical line uses the melee weighting (flag worth 22%);
+//   archery and wild swings weigh the flag at 33%, so they may resist differently from what is
+//   shown.
+// - When use_affect_magnitudes == 0 (vulnerabilities), always displays default_percent and never
+//   reads affects (APPLY_RESIST says nothing about vulnerability).
 // Bug: increments nr on unset bits before checking the "\n" sentinel, so high bits can walk
 // past the end of names[].
 void sprintbit_resistances(const char_data* ch, long vektor, char* names[], char* result,
@@ -1499,7 +1504,8 @@ void initialize_buffers()
 }
 
 unsigned char encrypt_line_lp[1000];
-// Obfuscates len bytes of line in place via bit-rotation into printable ASCII (max 1000 bytes).
+// Obfuscates len bytes of line in place via bit-rotation into bytes 32..159 (input is reduced to
+// 7 bits; max 1000 bytes).
 void encrypt_line(unsigned char* line, int len)
 {
     unsigned char k1, k2;
@@ -1780,8 +1786,8 @@ int get_power_of_arda(const struct char_data* ch)
     return sun_mod;
 }
 
-// Bug: divides by GET_STR_BASE/GET_DEX_BASE/GET_CON_BASE without guarding zero
-// (affect_total() allows con down to 0).
+// Bug: divides by GET_CON_BASE(ch) with no zero guard; affect_total() clamps abilities.con only
+// to >= 0 (GET_STR_BASE maps 0 to -1, and dex is clamped to >= 1).
 int has_critical_stat_damage(const struct char_data* ch)
 {
     if (((GET_STR(ch) * 100) / GET_STR_BASE(ch) < 30) || ((GET_DEX(ch) * 100) / GET_DEX_BASE(ch) < 30) || ((GET_CON(ch) * 100) / GET_CON_BASE(ch) < 30))
@@ -1936,8 +1942,7 @@ pool_to_list(struct universal_list** list, struct universal_list** head)
 }
 
 // Unlinks body from *list and frees it directly (does not return it to *head).
-// Bug: dereferences (*list)->next if *list == nullptr, frees body even if not found in *list,
-// and increments universal_list_counter on free.
+// Bug: dereferences (*list)->next if *list == nullptr and frees body even if not found in *list.
 void from_list_to_pool(universal_list** list, universal_list** head, universal_list* body)
 {
     if (*list == body) {
@@ -1987,9 +1992,12 @@ static bool uses_legacy_weapon_spec(int attack_type)
 }
 
 // Returns 1 if victim resists attack_type, -1 if vulnerable, or 0 if neither.
-// - If matched_resist_type is non-null, writes the RESIST_* bit that decided the result.
-// - Weapon types and archery check their legacy skills[].skill_spec bit first for live mob
-//   compatibility (falling back to the flat default rule), then check resist_type_for_attack().
+// - If matched_resist_type is non-null, writes the RESIST_* bit that decided the result so the
+//   caller reads the magnitude of the matched element.
+// - Weapon types and archery check their legacy skills[].skill_spec bit first, deliberately
+//   (fixing it changes 46 live mobs; see docs/systems/magic-system.md), then check
+//   resist_type_for_attack(). No legacy bit carries a magnitude, so a hit decided by one uses
+//   the flat rule.
 int check_resistances(const char_data* victim, int attack_type, int* matched_resist_type)
 {
     extern skill_data skills[];
@@ -2160,8 +2168,8 @@ char* PERS(struct char_data* target, struct char_data* observer,
     } else
         sprintf(name, "someone");
 
-    // Bug: when other_side is true, CAP(name) uppercases the leading ANSI escape byte ('\033')
-    // from CC_USE(observer, COLOR_ENMY) rather than the race text.
+    // Note: CAP(name) never changes an enemy name; it starts with the COLOR_ENMY escape for
+    // color users and otherwise with the '*' of pc_star_types[].
     if (capitalize)
         CAP(name);
 

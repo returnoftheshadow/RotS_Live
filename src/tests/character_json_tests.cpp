@@ -394,6 +394,8 @@ TEST(CharacterJson, RejectsUnknownFlagNamesWhenDecoding)
 
 // Character-file parsing calls decode_preference_flags with skip_unknown_names defaulted to false,
 // rejecting unrecognized flag names (unlike account-level preference decoding, which skips them).
+// Rejecting unknown names in character files is a known open issue, pinned on purpose; change it
+// deliberately, not as a side effect.
 TEST(CharacterJson, RejectsUnknownPreferenceFlagNameByDefault)
 {
     long flags = 0;

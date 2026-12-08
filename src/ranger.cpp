@@ -62,7 +62,7 @@ int check_hallucinate(struct char_data* ch, struct char_data* victim);
 extern void say_spell(char_data* caster, int spell_index);
 
 namespace Gather {
-// Object VNUMs created by do_gather_food().
+// Object VNUMs for do_gather_food() (Poison and Antidote are currently unused).
 enum class Item : int {
     Food = 7218,
     Light = 7007,
@@ -1178,6 +1178,9 @@ bool is_valid_subcommand(char_data& character, int sub_command, const waiting_ty
 
 // Manages the trap state machine across subcmd -1 (cancel), 0 (start), 1 (armed),
 // 2 (triggered by react_trap in spec_pro.cpp), and 3 (spring trap for half ambush damage + bash).
+// drelidan:  Copied ACMD macro here so I could see the arguments.
+// void do_trap(struct char_data *ch, char *argument, struct waiting_type * wtl, int cmd, int
+// subcmd)
 ACMD(do_trap)
 {
     // Bug: ignore_recursion is a process-wide static flag shared across all characters.
@@ -1384,9 +1387,9 @@ ACMD(do_calm)
         sprintf(buf, "%s is too enraged!\r\n", GET_NAME(victim));
         send_to_char(buf, ch);
         return;
-    // Bug: missing return here falls through to calm non-standing animals.
     } else if (GET_POS(victim) < POSITION_FIGHTING) {
         send_to_char("Your target needs to be standing.\r\n", ch);
+        // Bug: missing return here falls through to calm non-standing animals.
     }
     switch (subcmd) {
     case 0:
@@ -1881,7 +1884,8 @@ ACMD(do_hunt)
 // Applies post-sneak entry effects after ch sneaks unnoticed into ch->in_room:
 // - Sets a partial hide value, AFF_HIDE, and HIDING_SNUCK_IN.
 // - Notifies ch if another visible character is present in the room.
-// - Adds sneak movement delay on top of any active wait (halved for PS_Stealth).
+// - Replaces any active delay (its command gets the -1 cancel) with a plain wait of its
+//   remaining time + 1-2 pulses; PS_Stealth halves the total.
 void snuck_in(struct char_data* ch)
 {
     GET_HIDING(ch) = number(hide_prof(ch) / 3, hide_prof(ch) * 4 / 5);
@@ -2148,7 +2152,10 @@ int shoot_calculate_wait(const char_data* archer)
 bool does_arrow_break(const char_data* archer, const char_data* victim, obj_data* arrow,
     int hit_location)
 {
-    // Bug: checks hit_location > MAX_WEAR instead of >= MAX_WEAR, allowing OOB read at MAX_WEAR.
+    // Bug: on_arrow_hit passes a body-part index, which this uses as a WEAR_* slot without
+    // mapping it through armor_location[] as shoot_calculate_damage does, so it checks the
+    // wrong item. Also checks > MAX_WEAR instead of >= MAX_WEAR; not reachable from
+    // on_arrow_hit, whose index stays below MAX_BODYPARTS.
     if (hit_location < 0 || hit_location > MAX_WEAR) {
         return false;
     }
@@ -3060,7 +3067,8 @@ ACMD(do_mark)
             return;
         }
 
-        // Bug: hardcodes 20 mana instead of skills[SKILL_MARK].min_usesmana.
+        // Note: hardcoded 20 matches skills[SKILL_MARK].min_usesmana today (drift hazard if the
+        // skills table changes).
         ch->tmpabilities.mana -= 20;
 
         // Did we land our touch attack???
@@ -3430,7 +3438,8 @@ void on_bend_success(char_data* ch, int mana_cost, int move_cost)
     act("$n starts to blur in and out of existance.\r\n", FALSE, ch, 0, 0, TO_ROOM);
 }
 
-// Haradrim SKILL_BEND_TIME command: spends max mana and 100 moves to apply APPLY_BEND (+20).
+// Haradrim SKILL_BEND_TIME command: spends max mana and 100 moves to apply APPLY_BEND
+// (+50% energy regen and +20 OB).
 ACMD(do_bendtime)
 {
     const int mana_cost = ch->abilities.mana;
@@ -3616,7 +3625,8 @@ void on_windblast_success(char_data* ch, int mana_cost, int move_cost)
 // Haradrim SKILL_WINDBLAST command: damages and pushes occupants out of ch->in_room.
 ACMD(do_windblast)
 {
-    // Bug: reads mana_cost from skills[SKILL_BLINDING] instead of SKILL_WINDBLAST.
+    // Note: reads skills[SKILL_BLINDING].min_usesmana instead of SKILL_WINDBLAST; both are 20
+    // today (copy-paste drift hazard).
     const int mana_cost = skills[SKILL_BLINDING].min_usesmana;
     const int move_cost = 40;
 

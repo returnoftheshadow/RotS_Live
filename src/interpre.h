@@ -39,11 +39,11 @@ typedef int (*special_func)(char_data* host, char_data* character, int cmd, char
         waiting_type* wtl)
 
 // Call-context flags passed to special procedures (SPECIAL(cname)).
-inline constexpr int SPECIAL_NONE = 0;    // Generic/idle call with no specific trigger.
+inline constexpr int SPECIAL_NONE = 0;    // Generic/idle, knock, or mob_index delay completion.
 inline constexpr int SPECIAL_COMMAND = 1; // Triggered by a command issued in the room.
 inline constexpr int SPECIAL_SELF = 2;    // Triggered on the mobile's own activity tick.
 inline constexpr int SPECIAL_ENTER = 4;   // Triggered when a character enters the room.
-inline constexpr int SPECIAL_DELAY = 8;   // Triggered when a mobile's delay completes.
+inline constexpr int SPECIAL_DELAY = 8;   // Delay completion for store_prog_number/intelligent.
 inline constexpr int SPECIAL_TARGET = 16; // Triggered on parsed command targets (targ1/targ2).
 inline constexpr int SPECIAL_DAMAGE = 32; // Triggered before combat damage is applied.
 inline constexpr int SPECIAL_DEATH = 64;  // Triggered when ch dies (runs on ch itself).
@@ -95,8 +95,9 @@ void argument_interpreter(const char* argument, char* first_arg, char* second_ar
 // there. Returns 1 if a procedure returns nonzero or frees ch (caller must not touch ch); else 0.
 int special(struct char_data* ch, int cmd, char* arg, int callflag, waiting_type* wtl,
     int in_room = NOWHERE);
-// Runs k's special procedure (mob_index func if MOB_SPEC and !no_specials, else
-// store_prog_number, else intelligent). Returns 1 if handled, 0 otherwise.
+// Runs k's special procedure: for NPCs, mob_index func (if MOB_SPEC and !no_specials), else
+// store_prog_number, else intelligent (if union1.prog_number is set); for PCs, store_prog_number.
+// Returns 1 if handled, 0 otherwise.
 int activate_char_special(char_data* k, char_data* ch, int cmd, char* arg, int callflag,
     waiting_type* wtl, int in_room);
 
@@ -182,8 +183,7 @@ struct command_info {
         }
     }
 
-    // Unused helper intended to check value against target_mask for bits in mask_in.
-    // Bug: returns on the first set bit in mask_in instead of checking all set bits.
+    // Unused; checks value against target_mask for only the lowest set bit of mask_in.
     bool valid_target(int mask_in, int value)
     {
         for (int index = 0; index < 32; index++) {
@@ -423,8 +423,8 @@ struct ferry_captain_type {
     int length; // Number of stops in the route arrays.
     int ferry_route[100]; // Rooms along the route where the ferry object is placed.
     int cabin_route[100]; // Cabin rooms where passengers ride at each stop.
-    int stop_time[100]; // Ticks to pause at each stop (0 = pass through without stopping).
-    int timer; // Remaining ticks to wait at the current stop before departing.
+    int stop_time[100]; // Mobile-activity passes (PULSE_MOBILE, ~6 s) to wait; 0 = pass through.
+    int timer; // Remaining mobile-activity passes (PULSE_MOBILE, ~6 s) before departing.
     int marker; // Current index into ferry_route, cabin_route, and stop_time.
     // act() messages ($n = captain, $o = ferry) for departure, arrival, and transit.
     char leave_to_outside[255]; // Shown outside when departing a stop.

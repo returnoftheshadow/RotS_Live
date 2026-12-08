@@ -706,8 +706,9 @@ void reset_zone(int zone)
             case 'L': /* sets the last_mob or last_obj */
                 switch (ZCMD.arg1) {
                 case 0: // Sets last_mob from room.
-                    // Bug: uses || instead of &&, indexing world[ZCMD.arg2] with -1 when arg2 < 0
-                    // and arg3 >= 0.
+                    // Bug: || instead of &&: arg3 is required, so this is always true; an
+                    // unresolved room (arg2 == -1) makes world[] log "room not found" and search
+                    // room 0 instead of skipping.
                     if (ZCMD.arg2 >= 0 || ZCMD.arg3 >= 0) {
                         zone_own_room_lookup = true;
                         tmpmob = world[ZCMD.arg2].people;
@@ -729,8 +730,9 @@ void reset_zone(int zone)
                     mob = 0;
                     break;
                 case 1: // Sets last_obj from room.
-                    // Bug: uses || instead of &&, indexing world[ZCMD.arg2] with -1 when arg2 < 0
-                    // and arg3 >= 0.
+                    // Bug: || instead of &&: arg3 is required, so this is always true; an
+                    // unresolved room (arg2 == -1) makes world[] log "room not found" and search
+                    // room 0 instead of skipping.
                     if (ZCMD.arg2 >= 0 || ZCMD.arg3 >= 0) {
                         zone_own_room_lookup = true;
                         tmpobj = world[ZCMD.arg2].contents;
@@ -802,7 +804,8 @@ void reset_zone(int zone)
                     obj = 0;
                     break;
                 case 5: // Sets last_mob from world.
-                    // Bug: checks arg2 >= 0 || arg3 >= 0 with || instead of &&.
+                    // arg2 is unused here; the arg2 test is redundant (arg3 is required by
+                    // renum_zone_one).
                     if (ZCMD.arg2 >= 0 || ZCMD.arg3 >= 0) {
                         for (tmp = 0, tmpmob = character_list;
                              tmpmob; tmpmob = tmpmob->next) {
@@ -821,8 +824,9 @@ void reset_zone(int zone)
                     mob = 0;
                     break;
                 case 6: // Sets last_mob from zone.
-                    // Bug: uses || instead of &&, indexing world[ZCMD.arg2] with -1 when arg2 < 0
-                    // and arg3 >= 0.
+                    // Bug: || instead of &&: arg3 is required, so this is always true; an
+                    // unresolved room (arg2 == -1) makes world[] log "room not found" and use
+                    // room 0's zone instead of skipping.
                     if (ZCMD.arg2 >= 0 || ZCMD.arg3 >= 0) {
                         zone_own_room_lookup = true;
                         tmp2 = world[ZCMD.arg2].zone;
@@ -1091,7 +1095,8 @@ void reset_zone(int zone)
                     last_cmd = 0;
                 break;
             case 'D': // Set state of door.
-                // Bug: checks ZCMD.arg1 > top_of_world without checking ZCMD.arg1 < 0.
+                // Bug (latent): no arg1 < 0 check; renum_zone_one disables 'D' lines whose room
+                // does not resolve, and world[] maps a negative index to room 0.
                 if (ZCMD.arg1 > top_of_world)
                     break;
                 if (ZCMD.arg2 < 0 || ZCMD.arg2 > 5)

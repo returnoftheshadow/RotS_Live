@@ -73,8 +73,10 @@ void send_to_outdoor(const char* messg, int mode);
 void send_to_sector(const char* messg, int sector_type);
 // Legacy declaration with no definition in the current codebase.
 void perform_to_all(char* messg, struct char_data* ch);
-// Closes d's socket, clears snoop links, and either moves a CON_PLYNG character to CON_LINKLS
-// (when drop_all is false) or frees d (and any non-playing character).
+// Closes d's socket and clears snoop links. A CON_PLYNG character is saved and left link-dead
+// (CON_LINKLS); any other character is freed. d is unlinked and freed unless it was left
+// CON_LINKLS with drop_all false; when freed under a link-dead character, character->desc is
+// left dangling for the caller to clear.
 void close_socket(struct descriptor_data* d, int drop_all = TRUE);
 // Moves descriptors whose fixed state_deadline has reached now to CON_CLOSE and scrubs
 // forgot-password secret buffers.

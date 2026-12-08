@@ -87,7 +87,7 @@ unsigned long ohmask = 1 << 0 | 1 << 1 | 1 << 2 | 1 << 3 | 1 << 4;
 
 // Returns a single-bit mask for a weapon's bulk (value[2]).
 // Bug: shifts 1 << o->obj_flags.value[2] without range-checking value[2] (reachable for gizmo
-// weapons skipped by problem filtering).
+// weapons and for skins of bad-bulk weapons, which problem filtering skips).
 unsigned long
 handed_typemask(struct obj_data* o)
 {

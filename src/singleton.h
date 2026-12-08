@@ -15,8 +15,8 @@ public:
     }
 
     // Returns a reference to the singleton instance created by create().
-    // Bug: returns m_pInstance (T*) instead of *m_pInstance for return type T&; also invokes
-    // non-static hooks and still returns when m_pInstance is null.
+    // Bug: never instantiated; this body would not compile if it were (returns T* as T&, calls
+    // non-static hooks from a static function).
     static T& instance()
     {
         if (!m_pInstance) {

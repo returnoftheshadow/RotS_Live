@@ -126,6 +126,7 @@ char* how_good(int percent)
 
 // Recomputes ch->knowledge[] from practiced skill counts (ch->skills[]), profession coefficients,
 // racial spoken languages, and innate racial starter skills (Magus blink, Beorning natural attack).
+// learn_diff is practices-for-perfection x 10 (a missing one is set to 10 in skills[]).
 void recalc_skills(struct char_data* ch)
 {
 
@@ -1396,8 +1397,7 @@ SPECIAL(ferry_boat)
 
 // Ferry captain mobile special procedure advancing the ferry object and its cabin occupants along
 // ferry_captain_data[num]'s route on a per-stop timer.
-// Bug: temporarily assigns host->in_room = ferryobj->in_room before act(..., TO_ROOM) at lines
-// below without checking ferryobj->in_room != NOWHERE.
+// When the ferry is in no room, host->in_room is briefly NOWHERE; act() then sends nothing.
 SPECIAL(ferry_captain)
 {
     struct obj_data *tmpobj, *ferryobj;
@@ -2096,7 +2096,7 @@ SPECIAL(mob_warrior)
     if ((callflag != SPECIAL_SELF) || (host->in_room == NOWHERE))
         return FALSE;
 
-    // Bug: iterates world[ch->in_room].people instead of world[host->in_room].people.
+    // Uses ch for host; the same character on SPECIAL_SELF, the only callflag that reaches here.
     for (num = 0, tmpch = world[ch->in_room].people; tmpch; tmpch = tmpch->next_in_room)
         if (!IS_NPC(tmpch))
             num++;
@@ -3533,7 +3533,8 @@ static int slam_iron_door(int room, int direction)
 }
 
 // Thuringwethil (bat form): patrols her zone at night, randomly attacking or abducting PCs to her
-// tower cells, and transforms into her human form (THURINGWETHIL_HUMAN_VNUM) below 20% HP.
+// tower cells, and transforms into her human form (THURINGWETHIL_HUMAN_VNUM) below 20% HP. At
+// sunrise she flies back to her tower (15379) and stays put in full daylight.
 SPECIAL(vampire_huntress)
 {
     struct char_data *victim, *mob;
@@ -3825,8 +3826,8 @@ SPECIAL(thuringwethil)
     return 0;
 }
 
-// Keeps the door between rooms 15345 and 15355 open only while a visible PC carrying light vnum
-// 7008 is in either room, closing it otherwise.
+// Keeps the door between rooms 15345 and 15355 open only while a visible PC holding light vnum
+// 7008 (worn as a light) is in either room, closing it otherwise.
 SPECIAL(vampire_doorkeep)
 {
     struct char_data* victim;

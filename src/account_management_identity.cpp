@@ -575,7 +575,9 @@ bool create_account_for_email(const std::string& root_directory, const std::stri
 
     // Skip the full-disk unreadable-record scan when the index is authoritative: boot already
     // quarantined unreadable records (checked above) and write_account_file guards the target path.
-    // Non-authoritative roots (e.g., tests or alternate trees) still run the full scan.
+    // The scan parses every account record and is reachable from the login prompt before
+    // authentication, so it must not run on the live path. Non-authoritative roots (e.g., tests or
+    // alternate trees) still run the full scan.
     if (!account_index_is_authoritative_for(root_directory)) {
         std::string storage_error;
         if (account_storage_contains_unreadable_records(root_directory, &storage_error)) {
@@ -686,8 +688,8 @@ bool authenticate_account_by_email(const std::string& root_directory, const std:
     return authenticate_account(root_directory, stored_account.account_name, password, account, error_message);
 }
 
-// Strips non-printable ASCII bytes from reverse-DNS host strings and caps length at
-// MAX_FAILED_LOGIN_HOST_LENGTH before storing or displaying them.
+// Keeps only printable ASCII (0x20-0x7E) from attacker-controlled reverse-DNS host strings and
+// caps length at MAX_FAILED_LOGIN_HOST_LENGTH before storing or displaying them.
 std::string sanitize_failed_login_host(const std::string& host)
 {
     std::string sanitized;
@@ -998,7 +1000,8 @@ bool find_linked_character_owner_account_uncached(const std::string& root_direct
         std::string indexed_owner_account_name;
         if (!account_index::find_owner_email_by_character(character_name, &owner_email, &index_error,
                 &indexed_owner_account_name)) {
-            // Empty index_error means unlinked; non-empty means the owning record is quarantined.
+            // Empty index_error means unlinked; non-empty means the character is contested or its
+            // owning record is quarantined or missing.
             if (!index_error.empty()) {
                 set_error(error_message, index_error);
                 return false;
@@ -1085,7 +1088,8 @@ bool admin_rename_linked_character(const std::string& root_directory, const std:
         return false;
     }
     // Bug: checks account_has_character on this account only; does not verify whether
-    // normalized_new_name is already linked to another account.
+    // normalized_new_name is already linked to another account. rename_char's player_table check
+    // (db.cpp) covers indexed characters only.
     if (account_has_character(stored_account, normalized_new_name)) {
         set_error(error_message, "This account already has a character named '" + normalized_new_name + "'.");
         return false;

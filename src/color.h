@@ -120,7 +120,7 @@ void clear_color_foreground(const struct char_data*, int);
 int nearest_ansi_color(int red, int green, int blue);
 // Enables PRF_COLOR on `ch` and resets all 16 foreground slots to RotS default ANSI-16 colors.
 void set_colors_default(struct char_data*);
-// Returns COLOR_MOB for NPCs and COLOR_CHAR for player characters (requires non-null target).
+// Returns COLOR_MOB for NPCs and COLOR_CHAR for player characters (or null target).
 int char_color_slot(const struct char_data*);
 
 #endif // COLOR_H

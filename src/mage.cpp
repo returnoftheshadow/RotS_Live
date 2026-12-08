@@ -47,8 +47,10 @@ int get_mage_caster_level(const char_data* caster)
     return mage_level + intel_factor;
 }
 
-// Computes mage offensive spell power from caster level, race cap scaling, spell_power, and intel.
-// Bug: rolls number(0, intel_factor % 5) using (intel / 5) % 5 instead of intel % 5.
+// Computes mage offensive spell power from caster level (which already includes intel / 5),
+// race cap scaling, spell_power, and a second intel / 5 term.
+// Bug: rolls number(0, intel_factor % 5) using (intel / 5) % 5 instead of intel % 5 (both here
+// and inside get_mage_caster_level()).
 int get_magic_power(const char_data* caster)
 {
     player_spec::battle_mage_handler battle_mage_handler(caster);
@@ -513,7 +515,8 @@ ASPELL(spell_cure_self)
 
 /*----------------------------------------------------------------------------------------------------------*/
 
-// Reports whether the caster's current zone has an evil alignment bias.
+// Reports whether a power hostile to the caster's race dominates the zone
+// (report_zone_power() == -1).
 ASPELL(spell_detect_evil)
 {
     if (report_zone_power(caster) == -1)
@@ -600,8 +603,9 @@ ASPELL(spell_shield)
 
 /*----------------------------------------------------------------------------------------------------------*/
 
-// Drains combat energy from everyone in the room; targets failing a save disengage,
-// have low-priority spells interrupted, and (for non-Haradrim evil races) gain SPELL_ARDA.
+// Drains 400 energy from each fighting occupant (800 if fighting the caster); anyone failing a
+// save (caster included) stops fighting, has low-priority spells interrupted (excluding caster),
+// and (for non-Haradrim evil races) gains SPELL_ARDA.
 ASPELL(spell_flash)
 {
     char_data* tmpch;
@@ -789,8 +793,9 @@ ASPELL(spell_identify)
 
 // Teleportation spells.
 
-// Selects a random passable, non-DEATH/NO_MAGIC/SECURITYROOM exit from room,
-// returning room if none exist or NOWHERE if room is out of bounds.
+// Selects a random exit from room excluding EX_NOBLINK, closed heavy doors (closed light doors
+// remain eligible), and DEATH/NO_MAGIC/SECURITYROOM destinations; returns room if none exist or
+// NOWHERE if room is out of bounds.
 int random_exit(int room)
 {
     int tmp, num, res;
@@ -1289,7 +1294,9 @@ ASPELL(spell_magic_missile)
 }
 
 // Drains victim's combat energy and records it on PS_Cold casters.
-// Bug: dereferences current_spec_info as cold_spec_data* without a null check.
+// Bug: casts and dereferences current_spec_info as cold_spec_data* without checking it;
+// reachable after the wizard set command changes specialization without rebuilding spec data
+// (act_wiz.cpp).
 void apply_chilled_effect(const char_data* caster, char_data* victim)
 {
     int energy_lost = victim->specials.ENERGY / 2 + utils::get_energy_regen(*victim) * 4;
@@ -1302,7 +1309,9 @@ void apply_chilled_effect(const char_data* caster, char_data* victim)
 }
 
 // Deals cold damage to victim and drains energy via apply_chilled_effect() on a failed save.
-// Bug: PS_Cold branches dereference current_spec_info as cold_spec_data* without a null check.
+// Bug: PS_Cold branches cast and dereference current_spec_info as cold_spec_data* without
+// checking it; reachable after the wizard set command changes specialization without
+// rebuilding spec data (act_wiz.cpp).
 ASPELL(spell_chill_ray)
 {
     if (spell_lacks_victim(caster, victim, SPELL_CHILL_RAY)) {
@@ -1441,7 +1450,9 @@ ASPELL(spell_firebolt)
 
 // Deals cold damage to a single victim (with PS_Cold chill proc) or casts directionally
 // into an adjacent open room.
-// Bug: PS_Cold branches dereference current_spec_info as cold_spec_data* without a null check.
+// Bug: PS_Cold branches cast and dereference current_spec_info as cold_spec_data* without
+// checking it; reachable after the wizard set command changes specialization without
+// rebuilding spec data (act_wiz.cpp).
 ASPELL(spell_cone_of_cold)
 {
     int dam = 25 + number(1, get_magic_power(caster)) / 2 + get_magic_power(caster) / 4;
@@ -1554,8 +1565,8 @@ ASPELL(spell_earthquake)
     if (cur_room->dir_option[DOWN] && IS_SET(cur_room->dir_option[DOWN]->exit_info, EX_CLOSED | EX_DOORISHEAVY))
         crack_chance = 0;
 
-    // Bug: unconditionally sets crack_chance = 1 when an open DOWN exit exists,
-    // overriding the SECT_CITY and INDOORS checks above.
+    // Note: a flagless DOWN exit (exit_info == 0) forces crack_chance = 1, overriding the
+    // sector/INDOORS checks and the level roll; unclear whether intended.
     if (cur_room->dir_option[DOWN] && !cur_room->dir_option[DOWN]->exit_info)
         crack_chance = 1;
     else if (number(0, 100) > level)
@@ -1756,7 +1767,8 @@ ASPELL(spell_searing_darkness)
  * does big damage at the risk of hitting others in the room
  */
 
-// Returns true if victim is caster, on the same side as caster, or follows a friendly master.
+// Returns true if victim is caster; otherwise checks victim's master chain if following someone,
+// or whether victim is on the same side as caster.
 bool is_friendly_taget(const char_data* caster, const char_data* victim)
 {
     if (victim == caster)
@@ -1817,8 +1829,9 @@ ASPELL(spell_fireball)
         if (potential_victim == caster || potential_victim == victim)
             continue;
 
-        // Bug: checks is_friendly_taget(caster, victim) instead of potential_victim, skipping
-        // all splash targets if victim was friendly and hitting friendly splash targets otherwise.
+        // Bug: for PS_Fire casters (meant to spare friendly targets), checks
+        // is_friendly_taget(caster, victim) instead of potential_victim, skipping all splash if
+        // the victim was friendly and still hitting friendly bystanders otherwise.
         bool victim_is_friendly = victim_was_friendly;
         if (!victim_watch.freed()) {
             victim_is_friendly = is_fire_spec && is_friendly_taget(caster, victim);
@@ -2318,7 +2331,7 @@ ASPELL(spell_mist_of_baazunga)
              SPELL_MIST_OF_BAAZUNGA))) {
         if (oldaf->duration < af.duration)
             oldaf->duration = af.duration;
-        // Renewal messages intentionally left commented out:
+        // Renewal messages have long been commented out (reason unrecorded):
         /* act("$n breathes out dark mists.", TRUE, caster, 0, 0, TO_ROOM);
          * send_to_char("You breathe out dark mists.\n\r", caster);
          */

@@ -7,7 +7,8 @@
 
 // Tests cache hit, miss, negative caching, (root, name) keying, and clear behavior through
 // account_cache::set_backing_resolvers_for_testing using counting fake resolvers so cache hits
-// without a backing rescan are directly observable without touching disk.
+// without a backing rescan are directly observable without touching disk (a disk-backed fixture
+// cannot tell a hit from a miss under the 32-bit QEMU test build).
 
 namespace {
 

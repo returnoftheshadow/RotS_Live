@@ -1736,7 +1736,8 @@ ACMD(do_advance)
         adv = newlevel - GET_LEVEL(victim);
     }
 
-    // Bug: when GET_LEVEL(victim) == 0, newlevel stays 0 instead of 1 here.
+    // Note: newlevel stays 0 for a level-0 victim; harmless, as advance_perm() passes either
+    // way and do_start() ignores it.
     if (!advance_perm(ch, victim, newlevel))
         return;
 
@@ -3300,6 +3301,8 @@ ACMD(do_wizset)
         GET_SAVE(vict) = RANGE(-100, 100);
         break;
     case 62:
+        // Bug: SET_SPEC bypasses utils::set_specialization, so current_spec_info and the
+        // specialized-mage tracking are not rebuilt for the new specialization.
         SET_SPEC(vict, RANGE(-100, 100));
         break;
         break;

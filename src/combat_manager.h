@@ -9,6 +9,7 @@ struct obj_data;
 
 namespace game_rules {
 // Resolves weapon combat rolls (OB, accuracy, evasion, parry, armor, and ripostes).
+// Not used by live combat (fight.cpp hit()/damage()); nothing calls create().
 class combat_manager {
 public:
     // Initializes the process-wide singleton with the world's weather and room array.

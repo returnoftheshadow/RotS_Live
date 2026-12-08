@@ -682,7 +682,8 @@ void string_add(struct descriptor_data* d, char* str)
 }
 
 // Parses "<char|obj> <name> <field> [<string>]" for do_string, writing *type (TP_MOB/TP_OBJ/
-// TP_ERROR), name, 1-based *field index into string_fields[] (or 0), and trailing string.
+// TP_ERROR), name, 1-based *field index into string_fields[] (0 for an empty field word, -1 for
+// an unknown one), and the trailing string; on TP_ERROR only *type is written.
 void quad_arg(char* arg, int* type, char* name, int* field, char* string)
 {
     char buf[MAX_STRING_LENGTH];
@@ -847,8 +848,10 @@ char* one_word(char* argument, char* first_arg)
 
 // Reads a '#'-delimited help file (terminated by "#~"), builds a keyword-sorted array of file
 // offsets, stores the highest valid index in *num and the array in *listpt, and returns it.
-// Bug: fgets() results are unchecked, *(buf + strlen(buf) - 1) = '\0' underflows on an empty
-// buffer, and the second keyword reallocates the initial 10-slot array down to 2 slots.
+// Bug: fgets() results are unchecked, so a help file without the closing "#~" loops forever at
+// EOF, and *(buf + strlen(buf) - 1) = '\0' writes buf[-1] when nothing was read. (The list grows
+// one slot per keyword after discarding the first 10-slot allocation; wasteful, not out of
+// bounds.)
 struct help_index_element*
 build_help_index(FILE* fl, int* num, struct help_index_element** listpt)
 {

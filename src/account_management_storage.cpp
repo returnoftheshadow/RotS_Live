@@ -213,8 +213,8 @@ bool write_account_file(const std::string& root_directory, const AccountData& ac
         link.character_name = normalize_account_name(link.character_name);
         link.character_path = character_json_file_name(link.character_name);
         const std::string expected_object_path = objects_json_file_name(link.character_name);
-        // Bug: normalizes link.object_path only when safe_relative_object_path_or_empty succeeds;
-        // an unsafe stored object_path is left unmodified and serialized into account.json.
+        // Normalizes only safe paths whose basename matches; any other stored object_path is kept
+        // as-is so validate_account_owned_object_path keeps refusing it rather than repointing.
         if (!safe_relative_object_path_or_empty(link.object_path, expected_object_path).empty())
             link.object_path = expected_object_path;
     }

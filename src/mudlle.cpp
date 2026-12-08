@@ -443,7 +443,10 @@ void int_tolist(struct char_data* host, struct char_data* ch, const char* cmdlin
 
     case 'c': /* first char in room, not self*/
         tmpch = world[host->in_room].people;
-        // Bug: evaluates CAN_SEE(host, tmpch) when tmpch becomes nullptr at end of room list.
+        // Bug: no tmpch null guard (compare case 'C'). At the end of the room list tmpch is
+        // nullptr and CAN_SEE(host, nullptr) falls back to CAN_SEE(host); a host that cannot
+        // see at all (blind, dark room) stays in the loop and dereferences tmpch->next_in_room
+        // on nullptr.
         while ((tmpch == host) || !CAN_SEE(host, tmpch)) {
             if (tmpch->next_in_room)
                 tmpch = tmpch->next_in_room;
@@ -637,8 +640,10 @@ void int_fromstack(struct char_data* host, const char* arg, int cmd,
             val = std::max(MIN_MUDLLE_HIT_VALUE, std::min(val, MAX_MUDLLE_HIT_VALUE));
             target->tmpabilities.hit = val;
             // Resync position only when hit drops to <= 0 or when healing a target stuck in
-            // DEAD/INCAP/STUNNED; skip positive writes on healthy targets so resting/sleeping
-            // characters are not forced standing, and leave POSITION_SHAPING untouched.
+            // DEAD/INCAP/STUNNED (otherwise commands stay blocked until point_update). Skip
+            // positive writes on healthy targets so resting/sleeping characters are not forced
+            // standing; POSITION_SHAPING is not in the stuck set, so positive writes leave a
+            // shaping builder alone.
             bool already_dying = GET_POS(target) == POSITION_DEAD ||
                 GET_POS(target) == POSITION_INCAP ||
                 GET_POS(target) == POSITION_STUNNED;
@@ -945,6 +950,9 @@ SPECIAL(intelligent)
             //       REMOVE_LIST(host);
             break;
         case 'Z': /* formerly 'S' */
+            // Bug: compares the head index with the SPECIAL_MARK type tag, so this is always
+            // true; when the head is the mark, int_itemtostring turns it into "Weird item" text
+            // and REMOVE_LIST can then remove it (line 101 tests SPECIAL_LIST_TYPE instead).
             if (SPECIAL_LIST_HEAD(host) != SPECIAL_MARK)
                 int_itemtostring(host);
             break;
@@ -1248,8 +1256,9 @@ SPECIAL(intelligent)
 // ('\' to newline), resolving 3-char '@xxx' label definitions / 'Mxxx' jumps to 4-digit offsets,
 // and mapping 5-digit '$nnnnn' program vnums to 6-digit table indices. Returns a heap-allocated
 // bytecode string (or an error string if a label is missing).
-// Bug: reads fixed offsets past '@', 'M', and '$' without remaining-length checks and indexes the
-// 1000-entry mark_nam/mark_adr arrays without bounds checks.
+// Bug: reads source[i+1..i+3] after '@' (and after 'M' in the second pass) without checking the
+// remaining length, so a label at the end of the source reads past the terminator;
+// mark_nam/mark_adr (1000 entries) are filled without a bounds check.
 char* mudlle_converter(const char* source)
 {
     int i, tmp, tmp2, len, len2, markn, intext;

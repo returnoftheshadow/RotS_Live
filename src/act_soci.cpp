@@ -65,8 +65,9 @@ char* fread_action(FILE* fl, int nr)
 
 // Loads SOCMESS_FILE into the global soc_mess_list array and bubble-sorts entries by command.
 // Exits the process if the file cannot be opened or reallocation fails.
-// Bug: the `if (!tmp)` check is dead code (tmp stays -1), and the sort caps strncmp at
-// min(len1, len2), leaving prefix pairs (e.g. "bow" and "bowing") unsorted.
+// Note: the if (!tmp) format check is dead (tmp stays -1).
+// Bug: the sort compares only min(len1, len2) characters, leaving prefix pairs (e.g. "bow" and
+// "bowing") in file order.
 void boot_social_messages(void)
 {
     FILE* fl;

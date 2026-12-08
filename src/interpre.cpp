@@ -3029,7 +3029,7 @@ void start_account_login(struct descriptor_data* d, const char* email)
     STATE(d) = CON_ACCTPWD;
 }
 
-// Seconds the post-lockout password-reset menu remains open before timing out.
+// Provisional timeout (seconds) the post-lockout password-reset menu stays open before closing.
 static constexpr int ACCOUNT_RESET_MENU_TIMEOUT_SECONDS = 90;
 
 // Sends the post-lockout menu offering a password reset or disconnect.
@@ -3751,7 +3751,9 @@ void nanny(struct descriptor_data* d, char* arg)
         if (*arg == '1') {
             long code_expires_at = 0;
             // Keep player-visible text, state, and deadline identical across sent, cooldown,
-            // and no-account outcomes to avoid leaking account existence; log failures only.
+            // and no-account outcomes to avoid leaking account existence. The log records every
+            // request and singles out only a failed send; no-account and cooldown deliberately
+            // log the same.
             const bool reset_code_sent = account::start_password_reset(kAccountStorageRoot, d->account_email, time(0), &code_expires_at, nullptr);
             mudlog_account_event(d,
                 reset_code_sent ? "Account password reset requested"
@@ -3782,9 +3784,11 @@ void nanny(struct descriptor_data* d, char* arg)
         }
 
         {
-            // Pre-check without consuming (complete_password_reset verifies again).
-            // Ignore the account layer's specific error text and enforce a uniform descriptor
-            // attempt cap so unknown emails cannot be distinguished from real accounts.
+            // Pre-check without consuming (complete_password_reset verifies again; a correct code
+            // never charges an attempt). Ignore the account layer's specific error text and enforce
+            // a uniform descriptor attempt cap so unknown emails cannot be distinguished from real
+            // accounts. The descriptor cap is only what the player sees; the account layer's
+            // persistent attempt cap is what durably kills the code across reconnects.
             if (!account::verify_password_reset_code(kAccountStorageRoot, d->account_email, arg, time(0), nullptr)) {
                 *d->account_character_name = '\0';
 
@@ -4094,7 +4098,8 @@ void nanny(struct descriptor_data* d, char* arg)
             case '0':
                 mudlog_account_event(d, "Account logout");
                 clear_account_login_state(d);
-                // Defer disconnect to the CON_CLOSE sweep in comm.cpp so the farewell flushes.
+                // Defer disconnect to the CON_CLOSE sweep in comm.cpp so the farewell flushes;
+                // calling close_socket() here would drop the text and free `d` underneath us.
                 SEND_TO_Q("Goodbye.\n\r", d);
                 STATE(d) = CON_CLOSE;
                 break;

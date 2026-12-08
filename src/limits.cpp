@@ -1080,7 +1080,8 @@ void set_player_hit(struct char_data* ch, int mod, bool mode)
     ch->tmpabilities.hit += mod;
 }
 
-// Adds or subtracts mod across ch's base and temporary-base CON fields according to mode.
+// Adds or subtracts mod from ch's rolled (constabilities) and max (abilities) CON; current CON
+// is left unchanged.
 void set_player_con(struct char_data* ch, int mod, bool mode)
 {
     if (mode == false)
@@ -1245,8 +1246,9 @@ void assign_pk_bonuses(struct char_data* ch, int coeff, int tier, bool mode)
     }
 }
 
-// Bug: ignores pkaff, looks up SPELL_FAME_WAR via affected_by_spell(), and dereferences
-// aff->modifier without a null check.
+// Bug: ignores pkaff, so the profession is recomputed with get_highest_coeffs() instead of read
+// from pkaff->counter; if it changed since the bonus was applied, the wrong profession's bonus is
+// removed. Also dereferences aff->modifier without a null check.
 void remove_fame_war_bonuses(struct char_data* ch, const struct affected_type* pkaff)
 {
     int coeff = utils::get_highest_coeffs(*ch);
@@ -1288,6 +1290,8 @@ void do_fame_war_bonuses(struct char_data* ch)
     }
 
     if (pkaff && pkaff->modifier != tier) {
+        // Bug: uses current coeff instead of pkaff->counter to remove the old tier's bonus (and
+        // leaves pkaff->counter unchanged when applying the new tier).
         assign_pk_bonuses(ch, coeff, pkaff->modifier, false);
         assign_pk_bonuses(ch, coeff, tier, true);
         if (tier < pkaff->modifier)
@@ -1694,7 +1698,8 @@ void fast_update()
             // Recorded before the death, which frees a mob or a linkless player.
             add_exploit_record(EXPLOIT_REGEN_DEATH, character, 0, NULL);
             raw_kill(character, nullptr, TYPE_UNDEFINED);
-            // Bug: returns immediately, aborting the character_list loop for remaining characters.
+            // Bug: returns immediately because raw_kill() may free character (making
+            // character->next unsafe), so remaining characters in character_list miss this pulse.
             return;
         }
 

@@ -8,8 +8,7 @@ class mob_csv_extract {
 public:
     // Output path used by create_file().
     std::string file_location = "../mobs/mob.csv";
-    // Open stream for the CSV output; set by create_file().
-    // Bug: has no default initializer.
+    // Open stream for the CSV output; uninitialized until create_file() assigns it.
     FILE* file;
 
     // Formats all exported stats for an instantiated mobile into one CSV row ending with '\n'.
@@ -29,6 +28,7 @@ public:
     void write_to_file(const char_data* ch, const std::string& mob_data) const;
 };
 
-// Implementor-only command that instantiates every non-zero mobile prototype and dumps its stats
-// to ../mobs/mob.csv.
+// Implementor-only command that instantiates non-zero mobile prototypes and dumps their stats to
+// ../mobs/mob.csv.
+// Bug: stops before top_of_mobt (i < top_of_mobt), skipping the last prototype.
 ACMD(do_mob_csv_extract);

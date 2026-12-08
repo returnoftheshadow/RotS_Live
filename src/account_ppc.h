@@ -39,6 +39,8 @@ void ppc_apply_account_to_character_in(const std::string& root_directory,
     const char* account_name, struct char_data* ch);
 
 // Writes `ch`'s PPC to the account under `root_directory` if it differs from the stored copy.
+// The compare matters: every account write flushes the entire account_cache, and this runs on
+// every save.
 // - Requires `ch->ppc_account_loaded`, non-empty `account_name`, and non-null `ch` / `ch->profs`.
 // - Refuses to seed an empty account from a level-0 character when other characters are linked.
 // - Returns true only when the account file was actually written.
@@ -54,7 +56,9 @@ void ppc_copy_between_characters(const struct char_data* source, struct char_dat
 
 // Pushes `ch`'s PPC to every other playing or linkless (`CON_PLYNG` / `CON_LINKLS`) character on
 // the same account. No-op for NPCs, characters without an account descriptor, or unreconciled
-// characters (`!ch->ppc_account_loaded`).
+// characters (`!ch->ppc_account_loaded`). Must be called after any command that changes a PPC
+// value; otherwise another online character's next save writes its stale copy back to the
+// account.
 void ppc_propagate_from(const struct char_data* ch);
 
 // Returns another `CON_PLYNG` non-NPC character on `ch`'s account with `ppc_account_loaded` set,

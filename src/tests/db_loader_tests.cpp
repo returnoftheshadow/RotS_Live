@@ -5028,8 +5028,10 @@ TEST_F(DbLoader, RefusesARenameToANameThatIsAlreadyTakenAndSaysSo)
 
 TEST_F(DbLoader, ANewRoomStartsInitializedRatherThanWithWhateverWasOnTheHeap)
 {
-    // Placement-new over poisoned storage verifies room_data() initializes all fields (including
-    // light, room_flags, sector_type, and pointers) rather than leaving heap garbage.
+    // Placement-new over poisoned storage checks that room_data() initializes the fields IS_DARK
+    // reads (light, room_flags, sector_type), alignment, and the list/exit pointers, rather than
+    // leaving heap garbage (which previously made
+    // SpellParser.MagicRoomMessageOmitsColorCodesForObserversWithoutColorEnabled order-dependent).
     alignas(room_data) unsigned char storage[sizeof(room_data)];
     std::memset(storage, 0xAA, sizeof(storage));
 
@@ -5065,9 +5067,10 @@ TEST_F(DbLoader, ThePlayerIndexHoldsTheAccountNativePathOfAnOrdinaryEmailAddress
         << "the path must be held whole -- a truncated one loses the .character.json suffix save_char tests for";
 }
 
-// Item-granted permanent affects (APPLY_SPELL, duration == -1) are not persisted by char_to_store
-// and are dropped on load by store_to_char. Because equip_char re-applies APPLY_SPELL for every
-// equipped item during Crash_load, persisting them only creates orphaned or duplicated affects.
+// Permanent affects (any negative duration; on players these are item-granted APPLY_SPELL affects,
+// written with -1) are not persisted by char_to_store and are dropped on load by store_to_char.
+// Because equip_char re-applies APPLY_SPELL for every equipped item during Crash_load, persisting
+// them only creates orphaned or duplicated affects.
 
 namespace {
 

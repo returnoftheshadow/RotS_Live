@@ -8,6 +8,7 @@
 
 #include <algorithm>
 
+// TODO(drelidan):  Put an accessor on here or something.
 extern struct index_data* mob_index; // Unused in this translation unit.
 
 namespace game_types {
@@ -49,6 +50,14 @@ namespace CODE_SAVER {
          *  Dave and Brenda 4/14/2017! <3
          */
 
+        // TODO(dgurley):  Parse the function below to figure out what it is.
+        //                   I think it's a forward list just looking at it, but we'll see.
+        // TODO(dgurley):  Figure out a better way to handle waiting.
+        //
+        //  It looks like it's a queue implementation.
+        //  Keep track of last.
+        //  This file will take over complete_delay and abort_delay.
+        //  Make use of std::find to see if the character is in the waiting list.
         char_data* temp_character = waiting_list;
 
         if (temp_character == character) {

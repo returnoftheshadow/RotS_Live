@@ -522,7 +522,7 @@ bool can_cast_spell(char_data& character, int spell_index, const skill_data& spe
 namespace {
 
 // Returns the effective casting level for caster and spell.
-// Bug: unused dead function in the anonymous namespace.
+// Note: unused.
 double get_casting_level(const char_data* caster, int casting_level, int casting_stat,
     int spec_number)
 {

@@ -267,7 +267,8 @@ ACMD(do_tell)
         send_to_char("You try to tell yourself something.\n\r", ch);
     else if (!IS_NPC(ch) && PRF_FLAGGED(ch, PRF_NOTELL))
         send_to_char("You can't tell other people while you have notell on.\n\r", ch);
-    // Bug: dereferences vict->desc without a null check; linkless PCs can have desc == nullptr.
+    // Bug: dereferences vict->desc without a null check. Linkless players keep their descriptor
+    // (CON_LINKLS), but a body an immortal left with "switch" has desc == nullptr, crashing here.
     else if (!IS_NPC(vict) && !vict->desc->descriptor) /* linkless */
         act("$E's linkless at the moment.", FALSE, ch, 0, vict, TO_CHAR);
     else if (PLR_FLAGGED(vict, PLR_WRITING))

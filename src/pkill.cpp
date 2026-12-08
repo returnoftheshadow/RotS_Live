@@ -455,7 +455,8 @@ int pkill_update_file(const char* file, PKILL pkills[], int n)
     FILE* f;
     PKILL p;
 
-    // Bug: opens binary PKILL_FILE with text mode "a" instead of "ab" before fwrite().
+    // Portability: opens the binary pkill file with "a"; the same as "ab" on POSIX, but a
+    // Windows build would translate newline bytes.
     f = fopen(file, "a");
     if (f == NULL) {
         vmudlog(BRF, "Failed to open pkill file %s.", file);

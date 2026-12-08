@@ -17,8 +17,7 @@ struct RosterSummary {
     // True when the character file was read and parsed; false renders as "[ ?? ???]" and is cached
     // to avoid repeatedly parsing broken files.
     bool readable = false;
-    // Clamped square_root[] indices (0..170) per profession; stored as short so unvalidated inputs
-    // cannot wrap in a single byte.
+    // square_root[] indices per profession, clamped to 0..170 by summarize().
     short prof_coof[MAX_PROFS + 1] = { 0 };
 };
 

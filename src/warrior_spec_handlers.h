@@ -69,10 +69,12 @@ public:
     // Returns true when a flail or whip procs to bypass victim's equipped shield.
     bool ignores_shields(char_data* victim);
     // Returns true when a piercing weapon procs (25%) to ignore victim's armor.
-    // Bug: dereferences victim without checking victim != nullptr.
+    // Bug: no victim null check (unlike ignores_shields()); act()'s $N then dereferences it for a
+    // linked attacker.
     bool ignores_armor(char_data* victim);
     // Returns true when a stabbing weapon procs (50%) to punch through victim's armor.
-    // Bug: dereferences victim without checking victim != nullptr.
+    // Bug: no victim null check (unlike ignores_shields()); act()'s $N then dereferences it for a
+    // linked attacker.
     bool does_spear_proc(char_data* victim);
     // Restores ENE_TO_HIT / 2 energy to character when does_sword_proc() triggers.
     void regain_energy(char_data* victim);

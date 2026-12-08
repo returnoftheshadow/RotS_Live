@@ -187,7 +187,7 @@ int get_raw_skill(const char_data& character, int skill_index);
 // Bug: subtracts confuse modifier a second time because get_raw_skill() calls get_knowledge().
 int get_skill(const char_data& character, int skill_index);
 
-// Bug: duplicate declaration of get_skill_name(const int skill_id) above.
+// Redundant redeclaration of get_skill_name().
 const char* get_skill_name(const int skill_id);
 
 // Sets character.skills[skill_index] to value if character.skills is non-null.
@@ -256,7 +256,8 @@ bool is_race_evil(int race);
 bool is_race_easterling(int race);
 
 // Returns true if race == 15 (RACE_MAGUS).
-// Bug: checks only race == 15, whereas RACE_MAGI in utils.h matches 15 or 18.
+// Note: Magus only; RACE_MAGI (utils.h) also matches Haradrim (18). Callers test
+// is_race_haradrim() separately.
 bool is_race_magi(int race);
 
 // Returns true if race == 18 (RACE_HARADRIM).
@@ -326,16 +327,16 @@ bool is_vulnerable(const char_data& character, int attack_group);
 // Returns true if character is a charmed MOB_GUARDIAN NPC with a non-null master.
 bool is_guardian(const char_data& character);
 
-// Bug: declared with no definition or callers in src/.
+// Declared only: no definition or callers in src/.
 void report_status_to_group(const group_data& group);
 
-// Bug: declared with no definition or callers in src/.
+// Declared only: no definition or callers in src/.
 void perform_group_roll(const group_data& group);
 
-// Bug: declared with no definition or callers in src/.
+// Declared only: no definition or callers in src/.
 void split_gold(const group_data& group, int gold);
 
-// Bug: declared with no definition or callers in src/.
+// Declared only: no definition or callers in src/.
 void split_exp(const group_data& group, int exp);
 
 // Returns character.points.ENE_regen scaled by Wild Fighting attack speed multiplier.

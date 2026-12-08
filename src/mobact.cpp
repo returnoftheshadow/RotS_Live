@@ -524,7 +524,7 @@ void one_mobile_activity(char_data* ch)
                     wtl.targ1.ptr.ch = vict;
                     wtl.targ1.ch_num = vict->abs_number;
                     wtl.cmd = CMD_HIT;
-                    // Bug: calls do_hit with stale buf without writing vict->player.name into buf.
+                    // buf is stale here; harmless, since do_hit takes the target from wtl.targ1.
                     do_hit(ch, buf, &wtl, 0, 0);
                     if (mob_watch.freed()) {
                         return;
@@ -707,7 +707,8 @@ void clear_memory(struct char_data* ch)
 }
 
 // Rebinds active mob memory entries matching victim's idnum to the current character pointer and
-// abs_number (e.g. on reconnect). Returns the number of entries updated.
+// abs_number (called from enter_game when a player logs in). Returns the number of entries
+// updated.
 int update_memory_list(struct char_data* victim)
 {
     struct memory_rec* tmprec;

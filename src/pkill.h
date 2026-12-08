@@ -1,8 +1,9 @@
 #ifndef __PKILL_H__
 #define __PKILL_H__
 
-// Single player-kill record. On disk, killer and victim store player idnums; in memory
-// they are mapped to player_table indices (or negative unindexed/cleared sentinels).
+// Single player-kill record. Read and written raw as the PKILL_FILE record; changing a field's
+// type or order changes the binary file format. On disk, killer and victim store player idnums;
+// in memory they are mapped to player_table indices (or negative unindexed/cleared sentinels).
 typedef struct {
     // Unix timestamp of the kill (stored as 32-bit int in the binary pkill file).
     int kill_time;

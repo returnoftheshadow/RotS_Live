@@ -11,6 +11,8 @@ struct room_data;
 namespace utils {
 // Returns character's effective dodge (NPC formula for NPCs; skill, penalty, stance, confuse, and
 // sun modifiers for PCs).
+// Bug: omits the Beorning +20 dodge that legacy get_real_dodge (utility.cpp) adds. Latent: only
+// combat_manager calls this, and nothing constructs it today.
 double get_real_dodge(const char_data& character);
 
 // Returns character's effective parry in room under weather (NPC formula for NPCs; base parry,

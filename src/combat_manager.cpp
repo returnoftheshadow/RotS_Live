@@ -140,6 +140,8 @@ bool combat_manager::is_hit_accurate(const char_data& attacker)
     int target_number = utils::get_prof_level(PROF_RANGER, attacker);
     target_number -= utils::get_skill_penalty(attacker);
     target_number -= utils::get_dodge_penalty(attacker);
+    // Bug: get_skill() / 100 is integer division, so the factor is 0 below skill 100 and a hit
+    // is never accurate unless SKILL_ACCURACY is 100 (latent: nothing constructs combat_manager).
     target_number *= utils::get_skill(attacker, SKILL_ACCURACY) / 100;
 
     int roll = number(0, 100);
@@ -389,6 +391,9 @@ double combat_manager::calculate_hit_damage(const char_data& attacker, bool hit_
         double ob_factor = remaining_ob + 100.0;
         int two_handed_factor = utils::is_twohanded(attacker) + 1;
 
+        // Bug: the strength term is added outside the product; legacy fight.cpp multiplies it into
+        // the random factor (10000 + roll^2 + 133 * hands * str), so strength has almost no effect
+        // (latent: nothing constructs combat_manager).
         damage = (damage * ob_factor * random_factor + (133.0 * two_handed_factor) * strength_factor)
             / 13300000.0;
     }
@@ -402,7 +407,8 @@ bool combat_manager::does_find_weakness(const char_data& attacker)
     if (utils::is_npc(attacker))
         return false;
 
-    // Bug: if (true) makes the alternative formula in the else branch unreachable.
+    // The first branch keeps the live formula (same as check_find_weakness() in fight.cpp);
+    // the else branch is an unused alternative.
     if (true) {
         int warrior_level = utils::get_prof_level(PROF_WARRIOR, attacker);
         int prob = utils::get_raw_skill(attacker, SKILL_EXTRA_DAMAGE) / 3 * warrior_level / 30;

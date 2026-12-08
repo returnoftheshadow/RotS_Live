@@ -15,6 +15,8 @@
 // - Create the board object in the world object files and assign it gen_board in spec_ass.cpp.
 // - Increment NUM_OF_BOARDS in boards.h.
 // - Construct the new board_info_type entry in init_boards() below.
+// - lnum must stay below MAX_MAXBOARD (structs.h), which sizes ch->specials.board_point[] and the
+//   crash-save record; it is already exceeded by boards 22-23 (and mail_board at lnum 25).
 
 #include "platdef.h"
 #include <ctype.h>
@@ -288,6 +290,8 @@ SPECIAL(gen_board)
 
 // Allocates a message slot, formats the heading (lowercasing mortal "IMM" prefixes), and enters
 // interactive string editing for the post body.
+// Bug: the slot reserved by find_slot() is not released when the headline is empty or the
+// heading allocation fails, so each such call leaks one msg_storage slot until reboot.
 void board_info_type::write_message(struct char_data* ch, char* arg, int num)
 {
     char* tmstr;
@@ -591,7 +595,8 @@ int board_info_type::display_msg(struct char_data* ch,
 // its slot.
 // Bug: the compaction loop shifts heading, slot_num, msg_num, and level without shifting
 // post_time; when the board is full (num_of_msgs == max_of_msgs) and the final entry matches
-// slot_num, msg_index[ind + tmp] reads past msg_index.
+// slot_num, msg_index[ind + tmp] reads past msg_index (post_time is never read; the extra read
+// stays inside CREATE's padding and returns zeros).
 int board_info_type::remove_msg(struct char_data* ch, char* arg)
 {
     int ind, msg, slot_num, tmp, show_num, remflag;
@@ -840,6 +845,9 @@ void board_info_type::load_board()
         fread(tmp1, sizeof(char), len1, fl);
         MSG_HEADING(i) = tmp1;
 
+        // Bug: an entry saved with no body (message_len 0) keeps its on-disk slot_num without
+        // reserving it, so find_slot() can give that slot to another post; reading or removing
+        // this entry then shows or frees that post's text.
         if ((len2 = msg_index[i].message_len)) {
             if ((MSG_SLOTNUM(i) = find_slot()) == -1) {
                 log("SYSERR: Out of slots booting board!  Resetting..");
@@ -860,8 +868,10 @@ void board_info_type::load_board()
 }
 
 // Frees all message headers and body slots for this board and deletes its backing file.
-// Bug: indexes msg_storage[MSG_SLOTNUM(i)] and msg_storage_taken[MSG_SLOTNUM(i)] without
-// checking MSG_SLOTNUM(i) >= 0.
+// Bug: indexes msg_storage[] and msg_storage_taken[] with every entry's slot_num, unchecked.
+// Never-used entries are zero-filled (slot 0), so a reset during load frees and unreserves slot
+// 0, which belongs to another board's first post; a corrupt entry's on-disk slot_num may be
+// negative or out of range.
 void board_info_type::reset_board()
 {
     int i;
@@ -912,7 +922,8 @@ board_info_type::board_info_type(int objnum, int l_read, int l_write, int l_rem,
     strcpy(title, titlename);
     load_board();
 }
-// Default constructor creating an empty single-slot board.
+// Default constructor, used only implicitly as mail_info_type's base; that constructor leaks
+// this 1-slot msg_index and increments num_of_boards a second time.
 // Bug: leaves last_message, tmp_allflag, is_changed, short_name, and title uninitialized.
 board_info_type::board_info_type()
 {
@@ -964,9 +975,9 @@ mail_info_type::mail_info_type(int objnum, int l_read, int l_write, int l_rem,
 
 // Composes a mail post for one or more recipients (separated by whitespace before ':') sharing a
 // single msg_storage slot.
-// Bug: sprintf(buf2, ...) runs only inside the ':' scan loop, leaving global buf2 with stale
-// contents if arg[0] == ':'; early returns on unknown recipient or overflow leak earlier heading
-// allocations and leave msg_storage_taken[slotnum] set.
+// Bug: the capacity check runs after the entry is written, so a full mail board first writes
+// msg_index[max_of_msgs]; returning on an unknown recipient or on overflow leaks the headings
+// already allocated and leaves msg_storage_taken[slotnum] set.
 void mail_info_type::write_message(struct char_data* ch, char* arg, int num)
 {
     char name[100];

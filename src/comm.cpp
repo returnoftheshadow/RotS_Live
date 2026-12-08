@@ -532,6 +532,7 @@ void sigsegv_handler(int sig)
  ********************************************************************* */
 
 // Characters with a mage specialization currently tracked for Expose Elements cleanup.
+// TODO(drelidan):  Move this into a place that makes sense.  We're cooking pasta!
 std::vector<char_data*> specialized_mages;
 
 // Opens sockets, boots the world, runs game_loop(), and tears down sockets on exit.
@@ -1189,10 +1190,11 @@ static void run_typed_commands(ConnectionEntryPolicy& entry_policy)
                     point->character->specials.timer = 0;
                 }
                 if (point->character && IS_SET(PLR_FLAGS(point->character), PLR_WRITING)) {
-                    // PLR_WRITING is persisted on players; clear stale flags on fresh load
-                    // when no string editor is active.
-                    // Bug: for an NPC whose mob flags overlap PLR_WRITING, !IS_NPC prevents
-                    // clearing the bit and calls string_add(point, comm) with null point->str.
+                    // PLR_WRITING is saved with a player; after a fresh load no text is being
+                    // edited, so clear it. On a mob the bit is MOB_NOBASH and is left alone.
+                    // Bug: for a mob with MOB_NOBASH, string_add ignores the line (no d->str)
+                    // and the check below skips command_interpreter, so every command typed
+                    // through it is lost.
                     if (!point->str && !IS_NPC(point->character))
                         REMOVE_BIT(PLR_FLAGS(point->character), PLR_MAILING | PLR_WRITING);
                     else
@@ -1239,11 +1241,13 @@ static void send_buffered_output(const fd_set& output_set)
                     } else if (output_result > 0) {
                         point->prompt_mode = 1;
                     } else {
-                        // EAGAIN left t->output unflushed; hold prompt_mode until a later flush.
+                        // EAGAIN left output buffered: clear prompt_mode so the unbuffered
+                        // prompt cannot overtake it.
                         point->prompt_mode = 0;
                     }
                 } else {
-                    // Socket was not writable this pulse; hold prompt_mode until t->output flushes.
+                    // Socket not writable and output is still buffered: clear prompt_mode so
+                    // the unbuffered prompt cannot overtake it.
                     point->prompt_mode = 0;
                 }
             }
@@ -1534,8 +1538,9 @@ void write_to_output(const char* txt, struct descriptor_data* t)
         t->bufspace -= size;
         t->bufptr += size;
     } else {
-        // Bug: uses > LARGE_BUFSIZE instead of >= LARGE_BUFSIZE, allowing an exact
-        // LARGE_BUFSIZE write to overflow t->large_outbuf->text by 1 byte for NUL.
+        // Bug: uses > instead of >=, so the large buffer can be filled to exactly LARGE_BUFSIZE
+        // characters, one more than its nominal capacity. CREATE's extra byte per element hides
+        // the overflow today; bufspace becomes -1.
         if (t->large_outbuf || ((size + strlen(t->output)) > LARGE_BUFSIZE)) {
             /* we're already using large buffer, or even the large buffer
             in't big enough -- switch to overflow state */
@@ -1636,8 +1641,8 @@ void write_to_q(char* txt, struct txt_q* queue)
 
 // Appends txt (up to 255 chars) to queue, garbling each character with probability
 // (100 - freq)%.
-// Bug: writes txt[i] = 0 instead of pnew->text[i] = 0, mutating txt and leaving
-// pnew->text unterminated.
+// Bug: terminates txt instead of pnew->text, so a reused pool block keeps the tail of its
+// previous text. Unused.
 void write_to_q_lang(char* txt, struct txt_q* queue, int freq)
 {
     struct txt_block* pnew;
@@ -2191,10 +2196,8 @@ int process_input(struct descriptor_data* t)
         if (!*(t->buf + i))
             return (0);
 
-    // Extract complete lines from t->buf.
-    // Bug: flag is not reset at the start of each line iteration when ISNEWL is hit
-    // immediately, so an empty line right after a truncated long line inherits flag == 1
-    // and emits "Line too long. Truncated to:".
+    // Extract complete lines from t->buf. Note: the find-end loop below also consumes blank
+    // lines that directly follow a line.
     for (i = 0, k = 0; *(t->buf + i);) {
         if (!ISNEWL(*(t->buf + i)) && !(flag = (k >= (MAX_INPUT_LENGTH - 2))))
             /* is this a backspace? */
@@ -2265,6 +2268,10 @@ int process_input(struct descriptor_data* t)
                    t->output), so just drop the notice and keep processing --
                    EAGAIN must not disconnect the player. */
 
+                // Bug: when the overflow is an unfinished tail with no newline after it, this
+                // loop passes the terminating NUL (ISNEWL('\0') is false) and scans stale
+                // t->buf bytes, possibly past the end of t->buf; the squelch below then copies
+                // that text back in as input.
                 /* skip the rest of the line */
                 for (; !ISNEWL(*(t->buf + i)); i++)
                     ;
@@ -2383,8 +2390,9 @@ void close_socket(descriptor_data* conn_descriptor, int drop_all)
             mudlog(buf, NRM, std::max(LEVEL_IMMORT, GET_INVIS_LEV(conn_descriptor->character)),
                 TRUE);
             //	 d->character->desc = 0;
-            // Crash_save_all excludes link-dead players by filtering on CON_PLYNG rather
-            // than relying on a null character->desc.
+            // The player was just flushed by save_char() above, and Crash_save_all() excludes
+            // link-dead players via CON_PLYNG rather than a null character->desc; revisit if
+            // the commented-out desc = 0 above is re-enabled.
             conn_descriptor->connected = CON_LINKLS;
         } else {
             if (conn_descriptor->character->player.name) {
@@ -2569,8 +2577,11 @@ void send_to_room_except_two(const char* messg, int room, const struct char_data
 }
 
 // Expands act() $-tokens and $C color codes for recipient to into buf (MAX_STRING_LENGTH
-// bytes), restoring the active line color after PERS() resets and capitalizing the first
-// visible letter.
+// bytes) and capitalizes the first visible letter.
+// PERS() (capitalized from its macro origin) embeds its own enemy color and resets to normal,
+// which clobbers any active line color (e.g., <HIT>...<ENMY>*an Uruk*<NORM><HIT>'s X!<NORM>);
+// cases 'n'/'N' set clobbered_color so the active line color is re-emitted without doubling
+// <NORM> on normal lines.
 void convert_string(const char* str, int hide_invisible, struct char_data* ch, const struct obj_data* obj,
     void* vict_obj, struct char_data* to, const char* buf)
 {

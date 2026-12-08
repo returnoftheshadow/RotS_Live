@@ -10,7 +10,8 @@ namespace account {
 
 // Sentinel leaf directory returned by account_character_directory() and account_record_directory()
 // when an account's storage key cannot be resolved.
-// - Not a real account directory: boot walks and index lookups never visit it.
+// - Not a real account directory: nothing reads files here back as character data (the boot walk
+//   would only misread them as unparseable flat account records and quarantine them).
 // - All write paths must check is_invalid_account_storage_directory() and refuse to write.
 constexpr const char* kInvalidAccountDirectoryName = "__invalid_account__";
 

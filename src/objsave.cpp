@@ -401,7 +401,8 @@ FILE* Crash_get_file_by_name(const char* name, const char* mode)
 int Crash_delete_file(const char* name)
 {
 
-    // Bug: filename[50] has no bounds check against Crash_get_filename's sprintf.
+    // Bug: fits any name Crash_get_filename can hold; a 34+ char name overflows here only after
+    // overflowing its name[30].
     char filename[50];
     FILE* fl;
 
@@ -594,8 +595,9 @@ void Crash_listrent(const struct char_data* ch, const char* name)
         return;
     }
 
-    // Bug: tests !feof(fl) without checking fread return counts, reading uninitialized rent
-    // and object stack structs on empty or short files.
+    // Bug: feof is tested before each fread, so after the last read fails the stale (or, for a
+    // rent-only file, uninitialized) object is still looked up and listed; the loop also reads
+    // past the -17 sentinel into the alias/follower sections.
     if (!feof(fl))
         fread(&rent, sizeof(struct rent_info), 1, fl);
 
@@ -1952,7 +1954,8 @@ void Crash_report_rent(const struct char_data* ch, const struct char_data* recep
 }
 
 // Checks unrentables and computes/displays a rent quote (mode == FALSE suppresses success output).
-// Returns 0 on success, or -1 if unrentables exist, nothing is carried, or rent is unaffordable.
+// Returns 0, or -1 if unrentables exist or nothing is carried (the affordability check is
+// disabled because totalcost is zeroed).
 int Crash_offer_rent(struct char_data* ch, struct char_data* receptionist,
     int factor, char mode)
 {

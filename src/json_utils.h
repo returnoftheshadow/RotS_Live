@@ -17,7 +17,8 @@ void append_escaped_json_string(std::string& out, const std::string& value);
 
 // Minimal streaming JSON reader over a caller-owned string buffer.
 // - Parse methods return true on success, or false and populate error_message (when non-null).
-// - Supports objects, arrays, ASCII strings (\u0000-\u007f), booleans, and base-10 integers.
+// - Supports objects, arrays, strings (\u escapes limited to \u0000-\u007f; raw bytes >= 0x80
+//   pass through verbatim), booleans, and base-10 integers.
 // - Does not support JSON null or floating-point numbers.
 class JsonReader {
 public:

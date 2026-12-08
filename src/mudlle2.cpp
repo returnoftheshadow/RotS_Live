@@ -84,8 +84,7 @@ void DOWN_STACK(const struct char_data* host)
 }
 
 // Rotates host's value stack up by one slot (top moves to index 0).
-// Bug: lacks a SPECIAL_STACKPOINT(host) <= 0 guard (unlike DOWN_STACK), still shifting all
-// SPECIAL_STACKLEN - 1 slots and writing 0 to index 0 when empty.
+// No empty-stack guard; turn_stack() never calls it with fewer than two values.
 void UP_STACK(const struct char_data* host)
 {
     int tmp;
@@ -387,7 +386,8 @@ void TEXT_LIST(struct char_data* host, char* targ)
 
 // Compares two target_data entries for equality (exact string match for two texts, keyword
 // match for text vs. entity, or prototype/room number match for same-type entities). Returns 1
-// if equal, 0 otherwise.
+// if equal, 0 otherwise. Returns 0 if host's list has fewer than two entries; characters
+// compare equal only as NPCs.
 int compare_list(const struct char_data* host, const struct target_data* it1,
     const struct target_data* it2)
 {

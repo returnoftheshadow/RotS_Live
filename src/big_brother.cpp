@@ -423,7 +423,8 @@ bool big_brother::is_same_side_race_war(int attacker_race, int victim_race) cons
         }
     }
 
-    // Bug: returns true for any race unmatched above (for example, NPC races).
+    // Note: only race 10 (an unused slot) or a negative race gets here; it counts as the same
+    // side as everyone.
     return true;
 }
 

@@ -359,8 +359,10 @@ int valid_name(char* newname)
 // Loads whitespace-delimited disallowed name substrings from XNAME_FILE into
 // invalid_list and sets num_invalid.
 // Bugs:
-// - Uses unbounded fscanf("%s") into dummy[80] and MAX_NAME_LENGTH-byte entries.
-// - Loops on !feof(fp), incrementing num_invalid once extra at EOF.
+// - Uses unbounded fscanf("%s") into dummy[80] and 2*MAX_NAME_LENGTH-byte entries
+//   (CREATE adds a byte per element).
+// - Counts one extra entry when the file ends in whitespace; the extra slot is left
+//   empty and skipped.
 // - Leaks fp if rewind(fp) sets errno.
 void read_invalid_list(void)
 {

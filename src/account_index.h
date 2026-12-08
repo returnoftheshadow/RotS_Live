@@ -19,7 +19,8 @@ static constexpr std::size_t MAX_QUARANTINED_RECORDS_AT_BOOT = 10;
 // One indexed account record. Quarantined entries remain in the table so their email cannot be
 // overwritten by a new account registration.
 struct Entry {
-    // Normalized email address, or the record path for path-keyed legacy quarantines.
+    // Normalized email address, or the record/bucket path for path-keyed quarantines (see
+    // account_index_quarantine_key()).
     std::string normalized_email;
     // Filesystem path to the account record file.
     std::string record_path;
@@ -38,11 +39,16 @@ struct Entry {
     bool legacy_flat_layout = false;
 };
 
-// Indexes or refreshes all keys owned by `account` at `record_path`, replacing prior keys.
+// Indexes or refreshes all keys owned by `account` at `record_path`, replacing prior keys, except
+// while the email is contested: then both records' claims are kept until the dispute clears.
 // - Directory layout takes precedence over `legacy_flat_layout`: if a directory record is already
 //   indexed under this email, a flat-layout upsert does not replace the entry.
 // - Two distinct paths declaring different account names for the same email mark the email
 //   contested; a subsequent upsert bringing the names into agreement clears contention.
+// - There is deliberately no erase API: nothing deletes an account record or changes its email.
+//   Adding either requires an erase path first, or the index serves a removed file's path and the
+//   "No account exists for that email address." text interpre.cpp compares against is never
+//   produced.
 void upsert(const account::AccountData& account, const std::string& record_path,
     bool legacy_flat_layout = false);
 

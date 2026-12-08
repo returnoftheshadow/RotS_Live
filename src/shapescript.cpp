@@ -244,8 +244,8 @@ int load_script(struct char_data* ch, const char* arg)
 }
 
 // Sanitizes text fields and serializes ch's shaped script header and command list to stream f.
-// Bug: writes 7 ints ("999 0 0 0 0 0 0") for the end-of-script sentinel while command rows write
-// 8 ints.
+// The end sentinel has 7 ints where command rows have 8; load_scripts accepts it (the 8th %d
+// stops at the next '#').
 void write_script(FILE* f, const struct char_data* ch)
 {
 

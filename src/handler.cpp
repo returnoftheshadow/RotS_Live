@@ -11,6 +11,7 @@
 // Character and room affects are added via affect_to_char()/affect_to_room() and removed via
 // affect_from_char()/affect_remove()/affect_remove_room(). Both allocate nodes through
 // get_from_affected_type_pool() and release them through put_to_affected_type_pool().
+// affect_remove() requires af to be on ch->affected: its effects are reversed before searching.
 
 #include "platdef.h"
 #include <assert.h>
@@ -1158,7 +1159,8 @@ void die_follower(char_data* character)
     if (group) {
         if (group->is_leader(character)) {
             // Do disband.
-            // Bug: size_t underflows to SIZE_MAX if group->size() == 0.
+            // Relies on group_data keeping its leader at index 0 (size() >= 1); size() == 0
+            // would underflow index and at() would throw.
             size_t index = group->size() - 1;
             while (index >= 1) {
                 remove_character_from_group(group->at(index), character);

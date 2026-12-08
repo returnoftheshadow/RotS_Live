@@ -22,8 +22,8 @@ char* mudlle_converter(const char* source);
 
 // Loads mudlle program number from arg into ch's shaping state (or creates an empty buffer if
 // the file sentinel #99999 is reached). Returns the loaded program number or -1 on error.
-// Bug: never calls fclose(fp); sets prog_num to 99999 when isnew == 1; leaves fgets() unchecked
-// when reading the program body (loops on EOF).
+// Bug: never calls fclose(fp); sets prog_num to 99999 and real_num to 0 when isnew == 1; leaves
+// fgets() unchecked when reading the program body (loops on EOF).
 int load_mudlle(char_data* ch, const char* arg)
 {
     FILE* fp;
@@ -79,6 +79,8 @@ int load_mudlle(char_data* ch, const char* arg)
     if (num == 99999) {
         CREATE(SHAPE_MUDLLE(ch)->txt, char, 1);
         send_to_char("A new program.\n\r", ch);
+        // Bug: sets real_num to 0 for a new program, so implement_mudlle's real_num < 0 refusal
+        // never fires and implementing it overwrites mobile_program[0].
         SHAPE_MUDLLE(ch)
             ->real_num
             = 0;

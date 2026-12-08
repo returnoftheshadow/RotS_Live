@@ -81,9 +81,11 @@ bool create_account(const std::string& root_directory, const std::string& accoun
 // create_account. Populates *account when non-null.
 bool create_account_for_email(const std::string& root_directory, const std::string& email, const std::string& password, long created_at, AccountData* account, std::string* error_message = nullptr);
 
-// Returns false with the standard login error in error_message when account is blocked.
+// Returns false with "Account authentication failed." (same as a wrong password) when account is
+// blocked.
 bool check_account_not_blocked(const AccountData& account, std::string* error_message = nullptr);
-// Returns false with the standard login error in error_message when account's email is unverified.
+// Returns false with "Account email verification is still pending." (interpre.cpp compares this
+// text) when unverified.
 bool check_account_email_verified(const AccountData& account, std::string* error_message = nullptr);
 
 // Authenticates account_name with password: checks blocked status, verifies password, and checks

@@ -6,7 +6,8 @@
 struct char_data;
 
 namespace game_types {
-// Singleton queue managing active character command delays and wait-wheel ticks.
+// Unused replacement for comm.cpp's waiting_list: nothing calls create(), instance(), or
+// update(); live delays run through process_waiting_list().
 class wait_list {
 public:
     // Initializes the wait_list singleton and stores its address in m_pInstance.
@@ -76,6 +77,9 @@ private:
     // Characters queued by abort_delay for deferred removal at the start of update().
     delete_list_type m_pendingDeletes;
 
+    // TODO(dgurley):  Switch m_waitingList to a std::vector and m_pendingDeletes
+    // to a set and implement an algorithm using 'remove-if' on the vector.
+    // It's just a pain to do it atm without lambdas.
     /*
                 std::vector<char_data*> m_waitingList;
                 std::unordered_set<char_data> m_pendingDeletes;

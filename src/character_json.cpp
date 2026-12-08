@@ -2153,7 +2153,9 @@ bool apply_character_data_to_store(const CharacterData& json_character, char_fil
 
     // Count every listed affect (loaded or skipped) for the affected_flags check below; affects
     // with type outside 0..MAX_SKILLS-1 are logged and skipped (leaving type == 0).
-    // Bug: affects at index >= MAX_AFFECT are silently dropped without an error.
+    // Bug: a caller-built CharacterData with more than MAX_AFFECT affects is truncated (flagless
+    // extras are dropped silently; flagged ones fail the affected_flags check). The JSON reader
+    // already rejects such files.
     long combined_affect_bits = 0;
     for (size_t index = 0; index < json_character.affects.size() && index < MAX_AFFECT; ++index) {
         if (!validate_affect_data(json_character.affects[index], index, error_message))

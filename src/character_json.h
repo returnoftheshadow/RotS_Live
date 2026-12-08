@@ -18,7 +18,7 @@ static constexpr int CHARACTER_JSON_SCHEMA_VERSION = 1;
 
 // Persisted progression state for one profession (mirrors char_prof_data slots).
 struct ProfessionData {
-    int level = 0; // profession level (prof_level, byte range in store)
+    int level = 0; // profession level (prof_level, int in store)
     int points = 0; // legacy alias of coeff (prof_coof); must match coeff if both non-zero
     int coeff = 0; // profession coefficient (prof_coof)
     long experience = 0; // accumulated profession experience (prof_exp)
@@ -32,7 +32,7 @@ struct AbilityData {
     int wil = 0; // willpower (signed char range in store)
     int dex = 0; // dexterity (signed char range in store)
     int con = 0; // constitution (signed char range in store)
-    int hit = 0; // hit points (sh_int range in store)
+    int hit = 0; // hit points (int in store)
     int mana = 0; // mana points (sh_int range in store)
     int move = 0; // movement points (sh_int range in store)
 };
@@ -42,10 +42,10 @@ struct PointData {
     std::vector<int> bodypart_hit; // per-bodypart hit values (MAX_BODYPARTS ubyte entries)
     int gold = 0; // carried gold
     int experience = 0; // total experience (points.exp)
-    int spirit = 0; // spirit resource pool (points.spirit, sh_int range)
-    int mana_regen = 0; // mana regeneration rate (points.mana_regen, sh_int range)
-    int health_regen = 0; // health regeneration rate (points.hit_regen, sh_int range)
-    int move_regen = 0; // movement regeneration rate (points.move_regen, sh_int range)
+    int spirit = 0; // spirit resource pool (points.spirit, int in store)
+    int mana_regen = 0; // mana regeneration rate (points.mana_regen, int in store)
+    int health_regen = 0; // health regeneration rate (points.health_regen, int in store)
+    int move_regen = 0; // movement regeneration rate (points.move_regen, int in store)
     int ob = 0; // offensive bonus (points.OB, sh_int range)
     int damage = 0; // damage bonus (sh_int range)
     int energy_regen = 0; // energy regeneration (points.ENE_regen, sh_int range)
@@ -113,10 +113,10 @@ struct CharacterData {
     int bodytype = 0; // body type code (byte range)
     int language = 0; // active spoken language index (byte range)
     int hometown = 0; // hometown ID (sh_int range)
-    int weight = 0; // body weight in pounds (ubyte range in store)
-    int height = 0; // body height in cm (ubyte range in store)
+    int weight = 0; // body weight in 1/100 lb (int in store)
+    int height = 0; // body height in cm (int in store)
     int level = 0; // overall character level (byte range in store)
-    int alignment = 0; // moral alignment (-1000..1000, sh_int range in store)
+    int alignment = 0; // moral alignment (-1000..1000, int in store)
     int load_room = 0; // saved load room vnum
     int spells_to_learn = 0; // remaining practice/spell slots
     int wimp_level = 0; // auto-flee HP threshold
@@ -125,9 +125,9 @@ struct CharacterData {
     int perception = 0; // current perception value
     int mini_level = 0; // current mini-level counter
     int max_mini_level = 0; // highest mini-level reached
-    int morale = 0; // combat morale rating (specials2.morale, sh_int range)
+    int morale = 0; // combat morale rating (specials2.morale, int in store)
     int owner = 0; // owning player/account ID field (specials2.owner)
-    int rerolls = 0; // remaining stat rerolls (ubyte range)
+    int rerolls = 0; // stat rerolls used so far (ubyte; 41 is the cap)
     int leg_encumbrance = 0; // leg encumbrance value (specials2.leg_encumb)
     int rp_flag = 0; // roleplay flag value (specials2.rp_flag)
     long will_teach = 0; // teaching permission bitmask/value
@@ -204,8 +204,9 @@ std::vector<NamedKeyCollision> find_key_collisions(const char* table_name, int s
 // Returns the cached collision scan over the static skill, talk, and color tables.
 const std::vector<NamedKeyCollision>& named_key_collisions();
 
-// Returns an empty string when character can round-trip without duplicate JSON keys, or a message
-// describing the first collision where the character holds values in multiple clashing slots.
+// Returns an empty string when the character can be written and read back; otherwise names the
+// first skill/talk key collision where the character holds values in multiple clashing slots
+// (color collisions are tolerated by the reader and ignored).
 std::string first_unwritable_named_value(const CharacterData& character);
 
 // Encodes known PLR_* bits from flags into JSON flag names; unknown bits are omitted.

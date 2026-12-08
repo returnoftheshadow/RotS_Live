@@ -1,7 +1,7 @@
 // Control-flow tests for get_next_command() on hand-built script_data lists (no world files or
-// boot required). Covers false-IF and executed-ELSE skips, including nested conditionals with
-// empty else branches (IF / BEGIN / ... / END_ELSE_BEGIN / END) where the nested END must not
-// terminate the outer skip.
+// boot required). Covers false-IF and executed-ELSE skips, including the common world-script
+// idiom of nested conditionals with empty else branches (IF / BEGIN / ... / END_ELSE_BEGIN /
+// END) that regressed in 8446205, where the nested END must not terminate the outer skip.
 #include "../protos.h"
 #include "../script.h"
 #include <gtest/gtest.h>
@@ -73,7 +73,7 @@ TEST(GetNextCommand, ExecutingAnElseSkipsTheElseBranch)
 
 TEST(GetNextCommand, SkipsAWholeNestedIfWithAnEmptyElse)
 {
-    // Nested conditional with an empty else branch:
+    // The world-script idiom that regressed in 8446205 (nested conditional with empty else):
     //   1 IF            <- false, skip block (2..10)
     //   2 BEGIN
     //   3   body

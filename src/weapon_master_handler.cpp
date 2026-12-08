@@ -133,7 +133,8 @@ bool weapon_master_handler::ignores_armor(char_data* victim)
     if (number() > piercing_proc_chance)
         return false;
 
-    // Bug: dereferences victim without checking victim != nullptr.
+    // Bug: no victim null check (unlike ignores_shields()); act()'s $N then dereferences it for
+    // a linked attacker.
     act("You find a weakness in $N's armor and slip your weapon right through!", FALSE, character, NULL, victim, TO_CHAR);
     act("$n finds a weakness in your armor and slips $s weapon right through!", FALSE, character, NULL, victim, TO_VICT);
     return true;
@@ -150,7 +151,8 @@ bool weapon_master_handler::does_spear_proc(char_data* victim)
     if (number() > stabbing_proc_chance)
         return false;
 
-    // Bug: dereferences victim without checking victim != nullptr.
+    // Bug: no victim null check (unlike ignores_shields()); act()'s $N then dereferences it for
+    // a linked attacker.
     act("Your spear punches through $N's armor!", FALSE, character, nullptr, victim, TO_CHAR);
     act("$n thrusts $s spear forcefully, punching a hole in your armor!", FALSE, character, nullptr, victim, TO_VICT);
     return true;

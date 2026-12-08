@@ -45,13 +45,14 @@ enum class RosterFilter {
 static constexpr int ACCOUNT_SCHEMA_VERSION = 1;
 // Minimum length accepted for an account password.
 static constexpr int MIN_PASSWORD_LENGTH = 8;
-// Minimum length accepted for an account login name.
+// Minimum length of an account's internal name (from email local part; not typed at login).
 static constexpr int MIN_ACCOUNT_NAME_LENGTH = 3;
-// Maximum length accepted for an account login name.
+// Maximum length of an account's internal name (from email local part; not typed at login).
 static constexpr int MAX_ACCOUNT_NAME_LENGTH = 20;
-// Maximum permitted email length. Character files live at
+// Maximum permitted email length (nothing else bounds it). Character files live at
 // "<root>/accounts/<bucket>/<email>/<name>.character.json", which must fit in
 // player_index_element::ch_file[160] alongside MAX_NAME_LENGTH (12); 100 leaves headroom.
+// Pinned by DbLoader.TheLongestPermittedEmailAndCharacterNameStillFitThePlayerIndexField.
 static constexpr int MAX_EMAIL_LENGTH = 100;
 // Lifetime of an issued email-verification code, in seconds.
 static constexpr long EMAIL_VERIFICATION_WINDOW_SECONDS = 15 * 60;
@@ -94,7 +95,8 @@ struct AccountData {
 
     // On-disk JSON schema version (ACCOUNT_SCHEMA_VERSION).
     int version = ACCOUNT_SCHEMA_VERSION;
-    // Normalized account login name.
+    // Normalized internal account name (keys legacy flat files and admin lookups; players log in
+    // by email).
     std::string account_name;
     // Normalized email address that keys this account record on disk.
     std::string normalized_email;

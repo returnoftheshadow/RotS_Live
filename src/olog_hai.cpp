@@ -58,7 +58,7 @@ int get_prob_skill(char_data* attacker, char_data* victim, int skill)
 }
 
 // Validates Olog-hai race, non-shadow state, non-peace room, learned skill, and weapon.
-// Bug: indexes world[ch->in_room] without checking for NOWHERE.
+// Bug: no NOWHERE check; world[NOWHERE] logs and reads room 0's flags.
 bool is_skill_valid(const char_data* ch, const int& skill_id)
 {
     if (utils::get_race(*ch) != RACE_OLOGHAI) {
@@ -260,7 +260,8 @@ void generate_smash_dismount_messages(char_data* attacker, char_data* victim)
     act(buf, TRUE, attacker, 0, victim, TO_NOTVICT);
 }
 
-// Deals SKILL_SMASH damage with a 20% chance to dismount a riding victim and hit its mount.
+// Deals SKILL_SMASH damage; against a riding victim, 20% chance of +25% damage and a dismount,
+// then a 50% chance to hit the surviving mount for half damage.
 void apply_smash_damage(char_data* attacker, char_data* victim, int prob)
 {
     int dam = calculate_smash_damage(*attacker, prob);

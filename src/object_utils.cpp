@@ -19,7 +19,7 @@ namespace utils {
 //============================================================================
 bool is_artifact(const obj_data& object)
 {
-    // Stub: always returns false.
+    // drelidan:  This macro always returns false.
     return false;
 }
 
@@ -220,8 +220,9 @@ double get_weapon_damage(const obj_data& weapon)
     parry_coef = clamp_parry_coef(parry_coef);
     OB_coef = clamp_OB_coef(OB_coef);
 
-    // ene_regen is about 100 on average; uses std::sqrt rather than legacy integer square_root.
+    // Legacy square_root[] was 100*sqrt; with std::sqrt, ene_regen is ~1, not ~100.
     double weight_bulk_factor = get_weight_bulk_factor(weapon);
+    // TODO(dgurley):  If the values we get from this function are grossly off, check the square_root implementation for hints.
     double ene_regen = 0.05 * std::sqrt(weight_bulk_factor);
 
     /* dam_coef is about 3000 on avg. low weapon */

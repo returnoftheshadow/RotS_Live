@@ -550,8 +550,9 @@ void clean_record_name(char* str)
     if (rest != s)
         memmove(s, rest, strlen(rest) + 1);
 }
-// Checks whether ch has edit permission for zone `zonnum` (owner list, or LEVEL_GRGOD+);
-// returns 1 if permitted, 0 otherwise (sending a warning to ch).
+// Returns 1 if ch may edit zone zonnum: a listed owner, LEVEL_GOD+ for an unowned zone when
+// mode is 0, or LEVEL_GRGOD+ always; otherwise warns ch and returns 0 (also 0 for a zone not
+// in zone_table).
 int get_permission(int zonnum, const struct char_data* ch, int mode)
 {
     int num, perm;
@@ -2915,7 +2916,9 @@ ACMD(do_shape)
             SET_BIT(PRF_FLAGS(ch), PRF_DISPTEXT);
             ch->specials.prompt_number = 7;
             send_to_char("You start shaping a zone.\n\r", ch);
-            // Bug: writes SHAPE_ROOM(ch)->position instead of SHAPE_ZONE(ch)->position.
+            // Bug: writes SHAPE_ROOM(ch)->position instead of SHAPE_ZONE(ch)->position; on
+            // LP64 the bytes land in shape_zone::zone_descr, and SHAPE_ZONE(ch)->position
+            // stays 0.
             SHAPE_ROOM(ch)
                 ->position
                 = ch->specials.position;

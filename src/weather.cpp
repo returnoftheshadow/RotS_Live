@@ -478,7 +478,8 @@ void another_hour(int mode)
     game_time_text::refresh();
 }
 
-// Updates barometric pressure, per-sector sky and snow depth, and broadcasts weather changes.
+// Updates barometric pressure and per-sector sky and snow depth, then broadcasts each sector's
+// current sky message.
 void weather_change(void)
 {
     int diff = 0, change, SectorType;
@@ -599,7 +600,9 @@ void weather_change(void)
     for (SectorType = 1; SectorType < 13; SectorType++)
         send_to_sector(weather_messages[weather_info.sky[SectorType] + 2][SectorType], SectorType);
 
-    // MSDP WEATHER is picked up on the same pulse by msdp_update(), so no immediate push here.
+    // WEATHER MSDP is recomputed and sent on the same pulse by msdp_update() (weather_and_time()
+    // runs before msdp_update() in game_heartbeat.cpp); an immediate push here would duplicate
+    // the send because MSDPSend() takes a const descriptor and does not clear the dirty flag.
 }
 
 // Returns SUN_RISE, SUN_SET, SUN_LIGHT, or SUN_DARK for current_time given sunrise/sunset hours.

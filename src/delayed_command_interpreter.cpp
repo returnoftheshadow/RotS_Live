@@ -10,6 +10,7 @@
 
 #include <algorithm>
 
+// TODO(drelidan):  Put an accessor on here or something.
 extern struct index_data* mob_index; // Unused in this translation unit.
 
 namespace game_types {

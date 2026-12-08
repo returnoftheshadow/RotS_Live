@@ -5,6 +5,9 @@
 // - Equipping a weaker item beside a stronger one changes nothing and prints no message.
 // - Unequipping only clears the slot if that item held it, then silently promotes the strongest
 //   remaining worn item.
+// This is a maintainer-chosen rule (replacing "last item worn owns the slot") that sits under
+// equip_char/unequip_char, far from anything obviously about resistances; if a test fails,
+// decide whether the change was intended and record it rather than relaxing the test.
 
 #include "gtest/gtest.h"
 

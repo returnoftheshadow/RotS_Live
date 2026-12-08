@@ -52,7 +52,7 @@ void signal_setup(void)
     //   signal(SIGSEGV, diesig); Also should be included once the bugs are found :-)
     signal(SIGFPE, diesig);
     /*   signal(SIGTRAP, diesig); */
-    // Bug: registers SIGFPE with diesig a second time.
+    // Redundant: SIGFPE is already registered above.
     signal(SIGFPE, diesig);
     signal(SIGBUS, diesig);
     /*   signal(SIGIOT, diesig);  */

@@ -33,7 +33,7 @@ void affect_modify_room(struct room_data* room, byte loc, int mod, long bitv, ch
 void affect_to_room(struct room_data* room, const struct affected_type* af);
 // Unlinks and pools af from room->affected, reversing its flags and pruning affected_list.
 void affect_remove_room(struct room_data* room, struct affected_type* af);
-// Removes all room affects of type skill from room (if defined).
+// Declared only: no definition or caller exists.
 void affect_from_room(struct room_data* room, byte skill);
 
 // Recalculates ch's stats by running remove/set/time passes over gear and affects, then clamping
@@ -50,6 +50,7 @@ const char* spell_wear_off_message(int spell_number);
 // Sends af's wear-off message (if any and ch is not writing), then calls affect_remove().
 void affect_remove_notify(struct char_data*, struct affected_type*);
 // Removes af from ch->affected, reverses its effects, frees it, and recalculates totals.
+// af must be on ch->affected: its effects are reversed before the list is searched.
 void affect_remove(struct char_data* ch, struct affected_type* af);
 // Sends skill's wear-off message (if any and ch is not writing), then calls affect_from_char().
 void affect_from_char_notify(struct char_data*, byte);
@@ -322,22 +323,27 @@ inline constexpr int FIND_OBJ_BELT_KEYRING = 64;
 
 // Crash-save system (objsave.cpp)
 
-// Formats orig_name's crash-file path into filename; returns 1 on success, 0 on invalid name.
+// Formats orig_name's crash-file path into filename; returns 0 only if orig_name is empty, else 1.
 int Crash_get_filename(const char* orig_name, char* filename);
-// Deletes the crash-save file for character name; returns 1 on success, 0 on failure.
+// Deletes the crash-save file for character name; returns 0 on invalid name, else 1 (even if
+// unlink fails).
 int Crash_delete_file(const char* name);
-// Deletes ch's crash-save file if it exists and is marked RENT_CRASH; returns 1 on success.
+// Deletes ch's crash-save file if it opens and is marked RENT_CRASH; returns 1 whenever the file
+// opens (deleted or not), 0 otherwise.
 int Crash_delete_crashfile(const struct char_data* ch);
-// Deletes name's crash-save file if its rent code is expired/invalid; returns 1 if removed.
+// Boot-time probe: opens name's crash file read/write so permission errors are logged, reads its
+// rent header, and deletes nothing; always returns 0.
 int Crash_clean_file(const char* name);
 // Lists rented objects stored in name's crash-save file to ch.
 void Crash_listrent(const struct char_data* ch, const char* name);
 // int	Crash_load(struct char_data *ch);
 // Writes ch's inventory, equipment, aliases, and followers to disk with rent_code.
 void Crash_crashsave(struct char_data* ch, int rent_code = RENT_CRASH);
-// Saves an idled-out character's gear with RENT_TIMEDOUT.
+// Strips unrentable items, saves an idled-out character's gear with RENT_TIMEDOUT, and extracts
+// carried items.
 void Crash_idlesave(struct char_data* ch);
-// Crash-saves all connected PCs flagged PLR_CRASH.
+// Crash-saves every connected PC each cadence (no PLR_CRASH gate) and writes its player file;
+// Crash_crashsave() clears PLR_CRASH.
 void Crash_save_all(void);
 // Opens character name's crash-save file with fopen mode, returning NULL on error.
 FILE* Crash_get_file_by_name(const char* name, const char* mode);

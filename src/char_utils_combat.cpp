@@ -249,6 +249,9 @@ double get_real_parry(const char_data& character, const weather_data& weather, c
 
 namespace {
     // Computes effective OB for an NPC from base OB, strength, skill penalty, level, and confuse.
+    // Bug: subtracts level / 2 (the -= covers the whole sum); legacy get_real_OB adds it, so the
+    // result is level lower. Latent: only combat_manager calls this, and nothing constructs it
+    // today.
     double get_real_npc_ob(const char_data& character)
     {
         using namespace utils;
@@ -268,6 +271,7 @@ namespace {
     {
         using namespace utils;
 
+        // TODO(drelidan):  Perhaps replace get_bal_strength with a damage smoothing formula.
         int strength = get_bal_strength(character);
         int war_level = get_prof_level(PROF_WARRIOR, character);
         int max_war_level = get_max_race_prof_level(PROF_WARRIOR, character);

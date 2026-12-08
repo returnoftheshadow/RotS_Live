@@ -187,7 +187,9 @@ void draw_coofs(char* buf, const struct char_data* ch)
                  "\n\r"
                  "    |         |         |         |         |         |\n\r");
 
-    // Bug: draw_line() appends into buf2[80] with no length clamp on GET_PROF_COOF / 20.
+    // No clamp on GET_PROF_COOF / 20: safe only because square_root[] tops out at 1303 (65 stars,
+    // 73 bytes with NUL in buf2[80]). A prof_coof outside 0..170 reads square_root[] out of
+    // bounds first and could then overflow buf2.
     sprintf(buf2, "Mag: ");
     draw_line(buf2, GET_PROF_COOF(1, ch) / 20);
     strcat(buf, buf2);
@@ -271,7 +273,6 @@ int get_statsum_probability_modifier(int current_statsum)
 }
 
 // Returns bonus stat-hike weight for profession (16 split across tied primary professions).
-// (Applies to any profession, not just strength.)
 int get_hike_bonus(const char_data& character, int profession)
 {
     const int LEFTOVER_POINTS = 16;
@@ -841,7 +842,3 @@ void recalc_abilities(char_data* character)
         }
     }
 }
-
-
-
-

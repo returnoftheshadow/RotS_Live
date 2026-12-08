@@ -921,6 +921,8 @@ TEST(AccountPpcSave, PreservesUnrelatedAccountFields)
 
 // Storing PPC before any account apply (ppc_account_loaded == false) must leave account.json
 // untouched so a character loaded from its own player file cannot overwrite shared preferences.
+// Pins the live bug where enter-game called save_char before applying the account PPC, so every
+// login reverted the account to that character's saved values.
 TEST(AccountPpcInvariant, StoringBeforeAnyApplyLeavesTheAccountUntouched)
 {
     TemporaryDirectory root;
@@ -1420,7 +1422,8 @@ TEST(AccountPpcInvariant, AnUnreconciledSiblingCannotLaunderItsBlanksOntoAReconc
     set_colornum(established.character, COLOR_SAY, CBMAG);
 
     ppc_apply_account_to_character_in(root.path(), account.account_name.c_str(), established.character);
-    // Also exercise direct callers of ppc_prefer_playing_sibling independently of apply.
+    // Called directly as well: the guard must hold for any caller that reaches for the sibling
+    // on its own, not only via apply.
     ppc_prefer_playing_sibling(established.character);
 
     ASSERT_TRUE(established.character->ppc_account_loaded);

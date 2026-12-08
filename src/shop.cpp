@@ -70,8 +70,10 @@ ACMD(do_open);
 ACMD(do_lock);
 ACMD(do_close);
 
-// Evicts patrons from the shop through the first unlocked/openable door exit and locks all doors.
-// Only announces closure if the room has no door exit or has any doorless exit.
+// Announces closure, evicts patrons through the first openable door exit leading to a room, and
+// closes/locks all doors. If the room has no openable door exit to a room or has any doorless
+// exit, only announces closure and returns (any doors unlocked/opened during the search stay
+// unlocked and open).
 void closing_time(struct char_data* keeper)
 {
     int tmp, dir;

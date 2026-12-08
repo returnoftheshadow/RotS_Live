@@ -610,6 +610,7 @@ void get_char_position_line(struct char_data* ch, const struct char_data* i, cha
                     strcat(str, "YOU!");
                 else {
                     // Bug: appends fighting target name and period to global buf instead of str.
+                    // Harmless today only because every caller passes buf + strlen(buf).
                     if (i->in_room == i->specials.fighting->in_room)
                         strcat(buf, PERS(i->specials.fighting, ch, FALSE, FALSE));
                     else
@@ -627,7 +628,8 @@ void get_char_position_line(struct char_data* ch, const struct char_data* i, cha
 }
 
 // Appends visible status tags (e.g. hiding, AFK, holy protection) for viewed to character_message.
-// Bug: appends " (red aura)" to global buf instead of character_message.
+// Bug: appends " (red aura)" to global buf instead of character_message. Harmless today only
+// because every caller passes buf + strlen(buf).
 void get_char_flag_line(const char_data* viewer, char_data* viewed, char* character_message)
 {
     if (IS_AFFECTED(viewer, AFF_DETECT_INVISIBLE)) {
@@ -745,7 +747,8 @@ void show_mount_to_char(struct char_data* i, struct char_data* ch, const char* l
 
             switch (GET_POS(tmpch)) {
             case POSITION_RESTING:
-                // Use "are" for ch or a joined rider without a prior special_message; else "is".
+                // "are" for the viewer, else "is" (special_message is always set for a resting
+                // rider, so the second test never holds).
                 if (tmpch == ch || (!special_message && vis_count))
                     strcat(buf, " are");
                 else /* tmpch is not the viewer */
@@ -1341,7 +1344,8 @@ ACMD(do_look)
                     &tmp_char, &found_object);
 
             // Do not re-check CAN_SEE here: lookup already verified visibility, and failing a
-            // second check would fall through with uninitialized found_object.
+            // second check would fall through with bits set and found_object null, which
+            // show_obj_to_char() below would dereference.
             if (tmp_char) {
                 show_char_to_char(tmp_char, ch, 1);
 
@@ -2073,7 +2077,9 @@ ACMD(do_help)
                 fseek(help_content[num].file, help_content[num].index[mid].pos, SEEK_SET);
                 *buf2 = '\0';
                 for (;;) {
-                    // Bug: fgets() return value is unchecked; EOF before '#' loops forever.
+                    // Bug: fgets() return is unchecked: at EOF before '#', buf keeps its last line
+                    // and the loop appends it to buf2 without end, overrunning buf2 (an entry over
+                    // MAX_STRING_LENGTH overruns it too).
                     fgets(buf, 80, help_content[num].file);
                     if (*buf == '#')
                         break;
@@ -2632,7 +2638,8 @@ void perform_immort_where(struct char_data* ch, const char* arg)
             }
     } else {
         for (i = character_list; i; i = i->next)
-            // Bug: mob vnum check matches atoi(arg) == 0 on non-numeric input.
+            // Bug: no IS_NPC check, so players (nr 0) are compared as mob_index[0]:
+            // "where <first mob's vnum>" lists every player; non-numeric input checks vnum 0.
             if (CAN_SEE(ch, i) && i->in_room != NOWHERE && (isname(arg, i->player.name) || mob_index[i->nr].virt == atoi(arg))) {
                 found = 1;
                 sprintf(buf, "%3d. %-25s - [%5d] %s\n\r", ++num, GET_NAME(i),

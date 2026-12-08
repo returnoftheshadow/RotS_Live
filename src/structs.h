@@ -360,7 +360,7 @@ struct target_data {
         void* other;
     } ptr; // Target pointer selected by type.
     int ch_num; // Character abs_number when type == TARGET_CHAR, or numeric payload.
-    int choice; // Command-specific target sub-choice.
+    int choice; // TAR_* kind of target that matched when the argument was parsed.
     // Clears the target and returns any TARGET_TEXT block to the text pool.
     void cleanup();
     // Sets ptr.ch and ch_num together so special() never sees a mismatched character slot.
@@ -560,7 +560,7 @@ public:
     struct extra_descr_data* ex_description; /* extra descriptions     */
     struct char_data* carried_by; /* Carried by :NULL in room/conta   */
 
-    int owner; // Player idnum owning this object (0 if unowned).
+    int owner; // Unused.
     struct obj_data* in_obj; // Enclosing container, or NULL if not inside an object.
     struct obj_data* contains; /* Contains objects                 */
 
@@ -747,7 +747,8 @@ struct room_data {
     int create_room(int zone);
     // Allocates BASE_WORLD for amount rooms at server boot.
     void create_bulk(int amount);
-    // Tears down this room's owned strings/exits/affects.
+    // Despite its name, prints a message and deletes the static BASE_EXTENSION chain (leaving
+    // the pointer dangling); frees nothing of this room. No callers.
     void delete_room();
     // Creates an exit in direction dir to real room index room (and reverse link if connect != 0).
     void create_exit(int dir, int room, char connect = 1);
@@ -1085,8 +1086,9 @@ inline constexpr int PRF_INV_SORT2 = (1 << 29);
 inline constexpr int PRF_ADVANCED_VIEW = (1 << 30);
 inline constexpr int PRF_ADVANCED_PROMPT = (1 << 31);
 
-// Player Preferred Config (PPC): account-shared display/output preference bits.
-// Single mask used for every read, write, and comparison against account PPC.
+// Player Preferred Config (PPC): account-shared display/output preference bits (see
+// docs/superpowers/specs/2026-09-05-account-level-player-preferred-config-design.md).
+// Single mask for every apply, read, and compare against the account so no other bit is touched.
 inline constexpr int PPC_PRF_MASK = (PRF_PROMPT | PRF_ADVANCED_PROMPT | PRF_ADVANCED_VIEW
     | PRF_BRIEF | PRF_COMPACT | PRF_SPAM | PRF_WRAP | PRF_ECHO | PRF_MSDP | PRF_MSDP_STANDARD
     | PRF_LATIN1 | PRF_SPINNER | PRF_INV_SORT1 | PRF_INV_SORT2 | PRF_COLOR | PRF_LEGACY_EXITS);
@@ -1138,7 +1140,8 @@ struct char_player_data {
     int ranking; /* PC / NPC s ranking in fame war */
 };
 
-// Core ability scores and HP/mana/move pools (serialized in char_file_u).
+// Core ability scores and HP/mana/move pools (serialized in char_file_u; changes may require
+// serialization updates).
 struct char_ability_data {
     signed char str; // Strength.
     signed char lea; // Learning.
@@ -1157,7 +1160,8 @@ struct char_ability_data {
     sh_int move; // Movement points.
 };
 
-// Combat stats, currency, experience, regen bonuses, and spell stats (serialized in char_file_u).
+// Combat stats, currency, experience, regen bonuses, and spell stats (serialized in char_file_u;
+// changes may require serialization updates).
 struct char_point_data {
 
     ubyte bodypart_hit[MAX_BODYPARTS]; /* hit points of individual body parts */
@@ -1180,8 +1184,7 @@ struct char_point_data {
     sh_int spell_power; // Spell power bonus.
     // Returns spell_power.
     sh_int get_spell_power() const { return spell_power; };
-    // Updates spell_power.
-    // Bug: adds bonus (spell_power += bonus) instead of assigning spell_power = bonus.
+    // Note: despite its name, adds bonus to spell_power. No callers.
     void set_spell_power(sh_int bonus) { spell_power += bonus; };
     // Returns spell_pen.
     sh_int get_spell_pen() const { return spell_pen; };
@@ -1292,7 +1295,8 @@ struct char_special_data {
 inline constexpr int HIDING_WELL = 0x01;
 inline constexpr int HIDING_SNUCK_IN = 0x04;
 
-// Persistent character flags, conditions, and progression fields (serialized in char_file_u).
+// Persistent character flags, conditions, and progression fields (serialized in char_file_u;
+// changes may require serialization updates).
 struct char_special2_data {
     long idnum; /* player's idnum			*/
     int load_room; /* Which room to place char in		*/
@@ -1345,7 +1349,8 @@ struct affection_source {
     void* source; // Raw pointer to the source entity.
 };
 
-// Active spell/skill affect node on a character or room (serialized in char_file_u).
+// Active spell/skill affect node on a character or room (serialized in char_file_u; change with
+// the utmost care).
 struct affected_type {
     sh_int type; // Skill/spell ID (or ROOMAFF_* for room affects).
 
@@ -1403,7 +1408,9 @@ struct char_prof_data {
     long prof_exp[MAX_PROFS + 1]; // Accumulated profession experience.
     int specializations[5]; // Legacy specialization slots.
 
-    long color_mask; // Bitmask of enabled color categories.
+    // Legacy packed colours (3 bits per slot, first 10 slots); convert_old_colormask() copies
+    // them into colors[].
+    long color_mask;
     char colors[16]; // Legacy per-category ANSI color codes.
     color_slot_data color_settings[MAX_COLOR_FIELDS]; // Active per-category color settings.
     int specialization; // Active player_specs / PLRSPEC_* ID.
@@ -1974,8 +1981,9 @@ public:
     int debug_flag = 0; // Non-zero enables verbose immortal debug messages.
 
     // Runtime-only (never serialized): true once account PPC has been loaded into this character.
-    // ppc_store_character_to_account() refuses to write until true so pre-login state cannot
-    // overwrite shared account settings.
+    // ppc_store_character_to_account() refuses to write until true so a character's stale
+    // pre-login state cannot overwrite a sibling character's shared settings. clear_char()
+    // memsets char_data, so this starts false regardless of login call ordering.
     bool ppc_account_loaded = false;
 
     // When this mobile entered the world, on the world timeline; its age is measured from here.
@@ -2079,7 +2087,8 @@ struct char_file_u {
     char pwd[MAX_PWD_LENGTH + 1];
 };
 
-// On-disk follower record stored in crash/rent files (objsave.cpp).
+// On-disk follower record in crash/rent files (objsave.cpp), written raw: changing its layout
+// loses saved followers and equipment.
 struct follower_file_elem {
     int fol_vnum; // Follower mobile vnum.
     int mount_vnum; // Mount mobile vnum (if applicable).
@@ -2261,7 +2270,8 @@ struct descriptor_data {
     char* written_note_text = nullptr;
     int prompt_mode; // Controls whether this pulse prints a prompt after flushing output.
     // True if the last socket write ended with a bare prompt/menu without a newline, so the next
-    // flush needs a leading break (kept separate from prompt_mode).
+    // flush needs a leading break (kept separate from prompt_mode: merging the two let a new
+    // command's prompt_mode suppress the break a previous pulse's prompt still needed).
     bool bare_prompt_pending;
     char buf[MAX_STRING_LENGTH]; /* buffer for raw input			*/
     char last_input[MAX_INPUT_LENGTH]; /* the last input			*/

@@ -140,7 +140,7 @@ char* immlist = 0; /* list of peon gods		*/
 char* background = 0; /* background story		*/
 char* handbook = 0; /* handbook for new immortals	*/
 char* policies = 0; /* policies page		*/
-char* lastdeath = 0; // last-words text from LASTDEATH_FILE
+char* lastdeath = 0; // LASTDEATH_FILE: the previous server run's final log lines, shown by uptime
 char* spell_tbl = 0; /* spells help			*/
 char* power_tbl = 0; /* powers help			*/
 char* skill_tbl = 0; /* skills help			*/
@@ -310,6 +310,8 @@ ACMD(do_reload)
             if (!(help_content[tmp].file = fopen(help_content[tmp].filename, "r")))
                 return;
             else {
+                // Bug: top_of_helpt is the highest index, not a count, so the last keyword of
+                // each chapter is not freed.
                 for (i = 0; i < help_content[tmp].top_of_helpt; i++)
                     RELEASE(help_content[tmp].index[i].keyword);
                 RELEASE(help_content[tmp].index);
@@ -389,6 +391,7 @@ void boot_db(void)
             build_help_index(help_content[tmp].file,
                 &(help_content[tmp].top_of_helpt),
                 &(help_content[tmp].index));
+            // Bug: logs top_of_helpt, which is one less than the number of entries.
             sprintf(buf, "Chapter %s, %d entries.", help_content[tmp].keyword,
                 help_content[tmp].top_of_helpt);
             log(buf);
@@ -930,8 +933,9 @@ void build_account_native_player_index(void)
 }
 
 // Extracts one '.'-delimited field from fname starting at pos into field (zeroing 99 bytes).
-// Bug: the NUL-terminator check is commented out, reading past '\0' on short filenames with fewer
-// than 5 dots, and writes '\n' at field[MAX(79, field_pos)].
+// Bug: the NUL check is commented out, so each field ending at '\0' (the last field of every name)
+// is read past '\0' up to index 79 of d_name; with fewer than 5 dots, stale bytes can feed later
+// fields. MAX(79, field_pos) is always 79 (harmless into 100-byte tmpch; probably meant MIN).
 int read_filename_field(int pos, char* field, const char* fname)
 {
     int field_pos;
@@ -2420,7 +2424,7 @@ int normalize_casting_value(int value)
     return (value >= CASTING_SLOW && value <= CASTING_FAST) ? value : CASTING_NORMAL;
 }
 
-// Clamps persisted tactics/shooting/casting stances to valid ranges and normalizes two_handed.
+// Resets out-of-range tactics/shooting/casting to their NORMAL defaults and normalizes two_handed.
 void sanitize_persisted_combat_state(struct char_special2_data* specials2)
 {
     if (specials2 == nullptr)
@@ -4386,6 +4390,8 @@ void add_crime(int criminal, int victim, int witness, int crime, int wit_type)
     } else
         mudlog("Could not open crime_file for writing.", NRM, LEVEL_IMMORT, TRUE);
 
+    // Bug (latent; add_crime has no live callers): as in read_crime_file, stores -1 when the
+    // player is not in the table.
     crime_record[num_of_crimes].criminal = find_player_in_table("", criminal);
     crime_record[num_of_crimes].victim = find_player_in_table("", victim);
     crime_record[num_of_crimes].witness = find_player_in_table("", witness);
@@ -4456,8 +4462,8 @@ void forget_crimes(const char_data* ch, int criminal)
 //*************************************************************************
 //*************************************************************************
 
-// Zero-initializes all scalar/pointer members so unbooted rooms from new room_data[] never read
-// stale heap bytes (room_track and bleed_track self-initialize via their constructors).
+// Initializes every scalar/pointer member (number = -1, others zero) so unbooted rooms from
+// new room_data[] never read stale heap bytes (room_track and bleed_track self-initialize).
 room_data::room_data()
 {
     number = -1;
@@ -4700,8 +4706,9 @@ void negative_room_caller_name(char* line, char* out, size_t out_size)
     free(demangled);
 }
 
-// Logs the calling function+offset (via backtrace) and active mob/room vnums when world[]
-// receives a negative index outside a zone command or script.
+// Logs the calling function+offset (via backtrace) and the turn's starting mob/room vnums when
+// world[] receives a negative index outside a zone command or script.
+// Resolve the offset with gdb "info line *('fn'+OFF-1)" (OFF is a return address).
 static void report_negative_room_caller(void)
 {
     void* frames[3];
@@ -5075,7 +5082,7 @@ bool record_old_enchants_in_object_bytes(std::string* bytes, std::string* error_
 } // namespace
 
 // Backfills explicit ENCHANT_OB records on pre-v2 enchanted weapons in data->objects and
-// follower objects (called once when loading OBJECTS_SCHEMA_VERSION_UNRECORDED_ENCHANTS saves).
+// follower objects (called when loading v1 account saves and bare legacy plrobjs/ .obj files).
 // Returns the number of enchants recorded.
 int record_old_object_enchants(objects_json::ObjectSaveData* data)
 {
@@ -5470,12 +5477,13 @@ static bool commit_account_native_rename(int player_i, const char* newname,
     return true;
 }
 
+// Normalizes newname in place (unaccented, lowercased, then first letter uppercased).
 int rename_char(struct char_data* ch, char* newname, std::string* error_message)
 {
     char namebuf[64], *c, new_exploit_file[64], old_exploit_file[64];
     int player_i, i;
 
-    // Bug: dereferences *newname without checking newname != nullptr, and mutates newname in place.
+    // Bug (latent; callers pass buffers): dereferences *newname without a null check.
     set_rename_error(error_message, "");
     if (!*newname || !ch) {
         set_rename_error(error_message, "no new name was given.");
@@ -5503,7 +5511,8 @@ int rename_char(struct char_data* ch, char* newname, std::string* error_message)
         return -1;
 
     // Record the namechange while account.json still lists old_name (see account_native_rename);
-    // commit_account_native_rename then moves the exploits file with the character.
+    // commit_account_native_rename then moves the exploits file with the character. A commit that
+    // fails after this point leaves the record (and a fresh save) behind under the old name.
     sprintf(namebuf, "Name: %s->%s", GET_NAME(ch), newname);
     vmudlog(BRF, "%s namechanged: now known as %s.", GET_NAME(ch), newname);
     add_exploit_record(EXPLOIT_ACHIEVEMENT, ch, 0, namebuf);

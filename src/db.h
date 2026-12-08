@@ -87,7 +87,7 @@ inline constexpr int EXPLOIT_BIRTH = 4; // character creation
 inline constexpr int EXPLOIT_STAT = 5; // stat milestone
 inline constexpr int EXPLOIT_MOBDEATH = 6; // death to an NPC
 inline constexpr int EXPLOIT_RETIRED = 8; // character retirement
-inline constexpr int EXPLOIT_ACHIEVEMENT = 9; // immortal achievement or namechange note
+inline constexpr int EXPLOIT_ACHIEVEMENT = 9; // achievement (Pale Vampire, unretire, namechange)
 inline constexpr int EXPLOIT_NOTE = 10; // immortal note entry
 inline constexpr int EXPLOIT_POISON = 11; // death by poison
 inline constexpr int EXPLOIT_REGEN_DEATH = 12; // death from negative regeneration
@@ -217,7 +217,7 @@ inline constexpr int REAL = 0; // index directly into obj_proto/mob_proto
 inline constexpr int VIRT = 1; // virtual number resolved via real_object()/real_mobile()
 
 // Instantiates a new obj_data from prototype nr (REAL index or VIRT vnum) onto object_list;
-// returns nullptr if invalid.
+// returns nullptr for a negative nr or unknown VIRT vnum (a REAL nr > top_of_objt is unchecked).
 struct obj_data* read_object(int, int);
 // Instantiates a new char_data from prototype nr (REAL index or VIRT vnum) onto character_list;
 // returns nullptr if invalid.
@@ -225,6 +225,8 @@ struct char_data* read_mobile(int, int);
 
 // One witnessed player crime entry (stored in crime_record[] and CRIME_FILE).
 // On disk criminal/victim/witness hold player idnums; in memory they hold player_table indices.
+// Bug (latent; add_crime has no live callers): criminal, victim, and witness are sh_int, so
+// add_crime truncates idnums above 32767 on disk.
 struct crime_record_type {
     int crime_time; // Unix timestamp when the crime was recorded
     sh_int criminal; // criminal idnum (on disk) or player_table index (in memory; -1 if absent)
@@ -245,7 +247,7 @@ struct reset_com {
     int arg5;
     int arg6;
     int arg7;
-    int existing; // runtime counter of entities created by this command
+    int existing; // live mobs loaded by this command (decremented on extract/tame; capped by arg6)
     // Set by renum_zone_one when an arg failed to resolve yet the command stayed enabled:
     // 0 if valid, else 1 + the failing zone_ref_kind (logged by reset_zone when hit).
     char bad_arg;
@@ -267,7 +269,9 @@ struct index_data {
 
 // In-memory player index entry built at boot (player_table[]).
 struct player_index_element {
-    char* name; // lowercased character name (heap-allocated; empty when deleted)
+    // Character name, lowercased at creation (first letter capitalized after a rename;
+    // heap-allocated, empty when deleted).
+    char* name;
     sh_int level; // last saved character level
     sh_int race; // last saved character race
     int idnum; // unique character ID (0 when deleted)
@@ -283,7 +287,7 @@ struct player_index_element {
 
 // One keyword entry inside a help chapter's sorted index.
 struct help_index_element {
-    char* keyword; // heap-allocated uppercase help keyword
+    char* keyword; // heap-allocated lowercased help keyword
     long pos; // byte offset in the chapter FILE* where the entry begins
 };
 
@@ -293,9 +297,9 @@ struct help_index_summary {
     char* descr; // human-readable chapter description
     char* filename; // path to the chapter text file
     FILE* file; // open FILE* for reading entries (reopened on reload)
-    int top_of_helpt; // number of indexed entries in this chapter
+    int top_of_helpt; // highest valid index in index[] (entry count - 1; -1 when empty)
     char imm_only; // non-zero if restricted to immortals
-    struct help_index_element* index; // array of top_of_helpt keyword offsets
+    struct help_index_element* index; // array of top_of_helpt + 1 keyword offsets
 };
 
 /* exploits */
@@ -317,7 +321,8 @@ struct exploit_record {
 };
 // Renames a live character and moves its files (account-native or legacy).
 // Requires non-null newname (normalized in place). Returns 1 on success, or -1 if refused
-// (leaving files unchanged and setting error_message).
+// (error_message says why). Refusals before the namechange record change nothing; a failed
+// account-storage commit leaves that record (and a fresh save) under the old name.
 int rename_char(struct char_data* ch, char* newname, std::string* error_message = nullptr);
 
 // Loads a character's exploit history into *records (newest first):
@@ -355,7 +360,8 @@ struct social_messg {
     char* others_auto; // message to room when actor targets self
 };
 
-// Site-ban enforcement levels stored in ban_list_element::type (persisted; do not renumber).
+// Site-ban enforcement levels stored in ban_list_element::type (ordered: code compares
+// >= BAN_NEW and values index ban_types[]; do not renumber).
 inline constexpr int BAN_NOT = 0; // site is not banned
 inline constexpr int BAN_NEW = 1; // block new character creation from site
 inline constexpr int BAN_SELECT = 2; // allow only PLR_SITEOK characters from site

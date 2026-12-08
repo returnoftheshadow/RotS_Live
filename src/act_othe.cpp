@@ -1616,8 +1616,8 @@ ACMD(do_set)
     if (change_comm[change_index][0] == '\n') {
     no_set:
         sprintf(buf, "Possible arguments are:\n\r");
-        // Hard-coded prefix counts of change_comm[] (0..22 mortal, 23..26 immortal); slowns is
-        // implementor-only.
+        // Hard-coded prefix counts of change_comm[] (0..22 for mortals, 0..26 for immortals),
+        // then a fixed tail; slowns, shooting, and casting are never listed for anyone.
         auto character_level = (GET_LEVEL(ch) >= LEVEL_IMMORT) ? 27 : 23;
         for (change_index = 0; change_index < character_level; change_index++) {
             strcat(buf, change_comm[change_index]);
@@ -2093,8 +2093,9 @@ struct {
 
 const int num_of_apply = 2;
 
-// Parses "apply <poison|antidote>" and dispatches by subcmd.
-// Bug: SCMD_APPLY_POISON and SCMD_APPLY_ANTIDOTE are empty break stubs.
+// Unfinished and unregistered (no command-table entry): both subcommands are empty stubs.
+// Intended: poison a weapon (ranger level and gather skill decide success) or give an antidote
+// to a poisoned player (no restriction).
 ACMD(do_apply)
 {
     struct char_data* vict;

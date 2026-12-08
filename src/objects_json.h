@@ -73,7 +73,7 @@ struct AliasData {
     std::string command; // expansion string run when keyword is entered
 };
 
-// One saved follower and its carried/worn items (mirrors follower_file_elem).
+// One saved follower and its worn gear/contents (mirrors follower_file_elem).
 struct FollowerData {
     int fol_vnum = 0; // follower mobile prototype vnum
     int mount_vnum = 0; // mount prototype vnum, or <= 0 if unmounted
@@ -82,14 +82,16 @@ struct FollowerData {
     int flag_config = 0; // follower configuration bitmask
     int spare1 = 0; // reserved follower_file_elem field
     int spare2 = 0; // reserved follower_file_elem field
-    std::vector<ObjectRecord> objects; // items carried or worn by this follower
+    std::vector<ObjectRecord> objects; // the follower's worn gear and its contents
 };
 
 // Full character object-save payload (rent header, items, board markers, aliases, followers).
 struct ObjectSaveData {
     int version = OBJECTS_SCHEMA_VERSION; // schema version (v1 or v2)
     RentData rent; // rent/crash header
-    std::vector<ObjectRecord> objects; // character's top-level carried and worn items
+    // Every saved item, flattened in save order (worn, carried, and container contents; wear_pos
+    // encodes slot/nesting).
+    std::vector<ObjectRecord> objects;
     std::array<int, MAX_MAXBOARD> board_points {}; // last-read message indices per board
     std::vector<AliasData> aliases; // saved command aliases
     std::vector<FollowerData> followers; // saved followers and their items

@@ -219,7 +219,7 @@ void update_pos(struct char_data* victim)
             GET_POS(victim) = POSITION_FIGHTING;
         else
             GET_POS(victim) = POSITION_STANDING;
-    // Bug: duplicate unreachable branch (identical to the if condition above).
+    // Dead branch: duplicates the condition above.
     } else if (GET_HIT(victim) > 0)
         GET_POS(victim) = POSITION_STANDING;
     else if (GET_HIT(victim) <= -GET_CON(victim) / 2)
@@ -284,9 +284,10 @@ void stop_fighting(struct char_data* ch)
             && CAN_SEE(ch, tmp))
             break;
 
-    // Keep ch on combat_list until energy regenerates or mental delay clears.
-    // Bug: missing parentheses around the || expression let non-zero mental delay clear
-    // ch->specials.fighting even when another visible opponent (tmp) is still fighting ch.
+    // Intended: if no other visible opponent and ch is alive, keep ch on combat_list until energy
+    // regenerates and mental delay clears.
+    // Bug: && binds tighter than ||, so mental delay alone clears ch->specials.fighting even
+    // while tmp still fights ch, and the low-energy case skips the POSITION_STUNNED check.
     if (!tmp && GET_ENERGY(ch) < ENE_TO_HIT || GET_MENTAL_DELAY(ch) && GET_POS(ch) > POSITION_STUNNED) {
         ch->specials.fighting = 0;
         GET_POS(ch) = POSITION_STANDING;
@@ -351,7 +352,8 @@ int check_sanctuary(char_data* ch, char_data* victim)
     affected_type* aff;
     int return_value;
 
-    // aff->modifier starts as victim's original alignment and decays with each hit.
+    // aff->modifier starts as the caster's alignment when sanctuary was cast, and each hit
+    // lowers it.
 
     aff = affected_by_spell(victim, SPELL_SANCTUARY);
     if (!aff)
@@ -547,7 +549,8 @@ void get_corpse_desc(object_text::fields& out_text, const struct char_data* ch,
 }
 
 // Creates a money object for ch's gold in object (when option == 0 and ch is an NPC or
-// connected PC) or on the ground (linkless PC with option == 0), then zeroes GET_GOLD(ch).
+// connected PC) or on the ground (linkless PC with option == 0), then zeroes GET_GOLD(ch) to
+// prevent gold duplication.
 // Bug: when option != 0 (used by spirit_death()), skips creating any money object and
 // zeroes GET_GOLD(ch) without dropping gold on the ground.
 void move_gold(struct char_data* ch, struct obj_data* object, int option)
@@ -1527,6 +1530,7 @@ void generate_damage_message(char_data* attacker, char_data* victim, int damage,
             dam_message(damage, attacker, victim, attacktype, body_part);
         }
     } else if (attacktype == SKILL_ARCHERY) {
+        // TODO(drelidan):  There's probably a better way to do this... but laziness!  Woohoo!
         obj_data* wield = attacker->equipment[WIELD];
 
         int msg_num = get_damage_message_number(damage);
@@ -1588,7 +1592,10 @@ void generate_damage_message(char_data* attacker, char_data* victim, int damage,
     }
 }
 
-// Applies Beorning natural damage reduction (enhanced by SKILL_MAUL/SKILL_DEFEND), min 1.
+// Applies Beorning natural damage reduction (10%, more under maul; more still for Defenders),
+// min 1, and spends maul duration in proportion to damage absorbed (more slowly for Defenders
+// and under defend).
+// TODO:(maga) Remove modifier mod
 int maul_damage_reduction(const char_data* ch, int damage)
 {
     using namespace utils;
@@ -1743,7 +1750,7 @@ int damage(char_data* attacker, char_data* victim, int dam, int attacktype, int 
         return 0; /* -je, 7/7/92 */
     }
 
-    // Bug: unreachable duplicate POSITION_DEAD check (identical to the block above).
+    // Dead block: the identical check above already returned.
     if (GET_POS(victim) <= POSITION_DEAD) {
         send_to_char("Don't mess with the dead body!\r\n"
                      "Notify imps of this bug!\n\r",
@@ -1950,7 +1957,8 @@ int damage(char_data* attacker, char_data* victim, int dam, int attacktype, int 
     dam = std::max(dam, 0);
 
     // SPELL_SHIELD absorbs up to 40% of non-ambush, non-bash damage at a mana cost scaling
-    // inversely with victim's mage level (dropping the shield when mana hits 0).
+    // inversely with victim's mage level (dropping the shield when mana hits 0). Bash is
+    // excluded so the shield cannot absorb it and suppress the bash message.
     // Bug: divides and modulos by GET_PROF_LEVEL(PROF_MAGE, victim) without guarding against 0.
     if (affected_by_spell(victim, SPELL_SHIELD) && attacktype != SKILL_AMBUSH && attacktype != SKILL_BASH) {
         i = (dam * 2 + 4) / 5;
@@ -2376,7 +2384,8 @@ int armor_effect(struct char_data* ch, struct char_data* victim,
         damage -= damage_reduction;
 
         // Smiting against rigid metal armor (material == 4) has a 20% chance to invert
-        // armor absorption into bonus damage.
+        // armor absorption into bonus damage. Mithril (material 10) never qualifies, even
+        // when described as plate.
         if (w_type == TYPE_SMITE && armor->obj_flags.material == 4) {
             if (number() >= 0.80) {
                 send_to_char("Your opponent's bones crunch loudly.\n\r", ch);
@@ -2515,7 +2524,9 @@ int get_evasion_malus(const char_data& attacker, const char_data& victim)
     return BASE_VALUE + spec_bonus + defender_bonus - attacker_offset;
 }
 
-// Computes unarmed damage from SKILL_NATURAL_ATTACK (or BAREHANDED_DAMAGE * 10 if unlearned).
+// Unarmed damage: BAREHANDED_DAMAGE * 10 without natural attack; otherwise level/3 + STR +
+// warrior level, scaled down above level 11 (0.75 for wild fighters, 0.50 for others) except
+// for light fighters.
 int natural_attack_dam(const struct char_data* attacker)
 {
     int dam, level_factor, str_factor, warrior_factor;
@@ -2973,7 +2984,8 @@ void perform_violence()
 #define SWORD_HAND WIELD
 #define SHIELD_HAND WEAR_SHIELD
 
-// Toggles AFF_TWOHANDED on ch's wielded weapon (SCMD_TWOHANDED / SCMD_ONEHANDED).
+// Sets (SCMD_TWOHANDED) or clears (SCMD_ONEHANDED) ch's AFF_TWOHANDED grip; refuses two-handing
+// while a shield is worn.
 ACMD(do_twohand)
 {
     if (!ch->equipment[SWORD_HAND]) {

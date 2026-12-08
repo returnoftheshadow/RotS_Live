@@ -199,8 +199,8 @@ void write_object(FILE* f, const struct obj_data* obj, int num)
 
 static void send_has_skins(const struct char_data* ch, int vnum, int rnum, const char* what);
 
-// Applies ch's shaped object changes live to obj_proto[rnum], propagating skin/base updates and
-// refreshing live instances where applicable.
+// Applies ch's shaped object to obj_proto[rnum] (and, for a skin base, to its skins' prototypes).
+// Copies already in the game keep their old text and stats.
 void implement_object(const struct char_data* ch)
 {
     struct obj_data *real, *curr;
@@ -639,7 +639,8 @@ void shape_center_obj(struct char_data* ch, char* arg)
         return;
     }
     do { /* big chain loop */
-        // Bug: tests SHAPE_PROTO(ch)->editflag instead of SHAPE_OBJECT(ch)->editflag.
+        // Bug (latent): reads editflag through SHAPE_PROTO; works only because shape_proto and
+        // shape_object put editflag at the same offset.
         if (SHAPE_PROTO(ch)->editflag == 0) {
             REMOVE_BIT(SHAPE_OBJECT(ch)->flags, SHAPE_CHAIN);
             sscanf(arg, "%s", str);

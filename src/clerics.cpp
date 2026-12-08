@@ -416,7 +416,9 @@ combat_result_struct damage_stat(struct char_data* killer, struct char_data* vic
     if (IS_AFFECTED(killer, AFF_SANCTUARY))
         appear(killer);
 
-    // Bug: duplicates the check_mind_block() call already made by do_mental() for the same hit.
+    // Bug: for do_mental() hits this repeats the check_mind_block() roll do_mental() already made;
+    // do_mental() self-damage, do_concentrate(), weapon_willpower_damage(), and spell_curse() rely
+    // on this as their only mind-block check.
     if (!(check_mind_block(victim, killer, amount, stat_num)))
         return combat_results;
 

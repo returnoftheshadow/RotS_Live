@@ -431,6 +431,7 @@ void set_truecolor_background(const struct char_data* ch, int col, int red, int 
     slot.background.ansi = static_cast<unsigned char>(nearest_ansi_color(red, green, blue));
 }
 
+// Exported, not file-static, for the colour-slot round-trip tests.
 void set_ansi_background(const struct char_data* ch, int col, int value)
 {
     if (!ch || !ch->profs || col < 0 || col >= MAX_COLOR_FIELDS)
@@ -536,8 +537,7 @@ int char_color_slot(const struct char_data* target)
 
 // Implements the `color` command: lists slots, toggles on/off/default, and sets foreground or
 // background colors via ANSI, RGB, hex, or default.
-// Bug: error-listing paths pass overlapping `buf` to sprintf(buf, "%s %s", buf, ...) (UB) and
-// append with unbounded strcat.
+// Bug: error-listing paths pass overlapping `buf` to sprintf(buf, "%s %s", buf, ...) (UB).
 static void do_color_impl(struct char_data* ch, const char* argument, const struct waiting_type* wtl, int cmd, int subcmd)
 {
     int tmp, num, col;

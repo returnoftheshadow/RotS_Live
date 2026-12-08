@@ -45,14 +45,14 @@ int scan_file(void);
 // Returns 1 if recipient (case-insensitive) has at least one queued message, or 0 otherwise.
 int has_mail(const char* recipient);
 
-// Splits message_pointer into BLOCK_SIZE chunks and appends them to MAIL_FILE and mail_index.
+// Splits message_pointer into BLOCK_SIZE chunks, writes them to MAIL_FILE (reusing free_list
+// blocks before growing the file), and indexes the message in mail_index.
 // No-op if message_pointer is null or any string is empty.
 void store_mail(char* to, const char* from, char* message_pointer);
 
 // Retrieves the oldest queued message for recipient, marks its blocks deleted, and returns a
 // heap-allocated formatted string (caller frees) or nullptr on error.
-// Bug: declared here with 2 non-const char* parameters, mismatching the 3-parameter
-// (const char*, const char*, int) definition in mail.cpp.
+// Stale: never defined; the 3-parameter read_delete in mail.cpp is not declared in this header.
 char* read_delete(char* recipient, char* recipient_formatted);
 
 inline constexpr std::size_t INT_SIZE = sizeof(int);

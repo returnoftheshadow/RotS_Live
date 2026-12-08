@@ -17,7 +17,7 @@ namespace account_index {
 
 namespace {
 
-    // Normalized email (or path key for legacy quarantines) -> indexed entry.
+    // Normalized email (or record/bucket path for path-keyed quarantines) -> indexed entry.
     std::unordered_map<std::string, Entry> g_entries;
     // Uncontested normalized account name -> owning email.
     std::unordered_map<std::string, std::string> g_account_names;
@@ -172,7 +172,7 @@ void upsert(const account::AccountData& account, const std::string& record_path,
     // records, which default legacy_flat_layout to false).
     // Bug: if a legacy flat upsert resolved a g_contested_emails dispute above via
     // settle_email_claims(), this early return exits before erase_owned_keys(), leaving the flat
-    // record's prior account name claimed in g_account_names and g_owned_account_names.
+    // record's prior account-name and character claims in place.
     if (legacy_flat_layout && existing != g_entries.end() && !existing->second.legacy_flat_layout)
         return;
 

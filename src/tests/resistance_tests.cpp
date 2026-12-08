@@ -344,10 +344,13 @@ TEST(ResistanceDamage, ThePhysicalRollSparesAVulnerableVictimAboutOneSwingInThre
                                         << ", expected roughly two thirds";
 }
 
-// Weapon damage types (130-143) and archery (61) intentionally check the legacy bit-0
-// ("ungrouped") slot before physical resistance to preserve live mob toughness; spells and
-// special attacks still resolve via skills[].resist. Each test samples 200 swings so the 1-in-3
-// physical miss roll cannot mask whether the legacy resistance applied.
+// Weapon damage types (130-143) and archery (61) check their legacy skills[].skill_spec bit
+// before physical resistance: bit 0 ("ungrouped") for all of them except bludgeon (131), whose
+// row is "defend" and names bit 14. The order is an accident of the skill table growing, kept on
+// purpose so live mob toughness does not move; if a test here fails, decide whether that was
+// intended rather than relaxing it. Spells and special attacks resolve via skills[].resist. The
+// swing tests sample 200 swings so the 1-in-3 physical miss roll cannot mask whether the legacy
+// resistance applied.
 namespace {
 
 /* How many of `swings` landed for each amount, against a victim the caller has set up. */
@@ -1019,6 +1022,7 @@ TEST(RoomSpellMessage, KnownRoomAffectsHaveAMessage)
 // with a magnitude affect on the same element, the stronger one wins:
 // - Flag-only gives a flat 1/3 reduction (~22% average vs melee due to the 1-in-3 miss roll).
 // - A higher magnitude applies on every hit; otherwise the flag rule applies unchanged.
+// Guards issue #452: a weaker cast magnitude used to replace, and so lower, a flag resistance.
 
 namespace {
 

@@ -201,7 +201,8 @@ std::string mob_csv_extract::generate_npc_stat(const char_data* mob)
     return mob_data.to_string();
 }
 
-// Implementor command iterating mob_index[] to export every non-zero mobile prototype to CSV.
+// Implementor command iterating mob_index[] to export non-zero mobile prototypes to CSV.
+// Bug: loops i < top_of_mobt instead of <=, skipping the last prototype (mob_index[top_of_mobt]).
 ACMD(do_mob_csv_extract)
 {
     if (GET_LEVEL(ch) < LEVEL_IMPL) {

@@ -229,8 +229,8 @@ ASPELL(spell_revive)
     stat_dam = 100;
     i = -1;
 
-    // Bug: integer division GET_STAT / GET_BASE truncates any drained stat (< base) to 0
-    // and divides by zero if any base stat is 0.
+    // Bug: integer division GET_STAT / GET_BASE truncates any drained stat (< base) to 0 and
+    // divides by zero if a non-strength base stat is 0 (GET_STR_BASE maps 0 to -1).
     stat_dam2 = GET_STR(victim) / GET_STR_BASE(victim);
     if (stat_dam2 < stat_dam) {
         stat_dam = stat_dam2;
@@ -397,8 +397,8 @@ ASPELL(spell_pragmatism)
 
     int level = get_mystic_caster_level(caster);
 
-    // Bug: computes my_duration (-1 for is_object) here, then ignores it below and
-    // unconditionally sets af.duration = 10 + level.
+    // Bug: af.duration below is always 10 + level, ignoring my_duration (-1 for is_object), which
+    // only the insight-break roll uses.
     if (is_object)
         my_duration = -1;
     else
@@ -548,7 +548,8 @@ ASPELL(spell_resist_magic)
     if (!victim)
         return;
 
-    // Grants +level/6 spell save (+1 for PS_Protection) using mystic caster level.
+    // drelidan: New formula.  +1 save per 3 mage levels.  With resist magic
+    // up, add half of your cleric levels to your mage levels first.
     int level = get_mystic_caster_level(caster);
     int modifier = level / 6;
 
@@ -701,7 +702,8 @@ ASPELL(spell_divination)
             if (caster->player.level >= GET_INVIS_LEV(character)) {
                 people_list += GET_NAME(character);
                 // Bug: picks ", " vs ".\n\r" from next_in_room before visibility filtering,
-                // leaving a trailing ", " if the last occupant is hidden.
+                // leaving a trailing ", " (and no ".\n\r") if the last occupant is above the
+                // caster's invis level.
                 if (character->next_in_room) {
                     people_list += ", ";
                 } else {
@@ -723,7 +725,8 @@ ASPELL(spell_divination)
             if (CAN_SEE_OBJ(caster, item)) {
                 object_list += item->short_description;
                 // Bug: picks ", " vs ".\n\r" from next_content before visibility filtering,
-                // leaving a trailing ", " if the last object is hidden.
+                // leaving a trailing ", " (and no ".\n\r") if the caster cannot see the last
+                // object.
                 if (item->next_content) {
                     object_list += ", ";
                 } else {
@@ -1202,7 +1205,8 @@ ASPELL(spell_haze)
     else
         my_duration = number(0, 1);
 
-    // Bug: dereferences null victim when obj != nullptr and victim == nullptr.
+    // Bug: dereferences null victim when obj != nullptr, victim == nullptr, and the caster is not
+    // fighting.
     if (!affected_by_spell(victim, SPELL_HAZE) && (is_object || !saves_mystic(victim))) {
         af.type = SPELL_HAZE;
         af.duration = my_duration;

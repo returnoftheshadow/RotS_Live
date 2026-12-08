@@ -729,8 +729,9 @@ namespace {
         return root_directory + "/accounts/" + account_bucket_for_name(normalized_name) + "/" + normalized_name + ".json";
     }
 
-    // Resolves an email or account name to its normalized email storage key (via account_index
-    // when authoritative, else by reading the account file), or "" if unresolvable.
+    // Resolves an email or account name to its normalized email storage key, or "" if
+    // unresolvable. Emails are validated and normalized without lookup; account names resolve via
+    // account_index when authoritative, else by reading the account file.
     std::string resolve_account_storage_key(const std::string& root_directory, const std::string& account_identifier)
     {
         if (account_identifier.find('@') != std::string::npos) {
@@ -1073,9 +1074,11 @@ namespace {
 
     // Loads the account matching email into *account, using account_index when authoritative (with
     // single-stat adoption of post-boot restored records) or scanning <root>/accounts/ otherwise.
+    // Unreadable records are skipped deliberately so one corrupt file cannot block every email
+    // lookup (pinned by tests); creation fails closed via
+    // account_storage_contains_unreadable_records.
     // Bug: the fallback scan's outer accounts/ loop skips only "." and ".." instead of all
-    // dotfiles, and its inner read-error handler has a redundant conditional continue followed by
-    // an unconditional continue, silently skipping unreadable records.
+    // dotfiles.
     bool find_account_by_email_internal(const std::string& root_directory, const std::string& email, AccountData* account, std::string* error_message)
     {
         if (account == nullptr) {
@@ -1083,7 +1086,8 @@ namespace {
             return false;
         }
 
-        // Index fast path for authoritative roots (unknown-email text matches the fallback scan).
+        // Index fast path for authoritative roots. The unknown-email text must stay identical to
+        // the fallback scan's: interpre.cpp compares against it to offer account creation.
         if (account_index::is_enabled() && account_index::matches_root(root_directory)) {
             std::string indexed_path;
             if (!account_index::find_path_by_email(email, &indexed_path, error_message)) {
@@ -1159,8 +1163,8 @@ namespace {
                 AccountData stored_account;
                 std::string read_error;
                 if (!read_account_file_from_bucket_entry(bucket_path, *account_entry, &stored_account, &read_error)) {
-                    // Bug: redundant check followed by unconditional continue silently skips
-                    // unreadable records in the fallback scan.
+                    // Redundant sentinel check: both branches skip. Skipping unreadable records
+                    // here is intended (see function comment).
                     if (read_error == "Entry is not an account record.")
                         continue;
                     continue;

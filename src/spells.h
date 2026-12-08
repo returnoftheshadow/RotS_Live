@@ -218,8 +218,9 @@ inline constexpr int SPELL_RESERVED_DBC = 0; /* SKILL NUMBER ZERO */
 
 /* END OF SKILL RESERVED "NO TOUCH" NUMBERS */
 
-// TYPE_HIT and TYPE_CRUSH bound the physical weapon attack range checked by IS_PHYSICAL
-// in fight.cpp (and related direct range checks across the codebase).
+// TYPE_HIT and TYPE_CRUSH must stay the first and last physical weapon attack types: IS_PHYSICAL
+// in fight.cpp and several direct range checks elsewhere rely on this range, so new weapon types
+// must go between them.
 inline constexpr int TYPE_HIT = 130;
 inline constexpr int TYPE_BLUDGEON = 131;
 inline constexpr int TYPE_PIERCE = 132;
@@ -345,9 +346,11 @@ struct obj_data;
 struct skill_data {
     // Display and lookup name of the skill or spell.
     char name[50];
-    // Owning profession (PROF_MAGE, PROF_CLERIC, PROF_RANGER, or PROF_WARRIOR).
+    // Owning profession (PROF_GENERAL, PROF_MAGE, PROF_CLERIC, PROF_RANGER, or PROF_WARRIOR).
     char type;
-    // Minimum profession level required to learn or cast without extra mana cost.
+    // Profession level needed to practice it (or character level for orc-follower casting); also
+    // the reference level for USE_MANA (cost falls as caster level exceeds it) and learning
+    // difficulty.
     char level;
     // Spell handler invoked by do_cast() / item affects (null for non-spell skills).
     void (*spell_pointer)(char_data* caster, char* arg,
@@ -368,13 +371,13 @@ struct skill_data {
 struct skill_teach_data {
     // Message shown when listing teachable skills to a player.
     char* list_message;
-    // Message shown when the guildmaster refuses to teach a character.
+    // Refusal message (unused: guild() sends hard-coded refusals).
     char* reject_message;
     // Room message sent when a character practices here.
     char* practice_message;
     // Message sent to the practicing character on success.
     char* practice_msg_to_char;
-    // Message shown when the character has no practice sessions left or hits cap.
+    // Message shown when the character's knowledge has reached this guildmaster's teaching cap.
     char* limit_message;
     // Message shown when the character already knows the skill at max level.
     char* learned_message;

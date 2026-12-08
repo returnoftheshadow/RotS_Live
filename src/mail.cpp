@@ -309,9 +309,8 @@ void store_mail(char* to, const char* from, char* message_pointer)
 
 // Pops the oldest message for recipient from mail_index and MAIL_FILE, marking its blocks
 // DELETED_BLOCK, and returns a malloc'd formatted letter (using recipient_formatted and a
-// good/evil banner chosen by is_good) or nullptr on error.
-// Bug: takes 3 parameters (const char*, const char*, int), mismatching the 2-parameter non-const
-// declaration in mail.h.
+// good/evil banner chosen by is_good) or nullptr on error. Note: mail.h declares an unused
+// 2-parameter overload instead of this 3-parameter definition.
 char* read_delete(const char* recipient, const char* recipient_formatted, int is_good)
 {
     header_block_type header;

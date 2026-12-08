@@ -623,9 +623,10 @@ struct skill_data skills[MAX_SKILLS] = {
         PLRSPEC_NONE, RESIST_NONE },
     { "mass insight", PROF_CLERIC, 6, spell_mass_insight, POSITION_FIGHTING, 25, 12, 1, 10, 1, 0,
         PLRSPEC_NONE, RESIST_NONE },
-    // 161-166: item-only per-element resistance spells for APPLY_SPELL (not player-learnable).
-    // - Placeholder level (0), learn_diff, learn_type, and PLRSPEC_PROT were copied from
-    //   `protection` and are not gated by LEARN_SPEC.
+    // 161-166: item-only per-element resistance spells for APPLY_SPELL, which cannot encode the
+    // element argument `protection` needs (not player-learnable).
+    // - Level 0, mana, beats, and PLRSPEC_PROT mirror `protection`, but learn_type 1 lacks its
+    //   LEARN_SPEC (65), so these rows are not spec-gated; learn_diff 10 is a placeholder.
     // - Do not add these to a guildmaster without setting real level and spec gating first.
     { "resist fire", PROF_CLERIC, 0, spell_resist_fire, POSITION_STANDING, 5, 21, 32, 10, 1, 0,
         PLRSPEC_PROT, RESIST_NONE },

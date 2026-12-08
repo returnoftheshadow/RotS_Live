@@ -115,7 +115,7 @@ struct shape_object {
     sh_int flags; // Session state flags (SHAPE_*).
     char f_from[80]; // Source .obj file path.
     char f_old[80]; // Backup .obj file path.
-    int basenum; // Real index of object in obj_proto, or -1 if new.
+    int basenum; // Vnum of the object being edited (resolve with real_object()), or -1 if new.
     char* tmpstr; // Scratch string buffer for multi-line edits.
     sh_int position; // Builder's saved position while shaping.
     int number; // Vnum of the object prototype being edited.

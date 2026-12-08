@@ -25,6 +25,7 @@
 
 struct race_bodypart_data;
 
+// TODO(dgurley):  Move these tables elsewhere or provide accessors or something.
 // Precomputed 100 * sqrt(n) lookup table (defined in consts.cpp).
 extern sh_int square_root[];
 // extern race_bodypart_data bodyparts[MAX_BODYTYPES];
@@ -411,6 +412,7 @@ int get_prof_coof(int prof, const char_data& character)
         return 1000;
 
     int prof_coof = character.profs->prof_coof[prof];
+    // TODO(dgurley):  square_root is an externed array; fix this crap.
     int return_prof_coof = square_root[prof_coof];
 
     if (character.player.race == RACE_ORC) {
@@ -455,6 +457,11 @@ int get_highest_coeffs(const char_data& character)
 // by halving the excess.
 int get_bal_strength(const char_data& character)
 {
+    // dgurley:  I agree with the intent behind this function, but not it's implementation.
+    // I don't think that there should be a racial normalization factor.  However, we could
+    // treat all high strength scores with diminishing returns.  This function wouldn't be
+    // the correct place to do that though - it would be in whatever function is using strength.
+
     static const int max_race_str[] = {
         22, // IMM
         22, // HUMAN
@@ -497,6 +504,11 @@ int get_bal_strength(const char_data& character)
 // Floating-point version of get_bal_strength().
 double get_bal_strength_d(const char_data& character)
 {
+    // dgurley:  I agree with the intent behind this function, but not it's implementation.
+    // I don't think that there should be a racial normalization factor.  However, we could
+    // treat all high strength scores with diminishing returns.  This function wouldn't be
+    // the correct place to do that though - it would be in whatever function is using strength.
+
     static const double max_race_str[] = {
         22, // IMM
         22, // HUMAN
@@ -749,7 +761,7 @@ namespace {
                 }
             }
 
-            // Excess heavy-fighting encumbrance penalty is currently disabled.
+            // Drelidan:  Removing this for now, but leaving it in for future changes.
             // new_encumb += int(std::sqrt(heavy_fighting_encumbrance_difference));
 
             return new_encumb;
@@ -904,6 +916,8 @@ int get_raw_skill(const char_data& character, int skill_index)
     if (character.player.bodytype == 2)
         return 0;
 
+    // TODO(dgurley):  This is the GET_RAW_SKILL macro as written.
+    // Ensure it is correct.
     return get_knowledge(character, skill_index);
 }
 
@@ -1100,7 +1114,8 @@ bool is_race_easterling(int race)
     return race == 14;
 }
 
-// Bug: checks only race == 15, whereas RACE_MAGI in utils.h matches 15 or 18.
+// Matches RACE_MAGUS (15) only; unlike the RACE_MAGI macro (15 or 18), Haradrim are tested
+// separately by is_race_haradrim().
 bool is_race_magi(int race)
 {
     return race == 15;
@@ -1128,6 +1143,7 @@ const char* get_object_name(const char_data& character, const obj_data& object,
     const weather_data& weather, const room_data& room)
 {
     if (can_see_object(character, object, weather, room)) {
+        // dgurley: fname isn't thread safe
         // Note: fname() returns a pointer to a shared static buffer.
         return fname(object.name);
     } else {
@@ -1211,6 +1227,8 @@ const char* get_race_abbrev(const char_data& character)
     if (is_npc(character))
         return "--";
 
+    // dgurley:  Unsure the extra padding is necessary.
+    // Just copying the table from consts.
     const char* race_abbrevs[] = {
         "Imm",
         "Hum",
@@ -1400,7 +1418,10 @@ int get_energy_regen(const char_data& character)
 
 }
 
-// Member implementations for types declared in structs.h.
+//============================================================================
+// Below here you will find various implementations from structs.h
+// TODO(drelidan): Create a structs.cpp file and put all of this code there.
+//============================================================================
 
 //============================================================================
 int char_data::get_spent_practice_count() const
@@ -1736,7 +1757,9 @@ std::string player_damage_details::get_damage_report(const char_data* character)
         int ability_index = iter->first;
         if (ability_index > 128 && ability_index >= TYPE_HIT && ability_index < 152) {
             const attack_hit_type& hit_text = get_hit_text(ability_index);
-            // Bug: unbounded sprintf into 25-byte ability_name.
+            // Bug: range check admits 145..151, past attack_hit_text[] (TYPE_HIT..TYPE_HIT+14);
+            // SKILL_TRAP (151) reads out of bounds here, and the garbage string is then sprintf'd
+            // without a bound into 25-byte ability_name.
             sprintf(ability_name, "%-24s", hit_text.singular);
         } else {
             // Only skills have names here; other attack types (TYPE_SUFFERING) get a numbered label.

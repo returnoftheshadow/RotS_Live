@@ -234,9 +234,12 @@ EXPERIENCE_SHARE_PATTERN = re.compile(r"You receive your share of experience -- 
 # killing the mourner (level 5, 10000 XP, reset difficulty 100, zone 25 map x=21); no roll:
 # - group_gain:
 #     level_total = GET_LEVELB(caster) + attacked_level = 10 + 10 = 20
-#     share = (10000 / 10) * (1 + 1) / 1 / 20 = 100; group_bonus = 0 -> base = 1000
+#     share = (10000 / 10) * (1 + 1) / 1 / 20 = 100
+#     group_bonus = min(100 * 10 / 2, (20 - 10 - 10) * 100 / 4) = 0
+#     base = share * GET_LEVELB(caster) + group_bonus = 100 * 10 + 0 = 1000
 # - exp_with_modifiers:
-#     base_exp = 1000 / max(10 + 1, 5 - 2) = 90 (no age, flag, alignment, or difficulty change)
+#     base_exp = 1000 / max(10 + 1, 5 - 2) = 90 (no level-gap, age, flag, resting, alignment,
+#       or difficulty change)
 #     east bonus (human, x=21 > 8): 90 + 90 * min(21 - 8, 5) * 3 / 100 = 90 + 13 = 103
 #     level bonus: 103 + 2 * 103 / max(1, 10 - 1) = 103 + 22 = 125
 EXPECTED_SHARE = 125

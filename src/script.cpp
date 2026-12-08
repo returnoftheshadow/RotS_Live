@@ -1,6 +1,8 @@
 // Script execution engine and event trigger dispatch (Return of the Shadow).
-// Trigger functions return 1 to continue normal game processing or 0 when a script aborts the
-// event (e.g. ON_DIE returning 0 prevents death). Characters with AFF_WAITING skip triggers.
+// Trigger functions return 1 to let the event go ahead, or 0 when the script ends with
+// RETURN_FALSE (e.g. ON_DIE returning 0 prevents death) or is refused with EVENT_STOPS; ABORT
+// still returns 1. Most character triggers skip a character with AFF_WAITING (ON_DAMAGE checks
+// the attacker).
 
 #include "platdef.h"
 #include <algorithm>
@@ -1072,7 +1074,8 @@ char_data* get_char_param(int param, const info_script* info)
 }
 
 // Resolves a room parameter (rm1-3 or ch1-3.room) from info, or nullptr if unset/invalid.
-// Bug: SCRIPT_PARAM_CH1..CH3_ROOM index world[info->ch[N]->in_room] without checking in_room >= 0.
+// Bug: SCRIPT_PARAM_CH1..CH3_ROOM index world[info->ch[N]->in_room] without checking
+// in_room >= 0; world[NOWHERE] logs and falls back to room 0.
 room_data* get_room_param(int param, const info_script* info)
 {
     switch (param) {
@@ -2133,8 +2136,9 @@ static int run_script(struct info_script* info, struct script_data* position,
                     txt2 = str_dup(txt1);
                     for (txt3 = txt2; *txt3; txt3++)
                         *txt3 = ascii::to_upper(*txt3);
-                    // Bug: reads curr->text without a null check, and uppercases txt2 without
-                    // uppercasing curr->text.
+                    // Bug: calls strstr(txt2, nullptr) when the row has no text. The match is
+                    // case-blind only if the builder typed curr->text in capitals, as the editor
+                    // asks.
                     if (strstr(txt2, curr->text)) {
                         RELEASE(txt2);
                         txt2 = 0;
@@ -2204,7 +2208,9 @@ static int run_script(struct info_script* info, struct script_data* position,
                 int rnum = real_object(curr->param[0]);
                 if (rnum < 0)
                     report_script_vnum(info->index, curr, SREF_OBJ, curr->param[0], 0);
-                // Bug: calls read_object(rnum, REAL) even when rnum < 0.
+                // Bug (cosmetic): still calls read_object(rnum, REAL) when rnum < 0; read_object
+                // refuses it but logs a second SYSERR after the vnum report. LOAD_MOB skips the
+                // call.
                 tmpobj = read_object(rnum, REAL);
                 if (tmpobj)
                     assign_obj_param(curr->param[1], info, tmpobj);

@@ -2,8 +2,10 @@
 #define ROTS_TESTS_ACCOUNT_RECORD_ON_DISK_BUILDER_H
 
 // Writes unvalidated account and character records straight to disk using the real JSON
-// serializers, bypassing create_account and the account index so tests can exercise on-disk
-// path-length and boot-walk guards against hand-edited or restored records.
+// serializers, bypassing create_account, write_account_file, and write_account_character_file
+// (all validate, and the last two resolve the account name through the index, which has no
+// entry for a planted record) so tests can exercise on-disk path-length and boot-walk guards
+// against hand-edited or restored records.
 
 #include "../account_management.h"
 #include "../account_management_identity.h"

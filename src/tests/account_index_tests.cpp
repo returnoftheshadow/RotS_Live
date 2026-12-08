@@ -380,8 +380,9 @@ TEST_F(AccountIndexTest, UnknownCharacterIsReportedWithoutAnErrorMessage)
     EXPECT_EQ(error_message, "");
 }
 
-// Verifies every resolver returns the same result with the index enabled as with the directory
-// scan (index disabled) on a real accounts/ tree.
+// With a real accounts/ tree on disk, every resolver must give the same answer with the index
+// enabled as with the directory scan (index disabled). This catches a fast path that resolves
+// to the wrong record, not merely a slow one.
 TEST_F(AccountIndexTest, ResolversAgreeWithTheScanWhenTheIndexIsOn)
 {
     IndexTemporaryDirectory root_directory;
@@ -1217,8 +1218,14 @@ TEST_F(AccountIndexTest, TheRecordEnumeratorSkipsNonRegularJsonEntries)
     ASSERT_EQ(visited.size(), 1u) << "litter must not be visited, or it counts as a bad record";
     EXPECT_NE(visited[0].find("real@example.com"), std::string::npos);
 
-    // Both for_each_account_record_on_disk and account_storage_contains_unreadable_records must
-    // ignore non-record litter (like dangling symlinks and FIFOs) so account creation still works.
+    // The assertion that actually matters, and the reason the enumerator and
+    // read_account_file_from_bucket_entry have to agree on what a record is:
+    // account_storage_contains_unreadable_records walks every bucket entry through that reader
+    // and treats anything failing without the "Entry is not an account record." sentinel as an
+    // unreadable record, refusing every new account. A dangling symlink hits ENOENT on stat();
+    // once the enumerator stopped visiting it, nothing quarantined it either, so registration
+    // was refused permanently with nothing logged and `account index` showing 0 quarantined.
+    // Pinning the enumerator's visit count alone does not see any of that.
     account::AccountData newcomer;
     std::string creation_error;
     EXPECT_TRUE(account::create_account_for_email(root, "newcomer@example.com", "ValidPass1",
@@ -1348,10 +1355,14 @@ TEST_F(AccountIndexTest, TheOwnerFastPathAnswersWithoutReadingTheRecordFile)
 
 // --- Agreement between the enumerator and the creation-guard walker ------------------------------
 //
-// for_each_account_record_on_disk (which populates the index) and
-// account_storage_contains_unreadable_records (which gates account creation) must agree on which
-// entries are unreadable records vs. ignorable litter, so tests exercise creation directly rather
-// than asserting enumerator visit counts alone.
+// for_each_account_record_on_disk decides what the index sees;
+// account_storage_contains_unreadable_records decides whether account creation is allowed at all.
+// Every disagreement between them produced the same outcome: a record the guard called unreadable
+// that nothing quarantined, so neither escape hatch fired and every registration on the server
+// was refused permanently, with nothing logged and `account index` showing 0 quarantined.
+//
+// These tests deliberately do not assert visit counts alone. Pinning the enumerator's count is
+// what let the previous regression through: it never touched the sibling walker named above.
 
 // Replays the boot sweep (db.cpp) over a tree: parsed records are indexed, unparsed ones are
 // quarantined under the same key both walkers derive. Without this the tests would be asserting
@@ -1372,8 +1383,10 @@ void build_index_like_boot(const std::string& root)
 
 TEST_F(AccountIndexTest, AnAccountDirectoryWeCannotSearchIsQuarantinedRatherThanVanishing)
 {
-    // An unsearchable account directory (chmod 0600 -> stat EACCES) must be visited and
-    // quarantined rather than silently skipped by the enumerator.
+    // An unsearchable account directory (chmod 0600, e.g. from a bad umask on manual deploy or
+    // partial restore) makes stat(<dir>/account.json) fail with EACCES. The enumerator used to
+    // skip it, silently dropping the account from the index while the creation guard treated
+    // the same entry as unreadable and refused every registration on the server.
     IndexTemporaryDirectory root_directory;
     ASSERT_FALSE(root_directory.path().empty());
     const std::string root = root_directory.path();
@@ -1417,7 +1430,8 @@ TEST_F(AccountIndexTest, AnAccountDirectoryWeCannotSearchIsQuarantinedRatherThan
         &error_message))
         << error_message;
 
-    // The unstatable entry must be visited so it is quarantined and logged rather than skipped.
+    // Without the fix, the enumerator skips this entry entirely and this is false -- leaving
+    // nothing quarantined, nothing logged, and verify reporting agreement.
     ASSERT_TRUE(visited_the_victim) << "a record we cannot stat must be VISITED, not skipped";
     // Keyed by the account DIRECTORY's name, which is the email: that is what reserves the address.
     EXPECT_EQ(victim_quarantine_key, "victim@example.com");
@@ -1428,8 +1442,9 @@ TEST_F(AccountIndexTest, AnAccountDirectoryWeCannotSearchIsQuarantinedRatherThan
     EXPECT_TRUE(account_index::is_quarantined("victim@example.com"));
     EXPECT_EQ(account_index::quarantined_count(), 1u);
 
-    // Quarantining the unreadable directory keeps its email reserved so registration cannot
-    // overwrite the existing player's account.
+    // The consequence a visit-count assertion cannot see: quarantining the unreadable directory
+    // keeps its email reserved so nobody can register over a real player's directory. Without
+    // quarantine, the record is absent from the index and creation overwrites it.
     account::AccountData intruder;
     std::string creation_error;
     EXPECT_FALSE(account::create_account_for_email(root, "victim@example.com", "ValidPass1", 1700000003,
@@ -1474,7 +1489,9 @@ TEST_F(AccountIndexTest, AnAppleDoubleDotfileIsLitterToBothWalkers)
         << error_message;
     EXPECT_EQ(visited, 1u) << "a dotfile is litter, so it must not be quarantined either";
 
-    // Verify the scan-only creation guard (index disabled) also treats the dotfile as litter.
+    // The half the visit-count check never touches. Index disabled on purpose: this exercises
+    // the scan-only creation guard directly, which otherwise fails every registration with
+    // "Existing account records could not be read safely.".
     ASSERT_FALSE(account_index::is_enabled());
     account::AccountData newcomer;
     std::string creation_error;
@@ -1514,7 +1531,7 @@ TEST_F(AccountIndexTest, AnUnopenableBucketIsVisitedAsOneUnreadableRecord)
         &error_message))
         << error_message;
 
-    // The unopenable bucket must be visited as a single unreadable record, not silently skipped.
+    // Without the fix, visited is empty and the bucket disappears without a trace.
     ASSERT_EQ(visited.size(), 1u);
     EXPECT_FALSE(visited[0].parsed);
     EXPECT_EQ(visited[0].record_path, bucket);
@@ -1532,8 +1549,9 @@ TEST_F(AccountIndexTest, AnUnopenableBucketIsVisitedAsOneUnreadableRecord)
 
 TEST_F(AccountIndexTest, AFlatCandidateWeCannotStatIsVisitedRatherThanSkipped)
 {
-    // Flat candidates whose stat() fails with non-ENOENT errors (such as ELOOP on a symlink loop)
-    // must be visited as unreadable records rather than skipped as litter.
+    // Flat candidates whose stat() fails with non-ENOENT errors (ELOOP, EIO, ENAMETOOLONG)
+    // used to fall through the same skip path as dangling symlinks (ENOENT). A symlink loop is
+    // the reproducible case; both walkers must treat it as unreadable rather than litter.
     IndexTemporaryDirectory root_directory;
     ASSERT_FALSE(root_directory.path().empty());
     const std::string root = root_directory.path();
@@ -1563,7 +1581,8 @@ TEST_F(AccountIndexTest, AFlatCandidateWeCannotStatIsVisitedRatherThanSkipped)
         &error_message))
         << error_message;
 
-    // Both symlink-loop entries must be reported as unreadable so both walkers agree on them.
+    // Without the fix, both loop entries are skipped here while the creation guard calls each
+    // one an unreadable record.
     EXPECT_EQ(unreadable.size(), 2u);
 
     // And with the index off the guard must still refuse over them, because an
@@ -1583,8 +1602,10 @@ TEST_F(AccountIndexTest, AFlatCandidateWeCannotStatIsVisitedRatherThanSkipped)
 
 TEST_F(AccountIndexTest, CreationDoesNotWalkTheAccountTreeWhenTheIndexIsAuthoritative)
 {
-    // When the index is authoritative, account creation must not walk the entire accounts/ tree.
-    // Planting an unindexed corrupt file after boot proves the full scan did not run.
+    // account_storage_contains_unreadable_records previously opened and JSON-parsed every record
+    // on disk on each unauthenticated registration attempt on the single-threaded pulse loop
+    // (O(N) per attempt, N^2 across N creations). Planting an unindexed corrupt file after boot
+    // proves the full scan did not run (if it runs, creation fails; timing would not prove it).
     IndexTemporaryDirectory root_directory;
     ASSERT_FALSE(root_directory.path().empty());
     const std::string root = root_directory.path();
@@ -1666,8 +1687,10 @@ TEST_F(AccountIndexTest, CreationStillRefusesAnAddressWhoseRecordBootCouldNotRea
 
 // --- Post-boot unreadable marking ---------------------------------------------------------------
 //
-// Records that become unreadable after boot are marked via note_unreadable_at_runtime() so wizard
-// diagnostics report them without withdrawing lookups or breaking saves.
+// Boot reports every record it cannot read, and nothing walks the tree again afterwards. A record
+// that goes bad later used to go unreported when write_account_file refused it and callers such as
+// clear_account_login_failures passed a null error message and ignored the return. These tests pin
+// runtime unreadable marking and verify it stays report-only.
 
 TEST_F(AccountIndexTest, NotingARecordUnreadableAtRuntimeChangesNoLookup)
 {
@@ -1709,8 +1732,10 @@ TEST_F(AccountIndexTest, MarkingTheSameRecordTwiceReportsNewsOnlyOnce)
     const account::AccountData account = make_account("player@example.com", "player", {});
     account_index::upsert(account, "accounts/P-T/player@example.com/account.json");
 
-    // write_account_file runs on EVERY successful login, so a record that stays broken reaches the
-    // call site again and again. Only the first arrival may log, or one bad file fills the syslog.
+    // write_account_file runs on repeated account writes (e.g., login-failure updates, saves,
+    // and clear_account_login_failures when a failure notice is shown and counters are
+    // non-zero), so a broken record hits this call site repeatedly. Only the first arrival may
+    // log, or one bad file fills the syslog.
     EXPECT_TRUE(account_index::note_unreadable_at_runtime("player@example.com", "first"));
     EXPECT_FALSE(account_index::note_unreadable_at_runtime("player@example.com", "second"));
     EXPECT_EQ(account_index::unreadable_at_runtime_count(), 1u);
@@ -1753,8 +1778,11 @@ TEST_F(AccountIndexTest, ARepairedRecordClearsTheRuntimeMarkWithoutAReboot)
 
 TEST_F(AccountIndexTest, ARecordThatGoesBadAfterBootIsMarkedWhenTheWriteChokepointHitsIt)
 {
-    // End-to-end check: when a record that was healthy at boot becomes unparseable later,
-    // write_account_file marks it unreadable at runtime so diagnostics surface the failure.
+    // End-to-end check for the runtime gap: boot reports unreadable records, then nothing walks
+    // the tree again. When a record goes bad later, write_account_file refuses it, and callers
+    // such as clear_account_login_failures pass a null error pointer and ignore the return --
+    // without note_unreadable_at_runtime(), the failure reached no log, mudlog, or wizard
+    // command.
     IndexTemporaryDirectory root_directory;
     ASSERT_FALSE(root_directory.path().empty());
     const std::string root = root_directory.path();
@@ -1952,8 +1980,10 @@ TEST(AccountIndexUpsert, WithdrawsAStrandedAccountNameOnceTheDisputeSettles)
 
 TEST_F(AccountIndexTest, ADisputedEmailAddressIsTakenAndRefusesAccountCreation)
 {
-    // A contested email (claimed by two records) is already taken; account creation must refuse
-    // it rather than treating the contested-lookup failure as a free address.
+    // find_path_by_email refuses a contested address, and the creation guard previously treated
+    // that refusal as a free address; find_account_by_email_internal also refused and its
+    // caller tested only whether one was found, allowing creation to write a third record over
+    // an address two records were already disputing.
     IndexTemporaryDirectory root_directory;
     ASSERT_FALSE(root_directory.path().empty());
     const std::string root = root_directory.path();
@@ -1985,8 +2015,10 @@ TEST_F(AccountIndexTest, ADisputedEmailAddressIsTakenAndRefusesAccountCreation)
 
 TEST_F(AccountIndexTest, ARepairedRecordStopsBeingReportedUnreadableOnceItReadsAgain)
 {
-    // A successful read of a previously unreadable record must clear its runtime-unreadable mark
-    // even when no write occurs (e.g., after an operator repairs the file by hand).
+    // A successful read must clear the runtime-unreadable mark even with no write: the write
+    // chokepoint (clear_account_login_failures) runs only when a login-failure notice is shown
+    // and writes only when counters are non-zero, so a hand-repaired record would otherwise
+    // stay reported as UNREADABLE SINCE BOOT until a write or reboot.
     IndexTemporaryDirectory root_directory;
     ASSERT_FALSE(root_directory.path().empty());
     const std::string root = root_directory.path();
@@ -2084,8 +2116,10 @@ TEST_F(AccountIndexTest, ABlockedAccountsLoginStillClearsTheUnreadableMarkOfARec
 
 TEST_F(AccountIndexTest, RegisteringDoesNotDeleteALegacyFlatRecordItCannotRead)
 {
-    // An unreadable legacy flat file (bob.json) is quarantined by path rather than email;
-    // registering bob@example.com must refuse instead of deleting that legacy file during write.
+    // An unparseable legacy flat record (bob.json) is quarantined by path (it discloses no
+    // email), so email-keyed is_quarantined("bob@example.com") misses. write_account_file then
+    // derives account name "bob" and legacy_flat_path = bob.json, and previously std::remove()d
+    // a real player's account file during someone else's registration.
     IndexTemporaryDirectory root_directory;
     ASSERT_FALSE(root_directory.path().empty());
     const std::string root = root_directory.path();
@@ -2114,8 +2148,10 @@ TEST_F(AccountIndexTest, RegisteringDoesNotDeleteALegacyFlatRecordItCannotRead)
 
 TEST_F(AccountIndexTest, RegisteringDoesNotOverwriteARecordThatAppearedAfterBoot)
 {
-    // A record restored on disk after boot is absent from the index, so registration must still
-    // check disk before writing and refuse to overwrite it.
+    // The index is built once at boot, so a record restored from backup while up is invisible
+    // to it. Index lookups and creation guards miss, and because the derived account name
+    // matches the restored record's own, write_account_file's name-equality check did not fire
+    // and rename() overwrote it unless disk is checked first.
     IndexTemporaryDirectory root_directory;
     ASSERT_FALSE(root_directory.path().empty());
     const std::string root = root_directory.path();
@@ -2151,9 +2187,11 @@ TEST_F(AccountIndexTest, RegisteringDoesNotOverwriteARecordThatAppearedAfterBoot
 
 TEST_F(AccountIndexTest, AnUnreadableBucketRefusesOnlyTheAddressesThatWouldLiveInIt)
 {
-    // Even after an unreadable bucket disables the index for lookups, its bucket quarantine entry
-    // must still scope creation refusals to addresses in that bucket rather than blocking all
-    // registrations server-wide.
+    // The escape hatch in account_storage_contains_unreadable_records was &&-gated on the index
+    // being authoritative, but an unreadable bucket is the exact condition that made
+    // build_account_native_player_index clear and disable the index -- leaving the hatch dead
+    // when needed and refusing every registration server-wide with a raw errno string instead
+    // of scoping refusals to addresses in the quarantined bucket.
     IndexTemporaryDirectory root_directory;
     ASSERT_FALSE(root_directory.path().empty());
     const std::string root = root_directory.path();

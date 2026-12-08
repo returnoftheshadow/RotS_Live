@@ -355,8 +355,10 @@ int perform_move_mount(struct char_data* ch, int dir)
         return MOUNT_MOVE_CALLED_OFF;
     }
 
-    // Bug: loop advances num2 using ch->mount_data.next_rider_number (the mount's, 0) instead of
-    // tmpch->mount_data.next_rider_number, causing 3+ rider moves to fail char_exists(0) and abort.
+    // Bug: the step reads ch->mount_data.next_rider_number (the mount's own field, normally 0)
+    // instead of tmpch's, so from the third rider on the loop tests slot 0, not the rider: the
+    // move aborts and unseats everyone when slot 0 is free, and skips the rider check when
+    // slot 0 is in use.
     for (tmpch = ch->mount_data.rider->mount_data.next_rider,
         num2 = ch->mount_data.rider->mount_data.next_rider_number;
          char_exists(num2) && tmpch;
@@ -377,7 +379,9 @@ int perform_move_mount(struct char_data* ch, int dir)
             stop_riding_all(ch);
             return MOUNT_MOVE_CALLED_OFF;
         }
-        // Bug: sends exhaustion and checks GET_HIT/EVIL_RACE on ch (mount) instead of tmpch.
+        // Bug: sends "You are too exhausted!" to ch (the mount) instead of tmpch, the rider who
+        // ran out of moves. The bloodied and power-of-Arda checks below test the mount; the
+        // rider's own were already applied in check_simple_move().
         if (tmp) {
             if (tmp == 3)
                 send_to_char("You are too exhausted!\n\r", ch);

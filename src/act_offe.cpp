@@ -451,7 +451,8 @@ ACMD(do_flee)
                 do_move(ch, dirs[attempt], 0, attempt + 1, SCMD_FLEE);
                 return;
             }
-            // Bug: exits the 6-attempt loop on the first passable exit even when die != 0.
+            // A failed attempt ends the flee (one attempt per command); falling through to the
+            // PANIC block repeats "$n panics, and attempts to flee!" (the double message above).
             break;
         }
     }
@@ -856,7 +857,9 @@ ACMD(do_rescue)
     const bool wants_followers = !wants_leader && is_abbrev(arg, "followers");
 
     // Keyword precedence for typed/ordered rescues (cmd == CMD_RESCUE; mob bodyguards pass cmd 0):
-    // - 'leader'/'master' and 'followers' beat matching enemy names (e.g. "orc leader").
+    // - When the leader (or a charmed follower) is in the room, seen or not, 'leader'/'master'
+    //   (or 'followers') beats matching enemy names (e.g. "orc leader"); otherwise the word falls
+    //   back to a name lookup.
     // - If the leader or a charmed follower is in the room but unseen, report "not here" rather
     //   than falling back to a room character name.
     victim = nullptr;
@@ -1298,8 +1301,9 @@ ACMD(do_rend)
 
     char_data* victim = is_rend_targ_valid(ch, wtl);
 
-    // Bug: victim == NULL is checked only after is_target_valid() (which returns true for null)
-    // and the sanctuary-stripping block below, so sanctuary can be stripped when victim == NULL.
+    // Bug (latent): the victim == NULL return comes after is_target_valid() (true for null) and
+    // the sanctuary block below. Today that block never runs (see the AFF_SANCTUARY note below);
+    // if the sanctuary check matched, sanctuary would be stripped even on "Rend who?".
     game_rules::big_brother& bb_instance = game_rules::big_brother::instance();
     if (!bb_instance.is_target_valid(ch, victim)) {
         send_to_char("You feel the Gods looking down upon you, and protecting your target.\r\n",
@@ -1307,7 +1311,8 @@ ACMD(do_rend)
         return;
     }
 
-    // Bug: passes bitvector AFF_SANCTUARY (128) as a spell ID to is_affected_by_spell().
+    // Bug: passes bitvector AFF_SANCTUARY (128) as a spell ID to is_affected_by_spell() (128 is
+    // SKILL_WINDBLAST, which never sets an affect, so this never matches and sanctuary stays).
     if (utils::is_affected_by_spell(*ch, AFF_SANCTUARY)) {
         appear(ch);
         send_to_char("You cast off your santuary!\r\n", ch);
@@ -1396,8 +1401,9 @@ ACMD(do_bite)
 
     char_data* victim = is_bite_targ_valid(ch, wtl);
 
-    // Bug: victim == NULL is checked only after is_target_valid() (which returns true for null)
-    // and the sanctuary-stripping block below, so sanctuary can be stripped when victim == NULL.
+    // Bug (latent): the victim == NULL return comes after is_target_valid() (true for null) and
+    // the sanctuary block below. Today that block never runs (see the AFF_SANCTUARY note below);
+    // if the sanctuary check matched, sanctuary would be stripped even on "Bite who?".
     game_rules::big_brother& bb_instance = game_rules::big_brother::instance();
     if (!bb_instance.is_target_valid(ch, victim)) {
         send_to_char("You feel the Gods looking down upon you, and protecting your target.\r\n",
@@ -1405,7 +1411,8 @@ ACMD(do_bite)
         return;
     }
 
-    // Bug: passes bitvector AFF_SANCTUARY (128) as a spell ID to is_affected_by_spell().
+    // Bug: passes bitvector AFF_SANCTUARY (128) as a spell ID to is_affected_by_spell() (128 is
+    // SKILL_WINDBLAST, which never sets an affect, so this never matches and sanctuary stays).
     if (utils::is_affected_by_spell(*ch, AFF_SANCTUARY)) {
         appear(ch);
         send_to_char("You cast off your santuary!\r\n", ch);
@@ -1557,7 +1564,8 @@ ACMD(do_maul)
         return;
     }
 
-    // Bug: passes bitvector AFF_SANCTUARY (128) as a spell ID to is_affected_by_spell().
+    // Bug: passes bitvector AFF_SANCTUARY (128) as a spell ID to is_affected_by_spell() (128 is
+    // SKILL_WINDBLAST, which never sets an affect, so this never matches and sanctuary stays).
     if (utils::is_affected_by_spell(*ch, AFF_SANCTUARY)) {
         appear(ch);
         send_to_char("You cast off your santuary!\r\n", ch);

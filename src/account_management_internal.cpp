@@ -446,7 +446,10 @@ namespace {
         if (!write_account_character_file(root_directory, account_name, stored_character, error_message))
             return false;
 
-        // Return converted_source so the caller runs verification and rollback cleanup on failure.
+        // Hand converted_source back for the caller to verify. Do not verify (or do anything that
+        // can fail) after the write here: this step's failure path runs no rollback (see
+        // migrate_legacy_character_files_internal), so a post-write failure would leave the JSON
+        // behind.
         if (converted_source != nullptr)
             *converted_source = stored_character;
         return true;
@@ -604,7 +607,8 @@ namespace {
 
     // --- Conversion loss guard ---
     // Reads back each converted JSON file before retiring legacy originals to catch field loss.
-    // Exempted char_file_u fields (not round-tripped by design):
+    // Exempted char_file_u fields (not round-tripped by design; keep this list short and
+    // document why each entry is exempted, since exempted fields are never verified again):
     // - player_index: recomputed from player_table on load.
     // - pwd, bad_pws, host: account layer owns auth/login notices; host is not serialized.
     // - prof: NPC-only field not maintained for player characters.
@@ -650,7 +654,8 @@ namespace {
         comparable->profs.prof_level[PROF_GENERAL] = source.profs.prof_level[PROF_GENERAL];
         comparable->profs.prof_exp[PROF_GENERAL] = source.profs.prof_exp[PROF_GENERAL];
 
-        // Unnamed act/pref bits (not in kPlayerFlags/kPreferenceFlags) are dropped by JSON.
+        // Unnamed act/pref bits (not in kPlayerFlags/kPreferenceFlags) are dropped by JSON. A new
+        // PLR_/PRF_ flag must be added to those tables, or its loss is silently accepted here.
         const long unnamed_act = ~character_json::serializable_player_flag_mask();
         const long unnamed_pref = ~character_json::serializable_preference_flag_mask();
         comparable->specials2.act = (comparable->specials2.act & ~unnamed_act) | (source.specials2.act & unnamed_act);
@@ -849,8 +854,10 @@ namespace {
         if (!hydrate_account_native_character_file_from_migration(root_directory, account_name, character_name, snapshot_data, error_message, &converted_source))
             return false;
 
-        // Roll back account-native outputs only while legacy originals remain intact; after
-        // retirement, the account-native files are the only copy of the character.
+        // Every abandonment below goes through here rather than calling cleanup directly: rollback
+        // only deletes account-native outputs while legacy originals remain intact (after
+        // retirement they are the only copy). On refusal before retirement, legacy files stay
+        // intact and admin_link_and_migrate_character never reaches add_character_to_account.
         const auto roll_back_account_native_outputs = [&]() {
             if (legacy_originals_are_intact(snapshot_data, player_file_path, object_file_path, exploits_file_path)) {
                 cleanup_account_native_migration_outputs(root_directory, account_name, character_name);

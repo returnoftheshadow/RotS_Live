@@ -14,7 +14,7 @@
 #include "platdef.h" /* For byte typedefs */
 #include <stdio.h> /* FILE, for write_board_message_html */
 
-// Maximum number of standard boards in board_info[].
+// Exact number of standard boards in board_info[].
 inline constexpr int NUM_OF_BOARDS = 24;
 // #define NUM_OF_BOARDS      (board_info_type::num_of_boards)
 // Per-board message capacity limits.
@@ -33,7 +33,9 @@ inline constexpr int INDEX_SIZE = (((NUM_OF_BOARDS - 2) * MAX_BOARD_MESSAGES) + 
 
 // Metadata for a single post stored on a board or mail board.
 struct board_msginfo {
-    int slot_num; // Index in the shared msg_storage[] pool, or -1 if unset.
+    // Index in the shared msg_storage[] pool; 0 in never-used (zero-filled) entries, -1 after
+    // reset_board() or a failed find_slot().
+    int slot_num;
     int msg_num; // Monotonic post number (or recipient player idnum on mail_info_type).
     char* heading; // Heap-allocated formatted heading string (owned by the board).
     int level; // Level of the posting character.
@@ -44,7 +46,7 @@ struct board_msginfo {
 
 // Runtime state and operations for a bulletin board object and its backing file.
 struct board_info_type {
-    static byte num_of_boards; // Total board instances created so far.
+    static byte num_of_boards; // Board constructor count (off by 1: mail_info_type bumps twice).
     byte lnum; // Local board index (0..N), used to index ch->specials.board_point[].
     long vnum; // Object virtual number of this board (0 for virtual boards like mail).
     int read_lvl; // Minimum character level required to list or read posts.
@@ -116,7 +118,8 @@ struct board_info_type {
     board_info_type(int objnum, int l_read, int l_write, int l_rem,
         int max_msg, const char* file, const char* titlename);
 
-    // Creates an empty single-slot placeholder board without loading from disk.
+    // Default constructor, used only implicitly as mail_info_type's base (which leaks this
+    // 1-slot msg_index and increments num_of_boards a second time).
     board_info_type();
 };
 

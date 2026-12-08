@@ -50,7 +50,8 @@ double number_d(double from, double to);
 struct time_info_data mud_time_passed(time_t, time_t);
 // Formats target's name as seen by observer in a static buffer (starred enemy race if opposing
 // side, "someone" if unseen unless force_visible is non-zero).
-// Bug: CAP(name) uppercases the leading ANSI escape byte instead of the race text for enemies.
+// Bug: for starred enemy names CAP(name) has no effect: the buffer starts with the COLOR_ENMY
+// escape (colour on) or the '*' of pc_star_types, so the race text stays lowercase.
 char* PERS(struct char_data*, struct char_data*, int, int);
 // Marks ch PLR_RETIRED, stamps specials2.retiredon, and logs a retirement exploit record.
 void retire(struct char_data*);
@@ -58,9 +59,10 @@ void retire(struct char_data*);
 void unretire(struct char_data*);
 // Returns the currently CON_PLYNG character matching player idnum, or NULL if offline.
 struct char_data* find_playing_char(int);
-// Performs sneak-exit checks and hides/reveals ch when leaving a room (ranger.cpp).
+// After a successful sneak out, tells ch it left unnoticed if anyone visible is in the room.
 void snuck_out(struct char_data*);
-// Performs sneak-entry checks and sets HIDING_SNUCK_IN when entering a room (ranger.cpp).
+// After a successful sneak in: sets a partial hide value, AFF_HIDE and HIDING_SNUCK_IN, tells
+// ch if anyone visible is in the room, and adds the sneak wait.
 void snuck_in(struct char_data*);
 // Computes ch's hide proficiency score (ranger.cpp).
 int hide_prof(const struct char_data*);
@@ -68,8 +70,9 @@ int hide_prof(const struct char_data*);
 int hide_roll(int prof, bool well);
 // Computes seeker's hide-spotting score (ranger.cpp).
 int see_hiding(const struct char_data*);
-// Maps an 8-bit Latin-1 accented byte to 7-bit ASCII (or 0 if unsupported).
-// Bug: checks c < 128, which is always true for signed char, and returns 255 on fallback.
+// Maps a Latin-1 accented byte (192-252) to 7-bit ASCII; bytes below 128 are returned unchanged.
+// Bug: other bytes >= 128 (e.g. 0xA0, 0xFD-0xFF) return 255 rather than 0. Relies on
+// -funsigned-char: with signed char, c < 128 would always be true.
 char unaccent(char);
 // Allocates a CREATE-managed copy of source (rounded to 256-byte blocks), or NULL if null.
 char* str_dup(const char* source);
@@ -114,13 +117,14 @@ void remove_pattern(const char* str, char* result, const char* patern);
 void sprintbit_resistances(const char_data* ch, long vektor, char* names[], char* result,
     int default_percent, int use_affect_magnitudes);
 // Computes ch's effective offensive bonus (OB).
-// Bug: leaves tactics uninitialized in the default stance branch before multiplying by it.
+// Bug: the switch's default: case (unrecognised tactics value) leaves tactics uninitialized
+// before it is multiplied in.
 int get_real_OB(struct char_data* ch);
 // Computes ch's effective dodge score.
 int get_real_dodge(const struct char_data* ch);
 // Computes ch's effective parry score.
 int get_real_parry(struct char_data* ch);
-// Returns non-zero if ch is currently wearing obj in any equipment slot.
+// Declared only: no definition or callers in src/.
 int CHAR_WEARS_OBJ(struct char_data* ch, struct obj_data* obj);
 // Returns ch's configured color index for color category col (color.cpp).
 char get_colornum(const char_data* ch, int col);
@@ -137,7 +141,8 @@ void string_add_finish(struct descriptor_data*);
  * object or character holding them; the writer is told.  Only the text editor is stopped: callers
  * clear any shape-editor flags, such as SHAPE_SIMPLE_ACTIVE, themselves. */
 void stop_editing_text(std::initializer_list<char**> fields);
-// Appends one input line (or handles editor commands like '@'/'~') in d's active text editor.
+// Handles one input line in d's text editor: a %- or ~-prefixed command (%e, %q, %d, ...) or
+// text inserted at the cursor.
 void string_add(struct descriptor_data*, char*);
 // Applies a flag/value edit string ("pN"/"mN", absolute number, or "+N"/"-N") to *value;
 // if stopped is non-null, sets *stopped to the first invalid token.
@@ -165,7 +170,7 @@ void free_function(void* pnt);
 /* `text`, which CREATE allocated, as a value; frees it as RELEASE does. Null gives an empty string. */
 std::string take_allocated_string(char* text);
 
-// Returns total accumulated PK fame for ch.
+// Declared only: no definition or callers in src/.
 int get_total_fame(char_data* ch);
 
 // Returns the confuse penalty (duration * 2 - 10) from ch's SPELL_CONFUSE affect, or 0.
@@ -633,11 +638,12 @@ extern struct race_bodypart_data bodyparts[MAX_BODYTYPES];
 //   otherwise, or if completing it starts another delay, refuses with a double-delay message
 //   (returning any TARGET_TEXT block to the text pool).
 // - Returns false only if completing the prior delay freed character (do not touch character
-//   afterward); true otherwise.
+//   afterward, nor anything it owns); true otherwise, whether or not the new delay started.
 [[nodiscard]] bool start_wait_state_full(struct char_data* character, int cycle, int command,
     int subcommand, int priority, int flag, int target_number, void* argument, long new_flag,
     int target_type);
-// Shorthand for start_wait_state_full() with zeroed target/flag arguments.
+// Like start_wait_state_full() with no target, but leaves delay.flg, targ1.ptr, and
+// targ1.ch_num unchanged (and logs double-delay differently).
 [[nodiscard]] bool start_wait_state_brief(struct char_data* character, int cycle, int command,
     int subcommand, int priority, long new_flag);
 
@@ -752,8 +758,8 @@ int CAN_SEE_OBJ(const char_data* sub, const obj_data* obj);
 // Pops a universal_list node from *pool (or allocates one) and prepends it to *list.
 universal_list* pool_to_list(universal_list** list, universal_list** pool);
 // Unlinks body from *list and frees it (does not return it to *head).
-// Bug: dereferences (*list)->next when *list == nullptr, frees body even if not found in *list,
-// and increments universal_list_counter on free.
+// Bug: dereferences (*list)->next when *list == nullptr and frees body even if not found in
+// *list.
 void from_list_to_pool(universal_list** list, universal_list** head,
     universal_list* body);
 
@@ -820,7 +826,7 @@ const struct attack_hit_type& get_hit_text(int w_type);
 
 // Adds character to group_leader's group (creating the group if needed).
 void add_character_to_group(struct char_data* character, struct char_data* group_leader);
-// Removes character from group_leader's group (disbanding if empty).
+// Removes character from group_leader's group (disbanding when only the leader remains).
 void remove_character_from_group(struct char_data* character, struct char_data* group_leader);
 
 // C-string comparison and search helpers (defined in char_utils.cpp).
