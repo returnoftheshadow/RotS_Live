@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <bitset>
+#include <cassert>
 #include <charconv>
 #include <cstdarg>
 #include <cstddef>
@@ -68,10 +69,10 @@ static_assert(MSDP_VAR - 1 < MSDP_PAIR_PARTS && MSDP_VAL - 1 < MSDP_PAIR_PARTS,
 // 2. Returns whether every byte was written; a descriptor without a socket counts as written.
 static bool send_to_client(const descriptor_t* descriptor, std::string_view bytes)
 {
-    if (descriptor != nullptr) {
-        if (descriptor->pProtocol->write_oob > 0) {
-            descriptor->pProtocol->write_oob = 2;
-        }
+    assert(descriptor != nullptr);
+    assert(descriptor->pProtocol != nullptr);
+    if (descriptor->pProtocol->write_oob > 0) {
+        descriptor->pProtocol->write_oob = 2;
     }
     return write_to_descriptor(descriptor->descriptor, bytes.data(), bytes.size()) == 0;
 }
@@ -298,6 +299,7 @@ static_assert(all_variable_names_length() <= MAX_OUTPUT_BUFFER,
 // and returns the list's new length. Writes no NUL.
 static std::size_t append_list_name(char* out_list, std::size_t list_length, std::string_view name)
 {
+    assert(out_list != nullptr);
     if (list_length != 0) {
         out_list[list_length] = ' ';
         ++list_length;
@@ -862,6 +864,7 @@ static void flush_detected_variables(const descriptor_t* descriptor)
 // Records that the client supports XTerm 256 colours.
 static void enable_xterm_256(protocol_t* protocol)
 {
+    assert(protocol != nullptr);
     protocol->variables.set_number(eMSDP_XTERM_256_COLORS, 1);
     protocol->xterm_256_support = eYES;
 }
@@ -871,6 +874,9 @@ static void enable_xterm_256(protocol_t* protocol)
 static void apply_minimum_256_colour_version(
     protocol_t* protocol, const char* version, const char* first_version)
 {
+    assert(protocol != nullptr);
+    assert(version != nullptr);
+    assert(first_version != nullptr);
     if (std::strcmp(version, first_version) >= 0) {
         enable_xterm_256(protocol);
     } else {
@@ -883,6 +889,7 @@ static void apply_minimum_256_colour_version(
 static void apply_mxp_version_reply(
     const descriptor_t* descriptor, protocol_t* protocol, const char* tag_text)
 {
+    assert(protocol != nullptr);
     char* tag_value = find_mxp_tag_value("CLIENT=", tag_text);
     if (tag_value != nullptr) {
         // Replace any earlier client name: an MXP <VERSION> reply is harder to fake.
@@ -1007,6 +1014,7 @@ static input_step read_input_byte(input_scan& scan)
 // gathered text to out_text.
 static void finish_input_scan(const input_scan& scan, char* out_text)
 {
+    assert(out_text != nullptr);
     scan.subnegotiation[scan.subnegotiation_length] = '\0';
     scan.command_text[scan.command_length] = '\0';
     if (scan.protocol->in_subnegotiation) {
@@ -1225,6 +1233,7 @@ static void append_output(output_scan& scan, std::string_view text)
 // logs it.
 static void report_code_bug(const char* format, ...)
 {
+    assert(format != nullptr);
     constexpr std::size_t bug_text_size = 256;
     char bug_text[bug_text_size];
     std::va_list arguments;
@@ -1243,6 +1252,7 @@ static_assert(RGB_COLOUR_CODE_LENGTH > 1 && MAX_BRACKET_TEXT_LENGTH > 0,
 static bracket_text read_bracket_text(
     output_scan& scan, char* out_text, std::size_t capacity, bracket_overflow overflow)
 {
+    assert(out_text != nullptr);
     // stop looks no further than one character past what fits.
     std::size_t length_limit = std::string_view::npos;
     if (overflow == bracket_overflow::stop) {
@@ -1493,6 +1503,7 @@ static std::string_view finish_output(output_scan& scan)
 static std::string_view apply_output_codes(
     const descriptor_t* descriptor, protocol_t* protocol, std::string_view text)
 {
+    assert(protocol != nullptr);
     static char result[MAX_OUTPUT_BUFFER + 1];
 
     output_scan scan { };
@@ -1557,6 +1568,7 @@ enum class send_outcome {
 // hold a stand-in or loaded character that is not playing, whose values are placeholders.
 static bool is_in_game(const descriptor_t* descriptor)
 {
+    assert(descriptor != nullptr);
     return descriptor->character != nullptr && descriptor->connected == CON_PLYNG;
 }
 
@@ -1564,6 +1576,7 @@ static bool is_in_game(const descriptor_t* descriptor)
 // reported or not.
 static bool sends_every_variable(const descriptor_t* descriptor)
 {
+    assert(descriptor != nullptr);
     if (!is_in_game(descriptor)) {
         return false;
     }
@@ -1637,6 +1650,7 @@ static send_outcome send_variable(const descriptor_t* descriptor, variable_t var
 static bool send_dirty_variable(
     const descriptor_t* descriptor, protocol_t* protocol, variable_t variable)
 {
+    assert(protocol != nullptr);
     const send_outcome outcome = send_variable(descriptor, variable);
     // A value too long to send is logged once, then waits clean for a change that marks it dirty.
     if (outcome == send_outcome::sent || outcome == send_outcome::too_long) {
@@ -1652,6 +1666,7 @@ static bool send_dirty_variable(
 // the character is in the game in 'always' mode.
 static bool is_due(const protocol_t* protocol, variable_t variable, bool sends_unreported)
 {
+    assert(protocol != nullptr);
     if (!protocol->variables.is_dirty(variable)) {
         return false;
     }
@@ -1666,6 +1681,8 @@ static bool is_due(const protocol_t* protocol, variable_t variable, bool sends_u
 // sent again. A client with neither MSDP nor ATCP is served nothing, so the served mode is kept.
 static bool serve_current_mode(const descriptor_t* descriptor, protocol_t* protocol)
 {
+    assert(descriptor != nullptr);
+    assert(protocol != nullptr);
     if (!protocol->msdp_enabled && !protocol->atcp_enabled) {
         return false;
     }
@@ -1992,6 +2009,7 @@ static std::size_t msdp_sanitized_length(std::string_view value)
 // terminating NUL.
 static char* msdp_write_sanitized(std::string_view value, char* out_text)
 {
+    assert(out_text != nullptr);
     while (!value.empty()) {
         const std::string_view run = take_allowed_run(value);
         out_text = std::copy(run.begin(), run.end(), out_text);
@@ -2262,6 +2280,8 @@ std::string_view UnicodeGet(int code_point)
 
 void UnicodeAdd(char** out_cursor, int code_point)
 {
+    assert(out_cursor != nullptr);
+    assert(*out_cursor != nullptr);
     if (code_point < 0x80) {
         *(*out_cursor)++ = static_cast<char>(code_point);
     } else if (code_point < 0x800) {
@@ -2283,6 +2303,8 @@ void UnicodeAdd(char** out_cursor, int code_point)
 // offers the other options.
 static void negotiate(const descriptor_t* descriptor)
 {
+    assert(descriptor != nullptr);
+    assert(descriptor->pProtocol != nullptr);
     protocol_t* protocol = descriptor->pProtocol;
 
     if (protocol->negotiated) {
@@ -2390,6 +2412,8 @@ static option_answer answer_plain_option(const descriptor_t* descriptor, char co
 // for renegotiation, which a NAWS answer cancels.
 static void start_negotiation_once(const descriptor_t* descriptor)
 {
+    assert(descriptor != nullptr);
+    assert(descriptor->pProtocol != nullptr);
     protocol_t* protocol = descriptor->pProtocol;
     if (!protocol->negotiated) {
         protocol->negotiated = true;
@@ -2401,6 +2425,8 @@ static void start_negotiation_once(const descriptor_t* descriptor)
 // Answers command for TTYPE, which the client performs.
 static void answer_ttype(const descriptor_t* descriptor, char command, char option)
 {
+    assert(descriptor != nullptr);
+    assert(descriptor->pProtocol != nullptr);
     protocol_t* protocol = descriptor->pProtocol;
     const option_answer answer = answer_option(descriptor, command, option, option_side::client,
         eNEGOTIATED_TTYPE, protocol->ttype_enabled);
@@ -2417,6 +2443,8 @@ static void answer_ttype(const descriptor_t* descriptor, char command, char opti
 // Answers command for NAWS, which the client performs.
 static void answer_naws(const descriptor_t* descriptor, char command, char option)
 {
+    assert(descriptor != nullptr);
+    assert(descriptor->pProtocol != nullptr);
     protocol_t* protocol = descriptor->pProtocol;
     const option_answer answer = answer_plain_option(descriptor, command, option,
         option_side::client, eNEGOTIATED_NAWS, protocol->naws_enabled);
@@ -2430,6 +2458,8 @@ static void answer_naws(const descriptor_t* descriptor, char command, char optio
 // accept.
 static void answer_charset(const descriptor_t* descriptor, char command, char option)
 {
+    assert(descriptor != nullptr);
+    assert(descriptor->pProtocol != nullptr);
     protocol_t* protocol = descriptor->pProtocol;
     const option_answer answer = answer_option(descriptor, command, option, option_side::client,
         eNEGOTIATED_CHARSET, protocol->charset_enabled);
@@ -2449,6 +2479,7 @@ static void answer_charset(const descriptor_t* descriptor, char command, char op
 // update sends the reported values again.
 static void note_msdp_carrier_change(protocol_t* protocol, bool turned_on)
 {
+    assert(protocol != nullptr);
     if (protocol->served_mode.has_value()) {
         protocol->served_mode = msdp_mode::off;
     }
@@ -2462,6 +2493,8 @@ static void note_msdp_carrier_change(protocol_t* protocol, bool turned_on)
 // survive a DONT, and values that changed while MSDP was off are still dirty.
 static void answer_msdp(const descriptor_t* descriptor, char command, char option)
 {
+    assert(descriptor != nullptr);
+    assert(descriptor->pProtocol != nullptr);
     protocol_t* protocol = descriptor->pProtocol;
     const bool was_enabled = protocol->msdp_enabled;
     answer_plain_option(descriptor, command, option, option_side::server, eNEGOTIATED_MSDP,
@@ -2475,6 +2508,8 @@ static void answer_msdp(const descriptor_t* descriptor, char command, char optio
 // accept.
 static void answer_mssp(const descriptor_t* descriptor, char command, char option)
 {
+    assert(descriptor != nullptr);
+    assert(descriptor->pProtocol != nullptr);
     protocol_t* protocol = descriptor->pProtocol;
     const option_answer answer = answer_option(descriptor, command, option, option_side::server,
         eNEGOTIATED_MSSP, protocol->mssp_enabled);
@@ -2489,6 +2524,8 @@ static void answer_mssp(const descriptor_t* descriptor, char command, char optio
 // variables only while MSDP is off, which each send and read checks.
 static void answer_atcp(const descriptor_t* descriptor, char command, char option)
 {
+    assert(descriptor != nullptr);
+    assert(descriptor->pProtocol != nullptr);
     protocol_t* protocol = descriptor->pProtocol;
     const bool was_enabled = protocol->atcp_enabled;
     answer_plain_option(descriptor, command, option, option_side::client, eNEGOTIATED_ATCP,
@@ -2502,6 +2539,8 @@ static void answer_atcp(const descriptor_t* descriptor, char command, char optio
 // renegotiation wants it.
 static void start_mxp(const descriptor_t* descriptor)
 {
+    assert(descriptor != nullptr);
+    assert(descriptor->pProtocol != nullptr);
     protocol_t* protocol = descriptor->pProtocol;
     static constexpr char mxp_enable[]
         = { TELNET_IAC, TELNET_SB, TELOPT_MXP, TELNET_IAC, TELNET_SE, '\0' };
@@ -2522,6 +2561,8 @@ static void start_mxp(const descriptor_t* descriptor)
 // (eNEGOTIATED_MXP) and DO its WILL MXP (eNEGOTIATED_MXP2). Nothing is refused.
 static void answer_mxp(const descriptor_t* descriptor, char command)
 {
+    assert(descriptor != nullptr);
+    assert(descriptor->pProtocol != nullptr);
     protocol_t* protocol = descriptor->pProtocol;
 
     if (command == TELNET_WILL || command == TELNET_DO) {
@@ -2566,6 +2607,8 @@ static void refuse_unknown_option(const descriptor_t* descriptor, char command, 
 // or DO for an unknown option.
 static void perform_handshake(const descriptor_t* descriptor, char command, char option)
 {
+    assert(descriptor != nullptr);
+    assert(descriptor->pProtocol != nullptr);
     protocol_t* protocol = descriptor->pProtocol;
 
     switch (option) {
@@ -2625,6 +2668,7 @@ constexpr int MAX_CLIENT_NAME_LENGTH = 64;
 // skipped.
 static int read_ttype_name(const char* data, char (&out_name)[MAX_CLIENT_NAME_LENGTH + 1])
 {
+    assert(data != nullptr);
     int name_length = 0;
     for (int input_position = 1;
         data[input_position] != '\0' && name_length < MAX_CLIENT_NAME_LENGTH; ++input_position) {
@@ -2642,6 +2686,8 @@ static int read_ttype_name(const char* data, char (&out_name)[MAX_CLIENT_NAME_LE
 static bool record_first_client_name(
     protocol_t* protocol, const char* client_name, int name_length)
 {
+    assert(protocol != nullptr);
+    assert(client_name != nullptr);
     if (protocol->variables.text(eMSDP_CLIENT_NAME) != "Unknown") {
         return false;
     }
@@ -2661,6 +2707,9 @@ static bool record_first_client_name(
 static void request_next_ttype(
     const descriptor_t* descriptor, const char* client_name, bool stop_cyclic_ttype)
 {
+    assert(descriptor != nullptr);
+    assert(descriptor->pProtocol != nullptr);
+    assert(client_name != nullptr);
     protocol_t* protocol = descriptor->pProtocol;
     const std::string_view recorded_client_name = protocol->variables.text(eMSDP_CLIENT_NAME);
     const bool has_last_ttype = protocol->last_ttype.has_value();
@@ -2695,6 +2744,8 @@ static void request_next_ttype(
 static void apply_mtts_capabilities(
     protocol_t* protocol, const char* client_name, std::size_t mtts_prefix_length)
 {
+    assert(protocol != nullptr);
+    assert(client_name != nullptr);
     // The MTTS capability bits the server reads.
     constexpr int mtts_ansi = 1;
     constexpr int mtts_utf_8 = 4;
@@ -2718,6 +2769,8 @@ static void apply_mtts_capabilities(
 // whether it had a version. A client_name with no version is left alone.
 static bool split_client_version(protocol_t* protocol, char* client_name, std::size_t name_length)
 {
+    assert(protocol != nullptr);
+    assert(client_name != nullptr);
     constexpr std::size_t separator_length = 1;
     const std::size_t version_start = name_length + separator_length;
     const std::size_t client_length = std::strlen(client_name);
@@ -2735,6 +2788,7 @@ static bool split_client_version(protocol_t* protocol, char* client_name, std::s
 // Whether client_name is a client some of whose versions support XTerm 256 colours.
 static bool sometimes_supports_xterm_256(const char* client_name)
 {
+    assert(client_name != nullptr);
     static constexpr const char* client_names[] = { "CMUD", "ATLANTIS", "KILDCLIENT", "TINYFUGUE" };
     for (const char* candidate : client_names) {
         if (ascii::equals_ignoring_case(client_name, candidate)) {
@@ -2748,6 +2802,8 @@ static bool sometimes_supports_xterm_256(const char* client_name)
 // and version it carries, which may cut client_name to the name.
 static void apply_client_name_capabilities(protocol_t* protocol, char* client_name)
 {
+    assert(protocol != nullptr);
+    assert(client_name != nullptr);
     static constexpr char mtts_prefix[] = "MTTS ";
     static constexpr char mudlet_name[] = "Mudlet";
     static constexpr char decafmud_name[] = "DecafMUD";
@@ -2789,6 +2845,8 @@ static void apply_client_name_capabilities(protocol_t* protocol, char* client_na
 // next one, and records what the name shows the client supports.
 static void answer_ttype_subnegotiation(const descriptor_t* descriptor, const char* data)
 {
+    assert(descriptor != nullptr);
+    assert(descriptor->pProtocol != nullptr);
     protocol_t* protocol = descriptor->pProtocol;
     char client_name[MAX_CLIENT_NAME_LENGTH + 1];
     const int name_length = read_ttype_name(data, client_name);
@@ -2806,6 +2864,8 @@ constexpr int NAWS_REPORT_LENGTH = 4;
 // size as it was.
 static void read_window_size(protocol_t* protocol, const char* data, int size)
 {
+    assert(protocol != nullptr);
+    assert(data != nullptr);
     if (size < NAWS_REPORT_LENGTH) {
         return;
     }
@@ -2824,6 +2884,8 @@ static void read_window_size(protocol_t* protocol, const char* data, int size)
 static void perform_subnegotiation(
     const descriptor_t* descriptor, char option, const char* data, int size)
 {
+    assert(descriptor != nullptr);
+    assert(descriptor->pProtocol != nullptr);
     protocol_t* protocol = descriptor->pProtocol;
 
     switch (option) {
@@ -2877,6 +2939,8 @@ static void send_negotiation_sequence(const descriptor_t* descriptor, char comma
 static bool confirm_negotiation(
     const descriptor_t* descriptor, negotiated_t option, bool will_do, bool send_reply)
 {
+    assert(descriptor != nullptr);
+    assert(descriptor->pProtocol != nullptr);
     bool changed = false;
 
     if (option >= eNEGOTIATED_TTYPE && option < eNEGOTIATED_MAX) {
@@ -3106,6 +3170,8 @@ static variable_t find_variable(std::string_view name)
 static void send_variable_named(const descriptor_t* descriptor, std::string_view variable_name,
     msdp_message_requests& requests)
 {
+    assert(descriptor != nullptr);
+    assert(descriptor->pProtocol != nullptr);
     const variable_t variable = find_variable(variable_name);
     if (variable != eMSDP_NONE) {
         descriptor->pProtocol->client_asked_for_data = true;
@@ -3137,6 +3203,8 @@ static bool names_every_reportable_variable(std::string_view name)
 static void report_variable(
     const descriptor_t* descriptor, variable_t variable, msdp_message_requests& requests)
 {
+    assert(descriptor != nullptr);
+    assert(descriptor->pProtocol != nullptr);
     descriptor->pProtocol->variables.report(variable);
     // A character's value is left to the next update, which refreshes it from the character first.
     if (VARIABLE_NAME_TABLE[variable].needs_no_character) {
@@ -3150,6 +3218,8 @@ static void report_variable(
 static void report_variable_named(const descriptor_t* descriptor, std::string_view variable_name,
     msdp_message_requests& requests)
 {
+    assert(descriptor != nullptr);
+    assert(descriptor->pProtocol != nullptr);
     if (names_every_reportable_variable(variable_name)) {
         descriptor->pProtocol->client_asked_for_data = true;
         for (int variable_index = eMSDP_NONE + 1; variable_index < eMSDP_MAX; ++variable_index) {
@@ -3177,6 +3247,8 @@ constexpr char UNREPORT_IGNORED_NOTICE[]
 // nothing in 'always' mode.
 static void tell_unreport_ignored(const descriptor_t* descriptor)
 {
+    assert(descriptor != nullptr);
+    assert(descriptor->pProtocol != nullptr);
     protocol_t* protocol = descriptor->pProtocol;
     if (!protocol->told_unreport_ignored) {
         protocol->told_unreport_ignored = true;
@@ -3189,6 +3261,8 @@ static void tell_unreport_ignored(const descriptor_t* descriptor)
 // the player is told once per connection; the variable stays unreported for 'standard' mode.
 static void unreport_variable_named(const descriptor_t* descriptor, std::string_view variable_name)
 {
+    assert(descriptor != nullptr);
+    assert(descriptor->pProtocol != nullptr);
     const variable_t variable = find_variable(variable_name);
     if (variable == eMSDP_NONE) {
         return;
@@ -3210,6 +3284,8 @@ static void unreport_variable_named(const descriptor_t* descriptor, std::string_
 // is told once per connection.
 static void reset_reported_variables(const descriptor_t* descriptor, std::string_view list_name)
 {
+    assert(descriptor != nullptr);
+    assert(descriptor->pProtocol != nullptr);
     const bool resets_variables = ascii::equals_ignoring_case(list_name, "REPORTABLE_VARIABLES")
         || ascii::equals_ignoring_case(list_name, "REPORTED_VARIABLES")
         || ascii::equals_ignoring_case(list_name, "VARIABLES");
@@ -3269,6 +3345,8 @@ static msdp_list find_msdp_list(std::string_view list_name)
 static void send_msdp_list(
     const descriptor_t* descriptor, msdp_list list, std::string_view list_name)
 {
+    assert(descriptor != nullptr);
+    assert(descriptor->pProtocol != nullptr);
     const protocol_t* protocol = descriptor->pProtocol;
 
     switch (list) {
@@ -3386,6 +3464,8 @@ static void set_configurable_number(msdp_variables_t& variables, variable_t vari
 static void set_configurable_variable(
     const descriptor_t* descriptor, std::string_view variable_name, std::string_view value)
 {
+    assert(descriptor != nullptr);
+    assert(descriptor->pProtocol != nullptr);
     const variable_t variable = find_variable(variable_name);
     if (variable == eMSDP_NONE || !VARIABLE_NAME_TABLE[variable].configurable) {
         return;
@@ -3404,6 +3484,8 @@ static void set_configurable_variable(
 // MAX_MSDP_COMMANDS_PER_MESSAGE.
 static void log_command_limit_once(const descriptor_t* descriptor)
 {
+    assert(descriptor != nullptr);
+    assert(descriptor->pProtocol != nullptr);
     protocol_t* protocol = descriptor->pProtocol;
     if (protocol->logged_command_limit) {
         return;
@@ -3455,6 +3537,7 @@ static void execute_msdp_pair(const descriptor_t* descriptor, std::string_view n
 // value. Names and values are cut to MAX_MSDP_SIZE characters.
 static void parse_atcp(const descriptor_t* descriptor, const char* data)
 {
+    assert(data != nullptr);
     msdp_message_requests requests;
     char pair_parts[MSDP_PAIR_PARTS][MAX_MSDP_SIZE + 1] = { { '\0' }, { '\0' } };
     char* write_position = nullptr;
@@ -3544,6 +3627,8 @@ static void send_mssp(const descriptor_t* descriptor)
 // when its value runs to the end of text or reaches 60 characters.
 static char* find_mxp_tag_value(const char* tag, const char* text)
 {
+    assert(tag != nullptr);
+    assert(text != nullptr);
     constexpr int value_buffer_size = 64;
     constexpr int max_value_length = 60;
     static char tag_value[value_buffer_size];
