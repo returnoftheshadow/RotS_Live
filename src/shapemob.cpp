@@ -69,6 +69,7 @@ static void shape_range_text(int start, int end, char* out)
         sprintf(out, "%d-%d", start, end);
 }
 
+// Sends the /52 list-range prompt showing the current [start..end] filter.
 void shape_range_prompt(const struct char_data* ch, int start, int end)
 {
     char range[40], line[120];
@@ -131,6 +132,7 @@ void shape_range_set(const struct char_data* ch, const char* arg, int* start, in
     send_to_char(line, ch);
 }
 
+// Returns true if `number` falls within the inclusive [start, end] filter (<= 0 means unbounded).
 bool shape_range_includes(int start, int end, int number)
 {
     return (start <= 0 || number >= start) && (end <= 0 || number <= end);
@@ -158,12 +160,14 @@ static std::string section_trim(const std::string& s)
     return s.substr(first, s.find_last_not_of(" \t\r\n") - first + 1);
 }
 
+// Extracts and trims the title portion before the first '|' in a section row string.
 std::string shape_section_title(const char* text)
 {
     std::string s = text ? text : "";
     return section_trim(s.substr(0, s.find('|')));
 }
 
+// Extracts and trims the comment portion after the first '|' in a section row string, or "".
 std::string shape_section_comment(const char* text)
 {
     std::string s = text ? text : "";
@@ -373,6 +377,8 @@ int proto_chain[51] = {
     0, 0, 0, 0, 0, 0, 0, 0, 23, 1, 48
 };
 
+// Recomputes standard combat, stat, hit/mana/move, exp, and language defaults from mob level and
+// race for ch's currently shaped mobile prototype.
 void recalculate_mob(const struct char_data* ch)
 {
     struct char_data* mob;
@@ -447,6 +453,7 @@ void recalculate_mob(const struct char_data* ch)
     }
 }
 
+// Maps a simple-mode mob editor field number to the corresponding extended-mode field number.
 int command_simple_convert(int key)
 {
     /* Converts simple_mode commands to normal */
@@ -543,6 +550,8 @@ void clean_record_name(char* str)
     if (rest != s)
         memmove(s, rest, strlen(rest) + 1);
 }
+// Checks whether ch has edit permission for zone `zonnum` (owner list, or LEVEL_GRGOD+);
+// returns 1 if permitted, 0 otherwise (sending a warning to ch).
 int get_permission(int zonnum, const struct char_data* ch, int mode)
 {
     int num, perm;
@@ -583,6 +592,8 @@ int get_permission(int zonnum, const struct char_data* ch, int mode)
 static struct char_data* shape_held_char = 0;
 static int shape_held_position;
 
+// Switches ch between POSITION_SHAPING and a restored position, broadcasting the shaping emote
+// unless returning from a held "%h" prompt, and returns ch's previous position.
 int shape_standup(struct char_data* ch, int pos)
 {
     int tmp;
@@ -757,6 +768,7 @@ void list_help(const struct char_data* ch);
 void list_simple_proto(const struct char_data* ch, const struct char_data* mob); /* forward declaration */
 void list_simple_help(const struct char_data* ch);
 
+// Allocates and initializes a default "golem" mobile prototype in SHAPE_PROTO(ch)->proto.
 void new_mob(const struct char_data* ch)
 {
     CREATE1(SHAPE_PROTO(ch)->proto, char_data);
@@ -991,6 +1003,8 @@ void write_proto(FILE* f, const struct char_data* m, int num)
 
 void extra_coms_proto(struct char_data* ch, char* argument);
 
+// Main input handler for mobile prototype shaping: dispatches numbered field edits and delegates
+// named commands to extra_coms_proto().
 void shape_center_proto(struct char_data* ch, char* arg)
 {
 
@@ -1719,6 +1733,7 @@ void shape_center_proto(struct char_data* ch, char* arg)
     return;
 }
 #undef LINECHANGE
+// Lists available field numbers for simple-mode mobile shaping.
 void list_simple_help(const struct char_data* ch)
 {
     send_to_char("Simple mode editing commands:\n\r", ch);
@@ -1736,6 +1751,7 @@ void list_simple_help(const struct char_data* ch)
     return;
 }
 
+// Lists available field numbers for extended-mode mobile shaping.
 void list_help(const struct char_data* ch)
 {
     send_to_char("Extended mode editing commands:\n\r", ch);
@@ -1780,6 +1796,7 @@ void list_help(const struct char_data* ch)
     return;
 }
 /*********--------------------------------*********/
+// Displays the simple-mode subset of fields for mobile prototype `mob`.
 void list_simple_proto(const struct char_data* ch, const struct char_data* mob)
 {
     /* Sized for the typed alias and short description lines, as list_proto's is. */
@@ -1821,6 +1838,7 @@ void list_simple_proto(const struct char_data* ch, const struct char_data* mob)
     send_to_char(str, ch);
 }
 
+// Displays all extended-mode fields for mobile prototype `mob`.
 void list_proto(const struct char_data* ch, const struct char_data* mob)
 {
     static char str[MAX_STRING_LENGTH];
@@ -1921,6 +1939,7 @@ void list_proto(const struct char_data* ch, const struct char_data* mob)
 }
 
 /*********--------------------------------*********/
+// Scans a .mob file forward to the first record with vnum >= n; returns that vnum or -1 at EOF.
 int find_mob(FILE* f, int n)
 {
     int check = 0;
@@ -1941,6 +1960,7 @@ int find_mob(FILE* f, int n)
     return i;
 }
 
+// Reads a tilde-terminated string from f into *line via fread_string(); returns 0 or -1 if null.
 int get_text(FILE* f, char** line)
 {
     *line = fread_string(f, "shaping");
@@ -1951,6 +1971,8 @@ int get_text(FILE* f, char** line)
 }
 
 /****************-------------------------------------****************/
+// Loads a mobile prototype from its zone .mob file into SHAPE_PROTO(ch) (or creates a blank
+// template if the vnum does not exist yet). Returns the vnum or -1 on error.
 int load_proto(struct char_data* ch, const char* arg)
 {
     char format;
@@ -2332,7 +2354,11 @@ static void report_saved_options(const struct char_data* ch, int vnum)
     walker_config_check(proto, vnum, has_options_program(proto, proto->nr) || blocked, ch);
 }
 
-/* copy f1 to f2, replacing mob #num with new mob */
+// Backs up f_from to f_old and rewrites f_from with SHAPE_PROTO(ch)->proto replacing or deleting
+// vnum `num`. Returns `num` on success or -1 on error.
+// Bug: the backup copy loop (fscanf/fprintf before checking check != EOF) writes the last byte
+// twice on EOF; if i == num and EOF occurs before '#', oldnum retains num and writes a spurious
+// trailing #<num>.
 int replace_proto(struct char_data* ch, char* arg)
 {
     char str[255];
@@ -2454,6 +2480,9 @@ int replace_proto(struct char_data* ch, char* arg)
     return num;
 }
 
+// Backs up f_from to f_old and appends a newly created mobile before the #99999 sentinel.
+// Returns the previous last vnum on success or -1 on error.
+// Bug: both fscanf/fprintf copy loops write the last byte twice on EOF.
 int append_proto(struct char_data* ch, char* arg)
 {
     /* copy f1 to f2, appending mob #next-in-file with new mob */
@@ -2673,6 +2702,8 @@ void implement_proto(const struct char_data* ch, bool report_vendor = true, bool
         walker_config_check(mob_proto + number, mob_index[number].virt, has_options_program(mob_proto + number, number) || blocked, ch);
     }
 }
+// Entry point for the `shape` OLC command (mobile, object, room, zone, program, script, and
+// master_* admin subcommands).
 ACMD(do_shape)
 {
     sh_int key, stlen, newflag;
@@ -2884,6 +2915,7 @@ ACMD(do_shape)
             SET_BIT(PRF_FLAGS(ch), PRF_DISPTEXT);
             ch->specials.prompt_number = 7;
             send_to_char("You start shaping a zone.\n\r", ch);
+            // Bug: writes SHAPE_ROOM(ch)->position instead of SHAPE_ZONE(ch)->position.
             SHAPE_ROOM(ch)
                 ->position
                 = ch->specials.position;
@@ -2936,6 +2968,7 @@ ACMD(do_shape)
             /* Rewrote every mob file from level and shut down, no confirmation. */
             shape_disabled(ch, "shape ", argument);
             break;
+            // Note: dead unreachable code below break (disabled bulk recalc loop).
             printf("going to recalc all\n");
             for (i = 0; i <= top_of_mobt; i++) {
                 sprintf(str, "mobile %d", mob_index[i].virt);
@@ -2978,6 +3011,7 @@ ACMD(do_shape)
         };
     }
 }
+// Releases ch's mobile shaping buffer, restores ch's position, and clears shaping flags.
 void free_proto(struct char_data* ch)
 {
     if (!SHAPE_PROTO(ch))
@@ -3004,7 +3038,8 @@ void free_proto(struct char_data* ch)
     // printf("passed free_mob\n");
 }
 
-/****************************** main() ********************************/
+// Dispatches named mobile-shaping commands (free, new, load, save, add, done, delete, simple,
+// implement, recalculate).
 void extra_coms_proto(struct char_data* ch, char* argument)
 {
 
@@ -3087,6 +3122,7 @@ void extra_coms_proto(struct char_data* ch, char* argument)
         /* Picked last vnum + 1, which could run past the zone's range. */
         shape_disabled(ch, "/", argument);
         break;
+        // Note: dead unreachable code below break (disabled /new handler).
         if (str2[0] == 0) {
             send_to_char("Choose zone of mob by 'new <zone_number>'.\n\r", ch);
             free_proto(ch);
@@ -3150,6 +3186,7 @@ void extra_coms_proto(struct char_data* ch, char* argument)
             shape_disabled(ch, "/", argument);
             break;
         }
+        // Note: dead unreachable code below (procedure is never set to SHAPE_DELETE).
         if (SHAPE_PROTO(ch)->procedure != SHAPE_DELETE) {
             send_to_char("You are about to remove this mobile from database.\n\r Are you sure? (type 'yes' to confirm):\n\r", ch);
             SHAPE_PROTO(ch)
@@ -3216,7 +3253,8 @@ void extra_coms_proto(struct char_data* ch, char* argument)
     return;
 }
 
-/*************************** Dispatch here :) *******************************/
+// Top-level OLC `/` command router dispatching ch's input to the active editor (mob, obj, room,
+// zone, mudlle, or script).
 void shape_center(struct char_data* ch, char* argument)
 {
 

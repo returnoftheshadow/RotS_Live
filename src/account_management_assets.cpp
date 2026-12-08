@@ -15,9 +15,7 @@ bool write_account_character_file(const std::string& root_directory, const std::
     // account_record_directory (account_management_internal.cpp).
     const std::string account_storage_key = normalize_email(account.normalized_email);
     const std::string account_directory = account_record_directory(root_directory, account);
-    // The save that must never be silently lost. Everything under the invalid-account sentinel is
-    // invisible to the index and to the boot walk, so writing a character file there means the
-    // player's progress goes to a path nothing will ever read back.
+    // Refuse writing into the invalid-account sentinel; files there are invisible to boot/lookups.
     if (refuse_invalid_account_storage_directory(account_directory, account_name, error_message))
         return false;
     if (!create_directory_if_missing(root_directory + "/accounts", error_message))
@@ -35,27 +33,15 @@ bool write_account_character_file(const std::string& root_directory, const std::
     const std::string final_path = resolved_character_path(account, root_directory, stored_character.name);
     const std::string json = character_json::serialize_character_to_json(character_data);
 
-    // The struct round trip above proves the DATA survives; it says nothing about the TEXT, and the
-    // two can disagree in exactly one way: skills and talks are keyed by NAME, and a table carrying
-    // the same name twice (skills 125 and 126 are both "trash") makes a character holding values in
-    // both emit that key twice -- which the reader refuses, for the whole file. Nothing below can
-    // put the previous file back: the write replaces the character's only copy, and the next login
-    // is told the character does not exist.
-    //
-    // Checked directly against the table's own collisions rather than by re-parsing what we just
-    // wrote. Re-parsing cost ~334us on every save of a median character and grew with skill count;
-    // this is one comparison per collision the tables actually have (one, today) and is exact for
-    // the same mechanism. named_key_collisions() is reported at boot, so a table that grows a new
-    // duplicate is visible rather than merely refused later.
+    // Reject duplicate named skill/talk keys before overwriting the character's only JSON copy:
+    // the struct round-trip passes, but the JSON reader refuses duplicate keys on read-back.
+    // Checked directly against table collisions instead of re-parsing the serialized text.
     const std::string unwritable = character_json::first_unwritable_named_value(character_data);
     if (!unwritable.empty()) {
-        // Worded to match the migration guard's refusal (account_management_internal.cpp): the two
-        // catch the same thing at different moments, and the conversion path's own test pins this
-        // phrase.
+        // Matches the migration guard's refusal phrase in account_management_internal.cpp.
         set_error(error_message, "Character file for '" + std::string(stored_character.name)
                 + "' was not written: it cannot be read back (" + unwritable + ").");
-        // The player keeps playing while their progress stops being written, so this one has to be
-        // askable in game rather than only findable in the log.
+        // Record in game-visible error history so save refusals can be queried by staff in game.
         account_errors::record(account_errors::Source::Save, account_name, stored_character.name,
             unwritable);
         return false;
@@ -186,13 +172,9 @@ bool write_linked_character_object_file(const std::string& root_directory, const
         return true;
     }
 
-    // Every game save is copied into the account here (refresh_account_backed_object_file), so read
-    // the bytes the way the game's own loader does. The idle-out save, Crash_idlesave, writes no
-    // follower section (historic -- docs/systems/idle-void-and-followers.md), and it is also the save
-    // that destroys keys and NORENT items: refusing it left objects.json at the save before, and the
-    // next login handed those items back. The tolerant read forgives only a follower section that is
-    // missing entirely; a save cut off anywhere else is still refused. write_account_object_file
-    // stays strict for direct writes.
+    // Use the tolerant legacy decoder because Crash_idlesave omits the follower section when
+    // stripping keys/NORENT items; rejecting it would leave stale items in objects.json. Only a
+    // completely absent follower section is forgiven; write_account_object_file stays strict.
     objects_json::ObjectSaveData object_data;
     if (!objects_json::legacy_object_save_data_from_binary(object_bytes, &object_data, nullptr, error_message))
         return false;

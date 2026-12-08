@@ -35,13 +35,14 @@ int obj_chain[50] = {
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 1
 };
-int simple_edit(struct char_data* ch, char** str, char* arg); /* exist in objects.c */
+int simple_edit(struct char_data* ch, char** str, char* arg); // Legacy external declaration.
 int shape_standup(struct char_data* ch, int pos);
 void shape_flag_value(const struct char_data* ch, char* arg, int* value);
 int shape_help_asked(const char* arg);
 void shape_prompt_help(struct char_data* ch, const char* chapter, const char* keyword, int position);
 void shape_prompt_hint(const struct char_data* ch);
 
+// Allocates and initializes a default "gizmo" object prototype in SHAPE_OBJECT(ch)->object.
 void new_obj(const struct char_data* ch)
 {
     int i;
@@ -128,6 +129,7 @@ void list_object(const struct char_data* ch, const struct obj_data* obj); /* for
 
 void list_help_obj(const struct char_data* ch);
 
+// Sanitizes text fields and serializes object prototype `obj` under header `#num` to stream f.
 void write_object(FILE* f, const struct obj_data* obj, int num)
 {
 
@@ -197,6 +199,8 @@ void write_object(FILE* f, const struct obj_data* obj, int num)
 
 static void send_has_skins(const struct char_data* ch, int vnum, int rnum, const char* what);
 
+// Applies ch's shaped object changes live to obj_proto[rnum], propagating skin/base updates and
+// refreshing live instances where applicable.
 void implement_object(const struct char_data* ch)
 {
     struct obj_data *real, *curr;
@@ -603,6 +607,8 @@ static void shape_set_skin_base(const struct char_data* ch, int base_vnum)
     }
 }
 
+// Main input handler for object prototype shaping: dispatches numbered field edits and delegates
+// named commands to extra_coms_obj().
 void shape_center_obj(struct char_data* ch, char* arg)
 {
 
@@ -633,6 +639,7 @@ void shape_center_obj(struct char_data* ch, char* arg)
         return;
     }
     do { /* big chain loop */
+        // Bug: tests SHAPE_PROTO(ch)->editflag instead of SHAPE_OBJECT(ch)->editflag.
         if (SHAPE_PROTO(ch)->editflag == 0) {
             REMOVE_BIT(SHAPE_OBJECT(ch)->flags, SHAPE_CHAIN);
             sscanf(arg, "%s", str);
@@ -1333,6 +1340,7 @@ void shape_center_obj(struct char_data* ch, char* arg)
 }
 
 #undef LINECHANGE
+// Lists available numbered fields for the object shaper.
 void list_help_obj(const struct char_data* ch)
 {
 
@@ -1381,6 +1389,7 @@ void list_help_obj(const struct char_data* ch)
 
 /*********--------------------------------*********/
 
+// Displays all editable fields of object prototype `obj` to ch, annotating inherited skin fields.
 void list_object(const struct char_data* ch, const struct obj_data* obj)
 {
 
@@ -1520,6 +1529,7 @@ void list_object(const struct char_data* ch, const struct obj_data* obj)
 
 /*********--------------------------------*********/
 
+// Scans an .obj file forward to the first record with vnum >= n; returns that vnum or -1 at EOF.
 int find_obj(FILE* f, int n)
 {
 
@@ -1542,12 +1552,14 @@ int find_obj(FILE* f, int n)
     return 0;
 }
 
-int get_text(FILE* f, char** line); /* exist in protos.c */
+int get_text(FILE* f, char** line); // Defined in shapemob.cpp.
 
 /****************-------------------------------------****************/
 
 extern struct room_data world;
 
+// Loads an object prototype from its zone .obj file into SHAPE_OBJECT(ch) (or creates a default
+// template if not yet in the file). Returns the vnum or -1 on error.
 int load_object(struct char_data* ch, const char* arg)
 {
     // char c;
@@ -1874,6 +1886,10 @@ int load_object(struct char_data* ch, const char* arg)
 
 int append_object(struct char_data* ch, char* arg);
 
+// Backs up f_from to f_old and rewrites f_from with SHAPE_OBJECT(ch)->object replacing or
+// deleting vnum `num`. Returns `num` on success or -1 on error.
+// Bug: the backup copy loop writes the final byte twice on EOF; if i == num and EOF occurs
+// before '#', oldnum retains num and writes a trailing #<num>.
 int replace_object(struct char_data* ch, char* arg)
 {
 
@@ -2056,6 +2072,10 @@ int replace_object(struct char_data* ch, char* arg)
     return num;
 }
 
+// Backs up f_from to f_old and appends a newly created object before the #99999 sentinel.
+// Returns the previous last vnum on success or -1 on error.
+// Bug: when given an explicit filename argument, formats f_from/f_old using SHAPE_MOB_DIR and
+// SHAPE_MOB_BACKDIR instead of SHAPE_OBJ_DIR and SHAPE_OBJ_BACKDIR.
 int append_object(struct char_data* ch, char* arg)
 {
 
@@ -2238,6 +2258,7 @@ int append_object(struct char_data* ch, char* arg)
     return i1;
 }
 
+// Releases ch's object shaping copy and extra descriptions, restoring ch's position and flags.
 void free_object(struct char_data* ch)
 {
     struct extra_descr_data *tmp, *tmp2;
@@ -2276,8 +2297,7 @@ void free_object(struct char_data* ch)
         GET_POS(ch) = POSITION_STANDING;
 }
 
-/****************************** main() ********************************/
-
+// Dispatches named object-shaping commands (new, load, save, add, free, done, delete, implement).
 void extra_coms_obj(struct char_data* ch, char* argument)
 {
 
@@ -2355,6 +2375,7 @@ void extra_coms_obj(struct char_data* ch, char* argument)
         /* Picked last vnum + 1, which could run past the zone's range. */
         shape_disabled(ch, "/", argument);
         break;
+        // Note: dead unreachable code below break (disabled /new handler).
         if (str2[0] == 0) {
             send_to_char("Choose zone of object by 'new <zone_number>'.\n\r", ch);
             free_object(ch);
@@ -2412,6 +2433,7 @@ void extra_coms_obj(struct char_data* ch, char* argument)
             shape_disabled(ch, "/", argument);
             break;
         }
+        // Note: dead unreachable code below (procedure is never set to SHAPE_DELETE).
         if (SHAPE_OBJECT(ch)->procedure != SHAPE_DELETE) {
             send_to_char("You are about to remove this object from database.\n\r Are you sure? (type 'yes' to confirm):\n\r", ch);
             SHAPE_OBJECT(ch)

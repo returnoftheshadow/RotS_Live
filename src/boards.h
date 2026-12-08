@@ -14,75 +14,125 @@
 #include "platdef.h" /* For byte typedefs */
 #include <stdio.h> /* FILE, for write_board_message_html */
 
+// Maximum number of standard boards in board_info[].
 inline constexpr int NUM_OF_BOARDS = 24;
 // #define NUM_OF_BOARDS      (board_info_type::num_of_boards)
-inline constexpr int MAX_BOARD_MESSAGES = 100; /* arbitrary */
-inline constexpr int MAX_BIG_BOARD_MESSAGES = 500; /* arbitrary */
-inline constexpr int MAX_MAIL_MESSAGES = 1000; /* arbitrary */
-inline constexpr int MAX_MESSAGE_LENGTH = 4096; /* arbitrary, obsolete  */
+// Per-board message capacity limits.
+inline constexpr int MAX_BOARD_MESSAGES = 100;
+inline constexpr int MAX_BIG_BOARD_MESSAGES = 500;
+inline constexpr int MAX_MAIL_MESSAGES = 1000;
+// Legacy message length cap (unused by current board storage).
+inline constexpr int MAX_MESSAGE_LENGTH = 4096;
 
+// Directories for binary board files (*.boa) and exported HTML files.
 inline constexpr char BOARD_DIR[] = "boards";
 inline constexpr char BOARD_HTML_DIR[] = "boards";
 
+// Total slots in the shared global message body pool (msg_storage[]).
 inline constexpr int INDEX_SIZE = (((NUM_OF_BOARDS - 2) * MAX_BOARD_MESSAGES) + (2 * MAX_BIG_BOARD_MESSAGES) + MAX_MAIL_MESSAGES + 5);
 
+// Metadata for a single post stored on a board or mail board.
 struct board_msginfo {
-    int slot_num; /* pos of message in "master index" */
-    int msg_num; /* "absolute" number of the post */
-    char* heading; /* pointer to message's heading */
-    int level; /* level of poster */
-    int post_time; /* when it was posted */
-    int heading_len; /* size of header (for file write) */
-    int message_len; /* size of message text (for file write) */
+    int slot_num; // Index in the shared msg_storage[] pool, or -1 if unset.
+    int msg_num; // Monotonic post number (or recipient player idnum on mail_info_type).
+    char* heading; // Heap-allocated formatted heading string (owned by the board).
+    int level; // Level of the posting character.
+    int post_time; // Unix timestamp when the post was created.
+    int heading_len; // Serialized byte length of heading including NUL.
+    int message_len; // Serialized byte length of body including NUL.
 };
 
+// Runtime state and operations for a bulletin board object and its backing file.
 struct board_info_type {
-    static byte num_of_boards;
-    byte lnum; /* local number, should be 0 ... N */
-    long vnum; /* vnum of this board */
-    int read_lvl; /* min level to read messages on this board */
-    int write_lvl; /* min level to write messages on this board */
-    int remove_lvl; /* min level to remove messages from this board */
-    char short_name[50]; /*filename without directories,used for html, too*/
-    char filename[50]; /* file to save this board to */
-    char title[50]; /* used in html only */
-    int rnum; /* rnum of this board */
+    static byte num_of_boards; // Total board instances created so far.
+    byte lnum; // Local board index (0..N), used to index ch->specials.board_point[].
+    long vnum; // Object virtual number of this board (0 for virtual boards like mail).
+    int read_lvl; // Minimum character level required to list or read posts.
+    int write_lvl; // Minimum character level required to post a message.
+    int remove_lvl; // Configured minimum level to remove posts (not checked by remove_msg).
+    char short_name[50]; // Base filename without directory or extension (also used for HTML).
+    char filename[50]; // Relative path to the binary board file ("boards/<short_name>.boa").
+    char title[50]; // Human-readable board title written to HTML exports.
+    int rnum; // Object real number, or -1 if vnum is 0 or not loaded.
 
-    int last_message; /* max number of the message written so far */
-    int num_of_msgs;
-    int max_of_msgs;
-    byte tmp_allflag;
-    byte is_changed;
+    int last_message; // Highest sequential msg_num assigned on this board.
+    int num_of_msgs; // Number of active posts currently stored in msg_index[].
+    int max_of_msgs; // Allocated capacity of msg_index[].
+    byte tmp_allflag; // Transient flag read by approve_msg(): non-zero includes already-read posts.
+    byte is_changed; // Non-zero when posts have been added and the board needs flush/save.
 
-    struct board_msginfo* msg_index;
+    struct board_msginfo* msg_index; // Heap-allocated array of max_of_msgs post headers.
 
+    // Starts interactive composition of a new post with headline arg.
+    // Assigns msg_num to num if num > 0, otherwise increments last_message.
     virtual void write_message(struct char_data* ch, char* arg, int num = 0);
+
+    // Displays the board header and list of approved posts to ch.
+    // Returns 1 if the board command was handled, 0 if ch has no descriptor or arg does not
+    // target "board"/"bulletin".
     virtual int show_board(struct char_data* ch, char* arg, int allflag);
-    virtual int select_msg(int msg, int softflag = 0); // 0 - hard search, !0-soft
+
+    // Searches msg_index for post number msg.
+    // When softflag is 0, requires an exact match; when non-zero, finds the first post >= msg.
+    // Returns a 1-based index into msg_index, or -1 if not found.
+    virtual int select_msg(int msg, int softflag = 0);
+
+    // Displays a single post selected by number, "next", or "last".
+    // When nextflag is non-zero, advances ch's last-read cursor (MSG_CURMSG).
+    // Returns 1 on display or error message, -1 if no matching post exists, or 0 on bad input.
     virtual int display_msg(struct char_data* ch, char* arg, int nextflag);
+
+    // Deletes the post numbered in arg if ch is its author or at least LEVEL_AREAGOD.
+    // Returns 1 if handled (including permission/not-found messages), or 0 if arg is not a
+    // positive number.
     int remove_msg(struct char_data* ch, char* arg);
+
+    // Returns the number of posts on this board approved for ch beyond cur_num.
     int count_msg(char_data* ch, int cur_num);
+
+    // Removes posts whose message body slot is still empty (e.g. aborted writes).
     void flush_board();
+
+    // Persists the board binary file and HTML index/body exports, or unlinks the binary file
+    // when num_of_msgs is 0.
     void save_board();
+
+    // Loads posts from filename into msg_index and msg_storage; resets the board if corrupt.
     void load_board();
+
+    // Releases all headers and message slots for this board, zeroes msg_index, and unlinks
+    // filename.
     void reset_board();
+
+    // Gets or sets msg_index[i].msg_num.
     virtual int msg_msgnum(int i) { return msg_index[i].msg_num; }
     virtual void msg_msgnum(int i, int j) { msg_index[i].msg_num = j; }
-    virtual int approve_msg(char_data* ch, board_msginfo* msg, int cur_num, int* num);
-    // see mail_info_type for explanation
 
+    // Checks whether ch may see msg given cursor cur_num and writes its display number to *num.
+    // Returns 1 if approved, 0 otherwise. Hides "IMM"-prefixed posts from mortals.
+    virtual int approve_msg(char_data* ch, board_msginfo* msg, int cur_num, int* num);
+
+    // Creates a board backed by "boards/<file>.boa" and loads any existing posts from disk.
     board_info_type(int objnum, int l_read, int l_write, int l_rem,
         int max_msg, const char* file, const char* titlename);
+
+    // Creates an empty single-slot placeholder board without loading from disk.
     board_info_type();
 };
 
+// Virtual board subclass storing per-recipient mail entries keyed by player idnum.
 struct mail_info_type : board_info_type {
-    int number;
+    int number; // Unused board-specific identifier.
+
+    // Parses one or more recipient names before ':' in arg, creates an index entry per recipient
+    // sharing one msg_storage slot, and starts interactive message editing.
     virtual void write_message(struct char_data* ch, char* arg, int num = 0);
+
+    // Returns 1 if msg belongs to ch (matching idnum, or ch->specials2.idnum < 0 for system
+    // flushes) and increments *num to the 1-based display index for ch.
     virtual int approve_msg(char_data* ch, board_msginfo* msg, int cur_num, int* num);
-    // return 1 if msg was approved for list/read/etc
-    // num is taken as the shown number of the previous message,
-    // returned as the number to show with msg.
+
+    // Constructs the mail board and loads existing entries from "boards/<file>.boa".
     mail_info_type(int objnum, int l_read, int l_write, int l_rem,
         int max_msg, const char* file, const char* titlename);
 };

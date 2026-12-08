@@ -437,6 +437,8 @@ ACMD(do_vnum)
             send_to_char("No objects by that name.\n\r", ch);
 }
 
+// Displays full immortal room stats (flags, descriptions, occupants, contents, exits, affects)
+// for ch->in_room if ch has zone authority.
 void do_stat_room(struct char_data* ch)
 {
     struct extra_descr_data* desc;
@@ -589,6 +591,8 @@ std::vector<std::string> stat_skins_lines(const std::vector<int>& vnums)
     return lines;
 }
 
+// Displays full immortal object stats (identity, skins, flags, location, values, contents,
+// affects) for j to ch.
 void do_stat_object(const struct char_data* ch, struct obj_data* j)
 {
     char found;
@@ -769,6 +773,8 @@ void do_stat_object(const struct char_data* ch, struct obj_data* j)
         sprintf(buf, "Max-contains: %d", j->obj_flags.value[0]);
         break;
     case ITEM_LEVER:
+        // Bug: ternary is inverted, printing "undef" for valid directions and indexing dirs[] out
+        // of bounds for invalid ones.
         sprintf(buf, "room: [%d], Direction: [(%d) %s]",
             j->obj_flags.value[0], j->obj_flags.value[1],
             ((j->obj_flags.value[1] >= 0) && (j->obj_flags.value[1] < NUM_OF_DIRS)) ? "undef" : dirs[j->obj_flags.value[1]]);
@@ -816,6 +822,7 @@ void do_stat_object(const struct char_data* ch, struct obj_data* j)
     send_to_char("\n\r", ch);
 }
 
+// Displays full immortal character stats for k to ch (requires LEVEL_AREAGOD for PCs).
 void do_stat_character(const struct char_data* ch, struct char_data* k)
 {
     int i, i2, found = 0;
@@ -932,6 +939,7 @@ void do_stat_character(const struct char_data* ch, struct char_data* k)
     send_to_char(buf, ch);
     sprintf(buf, "Coins: [%9d]\n\r", GET_GOLD(k));
     send_to_char(buf, ch);
+    // Bug: calls get_percent_absorb(ch) (wizard) instead of get_percent_absorb(k) (target).
     sprintf(buf, " OB: %d(%d), parry: %d(%d), dodge: %d(%d), c_parry %d,  Saving throws %d,\n\r Mood %d, ambush awareness %d, rerolls done: %d, absorb %d\n\r",
         get_real_OB(k), GET_OB(k), get_real_parry(k), GET_PARRY(k), get_real_dodge(k), GET_DODGE(k), GET_CURRENT_PARRY(k), k->specials2.saving_throw, GET_TACTICS(k), GET_AMBUSHED(k), GET_REROLLS(k), get_percent_absorb(ch));
     send_to_char(buf, ch);
@@ -1093,6 +1101,8 @@ void do_stat_character(const struct char_data* ch, struct char_data* k)
     }
 }
 
+// Returns 1 if ch has authority in zone zonenum (unowned, zone 11, LEVEL_AREAGOD+, or owner),
+// or 0 otherwise.
 int Check_zone_authority(int zonenum, const char_data* ch)
 {
     struct owner_list* tmpowner;
@@ -1617,7 +1627,7 @@ ACMD(do_purge)
                 return;
             }
 
-            /* TEMP fix to save players when they're purged */
+            // Bug: calls Crash_idlesave(ch) (wizard) instead of Crash_idlesave(vict).
             if (!IS_NPC(vict))
                 Crash_idlesave(ch);
 
@@ -1726,6 +1736,7 @@ ACMD(do_advance)
         adv = newlevel - GET_LEVEL(victim);
     }
 
+    // Bug: when GET_LEVEL(victim) == 0, newlevel stays 0 instead of 1 here.
     if (!advance_perm(ch, victim, newlevel))
         return;
 
@@ -1951,6 +1962,7 @@ ACMD(do_wizlock)
     } else
         when = "currently";
 
+    // Bug: leaks previous wizlock_msg on every call.
     if (*buf2) {
         wizlock_msg = (char*)malloc(strlen(buf2) + 3);
         sprintf(wizlock_msg, "%s\n\r", buf2);
@@ -1972,6 +1984,7 @@ ACMD(do_wizlock)
         break;
     }
     send_to_char(buf, ch);
+    // Bug: when restrict == 0, sends buf a second time.
     if (restrict != 0)
         sprintf(buf, "Message set to:  %s", wizlock_msg);
     send_to_char(buf, ch);
@@ -2239,6 +2252,7 @@ ACMD(do_wiznet)
     }
 
     for (d = descriptor_list; d; d = d->next) {
+        // Bug: checks GET_POS(ch) != POSITION_SHAPING (sender) instead of d->character.
         if ((!d->connected) && ((GET_LEVEL(d->character) >= level) || (to_vict && d->character == to_vict)) && (PRF_FLAGGED(d->character, PRF_WIZ)) && (!PLR_FLAGGED(d->character, PLR_WRITING | PLR_MAILING)) && (GET_POS(ch) != POSITION_SHAPING)
             && (d != ch->desc || (PRF_FLAGGED(d->character, PRF_ECHO)))) {
             send_to_char(CC_FIX(d->character, CCYN), d->character);
@@ -2485,7 +2499,8 @@ ACMD(do_wizutil)
             send_to_char("Writing memoirs already?\r\n", ch);
             return;
         }
-        // skip the first two arguments ('note' an player's name)
+        // Skip the first two arguments ('note' and player name).
+        // Bug: `while (*c != ' ')` loops do not check `*c != '\0'`.
         c = argument;
         while (*c == ' ')
             c++; // skip leading spaces
@@ -2598,9 +2613,7 @@ ACMD(do_show)
                 return;
             }
         } else
-            // 6-19-01 Errent: trying to write all the zones to the buffer and then displaying the
-            // whole buffer was giving unwanted results. The ability to display all the zones at
-            // the same time seems inefficient and unused, so I changed this to require a zone #.
+            // Require an explicit zone number rather than dumping all zones into buf.
             // for (i = 0; i <= top_of_zone_table; i++)
             // print_zone_to_buf(buf, i);
 
@@ -2784,11 +2797,13 @@ ACMD(do_show)
   char	is_file = 0, is_mob = 0, is_player = 0;
   int	player_i;
 */
+
+// Metadata for one character field editable by do_wizset().
 struct set_struct {
-    char* cmd;
-    char level;
-    char pcnpc;
-    char type;
+    char* cmd; // Field keyword (prefix-matched); "\n" terminates fields[].
+    char level; // Minimum immortal level required to modify this field.
+    char pcnpc; // Target restriction bitmask: PC, NPC, or BOTH.
+    char type; // Argument parsing mode: BINARY, NUMBER, or MISC.
 } fields[] = {
     { "brief", LEVEL_GOD, PC, BINARY }, /* 0 */
     { "invstart", LEVEL_GOD, PC, BINARY },
@@ -2958,6 +2973,8 @@ ACMD(do_wizset)
         send_to_char("You are not godly enough for that!\n\r", ch);
         return;
     }
+    // Bug: `!fields[l].pcnpc && NPC/PC` uses logical `!`/`&&` instead of bitwise `&`, so both
+    // checks always evaluate false and bypass PC/NPC restrictions.
     if (IS_NPC(vict) && (!fields[l].pcnpc && NPC)) {
         send_to_char("You can't do that to a beast!\n\r", ch);
         return;
@@ -3397,10 +3414,8 @@ ACMD(do_account)
         snprintf(header, sizeof(header), "Account errors since boot: %lu recorded, showing %lu (newest first).\n\r",
             static_cast<unsigned long>(recorded), static_cast<unsigned long>(entries.size()));
 
-        // Built as a string and paged rather than sent in one go: buf is MAX_STRING_LENGTH and a
-        // full hundred rows is larger than that, and a bulk send past a few hundred lines fails
-        // silently. Each row is bounded so that show_string's 22-line page cannot overflow its own
-        // MAX_STRING_LENGTH buffer either.
+        // Build in std::string and page it: 100 rows can exceed buf, and each row is bounded so
+        // show_string's 22-line page stays within MAX_STRING_LENGTH.
         std::string report = header;
         for (const account_errors::Entry& entry : entries) {
             char when[32];
@@ -3449,10 +3464,8 @@ ACMD(do_account)
             static_cast<unsigned long>(account_index::unreadable_at_runtime_count()));
         send_to_char(buf1, ch);
 
-        // Listed separately from quarantined records because they mean different things: a
-        // quarantined record was refused at boot and resolves for nobody, while one of these still
-        // resolves and still saves -- the server simply could not read its file at some point after
-        // boot. Without this listing that failure appears nowhere in the game at all.
+        // Listed separately from quarantined records: these still resolve and save, but failed a
+        // disk read after boot.
         for (const account_index::Entry& entry : account_index::unreadable_at_runtime_entries()) {
             // Bounded for the same reason the CONTESTED line below is: the reason string is reader
             // output of unbounded length and buf1 is a fixed MAX_STRING_LENGTH buffer.
@@ -3467,11 +3480,7 @@ ACMD(do_account)
             send_to_char(buf1, ch);
         }
 
-        // Contested keys have to be listed here alongside the quarantined ones. A contested
-        // character key makes save_char write NOTHING for that character -- silently, to the log
-        // only -- and nothing else reports it, because the index and the disk agree perfectly about a
-        // genuine on-disk duplicate. Without this listing there is
-        // nowhere in the game that shows the state at all.
+        // List contested keys here: save_char silently skips writes for contested character keys.
         for (const account_index::ContestedKey& contested : account_index::contested_keys()) {
             std::string claimants;
             for (const std::string& claimant : contested.claimants) {
@@ -3479,11 +3488,7 @@ ACMD(do_account)
                     claimants += ", ";
                 claimants += claimant;
             }
-            // snprintf, not sprintf: every field here is unbounded on principle -- the key is a
-            // character or account name off disk and the claimant list grows with the number of
-            // records disputing it -- and buf1 is a fixed MAX_STRING_LENGTH buffer. A contested key
-            // has two claimants in every case anyone has ever seen, so this truncates nothing in
-            // practice; it is here so the bound is real rather than asserted in a comment.
+            // Use snprintf: key and claimant list lengths are unbounded, while buf1 is fixed-size.
             snprintf(buf1, MAX_STRING_LENGTH, "  CONTESTED %s '%s' claimed by: %s\n\r",
                 contested.kind.c_str(), contested.key.c_str(), claimants.c_str());
             send_to_char(buf1, ch);
@@ -3671,6 +3676,8 @@ ACMD(do_account)
 
 namespace {
 
+// Copies value into a single-line printable string (tabs/newlines -> space, non-printable -> '?');
+// returns "" for nullptr.
 std::string sanitize_whoacct_field(const char* value)
 {
     if (value == nullptr)
@@ -3694,6 +3701,7 @@ std::string sanitize_whoacct_field(const char* value)
     return sanitized;
 }
 
+// Returns true if descriptor has an account_name and is in an authenticated account/playing state.
 bool is_live_authenticated_account_session(const descriptor_data* descriptor)
 {
     if (descriptor == nullptr || !*descriptor->account_name)
@@ -3716,6 +3724,7 @@ bool is_live_authenticated_account_session(const descriptor_data* descriptor)
     }
 }
 
+// Returns the display label for descriptor's account state, or nullptr for CON_PLYNG ("Playing").
 const char* whoacct_session_label(const descriptor_data* descriptor)
 {
     if (descriptor == nullptr)
@@ -4012,6 +4021,7 @@ ACMD(do_register)
                 }
             }
 
+            // Bug: reads uninitialized buf2 for "dark"/"shadow"/"white"/"light" or unknown arg3.
             sprintf(buf, "Top %2d %sCharacters\n\r", zonnum, buf2);
         }
 
@@ -4030,6 +4040,7 @@ ACMD(do_register)
                 if ((player_table + i)->level >= 30 && (player_table + i)->level <= 90) {
                     for (count = 0; count < 25; count++) {
                         if (lowest[count][1] == -1 || lowest[count][1] > (player_table + i)->idnum) {
+                            // Bug: writes lowest[25][0..1] out of bounds on int lowest[25][2].
                             for (count1 = 25; count1 > count; count1--) {
                                 lowest[count1][0] = lowest[count1 - 1][0];
                                 lowest[count1][1] = lowest[count1 - 1][1];
@@ -4202,23 +4213,9 @@ ACMD(do_rehash)
     mudlog(buf, NRM, LEVEL_GOD, TRUE);
 }
 
-/*
- * Decides whether or not `ch' can advance `vict' to `level'.
- * Returns non-zero if `ch' has permission; otherwise, a zero
- * is returned.  `ch' is denied permission if one of the
- * following conditions holds:
- *   - `ch' is trying to promote `vict' to a level higher than
- *     `ch's level minus three; that is, an arata (level 97)
- *     can promote to greater maia (level 94), but not a vala
- *     (level 95).
- *   - `ch' is trying to promote a `vict' whose level + 3 is
- *     greater than `ch's; that is, an arata (level 97) can
- *     change the level of a greater maia (level 94), but does
- *     not have permission to change the level of a vala (level
- *     95).
- * As a side note, if `ch' is an implementor, it will always be
- * granted permission to advance.
- */
+// Returns 1 if ch may change vict's level to level, else notifies ch and returns 0.
+// - Implementors (LEVEL_IMPL) always have permission.
+// - Otherwise requires level + 3 <= GET_LEVEL(ch) and GET_LEVEL(vict) + 3 <= GET_LEVEL(ch).
 int advance_perm(const struct char_data* ch, const struct char_data* vict, int level)
 {
     if (GET_LEVEL(ch) == LEVEL_IMPL)
@@ -4357,6 +4354,7 @@ ACMD(do_top)
             }
         }
 
+        // Bug: reads uninitialized stack buf2 for "dark"/"shadow"/"white"/"light" or unknown arg3.
         sprintf(buf, "Top %2d %sCharacters\n\r", zonnum, buf2);
     }
 
@@ -4375,6 +4373,7 @@ ACMD(do_top)
             if ((player_table + i)->level >= 30 && (player_table + i)->level <= 90) {
                 for (count = 0; count < 25; count++) {
                     if (lowest[count][1] == -1 || lowest[count][1] > (player_table + i)->idnum) {
+                        // Bug: writes lowest[25][0..1] out of bounds on int lowest[25][2].
                         for (count1 = 25; count1 > count; count1--) {
                             lowest[count1][0] = lowest[count1 - 1][0];
                             lowest[count1][1] = lowest[count1 - 1][1];

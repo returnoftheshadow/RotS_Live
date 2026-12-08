@@ -23,35 +23,65 @@
 #include "platdef.h"
 #include "utils.h" /* For the TRUE macro */
 
+// Parsed command-line options for server startup (populated by parse_startup_options).
 struct StartupOptions {
+    // Listening TCP port (-p or trailing positional arg; defaults to DFLT_PORT).
     sh_int port;
+    // Runtime data directory (-d; defaults to DFLT_DIR).
     std::string dir;
+    // Mini-MUD boot mode (-m; implies no_rent_check).
     bool mini_mud;
+    // New-MUD boot mode (-n; implies no_rent_check).
     bool new_mud;
+    // Skip rent checks during boot (-q, -m, or -n).
     bool no_rent_check;
+    // Restrict new connections at startup (-r).
     bool restrict_game;
+    // Disable shop loading and special procedures (-s).
     bool no_specials;
+    // Expect a 4-byte peer-IP proxy header on incoming connections (-x).
     bool has_proxy;
     // The seed given with --random-seed; empty when the server draws its own at boot.
     std::optional<unsigned int> random_seed;
 };
 
-/* comm.c */
+// Sends messg to every descriptor in CON_PLYNG. No-op if messg is null.
 void send_to_all(const char* messg);
+// Sends messg to ch if connected and in CON_PLYNG. No-op if messg is null/empty or ch/desc is null.
 void send_to_char(const char* messg, const struct char_data* ch);
+// Sends message to the CON_PLYNG descriptor whose character has abs_number == character_id.
 void send_to_char(const char* message, int character_id);
+// Returns player.name for the CON_PLYNG character with abs_number == character_id, or nullptr.
 const char* get_char_name(int character_id);
+// Returns the CON_PLYNG character with abs_number == character_id, or NULL if not online.
 struct char_data* get_character(int character_id);
+// Sends messg to every CON_PLYNG descriptor except ch->desc.
+// Bug: dereferences ch without checking for null.
 void send_to_except(const char* messg, const struct char_data* ch);
+// Sends messg to every character with a descriptor in world[room].
+// Bug: indexes world[room] without checking room bounds.
 void send_to_room(const char* messg, int room);
+// Same as send_to_room, skipping ch.
 void send_to_room_except(const char* messg, int room, const struct char_data* ch);
+// Same as send_to_room, skipping ch1 and ch2.
 void send_to_room_except_two(const char* messg, int room, const struct char_data* ch1, const struct char_data* ch2);
+// Sends messg to awake, non-writing outdoor CON_PLYNG players (skipping DARK rooms for
+// OUTDOORS_LIGHT). Bug: dereferences descriptor->character without checking for null.
 void send_to_outdoor(const char* messg, int mode);
+// Sends messg to awake, non-writing outdoor CON_PLYNG players in sector_type (0..12).
+// Bug: dereferences descriptor->character without checking for null.
 void send_to_sector(const char* messg, int sector_type);
+// Legacy declaration with no definition in the current codebase.
 void perform_to_all(char* messg, struct char_data* ch);
+// Closes d's socket, clears snoop links, and either moves a CON_PLYNG character to CON_LINKLS
+// (when drop_all is false) or frees d (and any non-playing character).
 void close_socket(struct descriptor_data* d, int drop_all = TRUE);
+// Moves descriptors whose fixed state_deadline has reached now to CON_CLOSE and scrubs
+// forgot-password secret buffers.
 void check_state_deadlines(time_t now);
+// Interrupts ch's active delay by setting delay.wait_value = 0 and delay.subcmd = -1.
 void break_spell(struct char_data* ch);
+// Clears wait flags, zeroes delay counters, and removes wait_ch from waiting_list.
 void abort_delay(char_data* wait_ch);
 /* Ends <ch>'s delay and carries out what it was waiting for: the delayed command, or the rest of
  * the script DO_WAIT paused. A forced completion (delay.subcmd set to -1 first, as WAIT_STATE and
@@ -79,18 +109,24 @@ std::array<char, MSDP_CLASS_VALUE_SIZE> msdp_class_value(const struct char_data&
 inline constexpr std::size_t MSDP_SERVER_TIME_SIZE = 6;
 // The MSDP SERVER_TIME value for clock_time: its 24-hour clock, as "HH:MM".
 std::array<char, MSDP_SERVER_TIME_SIZE> msdp_server_time_value(const std::tm& clock_time);
+// Pops or allocates a MAX_INPUT_LENGTH-byte txt_block, copying and truncating line if non-null.
 struct txt_block* get_from_txt_block_pool(const char* line = 0);
+// Returns a txt_block to txt_block_pool for reuse.
 void put_to_txt_block_pool(struct txt_block*);
 
+// Formats a printf-style message (up to 2046 chars) and sends it via send_to_char.
 void vsend_to_char(const struct char_data* ch, const char* format, ...);
 
+// Formats str with $-tokens (names, pronouns, objects, $C colors) and sends to recipients
+// selected by type (TO_*), filtering by visibility, wakefulness, PLR_WRITING, and spam_only.
 void act(const char* str, int hide_invisible, struct char_data* ch,
     const struct obj_data* obj, void* vict_obj, int type, char spam_only = FALSE);
 
-inline constexpr int TO_ROOM = 0;
-inline constexpr int TO_VICT = 1;
-inline constexpr int TO_NOTVICT = 2;
-inline constexpr int TO_CHAR = 3;
+// Recipient selectors for act().
+inline constexpr int TO_ROOM = 0; // Everyone in the room except ch.
+inline constexpr int TO_VICT = 1; // Only vict_obj (cast to char_data*).
+inline constexpr int TO_NOTVICT = 2; // Everyone in the room except ch and vict_obj.
+inline constexpr int TO_CHAR = 3; // Only ch.
 
 // Writes the length bytes at text, which may include NUL bytes, to the socket desc. Returns 0 when
 // all were written or desc is 0 or INVALID_SOCKET_HANDLE; -2 when the socket would block before
@@ -99,12 +135,21 @@ inline constexpr int TO_CHAR = 3;
 int write_to_descriptor(SocketType desc, const char* text, std::size_t length);
 // write_to_descriptor for the NUL-terminated text txt.
 int write_to_descriptor(SocketType desc, const char* txt);
+// Truncates txt in place at 255 bytes if longer and appends a pooled copy to queue.
 void write_to_q(char* txt, struct txt_q* queue);
+// Appends txt to d's output buffer, promoting to LARGE_BUFSIZE if needed or marking overflow.
 void write_to_output(const char* txt, struct descriptor_data* d);
+// Returns writable bytes left before write_to_output enters overflow (0 if already overflowed).
 int output_space_left(const struct descriptor_data* d);
+// Forces d into the overflow state for this pulse so "**OVERFLOW**" is shown on flush.
 void output_mark_overflow(struct descriptor_data* d);
+// Returns the count of "\n\r" bytes append_lines would add when wrapping text from column 0.
 int wrap_added_length(const char* text);
+// Starts paged output of str on d (no-op if d is null); copies str if keep_internal is nonzero,
+// otherwise borrows str directly until paging finishes.
 void page_string(struct descriptor_data* d, char* str, int keep_internal);
+// Parses CLI startup options into *options. Returns false and sets *error_message (if non-null)
+// on invalid flags or arguments.
 bool parse_startup_options(int argc, char** argv, StartupOptions* options, std::string* error_message);
 
 // A function that returns a fresh random seed each time it is called.
@@ -155,10 +200,12 @@ char* trim_prompt_blanks(char* prompt);
 #define USING_SMALL(d) ((d)->output == (d)->small_outbuf)
 #define USING_LARGE(d) (!USING_SMALL(d))
 
-// Implemented in spec_ass.cc.
+// Special-procedure pointer type and lookup tables (implemented in spec_ass.cpp).
 typedef int (*special_func_ptr)(char_data* host, char_data* character, int cmd, char* argument, int call_flag, waiting_type* wait_list);
+// Maps a mob special-program number to its procedure as void*, or 0 if unknown.
 void* virt_program_number(int number);
 
+// Typed equivalent of virt_program_number; returns 0 if number is unknown.
 special_func_ptr get_special_function(int number);
 
 #endif /* COMM_H */

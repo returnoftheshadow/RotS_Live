@@ -8,14 +8,6 @@
  *  CircleMUD is based on DikuMUD, Copyright (C) 1990, 1991.               *
  ************************************************************************ */
 
-/*
- * Mystic.cc is part of a code clean up project
- * Mystic.cc is derived from circlemuds magic.cc
- * The change over was made in an effort to better organise
- * the code base by the rots-devel team (go us)
- * Change made by Khronos 28/03/05
- */
-
 #include "char_utils.h"
 #include "comm.h"
 #include "db.h"
@@ -38,11 +30,7 @@
 #include <sstream>
 #include <string>
 
-/*---------------------------------------------------------------------------------------------*/
-
-/*
- * Enternal Structures
- */
+// External structures.
 
 extern struct room_data world;
 extern struct obj_data* obj_proto;
@@ -69,6 +57,8 @@ void list_char_to_char(struct char_data* list, struct char_data* caster,
     int mode);
 ACMD(do_look);
 
+// Returns caster's effective mystic level (PROF_CLERIC level + wil / 5 + random remainder).
+// Bug: rolls number(0, will_factor % 5) using (wil / 5) % 5 instead of wil % 5.
 int get_mystic_caster_level(const char_data* caster)
 {
     int mystic_level = utils::get_prof_level(PROF_CLERIC, *caster);
@@ -99,23 +89,7 @@ int get_mystic_caster_level(const char_data* caster)
         }                                                    \
     } while (0)
 
-/*
- * Mystic spells are order by category and level
- * The spells are split into 4 Categories
- *  - Perception and Mental Skills
- *  - Self_Affection Spells
- *  - Regeneration Spells
- *  - Offensive (for lack of a better word) skills
- *  - Everything Else
- */
-
-/* Perception and Mental skills ordered by level
- * - Curse
- * - Revive
- * - Mind Block
- * - Insight
- * - Pragmatism
- */
+// Perception and mental spells.
 
 ACMD(do_flee);
 combat_result_struct damage_stat(char_data* killer, char_data* caster, int stat_num, int amount);
@@ -156,7 +130,8 @@ ASPELL(spell_curse)
         damage_table[stat_index] = 0;
     }
 
-    /* choosing the first stat to damage */
+    // Bug: rolls indices 0..6 (writing concentration hits to damage_table[6]),
+    // but the loop below stops at stat_index < NUM_STATS (6), dropping index 6.
     int num = number(0, NUM_STATS);
     int last_stat = num;
 
@@ -254,6 +229,8 @@ ASPELL(spell_revive)
     stat_dam = 100;
     i = -1;
 
+    // Bug: integer division GET_STAT / GET_BASE truncates any drained stat (< base) to 0
+    // and divides by zero if any base stat is 0.
     stat_dam2 = GET_STR(victim) / GET_STR_BASE(victim);
     if (stat_dam2 < stat_dam) {
         stat_dam = stat_dam2;
@@ -305,6 +282,7 @@ ASPELL(spell_revive)
     act("You try to revive $N.", TRUE, caster, 0, victim, TO_CHAR);
 
     actual_count = 0;
+    // Bug: loop stops at i < 6, dropping any points placed in revive_table[6].
     for (i = 0; i < 6; i++) {
         num = restore_stat(victim, i, revive_table[i]);
         actual_count += num;
@@ -419,6 +397,8 @@ ASPELL(spell_pragmatism)
 
     int level = get_mystic_caster_level(caster);
 
+    // Bug: computes my_duration (-1 for is_object) here, then ignores it below and
+    // unconditionally sets af.duration = 10 + level.
     if (is_object)
         my_duration = -1;
     else
@@ -568,8 +548,7 @@ ASPELL(spell_resist_magic)
     if (!victim)
         return;
 
-    // drelidan: New formula.  +1 save per 3 mage levels.  With resist magic
-    // up, add half of your cleric levels to your mage levels first.
+    // Grants +level/6 spell save (+1 for PS_Protection) using mystic caster level.
     int level = get_mystic_caster_level(caster);
     int modifier = level / 6;
 
@@ -721,6 +700,8 @@ ASPELL(spell_divination)
         for (char_data* character = cur_room.people; character; character = character->next_in_room) {
             if (caster->player.level >= GET_INVIS_LEV(character)) {
                 people_list += GET_NAME(character);
+                // Bug: picks ", " vs ".\n\r" from next_in_room before visibility filtering,
+                // leaving a trailing ", " if the last occupant is hidden.
                 if (character->next_in_room) {
                     people_list += ", ";
                 } else {
@@ -741,6 +722,8 @@ ASPELL(spell_divination)
         for (obj_data* item = cur_room.contents; item; item = item->next_content) {
             if (CAN_SEE_OBJ(caster, item)) {
                 object_list += item->short_description;
+                // Bug: picks ", " vs ".\n\r" from next_content before visibility filtering,
+                // leaving a trailing ", " if the last object is hidden.
                 if (item->next_content) {
                     object_list += ", ";
                 } else {
@@ -1047,6 +1030,7 @@ ASPELL(spell_regeneration)
     }
 }
 
+// Casts spell on every member of caster->group who is currently in caster->in_room.
 void cast_mass_spell(char_data* caster, void (*spell)(char_data* caster, char* arg, int type, char_data* victim, obj_data* obj, int digit, int is_object))
 {
     if (!caster->group) {
@@ -1062,6 +1046,8 @@ void cast_mass_spell(char_data* caster, void (*spell)(char_data* caster, char* a
     }
 }
 
+// Bug: spell_mass_* broadcast to caster->in_room without checking NOWHERE and before
+// cast_mass_spell() checks if (!caster->group).
 ASPELL(spell_mass_regeneration)
 {
     if (utils::get_skill(*caster, SPELL_REGENERATION) < 100) {
@@ -1152,6 +1138,7 @@ ASPELL(spell_haze)
     int loc_level, my_duration, tmp;
     affected_type* tmpaf;
 
+    // Bug: dereferences caster->specials.fighting before checking !caster.
     if (!victim && !obj && !(caster->specials.fighting)) { /*hazing the room*/
 
         if (!caster) {
@@ -1187,6 +1174,8 @@ ASPELL(spell_haze)
         victim = caster->specials.fighting;
     }
 
+    // Bug: removes SPELL_HAZE from caster->affected instead of victim->affected on
+    // SPELL_TYPE_ANTI && is_object.
     if ((type == SPELL_TYPE_ANTI) && is_object) {
         for (tmpaf = caster->affected, tmp = 0; (tmp < MAX_AFFECT) && tmpaf;
              tmpaf = tmpaf->next, tmp++)
@@ -1213,6 +1202,7 @@ ASPELL(spell_haze)
     else
         my_duration = number(0, 1);
 
+    // Bug: dereferences null victim when obj != nullptr and victim == nullptr.
     if (!affected_by_spell(victim, SPELL_HAZE) && (is_object || !saves_mystic(victim))) {
         af.type = SPELL_HAZE;
         af.duration = my_duration;
@@ -1289,6 +1279,7 @@ ASPELL(spell_poison)
     struct affected_type* oldaf;
     int magus_save = 0;
 
+    // Bug: dereferences caster->specials.fighting before checking !caster.
     if (!victim && !obj && !(caster->specials.fighting)) { /*poisoning the room*/
 
         if (!caster)
@@ -1381,17 +1372,7 @@ ASPELL(spell_terror)
     }
 }
 
-/*
- * Misc Mystic Spells listed below
- *  - Attune
- *  - Sanctuary
- *  - Enchant Weapon
- *  - Death Ward
- *  - Confuse
- *  - Guardian
- *  - Shift -should we remove this spell completely?
- *  - Protection
- */
+// Miscellaneous mystic spells.
 
 ASPELL(spell_attune)
 {
@@ -1493,8 +1474,7 @@ ASPELL(spell_death_ward)
     affected_type af{};
 
     if ((type == SPELL_TYPE_ANTI) || is_object) {
-
-        /* XXX: What the fuck? */
+        // Bug: removes SPELL_INSIGHT instead of SPELL_DEATH_WARD.
         affect_from_char(victim, SPELL_INSIGHT);
 
         if (type == SPELL_TYPE_ANTI)
@@ -1510,6 +1490,7 @@ ASPELL(spell_death_ward)
         af.bitvector = 0;
 
         affect_to_char(victim, &af);
+        // Bug: sends warded and already-warded messages to caster instead of victim.
         send_to_char("You feel a ward being woven around you.\n\r", caster);
     } else {
         send_to_char("You are warded already!\n\r", caster);
@@ -1527,6 +1508,7 @@ ASPELL(spell_confuse)
     if (!victim)
         return;
 
+    // Bug: removes SPELL_CONFUSE from caster->affected instead of victim->affected.
     if ((type == SPELL_TYPE_ANTI) && is_object) {
         for (tmpaf = caster->affected, tmp = 0; (tmp < MAX_AFFECT) && tmpaf;
              tmpaf = tmpaf->next, tmp++)
@@ -1545,6 +1527,7 @@ ASPELL(spell_confuse)
     int level = get_mystic_caster_level(caster);
     loc_level = level;
 
+    // Bug: sets my_duration = -1 for is_object, then unconditionally overwrites it with 10 + level.
     if (is_object)
         my_duration = -1;
     my_duration = 10 + level;
@@ -1565,6 +1548,7 @@ ASPELL(spell_confuse)
     }
 }
 
+// Sets all six guardian stats to 8 + caster_mystic_level / 4.
 void set_guardian_stats(const int caster_mystic_level, char_ability_data& guardian_mob_abilities)
 {
     const int ability_base = 8 + caster_mystic_level / 4;
@@ -1576,6 +1560,7 @@ void set_guardian_stats(const int caster_mystic_level, char_ability_data& guardi
     guardian_mob_abilities.lea = ability_base;
 }
 
+// Computes randomized guardian max HP from base_hp and caster_mystic_level.
 int calc_guardian_hp(const int base_hp, const int caster_mystic_level)
 {
     double random_factor = number(6.0) - 3.0; // TODO(drelidan): fix number_d with negative "to" number.
@@ -1583,6 +1568,7 @@ int calc_guardian_hp(const int base_hp, const int caster_mystic_level)
     return health;
 }
 
+// Updates guardian max HP (when restoring or increasing) and clamps or restores current HP.
 void set_guardian_health(char_data* guardian_mob, int new_health, bool restore_health)
 {
     if (restore_health || guardian_mob->abilities.hit < new_health) {
@@ -1597,6 +1583,7 @@ void set_guardian_health(char_data* guardian_mob, int new_health, bool restore_h
     }
 }
 
+// Applies aggressive-guardian stat adjustments, combat stats, and HP scaling.
 void tweak_aggressive_guardian_stats(const int caster_mystic_level, char_data* guardian_mob, bool restore_health)
 {
     guardian_mob->abilities.str += 5;
@@ -1619,6 +1606,7 @@ void tweak_aggressive_guardian_stats(const int caster_mystic_level, char_data* g
     set_guardian_health(guardian_mob, health, restore_health);
 }
 
+// Applies defensive-guardian stat adjustments, combat stats, and HP scaling.
 void tweak_defensive_guardian_stats(const int caster_mystic_level, char_data* guardian_mob, bool restore_health)
 {
     guardian_mob->abilities.wil -= 5;
@@ -1635,6 +1623,7 @@ void tweak_defensive_guardian_stats(const int caster_mystic_level, char_data* gu
     set_guardian_health(guardian_mob, health, restore_health);
 }
 
+// Applies mystic-guardian stat adjustments, combat stats, and HP scaling.
 void tweak_mystic_guardian_stats(const int caster_mystic_level, char_data* guardian_mob, bool restore_health)
 {
     guardian_mob->abilities.wil += 5;
@@ -1652,6 +1641,8 @@ void tweak_mystic_guardian_stats(const int caster_mystic_level, char_data* guard
     set_guardian_health(guardian_mob, health, restore_health);
 }
 
+// Scales a guardian mob's level, stats, combat values, willpower, and energy regen
+// from caster's PROF_CLERIC level.
 void scale_guardian(int guardian_type, const char_data* caster, char_data* guardian_mob, bool restore_health)
 {
     const int caster_mystic_level = utils::get_prof_level(PROF_CLERIC, *caster);
@@ -1763,6 +1754,8 @@ ASPELL(spell_shift)
         return;
     }
 
+    // Bug: unreachable level check after the guard above, and victim is dereferenced below
+    // without a null check.
     if ((GET_LEVEL(caster) < LEVEL_IMMORT) && (victim)) {
         send_to_char("You can only cast this on yourself!\n\r", caster);
         return;
@@ -1875,6 +1868,7 @@ static int strongest_worn_resist(const char_data* victim, int resist_type)
     return strongest;
 }
 
+// Installs an APPLY_RESIST affect on victim with the given type, element, duration, and magnitude.
 static void install_resist_affect(char_data* victim, int resist_type, int modifier, int duration,
     int magnitude)
 {
@@ -1977,6 +1971,7 @@ void do_resist_spell(int resist_type, int modifier, char_data* caster, char_data
     send_to_char(buf, victim);
 }
 
+// Per-element ASPELL entry points delegating to do_resist_spell().
 ASPELL(spell_resist_fire) { do_resist_spell(SPELL_RESIST_FIRE, RESIST_FIRE, caster, victim, type, is_object, "fire"); }
 ASPELL(spell_resist_cold) { do_resist_spell(SPELL_RESIST_COLD, RESIST_COLD, caster, victim, type, is_object, "cold"); }
 ASPELL(spell_resist_light) { do_resist_spell(SPELL_RESIST_LIGHT, RESIST_LGHT, caster, victim, type, is_object, "lightning"); }
@@ -2001,6 +1996,7 @@ ASPELL(spell_protection)
     char first_word[255], second_word[255];
     affected_type newaf{};
 
+    // Bug: calls strlen(arg) without a null check and prints debug output to stderr.
     if (strlen(arg) >= 255)
         arg[254] = 0;
 
@@ -2146,6 +2142,7 @@ ASPELL(spell_protection)
     };
 }
 
+// Removes SPELL_PROTECTION from character if active.
 void do_unprotect(char_data* character, char* argument, waiting_type* wait_list, int command, int sub_command)
 {
     if (utils::is_affected_by_spell(*character, SPELL_PROTECTION)) {
@@ -2158,6 +2155,7 @@ void do_unprotect(char_data* character, char* argument, waiting_type* wait_list,
     send_to_char("You renounce yourself to the world, but nothing happens...\n\r", character);
 }
 
+// Removes SPELL_SANCTUARY and AFF_SANCTUARY from character if active.
 void do_renounce(char_data* character, char* argument, waiting_type* wait_list, int command, int sub_command)
 {
 

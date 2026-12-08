@@ -15,6 +15,7 @@ wild_fighting_handler::wild_fighting_handler(char_data* in_character)
     tactics = character->specials.tactics;
     max_health = character->abilities.hit;
     current_health = character->tmpabilities.hit;
+    // Bug: divides by max_health without checking max_health == 0.
     health_percentage = current_health / (float)max_health;
 }
 
@@ -27,10 +28,11 @@ void wild_fighting_handler::on_unit_killed(const char_data* victim)
         return;
 
     if (victim->get_level() >= character->get_capped_level() * 6 / 10) {
+        // Bug: if current_health > max_health, missing_health is negative and reduces HP.
         int missing_health = max_health - current_health;
         character->tmpabilities.hit += missing_health * 0.1f;
 
-        // let people know that shit's getting real
+        // Announce bloodlust heal to room and character.
         act("$n roars and seems invigorated after the kill!", FALSE, character, nullptr, 0, TO_ROOM);
         act("You roar and feel a rush of vigor as your bloodlust is satisfied!", FALSE, character, nullptr, 0, TO_CHAR);
 
@@ -47,6 +49,7 @@ void wild_fighting_handler::update_health(int new_value)
     float old_health_percentage = health_percentage;
 
     current_health = new_value;
+    // Bug: divides by max_health without checking max_health == 0.
     health_percentage = current_health / (float)max_health;
 
     // broadcast rage message
@@ -100,12 +103,14 @@ int wild_fighting_handler::do_rush(int starting_damage) const
 
     int rush_damage = starting_damage / 2;
 
+    // Bug: dereferences current_spec_info as wild_fighting_data* without checking for null.
     wild_fighting_data* data = static_cast<wild_fighting_data*>(character->extra_specialization_data.current_spec_info);
     data->add_rush_damage(rush_damage);
 
     return starting_damage + rush_damage;
 }
 
+// Bug: omits spec != PS_WildFighting, granting 1.33x to any berserk character at <= 25% HP.
 float wild_fighting_handler::get_wild_swing_damage_multiplier() const
 {
     if (tactics != TACTICS_BERSERK)
@@ -138,7 +143,7 @@ float wild_fighting_handler::get_attack_speed_multiplier() const
 
 void wild_fighting_handler::on_enter_rage()
 {
-    // let people know that shit's getting real
+    // Announce battle frenzy to room and character.
     act("$n roars and enters a battle frenzy!", FALSE, character, nullptr, 0, TO_ROOM);
     act("You feel your pulse quicken as you enter a battle frenzy!", FALSE, character, nullptr, 0, TO_CHAR);
 }

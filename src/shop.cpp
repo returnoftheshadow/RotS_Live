@@ -33,6 +33,7 @@ ACMD(do_look);
 
 extern struct index_data* mob_index;
 
+// Configuration and runtime state for one CircleMUD shop loaded from shop files.
 struct shop_data {
     int producing[MAX_PROD]; /* Which item to produce (virtual)      */
     int profit_buy; /* Factor to multiply cost with.        */
@@ -69,6 +70,8 @@ ACMD(do_open);
 ACMD(do_lock);
 ACMD(do_close);
 
+// Evicts patrons from the shop through the first unlocked/openable door exit and locks all doors.
+// Only announces closure if the room has no door exit or has any doorless exit.
 void closing_time(struct char_data* keeper)
 {
     int tmp, dir;
@@ -114,6 +117,7 @@ void closing_time(struct char_data* keeper)
         }
 }
 
+// Unlocks and opens all door exits in keeper's room and announces that the shop is open.
 void opening_time(struct char_data* keeper)
 {
     int tmp;
@@ -125,6 +129,8 @@ void opening_time(struct char_data* keeper)
     act("$n says 'I am open now.'", FALSE, keeper, 0, 0, TO_ROOM);
 }
 
+// Returns TRUE if keeper will serve ch at shop_nr (checking aggression, shadow/race rules,
+// open hours, and visibility); otherwise speaks a refusal and returns FALSE.
 int is_ok(struct char_data* keeper, struct char_data* ch, int shop_nr)
 {
     if (keeper && ch) {
@@ -180,6 +186,7 @@ int is_ok(struct char_data* keeper, struct char_data* ch, int shop_nr)
    }; */
 }
 
+// Returns TRUE if shop_nr buys items of item's material, type, and positive cost.
 int trade_with(const struct obj_data* item, int shop_nr)
 {
     int counter;
@@ -196,6 +203,7 @@ int trade_with(const struct obj_data* item, int shop_nr)
     return (FALSE);
 }
 
+// Returns TRUE if shop_nr produces infinite copies of item's prototype.
 int shop_producing(const struct obj_data* item, int shop_nr)
 {
     int counter;
@@ -209,6 +217,7 @@ int shop_producing(const struct obj_data* item, int shop_nr)
     return (FALSE);
 }
 
+// Returns TRUE if shop_nr's stock room already holds a copy of item with level < 20.
 int has_already(const struct obj_data* item, int shop_nr)
 {
     int temp;
@@ -222,6 +231,8 @@ int has_already(const struct obj_data* item, int shop_nr)
     return FALSE;
 }
 
+// Handles a player's `buy` command against shop_nr's stock room, charging profit_buy% and
+// cloning produced items or transferring stocked ones.
 void shopping_buy(char* arg, struct char_data* ch,
     struct char_data* keeper, int shop_nr)
 {
@@ -315,6 +326,8 @@ void shopping_buy(char* arg, struct char_data* ch,
     return;
 }
 
+// Handles a player's `sell` command, paying profit_sell% from keeper gold plus bankAccount and
+// moving unique non-trash items into shop_nr's stock room (extracting duplicates/produced items).
 void shopping_sell(char* arg, struct char_data* ch, struct char_data* keeper, int shop_nr)
 {
     char argm[100], buf[MAX_STRING_LENGTH];
@@ -386,6 +399,7 @@ void shopping_sell(char* arg, struct char_data* ch, struct char_data* keeper, in
     return;
 }
 
+// Handles a player's `value` command, telling ch how much shop_nr would pay for an inventory item.
 void shopping_value(char* arg, struct char_data* ch,
     struct char_data* keeper, int shop_nr)
 {
@@ -423,6 +437,8 @@ void shopping_value(char* arg, struct char_data* ch,
     return;
 }
 
+// Handles a player's `list` command, displaying visible priced items in shop_nr's stock room
+// (optionally filtered by keyword arg).
 void shopping_list(const char* arg, struct char_data* ch,
     struct char_data* keeper, int shop_nr)
 {
@@ -469,6 +485,7 @@ void shopping_list(const char* arg, struct char_data* ch,
     return;
 }
 
+// Tells ch a warning message based on shop_nr's temper2 (currently unused by shop_keeper).
 void shopping_kill(const char* arg, const struct char_data* ch,
     struct char_data* keeper, int shop_nr)
 {
@@ -491,6 +508,8 @@ void shopping_kill(const char* arg, const struct char_data* ch,
 }
 
 // int	shop_keeper(struct char_data *ch, int cmd, char *arg)
+// Shopkeeper mobile special procedure handling buy/sell/value/list commands, opening/closing
+// hours, periodic gold regeneration, and death/damage reactions.
 SPECIAL(shop_keeper)
 {
     struct char_data* temp_char;
@@ -504,6 +523,8 @@ SPECIAL(shop_keeper)
     if (IS_MOB(temp_char))
     if (mob_index[temp_char->nr].func == shop_keeper)
     */
+    // Bug: copies uninitialized temp_char into keeper before overwriting with host, and searches
+    // shop_index without checking bounds against number_of_shops.
     keeper = temp_char;
     keeper = host;
     for (shop_nr = 0; shop_index[shop_nr].keeper != keeper->nr; shop_nr++)
@@ -582,6 +603,8 @@ SPECIAL(shop_keeper)
     return (FALSE);
 }
 
+// Parses shop definitions from shop_f until '$' and appends them to the global shop_index array.
+// Bug: buf allocated by fread_string() is never freed, leaking once per shop and at EOF.
 void boot_the_shops(FILE* shop_f, const char* filename)
 {
     char *buf, buf2[150];
@@ -651,6 +674,8 @@ void boot_the_shops(FILE* shop_f, const char* filename)
     }
 }
 
+// Binds shop_keeper to each shop's keeper prototype, resolves stock_room vnums to rnums, and
+// seeds each stock room with its produced items.
 void assign_the_shopkeepers(void)
 {
     int temp1, virt1, count;

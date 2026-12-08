@@ -27,6 +27,10 @@
 struct ban_list_element* ban_list = 0;
 extern char* ban_types[];
 
+// Loads banned sites from BAN_FILE into ban_list, overwriting the pointer without
+// freeing any existing entries.
+// Bug: site names are stored with their original casing from BAN_FILE, while isbanned
+// lowercases hostnames and uses case-sensitive strstr, so uppercase entries never match.
 void load_banned(void)
 {
     FILE* fl;
@@ -61,6 +65,11 @@ void load_banned(void)
     fclose(fl);
 }
 
+// Checks whether hostname matches any entry in ban_list (as a substring) and returns
+// the highest matching BAN_* level, or 0 if hostname is null, empty, or unmatched.
+// Lowercases hostname in place.
+// Bug: uses case-sensitive strstr against banned_node->site, so entries loaded from
+// BAN_FILE with uppercase characters never match.
 int isbanned(char* hostname)
 {
     int i;
@@ -75,12 +84,14 @@ int isbanned(char* hostname)
         *nextchar = ascii::to_lower(*nextchar);
 
     for (banned_node = ban_list; banned_node; banned_node = banned_node->next)
-        if (strstr(hostname, banned_node->site)) /* if hostname is a substring */
+        if (strstr(hostname, banned_node->site))
             i = MAX(i, banned_node->type);
 
     return i;
 }
 
+// Recursively writes ban_list nodes from tail to head so load_banned (which prepends)
+// preserves list order across reloads.
 void _write_one_node(FILE* fp, const struct ban_list_element* node)
 {
     if (node) {
@@ -90,6 +101,7 @@ void _write_one_node(FILE* fp, const struct ban_list_element* node)
     }
 }
 
+// Persists the current ban_list to BAN_FILE.
 void write_ban_list(void)
 {
     FILE* fl;
@@ -99,7 +111,7 @@ void write_ban_list(void)
         return;
     }
 
-    _write_one_node(fl, ban_list); /* recursively write from end to start */
+    _write_one_node(fl, ban_list);
     fclose(fl);
     return;
 }
@@ -117,6 +129,8 @@ bool ban_site_ok(char* site)
     return true;
 }
 
+// Immortal command: with no argument, lists active site bans; otherwise adds a new
+// all/select/new site ban and saves BAN_FILE.
 ACMD(do_ban)
 {
     char flag[80], site[80], format[50], *nextchar, *timestr;
@@ -208,6 +222,9 @@ ACMD(do_ban)
     write_ban_list();
 }
 
+// Immortal command: removes a banned site by case-insensitive match and saves BAN_FILE.
+// Bug: the IS_NPC(ch) check sends a denial message without returning, so NPCs fall
+// through into the unban logic.
 ACMD(do_unban)
 {
     char site[80];
@@ -273,31 +290,30 @@ extern int top_of_objt;
 void read_invalid_list(void);
 void clear_invalid_list(void);
 
+// Validates a proposed player character name against length limits, the reserved name
+// "all", disallowed substrings in XNAME_FILE, and mobile/object prototype keywords.
+// Returns 1 if valid (or if XNAME_FILE cannot be opened), 0 if rejected.
+// Bug: tempname has size MAX_NAME_LENGTH without room for NUL; when
+// strlen(newname) == MAX_NAME_LENGTH, tempname[i] = 0 writes 1 byte past the buffer.
 int valid_name(char* newname)
 {
     int i;
     char* cptr;
     char tempname[MAX_NAME_LENGTH];
 
-    /*
-     * Read in the list.  This should be done every time so that we don't have
-     * to reboot to add someone to the list.  -Alkar
-     */
+    // Reload on every check so XNAME_FILE edits take effect without rebooting.
     read_invalid_list();
 
-    /* IF THE LIST COULDN'T BE READ IN FOR A REASON, RETURN VALID */
+    // Allow names when the invalid-name list could not be loaded.
     if (!invalid_list)
         return 1;
 
-    /*
-     * If the length of the name is below the minimum length, return invalid.
-     * special check for "all" so that people can still be called 'Alleth', etc
-     */
     if (strlen(newname) < MIN_NAME_LENGTH || strlen(newname) > MAX_NAME_LENGTH) {
         clear_invalid_list();
         return 0;
     }
 
+    // Reject exact "all" here instead of XNAME_FILE so names like "Alleth" stay valid.
     if (str_cmp(newname, "all") == 0) {
         sprintf(buf, "Invalid name '%s' (matched '%s')",
             newname, "all");
@@ -306,17 +322,11 @@ int valid_name(char* newname)
         return 0;
     }
 
-    /* CHANGE THE INPUT STRING TO BE LOWERCASE SO WE ONLY HAVE TO COMPARE ONCE */
     for (i = 0, cptr = newname; *cptr && i < MAX_NAME_LENGTH;)
         tempname[i++] = ascii::to_lower(*cptr++);
     tempname[i] = 0;
 
-    /*
-     * Loop through the invalid list and see if the string occurs in
-     * the desired name
-     */
     for (i = 0; i < num_invalid; i++)
-        /* If invalid_list[i] is a null string, don't compare it */
         if (*invalid_list[i])
             if (strstr(tempname, invalid_list[i])) {
                 sprintf(buf, "Invalid name '%s' (matched '%s')",
@@ -346,6 +356,12 @@ int valid_name(char* newname)
     return 1;
 }
 
+// Loads whitespace-delimited disallowed name substrings from XNAME_FILE into
+// invalid_list and sets num_invalid.
+// Bugs:
+// - Uses unbounded fscanf("%s") into dummy[80] and MAX_NAME_LENGTH-byte entries.
+// - Loops on !feof(fp), incrementing num_invalid once extra at EOF.
+// - Leaks fp if rewind(fp) sets errno.
 void read_invalid_list(void)
 {
     FILE* fp;
@@ -357,11 +373,9 @@ void read_invalid_list(void)
         return;
     }
 
-    /* count how many records */
     for (num_invalid = 0; !feof(fp); ++num_invalid)
         fscanf(fp, "%s", dummy);
 
-    /* Alright, back to the beginning of the file */
     errno = 0;
     rewind(fp);
     if (errno) {
@@ -369,17 +383,11 @@ void read_invalid_list(void)
         return;
     }
 
-    /* Create the list and fill each spot */
     CREATE(invalid_list, char*, num_invalid);
     for (i = 0; !feof(fp); ++i) {
         CREATE(invalid_list[i], char, MAX_NAME_LENGTH);
 
-        /*
-         * When fscanf fails during conversion, the contents
-         * of invalid_list[i] will be undefined.  So, we make
-         * the string NULL terminated so that later uses of
-         * the string won't crash and burn.
-         */
+        // Terminate unused trailing slot on EOF so valid_name skips it.
         if (fscanf(fp, "%s", invalid_list[i]) == EOF) {
             *invalid_list[i] = 0;
             break;
@@ -389,11 +397,11 @@ void read_invalid_list(void)
     fclose(fp);
 }
 
+// Frees invalid_list and all entries allocated by read_invalid_list.
 void clear_invalid_list(void)
 {
     int i;
 
-    /* no list to clear? */
     if (!invalid_list)
         return;
 

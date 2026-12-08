@@ -13,7 +13,7 @@
 namespace game_rules {
 //============================================================================
 namespace {
-    //============================================================================
+    // Maps a weapon_type enum value to its corresponding TYPE_* combat hit constant.
     int weapon_hit_type(game_types::weapon_type weapon_type)
     {
         int hit_type = TYPE_HIT;
@@ -112,6 +112,7 @@ combat_manager::ob_roll combat_manager::roll_ob(const char_data* attacker)
 {
     double roll = number(35.0);
 
+    // Bug: indexes m_world[attacker->in_room] without checking for NOWHERE (-1).
     const room_data& attacker_room = m_world[attacker->in_room];
     double attacker_OB = utils::get_real_ob(*attacker, m_weather, attacker_room);
     attacker_OB += number_d(1, 55 + attacker_OB * 0.25);
@@ -187,6 +188,7 @@ double combat_manager::offense_if_weapon_hits(char_data* attacker, char_data* vi
 
     // Test for parry.
     if (victim_position > POSITION_STUNNED) {
+        // Bug: indexes m_world[victim->in_room] without checking for NOWHERE (-1).
         const room_data& room = m_world[victim->in_room];
         double victim_parry = utils::get_real_parry(*victim, m_weather, room);
         victim_parry *= victim->specials.current_parry * 0.01;
@@ -278,7 +280,8 @@ bool combat_manager::does_victim_riposte(const char_data* attacker, const char_d
     return roll <= prob;
 }
 
-//============================================================================
+// Bug: passes attacker as actor and riposter as target to act() and apply_damage(..., 21),
+// and apply_damage() is an empty stub that always returns false.
 void combat_manager::do_riposte(char_data* attacker, char_data* riposter)
 {
     act("$n's riposte catches $N off guard.", FALSE, attacker, 0, riposter, TO_NOTVICT, FALSE);
@@ -294,14 +297,7 @@ void combat_manager::do_riposte(char_data* attacker, char_data* riposter)
     apply_damage(attacker, riposter, rip_damage, weapon_hit_type(weapon->get_weapon_type()), 21);
 }
 
-//============================================================================
-// Basically, if a character is wielding a one-handed weapon
-// with both hands, we cause them to lose energy, and thus slow
-// them down.
-//
-// NOTE: A weapon is considered one handed if it has a bulk of
-// 4 or less.
-//============================================================================
+// Drains energy when wielding a one-handed weapon (bulk <= 4) two-handed.
 void combat_manager::check_grip(char_data* character, const obj_data* weapon)
 {
     if (!weapon || !character)
@@ -406,19 +402,18 @@ bool combat_manager::does_find_weakness(const char_data& attacker)
     if (utils::is_npc(attacker))
         return false;
 
+    // Bug: if (true) makes the alternative formula in the else branch unreachable.
     if (true) {
-        // Old formula.  I don't like it.
         int warrior_level = utils::get_prof_level(PROF_WARRIOR, attacker);
         int prob = utils::get_raw_skill(attacker, SKILL_EXTRA_DAMAGE) / 3 * warrior_level / 30;
         if (warrior_level > 30) {
-            // This disproportionately favors high level warriors.
             prob += warrior_level - 30;
         }
 
         int roll = number(0, 99);
         return prob > roll;
     } else {
-        // Chance to find is skill * warrior level in 'new' formula.
+        // Alternative formula (unreachable): skill * warrior level.
         double chance = utils::get_raw_skill(attacker, SKILL_EXTRA_DAMAGE) * 0.001;
         chance *= utils::get_prof_level(PROF_WARRIOR, attacker);
 
@@ -459,52 +454,30 @@ void combat_manager::apply_weapon_damage(char_data* attacker, const char_data* v
     }
 }
 
-//============================================================================
-// Given a hit location and a damage, calculate how much damage
-// should be done after the victim's armor is factored in.  The
-// modified amount is returned.
-//============================================================================
+// Returns damage after applying victim's armor reduction at hit_location.
 double combat_manager::apply_armor_reduction(const char_data* attacker, const char_data* victim, double damage, int weapon_type, int hit_location)
 {
-    // Bogus hit location
+    // Bug: checks > MAX_WEAR instead of >= MAX_WEAR, allowing an OOB read at MAX_WEAR.
     if (hit_location < 0 || hit_location > MAX_WEAR)
         return 0.0;
 
-    // If they've got armor, let's let it do its thing
     obj_data* armor = victim->equipment[hit_location];
     if (armor) {
         double base_damage = damage;
 
-        // First, remove minimum absorb
+        // Subtract flat minimum absorption.
         damage -= armor->obj_flags.value[1];
 
-        // Calculate damage reduction.
         double damage_reduction = (damage * armor_absorb(armor) + 50) * 0.01;
         if (weapon_type == TYPE_SPEARS) {
-            // Spears ignore half of the armor.
+            // Spears ignore half of armor absorption.
             damage_reduction *= 0.5;
         }
 
         damage -= damage_reduction;
 
-        /*
-         * Smiting weapons can sometimes crush an opponent's bones
-         * under the armor; wearing armor will actually INCREASE
-         * the amount of damage taken, since the bodypart cannot
-         * recoil under the disfigured metal.  Additionally, one's
-         * head can hit the armor from the inside and add extra
-         * damage.
-         *
-         * Based on a real life program on the discovery channel.
-         *
-         * Alright, now smiting only works on rigid metal armor,
-         * not chain or leather.  Unfortunately, it won't work on
-         * armor made of mithril, even if the description says the
-         * armor is made of mithril plats.  Perhaps mithril should
-         * never appear in plates? Or perhaps we should have some
-         * other flag to define rigidity? Or perhaps smiting should
-         * not exist? :)
-         */
+        // Smiting against rigid metal armor (material == 4) has a 20% chance to invert
+        // armor absorption into bonus damage.
         if (weapon_type == TYPE_SMITE && armor->obj_flags.material == 4) {
             const double SMITE_CHANCE = 0.2;
             double roll = number();
@@ -520,9 +493,7 @@ double combat_manager::apply_armor_reduction(const char_data* attacker, const ch
     return damage;
 }
 
-//============================================================================
-// Damage returns true if the victim is killed and false otherwise.
-//============================================================================
+// Empty stub; currently applies no damage and always returns false.
 bool combat_manager::apply_damage(const char_data* attacker, const char_data* victim, double damage, int attack_type, int hit_location)
 {
     return false;

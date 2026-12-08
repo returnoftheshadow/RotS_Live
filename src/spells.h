@@ -218,13 +218,8 @@ inline constexpr int SPELL_RESERVED_DBC = 0; /* SKILL NUMBER ZERO */
 
 /* END OF SKILL RESERVED "NO TOUCH" NUMBERS */
 
-/*
- * TYPE_HIT and TYPE_CRUSH must be the first and last weapon
- * types, else fight.cc's IS_PHYSICAL macro must be changed to
- * reflect this.  Note that IS_PHYSICAL is not ubiquitously
- * used throughout the code, so changing it will not be suffi-
- * cient to ensure that the rest of the code works properly.
- */
+// TYPE_HIT and TYPE_CRUSH bound the physical weapon attack range checked by IS_PHYSICAL
+// in fight.cpp (and related direct range checks across the codebase).
 inline constexpr int TYPE_HIT = 130;
 inline constexpr int TYPE_BLUDGEON = 131;
 inline constexpr int TYPE_PIERCE = 132;
@@ -242,7 +237,8 @@ inline constexpr int TYPE_CRUSH = 143;
 
 inline constexpr int TYPE_SUFFERING = 200;
 
-/* More anything but spells and weapontypes can be insterted here! */
+// Maps a legacy integer weapon type (obj_flags.value[3]) to its SKILL_* proficiency ID,
+// defaulting to SKILL_BAREHANDED.
 inline int weapon_skill_num(int type)
 {
     switch (type) {
@@ -272,7 +268,8 @@ inline int weapon_skill_num(int type)
     };
 }
 
-//============================================================================
+// Maps a game_types::weapon_type enum value to its SKILL_* proficiency ID,
+// defaulting to SKILL_BAREHANDED.
 inline int weapon_skill_num(game_types::weapon_type weapon_type)
 {
     switch (weapon_type) {
@@ -343,47 +340,45 @@ inline constexpr int LEARN_SPEC = 0x40; /* May learn only if specialized in it *
 struct char_data;
 struct obj_data;
 
-/*
- * For the 'target' member, possible targets are:
- *   bit 0: IGNORE TARGET
- *   bit 1: PC/NPC in room
- *   bit 2: PC/NPC in world
- *   bit 3: Object held
- *   bit 4: Object in inventory
- *   bit 5: Object in room
- *   bit 6: Object in world
- *   bit 7: If fighting, and no argument, select tar_char as self
- *   bit 8: If fighting, and no argument, select tar_char as victim (fighting)
- *   bit 9: If no argument, select self, if argument check that it IS self.
- *
- * NOTE: Many more target types exist.  See the skill array in
- * consts.cc for some commentary.
- */
+// Metadata and dispatch entry for a single skill or spell in the global skills[] table.
+// See TAR_* bit definitions and skills[] in consts.cpp for target flags.
 struct skill_data {
+    // Display and lookup name of the skill or spell.
     char name[50];
+    // Owning profession (PROF_MAGE, PROF_CLERIC, PROF_RANGER, or PROF_WARRIOR).
     char type;
+    // Minimum profession level required to learn or cast without extra mana cost.
     char level;
+    // Spell handler invoked by do_cast() / item affects (null for non-spell skills).
     void (*spell_pointer)(char_data* caster, char* arg,
         int type, char_data* tar_ch,
         obj_data* tar_obj, int digit, int is_object);
-    byte minimum_position; /* Position for caster */
-    int min_usesmana; /* Amount of mana used by a spell */
-    byte beats; /* Heartbeats until ready for next */
-    int targets; /* See above for use with TAR_XXX  */
-    int learn_diff; /* difficulty */
-    char learn_type; /* If the skill is spec only set to 65 otherwise 1  */
-    byte is_fast; /* non-zero if fast-updating skill */
-    char skill_spec; /* spell/skill group, specialization */
-    char resist; /* RESIST_* this skill's damage is resisted as */
+    byte minimum_position; // Minimum caster position required.
+    int min_usesmana; // Minimum mana (mage) or spirit (mystic) cost.
+    byte beats; // Base casting or action delay in pulses.
+    int targets; // Bitmask of allowed TAR_* target flags.
+    int learn_diff; // Practice difficulty divisor used by recalc_skills().
+    char learn_type; // Bitmask of LEARN_* / REDUCED_MANA / DYNAMIC_TIME flags.
+    byte is_fast; // Non-zero if affected by fast-update ticking.
+    char skill_spec; // Specialization group (PLRSPEC_*).
+    char resist; // RESIST_* element used when this skill deals damage.
 };
 
+// Guildmaster teaching definition in guildmasters[] (consts.cpp).
 struct skill_teach_data {
+    // Message shown when listing teachable skills to a player.
     char* list_message;
+    // Message shown when the guildmaster refuses to teach a character.
     char* reject_message;
+    // Room message sent when a character practices here.
     char* practice_message;
+    // Message sent to the practicing character on success.
     char* practice_msg_to_char;
+    // Message shown when the character has no practice sessions left or hits cap.
     char* limit_message;
+    // Message shown when the character already knows the skill at max level.
     char* learned_message;
+    // Maximum teachable knowledge percentage for each skill index (0 = not taught).
     byte knowledge[MAX_SKILLS];
 };
 
@@ -392,14 +387,18 @@ inline constexpr int SPELL_TYPE_POTION = 1;
 inline constexpr int SPELL_TYPE_WAND = 2;
 inline constexpr int SPELL_TYPE_STAFF = 3;
 inline constexpr int SPELL_TYPE_SCROLL = 4;
-inline constexpr int SPELL_TYPE_ANTI = 5; /* The spell is asked to self-destruct */
+inline constexpr int SPELL_TYPE_ANTI = 5; // Spell removal / unequip callback.
 
-/* Attack types with grammar */
+// Singular and plural combat verb forms for a weapon hit type.
 struct attack_hit_type {
+    // Base verb used in second-person messages (e.g., "slash").
     char* singular;
+    // Third-person verb used in room/victim messages (e.g., "slashes").
     char* plural;
 };
 
+// Recomputes ch->knowledge[] from practiced ch->skills[], sets racial spoken language,
+// and ensures baseline racial skills (blink for RACE_MAGUS, natural attack for Beornings).
 void recalc_skills(struct char_data*);
 
 #define ASPELL(castname)                             \
@@ -513,9 +512,16 @@ ASPELL(spell_resist_illusion);
 ASPELL(spell_resist_physical);
 ASPELL(spell_resist_dark);
 
+// Returns true if tamer's ranger level and taming/animal skills are sufficient for animal.
+// Bug: when include_current_followers is true, evaluates levels_over_required -
+// get_followers_level(tamer) without assigning, making include_current_followers a no-op.
 bool is_strong_enough_to_tame(const struct char_data* tamer, const struct char_data* animal, bool include_current_followers);
 
+// Returns caster's effective mage level (PROF_MAGE level + intel / 5 + random remainder).
+// Bug: rolls number(0, intel_factor % 5) using (intel / 5) % 5 instead of intel % 5.
 int get_mage_caster_level(const char_data* caster);
+// Returns caster's effective mystic level (PROF_CLERIC level + wil / 5 + random remainder).
+// Bug: rolls number(0, will_factor % 5) using (wil / 5) % 5 instead of wil % 5.
 int get_mystic_caster_level(const char_data* caster);
 
 #endif /* SPELLS_H */

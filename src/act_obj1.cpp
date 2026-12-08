@@ -38,6 +38,8 @@ extern struct char_data* mob_proto;
 extern struct obj_data* object_list;
 extern struct index_data* obj_index;
 
+// Moves obj from ch's inventory into container (or onto a keyring) if it fits within
+// container->obj_flags.value[0], sending feedback and logging non-food/drink items.
 void perform_put(struct char_data* ch, struct obj_data* obj,
     struct obj_data* container)
 {
@@ -73,6 +75,7 @@ struct put_rule {
                        * skips the rest instead of stopping */
 };
 
+// Returns the put_rule describing what item types container accepts and how put/put all behave.
 static put_rule put_rule_for(obj_data* container)
 {
     if (container->is_keyring())
@@ -84,6 +87,7 @@ static put_rule put_rule_for(obj_data* container)
     return { -1, nullptr, "You don't seem to have anything to put in it.\n\r", false };
 }
 
+// Returns true if obj's item type is permitted by rule.
 static bool may_go_in(const put_rule& rule, obj_data* obj)
 {
     return rule.only_type < 0 || GET_ITEM_TYPE(obj) == rule.only_type;
@@ -197,6 +201,8 @@ ACMD(do_put)
     }
 }
 
+// Checks item count, carry weight, and ITEM_TAKE for character picking up item.
+// Sends a reason and returns 0 if disallowed; returns 1 otherwise.
 int can_take_obj(const char_data* character, const obj_data* item)
 {
     if (IS_CARRYING_N(character) >= CAN_CARRY_N(character)) {
@@ -216,6 +222,7 @@ int can_take_obj(const char_data* character, const obj_data* item)
     return 1;
 }
 
+// Converts a picked-up positive-value ITEM_MONEY object into GET_GOLD(ch) and extracts it.
 void get_check_money(struct char_data* ch, struct obj_data* obj)
 {
     if ((GET_ITEM_TYPE(obj) == ITEM_MONEY) && (obj->obj_flags.value[0] > 0)) {
@@ -230,6 +237,7 @@ void get_check_money(struct char_data* ch, struct obj_data* obj)
     }
 }
 
+// Returns true if container is a non-null corpse container (ITEM_CONTAINER with value[3] == 1).
 bool is_corpse(const obj_data* container)
 {
     return container && container->obj_flags.type_flag == ITEM_CONTAINER && container->obj_flags.value[3] == 1;
@@ -278,6 +286,8 @@ bool perform_get_from_container(char_data* character, obj_data* item, obj_data* 
     return true;
 }
 
+// Gets one item, all.<name>, or all items matching arg from cont into ch's inventory.
+// mode is FIND_OBJ_INV (already carried weight) or FIND_OBJ_ROOM.
 void get_from_container(struct char_data* ch, struct obj_data* cont, const char* arg, int mode)
 {
     struct obj_data *obj, *next_obj;
@@ -293,12 +303,6 @@ void get_from_container(struct char_data* ch, struct obj_data* cont, const char*
     }
 
     else if (obj_dotmode == FIND_ALL) {
-        /*
-         * This if prevents people from spam
-         * looting corpses while still allowing
-         * for characters to use the get all corpse
-         * command while looting their own corpse.
-         */
         for (obj = cont->contains; obj; obj = next_obj) {
             next_obj = obj->next_content;
             found = 1;
@@ -356,6 +360,8 @@ static int get_from_belt_keyrings(char_data* ch, char* arg, const char* name)
     return found;
 }
 
+// Picks up item from character's room after corpse-protection and can_take_obj() checks,
+// logging touched non-food/drink items and converting money. Returns 1 on success, 0 on failure.
 int perform_get_from_room(char_data* character, obj_data* item)
 {
     // Player corpses have negative values on their ID.
@@ -391,6 +397,8 @@ int perform_get_from_room(char_data* character, obj_data* item)
     return 0;
 }
 
+// Picks up one item, all.<name>, or all visible items matching arg from ch's room.
+// Mutates arg in place via find_all_dots().
 void get_from_room(struct char_data* ch, char* arg)
 {
     struct obj_data *obj, *next_obj;
@@ -514,6 +522,7 @@ ACMD(do_get)
     }
 }
 
+// Drops amount copper from ch as a money object in ch->in_room and logs it (RDR is unused).
 void perform_drop_gold(struct char_data* ch, int amount, sh_int RDR)
 {
     struct obj_data* obj;
@@ -534,6 +543,8 @@ void perform_drop_gold(struct char_data* ch, int amount, sh_int RDR)
     }
 }
 
+// Drops obj from ch into ch->in_room unless ITEM_NODROP, logs non-food/drink items, and sets
+// its decay timer to 60 (RDR is unused; always returns 0).
 int perform_drop(struct char_data* ch, struct obj_data* obj, sh_int RDR)
 {
     if (IS_SET(obj->obj_flags.extra_flags, ITEM_NODROP)) {
@@ -625,6 +636,8 @@ ACMD(do_drop)
     }
 }
 
+// Transfers obj from ch to vict after ownership, ITEM_NODROP, and carry-limit checks, logs
+// non-food/drink items, and fires ON_RECEIVE on vict.
 void perform_give(struct char_data* ch, struct char_data* vict,
     struct obj_data* obj)
 {
@@ -690,6 +703,7 @@ struct char_data* give_find_vict(struct char_data* ch, char* arg1)
         return vict;
 }
 
+// Transfers amount copper from ch to vict, notifies room participants, and logs the transfer.
 void perform_give_gold(struct char_data* ch, struct char_data* vict,
     int amount)
 {
@@ -745,6 +759,8 @@ ACMD(do_give)
             amount *= COPP_IN_SILV;
         else if (!strncmp("gold", arg2, strlen(arg2)))
             amount *= COPP_IN_GOLD;
+        // Bug: uses `&&` on "copper" and "coins" to clear coinflag, so non-coin items (e.g.
+        // `give 5 sword bob`) leave coinflag == 1 and give copper, while "c"/"co" clear coinflag.
         else if (!strncmp("copper", arg2, strlen(arg2)) && !strncmp("coins", arg2, strlen(arg2)))
             coinflag = 0;
 
@@ -992,6 +1008,8 @@ ACMD(do_butcher)
 
 int generic_scalp = 1122;
 
+// Allocates and registers a severed-head object for mob vnum (number > 0) or player id (-number
+// when number < 0), falling back to an old skull if missing. Returns nullptr for 0 or bodytype 0.
 obj_data* load_scalp(int number)
 {
     int tmp, trophy_num, w_type = 0;

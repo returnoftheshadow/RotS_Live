@@ -38,14 +38,15 @@ typedef int (*special_func)(char_data* host, char_data* character, int cmd, char
     int(cname)(struct char_data * host, struct char_data * ch, int cmd, char* arg, int callflag, \
         waiting_type* wtl)
 
-inline constexpr int SPECIAL_NONE = 0;
-inline constexpr int SPECIAL_COMMAND = 1;
-inline constexpr int SPECIAL_SELF = 2;
-inline constexpr int SPECIAL_ENTER = 4;
-inline constexpr int SPECIAL_DELAY = 8;
-inline constexpr int SPECIAL_TARGET = 16;
-inline constexpr int SPECIAL_DAMAGE = 32;
-inline constexpr int SPECIAL_DEATH = 64;
+// Call-context flags passed to special procedures (SPECIAL(cname)).
+inline constexpr int SPECIAL_NONE = 0;    // Generic/idle call with no specific trigger.
+inline constexpr int SPECIAL_COMMAND = 1; // Triggered by a command issued in the room.
+inline constexpr int SPECIAL_SELF = 2;    // Triggered on the mobile's own activity tick.
+inline constexpr int SPECIAL_ENTER = 4;   // Triggered when a character enters the room.
+inline constexpr int SPECIAL_DELAY = 8;   // Triggered when a mobile's delay completes.
+inline constexpr int SPECIAL_TARGET = 16; // Triggered on parsed command targets (targ1/targ2).
+inline constexpr int SPECIAL_DAMAGE = 32; // Triggered before combat damage is applied.
+inline constexpr int SPECIAL_DEATH = 64;  // Triggered when ch dies (runs on ch itself).
 
 #define ASSIGNMOB(mob, fname)                         \
     {                                                 \
@@ -77,25 +78,42 @@ inline constexpr int SPECIAL_DEATH = 64;
             world[real_room(room)].funct = fname; \
     }
 
+// Parses and dispatches a typed command (arg_chr) or a completed delay (arg_wtl) for ch,
+// checking level, retirement, freeze, position, targets, and special procedures.
 void command_interpreter(struct char_data* ch, char* arg_chr, struct waiting_type* arg_wtl = 0);
+// Lowercases arg in place and searches the "\n"-terminated list for an exact (exact != 0) or
+// prefix match. Returns the 0-based index, or -1 if not found.
 int search_block(char* arg, char** list, char exact);
+// Searches the "\n"-terminated list for argument[begin..begin+length) (exact if mode != 0,
+// prefix if 0). Returns the 1-based match index (0 when length == 0), or -1.
 int old_search_block(const char* argument, int begin, unsigned int length, const char** list, int mode);
+// Extracts the first two non-fill words from argument, lowercased into first_arg and second_arg.
 void argument_interpreter(const char* argument, char* first_arg, char* second_arg);
-/* Offers <cmd> by <ch> to the special procedures that <callflag> asks: for SPECIAL_DEATH ch's
- * own; for SPECIAL_TARGET and SPECIAL_DAMAGE those of wtl's targets; otherwise <in_room>'s
- * (ch's room for NOWHERE), ch's equipment and inventory when that is ch's room, and those of
- * the people and objects there. Returns 1 as soon as a procedure returns nonzero, and also once
- * a procedure has freed ch, which the caller must then not touch; otherwise 0. */
+// Offers cmd by ch to the special procedures selected by callflag: for SPECIAL_DEATH ch's own;
+// for SPECIAL_TARGET and SPECIAL_DAMAGE those of wtl's targets; otherwise in_room's (ch's room
+// for NOWHERE), ch's equipment and inventory when that is ch's room, and the people and objects
+// there. Returns 1 if a procedure returns nonzero or frees ch (caller must not touch ch); else 0.
 int special(struct char_data* ch, int cmd, char* arg, int callflag, waiting_type* wtl,
     int in_room = NOWHERE);
+// Runs k's special procedure (mob_index func if MOB_SPEC and !no_specials, else
+// store_prog_number, else intelligent). Returns 1 if handled, 0 otherwise.
 int activate_char_special(char_data* k, char_data* ch, int cmd, char* arg, int callflag,
     waiting_type* wtl, int in_room);
 
+// Extracts the next non-fill word from argument, lowercased into first_arg, and returns a
+// pointer to the remainder of argument.
+// Bug: passes signed char to isspace (UB on Latin-1 bytes).
 char* one_argument(char* argument, char* first_arg);
+// Returns nonzero if argument (lowercased in place) is an ignored preposition/article in fill[].
 int fill_word(char* argument);
+// Splits string into its first word (or '...'-quoted phrase) in arg1 and trimmed remainder in
+// arg2, preserving case. Bug: passes signed char to isspace (UB on Latin-1 bytes).
 void half_chop(const char* string, char* arg1, char* arg2);
+// Advances the pre-game login, account, character-creation, and menu state machine for d.
 void nanny(struct descriptor_data* d, char* arg);
+// Returns 1 if non-empty arg1 is a case-insensitive prefix of arg2, else 0.
 int is_abbrev(const char* arg1, const char* arg2);
+// Returns 1 if str is non-empty and contains only ASCII digits '0'..'9', else 0.
 int is_number(const char* str);
 
 // The most letters parse_name accepts in a name.
@@ -107,33 +125,53 @@ inline constexpr int MAX_PARSED_NAME_LENGTH = 16;
 // MAX_PARSED_NAME_LENGTH + 1 bytes.
 bool parse_name(std::string_view argument, char* name);
 
+// Binds mob_index[mob->nr].func from store_prog_number when MOB_SPEC is set and unbound
+// (implemented in spec_ass.cpp).
 void virt_assignmob(const struct char_data*);
+// Binds obj_index[obj->item_number].func from obj_flags.prog_number when unbound
+// (implemented in spec_ass.cpp).
 void virt_assignobj(const struct obj_data* obj);
+// Grants a one-time unlock allowing account_data to select another character despite a
+// restricting active linked session. Returns false and sets *error_message (if non-null) on
+// refusal.
 bool grant_account_character_selection_unlock(
     const account::AccountData& account_data, std::string* error_message);
 // Production seam for tests: drops every pending selection unlock. The game never calls it;
 // tests call it so an unlock one test grants is not still pending in the next.
 void clear_account_character_selection_unlocks_for_testing();
+// Returns true if account_data has an online/linkless linked session blocking selection of a
+// different character.
 bool account_has_restricting_active_linked_session(const account::AccountData& account_data);
 
-/* command_info::mask bits */
-inline constexpr int CMD_MASK_MOVE_PENALTY = 0x01; /* command has random move penalty */
-inline constexpr int CMD_MASK_STAMINA_PENALTY = 0x02; /* command has random stamina penalty */
-inline constexpr int CMD_MASK_NO_UNHIDE = 0x04; /* command doesn't unhide players */
+// command_info::mask bits
+inline constexpr int CMD_MASK_MOVE_PENALTY = 0x01;    // Command incurs a random move penalty.
+inline constexpr int CMD_MASK_STAMINA_PENALTY = 0x02; // Command incurs a random stamina penalty.
+inline constexpr int CMD_MASK_NO_UNHIDE = 0x04;       // Command does not break hide.
 
+// Metadata and target-matching rules for one entry in cmd_info[].
 struct command_info {
+    // Handler implementing the command (ACMD), or null if unimplemented.
     void (*command_pointer)(struct char_data* ch, char* argument, struct waiting_type*, int cmd,
         int subcmd);
+    // Minimum POSITION_* required to execute this command.
     byte minimum_position;
+    // Minimum character level required to execute this command.
     sh_int minimum_level;
+    // Nonzero if retired characters (PLR_RETIRED) may use this command.
     char retired_allowed;
+    // Alphabetical sort index used when listing commands.
     sh_int sort_pos;
+    // Subcommand discriminator (SCMD_*) passed to command_pointer.
     int subcmd;
+    // Nonzero if this entry represents a social action.
     byte is_social;
 
+    // Bitmask of CMD_MASK_* flags.
     unsigned char mask;
 
+    // Indexed by targ1 bit position: allowed TAR_* bitmask for targ2.
     int target_mask[32];
+    // ORs value into target_mask[i] for every set bit i in mask_in.
     void add_target(int mask_in, int value)
     {
         for (int index = 0; index < 32; index++) {
@@ -144,7 +182,8 @@ struct command_info {
         }
     }
 
-    /* This is never used anywhere */
+    // Unused helper intended to check value against target_mask for bits in mask_in.
+    // Bug: returns on the first set bit in mask_in instead of checking all set bits.
     bool valid_target(int mask_in, int value)
     {
         for (int index = 0; index < 32; index++) {
@@ -366,32 +405,36 @@ inline constexpr int CMD_TRAP = 220;
 
 inline constexpr int CMD_ASK = 68;
 
-inline constexpr int CMD_SCRIPT = 9999; // for waitin_list returns
+inline constexpr int CMD_SCRIPT = 9999; // waiting_list command ID for resuming paused scripts.
 
-/* definitions for special mobiles, ferry */
-
+// Boarding/disembarking room-pair table for a ferry boat special object.
 struct ferry_boat_type {
+    // Number of valid entries in from_room and to_room.
     int length;
+    // Source rooms (vnums in consts.cpp, converted to rnums at boot).
     int from_room[100];
+    // Destination rooms paired with from_room[i] (converted to rnums at boot).
     int to_room[100];
 };
 
+// Route schedule, runtime state, and act() messages for a ferry captain mobile.
 struct ferry_captain_type {
-    int num_of_ferry; // virt. number of the ferry_boat.
-    int length; // route length
-    int ferry_route[100]; // where to put the ferry object
-    int cabin_route[100]; // where to put passengers
-    int stop_time[100]; // in quarter-ticks (?) 0 = no stopping
-    int timer;
-    int marker;
-    char leave_to_outside[255]; // $n stands for the captain,
-    char leave_to_inside[255]; // $o - for the ferry
-    char arrive_to_outside[255];
-    char arrive_to_inside[255];
-    char move_out_outside[255];
-    char move_out_inside[255];
-    char move_in_outside[255];
-    char move_in_inside[255];
+    int num_of_ferry; // Virtual (then real) object number of the ferry boat.
+    int length; // Number of stops in the route arrays.
+    int ferry_route[100]; // Rooms along the route where the ferry object is placed.
+    int cabin_route[100]; // Cabin rooms where passengers ride at each stop.
+    int stop_time[100]; // Ticks to pause at each stop (0 = pass through without stopping).
+    int timer; // Remaining ticks to wait at the current stop before departing.
+    int marker; // Current index into ferry_route, cabin_route, and stop_time.
+    // act() messages ($n = captain, $o = ferry) for departure, arrival, and transit.
+    char leave_to_outside[255]; // Shown outside when departing a stop.
+    char leave_to_inside[255]; // Shown inside the cabin when departing a stop.
+    char arrive_to_outside[255]; // Shown outside when arriving at a stop.
+    char arrive_to_inside[255]; // Shown inside the cabin when arriving at a stop.
+    char move_out_outside[255]; // Shown outside as the ferry leaves a room.
+    char move_out_inside[255]; // Shown inside the cabin as the ferry leaves a room.
+    char move_in_outside[255]; // Shown outside as the ferry enters a non-stop room.
+    char move_in_inside[255]; // Shown inside the cabin as the ferry enters a non-stop room.
 };
 
 #endif /* INTERPRE_H */

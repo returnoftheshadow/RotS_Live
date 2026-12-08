@@ -8,27 +8,9 @@
  *  CircleMUD is based on DikuMUD, Copyright (C) 1990, 1991.               *
  ************************************************************************ */
 
-/**************************************************************************
- *  ROTS Documentation                                                     *
- *                                                                         *
- *  Handling Affections                                                    *
- *    An affection should be applied to a character using affect_to_char   *
- *    with pointers to the character and the new affection.                *
- *    To remove an affection use affect_from_char sending a pointer to the *
- *    character and the skill number (from spells_pa.cc).                  *
- *    To remove an unknown affection from a character use affect_remove    *
- *    after checking that the pointer you are sending to the function is   *
- *    present in ch->affected.                                             *
- *                                                                         *
- *  affected_type_pool                                                     *
- *    This is a linked list of unused affections which can be allocated to *
- *    characters as and when they are needed.  Once the affection is       *
- *    removed from a character it returns to the pool until it is needed.  *
- *    If the pool becomes empty then a call to get_from_affected_type_pool *
- *    will allocate resources for a new affection. Rooms also use this     *
- *    pool since their affection handling should be almost identical to    *
- *    characters.                                                          *
- **************************************************************************/
+// Character and room affects are added via affect_to_char()/affect_to_room() and removed via
+// affect_from_char()/affect_remove()/affect_remove_room(). Both allocate nodes through
+// get_from_affected_type_pool() and release them through put_to_affected_type_pool().
 
 #include "platdef.h"
 #include <assert.h>
@@ -182,6 +164,8 @@ int other_side_num(int ch_race, int i_race)
     return 1;
 }
 
+// Recounts active light sources in room from occupants' worn lights and floor contents.
+// Bug: rejects room >= top_of_world, skipping the valid room at index top_of_world.
 void recount_light_room(int room)
 {
     if ((room < 0) || (room >= top_of_world)) {
@@ -418,6 +402,7 @@ void affect_modify(struct char_data* ch, byte loc, int mod, long bitv, char add,
         break;
 
     case APPLY_BEND: {
+        // Bug: adds GET_ENE_REGEN(ch) / 2 unconditionally on both SET and REMOVE.
         GET_ENE_REGEN(ch) += (GET_ENE_REGEN(ch) / 2);
         SET_OB(ch) += mod;
     } break;
@@ -523,31 +508,18 @@ void affect_total_room(const struct room_data* room, int mode)
 {
 }
 
+// Resets ch's intrinsic (naked, unaffected) perception, willpower, race affects, and
+// resistance/vulnerability masks between affect_total() remove and set passes.
 void affect_naked(char_data* ch)
 {
-    // sets some intrinsic parameters
-    // assumes that the char is naked and has no affections.
-
     // SET_PERCEPTION(ch, get_naked_perception(ch));
     int nakedPerception = get_naked_perception(ch);
     ch->specials2.rawPerception = ch->specials2.perception = nakedPerception;
     GET_WILLPOWER(ch) = get_naked_willpower(ch);
     ch->specials.affected_by |= race_affect[GET_RACE(ch)];
 
-    /* affect_total() calls this between stripping every affect and re-applying them, so both
-       masks have to be reset to what the character owns intrinsically. A player owns nothing:
-       every bit they carry comes from gear or an affect, so zero is right. A mob's bits come
-       from its .mob record, so they have to be read back from the prototype - leaving them
-       alone was harmless while APPLY_RESIST removal never actually cleared a bit, but now that
-       it does, a mob given (say) resist fire would lose its own RESIST_FIRE for good when the
-       affect wore off.
-
-       The nr > -1 test never actually fires: mob_proto[i].nr = i (db.cpp) is the only assignment
-       to nr in the tree and clear_char memsets it to 0, so no NPC ever carries -1. It is kept to
-       match the existing defensive convention around nr (db.cpp free_char, fight.cpp), and
-       because an NPC that was never read from a record would read mob_proto[0] here rather than
-       keep its own bits. The mob_proto null test does real work: it guards calls before boot and
-       in the test binary. */
+    // Reset masks to intrinsic defaults: 0 for PCs, prototype masks for NPCs (when mob_proto
+    // is loaded and ch->nr > -1).
     if (!IS_NPC(ch)) {
         GET_RESISTANCES(ch) = 0;
         GET_VULNERABILITIES(ch) = 0;
@@ -557,6 +529,7 @@ void affect_naked(char_data* ch)
     }
 }
 
+// Applies or removes all non-APPLY_SPELL affects of a single worn item on character.
 void apply_gear_affects(char_data* character, const obj_data* item, int modify_flag)
 {
     for (int count = 0; count < MAX_OBJ_AFFECT; ++count) {
@@ -569,6 +542,8 @@ void apply_gear_affects(char_data* character, const obj_data* item, int modify_f
     }
 }
 
+// Applies or removes non-APPLY_SPELL affects across all equipped slots of character
+// (skipping items in HOLD that lack ITEM_HOLD).
 void apply_gear_affects(char_data* character, int modify_flag)
 {
     for (int item_index = 0; item_index < MAX_WEAR; ++item_index) {
@@ -583,6 +558,7 @@ void apply_gear_affects(char_data* character, int modify_flag)
     }
 }
 
+// Applies or removes all active affects on character->affected (up to MAX_AFFECT).
 void modify_affects(char_data* character, int modify_flag)
 {
     int count = 0;
@@ -627,10 +603,7 @@ void affect_total(struct char_data* ch, int mode)
     ch->abilities.lea = std::max(min_others, std::min(ch->abilities.lea, max_value));
 }
 
-/*  If there is a structure of affected_type in the affected_type_pool list then
-        it is removed, if not then one is CREATEd.  A pointer to an available affected_type
-        structure is returned to be applied to a character or room. */
-
+// Pops a zeroed affected_type from affected_type_pool, or allocates a new one if empty.
 struct affected_type* get_from_affected_type_pool()
 {
     struct affected_type* afnew;
@@ -1002,6 +975,7 @@ void affect_join(struct char_data* ch, struct affected_type* af,
 
 //***************** follow_type procedures ********************************
 
+// Pops a follow_type node from follow_type_pool, or allocates a new one if empty.
 struct follow_type* get_from_follow_type_pool()
 {
     struct follow_type* folnew;
@@ -1016,6 +990,7 @@ struct follow_type* get_from_follow_type_pool()
     return folnew;
 }
 
+// Returns oldfol to follow_type_pool for reuse.
 void put_to_follow_type_pool(struct follow_type* oldfol)
 {
     oldfol->next = follow_type_pool;
@@ -1038,6 +1013,8 @@ void add_follower(char_data* follower, char_data* leader, int mode)
         follower->master = leader;
     }
 
+    // Bug: when mode != FOLLOW_MOVE, k is allocated from the pool without being linked or
+    // having k->next initialized.
     follow_type* k = get_from_follow_type_pool();
 
     k->follower = follower;
@@ -1181,6 +1158,7 @@ void die_follower(char_data* character)
     if (group) {
         if (group->is_leader(character)) {
             // Do disband.
+            // Bug: size_t underflows to SIZE_MAX if group->size() == 0.
             size_t index = group->size() - 1;
             while (index >= 1) {
                 remove_character_from_group(group->at(index), character);
@@ -1952,12 +1930,7 @@ void obj_to_room(struct obj_data* object, int room)
          tmpobj = tmpobj->next_content, tmp++)
         ;
     if (tmp == 1000) {
-        // Report once, as the floor reaches 1000 objects; a busier floor stays silent. A floor this
-        // large is legitimate -- a mass quit drops every quitter's gear in one room, much of it through
-        // here, so reporting every drop flooded the log and every online god. This used to "recover"
-        // by resetting the room's contents to this object, which left every other object claiming the
-        // room but off its list, and obj_from_room crashed when one decayed. A real cycle would already
-        // have hung the duplicate scan above.
+        // Log once when a room hits 1000 floor objects (a real cycle would hang the scan above).
         sprintf(buf, "obj_to_room: the floor of room %d has reached 1000 objects.", world[room].number);
         mudlog(buf, NRM, LEVEL_GOD, TRUE);
     }
@@ -2656,7 +2629,9 @@ int generic_find(const char* arg, int bitvector, struct char_data* ch,
 
     found = FALSE;
 
-    /* Eliminate spaces and "ignore" words */
+    // Eliminate spaces and "ignore" words.
+    // Bug: sets found = TRUE when search_block() > -1, stopping on an ignored word ("the", "in",
+    // "on", "at") and continuing past non-ignored words.
     while (*arg && !found) {
 
         for (; *arg == ' '; arg++)
@@ -2828,6 +2803,7 @@ char* money_message(int sum, int mode)
         sprintf(moneystr + strlen(moneystr), "%d copper", c);
 
     if (mode)
+        // Bug: checks ((g == 1) && (s == 1)) || c == 1, yielding "1 gold coins"/"1 silver coins".
         sprintf(moneystr + strlen(moneystr), " coin%s",
             ((g == 1) && (s == 1)) || c == 1 ? "" : "s");
 
@@ -2996,6 +2972,8 @@ void recalc_zone_power()
                 zone_table[world[tmpch->in_room].zone].white_power += tmp;
             else if (RACE_EVIL(tmpch))
                 zone_table[world[tmpch->in_room].zone].dark_power += tmp;
+            // Bug: unreachable because RACE_EVIL (race > 10) already matches RACE_MAGUS (15) and
+            // RACE_HARADRIM (18).
             else if (RACE_MAGI(tmpch))
                 zone_table[world[tmpch->in_room].zone].magi_power += tmp;
         }
@@ -3026,6 +3004,8 @@ int report_zone_power(const struct char_data* ch)
             return -1;
     }
 
+    // Bug: unreachable because RACE_EVIL (race > 10) already matches RACE_MAGUS (15) and
+    // RACE_HARADRIM (18).
     else if (RACE_MAGI(ch)) {
         if (((z->white_power > char_power(z->level) * 4) && (z->white_power > z->magi_power * 4)))
             return 1;

@@ -218,14 +218,10 @@ def check_tame_inputs(implementor: GameSession, tamer: GameSession, character: C
 def check_tame_chance(implementor: GameSession, tamer: GameSession, character: Character) -> None:
     """Assert the numbers behind tame's success roll on the pen boar, which is not roll-proof."""
     check_tame_inputs(implementor, tamer, character)
-    # Tame's success roll on the pen boar (tame knowledge 100, Mastered in `practice`):
-    #   tmp_abil = (int)(GET_SKILL / 110.0 * 95 + Ran / 36.0 * 9)          (do_tame, ranger.cpp)
-    #            = (int)(100 / 110.0 * 95    + 30 / 36.0 * 9)              (Ran:30)
-    #              (no anger affect, so no 20% cut)
-    #            = (int)(86.36 + 7.5) = 93
-    #   tamed    = tmp_abil > number(0, 100): 93 of 101 draws succeed, NOT roll-proof, so a
-    #              failure is retried. The level check passes: (int)(30 / 3.0 + 100 / 30.0)
-    #              - boar level 1 - no followers = 13 - 1 - 0 = 12, not below 0.
+    # Tame's success roll on the pen boar (do_tame, ranger.cpp; tame 100, Ran 30, no anger):
+    # - Ability: int(100 / 110.0 * 95 + 30 / 36.0 * 9) = int(86.36 + 7.5) = 93.
+    # - Roll: 93 > number(0, 100) succeeds on 93 of 101 draws, so failures are retried.
+    # - Level check: int(30 / 3.0 + 100 / 30.0) - 1 (boar) - 0 (followers) = 12 >= 0.
     tame_ability = int(100 / 110 * 95 + 30 / 36 * 9)
     assert tame_ability == 93, tame_ability
 

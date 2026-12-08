@@ -92,6 +92,8 @@ int graf(int age, int p0, int p1, int p2, int p3, int p4, int p5, int p6)
 
 int xp_to_level(int lvl) { return lvl * lvl * 1500; }
 
+// Increments ch's mini-level, granting random base HP on new highs and advancing character and
+// profession levels when thresholds are met.
 inline void advance_mini_level(struct char_data* ch)
 {
     int i, n;
@@ -120,6 +122,8 @@ inline void advance_mini_level(struct char_data* ch)
     GET_MAX_MINI_LEVEL(ch) = std::max(GET_MAX_MINI_LEVEL(ch), GET_MINI_LEVEL(ch));
 }
 
+// Scales regen_amount up for characters at level <= 10 (linearly from 2.0x at level 0 to 1.0x
+// at level 10); returns regen_amount unchanged above level 10.
 double adjust_regen_for_level(int character_level, double regen_amount)
 {
     // No extra regen for characters over level 10.
@@ -380,6 +384,7 @@ void set_title(char_data* character)
     *(GET_TITLE(character) + 4) = ascii::to_upper(*(GET_TITLE(character) + 4));
 }
 
+// Spawns the external autowiz binary in the background when ch is an immortal.
 void check_autowiz(const struct char_data* ch)
 {
     char buf[100];
@@ -401,20 +406,9 @@ int cap_exp_gain(int gain)
     return MIN(MAX_EXP_PER_GAIN, gain);
 }
 
-/*
- * Gain experience with sanity checking.
- *
- * Add experience to a character.  You can't gain more than 7000
- * experience from any single gain and you cannot lose more than
- * 10,000 experience from any single loss.  Furthermore, characters
- * can only gain experience if they're between levels 1 and
- * LEVEL_IMMORT - 1.
- *
- * NOTE: I can't think of any time when this function is used with
- * a negative gain.  Those cases always use gain_exp_regardless,
- * because I've never seen this 10,000 exp loss minimum come into
- * play.
- */
+// Adds or removes experience with per-call caps and immortal guards:
+// - Positive gain is capped at MAX_EXP_PER_GAIN and applies only below LEVEL_IMMORT - 1.
+// - Negative gain is capped at -10000 and applies only below LEVEL_IMMORT.
 void gain_exp(struct char_data* ch, int gain)
 {
     if (GET_LEVEL(ch) < 0)
@@ -650,8 +644,8 @@ void spill_decayed_contents(obj_data* j)
 void point_update(void)
 {
     int recalc_flag = 0, full_update, feeling, mytime, tmp;
-    void update_char_objects(const struct char_data * ch); /* handler.c */
-    void extract_obj(struct obj_data * obj); /* handler.c */
+    void update_char_objects(const struct char_data * ch); // handler.cpp
+    void extract_obj(struct obj_data * obj); // handler.cpp
     struct char_data *i, *next_dude;
     struct obj_data *j, *next_thing;
     struct affected_type* hjp;
@@ -800,31 +794,10 @@ void point_update(void)
                 break;
             }
         } else if (GET_POS(i) == POSITION_DEAD) {
-            /* A character can land directly at POSITION_DEAD via a
-             * script write to hit (see set_int_value()/int_fromstack())
-             * without ever going through damage()'s own die() call.
-             * Pick that up here instead of leaving a character stuck
-             * "dead" forever: safe to call die() with NULL killer from
-             * this loop (next_dude is already captured above, the same
-             * mid-walk-deletion safety fight.cpp's combat_next_dude
-             * relies on). do_quit() (act_othe.cpp) already calls
-             * die(ch, 0, 0) for a player who quits below
-             * POSITION_STUNNED - the same "no external killer, character
-             * just expires from their own state" case - so that's the
-             * precedent here, not fast_update()'s regen-death branch
-             * (which calls raw_kill() directly and skips the ON_DIE
-             * trigger and exp/PK/exploit bookkeeping die() performs).
-             * Going through die() here is intentional: scripted damage
-             * that lands someone at POSITION_DEAD should still be able
-             * to trigger ON_DIE side effects, same as an ordinary
-             * combat death.
-             *
-             * Re-derive position from current hit first: fast_update()'s
-             * passive regen never calls update_pos(), so a character
-             * parked at DEAD by a scripted hit only just past the
-             * -CON/2 threshold may have already healed back to positive
-             * hit by the time this sweep runs. Don't kill on a stale
-             * position. */
+            // A script write to hit can land a character at POSITION_DEAD without calling die().
+            // Re-derive position first (fast_update() does not call update_pos(), so the character
+            // may have healed above -CON/2); if still dead, finish via die() so ON_DIE triggers
+            // and death bookkeeping still run.
             update_pos(i);
             if (GET_POS(i) == POSITION_DEAD) {
                 // As for poison.
@@ -915,6 +888,7 @@ void point_update(void)
     }
 }
 
+// Clears expired movement tracks whose encoded hour matches time_info.hours across all rooms.
 void update_room_tracks()
 {
     room_data* tmproom;
@@ -932,6 +906,7 @@ void update_room_tracks()
     }
 }
 
+// Clears expired blood trails whose encoded hour matches time_info.hours across all rooms.
 void update_bleed_tracks()
 {
     room_data* tmproom;
@@ -956,7 +931,7 @@ void update_bleed_tracks()
 void do_start(struct char_data* ch)
 {
     int tmp;
-    extern int top_of_p_table; /* From db.cc */
+    extern int top_of_p_table; // db.cpp
 
     GET_MINI_LEVEL(ch) = 99;
     GET_LEVEL(ch) = 0;
@@ -1035,9 +1010,8 @@ void finalize_new_character_start_state(struct char_data* ch)
     ch->specials2.load_room = world[start_room_rnum].number;
 }
 
-// Simply checks that a character can breathe in the room they are in.
-// If not, they are affected by asphyxiation, the effects of which are dealt with elsewhere.
-
+// Updates ch's SPELL_ASPHYXIATION affect based on can_breathe(ch), ramping its severity while
+// unable to breathe and decaying or removing it once breathing resumes.
 void check_breathing(char_data* ch)
 {
     affected_type newaf{};
@@ -1069,11 +1043,13 @@ void check_breathing(char_data* ch)
     }
 }
 
+// Returns true if ranking is a ranked PK position within [MIN_RANK, MAX_RANK].
 bool is_rank_valid(int ranking)
 {
     return (ranking != PKILL_UNRANKED) && (ranking >= MIN_RANK) && (ranking <= MAX_RANK);
 }
 
+// Adds (mode == true) or subtracts (mode == false) mod across ch's move ability fields.
 void set_player_moves(struct char_data* ch, int mod, bool mode)
 {
     if (!mode)
@@ -1084,6 +1060,7 @@ void set_player_moves(struct char_data* ch, int mod, bool mode)
     ch->tmpabilities.move += mod;
 }
 
+// Adds or subtracts mod from ch's OB according to mode.
 void set_player_ob(struct char_data* ch, int mod, bool mode)
 {
     if (!mode)
@@ -1092,6 +1069,7 @@ void set_player_ob(struct char_data* ch, int mod, bool mode)
     SET_OB(ch) += mod;
 }
 
+// Adds or subtracts mod across ch's hit point ability fields according to mode.
 void set_player_hit(struct char_data* ch, int mod, bool mode)
 {
     if (mode == false)
@@ -1102,6 +1080,7 @@ void set_player_hit(struct char_data* ch, int mod, bool mode)
     ch->tmpabilities.hit += mod;
 }
 
+// Adds or subtracts mod across ch's base and temporary-base CON fields according to mode.
 void set_player_con(struct char_data* ch, int mod, bool mode)
 {
     if (mode == false)
@@ -1111,6 +1090,7 @@ void set_player_con(struct char_data* ch, int mod, bool mode)
     ch->abilities.con += mod;
 }
 
+// Adds or subtracts mod across ch's mana ability fields according to mode.
 void set_player_mana(struct char_data* ch, int mod, bool mode)
 {
     if (mode == false)
@@ -1121,6 +1101,7 @@ void set_player_mana(struct char_data* ch, int mod, bool mode)
     ch->tmpabilities.mana += mod;
 }
 
+// Adds or subtracts mod from ch's points.damage (no-op when removing from 0).
 void set_player_damage(struct char_data* ch, int mod, bool mode)
 {
     if (!mode)
@@ -1132,6 +1113,7 @@ void set_player_damage(struct char_data* ch, int mod, bool mode)
     ch->points.damage += mod;
 }
 
+// Adds or subtracts mod from ch's points.spell_pen according to mode.
 void set_player_spell_pen(struct char_data* ch, int mod, bool mode)
 {
     if (!mode)
@@ -1139,6 +1121,7 @@ void set_player_spell_pen(struct char_data* ch, int mod, bool mode)
     ch->points.spell_pen += mod;
 }
 
+// Applies (mode == true) or removes (mode == false) PK rank tier bonuses for mages.
 void assign_pk_mage_bonus(struct char_data* ch, int tier, bool mode)
 {
     switch (tier) {
@@ -1165,6 +1148,7 @@ void assign_pk_mage_bonus(struct char_data* ch, int tier, bool mode)
     }
 }
 
+// Applies (mode == true) or removes (mode == false) PK rank tier bonuses for clerics/mystics.
 void assign_pk_mystic_bonus(struct char_data* ch, int tier, bool mode)
 {
     switch (tier) {
@@ -1183,6 +1167,7 @@ void assign_pk_mystic_bonus(struct char_data* ch, int tier, bool mode)
     }
 }
 
+// Applies (mode == true) or removes (mode == false) PK rank tier bonuses for rangers.
 void assign_pk_ranger_bonus(struct char_data* ch, int tier, bool mode)
 {
     switch (tier) {
@@ -1211,6 +1196,7 @@ void assign_pk_ranger_bonus(struct char_data* ch, int tier, bool mode)
     }
 }
 
+// Applies (mode == true) or removes (mode == false) PK rank tier bonuses for warriors.
 void assign_pk_warrior_bonus(struct char_data* ch, int tier, bool mode)
 {
     switch (tier) {
@@ -1238,6 +1224,7 @@ void assign_pk_warrior_bonus(struct char_data* ch, int tier, bool mode)
     }
 }
 
+// Dispatches PK rank tier bonus application/removal to the profession matching coeff.
 void assign_pk_bonuses(struct char_data* ch, int coeff, int tier, bool mode)
 {
     switch (coeff) {
@@ -1258,6 +1245,8 @@ void assign_pk_bonuses(struct char_data* ch, int coeff, int tier, bool mode)
     }
 }
 
+// Bug: ignores pkaff, looks up SPELL_FAME_WAR via affected_by_spell(), and dereferences
+// aff->modifier without a null check.
 void remove_fame_war_bonuses(struct char_data* ch, const struct affected_type* pkaff)
 {
     int coeff = utils::get_highest_coeffs(*ch);
@@ -1266,6 +1255,7 @@ void remove_fame_war_bonuses(struct char_data* ch, const struct affected_type* p
     recalc_abilities(ch);
 }
 
+// Reconciles a PC's SPELL_FAME_WAR affect and stat bonuses with their current PK ranking tier.
 void do_fame_war_bonuses(struct char_data* ch)
 {
     if (IS_NPC(ch))
@@ -1323,6 +1313,7 @@ void do_fame_war_bonuses(struct char_data* ch)
     ch->player.ranking = ranking;
 }
 
+// Updates sunlight penalty affect SPELL_ARDA on evil-race character ch (skips RACE_HARADRIM).
 void do_power_of_arda(char_data* ch)
 {
     affected_type* tmpaf;
@@ -1384,6 +1375,8 @@ static std::vector<Node*> copy_list_nodes(Node* first)
     return nodes;
 }
 
+// Ticks active affects on character i (mode != 0 ticks only fast affects; mode == 0 also ticks
+// affects whose time_phase matches the current phase), expiring those at duration 0.
 void affect_update_person(struct char_data* i, int mode)
 {
     affected_type* otheraf;
@@ -1526,6 +1519,8 @@ void affect_update_person(struct char_data* i, int mode)
 
 ASPELL(spell_poison);
 
+// Ticks room affects on room, applying room spells, drifting SPELL_MIST_OF_BAAZUNGA, and
+// removing expired affects.
 void affect_update_room(struct room_data* room)
 {
     struct affected_type *tmpaf, *next_tmpaf, *checkaf;
@@ -1572,6 +1567,7 @@ void affect_update_room(struct room_data* room)
             }
         }
 
+        // Bug: indexes skills[tmpaf->location].is_fast without bounds-checking tmpaf->location.
         if (((time_phase == tmpaf->time_phase) || ((tmpaf->type == ROOMAFF_SPELL) && skills[tmpaf->location].is_fast)) && (tmpaf->duration > 0))
             tmpaf->duration--;
         if (tmpaf->location == SPELL_MIST_OF_BAAZUNGA && tmpaf->duration > 0 && time_phase == tmpaf->time_phase) {
@@ -1605,6 +1601,7 @@ void affect_update_room(struct room_data* room)
                         newaf.bitvector = 0;
 
                         sprintf(buf, "The mists drift %s.\n\r", dirs[direction]);
+                        // Bug: passes room->number (vnum) to send_to_room() instead of real index.
                         send_to_room(buf, room->number);
 
                         affect_to_room(&world[roomnum], &newaf);
@@ -1629,6 +1626,7 @@ extern universal_list* affected_list;
 
 extern universal_list* affected_list_pool;
 
+// Sweeps global affected_list, ticking character and room affects and pruning stale entries.
 void affect_update()
 {
     char mybuf[1000];
@@ -1660,6 +1658,8 @@ void affect_update()
     walker_remove_finished(); /* walkers whose route ended during this pass */
 }
 
+// Per-fast-pulse update across character_list: applies fractional HP/mana/move regen,
+// sunlight penalties (evil races), breathing checks, and fame-war bonuses.
 void fast_update()
 {
     int freq = FAST_UPDATE_RATE;
@@ -1694,6 +1694,7 @@ void fast_update()
             // Recorded before the death, which frees a mob or a linkless player.
             add_exploit_record(EXPLOIT_REGEN_DEATH, character, 0, NULL);
             raw_kill(character, nullptr, TYPE_UNDEFINED);
+            // Bug: returns immediately, aborting the character_list loop for remaining characters.
             return;
         }
 

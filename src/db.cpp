@@ -140,7 +140,7 @@ char* immlist = 0; /* list of peon gods		*/
 char* background = 0; /* background story		*/
 char* handbook = 0; /* handbook for new immortals	*/
 char* policies = 0; /* policies page		*/
-char* lastdeath = 0; /* policies page		*/
+char* lastdeath = 0; // last-words text from LASTDEATH_FILE
 char* spell_tbl = 0; /* spells help			*/
 char* power_tbl = 0; /* powers help			*/
 char* skill_tbl = 0; /* skills help			*/
@@ -235,7 +235,7 @@ unsigned char pwdcrypt[MAX_PWD_LENGTH];
  *  routines for booting the system                                       *
  *********************************************************************** */
 
-/* thith is necessary for the autowiz system */
+// Reloads wizlist and immlist files (used by autowiz).
 void reboot_wizlists(void)
 {
     file_to_string_alloc(WIZLIST_FILE, &wizlist);
@@ -302,6 +302,8 @@ ACMD(do_reload)
         file_to_string_alloc(MSDP_FILE, &msdp_tbl);
     else if (!str_cmp(arg, "xhelp")) {
         for (tmp = 0; tmp < help_summary_length; tmp++) {
+            // Bug: closes help_content[tmp].file before fopen; if fopen fails, returns early
+            // without reloading remaining chapters or sending "Okay.".
             if (help_content[tmp].file)
                 fclose(help_content[tmp].file);
 
@@ -335,24 +337,16 @@ void boot_db(void)
     log("Boot db -- BEGIN.");
     boot_mode = 1;
 
-    // Enable the account-resolution cache for the live server (it stays OFF in the test binary, which
-    // never calls boot_db). read_account_file / find_linked_character_owner_account now memoize their
-    // O(N) directory scans, with a full flush on every account.json write (write_account_file). See
-    // account_cache.h. This is the adopted Phase-1 optimization; JSON serialize/deserialize stay on v1.
+    // Enable account/roster caches and account index for the live server (kept off in tests,
+    // which never call boot_db); the server chdirs into lib/ first, so root is ".".
     account_cache::set_enabled(true);
     roster_cache::set_enabled(true);
-    // The game chdir()s into lib/ before this runs, so every account path in the server is composed
-    // against ".". The index records that root and refuses to answer a resolver called with any
-    // other one (it would hand back paths from this tree) -- see account_index.h.
     account_index::set_root_directory(".");
     account_index::set_enabled(true);
     log("Account-resolution cache: enabled.");
 
-    // A name-keyed table with the same name twice cannot write a character that holds values in
-    // both slots -- the file would carry a duplicate key and no reader would take it back. That is a
-    // static defect in the tables, so it is reported once here rather than rediscovered by every
-    // save. Not fatal: it only bites the characters holding both, and save_char refuses exactly
-    // those with a reason.
+    // Log static key collisions in name-keyed tables once at boot (non-fatal; save_char refuses
+    // only characters that hold non-zero values in multiple colliding slots).
     for (const character_json::NamedKeyCollision& collision : character_json::named_key_collisions()) {
         std::string slots;
         for (int index : collision.indices) {
@@ -561,6 +555,7 @@ void reset_time(void)
     game_time_text::refresh();
 }
 
+// Grows player_table by one slot and increments top_of_p_table; exits on allocation failure.
 void inc_p_table(void)
 {
     struct player_index_element* tmpel;
@@ -580,6 +575,7 @@ void inc_p_table(void)
 
 namespace {
 
+// Returns the case-insensitive player_table index for name, or -1 if absent or empty.
 int find_player_table_index_by_name(const char* name)
 {
     if (name == nullptr || *name == '\0')
@@ -594,6 +590,7 @@ int find_player_table_index_by_name(const char* name)
     return -1;
 }
 
+// Logs a duplicate player_table entry discovered across source_a and source_b and exits(1).
 [[noreturn]] void fail_duplicate_player_index_entry(const char* name, const char* source_a, const char* source_b)
 {
     sprintf(buf, "Duplicate character '%s' found in both %s and %s while building player_table.",
@@ -602,6 +599,7 @@ int find_player_table_index_by_name(const char* name)
     exit(1);
 }
 
+// Reads the entire file at path into *contents; returns false on null output or I/O error.
 bool read_text_file_contents(const std::string& path, std::string* contents)
 {
     if (contents == nullptr)
@@ -637,6 +635,7 @@ bool has_suffix(const std::string& value, const std::string& suffix)
     return value.size() >= suffix.size() && value.compare(value.size() - suffix.size(), suffix.size(), suffix) == 0;
 }
 
+// Returns true if entry_name matches "<normalized_name>.<n>.<n>.<n>.<n>.<n>" (5 numeric fields).
 bool is_versioned_legacy_player_entry_name(const char* entry_name, const char* normalized_name)
 {
     if (entry_name == nullptr || normalized_name == nullptr)
@@ -667,6 +666,7 @@ bool is_versioned_legacy_player_entry_name(const char* entry_name, const char* n
     return *suffix == '\0';
 }
 
+// Returns true if directory_path contains a versioned legacy player file for normalized_name.
 bool directory_has_versioned_legacy_player_entry(const char* directory_path, const char* normalized_name)
 {
     DIR* directory = opendir(directory_path);
@@ -687,6 +687,7 @@ bool directory_has_versioned_legacy_player_entry(const char* directory_path, con
     return found;
 }
 
+// Adds an account-native character to player_table and updates top_idnum; exits on duplicate/error.
 void populate_player_index_entry_from_store(const char_file_u& stored_character, const std::string& character_path)
 {
     if (find_player_table_index_by_name(stored_character.name) >= 0)
@@ -706,24 +707,17 @@ void populate_player_index_entry_from_store(const char_file_u& stored_character,
 
 namespace {
 
-    // Characters the boot walk could not read. Each one already logs its own line, but a line per
-    // character buried in the syslog is not a report: a character missing from player_table cannot
-    // be selected, and the player is simply told it does not exist. The count is mudlogged beside
-    // the quarantine count so it is seen rather than found later.
+    // Account-native character files that failed to read at boot (logged per file and summarized).
     std::size_t g_unreadable_character_files_at_boot = 0;
-    // Buckets that would not open during the walk. Each one hides an unknown number of accounts.
+    // Account bucket directories that could not be opened during the boot walk.
     std::size_t g_unreadable_buckets_at_boot = 0;
-    // Records the walk could not read or parse AT ALL -- the only class MAX_QUARANTINED_RECORDS_AT_BOOT
-    // is a detector for. Its rationale is ours: a serialization or normalize_email change breaks every
-    // record at once, so six of them means we shipped something. Everything else quarantine files --
-    // a record sitting where its own email does not resolve, a legacy flat record with no usable
-    // address, a bucket that would not open -- is an operator's doing, and a system administrator who
-    // copied an account directory in place did not intend to stop the server. Counting those against
-    // the limit locked every player out over litter: one copied directory files TWO entries, so three
-    // of them passed the limit. They stay quarantined, counted and listed; they just do not refuse the
-    // boot.
+    // Account records that failed to read or parse at all (the only failure class counted against
+    // MAX_QUARANTINED_RECORDS_AT_BOOT; misplaced or unusable-email records quarantine without
+    // aborting boot).
     std::size_t g_unparseable_account_records_at_boot = 0;
 
+    // Boot visitor for each on-disk account record: quarantines corrupt or misplaced records,
+    // upserts valid ones into account_index, and indexes directory-layout characters.
     void visit_account_record_for_boot_index(const account::AccountRecordOnDisk& record)
     {
         if (!record.parsed) {
@@ -731,36 +725,18 @@ namespace {
                 ++g_unreadable_buckets_at_boot;
             else
                 ++g_unparseable_account_records_at_boot;
-            // The single most likely failure -- a corrupt account.json -- must leave per-record
-            // evidence in the log, not just the aggregate count; this mirrors the message the
-            // exit(1) it replaced used to print.
             sprintf(buf, "Failed to read account-native index source '%s': %s",
                 record.record_path.c_str(), record.failure_reason.c_str());
             log(buf);
             const std::string filed_under = account::account_index_quarantine_key(record);
             account_index::quarantine(filed_under, record.record_path, record.failure_reason);
-            // A quarantined record locks its owner out of the game, so it belongs in the list an
-            // immortal can ask about after boot, not only in `account index`.
             account_errors::record(account_errors::Source::Boot, filed_under, std::string(), record.failure_reason);
             return;
         }
 
         if (record.directory_layout) {
-            // The record must be AT the path its own email says it is at. Every other path in the
-            // server -- save_char, character reads, the roster -- is composed from
-            // normalize_email(account.normalized_email) and a bucket computed from it, so a record
-            // filed anywhere else is one the running game cannot find: its saves would land in a
-            // second directory beside it and its characters would read as absent. Comparing the
-            // whole canonical path rather than just the directory name is what also catches a record
-            // sitting in the wrong BUCKET, whose name matches perfectly.
-            //
-            // An earlier version of this compared normalize_email() on both sides, which ACCEPTED a
-            // directory that differs only in case. That is worse than quarantining it: the walk then
-            // reaches the character loop below, whose read resolves through the normalized directory
-            // and gets ENOENT, which inspect_account_character_file_from_record reports as "does not
-            // exist" -- so every character on the account is dropped from the player index with no
-            // log line and no counter. Refusing the record is the loud failure; accepting it is the
-            // silent one.
+            // Require an exact canonical path match (including bucket and lowercase directory) so
+            // misplaced or case-mismatched accounts quarantine instead of dropping characters.
             const std::string declared_email = account::normalize_email(record.account.normalized_email);
             const std::string canonical_record_path = "./accounts/"
                 + account::account_bucket_for_name(declared_email) + "/" + declared_email + "/account.json";
@@ -772,24 +748,16 @@ namespace {
                 const std::string filed_under = account::account_index_quarantine_key(record);
                 account_index::quarantine(filed_under, record.record_path, buf);
 
-                // Reserve the address the record DECLARES as well as the one it is filed under.
-                // They are different in exactly this case, and the declared one is what its owner
-                // types at the login prompt -- leave it unreserved and it reads as free, so
-                // registration writes a fresh empty account at the player's real address while
-                // their record sits inert under the other name.
+                // Also reserve the declared email so login/registration cannot create a duplicate
+                // account over the misplaced record.
                 if (!declared_email.empty() && declared_email != filed_under)
                     account_index::quarantine(declared_email, record.record_path, buf);
-                // One record, however many addresses it reserves: record it once, under the address
-                // it is filed under. buf already names the address it declares.
                 account_errors::record(account_errors::Source::Boot, filed_under, std::string(), buf);
                 return;
             }
         } else {
-            // A legacy flat record that discloses no usable email cannot be reached by
-            // find_path_by_email/find_email_by_account_name once the index is authoritative (Task
-            // 5), so silently indexing nothing for it would make the record vanish -- neither
-            // indexed, quarantined, nor counted. Quarantine it instead, keyed by its own path since
-            // it has revealed no email to key it by.
+            // Quarantine legacy flat records lacking a usable email (keyed by path) so they are
+            // tracked rather than silently omitted from the index.
             if (account::normalize_email(record.account.normalized_email).empty()) {
                 sprintf(buf, "Legacy flat account record '%s' has no usable email address.",
                     record.record_path.c_str());
@@ -803,30 +771,17 @@ namespace {
 
         account_index::upsert(record.account, record.record_path, !record.directory_layout);
 
-        // Legacy flat records have no per-account directory, so their characters are not
-        // account-native -- nothing further to index for this record (see task addendum).
+        // Legacy flat records have no per-account directory and own no account-native characters.
         if (!record.directory_layout)
             return;
 
-        // record.record_path is ".../<email>/account.json"; its parent directory is the account
-        // directory that owns every character file linked to this record.
         static const std::string account_json_suffix = "/account.json";
         const std::string account_directory = record.record_path.substr(
             0, record.record_path.size() - account_json_suffix.size());
 
         for (const std::string& character_name : record.account.characters) {
-            // The record we just parsed IS the account, so its directory is already known. Both
-            // reads below therefore take the *_from_record forms, which resolve nothing: the
-            // name-taking forms would call read_account_file -> find_account_file_path_by_account_name
-            // and account_character_directory -> resolve_account_storage_key, both of which consult
-            // the very index this walk is still building. That made correctness depend on the upsert
-            // above happening before this loop; it no longer does, and nothing here touches the
-            // index at all.
-            //
-            // The name mirrors character_json_file_name (account_management.cpp:85), which is
-            // slug + ".character.json" where the slug is normalize_account_name. That helper is
-            // private to the account_management translation unit and is not visible here, so the
-            // two pieces are composed directly. If either ever changes, this line changes with it.
+            // Use *_from_record reads so boot indexing does not query the index while building it.
+            // Mirrors account_management's "<normalize_account_name>.character.json" naming.
             const std::string character_path = account_directory + "/"
                 + account::normalize_account_name(character_name) + ".character.json";
 
@@ -836,25 +791,12 @@ namespace {
                 const std::string read_error = error_message;
                 bool account_character_exists = false;
                 std::string inspect_error;
-                // A per-character asset failure is NOT the account's failure. The account.json we
-                // are walking parsed perfectly well; one of the character files it points at did
-                // not. Quarantining here would erase the account's keys and reserve its email, which
-                // locks the player out of every OTHER character they own and refuses their address
-                // for account creation -- over a file that has nothing to do with the record's own
-                // integrity. And it is reachable: one unknown skill/slot/flag NAME rejects an entire
-                // character file in this codebase, so a single legacy character would take its
-                // owner's whole account down with it.
-                //
-                // So this is treated exactly as the !account_character_exists case just below
-                // already is: log it and go on to the next character. Only a failure of account.json
-                // ITSELF quarantines the account. The log line is the only evidence that this
-                // character did not make it into player_table, so it stays.
+                // A bad character file does not quarantine its valid account: log, record, and
+                // continue so the player keeps access to their other characters.
                 if (!account::inspect_account_character_file_from_record(".", record.account, character_name, &account_character_exists, &inspect_error)) {
                     sprintf(buf, "Failed to inspect account-native character file '%s': %s (account '%s' stays usable; this character is not in the player index)",
                         character_path.c_str(), inspect_error.c_str(), record.record_path.c_str());
                     log(buf);
-                    // The line above carries the path and the caveat; this carries the two names, so
-                    // the character can be asked about by name once boot has scrolled past.
                     account_errors::record(account_errors::Source::Boot, record.account.account_name,
                         character_name, inspect_error);
                     ++g_unreadable_character_files_at_boot;
@@ -880,6 +822,8 @@ namespace {
 } // namespace
 
 
+// Reads and deserializes an account-native .character.json file into char_element and populates
+// player_index from player_table; returns 1 on success or -1 on error.
 int load_player_from_account_json_path(const char* name, const char* player_path, struct char_file_u* char_element)
 {
     if (player_path == nullptr || *player_path == '\0') {
@@ -927,13 +871,8 @@ void build_account_native_player_index(void)
 
     std::string error_message;
     if (!account::for_each_account_record_on_disk(".", visit_account_record_for_boot_index, &error_message)) {
-        // "No accounts directory yet" is a legitimate first boot: the index is correctly empty and
-        // stays authoritative. Any OTHER failure (EACCES after a hand deploy, EMFILE/ENFILE) means
-        // the index is empty because the directory could not be read, not because there is nothing
-        // in it -- and an empty authoritative index answers every login with "No account exists for
-        // that email address.", the exact string interpre.cpp matches to offer the player a NEW
-        // account. Every player on the box would be told their account is gone and invited to
-        // register over it. Fall back to the directory scan, which reports the real error instead.
+        // Missing ./accounts is a valid first boot; any other error disables the index so logins
+        // fall back to directory scanning instead of treating all accounts as nonexistent.
         if (access("./accounts", F_OK) != 0 && errno == ENOENT)
             return;
 
@@ -947,23 +886,12 @@ void build_account_native_player_index(void)
     }
 
     if (g_unreadable_buckets_at_boot > 0) {
-        // One unreadable bucket is a fifth of the address space gone: the index is missing an unknown
-        // number of accounts, and each such bucket counts as a SINGLE quarantined record, so five of
-        // them (the whole letter range) does not even reach MAX_QUARANTINED_RECORDS_AT_BOOT. An
-        // authoritative index that is missing accounts answers "No account exists for that email
-        // address." for every one of them -- the string interpre.cpp matches to offer a new account.
-        // Fall back to scanning, which refuses with the real error instead, exactly as the
-        // whole-directory failure above does.
+        // Disable index lookups when any bucket could not be read so missing accounts fall back to
+        // scanning, but keep quarantine entries intact so creation guards still know bad buckets.
         sprintf(buf, "Account index: %lu account bucket(s) could not be read. The index is NOT authoritative; account lookups fall back to scanning.",
             static_cast<unsigned long>(g_unreadable_buckets_at_boot));
         log(buf);
         mudlog(buf, BRF, LEVEL_IMMORT, TRUE);
-        // Disabled for LOOKUPS, but deliberately NOT cleared. The quarantine entries record which
-        // buckets could not be read, and that is exactly what the creation guard and the per-address
-        // reservation consult to refuse the addresses inside them while letting every other address
-        // through. Clearing here threw that away at the only moment it mattered, which turned one
-        // bucket with a bad mode into a server-wide refusal of all account creation. The whole-tree
-        // failure above still clears, because nothing was read there at all.
         account_index::set_enabled(false);
         return;
     }
@@ -977,11 +905,8 @@ void build_account_native_player_index(void)
     }
 
     if (g_unreadable_character_files_at_boot > 0) {
-        // Not fatal and deliberately not counted against MAX_QUARANTINED_RECORDS_AT_BOOT: a bad
-        // character file is not the account's failure, and refusing the boot over one would lock
-        // its owner out of every other character they own. But it must not be silent -- each of
-        // these is a character that cannot be selected, and the player is told only that it does
-        // not exist.
+        // Non-fatal (bad character files are not account failures), but surfaced in mudlog since
+        // omitted characters cannot be selected.
         sprintf(buf, "Account index: %lu account-native character file(s) could not be read and are NOT in the player index; see the per-character lines above.",
             static_cast<unsigned long>(g_unreadable_character_files_at_boot));
         log(buf);
@@ -1004,8 +929,9 @@ void build_account_native_player_index(void)
     log(buf);
 }
 
-//  Reads a field from the player filename format (using FAT as index)
-
+// Extracts one '.'-delimited field from fname starting at pos into field (zeroing 99 bytes).
+// Bug: the NUL-terminator check is commented out, reading past '\0' on short filenames with fewer
+// than 5 dots, and writes '\n' at field[MAX(79, field_pos)].
 int read_filename_field(int pos, char* field, const char* fname)
 {
     int field_pos;
@@ -1021,7 +947,7 @@ int read_filename_field(int pos, char* field, const char* fname)
     return pos;
 }
 
-/* New index build for the new player files */
+// Scans a legacy players/<bucket>/ directory and populates player_table entries from filenames.
 void build_directory(const char* TheDir)
 {
     DIR* dp;
@@ -1068,6 +994,7 @@ void build_directory(const char* TheDir)
         i = read_filename_field(i + 1, tmpch, dentry->d_name);
         player_table[top_of_p_table].flags = atoi(tmpch);
 
+        // Bug: unchecked sprintf into ch_file[160].
         sprintf(player_table[top_of_p_table].ch_file, "%s%s", TheDir,
             dentry->d_name);
 
@@ -1121,20 +1048,8 @@ static bool archive_character_file_copy(const char* source_path, const char* nam
     return copied;
 }
 
-// Removes the character at player_table[index] from the game, for system deletions: the boot-time
-// sweep of idle low-level characters and the immortal 'delete' command.
-//
-// Account-linked characters have to be unlinked through the account layer. account.json keeps its
-// own list of linked characters, so moving the character file aside on its own leaves the account
-// pointing at a file that is no longer there: the character still shows in the roster (rendered as
-// "[ ?? ???]" because its file cannot be read) and can never be selected again, because selection
-// falls through to a migration that has no legacy file left to migrate. Only the player-initiated
-// self-delete used to unlink properly; these two paths did not.
-//
-// Returns false when nothing was deleted. That happens when the character lives in account storage
-// but its owning account could not be resolved or updated, or when the players/ZZZ archive could
-// not be written. Skipping is the safe outcome - the character stays intact and gets looked at
-// again on the next boot - so callers should not treat it as a hard error.
+// See db.h for contract. Archives to players/ZZZ before unlinking account-linked characters,
+// returning false without changes if ownership cannot be resolved or archiving/unlinking fails.
 bool delete_player_character_by_index(int index)
 {
     if (index < 0 || index > top_of_p_table)
@@ -1326,6 +1241,7 @@ void index_boot(int mode)
 
     sprintf(buf2, "%s/%s", prefix, index_filename);
 
+    // Bug: index FILE* is opened here and never closed before index_boot returns.
     if (!(index = fopen(buf2, "r"))) {
         sprintf(buf1, "Error opening index file '%s'", buf2);
         perror(buf1);
@@ -1506,7 +1422,7 @@ void load_rooms(FILE* fl)
                     new_descr->next = world[room_nr].ex_description;
                     world[room_nr].ex_description = new_descr;
 
-                } else if (*chk == 'F') /* extra description field */ {
+                } else if (*chk == 'F') /* room affect field */ {
 
                     fgets(buf, 255, fl);
                     sscanf(buf, "%d %d %d %d", &tmp, &tmp2, &tmp3, &tmp4);
@@ -2398,7 +2314,7 @@ int set_exit_state(const struct room_data* room, int dir, int newstate)
  *  stuff related to the save/load player system *
  *********************************************************************** */
 
-// New load system (Fingolfin) under construction
+// Macros for parsing key-value lines in legacy text player files.
 
 #define KEY_INT(the_field, element) \
     if (!strcmp(line, the_field)) { \
@@ -2504,6 +2420,7 @@ int normalize_casting_value(int value)
     return (value >= CASTING_SLOW && value <= CASTING_FAST) ? value : CASTING_NORMAL;
 }
 
+// Clamps persisted tactics/shooting/casting stances to valid ranges and normalizes two_handed.
 void sanitize_persisted_combat_state(struct char_special2_data* specials2)
 {
     if (specials2 == nullptr)
@@ -3006,15 +2923,8 @@ void store_to_char(const struct char_file_u* st, struct char_data* ch)
 
     reset_damage_meter(*ch);
 
-    /* Add all spell effects.
-
-       Permanent affects are deliberately NOT restored - see char_to_store for why they are no
-       longer written. They are all item-granted (equip_char re-fires APPLY_SPELL for every
-       equipped item a few steps later, in Crash_load), so restoring them here would double up
-       with the item's own affect, and would keep granting the affect for an item the character
-       no longer has. Dropping them on the read side as well as the write side is what repairs
-       the characters already carrying an orphaned record on disk: without this, every save
-       written before the fix keeps its orphan forever. */
+    // Restore non-permanent affects only (see char_to_store); item-granted permanent affects are
+    // re-applied by equip_char in Crash_load, and skipping them here cleans up legacy orphans.
     for (i = 0; i < MAX_AFFECT; i++) {
         if (st->affected[i].type && !affect_is_permanent(st->affected[i].duration))
             affect_to_char(ch, &st->affected[i]);
@@ -3046,14 +2956,8 @@ void char_to_store(struct char_data* ch, struct char_file_u* st)
     /* Unaffect everything a character can be affected by */
     affect_total(ch, AFFECT_TOTAL_REMOVE);
 
-    /* Permanent affects are not persisted. An affect the tick loop will never expire
-       (limits.cpp affect_update: a duration < 0 is skipped by the decrement) is, on a player,
-       always item-granted: affect_modify's APPLY_SPELL case (handler.cpp) is the only caller in
-       the tree that passes is_object = 1, and it is reached only from equip_char/unequip_char.
-       equip_char re-fires it for every equipped item on every login (Crash_load), so the item
-       re-grants its own affect and there is nothing to save. Writing them was what let a
-       character keep a resist/evasion/armor affect for an item they no longer have, and let
-       affects for different elements pile up one per login. */
+    // Skip permanent (duration < 0) affects: on players these are item-granted and re-applied by
+    // equip_char during Crash_load, so persisting them would orphan or stack them across logins.
     int stored = 0;
     int visited = 0;
     /* Bounded at MAX_AFFECT visits, the same bound affected_by_spell and affect_remove walk this
@@ -3247,21 +3151,12 @@ int old_create_entry(const char* name)
                     break;
 
         if (i > top_of_p_table) {
-            log("Could not find a deleted player, reallocating player_table."); // Fingolfin
-                                                                                // -
-                                                                                // looks
-                                                                                // to
-                                                                                // me
-                                                                                // as
-                                                                                // though
-                                                                                // there
-                                                                                // is
-                                                                                // a
-                                                                                // memory
-                                                                                // leak
-                                                                                // here
+            // Bug: allocates tmpel with top_of_p_table + 1 elements, copies into it, and leaks
+            // tmpel (never assigning it to player_table), then increments top_of_p_table and
+            // writes player_table[num] past the end of the original allocation.
+            log("Could not find a deleted player, reallocating player_table.");
             CREATE(tmpel, struct player_index_element,
-                top_of_p_table + 1); // old player_table is not freed
+                top_of_p_table + 1);
             if (!tmpel) {
                 perror("create entry");
                 exit(1);
@@ -3345,6 +3240,7 @@ bool write_player_text(struct char_data* ch, int load_room, const char* scratch_
     }
 
     char_to_store(ch, &chd);
+    // Bug: dereferences ch->desc->pwd and ch->desc->host without checking ch->desc != nullptr.
     strcpy(chd.pwd, ch->desc->pwd);
     strncpy(chd.host, ch->desc->host, HOST_LEN);
     chd.host[HOST_LEN] = '\0'; // strncpy leaves a host of HOST_LEN or more bytes unterminated
@@ -3476,7 +3372,7 @@ bool write_player_text(struct char_data* ch, int load_room, const char* scratch_
     return true;
 }
 
-/* New player save (Fingolfin) under construction */
+// Serializes ch to players/temp and atomically renames it to its versioned legacy player path.
 
 void save_player(struct char_data* ch, int load_room, int index_pos)
 {
@@ -3607,12 +3503,8 @@ void save_char(struct char_data* ch, int load_room, int notify_char)
     const bool account_native_player_entry = has_suffix((player_table + tmp)->ch_file, ".character.json");
     const bool linked_character = account::find_linked_character_owner_account(".", GET_NAME(ch), &owner_account_name, &account_error) && !owner_account_name.empty();
     if (linked_character) {
-        // An account whose storage key will not resolve makes every account_character_* path
-        // collapse onto accounts/__invalid_account__. Nothing enumerates that directory, so a save
-        // written there is lost the moment the process restarts -- and, worse, the branch below
-        // that repairs a "missing" character file would CREATE it there and then repoint
-        // player_table at it, so the real file goes stale while the log reports success. Refuse
-        // loudly instead: a refused save is one save, a redirected save is every save from here on.
+        // Refuse to save if the account's storage key does not resolve, so saves never land in
+        // accounts/__invalid_account__ (which is not enumerated at boot and would lose data).
         const std::string account_directory = account::account_character_directory(".", owner_account_name, GET_NAME(ch));
         if (account::is_invalid_account_storage_directory(account_directory)) {
             sprintf(buf, "save_char: REFUSING to save %s: account '%s' has no resolvable storage key, so its character files would land in %s and be lost. NOTHING was saved for this character.",
@@ -3737,14 +3629,10 @@ char* fread_string(FILE* fl, const char* error)
     return (rslt);
 }
 
-/*
- * Read to end of line into static buffer
- *  this function is an amended version found in Smaug - I think we should
- * credit them in some way, though to say that our code is in any way
- * smaug-based would be misleading.  On the other hand, this function is very
- * simple and we could have written it ourselves :)
- */
-
+// Reads the next non-blank line from fp into a static buffer (keeping the first CR/LF and
+// discarding any extra trailing CR/LF characters).
+// Bug: stores getc(fp) in char c and tests feof(fp) before reading instead of c == EOF, allowing
+// (char)EOF to be appended to line or passed to isspace/ungetc.
 char* fread_line(FILE* fp)
 {
     static char line[MAX_STRING_LENGTH];
@@ -3914,13 +3802,10 @@ static void log_text_file_over_limit(std::string_view function_name,
     log(message.c_str());
 }
 
-/* Reads the file 'name' into 'out_content': each line of the file, with its
-   '\n' when it has one, followed by '\r'. Lines are never split, and a last
-   line without '\n' is kept. An empty file yields "". Returns false if the
-   file cannot be opened, which is logged without a SYSERR tag because some
-   files are optional, such as LASTDEATH_FILE before anyone has died. Also
-   returns false, logged as a SYSERR, if 'name' is not a regular file (a
-   directory, pipe or device) or the file is larger than text_file_byte_limit. */
+// Reads regular file name into out_content, appending '\r' after each line (preserving a final
+// line without '\n'; empty file yields "").
+// - Returns false without SYSERR if open fails (files like lastdeath are optional).
+// - Returns false with SYSERR if name is not a regular file or exceeds text_file_byte_limit.
 static bool file_to_string_read_lines(std::string_view name, std::string& out_content)
 {
     namespace fs = std::filesystem;
@@ -4380,6 +4265,8 @@ void load_mudlle(FILE* fp)
         mobile_program_zone[num_of_programs] = tmp;
         do {
             tmpstr = str + strlen(str);
+            // Bug: passes full MAX_STRING_LENGTH even though tmpstr is offset into str, and does
+            // not check fgets for nullptr on EOF without '#'.
             fgets(tmpstr, MAX_STRING_LENGTH, fp);
             while (*tmpstr && (*tmpstr < ' '))
                 tmpstr++;
@@ -4455,6 +4342,8 @@ void read_crime_file()
         fclose(crime_file);
         crime_file = 0;
     }
+    // Bug: stores find_player_in_table() (-1 when absent) into criminal/victim/witness;
+    // forget_crimes later indexes player_table with these without checking != -1.
     for (tmp = 0, count = 0; tmp < num_of_crimes; tmp++) {
         crime_record[tmp].criminal = find_player_in_table("", crime_record[tmp].criminal);
         crime_record[tmp].victim = find_player_in_table("", crime_record[tmp].victim);
@@ -4546,6 +4435,7 @@ void forget_crimes(const char_data* ch, int criminal)
             not_write = !((crime_record[tmp].witness == find_player_in_table("", ch->specials2.idnum)) && (crime_record[tmp].criminal == find_player_in_table("", criminal)));
         if (not_write) {
             tmprecord[0].crime_time = crime_record[tmp].crime_time;
+            // Bug: indexes player_table with criminal/victim/witness without checking != -1.
             tmprecord[0].criminal = (player_table + crime_record[tmp].criminal)->idnum;
             tmprecord[0].victim = (player_table + crime_record[tmp].victim)->idnum;
             tmprecord[0].witness = (player_table + crime_record[tmp].witness)->idnum;
@@ -4566,11 +4456,8 @@ void forget_crimes(const char_data* ch, int criminal)
 //*************************************************************************
 //*************************************************************************
 
-// Every member, not the six this used to set. The world is allocated with `new room_data[]`, so
-// anything left out here is whatever the allocator last had in that block until the loader writes
-// it -- and IS_DARK (utils.h) reads sector_type, room_flags and light, so a room that has not been
-// loaded yet answers "is it dark in here?" out of stale heap bytes. room_track and bleed_track are
-// absent on purpose: their own element constructors already zero them.
+// Zero-initializes all scalar/pointer members so unbooted rooms from new room_data[] never read
+// stale heap bytes (room_track and bleed_track self-initialize via their constructors).
 room_data::room_data()
 {
     number = -1;
@@ -4813,15 +4700,8 @@ void negative_room_caller_name(char* line, char* out, size_t out_size)
     free(demangled);
 }
 
-/*
- * world[] was given a negative room outside any zone command or script line,
- * so no builder line is to blame.  Name the function that made the call and
- * the offset into it, so a coder can find the line against the same build:
- *   gdb -batch -ex "info line *('one_mobile_activity(char_data*)'+0x1b1-1)" bin/ageland
- * (less one: the offset is the return address, just past the call).  During a
- * mob's turn, also name the mob and the room it started the turn in.  Runs only on this error path; everything it allocates is
- * freed before it returns, and anything it cannot find is left out.
- */
+// Logs the calling function+offset (via backtrace) and active mob/room vnums when world[]
+// receives a negative index outside a zone command or script.
 static void report_negative_room_caller(void)
 {
     void* frames[3];
@@ -4911,10 +4791,8 @@ void write_exploits(char_data* ch, const exploit_record* record)
         snprintf(buf, sizeof(buf), "**ERROR: Could not persist exploit file for character: %s", error_message.c_str());
         mudlog(buf, NRM, LEVEL_IMMORT, TRUE);
     } else {
-        // Anti-rollback: an exploit record (PK -> killer; death/level/stat/birth/... -> victim) marks a
-        // state-changing event. Persist the character immediately after the CONFIRMED write so a crash
-        // before the next autosave snapshot cannot roll the event back. Gated on the successful write
-        // only -- not the orphaned-account early return above, nor a logged write failure.
+        // Persist the character right after a confirmed exploit write so a crash before the next
+        // autosave cannot roll back the event.
         save_char(ch, NOWHERE, 0);
     }
 }
@@ -4927,6 +4805,8 @@ void set_db_error(std::string* error_message, const std::string& message)
         *error_message = message;
 }
 
+// Reads all bytes from path into *contents; returns false and sets error_message on null output
+// or any open/read error.
 bool read_binary_file_contents(const std::string& path, std::string* contents, std::string* error_message)
 {
     if (contents == nullptr) {
@@ -4962,6 +4842,8 @@ bool read_binary_file_contents(const std::string& path, std::string* contents, s
     return true;
 }
 
+// Creates and opens a new mode-0600 temp file at path with O_CREAT|O_EXCL|O_NOFOLLOW; returns
+// nullptr (and sets error_message) on failure.
 FILE* open_secure_temp_output_file(const std::string& path, std::string* error_message)
 {
     const int file_descriptor = open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
@@ -5132,6 +5014,8 @@ namespace {
 // cast enchant weapon on, so the two are told apart by number.
 const int kWeaponsBuiltWithSixOb[] = { 5039, 5410, 5614 };
 
+// Returns true if record matches a pre-v2 enchant weapon (+6 OB, ITEM_MAGIC, no other affects,
+// weapon prototype, and not one of the naturally +6 OB weapons in kWeaponsBuiltWithSixOb).
 bool is_unrecorded_enchant(const objects_json::ObjectRecord& record)
 {
     if (!record.enchants.empty() || !IS_SET(record.extra_flags, ITEM_MAGIC))
@@ -5162,6 +5046,8 @@ int unrecorded_enchant_align(const objects_json::ObjectRecord& record)
     return ENCHANT_ALIGN_NEUTRAL;
 }
 
+// Appends inferred ENCHANT_OB entries to every unrecorded enchanted weapon in *records; returns
+// the number of records updated.
 int record_old_enchants_in(std::vector<objects_json::ObjectRecord>* records)
 {
     int recorded = 0;
@@ -5188,15 +5074,9 @@ bool record_old_enchants_in_object_bytes(std::string* bytes, std::string* error_
 
 } // namespace
 
-/*
- * Before enchants were recorded on objects (obj_data::enchants), an enchant weapon cast was only
- * what it left on the weapon: ITEM_MAGIC and +6 OB as the one affect. This gives each such weapon
- * in a save from that time its record, once: load_object_save_bytes_for_character calls it for an
- * object file still at OBJECTS_SCHEMA_VERSION_UNRECORDED_ENCHANTS, and every save from then on is
- * written at OBJECTS_SCHEMA_VERSION, where nothing is guessed. It reads only the saved copy and
- * that its number is a weapon, so it gives the same answer whenever the character first returns.
- * Returns how many it recorded.
- */
+// Backfills explicit ENCHANT_OB records on pre-v2 enchanted weapons in data->objects and
+// follower objects (called once when loading OBJECTS_SCHEMA_VERSION_UNRECORDED_ENCHANTS saves).
+// Returns the number of enchants recorded.
 int record_old_object_enchants(objects_json::ObjectSaveData* data)
 {
     int recorded = record_old_enchants_in(&data->objects);
@@ -5266,6 +5146,7 @@ namespace {
 // Where add_exploit_record() sends finished records; nullptr means write_exploits().
 ExploitRecordWriterFn exploit_record_writer_override = nullptr;
 
+// Delivers record to exploit_record_writer_override when set (tests), otherwise write_exploits().
 void persist_exploit_record(char_data& recipient, const exploit_record& record)
 {
     if (exploit_record_writer_override != nullptr) {
@@ -5294,6 +5175,8 @@ void add_exploit_record(int recordtype, char_data* victim, int iIntParam,
     long ct;
     char* tmstr;
 
+    // Bug: dereferences null victim in GET_LEVEL(victim) (IS_NPC(nullptr) evaluates false), and
+    // passes chParam to snprintf("%s") in the switch cases below without checking for nullptr.
     if (IS_NPC(victim) || (GET_LEVEL(victim) >= LEVEL_IMMORT))
         return;
 
@@ -5494,16 +5377,8 @@ int delete_exploits_file(const char* name)
     return (1);
 }
 
-// A rename of a character whose files live in account storage, resolved but not yet carried out.
-// The legacy path below deletes the character's file and lets the next save recreate it under the
-// new name; for an account-native character that delete destroys the only copy, and account.json
-// goes on naming a file that is no longer there -- the roster then shows the row as "[ ?? ???]" and
-// it can never be played again.
-//
-// Deciding and doing are separate steps because one thing has to happen BETWEEN them: the namechange
-// exploit record. write_exploits refuses to write for a character its own account no longer lists,
-// and committing the rename rewrites account.json to the new name while GET_NAME(ch) is still the
-// old one -- so a record written after the commit is silently dropped.
+// Planned account-native character rename, split from commit so the namechange exploit record can
+// be written while account.json still lists old_name (write_exploits rejects unlisted characters).
 struct account_native_rename {
     bool applies = false;
     std::string owner_account_name;
@@ -5558,11 +5433,8 @@ static bool plan_account_native_rename(const struct char_data* ch, int player_i,
     plan->new_character_path = account::account_character_player_path(".", plan->owner_account_name,
         account::normalize_account_name(newname));
 
-    // Checked here, before any file moves, because every other writer of ch_file goes through
-    // update_player_index_entry_from_store, which REFUSES an over-length path rather than truncating
-    // it. Truncating instead would drop the ".character.json" suffix the live save path tests for,
-    // and populate_player_index_entry_from_store rebuilds this same path at boot and exit(1)s when
-    // it does not fit -- one rename would be enough to stop the server booting at all.
+    // Validate path length before moving files so ch_file never truncates its ".character.json"
+    // suffix or causes a boot failure on the next restart.
     if (plan->new_character_path.size() >= sizeof(player_table[player_i].ch_file)) {
         sprintf(buf, "rename_char: refusing to rename %s to %s: the account-native path is %zu bytes; player index limit is %zu",
             plan->old_name.c_str(), newname, plan->new_character_path.size(),
@@ -5603,8 +5475,7 @@ int rename_char(struct char_data* ch, char* newname, std::string* error_message)
     char namebuf[64], *c, new_exploit_file[64], old_exploit_file[64];
     int player_i, i;
 
-    // Split one condition per refusal: the caller is an immortal typing `wizset ... name ...`, and
-    // "it did not work" without a reason is what sent them to the syslog to guess.
+    // Bug: dereferences *newname without checking newname != nullptr, and mutates newname in place.
     set_rename_error(error_message, "");
     if (!*newname || !ch) {
         set_rename_error(error_message, "no new name was given.");
@@ -5631,13 +5502,8 @@ int rename_char(struct char_data* ch, char* newname, std::string* error_message)
     if (!plan_account_native_rename(ch, player_i, newname, &account_rename, error_message))
         return -1;
 
-    /* note this in exploits, i hate the ! on NOTE, so we use ACHIEVEMENT */
-    // Written while the account still lists the OLD name, because write_exploits refuses to write
-    // for a character its account does not claim -- and the commit below rewrites account.json to
-    // the new name while GET_NAME(ch) is still the old one. The commit then moves the exploits file
-    // along with the character, so the record follows it to the new name. A commit that fails after
-    // this point leaves the record behind under the old name, which is the honest outcome: the
-    // namechange was attempted, and both the attempt and the failure are logged.
+    // Record the namechange while account.json still lists old_name (see account_native_rename);
+    // commit_account_native_rename then moves the exploits file with the character.
     sprintf(namebuf, "Name: %s->%s", GET_NAME(ch), newname);
     vmudlog(BRF, "%s namechanged: now known as %s.", GET_NAME(ch), newname);
     add_exploit_record(EXPLOIT_ACHIEVEMENT, ch, 0, namebuf);
@@ -5647,7 +5513,7 @@ int rename_char(struct char_data* ch, char* newname, std::string* error_message)
         return -1;
 
     if (!renamed_in_account_storage) {
-        /* remove their char file */
+        // Bug: passes unquoted paths to system() here and in the mv/rm calls below.
         sprintf(namebuf, "rm %s", buf);
         system(namebuf);
     }

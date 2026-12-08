@@ -1256,12 +1256,9 @@ TEST_F(DbLoader, BuildPlayerIndexIncludesLegacyAndAccountNativeCharacters)
 
 TEST_F(DbLoader, LoadsAnAccountNativeCharacterIndexedUnderALongEmailAddress)
 {
-    // Nothing caps the length of an email address -- is_valid_email checks shape, not size -- and an
-    // account-native path is "./accounts/<bucket>/<email>/<name>.character.json": 31 fixed bytes
-    // plus the address plus the character name. player_index_element::ch_file holds 160 of those and
-    // update_player_index_entry_from_store accepts anything that fits, so an ordinary long corporate
-    // address indexes without complaint. load_player then has to carry that path, and it runs on
-    // every login for that character.
+    // Account-native paths ("./accounts/<bucket>/<email>/<name>.character.json") for long emails
+    // exceed 100 bytes while still fitting player_index_element::ch_file; load_player must handle
+    // them without truncating or overflowing.
     TemporaryDirectory temp_directory;
     ScopedWorkingDirectory working_directory(temp_directory.path());
     ScopedPlayerTableReset player_table_reset;
@@ -1357,12 +1354,8 @@ TEST_F(DbLoader, TheLongestPermittedEmailAndCharacterNameStillFitThePlayerIndexF
 
 TEST_F(DbLoader, BuildPlayerIndexKeepsTheAccountUsableWhenOneCharacterFileIsUnreadable)
 {
-    // One unreadable <name>.character.json must not lock its owner out of the whole account. The
-    // boot walker used to quarantine the ACCOUNT for a per-character asset failure, which erases the
-    // account's keys and reserves its email -- so a single bad character file locked the player out
-    // of every other character they own, and refused their address for account creation, over a file
-    // that says nothing about the account record's own integrity. And it is reachable: one unknown
-    // skill/slot/flag NAME rejects an entire character file in this codebase.
+    // One unreadable <name>.character.json must not quarantine the whole account or reserve its
+    // email, so the player's other characters remain usable.
     TemporaryDirectory temp_directory;
     ScopedWorkingDirectory working_directory(temp_directory.path());
     ScopedPlayerTableReset player_table_reset;
@@ -1803,17 +1796,8 @@ TEST_F(DbLoader, StoreToCharFillsTheProfsBlockClearCharMade)
     EXPECT_EQ(character->profs->prof_level[PROF_RANGER], RANGER_LEVEL);
 }
 
-/* A rent row whose container parent never loaded must not vanish.
-
-   wear_pos above MAX_WEAR encodes container nesting depth, and Crash_load places each object
-   inside equip_array[depth - 1]. The depth itself is bounded, but the parent slot it names can
-   still be empty - a file carrying a depth-2 row with no depth-1 row above it names a slot that
-   was never filled. obj_to_obj() begins `if (!item || !container) return;`, so the object is
-   left on object_list with no room, no carrier and no container: not destroyed, not given to
-   the player, not logged, and holding memory for the rest of the boot.
-
-   The out-of-range depth case already falls back to the character's inventory; a missing parent
-   has to do the same, so that a damaged rent file costs a player nesting, never the item. */
+// A rent row whose container parent slot is empty (e.g., depth 2 with no depth-1 parent) must
+// fall back to the character's inventory rather than being orphaned on object_list.
 TEST_F(DbLoader, CrashLoadKeepsAnObjectWhoseContainerParentIsMissing)
 {
     ScopedObjectPrototypeTable object_prototypes;
@@ -4616,11 +4600,9 @@ TEST_F(DbLoader, FailsClosedWhenTemporaryExploitPathAlreadyExists)
 
 TEST_F(DbLoader, DoesNotTrustTheIndexWhenAnAccountBucketCannotBeRead)
 {
-    // Five letter buckets exist (A-E, F-J, K-O, P-T, U-Z) and each unreadable bucket files as ONE
-    // quarantined record, so a chmod accident across accounts/ yields exactly 5 -- which does not
-    // exceed MAX_QUARANTINED_RECORDS_AT_BOOT and so boots with an authoritative, EMPTY index. Every
-    // login is then told no account exists. One unreadable bucket is already enough to mean the
-    // index is missing an unknown number of accounts, so it must not speak for the tree.
+    // Even a single unreadable bucket hides an unknown number of accounts (and five unreadable
+    // buckets would still not exceed MAX_QUARANTINED_RECORDS_AT_BOOT), so the index must disable
+    // itself rather than serve an incomplete tree as authoritative.
     TemporaryDirectory temp_directory;
     ScopedWorkingDirectory working_directory(temp_directory.path());
 
@@ -4645,12 +4627,8 @@ TEST_F(DbLoader, DoesNotTrustTheIndexWhenAnAccountBucketCannotBeRead)
 
 TEST_F(DbLoader, BootsPastMoreMisfiledRecordsThanTheQuarantineLimit)
 {
-    // The limit is a bug detector -- "a serialization change broke every record, we shipped
-    // something" -- not a corruption tolerance. A record filed where its own email does not resolve
-    // is nobody's bug but the operator's: backing up an account directory in place makes one, and
-    // each one files TWO quarantine entries (the name it sits under, and the address it declares).
-    // A handful of such copies used to exceed the limit and stop the server, locking out every
-    // player over files a system administrator put there with no intention of preventing a boot.
+    // Misfiled account directories (such as in-place operator backups) do not count toward the
+    // boot-abort quarantine limit, which is reserved for unreadable or unparseable records.
     TemporaryDirectory temp_directory;
     ScopedWorkingDirectory working_directory(temp_directory.path());
 
@@ -4709,13 +4687,9 @@ TEST_F(DbLoader, StillRefusesToBootPastMoreUnreadableRecordsThanTheQuarantineLim
 
 TEST_F(DbLoader, RefusesADirectoryAccountThatIsNotAtThePathItsEmailResolvesTo)
 {
-    // Every path the running server composes for an account comes from
-    // normalize_email(account.normalized_email) plus a bucket computed from it, so a record filed
-    // anywhere else cannot be found by the game at all. An earlier version of this check compared
-    // normalize_email() on BOTH sides, which accepted a directory differing only in case -- and the
-    // walk then reached the character loop, where the read resolves through the normalized
-    // directory, gets ENOENT, and is reported as "does not exist": every character on the account
-    // dropped from the player index with no log line and no counter. Refuse the record instead.
+    // Runtime account lookups compose paths from normalize_email(), so a directory whose case
+    // differs from its normalized email must be refused at boot rather than silently failing
+    // character loads with ENOENT.
     TemporaryDirectory temp_directory;
     ScopedWorkingDirectory working_directory(temp_directory.path());
 
@@ -4903,11 +4877,8 @@ TEST_F(DbLoader, RecordsAFlatAccountRecordWithNoUsableEmailByItsPath)
 
 TEST_F(DbLoader, DoesNotTrustTheIndexWhenAnAccountBucketCannotBeStatted)
 {
-    // The opendir failure below this check synthesizes an unreadable-bucket record precisely so the
-    // index refuses to speak for a tree it could not read. The stat above it just skipped the
-    // bucket -- no record, no log, no counter -- and the walk still reported success. An accounts/
-    // directory with read but not search permission fails EVERY bucket stat that way: the index
-    // comes up empty and authoritative, and every player is told no account exists for them.
+    // If stat() fails on a bucket (e.g., accounts/ is readable but not searchable), boot must
+    // disable the index rather than silently skipping the bucket and serving an empty tree.
     TemporaryDirectory temp_directory;
     ScopedWorkingDirectory working_directory(temp_directory.path());
 
@@ -4982,11 +4953,8 @@ TEST_F(DbLoader, RecordsTheNamechangeExploitForAnAccountNativeCharacter)
 
 TEST_F(DbLoader, RefusesARenameWhoseAccountNativePathWouldNotFitThePlayerIndex)
 {
-    // Every other writer of player_table[].ch_file goes through update_player_index_entry_from_store,
-    // which REFUSES an over-length path rather than truncating it. The rename wrote the new path
-    // with a raw snprintf: in memory the entry silently lost its ".character.json" suffix, and on
-    // the next boot populate_player_index_entry_from_store rebuilt the same over-length path, hit
-    // the guard, and exit(1)'d -- one rename could stop the server from booting at all.
+    // rename_char must reject a new account-native path that does not fit player_table[].ch_file
+    // instead of truncating it in memory and breaking the next boot's player-index load.
     TemporaryDirectory temp_directory;
     ScopedWorkingDirectory working_directory(temp_directory.path());
     ScopedPlayerTableEntry player_table_entry("aragorn");
@@ -5060,13 +5028,8 @@ TEST_F(DbLoader, RefusesARenameToANameThatIsAlreadyTakenAndSaysSo)
 
 TEST_F(DbLoader, ANewRoomStartsInitializedRatherThanWithWhateverWasOnTheHeap)
 {
-    // room_data::room_data() set six of its members and left every other one indeterminate --
-    // including sector_type, room_flags and light, which are the exact three IS_DARK reads
-    // (utils.h:238), and the people/contents/dir_option pointers. The world is allocated with
-    // `new room_data[]`, so a room the loader has not filled in yet answers "is it dark in here?"
-    // out of whatever the allocator last left in that block. In the test binary that made
-    // SpellParser.MagicRoomMessageOmitsColorCodesForObserversWithoutColorEnabled pass or fail
-    // depending on which other tests ran first.
+    // Placement-new over poisoned storage verifies room_data() initializes all fields (including
+    // light, room_flags, sector_type, and pointers) rather than leaving heap garbage.
     alignas(room_data) unsigned char storage[sizeof(room_data)];
     std::memset(storage, 0xAA, sizeof(storage));
 
@@ -5087,12 +5050,8 @@ TEST_F(DbLoader, ANewRoomStartsInitializedRatherThanWithWhateverWasOnTheHeap)
 
 TEST_F(DbLoader, ThePlayerIndexHoldsTheAccountNativePathOfAnOrdinaryEmailAddress)
 {
-    // The account-native path is 31 bytes of fixed structure plus the email plus the character
-    // name. With MAX_NAME_LENGTH at 12 and ch_file at 80, that leaves 36 characters for an email
-    // address -- and nothing anywhere caps email length. Worse, the conversion path writes the
-    // files and links the character with NO length check, so the failure does not surface then: it
-    // surfaces at the next boot, in populate_player_index_entry_from_store, as exit(1). A player
-    // with an ordinary address converting a character stops the server starting.
+    // Verifies player_index_element::ch_file holds an ordinary account-native path longer than
+    // 80 bytes without truncating the ".character.json" suffix.
     ScopedPlayerTableEntry player_table_entry("aragorn");
 
     char_file_u stored_character = make_stored_character("aragorn");
@@ -5106,19 +5065,9 @@ TEST_F(DbLoader, ThePlayerIndexHoldsTheAccountNativePathOfAnOrdinaryEmailAddress
         << "the path must be held whole -- a truncated one loses the .character.json suffix save_char tests for";
 }
 
-/* ------------------------------------------------------------------------------------------
-   Item-granted permanent affects must not be persisted.
-
-   An item that grants a spell (APPLY_SPELL) does it through affect_modify, which is the only
-   caller in the tree that passes is_object = 1; the is_object paths in mystic.cpp all write
-   duration = -1. That affect lives on ch->affected like any other, so char_to_store used to
-   write it to the save and store_to_char used to restore it at login -- before Crash_load had
-   equipped anything. Nothing records which item produced an affect, so a restored one was never
-   reconciled against the character's actual equipment: it survived the item being given away
-   (the orphan), and it accumulated one element per login next to whatever item WAS held (the
-   stack). equip_char re-fires APPLY_SPELL for every equipped item on every login, so there is
-   nothing to persist in the first place.
-   ------------------------------------------------------------------------------------------ */
+// Item-granted permanent affects (APPLY_SPELL, duration == -1) are not persisted by char_to_store
+// and are dropped on load by store_to_char. Because equip_char re-applies APPLY_SPELL for every
+// equipped item during Crash_load, persisting them only creates orphaned or duplicated affects.
 
 namespace {
 
@@ -5373,12 +5322,8 @@ TEST(AffectPersistence, TheBoundaryBetweenKeptAndDroppedDurationsIsZero)
 
 TEST(AffectPersistence, AStillEquippedItemReGrantsItsAffectOnLogin)
 {
-    // The claim the whole fix rests on: dropping the saved record is only safe because
-    // Crash_load re-equips the item and equip_char re-fires APPLY_SPELL, which re-grants the
-    // affect. This drives the real path end to end -- store_to_char with the orphaned record
-    // present, then Crash_load with the charm still in the HOLD slot -- so it fails if anyone
-    // later changes equip_char, Crash_load or the APPLY_SPELL decode such that a character who
-    // logs in still holding a resist item comes back without the resistance.
+    // End-to-end check: store_to_char drops the saved permanent affect, then Crash_load re-equips
+    // the held charm so equip_char/APPLY_SPELL restores the resistance.
     ensure_test_world_room(3001);
     ScopedResistCharmPrototype charm;
 

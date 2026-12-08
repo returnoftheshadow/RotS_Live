@@ -9,6 +9,10 @@
 // 240 passes.
 class RealTimeTickSchedule : public GameTickSchedule {
 public:
+    // Advances pulse_of_hour modulo 240 and returns the updates due on that pass:
+    // - Combat runs every pass; skill timers every TICS_PER_SECOND passes.
+    // - Fast updates run every PULSE_FAST_UPDATE passes; hourly updates at pass 0.
+    // - Zone updates (offset 3) and mobile activity (offset 9) stagger off fast-update passes.
     [[nodiscard]] WorldPass next_pass() override;
 
 private:

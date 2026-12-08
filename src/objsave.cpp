@@ -115,6 +115,8 @@ namespace {
 
 std::unordered_map<std::string, std::string> g_staged_account_backed_object_bytes;
 
+// Returns the lowercased character name used to key staged account-backed object bytes,
+// or an empty string if character is null or unnamed.
 std::string account_backed_object_stage_key(const char_data* character)
 {
     if (character == nullptr || GET_NAME(character) == nullptr || *GET_NAME(character) == '\0')
@@ -125,6 +127,8 @@ std::string account_backed_object_stage_key(const char_data* character)
     return key;
 }
 
+// Builds a minimal valid binary .obj stream (RENT_CRASH header + empty section sentinels)
+// for a character with no prior object data.
 std::string build_empty_account_backed_object_bytes()
 {
     std::string bytes;
@@ -148,6 +152,8 @@ std::string build_empty_account_backed_object_bytes()
     return bytes;
 }
 
+// Reads count elements of size bytes from file into buffer; logs perror or a truncated-data
+// SYSERR with context and returns false on short read.
 bool read_crashsave_record(FILE* file, void* buffer, size_t size, size_t count, const char* context)
 {
     if (std::fread(buffer, size, count, file) == count)
@@ -185,6 +191,8 @@ bool read_crashsave_object(FILE* file, obj_file_elem* object, obj_file_extra* ex
 // player after the room on entering the game (Crash_report_object_refreshes).
 std::unordered_map<const char_data*, std::vector<std::string>> g_refreshed_object_names;
 
+// Pops staged account-backed object bytes for character into *bytes (synthesizing an empty
+// payload if staged empty); returns false if no bytes were staged.
 bool take_staged_account_backed_object_bytes_for_character(const char_data* character, std::string* bytes)
 {
     const std::string stage_key = account_backed_object_stage_key(character);
@@ -200,6 +208,8 @@ bool take_staged_account_backed_object_bytes_for_character(const char_data* char
     return true;
 }
 
+// Pops staged account-backed object bytes for character into a rewound tmpfile() stream.
+// Caller owns the returned FILE* and must close it; returns nullptr if unstaged or on I/O error.
 FILE* open_account_backed_object_stream(const char_data* character)
 {
     std::string object_bytes;
@@ -230,6 +240,7 @@ FILE* open_account_backed_object_stream(const char_data* character)
     return stream;
 }
 
+// Reads the full binary file at path into *bytes; returns false on null args or I/O error.
 bool read_binary_file_contents(const char* path, std::string* bytes)
 {
     if (path == nullptr || bytes == nullptr)
@@ -287,6 +298,8 @@ bool refresh_account_backed_object_file(const char_data* character)
 
 } // namespace
 
+// Stages binary .obj bytes (or an empty marker if bytes is null or length is 0) in memory
+// for ch's next Crash_load call.
 void stage_account_backed_object_bytes_for_character(const struct char_data* ch, const char* bytes, size_t length)
 {
     const std::string stage_key = account_backed_object_stage_key(ch);
@@ -301,6 +314,7 @@ void stage_account_backed_object_bytes_for_character(const struct char_data* ch,
     g_staged_account_backed_object_bytes[stage_key] = std::string(bytes, length);
 }
 
+// Discards any staged account-backed object bytes for ch.
 void clear_account_backed_object_bytes_for_character(const struct char_data* ch)
 {
     const std::string stage_key = account_backed_object_stage_key(ch);
@@ -313,6 +327,7 @@ void clear_account_backed_object_bytes_for_character(const struct char_data* ch)
 int Crash_get_filename(const char* orig_name, char* filename)
 {
 
+    // Bug: unchecked strcpy into name[30] and sprintf into filename without bounds checks.
     char *ptr, name[30];
 
     if (!*orig_name)
@@ -386,6 +401,7 @@ FILE* Crash_get_file_by_name(const char* name, const char* mode)
 int Crash_delete_file(const char* name)
 {
 
+    // Bug: filename[50] has no bounds check against Crash_get_filename's sprintf.
     char filename[50];
     FILE* fl;
 
@@ -427,6 +443,8 @@ int Crash_delete_crashfile(const struct char_data* ch)
         return 0;
     }
 
+    // Bug: tests !feof(fl) before fread without checking fread's return count, so an empty
+    // or short file reads an uninitialized stack struct rent.
     if (!feof(fl))
         fread(&rent, sizeof(struct rent_info), 1, fl);
     fclose(fl);
@@ -508,12 +526,7 @@ struct obj_data*
 
 Crash_obj2char(const struct char_data* ch, const struct obj_file_elem* object, const struct obj_file_extra& extra, const struct char_data* owner)
 {
-    /*
-     * this function loads an object with a virtual number of
-     * `object->item_number', and stores it in `obj'.  `obj'
-     * is then the object "prototype."  we modify that prototype
-     * with what is stored in the obj_file_elem `object'.
-     */
+    // Loads prototype object->item_number and overlays saved fields, affects, version, enchants.
     int j;
     struct obj_data* obj;
 
@@ -581,7 +594,8 @@ void Crash_listrent(const struct char_data* ch, const char* name)
         return;
     }
 
-    /* Read in a rent_info struct in binary format */
+    // Bug: tests !feof(fl) without checking fread return counts, reading uninitialized rent
+    // and object stack structs on empty or short files.
     if (!feof(fl))
         fread(&rent, sizeof(struct rent_info), 1, fl);
 
@@ -692,6 +706,9 @@ static void equip_loaded_item(char_data* wearer, obj_data* item, int slot, char_
     equip_char(wearer, item, slot, gear_change::quiet);
 }
 
+// Loads a character's rent/crash object file (or staged account stream), charges rent, restores
+// worn/carried/nested items, and sets specials2.load_room.
+// Returns the open FILE* positioned at the alias/follower sections (caller closes), or nullptr.
 FILE* Crash_load(char_data* character)
 {
     FILE* fl;
@@ -729,12 +746,14 @@ FILE* Crash_load(char_data* character)
         character->specials2.load_room = calc_load_room(character, RENT_UNDEF);
         return fl;
     }
+    // Bug: fail_closed() returns nullptr without setting character->specials2.load_room;
+    // load_character then passes an unconverted vnum (or 0/NOWHERE) to char_to_room.
     if (!read_crashsave_record(fl, &rent, sizeof(struct rent_info), 1, "reading crash rent data in Crash_load")) {
         std::fclose(fl);
         return fail_closed();
     }
 
-    /* ok, we have a file. now we find out how much to charge them */
+    // Bug: computes cost using uninitialized num_of_hours before the conditional assignment below.
     cost = (rent.net_cost_per_hour * RENT_HALFTIME * num_of_hours / (RENT_HALFTIME + num_of_hours));
 
     /* now we're finding out how long we need to charge them */
@@ -833,20 +852,13 @@ FILE* Crash_load(char_data* character)
                     obj_to_char(obj, character);
                 equip_array[0] = obj;
             } else {
-                /* wear_pos above MAX_WEAR encodes container nesting depth and comes straight
-                   off disk, so it has to be bounded before it indexes equip_array. An entry
-                   past the end is put in the character's inventory instead of being lost, and
-                   logged; writing it would smash the stack. */
+                // wear_pos > MAX_WEAR encodes container nesting depth from disk; bound-check
+                // against equip_array and verify a parent exists so missing or out-of-range
+                // containers fall back to inventory instead of smashing the stack or leaking.
                 const int depth = object.wear_pos - MAX_WEAR;
                 const bool depth_in_range = depth >= 1
                     && depth < (int)(sizeof(equip_array) / sizeof(equip_array[0]));
 
-                /* An in-range depth still only names a slot; nothing guarantees the row that
-                   would have filled it was present. obj_to_obj() starts `if (!item ||
-                   !container) return;`, so a missing parent used to leave the object on
-                   object_list with no room, no carrier and no container - not destroyed, not
-                   given to the player, not logged, and holding memory until reboot. Both
-                   failures cost the player nesting rather than the item. */
                 if (!depth_in_range || !equip_array[depth - 1]) {
                     sprintf(buf, "LOAD ERROR: %s has an object at container depth %d (%s); "
                                  "loaded to inventory.",
@@ -965,6 +977,9 @@ static bool cast_gear_and_bring_in_followers(char_data* leader,
     return true;
 }
 
+// Links ch onto character_list, loads items/aliases/followers via Crash_load, places ch in
+// specials2.load_room, and runs worn-gear spells and follower entry.
+// Returns false if login gear effects freed ch.
 bool load_character(struct char_data* ch)
 {
     extern struct char_data* character_list;
@@ -1000,6 +1015,8 @@ bool load_character(struct char_data* ch)
     return cast_gear_and_bring_in_followers(ch, prior_poison, followers);
 }
 
+// Resolves the real room index where ch enters the game based on immortal flags, freeze state,
+// maze rent mappings, race start room, and stat sanity checks.
 int calc_load_room(struct char_data* ch, int load_result)
 {
     int load_room;
@@ -1062,6 +1079,8 @@ int calc_load_room(struct char_data* ch, int load_result)
     return load_room;
 }
 
+// Serializes one obj_data (and optional version/enchant obj_file_extra) to fl at wear/container
+// position pos; returns 1 on success, 0 on write error.
 int Crash_obj2store(const obj_data* obj, const char_data* ch,
     int pos, FILE* fl)
 {
@@ -1154,6 +1173,8 @@ static char_data* recorded_ridden_mount(const char_data* follower)
     return mount;
 }
 
+// Writes all in-room NPC followers (with mount vnum and rentable equipment), any ridden mount,
+// and the -17 follower sentinel to fp.
 void Crash_follower_save(const struct char_data* ch, FILE* fp)
 {
     extern struct index_data* mob_index;
@@ -1490,6 +1511,8 @@ static void extract_rented_npc(char_data* npc)
     return true;
 }
 
+// Reads board read pointers and null-terminated aliases (up to MAX_ALIAS + 1) from fp into ch;
+// returns TRUE at terminator, FALSE on I/O error or non-positive command length.
 int Crash_alias_load(struct char_data* ch, FILE* fp)
 {
     struct alias_list *list = NULL, *list2;
@@ -1544,6 +1567,8 @@ int Crash_alias_load(struct char_data* ch, FILE* fp)
     } while (1);
 }
 
+// Writes the object sentinel (-17), board read pointers, all character aliases, and the 20-byte
+// zero alias terminator to fp; returns TRUE on success.
 int Crash_alias_save(const struct char_data* ch, FILE* fp)
 {
     static struct obj_data dummy_obj;
@@ -1591,6 +1616,8 @@ int Crash_alias_save(const struct char_data* ch, FILE* fp)
     return TRUE;
 }
 
+// Recursively writes obj, its contents (at max(pos, MAX_WEAR) + 1), and siblings to fp,
+// subtracting each saved item's weight from parent containers (follow with Crash_restore_weight).
 int Crash_save(const struct obj_data* obj, const struct char_data* ch, int pos, FILE* fp)
 {
     struct obj_data* tmp;
@@ -1617,6 +1644,7 @@ int Crash_save(const struct obj_data* obj, const struct char_data* ch, int pos, 
     return TRUE;
 }
 
+// Recursively restores container weights subtracted by Crash_save.
 void Crash_restore_weight(const struct obj_data* obj)
 {
     if (obj) {
@@ -1677,8 +1705,12 @@ void Crash_calculate_rent(const struct obj_data* obj, int* cost)
     }
 }
 
+// Saves a player's carried items, worn gear, aliases, and followers with rent_code, refreshes
+// the account-backed object copy when completely written, and clears PLR_CRASH.
 void Crash_crashsave(struct char_data* ch, int rent_code)
 {
+    // Bug: local rent is uninitialized; nitems, net_cost_per_hour, gold, and spare0..spare7
+    // are written with indeterminate stack bytes.
     struct rent_info rent;
     int j;
     FILE* fp;
@@ -1748,9 +1780,12 @@ static bool extract_worn_norents_and_stay(struct char_data* wearer)
     return true;
 }
 
+// Strips unrentables, writes a RENT_TIMEDOUT object save for an idle player, refreshes the
+// account-backed copy, and extracts carried items.
 void Crash_idlesave(struct char_data* ch)
 {
     char buf[MAX_INPUT_LENGTH];
+    // Bug: local rent is uninitialized; nitems and spare0..spare7 are written uninitialized.
     struct rent_info rent;
     int j;
     int cost;
@@ -1783,6 +1818,8 @@ void Crash_idlesave(struct char_data* ch)
         return;
     }
 
+    // Bug: calls Crash_save (which decrements parent container weights) without calling
+    // Crash_restore_weight afterwards.
     if (!Crash_save(ch->carrying, ch, MAX_WEAR, fp)) {
         fclose(fp);
         return;
@@ -1808,6 +1845,7 @@ void Crash_idlesave(struct char_data* ch)
 [[nodiscard]] bool Crash_rentsave(struct char_data* ch, int cost)
 {
     char buf[MAX_INPUT_LENGTH];
+    // Bug: local rent is uninitialized; nitems and spare0..spare7 are written uninitialized.
     struct rent_info rent;
     struct obj_data* tmpobj;
     int j;
@@ -1913,10 +1951,10 @@ void Crash_report_rent(const struct char_data* ch, const struct char_data* recep
     }
 }
 
+// Checks unrentables and computes/displays a rent quote (mode == FALSE suppresses success output).
+// Returns 0 on success, or -1 if unrentables exist, nothing is carried, or rent is unaffordable.
 int Crash_offer_rent(struct char_data* ch, struct char_data* receptionist,
     int factor, char mode)
-/* mode == FALSE means we supress output of a successful rent */
-
 {
     char buf[MAX_INPUT_LENGTH];
     int i;
@@ -1955,6 +1993,8 @@ int Crash_offer_rent(struct char_data* ch, struct char_data* receptionist,
             (factor == RENT_FACTOR ? " for the first day" : ""));
         act(buf, FALSE, receptionist, 0, ch, TO_VICT);
     }
+    // Bug: resets totalcost to 0 here; if GET_GOLD(ch) < 0, the branch below divides by
+    // totalcost (0) twice.
     totalcost = 0;
     if (GET_GOLD(ch) < RENT_HALFTIME * totalcost)
         timeval = RENT_HALFTIME * GET_GOLD(ch) / totalcost / (RENT_HALFTIME - GET_GOLD(ch) / totalcost);
@@ -2250,18 +2290,14 @@ int gen_receptionist(struct char_data* ch, int cmd, const char* arg, int mode)
                 cost, GET_GOLD(ch));
         }
 
+        // Bug: buf is not formatted before mudlog when mode != RENT_FACTOR.
         mudlog(buf, NRM, (sh_int)MAX(LEVEL_IMMORT, GET_INVIS_LEV(ch)), TRUE);
         act("$n helps $N into $S private chamber.", FALSE, recep, 0, ch, TO_NOTVICT);
         save_room = ch->in_room;
         extract_char(ch);
-        /* save_char() wants the room's VNUM, but ch->in_room is an INDEX into world[].
-           Pass the vnum straight through instead of staging it in in_room: writing it
-           there left a live char_data whose in_room held a vnum, and msdp_update() then
-           published world[<vnum>] -- a real, valid, completely unrelated room -- to the
-           client. That was the origin of the bogus MSDP rooms seen at rent. extract_char()
-           has already removed the character from the world, and load_character() re-derives
-           the room from specials2.load_room (which save_char is writing right here), so
-           leaving in_room as NOWHERE is both correct and what the re-entry path expects. */
+        // Pass the room vnum directly to save_char rather than writing it into ch->in_room
+        // (which holds a world[] index and would cause MSDP to publish a bogus room).
+        // Bug: indexes world[save_room].number without checking save_room != NOWHERE.
         save_char(ch, world[save_room].number, 0);
     } else { /* Offer */
         Crash_offer_rent(ch, recep, mode, TRUE);
@@ -2334,10 +2370,8 @@ void Crash_save_all(void)
         }
         if (IS_NPC(d->character))
             continue;
-        // Point-in-time snapshot: save EVERY connected player each cadence (no PLR_CRASH dirty
-        // gate) so PvP/group participants recover to the same moment, silently (notify=0) so a
-        // routine snapshot does not spam "Saving X.". Crash_crashsave also clears PLR_CRASH, so
-        // the previous explicit REMOVE_BIT here is now redundant. Modeled on Emergency_save below.
+        // Save every connected player each cadence (regardless of PLR_CRASH) silently (notify=0)
+        // so PvP/group state recovers to a consistent snapshot; Crash_crashsave clears PLR_CRASH.
         Crash_crashsave(d->character);
         save_char(d->character, NOWHERE, 0);
     }
@@ -2347,6 +2381,7 @@ void Emergency_save(void)
 {
     struct descriptor_data* d;
     for (d = descriptor_list; d; d = d->next) {
+        // Bug: !IS_NPC(nullptr) evaluates true, so a null d->character enters the body and crashes.
         if ((d->connected == CON_PLYNG) && !IS_NPC(d->character)) {
             Crash_crashsave(d->character);
             save_char(d->character, r_mortal_start_room[GET_RACE(d->character)], 0);

@@ -8,10 +8,10 @@ namespace account_errors {
 
 namespace {
 
-    // A deque rather than a vector: entries are appended at one end and dropped from the other, and
-    // the ring is small enough that nothing here needs to be cleverer than that.
+    // Oldest entry at front, newest at back.
     std::deque<Entry> g_entries;
 
+    // Truncates `value` to MAX_RECORDED_FIELD_LENGTH bytes.
     std::string bounded(const std::string& value)
     {
         if (value.size() <= MAX_RECORDED_FIELD_LENGTH)
@@ -19,8 +19,7 @@ namespace {
         return value.substr(0, MAX_RECORDED_FIELD_LENGTH);
     }
 
-    // "?" rather than nothing: a field that disappears changes the shape of the line, and the shape
-    // is what makes `acct=<x> char=<y>` searchable.
+    // Returns "?" for empty strings so log fields keep a fixed "acct=<x> char=<y>" layout.
     const char* displayable(const std::string& value)
     {
         return value.empty() ? "?" : value.c_str();
@@ -52,12 +51,10 @@ void record(Source source, const std::string& account, const std::string& charac
     entry.actor = bounded(actor);
     entry.reason = bounded(reason);
 
-    // A failure that recurs is one failure. The save refusal is the case that forces this: it is
-    // permanent for an affected character and Crash_save_all retries every connected player every 30
-    // seconds, so appending each attempt would overwrite the entire ring with one character's
-    // duplicates inside an hour -- destroying the boot and migration history this exists to keep.
-    // Searching the whole ring rather than only the newest entry, because two characters failing at
-    // once would otherwise interleave and defeat the check.
+    // Deduplicate across the full ring so recurring save refusals (retried every autosave) cannot
+    // evict boot and migration history, even when multiple characters fail interleaved.
+    // Bug: comparison omits `actor`, so a repeat with a different actor overwrites the stored
+    // actor and returns early without calling vmudlog().
     for (auto existing = g_entries.begin(); existing != g_entries.end(); ++existing) {
         if (existing->source != entry.source || existing->account != entry.account
             || existing->character != entry.character || existing->reason != entry.reason)
@@ -65,8 +62,7 @@ void record(Source source, const std::string& account, const std::string& charac
 
         entry.occurrences = existing->occurrences + 1;
         g_entries.erase(existing);
-        // Re-appended rather than updated in place: a failure still happening is the most recent
-        // news on the server, and `account errors` reads newest first.
+        // Re-append at the back so recent() surfaces still-recurring failures first.
         g_entries.push_back(entry);
         return;
     }
@@ -75,8 +71,7 @@ void record(Source source, const std::string& account, const std::string& charac
     while (g_entries.size() > MAX_RECORDED_ERRORS)
         g_entries.pop_front();
 
-    // Logged from here rather than at each call site, so the stored entry and the line in the log
-    // can never disagree about what happened.
+    // Emit the log line on first insertion; deduplicated repeats returned early above.
     const std::string by = entry.actor.empty() ? std::string() : " by=" + entry.actor;
     vmudlog(BRF, "ACCTERR %s acct=%s char=%s%s: %s", source_name(source),
         displayable(entry.account), displayable(entry.character), by.c_str(),

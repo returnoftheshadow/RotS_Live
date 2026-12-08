@@ -187,6 +187,8 @@ namespace {
         return is_default_color_value(setting.foreground) && is_default_color_value(setting.background);
     }
 
+    // Reads color slot `index` from profs, promoting legacy profs.colors[index] into an ANSI-16
+    // foreground when the structured foreground is default and repairing truecolor ANSI fallbacks.
     ColorSettingData color_setting_from_store(const char_prof_data& profs, int index)
     {
         ColorSettingData setting = default_color_setting();
@@ -207,6 +209,7 @@ namespace {
         return setting;
     }
 
+    // Ensures default channels carry CNRM and truecolor channels carry a valid ANSI-16 fallback.
     void normalize_color_setting(ColorSettingData* setting)
     {
         if (setting == nullptr)
@@ -620,6 +623,8 @@ namespace {
         output << "]";
     }
 
+    // Converts raw_name to lowercase ASCII snake_case, collapsing non-alphanumeric runs to '_'.
+    // Falls back to "<fallback_prefix>_<index>" when raw_name is null or produces an empty slug.
     std::string slugify_key(const char* raw_name, const char* fallback_prefix, int index)
     {
         std::string slug;
@@ -687,13 +692,8 @@ namespace {
             if (color_key_for_index(index) == key)
                 return index;
         }
-        /*
-         * Slot 15 was a placeholder named "reserved_15" before it became the
-         * 'mob' colour, and convert_old_colormask() forces every slot to
-         * ansi16 on load, so that key is present in every character file
-         * written to date.  An unknown colour key is a fatal parse error, so
-         * keep accepting the old name or none of those files will load.
-         */
+        // Slot 15 was previously serialized as "reserved_15" before being renamed to "mob"; keep
+        // accepting it so existing character files still load.
         if (key == "reserved_15")
             return COLOR_MOB;
         return -1;
@@ -760,6 +760,8 @@ namespace {
         output << "}";
     }
 
+    // Returns {color_key, slot_index} pairs for every color slot whose normalized setting differs
+    // from default (including legacy character.colors[index] fallback).
     std::vector<NamedValue> collect_non_default_color_slots(const CharacterData& character)
     {
         std::vector<NamedValue> named_values;
@@ -779,13 +781,9 @@ namespace {
         return named_values;
     }
 
-    // skip_unknown_modes exists for the same reason as parse_color_slots_object's
-    // skip_unknown_keys: an account file is read at boot (db.cpp), and a failed parse there is
-    // fatal (exit(1)). If a later build adds a colour mode, writes accounts carrying it, and is
-    // then rolled back, every such account must still load. When the flag is set an
-    // unrecognised mode makes that one colour value fall back to the default rather than
-    // failing the parse; the other axis of the slot, and every other slot, is kept. Character
-    // files pass false and stay strict.
+    // Parses one {"mode", ...} color value object into *value.
+    // When skip_unknown_modes is true (used by boot-fatal account loads), unrecognized modes and
+    // out-of-range ANSI-16 indices fall back to defaults instead of failing the parse.
     template <class Reader>
     bool parse_color_value_object(Reader* reader, ColorValueData* value, std::string* error_message, bool skip_unknown_modes)
     {
@@ -861,20 +859,16 @@ namespace {
             parsed.value = CNRM;
         else if (skip_unknown_modes && parsed.mode == COLOR_VALUE_ANSI16
             && (parsed.value < CNRM || parsed.value > CBWHT)) {
-            // Same leniency, and the same reason, as the unknown-mode branch above: on the
-            // account path a failed parse is fatal at boot, so an ANSI16 index that is not in
-            // color_sequence[] falls back to the default instead of taking the whole account
-            // file down. It matters more here than it used to: an account's preferences are
-            // copied onto every character on the account. Character files pass
-            // skip_unknown_modes = false and keep rejecting the value outright
-            // (validate_color_value_data), which is deliberate -- see
-            // CharacterJson.RejectsOutOfRangeNamedColorValuesDuringDeserialization.
+            // Lenient account-load path: fall back to CNRM on out-of-range ANSI-16 indices instead
+            // of failing boot; strict character loads reject them in validate_color_value_data.
             parsed.value = CNRM;
         }
         *value = parsed;
         return true;
     }
 
+    // Parses one color slot value (legacy ANSI-16 integer or {"foreground", "background"} object)
+    // into *setting and (*colors)[index].
     template <class Reader>
     bool parse_color_setting_value(Reader* reader, ColorSettingData* setting, std::vector<int>* colors, int index, std::string* error_message, bool skip_unknown_modes)
     {
@@ -883,6 +877,8 @@ namespace {
             return false;
         }
 
+        // Bug: probing with parse_integer writes "Expected integer value." into *error_message on
+        // object-valued colors, and the parse_object path below returns true without clearing it.
         int legacy_color = 0;
         if (reader->parse_integer(&legacy_color, error_message)) {
             setting->foreground.mode = COLOR_VALUE_ANSI16;
@@ -916,6 +912,8 @@ namespace {
         return true;
     }
 
+    // Resets character's color arrays to defaults and parses a strict "colors" JSON object
+    // (unknown keys or modes fail).
     template <class Reader>
     bool parse_colors_object(Reader* reader, CharacterData* character, std::string* error_message)
     {
@@ -937,6 +935,7 @@ namespace {
             error_message);
     }
 
+    // Collects {key_for_index(i), values[i]} for every non-zero entry up to expected_size.
     std::vector<NamedValue> collect_non_zero_named_values(const std::vector<int>& values, int expected_size, const std::function<std::string(int)>& key_for_index)
     {
         std::vector<NamedValue> named_values;
@@ -1305,6 +1304,8 @@ namespace {
             error_message);
     }
 
+    // Zero-initializes *values to expected_size and fills entries from a name-keyed JSON object.
+    // Fails on unknown keys or duplicate keys mapping to the same slot index.
     template <class Reader>
     bool parse_named_integer_object(Reader* reader, std::vector<int>* values, size_t expected_size, const char* field_name, const std::function<int(const std::string&)>& index_for_key, std::string* error_message)
     {
@@ -2088,11 +2089,8 @@ bool apply_character_data_to_store(const CharacterData& json_character, char_fil
     stored_character->specials2.alignment = json_character.alignment;
     stored_character->specials2.load_room = json_character.load_room;
     stored_character->specials2.spells_to_learn = json_character.spells_to_learn;
-    // Neutralize the persisted PLR_CRASH "inventory-dirty" bit on load. It now round-trips through
-    // the character JSON, but it is a transient runtime marker (set on inventory change in handler.cpp,
-    // cleared by Crash_crashsave) and must never be restored from disk -- otherwise a character saved
-    // mid-change reloads as already-dirty. The kPlayerFlags "crash" entry is kept so existing files
-    // that persisted it still decode without rejection; the bit is simply masked off here.
+    // Clear transient PLR_CRASH on load; "crash" remains in kPlayerFlags so older files still
+    // decode, but characters must not reload marked inventory-dirty.
     stored_character->specials2.act = player_flags & ~PLR_CRASH;
     stored_character->specials2.pref = preference_flags;
     stored_character->specials2.wimp_level = json_character.wimp_level;
@@ -2153,7 +2151,9 @@ bool apply_character_data_to_store(const CharacterData& json_character, char_fil
         stored_character->affected[index].next = nullptr;
     }
 
-    /* Counts every listed affect, loaded or skipped, for the flag check below. */
+    // Count every listed affect (loaded or skipped) for the affected_flags check below; affects
+    // with type outside 0..MAX_SKILLS-1 are logged and skipped (leaving type == 0).
+    // Bug: affects at index >= MAX_AFFECT are silently dropped without an error.
     long combined_affect_bits = 0;
     for (size_t index = 0; index < json_character.affects.size() && index < MAX_AFFECT; ++index) {
         if (!validate_affect_data(json_character.affects[index], index, error_message))
@@ -2969,6 +2969,8 @@ bool deserialize_character_from_json(const std::string& json, CharacterData* cha
     return true;
 }
 
+// Shared v2 character JSON deserializer parameterized on Reader (JsonReader for v2a, JsonReaderV2
+// for v2b); mirrors deserialize_character_from_json.
 template <class Reader>
 bool deserialize_character_v2_dispatch(const std::string& json, CharacterData* character, std::string* error_message)
 {
@@ -3125,10 +3127,8 @@ std::vector<NamedKeyCollision> find_key_collisions(const char* table_name, int s
 
 const std::vector<NamedKeyCollision>& named_key_collisions()
 {
-    // Built once per process: the tables are static data, so the answer cannot change while the game
-    // runs. Colours are scanned too -- kColorFieldNames is hand-maintained and was extended as
-    // recently as the 'mob' slot -- but a duplicate there does NOT refuse the file, so it is reported
-    // and never used to refuse a save.
+    // Built once per process from static tables. Color collisions are reported at boot but marked
+    // duplicate_refuses_the_file = false so they never block saves.
     static const std::vector<NamedKeyCollision> collisions = [] {
         std::vector<NamedKeyCollision> found = find_key_collisions("skill", MAX_SKILLS, skill_key_for_index);
 
@@ -3147,14 +3147,9 @@ const std::vector<NamedKeyCollision>& named_key_collisions()
 
 std::string first_unwritable_named_value(const CharacterData& character)
 {
-    // Cheap by construction: one pass over the collisions the tables actually have (one, today),
-    // counting how many of each group's slots this character holds a value in. Two is what emits the
-    // key twice.
     for (const NamedKeyCollision& collision : named_key_collisions()) {
-        // Named explicitly rather than by a two-way ternary: a table added later must not silently
-        // read some other table's values. Anything whose duplicates the reader tolerates is reported
-        // at boot and skipped here -- refusing a save over it would cost a player their progress for
-        // a defect that only merges two of their colour slots.
+        // Only check tables whose duplicate keys make the reader refuse the file; color collisions
+        // are logged at boot and skipped here so they do not block saving.
         if (!collision.duplicate_refuses_the_file)
             continue;
 

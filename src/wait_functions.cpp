@@ -8,8 +8,7 @@
 
 #include <algorithm>
 
-// TODO(drelidan):  Put an accessor on here or something.
-extern struct index_data* mob_index; // for complete-delay functionality
+extern struct index_data* mob_index; // Unused in this translation unit.
 
 namespace game_types {
 //============================================================================
@@ -40,8 +39,7 @@ void wait_list::wait_state_brief(char_data* character, int wait_time, int comman
         0, NULL, affect_flag, TARGET_IGNORE);
 }
 
-// Adding this namespace to hold on to previous code that I plan
-// on overwriting as a reference.
+// Unused legacy reference copy of the pre-wait_list intrusive linked-list enqueue.
 namespace CODE_SAVER {
     void add_char_to_waitlist(char_data* character, char_data* waiting_list)
     {
@@ -51,14 +49,6 @@ namespace CODE_SAVER {
          *  Dave and Brenda 4/14/2017! <3
          */
 
-        // TODO(dgurley):  Parse the function below to figure out what it is.
-        //                   I think it's a forward list just looking at it, but we'll see.
-        // TODO(dgurley):  Figure out a better way to handle waiting.
-        //
-        //  It looks like it's a queue implementation.
-        //  Keep track of last.
-        //  This file will take over complete_delay and abort_delay.
-        //  Make use of std::find to see if the character is in the waiting list.
         char_data* temp_character = waiting_list;
 
         if (temp_character == character) {
@@ -66,11 +56,7 @@ namespace CODE_SAVER {
             waiting_list = temp_character;
         }
 
-        // If there is no waiting list, the character is moved into the waiting list.
-        // If there is a waiting list, ensure that the character is at the end of it.
-
-        // All of this list wait stuff held in the character->.. ugh.
-        // This will be replaced by an appropriate data structure.
+        // Move character to the tail of the intrusive waiting_list.
         if (!temp_character) {
             waiting_list = character;
         } else {
@@ -101,26 +87,24 @@ void wait_list::wait_state_full(char_data* character, int wait_time, int command
 
     waiting_type& delay = character->delay;
 
-    // If the character is already waiting, do a priority test.
-    // If this wait is a higher priority, complete the previous
-    // priority for the character.
+    // Resolve priority against an already active delay.
+    // Bugs:
+    // - Higher-priority branch calls complete_delay then abort_delay and writes
+    //   character->delay without checking whether complete_delay freed character.
+    // - Lower/equal-priority AFF_WAITWHEEL branch notifies and logs without returning,
+    //   falling through to overwrite the existing delay.
     if (delay.wait_value != 0) {
         if (priority > delay.priority) {
             delay.subcmd = -1;
             complete_delay(character);
             abort_delay(character);
         } else {
-            // The "AFF_WAITWHEEL" is typically associated with actions that
-            //   the player attempted to initiate.
             if (utils::is_set(affect_flag, (long)AFF_WAITWHEEL)) {
-                // The character is trying to enter a casting state while they are
-                //   already waiting.  This is a bug.
                 send_to_char("You're stunned!  Your body can't respond to the command you gave it!\n", character);
 
                 log("Attempted to give a character the 'waitwheel' status while they were already waiting.  Double delay?\n");
             } else {
-                // A delay is being forced on them from a skill (maybe kick, swing,
-                //   rescue, etc.).  Make them wait longer.
+                // Extend the existing wait when a skill forces a longer stun/delay.
                 delay.wait_value = std::max(delay.wait_value, wait_time);
                 return;
             }
@@ -202,19 +186,19 @@ void wait_list::update()
         if (wait_value > 0) {
             if (!utils::is_npc(*character) && utils::is_affected_by(*character, AFF_WAITWHEEL)) {
                 if (utils::is_preference_flagged(*character, PRF_SPINNER)) {
-                    // Add this function in somewhere.
+                    // Bug: dereferences character->desc without checking for null.
                     write_to_descriptor(character->desc->descriptor, wait_wheel[wait_value % 8]);
                 }
             }
         } else if (character->delay.wait_value == 0) {
-            /* here is the block calling actual procedures */
             complete_delay(character);
+            // Bug: reads character->delay.wait_value and calls abort_delay without
+            // checking whether complete_delay freed character.
             if (character->delay.wait_value == 0) {
-                // Update flags and put the character in the delete list.
                 abort_delay(character);
             }
         } else {
-            // No idea how we got here.  Get the character out of the wait list.
+            // Defensive cleanup for negative wait_value.
             abort_delay(character);
         }
     }

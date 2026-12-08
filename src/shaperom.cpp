@@ -32,6 +32,8 @@ void put_to_affected_type_pool(struct affected_type*);
 void list_room(const struct char_data* ch, const struct room_data* mob); /* forward declaration */
 void list_help_room(const struct char_data* ch);
 
+// Converts between compact OLC exit flag codes and EX_* bitmasks (mode 0: code -> bitmask;
+// non-zero: bitmask -> code).
 int convert_exit_flag(int tmp, int mode)
 {
     /* mode 0 means formal code to real flag, mode 1 - real flag to formal */
@@ -114,6 +116,8 @@ int room_chain[50] = {
     0, 0, 0, 0, 0, 0, 0, 0, 0, 1
 };
 
+// Allocates an empty room_data in SHAPE_ROOM(ch)->room with vnum `number`.
+// Returns `number` on success or -1 if a room is already allocated.
 int new_room(const struct char_data* ch, int number)
 {
     int i;
@@ -159,6 +163,7 @@ int new_room(const struct char_data* ch, int number)
         = 0;
     return number;
 }
+// Sanitizes text fields and serializes room `m` under header `#num` (terminated by 'S') to f.
 void write_room(FILE* f, const struct room_data* m, int num)
 {
     struct extra_descr_data* tmpdescr;
@@ -212,6 +217,8 @@ void write_room(FILE* f, const struct room_data* m, int num)
     CREATE(real->x, char, strlen(curr->x) + 1); \
     strcpy(real->x, curr->x);
 
+// Applies ch's shaped room changes live to world[rnum], replacing descriptions, flags, affects,
+// and exits (resolving exit destination vnums to real room numbers).
 void implement_room(const struct char_data* ch)
 {
     struct room_data *real, *curr;
@@ -410,6 +417,7 @@ void implement_room(const struct char_data* ch)
         ->editflag                                                                \
         = 0;
 
+// Returns the uppercase direction name ("NORTH".."DOWN") for exit index i, or "VOID".
 char* exit_convert(int i)
 {
     switch (i) {
@@ -432,6 +440,8 @@ char* exit_convert(int i)
 void extra_coms_room(struct char_data* ch, char* arg);
 void shape_disabled(const struct char_data* ch, const char* prefix, const char* typed);
 
+// Main input handler for room shaping: dispatches numbered field edits and delegates named
+// commands to extra_coms_room().
 void shape_center_room(struct char_data* ch, char* arg)
 {
 
@@ -1074,6 +1084,7 @@ void shape_center_room(struct char_data* ch, char* arg)
     return;
 }
 
+// Lists available numbered fields for the room shaper.
 void list_help_room(const struct char_data* ch)
 {
     send_to_char("possible fields are:\n\r1 - name;\n\r", ch);
@@ -1100,6 +1111,7 @@ void list_help_room(const struct char_data* ch)
     return;
 }
 /*********--------------------------------*********/
+// Displays all editable fields of room `mob`, including exits, extra descriptions, and affects.
 void list_room(const struct char_data* ch, const struct room_data* mob)
 {
     static char str[MAX_STRING_LENGTH]; // st2[50];
@@ -1184,6 +1196,8 @@ int get_text(FILE* f, char** line);
 /****************-------------------------------------****************/
 /*extern struct room_data *character_list;
  */
+// Loads a room record from its zone .wld file into SHAPE_ROOM(ch) (or creates a blank room if
+// the vnum is not yet present). Returns the room vnum or -1 on error.
 int load_room(struct char_data* ch, const char* arg)
 {
     char format;
@@ -1375,6 +1389,8 @@ int load_room(struct char_data* ch, const char* arg)
 }
 /*****************----------------------------------******************/
 int append_room(struct char_data* ch, const char* arg);
+// Creates a new blank room in the zone named by arg and appends it via append_room().
+// Returns 0 on success or -1 on error.
 int create_room(struct char_data* ch, const char* arg)
 {
     int number = 0, tmp; // tmp2,room_number;
@@ -1448,6 +1464,10 @@ int create_room(struct char_data* ch, const char* arg)
 }
 /*****************----------------------------------******************/
 // #define min(a,b) (((a)<(b))? (a):(b))
+// Backs up f_from to f_old and rewrites f_from replacing or deleting room #num.
+// Returns num on success or -1 on error.
+// Bug: the backup copy loop writes the final byte twice on EOF; if i == num and EOF occurs
+// before '#', oldnum retains num and writes a trailing #<num>.
 int replace_room(const struct char_data* ch, const char* arg)
 {
     /* copy f1 to f2, replacing mob #num with new mob */
@@ -1565,6 +1585,9 @@ int replace_room(const struct char_data* ch, const char* arg)
     fclose(f2);
     return num;
 }
+// Backs up f_from to f_old and appends the shaped room at the next free vnum in the zone before
+// the #99999 sentinel. Returns the assigned vnum or -1 on error.
+// Bug: both fscanf/fprintf copy loops write the final byte twice on EOF.
 int append_room(struct char_data* ch, const char* arg)
 {
     /* copy f1 to f2, appending mob #next-in-file with new mob */
@@ -1701,6 +1724,7 @@ int append_room(struct char_data* ch, const char* arg)
     return newnum;
 }
 // #define RELEASE(x) if(x) RELEASE(x)
+// Frees ch's room shaping buffer (exits, extra descriptions, affects, strings) and clears flags.
 void free_room(struct char_data* ch)
 {
     int i;
@@ -1757,7 +1781,8 @@ void free_room(struct char_data* ch)
     if (GET_POS(ch) <= POSITION_SHAPING)
         GET_POS(ch) = POSITION_STANDING;
 }
-/****************************** main() ********************************/
+// Dispatches named room-shaping commands (create/new, load, save, add, free, done, delete,
+// implement).
 void extra_coms_room(struct char_data* ch, char* argument)
 {
 
@@ -1841,6 +1866,7 @@ void extra_coms_room(struct char_data* ch, char* argument)
         /* World files are made outside the game; new picked last + 1. */
         shape_disabled(ch, "/", argument);
         break;
+        // Note: dead unreachable code below break (disabled /create handler).
         if (create_room(ch, argument) < 0)
             free_room(ch);
         break;
@@ -1864,6 +1890,7 @@ void extra_coms_room(struct char_data* ch, char* argument)
         /* Appended a new room as last + 1 to the zone file. */
         shape_disabled(ch, "/", argument);
         break;
+        // Note: dead unreachable code below break (disabled /add handler).
         if (IS_SET(SHAPE_ROOM(ch)->flags, SHAPE_ROOM_LOADED))
             append_room(ch, argument);
         else
@@ -1875,6 +1902,7 @@ void extra_coms_room(struct char_data* ch, char* argument)
             shape_disabled(ch, "/", argument);
             break;
         }
+        // Note: dead unreachable code below (procedure is never set to SHAPE_DELETE).
         if (SHAPE_ROOM(ch)->procedure != SHAPE_DELETE) {
             send_to_char("You are about to remove this room from database.\n\r Are you sure? (type 'yes' to confirm):\n\r", ch);
             SHAPE_ROOM(ch)

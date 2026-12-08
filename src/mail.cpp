@@ -8,81 +8,8 @@
  *  CircleMUD is based on DikuMUD, Copyright (C) 1990, 1991.               *
  ************************************************************************ */
 
-/******* MUD MAIL SYSTEM MAIN FILE ***************************************
-
-NOTE - Copied with ammendments from Circle v.3 beta
-
-Written by Jeremy Elson (jelson@server.cs.jhu.edu)
-
-INSTALLATION INSTRUCTIONS
--------------------------
-
-0.  Change your makefile so that mail.c is compiled and linked into the MUD.
-
-1.  Edit mail.h and change the constants to your personal preferences.
-
-2.  Create a room in your MUD designated as the Post Office and create a
-    mobile to be used as the postmaster; in spec_assign.c, assign the function
-    "postmaster" to your mailman MOB.
-
-3.  In db.h, define MAIL_FILE as the mail file's filename.
-
-4.  In db.c, define an int called no_mail to indicate whether the mail
-    system is active or not.  Include mail.h in db.c.  Somewhere in the mud's
-    bootup sequence, call the mail system's boot-up function like this:
-
-        log("Booting mail system.");
-        if (!scan_file()) {
-           log("   Mail system error -- mail system disabled!");
-           no_mail = 1;
-        }
-
-5.  In structs.h, define a player ACT flag called PLR_MAILING.  If your MUD
-    has a flag to indicate whether or not the player is writing (i.e. on
-    the board) change PLR_WRITING (in this file) to the name of your writing
-    flag.  If your mud has no writing flag, change (PLR_MAILING | PLR_WRITING)
-    (in this file) to simply PLR_MAILING.
-
-6.  Include mail.h in interpreter.c.  As a character is logging in, make
-    sure to clear the PLR_MAILING bit (and PLR_WRITING bit, if necessary)
-    right after the character is loaded (this happens after the name is
-    entered).  This prevents strange things from happening in case a player
-    cuts their link while writing mail.
-
-7.  Include mail.h in modify.c.  In the function string_add in modify.c,
-    make the following modification:
-
-        if (terminator)	{
-           if (!d->connected && (IS_FLAGGED(d->character, PLR_MAILING))) {
-              store_mail(d->name, d->character->player.name, *d->str);
-              RELEASE(*d->str);
-              RELEASE(d->str);
-              RELEASE(d->name);
-              d->name = 0;
-              SEND_TO_Q("Message sent!\n\r", d);
-              if (!IS_NPC(d->character))
-                 REMOVE_BIT(d->character->specials.act, PLR_MAILING | PLR_WRITING);
-           }
-
-           d->str = 0;
-           if (d->connected == CON_EXDSCR) {
-              SEND_TO_Q(MENU, d);
-                . . . . .
-
-END OF INSTALLATION INSTRUCTIONS
-
-Note: you may notice some similarity in this mail system to another mail
-system written for Alex(?) MUD.  Originally, I had intended to use their
-low-level mail system and write my own interface for it, but I later
-found that their mail system didn't work (or I wasn't using it correctly :)).
-So, I wrote my own low-level system with the same function names so that
-the interface I had just written would work with it.
-
-Bottom line -- all code you see below was written by me.
-
-Send comments, bug reports, etc. to jelson@server.cs.jhu.edu
-
-*/
+// Block-allocated MUD mail storage and postmaster spec_proc (adapted from CircleMUD v3 beta by
+// Jeremy Elson).
 
 #include "platdef.h"
 #include <assert.h>
@@ -119,6 +46,7 @@ mail_index_type* mail_index = 0; /* list of recs in the mail file  */
 position_list_type* free_list = 0; /* list of free positions in file */
 long file_end_pos = 0; /* length of file */
 
+// Pushes a freed block byte offset onto the front of free_list.
 void push_free_list(long pos)
 {
     position_list_type* new_pos;
@@ -129,6 +57,7 @@ void push_free_list(long pos)
     free_list = new_pos;
 }
 
+// Pops and returns a reusable block offset from free_list, or file_end_pos if empty.
 long pop_free_list(void)
 {
     position_list_type* old_pos;
@@ -143,6 +72,7 @@ long pop_free_list(void)
         return file_end_pos;
 }
 
+// Looks up searchee (case-insensitive) in mail_index, returning its entry or nullptr.
 mail_index_type*
 find_char_in_index(const char* searchee)
 {
@@ -161,6 +91,9 @@ find_char_in_index(const char* searchee)
     return temp_rec;
 }
 
+// Writes size bytes from buf to MAIL_FILE at block-aligned offset filepos and updates file_end_pos.
+// Bug: does not check fopen() for NULL, and returns without closing mail_file if
+// filepos % BLOCK_SIZE != 0.
 void write_to_file(const void* buf, int size, long filepos)
 {
     FILE* mail_file;
@@ -183,6 +116,9 @@ void write_to_file(const void* buf, int size, long filepos)
     return;
 }
 
+// Reads size bytes from MAIL_FILE at block-aligned offset filepos into buf.
+// Bug: does not check fopen() for NULL, and returns without closing mail_file if
+// filepos % BLOCK_SIZE != 0.
 void read_from_file(void* buf, int size, long filepos)
 {
     FILE* mail_file;
@@ -201,6 +137,10 @@ void read_from_file(void* buf, int size, long filepos)
     return;
 }
 
+// Inserts header-block offset pos into the in-memory mail_index for raw_name_to_index.
+// Bug: copies raw_name_to_index into name_to_index[100] without bounds checking, then writes
+// new_index->recipient[strlen(name_to_index)] = '\0' after strncpy(..., NAME_SIZE), writing out
+// of bounds when strlen(name_to_index) > NAME_SIZE.
 void index_mail(char* raw_name_to_index, long pos)
 {
     mail_index_type* new_index;
@@ -237,9 +177,9 @@ void index_mail(char* raw_name_to_index, long pos)
     new_index->list_start = new_position;
 }
 
-/* SCAN_FILE */
-/* scan_file is called once during boot-up.  It scans through the mail file
-   and indexes all entries currently in the mail file. */
+// Scans MAIL_FILE at boot, indexing HEADER_BLOCK entries and pushing DELETED_BLOCK offsets.
+// Bug: calls fclose(mail_file) without checking fopen(MAIL_FILE, "w") for NULL when creating
+// a missing mail file.
 int scan_file(void)
 {
     FILE* mail_file;
@@ -278,8 +218,7 @@ int scan_file(void)
     return 1;
 } /* end of scan_file */
 
-/* HAS_MAIL */
-/* a simple little function which tells you if the guy has mail or not */
+// Returns 1 if recipient has mail in mail_index, 0 otherwise.
 int has_mail(const char* recipient)
 {
     if (find_char_in_index(recipient))
@@ -287,11 +226,7 @@ int has_mail(const char* recipient)
     return 0;
 }
 
-/* STORE_MAIL  */
-/* call store_mail to store mail.  (hard, huh? :-) )  Pass 3 pointers..
-   who the mail is to (name), who it's from (name), and a pointer to the
-   actual message text.			*/
-
+// Persists a message across one header block and zero or more chained data blocks in MAIL_FILE.
 void store_mail(char* to, const char* from, char* message_pointer)
 {
     header_block_type header;
@@ -350,19 +285,8 @@ void store_mail(char* to, const char* from, char* message_pointer)
     bytes_written += strlen(data.txt);
     msg_txt += strlen(data.txt);
 
-    /* if, after 1 header block and 1 data block there is STILL
-           part of the message left to write to the file, keep writing
-           the new data blocks and rewriting the old data blocks to reflect
-           where the next block is.  Yes, this is kind of a hack, but if
-           the block size is big enough it won't matter anyway.  Hopefully,
-           MUD players won't pour their life stories out into the Mud Mail
-           System anyway.
-
-           Note that the block_type data field in data blocks is either
-           a number >=0, meaning a link to the next block, or LAST_BLOCK
-           flag (-2) meaning the last block in the current message.  This
-           works much like DOS' FAT.
-        */
+    // Chain additional data blocks as needed: each block's block_type holds either the byte
+    // offset of the next block (>= 0) or LAST_BLOCK (-2) for the final chunk.
 
     while (bytes_written < total_length) {
         last_address = target_address;
@@ -383,15 +307,12 @@ void store_mail(char* to, const char* from, char* message_pointer)
     }
 } /* store mail */
 
-/* READ_DELETE */
-/* read_delete takes 1 char pointer to the name of the person whose mail
-you're retrieving.  It returns to you a char pointer to the message text.
-The mail is then discarded from the file and the mail index. */
-
+// Pops the oldest message for recipient from mail_index and MAIL_FILE, marking its blocks
+// DELETED_BLOCK, and returns a malloc'd formatted letter (using recipient_formatted and a
+// good/evil banner chosen by is_good) or nullptr on error.
+// Bug: takes 3 parameters (const char*, const char*, int), mismatching the 2-parameter non-const
+// declaration in mail.h.
 char* read_delete(const char* recipient, const char* recipient_formatted, int is_good)
-/* recipient is the name as it appears in the index.
-     recipient_formatted is the name as it should appear on the mail
-     header (i.e. the text handed to the player) */
 {
     header_block_type header;
     data_block_type data;
@@ -499,11 +420,8 @@ char* read_delete(const char* recipient, const char* recipient_formatted, int is
     return message;
 }
 
-/*****************************************************************
-** Below is the spec_proc for a postmaster using the above       **
-** routines.  Written by Jeremy Elson (jelson@server.cs.jhu.edu) **
-*****************************************************************/
-
+// Postmaster mobile special procedure dispatching mail, check, and receive commands.
+// Bug: neither postmaster nor the postmaster_* helpers call mail_ok(ch) or check no_mail.
 SPECIAL(postmaster)
 {
     if (!ch->desc)
@@ -528,6 +446,7 @@ SPECIAL(postmaster)
     }
 }
 
+// Returns 1 if the mail system is enabled, or notifies ch and returns 0 when no_mail is set.
 int mail_ok(const struct char_data* ch)
 {
     if (no_mail) {
@@ -538,8 +457,7 @@ int mail_ok(const struct char_data* ch)
     return 1;
 }
 
-/* Find mailman removed - crashed the mud and isn't needed anyway... */
-
+// Validates level, recipient, and stamp fee, then starts interactive mail editing on ch->desc.
 void postmaster_send_mail(struct char_data* ch, int cmd, const char* arg, char_data* host)
 {
     struct char_data* mailman;
@@ -597,6 +515,7 @@ void postmaster_send_mail(struct char_data* ch, int cmd, const char* arg, char_d
     ch->desc->str_limit = MAX_MAIL_SIZE;
 }
 
+// Tells ch whether any mail is queued for their name.
 void postmaster_check_mail(struct char_data* ch, int cmd, const char* arg, char_data* host)
 {
     struct char_data* mailman;
@@ -616,6 +535,8 @@ void postmaster_check_mail(struct char_data* ch, int cmd, const char* arg, char_
     act(buf, FALSE, mailman, 0, ch, TO_VICT);
 }
 
+// Converts every queued message for ch into an ITEM_NOTE letter object and places it in ch's
+// inventory.
 void postmaster_receive_mail(struct char_data* ch, int cmd, const char* arg, char_data* host)
 {
     struct char_data* mailman;

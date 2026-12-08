@@ -36,6 +36,11 @@ ACMD(do_petitio)
     send_to_char("You must type 'petition' - no less - to petition.\r\n", ch);
 }
 
+// Formats and sends a spoken line from speaker to aud via act(), garbling text when speaker uses
+// a non-zero language and speaker/aud knowledge is below 100%. Uses $K when force_visible is set,
+// otherwise $N.
+// Bug: speech[600] uses unbounded strcpy/strcat; when strlen(text) > 499, text + 499 is appended
+// ungarbled after strcpy_lang(..., 499) and duplicated after the freq >= 100 strcpy().
 void say_to_char(struct char_data* speaker, struct char_data* aud,
     const char* color, const char* action,
     const char* end, const char* text, int force_visible)
@@ -262,6 +267,7 @@ ACMD(do_tell)
         send_to_char("You try to tell yourself something.\n\r", ch);
     else if (!IS_NPC(ch) && PRF_FLAGGED(ch, PRF_NOTELL))
         send_to_char("You can't tell other people while you have notell on.\n\r", ch);
+    // Bug: dereferences vict->desc without a null check; linkless PCs can have desc == nullptr.
     else if (!IS_NPC(vict) && !vict->desc->descriptor) /* linkless */
         act("$E's linkless at the moment.", FALSE, ch, 0, vict, TO_CHAR);
     else if (PLR_FLAGGED(vict, PLR_WRITING))
@@ -622,6 +628,7 @@ ACMD(do_gen_com)
         act(buf, FALSE, ch, NULL, NULL, TO_CHAR);
     }
 
+    // Bug: channels[SCMD_YELL] is -1; listeners with PRF_FLAGS == 0 fail (0 & -1) and miss yells.
     for (i = descriptor_list; i; i = i->next) {
         if (!i->connected && i != ch->desc && PRF_FLAGGED(i->character, channels[subcmd]) && !PLR_FLAGGED(i->character, PLR_WRITING)) {
             if (GET_POS(i->character) < POSITION_RESTING || IS_SHADOW(i->character))

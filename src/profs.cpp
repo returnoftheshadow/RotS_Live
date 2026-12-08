@@ -37,6 +37,8 @@ extern struct obj_data* object_list;
 
 namespace {
 
+// Returns true while an account-backed character is still in creation/login states so
+// birth exploits and saves wait until character creation completes.
 bool should_defer_account_backed_birth_persistence(const char_data* character)
 {
     if (character == nullptr || character->desc == nullptr || *character->desc->account_name == '\0')
@@ -58,6 +60,7 @@ bool should_defer_account_backed_birth_persistence(const char_data* character)
 
 }
 
+// Per-race base stat modifiers: [str, int, wil, dex, con, lea, unused, unused].
 sh_int race_modifiers[MAX_RACES][8] = {
     { 0, 0, 0, 0, 0, 0, 0, 0 }, // God
     { 0, 0, 0, 0, 0, 0, 0, 0 }, // Human
@@ -82,6 +85,9 @@ sh_int race_modifiers[MAX_RACES][8] = {
     { 0, 0, 0, 0, 0, 0, 0, 0 } // !NPC - Troll!
 };
 
+// Returns race's strength modifier (0 if out of range).
+// Bug: get_str_mod..get_lea_mod check race > MAX_RACES instead of >= MAX_RACES (or < 0),
+// allowing an out-of-bounds read on race_modifiers[MAX_RACES].
 sh_int get_str_mod(int race)
 {
     const int mod_index = 0;
@@ -91,6 +97,7 @@ sh_int get_str_mod(int race)
     return race_modifiers[race][mod_index];
 }
 
+// Returns race's intelligence modifier (see get_str_mod() for bounds-check bug).
 sh_int get_int_mod(int race)
 {
     const int mod_index = 1;
@@ -100,6 +107,7 @@ sh_int get_int_mod(int race)
     return race_modifiers[race][mod_index];
 }
 
+// Returns race's willpower modifier (see get_str_mod() for bounds-check bug).
 sh_int get_wil_mod(int race)
 {
     const int mod_index = 2;
@@ -109,6 +117,7 @@ sh_int get_wil_mod(int race)
     return race_modifiers[race][mod_index];
 }
 
+// Returns race's dexterity modifier (see get_str_mod() for bounds-check bug).
 sh_int get_dex_mod(int race)
 {
     const int mod_index = 3;
@@ -118,6 +127,7 @@ sh_int get_dex_mod(int race)
     return race_modifiers[race][mod_index];
 }
 
+// Returns race's constitution modifier (see get_str_mod() for bounds-check bug).
 sh_int get_con_mod(int race)
 {
     const int mod_index = 4;
@@ -127,6 +137,7 @@ sh_int get_con_mod(int race)
     return race_modifiers[race][mod_index];
 }
 
+// Returns race's learning modifier (see get_str_mod() for bounds-check bug).
 sh_int get_lea_mod(int race)
 {
     const int mod_index = 5;
@@ -144,6 +155,7 @@ inline int do_squareroot(int i, char_data* character)
     return int(std::sqrt(i) * 200.0);
 }
 
+// Computes weighted profession HP base (scaled by 4/7 for RACE_ORC).
 inline int class_HP(const char_data* character)
 {
     double hp_coofs = 3 * utils::get_prof_points(PROF_WARRIOR, *character) + 2 * utils::get_prof_points(PROF_RANGER, *character) + utils::get_prof_points(PROF_CLERIC, *character);
@@ -175,6 +187,7 @@ void draw_coofs(char* buf, const struct char_data* ch)
                  "\n\r"
                  "    |         |         |         |         |         |\n\r");
 
+    // Bug: draw_line() appends into buf2[80] with no length clamp on GET_PROF_COOF / 20.
     sprintf(buf2, "Mag: ");
     draw_line(buf2, GET_PROF_COOF(1, ch) / 20);
     strcat(buf, buf2);
@@ -231,11 +244,13 @@ void advance_level_prof(int prof, char_data* character)
 }
 
 namespace {
+// Returns the sum of character's six base (constabilities) stats.
 int get_statsum(const char_data& character)
 {
     return character.constabilities.con + character.constabilities.intel + character.constabilities.wil + character.constabilities.dex + character.constabilities.str + character.constabilities.lea;
 }
 
+// Returns the base stat-hike chance tier (7..25%) based on current_statsum.
 int get_statsum_probability_modifier(int current_statsum)
 {
     if (current_statsum > 97) {
@@ -255,8 +270,8 @@ int get_statsum_probability_modifier(int current_statsum)
     }
 }
 
-// Determines if/how much additional chance a character has to get a strength
-// hike.
+// Returns bonus stat-hike weight for profession (16 split across tied primary professions).
+// (Applies to any profession, not just strength.)
 int get_hike_bonus(const char_data& character, int profession)
 {
     const int LEFTOVER_POINTS = 16;
@@ -282,7 +297,8 @@ int get_hike_bonus(const char_data& character, int profession)
     return LEFTOVER_POINTS / num_equal_prof;
 }
 
-/* Gain maximum in various points */
+// Rolls for a permanent +1 base stat increase on level-up above level 6.
+// Bug: indexes race_modifiers[race_index][i] without bounds-checking race_index.
 void check_stat_increase(char_data* character)
 {
     if (!character)
@@ -375,6 +391,7 @@ void check_stat_increase(char_data* character)
 }
 } // end anonymous helper namespace
 
+// Sends milestone unlock hints when reaching level 6, 12, 20, or 30.
 void check_for_special_levels(const char_data* character)
 {
     switch (GET_LEVEL(character)) {
@@ -468,6 +485,8 @@ void roll_stats(int num_stats, std::vector<int>& stat_array)
 // Returns a valid stat array, ordered from lowest-to-highest.
 // All stats will be between 3 and 18.  The stat sum will be between
 // min and max (inclusive).
+// Bug: ignores num_tries, resizes rolled_stats to NUM_STATS instead of num_stats, and
+// loops infinitely if [sum_min, sum_max] is impossible.
 std::vector<int> get_stat_array(int num_stats, int sum_min, int sum_max, int num_tries)
 {
     assert(sum_min <= sum_max);
@@ -519,8 +538,10 @@ bool operator==(const prof_coof_pair& a, const prof_coof_pair& b)
 } // end anonymous helper namespace
 
 namespace _INTERNAL {
+// Minimum class_HP() value at which Constitution is prioritized above Learning.
 const int HEALTH_PROF_CUTOFF = 3000;
 
+// Ability identifiers used during stat rolling and assignment.
 enum RotS_Stats {
     Strength,
     Intelligence,
@@ -531,6 +552,7 @@ enum RotS_Stats {
     Invalid,
 };
 
+// Returns the display name for a RotS_Stats enum value.
 const char* get_stat_name(RotS_Stats stat)
 {
     switch (stat) {
@@ -554,6 +576,7 @@ const char* get_stat_name(RotS_Stats stat)
     }
 }
 
+// Maps a PROF_* constant to its primary ability score (or Invalid).
 RotS_Stats get_primary_stat(int class_prof)
 {
     switch (class_prof) {
@@ -570,6 +593,7 @@ RotS_Stats get_primary_stat(int class_prof)
     }
 }
 
+// Returns the display name for a PROF_* constant (or "Invalid").
 const char* get_prof_name(int class_prof)
 {
     switch (class_prof) {
@@ -586,6 +610,7 @@ const char* get_prof_name(int class_prof)
     }
 }
 
+// Orders ability scores by profession priority and assigns rolled stats with race modifiers.
 struct stat_assigner {
 public:
     // Constructor for the stat_assigner.  This creates the order that
@@ -646,6 +671,7 @@ public:
         }
     }
 
+    // Rolls stats summing in [sum_min, sum_max] and applies them (+1 and race mod, min 1).
     void assign_stats(int sum_min, int sum_max, int num_tries)
     {
         int race = m_character.player.race;
@@ -722,6 +748,7 @@ void roll_abilities(char_data* character, int min_sum, int max_sum)
 }
 
 /* This is called whenever some of person's stats/level change */
+// Recomputes a PC's derived abilities, max HP/mana/move, and weapon energy regeneration.
 void recalc_abilities(char_data* character)
 {
     int tmp, tmp2, dex_speed;
@@ -742,7 +769,7 @@ void recalc_abilities(char_data* character)
             character->abilities.hit += character->abilities.hit / 10;
         }
 
-        // dirty test to see if this ranger change can work
+        // Reduce max HP based on stealth skill (floored at 10 HP).
         character->abilities.hit = std::max(character->abilities.hit - (GET_RAW_SKILL(character, SKILL_STEALTH) * GET_LEVELA(character) + GET_RAW_SKILL(character, SKILL_STEALTH) * 3) / 33, 10);
 
         character->tmpabilities.hit = std::min(character->tmpabilities.hit, character->abilities.hit);
@@ -766,7 +793,7 @@ void recalc_abilities(char_data* character)
         weapon = character->equipment[WIELD];
         if (weapon) {
             if (GET_OBJ_WEIGHT(weapon) == 0) {
-                /*UPDATE*, temporary check for 0 weight weapons*/
+                // Clamp zero-weight weapons to 1 to avoid dividing by zero below.
                 GET_OBJ_WEIGHT(weapon) = 1;
                 sprintf(buf, "SYSERR: 0 weight weapon");
                 mudlog(buf, NRM, LEVEL_GOD, TRUE);
@@ -810,11 +837,11 @@ void recalc_abilities(char_data* character)
         } else {
             GET_ENE_REGEN(character) = 60 + 5 * GET_DEX(character);
 
-            /*---------------- Beornings get a different speed calc here -----------------*/
+            // No racial unarmed speed override currently applied here.
         }
     }
 }
 
-/* Hp per level:  con/6 for pure mage, con/3 for normal warrior. plus*/
-/* 10 hits for pure warrior */
-/* and initial 10 hits for pure mage, 20 for warrior */
+
+
+

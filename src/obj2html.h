@@ -3,16 +3,16 @@
 
 struct obj_data;
 
-/* A table type for obj2html; see the type tables in obj2html.cpp. */
+// Describes one HTML output table (or parent category with subtypes) in obj2html.
 struct obj2html_type {
-    char* title; /* Title for a table of this type */
-    char** keywords;
-    unsigned long typemask;
-    unsigned long (*get_typemask)(struct obj_data*);
-    struct obj2html_type* subtypes;
-    struct obj_data** to_output; /* For runtime use */
-    int num_to_output; /* For runtime use */
-    unsigned long valid_types; /* For runtime use */
+    char* title; // HTML heading displayed above the table.
+    char** keywords; // Null-terminated command keywords selecting this type.
+    unsigned long typemask; // Bitmask matched against get_typemask(obj) for membership.
+    unsigned long (*get_typemask)(struct obj_data*); // Extracts the comparable bitmask from obj.
+    struct obj2html_type* subtypes; // Optional null-terminated child table array, or nullptr.
+    struct obj_data** to_output; // Runtime array of matched objects to emit (owned, freed).
+    int num_to_output; // Runtime count of entries in to_output.
+    unsigned long valid_types; // Runtime bitmask set by check_keywords() when selected.
 };
 
 /* The top-level types; [ITEM_x - 1] is type ITEM_x. */

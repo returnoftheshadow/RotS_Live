@@ -8,13 +8,8 @@
  *  CircleMUD is based on DikuMUD, Copyright (C) 1990, 1991.               *
  ************************************************************************ */
 
+// When TRACK_THROUGH_DOORS is defined, BFS traverses unlocked non-hidden closed doors.
 #define TRACK_THROUGH_DOORS
-
-/*
- * You can define or not define TRACK_THOUGH_DOORS, above, depending on
- * whether or not you want track to find paths which lead through closed
- * or hidden doors.
- */
 
 #include "platdef.h"
 #include <stdio.h>
@@ -41,10 +36,11 @@ extern struct skill_data skills[];
 ACMD(do_say);
 ACMD(do_move);
 
+// Legacy BFS queue node definition (unused; the queue uses room_data::bfs_next directly).
 struct bfs_queue_struct {
-    int room;
-    char dir;
-    struct bfs_queue_struct* next;
+    int room; // Real room index.
+    char dir; // First step direction from the source room.
+    struct bfs_queue_struct* next; // Next queued node.
 };
 
 static struct room_data *queue_head = 0, *queue_tail = 0;
@@ -63,6 +59,7 @@ static struct room_data *queue_head = 0, *queue_tail = 0;
 
 #define VALID_EDGE(x, y) ((x)->dir_option[(y)] && (TOROOM(x, y) != NOWHERE) && (!IS_CLOSED(x, y)) && (!IS_MARKED(&world[TOROOM(x, y)])))
 
+// Appends room to the BFS queue, recording dir as the first step direction from src.
 void bfs_enqueue(room_data* room, char dir)
 {
 
@@ -77,6 +74,8 @@ void bfs_enqueue(room_data* room, char dir)
         queue_head = queue_tail = curr;
 }
 
+// Removes the head room from the BFS queue.
+// Bug: dereferences queue_head->bfs_next without checking queue_head != nullptr.
 void bfs_dequeue(void)
 {
 
@@ -86,6 +85,7 @@ void bfs_dequeue(void)
         queue_tail = 0;
 }
 
+// Empties the BFS queue.
 void bfs_clear_queue(void)
 {
     while (queue_head)
@@ -154,6 +154,7 @@ int find_first_step(int src, int target)
  *  Functions and Commands which use the above fns
  */
 
+// Immortal command: displays the first BFS step toward a visible target character.
 ACMD(do_wiztrack)
 {
 
@@ -185,13 +186,7 @@ ACMD(do_wiztrack)
         send_to_char(buf, ch);
         break;
     default:
-
-        /*
-         * if you want to make this into a skill instead of a command,
-         * the next few lines make it give you a random direction if you
-         * fail the random skill roll.
-         */
-
+        // Optional skill-check gate (inactive unless TRACK_IS_SKILL is defined).
 #ifdef TRACK_IS_SKILL
     {
         int num;
@@ -208,6 +203,8 @@ ACMD(do_wiztrack)
     }
 }
 
+// Moves hunting NPC ch one BFS step toward ch->specials.hunting and attacks on arrival,
+// clearing specials.hunting if the prey is gone or unreachable.
 void hunt_victim(struct char_data* ch)
 {
 
@@ -242,6 +239,7 @@ void hunt_victim(struct char_data* ch)
     }
 }
 
+// Returns a static adjective describing land track clarity for track_age.
 const char* track_desc(int track_age)
 {
     switch (track_age) {
@@ -284,6 +282,7 @@ const char* track_desc(int track_age)
     }
 }
 
+// Returns a static qualifier describing water disturbance for track_age.
 const char* water_track_desc(int track_age)
 {
     switch (track_age) {
@@ -337,6 +336,7 @@ int show_tracks(const char_data* ch, const char* name, int mode)
         if (shall_show) {
             count++;
             if (IS_WATER(ch->in_room))
+                // Bug: overwrites buf instead of appending, so only the last water track shows.
                 sprintf(buf, "The water looks %s disturbed to the %s.\n\r",
                     water_track_desc(tr_time), dirs[ch_room->room_track[tmp].data & 7]);
             else
@@ -352,6 +352,8 @@ int show_tracks(const char_data* ch, const char* name, int mode)
     return count;
 }
 
+// Displays matching blood trails in ch's room (mode 1: full/easier, mode 2: fresh/harder)
+// filtered by optional keyword name, and returns the count shown.
 int show_blood_trail(const struct char_data* ch, const char* name, int mode)
 {
     int tmp, count, chance_factor, ch_num, tr_time, shall_show;
@@ -393,6 +395,7 @@ int show_blood_trail(const struct char_data* ch, const char* name, int mode)
         if (shall_show) {
             count++;
             if (IS_WATER(ch->in_room)) {
+                // Bug: overwrites buf instead of appending, so only the last water trail shows.
                 sprintf(buf, "The water looks %s disturbed to the %s.\n\r",
                     water_track_desc(tr_time), dirs[ch_room->bleed_track[tmp].data & 7]);
             } else {

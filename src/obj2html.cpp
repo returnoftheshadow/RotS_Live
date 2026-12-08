@@ -1,4 +1,4 @@
-/* obj2html.cc */
+// HTML object catalog generator (obj2html command).
 
 #include <sys/stat.h>
 
@@ -62,6 +62,7 @@ static bool obj2html_weapon_type_ok(int type) { return type >= 0 && type <= 14; 
 /* Directions in dirs[]: NORTH..DOWN. */
 static bool obj2html_dir_ok(int dir) { return dir >= 0 && dir < NUM_OF_DIRS; }
 
+// Returns true if o is an internal "gizmo" placeholder object hidden from HTML tables.
 static bool obj2html_is_gizmo(const struct obj_data* o) { return !strcmp(o->short_description, "gizmo"); }
 
 /* The material's name, or the number in red when it is not a material. */
@@ -73,46 +74,8 @@ static void obj2html_material_cell(FILE* f, int material)
         fprintf(f, "         <TD> <FONT COLOR=RED> %d </FONT> </TD>\n", material);
 }
 
-/*
- * The type structure.
- *   - The 'title' field is displayed as the title of the table
- *     corresponding to this type;
- *   - 'keywords' is a NULL-terminated list of strings that
- *     associate input from the user with this type.
- *   - The 'typemask' stores which values from get_typemask()
- *     correspond to this type.
- *   - get_typemask() returns a bitvector of type-dependent data
- *     when given an object.
- *   - 'subtypes' is the list of subtypes of this type.
- *   - 'to_output' is for RUNTIME use!  During the declarations
- *     here, it should always be NULL.  It is used to hold all
- *     items which have been approved and are to be output as an
- *     item of this type.
- *   - 'num_to_output' is for RUNTIME use!  During these declarations,
- *     this value should be zero.  'num_to_output' is the number of
- *     objects stored in the to_output list.
- *   - 'valid_types' is for RUNTIME use!  During these declarations,
- *     it should always be set to zero.  It contains a bitvector that
- *     is set depending on what arguments the user supplies.  If the
- *     user requested to see a certain type, it will be set in valid_
- *     types.
- */
-/*
- * XXX: rewrite: get_typemask should be compare, anything that uses
- * get_typemask should instead check to see if compare returns 0 to
- * determine whether two items are of the same type mask.  No, this
- * is a different thing completely.  Compare function should be diff-
- * erent.
- */
-
-/*
- * Weapon subtypes: currently, for every weapon type we only consider
- * an object a subtype depending on how many hands are required to
- * wield it.  This depends on bulk; the formula used in do_wield to
- * cause an automatic two-hand wield is: wield two-handed if bulk is
- * greater than 4.  In order to allow our user to specify multiple
- * bulks, we have to shift this into a bitvector.
- */
+// Weapon handedness subtypes split by bulk (value[2]): 0-4 is one-handed, 5-10 is two-handed.
+// See struct obj2html_type in obj2html.h for field contracts.
 char* handed_keywords[][3] = {
     { "2h", "two-handed", NULL },
     { "1h", "one-handed", NULL }
@@ -122,6 +85,9 @@ char* handed_keywords[][3] = {
 unsigned long thmask = 1 << 5 | 1 << 6 | 1 << 7 | 1 << 8 | 1 << 9 | 1 << 10;
 unsigned long ohmask = 1 << 0 | 1 << 1 | 1 << 2 | 1 << 3 | 1 << 4;
 
+// Returns a single-bit mask for a weapon's bulk (value[2]).
+// Bug: shifts 1 << o->obj_flags.value[2] without range-checking value[2] (reachable for gizmo
+// weapons skipped by problem filtering).
 unsigned long
 handed_typemask(struct obj_data* o)
 {
@@ -210,6 +176,7 @@ char* weapon_keywords[][4] = {
     { "stab", NULL }
 };
 
+// Returns a single-bit mask for a weapon's hit type offset from TYPE_HIT.
 unsigned long
 weapon_typemask(struct obj_data* o)
 {
@@ -265,6 +232,7 @@ char* armor_keywords[][2] = {
     { "feet", NULL }
 };
 
+// Returns an armor object's wear_flags bitvector directly.
 unsigned long
 armor_typemask(struct obj_data* o)
 {
@@ -347,6 +315,7 @@ char* type_keywords[][2] = {
     { "keyring", NULL }
 };
 
+// Returns a single-bit mask for the object's top-level ITEM_* type.
 unsigned long
 item_typemask(struct obj_data* o)
 {
@@ -604,6 +573,8 @@ int obj2html_skin(FILE* f, const struct obj_data* o, const struct obj_data* pare
     return obj_index[o->item_number].virt;
 }
 
+// Writes one HTML table row for object o to f, increments entries, and returns o's vnum.
+// Column layout must match obj2html_newtable().
 int obj2html(FILE* f, struct obj_data* o)
 {
     int i, found;
@@ -634,6 +605,7 @@ int obj2html(FILE* f, struct obj_data* o)
         fprintf(f, "          <TD> %d </TD>\n", o->obj_flags.value[0]);
         fprintf(f, "          <TD> %d </TD>\n", o->obj_flags.value[1]);
         fprintf(f, "          <TD> %d </TD>\n", o->obj_flags.value[2]);
+        // Bug: passes struct attack_hit_type by value to fprintf %s instead of a char* field.
         fprintf(f, "          <TD> %s </TD>\n",
             attack_hit_text[weapon_hit_type(o->obj_flags.value[3]) - TYPE_HIT]);
         fprintf(f, "          <TD> %.1f </TD>\n", get_weapon_damage(o) / 10.0);
@@ -816,12 +788,7 @@ void build_output(struct obj2html_type* list, struct obj_data* o, int all)
                 RECREATE(list[i].to_output, struct obj_data*,
                     list[i].num_to_output + 1, list[i].num_to_output);
 
-                /* Now insert the item into the table in a type-dependent order */
-                /* XXX: Right now, we're just sorting by level.  Once we make
-                 * item-dependent comparison functions, we'll be able to sort
-                 * in item-dependent fashion.
-                 */
-                /* Find where to insert to preserve sorted order */
+                // Insert sorted by descending item level.
                 for (j = 0; j < list[i].num_to_output; ++j)
                     if (o->obj_flags.level > list[i].to_output[j]->obj_flags.level)
                         break;
@@ -836,11 +803,8 @@ void build_output(struct obj2html_type* list, struct obj_data* o, int all)
     }
 }
 
-/*
- * XXX: The only reason we have a character argument here is to allow
- * per-vnum output.  This can probably be removed once the the whole
- * system is known to be working.
- */
+// Recursively writes HTML tables for all populated leaf types in list, appending each parent's
+// non-gizmo skins, reporting progress to ch, and freeing each leaf's to_output array.
 void dump_output(const struct char_data* ch, FILE* f, struct obj2html_type* list)
 {
     int i, j, vnum;
@@ -849,11 +813,7 @@ void dump_output(const struct char_data* ch, FILE* f, struct obj2html_type* list
         if (list[i].subtypes)
             dump_output(ch, f, list[i].subtypes);
         else {
-            /*
-             * XXX: The num_to_output check is only here to protect the
-             * GET_ITEM_TYPE call from operating on a null to_output list.
-             * Once we have per-type headers, we won't need this at all.
-             */
+            // Skip empty leaf tables before dereferencing to_output[0] for GET_ITEM_TYPE.
             if (list[i].num_to_output) {
                 obj2html_newtable(ch, f, &list[i],
                     GET_ITEM_TYPE(list[i].to_output[0]));

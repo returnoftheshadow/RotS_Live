@@ -19,7 +19,7 @@ namespace utils {
 //============================================================================
 bool is_artifact(const obj_data& object)
 {
-    // drelidan:  This macro always returns false.
+    // Stub: always returns false.
     return false;
 }
 
@@ -54,37 +54,24 @@ int get_item_bulk(const obj_data& object)
 }
 
 namespace {
-    //============================================================================
+    // Scales down object_level when owner is under-leveled for the weapon or has skill_type < 100.
     double apply_owner_to_object_level(const char_data& owner, double object_level, int skill_type)
     {
-        /*
-         * If the weapon is owned by someone (i.e., we aren't just statting
-         * an object), then that person will affect how well the weapon
-         * works.  Currently, there are two maluses:
-         *   (1) If the wielder's level is a good deal lower than the
-         *       object's level, then the level of the object is lowered
-         *       to be closer to the wielder's; thus reducing damage.
-         *   (2) If the wielder has low weapon skill for the object, then
-         *       we reduce the damage.
-         */
-
         double mod_owner_level = owner.player.level * 1.3333;
 
-        /* Case (1) */
+        // Penalize weapons far above the wielder's level.
         if (object_level > (mod_owner_level + 7)) {
             object_level -= (object_level - mod_owner_level - 7) * 0.66667;
         }
 
-        /* Case (2): for skill=100, use full obj_level; skill=0, use obj_level/2 */
+        // Scale linearly from 50% at skill 0 to 100% at skill 100.
         double owner_skill = utils::get_skill(owner, skill_type);
         owner_skill = 50.0 + owner_skill / 2.0;
         object_level = object_level * owner_skill * 0.01;
         return object_level;
     }
 
-    //============================================================================
-    // Structure to be used as a return type.
-    //============================================================================
+    // Per-weapon-type parry and OB coefficient offsets.
     struct weapon_coef_mod {
         weapon_coef_mod()
             : parry_coef_mod(0.0)
@@ -97,7 +84,7 @@ namespace {
         double OB_coef_mod;
     };
 
-    //============================================================================
+    // Returns the parry and OB coefficient offsets for weapon_type.
     weapon_coef_mod get_weapon_type_modifiers(int weapon_type)
     {
         weapon_coef_mod modifier;
@@ -122,7 +109,7 @@ namespace {
         return modifier;
     }
 
-    //============================================================================
+    // Applies piecewise scaling to parry_coef outside [0, 5].
     double clamp_parry_coef(double parry_coef)
     {
         if (parry_coef < -7) {
@@ -136,7 +123,9 @@ namespace {
         }
     }
 
-    //============================================================================
+    // Applies piecewise scaling to negative OB_coef values and clamps non-negative values.
+    // Bug: returns std::max(OB_coef, 40.0) for OB_coef >= 0, raising [0, 40) to 40.0 while leaving
+    // values >= 50 unclamped so (50 - OB_coef) in get_weapon_damage() becomes zero or negative.
     double clamp_OB_coef(double OB_coef)
     {
         if (OB_coef < -7) {
@@ -145,21 +134,12 @@ namespace {
             return OB_coef * 2.0 / 3.0;
         }
 
-        // protects against crashes
         return std::max(OB_coef, 40.0);
     }
 
-    //============================================================================
+    // Computes the weight/bulk speed factor (normalized for 2-handed 20 str/dex, 100% attack).
     double get_weight_bulk_factor(const obj_data& weapon)
     {
-        /*
-         * A lot of these numbers seem arbitrary, but I am not going to adjust them.
-         * The purpose of this exercise isn't to change how much damage characters do,
-         * it's to understand the code and make it easier to read.
-         */
-
-        /* all equal damage in 2-hands, with 20 str 20 dex. 100% attack */
-
         const double NULL_SPEED = 225.0;
 
         double bulk = weapon.get_bulk();
@@ -192,7 +172,7 @@ namespace {
         return damage_coef;
     }
 
-    //============================================================================
+    // Computes bow/crossbow damage from weapon (and owner-capped) level, OB coef, and bulk.
     double get_bow_weapon_damage(const obj_data& weapon)
     {
         const char_data* owner = weapon.get_owner();
@@ -240,9 +220,8 @@ double get_weapon_damage(const obj_data& weapon)
     parry_coef = clamp_parry_coef(parry_coef);
     OB_coef = clamp_OB_coef(OB_coef);
 
-    /* ene_regen is about 100 on average */
+    // ene_regen is about 100 on average; uses std::sqrt rather than legacy integer square_root.
     double weight_bulk_factor = get_weight_bulk_factor(weapon);
-    // TODO(dgurley):  If the values we get from this function are grossly off, check the square_root implementation for hints.
     double ene_regen = 0.05 * std::sqrt(weight_bulk_factor);
 
     /* dam_coef is about 3000 on avg. low weapon */
@@ -259,6 +238,8 @@ double get_weapon_damage(const obj_data& weapon)
 // Implementations of functions defined in structs.h
 //============================================================================
 namespace game_types {
+// Returns the display name for weapon_type.
+// Bug: indexes weapon_types[type] without bounds checking type.
 const char* get_weapon_name(weapon_type type)
 {
     static const char* weapon_types[WT_COUNT] = {

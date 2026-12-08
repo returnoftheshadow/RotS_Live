@@ -199,6 +199,8 @@ namespace {
         return true;
     }
 
+    // Parses one JSON object record into *record, skipping unknown keys.
+    // All core fields are required; "version" and "enchants" are optional.
     bool parse_object_record(json_utils::JsonReader* reader, ObjectRecord* record, std::string* error_message)
     {
         if (record == nullptr) {
@@ -224,6 +226,7 @@ namespace {
                     std::vector<long> values;
                     if (!parse_exact_integer_array(nested_reader, parsed_record.values.size(), &values, nested_error_message))
                         return false;
+                    // Bug: narrows parsed long elements to int via static_cast without range check.
                     for (size_t index = 0; index < values.size(); ++index)
                         parsed_record.values[index] = static_cast<int>(values[index]);
                     return true;
@@ -308,11 +311,8 @@ namespace {
             return false;
         }
 
-        // Clamped, not refused, and symmetric with the binary reader. A file written before that
-        // clamp existed can carry a 20-character keyword -- the JSON writer never length-checked --
-        // and migration deleted the legacy .obj behind it. Refusing here would cost that character
-        // its rent, gold, inventory and worn equipment permanently over one character of an alias
-        // name. Nothing downstream can hold more than 19 anyway (alias_list::keyword).
+        // Clamp overlong keywords to MAX_ALIAS_KEYWORD_LENGTH (matching the binary reader) so
+        // pre-clamp JSON saves with a 20-byte alias do not fail and lose the character's items.
         if (parsed_alias.keyword.size() > MAX_ALIAS_KEYWORD_LENGTH)
             parsed_alias.keyword.resize(MAX_ALIAS_KEYWORD_LENGTH);
 
@@ -321,6 +321,8 @@ namespace {
         return true;
     }
 
+    // Parses one JSON follower record and its nested objects array into *follower.
+    // All seven scalar fields and "objects" are required; unknown keys are skipped.
     bool parse_follower_record(json_utils::JsonReader* reader, FollowerData* follower, std::string* error_message)
     {
         FollowerData parsed_follower;
@@ -377,6 +379,7 @@ namespace {
         return true;
     }
 
+    // Writes one ObjectRecord as indented JSON, omitting version when 0 and enchants when empty.
     void write_object_record(std::ostringstream& output, const ObjectRecord& record, const char* indent)
     {
         output << indent << "{\n";
@@ -402,6 +405,7 @@ namespace {
             output << indent << "  \"enchants\": [\n";
             for (size_t index = 0; index < record.enchants.size(); ++index) {
                 const ObjectEnchantData& enchant = record.enchants[index];
+                // Bug: unknown enchant codes emit "" here, which parse_object_enchant rejects.
                 const char* type_name = enchant_name(kEnchantTypeNames, enchant.type);
                 const char* align_name = enchant_name(kEnchantAlignNames, enchant.align);
                 output << indent << "    {\"type\": \"" << (type_name ? type_name : "") << "\", \"amount\": " << enchant.amount
@@ -424,6 +428,9 @@ namespace {
         output << indent << "}";
     }
 
+// Decodes a binary .obj stream (rent, objects, board points, aliases, followers) into *data.
+// When allow_missing_follower_section is true, EOF right after the alias terminator succeeds and
+// sets *accepted_missing_follower_section (if non-null) to true.
 bool object_save_data_from_binary_impl(
     const std::string& bytes, ObjectSaveData* data, bool allow_missing_follower_section, bool* accepted_missing_follower_section, std::string* error_message)
 {
@@ -844,6 +851,8 @@ bool deserialize_objects_from_json(const std::string& json, ObjectSaveData* data
         return false;
     }
 
+    // Bug: parsed_data.version defaults to OBJECTS_SCHEMA_VERSION (2), so JSON omitting "version"
+    // passes validation below as version 2.
     ObjectSaveData parsed_data;
     bool saw_rent = false;
     bool saw_objects = false;
@@ -906,6 +915,7 @@ bool deserialize_objects_from_json(const std::string& json, ObjectSaveData* data
                 std::vector<long> board_points;
                 if (!parse_exact_integer_array(nested_reader, parsed_data.board_points.size(), &board_points, nested_error_message))
                     return false;
+                // Bug: narrows parsed long elements to int via static_cast without range check.
                 for (size_t index = 0; index < board_points.size(); ++index)
                     parsed_data.board_points[index] = static_cast<int>(board_points[index]);
                 return true;
@@ -967,6 +977,8 @@ namespace {
         return path + "[" + std::to_string(index) + "]";
     }
 
+    // Compares two ObjectRecord values field by field and returns the dotted path of the first
+    // difference under path, or an empty string if equal.
     std::string first_differing_object_record_field(const std::string& path, const ObjectRecord& a, const ObjectRecord& b)
     {
         if (a.item_number != b.item_number)

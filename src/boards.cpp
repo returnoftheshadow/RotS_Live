@@ -8,61 +8,13 @@
  *  CircleMUD is based on DikuMUD, Copyright (C) 1990, 1991.               *
  ************************************************************************ */
 
-/* FEATURES & INSTALLATION INSTRUCTIONS ***********************************
-
-Written by Jeremy "Ras" Elson (jelson@server.cs.jhu.edu)
-
-This board code has many improvements over the infamously buggy standard
-Diku board code.  Features include:
-
-- Arbitrary number of boards handled by one set of generalized routines.
-  Adding a new board is as easy as adding another entry to an array.
-- Bug-free operation -- no more mixed messages!
-- Safe removal of messages while other messages are being written.
-- Does not allow messages to be removed by someone of a level less than
-  the poster's level.
-
-To install:
-
-0.  Edit your makefile so that boards.c is compiled and linked into the server.
-
-1.  In spec_assign.c, declare the specproc "gen_board".  Give ALL boards
-    the gen_board specproc.
-
-2.  In boards.h, change the constants CMD_READ, CMD_WRITE, CMD_REMOVE, and
-    CMD_LOOK to the correct command numbers for your mud's interpreter.
-
-3.  In boards.h, change NUM_OF_BOARDS to reflect how many different types
-    of boards you have.  Change MAX_BOARD_MESSAGES to the maximum number
-    of messages postable before people start to get a 'board is full'
-    message.
-
-4.  Follow the instructions for adding a new board (below) to correctly
-    define the board_info array (also below).  Make sure you define an
-    entry in this array for each object that you gave the gen_board specproc
-    in step 1.
-
-Send comments, bug reports, help requests, etc. to Jeremy Elson
-(jelson@server.cs.jhu.edu).  Enjoy!
-
-************************************************************************/
-
-/* TO ADD A NEW BOARD, simply follow our easy 3-step program:
-
-1 - Create a new board object in the object files
-
-2 - Increase the NUM_OF_BOARDS constant in board.h
-
-3 - Add a new line to the board_info array below.  The fields, in order, are:
-
-        Board's virtual number.
-        Min level one must be to look at this board or read messages on it.
-        Min level one must be to post a message to the board.
-        Min level one must be to remove other people's messages from this
-                board (but you can always remove your own message).
-        Filename of this board, in quotes.
-        Last field must always be 0.
-*/
+// Multi-board bulletin system (originally by Jeremy "Ras" Elson, extended with board_info_type
+// and mail_info_type).
+//
+// To add a board:
+// - Create the board object in the world object files and assign it gen_board in spec_ass.cpp.
+// - Increment NUM_OF_BOARDS in boards.h.
+// - Construct the new board_info_type entry in init_boards() below.
 
 #include "platdef.h"
 #include <ctype.h>
@@ -86,10 +38,7 @@ int find_name(const char* name);
 int has_mail(const char* recipient);
 int _parse_name(const char* arg, char* name);
 
-/*
- * format: lnum, vnum, read lvl, write lvl, remove lvl, filename, 0 at end
- * Be sure to also change NUM_OF_BOARDS in board.h
- */
+// Registered boards and shared message body pool; keep NUM_OF_BOARDS in boards.h in sync.
 
 byte board_info_type::num_of_boards = 0;
 struct board_info_type* board_info[NUM_OF_BOARDS];
@@ -100,6 +49,7 @@ struct board_info_type* news_board;
 char* msg_storage[INDEX_SIZE];
 int msg_storage_taken[INDEX_SIZE];
 
+// Reserves and returns the first free index in msg_storage[], or -1 if the pool is full.
 int find_slot(void)
 {
     int i;
@@ -113,7 +63,7 @@ int find_slot(void)
     return -1;
 }
 
-/* search the room ch is standING(in to find which board he's looking at */
+// Returns the board_info_type for the first board object in ch's room, or nullptr if none.
 board_info_type* find_board(const struct char_data* ch)
 {
     struct obj_data* obj;
@@ -129,7 +79,8 @@ board_info_type* find_board(const struct char_data* ch)
     return 0;
 }
 
-/* vnum, read, write, remove */
+// Clears the shared message pool, constructs all boards and mail_board, and resolves news_board.
+// Bug: indexes board_info[news_board_number] even if news_board_number remains -1.
 void init_boards(void)
 {
     int i, fatal_error = 0, tmp_news;
@@ -204,6 +155,8 @@ void init_boards(void)
     // printf("end of ini_boards\n");
 }
 
+// Special procedure dispatching look, examine, read, next, write, remove, news, and mail
+// commands to the target board or mail_board.
 SPECIAL(gen_board)
 {
     board_info_type* board;
@@ -333,6 +286,8 @@ SPECIAL(gen_board)
     }
 }
 
+// Allocates a message slot, formats the heading (lowercasing mortal "IMM" prefixes), and enters
+// interactive string editing for the post body.
 void board_info_type::write_message(struct char_data* ch, char* arg, int num)
 {
     char* tmstr;
@@ -401,6 +356,7 @@ void board_info_type::write_message(struct char_data* ch, char* arg, int num)
     num_of_msgs++;
 }
 
+// Filters posts for ch by read cursor (unless tmp_allflag is set) and mortal "IMM" visibility.
 int board_info_type::approve_msg(char_data* ch, board_msginfo* msg, int cur_num, int* num)
 {
     int len;
@@ -414,6 +370,7 @@ int board_info_type::approve_msg(char_data* ch, board_msginfo* msg, int cur_num,
     } else
         return 0;
 }
+// Counts posts approved for ch past cur_num.
 int board_info_type::count_msg(char_data* ch, int cur_num)
 {
     int tmp, tmp2, count;
@@ -427,6 +384,7 @@ int board_info_type::count_msg(char_data* ch, int cur_num)
     return count;
 }
 
+// Pages the board listing to ch and updates is_changed if any descriptor is still editing a post.
 int board_info_type::show_board(struct char_data* ch,
     char* arg, int allflag)
 {
@@ -489,6 +447,8 @@ int board_info_type::show_board(struct char_data* ch,
     return 1;
 }
 
+// Finds post msg in msg_index (exact when softflag == 0, >= otherwise); returns 1-based index
+// or -1.
 int board_info_type::select_msg(int msg, int softflag)
 {
     int tmp;
@@ -507,6 +467,7 @@ int board_info_type::select_msg(int msg, int softflag)
         return (-1);
     return msg;
 }
+// Pages a single post to ch by display number, "next", or "last".
 int board_info_type::display_msg(struct char_data* ch,
     char* arg, int nextflag)
 {
@@ -626,6 +587,11 @@ int board_info_type::display_msg(struct char_data* ch,
     return 1;
 }
 
+// Removes a post by display number if ch is the poster or >= LEVEL_AREAGOD and nobody is editing
+// its slot.
+// Bug: the compaction loop shifts heading, slot_num, msg_num, and level without shifting
+// post_time; when the board is full (num_of_msgs == max_of_msgs) and the final entry matches
+// slot_num, msg_index[ind + tmp] reads past msg_index.
 int board_info_type::remove_msg(struct char_data* ch, char* arg)
 {
     int ind, msg, slot_num, tmp, show_num, remflag;
@@ -714,6 +680,7 @@ int board_info_type::remove_msg(struct char_data* ch, char* arg)
     return 1;
 }
 
+// Purges posts with no message body using a synthetic immortal character.
 void board_info_type::flush_board()
 {
     char_data dummy;
@@ -752,6 +719,8 @@ void write_board_message_html(FILE* ht_fl, const char* text, int len)
     }
 }
 
+// Writes the binary board file and companion HTML index/body files (or unlinks when empty).
+// Bug: if ind_fl failed to open (NULL) and ht_fl also fails to open, calls fclose(ind_fl) on NULL.
 void board_info_type::save_board()
 {
     FILE* fl;
@@ -835,6 +804,8 @@ void board_info_type::save_board()
     }
 }
 
+// Reads persisted posts from filename into msg_index and msg_storage, resetting on corruption.
+// Bug: error returns that call reset_board() exit without closing fl.
 void board_info_type::load_board()
 {
     FILE* fl;
@@ -888,6 +859,9 @@ void board_info_type::load_board()
     fclose(fl);
 }
 
+// Frees all message headers and body slots for this board and deletes its backing file.
+// Bug: indexes msg_storage[MSG_SLOTNUM(i)] and msg_storage_taken[MSG_SLOTNUM(i)] without
+// checking MSG_SLOTNUM(i) >= 0.
 void board_info_type::reset_board()
 {
     int i;
@@ -906,11 +880,11 @@ void board_info_type::reset_board()
     num_of_msgs = 0;
     unlink(FILENAME);
 }
+// Initializes board metadata, allocates msg_index, and loads any saved posts from disk.
 board_info_type::board_info_type(int objnum, int l_read, int l_write, int l_rem,
     int max_msg, const char* file, const char* titlename)
 {
-    /** This stuff is copied lower to the mail_info_type constructor -
-        be careful and considerate. **/
+    // Duplicated in mail_info_type::mail_info_type; keep both constructors in sync.
 
     vnum = objnum;
     if (vnum > 0) {
@@ -938,6 +912,8 @@ board_info_type::board_info_type(int objnum, int l_read, int l_write, int l_rem,
     strcpy(title, titlename);
     load_board();
 }
+// Default constructor creating an empty single-slot board.
+// Bug: leaves last_message, tmp_allflag, is_changed, short_name, and title uninitialized.
 board_info_type::board_info_type()
 {
     vnum = 1;
@@ -951,6 +927,7 @@ board_info_type::board_info_type()
     CREATE1(msg_index, board_msginfo);
     filename[0] = 0;
 }
+// Constructs a mail_info_type board and loads saved mail entries from disk.
 mail_info_type::mail_info_type(int objnum, int l_read, int l_write, int l_rem,
     int max_msg, const char* file, const char* titlename) /*:
   /  board_info_type::board_info_type/(objnum, l_read, l_write, l_rem, max_msg, file)*/
@@ -985,6 +962,11 @@ mail_info_type::mail_info_type(int objnum, int l_read, int l_write, int l_rem,
     //  printf("mail_info_type created\n");
 }
 
+// Composes a mail post for one or more recipients (separated by whitespace before ':') sharing a
+// single msg_storage slot.
+// Bug: sprintf(buf2, ...) runs only inside the ':' scan loop, leaving global buf2 with stale
+// contents if arg[0] == ':'; early returns on unknown recipient or overflow leak earlier heading
+// allocations and leave msg_storage_taken[slotnum] set.
 void mail_info_type::write_message(struct char_data* ch, char* arg, int num)
 {
     char name[100];
@@ -1066,6 +1048,7 @@ void mail_info_type::write_message(struct char_data* ch, char* arg, int num)
     string_add_init(ch->desc, &(msg_storage[slotnum]));
 }
 
+// Approves mail entries matching ch's idnum (or all entries when ch->specials2.idnum < 0).
 int mail_info_type::approve_msg(char_data* ch, board_msginfo* msg, int cur_num, int* num)
 {
     if ((msg->msg_num == ch->specials2.idnum) || (ch->specials2.idnum < 0)) {
@@ -1075,6 +1058,7 @@ int mail_info_type::approve_msg(char_data* ch, board_msginfo* msg, int cur_num, 
     return 0;
 }
 
+// Notifies ch how many unread posts are waiting on news_board.
 void report_news(struct char_data* ch)
 {
     int count;
@@ -1097,10 +1081,7 @@ void report_news(struct char_data* ch)
     }
 }
 
-/* 6-12-01 Errent
- *  The old report_mail function has been replaced with has_mail from the new mail system
- *  Rather than rewrite all instances of report_mail, i just made report_mail use has_mail
- */
+// Notifies ch whether new mail is waiting via has_mail() (replacing the old mail_board check).
 void report_mail(const struct char_data* ch)
 {
     char recipient[100];
@@ -1133,6 +1114,7 @@ void report_mail(const struct char_data* ch)
 */
 }
 
+// Command entry point forwarding board/news/mail commands to gen_board().
 ACMD(do_board)
 {
     gen_board(0, ch, cmd, argument, SPECIAL_COMMAND, wtl);

@@ -18,14 +18,7 @@
 struct zone_data* zone_table;
 int top_of_zone_table;
 
-/*
- * XXX: These structures have been moved here from zone.h since
- * they aren't part of the exported zone handling API.  I'd
- * rather see these structures disappear completely and be re-
- * placed by a -single- generic queue implementation.
- */
-
-/* for queueing zones for update */
+// Internal linked-list node for the pending zone-reset queue.
 struct reset_q_element {
     int zone_to_reset; /* ref to zone_data */
     struct reset_q_element* next;
@@ -88,15 +81,7 @@ void load_zones(FILE* fl)
     for (cmd_no = 0;; ++cmd_no) {
         fscanf(fl, "%c", &command);
 
-        /*
-         * Marks the end of the zone command list
-         * XXX: Question: if we originally allocated a command structure
-         * even for 'S' commands (which are unused), then does other code
-         * depend on finding 'S' commands to terminate the list?  We could
-         * use the cmd_no data we have here to set a number in the zone
-         * structure to tell us how many commands there are, so we don't
-         * NEED the terminating 'S' command.
-         */
+        // 'S' marks the end of the zone command list in the file.
         if (command == 'S') {
             vmudlog(CMP, "Encountered S command on command number #%d.",
                 cmd_no);
@@ -152,20 +137,8 @@ void load_zones(FILE* fl)
             break;
         }
 
-        /*
-         * Read in the comment.
-         * XXX: The comment is only saved to the zone structure in
-         * shapezon.cc.  This *is* somewhat efficient, since we don't
-         * need zone comments unless someone's actually looking at
-         * them . . but that won't be very general.  We should save
-         * the comment here.
-         */
-        /*
-         * Read the rest of the line, however long the comment is.  Reading
-         * only one buffer's worth left a long comment's tail unread, and the
-         * next pass took that tail as a command: a phantom row, or, when the
-         * tail was just the line end, the next real command swallowed whole.
-         */
+        // Discard the rest of the command line (including comments of any length) so long
+        // comments cannot spill into the next command read.
         buf[0] = '\0';
         while (fgets(buf, 80, fl) && !strchr(buf, '\n'))
             ;
@@ -228,6 +201,8 @@ static int zone_req_kind;
 static int zone_req_index;
 static bool zone_req_failed;
 
+// Resolves vnum to a real table index for kind (ZREF_MOB/OBJ/ROOM), recording unresolved vnums
+// (and the first failed required arg) for diagnostic reporting in renum_zone_one().
 static int zresolve(int vnum, int kind, bool required)
 {
     int real = (kind == ZREF_MOB) ? real_mobile(vnum)
@@ -273,6 +248,7 @@ static void zone_renum_send(const char* errbuf, const struct char_data* to)
     }
 }
 
+// Formats and sends a ZONE ERROR line for an unresolved vnum on command comm of zone.
 static void zone_renum_report(int zone, int comm, const char* what, int vnum,
     bool disabled, const struct char_data* to)
 {
@@ -486,14 +462,7 @@ void zone_update(void)
     struct reset_q_element* get_from_reset_q_pool(void);
     int is_empty(int);
 
-    /*
-     * The 4 constant comes from 4 passes per second.  This apparently
-     * means that one minute has passed and is not accurate unless
-     * PULSE_ZONE is a multiple of 4 or a factor of 60.
-     *
-     * I don't think this applies anymore, since comm.cc uses pulses
-     * to determine whether or not zone_update should even be called.
-     */
+    // Advance zone ages once per minute (4 pulses/sec) and enqueue zones ready to reset.
     if (((++timer * PULSE_ZONE) / 4) >= 60) {
         timer = 0;
 
@@ -542,12 +511,7 @@ void zone_update(void)
         }
     }
 
-    /*
-     * Dequeue a single zone (if possible) and reset.
-     *
-     * XXX: What the hell is the point of this for loop if there's
-     * an unconditional break in its body?
-     */
+    // Dequeue and reset at most one zone per call to spread reset work across pulses.
     for (update_u = reset_q.head; update_u; update_u = update_u->next) {
         reset_zone(update_u->zone_to_reset);
         vmudlog(CMP, "Automatic zone reset: zone #%d, %s.",
@@ -741,7 +705,9 @@ void reset_zone(int zone)
                 break;
             case 'L': /* sets the last_mob or last_obj */
                 switch (ZCMD.arg1) {
-                case 0: /* Sets last_mob */
+                case 0: // Sets last_mob from room.
+                    // Bug: uses || instead of &&, indexing world[ZCMD.arg2] with -1 when arg2 < 0
+                    // and arg3 >= 0.
                     if (ZCMD.arg2 >= 0 || ZCMD.arg3 >= 0) {
                         zone_own_room_lookup = true;
                         tmpmob = world[ZCMD.arg2].people;
@@ -762,7 +728,9 @@ void reset_zone(int zone)
                     last_cmd = last_mob = 0;
                     mob = 0;
                     break;
-                case 1: /* Sets last_obj from the room */
+                case 1: // Sets last_obj from room.
+                    // Bug: uses || instead of &&, indexing world[ZCMD.arg2] with -1 when arg2 < 0
+                    // and arg3 >= 0.
                     if (ZCMD.arg2 >= 0 || ZCMD.arg3 >= 0) {
                         zone_own_room_lookup = true;
                         tmpobj = world[ZCMD.arg2].contents;
@@ -833,7 +801,8 @@ void reset_zone(int zone)
                     last_cmd = last_obj = 0;
                     obj = 0;
                     break;
-                case 5: /* Sets last_mob from the world */
+                case 5: // Sets last_mob from world.
+                    // Bug: checks arg2 >= 0 || arg3 >= 0 with || instead of &&.
                     if (ZCMD.arg2 >= 0 || ZCMD.arg3 >= 0) {
                         for (tmp = 0, tmpmob = character_list;
                              tmpmob; tmpmob = tmpmob->next) {
@@ -851,7 +820,9 @@ void reset_zone(int zone)
                     last_cmd = last_mob = 0;
                     mob = 0;
                     break;
-                case 6: /* Sets last_mob from the zone */
+                case 6: // Sets last_mob from zone.
+                    // Bug: uses || instead of &&, indexing world[ZCMD.arg2] with -1 when arg2 < 0
+                    // and arg3 >= 0.
                     if (ZCMD.arg2 >= 0 || ZCMD.arg3 >= 0) {
                         zone_own_room_lookup = true;
                         tmp2 = world[ZCMD.arg2].zone;
@@ -1119,7 +1090,8 @@ void reset_zone(int zone)
                 } else
                     last_cmd = 0;
                 break;
-            case 'D': /* set state of door */
+            case 'D': // Set state of door.
+                // Bug: checks ZCMD.arg1 > top_of_world without checking ZCMD.arg1 < 0.
                 if (ZCMD.arg1 > top_of_world)
                     break;
                 if (ZCMD.arg2 < 0 || ZCMD.arg2 > 5)
@@ -1154,15 +1126,7 @@ void reset_zone(int zone)
 
 static struct reset_q_element* reset_q_pool;
 
-/*
- * Return the head of the current pool if it exists.
- * Otherwise create a new element and return it.
- *
- * XXX: The modularity is cute, but do we really need it?
- * This file is the only place in the entire codebase that
- * makes use of any of these reset_q_pool functions, and
- * usually they're only called at one place.
- */
+// Pops a reset_q_element from the freelist pool, or allocates a new one if empty.
 struct reset_q_element*
 get_from_reset_q_pool(void)
 {
@@ -1177,23 +1141,16 @@ get_from_reset_q_pool(void)
     return resnew;
 }
 
-/*
- * This used to just free(oldres).
- */
+// Returns oldres to the reset_q_pool freelist for reuse.
 void put_to_reset_q_pool(struct reset_q_element* oldres)
 {
     oldres->next = reset_q_pool;
     reset_q_pool = oldres;
 }
 
-/*
- * For use in reset_zone; return TRUE if zone 'nr' is free
- * of players.
- *
- * XXX: This is a terrible name.  How would anyone casually
- * reading the code know that "is_empty" has anything to do
- * with a zone and the players in it?
- */
+// Returns 1 if no playing descriptor's character is in zone_nr, or 0 otherwise.
+// Bug: indexes world[i->character->in_room] without checking i->character != nullptr or
+// i->character->in_room >= 0.
 int is_empty(int zone_nr)
 {
     struct descriptor_data* i;

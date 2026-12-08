@@ -1,20 +1,7 @@
-/* Control-flow tests for get_next_command() (script.cpp).
- *
- * get_next_command() is what a false IF and an executed END_ELSE_BEGIN use to
- * skip forward, so it decides which command a world script resumes at. It walks
- * nothing but `next` and `command_type`, so it can be exercised on a hand-built
- * node list with no world files, globals or boot.
- *
- * These cases pin the shapes the live world files actually use. The shape in
- * SkipsAWholeNestedIfWithAnEmptyElse is the one that regressed in 8446205:
- * nearly every world script writes its conditionals as
- *
- *     IF / BEGIN / ...body... / END_ELSE_BEGIN / END
- *
- * with an empty else-branch, and when such a block is nested inside an outer
- * block that is being skipped, the scan must step over the nested END rather
- * than mistake it for the outer block's own terminator.
- */
+// Control-flow tests for get_next_command() on hand-built script_data lists (no world files or
+// boot required). Covers false-IF and executed-ELSE skips, including nested conditionals with
+// empty else branches (IF / BEGIN / ... / END_ELSE_BEGIN / END) where the nested END must not
+// terminate the outer skip.
 #include "../protos.h"
 #include "../script.h"
 #include <gtest/gtest.h>
@@ -86,19 +73,18 @@ TEST(GetNextCommand, ExecutingAnElseSkipsTheElseBranch)
 
 TEST(GetNextCommand, SkipsAWholeNestedIfWithAnEmptyElse)
 {
-    //  The world-script idiom, and the shape 8446205 regressed:
-    //
-    //   1 IF            <- false, so its block (2..10) must be skipped
+    // Nested conditional with an empty else branch:
+    //   1 IF            <- false, skip block (2..10)
     //   2 BEGIN
     //   3   body
     //   4   IF
     //   5   BEGIN
     //   6     body
-    //   7   ELSE        <- nested block's first terminator
-    //   8   END         <- must NOT be read as the outer block's END
-    //   9   body        <- must NOT execute
+    //   7   ELSE        <- nested block's else
+    //   8   END         <- nested END; must not close the outer block
+    //   9   body        <- skipped
     //  10 END
-    //  11 body          <- correct landing
+    //  11 body          <- resume here
     Script s({ SCRIPT_IF_INT_EQUAL, SCRIPT_BEGIN, BODY,
         SCRIPT_IF_INT_EQUAL, SCRIPT_BEGIN, BODY, SCRIPT_END_ELSE_BEGIN, SCRIPT_END,
         BODY, SCRIPT_END, BODY });

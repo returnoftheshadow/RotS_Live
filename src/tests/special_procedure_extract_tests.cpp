@@ -908,11 +908,10 @@ TEST_F(SpecialProcedureTest, ABodyguardRescuesEachFollowerInTrouble)
     EXPECT_EQ(bodyguard, second_foe->specials.fighting);
 }
 
-// The bodyguard rescues a follower, which ends the follower's pause: the rest of its script
-// makes a stranger take the follower on and then vanish, so that the follower follows nobody.
-// The rescues end there: the follower's place in the bodyguard's list is gone. Before the rescue
-// another mob that followed someone was removed, so a place in the list that has gone leads on
-// to one naming a removed mob.
+// Rescuing `follower` resumes its paused script, which transfers it to `stranger` and extracts
+// `stranger`, removing `follower` from `bodyguard`'s follower list. Extracting `stray` beforehand
+// seeds a freed follower entry pointing at a removed mob so iterating past the unlinked node
+// would hit a dangling pointer.
 TEST_F(SpecialProcedureTest, ABodyguardStopsRescuingOnceTheRescuedStopsFollowingIt)
 {
     install_scripts(pause_then_say_scripts("leave", "LEAVE",
@@ -1036,9 +1035,8 @@ TEST_F(SpecialProcedureTest, ADragonItsBreathsVictimRemovesEndsItsTurn)
 
 // ---- procedures that speak ----
 
-// What a gatekeeper's own delay holds while it deals with a request (gatekeeper, gatekeeper2): the
-// command of a procedure's delay, the request for a knock, and in targ2 the code for there being
-// nothing like that here.
+// Delay fields used by gatekeeper and gatekeeper2: the procedure delay command, the knock
+// subcommand, and the targ2 sentinel indicating no matching exit/door is present.
 constexpr int PROCEDURE_DELAY_COMMAND = -1;
 constexpr int KNOCK_REQUEST = 1;
 constexpr int NOTHING_LIKE_THAT_HERE = -1;
@@ -1092,9 +1090,8 @@ constexpr int GATEKEEPER_SCRIPT_PAUSE_PULSES = 5;
 // The words a gatekeeper's resumed script says.
 constexpr const char* WHO_GOES_THERE = "Who goes there?";
 
-// A gatekeeper's script paused when the player spoke; the player's knock starts the gatekeeper's
-// own delay, which ends the pause, and the rest of the script removes the gatekeeper: the
-// gatekeeper takes the knock, so nothing goes on with it.
+// Knocking replaces the gatekeeper's paused script delay, resuming the script and extracting the
+// gatekeeper. The special procedure still returns true to consume CMD_KNOCK.
 TEST_F(SpecialProcedureTest, AGatekeeperItsResumedScriptRemovesTakesTheKnock)
 {
     install_script(ON_HEAR_SAY,

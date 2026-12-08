@@ -392,11 +392,8 @@ TEST(CharacterJson, RejectsUnknownFlagNamesWhenDecoding)
     EXPECT_NE(error_message.find("Unknown player flag"), std::string::npos);
 }
 
-// decode_preference_flags gained a defaulted skip_unknown_names parameter so the account-level
-// PPC store can tolerate a name it doesn't recognise (a rolled-back binary must still boot).
-// Character-file parsing must keep calling it with the default (false) and keep rejecting an
-// unknown name outright -- this is a deliberately separate, still-open issue for character
-// files, not something this change should silently fix.
+// Character-file parsing calls decode_preference_flags with skip_unknown_names defaulted to false,
+// rejecting unrecognized flag names (unlike account-level preference decoding, which skips them).
 TEST(CharacterJson, RejectsUnknownPreferenceFlagNameByDefault)
 {
     long flags = 0;
@@ -1155,7 +1152,7 @@ TEST(CharacterJson, RoundTripsTheAffectEffectModifier)
     character_json::CharacterData character = character_json::character_data_from_store(make_stored_character());
     character.affects.clear();
     character_json::AffectData affect;
-    affect.type = SPELL_ARMOR; // 42, exists today; the resist spells do not until Task 4
+    affect.type = SPELL_ARMOR; // Any valid spell type suffices for round-tripping effect_modifier.
     affect.duration = -1;
     affect.modifier = 1;
     affect.location = APPLY_RESIST;

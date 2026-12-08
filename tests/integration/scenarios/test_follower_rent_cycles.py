@@ -527,40 +527,31 @@ def check_fight_margins(implementor: GameSession, leader: GameSession) -> None:
     assert stat_values(dummy_stat, DODGE_PATTERN, PARRY_PATTERN, CONSTITUTION_PATTERN) == (0, 0, 2), dummy_stat
     assert "Pos: Standing," in dummy_stat and affect_bits(dummy_stat) == ["<NONE>"], dummy_stat
     assert matched_groups(RESISTANCES_PATTERN, dummy_stat) == ("<NONE>", "<NONE>"), dummy_stat
-    # The blows: do_hit, hit and damage in fight.cpp and act_offe.cpp, in the code's order. The
-    # dummy has no AFF_EVASION, wears nothing (armor_effect), resists nothing and has no special;
-    # no attacker has a specialization. OB is get_real_OB, the first `OB:` number of stat.
-    #
-    # The leader's blow, at most (OB: 78, Str 18, damage: 0, ENERGY 1200; no weapon, and neither
-    # natural attacks nor find weakness in `practice`):
-    #   tmp = number(1, 35)                                       <= 35
-    #   OB  = get_real_OB + number(1, 55 + OB / 4) + tmp          <= 78 + (55 + 19) + 35 = 187
-    #   OB -= OB / 8                                              <= 187 - 23 = 164
-    #   OB -= 40, then OB += 100 when tmp is 35                   <= 224
-    #   OB -= dodge_malus = get_real_dodge + evasion = 0 + 0      (the dummy's dodge: 0)
-    #   OB += 10 * (POSITION_FIGHTING - pos) only below fighting: + 0 (Pos: Standing)
-    #   OB -= get_real_parry * c_parry / 100 = 0                  (the dummy's parry: 0)
-    #   dam = natural_attack_dam = BAREHANDED_DAMAGE * 10 = 20, + GET_DAMAGE * 10 = 0
-    #   dam = dam * (OB + 100) * (10000 + roll * roll + 1 * 133 * GET_BAL_STR) / 13300000
-    #       <= 20 * 324 * (10000 + 100 * 100 + 133 * 18) / 13300000 = 145113120 / 13300000 = 10
-    #       (one-handed, not TWO-HANDED; Str 18 is below the orc's 22, so GET_BAL_STR is 18)
-    #   check_find_weakness: chance = find weakness 0 / 3 * War / 30 + 0 (War is at most 30) = 0
-    #   so the dummy keeps 75 - 10 = 65 hit points or more: the leader's blow alone cannot kill.
-    # The leader's blow, at least: OB >= (78 + 1 + 1) - 80 / 8 - 40 - 0 - 0 = 30, not below 0, so it
-    #   lands, and dam >= 20 * 130 * (10000 + 0 + 133 * 18) / 13300000 = 32224400 / 13300000 = 2.
-    # Each recruit's blow, at least (OB: 49, Str 18, damage: 20, ENERGY 1200, which ENE_TO_HIT 1200
-    # allows; TWO-HANDED; its weapon's Damage: 54/10):
-    #   OB  >= 49 + 1 + 1 = 51, - 51 / 8 = 45, - 40 = 5, - dodge 0, - parry 0 = 5: it lands
-    #   dam  = get_weapon_damage / 2 (a mob's) + GET_DAMAGE * 10 = 54 / 2 + 20 * 10 = 227
-    #   dam >= 227 * (5 + 100) * (10000 + 0 + 2 * 133 * 18) / 13300000 = 352471980 / 13300000 = 26
-    #   (a dummy below fighting adds dam / 2, and damage() caps a blow at 200: neither lowers 26)
-    #   The leader's blow and the three recruits' leave the dummy at 75 - 2 - 3 * 26 = -5 or lower,
-    #   past the -Con / 2 = -2 / 2 = -1 at which update_pos makes a mob dead: the third recruit's
-    #   blow kills at the latest, and an earlier one may.
-    # No product overflows a 32-bit int: the recruit's largest OB is 49 + (55 + 12) + 35 = 151,
-    #   - 151 / 8 = 133, - 40, + 100 = 193, + 10 * (7 - 2) = 243 against a dummy left at 0 hit
-    #   points (incapacitated), and 227 * 343 * (10000 + 100 * 100 + 2 * 133 * 18) = 1930018468,
-    #   below 2147483647.
+    # Damage bounds for do_hit/hit/damage (fight.cpp, act_offe.cpp), proving the fight's outcome
+    # does not depend on any roll:
+    # - Shared setup: dummy has 75 HP, Con 2, dodge/parry 0, Pos Standing, no evasion/armor/
+    #   resists/special; no attacker has a specialization; OB is get_real_OB (first `OB:` in stat);
+    #   Str 18 is below the orc cap (22), so GET_BAL_STR is 18.
+    # - Leader max blow (OB 78, Str 18, damage 0, ENERGY 1200, unarmed, one-handed, no natural
+    #   attacks or find weakness):
+    #     tmp <= 35; OB <= (78 + 55 + 19 + 35) = 187, - 187/8 = 164, - 40 + 100 (tmp==35) = 224
+    #     base dam = BAREHANDED_DAMAGE * 10 + GET_DAMAGE * 10 = 20
+    #     dam <= 20 * (224 + 100) * (10000 + 100^2 + 133 * 18) / 13300000 = 10
+    #     find weakness chance is 0 -> dummy keeps >= 65 HP, so the leader alone cannot kill.
+    # - Leader min blow:
+    #     OB >= (78 + 1 + 1) - 80/8 - 40 = 30 (>= 0, so it always lands)
+    #     dam >= 20 * (30 + 100) * (10000 + 0 + 133 * 18) / 13300000 = 2
+    # - Recruit min blow (OB 49, Str 18, damage 20, ENERGY 1200 >= ENE_TO_HIT, TWO-HANDED,
+    #   weapon Damage 54/10):
+    #     OB >= (49 + 1 + 1) - 51/8 - 40 = 5 (>= 0, so it always lands)
+    #     base dam = 54/2 (mob weapon) + 20 * 10 = 227
+    #     dam >= 227 * (5 + 100) * (10000 + 0 + 2 * 133 * 18) / 13300000 = 26
+    #     (below-fighting bonus +dam/2 and damage()'s 200 cap cannot lower 26)
+    #     After leader + 3 recruits: HP <= 75 - 2 - 3 * 26 = -5 <= -Con/2 (-1, POSITION_DEAD),
+    #     so the third recruit kills at the latest.
+    # - 32-bit int overflow check (worst-case recruit hit on an incapacitated dummy at 0 HP):
+    #     max OB = 49 + (55 + 12) + 35 = 151, - 151/8 = 133, - 40 + 100 + 10*(7 - 2) = 243
+    #     227 * (243 + 100) * (10000 + 100^2 + 2 * 133 * 18) = 1930018468 < 2147483647.
     assert 20 * (78 + 74 + 35 - (78 + 74 + 35) // 8 - 40 + 100 + 100) * (20000 + 133 * 18) // 13300000 == 10, (
         "the leader's largest blow"
     )

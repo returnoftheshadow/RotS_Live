@@ -1,59 +1,90 @@
 #ifndef __PKILL_H__
 #define __PKILL_H__
 
-/*
- * XXX: kill_time should be time_t, killer and victim should be
- * longs.  These cannot be changed without updating the binary
- * pkill file, but this SHOULD be done.
- *
- * These values are stored in the file as idnums, but are
- * converted to player table indexes when the file is read.
- */
+// Single player-kill record. On disk, killer and victim store player idnums; in memory
+// they are mapped to player_table indices (or negative unindexed/cleared sentinels).
 typedef struct {
+    // Unix timestamp of the kill (stored as 32-bit int in the binary pkill file).
     int kill_time;
+    // Killer's player_table index in memory (negative if unindexed/cleared); idnum on disk.
     int killer;
+    // Victim's player_table index in memory (negative if unindexed/cleared); idnum on disk.
     int victim;
+    // Killer's effective level at the time of the kill (50 if PLR_INCOGNITO).
     unsigned char killer_level;
+    // Victim's effective level at the time of the kill (50 if PLR_INCOGNITO).
     unsigned char victim_level;
+    // Fame/warpoints awarded to the killer (0 for same-side kills).
     int killer_points;
-    int victim_points; /* Victim points are stored as negative values */
+    // Fame/warpoints deducted from the victim (stored as a negative value).
+    int victim_points;
 } PKILL;
 
+// Loads PKILL_FILE into memory, updates player warpoints/rankings, and rewrites the file
+// excluding expired records.
 void boot_pkills();
+// Records pkill entries, updates rankings, and appends to PKILL_FILE for a PC death
+// (no-op for NPCs and immortals).
 void pkill_create(const struct char_data*);
 
+// Clears in-memory pkill references to c and removes c from ranking tables.
 void pkill_unref_character(const struct char_data* c);
+// Clears in-memory pkill references to player_table index idx and removes it from rankings.
+// Bug: does not reset player_table[idx].rank or totalrank to PKILL_UNRANKED.
 void pkill_unref_character_by_index(int);
 
+// Returns the number of pkill records currently loaded in memory.
 int pkill_get_total();
 
+// Viewpoint flag for pkill_get_string(): formats as "<killer> killed <victim>".
 inline constexpr int PKILL_STRING_KILLED = 0;
+// Viewpoint flag for pkill_get_string(): formats as "<victim> was slain by <killer>".
 inline constexpr int PKILL_STRING_SLAIN = 1;
+// Formats a pkill record into a newly allocated string (caller must free()).
 char* pkill_get_string(const PKILL*, int);
 
+// Returns a borrowed pointer to pkill records from the last 24 hours and writes the count
+// to *n (returns NULL and sets *n = 0 if none).
 PKILL* pkill_get_new_kills(int*);
 
-/* XXX: Should eventually be removed */
+// Returns a borrowed pointer to all in-memory pkill records and writes the count to *n.
 PKILL* pkill_get_all(int*);
 
+// Returns total good-side fame (accumulated side warpoints / 100).
 int pkill_get_good_fame();
+// Returns total evil-side fame (accumulated side warpoints / 100).
 int pkill_get_evil_fame();
 
+// Snapshot of a ranked fame leader returned by pkill_get_leader_by_rank().
 typedef struct {
+    // Newly allocated capitalized player name (freed by pkill_free_leader()).
     char* name;
+    // Index into player_table, or -1 for a dummy entry.
     int player_idx;
+    // Zero-based rank within the side's ranking table, or PKILL_UNRANKED.
     int rank;
+    // Displayed fame score (warpoints / 100).
     int fame;
+    // Player race ID.
     int race;
+    // Side code: 1 for good, 0 for evil.
     int side;
-    int invalid; /* Non-zero means this leader was invalid */
+    // Non-zero (-1) when no leader exists at the requested rank (dummy entry).
+    int invalid;
 } LEADER;
 
+// Sentinel rank value for characters not present in a ranking table.
 inline constexpr int PKILL_UNRANKED = -1;
+// Allocates a LEADER for zero-based rank on the side of race (always non-null; returns a
+// dummy entry with invalid == -1 if none). Caller must free with pkill_free_leader().
 LEADER* pkill_get_leader_by_rank(int, int);
+// Frees a LEADER allocated by pkill_get_leader_by_rank().
 void pkill_free_leader(LEADER*);
 
+// Returns c's zero-based side rank (totalRank == false) or overall rank (totalRank == true),
+// or PKILL_UNRANKED if out of range or unranked.
 int pkill_get_rank_by_character(const struct char_data* c, bool totalRank);
+// Returns player_table[idx]'s side or overall rank (see pkill_get_rank_by_character()).
 int pkill_get_totalrank_by_character_id(int idx, bool totalRank);
 
 #endif /* __PKILL_H__ */

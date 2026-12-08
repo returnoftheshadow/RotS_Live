@@ -366,33 +366,13 @@ char* room_spell_message[] = {
    Derived from the table itself so it cannot drift out of step with it. */
 extern const int room_spell_message_count = sizeof(room_spell_message) / sizeof(room_spell_message[0]);
 
-/*
- * The format used below is:
- * name, type, level, func_pointer,
- * min_pos, min_mana, time (beats), targets, learn_diff, \
- *   learn_type, is_fast, skill_spec
- *
- * Flags for valid targets are:
- * It will default to the last target in 1st line (I don't know what
- * this means, yet).
- *
- *     1   Ignore
- *     2   Anyone in the room
- *     4   Anyone in the world
- *     8   Self (default)
- *    16   Victim (fight, default)
- *    32   Only self
- *    64   Never self
- *   128   Object in inventory
- *   256   Object in room
- *   512   Object in world
- *  1024   Object in equipment
- *  2048   No target is OK
- *  4096   Direction is the target (?)
- *  8192   Also a direction, apparently (hence the question mark above)
- * 16384   A single word of text is the target
- * 32768   The full command line is the target
- */
+// Skill/spell master table. Each entry holds:
+//   name, type (prof), level, spell_pointer, min_pos, min_mana, beats, targets,
+//   learn_diff, learn_type, is_fast, skill_spec, resist
+// Target bit flags (see structs.h TAR_*):
+//   1 ignore, 2 char_room, 4 char_world, 8 self, 16 fight_vict, 32 self_only,
+//   64 self_nono, 128 obj_inv, 256 obj_room, 512 obj_world, 1024 obj_equip,
+//   2048 none_ok, 4096 dir_name, 8192 dir_way, 16384 text, 32768 text_all
 struct skill_data skills[MAX_SKILLS] = {
     /*   0  Warrior skills */
     { "barehanded", PROF_WARRIOR, 0, NULL, POSITION_FIGHTING, 0, 0, 16, 25, 1, 0, PLRSPEC_NONE, RESIST_NONE },
@@ -643,16 +623,10 @@ struct skill_data skills[MAX_SKILLS] = {
         PLRSPEC_NONE, RESIST_NONE },
     { "mass insight", PROF_CLERIC, 6, spell_mass_insight, POSITION_FIGHTING, 25, 12, 1, 10, 1, 0,
         PLRSPEC_NONE, RESIST_NONE },
-    /* 161 -- NOT BALANCED OR CONFIGURED FOR PLAYER USE.
-     * These six rows exist so that items can grant per-element resistance
-     * through APPLY_SPELL, which `protection` cannot encode (it needs a third
-     * value, the element, and APPLY_SPELL has room for only two). Nothing
-     * teaches them today. Their level, learn_diff, learn_type and PLRSPEC_PROT
-     * tag are placeholders copied from `protection` and have NOT been reviewed
-     * for player practice. Before a guildmaster is ever given these, set a real
-     * `level` -- 0 is only safe on `protection` because that row is LEARN_SPEC
-     * gated, while these are not -- and decide whether they belong to the PROT
-     * specialisation or are openly learnable. */
+    // 161-166: item-only per-element resistance spells for APPLY_SPELL (not player-learnable).
+    // - Placeholder level (0), learn_diff, learn_type, and PLRSPEC_PROT were copied from
+    //   `protection` and are not gated by LEARN_SPEC.
+    // - Do not add these to a guildmaster without setting real level and spec gating first.
     { "resist fire", PROF_CLERIC, 0, spell_resist_fire, POSITION_STANDING, 5, 21, 32, 10, 1, 0,
         PLRSPEC_PROT, RESIST_NONE },
     { "resist cold", PROF_CLERIC, 0, spell_resist_cold, POSITION_STANDING, 5, 21, 32, 10, 1, 0,
@@ -1862,6 +1836,7 @@ sh_int encumb_table[MAX_WEAR] = {
     0 /*belt*/
 };
 
+// Returns the per-wear-slot encumbrance multiplier table (length MAX_WEAR).
 sh_int* get_encumb_table() { return encumb_table; }
 
 sh_int leg_encumb_table[MAX_WEAR] = {
@@ -1882,6 +1857,7 @@ sh_int leg_encumb_table[MAX_WEAR] = {
     0 /*belt*/
 };
 
+// Returns the per-wear-slot leg encumbrance multiplier table (length MAX_WEAR).
 sh_int* get_leg_encumb_table() { return leg_encumb_table; }
 
 // const
@@ -1941,12 +1917,7 @@ char* wear_bits[] = { "TAKE", "FINGER", "NECK", "BODY", "HEAD", "LEGS", "FEET",
 // const
 char* extra_bits[] = { "GLOW", "HUM", "DARK", "BREAKABLE", "EVIL", "INVISIBLE", "MAGIC", "NODROP",
     "BROKEN", "!GOOD", "!EVIL", "!NEUTRAL", "!RENT",
-    /* if a sprintbit() ever tries to issue the !DONATE bit on an
-     * object, we want to know about it.  it -never- should do this,
-     * as no place in the code allows !DONATE except building, in
-     * which case builders can, unfortunately, accidentally set the
-     * !DONATE bit
-     */
+    // Legacy !DONATE bit: unused at runtime; label alerts imps if set accidentally in building.
     "<OLD !DONATE, REPORT TO IMPS>", "!INVIS", "WILLPOWER", "IMM", "HUMAN",
     "DWARF", "WOODELF", "HOBBIT", "BEORNING", "URUK", "ORC", "ORC_FOLLOWER",
     "LHUTH", "OLOGHAI", "HARADRIM", "STAY_ZONE", "\n" };
@@ -2038,6 +2009,8 @@ char* affected_bits[] = { "SENSE",
     "",
     "CONCENTR",
     "HAZE",
+    // Bug: missing comma between "HALLU" and "\n" concatenates them into "HALLU\n" at bit 31
+    // and omits the terminating "\n" sentinel element.
     "HALLU"
     "\n" };
 
@@ -2644,6 +2617,10 @@ int guardian_mob[MAX_RACES][3] = {
     { 0, 0, 0 }, { 0, 0, 0 }
 };
 
+// Returns the guardian type (AGGRESSIVE/DEFENSIVE/MYSTIC_GUARDIAN) matching in_guardian_mob's
+// vnum for race_number, or INVALID_GUARDIAN if none matches.
+// Bug: checks race_number >= MAX_RACES without checking race_number < 0,
+// in_guardian_mob == nullptr, or in_guardian_mob->nr < 0.
 int get_guardian_type(int race_number, const char_data* in_guardian_mob)
 {
     extern struct index_data* mob_index;

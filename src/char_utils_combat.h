@@ -9,14 +9,22 @@ struct weather_data;
 struct room_data;
 
 namespace utils {
+// Returns character's effective dodge (NPC formula for NPCs; skill, penalty, stance, confuse, and
+// sun modifiers for PCs).
 double get_real_dodge(const char_data& character);
+
+// Returns character's effective parry in room under weather (NPC formula for NPCs; base parry,
+// weapon/skill bonuses, tactics, confuse, sun, and visibility modifiers for PCs).
+// Bug: applies the -10 visibility penalty when can_see() is true rather than false.
 double get_real_parry(const char_data& character, const weather_data& weather, const room_data& room);
+
+// Returns character's effective offensive bonus (OB) in room under weather.
+// Bug: applies the -10 visibility penalty when can_see() is true rather than false.
 double get_real_ob(const char_data& character, const weather_data& weather, const room_data& room);
 
-//============================================================================
-// Returns a vector of all of the characters that are currently engaged with the
-// character passed in.
-//============================================================================
+// Returns all characters currently engaged in combat with character in room.
+// Bug: for room occupants fighting character, inserts other->specials.fighting (character) instead
+// of other.
 std::vector<char_data*> get_engaged_characters(const char_data* character, const room_data& room);
 
 //============================================================================

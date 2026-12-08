@@ -230,23 +230,15 @@ LEADER_ACK_FORMAT = "ACK! {} could not follow, you lost her!"
 # What a killer reads for its share of a kill (group_gain, fight.cpp).
 EXPERIENCE_SHARE_PATTERN = re.compile(r"You receive your share of experience -- (\d+) points\.")
 
-# The caster's share of the mourner's death, which group_gain (fight.cpp) reports, for the caster
-# (level 10, human, alignment 0, the only killer) and the mourner (level 5, 10000 experience,
-# placed by a reset row of difficulty 100, in zone 25, whose map x is 21). No term draws:
-#   group_gain: level_total = GET_LEVELB(caster) + attacked_level (the caster's GET_LEVELB, set
-#                             by damage()) = 10 + 10 = 20
-#               share = GET_EXP(mourner) / 10 = 1000; * (killers + 1) / killers = 2000;
-#                       / level_total = 100
-#               group_bonus = min(share * 10 / 2, (20 - 10 - 10) * share / 4) = 0
-#               base = share * 10 + group_bonus = 1000
-#   exp_with_modifiers: base_exp = 1000 / max(10 + 1, 5 - 2) = 90; the mourner is within 6
-#                       levels, at most level 5 (no age term), neither aggressive, fast,
-#                       switching, remembering, resting nor special, and the caster is not
-#                       good (alignment 0): exp = 90
-#                       difficulty 100: exp = 90 * 100 / 100 = 90
-#                       east bonus (a human, zone x 21 > 8): exp += 90 * min(21 - 8, 5) * 3 / 100
-#                       = 13, so 103
-#                       exp += 2 * 103 / max(1, 10 - 1) = 22, so 125
+# Exact experience share from group_gain (fight.cpp) for solo human caster (level 10, alignment 0)
+# killing the mourner (level 5, 10000 XP, reset difficulty 100, zone 25 map x=21); no roll:
+# - group_gain:
+#     level_total = GET_LEVELB(caster) + attacked_level = 10 + 10 = 20
+#     share = (10000 / 10) * (1 + 1) / 1 / 20 = 100; group_bonus = 0 -> base = 1000
+# - exp_with_modifiers:
+#     base_exp = 1000 / max(10 + 1, 5 - 2) = 90 (no age, flag, alignment, or difficulty change)
+#     east bonus (human, x=21 > 8): 90 + 90 * min(21 - 8, 5) * 3 / 100 = 90 + 13 = 103
+#     level bonus: 103 + 2 * 103 / max(1, 10 - 1) = 103 + 22 = 125
 EXPECTED_SHARE = 125
 # The stat line with experience, padded to seven places (do_stat_character, act_wiz.cpp).
 EXPERIENCE_PATTERN = re.compile(r"XP: \[\s*(-?\d+)\]")

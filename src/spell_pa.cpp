@@ -47,6 +47,7 @@ char saves_mystic(const struct char_data*);
 void appear(struct char_data*);
 void affect_update();
 void fast_update();
+// Aborts an active CMD_PREPARE or CMD_TRAP delay on ch and sends failure messages.
 void check_break_prep(struct char_data* ch);
 
 ACMD(do_flee);
@@ -79,6 +80,7 @@ void send_magic_room_message(char_data* caster, const char* message)
     }
 }
 
+// Announces caster uttering skills[spell_index].name to awake occupants in the room.
 void say_spell(char_data* caster, int spell_index)
 {
     // Validity check.
@@ -127,8 +129,9 @@ void do_sense_magic(const char_data* caster, int spell_number)
                         int caster_room = caster->in_room;
                         int character_room = character->in_room;
 
-                        // Only send the message if characters are in different rooms within the
-                        // same zone.
+                        // Only notify opposite-side mages in different rooms of the same zone.
+                        // Bug: indexes world[caster_room] and world[character_room] without
+                        // checking for NOWHERE.
                         if (caster_room != character_room && world[caster_room].zone == world[character_room].zone) {
                             send_to_char("You sense a surge of unknown magic from nearby...\n\r",
                                 character);
@@ -140,6 +143,8 @@ void do_sense_magic(const char_data* caster, int spell_number)
     }
 }
 
+// Rolls a willpower save (random in [0, save^2] > random in [0, casting_power^2]);
+// returns 1 if victim saves, 0 otherwise.
 char saves_power(const char_data* victim, sh_int casting_power, sh_int save_bonus)
 {
     sh_int victim_save_bonus = victim->points.willpower + save_bonus;
@@ -154,40 +159,14 @@ char saves_power(const char_data* victim, sh_int casting_power, sh_int save_bonu
     }
 }
 
-/*
- * Saving a mage spell depends on many things (and mystic spells
- * should one day be changed so that they too depend on many
- * things).  First and foremost are the mage level of the caster,
- * passed to saves_spell as `level', and the amount of spell save
- * (`saving_throw' in char_special2_data) of the victim.  To make
- * mid-leveled mages less effective as offensive characters, we
- * apply a bonus of the minimum of: the level of `ch' and 30.  The
- * `bonus' argument is a bonus given to the VICTIM of the spell,
- * and is measured in raw spellsave points.  We then award a point
- * of spellsave for every 5 intelligence of the victim, and use a
- * little random generation to award a point of spellsave for
- * characters with intelligence not divisible by 5.  Finally, we
- * give a racial spellsave bonus to hobbits.
- *
- * Notes:
- * - The randomness of saving a spell ranges between 1 and 20, so
- *   1 point of spellsave is a 5% chance to save a spell.  Magical
- *   equipment should limit themselves to a general +1 (should they
- *   be considered magically resistant); +2 should be the upper
- *   limit for balanced magical save equipment, as +10% chance to
- *   save is quite a large advantage for one piece of equipment.
- * - There is still a bit of a problem when logging for spells like
- *   spear of darkness, which cannot be saved against.  The best
- *   solution to this is to probably make a spllog_* clobbering
- *   function (or macro, more likely) that is called by any spell
- *   that wishes to bypass saving a spell.
- */
+// Last spell-save state shared with fight.cpp's damage() for spell damage logging.
+unsigned char spllog_saves; // 1 if victim saved, 0 if failed.
+short spllog_mage_level; // Effective caster level or DC.
+short spllog_save; // Effective save value computed by saves_spell() / new_saves_spell().
 
-/* These variables are used in fight.cc's damage() to aid in logging */
-unsigned char spllog_saves; /* 1: character saved, 0: character failed */
-short spllog_mage_level; /* the effective level of the caster */
-short spllog_save; /* the effective save computed in saves_spell */
-
+// Legacy mage spell saving throw; returns 1 if ch saves against level (with victim bonus).
+// Save combines GET_SAVE(ch), GET_LEVELA(ch) - level, bonus, INT/5 (+ random remainder),
+// and +1 for hobbits, then rolls save > number(1, 20) (each save point is 5%).
 char saves_spell(const struct char_data* ch, sh_int level, int bonus)
 {
     int save;
@@ -210,20 +189,18 @@ char saves_spell(const struct char_data* ch, sh_int level, int bonus)
     return (spllog_saves = (save > number(1, 20)));
 }
 
-//============================================================================
-// Calculates the saving throw bonus of a character vs. Mage spells.
-//============================================================================
+// Calculates victim's base saving throw bonus against mage spells.
 int get_character_saving_throw(const char_data* victim)
 {
     int saving_throw = 0;
 
-    // NPCs are only considered 66% mages!  :D
+    // NPCs use 2/3 of their mage profession level for save scaling.
     int level_bonus = utils::get_prof_level(PROF_MAGE, *victim);
     if (utils::is_npc(*victim)) {
         level_bonus = level_bonus * 2 / 3;
     }
 
-    saving_throw += level_bonus / 3; // Add 1/3 level to save bonus, no rounding.
+    saving_throw += level_bonus / 3;
     saving_throw += (victim->tmpabilities.intel - 8) / 4;
     if (victim->player.race == RACE_HOBBIT) {
         saving_throw += 1;
@@ -232,11 +209,7 @@ int get_character_saving_throw(const char_data* victim)
     return saving_throw;
 }
 
-//============================================================================
-// Calculates the saving throw DC of a caster.
-//   Spell_id is not currently used, but may be used in the future to make
-//   it harder to save against spells from specialized mages.
-//============================================================================
+// Calculates caster's spell saving throw DC (base 10 + mage/3 + int mod + spell_pen).
 int get_saving_throw_dc(const char_data* caster)
 {
     player_spec::battle_mage_handler battle_mage_handler(caster);
@@ -246,10 +219,8 @@ int get_saving_throw_dc(const char_data* caster)
     return caster_dc + battle_mage_handler.get_bonus_spell_pen(caster->points.spell_pen);
 }
 
-//============================================================================
-// Returns true if the victim saves against the spell, false otherwise.
-//   Save bonus is added to the victim's base save value.
-//============================================================================
+// Rolls a d20 saving throw for victim (with save_bonus) against caster's DC; updates
+// spllog_* globals. save_bonus <= -20 forces failure; >= 20 forces success.
 bool new_saves_spell(const char_data* caster, const char_data* victim, int save_bonus)
 {
     int save_value = get_character_saving_throw(victim) + save_bonus;
@@ -273,6 +244,7 @@ bool new_saves_spell(const char_data* caster, const char_data* victim, int save_
     return saved;
 }
 
+// Logs spell damage and spllog_* save data for offensive spells, then clears spllog_saves.
 void record_spell_damage(const struct char_data* caster, const struct char_data* victim, int at, int dam)
 {
     if (at == SPELL_CHILL_RAY || at == SPELL_LIGHTNING_BOLT || at == SPELL_DARK_BOLT || at == SPELL_CONE_OF_COLD || at == SPELL_FIREBOLT || at == SPELL_LIGHTNING_STRIKE || at == SPELL_FIREBALL || at == SPELL_WORD_OF_PAIN || at == SPELL_WORD_OF_AGONY || at == SPELL_SHOUT_OF_PAIN || at == SPELL_SPEAR_OF_DARKNESS || at == SPELL_LEACH || at == SPELL_BLACK_ARROW || at == SPELL_MAGIC_MISSILE || at == SPELL_EARTHQUAKE || at == SPELL_BLAZE || at == SPELL_SEARING_DARKNESS) {
@@ -283,6 +255,7 @@ void record_spell_damage(const struct char_data* caster, const struct char_data*
     }
 }
 
+// Rolls a perception check; returns 1 if ch succeeds, 0 otherwise.
 char char_perception_check(const struct char_data* ch)
 {
     int offense, defense;
@@ -293,6 +266,7 @@ char char_perception_check(const struct char_data* ch)
     return offense <= defense;
 }
 
+// Aborts an active CMD_PREPARE or CMD_TRAP delay on ch and sends failure messages.
 void check_break_prep(struct char_data* ch)
 {
     ACMD(do_trap);
@@ -401,6 +375,7 @@ char* skip_spaces(char* string)
 }
 
 namespace {
+// Returns true if an orc follower is allowed to cast spell_index.
 bool can_orc_follower_cast_spell(int spell_index)
 {
     const int MAX_SPELLS = 17;
@@ -426,6 +401,7 @@ bool can_orc_follower_cast_spell(int spell_index)
     return true;
 }
 
+// Returns true for spells usable without learned knowledge (mass spells and expose elements).
 bool is_spell_free(const int spell_index)
 {
     switch (spell_index) {
@@ -441,6 +417,8 @@ bool is_spell_free(const int spell_index)
 
 } // namespace
 
+// Validates that character can cast spell_index (pet/orc rules, knowledge, position,
+// mana/spirit, and shadow-world restrictions); sends failure messages on refusal.
 bool can_cast_spell(char_data& character, int spell_index, const skill_data& spell)
 {
     /* The six per-element resist spells exist so items can grant a resistance; they are not
@@ -526,11 +504,8 @@ bool can_cast_spell(char_data& character, int spell_index, const skill_data& spe
         return false;
     }
 
-    /* Here checking that the character is allowed to cast the spell if they are
-                in shadow form.  Probably a better way of doing this, but I can't think
-                of it at the moment :) */
-
-    // These checks spells seem like they are very particular.  Going into and out of shadow form?
+    // Shadow-transition spells are identified by min_usesmana == 55: blocked when angered,
+    // and they are the only spells allowed while in shadow form.
     if (spell.min_usesmana == 55 && affected_by_spell(&character, SPELL_ANGER)) {
         send_to_char("You are too angry to cast this now.\n\r", &character);
         return false;
@@ -546,9 +521,8 @@ bool can_cast_spell(char_data& character, int spell_index, const skill_data& spe
 
 namespace {
 
-//============================================================================
-// Returns the effective casting level for this caster and spell.
-//============================================================================
+// Returns the effective casting level for caster and spell.
+// Bug: unused dead function in the anonymous namespace.
 double get_casting_level(const char_data* caster, int casting_level, int casting_stat,
     int spec_number)
 {
@@ -584,7 +558,8 @@ bool is_spell_number_in_table(const char_data* caster, int spell_number, const c
 }
 } // namespace
 
-/* Assumes that *argument does start with first letter of chopped string */
+// Handles the 'cast' command: initial call parses spell/target and sets casting delay;
+// delayed callback validates target, rolls concentration, deducts mana/spirit, and casts.
 ACMD(do_cast)
 {
     struct obj_data* tar_obj;
@@ -604,11 +579,6 @@ ACMD(do_cast)
 
     tmpwtl.targ1.type = tmpwtl.targ2.type = TARGET_NONE;
     player_spec::battle_mage_handler battle_mage_handler(ch);
-
-    // could add handling here for base interrupt=3 stop casting mob handling,
-    //    but should block mainly damage spells in combat (could consider letting powers try?)
-    //    also if so, ignore this basic handling for: ch->specials.store_prog_number==31
-    //      OR BETTER YET: ch->interrupt_handling=1 SET BY a prog that wants to handle itself
 
     if (subcmd == -1) {
         send_to_char("You could not concentrate anymore!\n\r", ch);
@@ -655,7 +625,8 @@ ACMD(do_cast)
             arg = wtl->targ1.ptr.text->text;
             i = strlen(arg);
 
-            /* which spell is it? */
+            // Bug: empty arg (i == 0) passes length 0 to strncmp, matching skills[0]
+            // (SKILL_BAREHANDED).
             for (tmp = 0; tmp < MAX_SKILLS; tmp++)
                 if (!strncmp(skills[tmp].name, arg, i))
                     break;
@@ -699,6 +670,9 @@ ACMD(do_cast)
                 return;
             }
 
+            // Bug: qend == 1 (empty quotes '') passes length 0 to strncmp, matching skills[0];
+            // also arg is never advanced past qend, so the quoted spell name is passed to
+            // target_from_word() below.
             for (tmp = 0; tmp < MAX_SKILLS; tmp++) {
                 if (!strncmp(skills[tmp].name, arg + 1, qend - 1)) {
                     break;
@@ -867,7 +841,9 @@ ACMD(do_cast)
         arg = wtl->targ2.ptr.text->text;
     }
 
-    // This switch statement determines if the spell-casting is still valid.
+    // Bug: TAR_CHAR_ROOM, TAR_CHAR_WORLD, TAR_OBJ_ROOM, and TAR_FIGHT_VICT dereference
+    // tar_char / tar_obj without null checks (e.g. TAR_FIGHT_VICT when both tar_char and
+    // ch->specials.fighting are null).
     switch (target_flag) {
     case TAR_DIR_NAME:
     case TAR_DIR_WAY: {
@@ -980,6 +956,7 @@ ACMD(do_cast)
             if (skills[spell_index].type == PROF_MAGE) {
                 GET_MANA(ch) -= (USE_MANA(ch, spell_index) >> 1);
             } else {
+                // Bug: negates USE_SPIRIT before right-shifting (-USE_SPIRIT(...) >> 1).
                 utils::add_spirits(ch, -USE_SPIRIT(ch, spell_index) >> 1);
             }
 
@@ -1067,21 +1044,11 @@ ACMD(do_cast)
     return;
 }
 
-/*
- * Prepare used to fail unconditionally if the caster (ch)
- * was confused.  This code has been commented out for a long
- * time, and I just removed it.  It, however, might not be
- * that awful of an idea.  Another bit of commented-out code
- * that I removed caused prepare to fail should the caster
- * not have enough mana (or a cleric not have enough spirit)
- * to cast the spell at prepare time.
- *
- * Subcommmands:
- *   0 - Initial call to prepare, cause delay and store in a
- *       temporary structure what is being prepared.
- *   1 - After the prepare delay, causes the prepared spell to
- *       be stored.
- */
+// Handles the 'prepare' command to pre-cast a mage spell for later instant release.
+// - subcmd  0: parses spell and starts the preparation delay (2x casting time).
+// - subcmd  1: rolls knowledge to complete preparation and holds the spell on ch->delay.
+// - subcmd  2: announces release of the prepared spell (called from do_cast()).
+// - subcmd -1: aborts an interrupted preparation.
 ACMD(do_prepare)
 {
     char* arg;
@@ -1105,6 +1072,7 @@ ACMD(do_prepare)
             if (wtl && wtl->targ1.type == TARGET_TEXT) {
                 arg = wtl->targ1.ptr.text->text;
                 i = strlen(arg);
+                // Bug: empty arg (i == 0) passes length 0 to strncmp, matching skills[0].
                 for (tmp = 0; tmp < MAX_SKILLS; tmp++)
                     if (!strncmp(skills[tmp].name, arg, i))
                         break;
@@ -1151,6 +1119,7 @@ ACMD(do_prepare)
                     return;
                 }
 
+                // Bug: empty quotes '' (qend == 1) passes length 0 to strncmp, matching skills[0].
                 for (tmp = 0; tmp < MAX_SKILLS; tmp++)
                     if (!strncmp(skills[tmp].name, arg + 1, qend - 1))
                         break;

@@ -15,6 +15,7 @@ bool is_dark(const room_data& room, const weather_data& weather)
 }
 
 //============================================================================
+// Bug: returns is_dark() directly instead of negating it.
 bool is_light(const room_data& room, const weather_data& weather)
 {
     return is_dark(room, weather);
@@ -31,6 +32,7 @@ bool is_sunlit_exit(const weather_data& weather, const room_data& current_room, 
     if (is_next_room_dark)
         return false;
 
+    // Bug: door_index is not bounds-checked and dir_option[door_index] is not checked for null.
     int exit_info = current_room.dir_option[door_index]->exit_info;
     bool is_sunlit_exit = is_set(exit_info, EX_ISBROKEN) || !is_set(exit_info, EX_CLOSED);
 
@@ -42,6 +44,7 @@ bool is_shadowy_exit(const room_data& current_room, const room_data& adjacent_ro
 {
     using namespace utils;
 
+    // Bug: door_index is not bounds-checked and dir_option[door_index] is not checked for null.
     int exit_info = current_room.dir_option[door_index]->exit_info;
     return is_set(adjacent_room.room_flags, (long)SHADOWY) && !is_set(exit_info, EX_CLOSED);
 }
@@ -70,6 +73,7 @@ bool is_water_room(const room_data& room)
 {
     int sector = room.sector_type;
 
+    // Bug: non-zero sector constants are evaluated as booleans, so this always returns true.
     return sector == SECT_WATER_SWIM || SECT_WATER_NOSWIM || SECT_UNDERWATER;
 }
 }

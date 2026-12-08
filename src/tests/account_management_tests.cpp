@@ -793,12 +793,8 @@ TEST_F(AccountManagement, RejectsSelectionsBeyondTheDisplayedRosterRange)
     EXPECT_NE(error_message.find("Select a linked character by number or name"), std::string::npos);
 }
 
-// The roster is written to the descriptor in a single SEND_TO_Q. write_to_output (comm.cpp) grows
-// the descriptor to a LARGE_BUFSIZE buffer and, once a write no longer fits, sets bufptr = -1 and
-// silently drops that write and every later one bound for the socket -- the player sees a blank
-// screen and never gets a prompt back. Nothing else in the codebase bounds the roster against that
-// limit, so raising kMaxDisplayedAccountCharacters past the point where a full roster stops fitting
-// must fail here rather than on a player.
+// The roster is written in a single SEND_TO_Q; write_to_output silently drops writes that exceed
+// LARGE_BUFSIZE, so a full capped roster must stay below that limit.
 TEST_F(AccountManagement, RendersAFullRosterWithinTheOutputBuffer)
 {
     account::AccountData account_data = make_account();
@@ -2337,12 +2333,8 @@ TEST_F(AccountManagement, KeepsTheIndexCurrentWhenRetiringALegacyAccountFileFail
     account::AccountData account_data;
     ASSERT_TRUE(account::create_account(root, "alpha-admin", "player@example.com", "ValidPass1", 1700007776, &account_data, &error_message)) << error_message;
 
-    // A legacy flat record that IS readable and IS this account's -- so the pre-commit guard on
-    // retirement targets passes it -- but which cannot be unlinked, because its bucket has lost the
-    // write bit. std::remove fails EACCES after the commit. (A record the guard can REJECT up front
-    // is the separate case below; this one has to reach the post-commit bailout to be worth
-    // anything.) The temp file and the rename both land inside the account's own email directory,
-    // which stays writable, so only the retirement is affected.
+    // Plant a readable legacy flat record in a read-only bucket (0500) so the pre-commit check
+    // passes and std::remove() fails EACCES after account.json has already been renamed in place.
     const std::string legacy_bucket = root + "/accounts/" + account::account_bucket_for_name("alpha-admin");
     const std::string legacy_flat_path = legacy_bucket + "/alpha-admin.json";
     mkdir(legacy_bucket.c_str(), 0700);
@@ -2370,12 +2362,8 @@ TEST_F(AccountManagement, KeepsTheIndexCurrentWhenRetiringALegacyAccountFileFail
 
 TEST_F(AccountManagement, RefusesToWriteWhenALegacyRecordItWouldRetireCannotBeRead)
 {
-    // legacy_flat_path is composed from the ACCOUNT NAME, and a fresh registration derives that name
-    // from the email -- so "bob@example.com" derives "bob" and lands exactly on an existing
-    // accounts/<bucket>/bob.json. An unparseable record there is quarantined under its own PATH (it
-    // has disclosed no email to be keyed by), so every email-keyed creation guard misses and the
-    // write used to reach its retirement step and std::remove a real player's only copy. Nothing
-    // this function deletes may go unread first.
+    // write_account_file must refuse rather than delete an unreadable legacy flat record at
+    // accounts/<bucket>/<account_name>.json during retirement.
     TemporaryDirectory temp_directory;
     const std::string root = temp_directory.path();
     std::string error_message;
@@ -4738,13 +4726,9 @@ TEST_F(RosterOrderTest, SideSortRendersLabelledSectionsWithContinuousNumbering)
     EXPECT_EQ(by_level.find("-- Gods --"), std::string::npos) << by_level;
 }
 
-// The renderer resets its column counter at each section boundary, so a section with an ODD row
-// count does not drag the following section out of pair alignment. Three lights (odd) followed by
-// two darks exercises exactly that: without the "column = 0" reset, the lone trailing light would
-// pair up with the first dark on one line instead of each section starting fresh; and a final-flush
-// check that tested indices.size() % 2 instead of column % 2 would (5 total, odd) wrongly emit an
-// extra blank line after the already-complete final pair. Asserts actual rendered LINE structure,
-// not just substring presence.
+// Verifies actual rendered line layout across section boundaries: an odd-count section (3 lights)
+// followed by an even section (2 darks) must reset column pairing at each header and avoid a
+// spurious trailing blank line.
 TEST_F(RosterOrderTest, ColumnPairingResetsAtEachSectionBoundary)
 {
     account::AccountData account_data = make_account();
@@ -5002,13 +4986,9 @@ TEST_F(RosterOrderTest, OrderingIsCappedAfterFiltering)
         200u);
 }
 
-// The PR #289 invariant, generalised: whatever row N shows must be what typing N selects, under
-// every sort and every filter. This is the single most important test in the feature. Renders the
-// ACTUAL prompt (format_account_character_prompt) and parses the rows out of the rendered text,
-// rather than comparing select_linked_character against ordered_roster_indices directly -- the
-// latter would only prove the selector agrees with its own ordering helper, not with what the
-// player is actually shown, and could not catch a renderer that diverged (a second cap, a skipped
-// unreadable row, 0-based numbering, ...).
+// Verifies that row N rendered by format_account_character_prompt matches what selecting "N"
+// returns under every sort and filter, parsing the actual prompt output rather than comparing
+// against ordered_roster_indices directly.
 TEST_F(RosterOrderTest, SelectionByNumberMatchesTheRenderedRowUnderEverySortAndFilter)
 {
     const account::AccountData account_data = make_sortable_account();
@@ -5051,13 +5031,8 @@ TEST_F(RosterOrderTest, SelectionByNumberMatchesTheRenderedRowUnderEverySortAndF
     }
 }
 
-// The concrete scenario from the review that caught this: 250 linked characters (well over the
-// 200-entry display cap) under a non-Account sort, with one character inserted past the cap
-// boundary (insertion index 210) whose name sorts to the very front. ordered_roster_indices sorts
-// the FULL list and only then truncates to 200, so this character renders at row 1 -- but a name
-// scan bounded by insertion order ([0, 200) of account.characters as stored) would never reach
-// insertion index 210 and would reject the player's own character as "no such character". Both the
-// row-number path and the name path must find it.
+// With 250 characters under a non-Account sort, a character stored past the 200-entry display cap
+// (index 210) that sorts to row 1 must be selectable by both row number and name.
 TEST_F(RosterOrderTest, SelectionByNameFindsACharacterPastTheInsertionOrderCapUnderANonAccountSort)
 {
     account::AccountData account_data = make_account();
@@ -5113,9 +5088,7 @@ TEST_F(RosterOrderTest, SelectionByNameWorksForACharacterHiddenByTheActiveFilter
     EXPECT_EQ(selected, "aragorn");
 }
 
-// roster_sort_to_string / roster_sort_from_string are named deliverables that Tasks 4 and 5 both
-// build on (a persisted preference and, presumably, a "sort" subcommand). No roster_cache
-// interaction here, so these do not need the RosterOrderTest fixture.
+// String conversion tests for RosterSort (no roster_cache interaction required).
 
 TEST(RosterSortStringConversion, RoundTripsAllEnumValues)
 {
@@ -5283,14 +5256,11 @@ TEST_F(AccountManagement, AWriteThatFailsAfterReachingDiskLeavesTheIndexAlone)
     account_index::clear();
 }
 
-// --- Wave 3, item 2: a save must never land in the invalid-account sentinel ----------------------
+// --- Refuse writes into the invalid-account sentinel directory -----------------------------------
 //
-// account_character_directory() (and account_record_directory(), its record-in-hand twin) fall back
-// to accounts/__invalid_account__ when an account's storage key will not resolve. Nothing
-// enumerates that directory: the index never sees it, the boot walk never sees it, and the next
-// cleanup sweeps it away. A character file written there is silently lost -- the log reports
-// success, the real file goes stale, and save_char repoints player_table at the doomed path so
-// every later save follows it.
+// When an account's storage key is unresolvable, path helpers fall back to
+// accounts/__invalid_account__, which nothing enumerates. Character, object, and exploit writes
+// must refuse that destination rather than silently losing player saves.
 
 // Breaks the account's storage key on disk without touching anything else: the record still parses
 // and is still found by name, but it discloses no email, so every account_character_* path for it
@@ -5326,9 +5296,7 @@ TEST_F(AccountManagement, RefusesToWriteACharacterFileIntoTheInvalidAccountSenti
         << "writing nothing is better than writing somewhere that will be swept away";
     EXPECT_NE(error_message.find("no resolvable storage key"), std::string::npos) << error_message;
 
-    // The assertion that would still have passed under the bug if this only checked the return
-    // value: the file must not be on disk at all. Reverted, write_account_character_file returns
-    // true and this directory holds aragorn.character.json.
+    // Also verify the sentinel directory itself was never created on disk.
     struct stat sentinel_info { };
     EXPECT_NE(stat(sentinel.c_str(), &sentinel_info), 0)
         << "the invalid-account sentinel directory must never be created";
@@ -5368,7 +5336,7 @@ TEST_F(AccountManagement, IdentifiesTheInvalidAccountSentinelWhereverItAppears)
     EXPECT_FALSE(account::is_invalid_account_storage_directory("./accounts/__invalid_account__x"));
 }
 
-// --- Wave 3, item 4: a refused write must not leak a descriptor or a temp file -------------------
+// --- Refused writes must not leak descriptors or temporary files ---------------------------------
 
 // Counts this process's open descriptors. write_account_file runs on every successful login
 // (clear_account_login_failures), so a per-call leak walks a process that runs for weeks towards
@@ -5408,7 +5376,7 @@ TEST_F(AccountManagement, ARefusedAccountWriteLeaksNoDescriptorAndLeavesNoTempFi
     ASSERT_FALSE(account::write_account_file(root, account_data, &error_message));
     EXPECT_EQ(error_message, "Existing account file could not be read safely.");
 
-    // Reverted, this file is sitting there after every refusal.
+    // Refusing the write must not leave a ".tmp" file behind.
     struct stat temp_info { };
     EXPECT_NE(stat((final_path + ".tmp").c_str(), &temp_info), 0)
         << "a refused write must not leave a temporary file behind";
@@ -5457,16 +5425,13 @@ bool path_exists_for_test(const std::string& path)
 
 // --- Conversion loss guard -----------------------------------------------------------------------
 //
-// A legacy character converts to JSON exactly once and the legacy file is deleted immediately after.
-// If the conversion loses something, the original is already gone. These pin the guard that reads
-// the written file back and refuses before anything is retired.
+// Legacy character conversion deletes the original file once migrated, so it reads back the
+// written JSON first and aborts before retirement if the round-trip fails.
 
 TEST_F(AccountManagement, RefusesAConversionWhoseWrittenFileCannotBeReadBack)
 {
-    // Not a contrived fault: skills are keyed by NAME in the character JSON and the skill table has
-    // duplicate names -- indices 125 and 126 are both "trash" (consts.cpp:587-588). A character with
-    // a value in both serializes to duplicate keys and will not parse back. Before the guard, the
-    // conversion "succeeded", the legacy file was deleted, and the character was left unloadable.
+    // Skills 125 and 126 share the name "trash", so setting both serializes duplicate JSON keys
+    // that fail to parse back; conversion must abort before retiring the legacy file.
     TemporaryDirectory temp_directory;
     ASSERT_EQ(mkdir((temp_directory.path() + "/players").c_str(), 0700), 0);
     ASSERT_EQ(mkdir((temp_directory.path() + "/players/A-E").c_str(), 0700), 0);
@@ -5527,11 +5492,8 @@ TEST_F(AccountManagement, StillConvertsACharacterThatSurvivesTheRoundTrip)
 
 TEST_F(AccountManagement, AFailedConversionNeverLeavesACharacterWithNoCopyAtAll)
 {
-    // The conversion deletes the legacy originals and then retires its own transitional
-    // <name>.migration.json. If that last step fails, the failure path used to delete the
-    // account-native files it had just written -- and the legacy files were already gone, so the
-    // character existed nowhere. Whatever else a failed conversion does, it must never end with no
-    // copy of the character on disk.
+    // If retiring the transitional <name>.migration.json fails after the legacy files have already
+    // been removed, conversion must not delete the newly written account-native files.
     TemporaryDirectory temp_directory;
     const std::string root = temp_directory.path();
     ASSERT_EQ(mkdir((root + "/players").c_str(), 0700), 0);
@@ -5580,11 +5542,8 @@ TEST_F(AccountManagement, AFailedConversionNeverLeavesACharacterWithNoCopyAtAll)
 
 TEST_F(AccountManagement, RefusesRegistrationForAnAddressWhoseIndexedRecordWillNotRead)
 {
-    // The write-time occupancy check reads final_path, which is always the DIRECTORY layout. A legacy
-    // flat record that parsed at boot and became unreadable afterwards is therefore never consulted:
-    // find_account_by_email_internal fails its read, the address reads as free, and a second record
-    // is written at the same email. The next boot sees two records disputing one address and refuses
-    // it permanently -- the real player can no longer log in.
+    // Even if an indexed legacy flat record becomes unreadable after boot, registration must still
+    // treat that indexed email as occupied rather than writing a conflicting directory record.
     TemporaryDirectory temp_directory;
     const std::string root = temp_directory.path();
     std::string error_message;
@@ -5619,13 +5578,10 @@ TEST_F(AccountManagement, RefusesRegistrationForAnAddressWhoseIndexedRecordWillN
         << "an address the index already holds must stay occupied even when its record will not read";
 }
 
-// --- admin_rename_linked_character -------------------------------------------------------------
+// --- admin_rename_linked_character ---------------------------------------------------------------
 //
-// rename_char (db.cpp) predates account storage: it system("rm")s player_table[i].ch_file, which
-// for an account-native character IS the account's <name>.character.json, and never rewrites
-// account.json. The character's save is destroyed while the account keeps listing the old name,
-// leaving a roster row that renders "[ ?? ???]" and cannot be played. These cover the account-layer
-// half of the fix: move the three files and rewrite the account, atomically, or change nothing.
+// Moves a linked character's three account-owned files (character, objects, exploits) and rewrites
+// account.json atomically, or leaves both the files and account unchanged on failure.
 
 namespace {
 
@@ -5730,11 +5686,8 @@ std::string plant_unretirable_legacy_record(const std::string& root, const std::
 
 TEST_F(AccountManagement, RenamingALinkedCharacterStandsWhenRetiringALegacyRecordFails)
 {
-    // The account write commits -- account.json is renamed into place, the cache is flushed and the
-    // index re-derived -- and only then can a retirement std::remove fail. Reported as a failed
-    // rename, the caller undid the file moves, so account.json and the index named the character
-    // "newname" while its files sat at "oldname": the "[ ?? ???]" roster row this function exists
-    // to prevent, handed to the immortal as an error. A stale legacy file left behind is litter.
+    // Once account.json commits in place, a post-commit failure to remove a legacy flat file must
+    // not roll back the already-committed character file moves.
     TemporaryDirectory temp_directory;
     account::AccountData account_data;
     std::string error_message;
@@ -5870,13 +5823,8 @@ TEST_F(AccountManagement, RenamingACharacterTheAccountDoesNotOwnIsRefused)
 
 TEST_F(AccountManagement, RefusesToRenameALinkedCharacterWhoseCharacterFileIsMissing)
 {
-    // The staged-move loop skipped any source that stat()'d ENOENT, uniformly -- including the
-    // character file. That is the one condition meaning the rename cannot be carried out: all three
-    // moves no-op, account.json and character_links are rewritten to the new name, the index is
-    // upserted and player_table[].ch_file is repointed, and rename_char returns success. The account
-    // then lists a character with no file behind it -- the "[ ?? ???]" roster row this function
-    // exists to prevent. validate_account_owned_character_path does not cover it: it string-compares
-    // the stored path against character_json_file_name() and stats nothing.
+    // A missing <name>.character.json must fail the rename rather than skipping the move and
+    // rewriting account.json to a new name with no backing file.
     TemporaryDirectory temp_directory;
     account::AccountData account_data;
     std::string error_message;

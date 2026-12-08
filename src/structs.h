@@ -251,6 +251,7 @@ typedef std::set<struct char_data*> char_set;
 typedef char_set::iterator char_set_iter;
 typedef char_set::const_iterator const_char_set_iter;
 
+// Outcome flags returned by combat damage/flee checks.
 struct combat_result_struct {
     combat_result_struct()
         : wants_to_flee(false)
@@ -259,11 +260,12 @@ struct combat_result_struct {
         : wants_to_flee(wimpy)
         , will_die(dead) {};
 
-    bool wants_to_flee;
-    bool will_die;
+    bool wants_to_flee; // True if the target hit wimpy threshold and wants to flee.
+    bool will_die; // True if the blow is fatal.
 };
 
 namespace game_types {
+// Weapon damage/skill category stored in obj_flags.value[3].
 enum weapon_type {
     WT_UNUSED_1,
     WT_UNUSED_2,
@@ -283,6 +285,8 @@ enum weapon_type {
     WT_COUNT,
 };
 
+// Returns the display name for weapon_type (defined in object_utils.cpp).
+// Bug: indexes weapon_types[type] without bounds-checking type.
 const char* get_weapon_name(weapon_type type);
 } // namespace game_types
 
@@ -345,22 +349,21 @@ inline constexpr int TARGET_IGNORE = 11;
 
 #define GET_TARGET_TEXT(t1) ((t1)->ptr.text->text)
 
+// Discriminated target reference passed to delayed commands and special procedures.
 struct target_data {
-    signed char type;
+    signed char type; // Active union member tag (TARGET_*).
     union {
         struct char_data* ch;
         struct obj_data* obj;
         struct room_data* room;
         struct txt_block* text;
         void* other;
-    } ptr;
-    int ch_num; /* abs_number (up to MAX_CHARACTERS), if the target is a
-                   character, or just some digit data */
-    int choice; /* what kind of target is this   */
-    void cleanup(); /* cleans the target data, releases the text if nec. */
-    /* Names a character as the target: the pointer and its slot together, so
-     * the slot (what special() checks before it runs a program) is never
-     * left at another character's number. */
+    } ptr; // Target pointer selected by type.
+    int ch_num; // Character abs_number when type == TARGET_CHAR, or numeric payload.
+    int choice; // Command-specific target sub-choice.
+    // Clears the target and returns any TARGET_TEXT block to the text pool.
+    void cleanup();
+    // Sets ptr.ch and ch_num together so special() never sees a mismatched character slot.
     void set_character(struct char_data* ch);
     void operator=(target_data t2);
     int operator==(target_data t2);
@@ -374,34 +377,35 @@ struct target_data {
     }
 };
 
+// Linked-list node for inspectable room/object extra descriptions.
 struct extra_descr_data {
-    char* keyword; /* Keyword in look/examine          */
-    char* description; /* What to see                      */
-    struct extra_descr_data* next; /* Next in list                     */
+    char* keyword; // Space-separated lookup keywords for look/examine.
+    char* description; // Description text displayed on match.
+    struct extra_descr_data* next; // Next extra description in list.
 };
 
 inline constexpr int MAX_OBJ_AFFECT = 2; /* Used in OBJ_FILE_ELEM *DO*NOT*CHANGE* */
 inline constexpr int OBJ_NOTIMER = -700; /*changed*/
 
+// Pending delayed action state embedded in char_data::delay.
 struct waiting_type {
-    int wait_value; /* number of ticks left to wait */
-    int cmd; /* command to be performed after delay -
-                                 0  = none,
-                                 -1 = call special for NPC, none for PC */
-    int subcmd; /* subcmd it is, probably as a chain flag
-                                 for specials for NPCs */
-    int priority; /* priority it is. 0 is the lowest */
+    int wait_value; // Pulses remaining before execution (-1 until cleared externally).
+    int cmd; // Command to execute after delay (0 = none, -1 = NPC special proc).
+    int subcmd; // Subcommand or NPC special chain flag.
+    int priority; // Delay priority (0 is lowest).
 
-    int flg; /* also for whatever needed, flags mostly */
-    struct target_data targ1;
-    struct target_data targ2;
-    struct char_data* next;
+    int flg; // Command-specific flags.
+    struct target_data targ1; // Primary delayed-command target.
+    struct target_data targ2; // Secondary delayed-command target.
+    struct char_data* next; // Next character in global waiting_list.
 };
 
 inline constexpr int WEAPON_POISON_DUR = 60;
 
+// Core attributes, type-specific value[] slots, flags, and poison/skin metadata for an object.
 struct obj_flag_data {
 public:
+    // Weapon/armor accessors over value[], level, weight (minimum 1), and material.
     int get_ob_coef() const { return value[0]; }
     int get_parry_coef() const { return value[1]; }
     int get_bulk() const { return value[2]; }
@@ -419,39 +423,37 @@ public:
     // Returns true if the object can be equipped.
     bool is_wearable() const;
 
-    // Poison information
+    // Weapon poison accessors.
     bool is_weapon_poisoned() const { return poisoned; }
     int get_poison_duration() const { return poisondata[0]; }
     int get_poison_strength() const { return poisondata[1]; }
     int get_poison_multipler() const { return poisondata[2]; }
 
 public:
-    int value[5]; /* Values of the item (see list) */ /*changed*/
-    byte type_flag; /* Type of item                     */
-    int wear_flags; /* Where you can wear it            */
-    int extra_flags; /* If it hums,glows etc             */
-    int weight; /* Weigt what else                  */
-    int cost; /* Value when sold (gp.)            */
-    sh_int cost_per_day; /* Cost to keep pr. real day        */
-    int timer; /* Timer for object                 */
-    long bitvector; /* To set chars bits                */
-    ubyte level; /* level of an item (not to correspond to character's*/
-    ubyte rarity; /* rarity of an item */
-    signed char material; /* what is it made of               */
-    sh_int butcher_item; /* virtual item to butcher, 0 for none, -1 for butchered */
-    int prog_number; /* for special objects... */
-    int script_number; /* identifies the script which is triggered under certain conditions */
-    /* Prototype: 0 = never versioned, > 0 = on, < 0 = off (keeps the last number for the next
-     * bump). Saved copy: the version it was made or last refreshed from. See
-     * Crash_refresh_object. */
+    int value[5]; // Type-specific item values.
+    byte type_flag; // Item type (ITEM_*).
+    int wear_flags; // Bitmask of allowed wear slots (ITEM_TAKE / ITEM_WEAR_*).
+    int extra_flags; // Bitmask of item properties (ITEM_GLOW, ITEM_MAGIC, etc.).
+    int weight; // Item weight (raw; get_weight() clamps to >= 1).
+    int cost; // Base sale value in copper.
+    sh_int cost_per_day; // Rent cost per real day.
+    int timer; // Decay countdown ticks (-1 = no decay).
+    long bitvector; // Affect bits (AFF_*) granted while worn.
+    ubyte level; // Item level.
+    ubyte rarity; // Item rarity tier.
+    signed char material; // Material index (1 cloth, 2 leather, 3 chain, 4 metal, etc.).
+    sh_int butcher_item; // Object vnum yielded on butcher (0 = none, -1 = already butchered).
+    int prog_number; // Special procedure/program number.
+    int script_number; // Triggered script vnum (0 = none).
+    // Prototype: 0 = never versioned, > 0 = active, < 0 = disabled (keeps last number).
+    // Saved copy: version it was created or last refreshed from (see Crash_refresh_object).
     int version;
-    /* Skin: a prototype with its own text whose stats come from this base prototype's
-     * vnum (0 = not a skin). skin_own is a bitmask of SKIN_OWN_* (object_skins.h). */
+    // Skin base prototype vnum (0 = not a skin); skin_own holds SKIN_OWN_* bits (object_skins.h).
     int skin_base;
     ubyte skin_own;
-    struct info_script* script_info; /* Pointer to char_script (protos.h) 0 if no script */
-    bool poisoned;
-    int poisondata[5];
+    struct info_script* script_info; // Active script runtime state (protos.h), or null.
+    bool poisoned; // True if weapon is coated with poison.
+    int poisondata[5]; // Poison parameters: [0] duration, [1] strength, [2] multiplier.
 };
 
 /* Wraps the object_flag_data and exposes values that are used for weapons. */
@@ -500,9 +502,10 @@ inline constexpr int ENCHANT_ALIGN_EVIL = 2; /* ITEM_ANTI_GOOD */
 
 class object_text;
 
-/* ======================== Structure for object ========================= */
+// Live item instance or prototype in the world.
 struct obj_data {
 public:
+    // Convenience forwarders to obj_flags accessors and carried_by.
     int get_ob_coef() const { return obj_flags.get_ob_coef(); }
     int get_parry_coef() const { return obj_flags.get_parry_coef(); }
     int get_bulk() const { return obj_flags.get_bulk(); }
@@ -557,8 +560,8 @@ public:
     struct extra_descr_data* ex_description; /* extra descriptions     */
     struct char_data* carried_by; /* Carried by :NULL in room/conta   */
 
-    int owner;
-    struct obj_data* in_obj; /* In what object NULL when none    */
+    int owner; // Player idnum owning this object (0 if unowned).
+    struct obj_data* in_obj; // Enclosing container, or NULL if not inside an object.
     struct obj_data* contains; /* Contains objects                 */
 
     struct obj_data* next_content; /* For 'contains' lists             */
@@ -643,6 +646,7 @@ inline constexpr int SECT_CRACK = 10;
 inline constexpr int SECT_DENSE_FOREST = 11;
 inline constexpr int SECT_SWAMP = 12;
 
+// One directional exit from a room.
 struct room_direction_data {
     char* general_description; /* When look DIR.                  */
 
@@ -663,11 +667,11 @@ const int NUM_OF_BLOOD_TRAILS = 3;
 inline constexpr int NUM_OF_TRACKS = 10;
 struct room_data;
 
+// Movement track entry stored in room_data::room_track[].
 struct room_track_data {
-    sh_int char_number; // race number for players, virt_number for mobs
-    byte data; // data/8 = time of the track, data & 8 = direction
-    sh_int condition; // Effective condition of the tracks in hours
-    // Weather makes tracks age faster/slower etc
+    sh_int char_number; // Negative PC race ID or positive mob prototype rnum (0 = empty).
+    byte data; // Encoded hour (data / 8) and direction (data & 7).
+    sh_int condition; // Effective age/wear of the track in hours.
 
     room_track_data()
     {
@@ -677,10 +681,11 @@ struct room_track_data {
     }
 };
 
+// Blood trail entry stored in room_data::bleed_track[] (same encoding as room_track_data).
 struct room_bleed_data {
-    sh_int char_number;
-    byte data;
-    sh_int condition;
+    sh_int char_number; // Negative PC race ID or positive mob prototype rnum (0 = empty).
+    byte data; // Encoded hour (data / 8) and direction (data & 7).
+    sh_int condition; // Effective age/wear of the blood trail in hours.
 
     room_bleed_data()
     {
@@ -690,54 +695,61 @@ struct room_bleed_data {
     }
 };
 
+// Dynamically allocated chunk of EXTENSION_SIZE rooms appended beyond room_data::BASE_WORLD.
 struct room_data_extension {
-    room_data* extension_world;
+    room_data* extension_world; // Array of EXTENSION_SIZE rooms in this chunk.
     //  int extension_length;  use EXTENSION_SIZE instead
-    room_data_extension* extension_next;
+    room_data_extension* extension_next; // Next extension chunk, or null.
 
     room_data_extension();
     ~room_data_extension();
 };
 
+// World room node; the global `world` object also provides operator[] indexing into BASE_WORLD
+// and dynamically added room_data_extension chunks.
 struct room_data {
-    static room_data* BASE_WORLD;
-    static int BASE_LENGTH;
-    static int TOTAL_LENGTH;
-    static room_data_extension* BASE_EXTENSION;
+    static room_data* BASE_WORLD; // Contiguous boot-loaded room array.
+    static int BASE_LENGTH; // Capacity of BASE_WORLD.
+    static int TOTAL_LENGTH; // Total allocated room slots including extensions.
+    static room_data_extension* BASE_EXTENSION; // Head of dynamic room extension list.
 
-    int number; /* Rooms number                       */
-    int zone; /* Room zone (for resetting)          */
-    byte level;
-    int sector_type; /* sector type (move/hide)*/ /*changed*/
-    char* name; /* Rooms name 'You are ...'           */
-    char* description; /* Shown when entered                 */
-    struct extra_descr_data* ex_description; /* for examine/look       */
-    struct room_direction_data* dir_option[NUM_OF_DIRS]; /* Directions */
-    struct room_track_data room_track[NUM_OF_TRACKS]; /* track info.. */
-    long room_flags; /* DEATH,DARK ... etc                 */
-    int alignment; /*changed*/
-    byte light; /* Number of lightsources in room     */
+    int number; // Room virtual number (vnum).
+    int zone; // Index into zone_table owning this room.
+    byte level; // Room level metadata.
+    int sector_type; // Terrain sector (SECT_*).
+    char* name; // Short room title.
+    char* description; // Full room description shown on look/entry.
+    struct extra_descr_data* ex_description; // Inspectable extra descriptions.
+    struct room_direction_data* dir_option[NUM_OF_DIRS]; // Exits by direction (null if none).
+    struct room_track_data room_track[NUM_OF_TRACKS]; // Recent movement tracks.
+    long room_flags; // Bitmask of room flags (DARK, DEATH, INDOORS, etc.).
+    int alignment; // Room alignment metadata.
+    byte light; // Count of active light sources in this room.
 
-    byte bfs_dir;
-    room_data* bfs_next; /*instead ot bfs_queue structure, for hunting*/
+    byte bfs_dir; // First step direction recorded during graph.cpp BFS.
+    room_data* bfs_next; // Intrusive queue link for graph.cpp BFS.
 
+    // Optional room special procedure (see SPECIAL in interpre.h).
     int (*funct)(struct char_data*, struct char_data*, int, char*, int, waiting_type*);
-    /* special procedure, check SPECIAL in interpre.h      */
-    struct obj_data* contents; /* List of items in room              */
-    struct char_data* people; /* List of NPC / PC in room           */
+    struct obj_data* contents; // Linked list of objects on the room floor.
+    struct char_data* people; // Linked list of characters in this room.
 
-    struct affected_type* affected; /* room affects */
+    struct affected_type* affected; // Active room affects.
 
-    struct room_bleed_data bleed_track[NUM_OF_BLOOD_TRAILS];
+    struct room_bleed_data bleed_track[NUM_OF_BLOOD_TRAILS]; // Recent blood trails.
 
     room_data();
 
+    // Returns the room at real index i (across BASE_WORLD or extension chunks).
     room_data& operator[](int i);
 
-    int create_room(int zone); /* active constructor, returns real number  -
-                                                           use this one to add rooms */
-    void create_bulk(int amount); /* initial world constructor, the first alloc*/
-    void delete_room(); /* active destructor - use it when removing rooms */
+    // Allocates and initializes a new room in zone, returning its real index.
+    int create_room(int zone);
+    // Allocates BASE_WORLD for amount rooms at server boot.
+    void create_bulk(int amount);
+    // Tears down this room's owned strings/exits/affects.
+    void delete_room();
+    // Creates an exit in direction dir to real room index room (and reverse link if connect != 0).
     void create_exit(int dir, int room, char connect = 1);
 };
 
@@ -872,6 +884,7 @@ inline constexpr int LANG_HUMAN = 122;
 inline constexpr int LANG_ORC = 123;
 
 namespace game_types {
+// Player class specialization IDs stored in char_prof_data::specialization (mirroring PLRSPEC_*).
 enum player_specs {
     PS_None,
     PS_Fire,
@@ -1072,22 +1085,19 @@ inline constexpr int PRF_INV_SORT2 = (1 << 29);
 inline constexpr int PRF_ADVANCED_VIEW = (1 << 30);
 inline constexpr int PRF_ADVANCED_PROMPT = (1 << 31);
 
-/* Player Preferred Config (PPC): the settings that describe how a player wants to see
-   and hear the game, rather than anything about a character. These live on the account
-   and are shared by every character on it; see
-   docs/superpowers/specs/2026-09-05-account-level-player-preferred-config-design.md.
-   This mask is the single definition of PPC membership -- every apply, read and compare
-   against the account is masked with it, so no other preference bit is ever touched. */
+// Player Preferred Config (PPC): account-shared display/output preference bits.
+// Single mask used for every read, write, and comparison against account PPC.
 inline constexpr int PPC_PRF_MASK = (PRF_PROMPT | PRF_ADVANCED_PROMPT | PRF_ADVANCED_VIEW
     | PRF_BRIEF | PRF_COMPACT | PRF_SPAM | PRF_WRAP | PRF_ECHO | PRF_MSDP | PRF_MSDP_STANDARD
     | PRF_LATIN1 | PRF_SPINNER | PRF_INV_SORT1 | PRF_INV_SORT2 | PRF_COLOR | PRF_LEGACY_EXITS);
 
+// Node in an NPC's remembered-attacker list (char_special_data::memory).
 struct memory_rec {
-    struct char_data* enemy;
-    int enemy_number;
-    long id;
-    struct memory_rec* next;
-    struct memory_rec* next_on_mob;
+    struct char_data* enemy; // Remembered attacker pointer (may be null if offline).
+    int enemy_number; // Attacker's abs_number for liveness validation.
+    long id; // Attacker's player idnum.
+    struct memory_rec* next; // Next record in the memory pool or list.
+    struct memory_rec* next_on_mob; // Next record on this mob's memory list.
 };
 
 /* This structure is purely intended to be an easy way to transfer */
@@ -1104,6 +1114,7 @@ struct time_data {
     int played; /* This is the total accumulated time played in secs */
 };
 
+// Core character identity, descriptions, race/sex/level, and body metadata.
 struct char_player_data {
     char* name; /* PC / NPC s name (kill ...  )		*/
     char* short_descr; /* for 'actions'                        	*/
@@ -1127,30 +1138,26 @@ struct char_player_data {
     int ranking; /* PC / NPC s ranking in fame war */
 };
 
-/* Used in CHAR_FILE_U;
- * Changes may require serialization updates in loading code if we want to persist new data
- */
+// Core ability scores and HP/mana/move pools (serialized in char_file_u).
 struct char_ability_data {
-    signed char str;
-    signed char lea;
-    signed char intel;
-    signed char wil;
-    signed char dex;
-    signed char con;
+    signed char str; // Strength.
+    signed char lea; // Learning.
+    signed char intel; // Intelligence.
+    signed char wil; // Willpower.
+    signed char dex; // Dexterity.
+    signed char con; // Constitution.
     //   ubyte spare1;      /* spare one, if we want to add one */
     //   ubyte spare2;      /* spare one, if we want to add one */
     //   ubyte spare3;      /* spare one, if we want to add one */
     //   ubyte spare4;      /* spare one, if we want to add one */
     /* in case of pwipe, we want some more spares here... */
     //   sh_int spirit;
-    int hit;
-    sh_int mana;
-    sh_int move;
+    int hit; // Hit points (max in abilities, current in tmpabilities, base in constabilities).
+    sh_int mana; // Mana points.
+    sh_int move; // Movement points.
 };
 
-/* Used in CHAR_FILE_U;
- * Changes may require serialization updates in loading code if we want to persist new data
- */
+// Combat stats, currency, experience, regen bonuses, and spell stats (serialized in char_file_u).
 struct char_point_data {
 
     ubyte bodypart_hit[MAX_BODYPARTS]; /* hit points of individual body parts */
@@ -1169,10 +1176,14 @@ struct char_point_data {
     sh_int encumb; /* how encumbered a player is, affects casting and
                           dex skills */
     sh_int willpower; /* strength in mental fights */
-    sh_int spell_pen;
-    sh_int spell_power;
+    sh_int spell_pen; // Spell penetration bonus.
+    sh_int spell_power; // Spell power bonus.
+    // Returns spell_power.
     sh_int get_spell_power() const { return spell_power; };
+    // Updates spell_power.
+    // Bug: adds bonus (spell_power += bonus) instead of assigning spell_power = bonus.
     void set_spell_power(sh_int bonus) { spell_power += bonus; };
+    // Returns spell_pen.
     sh_int get_spell_pen() const { return spell_pen; };
 };
 
@@ -1266,11 +1277,11 @@ struct char_special_data {
 
     int butcher_item; /* virtual item to load when buther corpse, 0 if none*/
 
-    int was_ambushed;
-    int attacked_level; /* the highest level of the attackers, NPC only */
-    byte hide_value; /* how good you are hidden, if at all */
+    int was_ambushed; // Remaining ambush-recovery penalty counter.
+    int attacked_level; // Highest level of attackers (NPC only).
+    byte hide_value; // Current hide strength (0 if not hidden).
 
-    int mental_delay;
+    int mental_delay; // Remaining mental-combat delay ticks.
     int trap_number; /* used to determine #s in trap */
     char* recite_lines; /* A reciter's own copy of what it has left to read */
     ubyte shooting; /* shooting speed for archery spec*/
@@ -1281,9 +1292,7 @@ struct char_special_data {
 inline constexpr int HIDING_WELL = 0x01;
 inline constexpr int HIDING_SNUCK_IN = 0x04;
 
-/* Used in CHAR_FILE_U;
- * Changes may require serialization updates in loading code if we want to persist new data
- */
+// Persistent character flags, conditions, and progression fields (serialized in char_file_u).
 struct char_special2_data {
     long idnum; /* player's idnum			*/
     int load_room; /* Which room to place char in		*/
@@ -1302,24 +1311,24 @@ struct char_special2_data {
     int perception; /* perception changes between 0 and 100 */
     int conditions[3]; /* Drunk full etc.			*/
 
-    int mini_level;
-    int max_mini_level;
-    int morale; /* flag to account for good/evil zones, and such */
-    int owner;
+    int mini_level; // Current sub-level progress (100 per level).
+    int max_mini_level; // Highest mini_level ever reached (gates HP gains).
+    int morale; // Zone/character morale value.
+    int owner; // Owner player idnum (if applicable).
 
-    ubyte rerolls; /* Number of rerolls that has happened */
-    int leg_encumb; /* how encumbered is char for movement/dodging? */
-    int rp_flag; /* Special flag for PC, racial behaviour for - */
-    /* NPC (bitvector) */
-    int retiredon; /* time of retirement */
-    int hide_flags; /* flag set for hide info */
-    long will_teach;
-    int tactics;
-    int shooting;
-    int casting;
-    int two_handed;
+    ubyte rerolls; // Number of stat rerolls used.
+    int leg_encumb; // Leg encumbrance affecting movement and dodge.
+    int rp_flag; // PC roleplay flag or NPC racial-behavior bitvector.
+    int retiredon; // Unix timestamp of retirement (0 if not retired).
+    int hide_flags; // Bitmask of HIDING_* flags.
+    long will_teach; // Bitvector of races an NPC guildmaster will teach.
+    int tactics; // Saved combat tactics stance.
+    int shooting; // Saved archery shooting speed.
+    int casting; // Saved spell casting speed.
+    int two_handed; // Saved two-handed wield flag.
 };
 
+// Origin category for an affection_source record.
 enum source_type {
     SOURCE_PLAYER,
     SOURCE_MOB,
@@ -1329,82 +1338,86 @@ enum source_type {
     SOURCE_INVALID,
 };
 
+// Identifies the entity that applied an affect.
 struct affection_source {
-    source_type type;
-    int source_id;
-    void* source;
+    source_type type; // Kind of source entity.
+    int source_id; // Source entity ID/vnum.
+    void* source; // Raw pointer to the source entity.
 };
 
-/* Used in CHAR_FILE_U Change with the utmost care */
+// Active spell/skill affect node on a character or room (serialized in char_file_u).
 struct affected_type {
-    sh_int type; /* The type of spell that caused this      */
+    sh_int type; // Skill/spell ID (or ROOMAFF_* for room affects).
 
-    int duration; /* For how long its effects will last      */
-    char time_phase; /* when exactly in the tick it was cast  */
-    /*  is set in affect_to_char, room */
+    int duration; // Remaining duration ticks (negative = permanent; see affect_is_permanent).
+    char time_phase; // Fast-update phase when cast (set in affect_to_char / affect_to_room).
 
-    sh_int modifier; /* This is added to apropriate ability     */
-    sh_int location; /* Tells which ability to change(APPLY_XXX)*/
-    long bitvector; /* Tells which bits to set (AFF_XXX)       */
-    sh_int counter;
-    int effect_modifier = 0; /* percentage magnitude for resistances; 0 = none */
+    sh_int modifier; // Numeric modifier for location.
+    sh_int location; // Stat/apply target (APPLY_*) or spell ID for ROOMAFF_SPELL.
+    long bitvector; // Affect bits (AFF_*) or room flags to set.
+    sh_int counter; // Auxiliary counter (e.g. maul stacks or fame-war profession coeff).
+    int effect_modifier = 0; // Percentage magnitude for resistances (0 = none).
 
-    struct affected_type* next;
+    struct affected_type* next; // Next affect in the linked list.
 };
 
-/* True for an affect the tick loop will never expire. affect_update (limits.cpp) only ever
-   decrements a duration >= 1, and treats anything negative as "leave alone", so every negative
-   duration - not just the -1 the item paths write - is permanent in practice. Used by
-   char_to_store/store_to_char, which deliberately do not persist permanent affects: on a player
-   they are all item-granted and equip_char re-applies them from the item on every login. */
+// Returns true if duration is negative (never expired by affect_update; skipped on player save
+// because permanent player affects are re-applied from worn items on login).
 inline bool affect_is_permanent(int duration)
 {
     return duration < 0;
 }
 
+// Linked-list node for a leader's followers (char_data::followers).
 struct follow_type {
-    int fol_number; /* abs_number of the follower, for safety */
-    struct char_data* follower;
-    struct follow_type* next;
+    int fol_number; // Follower's abs_number for liveness checks.
+    struct char_data* follower; // Following character.
+    struct follow_type* next; // Next follower in list.
 };
 
+// Mount and rider linkage embedded in char_data::mount_data.
 struct mount_data_type {
-    struct char_data* mount;
-    int mount_number;
+    struct char_data* mount; // Mount being ridden (null if not riding).
+    int mount_number; // Mount's abs_number for liveness checks.
 
-    struct char_data* rider;
-    int rider_number;
+    struct char_data* rider; // Head of rider list riding this character (null if unmounted).
+    int rider_number; // Head rider's abs_number.
 
-    struct char_data* next_rider;
-    int next_rider_number;
+    struct char_data* next_rider; // Next rider sharing the same mount.
+    int next_rider_number; // Next rider's abs_number.
 };
 
 inline constexpr int MAX_ALIAS_KEYWORD_LENGTH = 19;
 
+// Linked-list node for a player's command aliases (char_special_data::alias).
 struct alias_list {
-    char keyword[MAX_ALIAS_KEYWORD_LENGTH + 1];
-    char* command;
-    struct alias_list* next;
+    char keyword[MAX_ALIAS_KEYWORD_LENGTH + 1]; // Alias trigger keyword.
+    char* command; // Expansion command string.
+    struct alias_list* next; // Next alias in list.
 };
 
+// Player profession levels, coefficients, specialization, and color preferences (serialized).
 struct char_prof_data {
-    int prof_coof[MAX_PROFS + 1]; /* 100 would mean 100% in that class */
-    int prof_level[MAX_PROFS + 1];
-    long prof_exp[MAX_PROFS + 1];
-    int specializations[5];
+    int prof_coof[MAX_PROFS + 1]; // Raw profession points (100 = 100%; square_root[0..170] index).
+    int prof_level[MAX_PROFS + 1]; // Current level in each profession.
+    long prof_exp[MAX_PROFS + 1]; // Accumulated profession experience.
+    int specializations[5]; // Legacy specialization slots.
 
-    long color_mask;
-    char colors[16];
-    color_slot_data color_settings[MAX_COLOR_FIELDS];
-    int specialization;
+    long color_mask; // Bitmask of enabled color categories.
+    char colors[16]; // Legacy per-category ANSI color codes.
+    color_slot_data color_settings[MAX_COLOR_FIELDS]; // Active per-category color settings.
+    int specialization; // Active player_specs / PLRSPEC_* ID.
 };
 
+// Base interface for per-specialization runtime state owned by specialization_data.
 struct specialization_info {
     virtual ~specialization_info() { }
 
+    // Formats a player-facing summary of this specialization's effects and state.
     virtual std::string to_string(char_data& character) const = 0;
 };
 
+// Shared runtime state for mage specializations that support expose-elements targeting.
 struct elemental_spec_data : public specialization_info {
     elemental_spec_data()
         : exposed_target(NULL)
@@ -1412,6 +1425,7 @@ struct elemental_spec_data : public specialization_info {
     {
     }
 
+    // Clears any active expose-elements target and spell mark.
     void reset()
     {
         exposed_target = NULL;
@@ -1419,19 +1433,20 @@ struct elemental_spec_data : public specialization_info {
         exposed_target_freed = false;
     }
 
-    /* Target (if any) that the character has 'exposed' to their element. */
+    // Target (if any) currently exposed to spell_id.
     char_data* exposed_target;
-    int spell_id;
-    /* True once the exposed target has been freed: the mark is then already cleared, and the next
-     * clean_expose_elements() sweep tells the mage, as it does when a target leaves the room. */
+    int spell_id; // Skill/spell ID the target is exposed to (0 if none).
+    // True once the exposed target has been freed; cleared and reported by clean_expose_elements().
     bool exposed_target_freed = false;
 
     virtual std::string to_string(char_data& character) const;
 
 protected:
+    // Appends the currently exposed target/spell line to message_writer if exposed_target != null.
     void report_exposed_data(std::ostringstream& message_writer) const;
 };
 
+// Runtime state and cast statistics for Cold mage specialization.
 struct cold_spec_data : public elemental_spec_data {
 public:
     cold_spec_data()
@@ -1447,17 +1462,24 @@ public:
     {
     }
 
+    // Records a landed chill ray hit and its damage.
     void on_chill_ray_success(int damage);
+    // Records a saved/failed chill ray cast and its damage.
     void on_chill_ray_fail(int damage);
 
+    // Records a landed cone of cold hit and its damage.
     void on_cone_of_cold_success(int damage);
+    // Records a saved/failed cone of cold cast and its damage.
     void on_cone_of_cold_failed(int damage);
 
+    // Accumulates energy sapped by chill effects.
     void on_chill_applied(int chill_amount);
 
     int get_chill_ray_count() const { return total_chill_ray_count; }
     int get_successful_chills() const { return successful_chill_ray_count; }
     int get_saved_chills() const { return failed_chill_ray_count; }
+    // Returns successful_chill_ray_count / total_chill_ray_count.
+    // Bug: divides by total_chill_ray_count without checking for zero.
     double get_chill_success_percentage() const
     {
         return double(successful_chill_ray_count) / double(total_chill_ray_count);
@@ -1466,6 +1488,8 @@ public:
     int get_cone_count() const { return total_cone_of_cold_count; }
     int get_successful_cones() const { return successful_cone_of_cold_count; }
     int get_saved_cones() const { return failed_cone_of_cold_count; }
+    // Returns successful_cone_of_cold_count / total_cone_of_cold_count.
+    // Bug: divides by total_cone_of_cold_count without checking for zero.
     double get_cone_success_percentage() const
     {
         return double(successful_cone_of_cold_count) / double(total_cone_of_cold_count);
@@ -1504,22 +1528,27 @@ private:
     long total_energy_sapped;
 };
 
+// Runtime state for Fire mage specialization.
 struct fire_spec_data : public elemental_spec_data {
     virtual std::string to_string(char_data& character) const;
 };
 
+// Runtime state for Lightning mage specialization.
 struct lightning_spec_data : public elemental_spec_data {
     virtual std::string to_string(char_data& character) const;
 };
 
+// Runtime state for Darkness mage specialization.
 struct darkness_spec_data : public elemental_spec_data {
     virtual std::string to_string(char_data& character) const;
 };
 
+// Runtime state for Arcane mage specialization.
 struct arcane_spec_data : public elemental_spec_data {
     virtual std::string to_string(char_data& character) const;
 };
 
+// Runtime state for Defender warrior specialization (block cooldown and absorbed damage).
 struct defender_data : public specialization_info {
     defender_data()
         : last_block_time(0)
@@ -1527,13 +1556,13 @@ struct defender_data : public specialization_info {
         , is_blocking(false)
         , blocked_damage(0) {};
 
-    /* The last time the player used the "block" command. */
+    // Last timestamp the player used the "block" command.
     time_t last_block_time;
 
-    /* Time the player can use the "block" command again. */
+    // Earliest timestamp "block" may be used again.
     time_t next_block_available;
 
-    /* True if the player is currently "blocking". */
+    // True while actively blocking.
     bool is_blocking;
 
     void add_blocked_damage(int damage) { blocked_damage += damage; }
@@ -1542,27 +1571,28 @@ struct defender_data : public specialization_info {
     virtual std::string to_string(char_data& character) const;
 
 private:
-    /* Total damage blocked by defender spec this session. */
+    // Total damage blocked this session.
     unsigned int blocked_damage;
 };
 
-/* Battle mages expose a target as the elemental specialisations do, with dark bolt or firebolt. */
+// Runtime state for Battle Mage specialization (exposes targets via dark bolt or firebolt).
 struct battle_mage_spec_data : public elemental_spec_data {
     virtual std::string to_string(char_data& character) const;
 };
 
+// Runtime state for Wild Fighting warrior specialization (frenzy and rush damage).
 struct wild_fighting_data : public specialization_info {
     wild_fighting_data()
         : is_frenzying(false)
         , rush_forward_damage(0) {};
 
-    /* True if the character is currently in a frenzy. */
+    // True while in frenzy.
     bool is_frenzying;
 
-    /* Gets the energy regeneration multiplier for the character. */
+    // Returns the energy regeneration multiplier for current_hp / max_hp.
     double get_eneregy_regen_multiplier(int current_hp, int max_hp);
 
-    /* Gets the damage multiplier for the character. */
+    // Returns the damage multiplier for current_hp / max_hp.
     double get_damage_multiplier(int current_hp, int max_hp);
 
     void add_rush_damage(int damage) { rush_forward_damage += damage; }
@@ -1571,21 +1601,23 @@ struct wild_fighting_data : public specialization_info {
     virtual std::string to_string(char_data& character) const;
 
 private:
-    /* Total extra damage added by rushing forward wildly. */
+    // Total extra damage dealt via wild rush.
     unsigned int rush_forward_damage;
 };
 
+// Runtime state for Light Fighting warrior specialization (off-hand weapon and proc count).
 struct light_fighting_data : public specialization_info {
+    // Bug: leaves off_hand_weapon, off_hand_energy, and off_hand_energy_regen uninitialized.
     light_fighting_data()
         : light_fighting_extra_hits(0) {};
 
-    /* Weapon that is currently being used in the off-hand. */
+    // Weapon currently used in the off-hand.
     obj_data* off_hand_weapon;
 
-    /* Current energy of the off-hand.  */
+    // Current attack energy of the off-hand.
     sh_int off_hand_energy;
 
-    /* Rate at which energy for hitting is regenerated for the off-hand. */
+    // Energy regeneration rate for the off-hand.
     sh_int off_hand_energy_regen;
 
     void add_light_fighting_proc() { ++light_fighting_extra_hits; }
@@ -1594,10 +1626,11 @@ struct light_fighting_data : public specialization_info {
     virtual std::string to_string(char_data& character) const;
 
 private:
-    /* Total extra damage added by light fighting. */
+    // Total extra hits triggered by light fighting.
     unsigned int light_fighting_extra_hits;
 };
 
+// Runtime state for Heavy Fighting warrior specialization.
 struct heavy_fighting_data : public specialization_info {
     heavy_fighting_data()
         : heavy_fighting_damage(0) {};
@@ -1608,11 +1641,11 @@ struct heavy_fighting_data : public specialization_info {
     virtual std::string to_string(char_data& character) const;
 
 private:
-    /* Total extra damage added by heavy fighting. */
+    // Total extra damage added by heavy fighting.
     unsigned int heavy_fighting_damage;
 };
 
-/* ========== Structure for storing specialization information ============= */
+// Owning wrapper for a character's active specialization_info instance.
 struct specialization_data {
     specialization_data()
         : current_spec_info(NULL)
@@ -1620,12 +1653,15 @@ struct specialization_data {
 
     ~specialization_data() { reset(); }
 
+    // Deletes current_spec_info and resets current_spec to PS_None.
     void reset();
 
+    // Rebuilds current_spec_info to match utils::get_specialization(character).
     void set(char_data& character);
 
-    specialization_info* current_spec_info;
+    specialization_info* current_spec_info; // Owned runtime state for current_spec, or NULL.
 
+    // Returns true if current_spec is one of the elemental or battle-mage specializations.
     bool is_mage_spec() const
     {
         if (current_spec == game_types::PS_None)
@@ -1634,7 +1670,7 @@ struct specialization_data {
         return current_spec == game_types::PS_Darkness || current_spec == game_types::PS_Arcane || current_spec == game_types::PS_Fire || current_spec == game_types::PS_Cold || current_spec == game_types::PS_Lightning || current_spec == game_types::PS_BattleMage;
     }
 
-    /* The expose-elements data of a mage specialisation, or NULL for any other specialisation. */
+    // Returns current_spec_info as elemental_spec_data* for mage specs, or NULL otherwise.
     elemental_spec_data* get_mage_spec() const
     {
         if (is_mage_spec()) {
@@ -1644,20 +1680,22 @@ struct specialization_data {
         return NULL;
     }
 
+    // Returns the active player_specs enum value.
     game_types::player_specs get_current_spec() const { return current_spec; }
+    // Formats a player-facing description of the active specialization.
     std::string to_string(char_data& character) const;
 
 private:
     game_types::player_specs current_spec;
 };
 
-/* ========== Structure used for storing skill data ============= */
+// Skill practice and computed knowledge arrays for a player character.
 struct player_skill_data {
-    byte skills[MAX_SKILLS];
-    byte knowledge[MAX_SKILLS];
+    byte skills[MAX_SKILLS]; // Practice sessions spent per skill.
+    byte knowledge[MAX_SKILLS]; // Effective skill knowledge computed from skills[] at logon.
 };
 
-/* ========== Structures used for tracking player damage ============= */
+// Accumulates hit count, total damage, and peak single-hit damage for one damage bucket.
 class damage_details {
 public:
     damage_details()
@@ -1669,6 +1707,7 @@ public:
 
     virtual ~damage_details() { }
 
+    // Records one damage instance of amount damage.
     void add_damage(int damage)
     {
         total_damage += damage;
@@ -1676,6 +1715,8 @@ public:
         largest_damage = std::max(largest_damage, damage);
     }
 
+    // Returns total_damage / instance_count.
+    // Bug: divides by instance_count without checking for zero.
     float get_average_damage() const
     {
         return static_cast<float>(total_damage) / static_cast<float>(instance_count);
@@ -1685,6 +1726,7 @@ public:
     int get_instance_count() const { return instance_count; }
     int get_largest_damage() const { return largest_damage; }
 
+    // Zeroes all accumulated damage counters.
     virtual void reset()
     {
         total_damage = 0;
@@ -1698,20 +1740,25 @@ private:
     int largest_damage;
 };
 
+// Per-character damage meter tracking damage_details keyed by skill/attack ID and combat time.
 class player_damage_details {
 public:
     player_damage_details()
         : damage_map()
         , elapsed_combat_seconds(0) {};
 
+    // Records damage dealt under skill_id.
     void add_damage(int skill_id, int damage) { damage_map[skill_id].add_damage(damage); }
+    // Adds delta seconds to elapsed_combat_seconds.
     void tick(float delta) { elapsed_combat_seconds += delta; }
+    // Clears all recorded damage entries and resets elapsed_combat_seconds to 0.
     void reset()
     {
         damage_map.clear();
         elapsed_combat_seconds = 0;
     }
 
+    // Formats a per-ability damage breakdown report for character.
     std::string get_damage_report(const char_data* character) const;
 
 private:
@@ -1719,6 +1766,7 @@ private:
     float elapsed_combat_seconds;
 };
 
+// Extends damage_details with elapsed combat duration for DPS reporting.
 class timed_damage_details : public damage_details {
 public:
     timed_damage_details()
@@ -1729,10 +1777,12 @@ public:
     virtual ~timed_damage_details() { }
 
     float get_combat_time() const { return elapsed_combat_seconds; }
+    // Returns total damage divided by max(elapsed_combat_seconds, 0.5f).
     float get_dps() const
     {
         return static_cast<float>(get_total_damage()) / std::max(elapsed_combat_seconds, 0.5f);
     }
+    // Adds delta seconds to elapsed_combat_seconds.
     void tick(float delta) { elapsed_combat_seconds += delta; }
 
     virtual void reset()
@@ -1745,32 +1795,38 @@ private:
     float elapsed_combat_seconds;
 };
 
+// Per-group damage meter tracking timed_damage_details keyed by member char_data*.
 class group_damaga_data {
 public:
     group_damaga_data()
         : damage_map() {};
 
+    // Records damage dealt by character.
     void add_damage(struct char_data* character, int damage)
     {
         damage_map[character].add_damage(damage);
     }
+    // Adds elapsed_seconds of combat time for character.
     void track_time(struct char_data* character, float elapsed_seconds)
     {
         damage_map[character].tick(elapsed_seconds);
     }
+    // Removes character's entry from damage_map.
     void remove(struct char_data* character) { damage_map.erase(character); }
+    // Clears all member damage entries.
     void reset() { damage_map.clear(); }
 
+    // Formats a per-member group damage breakdown report.
     std::string get_damage_report() const;
 
 private:
     std::map<struct char_data*, timed_damage_details> damage_map;
 };
 
-/* ================== Structure for grouping ===================== */
+// Active party/group container owning member list, PC count, and group damage meter.
 class group_data {
 public:
-    /* Groups cannot exist without a leader. */
+    // Creates a group led by in_leader (automatically adding in_leader as a member).
     group_data(struct char_data* in_leader)
         : leader(in_leader)
         , pc_count(0)
@@ -1778,22 +1834,31 @@ public:
         add_member(in_leader);
     };
 
+    // Adds member to the group if not already present and sets member->group = this.
     void add_member(struct char_data* member);
+    // Removes non-leader member from the group and clears member->group; returns false if leader
+    // or absent.
     bool remove_member(struct char_data* member);
 
+    // Records damage dealt by character in the group damage meter.
     void track_damage(struct char_data* character, int damage)
     {
         damage_report.add_damage(character, damage);
     }
+    // Adds elapsed_seconds of combat time for character in the group damage meter.
     void track_combat_time(struct char_data* character, float elapsed_seconds);
+    // Resets the group damage meter and notifies all members.
     void reset_damage();
+    // Formats the group's damage report.
     std::string get_damage_report() const { return damage_report.get_damage_report(); }
 
     struct char_data* get_leader() const { return leader; }
+    // Returns true if character is currently a member of this group.
     bool is_member(const struct char_data* character) const;
     bool is_leader(const struct char_data* character) const { return character == leader; }
     int get_pc_count() const { return pc_count; }
 
+    // Appends all PC members currently in room_number to pc_vec.
     void get_pcs_in_room(char_vector& pc_vec, int room_number) const;
     size_t size() const { return members.size(); }
     char_iter begin() { return members.begin(); }
@@ -1814,9 +1879,10 @@ private:
     int pc_count;
 };
 
-/* ================== Structure for player/non-player ===================== */
+// Runtime representation of a player character (PC) or mobile (NPC).
 struct char_data {
 public:
+    // Current (tmpabilities) and base-max (abilities) stat accessors.
     int get_cur_str() const { return tmpabilities.str; }
     int get_cur_int() const { return tmpabilities.intel; }
     int get_cur_wil() const { return tmpabilities.wil; }
@@ -1831,24 +1897,30 @@ public:
     int get_max_con() const { return abilities.con; }
     int get_max_lea() const { return abilities.lea; }
 
+    // Returns player.level.
     int get_level() const { return player.level; }
+    // Returns true if player.level >= LEVEL_MAX.
     bool is_legend() const { return player.level >= LEVEL_MAX; }
-    // Returns the level of the player, or the 'maximum' level, whichever is lower.
+    // Returns min(player.level, LEVEL_MAX).
     int get_capped_level() const { return std::min(get_level(), LEVEL_MAX); }
 
-    /* Returns the leader of the character's group, if the character is in a group. */
+    // Returns the leader of the character's group, or NULL if ungrouped.
     char_data* get_group_leader() const { return group ? group->get_leader() : NULL; }
 
+    // Sums practice sessions spent across skills[0..MAX_SKILLS-1] (0 if skills is null).
     int get_spent_practice_count() const;
+    // Computes total lifetime practice sessions earned from level, max LEA, and 10 free pracs.
     int get_max_practice_count() const;
+    // Sets specials2.spells_to_learn = get_max_practice_count() - get_spent_practice_count().
     void update_available_practice_sessions();
 
     // Resets all known skills and practice sessions for a character.
     void reset_skills();
 
-    // returns true if the affected pointer is valid
+    // Returns true if affected != NULL.
     bool is_affected() const;
 
+    // Returns points.dodge.
     int get_dodge() const { return points.dodge; }
 
 public:
@@ -1886,29 +1958,24 @@ public:
     struct char_data* next_fighting; /* For fighting list               */
     struct char_data* next_fast_update; /* For fast-update list            */
 
-    struct follow_type* followers; /* List of chars followers       */
-    struct char_data* master; /* Who is char following?        */
-    int master_number;
+    struct follow_type* followers; // List of characters following this one.
+    struct char_data* master; // Character being followed (null if none).
+    int master_number; // Master's abs_number for liveness checks.
 
-    struct mount_data_type mount_data;
-    group_data* group; /* The group that the character belongs to.  Can be null. */
+    struct mount_data_type mount_data; // Mount and rider linkage.
+    group_data* group; // Group this character belongs to (null if ungrouped).
 
-    void* temp; /* pointer to any special structures if need be   */
-    struct waiting_type delay;
-    struct char_data* next_die; /* next to die in the death_waiting_list :(  */
-    int classpoints; /* Only used for character creation in interpre.cc new_player_select.  Move
-                        variable elsewhere? */
-    int interrupt_count = 0; /* Meant to store times interupted so that npc mages know to stop casting in battle */
-    int interrupt_time = 0; /* Meant to be a countdown timer to remove 1 from interrupt_count */
-    int debug_flag = 0; /* Imms may set this for increased debug output */
+    void* temp; // Active shaping-editor session pointer (see protos.h), or null.
+    struct waiting_type delay; // Active delayed-command state.
+    struct char_data* next_die; // Next character in death_waiting_list.
+    int classpoints; // Character creation class points (interpre.cpp).
+    int interrupt_count = 0; // Spell interrupt count for NPC casters.
+    int interrupt_time = 0; // Countdown ticks until interrupt_count decrements.
+    int debug_flag = 0; // Non-zero enables verbose immortal debug messages.
 
-    /* Runtime only -- deliberately NOT part of char_file_u, so it is never serialized:
-       char_to_store/store_to_char copy field by field and neither knows about this. True once
-       this character has read its account's Player Preferred Config (see account_ppc.cpp).
-       ppc_store_character_to_account refuses to write the account until it is true, which is
-       what stops any login path from overwriting a sibling character's shared settings with
-       this character's stale, pre-login copy. clear_char() memsets char_data, so it starts
-       false for every freshly created character regardless of call ordering. */
+    // Runtime-only (never serialized): true once account PPC has been loaded into this character.
+    // ppc_store_character_to_account() refuses to write until true so pre-login state cannot
+    // overwrite shared account settings.
     bool ppc_account_loaded = false;
 
     // When this mobile entered the world, on the world timeline; its age is measured from here.
@@ -1916,11 +1983,12 @@ public:
     WorldClock::time_point spawned_at {};
 };
 
+// Per-bodytype hit-location table defining body part names, hit weights, and armor slots.
 struct race_bodypart_data {
-    char* parts[MAX_BODYPARTS];
-    sh_int percent[MAX_BODYPARTS];
-    sh_int bodyparts;
-    ubyte armor_location[MAX_BODYPARTS];
+    char* parts[MAX_BODYPARTS]; // Display names of each body part.
+    sh_int percent[MAX_BODYPARTS]; // Hit probability weight per body part.
+    sh_int bodyparts; // Number of active body parts in this table.
+    ubyte armor_location[MAX_BODYPARTS]; // Corresponding WEAR_* equipment slot per part.
 };
 
 /* ======================================================================== */
@@ -1956,15 +2024,16 @@ inline constexpr int SEASON_SUMMER = 1;
 inline constexpr int SEASON_AUTUMN = 2;
 inline constexpr int SEASON_WINTER = 3;
 
+// Global weather, sunlight, moonlight, and per-sector sky/snow state.
 struct weather_data {
-    int pressure; /* How is the pressure (Mb)? */
-    int change; /* How fast and in what way does it change? */
-    int sky[13]; /* How is the sky? cloudy, sunny, etc for each sector_type*/
-    int sunlight; /* And how much sun. (day/night etc) */
-    int moonlight;
-    int moonphase;
-    int temperature[13]; /* Temperature in each sector */
-    int snow[13]; /* Is there snow on the ground? */
+    int pressure; // Barometric pressure (mbar, 960..1040).
+    int change; // Current pressure delta (-12..12).
+    int sky[13]; // SKY_* condition per sector_type.
+    int sunlight; // Current SUN_* lighting level.
+    int moonlight; // Non-zero while the moon is up and visible (non-new).
+    int moonphase; // Current MOON_* phase (0..7).
+    int temperature[13]; // Per-sector temperature (currently unused).
+    int snow[13]; // Accumulated snow ticks per sector_type.
 };
 
 /* ***********************************************************************
@@ -2010,18 +2079,15 @@ struct char_file_u {
     char pwd[MAX_PWD_LENGTH + 1];
 };
 
-/* *************************************************************
- * The follower structure is used in objsave for saving followers
- * Changing it will result in the loss of followers and eq      *
- ***************************************************************/
+// On-disk follower record stored in crash/rent files (objsave.cpp).
 struct follower_file_elem {
-    int fol_vnum;
-    int mount_vnum;
-    int wimpy;
-    int exp;
-    int flag_config;
-    int spare1;
-    int spare2;
+    int fol_vnum; // Follower mobile vnum.
+    int mount_vnum; // Mount mobile vnum (if applicable).
+    int wimpy; // Saved wimpy threshold.
+    int exp; // Saved follower experience.
+    int flag_config; // Follower role tag (FOL_MOUNT/FOL_ORC_FRIEND/FOL_TAMED/FOL_GUARDIAN).
+    int spare1; // Reserved spare slot.
+    int spare2; // Reserved spare slot.
 };
 
 /* ************************************************************************
@@ -2066,13 +2132,13 @@ inline constexpr int RENT_FORCED = 4;
 inline constexpr int RENT_TIMEDOUT = 5;
 inline constexpr int RENT_QUIT = 6;
 
-/* header block for rent files */
+// Header record at the start of a player's crash/rent object file.
 struct rent_info {
-    int time;
-    int rentcode;
-    int net_cost_per_hour;
-    int gold;
-    int nitems;
+    int time; // Unix timestamp when the file was saved.
+    int rentcode; // Save reason (RENT_*).
+    int net_cost_per_hour; // Net rent cost per hour.
+    int gold; // Gold snapshot at save time.
+    int nitems; // Number of saved items.
     sh_int spare0;
     sh_int spare1;
     sh_int spare2;
@@ -2083,18 +2149,16 @@ struct rent_info {
     int spare7;
 };
 
-/* ***********************************************************
- *  The following structures are related to descriptor_data   *
- *********************************************************** */
-
+// Linked-list node holding a text line/buffer in a descriptor's input/output queues.
 struct txt_block {
-    char* text;
-    struct txt_block* next;
+    char* text; // Owned C-string payload.
+    struct txt_block* next; // Next block in queue or pool.
 };
 
+// FIFO queue of txt_block nodes.
 struct txt_q {
-    struct txt_block* head;
-    struct txt_block* tail;
+    struct txt_block* head; // First queued block (null when empty).
+    struct txt_block* tail; // Last queued block (null when empty).
 };
 
 /* modes of connectedness */
@@ -2148,9 +2212,10 @@ inline constexpr int CON_ACCTFORGOTCNF = 44;
 /* modes for flags */
 inline constexpr int DFLAG_IS_SPAMMING = 1;
 
+// Snoop relationship links for a connected descriptor.
 struct snoop_data {
-    struct char_data* snooping; /* Who is this char snooping		*/
-    struct char_data* snoop_by; /* And who is snooping this char	*/
+    struct char_data* snooping; // Character this descriptor is snooping (null if none).
+    struct char_data* snoop_by; // Immortal snooping this descriptor (null if none).
 };
 
 inline constexpr int BLOCK_STR_LEN = 512; /* how much to allocate initially
@@ -2159,6 +2224,7 @@ inline constexpr int MAX_NOTE_LENGTH = 1000; /* most characters a note written w
 /* Most characters the text editor keeps in any text; string_add_finish explains the headroom. */
 inline constexpr int MAX_EDITED_TEXT_LENGTH = MAX_STRING_LENGTH - 257;
 
+// Per-client network connection, login/account state, editor state, and I/O buffers.
 struct descriptor_data {
     SocketType descriptor; /* file descriptor for socket	*/
     char* name; /* ptr to name for mail system		*/
@@ -2193,14 +2259,10 @@ struct descriptor_data {
     // The editor's text for written_note, which str points at while it is written; this
     // descriptor owns it.
     char* written_note_text = nullptr;
-    int prompt_mode; /* control of prompt-printing		*/
-    bool bare_prompt_pending; /* true if the last thing written to this socket was a bare
-                                  prompt/menu marker with no trailing newline, so the next
-                                  flush needs a leading break -- deliberately separate from
-                                  prompt_mode, which controls whether THIS pulse prints a
-                                  prompt after its own flush; conflating the two caused a
-                                  new command's prompt_mode=1 to suppress the leading break
-                                  needed for an still-unbroken PREVIOUS pulse's prompt */
+    int prompt_mode; // Controls whether this pulse prints a prompt after flushing output.
+    // True if the last socket write ended with a bare prompt/menu without a newline, so the next
+    // flush needs a leading break (kept separate from prompt_mode).
+    bool bare_prompt_pending;
     char buf[MAX_STRING_LENGTH]; /* buffer for raw input			*/
     char last_input[MAX_INPUT_LENGTH]; /* the last input			*/
     char small_outbuf[SMALL_BUFSIZE]; /* standard output bufer		*/
@@ -2215,15 +2277,17 @@ struct descriptor_data {
     struct char_data* original; /* original char if switched		*/
     struct snoop_data snoop; /* to snoop people			*/
     struct descriptor_data* next; /* link to next descriptor		*/
-    protocol_t* pProtocol;
+    protocol_t* pProtocol; // Telnet/MSDP/MSSP protocol state (protocol.h).
 };
 
+// Perspective-specific combat message triple (attacker, victim, room).
 struct msg_type {
     char* attacker_msg; /* message to attacker */
     char* victim_msg; /* message to victim   */
     char* room_msg; /* message to room     */
 };
 
+// Variant set of combat messages (die/miss/hit/sanctuary/god) for one attack type.
 struct message_type {
     struct msg_type die_msg; /* messages when death			*/
     struct msg_type miss_msg; /* messages when miss			*/
@@ -2233,34 +2297,37 @@ struct message_type {
     struct message_type* next; /* to next messages of this kind.	*/
 };
 
+// Table entry grouping all message_type variants for one attack/spell type.
 struct message_list {
     int a_type; /* Attack type				*/
     int number_of_attacks; /* How many attack messages to chose from. */
     struct message_type* msg; /* List of messages.			*/
 };
 
+// Prompt text/value pair.
 struct prompt_type {
-    char* message;
-    int value;
+    char* message; // Prompt text string.
+    int value; // Numeric parameter for the prompt.
 };
 
+// Generic pooled linked-list node pointing to a character, room, or object (see affected_list).
 struct universal_list {
-    int type;
-    int number; /* abs_number for ch, whatever else for obj, */
-    /* room number optional for rooms*/
+    int type; // Active pointer tag (TARGET_CHAR / TARGET_ROOM / TARGET_OBJ).
+    int number; // Character abs_number, room vnum, or object identifier.
     union {
         char_data* ch;
         room_data* room;
         obj_data* obj;
-    } ptr;
+    } ptr; // Target entity pointer selected by type.
 
-    universal_list* next;
+    universal_list* next; // Next node in list or pool.
 };
 
+// Pairs a character name with a random roll value for group loot rolls.
 class group_roll {
 public:
-    char* character_name;
-    int roll;
+    char* character_name; // Non-owning pointer to character->player.name.
+    int roll; // Rolled integer value.
 
     group_roll(const char_data* character_name, int roll)
         : character_name(character_name->player.name)

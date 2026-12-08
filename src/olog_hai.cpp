@@ -28,6 +28,7 @@ ACMD(do_dismount);
 ACMD(do_move);
 
 namespace olog_hai {
+// Computes Olog-hai skill hit score from skill, OB, victim dodge/parry, and a 1..100 roll.
 int get_prob_skill(char_data* attacker, char_data* victim, int skill)
 {
     int prob = utils::get_skill(*attacker, skill);
@@ -56,6 +57,8 @@ int get_prob_skill(char_data* attacker, char_data* victim, int skill)
         TARGET_IGNORE);
 }
 
+// Validates Olog-hai race, non-shadow state, non-peace room, learned skill, and weapon.
+// Bug: indexes world[ch->in_room] without checking for NOWHERE.
 bool is_skill_valid(const char_data* ch, const int& skill_id)
 {
     if (utils::get_race(*ch) != RACE_OLOGHAI) {
@@ -108,6 +111,9 @@ bool is_skill_valid(const char_data* ch, const int& skill_id)
     return true;
 }
 
+// Resolves target->targ1 (text or character ID) to a char_data*, or nullptr.
+// Bug: dereferences target->targ1 without checking target != nullptr
+// (crashes do_smash if wtl is null).
 char_data* is_target_valid(char_data* attacker, const waiting_type* target)
 {
     char_data* victim = nullptr;
@@ -123,11 +129,13 @@ char_data* is_target_valid(char_data* attacker, const waiting_type* target)
     return victim;
 }
 
+// Returns true if attacker and victim are in the same room.
 bool is_target_in_room(const char_data* attacker, const char_data* victim)
 {
     return attacker->in_room == victim->in_room;
 }
 
+// Resolves and validates a SKILL_SMASH target (defaulting to current opponent), or nullptr.
 char_data* is_smash_target_valid(char_data* attacker, const waiting_type* target)
 {
     char_data* victim = is_target_valid(attacker, target);
@@ -159,6 +167,7 @@ char_data* is_smash_target_valid(char_data* attacker, const waiting_type* target
     return victim;
 }
 
+// Drops AFF_SANCTUARY on ch before an offensive Olog-hai skill.
 void do_sanctuary_check(char_data* ch)
 {
     if (utils::is_affected_by(*ch, AFF_SANCTUARY)) {
@@ -168,6 +177,7 @@ void do_sanctuary_check(char_data* ch)
     }
 }
 
+// Returns a random occupant in ch's room other than ch and original_victim, or original_victim.
 char_data* get_random_target(const char_data* ch, char_data* original_victim)
 {
     char_data* t;
@@ -193,6 +203,7 @@ char_data* get_random_target(const char_data* ch, char_data* original_victim)
     return t;
 }
 
+// Computes base Olog-hai skill damage from warrior level, hit score, tactics, and frenzy.
 int get_base_skill_damage(char_data& olog_hai, int prob)
 {
     int base_damage = (2 + utils::get_prof_level(PROF_WARRIOR, olog_hai));
@@ -213,6 +224,7 @@ int get_base_skill_damage(char_data& olog_hai, int prob)
     return base_damage;
 }
 
+// Computes SKILL_OVERRUN damage (+10% HeavyFighting, +25% while mounted).
 int calculate_overrun_damage(char_data& attacker, int prob)
 {
     int damage = get_base_skill_damage(attacker, prob);
@@ -227,6 +239,7 @@ int calculate_overrun_damage(char_data& attacker, int prob)
     return damage;
 }
 
+// Computes SKILL_SMASH damage (+5 for WildFighting).
 int calculate_smash_damage(char_data& attacker, int prob)
 {
     int damage = get_base_skill_damage(attacker, prob);
@@ -236,6 +249,7 @@ int calculate_smash_damage(char_data& attacker, int prob)
     return damage;
 }
 
+// Sends SKILL_SMASH dismount messages to attacker, victim, and room.
 void generate_smash_dismount_messages(char_data* attacker, char_data* victim)
 {
     sprintf(buf, "You smash into $N so hard, it knocks $M to the ground!");
@@ -246,6 +260,7 @@ void generate_smash_dismount_messages(char_data* attacker, char_data* victim)
     act(buf, TRUE, attacker, 0, victim, TO_NOTVICT);
 }
 
+// Deals SKILL_SMASH damage with a 20% chance to dismount a riding victim and hit its mount.
 void apply_smash_damage(char_data* attacker, char_data* victim, int prob)
 {
     int dam = calculate_smash_damage(*attacker, prob);
@@ -272,6 +287,7 @@ void apply_smash_damage(char_data* attacker, char_data* victim, int prob)
     damage(attacker, victim, dam, SKILL_SMASH, 0);
 }
 
+// Computes SKILL_CLEAVE damage (+5 for HeavyFighting).
 int calculate_cleave_damage(char_data& attacker, int prob)
 {
     int damage = get_base_skill_damage(attacker, prob);
@@ -283,11 +299,13 @@ int calculate_cleave_damage(char_data& attacker, int prob)
     return damage;
 }
 
+// Computes SKILL_STOMP damage (half of base skill damage).
 int calculate_stomp_damage(char_data& attacker, int prob)
 {
     return get_base_skill_damage(attacker, prob) / 2;
 }
 
+// Applies SKILL_STOMP hit roll, bash delay, and stomp damage to victim.
 void apply_stomp_affect(char_data* attacker, char_data* victim)
 {
     game_rules::big_brother& bb_instance = game_rules::big_brother::instance();
@@ -314,6 +332,7 @@ void apply_stomp_affect(char_data* attacker, char_data* victim)
     damage(attacker, victim, calculate_stomp_damage(*attacker, prob), SKILL_STOMP, 0);
 }
 
+// Applies SKILL_OVERRUN hit roll, bash delay, and overrun damage to victim.
 void apply_overrun_damage(char_data* attacker, char_data* victim)
 {
     game_rules::big_brother& bb_instance = game_rules::big_brother::instance();
@@ -340,6 +359,7 @@ void apply_overrun_damage(char_data* attacker, char_data* victim)
     damage(attacker, victim, calculate_overrun_damage(*attacker, prob), SKILL_OVERRUN, 0);
 }
 
+// Applies SKILL_CLEAVE hit roll and cleave damage to victim.
 void apply_cleave_damage(char_data* attacker, char_data* victim)
 {
     game_rules::big_brother& bb_instance = game_rules::big_brother::instance();
@@ -361,6 +381,7 @@ void apply_cleave_damage(char_data* attacker, char_data* victim)
     damage(attacker, victim, calculate_cleave_damage(*attacker, prob), SKILL_CLEAVE, 0);
 }
 
+// Sends frenzy activation messages to character and room.
 void generate_frenzy_message(char_data* character)
 {
     sprintf(buf, "You enter a frenzied state, filling your body with "
@@ -370,18 +391,16 @@ void generate_frenzy_message(char_data* character)
     act(buf, TRUE, character, 0, NULL, TO_ROOM);
 }
 
+// Announces frenzy, applies the SKILL_FRENZY affect, and switches tactics to TACTICS_BERSERK.
 void apply_frenzy_affect(char_data* character)
 {
-    // generate messages
     generate_frenzy_message(character);
-    // create affect
     struct affected_type af{};
     af.type = SKILL_FRENZY;
     af.duration = 20;
     af.modifier = 20;
     af.location = APPLY_NONE;
     af.bitvector = 0;
-    // apply affect
     affect_to_char(character, &af);
     SET_TACTICS(character, TACTICS_BERSERK);
 }
@@ -417,6 +436,7 @@ void apply_frenzy_affect(char_data* character)
 }
 } // namespace olog_hai
 
+// Olog-hai cleave command: hits every occupant in the room except self and mount.
 ACMD(do_cleave)
 {
     one_argument(argument, arg);
@@ -444,6 +464,7 @@ ACMD(do_cleave)
     (void)WAIT_STATE_FULL(ch, wait_delay, 0, 0, 59, 0, 0, 0, AFF_WAITING, TARGET_NONE);
 }
 
+// Olog-hai smash command: single-target strike with cooldown and optional dismount.
 ACMD(do_smash)
 {
     one_argument(argument, arg);
@@ -486,6 +507,7 @@ ACMD(do_smash)
     olog_hai::apply_smash_damage(ch, victim, prob);
 }
 
+// Returns true if cmd is an open exit leading to a valid room; sends an error message otherwise.
 bool is_direction_valid(const char_data* ch, int cmd)
 {
     if (!world[ch->in_room].dir_option[cmd]) {
@@ -518,6 +540,7 @@ bool is_direction_valid(const char_data* ch, int cmd)
     return true;
 }
 
+// Parses a cardinal/vertical direction word or initial (case-insensitive), or returns -1.
 int get_direction(std::string direction)
 {
     ascii::to_upper_in_place(direction);
@@ -539,6 +562,7 @@ int get_direction(std::string direction)
     return -1;
 }
 
+// Olog-hai overrun command: charges in a direction, hitting occupants in each traversed room.
 ACMD(do_overrun)
 {
     one_argument(argument, arg);
@@ -560,13 +584,14 @@ ACMD(do_overrun)
         send_to_char("You cannot use this skill yet.\r\n", ch);
         return;
     }
+    // Bug: total_moves can be -1 (when warrior level < 8 and roll is -1), skipping the loop
+    // below while still running the trailing room_target() call.
     int total_moves = utils::get_prof_level(PROF_WARRIOR, *ch) / 8 + number(-1, 1);
     int loop_moves = 0;
     int dis;
     char_data* tmpch = nullptr;
 
-    // WARNING: Due to bug in overrun, we need to remove hunt aff
-    // otherwise the olog-hai will hit the same target multiple times in a row.
+    // Clear AFF_HUNT before charging so hunt tracking does not cause repeated hits on one target.
     if (utils::is_affected_by(*ch, AFF_HUNT)) {
         REMOVE_BIT(ch->specials.affected_by, AFF_HUNT);
     }
@@ -594,6 +619,8 @@ ACMD(do_overrun)
         }
     }
 
+    // Bug: when the loop breaks on !CAN_GO at dis == total_moves, dis < total_moves is false,
+    // so the trailing else-if hits the same room a second time.
     if (dis < total_moves) {
         damage(ch, ch, 50, SKILL_OVERRUN, 0);
         if (overrunner_watch.freed()) {
@@ -612,6 +639,7 @@ ACMD(do_overrun)
     timer.add_skill_timer(*ch, SKILL_OVERRUN, OVERRUN_TIMER);
 }
 
+// Olog-hai frenzy command: applies SKILL_FRENZY and starts FRENZY_TIMER.
 ACMD(do_frenzy)
 {
     one_argument(argument, arg);
@@ -636,6 +664,7 @@ ACMD(do_frenzy)
     timer.add_skill_timer(*ch, SKILL_FRENZY, FRENZY_TIMER);
 }
 
+// Olog-hai stomp command: hits every occupant in the room except self and mount with bash delay.
 ACMD(do_stomp)
 {
     one_argument(argument, arg);
