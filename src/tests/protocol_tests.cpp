@@ -4721,12 +4721,6 @@ std::string expected_charset_request()
     return telnet_subnegotiation(TELOPT_CHARSET, payload);
 }
 
-// The empty MXP subnegotiation and the secure-line escape that switch MXP on.
-std::string expected_mxp_start()
-{
-    return telnet_subnegotiation(TELOPT_MXP, "") + "\033[7z";
-}
-
 // The bytes MXPSendTag sends for tag.
 std::string expected_mxp_tag(std::string_view tag)
 {
@@ -4734,6 +4728,13 @@ std::string expected_mxp_tag(std::string_view tag)
     sent += tag;
     sent += "\033[7z\r\n";
     return sent;
+}
+
+// The empty MXP subnegotiation and the secure-line escape that switch MXP on, then the request for
+// the client's MXP version.
+std::string expected_mxp_start()
+{
+    return telnet_subnegotiation(TELOPT_MXP, "") + "\033[7z" + expected_mxp_tag("<VERSION>");
 }
 
 // The announcement the server writes when it learns the client's MXP version.
@@ -5586,7 +5587,7 @@ TEST(ProtocolHandshake, MxpRefusalBeforeItStartsIsRetriedWithWill)
     EXPECT_TRUE(context.descriptor.pProtocol->mxp_enabled);
 }
 
-TEST(ProtocolHandshake, MxpSwitchedOffLeavesTheMsdpMxpFlagSetSoTagsAreStillSent)
+TEST(ProtocolHandshake, MxpSwitchedOffLeavesTheMsdpMxpFlagSetButSendsNoTags)
 {
     ProtocolDescriptor offered_by_client;
     reply_to(offered_by_client, telnet_sequence(WILL, TELOPT_MXP));
@@ -5596,7 +5597,7 @@ TEST(ProtocolHandshake, MxpSwitchedOffLeavesTheMsdpMxpFlagSetSoTagsAreStillSent)
     EXPECT_FALSE(offered_by_client.descriptor.pProtocol->mxp_enabled);
     EXPECT_EQ(offered_by_client.descriptor.pProtocol->variables.number(eMSDP_MXP), 1);
     MXPSendTag(&offered_by_client.descriptor, "<B>");
-    EXPECT_EQ(offered_by_client.read_output(), expected_mxp_tag("<B>"));
+    EXPECT_EQ(offered_by_client.read_output(), "");
 
     ProtocolDescriptor requested_by_client;
     reply_to(requested_by_client, telnet_sequence(DO, TELOPT_MXP));
@@ -6275,7 +6276,9 @@ TEST(ProtocolMxp, TextAroundTheReplyIsPlayerInputAndEveryLaterSequenceRepeatsThe
     EXPECT_EQ(context.read_output(), expected_mxp_announcement("1.0"));
 }
 
-TEST(ProtocolMxp, ReplySplitAcrossReadsKeepsTheFirstPartAndPassesTheRestToThePlayer)
+// Fix pin: #636 made a reply split across reads read whole; before it, the first read's part was
+// acted on and the rest reached the player's text.
+TEST(ProtocolMxp, ReplySplitAcrossReadsIsReadWhole)
 {
     ProtocolDescriptor context;
     context.descriptor.pProtocol->mxp_enabled = true;
@@ -6284,13 +6287,27 @@ TEST(ProtocolMxp, ReplySplitAcrossReadsKeepsTheFirstPartAndPassesTheRestToThePla
     feed_protocol_input(&context.descriptor, "\033[1z<VERSION MXP=1.0 CLIENT=CMUD", output);
 
     EXPECT_STREQ(output, "");
-    EXPECT_EQ(context.read_output(), expected_mxp_announcement("1.0"));
-    EXPECT_EQ(context.descriptor.pProtocol->variables.text(eMSDP_CLIENT_NAME), "CMUD");
+    EXPECT_EQ(context.read_output(), "");
 
     feed_protocol_input(&context.descriptor, " VERSION=3.04>look", output);
 
-    EXPECT_STREQ(output, " VERSION=3.04>look");
-    EXPECT_EQ(context.descriptor.pProtocol->variables.text(eMSDP_CLIENT_VERSION), "Unknown");
+    EXPECT_STREQ(output, "look");
+    EXPECT_EQ(context.read_output(), expected_mxp_announcement("1.0"));
+    EXPECT_EQ(context.descriptor.pProtocol->variables.text(eMSDP_CLIENT_NAME), "CMUD");
+    EXPECT_EQ(context.descriptor.pProtocol->variables.text(eMSDP_CLIENT_VERSION), "3.04");
+}
+
+TEST(ProtocolMxp, LineEndEndsAReplyWithNoClosingBracketAndThenReadsAsText)
+{
+    ProtocolDescriptor context;
+    context.descriptor.pProtocol->mxp_enabled = true;
+    char output[MAX_INPUT_LENGTH] = { '\0' };
+
+    feed_protocol_input(&context.descriptor, "\033[1z<VERSION MXP=1.0\nlook\n", output);
+
+    EXPECT_STREQ(output, "look\n") << "the reply's line end is dropped; later text is typed";
+    EXPECT_EQ(context.read_output(), expected_mxp_announcement("1.0"));
+    EXPECT_EQ(context.descriptor.pProtocol->read_mode, input_mode::text);
 }
 
 TEST(ProtocolMxp, ReplyLongerThanAThousandBytesSwallowsTheNextByteAndPassesTheRest)
@@ -6312,6 +6329,7 @@ TEST(ProtocolMxp, SendTagWrapsTagsUnderAThousandBytesInSecureLineEscapes)
     MXPSendTag(&descriptor_without_protocol, "<B>");
 
     ProtocolDescriptor context;
+    context.descriptor.pProtocol->mxp_enabled = true;
     context.descriptor.pProtocol->variables.stored_number(eMSDP_MXP) = 1;
 
     MXPSendTag(&context.descriptor, nullptr);
@@ -6336,7 +6354,7 @@ TEST(ProtocolMxp, SendTagWithoutMxpSendsNothingEvenAfterNegotiation)
     EXPECT_EQ(context.read_output(), "");
 }
 
-TEST(ProtocolMxp, MxpAgreedAfterNegotiationOnlyStartsTheSecureLine)
+TEST(ProtocolMxp, MxpAgreedAfterNegotiationStartsTheSecureLineAndAsksForTheVersion)
 {
     ProtocolDescriptor context;
     reply_to(context, telnet_sequence(WILL, TELOPT_TTYPE));
@@ -6349,28 +6367,53 @@ TEST(ProtocolMxp, MxpAgreedAfterNegotiationOnlyStartsTheSecureLine)
 // The MXP link ProtocolOutput writes for "\t(north\t)" when it sends MXP.
 constexpr std::string_view MXP_NORTH_LINK = "\033[1z<send>\033[7znorth\033[1z</send>\033[7z";
 
-TEST(ProtocolMxp, MxpAgreedSendsNoVersionRequest)
+// Fix pin: #636 made agreeing to MXP ask once for the client's MXP version; before it, no
+// <VERSION> request was ever sent.
+TEST(ProtocolMxp, MxpAgreedSendsOneVersionRequest)
 {
     ProtocolDescriptor context;
 
-    const std::string reply = reply_to(context, telnet_sequence(DO, TELOPT_MXP));
+    EXPECT_EQ(reply_to(context, telnet_sequence(DO, TELOPT_MXP)),
+        telnet_sequence(WILL, TELOPT_MXP) + expected_mxp_start());
+    EXPECT_EQ(context.descriptor.pProtocol->reply_wait, mxp_reply_wait::awaiting_reply);
 
-    EXPECT_EQ(reply.find("<VERSION>"), std::string::npos) << "the server wrote: " << reply;
+    EXPECT_EQ(reply_to(context, telnet_sequence(DO, TELOPT_MXP)), "")
+        << "MXP agreed again while on must not ask again";
+    EXPECT_EQ(reply_to(context, telnet_sequence(WILL, TELOPT_MXP)),
+        telnet_sequence(DO, TELOPT_MXP))
+        << "MXP agreed again while on must not ask again";
 }
 
-TEST(ProtocolMxp, MxpIsStillSentAfterTheClientSwitchesItOff)
+TEST(ProtocolMxp, MxpAgreedAgainAfterARefusalAsksAgain)
+{
+    ProtocolDescriptor context;
+    reply_to(context, telnet_sequence(DO, TELOPT_MXP));
+    reply_to(context, telnet_sequence(DONT, TELOPT_MXP));
+    EXPECT_EQ(context.descriptor.pProtocol->reply_wait, mxp_reply_wait::none);
+
+    EXPECT_EQ(reply_to(context, telnet_sequence(DO, TELOPT_MXP)),
+        telnet_sequence(WILL, TELOPT_MXP) + expected_mxp_start());
+}
+
+// Fix pin: #636 made MXP sent only to a client that agreed to it; before it, MXP followed MSDP's
+// MXP alone, which stayed on after the client switched MXP off.
+TEST(ProtocolMxp, MxpIsNotSentAfterTheClientSwitchesItOff)
 {
     ProtocolDescriptor context;
     reply_to(context, telnet_sequence(DO, TELOPT_MXP));
     reply_to(context, telnet_sequence(DONT, TELOPT_MXP));
     ASSERT_FALSE(context.descriptor.pProtocol->mxp_enabled);
+    ASSERT_EQ(context.descriptor.pProtocol->variables.number(eMSDP_MXP), 1);
 
-    EXPECT_EQ(ProtocolOutput(&context.descriptor, "\t(north\t)"), MXP_NORTH_LINK);
+    EXPECT_EQ(ProtocolOutput(&context.descriptor, "\t(north\t)"), "north");
+    EXPECT_EQ(ProtocolOutput(&context.descriptor, "a \t<b>bold"), "a bold");
     MXPSendTag(&context.descriptor, "<B>");
-    EXPECT_EQ(context.read_output(), expected_mxp_tag("<B>"));
+    EXPECT_EQ(context.read_output(), "");
 }
 
-TEST(ProtocolMxp, MxpIsSentWhenTheClientSetsMxpOverMsdpWithoutAgreeingToIt)
+// Fix pin: #636 made MXP sent only to a client that agreed to it; before it, a client setting MXP
+// over MSDP was sent MXP without ever agreeing to it.
+TEST(ProtocolMxp, MxpIsNotSentWhenTheClientSetsMxpOverMsdpWithoutAgreeingToIt)
 {
     ProtocolDescriptor context;
     feed_msdp_command(&context.descriptor, "MXP", "1");
@@ -6378,9 +6421,177 @@ TEST(ProtocolMxp, MxpIsSentWhenTheClientSetsMxpOverMsdpWithoutAgreeingToIt)
     ASSERT_FALSE(context.descriptor.pProtocol->mxp_enabled);
     ASSERT_EQ(context.descriptor.pProtocol->variables.number(eMSDP_MXP), 1);
 
-    EXPECT_EQ(ProtocolOutput(&context.descriptor, "\t(north\t)"), MXP_NORTH_LINK);
+    EXPECT_EQ(ProtocolOutput(&context.descriptor, "\t(north\t)"), "north");
     MXPSendTag(&context.descriptor, "<B>");
-    EXPECT_EQ(context.read_output(), expected_mxp_tag("<B>"));
+    EXPECT_EQ(context.read_output(), "");
+}
+
+TEST(ProtocolMxp, MxpIsSentWhileAgreedAndOnOverMsdp)
+{
+    ProtocolDescriptor context;
+    reply_to(context, telnet_sequence(DO, TELOPT_MXP));
+
+    EXPECT_EQ(ProtocolOutput(&context.descriptor, "\t(north\t)"), MXP_NORTH_LINK);
+
+    feed_msdp_command(&context.descriptor, "MXP", "0");
+    context.read_output();
+    EXPECT_EQ(ProtocolOutput(&context.descriptor, "\t(north\t)"), "north");
+    MXPSendTag(&context.descriptor, "<B>");
+    EXPECT_EQ(context.read_output(), "");
+}
+
+// Mudlet's exact answer to <VERSION> (Mudlet's TMxpVersionTagHandler), a line end on each side.
+constexpr std::string_view MUDLET_VERSION_REPLY
+    = "\n\033[1z<VERSION MXP=1.0 CLIENT=Mudlet VERSION=4.19.1>\n";
+
+// A client that agreed to MXP and was sent the <VERSION> request, with that output already read.
+class MxpAgreedDescriptor : public ProtocolDescriptor {
+public:
+    MxpAgreedDescriptor()
+        : ProtocolDescriptor(msdp_agreement::none)
+    {
+        descriptor.connected = CON_NME;
+        char player_text[MAX_INPUT_LENGTH] = { '\0' };
+        feed_protocol_input(&descriptor, telnet_sequence(DO, TELOPT_MXP), player_text);
+        read_output();
+    }
+};
+
+// Feeds input to context in two reads, split before byte split_at, and returns the player's text.
+std::string typed_text_of_split_reads(
+    MxpAgreedDescriptor& context, std::string_view input, std::size_t split_at)
+{
+    char output[MAX_INPUT_LENGTH] = { '\0' };
+    feed_protocol_input(&context.descriptor, std::string(input.substr(0, split_at)), output);
+    feed_protocol_input(&context.descriptor, std::string(input.substr(split_at)), output);
+    return output;
+}
+
+// Expects context to have read Mudlet's reply: its name and version recorded and announced.
+void expect_mudlet_reply_read(MxpAgreedDescriptor& context, const std::string& label)
+{
+    const protocol_t* protocol = context.descriptor.pProtocol;
+    EXPECT_EQ(protocol->variables.text(eMSDP_CLIENT_NAME), "Mudlet") << label;
+    EXPECT_EQ(protocol->variables.text(eMSDP_CLIENT_VERSION), "4.19.1") << label;
+    EXPECT_EQ(protocol->mxp_version, "1.0") << label;
+    EXPECT_EQ(context.read_output(), expected_mxp_announcement("1.0")) << label;
+}
+
+TEST(ProtocolMxp, MudletReplyAtTheNamePromptIsReadAndTypesNothing)
+{
+    MxpAgreedDescriptor context;
+    char output[MAX_INPUT_LENGTH] = { '\0' };
+
+    feed_protocol_input(&context.descriptor, std::string(MUDLET_VERSION_REPLY), output);
+
+    EXPECT_STREQ(output, "") << "a blank line at the name prompt disconnects the player";
+    expect_mudlet_reply_read(context, "one read");
+}
+
+TEST(ProtocolMxp, MudletReplySplitAtAnyByteTypesNothing)
+{
+    for (std::size_t split_at = 1; split_at < MUDLET_VERSION_REPLY.size(); ++split_at) {
+        MxpAgreedDescriptor context;
+        const std::string label = "split before byte " + std::to_string(split_at);
+
+        EXPECT_EQ(typed_text_of_split_reads(context, MUDLET_VERSION_REPLY, split_at), "") << label;
+        expect_mudlet_reply_read(context, label);
+    }
+}
+
+TEST(ProtocolMxp, MudletReplyReadOneByteAtATimeTypesNothing)
+{
+    MxpAgreedDescriptor context;
+    char output[MAX_INPUT_LENGTH] = { '\0' };
+
+    for (const char reply_byte : MUDLET_VERSION_REPLY) {
+        feed_protocol_input(&context.descriptor, std::string(1, reply_byte), output);
+    }
+
+    EXPECT_STREQ(output, "");
+    expect_mudlet_reply_read(context, "one byte per read");
+}
+
+TEST(ProtocolMxp, ReplyWithCrLfOrNoLineEndsTypesNothingHoweverSplit)
+{
+    const std::string tag = "\033[1z<VERSION MXP=1.0 CLIENT=Mudlet VERSION=4.19.1>";
+    const std::vector<std::string> replies = { "\r\n" + tag + "\r\n", tag, "\r" + tag + "\r" };
+
+    for (const std::string& reply : replies) {
+        for (std::size_t split_at = 0; split_at <= reply.size(); ++split_at) {
+            MxpAgreedDescriptor context;
+            const std::string label = "reply of " + std::to_string(reply.size())
+                + " bytes split before byte " + std::to_string(split_at);
+
+            EXPECT_EQ(typed_text_of_split_reads(context, reply, split_at), "") << label;
+            expect_mudlet_reply_read(context, label);
+        }
+    }
+}
+
+TEST(ProtocolMxp, TypedLinesAroundTheReplyReachTheGameIntact)
+{
+    const std::string reply(MUDLET_VERSION_REPLY);
+    const std::vector<std::string> inputs = { "look\n" + reply, reply + "look\n",
+        "look\r\n" + reply + "say hi\r\n" };
+    // A typed line's CR passes and the LF after it is dropped with the reply's line ends; the game
+    // reads a CR alone as a line end.
+    const std::vector<std::string> typed = { "look\n", "look\n", "look\rsay hi\r\n" };
+
+    for (std::size_t index = 0; index < inputs.size(); ++index) {
+        MxpAgreedDescriptor one_read;
+        char output[MAX_INPUT_LENGTH] = { '\0' };
+        feed_protocol_input(&one_read.descriptor, inputs[index], output);
+        EXPECT_EQ(std::string(output), typed[index]) << "input " << index << " in one read";
+        expect_mudlet_reply_read(one_read, "input " + std::to_string(index));
+
+        for (std::size_t split_at = 1; split_at < inputs[index].size(); ++split_at) {
+            MxpAgreedDescriptor split;
+            EXPECT_EQ(typed_text_of_split_reads(split, inputs[index], split_at), typed[index])
+                << "input " << index << " split before byte " << split_at;
+        }
+    }
+}
+
+TEST(ProtocolMxp, BlankLineTypedAfterTheReplyAndAnotherLineReachesTheGame)
+{
+    MxpAgreedDescriptor context;
+    char output[MAX_INPUT_LENGTH] = { '\0' };
+    feed_protocol_input(&context.descriptor, std::string(MUDLET_VERSION_REPLY) + "Bob\n", output);
+    ASSERT_STREQ(output, "Bob\n");
+
+    output[0] = '\0';
+    feed_protocol_input(&context.descriptor, "\n", output);
+
+    EXPECT_STREQ(output, "\n");
+    EXPECT_EQ(context.descriptor.pProtocol->reply_wait, mxp_reply_wait::none);
+}
+
+TEST(ProtocolMxp, BlankLineReachesTheGameWhenNoReplyIsAwaited)
+{
+    ProtocolDescriptor without_mxp;
+    char output[MAX_INPUT_LENGTH] = { '\0' };
+    feed_protocol_input(&without_mxp.descriptor, "\n", output);
+    EXPECT_STREQ(output, "\n");
+
+    ProtocolDescriptor refused_mxp;
+    reply_to(refused_mxp, telnet_sequence(DO, TELOPT_MXP));
+    reply_to(refused_mxp, telnet_sequence(DONT, TELOPT_MXP));
+    output[0] = '\0';
+    feed_protocol_input(&refused_mxp.descriptor, "\r\n", output);
+    EXPECT_STREQ(output, "\r\n");
+}
+
+TEST(ProtocolMxp, BlankLinesAreDroppedOnlyUntilTheSecondTypedLineWhenNoReplyComes)
+{
+    MxpAgreedDescriptor context;
+    char output[MAX_INPUT_LENGTH] = { '\0' };
+
+    feed_protocol_input(&context.descriptor, "\n\nBob\n\npassword\n\n", output);
+
+    EXPECT_STREQ(output, "Bob\npassword\n\n");
+    EXPECT_EQ(context.read_output(), "");
+    EXPECT_EQ(context.descriptor.pProtocol->variables.text(eMSDP_CLIENT_NAME), "Unknown");
 }
 
 TEST(MSDPProtocol, SendReturnsWhetherItWroteAndFallsBackToAtcpForStrings)
@@ -6689,7 +6900,8 @@ constexpr std::size_t unpadded_size(std::size_t members_size, std::size_t alignm
 TEST(ProtocolLayout, ProtocolHasNoPaddingBetweenFields)
 {
     constexpr std::size_t members_size = sizeof(protocol_t::variables)
-        + sizeof(protocol_t::mxp_version) + sizeof(protocol_t::last_ttype)
+        + sizeof(protocol_t::mxp_version) + sizeof(protocol_t::mxp_tag_input)
+        + sizeof(protocol_t::last_ttype)
         + sizeof(protocol_t::write_oob) + sizeof(protocol_t::pending_input_length)
         + sizeof(protocol_t::subnegotiation_input_length)
         + sizeof(protocol_t::discarded_input_length) + sizeof(protocol_t::xterm_256_support)
@@ -6697,6 +6909,7 @@ TEST(ProtocolLayout, ProtocolHasNoPaddingBetweenFields)
         + sizeof(protocol_t::room_sight_sent) + sizeof(protocol_t::in_game_updates)
         + sizeof(protocol_t::served_mode)
         + sizeof(protocol_t::option_states) + sizeof(protocol_t::read_mode)
+        + sizeof(protocol_t::reply_wait)
         + sizeof(protocol_t::input_overflow_logged)
         + sizeof(protocol_t::negotiated) + sizeof(protocol_t::mxp_blocked)
         + sizeof(protocol_t::pending_input) + sizeof(protocol_t::subnegotiation_input)

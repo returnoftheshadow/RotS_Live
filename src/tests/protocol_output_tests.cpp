@@ -50,6 +50,13 @@ public:
         descriptor.pProtocol->variables.stored_number(msdp_variable) = static_cast<int>(enabled);
     }
 
+    // Makes the client one that agreed to MXP, with MSDP's MXP on, so MXP is sent.
+    void enable_mxp()
+    {
+        descriptor.pProtocol->mxp_enabled = true;
+        set_variable(eMSDP_MXP, true);
+    }
+
     // Replaces the client's reported MXP version.
     void set_mxp_version(const char* version) { descriptor.pProtocol->mxp_version = version; }
 
@@ -470,7 +477,7 @@ TEST(ProtocolOutput, StopsAtAnUnterminatedUnicodeCode)
 TEST(ProtocolOutput, WritesMxpLinkTagsWhenTheClientSupportsMxp)
 {
     OutputDescriptor output_descriptor;
-    output_descriptor.set_variable(eMSDP_MXP, true);
+    output_descriptor.enable_mxp();
 
     EXPECT_EQ(render(output_descriptor, "Walk \t(north\t)."),
         std::string("Walk ") + LINK_START + "north" + LINK_STOP + ".");
@@ -486,7 +493,7 @@ TEST(ProtocolOutput, StripsMxpLinkTagsWhenTheClientLacksMxp)
 TEST(ProtocolOutput, WritesExplicitMxpTagsWhenTheClientSupportsMxp)
 {
     OutputDescriptor output_descriptor;
-    output_descriptor.set_variable(eMSDP_MXP, true);
+    output_descriptor.enable_mxp();
 
     EXPECT_EQ(render(output_descriptor, "a \t<send href=\"buy pie\">pie\t</send> > b"),
         "a \033[1z<send href=\"buy pie\">\033[7zpie\033[1z</send>\033[7z > b");
@@ -517,7 +524,7 @@ TEST(ProtocolOutput, StopsAtAnUnclosedStrippedMxpTag)
 TEST(ProtocolOutput, BlocksMxpTagsAfterAVersionCheckWhenTheVersionIsUnknown)
 {
     OutputDescriptor output_descriptor;
-    output_descriptor.set_variable(eMSDP_MXP, true);
+    output_descriptor.enable_mxp();
 
     EXPECT_EQ(render(output_descriptor, "\t[X1.0]\t(north\t)"), "north");
     EXPECT_FALSE(output_descriptor.descriptor.pProtocol->mxp_blocked)
@@ -531,7 +538,7 @@ TEST(ProtocolOutput, BlocksMxpTagsAfterAVersionCheckWhenTheVersionIsUnknown)
 TEST(ProtocolOutput, KeepsTheMxpBlockAcrossCallsUntilALinkCloses)
 {
     OutputDescriptor output_descriptor;
-    output_descriptor.set_variable(eMSDP_MXP, true);
+    output_descriptor.enable_mxp();
 
     EXPECT_EQ(render(output_descriptor, "\t[X1.0]x"), "x");
     EXPECT_TRUE(output_descriptor.descriptor.pProtocol->mxp_blocked);
@@ -541,7 +548,7 @@ TEST(ProtocolOutput, KeepsTheMxpBlockAcrossCallsUntilALinkCloses)
 TEST(ProtocolOutput, BlocksMxpTagsWhenTheClientVersionIsLower)
 {
     OutputDescriptor output_descriptor;
-    output_descriptor.set_variable(eMSDP_MXP, true);
+    output_descriptor.enable_mxp();
     output_descriptor.set_mxp_version("1.0");
 
     EXPECT_EQ(render(output_descriptor, "\t[X1.1]\t(north\t)"), "north");
@@ -550,7 +557,7 @@ TEST(ProtocolOutput, BlocksMxpTagsWhenTheClientVersionIsLower)
 TEST(ProtocolOutput, AllowsMxpTagsWhenTheClientVersionIsHighEnough)
 {
     OutputDescriptor output_descriptor;
-    output_descriptor.set_variable(eMSDP_MXP, true);
+    output_descriptor.enable_mxp();
     output_descriptor.set_mxp_version("1.0");
     output_descriptor.descriptor.pProtocol->mxp_blocked = true;
 
@@ -563,7 +570,7 @@ TEST(ProtocolOutput, AllowsMxpTagsWhenTheClientVersionIsHighEnough)
 TEST(ProtocolOutput, IgnoresAnOverlongMxpVersionCheck)
 {
     OutputDescriptor output_descriptor;
-    output_descriptor.set_variable(eMSDP_MXP, true);
+    output_descriptor.enable_mxp();
 
     EXPECT_EQ(render(output_descriptor, "\t[X12345678]\t(north\t)x"),
         std::string(LINK_START) + "north" + LINK_STOP + "x");
@@ -572,7 +579,7 @@ TEST(ProtocolOutput, IgnoresAnOverlongMxpVersionCheck)
 TEST(ProtocolOutput, StopsAtAnUnterminatedMxpVersionCheck)
 {
     OutputDescriptor output_descriptor;
-    output_descriptor.set_variable(eMSDP_MXP, true);
+    output_descriptor.enable_mxp();
     constexpr char text_with_nul[] = "a\t[X1.0\0tail";
 
     EXPECT_EQ(render(output_descriptor, std::string_view(text_with_nul, sizeof(text_with_nul) - 1)),
@@ -656,7 +663,7 @@ TEST(ProtocolOutput, SendsNothingWhenAColourCodeOverflowsTheBuffer)
 TEST(ProtocolOutput, SendsNothingWhenAnMxpTagCloseOverflowsTheBuffer)
 {
     OutputDescriptor output_descriptor;
-    output_descriptor.set_variable(eMSDP_MXP, true);
+    output_descriptor.enable_mxp();
     // Five bytes of tag opening plus these bytes leave room for two of the five closing bytes.
     const std::string text = "\t<" + std::string(MAX_OUTPUT_BUFFER - 7, 'a') + ">";
 
