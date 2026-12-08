@@ -22,60 +22,58 @@
 inline constexpr char MUD_NAME[] = "Return of the Shadow";
 
 struct descriptor_data;
-// A connection. Its pProtocol member is the protocol state these functions read and change.
+// Connection handle whose pProtocol member holds the per-connection protocol state.
 using descriptor_t = descriptor_data;
 
-// The protocol snippet's version, sent to clients as MSDP SNIPPET_VERSION.
+// Version of this protocol implementation, reported via MSDP (SNIPPET_VERSION).
 inline constexpr int SNIPPET_VERSION = 8;
 
-// The most bytes one ProtocolInput call reads, the most characters it passes on, and the most
-// bytes one subnegotiation may hold.
+// Byte limit for ProtocolInput reads, plain-text output, and subnegotiations (option byte
+// included; reaching this limit drops the subnegotiation).
 inline constexpr int MAX_PROTOCOL_BUFFER = 2048;
-// The most bytes ProtocolInput drops after a subnegotiation too long for its buffer before it
-// reads input as text again.
+// Max bytes discarded after an oversized subnegotiation before ProtocolInput resumes normal text.
 inline constexpr int MAX_DISCARDED_INPUT_LENGTH = 4 * MAX_PROTOCOL_BUFFER;
-// The size of protocol_t::pending_input; ProtocolInput holds at most three bytes there.
+// Capacity of protocol_t::pending_input (ProtocolInput buffers at most 3 trailing bytes).
 inline constexpr int PENDING_INPUT_CAPACITY = 4;
-// The limit on one MSDP or ATCP message, framing included; a longer one is logged and not sent.
+// Buffer limit (bytes) for an outbound MSDP or ATCP message, including framing (messages reaching
+// this size are logged and dropped).
 inline constexpr int MAX_VARIABLE_LENGTH = 4096;
-// The limit on ProtocolOutput's result.
+// Buffer limit (bytes) for ProtocolOutput's result (output reaching this size is dropped).
 inline constexpr int MAX_OUTPUT_BUFFER = 8192;
-// The size of the MSSP status message.
+// Buffer size for the outbound MSSP status message.
 inline constexpr int MAX_MSSP_BUFFER = 4096;
 
-// Telnet subnegotiation codes: SEND asks the client for a value, as in TTYPE SEND, and ACCEPTED
-// answers a CHARSET request.
+// Telnet subnegotiation command bytes: SEND requests a value (e.g., TTYPE SEND), and ACCEPTED
+// acknowledges a CHARSET offer.
 inline constexpr int SEND = 1;
 inline constexpr int ACCEPTED = 2;
 
-// Telnet option numbers for the MUD protocols.
+// Telnet option codes for MUD protocols.
 inline constexpr int TELOPT_CHARSET = 42;
 inline constexpr int TELOPT_MSDP = 69;
 inline constexpr int TELOPT_MSSP = 70;
-// MCCP version 2.
-inline constexpr int TELOPT_MCCP = 86;
+inline constexpr int TELOPT_MCCP = 86; // MCCP v2.
 inline constexpr int TELOPT_MSP = 90;
 inline constexpr int TELOPT_MXP = 91;
 inline constexpr int TELOPT_ATCP = 200;
 
-// MSDP's framing bytes: VAR comes before a name and VAL before a value, and the open and close
-// bytes surround a table or an array.
+// MSDP wire framing bytes: VAR precedes a name, VAL precedes a value, and OPEN/CLOSE delimit
+// nested tables and arrays.
 inline constexpr int MSDP_VAR = 1;
 inline constexpr int MSDP_VAL = 2;
 inline constexpr int MSDP_TABLE_OPEN = 3;
 inline constexpr int MSDP_TABLE_CLOSE = 4;
 inline constexpr int MSDP_ARRAY_OPEN = 5;
 inline constexpr int MSDP_ARRAY_CLOSE = 6;
-// The most characters of a name or a value kept from a client's MSDP or ATCP message; the rest
-// are dropped.
+// Max length kept for a client-sent MSDP or ATCP variable name or value; excess bytes are dropped.
 inline constexpr int MAX_MSDP_SIZE = 100;
 
-// MSSP's framing bytes, before each name and each value.
+// MSSP wire framing bytes, preceding each variable name and value.
 inline constexpr int MSSP_VAR = 1;
 inline constexpr int MSSP_VAL = 2;
 
-// The telnet options whose state protocol_t::option_states records, one for each option except
-// MXP, which has one for each way of offering it.
+// Telnet options tracked in protocol_t::option_states. MXP has two entries because clients differ
+// on whether the server should offer DO MXP or WILL MXP.
 enum negotiated_t {
     eNEGOTIATED_TTYPE,
     eNEGOTIATED_ECHO,
@@ -85,45 +83,35 @@ enum negotiated_t {
     eNEGOTIATED_MSSP,
     eNEGOTIATED_ATCP,
     eNEGOTIATED_MSP,
-    // MXP offered as DO MXP.
-    eNEGOTIATED_MXP,
-    // MXP offered as WILL MXP, after the client refuses DO MXP, or agreed when the client sends
-    // DO MXP.
-    eNEGOTIATED_MXP2,
-    // Recorded, but never sent: the server neither offers nor answers MCCP.
-    eNEGOTIATED_MCCP,
+    eNEGOTIATED_MXP, // Offered as DO MXP.
+    eNEGOTIATED_MXP2, // Offered as WILL MXP (fallback after WONT MXP, or reply to DO MXP).
+    eNEGOTIATED_MCCP, // Tracked only; the server never offers or enables compression.
     eNEGOTIATED_EOR,
     eNEGOTIATED_SGA,
 
-    // The number of options; not an option.
-    eNEGOTIATED_MAX
+    eNEGOTIATED_MAX // Sentinel count of tracked options.
 };
 
-// What the server knows of a client's support for a feature.
+// Known level of client support for an optional feature (such as 256 colours).
 enum support_t {
-    // Nothing is known yet.
-    eUNKNOWN,
-    // The client does not support it.
-    eNO,
-    // Some versions of the client support it, and this one's version cannot tell.
-    eSOMETIMES,
-    // The client supports it.
-    eYES
+    eUNKNOWN, // Not yet determined.
+    eNO, // Client does not support the feature.
+    eSOMETIMES, // Supported in some versions, and the client's version is unknown or ambiguous.
+    eYES // Client supports the feature.
 };
 
-// The MSDP variables, each named as on the wire without its eMSDP_ prefix. Adding one needs an
-// entry at the same place in protocol.cpp's variable table.
+// All MSDP variables. Wire names match the enumerator without the eMSDP_ prefix.
+// Keep in lockstep with VARIABLE_NAME_TABLE in protocol.cpp.
 enum variable_t {
-    // No variable; below every valid one.
-    eMSDP_NONE = -1,
+    eMSDP_NONE = -1, // Invalid/unset sentinel.
 
-    // The server, its time and the snippet's version.
+    // General server and connection info.
     eMSDP_CHARACTER_NAME,
     eMSDP_SERVER_ID,
     eMSDP_SERVER_TIME,
     eMSDP_SNIPPET_VERSION,
 
-    // The player's character.
+    // Character stats and status.
     eMSDP_ALIGNMENT,
     eMSDP_EXPERIENCE,
     eMSDP_EXPERIENCE_MAX,
@@ -181,14 +169,14 @@ enum variable_t {
     eMSDP_STAMINA_REGENERATION,
     eMSDP_MOVEMENT_REGENERATION,
 
-    // The character's opponent.
+    // Current combat opponent.
     eMSDP_OPPONENT_HEALTH,
     eMSDP_OPPONENT_HEALTH_MAX,
     eMSDP_OPPONENT_LEVEL,
     eMSDP_OPPONENT_NAME,
     eMSDP_OPPONENT_AGE,
 
-    // The character's room, and the game's time and weather.
+    // Room, time, and weather.
     eMSDP_ROOM,
     eMSDP_ROOM_EXITS,
     eMSDP_ROOM_NAME,
@@ -196,7 +184,7 @@ enum variable_t {
     eMSDP_WORLD_TIME,
     eMSDP_WEATHER,
 
-    // The client and its features, set by the client over MSDP or found by client detection.
+    // Client metadata and capabilities (client-configurable or auto-detected).
     eMSDP_CLIENT_NAME,
     eMSDP_CLIENT_VERSION,
     eMSDP_PLUGIN_ID,
@@ -206,7 +194,7 @@ enum variable_t {
     eMSDP_SOUND,
     eMSDP_MXP,
 
-    // Button and gauge layouts for clients that offer a generic GUI.
+    // Generic GUI button and gauge definitions.
     eMSDP_BUTTON_1,
     eMSDP_BUTTON_2,
     eMSDP_BUTTON_3,
@@ -218,28 +206,26 @@ enum variable_t {
     eMSDP_GAUGE_4,
     eMSDP_GAUGE_5,
 
-    // The character's group.
+    // Group members.
     eMSDP_GROUP,
 
-    // The number of variables; not a variable.
-    eMSDP_MAX
+    eMSDP_MAX // Sentinel count of MSDP variables.
 };
 
-// The fixed description of one MSDP variable: its name, its kind and what a client may set it to.
+// Static metadata for one MSDP variable (wire name, type, defaults, and client write rules).
 struct variable_name_t {
-    std::string_view name; // The variable's name on the wire.
-    // A GUI variable's initial text; empty for every other variable.
+    std::string_view name; // Wire name (e.g. "HEALTH").
+    // Initial value for GUI variables; empty for all other variables.
     std::optional<std::string_view> default_text;
-    variable_t variable; // The variable described, which is also the entry's table index.
-    int minimum; // The least number, or the shortest text, a client may set.
-    int maximum; // The greatest number, or the longest text, a client may set; -1 when it may not.
-    int default_number; // The initial value of a number variable.
-    bool is_string; // Whether the value is text rather than a number.
-    bool configurable; // Whether a client may set the variable.
-    bool write_once; // Whether a client may set it only while its value is "Unknown".
-    bool gui; // Whether it is a GUI layout, listed under GUI_VARIABLES, not with the others.
-    // Whether the value exists before a character enters the game, so SEND answers it outside the
-    // game and REPORT sends it at once.
+    variable_t variable; // Enumerator this metadata entry describes.
+    int minimum; // Minimum value (numbers) or length (strings) a client may set.
+    int maximum; // Maximum value or length a client may set, or -1 if read-only.
+    int default_number; // Initial value for integer variables.
+    bool is_string; // True for string variables; false for integer variables.
+    bool configurable; // True if the client may write this variable over MSDP/ATCP.
+    bool write_once; // True if the client may set this only while its value is "Unknown".
+    bool gui; // True for GUI layout variables (listed under GUI_VARIABLES only).
+    // True if valid without an in-game character (answerable before login; flushed on REPORT).
     bool needs_no_character;
 };
 
@@ -301,61 +287,57 @@ private:
     std::bitset<eMSDP_MAX> m_dirty; // Set for each variable changed since it was last sent.
 };
 
-// One entry of the MSSP status message.
+// Key/value pair in the outbound MSSP status message.
 struct MSSP_t {
-    std::string_view name; // The MSSP variable's name.
-    std::string_view value; // Its value, as text.
+    std::string_view name; // MSSP variable name (e.g. "NAME").
+    std::string_view value; // MSSP variable value as text.
 };
 
-// protocol_t::room_sight_sent before the connection's player has been sent a room.
+// Sentinel for protocol_t::room_sight_sent before any room has been sent to the player.
 constexpr int MSDP_ROOM_SIGHT_UNSENT = -1;
-// protocol_t::room_sight_sent once a room was held back while the player wrote, so the periodic
-// update sends the room when the writing ends.
+// Sentinel for protocol_t::room_sight_sent when a room update was deferred (e.g., while editing)
+// so the next periodic update sends it.
 constexpr int MSDP_ROOM_SIGHT_HELD = -2;
 
-// How ProtocolInput reads the next byte from a client.
+// Current byte-parsing state in ProtocolInput.
 enum class input_mode : unsigned char {
-    text, // As text, telnet commands or MXP line tags.
-    subnegotiation, // As part of a subnegotiation, up to its IAC SE.
-    // As the dropped rest of a subnegotiation too long for its buffer.
-    discarding,
+    text, // Reading normal text, telnet commands, or MXP line tags.
+    subnegotiation, // Accumulating a telnet subnegotiation payload until IAC SE.
+    discarding, // Dropping the remainder of an oversized subnegotiation.
 };
 
-// The protocol state of one connection: what was negotiated, what the client is and its MSDP
-// variables. ProtocolCreate makes it and ProtocolDestroy frees it.
+// Per-connection telnet, MXP, colour, and MSDP protocol state.
+// Allocate with ProtocolCreate() and free with ProtocolDestroy().
 struct protocol_t {
-    msdp_variables_t variables; // The MSDP variables.
-    std::string mxp_version; // The MXP version from the client's <VERSION> reply, or "Unknown".
-    // The terminal type the client sent last, to see when its TTYPE list repeats; empty before the
-    // first.
+    msdp_variables_t variables; // Stored MSDP variable values and dirty/reported flags.
+    std::string mxp_version; // MXP version from client <VERSION> reply, or "Unknown".
+    // Most recent TTYPE name seen; used to detect when the client's TTYPE list cycles.
     std::optional<std::string> last_ttype;
-    // Raised from a positive value to 2 by every send. It starts at 0 and the server never sets it,
-    // so only a caller that sets it to 1 sees a change.
+    // Out-of-band write indicator: starts at 0; if a caller sets it to 1, any protocol write
+    // raises it to 2 so the caller can detect that out-of-band data was sent.
     int write_oob;
-    int pending_input_length; // The bytes held in pending_input.
-    int subnegotiation_input_length; // The bytes held in subnegotiation_input.
-    int discarded_input_length; // The bytes dropped since the read_mode became discarding.
-    // What client detection found about XTerm 256 colours; colour output follows the
-    // XTERM_256_COLORS variable instead.
+    int pending_input_length; // Number of valid bytes buffered in pending_input.
+    int subnegotiation_input_length; // Number of valid bytes buffered in subnegotiation_input.
+    int discarded_input_length; // Bytes dropped since entering input_mode::discarding.
+    // Detected 256-colour support (actual output checks eMSDP_XTERM_256_COLORS).
     support_t xterm_256_support;
-    int screen_width; // The client's window width in characters from NAWS; 0 until it is sent.
-    int screen_height; // The client's window height in lines from NAWS; 0 until it is sent.
+    int screen_width; // Client window width in columns from NAWS (0 if unknown).
+    int screen_height; // Client window height in rows from NAWS (0 if unknown).
     // What the player could see of its room when the server last sent the room, as
     // msdp_room_refresh() (act_move.h) summarises it, to resend the room when that changes.
     int room_sight_sent = MSDP_ROOM_SIGHT_UNSENT;
     // The start of a telnet command or MXP line tag that ended a read, put before the next read.
     std::array<char, PENDING_INPUT_CAPACITY> pending_input;
-    // The subnegotiation collected so far, kept across reads until its IAC SE.
+    // Subnegotiation payload accumulated across reads until IAC SE arrives.
     std::array<char, MAX_PROTOCOL_BUFFER + 1> subnegotiation_input;
-    // Each negotiated_t option's last offered or agreed state; an offer is sent only on a change.
+    // Last offered/agreed state per negotiated_t option, used to suppress redundant offers/replies.
     std::array<bool, eNEGOTIATED_MAX> option_states;
-    input_mode read_mode; // How the next byte is read; a subnegotiation may span reads.
-    bool input_overflow_logged; // Whether input too long for its buffer has been logged.
-    bool negotiated; // Whether the client has answered TTYPE, so the other options were offered.
-    // Set by a ProtocolOutput \t[X...] code whose MXP version the client lacks; it suppresses the
-    // next MXP link or tag.
+    input_mode read_mode; // Current ProtocolInput parser state (persists across reads).
+    bool input_overflow_logged; // True once an input overflow has been logged for this connection.
+    bool negotiated; // True after the client answers TTYPE and remaining options are offered.
+    // True when a \t[X<ver>] code suppresses the next MXP link/tag (unknown or low MXP version).
     bool mxp_blocked;
-    bool ttype_enabled; // The client agreed to send its terminal type.
+    bool ttype_enabled; // Client agreed to TTYPE (WILL TTYPE).
     bool echo_enabled; // The client agreed that the server echoes its input (DO ECHO).
     bool naws_enabled; // The client agreed to send its window size.
     bool charset_enabled; // The client agreed to CHARSET and was offered ISO-8859-1.
@@ -375,66 +357,63 @@ struct protocol_t {
 // their default. SERVER_ID holds MUD_NAME.
 protocol_t* ProtocolCreate();
 
-// Frees protocol and everything it owns. protocol must not be null.
+// Frees protocol state created by ProtocolCreate(). `protocol` must not be null.
 void ProtocolDestroy(protocol_t* protocol);
 
-// Starts negotiation by offering TTYPE; the client's answer brings the offers of the other
-// options. A repeated call sends nothing while the TTYPE offer stands. descriptor and its protocol
-// must not be null.
+// Begins telnet negotiation by offering TTYPE; remaining options are offered once the client
+// responds. Calling again while TTYPE is already offered is a no-op.
+// `descriptor` and `descriptor->pProtocol` must not be null.
 void ProtocolNegotiate(const descriptor_t* descriptor);
 
-// Acts on the telnet negotiation and subnegotiations in data, and on MXP <VERSION> replies while
-// MXP is on, and appends the rest to out_text with a NUL. out_text must be NUL-terminated and
-// have room for MAX_PROTOCOL_BUFFER more characters and the NUL. A sequence split across reads is
-// held for the next call. NUL bytes outside subnegotiations are dropped. A read of more than
-// MAX_PROTOCOL_BUFFER bytes is ignored whole, its negotiation included, and bytes held from an
-// earlier read stay held. A read with any byte after its MAX_PROTOCOL_BUFFER-th character of text,
-// held bytes included, is dropped with its text. A subnegotiation of MAX_PROTOCOL_BUFFER bytes or
-// more, its option byte included, is dropped, and so are the bytes after it until the first of:
-// its IAC SE; an IAC followed by any byte but IAC or SE, read as a telnet command; or
-// MAX_DISCARDED_INPUT_LENGTH dropped bytes, after which input is read as text. Only the first
-// input too long for its buffer on a connection is logged, with its cause and the connection. A
-// null descriptor or out_text, or empty data, does nothing.
+// Parses telnet negotiation, subnegotiations, and (when MXP is on) MXP <VERSION> replies from
+// `data`, appending NUL-terminated plain text (NUL bytes stripped) to `out_text`.
+// `out_text` must be NUL-terminated with room for MAX_PROTOCOL_BUFFER more bytes plus NUL.
+// Null descriptor/`out_text` or empty `data` is a no-op; incomplete trailing sequences carry over.
+//
+// Overflow limits (logged once per connection):
+// - Reads > MAX_PROTOCOL_BUFFER bytes are ignored whole; buffered bytes stay buffered.
+// - Any byte after MAX_PROTOCOL_BUFFER plain-text bytes (including buffered bytes) abandons the
+//   read, discarding its gathered text and remaining bytes.
+// - Subnegotiations reaching MAX_PROTOCOL_BUFFER bytes (option byte included) are dropped;
+//   following bytes are discarded until IAC SE, another telnet command (which runs normally),
+//   or MAX_DISCARDED_INPUT_LENGTH bytes (resuming text).
 void ProtocolInput(const descriptor_t* descriptor, std::string_view data, char* out_text);
 
-// ProtocolInput for the size bytes at data. A null data or a size of 0 or less does nothing.
+// Pointer + length overload of ProtocolInput(). Null `data` or `size <= 0` is a no-op.
 void ProtocolInput(const descriptor_t* descriptor, const char* data, int size, char* out_text);
 
-// Returns text with its codes applied for descriptor's client. The text ends at its first NUL or
-// its size, whichever comes first, and nothing past that is read, even where it cuts off a code.
-// The result views a static buffer and is valid until the next call. A result of
-// MAX_OUTPUT_BUFFER characters or more is logged and comes back empty. With a null descriptor or
-// protocol, returns text unchanged.
+// Expands embedded `\t` formatting codes in `text` for `descriptor`'s client and returns a view
+// into an internal static buffer (valid until the next call).
 //
-// A code is a tab followed by:
-//   \t                  a tab.
-//   n                   reset colour; sent even when colour is off.
-//   r g y b m c w       dark red, green, yellow, blue, magenta, cyan or white.
-//   a j l o p t v       dark azure, jade, lime, orange, pink, tan or violet.
-//   R G Y B M C W A J L O P T V   the light version of the lowercase colour.
-//   [F<rgb>] [B<rgb>]   a foreground or background colour, as for ColourRGB: \t[F010].
-//   [U<number>/<text>]  the Unicode character with that decimal number, or for a client without
-//                       UTF-8 the text, up to 7 characters: \t[U9814/C].
-//   [X<version>]        blocks the next MXP link or tag unless the client's MXP version is at
-//                       least version, compared as strings.
-//   ( and )             start and end an MXP link that sends the text between them:
-//                       \t(north\t).
-//   <tag>               an MXP tag, up to its '>': \t<send href="buy pie">pie\t</send>.
-//   !                   an MSP "!!" trigger.
-// Any other code is dropped, and an unclosed or overlong [...] code is logged and dropped.
-// Colours need the ANSI_COLORS variable on. MXP links and tags need MXP on, and are removed
-// without it, so every tag must be closed. For a client with MSP or SOUND on, a literal
-// "!!SOUND(" in text is sent as "!?SOUND(".
+// Reads up to `text.size()` or the first NUL byte, whichever comes first, and never reads past
+// that point even if it cuts off a code. Returns `text` unchanged if `descriptor` or its protocol
+// state is null. If output reaches MAX_OUTPUT_BUFFER bytes, logs an error and returns "".
+//
+// Supported `\t` codes (unrecognized codes are stripped; malformed `[...]` codes are logged):
+//   \t                  Literal tab.
+//   n                   Reset colour (sent even when ANSI colour is off).
+//   r g y b m c w       Dark red, green, yellow, blue, magenta, cyan, white.
+//   a j l o p t v       Dark azure, jade, lime, orange, pink, tan, violet.
+//   R G Y B M C W A J L O P T V   Bright versions of the above colours.
+//   [F<rgb>] [B<rgb>]   Foreground/background RGB colour (see ColourRGB), e.g. \t[F010].
+//   [U<code>/<alt>]     Unicode code point (decimal) if UTF-8 is on, else `<alt>` (<=7 chars).
+//   [X<version>]        Blocks the next MXP link/tag unless client MXP version is known and
+//                       >= `<version>` (string comparison).
+//   ( and )             Start/end an MXP send link, e.g. \t(north\t).
+//   <tag>               MXP tag up to `>`, e.g. \t<send href="buy pie">pie\t</send>.
+//   !                   Emits an MSP "!!" trigger.
+//
+// Colours require ANSI_COLORS; MXP links/tags require MXP (stripped when off, so close all tags).
+// When MSP or SOUND is enabled, literal "!!SOUND(" in plain text is rewritten to "!?SOUND(".
 std::string_view ProtocolOutput(const descriptor_t* descriptor, std::string_view text);
 
-// The MSDP and MXP functions below log a caller bug, such as an invalid variable or a null text,
-// the first time it happens in the process and then ignore it silently, so a bug repeated every
-// pulse costs one log line. That first log line may allocate, so "allocates nothing" below holds
-// for calls without a caller bug. A null descriptor, protocol or character is not a bug and is
-// never logged.
+// Caller-bug logging policy for the MSDP and MXP functions below:
+// Invalid arguments (bad variable_t, wrong variable type, null string, oversized MXP tag) are
+// logged once per process and silently ignored thereafter, avoiding per-pulse log spam.
+// That first log may allocate; "allocates nothing" guarantees apply to valid calls.
+// Passing a null descriptor, protocol, or character is valid and never logged.
 
-// Forgets the caller bugs already logged, so each is logged again the next time it happens. Only
-// the tests use it.
+// Resets the once-per-process caller-bug log tracker so bugs will log again (for tests only).
 void ProtocolClearLoggedCallerBugs();
 
 // Sends every reported, dirty variable as MSDPSend does and marks each one it sends clean. A value
@@ -477,10 +456,8 @@ void MSDPSendList(const descriptor_t* descriptor, std::string_view name, std::st
 // MSDPSendList for NUL-terminated text; a null name or value is a caller bug.
 void MSDPSendList(const descriptor_t* descriptor, const char* name, const char* value);
 
-// Stores value as a number variable's value, and marks the variable dirty if the value changed; an
-// unchanged value stays clean. It allocates nothing. A null descriptor is ignored, and an invalid
-// variable or a string variable is a caller bug. It suits any integral value, such as a bool or an
-// enum.
+// Stores `value` for an integer variable, marking it dirty only if changed (allocates nothing).
+// Null descriptor is ignored; invalid or string variable is a caller bug.
 void MSDPSetNumber(const descriptor_t* descriptor, variable_t variable, int value);
 
 // Stores value, filtered as by MSDPSanitizeValue, as a string variable's value, and marks the
@@ -495,69 +472,67 @@ void MSDPSetString(const descriptor_t* descriptor, variable_t variable, const ch
 // break.
 void MSDPSetString(const descriptor_t* descriptor, variable_t variable, std::string_view value);
 
-// Returns value without the bytes MSDP forbids in a value: NUL, the six MSDP marker bytes and IAC
-// (255). Every other byte, quotes, backslashes and line breaks included, is kept as it is.
-// MSDPSetString and MSDPSendPair apply it themselves. Call it for free text in a table or array
-// value, since MSDPSetTable and MSDPSetArray store their value as it is.
+// Strips bytes forbidden in an MSDP value: NUL, the 6 MSDP framing bytes (1..6), and IAC (255).
+// All other bytes (quotes, backslashes, newlines, etc.) are preserved.
+// Use for free text placed inside tables or arrays (MSDPSetTable(), MSDPSetArray()).
 std::string MSDPSanitizeValue(std::string_view value);
 
-// MSDPSanitizeValue for NUL-terminated text; a null value gives an empty string.
+// NUL-terminated overload of MSDPSanitizeValue(); returns "" for null `value`.
 std::string MSDPSanitizeValue(const char* value);
 
-// Appends the MSDPSanitizeValue text for value to out_text, so a caller building a table in a
-// reused string needs no copy of its own. value must not point into out_text.
+// Appends the sanitized form of `value` directly to `out_text` (avoiding a temporary string).
+// `value` must not alias `out_text`.
 void MSDPAppendSanitized(std::string& out_text, std::string_view value);
 
-// MSDPAppendSanitized for NUL-terminated text; a null value appends nothing.
+// NUL-terminated overload of MSDPAppendSanitized(); null `value` is a no-op.
 void MSDPAppendSanitized(std::string& out_text, const char* value);
 
-// Stores value as a string variable's MSDP table, between MSDP_TABLE_OPEN and MSDP_TABLE_CLOSE,
-// and marks the variable dirty if it changed; an unchanged value allocates nothing and stays
-// clean, and a changed one is written in place as by MSDPSetString. value is stored as it is: the
-// caller puts MSDP_VAR before each name and MSDP_VAL before each value. An empty value is stored
-// empty, without the markers. A null descriptor is ignored, and an invalid variable or a number
-// variable is a caller bug.
+// Stores `value` wrapped in MSDP_TABLE_OPEN / MSDP_TABLE_CLOSE as a string variable, marking it
+// dirty only if changed. An empty `value` is stored empty (without wrapper bytes).
+// The caller supplies MSDP_VAR/MSDP_VAL framing inside `value`; no sanitization is applied.
+// Allocates nothing if unchanged; `value` must not alias the stored string. Null descriptor is
+// ignored; invalid or integer variable is a caller bug.
 void MSDPSetTable(const descriptor_t* descriptor, variable_t variable, std::string_view value);
 
-// MSDPSetTable for a NUL-terminated value; a null value is a caller bug.
+// NUL-terminated overload of MSDPSetTable(); null `value` is a caller bug.
 void MSDPSetTable(const descriptor_t* descriptor, variable_t variable, const char* value);
 
-// MSDPSetTable for an MSDP array, between MSDP_ARRAY_OPEN and MSDP_ARRAY_CLOSE: the caller puts
-// MSDP_VAL before each element.
+// Like MSDPSetTable(), but wraps non-empty `value` in MSDP_ARRAY_OPEN / MSDP_ARRAY_CLOSE.
+// The caller supplies MSDP_VAL before each element.
 void MSDPSetArray(const descriptor_t* descriptor, variable_t variable, std::string_view value);
 
-// MSDPSetArray for a NUL-terminated value; a null value is a caller bug.
+// NUL-terminated overload of MSDPSetArray(); null `value` is a caller bug.
 void MSDPSetArray(const descriptor_t* descriptor, variable_t variable, const char* value);
 
-// Whether variable is an MSDP variable: above eMSDP_NONE and below eMSDP_MAX.
+// Returns true if `variable` is a valid MSDP variable (between eMSDP_NONE and eMSDP_MAX).
 bool MSDPIsValidVariable(variable_t variable);
 
-// Sends tag, such as "<VERSION>", on a secure MXP line when the client has MXP on. A tag of 1000
-// characters or more is a caller bug. A null descriptor does nothing. tag must hold no NUL.
+// Sends `tag` (e.g. "<VERSION>") on a secure MXP line when MXP is enabled for `descriptor`.
+// Null descriptor is a no-op. Tags of 1000 bytes or more are a caller bug. `tag` must contain no
+// embedded NUL (unchecked; truncates at NUL).
 void MXPSendTag(const descriptor_t* descriptor, std::string_view tag);
 
-// MXPSendTag for a NUL-terminated tag; a null tag is a caller bug.
+// NUL-terminated overload of MXPSendTag(); null `tag` is a caller bug.
 void MXPSendTag(const descriptor_t* descriptor, const char* tag);
 
-// Returns the escape code for an RGB colour code such as "F500": 'F' for foreground or 'B' for
-// background, in either case, then red, green and blue digits from 0 to 5; characters after the
-// fourth are ignored. With the XTERM_256_COLORS variable on, the result is an xterm colour that
-// views a static buffer and is valid until the next call; otherwise it is the nearest ANSI colour.
-// An invalid code gives the code that clears colour. When ANSI colour is off, or descriptor is
-// null, it returns an empty view. To put colours in text, use ProtocolOutput.
+// Returns the ANSI or xterm-256 escape sequence for an RGB code like "F500" ('F'/'B' for
+// foreground/background, case-insensitive, followed by three digits 0-5; trailing chars ignored).
+//
+// - Returns "" if `descriptor` is null or ANSI_COLORS is off.
+// - Returns the ANSI reset code for an invalid RGB code.
+// - When XTERM_256_COLORS is on, returns a view into a static buffer valid until the next call.
+// To embed colours in text, prefer ProtocolOutput().
 std::string_view ColourRGB(const descriptor_t* descriptor, std::string_view rgb_code);
 
-// ColourRGB for a NUL-terminated code; a null code is an invalid one.
+// NUL-terminated overload of ColourRGB(); null `rgb_code` is treated as invalid.
 std::string_view ColourRGB(const descriptor_t* descriptor, const char* rgb_code);
 
-// Returns the UTF-8 encoding of code_point, which views a static buffer and is valid until the
-// next call; the buffer holds a NUL after it. It ends at the first NUL byte, so 0, a value of
-// 0x200000 or more, and a negative value whose low byte is 0 give an empty view.
+// Encodes `code_point` as UTF-8 in a NUL-terminated static buffer (valid until the next call).
+// Returns an empty view for 0, values >= 0x200000, and negative values whose low byte is 0.
 std::string_view UnicodeGet(int code_point);
 
-// Writes the UTF-8 encoding of code_point at *out_cursor, without a NUL, and moves the cursor
-// past it: 1 to 4 bytes, which the caller must have room for. A value of 0x200000 or more writes
-// nothing.
+// Writes the UTF-8 bytes of `code_point` (1-4 bytes, no NUL) at `*out_cursor` and advances it.
+// Caller must ensure at least 4 bytes of space. Values >= 0x200000 write nothing.
 void UnicodeAdd(char** out_cursor, int code_point);
 
 #endif // PROTOCOL_H
