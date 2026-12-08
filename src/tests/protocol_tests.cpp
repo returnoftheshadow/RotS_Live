@@ -6346,6 +6346,43 @@ TEST(ProtocolMxp, MxpAgreedAfterNegotiationOnlyStartsTheSecureLine)
     EXPECT_TRUE(context.descriptor.pProtocol->mxp_enabled);
 }
 
+// The MXP link ProtocolOutput writes for "\t(north\t)" when it sends MXP.
+constexpr std::string_view MXP_NORTH_LINK = "\033[1z<send>\033[7znorth\033[1z</send>\033[7z";
+
+TEST(ProtocolMxp, MxpAgreedSendsNoVersionRequest)
+{
+    ProtocolDescriptor context;
+
+    const std::string reply = reply_to(context, telnet_sequence(DO, TELOPT_MXP));
+
+    EXPECT_EQ(reply.find("<VERSION>"), std::string::npos) << "the server wrote: " << reply;
+}
+
+TEST(ProtocolMxp, MxpIsStillSentAfterTheClientSwitchesItOff)
+{
+    ProtocolDescriptor context;
+    reply_to(context, telnet_sequence(DO, TELOPT_MXP));
+    reply_to(context, telnet_sequence(DONT, TELOPT_MXP));
+    ASSERT_FALSE(context.descriptor.pProtocol->mxp_enabled);
+
+    EXPECT_EQ(ProtocolOutput(&context.descriptor, "\t(north\t)"), MXP_NORTH_LINK);
+    MXPSendTag(&context.descriptor, "<B>");
+    EXPECT_EQ(context.read_output(), expected_mxp_tag("<B>"));
+}
+
+TEST(ProtocolMxp, MxpIsSentWhenTheClientSetsMxpOverMsdpWithoutAgreeingToIt)
+{
+    ProtocolDescriptor context;
+    feed_msdp_command(&context.descriptor, "MXP", "1");
+    context.read_output();
+    ASSERT_FALSE(context.descriptor.pProtocol->mxp_enabled);
+    ASSERT_EQ(context.descriptor.pProtocol->variables.number(eMSDP_MXP), 1);
+
+    EXPECT_EQ(ProtocolOutput(&context.descriptor, "\t(north\t)"), MXP_NORTH_LINK);
+    MXPSendTag(&context.descriptor, "<B>");
+    EXPECT_EQ(context.read_output(), expected_mxp_tag("<B>"));
+}
+
 TEST(MSDPProtocol, SendReturnsWhetherItWroteAndFallsBackToAtcpForStrings)
 {
     ProtocolDescriptor context;
