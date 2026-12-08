@@ -997,7 +997,7 @@ char* tog_messages[][4] = {
         "MSDP sends room exits as directions with their room numbers.\r\n" }
 };
 
-// What 'set msdp' tells the player once it has chosen mode.
+// Returns the confirmation message shown to a player after switching MSDP modes.
 static const char* msdp_mode_chosen_message(msdp_mode mode)
 {
     switch (mode) {
@@ -1011,9 +1011,8 @@ static const char* msdp_mode_chosen_message(msdp_mode mode)
     return "MSDP mode is now off: your MUD client gets no MSDP data.\r\n";
 }
 
-// Carries out 'set msdp value' for character. A value naming a mode puts the character in it,
-// tells the player and copies the choice to the account's other characters. No value, or one
-// naming no mode, shows the mode and the options. An NPC changes nothing and is told nothing.
+// Handles `set msdp [mode]` for `character`: applies a mode recognized by msdp_mode_named() and
+// copies it across the account, or shows the current mode and options. Does nothing for NPCs.
 static void do_set_msdp(char_data* character, std::string_view value)
 {
     if (IS_NPC(character)) {

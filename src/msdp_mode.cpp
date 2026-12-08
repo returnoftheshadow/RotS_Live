@@ -8,13 +8,13 @@
 
 namespace {
 
-// A word that names an MSDP mode, and the mode it names.
+// Maps a player-typed keyword to its msdp_mode.
 struct msdp_mode_word {
-    std::string_view word; // The word, matched in any case.
-    msdp_mode mode; // The mode it names.
+    std::string_view word; // Keyword matched case-insensitively.
+    msdp_mode mode; // Mode returned by msdp_mode_named() when `word` matches.
 };
 
-// Every word msdp_mode_named knows.
+// Recognized mode keywords for msdp_mode_named().
 constexpr std::array<msdp_mode_word, 4> MSDP_MODE_WORDS = { {
     { "always", msdp_mode::always },
     { "on", msdp_mode::always },

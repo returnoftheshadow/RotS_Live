@@ -827,9 +827,7 @@ void msdp_update()
             continue;
         }
 
-        // Values no update can send are not computed. The pulse that finds them sendable again
-        // computes them afresh, and its update sends what is due: a snapshot in 'always' mode, or
-        // the reported values that changed, or that MSDP turning on marked dirty.
+        // Skip computing character values while unsent; the next sendable pulse recomputes them.
         if (!MSDPCanSendCharacterValues(desc)) {
             MSDPNoteInGamePulse(desc);
             MSDPUpdate(desc);
