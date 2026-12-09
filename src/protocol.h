@@ -302,9 +302,21 @@ constexpr int MSDP_ROOM_SIGHT_HELD = -2;
 
 // Current byte-parsing state in ProtocolInput.
 enum class input_mode : unsigned char {
-    text, // Reading normal text, telnet commands, or MXP line tags.
+    text, // Reading normal text, telnet commands, or the start of MXP line tags.
     subnegotiation, // Accumulating a telnet subnegotiation payload until IAC SE.
     discarding, // Dropping the remainder of an oversized subnegotiation.
+    // Accumulating an MXP line tag (a <VERSION> reply) until `>` or a line end; a telnet command
+    // abandons it.
+    mxp_line_tag,
+};
+
+// ProtocolInput's progress through the line ends around the client's reply to the MXP <VERSION>
+// request.
+enum class mxp_reply_wait : unsigned char {
+    none, // No reply expected: line ends pass.
+    awaiting_reply, // Request sent and nothing typed on this line: line ends are dropped.
+    awaiting_reply_in_line, // Request sent and a line is being typed: its line end passes.
+    dropping_line_ends, // Line ends are dropped; the next other byte ends the wait.
 };
 
 // Per-connection telnet, MXP, colour, and MSDP protocol state.
@@ -312,6 +324,8 @@ enum class input_mode : unsigned char {
 struct protocol_t {
     msdp_variables_t variables; // Stored MSDP variable values and dirty/reported flags.
     std::string mxp_version; // MXP version from client <VERSION> reply, or "Unknown".
+    // MXP line tag text read so far (without its closing `>`) while in input_mode::mxp_line_tag.
+    std::string mxp_tag_input;
     // Most recent TTYPE name seen; used to detect when the client's TTYPE list cycles.
     std::optional<std::string> last_ttype;
     // Out-of-band write indicator: starts at 0; if a caller sets it to 1, any protocol write
@@ -340,6 +354,8 @@ struct protocol_t {
     // Last offered/agreed state per negotiated_t option, used to suppress redundant offers/replies.
     std::array<bool, eNEGOTIATED_MAX> option_states;
     input_mode read_mode; // Current ProtocolInput parser state (persists across reads).
+    // Where ProtocolInput is in its wait for the MXP <VERSION> reply; persists across reads.
+    mxp_reply_wait reply_wait;
     bool input_overflow_logged; // True once an input overflow has been logged for this connection.
     bool negotiated; // True after the client answers TTYPE and remaining options are offered.
     // True when a \t[X<ver>] code suppresses the next MXP link/tag (unknown or low MXP version).
@@ -352,7 +368,7 @@ struct protocol_t {
     bool mssp_enabled; // Client enabled MSSP and was sent the status payload.
     bool atcp_enabled; // Client enabled ATCP (fallback MSDP carrier while MSDP is off).
     bool msp_enabled; // Client accepts MSP sound triggers.
-    bool mxp_enabled; // MXP is enabled for this connection.
+    bool mxp_enabled; // The client agreed to MXP (accepted DO or WILL MXP).
     bool mccp_enabled; // Client sent DO MCCP (server does not compress).
     bool eor_enabled; // Client agreed to IAC EOR after prompts.
     bool sga_enabled; // Client asked the server to suppress go-ahead (DO SGA).
@@ -385,7 +401,9 @@ void ProtocolDestroy(protocol_t* protocol);
 void ProtocolNegotiate(const descriptor_t* descriptor);
 
 // Parses telnet negotiation, subnegotiations, and (when MXP is on) MXP <VERSION> replies from
-// `data`, appending NUL-terminated plain text (NUL bytes stripped) to `out_text`.
+// `data`, appending NUL-terminated plain text (NUL bytes stripped) to `out_text`. Once MXP starts,
+// line ends around the client's <VERSION> reply, and blank lines typed while the reply is awaited
+// (until the game is entered), are dropped (see mxp_reply_wait).
 // `out_text` must be NUL-terminated with room for MAX_PROTOCOL_BUFFER more bytes plus NUL.
 // Null descriptor/`out_text` or empty `data` is a no-op; incomplete trailing sequences carry over.
 //
@@ -422,7 +440,8 @@ void ProtocolInput(const descriptor_t* descriptor, const char* data, int size, c
 //   <tag>               MXP tag up to `>`, e.g. \t<send href="buy pie">pie\t</send>.
 //   !                   Emits an MSP "!!" trigger.
 //
-// Colours require ANSI_COLORS; MXP links/tags require MXP (stripped when off, so close all tags).
+// Colours require ANSI_COLORS; MXP links/tags require the client to have agreed to MXP and MSDP's
+// MXP to be on (stripped otherwise, so close all tags).
 // When MSP or SOUND is enabled, literal "!!SOUND(" in plain text is rewritten to "!?SOUND(".
 std::string_view ProtocolOutput(const descriptor_t* descriptor, std::string_view text);
 
@@ -454,8 +473,9 @@ bool MSDPCanSendCharacterValues(const descriptor_t* descriptor);
 // `variable` is a caller bug.
 void MSDPFlush(const descriptor_t* descriptor, variable_t variable);
 
-// Resets the silent-client hint timer (NOTHING_REPORTED_HINT_SECONDS). Call whenever a character
-// enters the game on `descriptor`. Null descriptor or protocol state is ignored.
+// Resets the silent-client hint timer (NOTHING_REPORTED_HINT_SECONDS) and ends any wait for the
+// MXP <VERSION> reply, so blank lines reach the game. Call whenever a character enters the game
+// on `descriptor`. Null descriptor or protocol state is ignored.
 void MSDPNoteGameEntry(const descriptor_t* descriptor);
 
 // Advances the silent-client hint timer by one pulse for an in-game PC. After
@@ -537,7 +557,8 @@ void MSDPSetArray(const descriptor_t* descriptor, variable_t variable, const cha
 // Returns true if `variable` is a valid MSDP variable (between eMSDP_NONE and eMSDP_MAX).
 bool MSDPIsValidVariable(variable_t variable);
 
-// Sends `tag` (e.g. "<VERSION>") on a secure MXP line when MXP is enabled for `descriptor`.
+// Sends `tag` (e.g. "<VERSION>") on a secure MXP line when `descriptor`'s client agreed to MXP and
+// MSDP's MXP is on.
 // Null descriptor is a no-op. Tags of 1000 bytes or more are a caller bug. `tag` must contain no
 // embedded NUL (unchecked; truncates at NUL).
 void MXPSendTag(const descriptor_t* descriptor, std::string_view tag);
