@@ -89,7 +89,7 @@
  "scenarios/test_bank.py::test_vault_take_refuses_a_missing_slot_a_bad_amount_and_an_email": 13.6,
  "scenarios/test_boot.py::test_a_custom_mage_logs_in_to_its_load_room_beside_the_implementor": 8.8,
  "scenarios/test_boot.py::test_an_implementor_logs_in_to_immortal_start": 4.8,
- "scenarios/test_command_levels.py::test_shutdown_is_refused_at_level_95_and_reached_at_96": 14.3,
+ "scenarios/test_command_levels.py::test_shutdown_is_refused_at_level_92_and_reached_at_93": 14.3,
  "scenarios/test_command_levels.py::test_teleport_needs_level_93": 24.6,
  "scenarios/test_command_levels.py::test_teleport_refuses_a_missing_target_itself_and_a_missing_destination": 16.6,
  "scenarios/test_followers.py::test_a_follower_in_a_casting_delay_gets_the_ack_line_instead_of_busy": 18.9,

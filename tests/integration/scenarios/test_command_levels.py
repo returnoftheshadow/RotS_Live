@@ -1,4 +1,4 @@
-"""Immortal command levels: teleport needs level 93 and shutdown needs level 96.
+"""Immortal command levels: teleport and shutdown both need level 93.
 
 Teleport also refuses malformed requests before it moves anyone.
 """
@@ -24,13 +24,8 @@ pytestmark = [pytest.mark.scenario, pytest.mark.wizlevels]
 # A level-93 immortal (LEVEL_GOD, structs.h): the lowest level teleport's row in the command
 # table allows (COMMANDO 122, interpre.cpp).
 GOD = immortal("Testgod", 93)
-# A level-92 immortal: one level below teleport's.
+# A level-92 immortal: one level below teleport's and shutdown's (COMMANDO 61, also LEVEL_GOD).
 LESSER_GOD = immortal("Testdemigod", 92)
-# A level-95 immortal (LEVEL_AREAGOD): one level below shutdown's row (COMMANDO 61,
-# LEVEL_GRGOD - 1 = 96).
-AREA_GOD = immortal("Testareagod", 95)
-# A level-96 immortal: the lowest level shutdown's row allows.
-SHUTDOWN_GOD = immortal("Testgreatgod", 96)
 # A level-12 human warrior in the arena centre: the mortal the immortals try to teleport.
 MORTAL = Character(
     name="Testwalker",
@@ -138,27 +133,27 @@ def test_teleport_refuses_a_missing_target_itself_and_a_missing_destination(serv
     assert mortal_looked.room_name() == world.ROOM_ARENA_CENTRE_NAME, mortal_looked.text
 
 
-@pytest.mark.characters(IMPLEMENTOR, AREA_GOD, SHUTDOWN_GOD)
-def test_shutdown_is_refused_at_level_95_and_reached_at_96(server) -> None:
-    """Pins shutdown's level: a level-95 immortal does not have it; level 96 and the implementor do.
+@pytest.mark.characters(IMPLEMENTOR, GOD, LESSER_GOD)
+def test_shutdown_is_refused_at_level_92_and_reached_at_93(server) -> None:
+    """Pins shutdown's level: a level-92 immortal does not have it; level 93 and the implementor do.
 
-    Shutdown's row is LEVEL_GRGOD - 1 (96), so the level-95 immortal reads "Unrecognized command."
-    and the server keeps answering. The level-96 immortal's and the implementor's `shutdown foo`
-    reach do_shutdown, which answers an unknown option without shutting anything down. None of the
+    Shutdown's row is LEVEL_GOD (93), so the level-92 immortal reads "Unrecognized command." and
+    the server keeps answering. The level-93 immortal's and the implementor's `shutdown foo` reach
+    do_shutdown, which answers an unknown option without shutting anything down. None of the
     commands is a real shutdown: the server exiting would fail the test.
     """
     implementor = server.login(IMPLEMENTOR.name)
-    area_god = server.login(AREA_GOD.name)
-    shutdown_god = server.login(SHUTDOWN_GOD.name)
+    lesser_god = server.login(LESSER_GOD.name)
+    god = server.login(GOD.name)
     shutdown_command = f"shutdown {HARMLESS_SHUTDOWN_ARGUMENT}"
 
-    refused = area_god.command(shutdown_command)
+    refused = lesser_god.command(shutdown_command)
     assert refused.contains(UNRECOGNIZED_COMMAND_REPLY), refused.text
     assert UNKNOWN_OPTION_REPLY not in refused.text, refused.text
-    looked = area_god.command("look")
+    looked = lesser_god.command("look")
     assert looked.room_name() == world.ROOM_IMMORTAL_START_NAME, looked.text
 
-    for session in (shutdown_god, implementor):
+    for session in (god, implementor):
         answered = session.command(shutdown_command)
         assert answered.contains(UNKNOWN_OPTION_REPLY), answered.text
         assert not answered.contains(UNRECOGNIZED_COMMAND_REPLY), answered.text
