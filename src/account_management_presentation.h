@@ -19,8 +19,8 @@ std::string format_account_character_list(const std::string& root_directory,
 // Formats an administrative multi-line summary of account metadata, status flags, and characters.
 std::string format_account_summary(const AccountData& account);
 
-// Formats the account-menu failed-login banner, or "" when no failures are recorded since the last
-// successful login.
+// The account-menu equivalent of the character login's "N LOGIN FAILURES" banner. Empty when the
+// account has no failures recorded since its last successful login.
 std::string format_account_login_failure_notice(const AccountData& account);
 
 } // namespace account

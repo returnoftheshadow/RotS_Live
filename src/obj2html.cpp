@@ -76,6 +76,7 @@ static void obj2html_material_cell(FILE* f, int material)
 
 // Weapon handedness subtypes split by bulk (value[2]): 0-4 is one-handed, 5-10 is two-handed.
 // See struct obj2html_type in obj2html.h for field contracts.
+// History: history/obj2html.md#type-structure-and-handed-subtypes
 char* handed_keywords[][3] = {
     { "2h", "two-handed", NULL },
     { "1h", "one-handed", NULL }
@@ -789,6 +790,7 @@ void build_output(struct obj2html_type* list, struct obj_data* o, int all)
                     list[i].num_to_output + 1, list[i].num_to_output);
 
                 // Insert sorted by descending item level.
+                // History: history/obj2html.md#build-output-sorting-plan
                 for (j = 0; j < list[i].num_to_output; ++j)
                     if (o->obj_flags.level > list[i].to_output[j]->obj_flags.level)
                         break;
@@ -805,6 +807,7 @@ void build_output(struct obj2html_type* list, struct obj_data* o, int all)
 
 // Recursively writes HTML tables for all populated leaf types in list, appending each parent's
 // non-gizmo skins, reporting progress to ch, and freeing each leaf's to_output array.
+// History: history/obj2html.md#dump-output-character-argument
 void dump_output(const struct char_data* ch, FILE* f, struct obj2html_type* list)
 {
     int i, j, vnum;
@@ -814,6 +817,7 @@ void dump_output(const struct char_data* ch, FILE* f, struct obj2html_type* list
             dump_output(ch, f, list[i].subtypes);
         else {
             // Skip empty leaf tables before dereferencing to_output[0] for GET_ITEM_TYPE.
+            // History: history/obj2html.md#dump-output-empty-table-guard
             if (list[i].num_to_output) {
                 obj2html_newtable(ch, f, &list[i],
                     GET_ITEM_TYPE(list[i].to_output[0]));

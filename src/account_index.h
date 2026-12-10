@@ -146,7 +146,7 @@ std::size_t quarantined_count();
 // Returns the number of indexed records (including quarantined entries).
 std::size_t size();
 
-// Empties all index and contention maps and resets root_directory() to ".".
+// Clears all indexed entries and contention state and resets root_directory() to ".".
 void clear();
 
 // Sets the storage root directory that indexed record paths are relative to (default ".").

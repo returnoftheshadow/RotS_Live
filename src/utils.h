@@ -25,15 +25,14 @@ extern char get_current_time_phase(); // returns the portion number of the tick
 // the next call. time_phase must be 0 to FAST_UPDATE_RATE - 1; any other value is logged
 // and ignored.
 void set_current_time_phase(int time_phase);
-// Returns armor absorption percentage for obj (0 if value[0] == -1).
+// Returns the armor absorption percentage for obj.
 extern int armor_absorb(const struct obj_data* obj);
-// Computes scaled weapon damage (damage * 10 for melee, flat bow formula for bows/crossbows).
-// Bug: mutates GET_OBJ_WEIGHT(obj) = 1 if 0 and divides by ene_regen without guarding zero.
+// Computes scaled weapon damage for obj.
 extern int get_weapon_damage(struct obj_data* obj);
 
 // Public utility functions
 
-// Recomputes ch's derived abilities (HP/mana/move/base stats) from constabilities and level.
+// Recomputes ch's derived abilities from its base stats and level.
 void recalc_abilities(struct char_data*);
 
 // Returns a random double in [0.0, 1.0].
@@ -42,39 +41,33 @@ double number();
 // Returns a random double in [0.0, max].
 double number(double max);
 
-// Returns a random double intended for [from, to].
-// Bug: computes number(to) + from (range [from, from + to]) rather than [from, to].
+// Returns a random double in [from, to].
 double number_d(double from, double to);
 
-// Converts elapsed real seconds (t2 - t1) into MUD hours, days, moons, months, and years.
+// Converts elapsed real seconds (t2 - t1) into MUD calendar time.
 struct time_info_data mud_time_passed(time_t, time_t);
-// Formats target's name as seen by observer in a static buffer (starred enemy race if opposing
-// side, "someone" if unseen unless force_visible is non-zero).
-// Bug: for starred enemy names CAP(name) has no effect: the buffer starts with the COLOR_ENMY
-// escape (colour on) or the '*' of pc_star_types, so the race text stays lowercase.
+// Formats target's display name as seen by observer into a static buffer (overwritten on
+// subsequent calls).
 char* PERS(struct char_data*, struct char_data*, int, int);
-// Marks ch PLR_RETIRED, stamps specials2.retiredon, and logs a retirement exploit record.
+// Retires character ch and records the retirement timestamp.
 void retire(struct char_data*);
-// Clears PLR_RETIRED, logs an unretire exploit record, and resets specials2.retiredon to 0.
+// Reverses retirement for character ch.
 void unretire(struct char_data*);
-// Returns the currently CON_PLYNG character matching player idnum, or NULL if offline.
+// Returns the currently playing character with the given player idnum, or NULL if offline.
 struct char_data* find_playing_char(int);
-// After a successful sneak out, tells ch it left unnoticed if anyone visible is in the room.
+// Applies post-move feedback after ch sneaks out of a room.
 void snuck_out(struct char_data*);
-// After a successful sneak in: sets a partial hide value, AFF_HIDE and HIDING_SNUCK_IN, tells
-// ch if anyone visible is in the room, and adds the sneak wait.
+// Applies post-move stealth state, feedback, and wait after ch sneaks into a room.
 void snuck_in(struct char_data*);
-// Computes ch's hide proficiency score (ranger.cpp).
+// Computes ch's hide proficiency score.
 int hide_prof(const struct char_data*);
 // Computes the cover value of a finished hide given proficiency and well-hidden flag.
 int hide_roll(int prof, bool well);
-// Computes seeker's hide-spotting score (ranger.cpp).
+// Computes seeker's hide-spotting score.
 int see_hiding(const struct char_data*);
-// Maps a Latin-1 accented byte (192-252) to 7-bit ASCII; bytes below 128 are returned unchanged.
-// Bug: other bytes >= 128 (e.g. 0xA0, 0xFD-0xFF) return 255 rather than 0. Relies on
-// -funsigned-char: with signed char, c < 128 would always be true.
+// Maps a Latin-1 accented byte to its 7-bit ASCII base character, leaving ASCII unchanged.
 char unaccent(char);
-// Allocates a CREATE-managed copy of source (rounded to 256-byte blocks), or NULL if null.
+// Allocates a CREATE-managed copy of source, or NULL if source is null.
 char* str_dup(const char* source);
 // Case-insensitive string comparison returning -1, 0, or 1.
 int str_cmp(const char* arg1, const char* arg2);
@@ -82,43 +75,37 @@ int str_cmp(const char* arg1, const char* arg2);
 int strn_cmp(const char* arg1, const char* arg2, int n);
 // Writes a timestamped message line to stderr.
 void log(const char* str);
-// Logs str to stderr (if file != 0) and broadcasts to immortals >= level with mudlog verbosity
-// >= type (clamped to at least LEVEL_AREAGOD).
+// Logs str to stderr (if file != 0) and broadcasts it to eligible immortals at or above level.
 void mudlog(const char* str, char type, sh_int level, byte file);
 // Returns true if mudlog(..., type, level, ...) would currently display a message to ch.
 bool mudlog_reaches(const struct char_data* ch, int level, int type);
-// Logs buf at SPL/LEVEL_GOD if ch->player.name contains "debug".
+// Logs buf to immortals if ch is a debug mobile.
 void mudlog_debug_mob(const char* buf, const char_data* ch);
-// Logs buf at SPL/LEVEL_GOD if ch->player.name contains mob_alias.
+// Logs buf to immortals if ch's name matches mob_alias.
 void mudlog_aliased_mob(const char* buf, const char_data* ch, const char* mob_alias);
 // Returns ch->debug_flag, or 0 if ch is null.
 int has_debug_flag(const char_data* ch);
 // Sends buf to ch if has_debug_flag(ch) is non-zero.
 void debug_flag_msg(const char* buf, const char_data* ch);
-// Printf-formatted wrapper around mudlog(..., type, LEVEL_GOD, TRUE).
+// Printf-formatted wrapper around mudlog().
 void vmudlog(char type, const char* format, ...);
 // Logs a brief immortal mudlog entry when ch enters a death-trap room.
 void log_death_trap(const struct char_data* ch);
-// Returns a random integer in [from, to] (swapping if from > to).
-// Bug: when upper_end == 0 (32-bit wrap), sets to = from without updating upper_end (div by 0).
+// Returns a random integer in [from, to] (swapping bounds if from > to).
 int number(int from, int to);
-// Rolls number dice of size sides (returns 0 and logs if size < 1).
+// Rolls number dice of size sides (returns 0 if size < 1).
 int dice(int number, int size);
 // Formats set bits of 32-bit vektor into result using "\n"-terminated names[] (var selects
 // formatting mode: 0 compact, 1 newline-separated identify, 2 "and"-joined).
 void sprintbit(long vektor, char* names[], char* result, int var);
-// Copies names[type] into result, or "UNDEFINED" if type >= sentinel index.
-// Bug: does not check type < 0, reading before names[] on negative type.
+// Copies names[type] into result, or "UNDEFINED" if type is out of range.
 void sprinttype(int type, char* names[], char* result);
 // Copies str into result with all occurrences of patern stripped.
 void remove_pattern(const char* str, char* result, const char* patern);
-// Formats resistance or vulnerability bits into result, one per line with effective percentages.
-// Bug: increments nr on unset bits before checking the "\n" sentinel, walking past names[].
+// Formats resistance or vulnerability bits into result with their effective percentages.
 void sprintbit_resistances(const char_data* ch, long vektor, char* names[], char* result,
     int default_percent, int use_affect_magnitudes);
 // Computes ch's effective offensive bonus (OB).
-// Bug: the switch's default: case (unrecognised tactics value) leaves tactics uninitialized
-// before it is multiplied in.
 int get_real_OB(struct char_data* ch);
 // Computes ch's effective dodge score.
 int get_real_dodge(const struct char_data* ch);
@@ -126,9 +113,9 @@ int get_real_dodge(const struct char_data* ch);
 int get_real_parry(struct char_data* ch);
 // Declared only: no definition or callers in src/.
 int CHAR_WEARS_OBJ(struct char_data* ch, struct obj_data* obj);
-// Returns ch's configured color index for color category col (color.cpp).
+// Returns ch's configured color index for color category col.
 char get_colornum(const char_data* ch, int col);
-// Sets ch's configured color index for color category col to value (color.cpp).
+// Sets ch's configured color index for color category col to value.
 void set_colornum(const char_data* ch, int col, int value);
 
 /* Opens the text editor on *str for the descriptor's character.  A non-null *str must be heap
@@ -141,21 +128,18 @@ void string_add_finish(struct descriptor_data*);
  * object or character holding them; the writer is told.  Only the text editor is stopped: callers
  * clear any shape-editor flags, such as SHAPE_SIMPLE_ACTIVE, themselves. */
 void stop_editing_text(std::initializer_list<char**> fields);
-// Handles one input line in d's text editor: a %- or ~-prefixed command (%e, %q, %d, ...) or
-// text inserted at the cursor.
+// Processes one input line for d's active text-editor session.
 void string_add(struct descriptor_data*, char*);
 // Applies a flag/value edit string ("pN"/"mN", absolute number, or "+N"/"-N") to *value;
 // if stopped is non-null, sets *stopped to the first invalid token.
 int string_to_new_value(char* arg, int* value, char** stopped = 0);
 // Parses a literal "-N" input into *value (returns 1 if parsed, 0 otherwise).
 int string_to_negative_value(const char* arg, int* value);
-// Returns a malloc-allocated ordinal string ("1st", "2nd", ...) for n (caller must free).
-// Bug: checks n == 11/12/13 instead of n % 100, formatting 111..113 as 111st/112nd/113rd.
+// Returns a newly allocated ordinal string ("1st", "2nd", ...) for n (caller must free).
 char* nth(int);
 // Formats loc_time_info as "the Nth day of <Month>" into str.
 void day_to_str(const time_info_data* loc_time_info, char* str);
-// Searches player_table by idnum (or by name if idnum < 0), returning table index or -1 if
-// missing or PLR_DELETED.
+// Searches player_table by idnum (or by name if idnum < 0), returning its index or -1.
 int find_player_in_table(const char* name, int idnum);
 
 // Copies up to maxlen chars from src to targ, randomly scrambling letters at rate (100 - freq)%.
@@ -173,14 +157,13 @@ std::string take_allocated_string(char* text);
 // Declared only: no definition or callers in src/.
 int get_total_fame(char_data* ch);
 
-// Returns the confuse penalty (duration * 2 - 10) from ch's SPELL_CONFUSE affect, or 0.
+// Returns ch's confusion penalty from SPELL_CONFUSE, or 0 if unaffected.
 int get_confuse_modifier(const char_data* ch);
 // Maps attack_type (weapon type, archery, or skill index) to its RESIST_* element.
 int resist_type_for_attack(int attack_type);
-// Returns victim's highest APPLY_RESIST affect magnitude for resist_type, or 0 (fight.cpp).
+// Returns victim's resistance affect magnitude for resist_type, or 0.
 int resist_magnitude_for(const char_data* victim, int resist_type);
-// Returns effective resistance percent for victim against resist_type, accounting for legacy
-// flag-only sources and physical_attack scaling (fight.cpp).
+// Returns victim's effective resistance percentage against resist_type.
 int effective_resist_magnitude(const char_data* victim, int resist_type, bool physical_attack);
 // "none", "3 (on)" or "3 (off)" for an obj_flag_data::version value.
 std::string object_version_text(int version);
@@ -197,15 +180,14 @@ void apply_object_enchant(obj_data* obj, const obj_enchant_type& enchant);
 bool record_object_enchant(obj_data* obj, const obj_enchant_type& enchant);
 // Returns the base racial perception for ch.
 sh_int get_race_perception(const char_data* ch);
-// Returns ch's sunlight penalty from SPELL_ARDA (modifier / 25), or 0 if unaffected.
+// Returns ch's sunlight penalty from SPELL_ARDA, or 0 if unaffected.
 int get_power_of_arda(const char_data* ch);
-// Returns 1 if ch's current STR, DEX, or CON is below 30% of its base value, 0 otherwise.
-// Bug: divides by GET_STR_BASE/GET_DEX_BASE/GET_CON_BASE without guarding zero.
+// Returns 1 if ch has critical stat damage (STR, DEX, or CON), 0 otherwise.
 int has_critical_stat_damage(const char_data* ch);
-// Returns 1 if ch can breathe in ch->in_room, 0 if drowning/underwater without water-breathing.
+// Returns 1 if ch can breathe in its current room, 0 otherwise.
 int can_breathe(const char_data* ch);
 
-// Returns ch's in-game age (mud_time_passed since birth plus 17 starting years).
+// Returns ch's in-game age.
 struct time_info_data age(const struct char_data* ch);
 
 // Registers mage in the active specialized-mage tracking list.
@@ -642,8 +624,7 @@ extern struct race_bodypart_data bodyparts[MAX_BODYTYPES];
 [[nodiscard]] bool start_wait_state_full(struct char_data* character, int cycle, int command,
     int subcommand, int priority, int flag, int target_number, void* argument, long new_flag,
     int target_type);
-// Like start_wait_state_full() with no target, but leaves delay.flg, targ1.ptr, and
-// targ1.ch_num unchanged (and logs double-delay differently).
+// Starts a targetless delayed action on character (see start_wait_state_full()).
 [[nodiscard]] bool start_wait_state_brief(struct char_data* character, int cycle, int command,
     int subcommand, int priority, long new_flag);
 
@@ -660,10 +641,9 @@ extern struct race_bodypart_data bodyparts[MAX_BODYTYPES];
 
 #define GET_WAIT_PRIORITY(ch) ((ch)->delay.priority)
 
-// Returns 1 if ch can traverse exit door (exists, leads somewhere, and is open/broken or
-// passable by shadow), 0 otherwise.
+// Returns 1 if ch can traverse exit door from its current room, 0 otherwise.
 int CAN_GO(const char_data* ch, int door);
-// Returns non-zero if sub can see in its current room (delegates to can_see_in_room()).
+// Returns non-zero if sub can see in its current room.
 int CAN_SEE(const char_data* sub);
 // Whether viewer could see in real_room: not blind or writing, and the room lit for it by light,
 // infravision, holylight or, outdoors, moonvision under the moon. A shadow always can, and no one
@@ -672,10 +652,9 @@ int CAN_SEE(const char_data* sub);
 bool can_see_in_room(const char_data& viewer, int real_room);
 // Returns 1 if sub can see character obj (light_mode != 0 skips darkness check), 0 otherwise.
 int CAN_SEE(char_data* sub, char_data* obj, int light_mode = 0);
-// Returns 1 if sub (with AFF_DETECT_HIDDEN) senses hidden character obj, 0 otherwise.
+// Returns 1 if sub senses hidden character obj, 0 otherwise.
 int can_sense(const char_data* sub, const char_data* obj);
-// Returns 1 if sub can see obj (shadows see magic/willpower items; others need CAN_SEE(sub)
-// and visibility of invisible items), 0 otherwise.
+// Returns 1 if sub can see object obj, 0 otherwise.
 int CAN_SEE_OBJ(const char_data* sub, const obj_data* obj);
 
 /* Object And Carry related macros */
@@ -757,9 +736,7 @@ int CAN_SEE_OBJ(const char_data* sub, const obj_data* obj);
 
 // Pops a universal_list node from *pool (or allocates one) and prepends it to *list.
 universal_list* pool_to_list(universal_list** list, universal_list** pool);
-// Unlinks body from *list and frees it (does not return it to *head).
-// Bug: dereferences (*list)->next when *list == nullptr and frees body even if not found in
-// *list.
+// Unlinks body from *list and frees it.
 void from_list_to_pool(universal_list** list, universal_list** head,
     universal_list* body);
 
@@ -767,15 +744,15 @@ void from_list_to_pool(universal_list** list, universal_list** head,
 int get_race_weight(const char_data* ch);
 // Returns default height (in cm) for ch's race and sex.
 int get_race_height(const char_data* ch);
-// Returns ch's base racial perception (see utility.cpp).
+// Returns ch's base racial perception.
 sh_int get_race_perception(const char_data* ch);
-// Returns ch's unequipped perception (racial base + 2 * cleric prof level for PCs).
+// Returns ch's unequipped perception.
 sh_int get_naked_perception(const char_data* ch);
-// Returns ch's unequipped willpower (cleric prof level + WILL - confuse_modifier / 10).
+// Returns ch's unequipped willpower.
 sh_int get_naked_willpower(const char_data* ch);
 
 // int get_mental_delay(char_data * ch); /* if mental is <= 1, can do it again. */
-// Adds value to ch's mental delay, placing ch on combat_list via set_fighting(ch, 0) if starting.
+// Adds value to ch's mental delay.
 void set_mental_delay(char_data* ch, int value);
 
 #define GET_MENTAL_DELAY(ch) ((ch)->specials.mental_delay)
@@ -829,7 +806,7 @@ void add_character_to_group(struct char_data* character, struct char_data* group
 // Removes character from group_leader's group (disbanding when only the leader remains).
 void remove_character_from_group(struct char_data* character, struct char_data* group_leader);
 
-// C-string comparison and search helpers (defined in char_utils.cpp).
+// C-string comparison and search helpers.
 namespace string_func {
 // Returns true if a and b are byte-identical (assumes both are non-null).
 bool equals(const char* a, const char* b);

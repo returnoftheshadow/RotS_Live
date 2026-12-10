@@ -6,14 +6,19 @@
 #include <string>
 #include <vector>
 
-// In-memory ring buffer of account and character failures seen during this boot, so immortals can
-// inspect recent errors after log lines have scrolled past. Never touches disk.
+// Account and character failures this boot, kept so an immortal can ask about them afterwards.
+//
+// Every one of these already reached the log at the moment it happened, and the log is where the
+// detail lives. What was missing is retrieval: a player reports "my character is gone" or "it would
+// not convert" hours later, and the lines have scrolled away. This holds the last
+// MAX_RECORDED_ERRORS of them in memory -- fixed size, nothing allocated until something fails, and
+// no disk touched at any point.
 namespace account_errors {
 
 // Maximum number of distinct failure entries kept in the ring buffer.
 static constexpr std::size_t MAX_RECORDED_ERRORS = 100;
 
-// Maximum byte length stored for each string field in an Entry.
+// Bounds one stored entry so a long path or reader message cannot make the ring grow without limit.
 static constexpr std::size_t MAX_RECORDED_FIELD_LENGTH = 240;
 
 // Subsystem phase where an account or character failure occurred.
@@ -44,16 +49,14 @@ struct Entry {
     std::string reason;
 };
 
-// Records one failure in the ring buffer and logs a new entry via vmudlog().
-// - All string arguments are truncated to MAX_RECORDED_FIELD_LENGTH.
-// - Empty account, character, or reason values render as "?" in the log line so the
-//   "ACCTERR <source> acct=<account> char=<character>: <reason>" format stays grep-stable.
-// - When `actor` is non-empty, " by=<actor>" is appended after `char=<character>`.
-// - Duplicate entries matching (source, account, character, reason) increment `occurrences`,
-//   refresh `when`, move to the newest position without evicting other entries, and do not
-//   re-log via vmudlog().
-// - Bug: deduplication ignores `actor`, so a repeat with a different (or empty) `actor`
-//   overwrites the stored `actor` and is suppressed as a duplicate without calling vmudlog().
+// Records one failure AND announces it, so the two can never disagree: an
+// "ACCTERR <source> acct=<account> char=<character>: <reason>" line to the log and the mudlog.
+// The fixed field order is what makes `acct=<x> char=<y>` a precise grep for one character on one
+// account. Either name may be empty; it renders as "?" rather than vanishing, so the shape of the
+// line never changes.
+// `actor` names the immortal who asked for the operation, when a person did; it renders as an
+// extra " by=<actor>" field and is omitted entirely otherwise, so the acct=/char= prefix a grep
+// keys on stays the same either way.
 void record(Source source, const std::string& account, const std::string& character,
     const std::string& reason, const std::string& actor = std::string());
 

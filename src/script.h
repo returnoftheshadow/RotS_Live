@@ -33,7 +33,7 @@ inline constexpr int SCRIPT_IF_STR_CONTAINS = 10; //  Test if a string contains 
 
 inline constexpr int ON_ENTER = 11; //  Signal the beginning of triggers in a script linked list
 inline constexpr int ON_BEFORE_ENTER = 12; //  Trigger - if the return value is FALSE - character cannot enter
-inline constexpr int ON_BEFORE_DIE = 13; // Defined trigger ID; not dispatched by call_trigger().
+inline constexpr int ON_BEFORE_DIE = 13; // Reserved trigger ID; not currently dispatched.
 inline constexpr int ON_DIE = 14; //  Trigger - if the return value is FALSE - character does not die
 inline constexpr int ON_RECEIVE = 15; //  Trigger
 inline constexpr int ON_EXAMINE_OBJECT = 16; //  Object trigger - sends text to character etc.
@@ -166,7 +166,7 @@ inline constexpr int SCRIPT_PARAM_OB1_VNUM = 402;
 inline constexpr int SCRIPT_PARAM_OB2_VNUM = 502;
 inline constexpr int SCRIPT_PARAM_OB3_VNUM = 602;
 
-// Returns the 0-based index of script vnum `number` in script_table, or -1 if not found.
+// Returns the 0-based table index for script vnum `number`, or -1 if not found.
 int find_script_by_number(int number);
 // How deep scripts may run inside one another, and how many runs one event may start in all.
 inline constexpr int MAX_SCRIPT_NESTING = 256;
@@ -242,8 +242,8 @@ void continue_char_script(char_data* ch);
 /* Report script lines whose vnums name nothing -- informational only. */
 void check_script_vnums(int script_index, struct char_data* to);
 bool is_restyle_target_param(int param); /* int1-3 or obN.vnum */
-// Validates vnums and index ranges for every loaded script in script_table at boot, logging
-// mismatches via mudlog without modifying any script.
+// Validates vnums and index ranges across all loaded scripts at boot, logging mismatches
+// without modifying any script.
 void check_script_table(void);
 
 // Logs a SCRIPT ERROR naming the currently executing script and line when world[] receives a

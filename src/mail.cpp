@@ -10,6 +10,7 @@
 
 // Block-allocated MUD mail storage and postmaster spec_proc (adapted from CircleMUD v3 beta by
 // Jeremy Elson).
+// History: history/mail.md#mail-system-installation-and-origin
 
 #include "platdef.h"
 #include <assert.h>
@@ -227,6 +228,7 @@ int has_mail(const char* recipient)
 }
 
 // Persists a message across one header block and zero or more chained data blocks in MAIL_FILE.
+// History: history/mail.md#store-mail-original-note
 void store_mail(char* to, const char* from, char* message_pointer)
 {
     header_block_type header;
@@ -287,6 +289,7 @@ void store_mail(char* to, const char* from, char* message_pointer)
 
     // Chain additional data blocks as needed: each block's block_type holds either the byte
     // offset of the next block (>= 0) or LAST_BLOCK (-2) for the final chunk.
+    // History: history/mail.md#store-mail-block-chaining-design
 
     while (bytes_written < total_length) {
         last_address = target_address;
@@ -311,6 +314,7 @@ void store_mail(char* to, const char* from, char* message_pointer)
 // DELETED_BLOCK, and returns a malloc'd formatted letter (using recipient_formatted and a
 // good/evil banner chosen by is_good) or nullptr on error. Note: mail.h declares an unused
 // 2-parameter overload instead of this 3-parameter definition.
+// History: history/mail.md#read-delete-original-note
 char* read_delete(const char* recipient, const char* recipient_formatted, int is_good)
 {
     header_block_type header;

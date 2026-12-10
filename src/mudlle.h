@@ -72,8 +72,8 @@ struct special_list {
 #define SPECIAL_LIST_REFS(ch) \
     (SPECIAL_LIST_AREA(ch)->field[SPECIAL_LIST_HEAD(ch)].ch_num)
 
-// Special procedure executing a mobile's compiled mudlle program when callflag matches CALL_MASK
-// (or on SPECIAL_DELAY). Returns TRUE to intercept the triggering command, FALSE otherwise.
+// Special procedure that executes a mobile's compiled mudlle program.
+// Returns TRUE to intercept the triggering command, FALSE otherwise.
 SPECIAL(intelligent);
 
 /* Turns <host>'s value stack <turns> times with <turn_once> (UP_STACK or DOWN_STACK). Each turn

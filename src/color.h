@@ -6,8 +6,7 @@
 // Number of configurable color slots (COLOR_NARR through COLOR_MOB).
 inline constexpr int MAX_COLOR_FIELDS = 16;
 
-// Color slot indices into a character's colors[] and color_settings[] (0..MAX_COLOR_FIELDS - 1).
-// Order matches the configurable entries at the front of color_fields[].
+// Configurable color slot indices (0..MAX_COLOR_FIELDS - 1), matching the front of color_fields[].
 inline constexpr int COLOR_NARR = 0;
 inline constexpr int COLOR_CHAT = 1;
 inline constexpr int COLOR_YELL = 2;
@@ -45,7 +44,7 @@ inline constexpr int CBBLU = 11;
 
 // How a foreground or background color value is stored and rendered.
 enum color_value_mode {
-    // Inherit terminal default (or legacy colors[] entry for foreground).
+    // Inherit terminal default (or legacy foreground color if set).
     COLOR_VALUE_DEFAULT = 0,
     // Render using the 16-color palette index stored in color_value_data::ansi.
     COLOR_VALUE_ANSI16 = 1,
@@ -95,30 +94,24 @@ extern const char* color_fields[];
 // Foreground ANSI SGR escape sequences indexed by CNRM..CBWHT, terminated by "".
 extern char* color_sequence[];
 
-// Renders the combined foreground/background ANSI or truecolor escape sequence for slot `col`.
-// Returns "" if `ch` or `ch->profs` is null, `col` is out of range, or the slot is default.
-// Lifetime: points into an internal 8-slot static ring buffer (96 bytes each); valid until
-// overwritten by 8 subsequent non-empty calls.
+// Renders the combined foreground/background escape sequence for slot `col` on `ch`.
+// Returns "" if `ch` has no color data, `col` is out of range, or the slot uses default colors.
+// Lifetime: points into a static 8-slot ring buffer; valid until 8 later non-empty calls.
 const char* get_color_sequence(const struct char_data*, int);
-// Sets slot `col`'s foreground to 24-bit RGB and updates its ANSI fallback and legacy colors[col].
-// No-op if `ch` or `ch->profs` is null or `col` is outside [0, MAX_COLOR_FIELDS).
+// Sets slot `col`'s foreground to 24-bit RGB (no-op if `ch` lacks color data or `col` is invalid).
 void set_truecolor_foreground(const struct char_data*, int, int, int, int);
-// Sets slot `col`'s background to 24-bit RGB and updates its nearest ANSI-16 fallback.
-// No-op if `ch` or `ch->profs` is null or `col` is outside [0, MAX_COLOR_FIELDS).
+// Sets slot `col`'s background to 24-bit RGB (no-op if `ch` lacks color data or `col` is invalid).
 void set_truecolor_background(const struct char_data*, int, int, int, int);
-// Sets slot `col`'s background to ANSI-16 index `value` and zeroes its RGB fields.
-// No-op if `ch` or `ch->profs` is null or `col` is outside [0, MAX_COLOR_FIELDS).
-// Bug: casts `value` to unsigned char without validating that it is in [CNRM, CBWHT].
+// Sets slot `col`'s background to ANSI-16 index `value` (CNRM..CBWHT); no-op if `ch` lacks
+// color data or `col` is invalid.
 void set_ansi_background(const struct char_data*, int, int);
-// Resets slot `col`'s background to COLOR_VALUE_DEFAULT.
-// No-op if `ch` or `ch->profs` is null or `col` is outside [0, MAX_COLOR_FIELDS).
+// Resets slot `col`'s background to default (no-op if `ch` lacks color data or `col` is invalid).
 void clear_color_background(const struct char_data*, int);
-// Resets slot `col`'s foreground to COLOR_VALUE_DEFAULT and clears legacy colors[col] to CNRM.
-// No-op if `ch` or `ch->profs` is null or `col` is outside [0, MAX_COLOR_FIELDS).
+// Resets slot `col`'s foreground to default (no-op if `ch` lacks color data or `col` is invalid).
 void clear_color_foreground(const struct char_data*, int);
-// Returns the ANSI-16 index (CNRM..CBWHT) nearest to (red, green, blue) in RGB Euclidean space.
+// Returns the ANSI-16 index (CNRM..CBWHT) closest to the given RGB color.
 int nearest_ansi_color(int red, int green, int blue);
-// Enables PRF_COLOR on `ch` and resets all 16 foreground slots to RotS default ANSI-16 colors.
+// Enables color on `ch` and resets all configurable foreground slots to RotS defaults.
 void set_colors_default(struct char_data*);
 // Returns COLOR_MOB for NPCs and COLOR_CHAR for player characters (or null target).
 int char_color_slot(const struct char_data*);

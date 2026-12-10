@@ -9,6 +9,7 @@
  ************************************************************************ */
 
 // When TRACK_THROUGH_DOORS is defined, BFS traverses unlocked non-hidden closed doors.
+// History: history/graph.md#track-through-doors-toggle
 #define TRACK_THROUGH_DOORS
 
 #include "platdef.h"
@@ -187,6 +188,7 @@ ACMD(do_wiztrack)
         break;
     default:
         // Optional skill-check gate (inactive unless TRACK_IS_SKILL is defined).
+        // History: history/graph.md#do-wiztrack-track-is-skill
 #ifdef TRACK_IS_SKILL
     {
         int num;

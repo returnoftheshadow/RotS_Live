@@ -8,6 +8,9 @@
  *  CircleMUD is based on DikuMUD, Copyright (C) 1990, 1991.               *
  ************************************************************************ */
 
+// Mystic spells split out from CircleMUD's magic.cc.
+// History: history/mystic.md#mystic-file-origin
+
 #include "char_utils.h"
 #include "comm.h"
 #include "db.h"
@@ -90,6 +93,7 @@ int get_mystic_caster_level(const char_data* caster)
     } while (0)
 
 // Perception and mental spells.
+// History: history/mystic.md#mystic-spell-categories
 
 ACMD(do_flee);
 combat_result_struct damage_stat(char_data* killer, char_data* caster, int stat_num, int amount);
@@ -1377,6 +1381,7 @@ ASPELL(spell_terror)
 }
 
 // Miscellaneous mystic spells.
+// History: history/mystic.md#misc-mystic-spells
 
 ASPELL(spell_attune)
 {

@@ -33,5 +33,5 @@ using sbyte = signed char;
 // Legacy CircleMUD alias for unsigned char, equivalent to byte.
 using ubyte = unsigned char;
 
-// Shell command invoked by legacy system()-based file copies (see shapemdl.cpp).
+// Shell command used for file copies.
 constexpr auto COPY_COMMAND = "cp";

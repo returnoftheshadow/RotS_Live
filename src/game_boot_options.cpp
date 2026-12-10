@@ -124,6 +124,8 @@ void boot_options_load(const char* path)
     }
 }
 
+// Bug: boot_option(), boot_option_pending(), and boot_options_set_running_for_tests() do not
+// bounds-check `index` against [0, BOOT_OPTION_COUNT).
 int boot_option(int index) { return g_running.v[index]; }
 int boot_option_pending(int index) { return g_pending.v[index]; }
 void boot_options_set_running_for_tests(int index, int value) { g_running.v[index] = value; }
@@ -131,6 +133,8 @@ bool boot_options_file_unreadable() { return g_file_unreadable; }
 
 bool boot_option_set(int index, int value, std::string* error, const char* path)
 {
+    // Bug: does not bounds-check `index` against [0, BOOT_OPTION_COUNT) and dereferences
+    // `error` without checking for null.
     const boot_option_def& def = BOOT_OPTION_DEFS[index];
     if (g_file_unreadable) {
         *error = "The settings file was unreadable at boot. Fix or remove it first.";

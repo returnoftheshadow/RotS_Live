@@ -686,6 +686,7 @@ void get_char_flag_line(const char_data* viewer, char_data* viewed, char* charac
 // riders are visible). Uses line1 for a single other rider, line2 otherwise, and colors the line
 // when color is non-zero.
 // Note: any new per-rider positional clause must also set special_message in the first loop.
+// History: history/act_info.md#show-mount-to-char-rider-grammar
 void show_mount_to_char(struct char_data* i, struct char_data* ch, const char* line1, const char* line2,
     int color)
 {
@@ -749,6 +750,7 @@ void show_mount_to_char(struct char_data* i, struct char_data* ch, const char* l
             case POSITION_RESTING:
                 // "are" for the viewer, else "is" (special_message is always set for a resting
                 // rider, so the second test never holds).
+                // History: history/act_info.md#show-mount-to-char-is-are-block
                 if (tmpch == ch || (!special_message && vis_count))
                     strcat(buf, " are");
                 else /* tmpch is not the viewer */
@@ -781,6 +783,7 @@ void show_mount_to_char(struct char_data* i, struct char_data* ch, const char* l
 
             default:
                 // With multiple riders and a special_message, give plain riders "is/are here,".
+                // History: history/act_info.md#show-mount-to-char-default-rider-clause
                 if (riderno > 1 && special_message) {
                     if (ch == tmpch)
                         strcat(buf, " are");
@@ -1346,6 +1349,7 @@ ACMD(do_look)
             // Do not re-check CAN_SEE here: lookup already verified visibility, and failing a
             // second check would fall through with bits set and found_object null, which
             // show_obj_to_char() below would dereference.
+            // History: history/act_info.md#do-look-spirit-crash-history
             if (tmp_char) {
                 show_char_to_char(tmp_char, ch, 1);
 
@@ -3617,6 +3621,7 @@ ACMD(do_affections)
 }
 
 // Max width of one fame-war leaderboard column (up to 38 chars for 80-col side-by-side display).
+// History: history/act_info.md#fame-war-column-layout
 #define MAX_LEADER_STRING 40
 
 // Formats one fame-war leaderboard entry into buffer, or 27 spaces when ldr->invalid is set.
@@ -4571,6 +4576,7 @@ int get_value_ranges(int range, int value1, int value2, int value3, int value4, 
 }
 
 // Sends the Identify fullness and wholesomeness description for food item j to ch.
+// History: history/act_info.md#do-food-and-light-display-arrays
 void do_food_display(const struct char_data* ch, const struct obj_data* j)
 {
 
@@ -4661,6 +4667,7 @@ void do_weapon_display(const struct char_data* ch, const struct obj_data* j)
 
 // Sends ch a formatted Identify report for object j: descriptions, type/material/weight/wear
 // slots, type-specific prose and stat table, extra flags, and item affects.
+// History: history/act_info.md#do-identify-object-overview
 void do_identify_object(const struct char_data* ch, struct obj_data* j)
 {
 
@@ -4691,6 +4698,7 @@ void do_identify_object(const struct char_data* ch, struct obj_data* j)
     send_to_char(buf, ch);
 
     // Food, light, and weapon types add prose lines before the generic value_array table.
+    // History: history/act_info.md#do-identify-object-type-switch
     switch (j->obj_flags.type_flag) {
     case ITEM_LIGHT:
         do_light_display(ch, j);

@@ -127,6 +127,7 @@ char* how_good(int percent)
 // Recomputes ch->knowledge[] from practiced skill counts (ch->skills[]), profession coefficients,
 // racial spoken languages, and innate racial starter skills (Magus blink, Beorning natural attack).
 // learn_diff is practices-for-perfection x 10 (a missing one is set to 10 in skills[]).
+// History: history/spec_pro.md#recalc-skills-guild-notes
 void recalc_skills(struct char_data* ch)
 {
 
@@ -1053,6 +1054,7 @@ SPECIAL(gatekeeper)
 
 // Passive gatekeeper special procedure: unlocks/opens door exits during daylight and closes/locks
 // them at night without responding to player speech or knocking.
+// History: history/spec_pro.md#gatekeeper-no-knock
 SPECIAL(gatekeeper_no_knock)
 {
     int doordir;
@@ -1096,6 +1098,7 @@ SPECIAL(gatekeeper_no_knock)
 // - SPECIAL_COMMAND / SPECIAL_NONE: responds to `knock` or `say open [door]` by scheduling a delay
 //   (subcmd 1 = knock, 2 = say open).
 // - SPECIAL_DELAY: checks enemy/race rules, opens the gate, then schedules subcmd 3 to re-close it.
+// History: history/spec_pro.md#gatekeeper2-paranoid-gatekeeper
 SPECIAL(gatekeeper2)
 {
     char* msg;
@@ -1528,6 +1531,7 @@ SPECIAL(ferry_captain)
 
 // Level-tiered spell table indexed by [tier 0..9][spell_type 0..3]:
 // columns 0=standard mage, 1=orc/uruk mage, 2=magus, 3=mystic.
+// History: history/spec_pro.md#temporary-mob-spell-list-table
 
 int spell_list[][4] = {
     { SPELL_MAGIC_MISSILE, SPELL_MAGIC_MISSILE, SPELL_WORD_OF_PAIN, SPELL_CURSE }, /*level 5*/
@@ -1586,6 +1590,7 @@ int choose_mystic_spell(const char_data* caster, const char_data* target)
     max_spell_list_index = std::max(max_spell_list_index, 0);
 
     // Pick a random offensive mystic spell up to the caster's level tier.
+    // History: history/spec_pro.md#mystic-spell-selection-temporary-random
     int spell_list_index = number(0, max_spell_list_index);
     return spell_list[spell_list_index][3];
 }
@@ -2137,6 +2142,7 @@ SPECIAL(mob_warrior)
 // freshest hated-race tracks, or wanders randomly.
 SPECIAL(mob_ranger)
 {
+    // History: history/spec_pro.md#mob-ranger-kick-removal
     waiting_type tmpwtl;
     char_data* tmpch;
     room_data* tmproom;

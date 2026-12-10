@@ -178,6 +178,8 @@ namespace {
 } // end anonymous namespace
 
 //============================================================================
+// Bug: omits the Beorning +20 dodge that legacy get_real_dodge (utility.cpp) adds. Latent: only
+// combat_manager calls this, and nothing constructs it today.
 double get_real_dodge(const char_data& character)
 {
     using namespace utils;

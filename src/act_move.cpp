@@ -152,6 +152,7 @@ int room_move_cost(char_data* character, const room_data* new_room)
 // - 6: mounted character does not control the mount (mode != SCMD_CARRIED).
 // - 7: mounted entry blocked by EX_NORIDE, INDOORS, or NORIDE.
 // - 8: EX_NOWALK exit or a MOB_RACE_GUARD of another race in the destination room.
+// History: history/act_move.md#check-simple-move-return-codes
 int check_simple_move(struct char_data* ch, int cmd, int* mv_cost, int mode)
 {
     int need_movement;

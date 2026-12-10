@@ -45,45 +45,39 @@ struct StartupOptions {
     std::optional<unsigned int> random_seed;
 };
 
-// Sends messg to every descriptor in CON_PLYNG. No-op if messg is null.
+// Sends messg to every playing connection. No-op if messg is null.
 void send_to_all(const char* messg);
-// Sends messg to ch if connected and in CON_PLYNG. No-op if messg is null/empty or ch/desc is null.
+// Sends messg to ch if connected and playing. No-op if messg is null/empty or ch is disconnected.
 void send_to_char(const char* messg, const struct char_data* ch);
-// Sends message to the CON_PLYNG descriptor whose character has abs_number == character_id.
+// Sends message to the online playing character with the given character_id.
 void send_to_char(const char* message, int character_id);
-// Returns player.name for the CON_PLYNG character with abs_number == character_id, or nullptr.
+// Returns the name of the online playing character with character_id, or nullptr if not online.
 const char* get_char_name(int character_id);
-// Returns the CON_PLYNG character with abs_number == character_id, or NULL if not online.
+// Returns the online playing character with character_id, or nullptr if not online.
 struct char_data* get_character(int character_id);
-// Sends messg to every CON_PLYNG descriptor except ch->desc.
-// Bug: dereferences ch without checking for null.
+// Sends messg to every playing connection except ch (ch must be non-null).
 void send_to_except(const char* messg, const struct char_data* ch);
-// Sends messg to every character with a descriptor in world[room].
-// Bug: indexes world[room] without checking room bounds.
+// Sends messg to every connected character in the given room (room must be a valid index).
 void send_to_room(const char* messg, int room);
 // Same as send_to_room, skipping ch.
 void send_to_room_except(const char* messg, int room, const struct char_data* ch);
 // Same as send_to_room, skipping ch1 and ch2.
 void send_to_room_except_two(const char* messg, int room, const struct char_data* ch1, const struct char_data* ch2);
-// Sends messg to awake, non-writing outdoor CON_PLYNG players (skipping DARK rooms for
-// OUTDOORS_LIGHT). Bug: dereferences descriptor->character without checking for null.
+// Sends messg to awake, non-writing outdoor playing characters (filtered by mode).
 void send_to_outdoor(const char* messg, int mode);
-// Sends messg to awake, non-writing outdoor CON_PLYNG players in sector_type (0..12).
-// Bug: dereferences descriptor->character without checking for null.
+// Sends messg to awake, non-writing outdoor playing characters in sector_type.
 void send_to_sector(const char* messg, int sector_type);
 // Legacy declaration with no definition in the current codebase.
 void perform_to_all(char* messg, struct char_data* ch);
-// Closes d's socket and clears snoop links. A CON_PLYNG character is saved and left link-dead
-// (CON_LINKLS); any other character is freed. d is unlinked and freed unless it was left
-// CON_LINKLS with drop_all false; when freed under a link-dead character, character->desc is
-// left dangling for the caller to clear.
+// Closes d's connection. Saves playing characters as link-dead and frees non-playing ones.
+// Unlinks and frees d unless left link-dead with drop_all false; callers must clear any
+// remaining character->desc pointer when d is freed under a link-dead character.
 void close_socket(struct descriptor_data* d, int drop_all = TRUE);
-// Moves descriptors whose fixed state_deadline has reached now to CON_CLOSE and scrubs
-// forgot-password secret buffers.
+// Closes connections whose fixed state deadline has reached now.
 void check_state_deadlines(time_t now);
-// Interrupts ch's active delay by setting delay.wait_value = 0 and delay.subcmd = -1.
+// Interrupts ch's active spell or command delay.
 void break_spell(struct char_data* ch);
-// Clears wait flags, zeroes delay counters, and removes wait_ch from waiting_list.
+// Cancels wait_ch's pending delay without completing it.
 void abort_delay(char_data* wait_ch);
 /* Ends <ch>'s delay and carries out what it was waiting for: the delayed command, or the rest of
  * the script DO_WAIT paused. A forced completion (delay.subcmd set to -1 first, as WAIT_STATE and
@@ -111,16 +105,16 @@ std::array<char, MSDP_CLASS_VALUE_SIZE> msdp_class_value(const struct char_data&
 inline constexpr std::size_t MSDP_SERVER_TIME_SIZE = 6;
 // The MSDP SERVER_TIME value for clock_time: its 24-hour clock, as "HH:MM".
 std::array<char, MSDP_SERVER_TIME_SIZE> msdp_server_time_value(const std::tm& clock_time);
-// Pops or allocates a MAX_INPUT_LENGTH-byte txt_block, copying and truncating line if non-null.
+// Acquires a pooled txt_block, copying line into it (truncated to capacity) if non-null.
 struct txt_block* get_from_txt_block_pool(const char* line = 0);
-// Returns a txt_block to txt_block_pool for reuse.
+// Returns a txt_block to the pool for reuse.
 void put_to_txt_block_pool(struct txt_block*);
 
-// Formats a printf-style message (up to 2046 chars) and sends it via send_to_char.
+// Formats a printf-style message and sends it to ch.
 void vsend_to_char(const struct char_data* ch, const char* format, ...);
 
-// Formats str with $-tokens (names, pronouns, objects, $C colors) and sends to recipients
-// selected by type (TO_*), filtering by visibility, wakefulness, PLR_WRITING, and spam_only.
+// Formats str with act() $-tokens and sends the result to recipients selected by type (TO_*).
+// Respects hide_invisible and spam_only filtering.
 void act(const char* str, int hide_invisible, struct char_data* ch,
     const struct obj_data* obj, void* vict_obj, int type, char spam_only = FALSE);
 
@@ -137,15 +131,15 @@ inline constexpr int TO_CHAR = 3; // Only ch.
 int write_to_descriptor(SocketType desc, const char* text, std::size_t length);
 // write_to_descriptor for the NUL-terminated text txt.
 int write_to_descriptor(SocketType desc, const char* txt);
-// Truncates txt in place at 255 bytes if longer and appends a pooled copy to queue.
+// Appends txt to queue, truncating txt in place at 255 bytes if longer.
 void write_to_q(char* txt, struct txt_q* queue);
-// Appends txt to d's output buffer, promoting to LARGE_BUFSIZE if needed or marking overflow.
+// Appends txt to d's output buffer, marking overflow if the output limit is exceeded.
 void write_to_output(const char* txt, struct descriptor_data* d);
 // Returns writable bytes left before write_to_output enters overflow (0 if already overflowed).
 int output_space_left(const struct descriptor_data* d);
-// Forces d into the overflow state for this pulse so "**OVERFLOW**" is shown on flush.
+// Marks d's output buffer as overflowed for the current flush.
 void output_mark_overflow(struct descriptor_data* d);
-// Returns the count of "\n\r" bytes append_lines would add when wrapping text from column 0.
+// Returns the number of line-break bytes added when wrapping text from column 0.
 int wrap_added_length(const char* text);
 // Starts paged output of str on d (no-op if d is null); copies str if keep_internal is nonzero,
 // otherwise borrows str directly until paging finishes.

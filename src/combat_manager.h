@@ -8,8 +8,8 @@ struct room_data;
 struct obj_data;
 
 namespace game_rules {
-// Resolves weapon combat rolls (OB, accuracy, evasion, parry, armor, and ripostes).
-// Not used by live combat (fight.cpp hit()/damage()); nothing calls create().
+// Manages weapon combat hit and damage resolution.
+// Unused by live combat (fight.cpp); nothing currently calls create().
 class combat_manager {
 public:
     // Initializes the process-wide singleton with the world's weather and room array.
@@ -51,7 +51,7 @@ public:
         {
         }
 
-        // Returns true if the roll scored a critical hit (roll > 34 on a 35-point roll).
+        // Returns true if the roll scored a critical hit.
         bool is_crit() { return m_is_crit; }
         // Returns the computed offensive bonus value.
         double get_ob_value() { return m_ob_value; }
@@ -64,56 +64,49 @@ public:
     };
 
     // Rolls an offensive bonus and critical flag for attacker.
-    // Bug: indexes m_world[attacker->in_room] without checking for NOWHERE (-1).
     ob_roll roll_ob(const char_data* attacker);
 
-    // Returns true if attacker and victim are both non-null and distinct.
+    // Returns true if attacker may attack victim.
     bool can_attack(const char_data* attacker, const char_data* victim);
-    // Returns true if attacker (on careful or aggressive tactics) passes an accuracy roll.
+    // Returns true if attacker's strike passes an accuracy check.
     bool is_hit_accurate(const char_data& attacker);
 
-    // Resolves dodge, evasion, and parry against an OB roll and returns leftover OB
-    // (< 0 on miss, >= 0 on hit). Also decays victim's current_parry, triggers riposte
-    // on parry, and checks weapon grip.
-    // Bug: indexes m_world[victim->in_room] without checking for NOWHERE (-1).
+    // Resolves a weapon attack against victim's defenses and returns leftover OB
+    // (< 0 on miss, >= 0 on hit).
     double offense_if_weapon_hits(char_data* attacker, char_data* victim, bool hit_accurate);
 
-    // Returns the OB penalty applied to attacker when victim has AFF_EVASION (0.0 otherwise).
+    // Returns the offensive bonus penalty applied to attacker from victim's evasion.
     double get_evasion_malus(const char_data& attacker, const char_data& victim);
 
-    // Computes hit damage (including find-weakness and rush bonuses) and passes it to
-    // apply_weapon_damage().
+    // Computes and applies weapon hit damage from attacker to victim.
     void on_weapon_hit(char_data* attacker, char_data* victim, bool hit_accurate, double remaining_ob);
 
-    // Picks a bodypart hit location, applies armor reduction, calls apply_damage(),
-    // and checks attacker's weapon grip if damage > 0.
+    // Applies weapon damage from attacker to victim after hit-location and armor resolution.
     void apply_weapon_damage(char_data* attacker, const char_data* victim, double damage);
     // Stub intended to apply damage and report whether victim died; always returns false.
     bool apply_damage(const char_data* attacker, const char_data* victim, double damage, int attack_type, int hit_location);
 
 private:
-    // Returns true if a PC riposter succeeds a riposte roll after parrying.
+    // Returns true if a riposte occurs.
     bool does_victim_riposte(const char_data* attacker, const char_data* riposter);
     // Executes a riposte counter-attack.
-    // Bug: passes attacker as actor and riposter as target to act() and apply_damage(..., 21).
     void do_riposte(char_data* attacker, char_data* riposter);
-    // Chance to drain energy when wielding a one-handed weapon (bulk <= 4) two-handed.
+    // Checks whether character loses grip energy while wielding weapon.
     void check_grip(char_data* character, const obj_data* weapon);
 
-    // Returns base weapon (or barehanded) damage for attacker, halved for NPCs.
+    // Returns attacker's base weapon or barehanded damage.
     double calculate_weapon_damage(const char_data& attacker);
     // Maps attacker's wielded weapon or NPC attack type to a TYPE_* hit constant.
     int get_weapon_skill_type(const char_data& attacker);
-    // Computes scaled hit damage from weapon damage, accuracy, remaining OB, and strength.
+    // Computes raw hit damage for a successful weapon strike.
     double calculate_hit_damage(const char_data& attacker, bool hit_accurate, double weapon_damage, double remaining_ob);
 
-    // Returns true if a PC attacker procs a find-weakness 1.5x damage multiplier.
+    // Returns true if attacker discovers a weakness on the strike.
     bool does_find_weakness(const char_data& attacker);
-    // Returns true if a PLRSPEC_WILD attacker procs a 10% rush 1.5x damage multiplier.
+    // Returns true if attacker procs a wild rush bonus on the strike.
     bool does_rush(const char_data& attacker);
 
-    // Reduces damage by victim's armor at hit_location (applying spear and smite rules).
-    // Bug: checks hit_location > MAX_WEAR, allowing an out-of-bounds read at MAX_WEAR.
+    // Returns damage after applying victim's armor at hit_location.
     double apply_armor_reduction(const char_data* attacker, const char_data* victim, double damage, int weapon_type, int hit_location);
 
     // Non-copyable (declared without definitions).

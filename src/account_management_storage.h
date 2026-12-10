@@ -15,10 +15,11 @@ namespace account {
 // - All write paths must check is_invalid_account_storage_directory() and refuse to write.
 constexpr const char* kInvalidAccountDirectoryName = "__invalid_account__";
 
-// Returns true if directory_path's leaf component is kInvalidAccountDirectoryName.
+// True when `directory_path` names the sentinel above. Callers about to WRITE must refuse; callers
+// merely reading get a path that does not exist, which is harmless.
 bool is_invalid_account_storage_directory(const std::string& directory_path);
 
-// Maps name's normalized first letter to its bucket ("A-E", "F-J", "K-O", "P-T", "U-Z", or "ZZZ").
+// Maps name to its storage bucket directory name.
 std::string account_bucket_for_name(const std::string& name);
 
 // Returns the legacy flat player file path: <root>/players/<bucket>/<normalized_name>.
@@ -53,42 +54,41 @@ std::string account_character_exploits_path(const std::string& root_directory, c
 // Serializes account to its on-disk JSON representation.
 std::string serialize_account_to_json(const AccountData& account);
 
-// Parses account JSON into *account, validates schema version and names, and syncs character_links.
-// Returns false if account is null or parsing/validation fails.
+// Parses account JSON into *account. Returns false if account is null or validation fails.
 bool deserialize_account_from_json(const std::string& json, AccountData* account, std::string* error_message = nullptr);
 
-// Atomically writes account to its directory-layout account.json, invalidates caches, upserts the
-// index for matching roots, and retires stale or legacy flat copies.
-// - Refuses to overwrite an unreadable or different-account file at target or retirement paths.
-// - When record_committed is non-null, sets *record_committed = true once account.json is renamed
-//   into place; later retirement failures return false even though the new record is on disk.
+// Atomically writes account to disk and updates account storage state.
+// When record_committed is non-null, sets *record_committed = true once account.json reaches its
+// final path; post-commit cleanup can still fail and return false, so callers must not roll back
+// their own moves once *record_committed is true.
 bool write_account_file(const std::string& root_directory, const AccountData& account, std::string* error_message = nullptr,
     bool* record_committed = nullptr);
 
-// Reads the account record for account_name into *account, using account_cache when enabled.
+// Loads the account record for account_name into *account (may use the account cache).
 bool read_account_file(const std::string& root_directory, const std::string& account_name, AccountData* account, std::string* error_message = nullptr);
 
-// Uncached on-disk read for account_name into *account (bypasses account_cache).
+// Loads the account record for account_name directly from disk into *account, bypassing the cache.
 bool read_account_file_uncached(const std::string& root_directory, const std::string& account_name, AccountData* account, std::string* error_message = nullptr);
 
-// Validates email and loads its account record into *account.
+// Loads the account record for email into *account.
 bool read_account_file_by_email(const std::string& root_directory, const std::string& email, AccountData* account, std::string* error_message = nullptr);
 
-// Loads an account record into *account by email (if identifier contains '@') or by account name.
+// Loads an account record into *account by email address or account name.
 bool read_account_file_by_identifier(const std::string& root_directory, const std::string& identifier, AccountData* account, std::string* error_message = nullptr);
 
 // One account record found on disk, in either supported layout.
 struct AccountRecordOnDisk {
-    // Bucket entry name: "<email>" for the directory layout, "<name>.json" for legacy flat files.
+    // The bucket entry name: "<email>" for the directory layout, "<name>.json" for the legacy flat
+    // one.
     std::string directory_entry_name;
-    // Full path of the JSON file read (or the unreadable bucket/entry path on stat/open failure).
+    // Full path of the JSON actually read (or the unreadable bucket/entry path on error).
     std::string record_path;
-    // True if the record parsed; when false, account is unset and failure_reason explains why.
+    // Whether the record parsed. When false, `account` is meaningless and failure_reason says why.
     bool parsed = false;
     // True for directory layout (<email>/account.json), false for legacy flat layout (<name>.json).
     bool directory_layout = false;
-    // True when this entry represents an unreadable bucket directory (stat/open/read failure);
-    // stands in for an unknown number of accounts, so callers must not treat it as one record.
+    // True when this "record" is really a bucket DIRECTORY that would not open. It stands in for an
+    // unknown number of real accounts, so callers must not treat it as one missing record.
     bool unreadable_bucket = false;
     // Parsed account data; valid only when parsed is true.
     AccountData account;
@@ -96,9 +96,11 @@ struct AccountRecordOnDisk {
     std::string failure_reason;
 };
 
-// Streams every account record (directory or legacy flat layout, parsed or unreadable) under
-// <root>/accounts/ to visitor one at a time. Returns false only if accounts/ itself cannot be
-// opened or read; bad buckets and records are delivered to visitor with parsed == false.
+// Walks accounts/ and visits every record in either layout, parsed or not. Visits one record at a
+// time rather than returning them all: at boot this runs over every account on the box, and holding
+// every parsed AccountData at once would be a real memory spike on a machine that already swaps.
+// Returns false only when the accounts directory itself cannot be read; an individual bad record is
+// reported to the visitor with parsed == false, never as a failure of the walk.
 bool for_each_account_record_on_disk(const std::string& root_directory,
     const std::function<void(const AccountRecordOnDisk&)>& visitor,
     std::string* error_message = nullptr);
@@ -113,8 +115,7 @@ std::string account_index_quarantine_key(const AccountRecordOnDisk& record);
 // Serializes migration to JSON, omitting player_file so legacy password/host bytes are not stored.
 std::string serialize_character_migration_to_json(const CharacterMigrationData& migration);
 
-// Parses migration JSON into *migration, validates schema version, account_name, and hex payloads,
-// and normalizes character_name. Returns false if migration is null or parsing/validation fails.
+// Parses migration JSON into *migration. Returns false if migration is null or validation fails.
 bool deserialize_character_migration_from_json(const std::string& json, CharacterMigrationData* migration, std::string* error_message = nullptr);
 
 // Read an entire text file into *contents (POSIX-backed). Exposed for stage-timing the

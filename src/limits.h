@@ -15,34 +15,30 @@ struct char_data;
 struct affected_type;
 
 // Public procedures
-// Returns mana gained per game hour for ch (PC stats/stance/professions or NPC level,
-// modified by poison, hunger/thirst, low-level boost, and bonus mana regen).
+// Returns mana gained per game hour for ch.
 float mana_gain(const char_data* ch);
-// Returns character's flat bonus mana regen (points.mana_regen).
+// Returns character's bonus mana regeneration per game hour.
 float get_bonus_mana_gain(const char_data* character);
 
 // Returns hit points gained per game hour for ch.
 float hit_gain(const char_data* ch);
-// Returns character's bonus hit point regen (points.health_regen plus perception-scaled
-// curing/restlessness/regeneration spell modifiers).
+// Returns character's bonus hit point regeneration per game hour.
 float get_bonus_hit_gain(const char_data* character);
 
 // Returns movement points gained per game hour for ch.
 float move_gain(const char_data* ch);
-// Returns character's bonus move regen (points.move_regen plus perception-scaled
-// curing/restlessness/vitality spell modifiers).
+// Returns character's bonus movement regeneration per game hour.
 float get_bonus_move_gain(const char_data* character);
 // int spirit_gain(const char_data* ch);
 
-// Returns cumulative experience required to reach level (level * level * 1500).
+// Returns cumulative experience required to reach level.
 int xp_to_level(int level);
 
-// Initializes a new level-0 player character's starting stats, skills, gold, and conditions
-// (promoting the character to LEVEL_IMPL if the player table was empty).
+// Initializes a newly created player character's starting state and brings them to level 1.
 void do_start(struct char_data* ch);
-// Runs do_start() and affect_total() for a level-0 character and sets load_room from race.
+// Finishes one-time start initialization and starting room assignment for a new character.
 void finalize_new_character_start_state(struct char_data* ch);
-// Sets ch's title to "the <Race>" (reallocating any previous title).
+// Sets ch's title to their default racial title, replacing any existing title.
 void set_title(struct char_data* ch);
 /* The most experience a single award can bank. */
 const int constexpr MAX_EXP_PER_GAIN = 7000;
@@ -53,29 +49,22 @@ const int constexpr MAX_EXP_PER_GAIN = 7000;
  * the raw amount, so the number shown matches the experience received.
  */
 int cap_exp_gain(int gain);
-// Adds or removes experience for ch with per-call caps (+MAX_EXP_PER_GAIN / -10000) and
-// immortal level guards, delegating to gain_exp_regardless().
+// Awards or deducts experience for ch subject to normal per-call limits and level rules.
 void gain_exp(struct char_data* ch, int gain);
-// Applies gain directly to a PC's experience (no-op for NPCs), advancing mini-levels/levels
-// or applying level loss on negative gain and recalculating totals.
+// Adjusts a PC's experience directly without gain_exp() caps, applying any level changes
+// (no-op for NPCs).
 void gain_exp_regardless(struct char_data* ch, int gain);
-// Adjusts ch's FULL, THIRST, or DRUNK condition (clamped to [0, 24]) and sends status messages
-// when a condition reaches 0 (no-op for shadows or conditions set to -1).
+// Adjusts a character condition (FULL, THIRST, or DRUNK) by value and notifies ch on thresholds.
 void gain_condition(struct char_data* ch, int condition, int value);
-// Advances ch's idle timer (AFK >3 min, void >8 min, force-rent/extract >28 min).
-// Returns 1 if ch was extracted, 0 otherwise.
+// Advances ch's idle timer and applies idle transitions. Returns non-zero if ch was extracted.
 int check_idling(struct char_data* ch);
-// Per-tick update pass over zone power, room/bleed tracks, reboot warnings, characters,
-// and decaying/timed objects.
+// Runs the periodic game-hour world, character, and object maintenance pass.
 void point_update(void);
 /* A decaying object drops what it holds where it was (point_update). */
 void spill_decayed_contents(struct obj_data* j);
-// Updates victim's position (FIGHTING, STANDING, STUNNED, INCAP, DEAD) from hit points and CON
-// thresholds (defined in fight.cpp).
+// Recomputes victim's position from their current hit points (defined in fight.cpp).
 void update_pos(struct char_data* victim);
 // Removes fame-war PK stat bonuses from ch and recalculates abilities.
-// Bug: ignores pkaff, looks up SPELL_FAME_WAR via affected_by_spell(), and dereferences it
-// without a null check.
 void remove_fame_war_bonuses(struct char_data* ch, const struct affected_type* pkaff);
 
 // Legacy level-based title table entry.

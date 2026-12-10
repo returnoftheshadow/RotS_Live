@@ -159,6 +159,7 @@ char saves_spell(const char_data* victim, sh_int caster_level, int bonus);
 bool new_saves_spell(const char_data* caster, const char_data* victim, int save_bonus);
 
 // Non-offensive mage spells.
+// History: history/mage.md#spell-categories-and-create-light
 
 // Loads light orb object vnum 7006 into caster's inventory.
 ASPELL(spell_create_light)
@@ -529,6 +530,7 @@ ASPELL(spell_detect_evil)
 // Reveals hidden characters in caster's room via new_saves_spell().
 // - Each hider's save bonus scales with GET_HIDING / 25 minus (30 - caster_level) / 3.
 // - Hiders who save may still lose GET_PROF_LEVEL(PROF_MAGE, caster) / 3 hiding.
+// History: history/mage.md#spell-reveal-life-save-mechanics
 ASPELL(spell_reveal_life)
 {
     struct char_data* hider;
@@ -576,6 +578,7 @@ ASPELL(spell_reveal_life)
 }
 
 // Applies SPELL_SHIELD (absorbing up to 40% damage at a mana cost in fight.cpp) to victim.
+// History: history/mage.md#spell-shield-balance-note
 ASPELL(spell_shield)
 {
     if (!victim)
@@ -606,6 +609,7 @@ ASPELL(spell_shield)
 // Drains 400 energy from each fighting occupant (800 if fighting the caster); anyone failing a
 // save (caster included) stops fighting, has low-priority spells interrupted (excluding caster),
 // and (for non-Haradrim evil races) gains SPELL_ARDA.
+// History: history/mage.md#spell-flash-balance-note
 ASPELL(spell_flash)
 {
     char_data* tmpch;
@@ -691,6 +695,7 @@ ASPELL(spell_vitalize_self)
 
 /*----------------------------------------------------------------------------------------------------------*/
 // Summons a non-fighting, non-immortal same-side PC into caster's room on a failed save.
+// History: history/mage.md#spell-summon-removal-note
 ASPELL(spell_summon)
 {
     int ch_x, ch_y, v_x, v_y, dist;
@@ -792,6 +797,7 @@ ASPELL(spell_identify)
 /*----------------------------------------------------------------------------------------------------------*/
 
 // Teleportation spells.
+// History: history/mage.md#teleportation-spells-lore-note
 
 // Selects a random exit from room excluding EX_NOBLINK, closed heavy doors (closed light doors
 // remain eligible), and DEATH/NO_MAGIC/SECURITYROOM destinations; returns room if none exist or
@@ -1312,6 +1318,7 @@ void apply_chilled_effect(const char_data* caster, char_data* victim)
 // Bug: PS_Cold branches cast and dereference current_spec_info as cold_spec_data* without
 // checking it; reachable after the wizard set command changes specialization without
 // rebuilding spec data (act_wiz.cpp).
+// History: history/mage.md#spell-chill-ray-balance-note
 ASPELL(spell_chill_ray)
 {
     if (spell_lacks_victim(caster, victim, SPELL_CHILL_RAY)) {
@@ -1350,6 +1357,7 @@ ASPELL(spell_chill_ray)
 }
 
 // Deals lightning damage to victim (stronger outdoors or for PS_Lightning casters).
+// History: history/mage.md#spell-lightning-bolt-spec-note
 ASPELL(spell_lightning_bolt)
 {
     if (spell_lacks_victim(caster, victim, SPELL_LIGHTNING_BOLT)) {
@@ -1453,6 +1461,7 @@ ASPELL(spell_firebolt)
 // Bug: PS_Cold branches cast and dereference current_spec_info as cold_spec_data* without
 // checking it; reachable after the wizard set command changes specialization without
 // rebuilding spec data (act_wiz.cpp).
+// History: history/mage.md#spell-cone-of-cold-design-note
 ASPELL(spell_cone_of_cold)
 {
     int dam = 25 + number(1, get_magic_power(caster)) / 2 + get_magic_power(caster) / 4;
@@ -1541,6 +1550,7 @@ ASPELL(spell_cone_of_cold)
 
 // Deals area earthquake damage to everyone else in caster's room, optionally opening
 // a crack/down-exit and dropping occupants into it.
+// History: history/mage.md#spell-earthquake-balance-note
 ASPELL(spell_earthquake)
 {
     int dam_value, crack_chance, tmp;
@@ -1677,6 +1687,7 @@ ASPELL(spell_earthquake)
 }
 
 // Strikes victim with outdoor lightning (requires SKY_LIGHTNING, or 4/5 damage for PS_Lightning).
+// History: history/mage.md#spell-lightning-strike-spec-note
 ASPELL(spell_lightning_strike)
 {
     if (spell_lacks_victim(caster, victim, SPELL_LIGHTNING_STRIKE)) {
@@ -2177,6 +2188,7 @@ ASPELL(spell_spear_of_darkness)
 // Deals room-wide fire damage and attaches a persistent SPELL_BLAZE room affect,
 // or deals single-target blaze damage when called with victim.
 // Bug: dereferences caster at entry (and in the victim branch) before null-checking caster.
+// History: history/mage.md#spell-blaze-history-note
 ASPELL(spell_blaze)
 {
     struct affected_type af{};
@@ -2271,6 +2283,7 @@ ASPELL(spell_blaze)
 /*----------------------------------------------------------------------------------------------------------*/
 
 // Announces frost forming on a closed exit in direction digit (no exit flag is modified yet).
+// History: history/mage.md#spell-freeze-design-and-balance-note
 ASPELL(spell_freeze)
 
 {
@@ -2299,6 +2312,7 @@ ASPELL(spell_freeze)
 // Applies a SPELL_MIST_OF_BAAZUNGA room affect to caster's room and directly connected rooms
 // (maintained by affect_update_room() in limits.cpp).
 // Bug: indexes world[caster->in_room] without checking NOWHERE.
+// History: history/mage.md#spell-mist-of-baazunga-design-note
 ASPELL(spell_mist_of_baazunga)
 {
     struct affected_type af{}, af2{};
@@ -2332,6 +2346,7 @@ ASPELL(spell_mist_of_baazunga)
         if (oldaf->duration < af.duration)
             oldaf->duration = af.duration;
         // Renewal messages have long been commented out (reason unrecorded):
+        // History: history/mage.md#spell-mist-of-baazunga-renewal-messages
         /* act("$n breathes out dark mists.", TRUE, caster, 0, 0, TO_ROOM);
          * send_to_char("You breathe out dark mists.\n\r", caster);
          */

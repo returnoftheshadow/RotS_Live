@@ -11,7 +11,7 @@ struct obj_data;
 inline constexpr int SKIN_OWN_COST = 1;
 inline constexpr int SKIN_OWN_MATERIAL = 2;
 
-// Returns true if proto is a skin prototype (has a non-zero skin_base).
+// Returns true if proto is a skin prototype.
 bool obj_is_skin(const obj_data& proto);
 
 /* Copies every stat (never the text, skin_base or skin_own) from base into skin. Cost and material
@@ -57,11 +57,13 @@ enum class restyle_result { ok,
     not_same_family,
     not_a_prototype };
 
-// Restyles live copy obj in place into a copy of prototype target_rnum in the same skin family.
-// - Copies vnum (updating prototype counts), text, cost, material, skin_base, and skin_own;
-//   keeps location, contents, flags, timer, values, affects, enchants, script, loaded_by, owner,
-//   and touched.
-// - Rebuilds a drink container's name from the target's name using the copy's current liquid.
-// - Invalidates any caller pointer into obj's previous text if no other object shares it.
-// - Sets *new_obj = obj on ok; leaves obj and *new_obj untouched on any refusal.
+/* Changes the live copy obj, in place, into a copy of prototype target_rnum, which must be in the
+ * same skin family: it takes the target's vnum (the prototype counts move with it), text, cost,
+ * material, skin_base and skin_own, and keeps everything else (place, contents, flags, timer,
+ * values, affects, enchants, script, loaded_by, owner, touched). The object stays where it is, so
+ * a caller still holding it (e.g. after the object's own trigger) is safe. A drink container's
+ * name is rebuilt from the target's the way filling and emptying build it (the target's liquid
+ * word dropped, the copy's own liquid in front when full). The text the copy showed goes if no other
+ * object shows it, so a caller must not hold a pointer into it across this call. On ok *new_obj is
+ * set to obj; on every refusal nothing changes and *new_obj is left alone. */
 restyle_result restyle_object(obj_data* obj, int target_rnum, obj_data** new_obj);

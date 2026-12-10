@@ -303,6 +303,7 @@ void get_from_container(struct char_data* ch, struct obj_data* cont, const char*
     }
 
     else if (obj_dotmode == FIND_ALL) {
+        // History: history/act_obj1.md#get-from-container-corpse-looting
         for (obj = cont->contains; obj; obj = next_obj) {
             next_obj = obj->next_content;
             found = 1;

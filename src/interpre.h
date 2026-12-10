@@ -39,14 +39,14 @@ typedef int (*special_func)(char_data* host, char_data* character, int cmd, char
         waiting_type* wtl)
 
 // Call-context flags passed to special procedures (SPECIAL(cname)).
-inline constexpr int SPECIAL_NONE = 0;    // Generic/idle, knock, or mob_index delay completion.
+inline constexpr int SPECIAL_NONE = 0;    // Generic or idle special-procedure invocation.
 inline constexpr int SPECIAL_COMMAND = 1; // Triggered by a command issued in the room.
 inline constexpr int SPECIAL_SELF = 2;    // Triggered on the mobile's own activity tick.
 inline constexpr int SPECIAL_ENTER = 4;   // Triggered when a character enters the room.
-inline constexpr int SPECIAL_DELAY = 8;   // Delay completion for store_prog_number/intelligent.
-inline constexpr int SPECIAL_TARGET = 16; // Triggered on parsed command targets (targ1/targ2).
+inline constexpr int SPECIAL_DELAY = 8;   // Triggered when a delayed command completes.
+inline constexpr int SPECIAL_TARGET = 16; // Triggered on parsed command targets.
 inline constexpr int SPECIAL_DAMAGE = 32; // Triggered before combat damage is applied.
-inline constexpr int SPECIAL_DEATH = 64;  // Triggered when ch dies (runs on ch itself).
+inline constexpr int SPECIAL_DEATH = 64;  // Triggered when a character dies.
 
 #define ASSIGNMOB(mob, fname)                         \
     {                                                 \
@@ -78,8 +78,7 @@ inline constexpr int SPECIAL_DEATH = 64;  // Triggered when ch dies (runs on ch 
             world[real_room(room)].funct = fname; \
     }
 
-// Parses and dispatches a typed command (arg_chr) or a completed delay (arg_wtl) for ch,
-// checking level, retirement, freeze, position, targets, and special procedures.
+// Parses and dispatches a typed command (arg_chr) or a completed delay (arg_wtl) for ch.
 void command_interpreter(struct char_data* ch, char* arg_chr, struct waiting_type* arg_wtl = 0);
 // Lowercases arg in place and searches the "\n"-terminated list for an exact (exact != 0) or
 // prefix match. Returns the 0-based index, or -1 if not found.
@@ -95,20 +94,17 @@ void argument_interpreter(const char* argument, char* first_arg, char* second_ar
 // there. Returns 1 if a procedure returns nonzero or frees ch (caller must not touch ch); else 0.
 int special(struct char_data* ch, int cmd, char* arg, int callflag, waiting_type* wtl,
     int in_room = NOWHERE);
-// Runs k's special procedure: for NPCs, mob_index func (if MOB_SPEC and !no_specials), else
-// store_prog_number, else intelligent (if union1.prog_number is set); for PCs, store_prog_number.
-// Returns 1 if handled, 0 otherwise.
+// Runs k's special procedure for cmd/callflag. Returns 1 if handled, 0 otherwise.
 int activate_char_special(char_data* k, char_data* ch, int cmd, char* arg, int callflag,
     waiting_type* wtl, int in_room);
 
 // Extracts the next non-fill word from argument, lowercased into first_arg, and returns a
 // pointer to the remainder of argument.
-// Bug: passes signed char to isspace (UB on Latin-1 bytes).
 char* one_argument(char* argument, char* first_arg);
-// Returns nonzero if argument (lowercased in place) is an ignored preposition/article in fill[].
+// Returns nonzero if argument (lowercased in place) is an ignored filler word.
 int fill_word(char* argument);
 // Splits string into its first word (or '...'-quoted phrase) in arg1 and trimmed remainder in
-// arg2, preserving case. Bug: passes signed char to isspace (UB on Latin-1 bytes).
+// arg2, preserving case.
 void half_chop(const char* string, char* arg1, char* arg2);
 // Advances the pre-game login, account, character-creation, and menu state machine for d.
 void nanny(struct descriptor_data* d, char* arg);
@@ -126,11 +122,9 @@ inline constexpr int MAX_PARSED_NAME_LENGTH = 16;
 // MAX_PARSED_NAME_LENGTH + 1 bytes.
 bool parse_name(std::string_view argument, char* name);
 
-// Binds mob_index[mob->nr].func from store_prog_number when MOB_SPEC is set and unbound
-// (implemented in spec_ass.cpp).
+// Assigns the special procedure for mob's prototype if not yet bound.
 void virt_assignmob(const struct char_data*);
-// Binds obj_index[obj->item_number].func from obj_flags.prog_number when unbound
-// (implemented in spec_ass.cpp).
+// Assigns the special procedure for obj's prototype if not yet bound.
 void virt_assignobj(const struct obj_data* obj);
 // Grants a one-time unlock allowing account_data to select another character despite a
 // restricting active linked session. Returns false and sets *error_message (if non-null) on
@@ -411,9 +405,9 @@ inline constexpr int CMD_SCRIPT = 9999; // waiting_list command ID for resuming 
 struct ferry_boat_type {
     // Number of valid entries in from_room and to_room.
     int length;
-    // Source rooms (vnums in consts.cpp, converted to rnums at boot).
+    // Source rooms (vnums before boot, converted to rnums at boot).
     int from_room[100];
-    // Destination rooms paired with from_room[i] (converted to rnums at boot).
+    // Destination rooms paired with from_room[i] (vnums before boot, rnums after boot).
     int to_room[100];
 };
 

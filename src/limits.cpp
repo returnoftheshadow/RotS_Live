@@ -409,6 +409,7 @@ int cap_exp_gain(int gain)
 // Adds or removes experience with per-call caps and immortal guards:
 // - Positive gain is capped at MAX_EXP_PER_GAIN and applies only below LEVEL_IMMORT - 1.
 // - Negative gain is capped at -10000 and applies only below LEVEL_IMMORT.
+// History: history/limits.md#gain-exp-caps-and-negative-gain-note
 void gain_exp(struct char_data* ch, int gain)
 {
     if (GET_LEVEL(ch) < 0)

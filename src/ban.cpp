@@ -390,6 +390,7 @@ void read_invalid_list(void)
         CREATE(invalid_list[i], char, MAX_NAME_LENGTH);
 
         // Terminate unused trailing slot on EOF so valid_name skips it.
+        // History: history/ban.md#read-invalid-list-null-termination
         if (fscanf(fp, "%s", invalid_list[i]) == EOF) {
             *invalid_list[i] = 0;
             break;

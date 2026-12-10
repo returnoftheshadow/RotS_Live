@@ -3637,6 +3637,7 @@ char* fread_string(FILE* fl, const char* error)
 // discarding any extra trailing CR/LF characters).
 // Bug: stores getc(fp) in char c and tests feof(fp) before reading instead of c == EOF, allowing
 // (char)EOF to be appended to line or passed to isspace/ungetc.
+// History: history/db.md#fread-line-smaug-provenance
 char* fread_line(FILE* fp)
 {
     static char line[MAX_STRING_LENGTH];

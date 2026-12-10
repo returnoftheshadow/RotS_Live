@@ -28,6 +28,7 @@
 #include "utils.h"
 
 // Internal pkill table storage (external linkage; callers should use the pkill.h API).
+// History: history/pkill.md#pkill-tab-local-variables
 PKILL* pkill_tab = NULL;
 int pkill_tab_len = 0;
 
@@ -81,6 +82,7 @@ long pkill_reference_idnum(int reference)
 } // namespace
 
 // Returns 1 if race is a good race, 0 otherwise.
+// History: history/pkill.md#pkill-side-design-note
 int __pkill_side(int race)
 {
     struct char_data c;
@@ -298,6 +300,7 @@ void __insert_rank(RANKING* rnk, int a, long idx, bool totalrank)
 }
 
 // Removes player_table[idx] from side and total rankings, then reinserts it in sorted order.
+// History: history/pkill.md#pkill-update-rank-algorithm
 void pkill_update_rank(long idx)
 {
     int a;
@@ -475,6 +478,7 @@ int pkill_update_file(const char* file, PKILL pkills[], int n)
         }
         if (!pkill_expired(&pkills[i])) {
             // Convert in-memory player_table indices back to persistent idnums on disk.
+            // History: history/pkill.md#pkill-update-file-idnum-storage
             memset(&p, 0, sizeof(p)); /* no stack bytes in the padding written */
             pkill_copy(&p, &pkills[i]);
             p.killer = killer_idnum;
@@ -785,6 +789,7 @@ void pkill_free_leader(LEADER* ldr)
 }
 
 // Looks up the zero-based rank leader on the side of race (returns a dummy LEADER if none).
+// History: history/pkill.md#pkill-get-leader-by-rank
 LEADER*
 pkill_get_leader_by_rank(int rank, int race)
 {

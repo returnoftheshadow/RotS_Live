@@ -58,22 +58,18 @@ std::string boot_options_serialize(const boot_options_values& values);
 // Returns the BOOT_* index matching `name`, or -1 if unknown.
 int boot_option_index(const std::string& name);
 
-// Reads `path` into both running and pending option values, logging each parse warning.
+// Loads `path` into running and pending option values, logging any warnings.
 // Marks the file unreadable if it exists on disk but cannot be opened or parsed.
 void boot_options_load(const char* path = BOOT_OPTIONS_PATH);
-// Returns the value in use for this boot for `index`.
-// Bug: does not bounds-check `index` against [0, BOOT_OPTION_COUNT).
+// Returns the value in use for this boot (`index` must be in [0, BOOT_OPTION_COUNT)).
 int boot_option(int index);
-// Returns the pending value (stored on disk, active after next reboot) for `index`.
-// Bug: does not bounds-check `index` against [0, BOOT_OPTION_COUNT).
+// Returns the pending value active after the next reboot (`index` in [0, BOOT_OPTION_COUNT)).
 int boot_option_pending(int index);
-// Validates `value`, atomically rewrites `path` via `<path>.tmp`, and updates pending state.
-// Returns false and writes a reason to `*error` if the file was unreadable at boot, `value`
-// is out of range, or writing/renaming fails.
-// Bug: does not bounds-check `index` and dereferences `error` without a null check.
+// Validates `value`, saves it to `path`, and updates the pending value for `index`.
+// Requires `index` in [0, BOOT_OPTION_COUNT) and non-null `error`; on failure returns false
+// and writes a user-facing reason to `*error`.
 bool boot_option_set(int index, int value, std::string* error, const char* path = BOOT_OPTIONS_PATH);
-// Overwrites the running value for `index` in place (test helper).
-// Bug: does not bounds-check `index` against [0, BOOT_OPTION_COUNT).
+// Overwrites the running value for `index` in place (test helper; valid `index` required).
 void boot_options_set_running_for_tests(int index, int value);
 // Returns true if the options file existed at boot but could not be read or parsed.
 // When true, defaults are in use and boot_option_set refuses so the file is not overwritten.

@@ -218,9 +218,9 @@ inline constexpr int SPELL_RESERVED_DBC = 0; /* SKILL NUMBER ZERO */
 
 /* END OF SKILL RESERVED "NO TOUCH" NUMBERS */
 
-// TYPE_HIT and TYPE_CRUSH must stay the first and last physical weapon attack types: IS_PHYSICAL
-// in fight.cpp and several direct range checks elsewhere rely on this range, so new weapon types
-// must go between them.
+// TYPE_HIT and TYPE_CRUSH must stay the first and last physical weapon attack types: range checks
+// rely on this ordering, so new weapon types must go between them.
+// History: history/spells.md#weapon-type-range-invariant
 inline constexpr int TYPE_HIT = 130;
 inline constexpr int TYPE_BLUDGEON = 131;
 inline constexpr int TYPE_PIERCE = 132;
@@ -342,17 +342,15 @@ struct char_data;
 struct obj_data;
 
 // Metadata and dispatch entry for a single skill or spell in the global skills[] table.
-// See TAR_* bit definitions and skills[] in consts.cpp for target flags.
+// History: history/spells.md#skill-data-target-bits
 struct skill_data {
     // Display and lookup name of the skill or spell.
     char name[50];
     // Owning profession (PROF_GENERAL, PROF_MAGE, PROF_CLERIC, PROF_RANGER, or PROF_WARRIOR).
     char type;
-    // Profession level needed to practice it (or character level for orc-follower casting); also
-    // the reference level for USE_MANA (cost falls as caster level exceeds it) and learning
-    // difficulty.
+    // Minimum profession level to practice, and reference level for USE_MANA and learning.
     char level;
-    // Spell handler invoked by do_cast() / item affects (null for non-spell skills).
+    // Spell handler invoked when cast or triggered by an item (null for non-spell skills).
     void (*spell_pointer)(char_data* caster, char* arg,
         int type, char_data* tar_ch,
         obj_data* tar_obj, int digit, int is_object);
@@ -360,18 +358,18 @@ struct skill_data {
     int min_usesmana; // Minimum mana (mage) or spirit (mystic) cost.
     byte beats; // Base casting or action delay in pulses.
     int targets; // Bitmask of allowed TAR_* target flags.
-    int learn_diff; // Practice difficulty divisor used by recalc_skills().
+    int learn_diff; // Practice difficulty divisor.
     char learn_type; // Bitmask of LEARN_* / REDUCED_MANA / DYNAMIC_TIME flags.
     byte is_fast; // Non-zero if affected by fast-update ticking.
     char skill_spec; // Specialization group (PLRSPEC_*).
     char resist; // RESIST_* element used when this skill deals damage.
 };
 
-// Guildmaster teaching definition in guildmasters[] (consts.cpp).
+// Guildmaster teaching messages and maximum teachable skill levels.
 struct skill_teach_data {
     // Message shown when listing teachable skills to a player.
     char* list_message;
-    // Refusal message (unused: guild() sends hard-coded refusals).
+    // Refusal message (currently unused).
     char* reject_message;
     // Room message sent when a character practices here.
     char* practice_message;
@@ -400,8 +398,8 @@ struct attack_hit_type {
     char* plural;
 };
 
-// Recomputes ch->knowledge[] from practiced ch->skills[], sets racial spoken language,
-// and ensures baseline racial skills (blink for RACE_MAGUS, natural attack for Beornings).
+// Recomputes a character's effective skill knowledge and baseline racial skills from their
+// practiced skills.
 void recalc_skills(struct char_data*);
 
 #define ASPELL(castname)                             \
@@ -515,16 +513,12 @@ ASPELL(spell_resist_illusion);
 ASPELL(spell_resist_physical);
 ASPELL(spell_resist_dark);
 
-// Returns true if tamer's ranger level and taming/animal skills are sufficient for animal.
-// Bug: when include_current_followers is true, evaluates levels_over_required -
-// get_followers_level(tamer) without assigning, making include_current_followers a no-op.
+// Returns true if tamer is strong enough to tame animal.
 bool is_strong_enough_to_tame(const struct char_data* tamer, const struct char_data* animal, bool include_current_followers);
 
-// Returns caster's effective mage level (PROF_MAGE level + intel / 5 + random remainder).
-// Bug: rolls number(0, intel_factor % 5) using (intel / 5) % 5 instead of intel % 5.
+// Returns caster's effective mage caster level.
 int get_mage_caster_level(const char_data* caster);
-// Returns caster's effective mystic level (PROF_CLERIC level + wil / 5 + random remainder).
-// Bug: rolls number(0, will_factor % 5) using (wil / 5) % 5 instead of wil % 5.
+// Returns caster's effective mystic caster level.
 int get_mystic_caster_level(const char_data* caster);
 
 #endif /* SPELLS_H */

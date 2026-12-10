@@ -4,6 +4,7 @@
 // Single player-kill record. Read and written raw as the PKILL_FILE record; changing a field's
 // type or order changes the binary file format. On disk, killer and victim store player idnums;
 // in memory they are mapped to player_table indices (or negative unindexed/cleared sentinels).
+// History: history/pkill.md#pkill-struct-binary-layout
 typedef struct {
     // Unix timestamp of the kill (stored as 32-bit int in the binary pkill file).
     int kill_time;
@@ -11,27 +12,24 @@ typedef struct {
     int killer;
     // Victim's player_table index in memory (negative if unindexed/cleared); idnum on disk.
     int victim;
-    // Killer's effective level at the time of the kill (50 if PLR_INCOGNITO).
+    // Killer's effective level at the time of the kill.
     unsigned char killer_level;
-    // Victim's effective level at the time of the kill (50 if PLR_INCOGNITO).
+    // Victim's effective level at the time of the kill.
     unsigned char victim_level;
-    // Fame/warpoints awarded to the killer (0 for same-side kills).
+    // Warpoints awarded to the killer.
     int killer_points;
-    // Fame/warpoints deducted from the victim (stored as a negative value).
+    // Warpoints deducted from the victim (stored as a negative value).
     int victim_points;
 } PKILL;
 
-// Loads PKILL_FILE into memory, updates player warpoints/rankings, and rewrites the file
-// excluding expired records.
+// Loads PKILL_FILE, rebuilds player warpoints and rankings, and prunes expired records.
 void boot_pkills();
-// Records pkill entries, updates rankings, and appends to PKILL_FILE for a PC death
-// (no-op for NPCs and immortals).
+// Records a player kill, updates rankings, and persists it for a mortal PC death.
 void pkill_create(const struct char_data*);
 
 // Clears in-memory pkill references to c and removes c from ranking tables.
 void pkill_unref_character(const struct char_data* c);
 // Clears in-memory pkill references to player_table index idx and removes it from rankings.
-// Bug: does not reset player_table[idx].rank or totalrank to PKILL_UNRANKED.
 void pkill_unref_character_by_index(int);
 
 // Returns the number of pkill records currently loaded in memory.
@@ -51,9 +49,9 @@ PKILL* pkill_get_new_kills(int*);
 // Returns a borrowed pointer to all in-memory pkill records and writes the count to *n.
 PKILL* pkill_get_all(int*);
 
-// Returns total good-side fame (accumulated side warpoints / 100).
+// Returns total good-side fame.
 int pkill_get_good_fame();
-// Returns total evil-side fame (accumulated side warpoints / 100).
+// Returns total evil-side fame.
 int pkill_get_evil_fame();
 
 // Snapshot of a ranked fame leader returned by pkill_get_leader_by_rank().
@@ -64,7 +62,7 @@ typedef struct {
     int player_idx;
     // Zero-based rank within the side's ranking table, or PKILL_UNRANKED.
     int rank;
-    // Displayed fame score (warpoints / 100).
+    // Displayed fame score.
     int fame;
     // Player race ID.
     int race;

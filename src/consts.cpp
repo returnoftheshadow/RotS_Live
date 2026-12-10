@@ -373,6 +373,7 @@ extern const int room_spell_message_count = sizeof(room_spell_message) / sizeof(
 //   1 ignore, 2 char_room, 4 char_world, 8 self, 16 fight_vict, 32 self_only,
 //   64 self_nono, 128 obj_inv, 256 obj_room, 512 obj_world, 1024 obj_equip,
 //   2048 none_ok, 4096 dir_name, 8192 dir_way, 16384 text, 32768 text_all
+// History: history/consts.md#skills-table-format-and-target-flags
 struct skill_data skills[MAX_SKILLS] = {
     /*   0  Warrior skills */
     { "barehanded", PROF_WARRIOR, 0, NULL, POSITION_FIGHTING, 0, 0, 16, 25, 1, 0, PLRSPEC_NONE, RESIST_NONE },

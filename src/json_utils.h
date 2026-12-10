@@ -11,8 +11,8 @@ namespace json_utils {
 // Returns the escaped body without surrounding quotes.
 std::string escape_json_string(const std::string& value);
 
-// Appends the JSON-escaped form of value to out without surrounding quotes.
-// Copies value directly when no character needs escaping; otherwise matches escape_json_string.
+// Appends the JSON-escaped form of value to out without surrounding quotes, matching
+// escape_json_string without allocating a return string.
 void append_escaped_json_string(std::string& out, const std::string& value);
 
 // Minimal streaming JSON reader over a caller-owned string buffer.
@@ -29,7 +29,8 @@ public:
 
     // Binds the reader to input starting at byte offset 0; input must outlive this reader.
     explicit JsonReader(const std::string& input);
-    // Rejects temporaries so m_input cannot dangle before the first parse call.
+    // The reader keeps a reference to its input, so a temporary would dangle before the first
+    // parse call; refuse it at compile time.
     explicit JsonReader(std::string&&) = delete;
 
     // Parses one top-level JSON object and fails if non-whitespace characters follow it.
@@ -77,7 +78,8 @@ public:
 
     // Same contract as JsonReader::JsonReader.
     explicit JsonReaderV2(const std::string& input);
-    // Rejects temporaries so m_input cannot dangle before the first parse call.
+    // The reader keeps a reference to its input, so a temporary would dangle before the first
+    // parse call; refuse it at compile time.
     explicit JsonReaderV2(std::string&&) = delete;
 
     // Same contracts as the corresponding JsonReader methods.
@@ -98,7 +100,7 @@ private:
     void skip_whitespace();
     bool is_at_end() const;
 
-    // Immutable view of the JSON text being parsed; owned by the caller and must outlive this reader.
+    // Immutable view of the JSON text being parsed; caller-owned and must outlive this reader.
     const std::string& m_input;
     // Cursor into m_input of the next unconsumed character; advanced by every consume/parse step.
     size_t m_position = 0;

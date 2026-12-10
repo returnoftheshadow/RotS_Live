@@ -167,6 +167,7 @@ short spllog_save; // Effective save value computed by saves_spell() / new_saves
 // Legacy mage spell saving throw; returns 1 if ch saves against level (with victim bonus).
 // Save combines GET_SAVE(ch), GET_LEVELA(ch) - level, bonus, INT/5 (+ random remainder),
 // and +1 for hobbits, then rolls save > number(1, 20) (each save point is 5%).
+// History: history/spell_pa.md#saves-spell-balance-and-logging
 char saves_spell(const struct char_data* ch, sh_int level, int bonus)
 {
     int save;
@@ -210,6 +211,7 @@ int get_character_saving_throw(const char_data* victim)
 }
 
 // Calculates caster's spell saving throw DC (base 10 + mage/3 + int mod + spell_pen).
+// History: history/spell_pa.md#get-saving-throw-dc-specialization-note
 int get_saving_throw_dc(const char_data* caster)
 {
     player_spec::battle_mage_handler battle_mage_handler(caster);
@@ -506,6 +508,7 @@ bool can_cast_spell(char_data& character, int spell_index, const skill_data& spe
 
     // Shadow-transition spells are identified by min_usesmana == 55: blocked when angered,
     // and they are the only spells allowed while in shadow form.
+    // History: history/spell_pa.md#shadow-form-spell-check-notes
     if (spell.min_usesmana == 55 && affected_by_spell(&character, SPELL_ANGER)) {
         send_to_char("You are too angry to cast this now.\n\r", &character);
         return false;
@@ -580,6 +583,7 @@ ACMD(do_cast)
     tmpwtl.targ1.type = tmpwtl.targ2.type = TARGET_NONE;
     player_spec::battle_mage_handler battle_mage_handler(ch);
 
+    // History: history/spell_pa.md#do-cast-mob-interrupt-handling-idea
     if (subcmd == -1) {
         send_to_char("You could not concentrate anymore!\n\r", ch);
 
@@ -1049,6 +1053,7 @@ ACMD(do_cast)
 // - subcmd  1: rolls knowledge to complete preparation and holds the spell on ch->delay.
 // - subcmd  2: announces release of the prepared spell (called from do_cast()).
 // - subcmd -1: aborts an interrupted preparation.
+// History: history/spell_pa.md#do-prepare-removed-checks-history
 ACMD(do_prepare)
 {
     char* arg;

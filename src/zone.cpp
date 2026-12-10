@@ -19,6 +19,7 @@ struct zone_data* zone_table;
 int top_of_zone_table;
 
 // Internal linked-list node for the pending zone-reset queue.
+// History: history/zone.md#reset-q-element-generic-queue
 struct reset_q_element {
     int zone_to_reset; /* ref to zone_data */
     struct reset_q_element* next;
@@ -82,6 +83,7 @@ void load_zones(FILE* fl)
         fscanf(fl, "%c", &command);
 
         // 'S' marks the end of the zone command list in the file.
+        // History: history/zone.md#load-zones-s-command-terminator
         if (command == 'S') {
             vmudlog(CMP, "Encountered S command on command number #%d.",
                 cmd_no);
@@ -139,6 +141,7 @@ void load_zones(FILE* fl)
 
         // Discard the rest of the command line (including comments of any length) so long
         // comments cannot spill into the next command read.
+        // History: history/zone.md#load-zones-comment-discard
         buf[0] = '\0';
         while (fgets(buf, 80, fl) && !strchr(buf, '\n'))
             ;
@@ -463,6 +466,7 @@ void zone_update(void)
     int is_empty(int);
 
     // Advance zone ages once per minute (4 pulses/sec) and enqueue zones ready to reset.
+    // History: history/zone.md#zone-update-pulse-timer-constant
     if (((++timer * PULSE_ZONE) / 4) >= 60) {
         timer = 0;
 
@@ -512,6 +516,7 @@ void zone_update(void)
     }
 
     // Dequeue and reset at most one zone per call to spread reset work across pulses.
+    // History: history/zone.md#zone-update-dequeue-for-loop
     for (update_u = reset_q.head; update_u; update_u = update_u->next) {
         reset_zone(update_u->zone_to_reset);
         vmudlog(CMP, "Automatic zone reset: zone #%d, %s.",
@@ -1132,6 +1137,7 @@ void reset_zone(int zone)
 static struct reset_q_element* reset_q_pool;
 
 // Pops a reset_q_element from the freelist pool, or allocates a new one if empty.
+// History: history/zone.md#get-from-reset-q-pool-modularity
 struct reset_q_element*
 get_from_reset_q_pool(void)
 {
@@ -1156,6 +1162,7 @@ void put_to_reset_q_pool(struct reset_q_element* oldres)
 // Returns 1 if no playing descriptor's character is in zone_nr, or 0 otherwise.
 // Bug: indexes world[i->character->in_room] without checking i->character != nullptr or
 // i->character->in_room >= 0.
+// History: history/zone.md#is-empty-naming-note
 int is_empty(int zone_nr)
 {
     struct descriptor_data* i;

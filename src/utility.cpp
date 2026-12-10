@@ -11,6 +11,7 @@
 // universal_list nodes hold pointers to char_data, room_data, or obj_data.
 // pool_to_list() allocates or pops a node and prepends it to a list; from_list_to_pool() unlinks
 // and frees a node (note: currently frees directly rather than returning nodes to the pool).
+// History: history/utility.md#universal-list-documentation
 
 #include "platdef.h"
 
@@ -60,6 +61,7 @@ extern struct char_data* waiting_list;
 int get_power_of_arda(const char_data* ch);
 
 // Marks ch PLR_RETIRED, stamps specials2.retiredon, and logs a retirement exploit record.
+// History: history/utility.md#retire-character-notes
 void retire(struct char_data* ch)
 {
     SET_BIT(PLR_FLAGS(ch), PLR_RETIRED);

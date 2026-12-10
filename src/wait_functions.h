@@ -10,7 +10,7 @@ namespace game_types {
 // update(); live delays run through process_waiting_list().
 class wait_list {
 public:
-    // Initializes the wait_list singleton and stores its address in m_pInstance.
+    // Initializes the wait_list singleton.
     static void create()
     {
         static wait_list theInstance;
@@ -32,32 +32,27 @@ public:
         return *m_pInstance;
     }
 
-    // Applies a generic AFF_WAITING delay of cycle pulses (priority 50, no command).
-    // No-op if character is null.
+    // Applies a generic wait delay of cycle pulses to character. No-op if character is null.
     void wait_state(char_data* character, int cycle);
 
-    // Shorthand for wait_state_full with delay_flag = affect_flag, ch_num = 0,
-    // argument = NULL, and data_type = TARGET_IGNORE. No-op if character is null.
+    // Schedules a delayed command on character with default target parameters. No-op if null.
     void wait_state_brief(char_data* character, int cycle,
         int command, int sub_command, int priority, long affect_flag);
 
-    // Schedules or updates a delayed command on character for cycle pulses, resolving
-    // priority against any active delay and moving character to the back of m_waitingList.
-    // No-op if character is null.
+    // Schedules or updates a delayed command on character for cycle pulses, resolving priority
+    // against any active delay. No-op if character is null.
     void wait_state_full(char_data* character, int cycle, int command,
         int sub_command, int priority, int delay_flag, int ch_num,
         void* argument, long affect_flag, signed char data_type);
 
-    // Clears wait flags and delay counters, and queues wait_ch for removal on the next
-    // update(). No-op if wait_ch is null.
+    // Cancels wait_ch's active delay and schedules removal from the wait list. No-op if null.
     void abort_delay(char_data* wait_ch);
 
-    // Clears wait flags and wait_value, then executes the character's pending delay
-    // via delayed_command_interpreter. No-op if ch is null.
+    // Finishes ch's active wait state and executes their pending delayed command.
+    // No-op if ch is null.
     void complete_delay(char_data* ch);
 
-    // Advances all active delays by one pulse, sends wait-wheel spinner frames,
-    // completes expired delays, and flushes m_pendingDeletes.
+    // Called once per game pulse to advance active delays and complete expired ones.
     void update();
 
 private:

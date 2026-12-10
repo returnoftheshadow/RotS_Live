@@ -1,11 +1,19 @@
 #ifndef ROTS_TESTS_ACCOUNT_RECORD_ON_DISK_BUILDER_H
 #define ROTS_TESTS_ACCOUNT_RECORD_ON_DISK_BUILDER_H
 
-// Writes unvalidated account and character records straight to disk using the real JSON
-// serializers, bypassing create_account, write_account_file, and write_account_character_file
-// (all validate, and the last two resolve the account name through the index, which has no
-// entry for a planted record) so tests can exercise on-disk path-length and boot-walk guards
-// against hand-edited or restored records.
+// Plants an account record whose address the validation layer refuses.
+//
+// MAX_EMAIL_LENGTH bounds an address at the one place every address rule lives, so
+// account::create_account can no longer produce a record whose account-native path overruns
+// player_index_element::ch_file. The guards against such a path are still worth having and still
+// need testing: a record restored or edited by hand on disk is the one route that can still put one
+// there, and it is the route an operator actually takes. So these helpers write the record the way
+// that route does -- with the real serializers, straight to disk -- instead of registering an
+// address no player could type.
+//
+// Nothing here goes near create_account, write_account_file or write_account_character_file: all
+// three validate, and all three resolve the account name back through the index, which has no
+// entry for a record planted behind its back.
 
 #include "../account_management.h"
 #include "../account_management_identity.h"

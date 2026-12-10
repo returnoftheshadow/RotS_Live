@@ -528,6 +528,7 @@ struct obj_data*
 Crash_obj2char(const struct char_data* ch, const struct obj_file_elem* object, const struct obj_file_extra& extra, const struct char_data* owner)
 {
     // Loads prototype object->item_number and overlays saved fields, affects, version, enchants.
+    // History: history/objsave.md#crash-obj2char-prototype-overlay
     int j;
     struct obj_data* obj;
 

@@ -14,8 +14,7 @@ public:
     // Formats all exported stats for an instantiated mobile into one CSV row ending with '\n'.
     static std::string generate_npc_stat(const char_data* ch);
 
-    // Opens file_location for writing and sets world-writable permissions on "../mobs/mob.csv".
-    // Reports open failure to ch and leaves file null.
+    // Opens file_location for writing; reports open failure to ch and leaves file null.
     void create_file(const char_data* ch);
 
     // Writes the CSV column header line to file (requires file != nullptr).
@@ -28,7 +27,5 @@ public:
     void write_to_file(const char_data* ch, const std::string& mob_data) const;
 };
 
-// Implementor-only command that instantiates non-zero mobile prototypes and dumps their stats to
-// ../mobs/mob.csv.
-// Bug: stops before top_of_mobt (i < top_of_mobt), skipping the last prototype.
+// Implementor-only command that exports mobile prototype statistics to CSV.
 ACMD(do_mob_csv_extract);

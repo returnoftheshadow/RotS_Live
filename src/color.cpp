@@ -439,6 +439,7 @@ void set_ansi_background(const struct char_data* ch, int col, int value)
 
     color_slot_data& slot = ch->profs->color_settings[col];
     slot.background.mode = COLOR_VALUE_ANSI16;
+    // Bug: casts `value` to unsigned char without validating that it is in [CNRM, CBWHT].
     slot.background.ansi = static_cast<unsigned char>(value);
     slot.background.red = 0;
     slot.background.green = 0;

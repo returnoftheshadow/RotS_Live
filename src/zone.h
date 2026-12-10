@@ -42,29 +42,29 @@ struct zone_data {
      */
 };
 
-// Advances zone ages once per minute, enqueues zones due for reset, and resets at most one
-// queued zone per call.
+// Updates zone ages and resets zones that are due.
 void zone_update(void);
 
-// Loads the next zone entry and its reset commands from open zone file fl into zone_table.
+// Loads the next zone definition and its reset commands from an open zone file into zone_table.
 void load_zones(FILE*);
 
-// Renumbers all zones in zone_table from vnums to real table indices.
+// Converts virtual numbers in all loaded zones to real table indices.
 void renum_zone_table(void);
 
-// Converts vnums in zone's reset commands to real indices, disabling commands whose required
-// targets fail to resolve and reporting errors to the log (and to builder `to` if non-null).
+// Converts virtual numbers in one zone's reset commands to real table indices, reporting
+// unresolved references to the log and to `to` if non-null.
 void renum_zone_one(int, const struct char_data* to = 0);
 
-// Executes zone's reset command table and resets its age to 0.
+// Runs one zone's reset commands and resets its age to 0.
 void reset_zone(int);
 
-// Reports a failure caused by the zone command currently running in reset_zone(), naming the zone
-// and command number. Returns false when no zone command is running.
+// Reports a failure caused by the zone command reset_zone() is running, naming the zone and
+// command number. Returns false when no zone command is running so callers reached from
+// elsewhere can fall back to their own message.
 bool report_zone_cmd_failure(const char* what);
 
-// Reports a negative room index lookup during the currently running zone command. Returns false
-// when no zone command is running.
+// Reports a negative room index lookup during the active zone command, or returns false if
+// no zone command is running.
 bool report_zone_negative_room(void);
 
 // Global array of loaded zones (indices 0..top_of_zone_table).

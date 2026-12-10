@@ -25,19 +25,17 @@ enum class RosterSort {
     Side,
 };
 
-// Profession filter for the account character roster. Matches characters whose highest profession
-// coefficient includes the selected profession (ties match all tied professions; unreadable rows
-// are excluded).
+// Profession filter for the account character roster.
 enum class RosterFilter {
-    // Show all characters regardless of profession.
+    // Include all characters.
     None,
-    // Show characters whose top profession includes PROF_WARRIOR.
+    // Filter to warrior characters.
     Warrior,
-    // Show characters whose top profession includes PROF_RANGER.
+    // Filter to ranger characters.
     Ranger,
-    // Show characters whose top profession includes PROF_CLERIC.
+    // Filter to mystic characters.
     Mystic,
-    // Show characters whose top profession includes PROF_MAGE.
+    // Filter to mage characters.
     Mage,
 };
 
@@ -85,7 +83,7 @@ struct AccountData {
     struct CharacterLinkReference {
         // Linked character's name.
         std::string character_name;
-        // Path to the character JSON file (also accepts legacy "player_path" key when parsing).
+        // Path to the character JSON file.
         std::string character_path;
         // Path to the character's equipment/object save file.
         std::string object_path;
@@ -108,7 +106,7 @@ struct AccountData {
     std::vector<std::string> characters;
     // Per-character file path references for linked characters.
     std::vector<CharacterLinkReference> character_links;
-    // Persisted roster sort preference: "", "name", "level", "race", or "side".
+    // Persisted roster sort preference: "" (insertion order), "name", "level", "race", or "side".
     std::string roster_sort;
     // Account-wide player preferred config shared across linked characters.
     AccountPreferences preferences;

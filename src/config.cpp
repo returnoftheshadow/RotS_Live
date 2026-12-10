@@ -59,6 +59,7 @@ char* DFLT_DIR = "lib";
 
 // When YES, skip reverse-DNS lookups (rots_net::resolve_host_name) on login
 // and use numeric IPs instead. Toggleable in-game via the SLOWNS command.
+// History: history/config.md#nameserver-is-slow-rationale
 int nameserver_is_slow = YES;
 
 char* MENU = "\n\r"

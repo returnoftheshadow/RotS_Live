@@ -55,6 +55,7 @@ int get_item_bulk(const obj_data& object)
 
 namespace {
     // Scales down object_level when owner is under-leveled for the weapon or has skill_type < 100.
+    // History: history/object_utils.md#apply-owner-to-object-level-maluses
     double apply_owner_to_object_level(const char_data& owner, double object_level, int skill_type)
     {
         double mod_owner_level = owner.player.level * 1.3333;
@@ -138,6 +139,7 @@ namespace {
     }
 
     // Computes the weight/bulk speed factor (normalized for 2-handed 20 str/dex, 100% attack).
+    // History: history/object_utils.md#get-weight-bulk-factor-rationale
     double get_weight_bulk_factor(const obj_data& weapon)
     {
         const double NULL_SPEED = 225.0;

@@ -9,24 +9,19 @@ struct weather_data;
 struct room_data;
 
 namespace utils {
-// Returns character's effective dodge (NPC formula for NPCs; skill, penalty, stance, confuse, and
-// sun modifiers for PCs).
-// Bug: omits the Beorning +20 dodge that legacy get_real_dodge (utility.cpp) adds. Latent: only
-// combat_manager calls this, and nothing constructs it today.
+// Returns character's effective dodge value.
 double get_real_dodge(const char_data& character);
 
-// Returns character's effective parry in room under weather (NPC formula for NPCs; base parry,
-// weapon/skill bonuses, tactics, confuse, sun, and visibility modifiers for PCs).
-// Bug: applies the -10 visibility penalty when can_see() is true rather than false.
+// Returns character's effective parry value in room under weather.
 double get_real_parry(const char_data& character, const weather_data& weather, const room_data& room);
 
 // Returns character's effective offensive bonus (OB) in room under weather.
-// Bug: applies the -10 visibility penalty when can_see() is true rather than false.
 double get_real_ob(const char_data& character, const weather_data& weather, const room_data& room);
 
-// Returns all characters currently engaged in combat with character in room.
-// Bug: for room occupants fighting character, inserts other->specials.fighting (character) instead
-// of other.
+//============================================================================
+// Returns a vector of all of the characters that are currently engaged with the
+// character passed in.
+//============================================================================
 std::vector<char_data*> get_engaged_characters(const char_data* character, const room_data& room);
 
 //============================================================================

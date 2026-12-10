@@ -2516,6 +2516,7 @@ void send_to_outdoor(const char* messg, int mode)
 
     if (messg)
         for (i = descriptor_list; i; i = i->next)
+            // Bug: dereferences i->character without checking for null.
             if (!i->connected && (i->character->in_room != NOWHERE))
                 if ((OUTSIDE(i->character) && ((mode != OUTDOORS_LIGHT) || !IS_SET(world[i->character->in_room].room_flags, DARK))) && (i->character->specials.position > POSITION_SLEEPING) && (!PLR_FLAGGED(i->character, PLR_WRITING)))
                     SEND_TO_Q(messg, i);
@@ -2530,6 +2531,7 @@ void send_to_sector(const char* messg, int sector_type)
         return;
     if (messg)
         for (i = descriptor_list; i; i = i->next)
+            // Bug: dereferences i->character without checking for null.
             if (!i->connected && (i->character->in_room != NOWHERE))
                 if ((world[i->character->in_room].sector_type == sector_type) && (i->character->specials.position > POSITION_SLEEPING) && (!PLR_FLAGGED(i->character, PLR_WRITING)) && OUTSIDE(i->character))
                     SEND_TO_Q(messg, i);
@@ -2541,6 +2543,7 @@ void send_to_except(const char* messg, const struct char_data* ch)
 
     if (messg)
         for (i = descriptor_list; i; i = i->next)
+            // Bug: dereferences ch without checking for null.
             if (ch->desc != i && !i->connected)
                 SEND_TO_Q(messg, i);
 }
@@ -2550,6 +2553,7 @@ void send_to_room(const char* messg, int room)
     struct char_data* i;
 
     if (messg)
+        // Bug: indexes world[room] without checking room bounds.
         for (i = world[room].people; i; i = i->next_in_room)
             if (i->desc)
                 SEND_TO_Q(messg, i->desc);
@@ -2582,6 +2586,7 @@ void send_to_room_except_two(const char* messg, int room, const struct char_data
 // which clobbers any active line color (e.g., <HIT>...<ENMY>*an Uruk*<NORM><HIT>'s X!<NORM>);
 // cases 'n'/'N' set clobbered_color so the active line color is re-emitted without doubling
 // <NORM> on normal lines.
+// History: history/comm.md#convert-string-pers-color-clobbering
 void convert_string(const char* str, int hide_invisible, struct char_data* ch, const struct obj_data* obj,
     void* vict_obj, struct char_data* to, const char* buf)
 {

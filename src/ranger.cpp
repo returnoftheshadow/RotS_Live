@@ -301,6 +301,7 @@ int sector_variables[] = {
 // Checks gather argument, cooldown, race, and room sector preconditions.
 int check_gather_conditions(const struct char_data* ch, int percent, int gather_type)
 {
+    // History: history/ranger.md#check-gather-conditions-nested-switch
     if (gather_type == 0) {
         send_to_char("You can gather food, healing, energy, bows, arrows, or light.\n\r", ch);
         return FALSE;
@@ -657,6 +658,7 @@ ACMD(do_hide)
     one_argument(argument, first_argument);
 
     // Persist "hide well" on ch->specials2.hide_flags across the hide wait delay.
+    // History: history/ranger.md#do-hide-well-flag-persistence
     if (!strcmp(first_argument, "well"))
         SET_BIT(ch->specials2.hide_flags, HIDING_WELL);
     else {
@@ -1197,6 +1199,7 @@ ACMD(do_trap)
 
     game_rules::big_brother& bb_instance = game_rules::big_brother::instance();
 
+    // History: history/ranger.md#do-trap-subcommand-callbacks
     switch (subcmd) {
     case -1:
         if (ignore_recursion) {
@@ -1249,6 +1252,7 @@ ACMD(do_trap)
 
         // Suppress the subcmd -1 cancellation callback triggered when WAIT_STATE_FULL()
         // replaces the armed wait state from case 1, preserving trap target data.
+        // History: history/ranger.md#do-trap-ignore-recursion-hack
         ignore_recursion = 1;
         if (wtl->targ1.type == TARGET_TEXT) {
             txt_block* trapped_keyword = get_from_txt_block_pool(wtl->targ1.ptr.text->text);
@@ -1886,6 +1890,7 @@ ACMD(do_hunt)
 // - Notifies ch if another visible character is present in the room.
 // - Replaces any active delay (its command gets the -1 cancel) with a plain wait of its
 //   remaining time + 1-2 pulses; PS_Stealth halves the total.
+// History: history/ranger.md#snuck-in-design-notes
 void snuck_in(struct char_data* ch)
 {
     GET_HIDING(ch) = number(hide_prof(ch) / 3, hide_prof(ch) * 4 / 5);
@@ -1906,6 +1911,7 @@ void snuck_in(struct char_data* ch)
     }
 
     // Compute wait before calling WAIT_STATE(), which aborts and zeroes ch->delay.wait_value.
+    // History: history/ranger.md#snuck-in-wait-state-and-double-delays
     int wait = ch->delay.wait_value + 2;
     if (GET_PROF_LEVEL(PROF_RANGER, ch) > number(0, 60))
         wait = wait - 1;
@@ -1943,6 +1949,7 @@ int hide_roll(int prof, bool well)
 }
 
 // Computes hider's baseline hide proficiency from SKILL_HIDE, stealth, and ranger level.
+// History: history/ranger.md#hide-prof-tuning-ranges
 int hide_prof(const struct char_data* hider)
 {
     int hide_value;
@@ -2087,6 +2094,7 @@ double get_ranger_level_multiplier(int ranger_level)
 
 // Computes arrow damage from ranger level, strength, bow/arrow damage, and victim armor,
 // writing the rolled bodypart index into hit_location.
+// History: history/ranger.md#shoot-calculate-damage-history
 int shoot_calculate_damage(char_data* archer, char_data* victim, const obj_data* arrow,
     int& hit_location)
 {
@@ -2221,6 +2229,7 @@ static void take_arrow_into_inventory(char_data* archer, obj_data* arrow)
 
 // Removes arrow from archer's quiver/inventory, tags value[2] with archer's ID for
 // do_recover(), and moves arrow into victim's inventory. Returns true.
+// History: history/ranger.md#move-arrow-to-victim-design
 bool move_arrow_to_victim(char_data* archer, char_data* victim, obj_data* arrow)
 {
     take_arrow_into_inventory(archer, arrow);
@@ -2242,6 +2251,7 @@ bool move_arrow_to_victim(char_data* archer, char_data* victim, obj_data* arrow)
 
 // Removes arrow from archer's quiver/inventory, tags value[2] with archer's ID, and drops
 // arrow into room_num.
+// History: history/ranger.md#move-arrow-to-room-design
 void move_arrow_to_room(char_data* archer, obj_data* arrow, int room_num)
 {
     take_arrow_into_inventory(archer, arrow);
@@ -2774,6 +2784,7 @@ void do_recover(char_data* character, char* argument, waiting_type* wait_list, i
 
 // Scans outward in straight lines along each direction up to maxdis rooms (stopping at
 // closed/unpassable exits, loops back to origin, or EX_NO_LOOK) and lists visible occupants.
+// History: history/ranger.md#do-scan-design-notes
 void do_scan(char_data* character, char* argument, waiting_type* wait_list, int command,
     int sub_command)
 {
@@ -2853,6 +2864,7 @@ void do_scan(char_data* character, char* argument, waiting_type* wait_list, int 
 }
 
 // Computes SKILL_MARK duration in fast-update ticks from marker's ranger level.
+// History: history/ranger.md#mark-calculate-duration-formula
 int mark_calculate_duration(const char_data* marker)
 {
     int mark_duration = utils::get_prof_level(PROF_RANGER, *marker) - 10;
@@ -2861,6 +2873,7 @@ int mark_calculate_duration(const char_data* marker)
 }
 
 // Computes SKILL_MARK initial hit damage from ranger level, strength, and dexterity.
+// History: history/ranger.md#mark-calculate-damage-rationale
 int mark_calculate_damage(const char_data* marker, const char_data* victim)
 {
     int ranger_level = utils::get_prof_level(PROF_RANGER, *marker);
@@ -2894,12 +2907,14 @@ void on_mark_hit(char_data* marker, char_data* victim)
 }
 
 // Registers a zero-damage SKILL_MARK miss against victim.
+// History: history/ranger.md#on-mark-miss-original-archery-design
 void on_mark_miss(char_data* marker, char_data* victim)
 {
     damage(marker, victim, 0, SKILL_MARK, 0);
 }
 
 // Computes Haradrim SKILL_MARK hit score (> 0 hits) from skill, OB, ranger level, and defense.
+// History: history/ranger.md#mark-calculate-success-history
 int mark_calculate_success(char_data* marker, char_data* victim)
 {
     int prob = GET_SKILL(marker, SKILL_MARK);
@@ -2999,6 +3014,7 @@ int mark_calculate_wait(const char_data* marker)
 }
 
 // Haradrim SKILL_MARK command: marks victim with a blood trail and movement-regen penalty.
+// History: history/ranger.md#do-mark-ability-design
 ACMD(do_mark)
 {
     one_argument(argument, arg);
@@ -3249,6 +3265,7 @@ void on_dust_hit(char_data* ch, char_data* victim, int mana_cost)
 }
 
 // Haradrim SKILL_BLINDING command: consumes Gather::Item::Dust to blind and haze a target.
+// History: history/ranger.md#do-blinding-ability-design
 ACMD(do_blinding)
 {
     const int mana_cost = skills[SKILL_BLINDING].min_usesmana;
@@ -3440,6 +3457,7 @@ void on_bend_success(char_data* ch, int mana_cost, int move_cost)
 
 // Haradrim SKILL_BEND_TIME command: spends max mana and 100 moves to apply APPLY_BEND
 // (+50% energy regen and +20 OB).
+// History: history/ranger.md#do-bendtime-ability-design
 ACMD(do_bendtime)
 {
     const int mana_cost = ch->abilities.mana;
@@ -3623,6 +3641,7 @@ void on_windblast_success(char_data* ch, int mana_cost, int move_cost)
 }
 
 // Haradrim SKILL_WINDBLAST command: damages and pushes occupants out of ch->in_room.
+// History: history/ranger.md#do-windblast-ability-design
 ACMD(do_windblast)
 {
     // Note: reads skills[SKILL_BLINDING].min_usesmana instead of SKILL_WINDBLAST; both are 20

@@ -10,6 +10,7 @@
 
 // Multi-board bulletin system (originally by Jeremy "Ras" Elson, extended with board_info_type
 // and mail_info_type).
+// History: history/boards.md#features-and-installation-instructions
 //
 // To add a board:
 // - Create the board object in the world object files and assign it gen_board in spec_ass.cpp.

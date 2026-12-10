@@ -12,6 +12,7 @@
 // affect_from_char()/affect_remove()/affect_remove_room(). Both allocate nodes through
 // get_from_affected_type_pool() and release them through put_to_affected_type_pool().
 // affect_remove() requires af to be on ch->affected: its effects are reversed before searching.
+// History: history/handler.md#rots-documentation-handling-affections
 
 #include "platdef.h"
 #include <assert.h>
@@ -605,6 +606,7 @@ void affect_total(struct char_data* ch, int mode)
 }
 
 // Pops a zeroed affected_type from affected_type_pool, or allocates a new one if empty.
+// History: history/handler.md#get-from-affected-type-pool
 struct affected_type* get_from_affected_type_pool()
 {
     struct affected_type* afnew;

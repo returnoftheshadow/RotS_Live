@@ -66,6 +66,7 @@ namespace CODE_SAVER {
         }
 
         // Move character to the tail of the intrusive waiting_list.
+        // History: history/wait_functions.md#intrusive-wait-list-replacement-note
         if (!temp_character) {
             waiting_list = character;
         } else {

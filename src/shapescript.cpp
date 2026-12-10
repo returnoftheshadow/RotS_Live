@@ -12,6 +12,7 @@
 //
 // On-disk format per script: `#<num> <title>~`, `<description>~`, rows of
 // `<type> <line_num> <p0..p5>` + `<text>~`, ended by `999 ...`; file ends with `#99999` / `$~`.
+// History: history/shapescript.md#shapescript-overview-and-file-format
 
 #include "platdef.h"
 #include <ctype.h>

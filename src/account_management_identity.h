@@ -11,56 +11,55 @@ std::string normalize_account_name(const std::string& account_name);
 // Trims surrounding ASCII whitespace and lowercases email.
 std::string normalize_email(const std::string& email);
 
-// Validates that normalized account_name is 3-20 characters of ASCII letters, digits, '-', or '_'.
+// Returns true if account_name is valid; writes any failure reason to *error_message when non-null.
 bool is_valid_account_name(const std::string& account_name, std::string* error_message = nullptr);
 
-// Validates that normalized character_name is 1-20 chars of ASCII letters, digits, '-', or '_'.
-// Allows names shorter than 3 characters so existing legacy characters can still be linked.
+// Returns true if character_name is valid (allowing short legacy names); writes any failure
+// reason to *error_message when non-null.
 bool is_valid_character_name(const std::string& character_name, std::string* error_message = nullptr);
 
-// Validates normalized email syntax, allowed characters, and MAX_EMAIL_LENGTH limit.
+// Returns true if email is valid; writes any failure reason to *error_message when non-null.
 bool is_valid_email(const std::string& email, std::string* error_message = nullptr);
 
-// Validates password length (>= MIN_PASSWORD_LENGTH) and uppercase, lowercase, and digit rules.
+// Returns true if password meets policy; writes any failure reason to *error_message when non-null.
 bool is_valid_password(const std::string& password, std::string* error_message = nullptr);
 
-// Validates password and writes its SHA-512 crypt hash and salt into *password_hash and
-// *password_salt. Returns false if either output pointer is null or generation fails.
+// Validates password and writes its hash and salt into *password_hash and *password_salt.
+// Returns false if either output pointer is null, password is invalid, or generation fails.
 bool generate_password_credentials(const std::string& password, std::string* password_hash, std::string* password_salt, std::string* error_message = nullptr);
 
-// Returns true if password matches the crypt-formatted password_hash.
+// Returns true if password matches password_hash.
 bool verify_password(const std::string& password, const std::string& password_hash);
 
-// Populates *account with normalized name/email, hashed password, and creation timestamps.
-// Returns false if account is null or validation/hashing fails.
+// Initializes *account for a new account at created_at. Returns false if account is null,
+// inputs are invalid, or password hashing fails.
 bool initialize_new_account(const std::string& account_name, const std::string& email, const std::string& password, long created_at, AccountData* account, std::string* error_message = nullptr);
 
-// Appends normalized character_name to account and syncs character_links. Returns false if account
-// is null, character_name is empty, or the character is already linked.
+// Links character_name to account. Returns false if account is null, character_name is empty,
+// or the character is already linked.
 bool add_character_to_account(AccountData* account, const std::string& character_name, std::string* error_message = nullptr);
 
-// Returns true if character_name (case-insensitive) is present in account.characters.
+// Returns true if account owns character_name (case-insensitive).
 bool account_has_character(const AccountData& account, const std::string& character_name);
 
-// Resolves character_name as either a 1-based row number (against sort + filter) or a character
-// name (ignoring filter, respecting sort and display cap) into *normalized_character_name.
+// Resolves character_name as a 1-based roster row number (under sort and filter) or as a
+// character name into *normalized_character_name.
 bool select_linked_character(const std::string& root_directory, const AccountData& account,
     const std::string& character_name, RosterSort sort, RosterFilter filter,
     std::string* normalized_character_name, std::string* error_message = nullptr);
 
-// Generates a 6-digit verification code into *verification_code, stores its hash and expiry on
-// account, and resets verification attempt counters. Returns false on null pointers or error.
+// Generates a fresh email verification code for account at sent_at and writes the plaintext code
+// to *verification_code. Returns false on null pointers or generation failure.
 bool prepare_email_verification_code(AccountData* account, long sent_at, std::string* verification_code, std::string* error_message = nullptr);
 
-// Checks verification_code against account's pending hash. Increments attempts on mismatch
-// (clearing the code at MAX_EMAIL_VERIFICATION_ATTEMPTS) and marks account verified on match.
+// Verifies verification_code against account's pending code, marking account verified on match
+// or recording a failed attempt on mismatch.
 bool confirm_email_verification_code(AccountData* account, const std::string& verification_code, const std::string& verified_by, long verified_at, std::string* error_message = nullptr);
 
-// Marks account verified by verified_by at verified_at and clears pending verification state.
-// No-op if account is null.
+// Marks account's email verified by verified_by at verified_at. No-op if account is null.
 void verify_email(AccountData* account, const std::string& verified_by, long verified_at);
 
-// Marks account unverified and clears verification metadata and pending code state. No-op if null.
+// Marks account's email unverified and clears verification state. No-op if account is null.
 void unverify_email(AccountData* account);
 
 // Marks account blocked with actor, reason, and timestamp. No-op if account is null.
@@ -69,57 +68,62 @@ void block_account(AccountData* account, const std::string& blocked_by, const st
 // Clears blocked status and block metadata on account. No-op if account is null.
 void unblock_account(AccountData* account);
 
-// Validates and hashes new_password onto account and updates password_reset_by/at. Returns false
+// Replaces account's password with new_password and records the reset metadata. Returns false
 // if account is null or password validation/hashing fails.
 bool reset_account_password(AccountData* account, const std::string& new_password, const std::string& reset_by, long reset_at, std::string* error_message = nullptr);
 
-// Creates and writes a new account after checking name/email validity, quarantine/contest guards,
-// and existing records. Populates *account when non-null.
+// Creates and persists a new account. Populates *account when non-null; returns false on
+// validation, policy, conflict, or storage failure.
 bool create_account(const std::string& root_directory, const std::string& account_name, const std::string& email, const std::string& password, long created_at, AccountData* account, std::string* error_message = nullptr);
 
-// Derives a unique account name from email (up to 1000 candidates) and creates the account via
-// create_account. Populates *account when non-null.
+// Creates and persists a new account with a unique name derived from email. Populates *account
+// when non-null.
 bool create_account_for_email(const std::string& root_directory, const std::string& email, const std::string& password, long created_at, AccountData* account, std::string* error_message = nullptr);
 
-// Returns false with "Account authentication failed." (same as a wrong password) when account is
-// blocked.
+// The password login's two checks that need no password, which the harness entry runs too. Each
+// returns false with the password login's refusal in error_message: "Account authentication
+// failed." when account is blocked, and "Account email verification is still pending." when its
+// email address is not verified yet.
 bool check_account_not_blocked(const AccountData& account, std::string* error_message = nullptr);
-// Returns false with "Account email verification is still pending." (interpre.cpp compares this
-// text) when unverified.
 bool check_account_email_verified(const AccountData& account, std::string* error_message = nullptr);
 
-// Authenticates account_name with password: checks blocked status, verifies password, and checks
-// email verification. Populates *account (when non-null) on success and also when only email
-// verification is still pending.
+// Authenticates account_name with password. Populates *account (when non-null) on success and
+// also when authentication fails only because email verification is still pending.
 bool authenticate_account(const std::string& root_directory, const std::string& account_name, const std::string& password, AccountData* account, std::string* error_message = nullptr);
 
-// Validates email, resolves the account record, and delegates to authenticate_account.
+// Authenticates the account registered to email with password. Populates *account (when non-null)
+// on success and also when only email verification is still pending.
 bool authenticate_account_by_email(const std::string& root_directory, const std::string& email, const std::string& password, AccountData* account, std::string* error_message = nullptr);
 
-// Records a rejected account-login attempt on the stored account. Unknown or malformed addresses
-// return true without writing so failed attempts never reveal whether an account exists.
+// Note a rejected account-login password on the stored account so the owner can be told about it
+// the next time they get in. Unknown or malformed addresses are a silent no-op (returning true and
+// writing nothing), so a failed attempt never reveals whether an address has an account behind it.
 bool record_account_login_failure(const std::string& root_directory, const std::string& email, const std::string& host, long attempted_at, std::string* error_message = nullptr);
 
-// Clears the failed-login tally after a successful login. Writes nothing if already zero.
+// Clear the failure tally after a successful login. Writes nothing when there is nothing to clear.
 bool clear_account_login_failures(const std::string& root_directory, const std::string& account_name, std::string* error_message = nullptr);
 
-// Starts a forgot-password reset for email and sends the reset code.
-// - Malformed/unknown addresses and requests within the resend cooldown return true without
-//   writing or emailing, preventing an account-existence oracle.
-// - Always sets *code_expires_at (when non-null) to synthetic sent_at +
-//   PASSWORD_RESET_WINDOW_SECONDS (never stored expiry) so deadlines cannot leak account state.
-// - Returns false only on code-generation, persistence, or mail-delivery failure; callers must
-//   only log failures and never alter player-visible output or state based on the return value.
+// Begin a forgot-password reset for the account at this address. Malformed addresses, addresses
+// with no account, and repeat requests inside the resend cooldown all return true having written
+// and mailed nothing -- a failed request must never reveal whether an account exists.
+// *code_expires_at is always sent_at + PASSWORD_RESET_WINDOW_SECONDS: a synthetic value derived
+// only from the caller's clock, never from stored state. The caller stamps a visible connection
+// deadline from it, so anything account-dependent here would leak through how long the connection
+// lived. Inside the cooldown the pending code may therefore expire slightly before the deadline.
+// The return value says whether the mail was actually sent; it distinguishes a send failure from
+// success and nothing else, and must never change anything the player can observe.
 bool start_password_reset(const std::string& root_directory, const std::string& email, long sent_at, long* code_expires_at, std::string* error_message = nullptr);
 
-// Validates reset_code without consuming it so callers can reject bad codes early. Wrong codes
-// charge an attempt (clearing the code at the cap); valid codes leave the record unchanged.
+// Check a reset code WITHOUT consuming it, so the player learns a code is wrong at the code prompt
+// rather than after typing a new password twice. A wrong code costs an attempt exactly as the
+// completing call would; a correct one changes nothing at all.
 bool verify_password_reset_code(const std::string& root_directory, const std::string& email, const std::string& reset_code, long attempted_at, std::string* error_message = nullptr);
 
-// Completes a forgot-password reset: validates reset_code and new_password, replaces the password,
-// clears reset state and failed-login counters, and marks email verified. Populates *account when
-// non-null. Wrong codes charge an attempt (clearing the code at MAX_PASSWORD_RESET_ATTEMPTS);
-// reset_code is verified before new_password so password rejection cannot act as a code oracle.
+// Finish a forgot-password reset. Fails for an unknown address, a missing or expired code, a wrong
+// code, or a password the policy rejects. The fifth wrong code clears the stored code so a
+// reconnect cannot resume against it. On success the reset state is cleared, the address is marked
+// verified (mailbox control was just proven) and the failed-login tally is reset. Populates
+// *account when non-null.
 bool complete_password_reset(const std::string& root_directory, const std::string& email, const std::string& reset_code, const std::string& new_password, long reset_at, AccountData* account, std::string* error_message = nullptr);
 
 // Generates and emails a verification code for account_name (enforcing resend cooldown). Succeeds
@@ -130,44 +134,53 @@ bool start_email_verification(const std::string& root_directory, const std::stri
 // failed-attempt state. Populates *account on success when non-null.
 bool complete_email_verification(const std::string& root_directory, const std::string& account_name, const std::string& verification_code, const std::string& verified_by, long verified_at, AccountData* account, std::string* error_message = nullptr);
 
-// Resolves character_name's owning account into *owner_account_name, using account_cache when
-// enabled. Sets *owner_account_name empty and returns true if unlinked; returns false on error.
+// Resolves character_name's owning account into *owner_account_name. Sets *owner_account_name
+// empty and returns true if unlinked; returns false on error.
 bool find_linked_character_owner_account(const std::string& root_directory, const std::string& character_name, std::string* owner_account_name, std::string* error_message = nullptr);
 
-// Uncached owner resolution (bypasses account_cache; uses account_index when authoritative, else
-// scans disk). Same return contract as find_linked_character_owner_account.
+// Uncached owner resolution (the real scan). find_linked_character_owner_account delegates here
+// when the cache is disabled, and it is the owner cache's backing resolver on a miss.
 bool find_linked_character_owner_account_uncached(const std::string& root_directory, const std::string& character_name, std::string* owner_account_name, std::string* error_message = nullptr);
 
-// Links character_name to account_name after verifying no other account owns it, and writes
-// account.json. Populates *account when non-null.
+// Links character_name to account_name and persists the change, failing if another account owns
+// it. Populates *account when non-null.
 bool admin_link_character(const std::string& root_directory, const std::string& account_name, const std::string& character_name, long updated_at, AccountData* account, std::string* error_message = nullptr);
 
 // Links character_name to account_name (if not already linked) and migrates its legacy files to
 // account-native storage. Populates *account and *migration when non-null.
 bool admin_link_and_migrate_character(const std::string& root_directory, const std::string& account_name, const std::string& character_name, long updated_at, AccountData* account, CharacterMigrationData* migration, std::string* error_message = nullptr);
 
-// Administratively marks account_name's email verified and writes account.json.
+// Administratively marks account_name's email verified and persists the account. Populates
+// *account when non-null.
 bool admin_verify_email(const std::string& root_directory, const std::string& account_name, const std::string& verified_by, long verified_at, AccountData* account, std::string* error_message = nullptr);
 
-// Administratively marks account_name's email unverified, sets updated_at, and writes account.json.
+// Administratively marks account_name's email unverified and persists the account. Populates
+// *account when non-null.
 bool admin_unverify_email(const std::string& root_directory, const std::string& account_name, long updated_at, AccountData* account, std::string* error_message = nullptr);
 
-// Administratively blocks account_name with actor, reason, and timestamp, and writes account.json.
+// Administratively blocks account_name and persists the account. Populates *account when non-null.
 bool admin_block_account(const std::string& root_directory, const std::string& account_name, const std::string& blocked_by, const std::string& block_reason, long blocked_at, AccountData* account, std::string* error_message = nullptr);
 
-// Administratively unblocks account_name, sets updated_at, and writes account.json.
+// Administratively unblocks account_name and persists the account. Populates *account when
+// non-null.
 bool admin_unblock_account(const std::string& root_directory, const std::string& account_name, long updated_at, AccountData* account, std::string* error_message = nullptr);
 
-// Administratively replaces account_name's password and writes account.json.
+// Administratively replaces account_name's password and persists the account. Populates *account
+// when non-null.
 bool admin_reset_password(const std::string& root_directory, const std::string& account_name, const std::string& new_password, const std::string& reset_by, long reset_at, AccountData* account, std::string* error_message = nullptr);
 
-// Stages deletion of character_name's account-owned files, removes it from account_name, commits
-// account.json, and unlinks staged files (restoring them if account.json is not committed).
+// Atomically removes character_name from account_name and deletes its account-owned files,
+// rolling back on failure. Populates *account when non-null.
 bool admin_delete_linked_character(const std::string& root_directory, const std::string& account_name, const std::string& character_name, long updated_at, AccountData* account, std::string* error_message = nullptr);
 
-// Renames a character owned by account_name: moves its account-owned character, object, and
-// exploit files and updates account.json. Rolls back moved files if account.json is not committed;
-// logs post-commit cleanup failures without reverting.
+// Renames a character the account owns: moves its three account-owned files and rewrites both the
+// `characters` list and the matching `character_links` row. All of it, or none of it -- a failure
+// anywhere restores every file it had already moved and leaves account.json untouched.
+//
+// This exists because rename_char (db.cpp) was written for legacy storage, where deleting the
+// character's file was harmless: the character was simply re-saved under its new name. For an
+// account-native character the same delete destroys the only copy, and the account goes on listing
+// a name whose file is gone.
 bool admin_rename_linked_character(const std::string& root_directory, const std::string& account_name, const std::string& character_name, const std::string& new_character_name, long updated_at, AccountData* account, std::string* error_message = nullptr);
 
 } // namespace account

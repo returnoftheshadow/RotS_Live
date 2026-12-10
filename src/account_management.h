@@ -15,8 +15,9 @@ namespace account {
 
 // RosterSort / RosterFilter live in account_management_types.h (see comment there).
 
-// Returns indices into account.characters after filtering, sorting, and applying the display cap.
-// Roster rendering and character selection both consume this list so row numbers always match.
+// The single ordered, filtered, capped list of positions into account.characters. Rendering and
+// selection MUST both consume this rather than each deriving an order, or a character can be shown
+// at a number that selects someone else.
 std::vector<size_t> ordered_roster_indices(const std::string& root_directory,
     const AccountData& account, RosterSort sort, RosterFilter filter);
 

@@ -258,8 +258,8 @@ void shape_center_script(struct char_data* ch, char* argument);
 // Routes an input line from ch to the active shaping editor based on ch->temp's act tag.
 void shape_center(struct char_data* ch, char* argument);
 
-// Returns 1 if ch has builder write permission for zone zonnum, or 0 (warning ch) otherwise.
-// When mode != 0, unowned ("unlocked") zones are denied unless ch is >= LEVEL_GRGOD.
+// Returns 1 if ch has builder write permission for zone zonnum, or 0 otherwise.
+// When mode != 0, access to unowned ("unlocked") zones is restricted.
 int get_permission(int zonnum, const struct char_data* ch, int mode = 0);
 
 // Replaces '~' everywhere and '#' at line starts with safe characters (zone/mudlle text).

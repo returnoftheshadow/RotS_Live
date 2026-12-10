@@ -13,8 +13,8 @@ namespace objects_json {
 
 // Current schema version written by serialize_objects_to_json.
 static constexpr int OBJECTS_SCHEMA_VERSION = 2;
-// Schema version from before ObjectRecord::enchants existed. Still accepted on read; enchants are
-// inferred from item affects/flags on load (record_old_object_enchants), and saves write v2.
+// Legacy schema version from before ObjectRecord::enchants existed; still accepted on read
+// (enchants are inferred on load), while saves always write OBJECTS_SCHEMA_VERSION.
 static constexpr int OBJECTS_SCHEMA_VERSION_UNRECORDED_ENCHANTS = 1;
 
 // One item affect slot (mirrors obj_affected_type).
@@ -30,8 +30,8 @@ struct ObjectEnchantData {
     int amount = 0; // signed enchant magnitude
 };
 
-// Returns true when this build has JSON names for both enchant codes.
-// Unnamed enchants cannot be serialized and are skipped during binary-to-struct conversion.
+// Returns true when this build has JSON names for both enchant codes; unnamed enchants cannot be
+// written to JSON and are omitted on save.
 bool enchant_is_known(int type, int align);
 
 // One persisted object entry (inventory, worn, container contents, or bank vault),
@@ -44,7 +44,7 @@ struct ObjectRecord {
     int timer = 0; // countdown/decay timer ticks
     long bitvector = 0; // AFF_* bitmask granted while worn
     std::array<ObjectAffectData, MAX_OBJ_AFFECT> affects {}; // fixed affect slot table
-    int wear_pos = 0; // encoded wear/container position from Crash_obj2store
+    int wear_pos = 0; // encoded wear/container position
     int loaded_by = 0; // provenance/loader identifier from obj_file_elem
     int version = 0; // obj_flag_data::version; optional in JSON, absent == 0
     std::vector<ObjectEnchantData> enchants; // used slots only; optional in JSON, absent == none
@@ -97,35 +97,29 @@ struct ObjectSaveData {
     std::vector<FollowerData> followers; // saved followers and their items
 };
 
-// Parses a complete legacy binary .obj byte stream into *data.
-// Returns false and sets error_message (if non-null) on null data, truncation, malformed alias
-// length, missing follower section, or trailing bytes; clears *error_message on success.
+// Parses a legacy binary .obj byte stream into *data. Returns false and populates *error_message
+// on failure; clears *error_message on success.
 bool object_save_data_from_binary(const std::string& bytes, ObjectSaveData* data, std::string* error_message = nullptr);
 
-// Same as object_save_data_from_binary, but accepts streams that end right after the alias
-// terminator without a follower section; sets *accepted_missing_follower_section when triggered.
+// Like object_save_data_from_binary, but accepts streams that omit the follower section;
+// sets *accepted_missing_follower_section (if non-null) when that fallback is used.
 bool legacy_object_save_data_from_binary(
     const std::string& bytes, ObjectSaveData* data, bool* accepted_missing_follower_section = nullptr, std::string* error_message = nullptr);
 
-// Serializes data into the legacy binary .obj wire format in *bytes.
-// Returns false on null bytes, out-of-range narrowed fields, > MAX_OBJ_ENCHANT enchants on an
-// object, or any alias keyword >= 20 bytes; clears *error_message on success.
+// Serializes data into the legacy binary .obj wire format in *bytes. Returns false and populates
+// *error_message on invalid input; clears *error_message on success.
 bool object_save_data_to_binary(const ObjectSaveData& data, std::string* bytes, std::string* error_message = nullptr);
 
-// Formats data as pretty-printed JSON (omitting object version when 0 and enchants when empty).
-// Bug: enchants with unknown type or align codes emit empty strings that deserialize rejects.
+// Serializes data to its JSON representation.
 std::string serialize_objects_to_json(const ObjectSaveData& data);
 
-// Parses an objects JSON document into *data, skipping unknown keys.
-// Returns false on null data, malformed JSON, unsupported version, or missing required sections.
-// Bug: version defaults to OBJECTS_SCHEMA_VERSION (2), so JSON omitting "version" is accepted as
-// v2; values and board_points elements are narrowed from long to int without range checks.
+// Parses an objects JSON document into *data, ignoring unknown keys. Returns false and populates
+// *error_message on failure; clears *error_message on success.
 bool deserialize_objects_from_json(const std::string& json, ObjectSaveData* data, std::string* error_message = nullptr);
 
-// Writes one standalone ObjectRecord as formatted JSON (used by non-character stores like vaults).
+// Writes one standalone ObjectRecord as JSON (for non-character stores such as bank vaults).
 void write_object_record_json(std::ostringstream& output, const ObjectRecord& record, const char* indent);
-// Parses one standalone ObjectRecord from reader into *record (fails if record is null or any
-// required field is missing; version and enchants are optional).
+// Parses one standalone ObjectRecord from reader into *record; returns false on failure.
 bool parse_object_record_json(json_utils::JsonReader* reader, ObjectRecord* record, std::string* error_message);
 
 // Empty when `a` and `b` hold the same stored values; otherwise the path of the first field that

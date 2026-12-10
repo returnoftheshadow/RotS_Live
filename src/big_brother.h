@@ -25,28 +25,21 @@ public:
     // AFK protection.
     static constexpr std::chrono::seconds PK_AFK_PROTECTION_DELAY { 900 };
 
-    // Checks whether looter may take item from corpse under PK loot rules, updating
-    // loot counts and clearing protection when appropriate. Returns true if allowed
-    // (including when any pointer is null or the corpse is untracked), false if blocked.
+    // Called before any character loots an item.  This enforces our PK loot rules.
     bool on_loot_item(const char_data* looter, obj_data* corpse, const obj_data* item);
 
     // Returns true if victim currently has post-death looting protection.
-    // Bug: dereferences victim without checking for null.
     bool is_target_looting(const char_data* victim) const;
 
-    // Returns true if looter is barred from moving corpse (killed by a PC, or looter
-    // is on an opposing side of the race war). Returns false if corpse is null or untracked.
-    // Bug: dereferences looter without checking for null when is_killer_pc is false.
+    // Returns true if Big Brother protection applies to this corpse.
     bool is_corpse_protected(const char_data* looter, obj_data* corpse) const;
 
-    // Returns true if attacker may engage victim under PK rules (checks pet/mount
-    // redirection, PLR_WRITING, immortals, AFK, looting protection, and 3x level range).
-    // Returns true if either pointer is null or attacker == victim.
+    // Called before any character attempts to damage or attack another character.
+    // This enforces our PK engagement rules.
     bool is_target_valid(const char_data* attacker, const char_data* victim) const;
 
-    // Skill-aware overload of is_target_valid: permits all skills on unprotected targets;
-    // on protected targets, blocks harmful skills, limits m_can_be_helpful_skills to allies,
-    // and permits other skills.
+    // Called before any character attempts to damage or attack another character.
+    // This enforces our PK engagement rules.
     bool is_target_valid(const char_data* attacker, const char_data* victim, int skill_id) const;
 
     // Redirects in an attempt to find a suitable target for the attacker in the case

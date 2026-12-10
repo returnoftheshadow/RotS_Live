@@ -300,6 +300,7 @@ void combat_manager::do_riposte(char_data* attacker, char_data* riposter)
 }
 
 // Drains energy when wielding a one-handed weapon (bulk <= 4) two-handed.
+// History: history/combat_manager.md#check-grip-one-handed-weapon-rule
 void combat_manager::check_grip(char_data* character, const obj_data* weapon)
 {
     if (!weapon || !character)
@@ -484,6 +485,7 @@ double combat_manager::apply_armor_reduction(const char_data* attacker, const ch
 
         // Smiting against rigid metal armor (material == 4) has a 20% chance to invert
         // armor absorption into bonus damage.
+        // History: history/combat_manager.md#smiting-armor-damage-rationale
         if (weapon_type == TYPE_SMITE && armor->obj_flags.material == 4) {
             const double SMITE_CHANCE = 0.2;
             double roll = number();

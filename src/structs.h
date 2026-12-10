@@ -285,8 +285,7 @@ enum weapon_type {
     WT_COUNT,
 };
 
-// Returns the display name for weapon_type (defined in object_utils.cpp).
-// Bug: indexes weapon_types[type] without bounds-checking type.
+// Returns the display name for weapon_type (type must be a valid enum value below WT_COUNT).
 const char* get_weapon_name(weapon_type type);
 } // namespace game_types
 
@@ -361,7 +360,7 @@ struct target_data {
     } ptr; // Target pointer selected by type.
     int ch_num; // Character abs_number when type == TARGET_CHAR, or numeric payload.
     int choice; // TAR_* kind of target that matched when the argument was parsed.
-    // Clears the target and returns any TARGET_TEXT block to the text pool.
+    // Clears the target and releases any owned TARGET_TEXT block.
     void cleanup();
     // Sets ptr.ch and ch_num together so special() never sees a mismatched character slot.
     void set_character(struct char_data* ch);
@@ -397,7 +396,7 @@ struct waiting_type {
     int flg; // Command-specific flags.
     struct target_data targ1; // Primary delayed-command target.
     struct target_data targ2; // Secondary delayed-command target.
-    struct char_data* next; // Next character in global waiting_list.
+    struct char_data* next; // Next character in the pending-delay list.
 };
 
 inline constexpr int WEAPON_POISON_DUR = 60;
@@ -726,8 +725,8 @@ struct room_data {
     int alignment; // Room alignment metadata.
     byte light; // Count of active light sources in this room.
 
-    byte bfs_dir; // First step direction recorded during graph.cpp BFS.
-    room_data* bfs_next; // Intrusive queue link for graph.cpp BFS.
+    byte bfs_dir; // First step direction recorded during pathfinding BFS.
+    room_data* bfs_next; // Intrusive queue link for pathfinding BFS.
 
     // Optional room special procedure (see SPECIAL in interpre.h).
     int (*funct)(struct char_data*, struct char_data*, int, char*, int, waiting_type*);
@@ -747,8 +746,7 @@ struct room_data {
     int create_room(int zone);
     // Allocates BASE_WORLD for amount rooms at server boot.
     void create_bulk(int amount);
-    // Despite its name, prints a message and deletes the static BASE_EXTENSION chain (leaving
-    // the pointer dangling); frees nothing of this room. No callers.
+    // Unused legacy method; does not free this room (deletes BASE_EXTENSION, leaving it dangling).
     void delete_room();
     // Creates an exit in direction dir to real room index room (and reverse link if connect != 0).
     void create_exit(int dir, int room, char connect = 1);
@@ -1403,13 +1401,12 @@ struct alias_list {
 
 // Player profession levels, coefficients, specialization, and color preferences (serialized).
 struct char_prof_data {
-    int prof_coof[MAX_PROFS + 1]; // Raw profession points (100 = 100%; square_root[0..170] index).
+    int prof_coof[MAX_PROFS + 1]; // Raw profession points (100 = 100%).
     int prof_level[MAX_PROFS + 1]; // Current level in each profession.
     long prof_exp[MAX_PROFS + 1]; // Accumulated profession experience.
     int specializations[5]; // Legacy specialization slots.
 
-    // Legacy packed colours (3 bits per slot, first 10 slots); convert_old_colormask() copies
-    // them into colors[].
+    // Legacy packed colors (3 bits per slot, first 10 slots); migrated into colors[] on load.
     long color_mask;
     char colors[16]; // Legacy per-category ANSI color codes.
     color_slot_data color_settings[MAX_COLOR_FIELDS]; // Active per-category color settings.
@@ -1663,7 +1660,7 @@ struct specialization_data {
     // Deletes current_spec_info and resets current_spec to PS_None.
     void reset();
 
-    // Rebuilds current_spec_info to match utils::get_specialization(character).
+    // Rebuilds current_spec_info to match character's active specialization.
     void set(char_data& character);
 
     specialization_info* current_spec_info; // Owned runtime state for current_spec, or NULL.
@@ -1914,11 +1911,11 @@ public:
     // Returns the leader of the character's group, or NULL if ungrouped.
     char_data* get_group_leader() const { return group ? group->get_leader() : NULL; }
 
-    // Sums practice sessions spent across skills[0..MAX_SKILLS-1] (0 if skills is null).
+    // Returns the total practice sessions spent on skills (0 if skills is null).
     int get_spent_practice_count() const;
-    // Computes total lifetime practice sessions earned from level, max LEA, and 10 free pracs.
+    // Returns the total lifetime practice sessions earned by this character.
     int get_max_practice_count() const;
-    // Sets specials2.spells_to_learn = get_max_practice_count() - get_spent_practice_count().
+    // Recomputes specials2.spells_to_learn from earned minus spent practice sessions.
     void update_available_practice_sessions();
 
     // Resets all known skills and practice sessions for a character.
@@ -2320,7 +2317,7 @@ struct prompt_type {
     int value; // Numeric parameter for the prompt.
 };
 
-// Generic pooled linked-list node pointing to a character, room, or object (see affected_list).
+// Generic pooled linked-list node pointing to a character, room, or object.
 struct universal_list {
     int type; // Active pointer tag (TARGET_CHAR / TARGET_ROOM / TARGET_OBJ).
     int number; // Character abs_number, room vnum, or object identifier.

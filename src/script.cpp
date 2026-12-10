@@ -3,6 +3,7 @@
 // RETURN_FALSE (e.g. ON_DIE returning 0 prevents death) or is refused with EVENT_STOPS; ABORT
 // still returns 1. Most character triggers skip a character with AFF_WAITING (ON_DAMAGE checks
 // the attacker).
+// History: history/script.md#script-file-header-notes
 
 #include "platdef.h"
 #include <algorithm>

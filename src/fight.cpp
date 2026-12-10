@@ -288,6 +288,7 @@ void stop_fighting(struct char_data* ch)
     // regenerates and mental delay clears.
     // Bug: && binds tighter than ||, so mental delay alone clears ch->specials.fighting even
     // while tmp still fights ch, and the low-energy case skips the POSITION_STUNNED check.
+    // History: history/fight.md#stop-fighting-energy-delay-intent
     if (!tmp && GET_ENERGY(ch) < ENE_TO_HIT || GET_MENTAL_DELAY(ch) && GET_POS(ch) > POSITION_STUNNED) {
         ch->specials.fighting = 0;
         GET_POS(ch) = POSITION_STANDING;
@@ -553,6 +554,7 @@ void get_corpse_desc(object_text::fields& out_text, const struct char_data* ch,
 // prevent gold duplication.
 // Bug: when option != 0 (used by spirit_death()), skips creating any money object and
 // zeroes GET_GOLD(ch) without dropping gold on the ground.
+// History: history/fight.md#move-gold-duplication-loophole
 void move_gold(struct char_data* ch, struct obj_data* object, int option)
 {
     struct obj_data* create_money(int amount);
@@ -572,6 +574,7 @@ void move_gold(struct char_data* ch, struct obj_data* object, int option)
 }
 
 // Sets corpse's decay timer to duration if > 0, or to the NPC/orc-friend/PC default.
+// History: history/fight.md#corpse-decay-time-duration-rationale
 void corpse_decay_time(const char_data* character, obj_data* corpse, int duration)
 {
     if (duration > 0) {
@@ -591,6 +594,7 @@ void corpse_decay_time(const char_data* character, obj_data* corpse, int duratio
 
 // For PCs, charmed mobs, and guardians, gives each non-container, non-norent, non-key,
 // non-artifact item in corpse a 1-in-25 chance to be destroyed (stopping after one removal).
+// History: history/fight.md#remove-random-item-tuning
 void remove_random_item(const struct char_data* ch, const struct obj_data* corpse)
 {
     int chance, i;
@@ -1068,6 +1072,7 @@ void die(char_data* dead_man, char_data* killer, int attack_type)
         }
 
         // Only the killing MOB_MEMORY mob forgets dead_man; other mobs' memory is unchanged.
+        // History: history/fight.md#die-mob-memory-critique
         if (IS_NPC(killer) && !IS_NPC(dead_man) && IS_SET(killer->specials2.act, MOB_MEMORY)) {
             forget(killer, dead_man);
         }
@@ -1442,7 +1447,7 @@ static struct dam_weapon_type {
     { "$n severely wounds $N#s#b with $s #w!", /* 9: 61..89 */
         "$CHYou severely wound $N#s#b with your #w!",
         "$CD$n severely wounds you#r#b with $s #w!" },
-    { "$n MUTILATES $N#s#b with $s deadly #w!!", // 10: > 90
+    { "$n MUTILATES $N#s#b with $s deadly #w!!", /* 90: > 120  */
         "$CHYou MUTILATE $N#s#b with your deadly #w!!",
         "$CD$n MUTILATES you#r#b with $s deadly #w!!" }
 };
@@ -1960,6 +1965,7 @@ int damage(char_data* attacker, char_data* victim, int dam, int attacktype, int 
     // inversely with victim's mage level (dropping the shield when mana hits 0). Bash is
     // excluded so the shield cannot absorb it and suppress the bash message.
     // Bug: divides and modulos by GET_PROF_LEVEL(PROF_MAGE, victim) without guarding against 0.
+    // History: history/fight.md#damage-shield-spell-designs
     if (affected_by_spell(victim, SPELL_SHIELD) && attacktype != SKILL_AMBUSH && attacktype != SKILL_BASH) {
         i = (dam * 2 + 4) / 5;
         aff = affected_by_spell(victim, SPELL_SHIELD);
@@ -2340,6 +2346,7 @@ int check_riposte(struct char_data* ch, struct char_data* victim)
 
 // Returns damage after applying victim's armor at location (including spear, weapon-master,
 // heavy-fighting, and rigid-metal smite rules).
+// History: history/fight.md#armor-effect-torches-could-parry
 int armor_effect(struct char_data* ch, struct char_data* victim,
     int damage, int location, int w_type)
 {
@@ -2386,6 +2393,7 @@ int armor_effect(struct char_data* ch, struct char_data* victim,
         // Smiting against rigid metal armor (material == 4) has a 20% chance to invert
         // armor absorption into bonus damage. Mithril (material 10) never qualifies, even
         // when described as plate.
+        // History: history/fight.md#armor-effect-smiting-bone-crushing
         if (w_type == TYPE_SMITE && armor->obj_flags.material == 4) {
             if (number() >= 0.80) {
                 send_to_char("Your opponent's bones crunch loudly.\n\r", ch);
@@ -2764,6 +2772,7 @@ void hit(char_data* ch, char_data* victim, int type)
     // Non-damage engagement path: reached only when ch lacked energy or the swing was dodged,
     // evaded, or parried without a fatal riposte. Runs SPECIAL_DAMAGE, sets fighting state,
     // and checks victim wimpy/linkless flee rules (duplicated from damage()).
+    // History: history/fight.md#hit-non-damage-engagement-note
     if (ch->specials.fighting != victim) {
         tmpwtl.targ1.set_character(victim);
         tmpwtl.targ2.ptr.other = 0;
