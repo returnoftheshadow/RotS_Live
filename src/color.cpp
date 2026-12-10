@@ -1,4 +1,4 @@
-/* color.cc */
+// color.cpp
 
 #include <cstdio>
 #include <limits>
@@ -19,6 +19,8 @@ namespace {
     constexpr size_t kColorRenderBufferCount = 8;
     constexpr size_t kColorRenderBufferSize = 96;
 
+    // Returns the ANSI SGR background escape sequence for `color_index` (CNRM..CBWHT),
+    // or "\x1B[49m" (default background) if out of range.
     const char* ansi_background_sequence(int color_index)
     {
         static const char* background_sequences[] = {
@@ -44,6 +46,8 @@ namespace {
         return background_sequences[color_index];
     }
 
+    // Copies legacy profs->colors[col] into color_settings[col].foreground as ANSI-16 and
+    // zeroes its RGB channels. No-op on null `profs` or out-of-range `col`.
     void sync_color_slot_foreground_from_ansi(struct char_prof_data* profs, int col)
     {
         if (profs == nullptr || col < 0 || col >= MAX_COLOR_FIELDS)
@@ -56,6 +60,8 @@ namespace {
         profs->color_settings[col].foreground.blue = 0;
     }
 
+    // Appends `escape_sequence` to `buffer` (capacity `buffer_size`), advancing `*length`
+    // without overflowing. No-op on null pointers or a full buffer.
     void append_escape(char* buffer, size_t buffer_size, size_t* length, const char* escape_sequence)
     {
         if (buffer == nullptr || buffer_size == 0 || length == nullptr || escape_sequence == nullptr)
@@ -74,6 +80,8 @@ namespace {
             *length = buffer_size - 1;
     }
 
+    // Appends an SGR 24-bit color sequence (38;2;R;G;B foreground or 48;2;R;G;B background)
+    // to `buffer`, advancing `*length`. No-op on null pointers or a full buffer.
     void append_truecolor_escape(char* buffer, size_t buffer_size, size_t* length, bool foreground, const color_value_data& value)
     {
         if (buffer == nullptr || buffer_size == 0 || length == nullptr)
@@ -101,6 +109,8 @@ namespace {
         return slot.background.mode != COLOR_VALUE_DEFAULT;
     }
 
+    // Parses a complete base-10 integer string into `*value`.
+    // Returns false if `token` or `value` is null, empty, or contains trailing characters.
     bool parse_integer_token(const char* token, int* value)
     {
         if (token == nullptr || value == nullptr || *token == '\0')
@@ -114,6 +124,8 @@ namespace {
         return true;
     }
 
+    // Splits `arguments` into three space-separated base-10 integers (`*red`, `*green`, `*blue`).
+    // Returns false on null pointers or if any token is not a valid integer.
     bool parse_rgb_triplet(const char* arguments, int* red, int* green, int* blue)
     {
         if (arguments == nullptr || red == nullptr || green == nullptr || blue == nullptr)
@@ -135,6 +147,7 @@ namespace {
         return value >= 0 && value <= 255;
     }
 
+    // Decodes two ASCII hex digits into 0..255, or returns -1 if either digit is invalid.
     int parse_hex_channel(char high, char low)
     {
         auto decode = [](char value) -> int {
@@ -153,6 +166,8 @@ namespace {
         return (high_value << 4) | low_value;
     }
 
+    // Parses a 6-digit hex color token (optional leading '#') into `*red`, `*green`, `*blue`.
+    // Returns false on null pointers, wrong length, or invalid hex digits.
     bool parse_hex_triplet(const char* token, int* red, int* green, int* blue)
     {
         if (token == nullptr || red == nullptr || green == nullptr || blue == nullptr)
@@ -176,6 +191,9 @@ namespace {
         return true;
     }
 
+    // Formats `value` into `buffer` as "#RRGGBB", "ansi <name>", or "default" (using
+    // `fallback_ansi` when `value.mode` is default and `fallback_ansi != CNRM`).
+    // Bug: indexes color_color[value.ansi] and color_color[fallback_ansi] without bounds checks.
     void describe_color_value(const color_value_data& value, int fallback_ansi, char* buffer, size_t buffer_size)
     {
         if (buffer == nullptr || buffer_size == 0)
@@ -200,6 +218,7 @@ namespace {
             snprintf(buffer, buffer_size, "default");
     }
 
+    // Sends the `color` command syntax help (legacy ANSI and extended fg/bg forms) to `ch`.
     void show_extended_color_usage(const struct char_data* ch)
     {
         send_to_char("Usage:\n\r", ch);
@@ -245,6 +264,8 @@ static constexpr int kColorCommandOff = kNumConfigurableColorFields;
 static constexpr int kColorCommandOn = kNumConfigurableColorFields + 1;
 static constexpr int kColorCommandDefault = kNumConfigurableColorFields + 2;
 
+// Sends one formatted line showing foreground and background settings for `slot` to `ch`.
+// No-op if `ch` or `ch->profs` is null or `slot` is outside [0, MAX_COLOR_FIELDS).
 static void show_color_slot_summary(const struct char_data* ch, int slot)
 {
     if (ch == nullptr || ch->profs == nullptr || slot < 0 || slot >= MAX_COLOR_FIELDS)
@@ -298,6 +319,8 @@ char* color_sequence[] = {
     ""
 };
 
+// Migrates legacy packed 3-bit `color_mask` (first 10 slots) into `colors[]` and syncs any
+// COLOR_VALUE_DEFAULT foreground slots in `color_settings[]` from `colors[]`.
 void convert_old_colormask(struct char_file_u* ch)
 {
     int i;
@@ -314,6 +337,8 @@ void convert_old_colormask(struct char_file_u* ch)
     }
 }
 
+// Returns ch->profs->colors[col], or 0 if `ch` or `ch->profs` is null.
+// Bug: does not bounds-check `col` against [0, MAX_COLOR_FIELDS).
 char get_colornum(const struct char_data* ch, int col)
 {
     if (!ch)
@@ -325,6 +350,9 @@ char get_colornum(const struct char_data* ch, int col)
     return ch->profs->colors[col];
 }
 
+// Stores `value` in ch->profs->colors[col] and syncs color_settings[col].foreground as ANSI-16.
+// No-op if `ch` or `ch->profs` is null.
+// Bug: does not bounds-check `col` against [0, MAX_COLOR_FIELDS).
 void set_colornum(const struct char_data* ch, int col, int value)
 {
     if (!ch || !ch->profs)
@@ -403,8 +431,7 @@ void set_truecolor_background(const struct char_data* ch, int col, int red, int 
     slot.background.ansi = static_cast<unsigned char>(nearest_ansi_color(red, green, blue));
 }
 
-/* At file scope, next to the other colour setters, rather than file-static: the colour-slot
-   round-trip test drives every reachable slot state through these functions. */
+// Exported, not file-static, for the colour-slot round-trip tests.
 void set_ansi_background(const struct char_data* ch, int col, int value)
 {
     if (!ch || !ch->profs || col < 0 || col >= MAX_COLOR_FIELDS)
@@ -412,6 +439,7 @@ void set_ansi_background(const struct char_data* ch, int col, int value)
 
     color_slot_data& slot = ch->profs->color_settings[col];
     slot.background.mode = COLOR_VALUE_ANSI16;
+    // Bug: casts `value` to unsigned char without validating that it is in [CNRM, CBWHT].
     slot.background.ansi = static_cast<unsigned char>(value);
     slot.background.red = 0;
     slot.background.green = 0;
@@ -432,10 +460,8 @@ void clear_color_foreground(const struct char_data* ch, int col)
         return;
 
     ch->profs->color_settings[col].foreground = color_value_data {};
-    /* colors[] has to be cleared with it. The serializers read a non-CNRM legacy entry as an
-       ANSI16 foreground whenever the slot itself says default (that is how pre-color_settings
-       characters are still understood), so leaving it set would both resurrect the old colour
-       on the next load and make the in-memory slot differ from its own reloaded form. */
+    // Also clear legacy colors[]: serializers treat non-CNRM entries as ANSI-16 when the slot
+    // mode is default, which would otherwise resurrect the cleared color on reload.
     ch->profs->colors[col] = CNRM;
 }
 
@@ -467,12 +493,8 @@ const char* get_color_sequence(const struct char_data* ch, int col)
         const int ansi_index = (foreground.mode == COLOR_VALUE_ANSI16)
             ? static_cast<int>(foreground.ansi)
             : static_cast<int>(ch->profs->colors[col]);
-        /* Range-checked at the point of use, not trusted from the store: colors[] and an
-           ANSI16 slot both hold a raw index into color_sequence[], every live setter clamps it,
-           but a hand-edited or corrupt character *or account* file does not have to -- and a
-           bad value in an account file is now copied onto every character on that account.
-           color_value_data::ansi is a byte, so a nonsense value reads whatever follows the
-           table. Out of range renders as no colour rather than refusing to load the file. */
+        // Guard against corrupt or hand-edited character/account files; out-of-range ANSI
+        // indices render as no color instead of indexing past color_sequence[].
         if (ansi_index > CNRM && ansi_index <= CBWHT)
             append_escape(buffer, kColorRenderBufferSize, &length, color_sequence[ansi_index]);
     }
@@ -509,15 +531,14 @@ void set_colors_default(struct char_data* ch)
     set_colornum(ch, COLOR_MOB, CGRN);
 }
 
-/*
- * Which colour slot renders 'target's name: mobiles use the 'mob'
- * slot, player characters keep the older 'character' slot.
- */
 int char_color_slot(const struct char_data* target)
 {
     return IS_NPC(target) ? COLOR_MOB : COLOR_CHAR;
 }
 
+// Implements the `color` command: lists slots, toggles on/off/default, and sets foreground or
+// background colors via ANSI, RGB, hex, or default.
+// Bug: error-listing paths pass overlapping `buf` to sprintf(buf, "%s %s", buf, ...) (UB).
 static void do_color_impl(struct char_data* ch, const char* argument, const struct waiting_type* wtl, int cmd, int subcmd)
 {
     int tmp, num, col;

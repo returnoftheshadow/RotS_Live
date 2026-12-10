@@ -21,11 +21,17 @@
 
 #endif
 
+// Legacy CircleMUD alias for signed short int.
 using sh_int = signed short int;
+// Legacy CircleMUD alias for unsigned short int.
 using ush_int = unsigned short int;
 
+// Legacy CircleMUD alias for unsigned char.
 using byte = unsigned char;
+// Legacy CircleMUD alias for signed char.
 using sbyte = signed char;
+// Legacy CircleMUD alias for unsigned char, equivalent to byte.
 using ubyte = unsigned char;
 
+// Shell command used for file copies.
 constexpr auto COPY_COMMAND = "cp";

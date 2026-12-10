@@ -1,40 +1,18 @@
-/**********************************************************************
- *         Return of the Shadow Shape Scripting Functions              *
- *                                                                     *
- * How shaping scripts works:                                          *
- *   At boot a block of memory is created which holds the header for   *
- *   all scripts called script_table (script_head * number_of_scripts).*
- *   The individual components are struct script_head and are the      *
- *   headers for linked lists of script commands (script_data).        *
- *   When shaping, a temporary script_head and script_data commands are*
- *   created and edited.  When shaping is /implemented these temporary *
- *   structures are copied into the script_table - only if the script  *
- *   existed at reboot;  if not, they can only be /saved and will      *
- *   appear in the script_table when the mud next reboots.             *
- *                                                                     *
- * To add a new command or trigger:                                    *
- *   Add a #define in script.h for the new command                     *
- *   Add the text entry for it in get_command (shapescript.cc)         *
- *   Add the display properties to show_command (shapescript.cc)       *
- *   Add entry handling in shape_center_script  (shapescript.cc)       *
- *   Add the command to run_script (script.cc)                         *
- *   Easy huh?                                                         *
- *                                                                     *
- * Script file format:                                                 *
- *   #<script number> Title of script                                  *
- *   Long description                                                  *
- *   of script.  Multi-line ending in an empty line containing:        *
- *   ~                                                                 *
- *   <comand_type> <command_number> <params 0..5>                      *
- *   Text for command ending in~                                       *
- *   ...                                                               *
- *   999 0 0 0 0 0 0 0        <- indicates last command (no text line) *
- *   #<script number> Title of script                                  *
- *   ... etc                                                           *
- *   999 0 0 0 0 0 0 0                                                 *
- *   #99999                                                            *
- *   $~                                                                *
- **********************************************************************/
+// In-game OLC script editor (shapescript.cpp).
+//
+// Script shaping copies an existing script from script_table into a temporary linked list of
+// script_data nodes on ch. `/implement` updates live script_table entries that existed at boot;
+// newly created scripts require a reboot after `/save`.
+//
+// To add a script command or trigger:
+// - Add its constant in script.h.
+// - Wire name parsing, formatting, and prompts in shapescript.cpp (get_command, format_command,
+//   shape_center_script).
+// - Implement execution in run_script() (script.cpp).
+//
+// On-disk format per script: `#<num> <title>~`, `<description>~`, rows of
+// `<type> <line_num> <p0..p5>` + `<text>~`, ended by `999 ...`; file ends with `#99999` / `$~`.
+// History: history/shapescript.md#shapescript-overview-and-file-format
 
 #include "platdef.h"
 #include <ctype.h>
@@ -115,12 +93,16 @@ void free_script_list(script_data* root)
     }
 }
 
+// Stub placeholder for creating a blank script (currently a no-op).
 void new_script(const struct char_data* ch)
 {
 
     // Should CREATE1 a script and initialise all variables
 }
 
+// Copies script `number` from in-memory script_table into SHAPE_SCRIPT(ch) (after checking that
+// its zone file exists), or creates an empty placeholder command if the script is new.
+// Returns the script vnum or -1 on error.
 int load_script(struct char_data* ch, const char* arg)
 {
     int number, index, i, tmp;
@@ -262,6 +244,9 @@ int load_script(struct char_data* ch, const char* arg)
     return number;
 }
 
+// Sanitizes text fields and serializes ch's shaped script header and command list to stream f.
+// The end sentinel has 7 ints where command rows have 8; load_scripts accepts it (the 8th %d
+// stops at the next '#').
 void write_script(FILE* f, const struct char_data* ch)
 {
 
@@ -306,6 +291,9 @@ void write_script(FILE* f, const struct char_data* ch)
     fprintf(f, "999 0 0 0 0 0 0\n");
 }
 
+// Backs up f_from to f_old and appends a newly created script before the #99999 sentinel.
+// Returns the previous last script vnum on success or -1 on error.
+// Bug: both fscanf/fprintf copy loops write the last byte twice on EOF.
 int append_script(struct char_data* ch, char* arg)
 {
     FILE* f1;
@@ -403,8 +391,10 @@ int append_script(struct char_data* ch, char* arg)
     return i1;
 }
 
-// Replaces the current in-file script with this one - if the script does not exist append_script is called
-
+// Backs up f_from to f_old and rewrites f_from replacing or deleting script #num (delegating to
+// append_script when number == -1). Returns num on success or -1 on error.
+// Bug: the backup copy loop writes the last byte twice on EOF; if i == num and EOF occurs
+// before '#', oldnum retains num and writes a trailing #<num>.
 int replace_script(struct char_data* ch, char* arg)
 {
     FILE* f1;
@@ -513,6 +503,8 @@ int replace_script(struct char_data* ch, char* arg)
     return num;
 }
 
+// Replaces the live script_table entry with ch's shaped copy, clears paused DO_WAIT cursors on
+// mobs running the old rows, and checks vnum references via check_script_vnums().
 void implement_script(struct char_data* ch)
 {
     script_data* tmpscript;
@@ -978,6 +970,7 @@ static void format_command(const script_data* script)
     } // switch
 }
 
+// Formats a single script command via format_command() and sends it to ch.
 void show_command(const char_data* ch, const script_data* script)
 {
     format_command(script);
@@ -1018,8 +1011,7 @@ void list_script(const struct char_data* ch)
     shape_list_finish(ch, footer, false);
 }
 
-// NB Keeping much the same command structure as for shaping zones.
-
+// Lists available numbered fields for the script shaper (mirroring zone-shaping layout).
 void list_help_script(const struct char_data* ch)
 {
 
@@ -1063,12 +1055,15 @@ void renum_commands(struct script_data* script)
     }
 }
 
+// Stub placeholder for script syntax validation (currently a no-op).
 void check_script_syntax(const struct char_data* ch)
 {
 
     // add checks for: unterminated scripts, untriggered sections, unconditional use of conditional commands
 }
 
+// Dispatches named script-shaping commands (free, new, load, save, add, done, delete, simple,
+// implement, recalculate).
 void extra_coms_script(struct char_data* ch, char* argument)
 {
 
@@ -1600,6 +1595,8 @@ static int script_read_params(const struct char_data* ch, char* arg, int first, 
             return;                                                                 \
     }
 
+// Main input handler for script shaping: dispatches numbered command/header edits and delegates
+// named commands to extra_coms_script().
 void shape_center_script(struct char_data* ch, char* arg)
 {
     char str[MAX_STRING_LENGTH * 2];
@@ -2744,6 +2741,7 @@ void shape_center_script(struct char_data* ch, char* arg)
     return;
 }
 
+// Parses an uppercase script command or trigger name into its SCRIPT_*/ON_* code, or 0 if unknown.
 int get_command(const char* command)
 {
 
@@ -2941,6 +2939,7 @@ int get_command(const char* command)
     } // switch
 }
 
+// Uppercases param in place and parses it into a SCRIPT_PARAM_* constant, or 0 if unknown.
 int get_parameter(char* param)
 {
     char* ptr;
@@ -2969,6 +2968,7 @@ int get_parameter(char* param)
     case 'R':
         if (!strcmp(param, "RM1"))
             return SCRIPT_PARAM_RM1;
+        // Bug: returns SCRIPT_PARAM_RM3 instead of SCRIPT_PARAM_RM2.
         if (!strcmp(param, "RM2"))
             return SCRIPT_PARAM_RM3;
         if (!strcmp(param, "RM3"))
@@ -3065,6 +3065,7 @@ int get_parameter(char* param)
     } // switch * param
 }
 
+// Returns the lowercase display name (e.g. "ch1.name") for a SCRIPT_PARAM_* constant, or nullptr.
 char* get_param_text(int param)
 {
     switch (param) {

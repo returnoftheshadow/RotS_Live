@@ -26,8 +26,9 @@
 struct race_bodypart_data;
 
 // TODO(dgurley):  Move these tables elsewhere or provide accessors or something.
+// Precomputed 100 * sqrt(n) lookup table (defined in consts.cpp).
 extern sh_int square_root[];
-// extern race_bodypart_data bodyparts[MAX_BODYTYPES]; // Due to where this is located, this currently isn't possible to support here.
+// extern race_bodypart_data bodyparts[MAX_BODYTYPES];
 
 namespace utils {
 //============================================================================
@@ -72,9 +73,7 @@ bool is_preference_flagged(const char_data& character, long flag)
     return utils::is_set(character.specials2.pref, flag);
 }
 
-//============================================================================
-// Apparently this isn't used.
-//============================================================================
+// Unused stub: specials2.mode does not exist.
 bool is_player_mode_on(const char_data& character, long flag)
 {
     return false;
@@ -339,7 +338,7 @@ void set_mob_age_in_ticks(char_data& mob, int ticks, WorldClock::time_point now)
     mob.spawned_at = now - ticks * GAME_HOUR_LENGTH;
 }
 
-//============================================================================
+// Bug: does not bounds-check skill_id.
 const char* get_skill_name(const int skill_id)
 {
     const skill_data* skills = get_skill_array();
@@ -371,7 +370,7 @@ int get_level_b(const char_data& character)
     return std::min(character.player.level, character.player.level / 3 + (LEVEL_MAX * 2 / 3));
 }
 
-//============================================================================
+// Bug: checks prof > MAX_PROFS without checking prof < 0 or character.profs == nullptr.
 int get_prof_level(int prof, const char_data& character)
 {
     if (prof == PROF_GENERAL || is_npc(character) || prof > MAX_PROFS)
@@ -394,7 +393,7 @@ int get_max_race_prof_level(int prof, const char_data& character)
     return max_prof_level;
 }
 
-//============================================================================
+// Bug: checks prof > MAX_PROFS without checking prof < 0 or character.profs == nullptr.
 void set_prof_level(int prof, char_data& character, sh_int value)
 {
     if (prof == PROF_GENERAL || prof > MAX_PROFS || is_npc(character))
@@ -403,11 +402,11 @@ void set_prof_level(int prof, char_data& character, sh_int value)
     character.profs->prof_level[prof] = value;
 }
 
-//============================================================================
+// Bug: checks prof > MAX_PROFS without checking prof < 0 or character.profs == nullptr.
 int get_prof_coof(int prof, const char_data& character)
 {
     if (prof > MAX_PROFS)
-        return 0; // should add assert functionality for this
+        return 0;
 
     if (prof == PROF_GENERAL)
         return 1000;
@@ -425,14 +424,12 @@ int get_prof_coof(int prof, const char_data& character)
     return return_prof_coof;
 }
 
-//============================================================================
+// Bug: checks prof > MAX_PROFS without checking prof < 0 or character.profs == nullptr.
 int get_prof_points(int prof, const char_data& character)
 {
-    // Added a safety check.
     if (prof > MAX_PROFS)
         return 0;
 
-    // Add is_npc check like above?  Not in the current macro, so I won't be adding new functionality.
     return character.profs->prof_coof[prof];
 }
 
@@ -456,7 +453,8 @@ int get_highest_coeffs(const char_data& character)
     return prof + 1;
 }
 
-//============================================================================
+// Caps strength above the per-race threshold (20 for hobbits, 22 for other races <= 21)
+// by halving the excess.
 int get_bal_strength(const char_data& character)
 {
     // dgurley:  I agree with the intent behind this function, but not it's implementation.
@@ -503,7 +501,7 @@ int get_bal_strength(const char_data& character)
     return bounded_strength;
 }
 
-//============================================================================
+// Floating-point version of get_bal_strength().
 double get_bal_strength_d(const char_data& character)
 {
     // dgurley:  I agree with the intent behind this function, but not it's implementation.
@@ -888,11 +886,10 @@ int get_ranking_tier(int ranking)
     return 4;
 }
 
-//============================================================================
-// Functions in this namespace do not belong in this file and need to be moved
-// elsewhere.
-//============================================================================
+// Temporary helpers pending relocation to their owning modules.
 namespace TEMPORARY {
+    // Returns the confuse penalty (duration * 2 - 10) from the first SPELL_CONFUSE affect on
+    // character, or 0 if none is found.
     int ch_get_confuse_modifier(const char_data& character)
     {
         int modifier = 0;
@@ -912,7 +909,8 @@ namespace TEMPORARY {
     }
 }
 
-//============================================================================
+// Bug: calls get_knowledge() instead of get_raw_knowledge(), so get_skill() subtracts
+// ch_get_confuse_modifier() twice when AFF_CONFUSE is set.
 int get_raw_skill(const char_data& character, int skill_index)
 {
     if (character.player.bodytype == 2)
@@ -1029,6 +1027,7 @@ bool can_see(const char_data& character, const weather_data& weather, const room
     if (weather.moonlight > 0 && is_affected_by(character, AFF_MOONVISION) && utils::is_room_outside(room))
         return true;
 
+    // Bug: always returns true even in darkness without infravision, holylight, or moonvision.
     return true;
 }
 
@@ -1115,7 +1114,8 @@ bool is_race_easterling(int race)
     return race == 14;
 }
 
-//============================================================================
+// Matches RACE_MAGUS (15) only; unlike the RACE_MAGI macro (15 or 18), Haradrim are tested
+// separately by is_race_haradrim().
 bool is_race_magi(int race)
 {
     return race == 15;
@@ -1144,6 +1144,7 @@ const char* get_object_name(const char_data& character, const obj_data& object,
 {
     if (can_see_object(character, object, weather, room)) {
         // dgurley: fname isn't thread safe
+        // Note: fname() returns a pointer to a shared static buffer.
         return fname(object.name);
     } else {
         return "something";
@@ -1185,7 +1186,8 @@ bool is_hostile_to(const char_data& character, const char_data& victim)
     return false;
 }
 
-//============================================================================
+// Bug: checks rp_flag != 0 instead of == 0, returning true for any NPC with any rp_flag bit set
+// regardless of victim race and false for NPCs with rp_flag == 0.
 bool is_rp_race_check(const char_data& character, const char_data& victim)
 {
     return (is_npc(character) && character.specials2.rp_flag != 0) || utils::is_set(character.specials2.rp_flag, 1 << victim.player.race);
@@ -1213,11 +1215,13 @@ const char* get_prof_abbrev(const char_data& character)
         "--", "Mu", "Cl", "Ra", "Wa"
     };
 
+    // Bug: does not bounds-check prof.
     int prof = character.player.prof;
     return prof_abbrevs[prof];
 }
 
-//============================================================================
+// Bug: local table has "??" at indices 17 (RACE_OLOGHAI) and 18 (RACE_HARADRIM) instead of "Olo"
+// and "Har", and race is not bounds-checked.
 const char* get_race_abbrev(const char_data& character)
 {
     if (is_npc(character))
@@ -1405,7 +1409,7 @@ int get_energy_regen(const char_data& character)
 {
     int regen = character.points.ENE_regen;
 
-    // woah now dre, const_casts are not legit.  leaky abstraction for sure
+    // wild_fighting_handler takes a non-const char_data*.
     player_spec::wild_fighting_handler handler(const_cast<char_data*>(&character));
     regen *= handler.get_attack_speed_multiplier();
 
@@ -1753,6 +1757,9 @@ std::string player_damage_details::get_damage_report(const char_data* character)
         int ability_index = iter->first;
         if (ability_index > 128 && ability_index >= TYPE_HIT && ability_index < 152) {
             const attack_hit_type& hit_text = get_hit_text(ability_index);
+            // Bug: range check admits 145..151, past attack_hit_text[] (TYPE_HIT..TYPE_HIT+14);
+            // SKILL_TRAP (151) reads out of bounds here, and the garbage string is then sprintf'd
+            // without a bound into 25-byte ability_name.
             sprintf(ability_name, "%-24s", hit_text.singular);
         } else {
             // Only skills have names here; other attack types (TYPE_SUFFERING) get a numbered label.
@@ -1777,6 +1784,7 @@ std::string player_damage_details::get_damage_report(const char_data* character)
         message_writer << std::fixed;
         message_writer.precision(2);
         message_writer << ", Average: " << details.get_average_damage() << "> ";
+        // Bug: divides by total_damage_dealt without guarding total_damage_dealt == 0.
         message_writer << (details.get_total_damage() / double(total_damage_dealt)) * 100;
         message_writer << "% of damage";
         message_writer << std::endl;
@@ -1827,6 +1835,7 @@ std::string group_damaga_data::get_damage_report() const
         message_writer.precision(2);
         message_writer << ", Average: " << details.get_average_damage();
         message_writer << ", DPS: " << details.get_dps() << "> ";
+        // Bug: divides by total_damage_dealt without guarding total_damage_dealt == 0.
         message_writer << (details.get_total_damage() / double(total_damage_dealt)) * 100;
         message_writer << "% of group damage";
         message_writer << std::endl;
@@ -1910,9 +1919,12 @@ void group_data::track_combat_time(char_data* character, float elapsed_seconds)
 
 //============================================================================
 namespace string_func {
+// Returns true if C-strings a and b are byte-identical (assumes both are non-null).
 bool equals(const char* a, const char* b) { return strcmp(a, b) == 0; }
 
+// Returns true if a is null or empty.
 bool is_null_or_empty(const char* a) { return !a || a[0] == '\0'; }
 
+// Returns true if substring b occurs in a (assumes both are non-null).
 bool contains(const char* a, const char* b) { return strstr(a, b) != NULL; }
 }

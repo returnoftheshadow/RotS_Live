@@ -23,6 +23,7 @@ extern int num_of_programs;
 extern struct char_data* waiting_list;
 extern struct char_data* character_list;
 
+// Pushes x onto host's mudlle value stack, dropping the oldest element if full.
 void TO_STACK(struct char_data* host, long x)
 {
     int tmp;
@@ -43,6 +44,7 @@ void TO_STACK(struct char_data* host, long x)
     }
 }
 
+// Returns the top value of host's mudlle stack without popping, or 0 if empty.
 long STACK_VALUE(const struct char_data* host)
 {
     if (SPECIAL_STACKPOINT(host) <= 0) {
@@ -51,6 +53,7 @@ long STACK_VALUE(const struct char_data* host)
     return SPECIAL_STACK(host)[SPECIAL_STACKPOINT(host) - 1];
 }
 
+// Pops and returns the top value of host's mudlle stack, or 0 if empty.
 long FROM_STACK(struct char_data* host)
 {
     int tmp;
@@ -63,6 +66,7 @@ long FROM_STACK(struct char_data* host)
     return tmp;
 }
 
+// Rotates host's value stack down by one slot (bottom moves to top); no-op if empty.
 void DOWN_STACK(const struct char_data* host)
 {
     int tmp;
@@ -79,6 +83,8 @@ void DOWN_STACK(const struct char_data* host)
     [SPECIAL_STACKPOINT(host) - 1] = tmp;
 }
 
+// Rotates host's value stack up by one slot (top moves to index 0).
+// No empty-stack guard; turn_stack() never calls it with fewer than two values.
 void UP_STACK(const struct char_data* host)
 {
     int tmp;
@@ -97,6 +103,8 @@ static void report_full_list(const struct char_data* host, const char* caller)
         caller, PROG_NUMBER(host));
 }
 
+// Prepends (entr, type) to host's target list (reclassifying null entr as TARGET_NONE).
+// Drops the entry and returns TARGET_TEXT blocks to the pool if the list is full.
 void TO_LIST(const struct char_data* host, void* entr, int type)
 {
     char tmp;
@@ -142,6 +150,7 @@ void TO_LIST(const struct char_data* host, void* entr, int type)
      */
 }
 
+// Prepends a copy of *newtarg (or TARGET_NONE if null) to host's target list.
 void TO_LIST(const struct char_data* host, const target_data* newtarg)
 {
     char tmp;
@@ -176,6 +185,8 @@ void TO_LIST(const struct char_data* host, const target_data* newtarg)
 
 void UP_LIST(struct char_data* host);
 
+// Removes the head entry from host's target list (returning TARGET_TEXT blocks to the pool).
+// If the head is SPECIAL_MARK, rotates it to the tail via UP_LIST instead of removing it.
 void REMOVE_LIST(struct char_data* host)
 {
     int tmp;
@@ -197,6 +208,9 @@ void REMOVE_LIST(struct char_data* host)
     SPECIAL_LIST_HEAD(host) = tmp;
 }
 
+// Rotates host's target list forward by one entry (old head moves to tail) and clears the new
+// head if it references a freed character.
+// Bug: reads SPECIAL_LIST_NEXT(host) without checking SPECIAL_LIST_HEAD(host) >= 0.
 void UP_LIST(struct char_data* host)
 {
     char tmp, tmp2, new_head;
@@ -228,6 +242,9 @@ void UP_LIST(struct char_data* host)
         }
 }
 
+// Rotates host's target list backward by one entry (tail moves to head) and clears the new head
+// if it references a freed character.
+// Bug: reads SPECIAL_LIST_NEXT(host) without checking SPECIAL_LIST_HEAD(host) >= 0.
 void DOWN_LIST(struct char_data* host)
 {
     char tmp, tmp2, tmp3;
@@ -259,6 +276,8 @@ void DOWN_LIST(struct char_data* host)
         }
 }
 
+// Validates target-list slot val: if it holds a freed TARGET_CHAR, clears it to TARGET_NONE and
+// returns 0; otherwise returns 1.
 int CHECK_LIST(const struct char_data* host, char val)
 {
     if (SPECIAL_LIST_AREA(host)->field[(int)val].type == TARGET_CHAR)
@@ -326,6 +345,7 @@ void turn_list(struct char_data* host, int turns, void (*turn_once)(struct char_
     }
 }
 
+// Writes a display string for the head of host's target list into targ.
 void TEXT_LIST(struct char_data* host, char* targ)
 {
     static char void_line[] = "Lost_char";
@@ -364,6 +384,10 @@ void TEXT_LIST(struct char_data* host, char* targ)
     }
 }
 
+// Compares two target_data entries for equality (exact string match for two texts, keyword
+// match for text vs. entity, or prototype/room number match for same-type entities). Returns 1
+// if equal, 0 otherwise. Returns 0 if host's list has fewer than two entries; characters
+// compare equal only as NPCs.
 int compare_list(const struct char_data* host, const struct target_data* it1,
     const struct target_data* it2)
 {
@@ -480,6 +504,7 @@ int compare_list(const struct char_data* host, const struct target_data* it1,
         return 0;
 
     case TARGET_CHAR:
+        // Bug: compares it1->ptr.ch->nr to itself instead of it2->ptr.ch->nr.
         if (IS_NPC(it1->ptr.ch) && IS_NPC(it2->ptr.ch) && (it1->ptr.ch->nr == it1->ptr.ch->nr))
             return 1;
         return 0;
@@ -493,6 +518,7 @@ int compare_list(const struct char_data* host, const struct target_data* it1,
     return 0;
 }
 
+// Converts the head entry of host's target list in place to a TARGET_TEXT display name.
 void int_itemtostring(const struct char_data* host)
 {
     switch (SPECIAL_LIST_TYPE(host)) {

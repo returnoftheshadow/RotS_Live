@@ -151,6 +151,7 @@ struct inventory_data_sort_by_length {
     }
 };
 
+// Returns true if either inventory sorting preference bit is set on character.
 bool use_inventory_formatter(const char_data* character)
 {
     bool high_bit_set = utils::is_preference_flagged(*character, PRF_INV_SORT2);
@@ -159,6 +160,7 @@ bool use_inventory_formatter(const char_data* character)
     return high_bit_set || low_bit_set;
 }
 
+// Returns true if character selected alphabetical inventory sorting (PRF_INV_SORT2 only).
 bool use_alpha_sorting(const char_data* character)
 {
     bool high_bit_set = utils::is_preference_flagged(*character, PRF_INV_SORT2);
@@ -167,6 +169,7 @@ bool use_alpha_sorting(const char_data* character)
     return high_bit_set && !low_bit_set;
 }
 
+// Returns true if character selected length-based inventory sorting (both sort bits set).
 bool use_length_sorting(const char_data* character)
 {
     bool high_bit_set = utils::is_preference_flagged(*character, PRF_INV_SORT2);
@@ -289,7 +292,7 @@ private:
 };
 } // namespace
 
-/* Procedures related to 'look' */
+// Copies the first two space-delimited words of argument (lowercased) into first_arg/second_arg.
 void argument_split_2(const char* argument, char* first_arg, char* second_arg)
 {
     int look_at, found, begin;
@@ -318,6 +321,7 @@ void argument_split_2(const char* argument, char* first_arg, char* second_arg)
     begin += look_at;
 }
 
+// Searches an extra_descr_data list for word via isname(), returning its description or nullptr.
 char* find_ex_description(const char* word, struct extra_descr_data* list)
 {
     struct extra_descr_data* i;
@@ -329,6 +333,11 @@ char* find_ex_description(const char* word, struct extra_descr_data* list)
     return 0;
 }
 
+// Formats and sends object to ch according to mode:
+// - 0: room description + aura flags.
+// - 1-4: short description (+ aura flags unless mode == 3).
+// - 5: examine/read (fires ON_EXAMINE_OBJECT first; pages notes).
+// - 6: aura flags only.
 void show_obj_to_char(struct obj_data* object, struct char_data* ch, int mode)
 {
     char found;
@@ -453,6 +462,7 @@ void list_obj_to_char(obj_data* list, char_data* ch, int mode, bool show)
     }
 }
 
+// Lists all worn equipment of from to to with slot labels (using Beorning labels for Beornings).
 void show_equipment_to_char(const struct char_data* from, struct char_data* to)
 {
     int j;
@@ -486,6 +496,7 @@ void show_equipment_to_char(const struct char_data* from, struct char_data* to)
 
 extern struct prompt_type health_diagnose[];
 
+// Writes i's name and health-condition phrase (from health_diagnose[]) into str as seen by ch.
 void report_char_health(struct char_data* ch, struct char_data* i, char* str)
 {
     int tmp;
@@ -505,6 +516,8 @@ void report_char_health(struct char_data* ch, struct char_data* i, char* str)
     strcat(str, health_diagnose[tmp].message);
 }
 
+// Sends looked_at's health, mental state, mob age, and (with AFF_DETECT_MAGIC) affects and
+// perception to viewer.
 void diag_char_to_char(char_data* looked_at, char_data* viewer)
 {
     char str[255], strname[255];
@@ -534,6 +547,8 @@ void diag_char_to_char(char_data* looked_at, char_data* viewer)
             send_to_char(buf, viewer);
         } else {
             sprintf(buf, "%s is affected by:\n\r", strname);
+            // Bug: sprintf() overwrites buf instead of appending (and expose elements overwrites
+            // holy protection).
             if (is_protected) {
                 sprintf(buf, "%-30s (special)\n\r", "holy protection");
             }
@@ -594,6 +609,8 @@ void get_char_position_line(struct char_data* ch, const struct char_data* i, cha
                 if (i->specials.fighting == ch)
                     strcat(str, "YOU!");
                 else {
+                    // Bug: appends fighting target name and period to global buf instead of str.
+                    // Harmless today only because every caller passes buf + strlen(buf).
                     if (i->in_room == i->specials.fighting->in_room)
                         strcat(buf, PERS(i->specials.fighting, ch, FALSE, FALSE));
                     else
@@ -610,6 +627,9 @@ void get_char_position_line(struct char_data* ch, const struct char_data* i, cha
     }
 }
 
+// Appends visible status tags (e.g. hiding, AFK, holy protection) for viewed to character_message.
+// Bug: appends " (red aura)" to global buf instead of character_message. Harmless today only
+// because every caller passes buf + strlen(buf).
 void get_char_flag_line(const char_data* viewer, char_data* viewed, char* character_message)
 {
     if (IS_AFFECTED(viewer, AFF_DETECT_INVISIBLE)) {
@@ -662,25 +682,11 @@ void get_char_flag_line(const char_data* viewer, char_data* viewed, char* charac
     }
 }
 
-/*
- * This function is ridiculously long, loopy, and hard to
- * understand; but it has finally reached a point where it will
- * display a mount with any number of riding characters without
- * implying anything untrue about any of the riders, all while
- * keeping itself decently within the bounds of english grammar.
- *
- * If you want to add a new positional message (a special message),
- * you need to not only add the are/is if block to the beginning of
- * your case, but you must also include it in the initial loop
- * through the rider list so that will_have_special_message is set
- * appropriately.
- *
- * On line1 and line2: nowhere in the code does line1 differ from
- * line2.  It is unclear what the purpose of splitting these two
- * arguments is.
- *
- * If 'color' is true, then we color this message.
- */
+// Displays mount i and all visible riders to viewer ch (falling back to show_char_to_char if no
+// riders are visible). Uses line1 for a single other rider, line2 otherwise, and colors the line
+// when color is non-zero.
+// Note: any new per-rider positional clause must also set special_message in the first loop.
+// History: history/act_info.md#show-mount-to-char-rider-grammar
 void show_mount_to_char(struct char_data* i, struct char_data* ch, const char* line1, const char* line2,
     int color)
 {
@@ -689,22 +695,12 @@ void show_mount_to_char(struct char_data* i, struct char_data* ch, const char* l
     struct char_data *tmpch, *last_rider;
 
     you_are_riding = special_message = vis_count = 0;
-    /*
-     * The whole line gets ONE colour, deliberately: clients trigger on ANSI
-     * sequences, and colouring a rider's name differently from the rest of its
-     * line confuses or breaks those triggers.  A visible human player among
-     * the riders means the line takes the character colour; riderless or
-     * NPC-ridden mounts are just creatures and take the mob colour.  PERS()
-     * below can still switch to the enemy colour mid-line, so each call is
-     * followed by a switch back.
-     */
+    // Keep one base color for the line so client ANSI triggers stay intact (COLOR_CHAR if any
+    // visible rider is a PC, else COLOR_MOB); restore it after each PERS() call.
     line_color = COLOR_MOB;
     *buf = 0;
 
-    /*
-     * We NEED to know if there are multiple people riding one mount and
-     * whether or not ANY of those riders will generate a special message
-     */
+    // First pass: count visible riders, pick line_color, and check for special_message positions.
     tmpch = i->mount_data.rider;
     tmpnum = i->mount_data.rider_number;
     for (riderno = 0; tmpch && char_exists(tmpnum);
@@ -752,13 +748,9 @@ void show_mount_to_char(struct char_data* i, struct char_data* ch, const char* l
 
             switch (GET_POS(tmpch)) {
             case POSITION_RESTING:
-                /*
-                 * If special_message is 0, then the last person in the list
-                 * isn't doing anything, and thus we are seperated from them
-                 * by either " and " or ", ", so we need to use 'are', not
-                 * 'is'.  This is the is/are if block mentioned in the comment
-                 * heading this function.
-                 */
+                // "are" for the viewer, else "is" (special_message is always set for a resting
+                // rider, so the second test never holds).
+                // History: history/act_info.md#show-mount-to-char-is-are-block
                 if (tmpch == ch || (!special_message && vis_count))
                     strcat(buf, " are");
                 else /* tmpch is not the viewer */
@@ -790,13 +782,8 @@ void show_mount_to_char(struct char_data* i, struct char_data* ch, const char* l
                 break;
 
             default:
-                /*
-                 * If there's more than one rider, and at least one has a
-                 * special message, we need to be sure that the message we
-                 * generate does not imply that all of the other riders are
-                 * affected by the same message, so they ALL get the special
-                 * message "is here," if they didn't get one already.
-                 */
+                // With multiple riders and a special_message, give plain riders "is/are here,".
+                // History: history/act_info.md#show-mount-to-char-default-rider-clause
                 if (riderno > 1 && special_message) {
                     if (ch == tmpch)
                         strcat(buf, " are");
@@ -832,11 +819,7 @@ void show_mount_to_char(struct char_data* i, struct char_data* ch, const char* l
                 strcat(buf, " is");
         }
 
-        /*
-         * Multiple riders only; if we didn't have this statement, it
-         * would seem as though only the last person in our list is
-         * actually riding on the mount
-         */
+        // Clarify that all listed riders (not just the last) are riding the mount.
         if (riderno > 1) {
             if (riderno == 2)
                 strcat(buf, " both");
@@ -961,6 +944,7 @@ void show_char_to_char(struct char_data* i, struct char_data* ch, int mode, cons
     }
 }
 
+// Lists everyone in room list (except ch and riders) to ch, using show_mount_to_char for mounts.
 void list_char_to_char(struct char_data* list, struct char_data* ch, int mode)
 {
     struct char_data* i;
@@ -1361,21 +1345,11 @@ ACMD(do_look)
                 bits = find_container(ch, arg2,
                     FIND_OBJ_INV | FIND_OBJ_ROOM | FIND_OBJ_EQUIP | FIND_CHAR_ROOM,
                     &tmp_char, &found_object);
-            /*
-             * The next line was the cause of look spirit crashes.
-             *
-             * if(tmp_char && CAN_SEE(ch, tmp_char)) {
-             *
-             * Why does this line fail? Because tmp_char is produced by
-             * generic_find if and only if the ch can see tmp_char.
-             * That is, the can_see has to succeed otherwise tmp_char
-             * will not be assigned.  The look spirit crash happened if
-             * generic_find succeeds its can_see and generates tmp_char,
-             * but then this line can_see fails and mud assumes there is
-             * no tmp_char or tmp_objs; the result was referencing an
-             * undefined pointer.
-             */
 
+            // Do not re-check CAN_SEE here: lookup already verified visibility, and failing a
+            // second check would fall through with bits set and found_object null, which
+            // show_obj_to_char() below would dereference.
+            // History: history/act_info.md#do-look-spirit-crash-history
             if (tmp_char) {
                 show_char_to_char(tmp_char, ch, 1);
 
@@ -1515,10 +1489,7 @@ ACMD(do_look)
     }
 }
 
-/*
- * This is apparently supposed to be changed.  The reasoning
- * has been lost in time.
- */
+// Routes "read <target>" to "look at <target>" when ch is at least resting.
 ACMD(do_read)
 {
     if (GET_POS(ch) < POSITION_RESTING) {
@@ -1642,6 +1613,7 @@ ACMD(do_exits)
         send_to_char(" None.\n\r", ch);
 }
 
+// Computes character's weighted average armor absorption % across bodyparts (+10% Heavy Fighting).
 int get_percent_absorb(const char_data* character)
 {
     int absorb, hit_location, tmp, dam; /* up to max. of 10000 */
@@ -1897,10 +1869,8 @@ ACMD(do_info)
     do_affections(ch, "", 0, 0, 0);
 }
 
-/*
- * This function, when given i < 170*4, returns 200*sqrt(i).
- * CH is only needed to send overflow to.
- */
+// Approximates 200 * sqrt(i) by linearly interpolating square_root[] (clamps i >= 684 to 680).
+// Bug: square_root[] has 171 elements (0..170), so i >= 680 reads square_root[171] out of bounds.
 int do_squareroot(int i)
 {
     if (i / 4 > 170) {
@@ -1910,6 +1880,7 @@ int do_squareroot(int i)
     return (4 - i % 4) * square_root[i / 4] + (i % 4) * square_root[i / 4 + 1];
 }
 
+// Computes expected max HP from warrior/ranger/cleric profession points, level, and constitution.
 int test_hp(int war_points, int ran_points, int cler_points, int level, int con_score)
 {
     int coof_points = 3 * war_points + 2 * ran_points + 1 * cler_points;
@@ -2110,6 +2081,9 @@ ACMD(do_help)
                 fseek(help_content[num].file, help_content[num].index[mid].pos, SEEK_SET);
                 *buf2 = '\0';
                 for (;;) {
+                    // Bug: fgets() return is unchecked: at EOF before '#', buf keeps its last line
+                    // and the loop appends it to buf2 without end, overrunning buf2 (an entry over
+                    // MAX_STRING_LENGTH overruns it too).
                     fgets(buf, 80, help_content[num].file);
                     if (*buf == '#')
                         break;
@@ -2163,6 +2137,7 @@ static int find_help_entry(const char* chapter, const char* keyword, int* num)
     return -1;
 }
 
+// Returns non-zero if keyword exists as an exact match in manual chapter, or 0 otherwise.
 int help_entry_exists(const char* chapter, const char* keyword)
 {
     int num;
@@ -2604,6 +2579,7 @@ ACMD(do_gen_ps)
     }
 }
 
+// Lists visible same-side players in ch's zone (or the first matching player if arg is non-empty).
 void perform_mortal_where(struct char_data* ch, const char* arg)
 {
     int tmploc;
@@ -2639,6 +2615,7 @@ void perform_mortal_where(struct char_data* ch, const char* arg)
     }
 }
 
+// Lists all online players (empty arg) or all visible mobs and objects matching arg by name/vnum.
 void perform_immort_where(struct char_data* ch, const char* arg)
 {
     int num = 0, found = 0, tmp;
@@ -2665,6 +2642,8 @@ void perform_immort_where(struct char_data* ch, const char* arg)
             }
     } else {
         for (i = character_list; i; i = i->next)
+            // Bug: no IS_NPC check, so players (nr 0) are compared as mob_index[0]:
+            // "where <first mob's vnum>" lists every player; non-numeric input checks vnum 0.
             if (CAN_SEE(ch, i) && i->in_room != NOWHERE && (isname(arg, i->player.name) || mob_index[i->nr].virt == atoi(arg))) {
                 found = 1;
                 sprintf(buf, "%3d. %-25s - [%5d] %s\n\r", ++num, GET_NAME(i),
@@ -2673,7 +2652,8 @@ void perform_immort_where(struct char_data* ch, const char* arg)
             }
 
         for (num = 0, k = object_list; k; k = k->next)
-            /* Objects made on the fly (money, mail) have no prototype: item_number -1. */
+            // Objects made on the fly (money, mail) have no prototype: item_number -1.
+            // Bug: missing parentheses around `||` lets the object vnum branch bypass CAN_SEE_OBJ.
             if (CAN_SEE_OBJ(ch, k) && isname(arg, k->name) || (atoi(arg) && k->item_number >= 0 && atoi(arg) == obj_index[k->item_number].virt)) {
                 found = 1;
                 tmp = NOWHERE;
@@ -2756,6 +2736,7 @@ ACMD(do_levels)
     page_string(ch->desc, buf, 1);
 }
 
+// Sends ch an alignment-impact hint for killing victim.
 void report_mob_align(struct char_data* ch, struct char_data* victim)
 {
     if ((GET_ALIGNMENT(ch) > 0) && (GET_ALIGNMENT(victim) > 0))
@@ -2805,6 +2786,7 @@ std::array<char, MOB_AGE_MESSAGE_SIZE> mob_age_message(const struct char_data* v
     return message;
 }
 
+// Sends mob_age_message(victim) to ch if non-empty.
 void report_mob_age(const struct char_data* ch, const struct char_data* victim)
 {
     const std::array<char, MOB_AGE_MESSAGE_SIZE> age_message = mob_age_message(victim);
@@ -2925,6 +2907,7 @@ ACMD(do_toggle)
         ONOFF(PRF_FLAGGED(ch, PRF_NOTELL)), ONOFF(PRF_FLAGGED(ch, PRF_COMPACT)),
         ONOFF(PRF_FLAGGED(ch, PRF_NARRATE)), msdp_mode_text,
         ONOFF(PRF_FLAGGED(ch, PRF_SPAM)), ONOFF(PRF_FLAGGED(ch, PRF_CHAT)),
+        // Bug: tests PLR_INCOGNITO against PRF_FLAGS instead of PLR_FLAGS.
         ONOFF(!PRF_FLAGGED(ch, PLR_INCOGNITO)), ONOFF(PRF_FLAGGED(ch, PRF_ECHO)),
         ONOFF(PRF_FLAGGED(ch, PRF_SING)), ONOFF(PRF_FLAGGED(ch, PRF_MENTAL)),
         ONOFF(PRF_FLAGGED(ch, PRF_WRAP)), ONOFF(PRF_FLAGGED(ch, PRF_SUMMONABLE)), buf2,
@@ -2986,6 +2969,7 @@ ACMD(do_toggle)
     }
 }
 
+// Populates num_of_cmds, is_social, and alphabetical sort_pos indices in cmd_info[].
 void sort_commands(void)
 {
     int a, b, tmp;
@@ -3097,6 +3081,7 @@ extern struct prompt_type prompt_mana[];
 extern struct prompt_type prompt_move[];
 extern struct prompt_type prompt_mount[];
 
+// Appends the prompt segment(s) selected by flag (PROMPT_* / PRF_DISPTEXT) for ch into prompt.
 void add_prompt(char* prompt, const struct char_data* ch, long flag)
 {
     int tmp;
@@ -3128,6 +3113,7 @@ void add_prompt(char* prompt, const struct char_data* ch, long flag)
         return;
     }
     if (flag & PROMPT_MAUL) {
+        // Precondition: caller verified SKILL_MAUL affect is present (no internal null check).
         affected_type* maul_aff = affected_by_spell(ch, SKILL_MAUL);
         int mod = maul_aff->duration * 10 / 2;
         sprintf(prompt, "%s%d/1000%c", prompt, mod, 0);
@@ -3135,6 +3121,7 @@ void add_prompt(char* prompt, const struct char_data* ch, long flag)
 
     if (flag & PROMPT_ARROWS) {
         int arrows = 0;
+        // Precondition: caller verified WEAR_BACK holds a quiver (no internal null check).
         struct obj_data* quiver = ch->equipment[WEAR_BACK];
         struct obj_data* arrow;
         for (arrow = quiver->contains; arrow; arrow = arrow->next_content) {
@@ -3511,6 +3498,7 @@ ACMD(do_orc_delay)
     }
 }
 
+// Formats a sentence describing ch's spiritual perception tier into str.
 void report_perception(const char_data* ch, char* str)
 {
 
@@ -3530,6 +3518,7 @@ void report_perception(const char_data* ch, char* str)
     str[0] = UPPER(str[0]);
 }
 
+// Formats one affect's skill name and duration bucket (plus fast-acting if applicable) into str.
 void report_affection(const affected_type* aff, char* str)
 {
     static const char* durations[] = { "permanent", "short", "medium", "long", "fast-acting" };
@@ -3559,6 +3548,7 @@ void report_affection(const affected_type* aff, char* str)
     sprintf(str, "%-30s (%s)\n\r", skill_name, duration_text);
 }
 
+// Appends ch's active skill cooldown status from skill_timer into buf.
 void report_skill_timer(const char_data& ch, char* buf)
 {
     game_timer::skill_timer& timer = game_timer::skill_timer::instance();
@@ -3630,27 +3620,11 @@ ACMD(do_affections)
     send_to_char(buf, ch);
 }
 
-/*
- * Controls the format of the output of fame war.  Each column
- * of the fame war output is as follows:
- *  |  #. | name race            | fame  |
- *   < 4 > <-------- 30 --------> <- 4 ->
- * Each number is a two place number, right justified with a period
- * and space following it.  Character names are limited by
- * MAX_NAME_LENGTH, which is currently 15 and the longest race string
- * is "the Uruk-Lhuth", which is 14 characters long.  Hence we give
- * 30 characters for the name and race.  3 are given for the fame
- * value, and one space is forced.  Hence the field is 4 wide.
- * The total is a 38 character field.  This leaves room for two spaces
- * between the two columns.
- *
- * Note that the standard terminal width is 80 characters, so with a
- * single space separating the two lists side-by-side, we cannot go
- * any higher than 39 characters per leader.
- */
-
+// Max width of one fame-war leaderboard column (up to 38 chars for 80-col side-by-side display).
+// History: history/act_info.md#fame-war-column-layout
 #define MAX_LEADER_STRING 40
 
+// Formats one fame-war leaderboard entry into buffer, or 27 spaces when ldr->invalid is set.
 void do_fame_leader_string(const LEADER* ldr, char* buffer)
 {
     int i, n;
@@ -3944,10 +3918,10 @@ static char* stat_defects[] = {
 static char* stat_attrs[] = { "horribly", "strongly", "strongly", "seriously", "seriously", "quite",
     "somewhat", "somewhat", "slightly", "barely", "not at all" };
 
+// Writes a phrase for ch's worst stat defect(s) relative to base stats into str (one defect if
+// brief_mode is non-zero, otherwise up to two).
 void report_char_mentals(const char_data* ch, char* str, int brief_mode)
 {
-    // puts the line about ch's condition into str.
-
     int low_stat1, low_stat2, stat_value1, stat_value2, stat_value;
     int tmp_base;
     low_stat1 = low_stat2 = -1;
@@ -4056,6 +4030,7 @@ ACMD(do_stat)
     do_wizstat(ch, argument, wtl, cmd, subcmd);
 }
 
+// Loads name's exploit history and pages a two-column summary with totals to sendto.
 void print_exploits(const struct char_data* sendto, const char* name)
 {
     char str2[255];
@@ -4171,7 +4146,7 @@ void print_exploits(const struct char_data* sendto, const char* name)
             sprintf(str4, "%-39s", str5);
         else {
             sprintf(str4, "%s%-39s\n\r", str4, str5);
-            // add to output buffer
+            // Bug: sprintf() aliases destination and source buffer (undefined behavior).
             sprintf(buf, "%s%s", buf, str4);
             i = 0;
         }
@@ -4600,15 +4575,8 @@ int get_value_ranges(int range, int value1, int value2, int value3, int value4, 
     return range_value;
 }
 
-/*
- * The two functions "do_food_display" and "do_light_display"
- * are used to display the value_flags of food and light items.
- * They are not handled by the generic value_array, as messages
- * giving the filling and lenght values (respectively) of these
- * items are handled by two seperate arrays of Pros' ( Light
- * messages and Food messages).
- */
-
+// Sends the Identify fullness and wholesomeness description for food item j to ch.
+// History: history/act_info.md#do-food-and-light-display-arrays
 void do_food_display(const struct char_data* ch, const struct obj_data* j)
 {
 
@@ -4627,6 +4595,7 @@ void do_food_display(const struct char_data* ch, const struct obj_data* j)
     send_to_char(buf, ch);
 }
 
+// Sends the Identify light-duration description for light source j to ch.
 void do_light_display(const struct char_data* ch, const struct obj_data* j)
 {
 
@@ -4654,6 +4623,7 @@ void send_identify_stat(const struct char_data* ch, const char* label, int value
     send_to_char(line, ch);
 }
 
+// Sends the Identify stat table (weapon damage, armor absorb, and value_array[] rows) for j.
 void do_flag_values_display(const struct char_data* ch, struct obj_data* j)
 {
 
@@ -4680,6 +4650,7 @@ void do_flag_values_display(const struct char_data* ch, struct obj_data* j)
             send_identify_stat(ch, value_array[GET_ITEM_TYPE(j)][i], j->obj_flags.value[i]);
 }
 
+// Sends the Identify weapon-type description line for weapon j to ch.
 void do_weapon_display(const struct char_data* ch, const struct obj_data* j)
 {
 
@@ -4694,30 +4665,9 @@ void do_weapon_display(const struct char_data* ch, const struct obj_data* j)
     send_to_char(buf, ch);
 }
 
-/*
- * Identify object is what the spell Identify uses to glean objects stats
- * It uses a new selection of arrays to better describe an items information
- * in a more user-friendly manner.
- * Information given is as follows
- * - Object description.
- * - Objects action description.
- * - Item type, Material, Weight, and where its to be worn/wielded/used.
- * It then uses the test_array to display all relative "extra values"
- * the item has, based on its type.
- *
- * Several new arrays were used for this spell, most of which are
- * replicas to existing arrays, however the elements contain different
- * descriptive text. The arrays are as follows :
- *   - Wear_messages.
- *   - Material_messages.
- *   - Light_messages.
- *   - Food_messages.
- *   - Extra_messages. (used for extra item flags.)
- *   - Item_messages.
- *   - value_array. (used to display value_flag messages.
- *   - weapon_type.
- */
-
+// Sends ch a formatted Identify report for object j: descriptions, type/material/weight/wear
+// slots, type-specific prose and stat table, extra flags, and item affects.
+// History: history/act_info.md#do-identify-object-overview
 void do_identify_object(const struct char_data* ch, struct obj_data* j)
 {
 
@@ -4747,13 +4697,8 @@ void do_identify_object(const struct char_data* ch, struct obj_data* j)
         j->obj_flags.weight / 100., item_messages[GET_ITEM_TYPE(j)], buf2);
     send_to_char(buf, ch);
 
-    /*
-     * If an object type_flag is either Light or Food, its value_flags
-     * are handled by two seperate fucntions, everything else
-     * is handled via the value_array, which is the default
-     * for the below switch.
-     */
-
+    // Food, light, and weapon types add prose lines before the generic value_array table.
+    // History: history/act_info.md#do-identify-object-type-switch
     switch (j->obj_flags.type_flag) {
     case ITEM_LIGHT:
         do_light_display(ch, j);

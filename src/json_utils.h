@@ -7,31 +7,50 @@
 
 namespace json_utils {
 
+// Escapes quotes, backslashes, and control characters (< 0x20) for JSON string content.
+// Returns the escaped body without surrounding quotes.
 std::string escape_json_string(const std::string& value);
 
-// Fast-path JSON string escaper for serialize v2. Scans value once; if it contains no character
-// that needs escaping ('"', '\\', or a control char < 0x20) the bytes are appended to out verbatim,
-// otherwise it falls back to the same escaping escape_json_string produces. Appends (no return copy).
+// Appends the JSON-escaped form of value to out without surrounding quotes, matching
+// escape_json_string without allocating a return string.
 void append_escaped_json_string(std::string& out, const std::string& value);
 
+// Minimal streaming JSON reader over a caller-owned string buffer.
+// - Parse methods return true on success, or false and populate error_message (when non-null).
+// - Supports objects, arrays, strings (\u escapes limited to \u0000-\u007f; raw bytes >= 0x80
+//   pass through verbatim), booleans, and base-10 integers.
+// - Does not support JSON null or floating-point numbers.
 class JsonReader {
 public:
+    // Callback invoked per object entry (key, reader, error_message); must consume the value.
     using ObjectPropertyParser = std::function<bool(const std::string&, JsonReader*, std::string*)>;
+    // Callback invoked per array element (reader, error_message); must consume the element.
     using ArrayValueParser = std::function<bool(JsonReader*, std::string*)>;
 
+    // Binds the reader to input starting at byte offset 0; input must outlive this reader.
     explicit JsonReader(const std::string& input);
     // The reader keeps a reference to its input, so a temporary would dangle before the first
     // parse call; refuse it at compile time.
     explicit JsonReader(std::string&&) = delete;
 
+    // Parses one top-level JSON object and fails if non-whitespace characters follow it.
     bool parse_root_object(const ObjectPropertyParser& property_parser, std::string* error_message);
+    // Skips leading whitespace and parses a '{ ... }' object via property_parser.
     bool parse_object(const ObjectPropertyParser& property_parser, std::string* error_message);
+    // Parses a '[ ... ]' array starting at the current cursor via value_parser.
     bool parse_array(const ArrayValueParser& value_parser, std::string* error_message);
+    // Parses a quoted JSON string at the current cursor into *value (fails if value is null).
     bool parse_string(std::string* value, std::string* error_message);
+    // Parses literal 'true' or 'false' at the current cursor into *value (fails if value is null).
     bool parse_bool(bool* value, std::string* error_message);
+    // Parses a base-10 signed integer fitting in int into *value (fails if value is null).
     bool parse_integer(int* value, std::string* error_message);
+    // Parses a base-10 signed integer fitting in long into *value (fails if value is null).
     bool parse_long(long* value, std::string* error_message);
+    // Clears *values and parses a JSON array of strings into it (fails if values is null).
     bool parse_string_array(std::vector<std::string>* values, std::string* error_message);
+    // Skips whitespace and discards one supported JSON value; fails on null, unknown tokens, or
+    // EOF (numbers parse as integers only, leaving any fractional/exponent suffix unconsumed).
     bool skip_value(std::string* error_message);
 
 private:
@@ -41,24 +60,29 @@ private:
     void skip_whitespace();
     bool is_at_end() const;
 
+    // Immutable view of the JSON text being parsed; caller-owned and must outlive this reader.
     const std::string& m_input;
+    // Byte offset into m_input of the next unconsumed character.
     size_t m_position = 0;
 };
 
-// Optimized drop-in equivalent of JsonReader used by the v2 character deserializers: identical
-// public surface and observable behavior, but lower-allocation internals (from_chars integer parse,
-// move-out / no-escape-fast-path strings, branchless whitespace/digit tests, strlen-free literal
-// match). Kept as a separate non-virtual class so JsonReader stays an untouched measurement baseline.
+// Lower-allocation drop-in equivalent of JsonReader used by the v2 character deserializers.
+// Keeps the same public contract as JsonReader while staying a separate non-virtual class so
+// JsonReader remains an untouched benchmark baseline.
 class JsonReaderV2 {
 public:
+    // Same contract as JsonReader::ObjectPropertyParser.
     using ObjectPropertyParser = std::function<bool(const std::string&, JsonReaderV2*, std::string*)>;
+    // Same contract as JsonReader::ArrayValueParser.
     using ArrayValueParser = std::function<bool(JsonReaderV2*, std::string*)>;
 
+    // Same contract as JsonReader::JsonReader.
     explicit JsonReaderV2(const std::string& input);
     // The reader keeps a reference to its input, so a temporary would dangle before the first
     // parse call; refuse it at compile time.
     explicit JsonReaderV2(std::string&&) = delete;
 
+    // Same contracts as the corresponding JsonReader methods.
     bool parse_root_object(const ObjectPropertyParser& property_parser, std::string* error_message);
     bool parse_object(const ObjectPropertyParser& property_parser, std::string* error_message);
     bool parse_array(const ArrayValueParser& value_parser, std::string* error_message);
@@ -76,7 +100,7 @@ private:
     void skip_whitespace();
     bool is_at_end() const;
 
-    // Immutable view of the JSON text being parsed; owned by the caller and must outlive this reader.
+    // Immutable view of the JSON text being parsed; caller-owned and must outlive this reader.
     const std::string& m_input;
     // Cursor into m_input of the next unconsumed character; advanced by every consume/parse step.
     size_t m_position = 0;

@@ -297,11 +297,8 @@ TEST(AccountPpcStorage, PreferencesKeyIsNotTheFinalField)
         << "password_reset_attempt_count must stay the last, comma-less field.";
 }
 
-// A rolled-back binary must still boot when an account.json was written by a later build that
-// added a PRF flag or colour slot this binary doesn't know about (db.cpp aborts the whole boot
-// on any account that fails to parse). An unrecognised name inside "preferences" must be
-// skipped, not fatal -- unlike the "unknown name is fatal" behaviour for character files, which
-// is untouched (see CharacterJson.RejectsUnknownPreferenceFlagNameByDefault below).
+// Account preferences skip unrecognized flag and color names so an older binary can still boot
+// an account.json written by a newer build (character files still reject unknown names).
 TEST(AccountPpcStorage, PreferencesBlockSkipsUnknownFlagAndColorNamesInsteadOfFailingToParse)
 {
     account::AccountData account = make_minimal_account();
@@ -616,11 +613,8 @@ TEST(AccountPpcLogin, IsSafeWithNoAccountName)
     EXPECT_TRUE(PRF_FLAGGED(subject.character, PRF_BRIEF));
 }
 
-// A brand-new (level 0) character reaches the apply/seed call before do_start runs, so it is
-// still at default colours/flags. On an account that already has other linked characters, a
-// player might create a new character before returning to an established one -- seeding from
-// that new character's untouched defaults would clobber the account's real scheme the next time
-// it saves. Must not seed, and therefore must not write the account, in that situation.
+// A level-0 character enters apply/seed before do_start with default flags and colors, so it
+// must not seed an account that already has other linked characters.
 TEST(AccountPpcLogin, DoesNotSeedFromABrandNewCharacterWhenTheAccountHasOtherLinkedCharacters)
 {
     TemporaryDirectory root;
@@ -791,13 +785,8 @@ TEST(AccountPpcColorSlots, AnsiOverwriteAfterTruecolorRoundTripsCleanly)
            "compare unequal to its own serialized-and-reloaded form.";
 }
 
-// THE SELF-ROUND-TRIP PROPERTY, generalised from the single-slot regression test above.
-// A character's in-memory PPC must be byte-identical to the same PPC serialized into an account
-// and parsed back. Where it is not, ppc_equal reports a difference that never goes away, and
-// every single save writes the account file and flushes the account cache -- silently, with no
-// other test failing. The stale-RGB bug was exactly this, so this test drives a mixed scheme
-// across all sixteen slots, through the functions the `color` command actually calls, and
-// asserts the property for the whole thing rather than for one transition.
+// Drives all 16 color slots through the `color` command setters and verifies that in-memory PPC
+// stays equal under ppc_equal after JSON serialization and reload (preventing redundant saves).
 TEST(AccountPpcColorSlots, EveryReachableSlotStateRoundTripsCleanly)
 {
     PpcTestCharacter subject;
@@ -930,11 +919,10 @@ TEST(AccountPpcSave, PreservesUnrelatedAccountFields)
     EXPECT_EQ(reloaded.characters[0], "someone");
 }
 
-// THE regression test for the live bug found on a booted server: logging into any character
-// silently reverted the account's shared PPC to that character's last-saved values, because the
-// enter-game path called save_char (which stores the PPC) before it applied the account's PPC.
-// This is that shape reduced to its essentials -- a store with no apply anywhere before it --
-// and it fails against the pre-fix code, which happily overwrites the account here.
+// Storing PPC before any account apply (ppc_account_loaded == false) must leave account.json
+// untouched so a character loaded from its own player file cannot overwrite shared preferences.
+// Pins the live bug where enter-game called save_char before applying the account PPC, so every
+// login reverted the account to that character's saved values.
 TEST(AccountPpcInvariant, StoringBeforeAnyApplyLeavesTheAccountUntouched)
 {
     TemporaryDirectory root;
@@ -949,9 +937,7 @@ TEST(AccountPpcInvariant, StoringBeforeAnyApplyLeavesTheAccountUntouched)
     std::string bytes_before;
     ASSERT_TRUE(account::read_text_file(account_path, &bytes_before, nullptr));
 
-    // A character freshly loaded from its own player file: level 10 so no seeding guard is in
-    // play, and a PPC that genuinely differs from the account's, exactly like the live repro
-    // where one character had brief/compact/red narrate and the other did not.
+    // Freshly loaded level-10 character (past the level-0 seeding guard) with differing PPC.
     PpcTestCharacter subject;
     GET_LEVEL(subject.character) = 10;
     PRF_FLAGS(subject.character) = PRF_SPAM | PRF_NOTELL;
@@ -1251,11 +1237,8 @@ void attach_descriptor(descriptor_data* descriptor, PpcTestCharacter* holder,
     holder->character->desc = descriptor;
 }
 
-// The login-vs-propagation race: a player changes `brief` on character A, then logs in
-// character B before A's next autosave. B applies the account file, which is still a whole
-// autosave interval behind, and B's own autosave then writes that superseded value back --
-// leaving A and B disagreeing. A CON_PLYNG sibling holds the newer value in memory, so the
-// apply prefers it over the file.
+// When a CON_PLYNG sibling holds newer in-memory PPC changes that have not been autosaved yet,
+// applying PPC to a newly logging-in character prefers the playing sibling over account.json.
 TEST(AccountPpcLiveSibling, PrefersAPlayingSiblingOverTheAccountFilesCopy)
 {
     PpcTestCharacter subject;
@@ -1407,13 +1390,8 @@ TEST(AccountPpcLiveSibling, IsSafeWithoutADescriptorOrAnAccountName)
     EXPECT_TRUE(PRF_FLAGGED(subject.character, PRF_COMPACT));
 }
 
-// The laundering path, start to finish, entirely inside the migration window after deploy.
-// An established account has no stored preferences yet. The player creates an alt: the level-0
-// seeding guard rightly refuses to seed the account from its blank defaults, so the alt keeps
-// them and stays unreconciled. Then the player enters their tuned main on a second connection.
-// The main seeds the account from its own scheme -- and then the sibling walk hands it the
-// alt's blanks, which its next save writes into the account as well. Two stores destroyed in
-// one login, by a character that was never allowed to write anything.
+// An unreconciled level-0 alt (refused seeding, ppc_account_loaded == false) must not overwrite
+// a reconciled character's seeded PPC via sibling lookup or live propagation.
 TEST(AccountPpcInvariant, AnUnreconciledSiblingCannotLaunderItsBlanksOntoAReconciledCharacter)
 {
     TemporaryDirectory root;
@@ -1444,9 +1422,8 @@ TEST(AccountPpcInvariant, AnUnreconciledSiblingCannotLaunderItsBlanksOntoAReconc
     set_colornum(established.character, COLOR_SAY, CBMAG);
 
     ppc_apply_account_to_character_in(root.path(), account.account_name.c_str(), established.character);
-    // The apply now does this itself; called again because at the time this test was written
-    // the two steps lived in ppc_apply_account_to_character, and the guard has to hold for a
-    // caller that reaches for the sibling on its own.
+    // Called directly as well: the guard must hold for any caller that reaches for the sibling
+    // on its own, not only via apply.
     ppc_prefer_playing_sibling(established.character);
 
     ASSERT_TRUE(established.character->ppc_account_loaded);
@@ -1475,11 +1452,8 @@ TEST(AccountPpcInvariant, AnUnreconciledSiblingCannotLaunderItsBlanksOntoAReconc
     EXPECT_FALSE(PRF_FLAGGED(established.character, PRF_COMPACT));
 }
 
-// The design promise is that a broken or unreadable account file never blanks a player's
-// colours. The sibling preference is part of the apply, so it has to keep that promise too: if
-// the account could not be read, the character keeps what its own file gave it and reaches for
-// nothing. Drives ppc_apply_account_to_character (the "." form used by the login states) from
-// inside an empty scratch directory, so the account read genuinely fails.
+// When account.json cannot be read, ppc_apply_account_to_character must leave the character's
+// own settings intact and not adopt a playing sibling's PPC.
 TEST(AccountPpcLogin, AFailedApplyDoesNotAdoptAPlayingSibling)
 {
     TemporaryDirectory root;
@@ -1516,12 +1490,8 @@ TEST(AccountPpcLogin, AFailedApplyDoesNotAdoptAPlayingSibling)
     EXPECT_EQ(subject.character->profs->colors[COLOR_SAY], CRED);
 }
 
-// An immortal who has SWITCHed is holding a mob: ch is the mob, ch->desc is still their own
-// socket with their account name on it. read_mobile copies the prototype wholesale, so the
-// mob's char_prof_data is the prototype's -- shared by every instance of that mob and full of
-// zeroes. Typing `sort` or `colour` in that body must not push those zeroes at the account's
-// real characters. Marked as reconciled deliberately, so this tests the NPC guard rather than
-// falling through to the reconciliation one.
+// An immortal switched into a mob shares the mob prototype's zeroed char_prof_data while keeping
+// their account descriptor. Marked reconciled here so the NPC guard itself is exercised.
 TEST(AccountPpcPropagate, ASwitchedImmortalsMobIsNeverAPropagationSource)
 {
     PpcTestCharacter switched_mob;

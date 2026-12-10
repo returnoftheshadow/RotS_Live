@@ -129,6 +129,9 @@ bool mob_helper_assist(char_data* ch)
     return false;
 }
 
+// Runs the periodic mobile AI tick: gives each character in character_list a 1-in-4 chance to
+// take an autonomous turn (one_mobile_activity for NPCs, stored specproc for PCs) and reaps
+// finished mob walkers.
 void mobile_activity(void)
 {
     struct char_data *ch, *next_ch;
@@ -166,6 +169,9 @@ void mobile_activity(void)
     walker_remove_finished();
 }
 
+// Executes one autonomous turn for NPC ch: interrupt decay, default position enforcement,
+// specproc/mudlle dispatch, helper/bodyguard/assistant/guardian actions, target switching,
+// scavenging, wandering, race/flag aggression, and memory-based hunting.
 void one_mobile_activity(char_data* ch)
 {
     int door, found, max, tmp, is_passive;
@@ -518,6 +524,7 @@ void one_mobile_activity(char_data* ch)
                     wtl.targ1.ptr.ch = vict;
                     wtl.targ1.ch_num = vict->abs_number;
                     wtl.cmd = CMD_HIT;
+                    // buf is stale here; harmless, since do_hit takes the target from wtl.targ1.
                     do_hit(ch, buf, &wtl, 0, 0);
                     if (mob_watch.freed()) {
                         return;
@@ -591,6 +598,8 @@ int memory_rec_counter = 0;
 struct memory_rec* memory_rec_pool = 0;
 struct memory_rec* memory_rec_active = 0;
 
+// Allocates (or reuses from memory_rec_pool) a memory_rec node and links it into
+// memory_rec_active.
 struct memory_rec*
 get_from_memory_rec_pool()
 {
@@ -609,6 +618,9 @@ get_from_memory_rec_pool()
     return afnew;
 }
 
+// Unlinks oldaf from memory_rec_active and returns it to memory_rec_pool.
+// Bug: dereferences tmpaf->next in the loop condition without checking tmpaf != nullptr when
+// memory_rec_active is null.
 void put_to_memory_rec_pool(struct memory_rec* oldaf)
 {
     struct memory_rec* tmpaf;
@@ -694,6 +706,9 @@ void clear_memory(struct char_data* ch)
     ch->specials.memory = NULL;
 }
 
+// Rebinds active mob memory entries matching victim's idnum to the current character pointer and
+// abs_number (called from enter_game when a player logs in). Returns the number of entries
+// updated.
 int update_memory_list(struct char_data* victim)
 {
     struct memory_rec* tmprec;
@@ -716,6 +731,7 @@ ACMD(do_sit);
 ACMD(do_stand);
 ACMD(do_wake);
 
+// Moves an idle, non-fighting, conscious NPC toward new_pos (waking it first if needed).
 void enforce_position(struct char_data* ch, int new_pos)
 {
 

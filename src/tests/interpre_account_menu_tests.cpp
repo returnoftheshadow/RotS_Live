@@ -673,9 +673,7 @@ TEST(InterpreAccountMenu, AccountMenuChoiceOneHonoursThePersistedRosterSort)
     std::string error_message;
     ASSERT_TRUE(account::create_account(".", "acct", "player@example.com", "ValidPass1", 1700010200, &stored_account, &error_message)) << error_message;
     ASSERT_TRUE(account::admin_verify_email(".", "acct", "test", 1700010201, &stored_account, &error_message)) << error_message;
-    // Inserted in the opposite order of level, so a level-sorted render can only match by actually
-    // honouring the stored sort -- not by an accident of insertion order (Finding 2: option 1
-    // hardcoded RosterSort::Account regardless of what was persisted).
+    // Insert opposite to level order so level-sorted output proves the stored sort is honored.
     stored_account.characters = { "legolas", "aragorn" };
     stored_account.roster_sort = "level";
     stored_account.updated_at = 1700010201;
@@ -1040,9 +1038,8 @@ TEST(InterpreAccountMenu, RosterSortReturningToTheStoredValueDoesNotWriteOnLeavi
     descriptor.roster_filter = static_cast<int>(account::RosterFilter::None);
     descriptor.roster_sort_dirty = false;
 
-    // Press away from, then back to, the stored sort. Each keypress differs from the session's
-    // immediately-prior sort, so both mark the session dirty (the keypress handler only compares
-    // against the session's own last sort) -- but the account on disk never actually changes.
+    // Toggle away from and back to the stored sort: both keys differ from the prior session sort
+    // and mark it dirty, but leaving on the stored sort must not rewrite account.json.
     char away_choice[] = "a";
     nanny(&descriptor, away_choice);
     ASSERT_TRUE(descriptor.roster_sort_dirty);
@@ -1116,9 +1113,7 @@ TEST(InterpreAccountMenu, RosterSortAndFilterKeysMapToTheClaimedEnumerators)
         account::RosterSort expected_sort;
         account::RosterFilter expected_filter;
     };
-    // Tasks 3/4 already prove RosterSort::Race and RosterFilter::Ranger etc. order/filter
-    // correctly; this only proves each KEY maps to the enumerator it claims to (a transposed
-    // label, e.g. 'c' wired to Side instead of Race, would ship undetected otherwise).
+    // Verifies each sort/filter key maps to its intended enumerator (catching transposed bindings).
     const KeyExpectation expectations[] = {
         { 'a', true, account::RosterSort::Name, account::RosterFilter::None },
         { 'l', true, account::RosterSort::Level, account::RosterFilter::None },
@@ -1179,8 +1174,7 @@ TEST(InterpreAccountMenu, RosterSortPersistsOnSuccessfulCharacterSelection)
     nanny(&descriptor, sort_choice);
     ASSERT_TRUE(descriptor.roster_sort_dirty);
 
-    // Selecting a character is how a player normally leaves the roster -- this is the path
-    // Finding 1 says was silently dropping the sort (only "0" persisted it before the fix).
+    // Selecting a character must also persist the dirty roster sort (not only returning via "0").
     char select_choice[] = "1";
     nanny(&descriptor, select_choice);
 
@@ -4735,11 +4729,9 @@ TEST(InterpreAccountMenu, IntroduceCharForAccountBackedCharactersAvoidsLegacyFil
 
 TEST(InterpreAccountMenu, IntroduceCharForAccountBackedCharacterDoesNotInheritLeftoverLegacyObjectFiles)
 {
-    // A legacy plrobjs/<name>.obj can outlive its character -- the live server has hundreds with no
-    // character at all. The first login reads that file BEFORE the account-native one (Crash_load),
-    // and a brand-new character goes straight from creation into the game without passing through
-    // selection, which is what clears these files for an existing character. So a new character
-    // given that name used to walk in carrying the old one's equipment and aliases.
+    // Brand-new account characters enter the game directly without passing through character
+    // selection, so creation must clear any leftover legacy plrobjs/<name>.obj to avoid
+    // inheriting an old character's items and aliases.
     TemporaryDirectory temp_directory;
     ScopedWorkingDirectory working_directory(temp_directory.path());
     ScopedPlayerTableReset player_table_reset;
@@ -5789,11 +5781,8 @@ TEST(InterpreAccountMenu, ForgotPasswordCompletionReVerifiesTheCodeRatherThanTru
     close(descriptor.descriptor);
 }
 
-// The product decision is deliberate: a completed reset must not disconnect a session already
-// playing on the account, even though that is the account-theft scenario the feature exists for
-// -- a forced link-drop can get a character killed and their gear lost. Verify the survival, not
-// just the absence of a crash: an active playing session stays connected and attached through a
-// completed reset on a different descriptor.
+// Completing a password reset intentionally leaves an already-playing session connected so a
+// forced link-drop cannot kill the character or lose gear.
 TEST(InterpreAccountMenu, ForgotPasswordCompletionLeavesAnActivePlayingSessionConnected)
 {
     TemporaryDirectory temp_directory;

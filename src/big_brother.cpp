@@ -175,6 +175,7 @@ bool big_brother::on_loot_item(const char_data* looter, obj_data* corpse, const 
 
             const char* char_name = get_char_name(corpse_data.player_id);
             if (char_name != NULL) {
+                // Bug: unbounded sprintf into 128-byte buffer with char_name.
                 char local_buf[128];
                 sprintf(local_buf, "Big Brother:  %s no longer has looting protection.  Corpse is empty or player looted.", char_name);
                 mudlog(local_buf, NRM, LEVEL_GRGOD, TRUE);
@@ -202,12 +203,13 @@ bool big_brother::on_loot_item(const char_data* looter, obj_data* corpse, const 
 void big_brother::log_item_looted(const char_data* looter, corpse_map::iterator& corpse_iter, const obj_data* item) const
 {
 #if USE_BIG_BROTHER
-    // This is the last item from the corpse.  Stop tracking the corpse.
     const player_corpse_data& corpse_data = corpse_iter->second;
     if (!corpse_data.is_npc) {
         const char* looter_name = utils::get_name(*looter);
 
         int looter_id = looter->abs_number;
+        // Bug: sprintf calls below write unbounded names and item->short_description
+        // into 128-byte stack buffers.
         if (looter_id == corpse_data.player_id) {
             char local_buf[128];
             sprintf(local_buf, "Big Brother:  %s looted item %s from their own corpse.", looter_name, item->short_description);
@@ -220,9 +222,7 @@ void big_brother::log_item_looted(const char_data* looter, corpse_map::iterator&
                 mudlog(local_buf, NRM, LEVEL_GRGOD, TRUE);
             }
 
-            // Alert the player that an item was been looted from their body.
-            // If they are on the same side of the war - let them know who
-            // took it.
+            // Notify the owner; name the looter only when on the same side of the race war.
             char to_player_buf[128];
             if (is_same_side_race_war(looter->player.race, corpse_data.player_race)) {
                 sprintf(to_player_buf, "Big Brother Alert: %s looted the item '%s' from your corpse.\r\n", looter_name, item->short_description);
@@ -251,12 +251,12 @@ bool big_brother::is_corpse_protected(const char_data* looter, obj_data* corpse)
     if (corpse_iter == m_corpse_map.end())
         return false;
 
-    // If the person that killed the corpse is a player, protect the corpse from
-    // being moved by players.
+    // Corpses from PK kills cannot be moved by players.
     if (corpse_iter->second.is_killer_pc)
         return true;
 
-    // You can never move the corpse of someone on a different side of the race war.
+    // Opposing sides of the race war cannot move each other's corpses.
+    // Bug: dereferences looter without checking for null.
     return !is_same_side_race_war(corpse_iter->second.player_race, looter->player.race);
 #else
     return false;
@@ -372,6 +372,7 @@ bool big_brother::is_target_afk(const char_data* victim) const
 bool big_brother::is_target_looting(const char_data* victim) const
 {
 #if USE_BIG_BROTHER
+    // Bug: dereferences victim without checking for null.
     return m_looting_characters.find(victim->abs_number) != m_looting_characters.end();
 #else
     return false;
@@ -422,6 +423,8 @@ bool big_brother::is_same_side_race_war(int attacker_race, int victim_race) cons
         }
     }
 
+    // Note: only race 10 (an unused slot) or a negative race gets here; it counts as the same
+    // side as everyone.
     return true;
 }
 
@@ -541,6 +544,10 @@ void big_brother::on_character_disconnected(const char_data* character)
         m_last_engaged_pk_time.erase(char_map_iter);
     }
 
+    // Bugs:
+    // - Breaks after erasing the first matching corpse, leaving any other corpses of the
+    //   same player in m_corpse_map.
+    // - Uses unbounded sprintf into local_buf[80] with character->player.name.
     typedef corpse_map::iterator corpse_iter;
     for (corpse_iter iter = m_corpse_map.begin(); iter != m_corpse_map.end(); ++iter) {
         if (!iter->second.is_npc && iter->second.player_id == character->abs_number) {

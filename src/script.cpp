@@ -1,20 +1,9 @@
-/**********************************************************
- * File: script.cc                                         *
- *                                                         *
- *                 Return of the Shadow                    *
- *                   script functions                      *
- *                                                         *
- *                       script.cc                         *
- *                                                         *
- * NB                                                      *
- * scripts return 1 if program should continue as normal,  *
- * and 0 if not (eg on_die 0 == do not kill char)          *
- *                                                         *
- * Characters who are on the waiting list cannot run       *
- *   scripts                                               *
- **********************************************************/
-
-// returns 1 if program should continue as normal, 0 if not (eg on_die 0 == do not kill char)
+// Script execution engine and event trigger dispatch (Return of the Shadow).
+// Trigger functions return 1 to let the event go ahead, or 0 when the script ends with
+// RETURN_FALSE (e.g. ON_DIE returning 0 prevents death) or is refused with EVENT_STOPS; ABORT
+// still returns 1. Most character triggers skip a character with AFF_WAITING (ON_DAMAGE checks
+// the attacker).
+// History: history/script.md#script-file-header-notes
 
 #include "platdef.h"
 #include <algorithm>
@@ -96,6 +85,7 @@ enum script_ref_kind { SREF_MOB,
     SREF_ROOM };
 static const char* sref_name[] = { "mobile", "object", "room" };
 
+// Returns a short display name for vnum/range-checked script commands, or "?" if unknown.
 static const char* script_cmd_name(int command)
 {
     switch (command) {
@@ -129,6 +119,8 @@ static const char* script_cmd_name(int command)
     return "?";
 }
 
+// Logs a missing mobile/object/room vnum reference in script_index to mudlog and optionally to
+// the builder `to` (avoiding duplicates if mudlog already reaches them).
 static void report_script_vnum(int script_index, const script_data* cmd, int kind, int vnum,
     const char_data* to)
 {
@@ -330,6 +322,7 @@ bool report_script_negative_room(void)
     return true;
 }
 
+// Runs check_script_vnums() across every script loaded in script_table.
 void check_script_table(void)
 {
     int i;
@@ -590,6 +583,8 @@ void release_char_script_state(char_data* character)
     release_script_state(character->specials.script_info);
 }
 
+// Returns the address of a writable string slot (str1-str3 or ob1-ob3 short_description) in info,
+// or nullptr (logging to mudlog on an unsupported parameter code).
 char**
 get_text_param_writable(int param, struct info_script* info)
 {
@@ -658,8 +653,8 @@ void script_format_text(char* out, size_t outsz, const char* text, const char* a
     out[o] = 0;
 }
 
-// Returns a pointer to a text field/parameter
-
+// Resolves a readable string parameter (str1-3, ch1-3.name, ob1-3.name, rm1-3.name) from info,
+// returning nullptr if unset or unrecognized.
 char* get_text_param(int param, const info_script* info)
 {
     switch (param) {
@@ -813,25 +808,9 @@ void set_int_value(struct info_script* info, int param, int val)
 
         *x = val;
 
-        /* Keep GET_POS() consistent with the new hit value instead of
-         * leaving a character "alive" per position but lethally
-         * wounded per hit (see update_pos(), fight.cpp). Only resync
-         * when the write pushes hit non-positive, or when the
-         * character was already sitting at DEAD/INCAP/STUNNED from an
-         * earlier script write and needs releasing now that they've
-         * been healed - not on every positive write, since update_pos()
-         * forces STANDING/FIGHTING whenever hit > 0, which would
-         * wrongly yank a resting/sitting/sleeping character to their
-         * feet just because a script topped up their hit (e.g. a heal
-         * effect). Without the second condition, a character healed
-         * back to positive from a prior scripted DEAD/INCAP/STUNNED
-         * would stay stuck at that stale position - and since the
-         * command dispatcher requires position above it for nearly
-         * everything, that's a soft-lock until the next point_update()
-         * sweep happens to notice and release them. POSITION_SHAPING is
-         * deliberately excluded here - it's the OLC "shape" editor
-         * state (interpre.cpp), unrelated to dying, and shouldn't be
-         * disturbed by a positive hit write. */
+        // Resync position only when hit drops to <= 0 or when healing a character stuck in
+        // DEAD/INCAP/STUNNED; skip positive writes on healthy targets so resting/sleeping
+        // characters are not forced standing, and leave POSITION_SHAPING untouched.
         if (affected_ch) {
             bool already_dying = GET_POS(affected_ch) == POSITION_DEAD || GET_POS(affected_ch) == POSITION_INCAP || GET_POS(affected_ch) == POSITION_STUNNED;
             if (val <= 0 || already_dying)
@@ -844,6 +823,7 @@ void set_int_value(struct info_script* info, int param, int val)
             get_param_text(param));
 }
 
+// Logs an unrecognized integer opcode in the currently executing script.
 void op_error(const struct info_script* info, int command)
 {
     vmudlog(BRF, "Unrecognized binary integer operation %d in script #%d",
@@ -882,6 +862,8 @@ int int_binary_op(const struct info_script* info, int command, const int* a, con
     return 0;
 }
 
+// Evaluates a unary integer script opcode (currently SCRIPT_SET_INT_VALUE); logs and returns 0
+// otherwise.
 int int_unary_op(const struct info_script* info, int command, const int* a)
 {
     switch (command) {
@@ -894,6 +876,8 @@ int int_unary_op(const struct info_script* info, int command, const int* a)
     return 0;
 }
 
+// Evaluates a 0-ary integer script opcode (SCRIPT_SET_INT_WAR_STATUS: 1 good leads, -1 evil
+// leads, 0 tied); logs and returns 0 otherwise.
 int int_0ary_op(const struct info_script* info, int command)
 {
     switch (command) {
@@ -911,8 +895,8 @@ int int_0ary_op(const struct info_script* info, int command)
     return 0;
 }
 
-// Returns a pointer to an integer field/parameter
-
+// Resolves an integer script parameter (chN stats/rank, int1-3, obN.vnum) to a pointer, or
+// nullptr if unset/invalid. Rank queries return a pointer to a function-local static int.
 int* get_int_param(int param, info_script* info)
 {
     /* XXX: Dummy so that we can return something.  VERY thread unsafe */
@@ -1044,6 +1028,7 @@ int* get_int_param(int param, info_script* info)
     return NULL;
 }
 
+// Stores obj into info->ob[0..2] according to param (SCRIPT_PARAM_OB1..OB3).
 void assign_obj_param(int param, info_script* info, obj_data* obj)
 {
     switch (param) {
@@ -1058,6 +1043,7 @@ void assign_obj_param(int param, info_script* info, obj_data* obj)
     }
 }
 
+// Stores ch into info->ch[0..2] according to param (SCRIPT_PARAM_CH1..CH3).
 void assign_char_param(int param, info_script* info, char_data* ch)
 {
     switch (param) {
@@ -1073,6 +1059,7 @@ void assign_char_param(int param, info_script* info, char_data* ch)
     }
 }
 
+// Returns info->ch[0..2] for SCRIPT_PARAM_CH1..CH3, or nullptr otherwise.
 char_data* get_char_param(int param, const info_script* info)
 {
     switch (param) {
@@ -1087,6 +1074,9 @@ char_data* get_char_param(int param, const info_script* info)
     }
 }
 
+// Resolves a room parameter (rm1-3 or ch1-3.room) from info, or nullptr if unset/invalid.
+// Bug: SCRIPT_PARAM_CH1..CH3_ROOM index world[info->ch[N]->in_room] without checking
+// in_room >= 0; world[NOWHERE] logs and falls back to room 0.
 room_data* get_room_param(int param, const info_script* info)
 {
     switch (param) {
@@ -1117,6 +1107,7 @@ room_data* get_room_param(int param, const info_script* info)
     }
 }
 
+// Returns info->ob[0..2] for SCRIPT_PARAM_OB1..OB3, or nullptr otherwise.
 obj_data* get_obj_param(int param, const info_script* info)
 {
     switch (param) {
@@ -1135,8 +1126,9 @@ obj_data* get_obj_param(int param, const info_script* info)
     return NULL;
 }
 
-// Checks if a character/object/room has a script of script_type returns a pointer to the command if so, 0 if not
-
+// Finds the trigger node `script_type` inside script vnum `script_no`.
+// Sets *return_index to the script_table index (or 0 if not found) and returns the trigger node
+// or nullptr.
 script_data* char_has_script(int* return_index, const int script_no, const int script_type)
 {
     script_data* tmpscript = 0;
@@ -1158,9 +1150,7 @@ script_data* char_has_script(int* return_index, const int script_no, const int s
     return tmpscript;
 }
 
-// Central trigger function - all triggers call here first
-// returns 1 if program should continue as normal, 0 if not (eg on_die 0 == do not kill char)
-
+// Top-level dispatcher for non-object-own triggers (see script.h for contract and refusal rules).
 int call_trigger(int trigger_type, void* subject, void* subject2, void* subject3)
 {
     int return_value = 1;
@@ -1343,6 +1333,8 @@ static int trigger_room_contents(room_data& room, char_data* entering,
     return 1;
 }
 
+// Dispatches ON_BEFORE_ENTER (room people) or ON_ENTER (room, people, contents) for ch entering
+// room, stopping as soon as any trigger returns 0.
 int trigger_room_event(int trigger_type, room_data* room, char_data* ch)
 {
     int return_value = 1;
@@ -2145,6 +2137,9 @@ static int run_script(struct info_script* info, struct script_data* position,
                     txt2 = str_dup(txt1);
                     for (txt3 = txt2; *txt3; txt3++)
                         *txt3 = ascii::to_upper(*txt3);
+                    // Bug: calls strstr(txt2, nullptr) when the row has no text. The match is
+                    // case-blind only if the builder typed curr->text in capitals, as the editor
+                    // asks.
                     if (strstr(txt2, curr->text)) {
                         RELEASE(txt2);
                         txt2 = 0;
@@ -2171,6 +2166,7 @@ static int run_script(struct info_script* info, struct script_data* position,
             if (curr->param[0]) {
                 txt1 = get_text_param(curr->param[0], info);
                 if (txt1) {
+                    // Bug: reads curr->text without checking curr->text != nullptr.
                     if (ascii::equals_ignoring_case(txt1, curr->text)) {
                         curr = curr->next;
                     } else {
@@ -2213,6 +2209,9 @@ static int run_script(struct info_script* info, struct script_data* position,
                 int rnum = real_object(curr->param[0]);
                 if (rnum < 0)
                     report_script_vnum(info->index, curr, SREF_OBJ, curr->param[0], 0);
+                // Bug (cosmetic): still calls read_object(rnum, REAL) when rnum < 0; read_object
+                // refuses it but logs a second SYSERR after the vnum report. LOAD_MOB skips the
+                // call.
                 tmpobj = read_object(rnum, REAL);
                 if (tmpobj)
                     assign_obj_param(curr->param[1], info, tmpobj);
@@ -2444,6 +2443,8 @@ static int run_script(struct info_script* info, struct script_data* position,
             if (curr->param[0] && curr->param[1]) {
                 tmpch = get_char_param(curr->param[1], info);
                 tmprm = get_room_param(curr->param[0], info);
+                // Bug: tests (tmpint > -1) without setting tmpint in this case, reading an
+                // uninitialized or stale value.
                 if ((tmpch) && (tmpint > -1)) {
                     /* Crash guard only: a missing room was a null pointer.
                      * The tmpint test above is left exactly as it was. */
@@ -2504,8 +2505,7 @@ void continue_char_script(char_data* ch)
     run_script(&info, info.next_command);
 }
 
-//  A character can prevent another entering the room by returning FALSE
-
+// Runs ch's ON_BEFORE_ENTER script (ch1=ch, ch2=vict, rm1=room); returning 0 blocks entry.
 int trigger_before_char_enter(char_data* ch, char_data* vict, room_data* room)
 {
     int index;
@@ -2529,6 +2529,7 @@ int trigger_before_char_enter(char_data* ch, char_data* vict, room_data* room)
     return return_value;
 }
 
+// Runs vict's ON_DAMAGE script (ch1=vict, ch2=ch); returning 0 cancels the damage.
 int trigger_char_damage(char_data* vict, char_data* ch)
 {
     int index;
@@ -2550,6 +2551,7 @@ int trigger_char_damage(char_data* vict, char_data* ch)
     return return_value;
 }
 
+// Runs ch's ON_DIE script (ch1=ch); returning 0 prevents death.
 int trigger_char_die(char_data* ch)
 {
     int index;
@@ -2569,8 +2571,7 @@ int trigger_char_die(char_data* ch)
     return return_value;
 }
 
-// A walker mob has completed its route (path: at its end; loop: one lap done)
-
+// Runs ch's ON_PATH_END script (ch1=ch) when a walker mob finishes its path or loop.
 int trigger_char_path_end(char_data* ch)
 {
     int index;
@@ -2589,8 +2590,7 @@ int trigger_char_path_end(char_data* ch)
     return return_value;
 }
 
-// A character's reaction to another character's entry
-
+// Runs ch's ON_ENTER script (ch1=ch, ch2=vict, rm1=room) after vict enters room.
 int trigger_char_enter(char_data* ch, char_data* vict, room_data* room)
 {
     int index;
@@ -2611,6 +2611,7 @@ int trigger_char_enter(char_data* ch, char_data* vict, room_data* room)
     return return_value;
 }
 
+// Runs ch's ON_HEAR_SAY and then ON_HEAR_YELL scripts (ch1=ch, ch2=speaking, str1=text).
 int trigger_char_hear(char_data* ch, char_data* speaking, char* text)
 {
     int index;
@@ -2651,6 +2652,7 @@ int trigger_char_hear(char_data* ch, char_data* speaking, char* text)
     return return_value;
 }
 
+// Runs ch1's ON_RECEIVE script (ch1=receiver, ch2=giver, ob1=object).
 int trigger_char_receive(char_data* ch1, char_data* ch2, obj_data* ob1)
 {
     int index;
@@ -2676,6 +2678,7 @@ int trigger_char_receive(char_data* ch1, char_data* ch2, obj_data* ob1)
 // **************************** Triggers for objects *****************************
 // *******************************************************************************
 
+// Runs obj's ON_DAMAGE script (ch1=vict, ch2=ch, ob1=obj); returning 0 cancels the damage.
 int trigger_object_damage(obj_data* obj, char_data* vict, char_data* ch)
 {
     int index;

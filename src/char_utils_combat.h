@@ -9,8 +9,13 @@ struct weather_data;
 struct room_data;
 
 namespace utils {
+// Returns character's effective dodge value.
 double get_real_dodge(const char_data& character);
+
+// Returns character's effective parry value in room under weather.
 double get_real_parry(const char_data& character, const weather_data& weather, const room_data& room);
+
+// Returns character's effective offensive bonus (OB) in room under weather.
 double get_real_ob(const char_data& character, const weather_data& weather, const room_data& room);
 
 //============================================================================

@@ -129,6 +129,9 @@ int isbanned(char* hostname);
 
 namespace {
 
+// Parses a TCP port (> 1024) from text into *port.
+// Bug: checks only isdigit(*text) and parsed_port <= 1024, so trailing non-digits are
+// accepted and values exceeding sh_int overflow on cast.
 bool parse_port_value(const char* text, sh_int* port, std::string* error_message)
 {
     if (text == nullptr || *text == '\0') {
@@ -202,6 +205,8 @@ bool ends_with_newline(const char* buffer, int stored_length)
     return stored_length > 0 && ISNEWL(buffer[stored_length - 1]);
 }
 
+// Resolves peer_address into descriptor->host via reverse DNS (unless nameserver_is_slow),
+// falling back to dotted-quad IPv4.
 void populate_descriptor_host(descriptor_data* descriptor, uint32_t peer_address)
 {
     char resolved_host[MAX_HOSTNAME + 1];
@@ -223,6 +228,8 @@ void populate_descriptor_host(descriptor_data* descriptor, uint32_t peer_address
     *(descriptor->host + 49) = '\0';
 }
 
+// Negotiates telnet/MSDP protocols and sends GREETINGS plus the account email prompt.
+// Returns 1 on success, -1 on fatal output error.
 int send_initial_login_output(descriptor_data* descriptor)
 {
     ProtocolNegotiate(descriptor);
@@ -233,6 +240,7 @@ int send_initial_login_output(descriptor_data* descriptor)
     return 1;
 }
 
+// Returns true (and logs) if descriptor->host has a BAN_ALL site ban.
 bool reject_banned_descriptor_host(descriptor_data* descriptor)
 {
     if (descriptor == nullptr || isbanned(descriptor->host) != BAN_ALL)
@@ -246,6 +254,8 @@ bool reject_banned_descriptor_host(descriptor_data* descriptor)
     return true;
 }
 
+// Reads any remaining bytes of the 4-byte proxy peer IP header, resolves the host,
+// checks bans, and sends initial login output. Returns 1 when ready, 0 on EAGAIN, -1 on error.
 int finish_proxy_header_if_ready(descriptor_data* descriptor)
 {
     if (descriptor == nullptr || !descriptor->waiting_for_proxy_header)
@@ -470,6 +480,8 @@ void replace_aliases(const char_data* ch, char* line);
 
 namespace {
 
+// Returns true for connection states whose input is a secret (password or reset code)
+// that must not be recorded in command history or echoed to snoops.
 bool is_secret_input_state(int connection_state)
 {
     switch (connection_state) {
@@ -519,10 +531,11 @@ void sigsegv_handler(int sig)
  *  main game loop and related stuff				       *
  ********************************************************************* */
 
+// Characters with a mage specialization currently tracked for Expose Elements cleanup.
 // TODO(drelidan):  Move this into a place that makes sense.  We're cooking pasta!
 std::vector<char_data*> specialized_mages;
 
-/* Init sockets, run game, and cleanup sockets */
+// Opens sockets, boots the world, runs game_loop(), and tears down sockets on exit.
 void run_the_game(GameRunSettings settings)
 {
     SocketType s;
@@ -545,6 +558,7 @@ void run_the_game(GameRunSettings settings)
 
     boot_db();
 
+    // Bug: formats sizeof(char_data) (size_t) with %d.
     sprintf(buf, "The char_data size is %d.", sizeof(char_data));
     log(buf);
     log("Entering game loop.");
@@ -567,6 +581,8 @@ void run_the_game(GameRunSettings settings)
     log("Normal termination of game.");
 }
 
+// Resets Expose Elements state for tracked specialized mages whose target left the room
+// or was freed, and drops entries that no longer hold a mage specialization.
 void clean_expose_elements()
 {
     for (char_iter iter = specialized_mages.begin(); iter != specialized_mages.end();) {
@@ -605,9 +621,7 @@ void clean_expose_elements()
     }
 }
 
-/* MORE SPAGHETTI!!! */
-
-/* Implementation from for function defined in utils.h */
+// Registers mage in specialized_mages if not already present (declared in utils.h).
 void track_specialized_mage(char_data* mage)
 {
     if (!mage)
@@ -619,7 +633,7 @@ void track_specialized_mage(char_data* mage)
     }
 }
 
-/* Implementation from for function defined in utils.h */
+// Removes mage from specialized_mages (declared in utils.h).
 void untrack_specialized_mage(const char_data* mage)
 {
     if (!mage)
@@ -668,6 +682,7 @@ char* trim_prompt_blanks(char* prompt)
     return start;
 }
 
+// Returns floor(current / maximum * 100), or 0 when current <= 0 or maximum <= 0.
 static int get_stat_percent(int current, int maximum)
 {
     if (maximum <= 0)
@@ -680,11 +695,13 @@ static int get_stat_percent(int current, int maximum)
     return static_cast<int>(percent);
 }
 
+// Returns character's current health as an integer percentage (0 if <= 0; unclamped > 100).
 int get_health_percent(const char_data* character)
 {
     return get_stat_percent(GET_HIT(character), GET_MAX_HIT(character));
 }
 
+// Appends an MSDP variable name token (MSDP_VAR <name> MSDP_VAL) to out_payload.
 static void append_msdp_table_name(std::string& out_payload, const char* name)
 {
     out_payload += static_cast<char>(MSDP_VAR);
@@ -692,6 +709,7 @@ static void append_msdp_table_name(std::string& out_payload, const char* name)
     out_payload += static_cast<char>(MSDP_VAL);
 }
 
+// Appends an integer MSDP variable key-value pair to out_payload.
 static void append_msdp_table_value(std::string& out_payload, const char* name, int value)
 {
     append_msdp_table_name(out_payload, name);
@@ -779,6 +797,7 @@ std::array<char, MSDP_SERVER_TIME_SIZE> msdp_server_time_value(const std::tm& cl
     return value;
 }
 
+// Refreshes and flushes MSDP variables for all CON_PLYNG player descriptors once per pulse.
 void msdp_update()
 {
     // Reused for every player's GROUP table. MSDPSetTable copies the text, so nothing keeps it, and
@@ -804,17 +823,9 @@ void msdp_update()
             continue;
         }
 
-        /* Only publish game state for a descriptor that is actually in the game.
-           While a descriptor sits at the login / account / character-selection
-           menus, desc->character is a character that has been loaded but not yet
-           entered -- and load_character() (objsave.cpp) deliberately parks the
-           player file's load_room *vnum* in ch->in_room at that stage, because
-           calc_load_room() reads it back as a vnum via real_room(). Without this
-           check we index world[] with that vnum as though it were an rnum and
-           publish a real, valid, completely unrelated room: coherent VNUM+NAME,
-           somewhere the character has never been. Renting returns the player to
-           the menu, so that bogus value was the last one many clients received
-           before disconnecting -- and the one they persisted. */
+        // Only publish MSDP state once the player is in the game. At login/menu states
+        // load_character() parks the load_room vnum in in_room, which would otherwise
+        // index world[] as an rnum and publish an unrelated room.
         if (desc->connected != CON_PLYNG) {
             continue;
         }
@@ -956,6 +967,7 @@ void msdp_update()
     }
 }
 
+// Closes pre-login descriptors (those without a char_data) idle longer than 15 minutes.
 void check_pre_login_idle()
 {
     const int PRE_LOGIN_IDLE_TIMEOUT = 15 * 60; /* seconds; covers name/password/menu entry only --
@@ -1102,7 +1114,7 @@ static bool wait_for_next_pulse(SocketType s, int signal_mask,
 static void accept_new_connection(SocketType s, const fd_set& input_set)
 {
     if (FD_ISSET(s, &input_set)) {
-        if (pnew_descriptor(s) == 0) // here was <0, had to change
+        if (pnew_descriptor(s) == 0)
         {
             perror("Pnew connection");
         }
@@ -1178,9 +1190,11 @@ static void run_typed_commands(ConnectionEntryPolicy& entry_policy)
                     point->character->specials.timer = 0;
                 }
                 if (point->character && IS_SET(PLR_FLAGS(point->character), PLR_WRITING)) {
-                    /* The flag is saved with the character; after a fresh
-                     * load there is no text being edited.  Players only: on
-                     * a mob these bits are its own flags (NOBASH, AGGR). */
+                    // PLR_WRITING is saved with a player; after a fresh load no text is being
+                    // edited, so clear it. On a mob the bit is MOB_NOBASH and is left alone.
+                    // Bug: for a mob with MOB_NOBASH, string_add ignores the line (no d->str)
+                    // and the check below skips command_interpreter, so every command typed
+                    // through it is lost.
                     if (!point->str && !IS_NPC(point->character))
                         REMOVE_BIT(PLR_FLAGS(point->character), PLR_MAILING | PLR_WRITING);
                     else
@@ -1227,28 +1241,13 @@ static void send_buffered_output(const fd_set& output_set)
                     } else if (output_result > 0) {
                         point->prompt_mode = 1;
                     } else {
-                        /* output_result == 0: EAGAIN deferral -- t->output is still
-                           full of the unflushed text. run_typed_commands earlier
-                           this same pulse may have already set prompt_mode when it
-                           queued that text -- if we left that alone, the immediate,
-                           unbuffered prompt write in send_prompts would fire ahead of the
-                           still-undelivered buffered text, and the client would
-                           see its prompt jump in front of a game message (or the
-                           room-name line, etc.) that hasn't arrived yet. Clear it
-                           so the prompt is held until a later pulse actually
-                           flushes this text successfully (which re-sets
-                           prompt_mode via the branch above). */
+                        // EAGAIN left output buffered: clear prompt_mode so the unbuffered
+                        // prompt cannot overtake it.
                         point->prompt_mode = 0;
                     }
                 } else {
-                    /* Socket wasn't reported writable by select() this pulse (kernel
-                       send buffer transiently full -- more likely under bursty/rapid
-                       output), so process_output() wasn't even attempted: t->output
-                       is still sitting there unflushed. Same reasoning as the EAGAIN
-                       branch above -- don't let an already-set prompt_mode fire the
-                       prompt ahead of this still-buffered text. This path needs no
-                       new code from this bundle to trigger; it's existed as long as
-                       this select()-based loop has, independent of the EAGAIN case. */
+                    // Socket not writable and output is still buffered: clear prompt_mode so
+                    // the unbuffered prompt cannot overtake it.
                     point->prompt_mode = 0;
                 }
             }
@@ -1344,12 +1343,14 @@ static void send_prompts()
                         == 0) {
                         point->bare_prompt_pending = true;
                     }
-                } else { /*if point->showstr_point */
+                } else {
                     struct char_data* opponent;
                     struct char_data* tank;
 
                     pptr = prompt;
 
+                    // Bug: sprintf(prompt, "%s ...", prompt, ...) below passes overlapping
+                    // source and destination buffers (undefined behavior).
                     if (GET_INVIS_LEV(point->character)) {
                         sprintf(prompt, "i%d", GET_INVIS_LEV(point->character));
                         disp = FALSE;
@@ -1501,6 +1502,8 @@ void game_loop(SocketType s, const GameRunSettings& settings)
  *  general utility stuff (for local use)			    *
  ****************************************************************** */
 
+// Pops the head line from queue into dest and returns its txt_block to the pool.
+// Returns 1 if a line was dequeued, 0 if the queue was empty.
 int get_from_q(struct txt_q* queue, char* dest)
 {
     struct txt_block* tmp;
@@ -1534,7 +1537,10 @@ void write_to_output(const char* txt, struct descriptor_data* t)
         strcpy(t->output + t->bufptr, txt);
         t->bufspace -= size;
         t->bufptr += size;
-    } else { /* otherwise, try to switch to a large buffer */
+    } else {
+        // Bug: uses > instead of >=, so the large buffer can be filled to exactly LARGE_BUFSIZE
+        // characters, one more than its nominal capacity. CREATE's extra byte per element hides
+        // the overflow today; bufspace becomes -1.
         if (t->large_outbuf || ((size + strlen(t->output)) > LARGE_BUFSIZE)) {
             /* we're already using large buffer, or even the large buffer
             in't big enough -- switch to overflow state */
@@ -1633,6 +1639,10 @@ void write_to_q(char* txt, struct txt_q* queue)
     }
 }
 
+// Appends txt (up to 255 chars) to queue, garbling each character with probability
+// (100 - freq)%.
+// Bug: terminates txt instead of pnew->text, so a reused pool block keeps the tail of its
+// previous text. Unused.
 void write_to_q_lang(char* txt, struct txt_q* queue, int freq)
 {
     struct txt_block* pnew;
@@ -1663,7 +1673,7 @@ void write_to_q_lang(char* txt, struct txt_q* queue, int freq)
     }
 }
 
-/* Empty the queues before closing connection */
+// Returns any large_outbuf to bufpool and drains d->input before closing a connection.
 void flush_queues(struct descriptor_data* d)
 {
     if (d->large_outbuf) {
@@ -1680,6 +1690,8 @@ void flush_queues(struct descriptor_data* d)
  *  socket handling						    *
  ****************************************************************** */
 
+// Creates, binds, and listens on a non-blocking TCP listening socket for port;
+// exits the process on failure.
 SocketType init_socket(sh_int port)
 {
     SocketType s;
@@ -1738,6 +1750,8 @@ SocketType init_socket(sh_int port)
     return (s);
 }
 
+// Accepts a client socket from listening socket s and sets TCP_NODELAY and SO_KEEPALIVE.
+// Returns the accepted socket, or 0 on failure.
 SocketType pnew_connection(SocketType s)
 {
     struct sockaddr_in isa;
@@ -1748,7 +1762,7 @@ SocketType pnew_connection(SocketType s)
     t = accept(s, (struct sockaddr*)(&isa), &i);
     if (!rots_net::is_valid_socket(t)) {
         perror("Accept");
-        return (0); // probably incorrect..
+        return (0);
     }
 
     if (!rots_net::set_tcp_nodelay(t)) {
@@ -1766,6 +1780,9 @@ SocketType pnew_connection(SocketType s)
     return (t);
 }
 
+// Accepts a connection on s, checks avail_descs and BAN_ALL, initializes a new
+// descriptor_data, and sends the login greeting unless awaiting a proxy header.
+// Returns 1 on success, 0 on failure or rejection.
 SocketType pnew_descriptor(SocketType s)
 {
     SocketType desc;
@@ -1775,8 +1792,8 @@ SocketType pnew_descriptor(SocketType s)
     struct sockaddr_in sock;
     extern char* GREETINGS;
 
-    if ((desc = pnew_connection(s)) == 0) // here was <0, too bad
-        return (0); // here was -1, too bad...
+    if ((desc = pnew_connection(s)) == 0)
+        return (0);
 
     sockets_connected = sockets_playing = 0;
 
@@ -1954,21 +1971,17 @@ int wrap_added_length(const char* text)
 
 char process_output_buffer[LARGE_BUFSIZE + 20];
 
+// Formats and flushes t->output (bare-prompt break, wrapping, Latin-1 unaccenting,
+// overflow marker, compact newline, and snoop forwarding).
+// Returns 1 when flushed, 0 on EAGAIN deferral, or -1 on fatal write error.
 int process_output(struct descriptor_data* t)
 {
     char *i = process_output_buffer, *c;
     int wid_count, i_shift;
-    /* start writing at the 2nd space so we can prepend "% " for snoop */
+    // Leave 2 leading bytes to prepend "% " when forwarding to a snooper.
     wid_count = 0;
-    /* bare_prompt_pending (not prompt_mode -- see structs.h) tracks whether the
-       last thing written to this socket was a bare prompt with no trailing
-       newline. Using prompt_mode here was wrong: prompt_mode gets set to 1 as
-       soon as a new command is processed (to print a fresh prompt after THIS
-       flush), which happens before this check runs whenever a player sends a
-       new command in the same pulse a previous prompt is still unbroken on the
-       wire -- masking the fact that a real, still-dangling prompt from a prior
-       pulse needed a leading break. That's the root cause of prompts appearing
-       glued to the front of the next line. */
+    // Emit a leading break only when a prior bare prompt is still dangling on the wire
+    // (prompt_mode is already 1 for the upcoming prompt and cannot track this).
     if (t->bare_prompt_pending) {
         strcpy(i + 2, "\n\r");
         i_shift = 2;
@@ -2000,18 +2013,9 @@ int process_output(struct descriptor_data* t)
     if (wtd_result == -1)
         return -1;
     if (wtd_result == -2) {
-        /* EAGAIN/EWOULDBLOCK: nothing was written. Leave t->output, t->bufptr,
-           and t->bufspace untouched so the exact same buffered text is retried
-           whole on the next pulse's process_output() call instead of being
-           reset (and lost) by the buffer-reset code below. Return 0 so the
-           caller neither disconnects (that's the < 0 case) nor sets
-           prompt_mode (that's the > 0 case) -- we didn't actually flush
-           anything this pulse. */
+        // EAGAIN before any byte went out: leave t->output intact and restore
+        // bare_prompt_pending if consumed above so the next pulse retries the whole write.
         if (i_shift == 2)
-            /* The leading break was only written into the local output
-               buffer above, which is being discarded on this retry path --
-               restore the flag so the retried flush still carries it, or the
-               still-dangling prompt gets glued to the next line. */
             t->bare_prompt_pending = true;
         return 0;
     }
@@ -2061,15 +2065,8 @@ int write_to_descriptor(SocketType desc, const char* text, std::size_t length)
             if (thisround < 0) {
                 const int write_error = rots_net::last_error();
                 if (rots_net::error_is_would_block(write_error) && sofar == 0) {
-                    /* Kernel send buffer is momentarily full and nothing from this
-                       call has gone out yet. Return a sentinel distinct from both
-                       the normal-success return (0) and the fatal return (-1) so
-                       process_output() can actually leave the caller's output
-                       buffer intact and retry the whole thing next pulse, instead
-                       of disconnecting the player. A mid-flight EAGAIN after a
-                       partial write is not handled here (would risk resending
-                       already-sent bytes) and still falls through to the existing
-                       fatal-disconnect path below. */
+                    // Send buffer full before any byte went out: return -2 so process_output
+                    // retries next pulse. Mid-write EAGAIN (sofar > 0) falls through to -1.
                     return -2;
                 }
                 perror("Write to socket");
@@ -2117,6 +2114,9 @@ void break_spell(struct char_data* ch)
 
 char process_input_tmp[MAX_INPUT_LENGTH + 2];
 char process_input_buffer[MAX_INPUT_LENGTH + 60];
+// Reads up to 8 chunks from t->descriptor, filters telnet/MSDP negotiation, and queues
+// complete lines into t->input with backspace, !/^ history, command logging, and snooping.
+// Returns 1 if lines were processed, 0 if no newline arrived yet, -1 on EOF or read error.
 int process_input(struct descriptor_data* t)
 {
     int sofar, thisround, begin, squelch, i, k, flag, failed_subst = 0;
@@ -2191,12 +2191,13 @@ int process_input(struct descriptor_data* t)
 
     *(t->buf + begin + sofar) = 0;
 
-    /* if no pnewline is contained in input, return without proc'ing */
+    // Return without processing if no newline has arrived yet.
     for (i = begin; !ISNEWL(*(t->buf + i)); i++)
         if (!*(t->buf + i))
             return (0);
 
-    /* input contains 1 or more pnewlines; process the stuff */
+    // Extract complete lines from t->buf. Note: the find-end loop below also consumes blank
+    // lines that directly follow a line.
     for (i = 0, k = 0; *(t->buf + i);) {
         if (!ISNEWL(*(t->buf + i)) && !(flag = (k >= (MAX_INPUT_LENGTH - 2))))
             /* is this a backspace? */
@@ -2267,6 +2268,10 @@ int process_input(struct descriptor_data* t)
                    t->output), so just drop the notice and keep processing --
                    EAGAIN must not disconnect the player. */
 
+                // Bug: when the overflow is an unfinished tail with no newline after it, this
+                // loop passes the terminating NUL (ISNEWL('\0') is false) and scans stale
+                // t->buf bytes, possibly past the end of t->buf; the squelch below then copies
+                // that text back in as input.
                 /* skip the rest of the line */
                 for (; !ISNEWL(*(t->buf + i)); i++)
                     ;
@@ -2289,6 +2294,10 @@ int process_input(struct descriptor_data* t)
 
 char perform_subst_pnew[MAX_INPUT_LENGTH + 5];
 
+// Applies a ^old^new history substitution to orig and writes the result into subst.
+// Returns 0 on success, 1 on invalid pattern.
+// Bug: builds into perform_subst_pnew[MAX_INPUT_LENGTH + 5] and copies to subst without
+// checking length against MAX_INPUT_LENGTH.
 int perform_subst(struct descriptor_data* t, char* orig, char* subst)
 {
     char* pnew = perform_subst_pnew;
@@ -2318,6 +2327,7 @@ int perform_subst(struct descriptor_data* t, char* orig, char* subst)
     return 0;
 }
 
+// Closes every active descriptor in descriptor_list and then closes listening socket s.
 void close_sockets(SocketType s)
 {
     log("Closing all sockets.");
@@ -2356,11 +2366,13 @@ void close_socket(descriptor_data* conn_descriptor, int drop_all)
         ProtocolDestroy(conn_descriptor->pProtocol);
         conn_descriptor->pProtocol = nullptr;
     }
+    // Bug: conn_descriptor->descriptor was already zeroed above, so this never matches maxdesc.
     if (conn_descriptor->descriptor == maxdesc) {
         --maxdesc;
     }
 
-    /* Forget snooping */
+    // Clear snoop links.
+    // Bug: dereferences snooping->desc and snoop_by->desc without checking for null.
     if (conn_descriptor->snoop.snooping) {
         conn_descriptor->snoop.snooping->desc->snoop.snoop_by = 0;
     }
@@ -2378,11 +2390,9 @@ void close_socket(descriptor_data* conn_descriptor, int drop_all)
             mudlog(buf, NRM, std::max(LEVEL_IMMORT, GET_INVIS_LEV(conn_descriptor->character)),
                 TRUE);
             //	 d->character->desc = 0;
-            // Deliberate: this player was just flushed by the save_char above, then moved to
-            // CON_LINKLS. The point-in-time autosave snapshot (Crash_save_all) filters on CON_PLYNG,
-            // so link-dead players are correctly excluded -- the exclusion is the CON_PLYNG state
-            // filter, NOT the (commented-out) `desc = 0` detach. If that detach is ever re-enabled,
-            // revisit the snapshot's reliance on connection state rather than a null desc.
+            // The player was just flushed by save_char() above, and Crash_save_all() excludes
+            // link-dead players via CON_PLYNG rather than a null character->desc; revisit if
+            // the commented-out desc = 0 above is re-enabled.
             conn_descriptor->connected = CON_LINKLS;
         } else {
             if (conn_descriptor->character->player.name) {
@@ -2408,7 +2418,8 @@ void close_socket(descriptor_data* conn_descriptor, int drop_all)
         if (conn_descriptor == descriptor_list) /* this is the head of the list */
             descriptor_list = descriptor_list->next;
         else { /* This is somewhere inside the list */
-            /* Locate the previous element */
+            // Bug: checks tmp->next before tmp, dereferencing null if conn_descriptor is
+            // absent from descriptor_list.
             for (tmp = descriptor_list; (tmp->next != conn_descriptor) && tmp; tmp = tmp->next)
                 ;
             if (tmp) {
@@ -2505,6 +2516,7 @@ void send_to_outdoor(const char* messg, int mode)
 
     if (messg)
         for (i = descriptor_list; i; i = i->next)
+            // Bug: dereferences i->character without checking for null.
             if (!i->connected && (i->character->in_room != NOWHERE))
                 if ((OUTSIDE(i->character) && ((mode != OUTDOORS_LIGHT) || !IS_SET(world[i->character->in_room].room_flags, DARK))) && (i->character->specials.position > POSITION_SLEEPING) && (!PLR_FLAGGED(i->character, PLR_WRITING)))
                     SEND_TO_Q(messg, i);
@@ -2519,6 +2531,7 @@ void send_to_sector(const char* messg, int sector_type)
         return;
     if (messg)
         for (i = descriptor_list; i; i = i->next)
+            // Bug: dereferences i->character without checking for null.
             if (!i->connected && (i->character->in_room != NOWHERE))
                 if ((world[i->character->in_room].sector_type == sector_type) && (i->character->specials.position > POSITION_SLEEPING) && (!PLR_FLAGGED(i->character, PLR_WRITING)) && OUTSIDE(i->character))
                     SEND_TO_Q(messg, i);
@@ -2530,6 +2543,7 @@ void send_to_except(const char* messg, const struct char_data* ch)
 
     if (messg)
         for (i = descriptor_list; i; i = i->next)
+            // Bug: dereferences ch without checking for null.
             if (ch->desc != i && !i->connected)
                 SEND_TO_Q(messg, i);
 }
@@ -2539,6 +2553,7 @@ void send_to_room(const char* messg, int room)
     struct char_data* i;
 
     if (messg)
+        // Bug: indexes world[room] without checking room bounds.
         for (i = world[room].people; i; i = i->next_in_room)
             if (i->desc)
                 SEND_TO_Q(messg, i->desc);
@@ -2565,20 +2580,13 @@ void send_to_room_except_two(const char* messg, int room, const struct char_data
                 SEND_TO_Q(messg, i->desc);
 }
 
-/*
- * The PERS function (still capitalized because it used to be
- * a macro) returns a colored string that is terminated.  Thus,
- * the terminating color of the string terminates any other
- * color on the line, and we set the clobbered_color flag.  It
- * turns out that enemy is the only color that we do not wish
- * to use to color as a full line--that is why PERS takes care
- * of its own coloring.
- *
- * That is, we want to have:
- *   <HIT>You force your Will against <ENMY>*an Uruk*<NORM><HIT>'s X!<NORM>
- * But we don't want to have:
- *   <NORM>You wield <OBJ>a shadowy blade<NORM><NORM>.<NORM>
- */
+// Expands act() $-tokens and $C color codes for recipient to into buf (MAX_STRING_LENGTH
+// bytes) and capitalizes the first visible letter.
+// PERS() (capitalized from its macro origin) embeds its own enemy color and resets to normal,
+// which clobbers any active line color (e.g., <HIT>...<ENMY>*an Uruk*<NORM><HIT>'s X!<NORM>);
+// cases 'n'/'N' set clobbered_color so the active line color is re-emitted without doubling
+// <NORM> on normal lines.
+// History: history/comm.md#convert-string-pers-color-clobbering
 void convert_string(const char* str, int hide_invisible, struct char_data* ch, const struct obj_data* obj,
     void* vict_obj, struct char_data* to, const char* buf)
 {
@@ -2994,6 +3002,7 @@ void process_waiting_list()
         if (delay.wait_value > 0) {
             if (!IS_NPC(waiter) && IS_AFFECTED(waiter, AFF_WAITWHEEL)) {
                 if (PRF_FLAGGED(waiter, PRF_SPINNER)) {
+                    // Bug: dereferences waiter->desc without checking for null.
                     write_to_descriptor(waiter->desc->descriptor,
                         wait_wheel[delay.wait_value % 8]);
                 }
@@ -3033,6 +3042,7 @@ void process_waiting_list()
     }
 }
 
+// Updates per-tick online player counters (mortals, immortals, race sides, and legends).
 void stat_update()
 {
     stat_ticks_passed++;

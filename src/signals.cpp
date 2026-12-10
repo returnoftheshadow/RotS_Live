@@ -33,6 +33,7 @@ void Emergency_save(void);
 void Crash_save_all(void);
 void bank_vaults_write_behind(); /* mob_progs/banker.cpp */
 
+// Re-entrancy guard for badcrash() so a crash while closing sockets does not loop forever.
 int graceful_tried = 0;
 
 void signal_setup(void)
@@ -51,6 +52,7 @@ void signal_setup(void)
     //   signal(SIGSEGV, diesig); Also should be included once the bugs are found :-)
     signal(SIGFPE, diesig);
     /*   signal(SIGTRAP, diesig); */
+    // Redundant: SIGFPE is already registered above.
     signal(SIGFPE, diesig);
     signal(SIGBUS, diesig);
     /*   signal(SIGIOT, diesig);  */
@@ -71,6 +73,9 @@ void signal_setup(void)
     signal(SIGVTALRM, checkpointing);
 }
 
+// Deadlock watchdog handler for SIGVTALRM: aborts if `tics` did not advance since the last
+// firing, otherwise resets `tics` to 0.
+// Bug: calls log(), which is not async-signal-safe, directly inside a signal handler.
 void checkpointing(int fake)
 {
     extern int tics;
@@ -166,6 +171,10 @@ SignalRequestSteps& game_signal_steps()
     return game_steps;
 }
 
+// Crash handler intended for SIGSEGV/SIGBUS (currently not registered in signal_setup):
+// attempts an emergency save, closes sockets once (guarded by graceful_tried), then aborts.
+// Bug: calls non-async-signal-safe functions (log, Emergency_save) and walks descriptor_list
+// inside a signal handler.
 void badcrash(int fake)
 {
     void close_socket(struct descriptor_data * d);
@@ -183,9 +192,10 @@ void badcrash(int fake)
     abort();
 }
 
+// Fatal-signal handler (SIGILL, SIGFPE, SIGBUS): runs Emergency_save() and exits with 0.
+// Bug: calls non-async-signal-safe functions (Emergency_save, exit) inside a signal handler.
 void diesig(int fake)
 {
-    // Try to save everyone.
     Emergency_save();
     exit(0);
 }

@@ -23,35 +23,61 @@
 #include "platdef.h"
 #include "utils.h" /* For the TRUE macro */
 
+// Parsed command-line options for server startup (populated by parse_startup_options).
 struct StartupOptions {
+    // Listening TCP port (-p or trailing positional arg; defaults to DFLT_PORT).
     sh_int port;
+    // Runtime data directory (-d; defaults to DFLT_DIR).
     std::string dir;
+    // Mini-MUD boot mode (-m; implies no_rent_check).
     bool mini_mud;
+    // New-MUD boot mode (-n; implies no_rent_check).
     bool new_mud;
+    // Skip rent checks during boot (-q, -m, or -n).
     bool no_rent_check;
+    // Restrict new connections at startup (-r).
     bool restrict_game;
+    // Disable shop loading and special procedures (-s).
     bool no_specials;
+    // Expect a 4-byte peer-IP proxy header on incoming connections (-x).
     bool has_proxy;
     // The seed given with --random-seed; empty when the server draws its own at boot.
     std::optional<unsigned int> random_seed;
 };
 
-/* comm.c */
+// Sends messg to every playing connection. No-op if messg is null.
 void send_to_all(const char* messg);
+// Sends messg to ch if connected and playing. No-op if messg is null/empty or ch is disconnected.
 void send_to_char(const char* messg, const struct char_data* ch);
+// Sends message to the online playing character with the given character_id.
 void send_to_char(const char* message, int character_id);
+// Returns the name of the online playing character with character_id, or nullptr if not online.
 const char* get_char_name(int character_id);
+// Returns the online playing character with character_id, or nullptr if not online.
 struct char_data* get_character(int character_id);
+// Sends messg to every playing connection except ch (ch must be non-null).
 void send_to_except(const char* messg, const struct char_data* ch);
+// Sends messg to every connected character in the given room (room must be a valid index).
 void send_to_room(const char* messg, int room);
+// Same as send_to_room, skipping ch.
 void send_to_room_except(const char* messg, int room, const struct char_data* ch);
+// Same as send_to_room, skipping ch1 and ch2.
 void send_to_room_except_two(const char* messg, int room, const struct char_data* ch1, const struct char_data* ch2);
+// Sends messg to awake, non-writing outdoor playing characters (filtered by mode).
 void send_to_outdoor(const char* messg, int mode);
+// Sends messg to awake, non-writing outdoor playing characters in sector_type.
 void send_to_sector(const char* messg, int sector_type);
+// Legacy declaration with no definition in the current codebase.
 void perform_to_all(char* messg, struct char_data* ch);
+// Closes d's connection. Saves playing characters as link-dead and frees non-playing ones.
+// Unlinks and frees d unless left link-dead with drop_all false; callers must clear any
+// remaining character->desc pointer when d is freed under a link-dead character.
 void close_socket(struct descriptor_data* d, int drop_all = TRUE);
+// Closes connections whose fixed state deadline has reached now.
 void check_state_deadlines(time_t now);
+// Interrupts ch's active spell or command delay.
 void break_spell(struct char_data* ch);
+// Cancels wait_ch's pending delay without completing it.
 void abort_delay(char_data* wait_ch);
 /* Ends <ch>'s delay and carries out what it was waiting for: the delayed command, or the rest of
  * the script DO_WAIT paused. A forced completion (delay.subcmd set to -1 first, as WAIT_STATE and
@@ -79,18 +105,24 @@ std::array<char, MSDP_CLASS_VALUE_SIZE> msdp_class_value(const struct char_data&
 inline constexpr std::size_t MSDP_SERVER_TIME_SIZE = 6;
 // The MSDP SERVER_TIME value for clock_time: its 24-hour clock, as "HH:MM".
 std::array<char, MSDP_SERVER_TIME_SIZE> msdp_server_time_value(const std::tm& clock_time);
+// Acquires a pooled txt_block, copying line into it (truncated to capacity) if non-null.
 struct txt_block* get_from_txt_block_pool(const char* line = 0);
+// Returns a txt_block to the pool for reuse.
 void put_to_txt_block_pool(struct txt_block*);
 
+// Formats a printf-style message and sends it to ch.
 void vsend_to_char(const struct char_data* ch, const char* format, ...);
 
+// Formats str with act() $-tokens and sends the result to recipients selected by type (TO_*).
+// Respects hide_invisible and spam_only filtering.
 void act(const char* str, int hide_invisible, struct char_data* ch,
     const struct obj_data* obj, void* vict_obj, int type, char spam_only = FALSE);
 
-inline constexpr int TO_ROOM = 0;
-inline constexpr int TO_VICT = 1;
-inline constexpr int TO_NOTVICT = 2;
-inline constexpr int TO_CHAR = 3;
+// Recipient selectors for act().
+inline constexpr int TO_ROOM = 0; // Everyone in the room except ch.
+inline constexpr int TO_VICT = 1; // Only vict_obj (cast to char_data*).
+inline constexpr int TO_NOTVICT = 2; // Everyone in the room except ch and vict_obj.
+inline constexpr int TO_CHAR = 3; // Only ch.
 
 // Writes the length bytes at text, which may include NUL bytes, to the socket desc. Returns 0 when
 // all were written or desc is 0 or INVALID_SOCKET_HANDLE; -2 when the socket would block before
@@ -99,12 +131,21 @@ inline constexpr int TO_CHAR = 3;
 int write_to_descriptor(SocketType desc, const char* text, std::size_t length);
 // write_to_descriptor for the NUL-terminated text txt.
 int write_to_descriptor(SocketType desc, const char* txt);
+// Appends txt to queue, truncating txt in place at 255 bytes if longer.
 void write_to_q(char* txt, struct txt_q* queue);
+// Appends txt to d's output buffer, marking overflow if the output limit is exceeded.
 void write_to_output(const char* txt, struct descriptor_data* d);
+// Returns writable bytes left before write_to_output enters overflow (0 if already overflowed).
 int output_space_left(const struct descriptor_data* d);
+// Marks d's output buffer as overflowed for the current flush.
 void output_mark_overflow(struct descriptor_data* d);
+// Returns the number of line-break bytes added when wrapping text from column 0.
 int wrap_added_length(const char* text);
+// Starts paged output of str on d (no-op if d is null); copies str if keep_internal is nonzero,
+// otherwise borrows str directly until paging finishes.
 void page_string(struct descriptor_data* d, char* str, int keep_internal);
+// Parses CLI startup options into *options. Returns false and sets *error_message (if non-null)
+// on invalid flags or arguments.
 bool parse_startup_options(int argc, char** argv, StartupOptions* options, std::string* error_message);
 
 // A function that returns a fresh random seed each time it is called.
@@ -155,10 +196,12 @@ char* trim_prompt_blanks(char* prompt);
 #define USING_SMALL(d) ((d)->output == (d)->small_outbuf)
 #define USING_LARGE(d) (!USING_SMALL(d))
 
-// Implemented in spec_ass.cc.
+// Special-procedure pointer type and lookup tables (implemented in spec_ass.cpp).
 typedef int (*special_func_ptr)(char_data* host, char_data* character, int cmd, char* argument, int call_flag, waiting_type* wait_list);
+// Maps a mob special-program number to its procedure as void*, or 0 if unknown.
 void* virt_program_number(int number);
 
+// Typed equivalent of virt_program_number; returns 0 if number is unknown.
 special_func_ptr get_special_function(int number);
 
 #endif /* COMM_H */

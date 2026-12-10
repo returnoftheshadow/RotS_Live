@@ -1,22 +1,13 @@
-/* Ownership of an element's resist slot when more than one item grants it.
- *
- * Each element has exactly one affect slot. Between worn items the strongest holds it, in
- * whatever order they went on: a weaker item put on beside a stronger one changes nothing and
- * prints nothing. Login re-equips by wear slot rather than in the order the player dressed, so
- * this is what keeps a character's value the same across a relog or reboot.
- *
- * Taking an item off only clears the slot when that item was the one holding it, and the
- * strongest item still worn then takes it back without a message - the player never lost the
- * resistance.
- *
- * Before 2026-09-22 the last item worn owned the slot and any unequip on the element cleared
- * it; the maintainer asked for this rule instead. The rule sits under equip_char/unequip_char,
- * far from anything obviously about resistances, so these tests pin it: if one fails, decide
- * whether the behaviour was meant to change and record that - do not relax it to go green.
- *
- * The harness drives the real equip_char/unequip_char path rather than calling do_resist_spell,
- * so it covers the APPLY_SPELL decode and the affect_total pass as well as the slot rule.
- */
+// Tests element resist-slot ownership across equip_char/unequip_char (covering APPLY_SPELL
+// decoding and affect_total):
+// - Each element has one affect slot; the strongest worn item holds it regardless of equip order,
+//   keeping values consistent across login re-equip by wear slot.
+// - Equipping a weaker item beside a stronger one changes nothing and prints no message.
+// - Unequipping only clears the slot if that item held it, then silently promotes the strongest
+//   remaining worn item.
+// This is a maintainer-chosen rule (replacing "last item worn owns the slot") that sits under
+// equip_char/unequip_char, far from anything obviously about resistances; if a test fails,
+// decide whether the change was intended and record it rather than relaxing the test.
 
 #include "gtest/gtest.h"
 

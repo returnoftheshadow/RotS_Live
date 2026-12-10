@@ -135,7 +135,7 @@ ACMD(do_hit)
                 return;
             }
 
-            (void)WAIT_STATE(ch, 2); // HVORFOR DET??
+            (void)WAIT_STATE(ch, 2);
         } else {
             if (victim == ch->specials.fighting)
                 send_to_char("You do the best you can!\n\r", ch);
@@ -156,6 +156,7 @@ ACMD(do_hit)
     }
 }
 
+// Returns true if ch has a master in the same room (excluding NPC assisting another NPC).
 bool should_assist_master(const char_data* ch)
 {
     auto master = ch->master;
@@ -406,6 +407,7 @@ ACMD(do_flee)
                 return;
             }
 
+            // Bug: number(0, 1) randomly suppresses stop_riding(ch) and exhaustion text on failure.
             if (!taken_by_special && number(0, 1) && die) {
                 /* The escape has not succeded */
                 switch (die) {
@@ -449,6 +451,8 @@ ACMD(do_flee)
                 do_move(ch, dirs[attempt], 0, attempt + 1, SCMD_FLEE);
                 return;
             }
+            // A failed attempt ends the flee (one attempt per command); falling through to the
+            // PANIC block repeats "$n panics, and attempts to flee!" (the double message above).
             break;
         }
     }
@@ -759,11 +763,6 @@ char* rescue_message[MAX_RACES][2] = {
         "Roaring, $n fearlessly rescues $N.\r\n" }
 };
 
-/*
- * Returns whoever in the rescuer's room is currently swinging at `victim`, or
- * NULL if nobody eligible is.  Wraiths can only be pulled off by wraiths, and
- * mortals can't step in front of a wraith's target.
- */
 char_data* find_rescue_attacker(char_data* rescuer, char_data* victim)
 {
     byte shadow_flag = IS_SHADOW(rescuer);
@@ -777,14 +776,6 @@ char_data* find_rescue_attacker(char_data* rescuer, char_data* victim)
     return tmp_ch;
 }
 
-/*
- * Returns the charmed follower beside the leader, and visible to them, who is
- * closest to dying among those someone is fighting, or NULL.  `saw_follower`,
- * when given, is set to whether any such follower stood in the room at all, so
- * the caller can tell "none here" from "none need rescuing".  `follower_here`,
- * when given, is set to whether any charmed follower is in the room, seen or
- * not.
- */
 char_data* find_most_hurt_rescuable_follower(char_data* leader, bool* saw_follower, bool* follower_here)
 {
     char_data* worst = nullptr;
@@ -865,16 +856,12 @@ ACMD(do_rescue)
     const bool wants_leader = is_abbrev(arg, "leader") || is_abbrev(arg, "master");
     const bool wants_followers = !wants_leader && is_abbrev(arg, "followers");
 
-    /*
-     * 'leader'/'master' and 'followers' win over any character the word also
-     * names whenever they apply -- in a fight with an 'orc leader', 'order
-     * followers rescue leader' must save the master, not the orc.  They apply
-     * when the leader, or a charmed follower, is in the room, seen or not: an
-     * unseen one gets the "not here" answer rather than letting the word fall
-     * back to an enemy's name.  Only typed or ordered rescues (cmd CMD_RESCUE)
-     * read keywords: mob bodyguards call in with cmd 0, a resolved target and
-     * that target's own first name.
-     */
+    // Keyword precedence for typed/ordered rescues (cmd == CMD_RESCUE; mob bodyguards pass cmd 0):
+    // - When the leader (or a charmed follower) is in the room, seen or not, 'leader'/'master'
+    //   (or 'followers') beats matching enemy names (e.g. "orc leader"); otherwise the word falls
+    //   back to a name lookup.
+    // - If the leader or a charmed follower is in the room but unseen, report "not here" rather
+    //   than falling back to a room character name.
     victim = nullptr;
     if (cmd == CMD_RESCUE) {
         if (wants_leader) {
@@ -1217,7 +1204,8 @@ ACMD(do_defend)
     timer.add_skill_timer(*ch, SKILL_DEFEND, DEFEND_TIMER);
 }
 
-//============================================================================
+// Validates Beorning race, non-shadow form, non-peace room, and learned skill for bear abilities.
+// Notifies ch and returns false if any requirement fails.
 bool can_bear_skill(const char_data* ch, int skill)
 {
     using namespace utils;
@@ -1257,7 +1245,9 @@ bool can_bear_skill(const char_data* ch, int skill)
     return true;
 }
 
-//============================================================================
+// Resolves and validates a bashed target in render's room from target (or current opponent).
+// Notifies render and returns NULL if invalid.
+// Bug: dereferences target->targ1 without checking target for null.
 char_data* is_rend_targ_valid(char_data* render, const waiting_type* target)
 {
     char_data* victim = NULL;
@@ -1311,6 +1301,9 @@ ACMD(do_rend)
 
     char_data* victim = is_rend_targ_valid(ch, wtl);
 
+    // Bug (latent): the victim == NULL return comes after is_target_valid() (true for null) and
+    // the sanctuary block below. Today that block never runs (see the AFF_SANCTUARY note below);
+    // if the sanctuary check matched, sanctuary would be stripped even on "Rend who?".
     game_rules::big_brother& bb_instance = game_rules::big_brother::instance();
     if (!bb_instance.is_target_valid(ch, victim)) {
         send_to_char("You feel the Gods looking down upon you, and protecting your target.\r\n",
@@ -1318,6 +1311,8 @@ ACMD(do_rend)
         return;
     }
 
+    // Bug: passes bitvector AFF_SANCTUARY (128) as a spell ID to is_affected_by_spell() (128 is
+    // SKILL_WINDBLAST, which never sets an affect, so this never matches and sanctuary stays).
     if (utils::is_affected_by_spell(*ch, AFF_SANCTUARY)) {
         appear(ch);
         send_to_char("You cast off your santuary!\r\n", ch);
@@ -1354,7 +1349,9 @@ ACMD(do_rend)
     (void)WAIT_STATE_FULL(ch, recovery_pulses, 0, 0, 59, 0, 0, 0, AFF_WAITING, TARGET_NONE);
 }
 
-//============================================================================
+// Resolves and validates a visible target in biter's room from target (or current opponent).
+// Notifies biter and returns NULL if invalid.
+// Bug: dereferences target->targ1 without checking target for null.
 char_data* is_bite_targ_valid(char_data* biter, const waiting_type* target)
 {
     char_data* victim = NULL;
@@ -1404,6 +1401,9 @@ ACMD(do_bite)
 
     char_data* victim = is_bite_targ_valid(ch, wtl);
 
+    // Bug (latent): the victim == NULL return comes after is_target_valid() (true for null) and
+    // the sanctuary block below. Today that block never runs (see the AFF_SANCTUARY note below);
+    // if the sanctuary check matched, sanctuary would be stripped even on "Bite who?".
     game_rules::big_brother& bb_instance = game_rules::big_brother::instance();
     if (!bb_instance.is_target_valid(ch, victim)) {
         send_to_char("You feel the Gods looking down upon you, and protecting your target.\r\n",
@@ -1411,6 +1411,8 @@ ACMD(do_bite)
         return;
     }
 
+    // Bug: passes bitvector AFF_SANCTUARY (128) as a spell ID to is_affected_by_spell() (128 is
+    // SKILL_WINDBLAST, which never sets an affect, so this never matches and sanctuary stays).
     if (utils::is_affected_by_spell(*ch, AFF_SANCTUARY)) {
         appear(ch);
         send_to_char("You cast off your santuary!\r\n", ch);
@@ -1447,7 +1449,9 @@ ACMD(do_bite)
     (void)WAIT_STATE_FULL(ch, recovery_pulses, 0, 0, 59, 0, 0, 0, AFF_WAITING, TARGET_NONE);
 }
 
-//============================================================================
+// Resolves and validates a visible target in mauler's room from target (or current opponent).
+// Notifies mauler and returns NULL if invalid.
+// Bug: dereferences target->targ1 without checking target for null.
 char_data* is_maul_targ_valid(char_data* mauler, const waiting_type* target)
 {
     char_data* victim = NULL;
@@ -1487,6 +1491,7 @@ char_data* is_maul_targ_valid(char_data* mauler, const waiting_type* target)
     return victim;
 }
 
+// Computes the base SKILL_MAUL duration in fast-update ticks from mauler's warrior level.
 int maul_calculate_duration(const char_data* mauler)
 {
     int maul_duration = utils::get_prof_level(PROF_WARRIOR, *mauler) - 10;
@@ -1494,6 +1499,7 @@ int maul_calculate_duration(const char_data* mauler)
     return maul_duration;
 }
 
+// Applies a -5 dodge SKILL_MAUL debuff to victim lasting maul_calculate_duration(ch) / 5 ticks.
 void apply_maul_victim(char_data* victim, const char_data* ch)
 {
     affected_type af{};
@@ -1506,6 +1512,7 @@ void apply_maul_victim(char_data* victim, const char_data* ch)
     affect_join(victim, &af, FALSE, FALSE);
 }
 
+// Applies or stacks ch's APPLY_MAUL buff (+maul_calculate_duration/10 ticks, capped at 200).
 void apply_maul_char(char_data* ch)
 {
     affected_type* current_maul = affected_by_spell(ch, SKILL_MAUL);
@@ -1557,6 +1564,8 @@ ACMD(do_maul)
         return;
     }
 
+    // Bug: passes bitvector AFF_SANCTUARY (128) as a spell ID to is_affected_by_spell() (128 is
+    // SKILL_WINDBLAST, which never sets an affect, so this never matches and sanctuary stays).
     if (utils::is_affected_by_spell(*ch, AFF_SANCTUARY)) {
         appear(ch);
         send_to_char("You cast off your santuary!\r\n", ch);

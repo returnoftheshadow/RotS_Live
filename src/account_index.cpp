@@ -17,82 +17,46 @@ namespace account_index {
 
 namespace {
 
-    // email -> entry. The email is the storage key on disk, so it is the identity here too.
+    // Normalized email (or record/bucket path for path-keyed quarantines) -> indexed entry.
     std::unordered_map<std::string, Entry> g_entries;
-    // normalized account name -> email.
+    // Uncontested normalized account name -> owning email.
     std::unordered_map<std::string, std::string> g_account_names;
-    // normalized character name -> email.
+    // Uncontested normalized character name -> owning email.
     std::unordered_map<std::string, std::string> g_characters;
-    // email -> the character keys that email currently owns, so upsert can drop what it no longer owns.
+    // Owning email -> character keys it currently claims (for withdrawal on upsert/quarantine).
     std::unordered_map<std::string, std::vector<std::string>> g_owned_characters;
-    // --- Contention -----------------------------------------------------------------------------
-    // Two records claiming one key is not merely ambiguous, it is dangerous, so the lookups refuse.
-    // What matters just as much is that the refusal LOWERS again once the duplicate is repaired: a
-    // contested character key makes save_char write nothing for that character, silently and to the
-    // log only, so a flag that only clear() could reset would keep eating a player's progress long
-    // after an operator fixed the data on disk.
-    //
-    // So contention is tracked as the set of CLAIMANTS, not as a bare flag, and "contested" is
-    // simply "more than one claimant". The uncontested case -- every key, essentially always -- pays
-    // nothing for this: it stays a single entry in the plain key -> owner maps above, and a key only
-    // moves into one of the maps below when a second, different claimant actually turns up. A key is
-    // in exactly one of the two places, never both.
+
+    // A key lives in either its uncontested map above or its contested map below, never both.
     using ClaimantSet = std::set<std::string>;
 
-    // Account names claimed by more than one email. A map cannot represent that, and silently
-    // resolving to whichever record was upserted last is destructive, not merely lossy:
-    // write_account_file std::remove()s the path find_account_file_path_by_account_name returns when
-    // it differs from the target (account_management_storage.cpp:240-245), so the record that lost
-    // the race would have its file deleted. The directory scan refused to answer at all in this
-    // situation, and so does the index -- see find_path_by_account_name.
+    // Account names claimed by multiple emails; lookups refuse so write_account_file() cannot
+    // delete another record's file.
     std::unordered_map<std::string, ClaimantSet> g_contested_account_names;
-    // Character keys claimed by more than one account record. Same shape as the account-name map
-    // above and the same reason for existing, except that the consequence is worse: save_char
-    // (db.cpp:3269-3296) chooses the directory it writes a character file into from the owner this
-    // index resolves, and the branch at db.cpp:3286 CREATES that file when the resolved account has
-    // none -- so answering with whichever record was upserted last would migrate a player's saves
-    // into an account that does not own the character, and would flip on every write to either
-    // record. find_character_owner_account refused to answer here, and so does
-    // find_owner_email_by_character.
+    // Character names claimed by multiple emails; lookups refuse so save_char() cannot write into
+    // a non-owning account's directory.
     std::unordered_map<std::string, ClaimantSet> g_contested_characters;
-    // Emails claimed by more than one record under different account names. Mirrors
-    // find_account_by_email_internal's own duplicate handling (account_management.cpp:1060-1075):
-    // two records at one address are a duplicate only when their account NAMES differ; when they
-    // agree it is the ordinary legacy-flat-plus-directory pair, which that scan deduplicates by
-    // preferring the directory record and upsert's precedence rule resolves the same way.
-    //
-    // Claimants here are record PATHS rather than emails -- the email IS the key, and what disputes
-    // it is two files -- each carrying the account name its record declares, because "contested"
-    // for an address means the claims disagree about that name. The single-claimant case needs no
-    // storage at all: g_entries already holds one path and one account name per email, so a second
-    // claimant is what creates the map entry, and the claims collapse back out of it the moment a
-    // rewrite makes the names agree again.
+    // Normalized email -> (record_path -> declared account name) when paths disagree on the name.
     std::unordered_map<std::string, std::map<std::string, std::string>> g_contested_emails;
 
     bool g_enabled = false;
-    // The root directory every record_path in here was composed against. The resolvers ignore their
-    // own root_directory argument on the fast path, so answering a caller working against a
-    // different tree would hand back paths from this one. "." is what boot_db and every live call
-    // site use.
+    // Storage root that all indexed record_path values were composed against.
     std::string g_root_directory = ".";
 
+    // Writes `text` into `*error_message` when non-null.
     void set_error(std::string* error_message, const std::string& text)
     {
         if (error_message != nullptr)
             *error_message = text;
     }
 
-    // Records `owner` as a claimant of `key`. Uncontested keys stay in `owners` (one string, no
-    // allocation beyond the map node the old code already paid for); the second, DIFFERENT claimant
-    // is what promotes the key into `contested`.
+    // Records `owner` as a claimant of `key`, promoting from `owners` to `contested` on a second
+    // distinct owner.
     void claim_key(std::unordered_map<std::string, std::string>& owners,
         std::unordered_map<std::string, ClaimantSet>& contested, const std::string& key,
         const std::string& owner)
     {
         const auto claims = contested.find(key);
         if (claims != contested.end()) {
-            // Already contested by somebody else; this claimant joins them. It cannot drop back to
-            // one claimant by an insert, so there is nothing to collapse here.
             claims->second.insert(owner);
             return;
         }
@@ -102,8 +66,7 @@ namespace {
             owners[key] = owner;
             return;
         }
-        // The overwhelmingly common case: a record re-claiming its own key on every write. Must not
-        // look like a second claimant, or one save would break every later one.
+        // Re-claiming an already owned key on rewrite is a no-op.
         if (existing->second == owner)
             return;
 
@@ -114,10 +77,7 @@ namespace {
         contested.emplace(key, std::move(claimants));
     }
 
-    // Withdraws `owner`'s claim on `key`. This is the half that makes contention self-healing: when
-    // the withdrawal leaves exactly one claimant the key goes back to being an ordinary resolvable
-    // entry, so repairing the duplicate on disk and writing the repaired record is enough -- no
-    // reboot.
+    // Removes `owner`'s claim on `key`, demoting back to `owners` when one claimant remains.
     void withdraw_key_claim(std::unordered_map<std::string, std::string>& owners,
         std::unordered_map<std::string, ClaimantSet>& contested, const std::string& key,
         const std::string& owner)
@@ -133,15 +93,12 @@ namespace {
         }
 
         const auto existing = owners.find(key);
-        // The value test matters: with contention the key may have been handed to somebody else
-        // since, and erasing it then would delete another record's key.
+        // Check ownership so we never erase another record's claim.
         if (existing != owners.end() && existing->second == owner)
             owners.erase(existing);
     }
 
-    // Recomputes whether an email is contested from its claims, collapsing the map entry away when
-    // the claimants have stopped disagreeing (or when only one is left). Contested means the claims
-    // disagree about the ACCOUNT NAME, which is find_account_by_email_internal's own duplicate test.
+    // Drops `email` from g_contested_emails once all remaining paths agree on the account name.
     void settle_email_claims(const std::string& email)
     {
         const auto claims = g_contested_emails.find(email);
@@ -160,18 +117,12 @@ namespace {
             g_contested_emails.erase(claims);
     }
 
-    // Drops every key owned by this email except the entry itself.
-    // Every account name this address currently claims. A disputed address holds more than one, and
-    // the entry can only ever remember the last -- which stranded the others in g_account_names for
-    // good. Mirrors g_owned_characters so both key kinds are withdrawn the same way.
+    // Owning email -> account names it currently claims (may hold multiple on a disputed email).
     std::map<std::string, std::vector<std::string>> g_owned_account_names;
 
+    // Withdraws all account-name and character claims owned by `email` without removing its entry.
     void erase_owned_keys(const std::string& email)
     {
-        // O(1) rather than a walk of every indexed account name: an email owns exactly one account
-        // name and the entry already stores it. This runs on every upsert, and upserts run on the
-        // login path (clear_account_login_failures, on a login that had failures to clear), so the walk was
-        // O(accounts) per login for a key we already had in hand.
         const auto owned_names = g_owned_account_names.find(email);
         if (owned_names != g_owned_account_names.end()) {
             for (const std::string& account_name_key : owned_names->second)
@@ -199,47 +150,33 @@ void upsert(const account::AccountData& account, const std::string& record_path,
     const std::string normalized_account_name = account::normalize_account_name(account.account_name);
 
     const auto existing = g_entries.find(email);
-    // Two DIFFERENT records at one address, disagreeing about the account name: the case
-    // find_account_by_email_internal refuses to answer for. Handled before the precedence return
-    // below, because the flat-record-ignored case is one of the two ways this arises.
+    // Update or open email contention before the layout-precedence early return below.
     const auto email_claims = g_contested_emails.find(email);
     if (email_claims != g_contested_emails.end()) {
-        // Already contested. Restate THIS path's claim and re-settle: when the rewrite brings the
-        // claims back into agreement about the account name, the address stops being contested and
-        // resolves again -- which is the whole point of holding claims rather than a flag.
+        // Restate this path's declared account name and clear contention if all paths now agree.
         email_claims->second[record_path] = normalized_account_name;
         settle_email_claims(email);
     } else if (existing != g_entries.end() && !existing->second.quarantined
         && existing->second.record_path != record_path
         && existing->second.normalized_account_name != normalized_account_name) {
-        // Three conditions, each load-bearing:
-        //   - a differing record_path is what makes this two records rather than one being
-        //     rewritten. A live write cannot fail it: final_path is composed purely from the email,
-        //     so every rewrite (an account rename included) lands on the path already indexed.
-        //   - a differing account name is the scan's own duplicate test; equal names are the
-        //     ordinary flat-plus-directory pair, deduplicated by precedence, not a duplicate.
-        //   - a quarantined incumbent is excluded: it holds no account name to compare and its email
-        //     is deliberately reserved, so "could not be read" must stay the answer for that address
-        //     rather than being reworded into a duplicate report.
+        // Distinct path + differing account name against a healthy incumbent marks the email
+        // contested (same-name flat/directory pairs are deduplicated below; quarantined incumbents
+        // keep their unreadable status).
         std::map<std::string, std::string> claims;
         claims[existing->second.record_path] = existing->second.normalized_account_name;
         claims[record_path] = normalized_account_name;
         g_contested_emails.emplace(email, std::move(claims));
     }
 
-    // Directory-over-flat precedence: a legacy flat record must not displace a directory record (or
-    // a quarantined directory record -- quarantine() leaves legacy_flat_layout at its default of
-    // false) already indexed under the same email. Without this, whichever one readdir happens to
-    // visit last would silently win.
+    // Directory layout takes precedence over legacy flat layout (including quarantined directory
+    // records, which default legacy_flat_layout to false).
+    // Bug: if a legacy flat upsert resolved a g_contested_emails dispute above via
+    // settle_email_claims(), this early return exits before erase_owned_keys(), leaving the flat
+    // record's prior account-name and character claims in place.
     if (legacy_flat_layout && existing != g_entries.end() && !existing->second.legacy_flat_layout)
         return;
 
-    // A disputed address is two records on disk, which only an operator can produce (a half-finished
-    // migration, a restored backup). Before the index, the email lookup refused but the SEPARATE
-    // character scan still resolved every character on both records. Withdrawing the incumbent's
-    // claims here made its characters read as unlinked instead, and save_char then refuses the
-    // legacy fallback for them -- silent save loss for the record that happened to be indexed first.
-    // Keep both records' claims: the address itself still refuses, downstream, where paths resolve.
+    // Keep both disputing records' character/name claims so the first record's saves are not lost.
     const bool address_is_disputed = g_contested_emails.count(email) != 0;
     if (!address_is_disputed)
         erase_owned_keys(email);
@@ -251,13 +188,7 @@ void upsert(const account::AccountData& account, const std::string& record_path,
     entry.legacy_flat_layout = legacy_flat_layout;
     g_entries[email] = entry;
 
-    // On an undisputed address erase_owned_keys above withdrew every claim this email held, so
-    // claim_key sees this
-    // record as a fresh claimant of exactly the keys the record declares NOW. A key that is still
-    // held is held by a DIFFERENT email, and claim_key turns that into contention rather than
-    // overwriting -- overwriting an account name would let write_account_file delete the other
-    // record's file, and overwriting a character would send that character's saves to whichever
-    // record was written last.
+    // Claim current keys; any key still held belongs to another email and becomes contested.
     if (!entry.normalized_account_name.empty()) {
         std::vector<std::string>& owned_names = g_owned_account_names[email];
         if (std::find(owned_names.begin(), owned_names.end(), entry.normalized_account_name) == owned_names.end()) {
@@ -268,7 +199,7 @@ void upsert(const account::AccountData& account, const std::string& record_path,
 
     std::vector<std::string> owned;
     if (address_is_disputed) {
-        // Carry the incumbent's keys forward so a later erase still withdraws all of them.
+        // Preserve incumbent character claims so a later erase_owned_keys() withdraws all of them.
         const auto previously_owned = g_owned_characters.find(email);
         if (previously_owned != g_owned_characters.end())
             owned = previously_owned->second;
@@ -289,52 +220,23 @@ void upsert(const account::AccountData& account, const std::string& record_path,
 void quarantine(const std::string& normalized_email, const std::string& record_path,
     const std::string& reason)
 {
-    // Deliberately NOT re-run through normalize_email: the caller's key is already final. For the
-    // two email-shaped quarantine cases it is already normalize_email()'d (normalizing an
-    // already-normalized email is a harmless no-op, so this is not a behavior change for them), but
-    // for the two path-shaped cases (an unparsed or emailless legacy flat record, keyed by its own
-    // record_path) the key is a case-sensitive filesystem path -- lowercasing it here previously
-    // silently produced a key ("accounts/k-o/...") that never matched the record's real path
-    // ("accounts/K-O/...", bucket letters are always uppercase), so the quarantine for that shape was
-    // filed under a key nothing could ever look it up by, even after both callers agreed on the same
-    // key rule.
+    // Key is used verbatim; path-shaped quarantine keys are case-sensitive filesystem paths.
     if (normalized_email.empty())
         return;
 
-    // A readable record already indexed at this address keeps it. The address-shaped quarantine
-    // exists to stop registration writing a fresh account over a record the game cannot reach
-    // (db.cpp reserves the address a misfiled record DECLARES as well as the one it is filed
-    // under) -- but when a second record on disk merely declares an address a healthy record
-    // already holds, that address is not free to begin with. Overwriting the entry here withdrew
-    // the healthy record's account-name and character claims too, so its owner could no longer log
-    // in and its characters read as unlinked, until the next reboot happened to walk the two in the
-    // other readdir order -- upsert already lets a readable record displace a quarantine entry, so
-    // the outcome depended purely on which one the scan reached first. The misfiled record stays
-    // quarantined under its own key, where the operator report still shows it.
+    // Preserve a healthy incumbent at a different path; file the misfiled record under its own
+    // path instead (recurses at most once because healthy records are never keyed by path).
     const auto incumbent = g_entries.find(normalized_email);
     if (incumbent != g_entries.end() && !incumbent->second.quarantined
         && incumbent->second.record_path != record_path) {
-        // Not simply dropped. A record filed in the wrong BUCKET under the right directory name is
-        // keyed by the same address as the healthy one, so returning here would leave it unindexed,
-        // uncounted and absent from `account index` -- one boot log line the only trace of a file
-        // the game cannot reach. File it under its own path instead, which is where the other
-        // path-shaped quarantines live.
-        //
-        // Recurses exactly once: the path key can only hold a quarantined entry (nothing indexes a
-        // readable record under a path), so the guard above cannot fire on the second call.
         if (record_path != normalized_email && !record_path.empty())
             quarantine(record_path, record_path, reason);
         return;
     }
 
-    // Withdraws the record's account-name and character claims as well as dropping its keys, so
-    // setting a duplicate record aside is itself a repair: the surviving claimant of a key the two
-    // disputed goes back to resolving immediately.
+    // Withdraw claims so surviving claimants of any contested key can resolve again.
     erase_owned_keys(normalized_email);
-    // A quarantined record declares no usable account name, so it can no longer be one side of a
-    // "these two records disagree about the name at this address" dispute. Its email stays occupied
-    // by the entry below, and "could not be read" is the answer for that address from here on --
-    // which must not be reworded into a duplicate report.
+    // Quarantined records declare no usable name and report unreadable rather than duplicate.
     g_contested_emails.erase(normalized_email);
 
     Entry entry;
@@ -350,7 +252,7 @@ bool find_path_by_email(const std::string& email, std::string* record_path,
 {
     const std::string normalized_email = account::normalize_email(email);
     if (g_contested_emails.count(normalized_email) != 0) {
-        // Verbatim find_account_by_email_internal's duplicate text (account_management.cpp:1073).
+        // Matches find_account_by_email_internal()'s duplicate error text.
         set_error(error_message, "Multiple account records exist for that email address.");
         return false;
     }
@@ -375,27 +277,19 @@ bool find_path_by_account_name(const std::string& account_name, std::string* rec
 {
     const std::string normalized_account_name = account::normalize_account_name(account_name);
     if (g_contested_account_names.count(normalized_account_name) != 0) {
-        // Verbatim find_account_file_path_by_account_name's duplicate text (account_management.cpp).
-        // Returning a path here would let write_account_file delete the other record's file.
+        // Matches find_account_file_path_by_account_name()'s duplicate error text.
         set_error(error_message, "Multiple account records exist for account '" + normalized_account_name + "'.");
         return false;
     }
 
     const auto name_entry = g_account_names.find(normalized_account_name);
     if (name_entry == g_account_names.end()) {
-        // Verbatim the text find_account_file_path_by_account_name sets when its directory scan
-        // finds no match (account_management.cpp). This function replaces that scan, so callers --
-        // and the tests that assert on the message -- must not be able to tell which one answered.
+        // Matches find_account_file_path_by_account_name()'s missing-file error text.
         set_error(error_message, "Failed to open account file for account '" + normalized_account_name + "': " + std::strerror(ENOENT));
         return false;
     }
-    // Note that this inherits find_path_by_email's refusal when the resolved email is claimed by two
-    // records under different names -- with that function's message, not this one's. The name scan
-    // would have answered (it matches on the name, which is unique in that configuration), so this
-    // is a deliberate divergence in the refusing direction: only one of the two records is indexed
-    // under the email, so a path returned here could well be the other record's, and both callers
-    // that matter treat a refusal as "no existing file" (write_account_file then retires nothing,
-    // create_account then proceeds exactly as it does after the scan's own duplicate-email refusal).
+    // Inherits find_path_by_email()'s refusal if the resolved email is contested, because g_entries
+    // holds only one of the two disputing paths.
     return find_path_by_email(name_entry->second, record_path, error_message);
 }
 
@@ -404,11 +298,8 @@ bool find_owner_email_by_character(const std::string& character_name, std::strin
 {
     const std::string character_key = account::normalize_account_name(character_name);
     if (g_contested_characters.count(character_key) != 0) {
-        // Verbatim find_character_owner_account's duplicate text (account_management.cpp:979).
-        // Setting a message is what makes this the ERROR form for the caller: the owner resolver
-        // (account_management_identity.cpp:937-949) reads an EMPTY message as "resolved, this
-        // character is linked to no account", which save_char would act on by treating the character
-        // as unlinked -- the exact silent mis-save this refusal exists to prevent.
+        // Matches find_character_owner_account()'s duplicate text; a non-empty error prevents the
+        // owner resolver from treating the character as unlinked.
         set_error(error_message, "Multiple account records claim that linked character.");
         return false;
     }
@@ -427,10 +318,9 @@ bool find_owner_email_by_character(const std::string& character_name, std::strin
 
     if (owner_email != nullptr)
         *owner_email = character_entry->second;
-    // The owner's account name comes straight out of the entry rather than out of a re-read of the
-    // record: deserialize_account_from_json normalizes account_name with the same
-    // normalize_account_name() upsert applied (account_management_storage.cpp:151), so the two are
-    // byte-identical strings.
+    // Account name is normalized identically to deserialize_account_from_json().
+    // Bug: when the email is in g_contested_emails, entry->second.normalized_account_name holds
+    // only the last upserted record's name, which may belong to the other disputing record.
     if (owner_account_name != nullptr)
         *owner_account_name = entry->second.normalized_account_name;
     set_error(error_message, "");
@@ -448,9 +338,7 @@ bool find_email_by_account_name(const std::string& account_name, std::string* em
 
     const auto name_entry = g_account_names.find(normalized_account_name);
     if (name_entry == g_account_names.end()) {
-        // Deliberately NOT the scan text used by find_path_by_account_name above: the scan this one
-        // replaces (resolve_account_storage_key) reports nothing at all, it just returns "". Its
-        // only caller passes a null error_message, so this string is never shown to a player.
+        // Callers check the boolean return; this message is not shown to players.
         set_error(error_message, "No account exists with that name.");
         return false;
     }
@@ -505,20 +393,16 @@ std::size_t quarantined_count()
 
 bool note_unreadable_at_runtime(const std::string& record_key, const std::string& reason)
 {
-    // No normalization here, for the same reason quarantine() does none: callers key a record by
-    // account_index_quarantine_key()'s result, which is already normalized for the email-shaped
-    // cases and is a case-sensitive path for the others.
+    // Exact key lookup, matching quarantine().
     const auto entry = g_entries.find(record_key);
     if (entry == g_entries.end())
         return false;
 
-    // Already known bad. A quarantined record was refused at boot and is listed as such; saying it
-    // again under a second heading would double-count it in the wizard output.
+    // Quarantined records are already reported separately.
     if (entry->second.quarantined)
         return false;
 
-    // Idempotent: every write to an account comes through the chokepoint that calls this, so a
-    // record that stays broken reaches this line once per write. Only the first arrival is news.
+    // Idempotent: return false once marked so callers log only on the first failure.
     if (entry->second.unreadable_at_runtime)
         return false;
 
@@ -529,8 +413,7 @@ bool note_unreadable_at_runtime(const std::string& record_key, const std::string
 
 bool clear_unreadable_at_runtime(const std::string& record_key)
 {
-    // No normalization, matching note_unreadable_at_runtime: callers key a record the same way it
-    // was keyed when the mark was set.
+    // Exact key lookup, matching note_unreadable_at_runtime().
     const auto entry = g_entries.find(record_key);
     if (entry == g_entries.end() || !entry->second.unreadable_at_runtime)
         return false;
@@ -609,8 +492,7 @@ std::vector<ContestedKey> contested_keys()
         contested.push_back(std::move(key));
     }
 
-    // The maps are unordered, so without this the listing would shuffle between calls and an
-    // immortal comparing two runs could not tell a changed state from a reordered one.
+    // Sort for deterministic wizard output across unordered maps.
     std::sort(contested.begin(), contested.end(), [](const ContestedKey& left, const ContestedKey& right) {
         if (left.kind != right.kind)
             return left.kind < right.kind;

@@ -79,19 +79,20 @@ inline constexpr char MUDLLE_OLDFILE[] = "misc/mudlle.old"; /* backup from shapi
 inline constexpr char PKILL_FILE[] = "misc/pklist"; /*the list of player killings   */
 inline constexpr char CRIME_FILE[] = "misc/crimelist"; /*the list of player crimes	*/
 
-// exploit types
-inline constexpr int EXPLOIT_PK = 1;
-inline constexpr int EXPLOIT_DEATH = 2;
-inline constexpr int EXPLOIT_LEVEL = 3;
-inline constexpr int EXPLOIT_BIRTH = 4;
-inline constexpr int EXPLOIT_STAT = 5;
-inline constexpr int EXPLOIT_MOBDEATH = 6;
-inline constexpr int EXPLOIT_RETIRED = 8;
-inline constexpr int EXPLOIT_ACHIEVEMENT = 9;
-inline constexpr int EXPLOIT_NOTE = 10;
-inline constexpr int EXPLOIT_POISON = 11;
-inline constexpr int EXPLOIT_REGEN_DEATH = 12;
+// Exploit/trophy history record types (stored in exploit_record::type).
+inline constexpr int EXPLOIT_PK = 1; // PK trophy credited to killers
+inline constexpr int EXPLOIT_DEATH = 2; // PvP death record credited to victim
+inline constexpr int EXPLOIT_LEVEL = 3; // level gain milestone
+inline constexpr int EXPLOIT_BIRTH = 4; // character creation
+inline constexpr int EXPLOIT_STAT = 5; // stat milestone
+inline constexpr int EXPLOIT_MOBDEATH = 6; // death to an NPC
+inline constexpr int EXPLOIT_RETIRED = 8; // character retirement
+inline constexpr int EXPLOIT_ACHIEVEMENT = 9; // achievement (Pale Vampire, unretire, namechange)
+inline constexpr int EXPLOIT_NOTE = 10; // immortal note entry
+inline constexpr int EXPLOIT_POISON = 11; // death by poison
+inline constexpr int EXPLOIT_REGEN_DEATH = 12; // death from negative regeneration
 
+// Legacy text player-file format version written by write_player_text.
 inline constexpr int SAVE_VERSION = 1;
 
 // Players who load in these rooms [x][...] will be moved to [...][y]
@@ -102,37 +103,71 @@ static const int mortal_maze_room[MAX_MAZE_RENT_MAPPINGS][2] = {
     { 23100, 6330 }, { 23200, 6330 }, { 23300, 6330 }
 };
 
-/* public procedures in db.c */
+// Public procedures implemented in db.cpp.
+// Loads world, player, and server data tables at startup.
 void boot_db(void);
+// Serializes live player character state from ch into st for storage.
 void char_to_store(struct char_data*, struct char_file_u*);
+// Populates live player character ch from stored record st.
 void store_to_char(const struct char_file_u*, struct char_data*);
+// Serializes ch to scratch_path in legacy text format; returns false and unlinks scratch_path on
+// I/O error. Requires ch and ch->desc to be non-null.
 bool write_player_text(struct char_data* ch, int load_room, const char* scratch_path);
+// Loads player name into char_element (lowercasing name in place); returns >= 0 on success or -1
+// on error.
 int load_char(char*, struct char_file_u*);
+// Parses legacy player text into char_element (lowercasing name in place); returns >= 0 on
+// success or -1 on error.
 int load_char_from_text(char*, const char*, struct char_file_u*);
+// Persists a live player character. Passing NOWHERE for load_room saves the character's current
+// room; a non-zero notify_char sends a save confirmation to the character.
 void save_char(struct char_data*, int, int);
+// Appends a new lowercased name entry to player_table and returns its index.
 int create_entry(const char*);
+// Returns the case-insensitive player_table index for name, creating one if absent, or -1 if empty.
 int ensure_player_index_entry(const char*);
+// Ensures a player_table entry for stored_character and updates its metadata from the store.
 void update_player_index_entry_from_store(struct char_file_u*);
+// Same as above, also recording character_path in ch_file; returns false (setting error_message)
+// on an empty character name or a path that does not fit in ch_file.
 bool update_player_index_entry_from_store(
     struct char_file_u*, const char*, std::string* error_message = nullptr);
+// Initializes a newly created player character with starting defaults.
 void init_char(struct char_data*);
+// Zeroes ch without freeing prior allocations and initializes its sub-structures (passing
+// MOB_ISNPC omits PC-only allocations).
 void clear_char(struct char_data*, int);
+// Resets obj to a default-initialized obj_data state.
 void clear_object(struct obj_data*);
+// Resets transient runtime state on ch for login or re-entry.
 void reset_char(struct char_data*);
+// Releases ch and its owned resources.
 void free_char(struct char_data*);
+// Releases obj and detaches any active references to it.
 void free_obj(struct obj_data*);
+// Returns the real room index for room vnum, or -1 if absent.
 int real_room(int);
-/* Returns sector_type when it names a sector; otherwise logs it against room_number and returns
- * the nearest sector (SECT_INSIDE below the range, the last sector above it). */
+// Returns sector_type when valid; otherwise logs a SYSERR for room_number and clamps to the
+// nearest valid sector (SECT_INSIDE or last sector).
 int checked_sector_type(int sector_type, int room_number);
+// Returns the index for mudlle program vnum, or 0 if not found.
 int real_program(int);
+// Reads a '~'-terminated string from fl into a newly allocated buffer (caller frees with RELEASE);
+// exits the process on EOF or buffer overflow.
 char* fread_string(FILE*, const char*);
+// Returns the real object index for object vnum, or -1 if absent.
 int real_object(int);
+// Returns the real mobile index for mobile vnum, or -1 if absent.
 int real_mobile(int);
+// Sends matching mobile prototypes for searchname to ch and returns the match count.
 int vnum_mobile(const char*, const struct char_data*);
+// Sends matching object prototypes for searchname to ch and returns the match count.
 int vnum_object(const char*, const struct char_data*);
+// Records a witnessed crime against criminal and victim for eligible witnesses in victim's room.
 void record_crime(const struct char_data*, const struct char_data*, int, int);
+// Records a deduplicated crime entry by player IDs.
 void add_crime(int, int, int, int, int);
+// Clears crimes witnessed by ch (all if criminal == -1, otherwise only that criminal ID).
 void forget_crimes(const struct char_data*, int);
 // Adds `recordtype` exploit records to the front of the histories they belong in. EXPLOIT_PK
 // gives a trophy naming `victim` to every player fighting it (a fighting pet or orc-friend credits
@@ -142,20 +177,29 @@ void forget_crimes(const struct char_data*, int);
 // EXPLOIT_ACHIEVEMENT and EXPLOIT_NOTE and is ignored otherwise. Names and text longer than the
 // record's text field are truncated. NPC and immortal victims get nothing.
 void add_exploit_record(int recordtype, struct char_data* victim, int iIntParam, const char* chParam);
-// Persists one finished exploit record into `recipient`'s history.
+// Persists one finished exploit record into recipient's history.
 using ExploitRecordWriterFn = void (*)(struct char_data& recipient, const struct exploit_record& record);
-// Test-only: routes every record add_exploit_record() finishes to `writer` instead of
-// write_exploits(), which touches disk. nullptr restores write_exploits().
+// Test-only: routes records from add_exploit_record() to writer instead of write_exploits();
+// nullptr restores write_exploits().
 void set_exploit_record_writer_for_testing(ExploitRecordWriterFn writer);
+// Removes the legacy exploits file for a character (ignoring errors) and returns 1.
 int delete_exploits_file(const char*);
+// Archives and removes ch's character file and clears its player index entry.
 void delete_character_file(const struct char_data*);
+// Archives the character file at player_table[index] and clears its index entry.
 void move_char_deleted(int);
 // System deletion (boot-time idle sweep, immortal 'delete'). Unlinks account-linked characters
 // through the account layer so account.json stops listing them; returns false if it declined to
 // delete, in which case the character is left untouched.
 bool delete_player_character_by_index(int);
+// Writes the legacy bucket directory ("/A-E/".."/ZZZ/") for orig_name into filename; returns 1,
+// or 0 if orig_name is empty.
 int get_char_directory(const char*, char*);
+// Loads the stored character for name into char_element (lowercasing name in place); returns 1 on
+// success or -1 on error.
 int load_player(char*, struct char_file_u*);
+// Parses legacy player text for an indexed character into char_element (lowercasing name in
+// place); returns 1 on success or -1 on error.
 int load_player_from_text(char*, const char*, struct char_file_u*);
 
 // Implemented in consts.cc
@@ -168,92 +212,98 @@ sh_int* get_encumb_table();
  * multipliers. */
 sh_int* get_leg_encumb_table();
 
-inline constexpr int REAL = 0;
-inline constexpr int VIRT = 1;
+// Lookup mode passed to read_object() and read_mobile().
+inline constexpr int REAL = 0; // index directly into obj_proto/mob_proto
+inline constexpr int VIRT = 1; // virtual number resolved via real_object()/real_mobile()
 
+// Instantiates a new obj_data from prototype nr (REAL index or VIRT vnum) onto object_list;
+// returns nullptr for a negative nr or unknown VIRT vnum (a REAL nr > top_of_objt is unchecked).
 struct obj_data* read_object(int, int);
+// Instantiates a new char_data from prototype nr (REAL index or VIRT vnum) onto character_list;
+// returns nullptr if invalid.
 struct char_data* read_mobile(int, int);
 
+// One witnessed player crime entry (stored in crime_record[] and CRIME_FILE).
+// On disk criminal/victim/witness hold player idnums; in memory they hold player_table indices.
+// Bug (latent; add_crime has no live callers): criminal, victim, and witness are sh_int, so
+// add_crime truncates idnums above 32767 on disk.
 struct crime_record_type {
-    int crime_time;
-    sh_int criminal;
-    sh_int victim;
-    int crime;
-    sh_int witness;
-    sh_int witness_type;
+    int crime_time; // Unix timestamp when the crime was recorded
+    sh_int criminal; // criminal idnum (on disk) or player_table index (in memory; -1 if absent)
+    sh_int victim; // victim idnum (on disk) or player_table index (in memory; -1 if absent)
+    int crime; // crime type code
+    sh_int witness; // witness idnum (on disk) or player_table index (in memory; -1 if absent)
+    sh_int witness_type; // witness classification code
 };
 
-/* structure for the reset commands */
+// One zone reset instruction parsed from a .zon file; arg1..arg7 meanings depend on command.
 struct reset_com {
-    char command; /* current command */
-    int if_flag; /* if TRUE: exe only if preceding exe'd */
+    char command; // opcode: 'M' mob, 'O' obj, 'G' give, 'P' put, 'E' equip, 'D' door, etc.
+    int if_flag; // if non-zero, execute only when the preceding command succeeded
     int arg1;
-    int arg2; /* Arguments to the command */
+    int arg2;
     int arg3;
     int arg4;
     int arg5;
     int arg6;
     int arg7;
-    int existing;
-    /*
-     * Set by renum_zone_one when one of the args above did not resolve and the
-     * command was left enabled anyway (a K equipment slot, a P room or
-     * container): 0 if none, else 1 + the zone_ref_kind that failed.  It
-     * runs at every reset and quietly loads nothing; reset_zone reports that
-     * each time it happens, so the log shows how often it is actually hit.
-     */
+    int existing; // live mobs loaded by this command (decremented on extract/tame; capped by arg6)
+    // Set by renum_zone_one when an arg failed to resolve yet the command stayed enabled:
+    // 0 if valid, else 1 + the failing zone_ref_kind (logged by reset_zone when hit).
     char bad_arg;
-    /*
-     *  Commands:
-     *  'M': Read a mobile
-     *  'O': Read an object
-     *  'G': Give obj to mob
-     *  'P': Put obj in obj
-     *  'G': Obj to char
-     *  'E': Obj to char equip
-     *  'D': Set state of door
-     */
+    // Common commands:
+    //   'M': load a mobile
+    //   'O': load an object
+    //   'G': give object to mobile
+    //   'P': put object into object
+    //   'E': equip object on mobile
+    //   'D': set door state
 };
 
-/* element in monster and object index-tables */
+// Element in mob_index and obj_index prototype tables.
 struct index_data {
-    int virt; /* virt number of this mob/obj */
-    int number; /* number of existing units of this mob/obj	*/
-    SPECIAL(*func); /* special procedure for this mob/obj */
+    int virt; // virtual number of this mob/obj prototype
+    int number; // count of live instances of this mob/obj
+    SPECIAL(*func); // special procedure assigned to this mob/obj
 };
 
+// In-memory player index entry built at boot (player_table[]).
 struct player_index_element {
+    // Character name, lowercased at creation (first letter capitalized after a rename;
+    // heap-allocated, empty when deleted).
     char* name;
-    sh_int level;
-    sh_int race;
-    int idnum;
-    time_t log_time;
-    long flags;
-    int warpoints;
-    int rank;
-    int totalrank;
+    sh_int level; // last saved character level
+    sh_int race; // last saved character race
+    int idnum; // unique character ID (0 when deleted)
+    time_t log_time; // last save/logon Unix timestamp
+    long flags; // last saved PLR_* bitmask
+    int warpoints; // cached warpoints total
+    int rank; // cached current pkill rank (PKILL_UNRANKED if none)
+    int totalrank; // cached lifetime pkill rank (PKILL_UNRANKED if none)
     // 31 bytes of fixed structure ("./accounts/<bucket>/" + "/" + ".character.json") plus the
     // email plus the character name. At 80 that left 36 bytes for an email address, and
     // nothing caps email length -- so an ordinary address made the conversion write files whose
     // path the index could not hold, and the NEXT boot exit(1)'d. This struct is built fresh at
     // boot and never serialized, so the width is free to choose; 160 leaves 117 for email plus
     // name, past any real address, at ~80 bytes more per character in memory.
-    char ch_file[160]; /* for speed in locating the file to load */
+    char ch_file[160];
 };
 
+// One keyword entry inside a help chapter's sorted index.
 struct help_index_element {
-    char* keyword;
-    long pos;
+    char* keyword; // heap-allocated lowercased help keyword
+    long pos; // byte offset in the chapter FILE* where the entry begins
 };
 
+// Metadata and open index for one help chapter (help_content[]).
 struct help_index_summary {
-    char* keyword;
-    char* descr;
-    char* filename;
-    FILE* file;
-    int top_of_helpt;
-    char imm_only;
-    struct help_index_element* index;
+    char* keyword; // chapter selector keyword
+    char* descr; // human-readable chapter description
+    char* filename; // path to the chapter text file
+    FILE* file; // open FILE* for reading entries (reopened on reload)
+    int top_of_helpt; // highest valid index in index[] (entry count - 1; -1 when empty)
+    char imm_only; // non-zero if restricted to immortals
+    struct help_index_element* index; // array of top_of_helpt + 1 keyword offsets
 };
 
 /* exploits */
@@ -273,9 +323,10 @@ struct exploit_record {
     // GET_IDNUM is -1), 1 on the first entry of a death; otherwise 0.
     int iIntParam;
 };
-// Renames a live character, moving its files. Returns 1 on success and -1 when the rename was
-// REFUSED, in which case nothing was changed; `error_message`, when given, says why in words the
-// only caller (`wizset <victim> name <newname>`) can show an immortal.
+// Renames a live character and moves its files (account-native or legacy).
+// Requires non-null newname (normalized in place). Returns 1 on success, or -1 if refused
+// (error_message says why). Refusals before the namechange record change nothing; a failed
+// account-storage commit leaves that record (and a fresh save) under the old name.
 int rename_char(struct char_data* ch, char* newname, std::string* error_message = nullptr);
 
 // Reads the character's exploit history into `records`, newest first. A character linked to an
@@ -286,7 +337,11 @@ int rename_char(struct char_data* ch, char* newname, std::string* error_message 
 // resolved, the account JSON exists but cannot be read, or a file cannot be read, decoded or
 // removed.
 bool load_exploit_records_for_character(const std::string& root_directory, const std::string& character_name, std::vector<exploit_record>* records, std::string* error_message = nullptr);
+// Prepends record to character_name's exploit history; returns false and sets error_message on
+// error.
 bool write_exploit_record_for_character(const std::string& root_directory, const std::string& character_name, const exploit_record& record, std::string* error_message = nullptr);
+// Loads a character's serialized object save bytes into *bytes (empty if none exist); returns
+// false and sets error_message on error.
 bool load_object_save_bytes_for_character(const std::string& root_directory, const std::string& character_name, std::string* bytes, std::string* error_message = nullptr);
 namespace objects_json {
 struct ObjectSaveData;
@@ -294,55 +349,55 @@ struct ObjectSaveData;
 // Records the enchant weapon casts in a save from before enchants were recorded; see db.cpp.
 int record_old_object_enchants(objects_json::ObjectSaveData* data);
 
+// Definition of one social command loaded from SOCMESS_FILE.
 struct social_messg {
-    int hide;
-    int min_victim_position; /* Position of victim */
-    int min_actor_position; /* Position of victim */
-    char* command;
-    char* char_no_arg; /* No argument was supplied */
-    char* others_no_arg;
-    char* char_found; /* if NULL, read no further, ignore args */
-    char* others_found;
-    char* vict_found;
-    char* not_found; /* An argument was there, but no victim was found */
-    char* char_auto; /* The victim turned out to be the character */
-    char* others_auto;
+    int hide; // non-zero if invisible actors stay hidden when performing the social
+    int min_victim_position; // minimum position required of the victim
+    int min_actor_position; // minimum position required of the actor
+    char* command; // command word triggering this social
+    char* char_no_arg; // message to actor when no target argument is given
+    char* others_no_arg; // message to room when no target argument is given
+    char* char_found; // message to actor when target is found (if null, target args ignored)
+    char* others_found; // message to third-party onlookers when target is found
+    char* vict_found; // message to target when target is found
+    char* not_found; // message to actor when target argument matches nobody
+    char* char_auto; // message to actor when targeting self
+    char* others_auto; // message to room when actor targets self
 };
 
-/* don't change these */
-inline constexpr int BAN_NOT = 0;
-inline constexpr int BAN_NEW = 1;
-inline constexpr int BAN_SELECT = 2;
-inline constexpr int BAN_ALL = 3;
+// Site-ban enforcement levels stored in ban_list_element::type (ordered; do not renumber).
+inline constexpr int BAN_NOT = 0; // site is not banned
+inline constexpr int BAN_NEW = 1; // block new character creation from site
+inline constexpr int BAN_SELECT = 2; // allow only PLR_SITEOK characters from site
+inline constexpr int BAN_ALL = 3; // block all connections from site
 
+// Maximum length (excluding NUL) of a banned host/site pattern.
 inline constexpr int BANNED_SITE_LENGTH = 50;
+// Linked-list node for a banned host/site entry loaded from BAN_FILE.
 struct ban_list_element {
-    char name[MAX_NAME_LENGTH + 1];
-    char site[BANNED_SITE_LENGTH + 1];
-    int type;
-    long date;
-    struct ban_list_element* next;
+    char name[MAX_NAME_LENGTH + 1]; // immortal who added the ban
+    char site[BANNED_SITE_LENGTH + 1]; // banned hostname or IP pattern
+    int type; // BAN_* enforcement level
+    long date; // Unix timestamp when the ban was created
+    struct ban_list_element* next; // next entry in the ban list
 };
 
 // Builds the account index and the account-native half of the player table at boot. Declared here
 // rather than kept file-local so its boot-failure behaviour can be tested.
 void build_account_native_player_index(void);
 
-/*
- * Vnum of the mob one_mobile_activity is running for, or -1, and of the room
- * it started that turn in.  A negative world[] lookup made there names both,
- * since the function alone does not say which mob, and by then its room may
- * already be gone.  The guard restores the previous values on every return
- * path.
- */
+// Vnum of the mob currently running one_mobile_activity (or -1) and its starting room vnum.
+// Logged when world[] receives a negative room index so error reports identify the mob and room.
 extern int running_mob_vnum;
 extern int running_mob_room_vnum;
-/* One backtrace_symbols() line as "function(args)+0x1f"; empty if it has no
- * name.  Cuts the line up in place. */
+// Formats one backtrace_symbols() line as "function(args)+0x1f" into out (empty if unnamed);
+// modifies line in place.
 void negative_room_caller_name(char* line, char* out, size_t out_size);
+// RAII guard that sets running_mob_vnum and running_mob_room_vnum for a scope and restores them.
 struct running_mob_guard {
-    int saved_vnum;
-    int saved_room_vnum;
+    int saved_vnum; // previous running_mob_vnum restored on destruction
+    int saved_room_vnum; // previous running_mob_room_vnum restored on destruction
+    // Installs vnum and room_vnum as the active mob context, saving prior values.
     running_mob_guard(int vnum, int room_vnum)
         : saved_vnum(running_mob_vnum)
         , saved_room_vnum(running_mob_room_vnum)
@@ -350,6 +405,7 @@ struct running_mob_guard {
         running_mob_vnum = vnum;
         running_mob_room_vnum = room_vnum;
     }
+    // Restores the saved mob and room vnums.
     ~running_mob_guard()
     {
         running_mob_vnum = saved_vnum;

@@ -18,6 +18,7 @@ struct obj_data;
 struct char_data;
 
 namespace game_rules {
+// Enforces PK engagement, AFK protection, and corpse-looting rules across the world.
 class big_brother : public world_singleton<big_brother> {
 public:
     // How long a character must stay out of PK, attacking or attacked, before going AFK grants
@@ -27,7 +28,7 @@ public:
     // Called before any character loots an item.  This enforces our PK loot rules.
     bool on_loot_item(const char_data* looter, obj_data* corpse, const obj_data* item);
 
-    // Returns true if the victim has the 'looting' flag.
+    // Returns true if victim currently has post-death looting protection.
     bool is_target_looting(const char_data* victim) const;
 
     // Returns true if Big Brother protection applies to this corpse.
@@ -84,7 +85,9 @@ public:
 private:
     friend class world_singleton<big_brother>;
 
+    // Per-corpse loot-protection metadata stored in m_corpse_map.
     struct player_corpse_data {
+        // Initializes a default record (limit 2 items, no killer).
         player_corpse_data()
             : num_items_looted(0)
             , max_num_items_looted(2)
@@ -93,15 +96,24 @@ private:
             , player_id(0)
             , is_npc(false)
             , is_killer_pc(false) {};
+        // Initializes corpse metadata for dead_man (must be non-null) with no killer.
         player_corpse_data(const char_data* dead_man);
+        // Initializes corpse metadata for dead_man (must be non-null) and optional killer.
         player_corpse_data(const char_data* dead_man, const char_data* killer);
 
+        // Protected items enemies have already looted from this corpse.
         int num_items_looted;
+        // Maximum protected items enemies may loot from this corpse.
         int max_num_items_looted;
+        // Race of the deceased character at death.
         int player_race;
+        // abs_number of the killer, or -1 if none.
         int killer_id;
+        // abs_number of the deceased character.
         int player_id;
+        // True when the corpse belongs to an NPC (such as a MOB_ORC_FRIEND follower).
         bool is_npc;
+        // True when the killer was a player character.
         bool is_killer_pc;
     };
 
@@ -143,10 +155,14 @@ private:
 
 #ifdef USE_BIG_BROTHER
 
+    // Populates m_can_be_helpful_skills and m_harmful_skills on construction.
     void populate_skill_sets();
 
+    // Active tracked corpses mapped to their loot-protection state.
     corpse_map m_corpse_map;
+    // Characters currently holding AFK PK protection.
     character_set m_afk_characters;
+    // Player abs_number IDs currently holding post-death looting protection.
     character_id_set m_looting_characters;
 
     // When each character last engaged in PK, for the AFK protection delay. An entry is removed

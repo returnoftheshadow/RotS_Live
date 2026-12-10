@@ -87,6 +87,7 @@ void group_gain(struct char_data* ch, const struct char_data* victim);
 void do_pass_through(struct char_data* ch, struct char_data* victim, int type);
 /* riposte doesn't use int type, but maybe when messages are sorted... */
 void do_riposte(struct char_data* ch, struct char_data* victim);
+// Checks if a hallucinating attacker hits thin air; returns 0 on miss, 1 if attack proceeds.
 int check_hallucinate(struct char_data* ch, struct char_data* victim);
 
 /* Weapon attack texts */
@@ -120,6 +121,7 @@ void appear(struct char_data* ch)
     REMOVE_BIT(ch->specials.affected_by, AFF_SANCTUARY);
 }
 
+// Parses combat messages from MESS_FILE into fight_messages[]. Exits on I/O or overflow error.
 void load_messages(void)
 {
 
@@ -209,6 +211,7 @@ void load_messages(void)
     fclose(f1);
 }
 
+// Updates victim's position based on current HP and fighting state.
 void update_pos(struct char_data* victim)
 {
     if (GET_HIT(victim) > 0) {
@@ -216,6 +219,7 @@ void update_pos(struct char_data* victim)
             GET_POS(victim) = POSITION_FIGHTING;
         else
             GET_POS(victim) = POSITION_STANDING;
+    // Dead branch: duplicates the condition above.
     } else if (GET_HIT(victim) > 0)
         GET_POS(victim) = POSITION_STANDING;
     else if (GET_HIT(victim) <= -GET_CON(victim) / 2)
@@ -226,7 +230,7 @@ void update_pos(struct char_data* victim)
         GET_POS(victim) = POSITION_STUNNED;
 }
 
-/* start one char fighting another (yes, it is horrible, I know... )  */
+// Engages ch in combat against vict, adding ch to combat_list and breaking hide.
 void set_fighting(struct char_data* ch, struct char_data* vict)
 {
 
@@ -280,11 +284,11 @@ void stop_fighting(struct char_data* ch)
             && CAN_SEE(ch, tmp))
             break;
 
-    /*
-     *If we didn't find a character above, and ch has not regenned energy or
-     * has mental delay, and ch is alive (stunned or better), ch is no longer
-     * fighting anyone, and we return.
-     */
+    // Intended: if no other visible opponent and ch is alive, keep ch on combat_list until energy
+    // regenerates and mental delay clears.
+    // Bug: && binds tighter than ||, so mental delay alone clears ch->specials.fighting even
+    // while tmp still fights ch, and the low-energy case skips the POSITION_STUNNED check.
+    // History: history/fight.md#stop-fighting-energy-delay-intent
     if (!tmp && GET_ENERGY(ch) < ENE_TO_HIT || GET_MENTAL_DELAY(ch) && GET_POS(ch) > POSITION_STUNNED) {
         ch->specials.fighting = 0;
         GET_POS(ch) = POSITION_STANDING;
@@ -328,6 +332,7 @@ void stop_fighting(struct char_data* ch)
     }
 }
 
+// Stops every character on combat_list who is currently fighting ch.
 void stop_fighting_him(const struct char_data* ch)
 {
 
@@ -340,24 +345,20 @@ void stop_fighting_him(const struct char_data* ch)
     }
 }
 
-/*
- * Checks to see if a hit breaks through a sanctuary
- * spell (or it didn't exist). Returns 0 if sanct remains
- */
-
+// Tests whether ch's attack breaks victim's SPELL_SANCTUARY; returns 1 if broken or absent,
+// 0 if sanctuary holds.
 int check_sanctuary(char_data* ch, char_data* victim)
 {
 
     affected_type* aff;
     int return_value;
 
-    /* aff->modifier is the victim's original alignment */
+    // aff->modifier starts as the caster's alignment when sanctuary was cast, and each hit
+    // lowers it.
 
     aff = affected_by_spell(victim, SPELL_SANCTUARY);
     if (!aff)
         return 1;
-
-    /* The strength of the spell is weakened with every hit */
 
     if (GET_ALIGNMENT(ch) < 0)
         aff->modifier = aff->modifier - (number(0, (-1 * GET_ALIGNMENT(ch)) / 2));
@@ -366,6 +367,7 @@ int check_sanctuary(char_data* ch, char_data* victim)
 
     if (aff->modifier < 0) {
         affect_from_char(victim, SPELL_SANCTUARY);
+        // Bug: sends "Your sanctuary is broken!" to ch (the attacker) instead of victim.
         send_to_char("Your sanctuary is broken!\n\r\n\r", ch);
         return_value = 1;
         if (ch != victim) {
@@ -547,16 +549,12 @@ void get_corpse_desc(object_text::fields& out_text, const struct char_data* ch,
     out_text.short_description = "the " + corpse_of;
 }
 
-/*
- * This fucntion creates and put money
- * into the corpse. It also prevents a gold
- * duplication loophole.
- * It also sets, after death, the characters
- * gold back to zero.
- * If the option passed in is zero we place the gold
- * in the object "object", if its not zero it all drops
- * on the ground.
- */
+// Creates a money object for ch's gold in object (when option == 0 and ch is an NPC or
+// connected PC) or on the ground (linkless PC with option == 0), then zeroes GET_GOLD(ch) to
+// prevent gold duplication.
+// Bug: when option != 0 (used by spirit_death()), skips creating any money object and
+// zeroes GET_GOLD(ch) without dropping gold on the ground.
+// History: history/fight.md#move-gold-duplication-loophole
 void move_gold(struct char_data* ch, struct obj_data* object, int option)
 {
     struct obj_data* create_money(int amount);
@@ -575,13 +573,8 @@ void move_gold(struct char_data* ch, struct obj_data* object, int option)
     GET_GOLD(ch) = 0;
 }
 
-/*
- * This function determines how long the corpse will last
- * before it decays. I've added an extra int value called
- * duration here. This is just for possible future re-use
- * of the function. Might be nice to have varying decay
- * times in certain circumstances.
- */
+// Sets corpse's decay timer to duration if > 0, or to the NPC/orc-friend/PC default.
+// History: history/fight.md#corpse-decay-time-duration-rationale
 void corpse_decay_time(const char_data* character, obj_data* corpse, int duration)
 {
     if (duration > 0) {
@@ -599,12 +592,9 @@ void corpse_decay_time(const char_data* character, obj_data* corpse, int duratio
     }
 }
 
-/*
- * This function gives a 4% random chance of an item disappearing
- * At most 1 item goes if your carrying under 25 items.
- * The first two objects that an NPC carries are immune to the
- * chance of being taken.
- */
+// For PCs, charmed mobs, and guardians, gives each non-container, non-norent, non-key,
+// non-artifact item in corpse a 1-in-25 chance to be destroyed (stopping after one removal).
+// History: history/fight.md#remove-random-item-tuning
 void remove_random_item(const struct char_data* ch, const struct obj_data* corpse)
 {
     int chance, i;
@@ -630,6 +620,7 @@ void remove_random_item(const struct char_data* ch, const struct obj_data* corps
     }
 }
 
+// Drops all carried inventory and equipped gear of character into character->in_room.
 void remove_and_drop_object(char_data* character)
 {
     obj_data* next_obj = NULL;
@@ -787,6 +778,7 @@ obj_data* make_physical_corpse(char_data* character, CorpseGear corpse_gear, int
     return corpse;
 }
 
+// Handles shadow-form death by vanishing, dropping all items to the room, and clearing gold.
 void spirit_death(char_data* character)
 {
     act("$n vanishes into thin air.", TRUE, character, 0, 0, TO_ROOM);
@@ -810,7 +802,7 @@ obj_data* make_corpse(char_data* character, CorpseGear corpse_gear, int attack_t
     }
 }
 
-/* When ch kills victim */
+// Adjusts ch's alignment after killing victim, clamped to ch's racial alignment bounds.
 void change_alignment(struct char_data* ch, const struct char_data* victim)
 {
     int align;
@@ -867,6 +859,7 @@ void change_alignment(struct char_data* ch, const struct char_data* victim)
         GET_ALIGNMENT(ch) = max_race_align[GET_RACE(ch)];
 }
 
+// Broadcasts ch's death cry to ch->in_room and all adjacent reachable rooms.
 void death_cry(struct char_data* ch)
 {
     int door, was_in;
@@ -1027,12 +1020,14 @@ static void raw_kill_by(char_data* dead_man, const char_data* killer, CorpseGear
     }
 }
 
+// Strips affects, creates dead_man's corpse, resets PC stats, and extracts dead_man.
 void raw_kill(char_data* dead_man, const char_data* killer, int attack_type)
 {
     const CorpseGear corpse_gear = corpse_gear_for(killer, attack_type);
     raw_kill_by(dead_man, killer, corpse_gear, attack_type);
 }
 
+// Runs ON_DIE triggers, distributes group gains, logs exploits/pkills, and calls raw_kill_by().
 void die(char_data* dead_man, char_data* killer, int attack_type)
 {
     freed_watch dead_man_watch(dead_man);
@@ -1076,13 +1071,8 @@ void die(char_data* dead_man, char_data* killer, int attack_type)
             }
         }
 
-        /*
-         * If a mob kills a player, it no longer has memory of the player.
-         *
-         * Greeeeaaaat, so if a player dies to one mob with memory, every
-         * other mob who remembers the player still has him on memory.  So
-         * death isn't a clean start-over.
-         */
+        // Only the killing MOB_MEMORY mob forgets dead_man; other mobs' memory is unchanged.
+        // History: history/fight.md#die-mob-memory-critique
         if (IS_NPC(killer) && !IS_NPC(dead_man) && IS_SET(killer->specials2.act, MOB_MEMORY)) {
             forget(killer, dead_man);
         }
@@ -1147,6 +1137,7 @@ void die(char_data* dead_man, char_data* killer, int attack_type)
     raw_kill_by(dead_man, killer, corpse_gear, attack_type);
 }
 
+// Scales base_exp for character killing dead_man by level delta, mob age, flags, and zone.
 int exp_with_modifiers(const char_data* character, const char_data* dead_man, int base_exp)
 {
     int exp, age;
@@ -1210,6 +1201,7 @@ int exp_with_modifiers(const char_data* character, const char_data* dead_man, in
 }
 
 namespace {
+// Returns true if an NPC pet/orc-friend/guardian shares its master's room for kill credit.
 bool master_gets_credit(const char_data* character)
 {
     assert(character);
@@ -1222,6 +1214,8 @@ bool master_gets_credit(const char_data* character)
 }
 }
 
+// Distributes XP, spirit gain, alignment shifts, and wild-fighting kill credit to all
+// eligible PCs involved in killing dead_man.
 void group_gain(char_data* killer, const char_data* dead_man)
 {
     if (killer == nullptr || dead_man == nullptr)
@@ -1366,6 +1360,8 @@ void group_gain(char_data* killer, const char_data* dead_man)
 
 char replace_string_buf[500];
 
+// Expands weapon (#w/#W) and bodypart (#b/#s/#r) tokens in str into static replace_string_buf.
+// Bug: advances str past '\0' if str ends with a trailing '#'.
 char* replace_string(const char* str, const char* weapon_singular, const char* weapon_plural, const char* bodypart)
 {
     char* buf;
@@ -1489,16 +1485,15 @@ int get_damage_message_number(int damage)
     return message_number;
 }
 
+// Maps a TYPE_* physical attack constant to its singular/plural verbs in attack_hit_text[].
 const attack_hit_type& get_hit_text(int w_type)
 {
-    // That is, instead of using the TYPE_ which starts at 140+,
-    // see spells.h for details, we use w_type range from 0 to 13 or so,
-    // whatever number of different weapon types we have.
-    w_type -= TYPE_HIT; /* Change to base of table with text */
+    w_type -= TYPE_HIT;
 
     return attack_hit_text[w_type];
 }
 
+// Formats and sends a weapon damage message to onlookers, attacker, and victim.
 void dam_message(int damage, char_data* attacker, char_data* victim, int w_type, const char* bodypart)
 {
     obj_data* wield = attacker->equipment[WIELD];
@@ -1520,6 +1515,7 @@ void dam_message(int damage, char_data* attacker, char_data* victim, int w_type,
     act(buf, FALSE, attacker, wield, victim, TO_VICT, FALSE);
 }
 
+// Dispatches physical, archery, or spell/skill combat messages for a hit.
 void generate_damage_message(char_data* attacker, char_data* victim, int damage, int attacktype, int hit_location)
 {
     int nr;
@@ -1539,7 +1535,6 @@ void generate_damage_message(char_data* attacker, char_data* victim, int damage,
             dam_message(damage, attacker, victim, attacktype, body_part);
         }
     } else if (attacktype == SKILL_ARCHERY) {
-        // Add archery damage message here.
         // TODO(drelidan):  There's probably a better way to do this... but laziness!  Woohoo!
         obj_data* wield = attacker->equipment[WIELD];
 
@@ -1602,6 +1597,9 @@ void generate_damage_message(char_data* attacker, char_data* victim, int damage,
     }
 }
 
+// Applies Beorning natural damage reduction (10%, more under maul; more still for Defenders),
+// min 1, and spends maul duration in proportion to damage absorbed (more slowly for Defenders
+// and under defend).
 // TODO:(maga) Remove modifier mod
 int maul_damage_reduction(const char_data* ch, int damage)
 {
@@ -1757,6 +1755,7 @@ int damage(char_data* attacker, char_data* victim, int dam, int attacktype, int 
         return 0; /* -je, 7/7/92 */
     }
 
+    // Dead block: the identical check above already returned.
     if (GET_POS(victim) <= POSITION_DEAD) {
         send_to_char("Don't mess with the dead body!\r\n"
                      "Notify imps of this bug!\n\r",
@@ -1780,6 +1779,8 @@ int damage(char_data* attacker, char_data* victim, int dam, int attacktype, int 
 
     affected_type* pkaff = affected_by_spell(victim, SPELL_FAME_WAR);
 
+    // Bug: integer division ((15 / ranking) / 100) is always 0 for ranks 1..3, and divides
+    // by zero when victim->player.ranking == 0.
     if (!IS_NPC(attacker) && pkaff && victim->player.ranking < 4 && victim->player.ranking != PKILL_UNRANKED) {
         dam += dam * ((15 / victim->player.ranking) / 100);
     }
@@ -1960,41 +1961,11 @@ int damage(char_data* attacker, char_data* victim, int dam, int attacktype, int 
     }
     dam = std::max(dam, 0);
 
-    /*
-     * Seether's shield:
-     * If the victim has the shield spell up, we're going to take
-     * some of his mana before his hitpoints, if he makes the roll.
-     * It will only drain mana to 1 (not 0) and will do at -least-
-     * 1 hp of damage; we allow for the hit to take at most all of
-     * their mana minus one.
-     *   if(affected_by_spell(victim, SPELL_SHIELD) &&
-     *      attacktype != SKILL_AMBUSH) {
-     *     if(number(1, 101) < (29 + GET_PROF_LEVEL(PROF_MAGE, victim) * 2)) {
-     *       int shield_prof, mana_remove = 0;
-     *
-     *       shield_prof = number(1, GET_PROF_LEVEL(PROF_MAGE, victim)) +
-     *                     number(1, GET_MANA(victim) / 3);
-     *       mana_remove = MIN(MIN(dam - 1, shield_prof), GET_MANA(victim));
-     *       GET_MANA(victim) -= mana_remove;
-     *       dam -= mana_remove;
-     *     }
-     *   }
-     *
-     *
-     * Fingol's shield:
-     * We should compare the two - see how they work in the game.  If
-     * the victim has shield spell up it absorbs up to 40% of damage
-     * remaining by now (after other abs etc) at a cost of mana
-     * dependent on mage level.  My simple version: 20 / mage_level
-     * cost in mana.
-     *
-     * Dim's shield:
-     *   mana cost = level * 20 / mage_level +
-     *               number(0, mage_level) > i * 20 % mage_level ? 1 : 0;
-     *
-     * 01/01/00: now we check that attack is not bash, else damage will
-     * be absorbed and the bash message won't be given.
-     */
+    // SPELL_SHIELD absorbs up to 40% of non-ambush, non-bash damage at a mana cost scaling
+    // inversely with victim's mage level (dropping the shield when mana hits 0). Bash is
+    // excluded so the shield cannot absorb it and suppress the bash message.
+    // Bug: divides and modulos by GET_PROF_LEVEL(PROF_MAGE, victim) without guarding against 0.
+    // History: history/fight.md#damage-shield-spell-designs
     if (affected_by_spell(victim, SPELL_SHIELD) && attacktype != SKILL_AMBUSH && attacktype != SKILL_BASH) {
         i = (dam * 2 + 4) / 5;
         aff = affected_by_spell(victim, SPELL_SHIELD);
@@ -2156,6 +2127,7 @@ int damage(char_data* attacker, char_data* victim, int dam, int attacktype, int 
     }
 }
 
+// Rolls victim's saving throw against weapon poison; returns false on save, true if poisoned.
 bool does_victim_save_on_weapon_poison(const struct char_data* victim, const struct obj_data* weapon)
 {
     int multipler = weapon->obj_flags.get_poison_multipler();
@@ -2165,7 +2137,7 @@ bool does_victim_save_on_weapon_poison(const struct char_data* victim, const str
     return number(offense / 3, offense) < number(defense / 2, defense) ? false : true;
 }
 
-/*UPDATE* integreate parry message with other messages */
+// Broadcasts parry messages for ch's deflected attack on victim.
 void do_parry(struct char_data* ch, struct char_data* victim, int type)
 {
     act("$N deflects $n's attack.",
@@ -2176,6 +2148,7 @@ void do_parry(struct char_data* ch, struct char_data* victim, int type)
         FALSE, ch, 0, victim, TO_VICT, TRUE);
 }
 
+// Broadcasts dodge messages for victim dodging ch's attack.
 void do_dodge(struct char_data* ch, struct char_data* victim, int type)
 {
     act("$N dodges $n's attack.",
@@ -2186,6 +2159,7 @@ void do_dodge(struct char_data* ch, struct char_data* victim, int type)
         FALSE, ch, 0, victim, TO_VICT, TRUE);
 }
 
+// Broadcasts evasion messages for victim evading ch's attack.
 void do_evade(struct char_data* ch, struct char_data* victim, int type)
 {
     act("$N distracts $n into missing $M.",
@@ -2196,6 +2170,7 @@ void do_evade(struct char_data* ch, struct char_data* victim, int type)
         FALSE, ch, 0, victim, TO_VICT, TRUE);
 }
 
+// Broadcasts pass-through messages when ch's physical attack hits a shadow victim.
 void do_pass_through(struct char_data* ch, struct char_data* victim, int type)
 {
     act("$n's attack passes clean through $N.",
@@ -2206,6 +2181,7 @@ void do_pass_through(struct char_data* ch, struct char_data* victim, int type)
         FALSE, ch, 0, victim, TO_VICT, FALSE);
 }
 
+// Broadcasts riposte messages for ch counter-attacking victim.
 void do_riposte(struct char_data* ch, struct char_data* victim)
 {
     act("$n's riposte catches $N off guard.",
@@ -2216,6 +2192,7 @@ void do_riposte(struct char_data* ch, struct char_data* victim)
         FALSE, ch, 0, victim, TO_VICT, FALSE);
 }
 
+// Maps a weapon object's value[3] weapon type integer to a TYPE_* hit constant.
 int weapon_hit_type(int weapon_type)
 {
     int w_type;
@@ -2252,6 +2229,7 @@ int weapon_hit_type(int weapon_type)
         w_type = TYPE_SMITE;
         break;
     case 13:
+        // Bug: missing break causes case 13 to fall through from TYPE_WHIP to TYPE_BLUDGEON.
         w_type = TYPE_WHIP;
     case 14:
         w_type = TYPE_BLUDGEON;
@@ -2366,20 +2344,15 @@ int check_riposte(struct char_data* ch, struct char_data* victim)
     return 0;
 }
 
-/*
- * Given a hit location and a damage, calculate how much damage
- * should be done after the victim's armor is factored in.  The
- * modified amount is returned.
- *
- * This used to be (tmp >= 0); this implied that torches
- * could parry. - Tuh
- */
+// Returns damage after applying victim's armor at location (including spear, weapon-master,
+// heavy-fighting, and rigid-metal smite rules).
+// History: history/fight.md#armor-effect-torches-could-parry
 int armor_effect(struct char_data* ch, struct char_data* victim,
     int damage, int location, int w_type)
 {
     struct obj_data* armor;
 
-    /* Bogus hit location */
+    // Bug: checks location > MAX_WEAR instead of >= MAX_WEAR, allowing OOB read at MAX_WEAR.
     if (location < 0 || location > MAX_WEAR)
         return 0;
 
@@ -2417,24 +2390,10 @@ int armor_effect(struct char_data* ch, struct char_data* victim,
 
         damage -= damage_reduction;
 
-        /*
-         * Smiting weapons can sometimes crush an opponent's bones
-         * under the armor; wearing armor will actually INCREASE
-         * the amount of damage taken, since the bodypart cannot
-         * recoil under the disfigured metal.  Additionally, one's
-         * head can hit the armor from the inside and add extra
-         * damage.
-         *
-         * Based on a real life program on the discovery channel.
-         *
-         * Alright, now smiting only works on rigid metal armor,
-         * not chain or leather.  Unfortunately, it won't work on
-         * armor made of mithril, even if the description says the
-         * armor is made of mithril plats.  Perhaps mithril should
-         * never appear in plates? Or perhaps we should have some
-         * other flag to define rigidity? Or perhaps smiting should
-         * not exist? :)
-         */
+        // Smiting against rigid metal armor (material == 4) has a 20% chance to invert
+        // armor absorption into bonus damage. Mithril (material 10) never qualifies, even
+        // when described as plate.
+        // History: history/fight.md#armor-effect-smiting-bone-crushing
         if (w_type == TYPE_SMITE && armor->obj_flags.material == 4) {
             if (number() >= 0.80) {
                 send_to_char("Your opponent's bones crunch loudly.\n\r", ch);
@@ -2451,7 +2410,8 @@ int armor_effect(struct char_data* ch, struct char_data* victim,
     return damage;
 }
 
-//============================================================================
+// Adds +5% damage for PS_HeavyFighting with heavy weapons (bulk >= 3 and heavy weight).
+// Bug: dereferences current_spec_info as heavy_fighting_data* without checking for nullptr.
 int heavy_fighting_effect(char_data& attacker, int damage)
 {
     if (utils::get_specialization(attacker) == (int)game_types::PS_HeavyFighting) {
@@ -2469,11 +2429,13 @@ int heavy_fighting_effect(char_data& attacker, int damage)
     return damage;
 }
 
+// Returns true if attacker is an Olog-hai currently affected by SKILL_FRENZY.
 bool is_frenzy_active(char_data& attacker)
 {
     return utils::get_race(attacker) == RACE_OLOGHAI && utils::is_affected_by_spell(attacker, SKILL_FRENZY);
 }
 
+// Returns damage scaled by 1.10 when is_frenzy_active(attacker) is true.
 int frenzy_effect(char_data& attacker, int damage)
 {
     if (is_frenzy_active(attacker)) {
@@ -2483,14 +2445,15 @@ int frenzy_effect(char_data& attacker, int damage)
     return damage;
 }
 
-//============================================================================
+// Applies PS_WildFighting rush bonus damage via wild_fighting_handler::do_rush().
 int wild_fighting_effect(char_data* attacker, int damage)
 {
     player_spec::wild_fighting_handler handler(attacker);
     return handler.do_rush(damage);
 }
 
-//============================================================================
+// Rolls PS_Defender shield blocks (30% reduction per block, up to 60%) and tracks blocked damage.
+// Bug: dereferences current_spec_info as defender_data* without checking for nullptr.
 int defender_effect(char_data* attacker, char_data* victim, int damage)
 {
     if (utils::get_specialization(*victim) == game_types::PS_Defender) {
@@ -2541,7 +2504,7 @@ int defender_effect(char_data* attacker, char_data* victim, int damage)
     return damage;
 }
 
-//============================================================================
+// Returns the OB penalty applied to attacker when victim has AFF_EVASION (0 otherwise).
 int get_evasion_malus(const char_data& attacker, const char_data& victim)
 {
     if (!utils::is_affected_by(victim, AFF_EVASION))
@@ -2569,6 +2532,9 @@ int get_evasion_malus(const char_data& attacker, const char_data& victim)
     return BASE_VALUE + spec_bonus + defender_bonus - attacker_offset;
 }
 
+// Unarmed damage: BAREHANDED_DAMAGE * 10 without natural attack; otherwise level/3 + STR +
+// warrior level, scaled down above level 11 (0.75 for wild fighters, 0.50 for others) except
+// for light fighters.
 int natural_attack_dam(const struct char_data* attacker)
 {
     int dam, level_factor, str_factor, warrior_factor;
@@ -2591,7 +2557,8 @@ int natural_attack_dam(const struct char_data* attacker)
     return dam;
 }
 
-//============================================================================
+// Resolves a single melee swing from ch against victim (OB, dodge/evasion, parry/riposte,
+// specialization bonuses, armor reduction, damage(), and non-damage engagement).
 void hit(char_data* ch, char_data* victim, int type)
 {
     obj_data* wielded = 0; /* weapon that ch wields */
@@ -2669,7 +2636,7 @@ void hit(char_data* ch, char_data* victim, int type)
     if (GET_POS(victim) < POSITION_FIGHTING)
         OB += 10 * (POSITION_FIGHTING - GET_POS(victim));
 
-    /* checking here for the hit legitimacy... i hate this */
+    // Spend attack energy and resolve the swing if ch has enough energy.
     if (GET_ENERGY(ch) >= ENE_TO_HIT) {
         GET_ENERGY(ch) -= ENE_TO_HIT;
 
@@ -2802,26 +2769,10 @@ void hit(char_data* ch, char_data* victim, int type)
         }
     }
 
-    /*
-     * Following moved here from damage function, so dodge/parry
-     * would engage.  It might be better done by just rewriting
-     * dodge to go through damage parser, we'll see.
-     *
-     * Later: I think it could be marginally better to send this
-     * code through the damage function, mainly so that we don't
-     * have to worry about duplicated code.  However, we might
-     * not have a very elegant way to preclude parries/dodges
-     * from calling the SPECIAL_DAMAGE proc in that case.
-     *
-     * NOTE: Everything beyond this point happens ONLY if 'ch'
-     * didn't have enough energy to hit, or 'ch' was parried,
-     * dodged or evaded.  If any amount of damage is dealt
-     * (whether it be by riposte, a normal hit, etc), this code
-     * is not reached, and its functionality is duplicated in
-     * damage().  It is for this reason why I think these calls
-     * for SPECIAL_DAMAGE procs are highly out of place, and
-     * this mess of position updating is also absolutely horrid.
-     */
+    // Non-damage engagement path: reached only when ch lacked energy or the swing was dodged,
+    // evaded, or parried without a fatal riposte. Runs SPECIAL_DAMAGE, sets fighting state,
+    // and checks victim wimpy/linkless flee rules (duplicated from damage()).
+    // History: history/fight.md#hit-non-damage-engagement-note
     if (ch->specials.fighting != victim) {
         tmpwtl.targ1.set_character(victim);
         tmpwtl.targ2.ptr.other = 0;
@@ -2891,46 +2842,44 @@ void hit(char_data* ch, char_data* victim, int type)
     }
 }
 
+// Returns true if character is fighting an opponent in the same room.
 bool is_victim_around(const char_data* character)
 {
-    // The character is no longer fighting anyone.  Can't double-hit.
     if (character->specials.fighting == NULL)
         return false;
 
-    // The character's enemy is no longer in the room (probably wimpied out).  Can't
-    // attack an enemy that isn't there.
     if (character->specials.fighting->in_room != character->in_room)
         return false;
 
     return true;
 }
 
+// Returns true if character qualifies for a PS_LightFighting one-handed double hit.
 bool can_double_hit(const char_data* character)
 {
     assert(character);
 
-    // Only characters with light-fighting can double-hit.
     if (utils::get_specialization(*character) != game_types::PS_LightFighting)
         return false;
 
-    // Characters must be wielding a weapon in one hand to double strike.
     obj_data* weapon = character->equipment[WIELD];
     if (!weapon || utils::is_twohanded(*character))
         return false;
 
-    // Characters must be using a light weapon
+    // Require a light weapon (not both bulk >= 3 and weight > LIGHT_WEAPON_WEIGHT_CUTOFF).
     if (weapon && weapon->get_bulk() >= 3 && weapon->get_weight() > LIGHT_WEAPON_WEIGHT_CUTOFF)
         return false;
 
     return is_victim_around(character);
 }
 
+// Rolls the 20% proc chance for a light-fighting double hit.
 bool does_double_hit_proc(const char_data* character)
 {
-    // Double-hit has a 20% proc chance.
     return number() >= 0.80;
 }
 
+// Returns true if character is a Beorning fighting an opponent in the same room.
 bool can_beorning_swipe(const struct char_data* character)
 {
     assert(character);
@@ -3004,6 +2953,8 @@ void perform_violence()
                     }
 
                     if (can_double_hit(fighter) && does_double_hit_proc(fighter)) {
+                        // Bug: dereferences current_spec_info as light_fighting_data*
+                        // without checking for nullptr.
                         light_fighting_data* data = static_cast<light_fighting_data*>(fighter->extra_specialization_data.current_spec_info);
                         data->add_light_fighting_proc();
 
@@ -3042,6 +2993,8 @@ void perform_violence()
 #define SWORD_HAND WIELD
 #define SHIELD_HAND WEAR_SHIELD
 
+// Sets (SCMD_TWOHANDED) or clears (SCMD_ONEHANDED) ch's AFF_TWOHANDED grip; refuses two-handing
+// while a shield is worn.
 ACMD(do_twohand)
 {
     if (!ch->equipment[SWORD_HAND]) {
@@ -3088,6 +3041,7 @@ ACMD(do_twohand)
     }
 }
 
+// Checks if a hallucinating attacker hits thin air; returns 0 on miss, 1 if attack proceeds.
 int check_hallucinate(struct char_data* ch, struct char_data* victim)
 {
     struct affected_type* aff;

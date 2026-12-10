@@ -1,5 +1,6 @@
 // Internal account-management helpers shared across split public fragments.
 namespace {
+    // Returns the matching CharacterLinkReference for character_name (case-insensitive), or null.
     CharacterLinkReference* find_character_link_reference(AccountData* account, const std::string& character_name)
     {
         if (account == nullptr)
@@ -14,6 +15,7 @@ namespace {
         return nullptr;
     }
 
+    // Const overload of find_character_link_reference.
     const CharacterLinkReference* find_character_link_reference(const AccountData& account, const std::string& character_name)
     {
         const std::string normalized_character_name = normalize_account_name(character_name);
@@ -25,12 +27,8 @@ namespace {
         return nullptr;
     }
 
-    // The account directory for a record we are already holding. account_character_directory() takes
-    // an account NAME and resolves it back to the record's email (a read, or an index lookup) purely
-    // to learn a string this record already carries; that round trip is what made the boot walker
-    // resolve through the index while the index was still being built. The result is identical:
-    // resolve_account_storage_key returns normalize_email() of the record it reads, which is exactly
-    // what is used here, and the "" case maps to the same __invalid_account__ path.
+    // Returns the storage directory directly from account.normalized_email without re-resolving
+    // by name, or <root>/accounts/__invalid_account__ if normalized_email is empty.
     std::string account_record_directory(const std::string& root_directory, const AccountData& account)
     {
         const std::string account_storage_key = normalize_email(account.normalized_email);
@@ -39,14 +37,8 @@ namespace {
         return account_directory_path_from_email(root_directory, account_storage_key);
     }
 
-    // Every write that composes a destination from an account's storage key funnels through this
-    // before it creates a directory or a file. Returning TRUE means "refuse, error_message is set".
-    //
-    // Writing into the invalid-account sentinel is worse than writing nothing: the file lands
-    // somewhere nothing enumerates, the caller is told it succeeded, the real file goes stale, and
-    // the next boot does not see either. Refusing costs a save; writing there costs every save from
-    // that point on, silently. This is the same trade the adjacent "refusing legacy fallback for
-    // account-native character" branch in save_char (db.cpp) already accepts.
+    // Returns true (setting error_message) if account_directory is the invalid-account sentinel,
+    // refusing writes to paths that boot walks and lookups never visit.
     bool refuse_invalid_account_storage_directory(const std::string& account_directory,
         const std::string& account_name, std::string* error_message)
     {
@@ -58,11 +50,13 @@ namespace {
         return true;
     }
 
+    // Returns the full on-disk path for character_name's character JSON under account.
     std::string resolved_character_path(const AccountData& account, const std::string& root_directory, const std::string& character_name)
     {
         return account_record_directory(root_directory, account) + "/" + character_json_file_name(character_name);
     }
 
+    // Returns the full path for character_name's objects JSON, using link->object_path if set.
     std::string resolved_object_path(const AccountData& account, const std::string& root_directory, const std::string& character_name)
     {
         const std::string account_directory = account_record_directory(root_directory, account);
@@ -72,6 +66,7 @@ namespace {
         return account_directory + "/" + objects_json_file_name(character_name);
     }
 
+    // Returns the full path for character_name's exploits JSON, using link->exploits_path if set.
     std::string resolved_exploits_path(const AccountData& account, const std::string& root_directory, const std::string& character_name)
     {
         const std::string account_directory = account_record_directory(root_directory, account);
@@ -81,6 +76,8 @@ namespace {
         return account_directory + "/" + exploits_json_file_name(character_name);
     }
 
+    // Returns object_path if it is a safe relative path (no leading '/', '\\', or empty/'.'/'..'
+    // segments) whose basename matches expected_basename; otherwise returns "".
     std::string safe_relative_object_path_or_empty(const std::string& object_path, const std::string& expected_basename)
     {
         if (object_path.empty())
@@ -108,6 +105,7 @@ namespace {
         return object_path;
     }
 
+    // Verifies that character_name's stored object_path (if set) passes safe relative validation.
     bool validate_account_owned_object_path(const AccountData& account, const std::string& character_name, std::string* error_message)
     {
         const CharacterLinkReference* link = find_character_link_reference(account, character_name);
@@ -126,6 +124,7 @@ namespace {
         return true;
     }
 
+    // Verifies that character_name's stored character_path (if set) matches the canonical name.
     bool validate_account_owned_character_path(const AccountData& account, const std::string& character_name, std::string* error_message)
     {
         const CharacterLinkReference* link = find_character_link_reference(account, character_name);
@@ -144,6 +143,7 @@ namespace {
         return true;
     }
 
+    // Verifies that character_name's stored exploits_path (if set) matches the canonical name.
     bool validate_account_owned_exploits_path(const AccountData& account, const std::string& character_name, std::string* error_message)
     {
         const CharacterLinkReference* link = find_character_link_reference(account, character_name);
@@ -162,6 +162,7 @@ namespace {
         return true;
     }
 
+    // Fills any empty character/object/exploits paths on *link with default filenames.
     void populate_default_character_link_paths(CharacterLinkReference* link)
     {
         if (link == nullptr)
@@ -179,6 +180,8 @@ namespace {
             link->exploits_path = exploits_json_file_name(normalized_character_name);
     }
 
+    // Normalizes existing character_links, populates missing default paths, and adds link entries
+    // for any character in account->characters that does not yet have one.
     void sync_character_links_from_characters(AccountData* account)
     {
         if (account == nullptr)
@@ -200,6 +203,8 @@ namespace {
         }
     }
 
+    // Atomically writes snapshot_data (with player_file cleared) to .migration.json. Copies the
+    // original snapshot_data into *migration when non-null.
     bool write_character_migration_snapshot(const std::string& root_directory, const CharacterMigrationData& snapshot_data, CharacterMigrationData* migration, std::string* error_message)
     {
         CharacterMigrationData persisted_snapshot = snapshot_data;
@@ -250,6 +255,7 @@ namespace {
         return true;
     }
 
+    // Removes the character's transitional .migration.json file if present; succeeds on ENOENT.
     bool retire_character_migration_snapshot_file(const std::string& root_directory, const std::string& account_name, const std::string& character_name, std::string* error_message)
     {
         const std::string path = account_character_snapshot_path(root_directory, account_name, character_name);
@@ -262,6 +268,7 @@ namespace {
         return true;
     }
 
+    // Removes a prior non-canonical relative object file after writing to the canonical filename.
     bool retire_previous_account_object_path(const std::string& root_directory, const std::string& account_name, const std::string& character_name, const std::string& previous_object_path, std::string* error_message)
     {
         const std::string expected_object_path = objects_json_file_name(character_name);
@@ -287,6 +294,8 @@ namespace {
         return true;
     }
 
+    // Validates account/character names and stored object path, ensures destination directories
+    // exist, and writes the canonical path and any prior link->object_path to the outputs.
     bool prepare_account_object_file_destination(const std::string& root_directory, const std::string& account_name, const std::string& character_name, std::string* final_path, std::string* previous_object_path, std::string* error_message)
     {
         if (final_path == nullptr || previous_object_path == nullptr) {
@@ -327,6 +336,8 @@ namespace {
         return true;
     }
 
+    // Rewrites link->object_path in account.json to the canonical filename when a prior write moved
+    // objects from a non-canonical relative path.
     bool normalize_account_object_path_after_successful_write(const std::string& root_directory, const std::string& account_name, const std::string& character_name, const std::string& previous_object_path, std::string* error_message)
     {
         const std::string expected_object_path = objects_json_file_name(character_name);
@@ -355,6 +366,8 @@ namespace {
         return true;
     }
 
+    // Atomically writes object_data JSON to the canonical path, normalizes link->object_path in
+    // account.json if it differed, and retires any prior relative object file.
     bool write_account_object_json_file(const std::string& root_directory, const std::string& account_name, const std::string& character_name, const objects_json::ObjectSaveData& object_data, std::string* error_message)
     {
         std::string final_path;
@@ -399,9 +412,8 @@ namespace {
             log(log_buffer);
         }
 
-        // A legacy save predates recorded enchants, so the file says so, and the first login records
-        // them (record_old_object_enchants). The schema version is the file's alone: it does not
-        // pass through the binary form, so `converted_source` keeps the one a read-back will have.
+        // Legacy saves predate recorded enchants; tag the written file so first login records them
+        // while keeping converted_source at the read-back schema version for comparison.
         objects_json::ObjectSaveData unrecorded_data = object_data;
         unrecorded_data.version = objects_json::OBJECTS_SCHEMA_VERSION_UNRECORDED_ENCHANTS;
         if (!write_account_object_json_file(root_directory, account_name, character_name, unrecorded_data, error_message))
@@ -412,6 +424,8 @@ namespace {
         return true;
     }
 
+    // Decodes legacy player text from snapshot_data, writes account-native character JSON, and
+    // populates *converted_source (when non-null) for caller-side verification.
     bool hydrate_account_native_character_file_from_migration(const std::string& root_directory, const std::string& account_name, const std::string& character_name, const CharacterMigrationData& snapshot_data, std::string* error_message, char_file_u* converted_source)
     {
         std::string player_text;
@@ -432,15 +446,17 @@ namespace {
         if (!write_account_character_file(root_directory, account_name, stored_character, error_message))
             return false;
 
-        // Handed back so the caller can verify the written file against it. Deliberately not
-        // verified in here: this is the one migration step whose failure path does not run
-        // cleanup_account_native_migration_outputs, safe only because its write is the last thing it
-        // does. A check after the write would leave the JSON behind on failure.
+        // Hand converted_source back for the caller to verify. Do not verify (or do anything that
+        // can fail) after the write here: this step's failure path runs no rollback (see
+        // migrate_legacy_character_files_internal), so a post-write failure would leave the JSON
+        // behind.
         if (converted_source != nullptr)
             *converted_source = stored_character;
         return true;
     }
 
+    // Validates account/character names and exploits path, ensures directories exist, and
+    // atomically writes exploit_history JSON.
     bool write_account_exploits_json_file(const std::string& root_directory, const std::string& account_name, const std::string& character_name, const exploits_json::ExploitHistoryData& exploit_history, std::string* error_message)
     {
         if (!validate_identifier_for_path(account_name, "Account name", error_message))
@@ -457,8 +473,7 @@ namespace {
         const std::string account_directory = account_character_directory(root_directory, account_name, character_name);
         if (refuse_invalid_account_storage_directory(account_directory, account_name, error_message))
             return false;
-        // The record-in-hand twin resolves independently (the record's own email rather than the
-        // name -> email lookup), so it has to be tested too -- the write below uses that one.
+        // Also guard account_record_directory since the write below resolves from account directly.
         if (refuse_invalid_account_storage_directory(account_record_directory(root_directory, account), account_name, error_message))
             return false;
         if (!create_directory_if_missing(root_directory + "/accounts", error_message))
@@ -510,6 +525,8 @@ namespace {
             *error_message += " Restore also failed: " + restore_error;
     }
 
+    // Best-effort rollback of already-retired legacy files from snapshot_data; appends any restore
+    // failure messages onto error_message.
     void restore_retired_legacy_files(const std::string& player_file_path, const std::string& object_file_path, const std::string& exploits_file_path, const CharacterMigrationData& snapshot_data, bool restore_player, bool restore_object, bool restore_exploits, std::string* error_message)
     {
         if (restore_player) {
@@ -531,6 +548,8 @@ namespace {
         }
     }
 
+    // Removes legacy player, object, exploit, and optional stale flat player files after migration,
+    // attempting rollback via restore_retired_legacy_files if a later removal fails.
     bool retire_legacy_character_files_after_migration(const std::string& player_file_path, const std::string& stale_flat_player_file_path, const std::string& object_file_path, const std::string& exploits_file_path, const CharacterMigrationData& snapshot_data, std::string* error_message)
     {
         const bool had_player_file = path_exists(player_file_path);
@@ -567,6 +586,7 @@ namespace {
         return true;
     }
 
+    // Removes generated account-native character, object, exploit, and snapshot files on rollback.
     void cleanup_account_native_migration_outputs(const std::string& root_directory, const std::string& account_name, const std::string& character_name)
     {
         std::remove(account_character_player_path(root_directory, account_name, character_name).c_str());
@@ -575,16 +595,9 @@ namespace {
         std::remove(account_character_snapshot_path(root_directory, account_name, character_name).c_str());
     }
 
-    // True when every legacy file is exactly as the conversion found it -- present if the snapshot
-    // read one, absent if it did not.
-    //
-    // This is the condition that makes deleting the account-native outputs a ROLLBACK rather than a
-    // deletion. Undoing a conversion that never took hold is safe because the originals are still
-    // there; the moment they are not, those outputs are the only copy of the character and removing
-    // them loses it outright. The two ways that happened: a failure AFTER
-    // retire_legacy_character_files_after_migration had already deleted the originals, and a failure
-    // DURING it whose restore did not work -- restore_retired_legacy_files only appends to the error
-    // string, it never reports that the character is still missing.
+    // Returns true if every legacy file still matches snapshot_data's presence flags.
+    // Rollback cleanup is safe only while legacy originals remain intact on disk; once retired,
+    // the account-native files are the only copy of the character.
     bool legacy_originals_are_intact(const CharacterMigrationData& snapshot_data, const std::string& player_file_path, const std::string& object_file_path, const std::string& exploits_file_path)
     {
         return path_exists(player_file_path) == snapshot_data.player_file.present
@@ -592,37 +605,19 @@ namespace {
             && path_exists(exploits_file_path) == snapshot_data.exploits_file.present;
     }
 
-    // --- Conversion loss guard --------------------------------------------------------------------
-    //
-    // A legacy character is converted to JSON exactly once, and the legacy file is deleted straight
-    // afterwards. If the conversion drops a field, the evidence is gone with it. So before anything
-    // is retired we read the file we just wrote back off disk and check it still describes the same
-    // character.
-    //
-    // Fields that legitimately do not survive, and are therefore not compared. This list is the
-    // whole value of the check -- everything on it is never verified again, so it stays short and
-    // every entry says why:
-    //
-    //   player_index  recomputed from player_table on load; the stored value means nothing.
-    //   pwd           accounts own authentication now; the character password is deliberately not
-    //                 written to character JSON.
-    //   host          last-logon host, not serialized. Accepted loss, not a fault.
-    //   prof          char_file_u::prof is an NPC field PCs carry vestigially -- nothing in the
-    //                 codebase writes it for a player character (only mob prototypes, the OLC, and
-    //                 load/save copying it through), so there is no maintained value to lose.
-    //   profs slot 0  PROF_GENERAL's entry in prof_coof/prof_level/prof_exp: never read, never
-    //                 serialized, often junk on disk (see neutralize_known_lossy_transforms).
-    //   unnamed flags act/pref bits with no kPlayerFlags/kPreferenceFlags entry: JSON cannot name
-    //                 them, nothing reads them (PRF_NOTHING2, undefined act bit 22).
-    //   affect slots  the position of each affect, not its content: JSON reloads them packed.
-    //
-    // Three more differ only when the SOURCE is zero, i.e. never set: apply_character_data_to_store
-    // substitutes a default for tactics, shooting and casting, and for each color slot's
-    // foreground/background mode. A
-    // zero there is "unset", so accepting the default is right -- but a CHANGE from one non-zero
-    // value to another is real loss and is still caught.
-    // True when `readback`'s affects are exactly `source`'s non-empty affects, in order, packed from
-    // slot 0 with every later slot empty -- i.e. the round trip moved affects but changed none.
+    // --- Conversion loss guard ---
+    // Reads back each converted JSON file before retiring legacy originals to catch field loss.
+    // Exempted char_file_u fields (not round-tripped by design; keep this list short and
+    // document why each entry is exempted, since exempted fields are never verified again):
+    // - player_index: recomputed from player_table on load.
+    // - pwd, bad_pws, host: account layer owns auth/login notices; host is not serialized.
+    // - prof: NPC-only field not maintained for player characters.
+    // - profs[PROF_GENERAL]: unused slot (0); JSON serializes MAGE..WARRIOR only.
+    // - PLR_CRASH and unnamed act/pref bits: transient or unmapped flags dropped by JSON.
+    // - affect slot positions: reloaded packed from slot 0 (content and order are still verified).
+    // - unset (0) tactics/shooting/casting and color modes: defaulted on load; non-zero must match.
+
+    // Returns true if readback holds source's non-empty affects in order, packed from slot 0.
     bool affects_match_once_packed(const char_file_u& source, const char_file_u& readback)
     {
         int packed = 0;
@@ -645,52 +640,34 @@ namespace {
         return true;
     }
 
-    // Fields the JSON path deliberately does not round-trip. Neutralizing them here keeps the guard
-    // pointed at real, unintended loss instead of refusing conversions over transforms we chose.
+    // Copies exempted lossy fields from source into *comparable (see conversion loss guard above).
     void neutralize_known_lossy_transforms(const char_file_u& source, char_file_u* comparable)
     {
-        // PLR_CRASH is a transient inventory-dirty marker. The legacy saver persists it, but
-        // apply_character_data_to_store masks it off on load on purpose (character_json.cpp), so a
-        // readback can never carry it. It is set on any inventory change, so nearly half of live
-        // characters have it on disk; comparing it would refuse them all.
+        // PLR_CRASH is masked off on load by apply_character_data_to_store.
         comparable->specials2.act = (comparable->specials2.act & ~PLR_CRASH) | (source.specials2.act & PLR_CRASH);
 
-        // bad_pws is persisted by the legacy loader/saver (db.cpp) but is not part of the character
-        // JSON at all. It is a failed-login counter that is shown once at the next login and then
-        // reset, so conversion drops at most one such notice.
+        // bad_pws is not serialized into character JSON.
         comparable->specials2.bad_pws = source.specials2.bad_pws;
 
-        // Profession slot 0 is PROF_GENERAL. Every accessor answers it without reading the arrays
-        // (char_utils.cpp get/set_prof_level, get_prof_coof; the GET_PROF_* macros), and character
-        // JSON carries only MAGE..WARRIOR, so the slot always reads back as 0. The legacy saver
-        // still writes it, and 53 live characters hold junk there (-27008, 32000, 1, ...);
-        // comparing it would refuse them all. Slots 1..MAX_PROFS are still compared.
+        // PROF_GENERAL (slot 0) is unused and not serialized; slots 1..MAX_PROFS are still checked.
         comparable->profs.prof_coof[PROF_GENERAL] = source.profs.prof_coof[PROF_GENERAL];
         comparable->profs.prof_level[PROF_GENERAL] = source.profs.prof_level[PROF_GENERAL];
         comparable->profs.prof_exp[PROF_GENERAL] = source.profs.prof_exp[PROF_GENERAL];
 
-        // act/pref bits character JSON has no name for are dropped by the writer and cannot come
-        // back. Today that is PRF_NOTHING2 (pref bit 6, read by nothing; 58 live characters carry
-        // it) and act bit 22, which has no PLR_ definition (1 live character). Named bits are still
-        // compared -- a new PLR_/PRF_ flag must get a kPlayerFlags/kPreferenceFlags entry, or its
-        // loss would be accepted here too.
+        // Unnamed act/pref bits (not in kPlayerFlags/kPreferenceFlags) are dropped by JSON. A new
+        // PLR_/PRF_ flag must be added to those tables, or its loss is silently accepted here.
         const long unnamed_act = ~character_json::serializable_player_flag_mask();
         const long unnamed_pref = ~character_json::serializable_preference_flag_mask();
         comparable->specials2.act = (comparable->specials2.act & ~unnamed_act) | (source.specials2.act & unnamed_act);
         comparable->specials2.pref = (comparable->specials2.pref & ~unnamed_pref) | (source.specials2.pref & unnamed_pref);
 
-        // Affect POSITIONS. Character JSON keeps only non-empty affects (type != 0) and
-        // apply_character_data_to_store reloads them packed from slot 0, but the legacy loader puts
-        // each one at the index written in the file (db.cpp KEY_AFF), so a file with an empty slot
-        // before a used one reads back shifted. Position means nothing to the game -- store_to_char
-        // loads every non-empty slot wherever it is. So when the source, packed the same way,
-        // matches the readback field for field, only positions moved; any changed, missing or extra
-        // affect still leaves the arrays different and is refused.
+        // Normalize affect slot positions when packed content matches.
         // memcpy, not element assignment: the guard compares these bytes with memcmp, padding included.
         if (affects_match_once_packed(source, *comparable))
             std::memcpy(comparable->affected, source.affected, sizeof(source.affected));
     }
 
+    // Zeroes fields in *comparable where source was unset (0) so load defaults do not report loss.
     void neutralize_defaulted_on_unset(const char_file_u& source, char_file_u* comparable)
     {
         if (source.specials2.tactics == 0)
@@ -808,11 +785,8 @@ namespace {
         return true;
     }
 
-    // A character with no legacy .obj gets a default file instead. It holds nothing to lose, but login
-    // refuses a character whose account object file exists and will not read
-    // (load_object_save_bytes_for_character), and the player file is retired straight after -- so it
-    // must at least read back. Its contents are not compared: that would mean a second copy of what
-    // write_default_account_object_file writes, which new-character creation shares.
+    // Verifies that a default object file (written when no legacy .obj existed) reads back cleanly;
+    // login refuses a character whose account object file exists on disk but fails to load.
     bool verify_default_object_file_reads_back(const std::string& root_directory, const std::string& account_name, const std::string& character_name, std::string* error_message)
     {
         std::string object_bytes;
@@ -861,6 +835,8 @@ namespace {
         return true;
     }
 
+    // Reads legacy files into a snapshot, writes and verifies account-native character, object, and
+    // exploit JSON files, retires legacy originals, and cleans up any transitional snapshot file.
     bool migrate_legacy_character_files_internal(const std::string& root_directory, const std::string& account_name, const std::string& character_name, const std::string& player_file_path, const std::string& stale_flat_player_file_path, const std::string& object_file_path, const std::string& exploits_file_path, long migrated_at, CharacterMigrationData* migration, std::string* error_message)
     {
         CharacterMigrationData snapshot_data;
@@ -878,15 +854,10 @@ namespace {
         if (!hydrate_account_native_character_file_from_migration(root_directory, account_name, character_name, snapshot_data, error_message, &converted_source))
             return false;
 
-        // Before ANY legacy file is retired. retire_legacy_character_files_after_migration below is
-        // what deletes the originals, so a refusal here leaves the character exactly as it was:
-        // legacy files intact, and admin_link_and_migrate_character never reaches
-        // add_character_to_account, so the account is not touched either. The player is told it
-        // failed and can convert later once the cause is fixed -- far better than a converted
-        // character that is quietly missing a field with the original already deleted.
-        // Every abandonment below goes through here rather than calling cleanup directly. Rolling
-        // back means putting the character back where it was, and that is only what this does while
-        // the originals are still on disk -- see legacy_originals_are_intact.
+        // Every abandonment below goes through here rather than calling cleanup directly: rollback
+        // only deletes account-native outputs while legacy originals remain intact (after
+        // retirement they are the only copy). On refusal before retirement, legacy files stay
+        // intact and admin_link_and_migrate_character never reaches add_character_to_account.
         const auto roll_back_account_native_outputs = [&]() {
             if (legacy_originals_are_intact(snapshot_data, player_file_path, object_file_path, exploits_file_path)) {
                 cleanup_account_native_migration_outputs(root_directory, account_name, character_name);
@@ -930,11 +901,8 @@ namespace {
             return false;
         }
 
-        // Deliberately not a failure. The legacy originals are gone by now, so the conversion has
-        // happened whatever becomes of this transitional file -- a leftover <name>.migration.json is
-        // litter, and nothing reads it unless a later conversion asks for it by name. Failing here
-        // used to abandon a conversion that had already succeeded and take the only copy of the
-        // character with it.
+        // Best-effort cleanup: legacy originals are already gone, so failing to unlink a leftover
+        // transitional .migration.json must not fail the completed migration.
         std::string snapshot_retirement_error;
         if (!retire_character_migration_snapshot_file(root_directory, account_name, character_name, &snapshot_retirement_error)) {
             std::fprintf(stderr, "SYSERR: Converted '%s' but could not retire its transitional migration file: %s\n",

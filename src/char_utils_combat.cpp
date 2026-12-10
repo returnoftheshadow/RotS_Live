@@ -15,11 +15,9 @@
 #include <set>
 
 namespace utils {
-//============================================================================
-// Functions in this namespace do not belong in this file and need to be moved
-// elsewhere.
-//============================================================================
+// Temporary helpers pending relocation to their owning modules.
 namespace TEMPORARY {
+    // Returns the confuse penalty from the first SPELL_CONFUSE affect on character, or 0 if none.
     int chc_get_confuse_modifier(const char_data& character)
     {
         int modifier = 0;
@@ -41,7 +39,7 @@ namespace TEMPORARY {
 }
 
 namespace {
-    //============================================================================
+    // Computes effective dodge for an NPC from base dodge, dexterity, level, and confuse penalty.
     double get_real_npc_dodge(const char_data& character)
     {
         using namespace utils;
@@ -53,7 +51,7 @@ namespace {
         return npc_dodge;
     }
 
-    //============================================================================
+    // Computes effective parry for an NPC from base parry, level, flat +15, and confuse penalty.
     double get_real_npc_parry(const char_data& character)
     {
         using namespace utils;
@@ -65,7 +63,7 @@ namespace {
         return npc_parry;
     }
 
-    //============================================================================
+    // Computes a PC's dodge skill contribution from dodge, stealth, and ranger level.
     double get_dodge_skill_factor(const char_data& character)
     {
         double dodge_skill(utils::get_skill(character, SKILL_DODGE));
@@ -76,7 +74,8 @@ namespace {
         return dodge;
     }
 
-    //============================================================================
+    // Computes a PC's parry skill factor from weapon, two-handed, and parry knowledge (halved
+    // under TACTICS_BERSERK). Assumes weapon is non-null.
     double get_parry_skill_factor(const char_data& character, const obj_data* weapon)
     {
         const obj_flag_data& flags = weapon->obj_flags;
@@ -97,7 +96,9 @@ namespace {
         return skill_factor;
     }
 
-    //============================================================================
+    // Applies sunlight defense penalties from get_power_of_arda() to dodge_modifier for orcs,
+    // uruks, and magi.
+    // Bug: does not apply sun penalties to RACE_OLOGHAI.
     double apply_defensive_sun_modifier(const char_data& character, double dodge_modifier)
     {
         int sun_mod = get_power_of_arda(const_cast<char_data*>(&character));
@@ -113,7 +114,7 @@ namespace {
         return dodge_modifier;
     }
 
-    //============================================================================
+    // Combines base dodge, dodge_modifier, dexterity, and the stance bonus for character's tactics.
     double apply_dodge_tactics_modifier(const char_data& character, double dodge_modifier)
     {
         int tactics = utils::get_tactics(character);
@@ -143,7 +144,7 @@ namespace {
         return total_dodge;
     }
 
-    //============================================================================
+    // Scales parry_bonus by character_tactics and writes the corresponding weight to tactics_mod.
     double apply_parry_tactics_modifier(int character_tactics, double parry_bonus, int& tactics_mod)
     {
         switch (character_tactics) {
@@ -177,6 +178,8 @@ namespace {
 } // end anonymous namespace
 
 //============================================================================
+// Bug: omits the Beorning +20 dodge that legacy get_real_dodge (utility.cpp) adds. Latent: only
+// combat_manager calls this, and nothing constructs it today.
 double get_real_dodge(const char_data& character)
 {
     using namespace utils;
@@ -238,6 +241,7 @@ double get_real_parry(const char_data& character, const weather_data& weather, c
 
     parry = apply_defensive_sun_modifier(character, parry);
 
+    // Bug: applies the -10 penalty when can_see() is true instead of false.
     if (utils::can_see(character, weather, room)) {
         parry -= 10;
     }
@@ -246,7 +250,10 @@ double get_real_parry(const char_data& character, const weather_data& weather, c
 }
 
 namespace {
-    //============================================================================
+    // Computes effective OB for an NPC from base OB, strength, skill penalty, level, and confuse.
+    // Bug: subtracts level / 2 (the -= covers the whole sum); legacy get_real_OB adds it, so the
+    // result is level lower. Latent: only combat_manager calls this, and nothing constructs it
+    // today.
     double get_real_npc_ob(const char_data& character)
     {
         using namespace utils;
@@ -261,7 +268,7 @@ namespace {
         return base_ob;
     }
 
-    //============================================================================
+    // Computes a PC's base OB bonus from balanced strength, warrior level, and capped char level.
     double get_ob_bonus(const char_data& character)
     {
         using namespace utils;
@@ -280,7 +287,7 @@ namespace {
         return ob_bonus;
     }
 
-    //============================================================================
+    // Returns the tactics-adjusted OB bonus and sets skill_multiplier for character's stance.
     double get_ob_tactics_modifier(const char_data& character, double ob_bonus, int& skill_multiplier)
     {
         int character_tactics = utils::get_tactics(character);
@@ -313,7 +320,8 @@ namespace {
         };
     }
 
-    //============================================================================
+    // Applies sunlight OB penalties from get_power_of_arda() to base_ob for orcs, uruks, and magi.
+    // Bug: does not apply sun penalties to RACE_OLOGHAI.
     double get_sun_offense_malus(const char_data& character, double base_ob)
     {
         /* to get the pre-power of arda malus, substitute 10 for sun_mod */
@@ -372,6 +380,7 @@ double get_real_ob(const char_data& character, const weather_data& weather, cons
 
     base_ob = get_sun_offense_malus(character, base_ob);
 
+    // Bug: applies the -10 penalty when can_see() is true instead of false.
     if (utils::can_see(character, weather, room)) {
         base_ob -= 10;
     }
@@ -397,6 +406,7 @@ std::vector<char_data*> get_engaged_characters(const char_data* character, const
     }
 
     // Add everyone in the room that is fighting the character to the list.
+    // Bug: inserts other->specials.fighting (character) instead of other.
     for (char_data* other = room.people; other; other = other->next_in_room) {
         if (other->specials.fighting == character) {
             if (seen_fighters.insert(other->specials.fighting).second) {

@@ -32,18 +32,9 @@ extern char* race_abbrevs[];
 
 namespace account {
 namespace {
-    // Bounds the roster the account menu renders AND the set select_linked_character will match,
-    // so a character is never displayed without being selectable or vice versa. Characters past
-    // this point are unreachable by number and by name, so the limit is an access ceiling, not
-    // just a display one. The hard ceiling is the descriptor output buffer: rows are 27 bytes at
-    // their widest, two per line, and once a write exceeds LARGE_BUFSIZE write_to_output sets
-    // bufptr = -1 and silently discards everything else bound for that socket, leaving the player
-    // with a blank screen and no prompt. For the unsectioned sorts that cliff sits at 585 rows;
-    // under Side sort the section headers and inter-section blank lines add overhead on top of the
-    // same rows, so the cliff sits a few rows lower there. RendersAFullRosterWithinTheOutputBuffer
-    // guards both the unsectioned Account-sort render and the sectioned Side-sort render at the
-    // current cap (200 rows), which is comfortably under either cliff; it does not re-derive either
-    // cliff's exact row count.
+    // Caps both roster rendering and select_linked_character (by number and by name) so displayed
+    // and selectable sets always match. Chosen well below the descriptor LARGE_BUFSIZE overflow
+    // cliff (~585 rows unsectioned, fewer under Side sort) to avoid truncated output and prompts.
     constexpr size_t kMaxDisplayedAccountCharacters = 200;
 
     using CharacterLinkReference = AccountData::CharacterLinkReference;
@@ -92,6 +83,7 @@ namespace {
         return character_asset_slug(character_name) + ".exploits.json";
     }
 
+    // Returns the race abbreviation for race, or "??" if out of bounds or null.
     const char* safe_race_abbrev(int race)
     {
         if (race < 0 || race >= MAX_RACES + 40 || ::race_abbrevs[race] == nullptr)
@@ -115,13 +107,9 @@ namespace {
         return line;
     }
 
-    // Derived coefficient for one profession, mirroring get_prof_coof (char_utils.cpp) but reading
-    // the cached raw value instead of a live char_data. Only the Uruk-mage -100 is profession-
-    // specific, so it is the one that can change WHICH profession is highest -- filtering on the
-    // raw value would put those characters under the wrong letter. The Orc (x*2+2)/3 scaling is
-    // applied uniformly to every profession of the same character and is monotonic, so on its own
-    // it can only collapse a near-tie into an exact tie (which, under >=, widens who matches); it
-    // can never invert the ordering between two of an Orc's professions.
+    // Computes effective profession coefficient from cached raw values (mirroring get_prof_coof).
+    // Applies Orc uniform scaling and the profession-specific Uruk mage -100 penalty so class
+    // filters match the true highest profession.
     int derived_prof_coof(const roster_cache::RosterSummary& summary, int profession)
     {
         const short raw = summary.prof_coof[profession];
@@ -171,6 +159,8 @@ namespace {
         return summary.readable ? side_rank_for_race(summary.race) : kUnreadableSideRank;
     }
 
+    // Returns true if summary's highest derived profession coefficient matches filter (ties match
+    // every tied class; unreadable summaries are excluded by any active filter).
     bool summary_matches_filter(const roster_cache::RosterSummary& summary, RosterFilter filter)
     {
         if (filter == RosterFilter::None)
@@ -229,6 +219,8 @@ namespace {
         }
     }
 
+    // Formats the two-column character roster using ordered_roster_indices, adding side section
+    // headers for RosterSort::Side and a count/filter footer.
     std::string format_account_character_short_roster(const std::string& root_directory,
         const AccountData& account, RosterSort sort, RosterFilter filter)
     {
@@ -240,9 +232,7 @@ namespace {
             return "\n\rNo linked characters match that filter.\n\r";
 
         std::ostringstream output;
-        // Column position WITHIN the current section, so a section holding an odd number of rows
-        // does not drag the next section out of alignment. Row NUMBERING stays continuous across
-        // sections regardless -- row N must still select the character printed at row N.
+        // Track column per section so odd sections align cleanly; row numbers stay continuous.
         size_t column = 0;
         int previous_side_rank = -1;
         for (size_t row = 0; row < indices.size(); ++row) {
@@ -312,6 +302,7 @@ namespace {
         return salt;
     }
 
+    // Generates a 16-byte random salt and SHA-512 crypt hash into *secret_hash and *secret_salt.
     bool generate_hash_for_secret(const std::string& secret, std::string* secret_hash, std::string* secret_salt, std::string* error_message)
     {
         if (secret_hash == nullptr || secret_salt == nullptr) {
@@ -366,6 +357,7 @@ namespace {
         return trimmed_command;
     }
 
+    // Splits a shell-style command string (handling quotes and backslash escapes) into *arguments.
     bool split_command_arguments(const std::string& command, std::vector<std::string>* arguments, std::string* error_message)
     {
         if (arguments == nullptr) {
@@ -445,6 +437,7 @@ namespace {
         return true;
     }
 
+    // Forks configured_sendmail_command() and pipes an RFC-822 email message to its stdin.
     bool send_email_message(const std::string& recipient, const std::string& subject, const std::string& body, std::string* error_message)
     {
         const std::string sendmail_command = configured_sendmail_command();
@@ -736,6 +729,9 @@ namespace {
         return root_directory + "/accounts/" + account_bucket_for_name(normalized_name) + "/" + normalized_name + ".json";
     }
 
+    // Resolves an email or account name to its normalized email storage key, or "" if
+    // unresolvable. Emails are validated and normalized without lookup; account names resolve via
+    // account_index when authoritative, else by reading the account file.
     std::string resolve_account_storage_key(const std::string& root_directory, const std::string& account_identifier)
     {
         if (account_identifier.find('@') != std::string::npos) {
@@ -747,12 +743,8 @@ namespace {
         if (!validate_identifier_for_path(account_identifier, "Account name", nullptr))
             return "";
 
-        // Index fast path: the storage key is the email that keys the record, which the index
-        // already holds. Deliberately NOT parsed back out of the record path -- for a legacy flat
-        // record (accounts/<bucket>/<name>.json) the parent directory is the bucket, so that would
-        // silently yield "A-E" as an account's storage key. Guarded on the root the index was built
-        // against: its paths and keys are meaningful only for that tree, so any other root falls
-        // through to the scan below.
+        // Use the authoritative index directly rather than parsing the record path (a legacy flat
+        // record's parent directory is the bucket name, not the email).
         if (account_index::is_enabled() && account_index::matches_root(root_directory)) {
             std::string storage_key;
             if (!account_index::find_email_by_account_name(account_identifier, &storage_key, nullptr))
@@ -767,40 +759,29 @@ namespace {
         return "";
     }
 
-    // --- What a bucket entry IS ------------------------------------------------------------------
-    //
-    // Decided in exactly one place, because two walkers depend on the answer and must not disagree.
-    // for_each_account_record_on_disk (account_management_storage.cpp) decides what the INDEX sees;
-    // account_storage_contains_unreadable_records decides whether account creation is allowed at
-    // all. Every historical disagreement between them produced the same outcome: a record the guard
-    // called unreadable that nothing quarantined, so neither of the guard's escape hatches fired and
-    // EVERY registration on the server was refused, permanently, with nothing logged and `account
-    // index` showing 0 quarantined.
+    // Shared bucket-entry classification used by both for_each_account_record_on_disk (boot
+    // indexing) and account_storage_contains_unreadable_records (creation guard) so both agree on
+    // what counts as a record versus filesystem litter.
     enum class BucketEntryKind {
-        // Filesystem litter. Never visited by the enumerator (so it cannot count towards
-        // MAX_QUARANTINED_RECORDS_AT_BOOT) and never a record the creation guard may refuse over.
+        // Filesystem litter: skipped by boot enumeration and ignored by creation guards.
         NotARecord,
-        // The directory layout: <bucket>/<email>/account.json.
+        // Directory layout: <bucket>/<email>/account.json.
         DirectoryRecord,
-        // The legacy flat layout: <bucket>/<name>.json, a regular file.
+        // Legacy flat layout: <bucket>/<name>.json regular file.
         FlatRecord,
-        // Candidate-shaped but we could not even stat it: EACCES from a bad umask on a manual SFTP
-        // deploy or a partial restore, ELOOP, EIO, ENAMETOOLONG. This is a record we cannot read,
-        // NOT litter. ENOENT is the only errno that means "this name does not resolve to anything",
-        // and that one lands in NotARecord above.
+        // Candidate entry whose stat() failed with a non-ENOENT error (e.g., EACCES, EIO);
+        // treated as an unreadable record rather than litter. ENOENT maps to NotARecord.
         Unreadable,
     };
 
     struct BucketEntryClassification {
         BucketEntryKind kind = BucketEntryKind::NotARecord;
-        // The JSON that holds the record. For Unreadable it is whichever path the stat actually
-        // failed on, so the quarantine key and the log line name the thing that could not be read.
+        // Record JSON path, or the failing stat() path for Unreadable entries.
         std::string record_path;
         // Set only for Unreadable.
         std::string failure_reason;
-        // Whether the entry is KNOWN to be a directory. False for an entry we could not stat at all
-        // -- we genuinely do not know -- which is what keeps the quarantine key path-shaped for that
-        // case; see account_index_quarantine_key.
+        // True when stat() confirmed a directory (and account.json wasn't ENOENT); false when the
+        // entry itself could not be stat'ed so quarantine keys stay path-shaped.
         bool directory_layout = false;
     };
 
@@ -808,18 +789,14 @@ namespace {
     {
         BucketEntryClassification classification;
 
-        // Hidden entries are litter to BOTH walkers. "." and ".." are the obvious pair, but the ones
-        // that actually turn up are a macOS AppleDouble "._account.json" left by an rsync, an editor
-        // swap file, a .DS_Store. The enumerator has always skipped every dotfile while the guard
-        // skipped only "." and "..", so one stray AppleDouble refused every registration on the box.
+        // Skip all dotfiles (".", "..", swap files, AppleDouble "._*" files) as litter.
         if (entry_name == nullptr || entry_name[0] == '.')
             return classification;
 
         const std::string entry_path = bucket_path + "/" + entry_name;
         struct stat entry_info { };
         if (stat(entry_path.c_str(), &entry_info) != 0) {
-            // ENOENT means the name readdir handed us does not resolve to anything -- in practice a
-            // dangling symlink, since stat() follows the link. That is litter.
+            // ENOENT (e.g., dangling symlink) is litter.
             if (errno == ENOENT)
                 return classification;
 
@@ -834,19 +811,14 @@ namespace {
             const std::string account_json_path = entry_path + "/account.json";
             struct stat account_json_info { };
             if (stat(account_json_path.c_str(), &account_json_info) != 0) {
-                // A directory with no account.json yet is a normal transient artifact:
-                // write_account_file creates the account directory before it writes the temp file,
-                // so a crash between those two steps leaves one behind. Litter.
+                // Directory without account.json is transient litter (e.g., interrupted write).
                 if (errno == ENOENT) {
                     classification.directory_layout = false;
                     return classification;
                 }
 
-                // Anything else -- most reachably an account directory whose search bit a bad umask
-                // or a partial restore stripped -- is a real player's record we cannot read. Keeping
-                // directory_layout true is what makes the quarantine key the email directory's own
-                // name, so the owner's ADDRESS stays reserved rather than being handed to the next
-                // person who registers with it.
+                // Non-ENOENT stat failure (e.g., EACCES on directory): mark unreadable while
+                // keeping directory_layout true so the email directory name stays quarantined.
                 classification.kind = BucketEntryKind::Unreadable;
                 classification.record_path = account_json_path;
                 classification.failure_reason = "Failed to stat account file '" + account_json_path + "': " + std::strerror(errno);
@@ -858,8 +830,7 @@ namespace {
             return classification;
         }
 
-        // S_ISREG, not merely "not a directory": a fifo or a device node named "x.json" is litter,
-        // not a record either walker can read.
+        // Require a regular file so FIFOs or device nodes named "*.json" are ignored as litter.
         if (!S_ISREG(entry_info.st_mode))
             return classification;
 
@@ -877,9 +848,7 @@ namespace {
         const BucketEntryClassification classification = classify_bucket_entry(bucket_path, account_entry.d_name);
         switch (classification.kind) {
         case BucketEntryKind::NotARecord:
-            // The sentinel every caller keys off. Returning false with error_message untouched made
-            // account_storage_contains_unreadable_records treat litter as a record it could not
-            // read, which refuses EVERY new account.
+            // Sentinel message checked by callers to skip non-record litter without failing scans.
             set_error(error_message, "Entry is not an account record.");
             return false;
         case BucketEntryKind::Unreadable:
@@ -895,12 +864,15 @@ namespace {
 
     bool is_directory_bucket_entry(const std::string& bucket_path, const dirent& account_entry)
     {
-        // Expressed through the shared classifier rather than a second stat with its own rule --
-        // the two walkers disagreeing about "is this a directory record" is the same class of bug
-        // as them disagreeing about "is this a record at all".
+        // Delegate to classify_bucket_entry so directory-layout detection stays consistent.
         return classify_bucket_entry(bucket_path, account_entry.d_name).directory_layout;
     }
 
+    // Resolves account_name to its on-disk JSON path (preferring directory layout over legacy flat
+    // layout when both match the same account), using account_index when authoritative or scanning
+    // <root>/accounts/. Fails if multiple distinct accounts share account_name.
+    // Bug: the fallback scan's outer accounts/ loop skips only "." and ".." instead of all
+    // dotfiles (d_name[0] == '.'), unlike for_each_account_record_on_disk.
     bool find_account_file_path_by_account_name(const std::string& root_directory, const std::string& account_name, std::string* account_path, std::string* error_message)
     {
         if (account_path == nullptr) {
@@ -908,12 +880,7 @@ namespace {
             return false;
         }
 
-        // Index fast path. The scan below is what runs when the index is not authoritative for
-        // this root: the test binary, which never calls boot_db, and any caller working against a
-        // tree other than the one the index was built for.
-        // account_index::find_path_by_account_name reproduces this function's not-found text
-        // verbatim, and the path it returns may end in "<name>.json" for a legacy flat record --
-        // exactly as the scan's own directory-over-flat precedence would return it.
+        // Index fast path for authoritative roots; non-authoritative roots fall through to scan.
         if (account_index::is_enabled() && account_index::matches_root(root_directory)) {
             std::string indexed_path;
             if (!account_index::find_path_by_account_name(account_name, &indexed_path, error_message))
@@ -1009,6 +976,11 @@ namespace {
         return true;
     }
 
+    // Scans <root>/accounts/ to find the unique account owning character_name into
+    // *owner_account_name. Returns true with an empty output if unlinked (or if accounts/ is
+    // absent); returns false on unreadable records, I/O errors, or duplicate ownership claims.
+    // Bug: the outer accounts/ loop skips only "." and ".." instead of all dotfiles
+    // (d_name[0] == '.'), unlike for_each_account_record_on_disk.
     bool find_character_owner_account(const std::string& root_directory, const std::string& character_name, std::string* owner_account_name, std::string* error_message)
     {
         if (owner_account_name == nullptr) {
@@ -1083,15 +1055,8 @@ namespace {
         return true;
     }
 
-    // A record the index resolved but whose file will not read. This is the ordinary shape of
-    // post-boot corruption and it is NOT reached by the write chokepoint: a login reads the record
-    // before it ever writes one, so a record that cannot be read fails here and the write never
-    // happens. Marking only at the write site therefore missed the common case entirely -- proved
-    // live: a corrupted record produced "Expected string value." at the email prompt while
-    // `account index` still reported 0 unreadable.
-    //
-    // Report-only, and once per record. See account_index::note_unreadable_at_runtime for why this
-    // must not quarantine.
+    // Marks an indexed record as unreadable at runtime and logs once to log/mudlog (report-only;
+    // does not quarantine). Covers read failures that never reach the write chokepoint.
     void note_unreadable_record_at_runtime(const std::string& record_key, const std::string& record_path, const std::string& reason)
     {
         if (record_key.empty())
@@ -1107,6 +1072,13 @@ namespace {
         mudlog(log_buffer, BRF, LEVEL_IMMORT, TRUE);
     }
 
+    // Loads the account matching email into *account, using account_index when authoritative (with
+    // single-stat adoption of post-boot restored records) or scanning <root>/accounts/ otherwise.
+    // Unreadable records are skipped deliberately so one corrupt file cannot block every email
+    // lookup (pinned by tests); creation fails closed via
+    // account_storage_contains_unreadable_records.
+    // Bug: the fallback scan's outer accounts/ loop skips only "." and ".." instead of all
+    // dotfiles.
     bool find_account_by_email_internal(const std::string& root_directory, const std::string& email, AccountData* account, std::string* error_message)
     {
         if (account == nullptr) {
@@ -1114,28 +1086,17 @@ namespace {
             return false;
         }
 
-        // Index fast path -- this is the change that removes the full accounts/ scan from every
-        // login. The record itself is still read from disk (the index holds keys only), and
-        // read_account_file_from_path handles both on-disk layouts, so a legacy flat path needs no
-        // special casing. The unknown-email text matches this function's own below verbatim;
-        // interpre.cpp string-compares against it. Falls through to the scan for a root the index
-        // was not built against.
+        // Index fast path for authoritative roots. The unknown-email text must stay identical to
+        // the fallback scan's: interpre.cpp compares against it to offer account creation.
         if (account_index::is_enabled() && account_index::matches_root(root_directory)) {
             std::string indexed_path;
             if (!account_index::find_path_by_email(email, &indexed_path, error_message)) {
-                // A record can APPEAR after boot. lib/accounts is in no backup of its own, so a
-                // hand restore while the game is up is the normal way it gets repaired -- and
-                // nothing walks accounts/ again after the boot sweep. Handing the index's miss
-                // straight back tells interpre.cpp the address is free, which offers the player
-                // registration over the restored record, and write_account_file's occupancy check
-                // does not fire because the derived account name matches the record's own.
-                //
-                // One stat, not a walk: the path for an email is deterministic, so this cannot
-                // reintroduce the quadratic the index exists to remove.
+                // On an index miss for a non-quarantined, non-contested email, probe the
+                // deterministic path once to adopt a record restored on disk after boot.
                 const std::string normalized_email_key = normalize_email(email);
                 if (account_index::is_quarantined(normalized_email_key)
                     || account_index::is_contested_email(normalized_email_key)) {
-                    // Already answered, deliberately, and must not be re-adopted here.
+                    // Already answered by the index; do not adopt.
                     return false;
                 }
 
@@ -1147,8 +1108,7 @@ namespace {
                     || normalize_email(appeared_account.normalized_email) != normalized_email_key)
                     return false;
 
-                // Adopt it, so the resolvers, the creation guards and save_char all agree from here
-                // on rather than each rediscovering it.
+                // Adopt the restored record into the index so all resolvers see it.
                 account_index::upsert(appeared_account, appeared_path);
                 *account = appeared_account;
                 set_error(error_message, "");
@@ -1203,6 +1163,8 @@ namespace {
                 AccountData stored_account;
                 std::string read_error;
                 if (!read_account_file_from_bucket_entry(bucket_path, *account_entry, &stored_account, &read_error)) {
+                    // Redundant sentinel check: both branches skip. Skipping unreadable records
+                    // here is intended (see function comment).
                     if (read_error == "Entry is not an account record.")
                         continue;
                     continue;
@@ -1245,13 +1207,8 @@ namespace {
         return false;
     }
 
-    // The index key a bucket entry that FAILED to parse is (or would be) filed under. Expressed
-    // through account_index_quarantine_key rather than restating its rule: for the directory layout
-    // the key is the entry name, for a legacy flat file it is the file's own path -- and an unparsed
-    // record discloses no email, so neither shape needs the record read. Takes the shared
-    // classification so this and for_each_account_record_on_disk cannot key the same entry
-    // differently; keying it differently is what twice put the index and the disk into disagreement
-    // over a record that was really right there.
+    // Derives the quarantine key for an unparsed bucket entry via account_index_quarantine_key
+    // using the shared BucketEntryClassification so keys match for_each_account_record_on_disk.
     std::string account_index_key_for_unparsed_bucket_entry(const std::string& entry_name,
         const BucketEntryClassification& classification)
     {
@@ -1263,11 +1220,8 @@ namespace {
         return account_index_quarantine_key(record);
     }
 
-    // The key for_each_account_record_on_disk files a bucket it could not open() under: the bucket's
-    // own path, path-shaped like the other two unparsed shapes. A whole bucket that will not open is
-    // every account in it leaving the index at once, so it has to be quarantined (visible, counted,
-    // and armed as an escape hatch here) rather than silently skipped by one walker and treated as
-    // fatal by the other.
+    // Derives the path-shaped quarantine key for an unreadable bucket via
+    // account_index_quarantine_key.
     std::string account_index_key_for_unreadable_bucket(const std::string& bucket_path)
     {
         AccountRecordOnDisk record;
@@ -1277,41 +1231,25 @@ namespace {
         return account_index_quarantine_key(record);
     }
 
-    // True when the bucket this email would live in is itself quarantined. A bucket that would not
-    // opendir() is filed as ONE record under its own path, so the accounts inside it were never
-    // enumerated and none of their addresses is quarantined individually. is_quarantined() is keyed
-    // by email and can never match a path-shaped key, which left every player in that bucket able to
-    // register a fresh account straight over their own unreadable record.
+    // Returns true if the bucket directory for email was quarantined as unreadable (individual
+    // emails inside an unreadable bucket were never enumerated).
     bool email_bucket_is_quarantined(const std::string& root_directory, const std::string& email)
     {
         const std::string bucket_path = root_directory + "/accounts/" + account_bucket_for_name(normalize_email(email));
         return account_index::is_quarantined_record_key(account_index_key_for_unreadable_bucket(bucket_path));
     }
 
-    // "The index speaks for this tree": enabled AND built against this root. Every fast path in this
-    // file is guarded by exactly this pair -- the index holds paths and keys for one tree only, so
-    // answering a caller working against a different root would hand back this tree's answers.
+    // Returns true when account_index is enabled and built against root_directory.
     bool account_index_is_authoritative_for(const std::string& root_directory)
     {
         return account_index::is_enabled() && account_index::matches_root(root_directory);
     }
 
+    // Scans <root>/accounts/ and returns true (with error_message) if any non-quarantined bucket
+    // or account record cannot be read. Returns false if accounts/ is absent or all records are
+    // readable (or already quarantined at boot).
     bool account_storage_contains_unreadable_records(const std::string& root_directory, std::string* error_message)
     {
-        // A record the index already quarantined is a known-bad record the game has deliberately
-        // chosen to run with: boot logged it, counted it, reserved its email against exactly the
-        // overwrite this function guards, and refused to continue at all past
-        // MAX_QUARANTINED_RECORDS_AT_BOOT. Reporting it here as well would stop EVERY player from
-        // creating an account until an operator noticed one bad file -- the whole outcome quarantine
-        // exists to avoid.
-        //
-        // Be honest about the reachability: both live callers (create_account,
-        // create_account_for_email) now SKIP this whole walk when the index is authoritative, so as
-        // things stand this flag is always false and the escape hatches below never fire. They are
-        // kept because they are the correct behaviour for any caller that runs this scan with the
-        // index on, and because deleting them would make re-adding such a caller silently refuse
-        // every registration -- which is the exact bug this wave is fixing.
-
         const std::string accounts_directory = root_directory + "/accounts";
         DIR* accounts_dir = opendir(accounts_directory.c_str());
         if (accounts_dir == nullptr) {
@@ -1325,8 +1263,7 @@ namespace {
         }
 
         while (dirent* bucket_entry = readdir(accounts_dir)) {
-            // Every hidden entry, not just "." and "..": the enumerator has always skipped the whole
-            // dotfile class, and the two walkers must agree about what is even a candidate.
+            // Skip all dotfiles (matches for_each_account_record_on_disk).
             if (bucket_entry->d_name[0] == '.')
                 continue;
 
@@ -1337,14 +1274,8 @@ namespace {
 
             DIR* bucket_dir = opendir(bucket_path.c_str());
             if (bucket_dir == nullptr) {
-                // Deliberately NOT gated on index_is_authority. The one condition that files this
-                // quarantine key -- a bucket boot could not open -- is also the condition that makes
-                // build_account_native_player_index stop trusting the index for lookups, so gating
-                // the hatch on authority made it dead exactly when it was needed and refused every
-                // account creation on the server. The quarantine set is a record of what boot could
-                // not read; it is not a lookup path, and it stays valid whether or not the index is
-                // answering queries. The address that would live in this bucket is refused
-                // separately, by email_bucket_is_quarantined.
+                // Skip buckets already quarantined at boot (not gated on index authority because
+                // an unreadable bucket disables lookups while keeping its quarantine active).
                 if (account_index::is_quarantined_record_key(account_index_key_for_unreadable_bucket(bucket_path)))
                     continue;
 
@@ -1364,8 +1295,7 @@ namespace {
                         continue;
                 }
 
-                // Same reasoning as the bucket hatch above: a record boot already quarantined is one
-                // the game deliberately chose to run with, and its address is reserved.
+                // Skip records already quarantined at boot (their addresses remain reserved).
                 if (account_index::is_quarantined_record_key(
                         account_index_key_for_unparsed_bucket_entry(account_entry->d_name, classification)))
                     continue;
@@ -1384,6 +1314,8 @@ namespace {
         return false;
     }
 
+    // Builds a valid candidate account name from normalized_email's local part (falling back to
+    // "acct") with an optional numeric suffix capped to MAX_ACCOUNT_NAME_LENGTH.
     std::string make_account_name_candidate_from_email(const std::string& normalized_email, int sequence_number)
     {
         std::string local_part = normalized_email;
@@ -1466,6 +1398,8 @@ namespace {
         return stat(path.c_str(), &file_info) == 0;
     }
 
+    // Searches <root>/players/<bucket>/ for a unique versioned player file (<name>.<5 numeric
+    // fields>). Sets *found and *resolved_path on match; fails if multiple files match.
     bool find_versioned_legacy_player_file_path(const std::string& root_directory, const std::string& character_name, std::string* resolved_path, bool* found, std::string* error_message)
     {
         if (resolved_path == nullptr) {
@@ -1557,6 +1491,7 @@ namespace {
         return true;
     }
 
+    // Resolves a character's legacy player file, preferring a versioned file over the flat path.
     bool resolve_legacy_player_file_path(const std::string& root_directory, const std::string& character_name, std::string* resolved_path, std::string* error_message)
     {
         if (resolved_path == nullptr) {
@@ -1622,6 +1557,8 @@ namespace {
         return true;
     }
 
+    // Atomically restores a hex-encoded LegacyAssetSnapshot to path (creating parent directories).
+    // When !snapshot.present, fails if required or removes any stale file at path.
     bool write_snapshot_bytes(const std::string& path, const LegacyAssetSnapshot& snapshot, bool required, std::string* error_message)
     {
         if (!snapshot.present) {
@@ -2011,12 +1948,9 @@ bool write_text_file_atomically(const std::string& path, const std::string& text
     return true;
 }
 
-// Keep the internal helper fragment before the public fragments. The split is
-// intentionally low-risk and still shares one translation unit for now.
+// Include order is load-bearing: these fragments share one translation unit and depend on helpers
+// defined above them. Keep clang-format from sorting them alphabetically.
 // clang-format off
-// Order is load-bearing: these fragments are textually included into this TU and each one uses
-// helpers defined by the ones above it. clang-format sorts include blocks alphabetically, which
-// reorders them into a build break -- hence the guard.
 #include "account_management_internal.cpp"
 #include "account_management_identity.cpp"
 #include "account_management_storage.cpp"
@@ -2025,6 +1959,7 @@ bool write_text_file_atomically(const std::string& path, const std::string& text
 
 namespace {
 
+    // Validates migration's account/character names and verifies they match expected values.
     bool validate_migration_identity(const CharacterMigrationData& migration, const std::string& expected_account_name, const std::string& expected_character_name, std::string* error_message)
     {
         if (!is_valid_account_name(migration.account_name, error_message))

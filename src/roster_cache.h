@@ -24,8 +24,8 @@ struct RosterSummary {
 };
 
 // Returns the summary for one linked character, reading and parsing the character file only on a
-// miss. Returns false only when the character cannot be resolved at all; an unreadable character
-// is a successful call with readable == false.
+// miss. Returns false only when summary is null; an unreadable or missing character is a
+// successful call with readable == false.
 bool get(const std::string& root_directory, const std::string& account_name,
     const std::string& character_name, RosterSummary* summary);
 
@@ -47,7 +47,7 @@ using ReaderFn = bool (*)(const std::string&, const std::string&, const std::str
     char_file_u*, std::string*);
 
 // Test-only seam: override the backing reader. Pass nullptr to restore the real
-// account::read_account_character_file. Not thread-safe (the MUD and the tests are single-threaded).
+// account::read_account_character_file. Not thread-safe (the MUD and tests are single-threaded).
 void set_backing_reader_for_testing(ReaderFn reader);
 
 } // namespace roster_cache

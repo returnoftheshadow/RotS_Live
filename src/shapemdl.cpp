@@ -1,8 +1,4 @@
-/*
- * src/shapemdl.cc
- *
- * Provide the in-game interface to ASIMA mudlle shaping
- */
+// In-game OLC shaping interface for mudlle mobile programs.
 
 #include "platdef.h"
 #include <stdio.h>
@@ -24,6 +20,10 @@ extern int num_of_programs;
 
 char* mudlle_converter(const char* source);
 
+// Loads mudlle program number from arg into ch's shaping state (or creates an empty buffer if
+// the file sentinel #99999 is reached). Returns the loaded program number or -1 on error.
+// Bug: never calls fclose(fp); sets prog_num to 99999 and real_num to 0 when isnew == 1; leaves
+// fgets() unchecked when reading the program body (loops on EOF).
 int load_mudlle(char_data* ch, const char* arg)
 {
     FILE* fp;
@@ -79,6 +79,8 @@ int load_mudlle(char_data* ch, const char* arg)
     if (num == 99999) {
         CREATE(SHAPE_MUDLLE(ch)->txt, char, 1);
         send_to_char("A new program.\n\r", ch);
+        // Bug: sets real_num to 0 for a new program, so implement_mudlle's real_num < 0 refusal
+        // never fires and implementing it overwrites mobile_program[0].
         SHAPE_MUDLLE(ch)
             ->real_num
             = 0;
@@ -124,6 +126,9 @@ int load_mudlle(char_data* ch, const char* arg)
     return num;
 }
 
+// Copies the mudlle zone file to its backup path and rewrites it with ch's edited program
+// inserted or replaced in ascending number order. Returns prog_num or -1 on error.
+// Bug: does not check fp or ofp for NULL after fopen().
 int save_mudlle(const struct char_data* ch)
 {
     FILE *fp, *ofp;
@@ -182,6 +187,7 @@ int save_mudlle(const struct char_data* ch)
     return SHAPE_MUDLLE(ch)->prog_num;
 }
 
+// Recompiles ch's shaped mudlle source via mudlle_converter() into mobile_program[real_num].
 void implement_mudlle(const struct char_data* ch)
 {
     if (!SHAPE_MUDLLE(ch)) {
@@ -206,6 +212,9 @@ void implement_mudlle(const struct char_data* ch)
     send_to_char("Program implemented.\n\r", ch);
 }
 
+// Displays the currently shaped mudlle program's number, real index, and source text to ch.
+// Bug: (!SHAPE_MUDLLE(ch)->prog_num < 0) applies '!' before '< 0', so negative prog_num is not
+// caught.
 void show_mudlle(const struct char_data* ch)
 {
     char str[500];
@@ -226,6 +235,7 @@ void show_mudlle(const struct char_data* ch)
     return;
 }
 
+// Frees ch's mudlle shaping buffer and state and clears shaping prompt flags.
 void free_mudlle(struct char_data* ch)
 {
     RELEASE(SHAPE_MUDLLE(ch)->txt);
@@ -236,6 +246,7 @@ void free_mudlle(struct char_data* ch)
     return;
 }
 
+// Starts interactive string_add editing on ch's mudlle program text.
 void edit_mudlle(const struct char_data* ch)
 {
     if (!ch->desc)
@@ -244,6 +255,7 @@ void edit_mudlle(const struct char_data* ch)
     return;
 }
 
+// Dispatches mudlle shaping subcommands (load, show, free, save, implement, edit, done).
 void shape_center_mudlle(struct char_data* ch, const char* argument)
 {
     char str[255], str2[255];

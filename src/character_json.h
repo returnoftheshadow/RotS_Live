@@ -13,15 +13,18 @@
 
 namespace character_json {
 
+// Current schema version written and accepted by character JSON serialization.
 static constexpr int CHARACTER_JSON_SCHEMA_VERSION = 1;
 
+// Persisted progression state for one profession.
 struct ProfessionData {
     int level = 0;
-    int points = 0;
+    int points = 0; // legacy alias of coeff; must match coeff if both are non-zero
     int coeff = 0;
     long experience = 0;
 };
 
+// Core character attributes and resource pools.
 struct AbilityData {
     int str = 0;
     int lea = 0;
@@ -34,6 +37,7 @@ struct AbilityData {
     int move = 0;
 };
 
+// Combat bonuses, currencies, and regeneration stats.
 struct PointData {
     std::vector<int> bodypart_hit;
     int gold = 0;
@@ -53,12 +57,14 @@ struct PointData {
     int spell_power = 0;
 };
 
+// Character hunger, thirst, and intoxication values.
 struct ConditionData {
     int drunk = 0;
     int full = 0;
     int thirst = 0;
 };
 
+// Persisted character timestamps and cumulative play time.
 struct TimerData {
     long birth = 0;
     long last_logon = 0;
@@ -66,31 +72,35 @@ struct TimerData {
     int retired_on = 0;
 };
 
+// One foreground or background color specification.
 struct ColorValueData {
-    int mode = COLOR_VALUE_DEFAULT;
-    int value = CNRM;
+    int mode = COLOR_VALUE_DEFAULT; // COLOR_VALUE_DEFAULT, _ANSI16, or _TRUECOLOR
+    int value = CNRM; // ANSI-16 color index (CNRM..CBWHT); fallback for truecolor
     int red = 0;
     int green = 0;
     int blue = 0;
 };
 
+// Foreground and background color pair for a single color slot.
 struct ColorSettingData {
     ColorValueData foreground;
     ColorValueData background;
 };
 
+// One active character affect entry.
 struct AffectData {
     int type = 0;
     int duration = 0;
     int time_phase = 0;
     int modifier = 0;
     int location = 0;
-    long bitvector = 0;
+    long bitvector = 0; // raw AFF_* bitmask
     int counter = 0;
     int effect_modifier = 0;
-    std::vector<std::string> flags;
+    std::vector<std::string> flags; // JSON flag names corresponding to bitvector
 };
 
+// JSON-serializable representation of a char_file_u character record.
 struct CharacterData {
     int schema_version = CHARACTER_JSON_SCHEMA_VERSION;
     std::string character_name;
@@ -150,41 +160,40 @@ struct CharacterData {
     std::vector<AffectData> affects;
 };
 
+// Converts a binary char_file_u record into CharacterData.
 CharacterData character_data_from_store(const char_file_u& stored_character);
+
+// Validates json_character and writes it into *stored_character.
+// Returns false and sets error_message (when non-null) on failure; clears *error_message on
+// success.
 bool apply_character_data_to_store(const CharacterData& json_character, char_file_u* stored_character, std::string* error_message = nullptr);
 
+// Serializes character to JSON.
 std::string serialize_character_to_json(const CharacterData& character);
+
+// Parses and validates character JSON into *character.
+// Returns false and sets error_message (when non-null) on failure; clears *error_message on
+// success.
 bool deserialize_character_from_json(const std::string& json, CharacterData* character, std::string* error_message = nullptr);
 
-// Parallel, profileable v2 implementations (v1 above is the untouched baseline). serialize v2a/v2b
-// produce byte-identical output to v1; deserialize v2a/v2b produce an identical CharacterData. v2a
-// isolates the memoized-lookup / reserve+to_chars win; v2b adds JsonReaderV2 / escape-fastpath+cached
-// keys. Profiled head-to-head against v1 via savebench; no live caller uses them in this branch.
+// Benchmark variants of serialize_character_to_json / deserialize_character_from_json with
+// identical JSON output and validation semantics.
 std::string serialize_character_to_json_v2a(const CharacterData& character);
 std::string serialize_character_to_json_v2b(const CharacterData& character);
 bool deserialize_character_from_json_v2a(const std::string& json, CharacterData* character, std::string* error_message = nullptr);
 bool deserialize_character_from_json_v2b(const std::string& json, CharacterData* character, std::string* error_message = nullptr);
 
-// Two or more entries in a name-keyed table that produce the SAME JSON key. The character file
-// writes skills and talks as objects keyed by name, so a table carrying a duplicate name (today
-// skills 125 and 126, both "trash") makes a character holding values in both serialize to a
-// duplicate key -- which the reader refuses, for the whole file. That is the one way this writer can
-// produce something its own reader will not take back, so it is checked directly rather than by
-// re-parsing every save.
+// Two or more entries in a name-keyed table that map to the same JSON key.
+// Used at boot and before saves to report or refuse duplicate JSON keys.
 struct NamedKeyCollision {
     std::string table; // "skill", "talk" or "color"
     std::string key; // the JSON key the entries share
     std::vector<int> indices; // the slots sharing it, ascending
-    // Whether a duplicate of this key makes the READER refuse the whole file. True for skills and
-    // talks, which parse through parse_named_integer_object and its duplicate check. False for
-    // colours: parse_colors_object resolves each key to a slot and assigns, so a duplicate silently
-    // overwrites instead -- a fidelity defect worth reporting at boot, but not a reason to refuse a
-    // player's save.
+    // True when duplicate keys cause the reader to reject the file; false when they overwrite.
     bool duplicate_refuses_the_file = true;
 };
 
-// The scan behind named_key_collisions(), exposed so its behaviour can be tested directly against
-// synthetic tables rather than only against whatever consts.cpp happens to contain today.
+// Scans slot_count entries via key_for_index and returns every key shared by two or more indices.
 std::vector<NamedKeyCollision> find_key_collisions(const char* table_name, int slot_count,
     const std::function<std::string(int)>& key_for_index);
 
@@ -195,18 +204,26 @@ const std::vector<NamedKeyCollision>& named_key_collisions();
 // for the refusal message.
 std::string first_unwritable_named_value(const CharacterData& character);
 
+// Encodes known PLR_* bits from flags into JSON flag names; unknown bits are omitted.
 std::vector<std::string> encode_player_flags(long flags);
+// Encodes known PRF_* bits from flags into JSON flag names; unknown bits are omitted.
 std::vector<std::string> encode_preference_flags(long flags);
 // Every act/pref bit character JSON has a name for. A bit outside the mask cannot be written and
 // is silently dropped by encode_player_flags/encode_preference_flags.
 long serializable_player_flag_mask();
 long serializable_preference_flag_mask();
+// Encodes known AFF_* bits from flags into JSON flag names; unknown bits are omitted.
 std::vector<std::string> encode_affected_flags(long flags);
+// Encodes known HIDING_* bits from flags into JSON flag names; unknown bits are omitted.
 std::vector<std::string> encode_hide_flags(long flags);
 
+// Decodes JSON player flag names into *flags; fails on null flags or any unknown name.
 bool decode_player_flags(const std::vector<std::string>& names, long* flags, std::string* error_message = nullptr);
+// Decodes preference flag names into *flags; skips unknown names if skip_unknown_names is true.
 bool decode_preference_flags(const std::vector<std::string>& names, long* flags, std::string* error_message = nullptr, bool skip_unknown_names = false);
+// Decodes JSON affect flag names into *flags; fails on null flags or any unknown name.
 bool decode_affected_flags(const std::vector<std::string>& names, long* flags, std::string* error_message = nullptr);
+// Decodes JSON hide flag names into *flags; fails on null flags or any unknown name.
 bool decode_hide_flags(const std::vector<std::string>& names, long* flags, std::string* error_message = nullptr);
 
 // Colour-slot JSON, shared with the account-level PPC store so the codebase has one

@@ -8,17 +8,10 @@
  *  CircleMUD is based on DikuMUD, Copyright (C) 1990, 1991.               *
  ************************************************************************ */
 
-/**************************************************************************
- * ROTS Documentation                                                      *
- *                                                                         *
- *                                                                         *
- * Universal list                                                          *
- *   A simple linked list structure which can hold pointers to char_data   *
- *   room_data or obj_data.  The number of universal_list structures are   *
- *   counted with universal_list_counter, and the number actively used in  *
- *   lists is held in used_in_universal_list.  Pool_to_list will add a new *
- *   or existing but unused universal_list structure into a linked list.   *
- **************************************************************************/
+// universal_list nodes hold pointers to char_data, room_data, or obj_data.
+// pool_to_list() allocates or pops a node and prepends it to a list; from_list_to_pool() unlinks
+// and frees a node (note: currently frees directly rather than returning nodes to the pool).
+// History: history/utility.md#universal-list-documentation
 
 #include "platdef.h"
 
@@ -67,12 +60,8 @@ extern int max_race_str[];
 extern struct char_data* waiting_list;
 int get_power_of_arda(const char_data* ch);
 
-/*
- * Adds data to the char_data structure specifying that
- * `ch' has been retired (the PLR_RETIRED bit), sets the
- * time at which `ch' retired (specials1.retiredon), and
- * appends a retirement exploit to `ch's exploits.
- */
+// Marks ch PLR_RETIRED, stamps specials2.retiredon, and logs a retirement exploit record.
+// History: history/utility.md#retire-character-notes
 void retire(struct char_data* ch)
 {
     SET_BIT(PLR_FLAGS(ch), PLR_RETIRED);
@@ -92,10 +81,10 @@ void unretire(struct char_data* ch)
     ch->specials2.retiredon = 0;
 }
 
-/*
- * Return the 7bit ascii value of an 8bit accented character
- * if we do not support the character, return 0
- */
+// Maps an 8-bit Latin-1 accented character to 7-bit ASCII.
+// Bug: unmapped high bytes (128-191, 253-255) return 255 (0xFF) rather than 0. The c < 128 test
+// relies on the build's -funsigned-char; with a signed char every byte would pass through
+// unchanged.
 char unaccent(char c)
 {
 #define B(bottom, c, top) ((c) >= (bottom) && (c) <= (top))
@@ -149,6 +138,9 @@ char unaccent(char c)
     return 255;
 }
 
+// Returns about 200 * sqrt(i) by interpolating square_root[] (ch is unused).
+// Bug: square_root[] has 171 elements, so any i >= 680 reads square_root[171] out of bounds
+// (unreachable from get_weapon_damage today).
 inline int
 do_squareroot(int i, struct char_data* ch)
 {
@@ -397,6 +389,8 @@ get_naked_willpower(const struct char_data* ch)
     return GET_PROF_LEVEL(PROF_CLERIC, ch) + GET_WILL(ch) - (get_confuse_modifier(ch) / 10);
 }
 
+// Returns the explicit exit_width for room's exit in direction dir, or the sector default
+// (-1 if room is null, dir is out of range, or no exit exists).
 int get_exit_width(const struct room_data* room, int dir)
 {
     if (!room || (dir < 0) || (dir >= NUM_OF_DIRS))
@@ -478,7 +472,7 @@ int string_to_negative_value(const char* arg, int* value)
     return 0;
 }
 
-//============================================================================
+// Computes bow/crossbow damage from weapon (and owner-capped) level, OB coef, and bulk.
 int get_bow_weapon_damage(const obj_data& weapon)
 {
     const char_data* owner = weapon.get_owner();
@@ -531,7 +525,7 @@ int get_weapon_damage(struct obj_data* obj)
         if (obj_level > (GET_LEVEL(owner) * 4 / 3 + 7))
             obj_level -= (obj_level - GET_LEVEL(owner) * 4 / 3 - 7) * 2 / 3;
 
-        /* Case (2): for skill=100, use full obj_level; skill=0, use obj_level/2 */
+        // Case (2): scales obj_level linearly by owner's weapon skill (0 at skill 0).
         obj_level = obj_level * GET_SKILL(owner, skill_type) / 100;
     }
 
@@ -573,6 +567,7 @@ int get_weapon_damage(struct obj_data* obj)
     dam_coef = dam_coef * (20 - abs(bulk - 3)) / 20;
 
     null_speed = 225;
+    // Bug: mutates GET_OBJ_WEIGHT(obj) in place when weight is 0.
     if (GET_OBJ_WEIGHT(obj) == 0)
         GET_OBJ_WEIGHT(obj) = 1;
 
@@ -581,7 +576,8 @@ int get_weapon_damage(struct obj_data* obj)
 
     tmp = (1000000 / (1000000 / str_speed + 1000000 / (null_speed * null_speed)));
 
-    /* ene_regen is about 100 on average */
+    // ene_regen is about 100 on average.
+    // Bug: divides dam_coef by ene_regen without guarding ene_regen == 0.
     ene_regen = do_squareroot(tmp / 100, NULL) / 20;
     dam_coef = dam_coef / ene_regen * 3;
 
@@ -594,6 +590,7 @@ int get_weapon_damage(struct obj_data* obj)
     return dam_coef; /* returning damage * 10 */
 }
 
+// Returns the armor weight divisor for obj's wear slot (3 body, 2 arms/legs, 1 other).
 int weight_coof(const struct obj_data* obj)
 {
     if (CAN_WEAR(obj, ITEM_WEAR_BODY))
@@ -654,6 +651,7 @@ int get_real_stealth(const struct char_data* ch)
     /* Now, sneaking helps stealth */
     if (IS_AFFECTED(ch, AFF_SNEAK) && IS_SET(ch->specials2.hide_flags, HIDING_SNUCK_IN)) {
         if (IS_NPC(ch))
+            // Bug: std::max(100, ...) always adds at least 100 for sneaking NPCs.
             percent += std::max(100, 10 * GET_LEVEL(ch) / 30);
         else
             percent += GET_SKILL(ch, SKILL_SNEAK) / 20;
@@ -796,6 +794,7 @@ int get_real_OB(char_data* ch)
         tactics = 10;
         break;
     default:
+        // Bug: leaves tactics uninitialized before multiplying by it below.
         tmpob += ob_bonus + GET_BAL_STR(ch);
         break;
     };
@@ -978,7 +977,8 @@ int get_real_dodge(const struct char_data* ch)
     };
 }
 
-int get_followers_level(const char_data* ch) /* summ of levels of mobs/players charmed by ch */
+// Returns the sum of levels (minimum 2 each) of non-guardian charmed followers of ch.
+int get_followers_level(const char_data* ch)
 {
     int levels = 0;
 
@@ -1007,7 +1007,8 @@ double number(double max)
     return number() * max;
 }
 
-// returns a random number in interval [from;to] */
+// Returns a random double intended for [from, to].
+// Bug: returns number(to) + from (range [from, from + to]) instead of [from, to].
 double number_d(double from, double to)
 {
     if (from > to) {
@@ -1029,6 +1030,7 @@ int number(int from, int to)
     }
 
     int upper_end = to - from + 1;
+    // Bug: sets to = from without updating upper_end, causing std::rand() % 0 below.
     if (upper_end == 0) {
         //       fprintf(stderr, "SYSERR: number(%d, %d)\n",from,to);
         to = from;
@@ -1289,6 +1291,7 @@ void sprinttype(int type, char* names[], char* result)
 
     for (nr = 0; (*names[nr] != '\n'); nr++)
         ;
+    // Bug: checks type < nr without checking type < 0, reading before names[] on negative type.
     if (type < nr)
         strcpy(result, names[type]);
     else
@@ -1319,25 +1322,15 @@ void remove_pattern(const char* str, char* result, const char* patern)
     result[n] = '\0';
 }
 
-/* Render a resistance or vulnerability bitvector, one per line, with the strength that
-   actually applies.
-
-   use_affect_magnitudes says which of the two tables is being drawn, and it is a flag rather
-   than a sentinel default_percent so that the call site states which table it means instead of
-   encoding it in a number that also has to read as a percentage.
-
-   For the resistance table, the lookup is effective_resist_magnitude(), the same function the
-   damage path uses: the largest effect_modifier on the list, unless a flag-only source (a mob
-   record or an APPLY_RESIST item) is worth more, in which case - as with a bit with no backing
-   affect at all - the flat legacy default shows. Physical is weighed as a melee hit weighs it
-   (the flag at 22%). Archery and wild swings have no miss roll and weigh the flag at 33%, so
-   with a physical protection between those two the line shows the protection while those
-   attacks use the flag.
-
-   For the vulnerability table the affect list is never consulted: APPLY_RESIST affects say
-   nothing about vulnerability, and reading them here printed a resistance's percentage on the
-   vulnerable line for the same element. Vulnerability has no magnitude of its own, so it always
-   renders the flat default. */
+// Formats set bits of vektor into result, one per line with percentages.
+// - When use_affect_magnitudes != 0 (resistances), uses effective_resist_magnitude() (falling
+//   back to default_percent when 0). The physical line uses the melee weighting (flag worth 22%);
+//   archery and wild swings weigh the flag at 33%, so they may resist differently from what is
+//   shown.
+// - When use_affect_magnitudes == 0 (vulnerabilities), always displays default_percent and never
+//   reads affects (APPLY_RESIST says nothing about vulnerability).
+// Bug: increments nr on unset bits before checking the "\n" sentinel, so high bits can walk
+// past the end of names[].
 void sprintbit_resistances(const char_data* ch, long vektor, char* names[], char* result,
     int default_percent, int use_affect_magnitudes)
 {
@@ -1377,7 +1370,7 @@ struct time_info_data real_time_passed(time_t t2, time_t t1)
     now.hours = (secs / SECS_PER_REAL_HOUR) % 24; /* 0..23 hours */
     secs -= SECS_PER_REAL_HOUR * now.hours;
 
-    now.day = (secs / SECS_PER_REAL_DAY); /* 0..34 days  */
+    now.day = (secs / SECS_PER_REAL_DAY); // Total whole real days.
     secs -= SECS_PER_REAL_DAY * now.day;
 
     now.month = 0;
@@ -1397,11 +1390,11 @@ struct time_info_data mud_time_passed(time_t t2, time_t t1)
     now.hours = (secs / SECS_PER_MUD_HOUR) % 24; /* 0..23 hours */
     secs -= SECS_PER_MUD_HOUR * now.hours;
 
-    now.day = (secs / SECS_PER_MUD_DAY) % 30; /* 0..34 days  */
-    now.moon = (secs / SECS_PER_MUD_DAY) % 28; /* 0..34 days  */
+    now.day = (secs / SECS_PER_MUD_DAY) % 30; // 0..29 days.
+    now.moon = (secs / SECS_PER_MUD_DAY) % 28; // 0..27 lunar days.
     secs -= SECS_PER_MUD_DAY * now.day;
 
-    now.month = (secs / SECS_PER_MUD_MONTH) % 12; /* 0..16 months */
+    now.month = (secs / SECS_PER_MUD_MONTH) % 12; // 0..11 months.
     secs -= SECS_PER_MUD_MONTH * now.month;
 
     now.year = (secs / SECS_PER_MUD_YEAR); /* 0..XX? years */
@@ -1513,6 +1506,8 @@ void initialize_buffers()
 }
 
 unsigned char encrypt_line_lp[1000];
+// Obfuscates len bytes of line in place via bit-rotation into bytes 32..159 (input is reduced to
+// 7 bits; max 1000 bytes).
 void encrypt_line(unsigned char* line, int len)
 {
     unsigned char k1, k2;
@@ -1542,6 +1537,7 @@ void encrypt_line(unsigned char* line, int len)
 }
 
 unsigned char decrypt_line_line[1000];
+// Reverses encrypt_line() on len bytes of lp in place (max 1000 bytes).
 void decrypt_line(unsigned char* lp, int len)
 {
     unsigned char k1, k2;
@@ -1792,6 +1788,8 @@ int get_power_of_arda(const struct char_data* ch)
     return sun_mod;
 }
 
+// Bug: divides by GET_CON_BASE(ch) with no zero guard; affect_total() clamps abilities.con only
+// to >= 0 (GET_STR_BASE maps 0 to -1, and dex is clamped to >= 1).
 int has_critical_stat_damage(const struct char_data* ch)
 {
     if (((GET_STR(ch) * 100) / GET_STR_BASE(ch) < 30) || ((GET_DEX(ch) * 100) / GET_DEX_BASE(ch) < 30) || ((GET_CON(ch) * 100) / GET_CON_BASE(ch) < 30))
@@ -1832,7 +1830,7 @@ char* nth(int n)
     char* third = "rd";
     char* other = "th";
 
-    /* 11, 12 and 13 don't follow the general rule */
+    // Bug: checks n == 11/12/13 instead of n % 100, formatting 111..113 as 111st/112nd/113rd.
     if (n == 11 || n == 12 || n == 13)
         s = other;
     else {
@@ -1945,11 +1943,8 @@ pool_to_list(struct universal_list** list, struct universal_list** head)
     return tmplist;
 }
 
-/*
- * Takes a list, its associated pool and a member of the list
- * and removes it from the list and adds it to the head of the
- * pool
- */
+// Unlinks body from *list and frees it directly (does not return it to *head).
+// Bug: dereferences (*list)->next if *list == nullptr and frees body even if not found in *list.
 void from_list_to_pool(universal_list** list, universal_list** head, universal_list* body)
 {
     if (*list == body) {
@@ -1990,28 +1985,21 @@ int resist_type_for_attack(int attack_type)
     return RESIST_NONE;
 }
 
-/* True for the attacks whose resistance the live code resolves through a skills[] row that was
-   never meant to describe them: weapon damage types (TYPE_HIT..TYPE_CRUSH) and archery all sit
-   below MAX_SKILLS, so the live generic lookup reaches them first. */
+// Returns true for weapon damage types (TYPE_HIT..TYPE_CRUSH) and SKILL_ARCHERY, which still
+// check their legacy skills[].skill_spec slot before their physical resistance element.
 static bool uses_legacy_weapon_spec(int attack_type)
 {
     return ((attack_type >= TYPE_HIT) && (attack_type <= TYPE_CRUSH))
         || (attack_type == SKILL_ARCHERY);
 }
 
-/* 1 resistant, -1 vulnerable, 0 neither. matched_resist_type, when given, receives the RESIST_*
-   whose bit actually decided it, so the caller reads the magnitude for that element rather than
-   for the one the attack nominally belongs to.
-
-   Weapon types and archery keep the live order: the legacy spec bit first, the real element
-   second. Those rows are blank placeholders naming bit 0, plus "defend" (bit 14) colliding with
-   bludgeon, and they only came into play when MAX_SKILLS went 128 -> 256 in 2018. Correcting it
-   would change 46 live mobs, so it is deliberately held back: doing it here would mix a mob
-   toughness change into the release that introduces resistance magnitudes and make the two
-   impossible to tell apart when testing. See docs/systems/magic-system.md.
-
-   No legacy bit carries a magnitude - nothing writes an APPLY_RESIST affect for RESIST_NONE or
-   for the defend spec - so a hit resolved on one falls back to the flat rule, exactly as live. */
+// Returns 1 if victim resists attack_type, -1 if vulnerable, or 0 if neither.
+// - If matched_resist_type is non-null, writes the RESIST_* bit that decided the result so the
+//   caller reads the magnitude of the matched element.
+// - Weapon types and archery check their legacy skills[].skill_spec bit first, deliberately
+//   (fixing it changes 46 live mobs; see docs/systems/magic-system.md), then check
+//   resist_type_for_attack(). No legacy bit carries a magnitude, so a hit decided by one uses
+//   the flat rule.
 int check_resistances(const char_data* victim, int attack_type, int* matched_resist_type)
 {
     extern skill_data skills[];
@@ -2115,15 +2103,11 @@ bool record_object_enchant(obj_data* obj, const obj_enchant_type& enchant)
     return false;
 }
 
-/*
- * A saved copy keeps its own affects, flags and bitvector (Crash_obj2char), so prototype changes
- * never reached it. When the prototype's version is on and differs from the copy's, those three
- * are taken from the prototype instead and the copy is stamped with the prototype's version.
- * Play state a save keeps is left alone: a broken key stays broken, drink and light contents,
- * the timer and loaded_by are untouched. Each enchant recorded on the copy is then put back if
- * the object as the prototype now makes it can still take that enchant; one it cannot take is
- * forgotten. Only the recorded list is used: nothing here guesses at an enchant from the affects.
- */
+// Refreshes a saved object copy from proto when proto->obj_flags.version > 0 and differs.
+// - Copies extra_flags (preserving ITEM_BROKEN), bitvector, affected[], and version from proto.
+// - Leaves runtime state (contents, timer, loaded_by) untouched.
+// - Re-applies recorded enchants[] that still pass object_takes_enchant(), clearing any that fail.
+// - Returns true if refreshed, false otherwise.
 bool refresh_object_to_prototype_version(obj_data* obj, const obj_data* proto)
 {
     const int proto_version = proto->obj_flags.version;
@@ -2186,6 +2170,8 @@ char* PERS(struct char_data* target, struct char_data* observer,
     } else
         sprintf(name, "someone");
 
+    // Note: CAP(name) never changes an enemy name; it starts with the COLOR_ENMY escape for
+    // color users and otherwise with the '*' of pc_star_types[].
     if (capitalize)
         CAP(name);
 

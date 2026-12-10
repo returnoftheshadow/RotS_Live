@@ -94,6 +94,7 @@ struct social_type {
     int next_line;
 };
 
+// Returns a static buffer holding a qualitative skill-rating label for `percent` (0..100).
 char* how_good(int percent)
 {
 
@@ -123,12 +124,10 @@ char* how_good(int percent)
     return (buf);
 }
 
-/*
- * Procedures for skills, guilds
- * difficulty: pracs for perfection * 10.
- * pracs_used: pracs used * 100000 with adjustments
- */
-
+// Recomputes ch->knowledge[] from practiced skill counts (ch->skills[]), profession coefficients,
+// racial spoken languages, and innate racial starter skills (Magus blink, Beorning natural attack).
+// learn_diff is practices-for-perfection x 10 (a missing one is set to 10 in skills[]).
+// History: history/spec_pro.md#recalc-skills-guild-notes
 void recalc_skills(struct char_data* ch)
 {
 
@@ -350,6 +349,8 @@ bool handle_pracs(char_data* host, char_data* ch, int request, int prog, bool sh
     return false;
 }
 
+// Guildmaster mobile special procedure handling `practice`/`practise` to list teachable skills
+// or spend practice sessions via handle_pracs().
 SPECIAL(guild)
 {
     int tmp, prog, request, level;
@@ -467,6 +468,7 @@ SPECIAL(guild)
     return TRUE;
 }
 
+// Displays ch's remaining practice sessions and all learned skills with casting time/cost info.
 ACMD(do_practice)
 {
     int tmp;
@@ -519,6 +521,8 @@ ACMD(do_practice)
         }
 }
 
+// Resets a target player's learned skills, knowledge, specialization, and combat stances, and
+// restores their practice sessions based on level and learning.
 ACMD(do_pracreset)
 {
     int tmp;
@@ -563,6 +567,7 @@ ACMD(do_pracreset)
         FALSE, ch, 0, vict, TO_VICT);
 }
 
+// Pet shop room special procedure handling `list` and `buy` for mobiles staged in room + 1.
 SPECIAL(pet_shops)
 {
     char buf[MAX_STRING_LENGTH], pet_name[256];
@@ -721,6 +726,8 @@ struct kit_item kit_eq[] = {
 
 int kit_item_num = sizeof(kit_eq) / sizeof(kit_item);
 
+// Room special procedure granting a one-time starter equipment kit from kit_eq[] on `ask`,
+// filtered by effective level (dark/third races +3), race, and highest profession.
 SPECIAL(kit_room)
 {
     int i, j, num_items;
@@ -786,6 +793,7 @@ SPECIAL(kit_room)
 /*
  * Special procedures for objects
  */
+// Object special procedure that clears its own prog_number once the object is no longer wielded.
 SPECIAL(obj_willpower)
 {
     obj_data* obj;
@@ -811,6 +819,8 @@ SPECIAL(obj_willpower)
  * Proc's for mobs begin here.
  */
 
+// Combat special procedure giving snakes a level-scaled chance on SPECIAL_SELF to bite and
+// poison their current opponent.
 SPECIAL(snake)
 {
     if (cmd)
@@ -1042,16 +1052,9 @@ SPECIAL(gatekeeper)
     return FALSE;
 }
 
-/*
- * Gatekeeper_no_knock is a basic copy of gatekeeper that
- * doesn't react to people. This proc can and should be re-
- * written at a later date.
- *
- * Does not react to subcommands; simply keeps a gate either:
- *   - open, if it's daytime,
- *   - closed, if it's night time.
- *
- */
+// Passive gatekeeper special procedure: unlocks/opens door exits during daylight and closes/locks
+// them at night without responding to player speech or knocking.
+// History: history/spec_pro.md#gatekeeper-no-knock
 SPECIAL(gatekeeper_no_knock)
 {
     int doordir;
@@ -1089,37 +1092,13 @@ SPECIAL(gatekeeper_no_knock)
     return FALSE;
 }
 
-/*
- * The "paranoid" gatekeeper: he doesn't leave the gates open
- * during the day.  Rather, they're always closed.
- *
- * We react to these callflags for these reasons:
- *   - NONE: do not ask me why, but the people who coded knock
- *     decided that it should generate a SPECIAL_NONE; not a
- *     SPECIAL_COMMAND.  This seems like a bad idea to me--we
- *     should probably change it some day.
- *   - SELF: for the paranoid gatekeeper, the self callflag
- *     is only useful to cause the gatekeeper to close and
- *     lock a gate that has been left open.
- *   - COMMAND: this is the most obviously required callflag.
- *     The command callflag is sent when characters perform a
- *     command, and thus facilitate saying "open" and knocking.
- *   - DELAY: We use delays throughout the gatekeeper specproc
- *     to cause both opening and closing of doors to happen
- *     after small delays from when an open/knock command is
- *     issued.
- *
- * Looks like the only difference between this gatekeeper
- * and the other is that this one doesn't open its doors
- * at sunrise and close them at sunset.  Why the _hell_ do
- * we have completely different functions for this minor
- * alteration in functionality?
- *
- * Subcommands:
- *  - 0: On start
- *  - 1: Going to open the door
- *  - 2: Going to close the door
- */
+// Always-closed gatekeeper special procedure (unlike gatekeeper, keeps doors closed/locked during
+// daylight too):
+// - SPECIAL_SELF: closes and locks any open doors.
+// - SPECIAL_COMMAND / SPECIAL_NONE: responds to `knock` or `say open [door]` by scheduling a delay
+//   (subcmd 1 = knock, 2 = say open).
+// - SPECIAL_DELAY: checks enemy/race rules, opens the gate, then schedules subcmd 3 to re-close it.
+// History: history/spec_pro.md#gatekeeper2-paranoid-gatekeeper
 SPECIAL(gatekeeper2)
 {
     char* msg;
@@ -1298,6 +1277,7 @@ SPECIAL(gatekeeper2)
     return FALSE;
 }
 
+// Temple room special procedure: standing `concentrate` restores host's spirits to 100.
 SPECIAL(room_temple)
 {
     if (callflag != SPECIAL_COMMAND || !host)
@@ -1319,6 +1299,8 @@ SPECIAL(room_temple)
 
 /* The Ferry */
 
+// Resolves virtual room and ferry-object numbers in ferry_boat_data[] and ferry_captain_data[]
+// to real indices at boot.
 void boot_ferries()
 {
     int tmp, num;
@@ -1337,6 +1319,8 @@ void boot_ferries()
     }
 }
 
+// Moves ch (and any non-riding followers in the same room) from a ferry boarding room into the
+// ferry's destination cabin room.
 void _recursive_move(struct char_data* ch, const struct obj_data* hostobj)
 {
     struct follow_type* tmpfol;
@@ -1381,6 +1365,7 @@ void _recursive_move(struct char_data* ch, const struct obj_data* hostobj)
         }
 }
 
+// Ferry object special procedure intercepting `enter <ferry>` and boarding via _recursive_move().
 SPECIAL(ferry_boat)
 {
     struct obj_data* hostobj = (struct obj_data*)host;
@@ -1413,6 +1398,9 @@ SPECIAL(ferry_boat)
     return TRUE;
 }
 
+// Ferry captain mobile special procedure advancing the ferry object and its cabin occupants along
+// ferry_captain_data[num]'s route on a per-stop timer.
+// When the ferry is in no room, host->in_room is briefly NOWHERE; act() then sends nothing.
 SPECIAL(ferry_captain)
 {
     struct obj_data *tmpobj, *ferryobj;
@@ -1541,12 +1529,9 @@ SPECIAL(ferry_captain)
     return TRUE;
 }
 
-/*
- * This is a temporary array housing an index of spell lists
- * I am currently working on making each mob hold an individual
- * and unique set of spells for each mob, so once that
- * gets imped i'll remove all stuff relating to these.
- */
+// Level-tiered spell table indexed by [tier 0..9][spell_type 0..3]:
+// columns 0=standard mage, 1=orc/uruk mage, 2=magus, 3=mystic.
+// History: history/spec_pro.md#temporary-mob-spell-list-table
 
 int spell_list[][4] = {
     { SPELL_MAGIC_MISSILE, SPELL_MAGIC_MISSILE, SPELL_WORD_OF_PAIN, SPELL_CURSE }, /*level 5*/
@@ -1562,6 +1547,7 @@ int spell_list[][4] = {
 
 };
 
+// Maps a rolled mage level and spell_type column (0..3) to a spell ID in spell_list[][].
 int mage_spell_for_roll(int level_roll, int spell_type)
 {
     constexpr int last_row = static_cast<int>(sizeof(spell_list) / sizeof(spell_list[0])) - 1;
@@ -1575,6 +1561,8 @@ int mage_spell_for_roll(int level_roll, int spell_type)
 }
 
 namespace {
+// Chooses a self-care spell (remove poison, regeneration, curing) or an offensive mystic spell from
+// column 3 of spell_list[][] capped by caster's level, or 0 if nothing should be cast.
 int choose_mystic_spell(const char_data* caster, const char_data* target)
 {
     if (caster == target) {
@@ -1601,22 +1589,13 @@ int choose_mystic_spell(const char_data* caster, const char_data* target)
     max_spell_list_index = std::min(max_spell_list_index, 9);
     max_spell_list_index = std::max(max_spell_list_index, 0);
 
-    /*
-     * If the mob is engaged its going to cast
-     * its mystic spells from the list.
-     * I'm using a random number one to ten here on a
-     * temporary basis until i've written the code
-     * that allows for individual mob spell lists.
-     */
+    // Pick a random offensive mystic spell up to the caster's level tier.
+    // History: history/spec_pro.md#mystic-spell-selection-temporary-random
     int spell_list_index = number(0, max_spell_list_index);
     return spell_list[spell_list_index][3];
 }
 
-/*
- * Little function that runs a series
- * of checks to give the mob in question the
- * Correct set of spells to cast from.
- */
+// Returns the spell_list[][] column index for caster's race (2=Magus, 1=Uruk/Orc, 0=other).
 int get_mob_spell_type(const char_data* caster)
 {
     if (GET_RACE(caster) == RACE_MAGUS)
@@ -1627,6 +1606,7 @@ int get_mob_spell_type(const char_data* caster)
         return 0;
 }
 
+// Chooses a self-heal, wimpy blink, or level-rolled offensive mage spell, or 0 to skip casting.
 int choose_mage_spell(const char_data* caster, const char_data* target)
 {
     // Heal up if low
@@ -1653,6 +1633,8 @@ int choose_mage_spell(const char_data* caster, const char_data* target)
     return mage_spell_for_roll(level_roll, spell_var);
 }
 
+// Returns true if character is directly fighting victim, or is a PC grouped with someone fighting
+// victim.
 bool is_engaged_with_victim(const char_data* character, const char_data* victim)
 {
     if (victim == nullptr || character == nullptr) {
@@ -1683,6 +1665,7 @@ bool is_engaged_with_victim(const char_data* character, const char_data* victim)
     return false;
 }
 
+// Returns caster if idle, or uniformly picks a visible combatant engaged with caster in the room.
 char_data* choose_caster_target(char_data* caster)
 {
     // Choose an initial target.  If the caster isn't fighting anyone, it will be himself.
@@ -1719,6 +1702,7 @@ char_data* choose_caster_target(char_data* caster)
 }
 } // namespace
 
+// Mystic/cleric combat mobile special procedure casting spells selected by choose_mystic_spell().
 SPECIAL(mob_cleric)
 {
     if (callflag != SPECIAL_SELF || host->in_room == NOWHERE)
@@ -1753,6 +1737,7 @@ SPECIAL(mob_cleric)
     return FALSE;
 }
 
+// Legacy mage mobile special procedure casting spells selected by choose_mage_spell().
 SPECIAL(mob_magic_user)
 {
     if (callflag != SPECIAL_SELF || host->in_room == NOWHERE)
@@ -1841,6 +1826,7 @@ int new_spell_list[mage_types][hp_brackets][indvidual_spells_length] = {
         { SPELL_CHILL_RAY, SPELL_MAGIC_MISSILE } }
 };
 
+// Picks one spell uniformly at random from length-prefixed spell_list[1..spell_list[0]], or 0.
 int pick_a_spell(const int* spell_list, const char_data* host)
 {
     if (spell_list[0] > 0) {
@@ -1861,7 +1847,7 @@ int pick_a_spell(const int* spell_list, const char_data* host)
     }
 }
 
-// add spell and avoid dupes
+// Appends `spell` to length-prefixed `spell_list` if not already present.
 void add_spell_to_list(int* spell_list, int spell, const char_data* host)
 {
     int found = 0;
@@ -1879,7 +1865,7 @@ void add_spell_to_list(int* spell_list, int spell, const char_data* host)
     }
 }
 
-// fetch spells from hp bracket
+// Appends spells from new_spell_list[mage_type][health] to length-prefixed `spell_list`.
 void get_spells(int* spell_list, int mage_type, int health, const char_data* host)
 {
     sprintf(buf, "MType: %d,    Spell_Tier: %d, Pct: %.2f", mage_type, health, percents[health]);
@@ -1891,7 +1877,7 @@ void get_spells(int* spell_list, int mage_type, int health, const char_data* hos
     }
 }
 
-// check if correct level and add spell
+// Appends `spell` to `spell_list` when cur_mage_type matches mage_type and host >= min_level.
 void add_leveled_spell_to_list(int* spell_list, int spell, int mage_type, int cur_mage_type,
     const char_data* host, int min_level)
 {
@@ -1902,7 +1888,8 @@ void add_leveled_spell_to_list(int* spell_list, int spell, int mage_type, int cu
     }
 }
 
-// lookup spells by mage type and hp thresholds
+// Populates `spell_list` with combat spells allowed by host's mage_config flags, HP band,
+// level, and outdoor/sunlight conditions.
 void get_combat_spells(const char_data* host, const mage_config& opts, int* spell_list,
     double current_health_pct)
 {
@@ -1936,7 +1923,9 @@ void get_combat_spells(const char_data* host, const mage_config& opts, int* spel
     }
 }
 
-// note: also see spec_pro_message
+// Program 31 configurable mage special procedure handling out-of-combat healing, interrupt-limit
+// shield disengage, terror, conjurer debuffs, and HP-tiered elemental combat spells.
+// Note: see also spec_pro_message.
 SPECIAL(mob_magic_user_spec)
 {
     // was there a reason mob_magic_user checks delay.subcmd & wait_value, when subcmd can be 0??
@@ -2098,6 +2087,8 @@ int warrior_abilities[] = {
     0,
 };
 
+// Warrior mobile special procedure randomly executing kick/swing or bash against its fighting
+// target when at least one PC is in the room.
 SPECIAL(mob_warrior)
 {
     waiting_type wtl_base;
@@ -2110,6 +2101,7 @@ SPECIAL(mob_warrior)
     if ((callflag != SPECIAL_SELF) || (host->in_room == NOWHERE))
         return FALSE;
 
+    // Uses ch for host; the same character on SPECIAL_SELF, the only callflag that reaches here.
     for (num = 0, tmpch = world[ch->in_room].people; tmpch; tmpch = tmpch->next_in_room)
         if (!IS_NPC(tmpch))
             num++;
@@ -2146,15 +2138,11 @@ SPECIAL(mob_warrior)
     return FALSE;
 }
 
+// Legacy ranger mobile special procedure (program 15): ambushes hated targets, hides, follows
+// freshest hated-race tracks, or wanders randomly.
 SPECIAL(mob_ranger)
 {
-    /*
-     * Ranger mobs were coded to kick, but coded incorrectly
-     * I removed the kick as it wasn't a random Kick, rather
-     * the mob kept constantly kicking while engaged in
-     * Combat
-     */
-
+    // History: history/spec_pro.md#mob-ranger-kick-removal
     waiting_type tmpwtl;
     char_data* tmpch;
     room_data* tmproom;
@@ -2189,6 +2177,9 @@ SPECIAL(mob_ranger)
         return 1;
     }
 
+    // Bug: reads ch->specials2.hide_flags and ch->delay.wait_value instead of host's (on
+    // SPECIAL_ENTER, ch is the entering character), and lacks parentheses around
+    // (GET_POS(host) == POSITION_STANDING) && (!GET_HIDING(host) || ...).
     if (((GET_POS(host) == POSITION_STANDING) && !GET_HIDING(host) || IS_SET(ch->specials2.hide_flags, HIDING_SNUCK_IN)) && ch->delay.wait_value == 0) {
         // Hiding ends the ranger's own delay, which runs the rest of a paused script: that can
         // remove the ranger.
@@ -2297,6 +2288,7 @@ bool ranger_can_start_attack(char_data* host, char_data* target)
         && !IS_MENTAL(host) && CAN_SEE(host, target);
 }
 
+// Issues an ambush command from host against tmpch via do_ambush().
 void do_spec_ambush(char_data* host, char_data* tmpch)
 {
     waiting_type tmpwtl;
@@ -2310,6 +2302,7 @@ void do_spec_ambush(char_data* host, char_data* tmpch)
     tmpwtl.targ1.cleanup();
 }
 
+// Announces an attack emote based on host's intelligence and initiates melee via do_hit().
 void do_spec_hit(char_data* host, char_data* tmpch)
 {
     waiting_type tmpwtl;
@@ -2580,6 +2573,8 @@ int ranger_track_direction(const char_data* host)
     return best_dir;
 }
 
+// Returns true if host is eligible for memory/hunter actions this turn (standing, non-pet, not
+// fighting, not low-health, has memory entries).
 bool prog_do_hunter(const char_data* host, bool low_health)
 {
     return ((IS_SET(host->specials2.act, MOB_MEMORY) || IS_SET(host->specials2.act, MOB_HUNTER) || (IS_AFFECTED(host, AFF_HUNT))) && (GET_POS(host) == POSITION_STANDING) && !low_health && !(MOB_FLAGGED(host, MOB_PET)) && host->specials.memory && !host->specials.fighting);
@@ -2777,6 +2772,8 @@ char* dance_description[][2] = {
         "You wipe your sweaty face, tired, but dancing is so much fun" }
 };
 
+// Emotes a periodic dance while standing; cancels itself on any non-jig active command or posture
+// drop.
 SPECIAL(mob_jig)
 {
     int dance_desc;
@@ -2811,11 +2808,8 @@ SPECIAL(mob_jig)
 
 int get_exit_width(const room_data* room, int exit);
 
-/*
- * Well in answer to Vakaurs' prayers i've removed
- * our six block_exit functions and replaced them
- * with one.
- */
+// Directional exit-blocking special procedures (six active per-direction variants below; the
+// unified block_exit implementation in the commented-out block is inactive).
 
 #define BLOCK_CHANCE(host, ch, width) \
     (((GET_SKILL(host, SKILL_BLOCK) + 110) / (1 + width) / (CAN_SEE(host, ch) ? 1 : 2) / (GET_POS(host) < POSITION_STANDING ? 3 : 1) - 3 * width) * GET_WEIGHT(host) / (GET_WEIGHT(ch) + 10 * GET_DEX(ch)))
@@ -2868,6 +2862,7 @@ SPECIAL(block_exit) {
 }
 */
 
+// Blocks movement north using BLOCK_CHANCE; stops blocking when host performs another active cmd.
 SPECIAL(block_exit_north)
 {
     int width, chance;
@@ -2914,6 +2909,8 @@ SPECIAL(block_exit_north)
     }
 }
 
+// Blocks movement east using BLOCK_CHANCE; stops blocking when host performs another active cmd.
+// Bug: checks !CAN_GO(ch, 0) (north) instead of direction 1 (east).
 SPECIAL(block_exit_east)
 {
     int width, chance;
@@ -2959,6 +2956,8 @@ SPECIAL(block_exit_east)
         return FALSE;
     }
 }
+// Blocks movement south using BLOCK_CHANCE; stops blocking when host performs another active cmd.
+// Bug: checks !CAN_GO(ch, 0) (north) instead of direction 2 (south).
 SPECIAL(block_exit_south)
 {
     int width, chance;
@@ -3004,6 +3003,8 @@ SPECIAL(block_exit_south)
         return FALSE;
     }
 }
+// Blocks movement west using BLOCK_CHANCE; stops blocking when host performs another active cmd.
+// Bug: checks !CAN_GO(ch, 0) (north) instead of direction 3 (west).
 SPECIAL(block_exit_west)
 {
     int width, chance;
@@ -3049,6 +3050,8 @@ SPECIAL(block_exit_west)
         return FALSE;
     }
 }
+// Blocks movement up using BLOCK_CHANCE; stops blocking when host performs another active cmd.
+// Bug: checks !CAN_GO(ch, 0) (north) instead of direction 4 (up).
 SPECIAL(block_exit_up)
 {
     int width, chance;
@@ -3094,6 +3097,8 @@ SPECIAL(block_exit_up)
         return FALSE;
     }
 }
+// Blocks movement down using BLOCK_CHANCE; stops blocking when host performs another active cmd.
+// Bug: checks !CAN_GO(ch, 0) (north) instead of direction 5 (down).
 SPECIAL(block_exit_down)
 {
     int width, chance;
@@ -3140,6 +3145,8 @@ SPECIAL(block_exit_down)
     }
 }
 
+// Mobile special procedure handling `ask <mob> pracreset` (dismisses followers and resets skills)
+// and `ask <mob> reroll` (level 6 players only, up to 41 attempts, saved immediately).
 SPECIAL(resetter)
 {
     struct follow_type* tmpfol;
@@ -3266,8 +3273,10 @@ SPECIAL(react_trap)
     return FALSE;
 }
 
+// Boss special procedure for Ar-Tarthalon: while fighting, calls Balkazor or Karahaz and steps
+// them along a hardcoded route toward chamber 8483.
 SPECIAL(ar_tarthalon)
-{ // Ar-Tarthalon summons help when fighting
+{
     char_data* victim; // in the form of 2 more wights from nearby
     waiting_type tmpwtl;
 
@@ -3435,6 +3444,7 @@ SPECIAL(ghoul)
     return 0;
 }
 
+// Placeholder no-op special procedure.
 SPECIAL(swarm) { return 0; }
 
 // Whoever a breath over <room> goes on to after <victim>, given <following>, who stood after the
@@ -3465,6 +3475,8 @@ static char_data* next_breath_victim(const room_data& room, const char_data* vic
     return nullptr;
 }
 
+// Dragon combat special procedure: 1-in-5 chance while fighting to breathe fire on everyone else
+// in the room for dice(level / 2, 6) damage.
 SPECIAL(dragon)
 {
     int dam_value, mob_level;
@@ -3526,18 +3538,19 @@ static int slam_iron_door(int room, int direction)
     return door->to_room;
 }
 
+// Thuringwethil (bat form): patrols her zone at night, randomly attacking or abducting PCs to her
+// tower cells, and transforms into her human form (THURINGWETHIL_HUMAN_VNUM) below 20% HP. At
+// sunrise she flies back to her tower (15379) and stays put in full daylight.
 SPECIAL(vampire_huntress)
-{ // Thuringwethil - in bat form she hunts through her zone
-    struct char_data *victim, *mob; // quite quickly.  If she comes across a PC she will either
-    waiting_type tmpwtl; // continue on her way, attack, or abduct the victim taking
-    int to_room, tmpno; // them back to the dungeons of her tower.
+{
+    struct char_data *victim, *mob;
+    waiting_type tmpwtl;
+    int to_room, tmpno;
     struct affected_type af{};
     obj_data* obj;
-    // If she is too badly hurt in a fight, she will flee back to
-    // her tower and change into human form and regenerate.  Once
-    if (host->in_room == NOWHERE) // healed she will once again assume bat form and hunt her
-        return 0; // zone.  NB she returns to the safety of her tower during the
-    if ((GET_POS(host) != POSITION_FIGHTING) && (!IS_SET(host->specials.affected_by, AFF_BASH))) { // day.
+    if (host->in_room == NOWHERE)
+        return 0;
+    if ((GET_POS(host) != POSITION_FIGHTING) && (!IS_SET(host->specials.affected_by, AFF_BASH))) {
         switch (world[host->in_room].number) {
         case 15375:
             to_room = 15374;
@@ -3725,7 +3738,7 @@ SPECIAL(vampire_huntress)
         }
         mob = read_mobile(human_form_number, REAL);
         GET_HIT(mob) = GET_HIT(host) * 3;
-        extract_char(host); // Gives a [room_data..] error presumably when it returns - strange...
+        extract_char(host);
         char_to_room(mob, real_room(15379));
         if ((obj = read_object(6338, VIRT)))
             obj_to_char(obj, mob);
@@ -3746,17 +3759,15 @@ SPECIAL(vampire_huntress)
         if (CAN_GO(mob, tmpwtl.cmd - 1))
             do_move(mob, "", &tmpwtl, tmpwtl.cmd, 0);
         tmpwtl.targ1.cleanup();
-        host = mob; // Maybe this will avoid the error, pointing to the new mob - nope :-)
+        host = mob;
         return 1;
     }
     return 0;
 }
 
-/*
- * Thuringwethil in human form. Will regenerate
- * and hits very fast. If she heals completely she
- * will change back into a bat and patrol the area
- */
+// Thuringwethil (human form): regenerates HP (slowed by object 7640), cures poison/confuse,
+// vanishes with an achievement at <= 500 HP, and transforms back to bat form at full HP.
+// Bug: indexes world[host->in_room] without checking host->in_room != NOWHERE.
 SPECIAL(thuringwethil)
 {
     struct char_data *victim, *tmpch;
@@ -3801,7 +3812,7 @@ SPECIAL(thuringwethil)
             return 1;
         }
         extract_carried_objects(host);
-        extract_char(host); // strange... extract works here with no room_data errors
+        extract_char(host);
         const int bat_form_number = real_mobile(THURINGWETHIL_BAT_VNUM);
         if (bat_form_number < 0) {
             vmudlog(BRF, "thuringwethil: her bat form, mob %d, does not exist!",
@@ -3815,12 +3826,14 @@ SPECIAL(thuringwethil)
           if(CAN_GO(victim, tmpwtl.cmd -1))
           do_move(victim,"", &tmpwtl, tmpwtl.cmd, 0);
           tmpwtl.targ1.cleanup();  Changed - Fingolfin, Dec 2001  */
-        host = victim; // trying to avoid room_data errors when we return
+        host = victim;
         return 1;
     }
     return 0;
 }
 
+// Keeps the door between rooms 15345 and 15355 open only while a visible PC holding light vnum
+// 7008 (worn as a light) is in either room, closing it otherwise.
 SPECIAL(vampire_doorkeep)
 {
     struct char_data* victim;
@@ -3877,6 +3890,9 @@ SPECIAL(vampire_doorkeep)
     return 0;
 }
 
+// Dungeon executioner mobile special procedure: patrols toward tower cells 15398/15399 when PCs
+// are imprisoned there and has a random chance to instant-kill visible PCs in its room.
+// Bug: indexes world[host->in_room] without checking host->in_room != NOWHERE.
 SPECIAL(vampire_killer)
 {
     struct char_data *victim, *victim2;
@@ -4013,6 +4029,8 @@ SPECIAL(vampire_killer)
     return 0;
 }
 
+// Heals all other good-aligned characters in host's room by 1..(level / 2) HP on SPECIAL_SELF.
+// Bug: indexes world[host->in_room] without checking host->in_room != NOWHERE.
 SPECIAL(healing_plant)
 {
     if (callflag != SPECIAL_SELF)
@@ -4030,21 +4048,26 @@ SPECIAL(healing_plant)
     return 0;
 }
 
+// Emotes a dizziness message to every other occupant of host's room on each invocation.
+// Bug: indexes world[host->in_room] without checking host->in_room != NOWHERE.
 SPECIAL(vortex_elevator)
-{ // For now, this little func serves the sole and only purpose ...
-    struct char_data* tmpchar; // of allowing me (Aggrippa) to play with it and learn the mechanics.
+{
+    struct char_data* tmpchar;
     for (tmpchar = world[host->in_room].people; tmpchar;
-         tmpchar = tmpchar->next_in_room) // for all players present in the room ...
-        if (host != tmpchar) { // For all mobs in room, except vortex ...
+         tmpchar = tmpchar->next_in_room)
+        if (host != tmpchar) {
             act("$n makes $N very dizzy!", TRUE, host, 0, tmpchar,
-                TO_NOTVICT); // Tell everybody that 'tmpchar' is dizzy
+                TO_NOTVICT);
             if (!IS_NPC(tmpchar))
                 act("$n makes you very dizy!", FALSE, host, 0, tmpchar,
-                    TO_VICT); // and tell it tmpchar , unless ofcourse he's a mob
+                    TO_VICT);
         }
     return 0;
 }
 
+// Combat special procedure summoning helper mobile (GET_VNUM(host) + 1) up to (level / 3)
+// followers and ordering each summoned wolf to attack host's target.
+// Bug: passes host->in_room to char_to_room() without checking host->in_room != NOWHERE.
 SPECIAL(wolf_summoner)
 {
 #define FOLLOWER GET_VNUM(host) + 1
@@ -4091,8 +4114,10 @@ SPECIAL(wolf_summoner)
     return 0;
 }
 
+// Idle mobile special procedure reciting lines from the extra description of a carried
+// "textscroll" object ('+' lines emote via act(), others use do_say()).
 SPECIAL(reciter)
-{ // reciting mob
+{
     struct obj_data* o;
     int quitting = 0;
     char* e;
@@ -4186,6 +4211,9 @@ std::string herald_announcement(const char* text, const char* name, const char* 
 }
 } // namespace
 
+// Announces each newly seen PC using host->player.death_cry2 via herald_announcement(), tracking
+// already-announced players in host->specials.memory.
+// Bug: compares mr->enemy != ch by pointer without checking char_exists(mr->enemy_number).
 SPECIAL(herald)
 {
     struct memory_rec *mr, *pr;

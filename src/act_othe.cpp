@@ -296,6 +296,7 @@ ACMD(do_title)
     }
 }
 
+// Rolls 1-100 for a PC character and broadcasts the result to roll_initiator and the room.
 void roll_for_character(const char_data* character, char_data* roll_initiator)
 {
     if (utils::is_pc(*character)) {
@@ -306,6 +307,7 @@ void roll_for_character(const char_data* character, char_data* roll_initiator)
     }
 }
 
+// Descending comparator on group_roll::roll for sorting rolls highest-first.
 bool compareByValue(const group_roll& a, const group_roll b) { return a.roll > b.roll; };
 
 ACMD(do_grouproll)
@@ -357,6 +359,7 @@ ACMD(do_grouproll)
     }
 }
 
+// Formats leader's HP/stamina/movement status line into global buf with "(Head of group)".
 void print_group_leader(const char_data* leader)
 {
     extern struct prompt_type prompt_hit[];
@@ -394,6 +397,7 @@ void print_group_leader(const char_data* leader)
         GET_NAME(leader));
 }
 
+// Formats group_member's HP/stamina/movement status line into global buf (with level for orc pets).
 void print_group_member(const char_data* group_member)
 {
     extern struct prompt_type prompt_hit[];
@@ -445,6 +449,7 @@ void print_group_member(const char_data* group_member)
     }
 }
 
+// Sends group-join messages to character, leader, and bystanders.
 void display_joined_group(char_data* character, char_data* leader)
 {
     act("You join the group of $N.", FALSE, character, 0, leader, TO_CHAR);
@@ -452,6 +457,7 @@ void display_joined_group(char_data* character, char_data* leader)
     act("$n joins the group of $N.", TRUE, character, 0, leader, TO_NOTVICT);
 }
 
+// Adds character to group_leader's group (creating group_data if needed) and notifies the room.
 void add_character_to_group(char_data* character, char_data* group_leader)
 {
     group_data* group = group_leader->group;
@@ -466,6 +472,7 @@ void add_character_to_group(char_data* character, char_data* group_leader)
     act("$n joins the group of $N.", TRUE, character, 0, group_leader, TO_NOTVICT);
 }
 
+// Removes character from group_leader's group, notifies the room, and disbands if only leader left.
 void remove_character_from_group(char_data* character, char_data* group_leader)
 {
     if (group_leader->group == NULL)
@@ -601,6 +608,7 @@ ACMD(do_ungroup)
             send_to_char("You are not the leader of a group.\n\r", ch);
         } else {
             if (char_data* lost_member = get_char_room_vis(ch, buf)) {
+                // Bug: checks group->contains(ch) (leader) instead of lost_member.
                 if (group->contains(ch)) {
                     act("You have been kicked out of $n's group!", FALSE, ch, 0, lost_member,
                         TO_VICT);
@@ -655,6 +663,9 @@ ACMD(do_report)
     }
 }
 
+// Parses "<amount> <gold|silver|copper>" from argument (using text as scratch) into copper.
+// Bug: on an unrecognized coin type after a positive number, prints an error then still returns
+// amount (splitting as copper) instead of 0.
 int calculate_gold_amount(char* text, char* argument, const char_data* character)
 {
     char* current_argument = one_argument(argument, text);
@@ -691,6 +702,7 @@ int calculate_gold_amount(char* text, char* argument, const char_data* character
     return amount;
 }
 
+// Credits share_amount copper to receiver and notifies them of the split from sender.
 void give_share(const char_data* sender, char_data* receiver, int share_amount)
 {
     GET_GOLD(receiver) += share_amount;
@@ -876,6 +888,7 @@ ACMD(do_syslog)
 
 #define PRF_TOG_CHK(ch, flag) ((TOGGLE_BIT(PRF_FLAGS(ch), (flag))) & (flag))
 
+// Sets flag in PRF_FLAGS (which == 0) or PLR_FLAGS (which != 0), sends message[0], returns 1.
 int flag_on(struct char_data* ch, int flag, char** message, int which)
 {
     if (!which)
@@ -887,6 +900,7 @@ int flag_on(struct char_data* ch, int flag, char** message, int which)
     return 1;
 }
 
+// Clears flag in PRF_FLAGS (which == 0) or PLR_FLAGS (which != 0), sends message[1], returns 0.
 int flag_off(struct char_data* ch, int flag, char** message, int which)
 {
     if (!which)
@@ -897,6 +911,8 @@ int flag_off(struct char_data* ch, int flag, char** message, int which)
     return 0;
 }
 
+// Toggles flag in PRF_FLAGS (which == 0) or PLR_FLAGS (which != 0), sends message[0/1], returns
+// the resulting flag state.
 int flag_toggle(struct char_data* ch, int flag, char** message, int which)
 {
     int i;
@@ -914,6 +930,8 @@ int flag_toggle(struct char_data* ch, int flag, char** message, int which)
     return i;
 }
 
+// Queries flag in PRF_FLAGS (which == 0) or PLR_FLAGS (which != 0), sends message[2/3], returns
+// the current flag state.
 int flag_void(struct char_data* ch, int flag, char** message, int which)
 {
     int i;
@@ -1575,7 +1593,6 @@ ACMD(do_set)
     char command[50];
     char arg[250];
 
-    // What the fuck is tmp and tmp2?!?!?!?!?
     int change_index, tmp2, len;
 
     if (IS_NPC(ch)) {
@@ -1599,12 +1616,9 @@ ACMD(do_set)
     if (change_comm[change_index][0] == '\n') {
     no_set:
         sprintf(buf, "Possible arguments are:\n\r");
-        /*
-         * Such. a. fucking. hack.  This doesn't even really work: slowns
-         * is implementor-only, as may be the case for other future
-         * options.  We really need a generic type of list that can deal
-         * with permissions based on level.
-         */
+        // Hard-coded prefix counts of change_comm[] (0..22 for mortals, 0..26 for immortals),
+        // then a fixed tail; slowns, shooting, and casting are never listed for anyone.
+        // History: history/act_othe.md#do-set-option-list-hack
         auto character_level = (GET_LEVEL(ch) >= LEVEL_IMMORT) ? 27 : 23;
         for (change_index = 0; change_index < character_level; change_index++) {
             strcat(buf, change_comm[change_index]);
@@ -1954,6 +1968,7 @@ ACMD(do_specialize)
             return;
         }
 
+        // Bug: reads past NUL if argument is empty.
         const char* spec_argument = argument + 1;
 
         int len = strlen(spec_argument);
@@ -2053,6 +2068,8 @@ ACMD(do_fish)
 
         GET_MOVE(ch) -= move_use;
 
+        // Bug: if number(0, 115) <= percent and number(0, 125) > percent, neither branch runs
+        // and movement is drained silently.
         if (number(0, 115) > percent)
             send_to_char("You give up, having failed to catch anything.\n\r", ch);
 
@@ -2077,15 +2094,10 @@ struct {
 
 const int num_of_apply = 2;
 
-/*=================================================================================
-   do_apply:
-   This will apply a poison to a weapon or apply an antidote to a player if they
-   are poisoned. The characters ranger level and gather skill determines how
-   successful they are with apply the poison to the weapon, but there is no
-   restriction on the antidote.
-   ------------------------------Change Log---------------------------------------
-   slyon: June 4, 2018 - Created ACMD
-==================================================================================*/
+// Unfinished and unregistered (no command-table entry): both subcommands are empty stubs.
+// Intended: poison a weapon (ranger level and gather skill decide success) or give an antidote
+// to a poisoned player (no restriction).
+// History: history/act_othe.md#do-apply-design-intent
 ACMD(do_apply)
 {
     struct char_data* vict;

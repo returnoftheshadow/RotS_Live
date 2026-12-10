@@ -1,10 +1,9 @@
 #ifndef GAME_BOOT_OPTIONS_H
 #define GAME_BOOT_OPTIONS_H
 
-/* Game-wide settings staff can change without a code change. Read once at
- * boot from lib/misc/game_boot_options.json; a change takes effect at the
- * next reboot. A missing file, missing key or bad value uses the built-in
- * default and can never stop the boot. */
+// Game-wide settings staff can change without a code change. Read once at boot from
+// lib/misc/game_boot_options.json; changes take effect at the next reboot. A missing file,
+// missing key, or bad value falls back to the built-in default and never stops the boot.
 
 #include "interpre.h"
 
@@ -12,45 +11,76 @@
 #include <string>
 #include <vector>
 
-constexpr const char* BOOT_OPTIONS_PATH = "misc/game_boot_options.json"; /* cwd is lib/ */
+// Default path relative to the server's lib/ working directory.
+constexpr const char* BOOT_OPTIONS_PATH = "misc/game_boot_options.json";
 
+// Indices into BOOT_OPTION_DEFS and boot_options_values::v:
+// - BOOT_BANK_SLOTS: maximum item slots in each bank vault.
+// - BOOT_BANK_COIN_LIMIT_GOLD: maximum gold a single bank vault can hold.
+// - BOOT_DAILY_REBOOT_HOUR_UTC: UTC hour of the daily reboot and bank fee-day boundary.
+// - BOOT_OPTION_COUNT: sentinel count sizing BOOT_OPTION_DEFS and boot_options_values::v.
 enum { BOOT_BANK_SLOTS,
     BOOT_BANK_COIN_LIMIT_GOLD,
-    BOOT_DAILY_REBOOT_HOUR_UTC, /* the routine reboot, and the moment the bank's fee day starts */
+    BOOT_DAILY_REBOOT_HOUR_UTC,
     BOOT_OPTION_COUNT };
 
+// Static metadata and validation bounds for one boot option.
 struct boot_option_def {
+    // JSON key and command-line setting name.
     const char* name;
+    // Built-in default value used when the file or key is missing or invalid.
     int def;
+    // Minimum allowed integer value (inclusive).
     int min;
+    // Maximum allowed integer value (inclusive).
     int max;
+    // Human-readable description shown by do_gameoptions.
     const char* what;
 };
+// Metadata table indexed by the BOOT_* enum constants.
 extern const boot_option_def BOOT_OPTION_DEFS[BOOT_OPTION_COUNT];
 
+// Snapshot of integer values for all boot options.
 struct boot_options_values {
+    // Option values indexed by the BOOT_* enum constants.
     int v[BOOT_OPTION_COUNT];
 };
 
+// Returns a boot_options_values populated with each option's built-in default.
 boot_options_values boot_options_defaults();
+// Parses JSON option overrides onto built-in defaults.
+// Unknown keys are ignored and out-of-range values fall back to defaults, appending messages
+// to `warnings` (if non-null). Malformed JSON or non-integer values return all defaults with
+// a single unreadable-file warning.
 boot_options_values boot_options_parse(const std::string& json, std::vector<std::string>* warnings);
+// Formats `values` as a pretty-printed JSON object containing all BOOT_OPTION_DEFS keys.
 std::string boot_options_serialize(const boot_options_values& values);
-int boot_option_index(const std::string& name); /* -1 if unknown */
+// Returns the BOOT_* index matching `name`, or -1 if unknown.
+int boot_option_index(const std::string& name);
 
-void boot_options_load(const char* path = BOOT_OPTIONS_PATH); /* logs each warning */
-int boot_option(int index); /* value in use this boot */
-int boot_option_pending(int index); /* value in the file: in use after the next reboot */
+// Loads `path` into running and pending option values, logging any warnings.
+// Marks the file unreadable if it exists on disk but cannot be opened or parsed.
+void boot_options_load(const char* path = BOOT_OPTIONS_PATH);
+// Returns the value in use for this boot (`index` must be in [0, BOOT_OPTION_COUNT)).
+int boot_option(int index);
+// Returns the pending value active after the next reboot (`index` in [0, BOOT_OPTION_COUNT)).
+int boot_option_pending(int index);
+// Validates `value`, saves it to `path`, and updates the pending value for `index`.
+// Requires `index` in [0, BOOT_OPTION_COUNT) and non-null `error`; on failure returns false
+// and writes a user-facing reason to `*error`.
 bool boot_option_set(int index, int value, std::string* error, const char* path = BOOT_OPTIONS_PATH);
+// Overwrites the running value for `index` in place (test helper; valid `index` required).
 void boot_options_set_running_for_tests(int index, int value);
-/* The file was there at boot but could not be read or parsed: defaults are in
- * use and boot_option_set refuses, so the hand-edited file is not replaced. */
+// Returns true if the options file existed at boot but could not be read or parsed.
+// When true, defaults are in use and boot_option_set refuses so the file is not overwritten.
 bool boot_options_file_unreadable();
 
-/* Minutes until the routine daily reboot for which a notice is due at this
- * moment: 30, 5, 4 or 1; 0 when it is time to reboot; -1 otherwise. The hour
- * is counted in UTC, so the reboot never moves with daylight saving. */
+// Minutes until the routine daily reboot for which a notice is due at `now`:
+// 30, 5, 4, or 1; 0 when it is time to reboot; -1 otherwise.
+// Evaluated in UTC so the reboot never shifts with daylight saving.
 int daily_reboot_minutes_left(time_t now, int reboot_hour_utc);
 
+// Immortal command (`gameoptions`) to list boot options or schedule a change for next reboot.
 ACMD(do_gameoptions);
 
 #endif

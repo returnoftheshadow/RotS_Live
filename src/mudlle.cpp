@@ -57,6 +57,8 @@ int compare_list(const char_data* host, const target_data* it1, const target_dat
     CALL_MASK(host) = 0;
 #define POST_COMMAND CALL_MASK(host) = tmp_mask;
 
+// Executes 'S' sub-opcodes manipulating host's value stack (u/d/x/f/b/r) and target list
+// (U/D/F/B/X/N/n/C).
 void service_commands(struct char_data* host, const char* arg, int cmd,
     int callflag, const struct waiting_type* wtl)
 {
@@ -165,6 +167,8 @@ void service_commands(struct char_data* host, const char* arg, int cmd,
 
     case 'C':
         value = 0;
+        // Bug: indexes next[tmp] when SPECIAL_LIST_NEXT(host) is -1 and stops before checking
+        // the last list element.
         for (tmp = SPECIAL_LIST_NEXT(host), tmp2 = 1;
              (SPECIAL_LIST_AREA(host)->next[tmp] >= 0) && (tmp2 < SPECIAL_STACKLEN - 1);
              tmp = SPECIAL_LIST_AREA(host)->next[tmp], tmp2++) {
@@ -184,6 +188,8 @@ void service_commands(struct char_data* host, const char* arg, int cmd,
     }
 }
 
+// Executes 'v' sub-opcodes pushing a queried value (command/subcmd, callflag, character stats,
+// room number, path step, equality check, random roll, list type, or list search) onto the stack.
 void int_tostack(struct char_data* host, const char* arg, int cmd,
     int callflag, const struct waiting_type* wtl)
 {
@@ -313,6 +319,7 @@ void int_tostack(struct char_data* host, const char* arg, int cmd,
         break;
 
     case 'S':
+        // Bug: indexes field[tmp2] and next[tmp2] without checking tmp2 >= 0.
         for (tmp = 2, tmp2 = SPECIAL_LIST_NEXT(host); ((tmp < 100) && !(SPECIAL_LIST(host) == SPECIAL_LIST_AREA(host)->field[tmp2]));
              tmp++, tmp2 = SPECIAL_LIST_AREA(host)->next[tmp2])
             ;
@@ -333,6 +340,8 @@ void int_tostack(struct char_data* host, const char* arg, int cmd,
     TO_STACK(host, value);
 }
 
+// Executes 'f' sub-opcodes pushing a target or text (self, command args, stack int, string
+// concat/split, room, actor, visible char/PC, null, or fighting target) onto host's target list.
 void int_tolist(struct char_data* host, struct char_data* ch, const char* cmdline,
     const char* arg, int cmd, int callflag, const struct waiting_type* wtl)
 {
@@ -434,6 +443,10 @@ void int_tolist(struct char_data* host, struct char_data* ch, const char* cmdlin
 
     case 'c': /* first char in room, not self*/
         tmpch = world[host->in_room].people;
+        // Bug: no tmpch null guard (compare case 'C'). At the end of the room list tmpch is
+        // nullptr and CAN_SEE(host, nullptr) falls back to CAN_SEE(host); a host that cannot
+        // see at all (blind, dark room) stays in the loop and dereferences tmpch->next_in_room
+        // on nullptr.
         while ((tmpch == host) || !CAN_SEE(host, tmpch)) {
             if (tmpch->next_in_room)
                 tmpch = tmpch->next_in_room;
@@ -495,6 +508,7 @@ void int_tolist(struct char_data* host, struct char_data* ch, const char* cmdlin
     //     else printf("got to list:0.\n");
 }
 
+// Legacy 'G' opcode handler (no longer dispatched): reads call mask, actor, self, or null.
 void service_get_old(struct char_data* host, struct char_data* ch, const char* cmdline,
     const char* arg, int cmd, int callflag, const struct waiting_type* wtl)
 {
@@ -520,6 +534,7 @@ void service_get_old(struct char_data* host, struct char_data* ch, const char* c
     }
 }
 
+// Legacy 'S' opcode handler (no longer dispatched): sets CALL_MASK(host) from the stack.
 void service_set_old(struct char_data* host, const struct char_data* ch, const char* cmdline,
     const char* arg, int cmd, int callflag, const struct waiting_type* wtl)
 {
@@ -624,20 +639,11 @@ void int_fromstack(struct char_data* host, const char* arg, int cmd,
             char_data* target = SPECIAL_LIST(host).ptr.ch;
             val = std::max(MIN_MUDLLE_HIT_VALUE, std::min(val, MAX_MUDLLE_HIT_VALUE));
             target->tmpabilities.hit = val;
-            /* Only resync when the write pushes hit non-positive, or
-             * when the character was already sitting at DEAD/INCAP/
-             * STUNNED from an earlier script write and needs releasing
-             * now that they've been healed - not on every positive
-             * write, since update_pos() forces STANDING/FIGHTING
-             * whenever hit > 0 (would wrongly stand up a resting/
-             * sleeping character). Without the second condition a
-             * character healed from a prior scripted DEAD/INCAP/
-             * STUNNED would stay stuck at that stale position - a
-             * soft-lock until the next point_update() sweep, since the
-             * command dispatcher requires a higher position for nearly
-             * everything. POSITION_SHAPING is deliberately excluded -
-             * it's the OLC "shape" editor state (interpre.cpp),
-             * unrelated to dying. */
+            // Resync position only when hit drops to <= 0 or when healing a target stuck in
+            // DEAD/INCAP/STUNNED (otherwise commands stay blocked until point_update). Skip
+            // positive writes on healthy targets so resting/sleeping characters are not forced
+            // standing; POSITION_SHAPING is not in the stuck set, so positive writes leave a
+            // shaping builder alone.
             bool already_dying = GET_POS(target) == POSITION_DEAD ||
                 GET_POS(target) == POSITION_INCAP ||
                 GET_POS(target) == POSITION_STUNNED;
@@ -677,6 +683,8 @@ void int_fromstack(struct char_data* host, const char* arg, int cmd,
         }                         \
     }
 
+// Runs up to 100 instructions of host's compiled mudlle bytecode starting at PROG_POINT(host),
+// pausing on ',' (returns FALSE) or ';' (returns TRUE).
 SPECIAL(intelligent)
 {
     char* cmd_line;
@@ -701,6 +709,8 @@ SPECIAL(intelligent)
     cmd_leng = strlen(cmd_line);
     cmd_count = 0;
 
+    // Bug: checks !char_exists(SPECIAL_LIST_REFS(host)) (always head slot) instead of slot tmp's
+    // ch_num.
     for (tmp = 0; tmp < SPECIAL_STACKLEN; tmp++)
         if ((SPECIAL_LIST_AREA(host)->field[tmp].type == TARGET_CHAR) && !char_exists(SPECIAL_LIST_REFS(host))) {
             SPECIAL_LIST_AREA(host)
@@ -713,6 +723,7 @@ SPECIAL(intelligent)
                 = 0;
         }
 
+    // Bug: calls CHECK_LIST without verifying SPECIAL_LIST_HEAD(host) >= 0.
     CHECK_LIST(host, SPECIAL_LIST_HEAD(host));
     //  printf("ch=%ld host=%ld flag=%d\n",(long)ch,(long)host,callflag);
 
@@ -939,6 +950,9 @@ SPECIAL(intelligent)
             //       REMOVE_LIST(host);
             break;
         case 'Z': /* formerly 'S' */
+            // Bug: compares the head index with the SPECIAL_MARK type tag, so this is always
+            // true; when the head is the mark, int_itemtostring turns it into "Weird item" text
+            // and REMOVE_LIST can then remove it (line 101 tests SPECIAL_LIST_TYPE instead).
             if (SPECIAL_LIST_HEAD(host) != SPECIAL_MARK)
                 int_itemtostring(host);
             break;
@@ -1005,6 +1019,9 @@ SPECIAL(intelligent)
 
         case 'l':
         case 'L':
+            // Bug: tests if (tmp) where -1 (not found) is truthy and 0 (slot 0) is falsy, checks
+            // key == 'c' instead of 'l', and loops indefinitely in while (head != tmp) UP_LIST
+            // when tmp == -1.
             for (tmp = SPECIAL_LIST_NEXT(host); tmp >= 0;
                  tmp = SPECIAL_LIST_AREA(host)->next[tmp])
                 if ((SPECIAL_LIST_TYPE(host) == SPECIAL_LIST_AREA(host)->field[tmp].type) && (SPECIAL_LIST(host).ptr.other == SPECIAL_LIST_AREA(host)->field[tmp].ptr.other))
@@ -1235,10 +1252,13 @@ SPECIAL(intelligent)
     return FALSE;
 }
 
-/*
- * Returns a pointer to the new "converted"
- * line, whatever that means.
- */
+// Compiles human-readable mudlle source into compact bytecode by stripping whitespace/comments
+// ('\' to newline), resolving 3-char '@xxx' label definitions / 'Mxxx' jumps to 4-digit offsets,
+// and mapping 5-digit '$nnnnn' program vnums to 6-digit table indices. Returns a heap-allocated
+// bytecode string (or an error string if a label is missing).
+// Bug: reads source[i+1..i+3] after '@' (and after 'M' in the second pass) without checking the
+// remaining length, so a label at the end of the source reads past the terminator;
+// mark_nam/mark_adr (1000 entries) are filled without a bounds check.
 char* mudlle_converter(const char* source)
 {
     int i, tmp, tmp2, len, len2, markn, intext;

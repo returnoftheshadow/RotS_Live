@@ -5,13 +5,10 @@
 
 #include <string>
 
-// These tests exercise the cache's own logic (hit/miss/negative caching/(root,name) keying/clear)
-// through the account_cache::set_backing_resolvers_for_testing seam, driving COUNTING FAKE resolvers
-// instead of the real on-disk account scan. The real scan (find_account_file_path_by_account_name)
-// does not resolve under QEMU i386 emulation in the offline gtest — the AccountManagement.* on-disk
-// suites are pre-existing 32-bit baseline reds for exactly this reason — so a disk-backed fixture
-// could not distinguish a cache hit from a miss here. Call counts make "served from cache, no rescan"
-// directly observable.
+// Tests cache hit, miss, negative caching, (root, name) keying, and clear behavior through
+// account_cache::set_backing_resolvers_for_testing using counting fake resolvers so cache hits
+// without a backing rescan are directly observable without touching disk (a disk-backed fixture
+// cannot tell a hit from a miss under the 32-bit QEMU test build).
 
 namespace {
 
