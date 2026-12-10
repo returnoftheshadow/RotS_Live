@@ -46,6 +46,7 @@
 #include "object_skins.h"
 #include "object_text.h"
 #include "mob_walker.h"
+#include "msdp_autoexits_bit.h"
 #include "game_boot_options.h"
 #include "mob_progs/banker.h"
 #include "mob_progs/mage_prog.h"
@@ -2893,6 +2894,8 @@ void store_to_char(const struct char_file_u* st, struct char_data* ch)
     ch->points = st->points;
     ch->specials2 = st->specials2;
     sanitize_persisted_combat_state(&ch->specials2);
+    // Run before login entry seeds an account without stored preferences from the character's mode.
+    apply_pre_msdp_save_mode(*ch, st->last_logon);
 
     /* New dynamic skill system: only PCs have a skill array allocated. */
 

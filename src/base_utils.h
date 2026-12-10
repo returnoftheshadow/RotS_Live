@@ -9,27 +9,24 @@ bool is_set(T flag, T bit)
     return (flag & bit) == bit;
 }
 
-// Sets the bits in `bit` on `var`.
-// Bug: `var` is taken by value, so only the local copy changes; the caller is unaffected.
+// Sets the bits in `bit` on `out_flags`.
 template <class T>
-void set_bit(T var, T bit)
+void set_bit(T& out_flags, T bit)
 {
-    var |= bit;
+    out_flags |= bit;
 }
 
-// Clears the bits in `bit` from `var`.
-// Bug: `var` is taken by value, so only the local copy changes; the caller is unaffected.
+// Clears the bits in `bit` from `out_flags`.
 template <class T>
-void remove_bit(T var, T bit)
+void remove_bit(T& out_flags, T bit)
 {
-    var &= ~bit;
+    out_flags &= ~bit;
 }
 
-// Flips the bits in `bit` on `var`.
-// Bug: `var` is taken by value, so only the local copy changes; the caller is unaffected.
+// Flips the bits in `bit` on `out_flags`.
 template <class T>
-void toggle_bit(T var, T bit)
+void toggle_bit(T& out_flags, T bit)
 {
-    var = var ^ bit;
+    out_flags ^= bit;
 }
 }

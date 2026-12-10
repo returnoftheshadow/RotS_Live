@@ -131,6 +131,7 @@ set(ROTS_SERVER_SOURCES
     game_boot_options.cpp
     mobact.cpp
     modify.cpp
+    msdp_autoexits_bit.cpp
     msdp_mode.cpp
     mudlle.cpp
     mudlle2.cpp
@@ -219,6 +220,7 @@ set(ROTS_TEST_SOURCES
     tests/exploits_json_tests.cpp
     tests/interpre_account_menu_tests.cpp
     tests/login_entry_tests.cpp
+    tests/msdp_autoexits_bit_tests.cpp
     tests/intrusive_list_tests.cpp
     tests/room_lists_tests.cpp
     tests/fight_proc_tests.cpp
@@ -304,6 +306,7 @@ set(ROTS_TEST_SOURCES
     tests/olog_hai_tests.cpp
     tests/password_login_only_tests.cpp
     tests/ascii_tests.cpp
+    tests/base_utils_tests.cpp
     tests/number_text_tests.cpp
     tests/prompt_marker_tests.cpp
     tests/obj_flag_data_tests.cpp

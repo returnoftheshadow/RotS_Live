@@ -13,6 +13,7 @@ from collections.abc import Iterable
 import pytest
 
 from rots_harness import world
+from rots_harness.accounts import closes_within
 from rots_harness.characters import IMPLEMENTOR, custom_mage
 from rots_harness.game_text import PURGED_REPLY, TARGET_ABSENT_REPLY, TEXT_EDITOR_PROMPT
 from rots_harness.immortal_commands import goto, load_mob
@@ -241,6 +242,22 @@ SERVER_STATUS = {
 # The control sequence the server sends as text after its empty SB MXP, opening a secure MXP
 # channel.
 MXP_SECURE_CHANNEL = "\x1b[7z"
+
+# The server's request for the client's MXP version, sent as text after the secure channel opens.
+MXP_VERSION_REQUEST = "\x1b[1z<VERSION>\x1b[7z"
+
+# The MXP version request as the session's text shows it, its control sequences removed.
+MXP_VERSION_REQUEST_TEXT = "<VERSION>"
+
+# Mudlet's answer to the MXP version request, byte for byte, with a line end on each side.
+MUDLET_VERSION_REPLY = b"\n\x1b[1z<VERSION MXP=1.0 CLIENT=Mudlet VERSION=4.19.1>\n"
+
+# The line the server writes once it has read an MXP version reply naming MXP 1.0.
+MXP_VERSION_ANNOUNCEMENT = "MXP version 1.0 detected and enabled."
+
+# Seconds the server has to close a connection after a blank line at the email prompt; it closes
+# it on the next pass of the game loop.
+BLANK_LINE_CLOSE_SECONDS = 4.0
 
 # The telnet option for End of Record, which lets a server mark the end of a prompt.
 OPTION_EOR = 25
@@ -1001,6 +1018,53 @@ def test_a_full_client_receives_mssp_and_the_mxp_acknowledgement(server) -> None
     mage.expect_subnegotiation(OPTION_MXP, matching=is_empty)
     mage.login()
     assert MXP_SECURE_CHANNEL in mage.everything_raw, wire_listing(mage)
+
+
+def connect_at_the_email_prompt_with_mxp(server) -> GameSession:
+    """Connect MAGE as FULL_CLIENT and read up to the email prompt, MXP switched on.
+
+    Asserts the server asked for the client's MXP version.
+    """
+    mage = server.connect(MAGE.name, client=FULL_CLIENT)
+    mage.expect_subnegotiation(OPTION_MXP, matching=is_empty)
+    # The prompt and the request may arrive in either order, and expect reads all unread text.
+    seen = mage.expect([LOGIN_EMAIL_PROMPT, MXP_VERSION_REQUEST_TEXT])
+    for marker in (LOGIN_EMAIL_PROMPT, MXP_VERSION_REQUEST_TEXT):
+        if marker not in seen:
+            seen += mage.expect([marker])
+    assert MXP_VERSION_REQUEST in mage.everything_raw, wire_listing(mage)
+    return mage
+
+
+@pytest.mark.characters(MAGE)
+def test_a_mudlet_version_reply_at_the_email_prompt_keeps_the_connection(server) -> None:
+    """Fix pin (#636): Mudlet's MXP version reply at the email prompt is read, not typed.
+
+    #636 made the server ask for the MXP version and drop the line ends around the reply; before
+    it, a reply's line end at the email prompt was a blank line, which closes the connection.
+    """
+    mage = connect_at_the_email_prompt_with_mxp(server)
+
+    mage.send_bytes(MUDLET_VERSION_REPLY)
+
+    mage.expect([MXP_VERSION_ANNOUNCEMENT])
+    assert not closes_within(mage, BLANK_LINE_CLOSE_SECONDS), wire_listing(mage)
+
+
+@pytest.mark.characters(MAGE)
+def test_a_mudlet_version_reply_split_after_its_first_line_end_keeps_the_connection(server) -> None:
+    """Pins that a reply whose leading line end arrives alone is still read, not typed.
+
+    The line end is sent, the server given time to read it by itself, then the rest is sent.
+    """
+    mage = connect_at_the_email_prompt_with_mxp(server)
+
+    mage.send_bytes(MUDLET_VERSION_REPLY[:1])
+    assert not closes_within(mage, BLANK_LINE_CLOSE_SECONDS), wire_listing(mage)
+    mage.send_bytes(MUDLET_VERSION_REPLY[1:])
+
+    mage.expect([MXP_VERSION_ANNOUNCEMENT])
+    assert not closes_within(mage, BLANK_LINE_CLOSE_SECONDS), wire_listing(mage)
 
 
 @pytest.mark.characters(MAGE)

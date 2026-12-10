@@ -29,8 +29,7 @@
 #include "ascii.h"
 #include "msdp_mode.h"
 
-// The telnet command bytes from <arpa/telnet.h>, as the char values the input and output buffers
-// hold.
+// Telnet command bytes from <arpa/telnet.h>, cast to char for buffer operations.
 constexpr char TELNET_IAC = static_cast<char>(IAC);
 constexpr char TELNET_SB = static_cast<char>(SB);
 constexpr char TELNET_SE = static_cast<char>(SE);
@@ -39,34 +38,28 @@ constexpr char TELNET_WONT = static_cast<char>(WONT);
 constexpr char TELNET_DO = static_cast<char>(DO);
 constexpr char TELNET_DONT = static_cast<char>(DONT);
 
-// The byte that starts an ANSI escape sequence, including the MXP line tags.
+// ESC byte starting ANSI escape sequences and MXP line tags.
 constexpr char ANSI_ESCAPE = '\033';
 
-// The size of the stack buffers that hold an MXP tag, and the longest tag they accept with room
-// for its framing.
+// Stack buffer size for MXP tags and the max tag length accepted (leaving room for framing).
 constexpr int MXP_BUFFER_SIZE = 1024;
 constexpr int MAX_MXP_TAG_LENGTH = 1000;
 
-// The bytes allowed for the telnet and MSDP framing around an MSDP variable's name and value.
+// Bytes reserved for telnet + MSDP/ATCP framing around a variable's name and value.
 constexpr std::size_t MSDP_FRAMING_LENGTH = 12;
 
-// The length of an RGB colour code such as "F500": the layer letter, then three digits.
+// Length of an RGB colour code like "F500": foreground/background letter plus 3 digits.
 constexpr int RGB_COLOUR_CODE_LENGTH = 4;
 
-// The printable ASCII range kept from client-supplied names and values.
+// Printable ASCII bounds accepted in client-supplied names and values.
 constexpr unsigned char FIRST_PRINTABLE_ASCII = 0x20;
 constexpr unsigned char LAST_PRINTABLE_ASCII = 0x7e;
 
-// An ATCP pair has two parts, the variable and the value, indexed by MSDP_VAR - 1 and
-// MSDP_VAL - 1.
-constexpr int MSDP_PAIR_PARTS = 2;
-static_assert(MSDP_VAR - 1 < MSDP_PAIR_PARTS && MSDP_VAL - 1 < MSDP_PAIR_PARTS,
-    "An ATCP pair part's index is outside the parsed pair.");
-
 #include "comm.h"
 
-// Writes bytes to descriptor's socket, which must not be null, and raises a positive write_oob to
-// 2. Returns whether every byte was written; a descriptor without a socket counts as written.
+// Writes `bytes` to `descriptor`'s socket, bumping a positive `write_oob` to 2.
+// `descriptor` and `descriptor->pProtocol` must not be null. Returns true if the full write
+// succeeded (or if the descriptor has no socket).
 static bool send_to_client(const descriptor_t* descriptor, std::string_view bytes)
 {
     assert(descriptor != nullptr);
@@ -77,17 +70,17 @@ static bool send_to_client(const descriptor_t* descriptor, std::string_view byte
     return write_to_descriptor(descriptor->descriptor, bytes.data(), bytes.size()) == 0;
 }
 
-// Logs text to the server log as it is, never as a printf format.
+// Logs `text` literally to the server log (never interpreted as a printf format string).
 static void report_bug(const char* text) { vmudlog(NRM, "%s", text); }
 
-// Sends text to descriptor after a plain "[INFO] " label.
+// Sends `text` to `descriptor` prefixed with "[INFO] ".
 static void send_info_message(const descriptor_t* descriptor, const char* text)
 {
     send_to_client(descriptor, "[INFO] ");
     send_to_client(descriptor, text);
 }
 
-// The protocol state of descriptor, or nullptr for a null descriptor.
+// Returns `descriptor->pProtocol`, or nullptr if `descriptor` is null.
 static protocol_t* protocol_of(const descriptor_t* descriptor)
 {
     if (descriptor == nullptr) {
@@ -96,9 +89,8 @@ static protocol_t* protocol_of(const descriptor_t* descriptor)
     return descriptor->pProtocol;
 }
 
-// The default layouts of the GUI variables, an MSDP extension for clients that offer a generic
-// GUI. Each is an MSDP array: a button's label and command, or a gauge's label, colour and the
-// MSDP variables for its value and maximum.
+// Default MSDP array payloads for generic client GUI buttons and gauges.
+// Buttons: [label, command]. Gauges: [label, colour, value_var, max_var].
 constexpr std::string_view GUI_BUTTON_1 = "\005\002Help\002help\006";
 constexpr std::string_view GUI_BUTTON_2 = "\005\002Look\002look\006";
 constexpr std::string_view GUI_BUTTON_3 = "\005\002Score\002score\006";
@@ -114,7 +106,7 @@ constexpr std::string_view GUI_GAUGE_4
 constexpr std::string_view GUI_GAUGE_5
     = "\005\002Opponent\002darkred\002OPPONENT_HEALTH\002OPPONENT_HEALTH_MAX\006";
 
-// VARIABLE_NAME_TABLE entries for each kind of variable.
+// Shorthand row constructors for VARIABLE_NAME_TABLE.
 #define NUMBER_READ_ONLY(variable, name) \
     { name, std::nullopt, variable, 0, -1, 0, false, false, false, false, false }
 #define NUMBER_READ_ONLY_SET_TO(variable, name, default_value) \
@@ -134,7 +126,7 @@ constexpr std::string_view GUI_GAUGE_5
 #define STRING_GUI(variable, name, default_text) \
     { name, default_text, variable, 0, -1, 0, true, false, false, true, true }
 
-// Each variable's description, at its variable_t index; ProtocolCreate checks the order.
+// Metadata table indexed by variable_t. ProtocolCreate() verifies the ordering once at startup.
 static constexpr variable_name_t VARIABLE_NAME_TABLE[eMSDP_MAX + 1] = {
     // General
     STRING_READ_ONLY(eMSDP_CHARACTER_NAME, "CHARACTER_NAME"),
@@ -240,12 +232,12 @@ static constexpr variable_name_t VARIABLE_NAME_TABLE[eMSDP_MAX + 1] = {
     // Group information
     STRING_READ_ONLY(eMSDP_GROUP, "GROUP"),
 
-    // Fills the eMSDP_MAX slot; no variable has it.
+    // Sentinel entry at eMSDP_MAX.
     NUMBER_READ_ONLY(eMSDP_MAX, "")
 };
 
-// Whether exactly the configurable and GUI variables, SERVER_ID and SNIPPET_VERSION need no
-// character in VARIABLE_NAME_TABLE.
+// Verifies at compile time that `needs_no_character` is set on exactly the configurable, GUI,
+// SERVER_ID, and SNIPPET_VERSION entries in VARIABLE_NAME_TABLE.
 static constexpr bool only_connection_variables_need_no_character()
 {
     for (int variable_index = eMSDP_NONE + 1; variable_index < eMSDP_MAX; ++variable_index) {
@@ -264,10 +256,10 @@ static constexpr bool only_connection_variables_need_no_character()
 static_assert(only_connection_variables_need_no_character(),
     "A VARIABLE_NAME_TABLE entry's needs_no_character does not match its kind.");
 
-// The most characters a client may store in a configurable string variable.
+// Max length allowed for any client-configurable string variable.
 constexpr int MAX_CONFIGURABLE_STRING_LENGTH = 40;
 
-// The largest maximum of any configurable string variable in VARIABLE_NAME_TABLE.
+// Returns the largest `maximum` among configurable string variables in VARIABLE_NAME_TABLE.
 static constexpr int longest_configurable_string()
 {
     int longest = 0;
@@ -282,7 +274,7 @@ static constexpr int longest_configurable_string()
 static_assert(longest_configurable_string() <= MAX_CONFIGURABLE_STRING_LENGTH,
     "A configurable string variable is longer than set_configurable_text's buffer.");
 
-// The length of a space-separated list of every name in VARIABLE_NAME_TABLE, with its NUL.
+// Returns the total byte length of all variable names joined by spaces, plus a trailing NUL.
 static constexpr std::size_t all_variable_names_length()
 {
     std::size_t length = 0;
@@ -292,11 +284,33 @@ static constexpr std::size_t all_variable_names_length()
     return length;
 }
 
-static_assert(all_variable_names_length() <= MAX_OUTPUT_BUFFER,
-    "send_variable_list's variable lists do not fit in MAX_OUTPUT_BUFFER.");
+// Variable-list names supported by MSDP LIST.
+constexpr std::string_view SENDABLE_VARIABLES_LIST = "SENDABLE_VARIABLES";
+constexpr std::string_view REPORTABLE_VARIABLES_LIST = "REPORTABLE_VARIABLES";
+constexpr std::string_view REPORTED_VARIABLES_LIST = "REPORTED_VARIABLES";
+constexpr std::string_view CONFIGURABLE_VARIABLES_LIST = "CONFIGURABLE_VARIABLES";
+constexpr std::string_view GUI_VARIABLES_LIST = "GUI_VARIABLES";
+constexpr std::array<std::string_view, 5> VARIABLE_LIST_NAMES = { SENDABLE_VARIABLES_LIST,
+    REPORTABLE_VARIABLES_LIST, REPORTED_VARIABLES_LIST, CONFIGURABLE_VARIABLES_LIST,
+    GUI_VARIABLES_LIST };
 
-// Appends name to the space-separated list of list_length characters in out_list, which has room,
-// and returns the list's new length. Writes no NUL.
+// Returns the length of the longest name in VARIABLE_LIST_NAMES.
+static constexpr std::size_t longest_variable_list_name_length()
+{
+    std::size_t longest = 0;
+    for (const std::string_view list_name : VARIABLE_LIST_NAMES) {
+        longest = std::max(longest, list_name.size());
+    }
+    return longest;
+}
+
+static_assert(longest_variable_list_name_length() + all_variable_names_length()
+            + MSDP_FRAMING_LENGTH
+        < static_cast<std::size_t>(MAX_VARIABLE_LENGTH),
+    "send_variable_list's variable lists are too long for MSDPSendList's MAX_VARIABLE_LENGTH.");
+
+// Appends `name` (with a leading space if `list_length > 0`) to `out_list` without NUL-terminating
+// it, and returns the new length. Caller must ensure `out_list` has enough room.
 static std::size_t append_list_name(char* out_list, std::size_t list_length, std::string_view name)
 {
     assert(out_list != nullptr);
@@ -308,15 +322,14 @@ static std::size_t append_list_name(char* out_list, std::size_t list_length, std
     return list_length + name.size();
 }
 
-// text's length as the precision a %.*s conversion takes, which is an int. A length past the
-// largest int is cut to it, so the cast never narrows.
+// Returns `text.size()` clamped to INT_MAX for safe use as a printf `%.*s` precision.
 static int printf_precision(std::string_view text)
 {
     constexpr std::size_t largest_precision = std::numeric_limits<int>::max();
     return static_cast<int>(std::min(text.size(), largest_precision));
 }
 
-// The public functions that log a caller bug.
+// Public API functions that participate in once-per-process caller-bug logging.
 enum class caller_function {
     set_number,
     set_string,
@@ -330,7 +343,7 @@ enum class caller_function {
     count,
 };
 
-// Each caller_function's name, as its log lines give it.
+// Display names matching `caller_function`, used in caller-bug log messages.
 constexpr const char* CALLER_FUNCTION_NAMES[] = { "MSDPSetNumber", "MSDPSetString",
     "MSDPSetTable", "MSDPSetArray", "MSDPFlush", "MSDPSend", "MSDPSendPair", "MSDPSendList",
     "MXPSendTag" };
@@ -338,36 +351,36 @@ constexpr const char* CALLER_FUNCTION_NAMES[] = { "MSDPSetNumber", "MSDPSetStrin
 static_assert(std::size(CALLER_FUNCTION_NAMES) == static_cast<std::size_t>(caller_function::count),
     "CALLER_FUNCTION_NAMES does not name every caller_function.");
 
-// The mistakes a caller can make in calling one of those functions.
+// Categories of invalid-argument bugs logged by public MSDP/MXP functions.
 enum class caller_bug {
-    invalid_variable, // A variable outside eMSDP_NONE and eMSDP_MAX.
-    wrong_kind, // A number setter given a string variable, or a string setter a number variable.
-    null_text, // A null pointer where text is needed.
-    too_long, // Text over the function's limit.
+    invalid_variable, // variable_t outside (eMSDP_NONE, eMSDP_MAX).
+    wrong_kind, // String variable passed to a number setter, or vice versa.
+    null_text, // Null C-string pointer where text is required.
+    too_long, // Input exceeds the function's length limit.
     count,
 };
 
-// The record slot of the bugs that concern no valid variable, which share it.
+// Shared bitset slot for bugs not tied to a valid variable_t.
 constexpr int SHARED_BUG_SLOT = eMSDP_MAX;
 
-// The record slots per function and bug: one per variable, then SHARED_BUG_SLOT.
+// Tracking slots per (caller_function, caller_bug): one per variable plus SHARED_BUG_SLOT.
 constexpr std::size_t BUG_SLOTS = SHARED_BUG_SLOT + 1;
 
-// The caller bugs already logged, one bit per function, bug and slot.
+// Bitset tracking which (function, bug, slot) errors have already been logged.
 static std::bitset<static_cast<std::size_t>(caller_function::count)
     * static_cast<std::size_t>(caller_bug::count) * BUG_SLOTS>
     logged_caller_bugs;
 
 void ProtocolClearLoggedCallerBugs() { logged_caller_bugs.reset(); }
 
-// Records that function met bug for slot, and returns whether it was the first time.
+// Marks `(function, bug, slot)` as logged and returns true on the first occurrence.
 static bool is_first_caller_bug(caller_function function, caller_bug bug, int slot)
 {
     const std::size_t bug_index = static_cast<std::size_t>(function)
             * static_cast<std::size_t>(caller_bug::count)
         + static_cast<std::size_t>(bug);
     const std::size_t record_index = bug_index * BUG_SLOTS + static_cast<std::size_t>(slot);
-    // operator[] rather than test() and set(), which can throw; record_index is always in range.
+    // Use operator[] rather than test()/set() to avoid exceptions; record_index is in bounds.
     if (logged_caller_bugs[record_index]) {
         return false;
     }
@@ -375,8 +388,7 @@ static bool is_first_caller_bug(caller_function function, caller_bug bug, int sl
     return true;
 }
 
-// Logs bug about variable the first time function meets it for that variable. Invalid variables
-// share one record per function and bug.
+// Logs `bug` once per `(function, bug, variable)`. Invalid variables share SHARED_BUG_SLOT.
 static void report_variable_bug_once(caller_function function, caller_bug bug, variable_t variable)
 {
     const bool is_valid = variable > eMSDP_NONE && variable < eMSDP_MAX;
@@ -410,7 +422,7 @@ static void report_variable_bug_once(caller_function function, caller_bug bug, v
     report_bug(bug_text);
 }
 
-// Whether variable is valid, logging it once for function when it is not.
+// Returns true if `variable` is in range; otherwise logs an invalid-variable bug once.
 static bool is_valid_variable_for(caller_function function, variable_t variable)
 {
     if (variable > eMSDP_NONE && variable < eMSDP_MAX) {
@@ -420,8 +432,8 @@ static bool is_valid_variable_for(caller_function function, variable_t variable)
     return false;
 }
 
-// Whether variable is valid and holds text when wants_text is set, or a number when it is not,
-// logging the bug once for function when it does not.
+// Validates that `variable` is in range and matches `wants_text` (string vs. integer).
+// Logs a caller bug once on failure.
 static bool is_settable_variable(caller_function function, variable_t variable, bool wants_text)
 {
     if (!is_valid_variable_for(function, variable)) {
@@ -435,7 +447,7 @@ static bool is_settable_variable(caller_function function, variable_t variable, 
     return true;
 }
 
-// Logs text, which names function and bug, the first time function meets bug.
+// Logs `text` once for the given `(function, bug)` pair.
 static void report_call_bug_once(caller_function function, caller_bug bug, const char* text)
 {
     if (is_first_caller_bug(function, bug, SHARED_BUG_SLOT)) {
@@ -479,7 +491,7 @@ static void parse_msdp(const descriptor_t* descriptor, std::string_view payload)
 static void execute_msdp_pair(const descriptor_t* descriptor, std::string_view name,
     std::string_view value, msdp_message_requests& requests);
 
-static void parse_atcp(const descriptor_t* descriptor, const char* data);
+static void parse_atcp(const descriptor_t* descriptor, std::string_view payload);
 
 static void send_mssp(const descriptor_t* descriptor);
 
@@ -495,10 +507,10 @@ static char* msdp_write_sanitized(std::string_view value, char* out_text);
 static void msdp_set_sanitized(
     msdp_variables_t& variables, variable_t variable, std::string_view value);
 
-// Resets every colour attribute.
+// Resets all ANSI text attributes.
 static const char ANSI_CLEAR[] = "\033[0;00m";
 
-// The eight foreground colours at normal intensity.
+// Normal-intensity ANSI foreground colours.
 static const char ANSI_DARK_BLACK[] = "\033[0;30m";
 static const char ANSI_DARK_RED[] = "\033[0;31m";
 static const char ANSI_DARK_GREEN[] = "\033[0;32m";
@@ -508,7 +520,7 @@ static const char ANSI_DARK_MAGENTA[] = "\033[0;35m";
 static const char ANSI_DARK_CYAN[] = "\033[0;36m";
 static const char ANSI_DARK_WHITE[] = "\033[0;37m";
 
-// The bold, brighter foreground colours; bold black shows as grey.
+// Bold/bright ANSI foreground colours (bold black renders as dark grey).
 static const char ANSI_BOLD_BLACK[] = "\033[1;30m";
 static const char ANSI_BOLD_RED[] = "\033[1;31m";
 static const char ANSI_BOLD_GREEN[] = "\033[1;32m";
@@ -518,7 +530,7 @@ static const char ANSI_BOLD_MAGENTA[] = "\033[1;35m";
 static const char ANSI_BOLD_CYAN[] = "\033[1;36m";
 static const char ANSI_BOLD_WHITE[] = "\033[1;37m";
 
-// The eight background colours, which also make the foreground bold.
+// ANSI background colours (also enable bold foreground).
 static const char ANSI_BACKGROUND_BLACK[] = "\033[1;40m";
 static const char ANSI_BACKGROUND_RED[] = "\033[1;41m";
 static const char ANSI_BACKGROUND_GREEN[] = "\033[1;42m";
@@ -532,7 +544,6 @@ protocol_t* ProtocolCreate()
 {
     protocol_t* protocol;
 
-    // Check once that VARIABLE_NAME_TABLE is in variable_t order.
     static bool table_checked = false;
     if (!table_checked) {
         table_checked = true;
@@ -547,10 +558,11 @@ protocol_t* ProtocolCreate()
     protocol = new protocol_t;
     protocol->write_oob = 0;
     protocol->option_states.fill(false);
-    protocol->in_subnegotiation = false;
+    protocol->discarded_input_length = 0;
+    protocol->read_mode = input_mode::text;
+    protocol->reply_wait = mxp_reply_wait::none;
+    protocol->input_overflow_logged = false;
     protocol->negotiated = false;
-    protocol->renegotiate = false;
-    protocol->needs_mxp_version = false;
     protocol->mxp_blocked = false;
     protocol->pending_input_length = 0;
     protocol->pending_input.fill('\0');
@@ -573,7 +585,7 @@ protocol_t* ProtocolCreate()
     protocol->screen_height = 0;
     protocol->mxp_version = "Unknown";
     protocol->last_ttype = std::nullopt;
-    // Held from creation, so SEND and REPORT can answer it before a character enters the game.
+    // Populate SERVER_ID immediately so SEND/REPORT can answer it before login.
     protocol->variables.stored_text(eMSDP_SERVER_ID).assign(MUD_NAME);
 
     return protocol;
@@ -581,8 +593,8 @@ protocol_t* ProtocolCreate()
 
 void ProtocolDestroy(protocol_t* protocol) { delete protocol; }
 
-// The size of a struct with no padding between its members: their sizes added, rounded up to the
-// struct's alignment. The structs below assert it, so their fields stay in size order.
+// Rounds `members_size` up to a multiple of `alignment`; used in static_asserts to ensure
+// internal structs stay packed without unintended padding between fields.
 static constexpr std::size_t unpadded_size(std::size_t members_size, std::size_t alignment)
 {
     return (members_size + alignment - 1) / alignment * alignment;
@@ -703,22 +715,22 @@ void msdp_variables_t::mark_server_variables_dirty()
 
 // What one step of ProtocolInput's scan tells its loop to do next.
 enum class input_step {
-    next_byte, // Go on to the next byte.
-    stop, // Stop reading; any unread bytes are held for the next read.
-    abandon, // A buffer filled: drop everything this read gathered.
+    next_byte, // Continue to the next byte.
+    stop, // Stop scanning; trailing incomplete sequence bytes are buffered for the next read.
+    abandon, // Plain-text buffer filled with input remaining; discard this read's text and rest.
 };
 
-// One ProtocolInput call's place in the client's bytes and the text gathered so far.
+// Working state for a single ProtocolInput() call.
 struct input_scan {
-    const descriptor_t* descriptor; // The connection whose bytes are read.
-    protocol_t* protocol; // The descriptor's protocol state, never null.
-    const char* data; // The bytes held from the last read, then this read's.
-    char* command_text; // The text passed on to the caller, MAX_PROTOCOL_BUFFER + 1 chars.
-    char* subnegotiation; // The protocol's subnegotiation_input buffer.
-    int size; // How many bytes data holds.
-    int position; // The byte being read.
-    int command_length; // The chars in command_text.
-    int subnegotiation_length; // The chars in subnegotiation.
+    const descriptor_t* descriptor; // Connection whose input is being parsed.
+    protocol_t* protocol; // Non-null protocol state for `descriptor`.
+    const char* data; // Combined buffer: previously buffered bytes followed by this read.
+    char* command_text; // Plain-text output buffer (MAX_PROTOCOL_BUFFER + 1 bytes).
+    char* subnegotiation; // Pointer to protocol->subnegotiation_input.
+    int size; // Valid byte count in `data`.
+    int position; // Index of the byte currently being inspected.
+    int command_length; // Bytes written to `command_text` so far.
+    int subnegotiation_length; // Bytes accumulated in `subnegotiation` so far.
 };
 
 static_assert(sizeof(input_scan)
@@ -730,14 +742,13 @@ static_assert(sizeof(input_scan)
             alignof(input_scan)),
     "input_scan has padding between its fields.");
 
-// Whether the scan has more than count bytes left from its position.
+// Returns true if at least `count` bytes follow `scan.position` in `scan.data`.
 static bool has_bytes_after(const input_scan& scan, int count)
 {
     return (scan.position + count) < scan.size;
 }
 
-// Keeps count bytes from the scan's position for the next read, and stops the scan. count is at
-// most the size of pending_input.
+// Saves `count` trailing bytes (<= PENDING_INPUT_CAPACITY) for the next read and stops scanning.
 static input_step hold_for_next_read(input_scan& scan, int count)
 {
     std::memcpy(scan.protocol->pending_input.data(), scan.data + scan.position, count);
@@ -745,51 +756,122 @@ static input_step hold_for_next_read(input_scan& scan, int count)
     return input_step::stop;
 }
 
-// Whether the text or the subnegotiation buffer is already full.
-static bool is_input_buffer_full(const input_scan& scan)
+// Which ProtocolInput() buffer limit was exceeded.
+enum class input_overflow {
+    whole_read, // Incoming read exceeded MAX_PROTOCOL_BUFFER bytes.
+    text, // Plain-text buffer filled (MAX_PROTOCOL_BUFFER bytes) with more input remaining.
+    subnegotiation, // Subnegotiation payload reached MAX_PROTOCOL_BUFFER bytes.
+};
+
+// Returns the human-readable phrase for `overflow` used in overflow log messages.
+static const char* input_overflow_cause(input_overflow overflow)
 {
-    return scan.command_length >= MAX_PROTOCOL_BUFFER
-        || scan.subnegotiation_length >= MAX_PROTOCOL_BUFFER;
+    switch (overflow) {
+    case input_overflow::whole_read:
+        return "a read";
+    case input_overflow::text:
+        return "the text of a read";
+    case input_overflow::subnegotiation:
+        return "a subnegotiation";
+    }
+    return "input";
 }
 
-// Logs a read too long for a buffer so that its text is dropped, and abandons a subnegotiation
-// that filled its buffer.
+// Logs an input buffer overflow for `descriptor` at most once per connection.
+static void report_input_overflow_once(const descriptor_t* descriptor, input_overflow overflow)
+{
+    protocol_t* protocol = descriptor->pProtocol;
+    if (protocol->input_overflow_logged) {
+        return;
+    }
+
+    protocol->input_overflow_logged = true;
+    const char* cause = input_overflow_cause(overflow);
+    constexpr int host_size = static_cast<int>(sizeof(descriptor->host));
+    char bug_text[256];
+    std::snprintf(bug_text, sizeof(bug_text),
+        "ProtocolInput: %s from descriptor %d (%.*s) was too long for its buffer and dropped; "
+        "later input too long on this connection is not logged.",
+        cause, descriptor->descriptor, host_size, descriptor->host);
+    report_bug(bug_text);
+}
+
+// Logs a plain-text buffer overflow (once) and signals the loop to abandon the rest of the read.
 static input_step abandon_full_read(const input_scan& scan)
 {
-    report_bug("ProtocolInput: Too much incoming data to store in the buffer.");
-    if (scan.subnegotiation_length >= MAX_PROTOCOL_BUFFER) {
-        scan.protocol->in_subnegotiation = false;
-        scan.protocol->subnegotiation_input_length = 0;
-        scan.protocol->subnegotiation_input[0] = '\0';
-    }
+    report_input_overflow_once(scan.descriptor, input_overflow::text);
     return input_step::abandon;
 }
 
-// Whether IAC IAC, a literal 255 byte, starts at the scan's position.
+// Drops an oversized subnegotiation, logs the overflow once, and enters discard mode until it ends.
+static void abandon_full_subnegotiation(input_scan& scan)
+{
+    report_input_overflow_once(scan.descriptor, input_overflow::subnegotiation);
+    scan.protocol->read_mode = input_mode::discarding;
+    scan.protocol->discarded_input_length = 0;
+    scan.subnegotiation_length = 0;
+    scan.protocol->subnegotiation_input_length = 0;
+    scan.protocol->subnegotiation_input[0] = '\0';
+}
+
+// Returns true for the bytes that end a typed line.
+static bool is_line_end(char input_byte) { return input_byte == '\r' || input_byte == '\n'; }
+
+// Steps `protocol->reply_wait` past one typed byte and returns false if the byte is a line end
+// to drop. Clients wrap their <VERSION> reply in line ends (Mudlet sends "\n<reply>\n"), and a
+// blank line at the login prompt disconnects the player, so those line ends must not reach the
+// game.
+static bool passes_mxp_reply_wait(protocol_t* protocol, char input_byte)
+{
+    assert(protocol != nullptr);
+    const bool line_end = is_line_end(input_byte);
+    switch (protocol->reply_wait) {
+    case mxp_reply_wait::none:
+        return true;
+    case mxp_reply_wait::awaiting_reply:
+        if (!line_end) {
+            protocol->reply_wait = mxp_reply_wait::awaiting_reply_in_line;
+        }
+        return !line_end;
+    case mxp_reply_wait::awaiting_reply_in_line:
+        if (line_end) {
+            protocol->reply_wait = mxp_reply_wait::dropping_line_ends;
+        }
+        return true;
+    case mxp_reply_wait::dropping_line_ends:
+        if (!line_end) {
+            protocol->reply_wait = mxp_reply_wait::none;
+        }
+        return !line_end;
+    }
+    return true;
+}
+
+// Returns true if `scan.position` starts an escaped literal 0xFF (`IAC IAC`).
 static bool is_doubled_iac_at(const input_scan& scan)
 {
     return scan.data[scan.position] == TELNET_IAC && has_bytes_after(scan, 1)
         && scan.data[scan.position + 1] == TELNET_IAC;
 }
 
-// Adds the 255 byte of an IAC IAC to the subnegotiation or the text, and moves onto the second IAC.
+// Appends one literal 0xFF byte for `IAC IAC` to the active buffer and skips the second IAC.
 static input_step append_literal_iac(input_scan& scan)
 {
-    if (scan.protocol->in_subnegotiation) {
+    if (scan.protocol->read_mode == input_mode::subnegotiation) {
         scan.subnegotiation[scan.subnegotiation_length++] = TELNET_IAC;
-    } else {
+    } else if (passes_mxp_reply_wait(scan.protocol, TELNET_IAC)) {
         scan.command_text[scan.command_length++] = TELNET_IAC;
     }
     ++scan.position;
     return input_step::next_byte;
 }
 
-// Ends the subnegotiation at the IAC SE at the scan's position, acting on it when it holds at
-// least an option and one byte, and moves onto the SE.
+// Finishes a subnegotiation at `IAC SE`, dispatches it if it has an option byte plus payload,
+// resets the subnegotiation buffer, and advances `scan.position` onto the SE byte.
 static void end_subnegotiation(input_scan& scan)
 {
     ++scan.position;
-    scan.protocol->in_subnegotiation = false;
+    scan.protocol->read_mode = input_mode::text;
     scan.subnegotiation[scan.subnegotiation_length] = '\0';
     if (scan.subnegotiation_length >= 2) {
         perform_subnegotiation(scan.descriptor, scan.subnegotiation[0], &scan.subnegotiation[1],
@@ -799,8 +881,8 @@ static void end_subnegotiation(input_scan& scan)
     scan.protocol->subnegotiation_input_length = 0;
 }
 
-// Reads a byte inside a subnegotiation: IAC SE ends it, a trailing IAC is held since it may start
-// IAC SE, and any other byte is added to it.
+// Handles one byte while inside a subnegotiation: ends on `IAC SE`, buffers a trailing `IAC`
+// (which may start `IAC SE` on the next read), and appends all other bytes to the payload.
 static input_step read_subnegotiation_byte(input_scan& scan)
 {
     if (scan.data[scan.position] == TELNET_IAC) {
@@ -816,14 +898,14 @@ static input_step read_subnegotiation_byte(input_scan& scan)
     return input_step::next_byte;
 }
 
-// Whether the scan's position holds an ESC with fewer than three bytes after it.
+// Returns true if `scan.position` is an ESC with fewer than 3 bytes after it in this read.
 static bool is_escape_in_last_three_bytes(const input_scan& scan)
 {
     return scan.data[scan.position] == ANSI_ESCAPE && !has_bytes_after(scan, 3);
 }
 
-// Holds an ESC near the end of the bytes that may start an MXP line tag split across reads, with
-// the bytes after it. An ESC that cannot start one is dropped.
+// Buffers a trailing ESC sequence that could be a split MXP line tag (`ESC [ <digit> z`);
+// drops the ESC if the following bytes cannot form an MXP line tag.
 static input_step read_escape_near_end(input_scan& scan)
 {
     const char* escape = scan.data + scan.position;
@@ -836,7 +918,7 @@ static input_step read_escape_near_end(input_scan& scan)
     return input_step::next_byte;
 }
 
-// Whether an MXP line tag, ESC [ <digit> z, starts at position in data of size bytes.
+// Returns true if `data[position..]` begins with an MXP line tag (`ESC [ <digit> z`).
 static bool is_mxp_line_tag_at(const char* data, int position, int size)
 {
     const bool has_three_more = (position + 3) < size;
@@ -923,31 +1005,21 @@ static void apply_mxp_version_reply(
     }
 }
 
-// Reads the MXP line tag at the scan's position: the tag text up to its '>', cut at
-// MAX_MXP_TAG_LENGTH bytes, is acted on as a <VERSION> reply. The position is left on the '>',
-// which the loop's step then passes; on the byte after a cut, which is dropped; or past the end
-// of the bytes when no '>' arrives.
-static input_step read_mxp_line_tag(input_scan& scan)
+// Appends the typed byte at `scan.position` to the plain text, dropping NUL bytes (e.g., telnet
+// CR NUL, so they do not truncate following input in this read) and line ends wrapped around
+// the MXP <VERSION> reply.
+static input_step append_typed_byte(input_scan& scan)
 {
-    constexpr int line_tag_length = 4;
-    char tag_text[MXP_BUFFER_SIZE];
-    int tag_length = 0;
-
-    scan.position += line_tag_length;
-    while (scan.position < scan.size && scan.data[scan.position] != '>'
-        && tag_length < MAX_MXP_TAG_LENGTH) {
-        tag_text[tag_length++] = scan.data[scan.position++];
+    const char input_byte = scan.data[scan.position];
+    if (input_byte != '\0' && passes_mxp_reply_wait(scan.protocol, input_byte)) {
+        scan.command_text[scan.command_length++] = input_byte;
     }
-    tag_text[tag_length++] = '>';
-    tag_text[tag_length] = '\0';
-
-    apply_mxp_version_reply(scan.descriptor, scan.protocol, tag_text);
     return input_step::next_byte;
 }
 
-// Reads the telnet command whose IAC is at the scan's position. IAC SB starts a subnegotiation,
-// DO, DONT, WILL and WONT are answered, and any other command is dropped. A command cut off by the
-// end of the bytes is held for the next read.
+// Parses a telnet command starting at `IAC`: enters subnegotiation on `IAC SB`, dispatches
+// `DO`/`DONT`/`WILL`/`WONT` handshakes, and ignores other 2-byte commands. Buffers incomplete
+// sequences at the end of the read.
 static input_step read_telnet_command(input_scan& scan)
 {
     if (!has_bytes_after(scan, 1)) {
@@ -958,7 +1030,7 @@ static input_step read_telnet_command(input_scan& scan)
     switch (command) {
     case TELNET_SB:
         ++scan.position;
-        scan.protocol->in_subnegotiation = true;
+        scan.protocol->read_mode = input_mode::subnegotiation;
         return input_step::next_byte;
 
     case TELNET_DO:
@@ -978,41 +1050,184 @@ static input_step read_telnet_command(input_scan& scan)
     }
 }
 
-// Reads the byte at the scan's position and any that follow it in the same sequence, leaving the
-// position where the loop's step moves on from. The order of the checks decides which bytes each
-// one sees.
-static input_step read_input_byte(input_scan& scan)
+// Enters input_mode::mxp_line_tag at an MXP line tag (`ESC [ <digit> z`), leaving
+// `scan.position` on the `z` so the caller's loop increment moves to the tag text.
+static input_step start_mxp_line_tag(input_scan& scan)
 {
-    if (is_input_buffer_full(scan)) {
-        return abandon_full_read(scan);
-    }
-    if (is_doubled_iac_at(scan)) {
-        return append_literal_iac(scan);
-    }
-    if (scan.protocol->in_subnegotiation) {
-        return read_subnegotiation_byte(scan);
-    }
-    if (is_escape_in_last_three_bytes(scan)) {
-        return read_escape_near_end(scan);
-    }
-    if (is_mxp_line_tag_at(scan.data, scan.position, scan.size)) {
-        return read_mxp_line_tag(scan);
-    }
-    if (scan.data[scan.position] == TELNET_IAC) {
-        return read_telnet_command(scan);
-    }
-    scan.command_text[scan.command_length++] = scan.data[scan.position];
+    constexpr int line_tag_prefix_last = 3;
+    scan.position += line_tag_prefix_last;
+    scan.protocol->read_mode = input_mode::mxp_line_tag;
+    scan.protocol->mxp_tag_input.clear();
     return input_step::next_byte;
 }
 
-// Ends both buffers with a NUL, stores the length of a subnegotiation still open, and appends the
-// gathered text to out_text.
+// Parses the accumulated MXP line tag as a <VERSION> reply and returns to text mode. When the reply
+// was awaited, the line ends that directly follow it are dropped.
+static void finish_mxp_line_tag(const descriptor_t* descriptor, protocol_t* protocol)
+{
+    assert(protocol != nullptr);
+    protocol->mxp_tag_input.push_back('>');
+    protocol->read_mode = input_mode::text;
+    if (protocol->reply_wait != mxp_reply_wait::none) {
+        protocol->reply_wait = mxp_reply_wait::dropping_line_ends;
+    }
+    apply_mxp_version_reply(descriptor, protocol, protocol->mxp_tag_input.c_str());
+    protocol->mxp_tag_input.clear();
+}
+
+// Drops a partial MXP line tag without reading it as a reply and returns to text mode.
+static void abandon_mxp_line_tag(protocol_t* protocol)
+{
+    assert(protocol != nullptr);
+    protocol->mxp_tag_input.clear();
+    protocol->read_mode = input_mode::text;
+}
+
+// Reads an IAC inside an MXP line tag: `IAC IAC` adds one literal 0xFF to the tag; any other
+// telnet command abandons the tag and is read as a telnet command. A trailing IAC is held for
+// the next read.
+static input_step read_mxp_line_tag_iac(input_scan& scan)
+{
+    if (!has_bytes_after(scan, 1)) {
+        return hold_for_next_read(scan, 1);
+    }
+
+    if (is_doubled_iac_at(scan)) {
+        ++scan.position;
+        if (scan.protocol->mxp_tag_input.size() < static_cast<std::size_t>(MAX_MXP_TAG_LENGTH)) {
+            scan.protocol->mxp_tag_input.push_back(TELNET_IAC);
+        }
+        return input_step::next_byte;
+    }
+
+    abandon_mxp_line_tag(scan.protocol);
+    return read_telnet_command(scan);
+}
+
+// Reads one byte of an MXP line tag, across reads if need be. `>` ends the tag; a line end ends
+// it too and is then a typed line end (dropped when the reply was awaited). A tag reaching
+// MAX_MXP_TAG_LENGTH bytes ends at the next byte, which is dropped. An IAC is read by
+// read_mxp_line_tag_iac().
+static input_step read_mxp_line_tag_byte(input_scan& scan)
+{
+    protocol_t* protocol = scan.protocol;
+    const char input_byte = scan.data[scan.position];
+    if (input_byte == TELNET_IAC) {
+        return read_mxp_line_tag_iac(scan);
+    }
+
+    if (is_line_end(input_byte)) {
+        finish_mxp_line_tag(scan.descriptor, protocol);
+        return append_typed_byte(scan);
+    }
+
+    const bool tag_has_room
+        = protocol->mxp_tag_input.size() < static_cast<std::size_t>(MAX_MXP_TAG_LENGTH);
+    if (input_byte != '>' && tag_has_room) {
+        protocol->mxp_tag_input.push_back(input_byte);
+        return input_step::next_byte;
+    }
+
+    finish_mxp_line_tag(scan.descriptor, protocol);
+    return input_step::next_byte;
+}
+
+// Adds `count` to the discarded-byte total and returns to normal text mode once
+// MAX_DISCARDED_INPUT_LENGTH bytes have been dropped.
+static void count_discarded_bytes(protocol_t* protocol, int count)
+{
+    protocol->discarded_input_length += count;
+    if (protocol->discarded_input_length >= MAX_DISCARDED_INPUT_LENGTH) {
+        protocol->read_mode = input_mode::text;
+    }
+}
+
+// Discards bytes after an oversized subnegotiation:
+// - `IAC SE` ends discard mode.
+// - `IAC IAC` is skipped as an escaped data byte (counts as 2 discarded bytes).
+// - A trailing `IAC` is buffered for the next read.
+// - Any other `IAC <cmd>` ends discard mode and is parsed as a normal telnet command.
+static input_step read_discarded_byte(input_scan& scan)
+{
+    if (scan.data[scan.position] != TELNET_IAC) {
+        count_discarded_bytes(scan.protocol, 1);
+        return input_step::next_byte;
+    }
+
+    if (!has_bytes_after(scan, 1)) {
+        return hold_for_next_read(scan, 1);
+    }
+
+    const char command = scan.data[scan.position + 1];
+    if (command == TELNET_SE) {
+        scan.protocol->read_mode = input_mode::text;
+        ++scan.position;
+        return input_step::next_byte;
+    }
+
+    if (command == TELNET_IAC) {
+        ++scan.position;
+        count_discarded_bytes(scan.protocol, 2);
+        return input_step::next_byte;
+    }
+
+    scan.protocol->read_mode = input_mode::text;
+    return read_telnet_command(scan);
+}
+
+// Dispatches the byte (or multi-byte sequence) at `scan.position`, advancing `scan.position` to
+// the last consumed byte. Overflow guards run before any write, and discard mode runs before
+// `IAC IAC` so discarded escaped bytes are dropped rather than buffered.
+static input_step read_input_byte(input_scan& scan)
+{
+    if (scan.subnegotiation_length >= MAX_PROTOCOL_BUFFER) {
+        abandon_full_subnegotiation(scan);
+    }
+
+    if (scan.command_length >= MAX_PROTOCOL_BUFFER) {
+        return abandon_full_read(scan);
+    }
+
+    const protocol_t* protocol = scan.protocol;
+    if (protocol->read_mode == input_mode::discarding) {
+        return read_discarded_byte(scan);
+    }
+
+    if (protocol->read_mode == input_mode::mxp_line_tag) {
+        return read_mxp_line_tag_byte(scan);
+    }
+
+    if (is_doubled_iac_at(scan)) {
+        return append_literal_iac(scan);
+    }
+
+    if (protocol->read_mode == input_mode::subnegotiation) {
+        return read_subnegotiation_byte(scan);
+    }
+
+    if (protocol->mxp_enabled && is_escape_in_last_three_bytes(scan)) {
+        return read_escape_near_end(scan);
+    }
+
+    if (protocol->mxp_enabled && is_mxp_line_tag_at(scan.data, scan.position, scan.size)) {
+        return start_mxp_line_tag(scan);
+    }
+
+    if (scan.data[scan.position] == TELNET_IAC) {
+        return read_telnet_command(scan);
+    }
+
+    return append_typed_byte(scan);
+}
+
+// NUL-terminates both buffers, persists any open subnegotiation length, and appends the parsed
+// plain text to `out_text`.
 static void finish_input_scan(const input_scan& scan, char* out_text)
 {
     assert(out_text != nullptr);
     scan.subnegotiation[scan.subnegotiation_length] = '\0';
     scan.command_text[scan.command_length] = '\0';
-    if (scan.protocol->in_subnegotiation) {
+    if (scan.protocol->read_mode == input_mode::subnegotiation) {
         scan.protocol->subnegotiation_input_length = scan.subnegotiation_length;
     } else {
         scan.protocol->subnegotiation_input_length = 0;
@@ -1037,7 +1252,7 @@ void ProtocolInput(const descriptor_t* descriptor, std::string_view input, char*
         return;
     }
     if (input.size() > static_cast<std::size_t>(MAX_PROTOCOL_BUFFER)) {
-        report_bug("ProtocolInput: Too much incoming data to store in the buffer.");
+        report_input_overflow_once(descriptor, input_overflow::whole_read);
         return;
     }
 
@@ -1048,12 +1263,11 @@ void ProtocolInput(const descriptor_t* descriptor, std::string_view input, char*
     scan.size = static_cast<int>(input.size());
     scan.command_text = command_text;
     scan.subnegotiation = protocol->subnegotiation_input.data();
-    if (protocol->in_subnegotiation) {
+    if (protocol->read_mode == input_mode::subnegotiation) {
         scan.subnegotiation_length = protocol->subnegotiation_input_length;
     }
 
-    // The held bytes go before this read's. The read was refused above if it was over
-    // MAX_PROTOCOL_BUFFER, so both fit.
+    // `input.size() <= MAX_PROTOCOL_BUFFER` above guarantees both fit in `combined`.
     char combined[MAX_PROTOCOL_BUFFER + PENDING_INPUT_CAPACITY];
     if (protocol->pending_input_length > 0) {
         std::memcpy(combined, protocol->pending_input.data(), protocol->pending_input_length);
@@ -1076,33 +1290,34 @@ void ProtocolInput(const descriptor_t* descriptor, std::string_view input, char*
     finish_input_scan(scan, out_text);
 }
 
-// The text a \t\t code writes.
+// Returns true if MXP may be sent: the client agreed to MXP and MSDP's MXP is on. Input reads
+// <VERSION> replies on `mxp_enabled` alone, on purpose, so a client that turned MXP output off
+// over MSDP is still understood.
+static bool sends_mxp(const protocol_t* protocol)
+{
+    assert(protocol != nullptr);
+    return protocol->mxp_enabled && protocol->variables.number(eMSDP_MXP) != 0;
+}
+
+// Output expansions for `\t` formatting codes.
 constexpr std::string_view TAB_TEXT = "\t";
-
-// An MSP sound trigger, which a \t! code writes.
 constexpr std::string_view MSP_TRIGGER = "!!";
-
-// What follows "!!" in an MSP sound trigger.
 constexpr std::string_view MSP_SOUND_PREFIX = "SOUND(";
-
-// The MXP framing written for a \t< tag's start and for the '>' that ends it.
 constexpr std::string_view MXP_TAG_START = "\033[1z<";
 constexpr std::string_view MXP_TAG_END = ">\033[7z";
-
-// The MXP send link that a \t( code starts and a \t) code ends.
 constexpr std::string_view LINK_START = "\033[1z<send>\033[7z";
 constexpr std::string_view LINK_END = "\033[1z</send>\033[7z";
 
-// The most characters a \t[...] code's text may hold, such as a Unicode fallback.
+// Max payload length stored from a `\t[...]` code (e.g., a Unicode fallback string).
 constexpr int MAX_BRACKET_TEXT_LENGTH = 7;
 
 static_assert(RGB_COLOUR_CODE_LENGTH <= MAX_BRACKET_TEXT_LENGTH,
     "An RGB colour code does not fit a \\t[...] code's text.");
 
-// The RGB code each \t<letter> colour code stands for.
+// Maps a single-letter `\t<letter>` shorthand to its 4-character ColourRGB() code.
 struct colour_letter {
-    char letter; // The letter after the tab.
-    std::string_view rgb_code; // Its ColourRGB code, such as "F200".
+    char letter; // Shorthand letter following `\t`.
+    std::string_view rgb_code; // Equivalent ColourRGB() code (e.g. "F200").
 };
 
 static_assert(sizeof(colour_letter)
@@ -1141,19 +1356,19 @@ constexpr colour_letter COLOUR_LETTERS[] = {
     { 'V', "F205" },
 };
 
-// One apply_output_codes call's place in the text and the result it is writing.
+// Working state for a single ProtocolOutput() expansion pass.
 struct output_scan {
-    const descriptor_t* descriptor; // The connection the text is written for.
-    protocol_t* protocol; // The descriptor's protocol state, never null.
-    const char* text; // The text whose codes are applied.
-    std::size_t text_size; // The characters of text that are read.
-    std::size_t position; // The character being read.
-    char* result; // apply_output_codes's result buffer, MAX_OUTPUT_BUFFER + 1 chars.
-    int result_length; // The chars in result.
-    bool in_mxp_tag; // Whether a \t< tag was sent, so the next '>' ends it.
-    bool reached_end; // Whether a code read to the text's end or NUL, which ends the text.
+    const descriptor_t* descriptor; // Target connection.
+    protocol_t* protocol; // Non-null protocol state for `descriptor`.
+    const char* text; // Input text being expanded.
+    std::size_t text_size; // Length of `text`.
+    std::size_t position; // Current read index in `text`.
+    char* result; // Output buffer (MAX_OUTPUT_BUFFER + 1 bytes).
+    int result_length; // Bytes written to `result` so far.
+    bool in_mxp_tag; // True after emitting MXP_TAG_START until the matching `>`.
+    bool reached_end; // True once a code hits end-of-input or NUL, halting the loop.
 
-    // text's character at text_position, or a NUL past text_size.
+    // Returns `text[text_position]`, or `'\0'` if past `text_size`.
     char at(std::size_t text_position) const
     {
         if (text_position < text_size) {
@@ -1162,13 +1377,13 @@ struct output_scan {
         return '\0';
     }
 
-    // The character at the position.
+    // Returns the character at `position`, or `'\0'` at end-of-input.
     char current() const
     {
         return at(position);
     }
 
-    // The character at the position, moving the position past it.
+    // Returns the current character and advances `position` by 1.
     char take()
     {
         const char character = current();
@@ -1176,8 +1391,8 @@ struct output_scan {
         return character;
     }
 
-    // Up to count characters from the position, fewer where text_size ends them, moving the
-    // position count characters on. The characters must already have been read with at().
+    // Returns up to `count` characters starting at `position` (clamped to `text_size`) and
+    // advances `position` by `count`. Callers must verify bounds via `at()` beforehand.
     std::string_view take_many(std::size_t count)
     {
         std::string_view taken;
@@ -1198,16 +1413,16 @@ static_assert(sizeof(output_scan)
             alignof(output_scan)),
     "output_scan has padding between its fields.");
 
-// What to do with a \t[...] code's characters past the buffer it is read into.
+// Policy for `\t[...]` characters that exceed the caller's destination buffer.
 enum class bracket_overflow {
-    skip, // Read on to the ']' without storing them.
-    stop, // Stop reading on the first of them.
+    skip, // Keep scanning until `]` without storing excess characters.
+    stop, // Stop scanning immediately on the first character that does not fit.
 };
 
-// What reading a \t[...] code's text found.
+// Result of reading the body of a `\t[...]` code.
 struct bracket_text {
-    bool closed; // Whether the read reached the ']'.
-    bool fits; // Whether every character read was stored.
+    bool closed; // True if a closing `]` was found.
+    bool fits; // True if the entire body fit within the requested capacity.
 };
 
 static_assert(sizeof(bracket_text)
@@ -1215,7 +1430,7 @@ static_assert(sizeof(bracket_text)
             alignof(bracket_text)),
     "bracket_text has padding between its fields.");
 
-// Adds text to the result, cut off once the result holds MAX_OUTPUT_BUFFER chars.
+// Appends `text` to `scan.result`, stopping if `result_length` reaches MAX_OUTPUT_BUFFER.
 static void append_output(output_scan& scan, std::string_view text)
 {
     for (std::size_t copy_index = 0;
@@ -1224,8 +1439,7 @@ static void append_output(output_scan& scan, std::string_view text)
     }
 }
 
-// Formats a malformed code's message into a 256-character buffer, as std::snprintf does, and
-// logs it.
+// Formats a malformed-code error (up to 255 chars) and writes it to the server log.
 static void report_code_bug(const char* format, ...)
 {
     assert(format != nullptr);
@@ -1241,14 +1455,13 @@ static void report_code_bug(const char* format, ...)
 static_assert(RGB_COLOUR_CODE_LENGTH > 1 && MAX_BRACKET_TEXT_LENGTH > 0,
     "read_bracket_text's capacities must be positive.");
 
-// Reads a \t[...] code's text from the scan's position into out_text, storing at most capacity
-// chars; the caller NUL-fills out_text past them. The read ends on the ']', at the end of the
-// text, or, for bracket_overflow::stop, on the first character that does not fit.
+// Reads a `\t[...]` payload up to `]` (or end-of-input, or overflow when `overflow == stop`),
+// copying at most `capacity` bytes into caller-zeroed `out_text`.
 static bracket_text read_bracket_text(
     output_scan& scan, char* out_text, std::size_t capacity, bracket_overflow overflow)
 {
     assert(out_text != nullptr);
-    // stop looks no further than one character past what fits.
+    // In `stop` mode, look at most one character past `capacity` to detect overflow.
     std::size_t length_limit = std::string_view::npos;
     if (overflow == bracket_overflow::stop) {
         length_limit = capacity + 1;
@@ -1270,7 +1483,7 @@ static bracket_text read_bracket_text(
     }
     read.fits = text_length <= capacity;
 
-    // skip moves past the whole text, stop only past what is stored.
+    // `skip` consumes the full text up to `]`; `stop` consumes only what was stored.
     std::size_t taken_length = text_length;
     if (overflow == bracket_overflow::stop) {
         taken_length = std::min(text_length, capacity);
@@ -1280,9 +1493,7 @@ static bracket_text read_bracket_text(
     return read;
 }
 
-// Appends the character a \t[U<code point>/<fallback>] code names, the scan on its 'U' or 'u':
-// the code point's UTF-8 for a client with UTF-8 on, else the fallback. An unclosed code ends the
-// text.
+// Expands `\t[U<code>/<fallback>]` (starting on `U`/`u`): emits UTF-8 if enabled, else fallback.
 static void append_unicode_code(output_scan& scan)
 {
     char fallback_text[MAX_BRACKET_TEXT_LENGTH + 1] = { '\0' };
@@ -1312,12 +1523,10 @@ static void append_unicode_code(output_scan& scan)
         append_output(scan, fallback_text);
     }
 
-    // An unclosed code ends the text.
     scan.reached_end = !read.closed;
 }
 
-// Appends the colour a \t[F<rgb>] or \t[B<rgb>] code names, the scan on its layer letter. A
-// malformed code is logged and writes nothing, and one cut off by the end of the text ends it.
+// Expands `\t[F<rgb>]` or `\t[B<rgb>]` (starting on `F`/`B`), logging malformed codes.
 static void append_rgb_code(output_scan& scan)
 {
     char code_text[MAX_BRACKET_TEXT_LENGTH + 1] = { '\0' };
@@ -1334,7 +1543,7 @@ static void append_rgb_code(output_scan& scan)
     if (!read.closed || !read.fits) {
         report_code_bug("BUG: RGB %sground colour '%s' wasn't terminated with ']'.",
             layer_name, &code_text[1]);
-        // An unclosed code that fits was cut off by the end of the text.
+        // Only halt the scan if we hit end-of-input (unclosed and within capacity).
         scan.reached_end = read.fits;
     } else if (!is_valid_colour(code_text)) {
         report_code_bug("BUG: RGB %sground colour '%s' invalid (each digit must be "
@@ -1346,8 +1555,8 @@ static void append_rgb_code(output_scan& scan)
     }
 }
 
-// Applies a \t[X<version>] code, the scan on its 'X': MXP codes are blocked until the next \t) or
-// \t< unless the client's MXP version is at least version. An unclosed code ends the text.
+// Handles `\t[X<version>]` (starting on `X`): sets `mxp_blocked` unless the client's MXP version
+// compares >= `<version>` as strings (cleared by append_mxp_code()).
 static void apply_required_mxp_version(output_scan& scan)
 {
     char version_text[MAX_BRACKET_TEXT_LENGTH + 1] = { '\0' };
@@ -1361,20 +1570,16 @@ static void apply_required_mxp_version(output_scan& scan)
     } else if (!read.fits) {
         report_code_bug("BUG: Required MXP version '%s' too long.  Missing ']'?", version_text);
     } else {
-        // Versions compare as strings.
         const bool mxp_version_unknown = scan.protocol->mxp_version == "Unknown";
         const bool mxp_version_too_low
             = mxp_version_unknown || scan.protocol->mxp_version.compare(version_text) < 0;
         scan.protocol->mxp_blocked = mxp_version_too_low;
     }
 
-    // An unclosed code ends the text.
     scan.reached_end = !read.closed;
 }
 
-// Applies the \t[...] code whose '[' is at the scan's position, by the letter after it. The scan
-// ends on the code's last character read; an unknown letter writes nothing, and a '[' at the end
-// of the text ends it.
+// Dispatches a `\t[...]` bracket code (starting on `[`) by its type letter (`U`/`F`/`B`/`X`).
 static void append_bracket_code(output_scan& scan)
 {
     ++scan.position;
@@ -1390,13 +1595,11 @@ static void append_bracket_code(output_scan& scan)
     }
 }
 
-// Applies the MXP code \t(, \t) or \t<, the scan on code. Each sends its MXP only while MXP is on
-// and no \t[X] code blocks it; a \t< tag that is not sent is skipped up to its '>', and one
-// without a '>' ends the text. \t) and \t< end a \t[X] code's block.
+// Handles MXP `\t(`, `\t)`, and `\t<` codes. Emits MXP only when enabled and not blocked by
+// `\t[X...]`; strips blocked/disabled `\t<...>` tags up to `>`. `\t)` and `\t<` clear the block.
 static void append_mxp_code(output_scan& scan, char code)
 {
-    const bool mxp_allowed
-        = !scan.protocol->mxp_blocked && scan.protocol->variables.number(eMSDP_MXP) != 0;
+    const bool mxp_allowed = !scan.protocol->mxp_blocked && sends_mxp(scan.protocol);
     if (code == '(') {
         if (mxp_allowed) {
             append_output(scan, LINK_START);
@@ -1420,8 +1623,7 @@ static void append_mxp_code(output_scan& scan, char code)
     scan.protocol->mxp_blocked = false;
 }
 
-// Appends the colour a \t<letter> colour code stands for; a letter that names no colour writes
-// nothing.
+// Expands a single-letter `\t<letter>` colour code; unrecognized letters produce no output.
 static void append_colour_code(output_scan& scan, char letter)
 {
     for (const colour_letter& colour : COLOUR_LETTERS) {
@@ -1433,8 +1635,7 @@ static void append_colour_code(output_scan& scan, char letter)
     }
 }
 
-// Applies the code whose character after the tab is at the scan's position. An unknown character
-// writes nothing, so both it and the tab are dropped; a tab at the end of the text ends it.
+// Dispatches the formatting code character immediately following `\t`; unknown codes are dropped.
 static void append_output_code(output_scan& scan)
 {
     const char code = scan.current();
@@ -1465,8 +1666,8 @@ static void append_output_code(output_scan& scan)
     }
 }
 
-// Whether the scan's position holds the second '!' of an MSP sound trigger, "!!SOUND(" in any
-// case, written in the text itself rather than by a \t! code.
+// Returns true if `scan.position` is the second `!` of a literal "!!SOUND(" (case-insensitive)
+// in plain text, so it can be defanged to "!?SOUND(".
 static bool is_old_msp_trigger_at(const output_scan& scan)
 {
     if (scan.position == 0 || scan.at(scan.position - 1) != '!' || scan.current() != '!') {
@@ -1481,8 +1682,7 @@ static bool is_old_msp_trigger_at(const output_scan& scan)
     return true;
 }
 
-// Ends the result with a NUL and returns it. A result that filled the buffer is logged and comes
-// back empty.
+// NUL-terminates `scan.result` and returns it; logs and returns "" if it hit MAX_OUTPUT_BUFFER.
 static std::string_view finish_output(output_scan& scan)
 {
     if (scan.result_length >= MAX_OUTPUT_BUFFER) {
@@ -1494,7 +1694,7 @@ static std::string_view finish_output(output_scan& scan)
     return std::string_view(scan.result, static_cast<std::size_t>(scan.result_length));
 }
 
-// ProtocolOutput's work for a protocol that is not null.
+// Implements ProtocolOutput() for a non-null `protocol`.
 static std::string_view apply_output_codes(
     const descriptor_t* descriptor, protocol_t* protocol, std::string_view text)
 {
@@ -1508,12 +1708,10 @@ static std::string_view apply_output_codes(
     scan.text_size = text.size();
     scan.result = result;
 
-    // A client with MSP or SOUND on would play a literal "!!SOUND(" in the text, so its second
-    // '!' becomes '?'.
     const bool strips_msp_triggers
         = protocol->msp_enabled || protocol->variables.number(eMSDP_SOUND) != 0;
 
-    // The stop flag is tested first, so the character after a stop is never read.
+    // Check `reached_end` before `current()` so a truncated code stops without reading further.
     for (; scan.result_length < MAX_OUTPUT_BUFFER && !scan.reached_end && scan.current() != '\0';
         ++scan.position) {
         if (scan.current() == '\t') {
@@ -1541,9 +1739,9 @@ std::string_view ProtocolOutput(const descriptor_t* descriptor, std::string_view
     return apply_output_codes(descriptor, protocol, text);
 }
 
-// Only TTYPE is offered here, because some clients, such as GMud, print negotiation instead of
-// answering it. TTYPE's option byte is not printable; the other options, some of whose bytes are,
-// are offered only once the client answers.
+// Offer TTYPE first: some broken clients (e.g. GMud) print raw telnet bytes instead of negotiating.
+// TTYPE's option byte (24) is non-printable; the remaining options (some printable) are offered
+// only after the client replies to TTYPE.
 void ProtocolNegotiate(const descriptor_t* descriptor)
 {
     confirm_negotiation(descriptor, eNEGOTIATED_TTYPE, true, true);
@@ -1753,6 +1951,7 @@ void MSDPNoteGameEntry(const descriptor_t* descriptor)
     protocol_t* protocol = protocol_of(descriptor);
     if (protocol != nullptr) {
         protocol->in_game_updates = 0;
+        protocol->reply_wait = mxp_reply_wait::none;
     }
 }
 
@@ -1820,7 +2019,6 @@ void MSDPSendPair(const descriptor_t* descriptor, std::string_view name, std::st
 
     const std::size_t value_length = msdp_sanitized_length(value);
 
-    // The limit as std::size_t, so the length checks need no sign conversion.
     constexpr std::size_t buffer_limit = MAX_VARIABLE_LENGTH;
     const std::size_t name_length = name.size();
     const std::size_t required_length = name_length + value_length + MSDP_FRAMING_LENGTH;
@@ -1831,7 +2029,6 @@ void MSDPSendPair(const descriptor_t* descriptor, std::string_view name, std::st
                 "MSDPSendPair: %.*s %zu bytes (exceeds MAX_VARIABLE_LENGTH of %d).",
                 printf_precision(name), name.data(), required_length, MAX_VARIABLE_LENGTH);
         } else {
-            // The name alone is too long.
             std::snprintf(msdp_text, sizeof(msdp_text),
                 "MSDPSendPair: Variable name has a length of %zu bytes (too long with "
                 "its framing for MAX_VARIABLE_LENGTH of %d).",
@@ -1856,7 +2053,7 @@ void MSDPSendPair(const descriptor_t* descriptor, std::string_view name, std::st
         std::snprintf(value_end, room_left, "%c%c", IAC, SE);
     }
 
-    // Empty when the client has neither MSDP nor ATCP, or the message was too long.
+    // Remains empty if the client supports neither MSDP nor ATCP, or if the message was too long.
     if (msdp_text[0] != '\0') {
         send_to_client(descriptor, msdp_text);
     }
@@ -1953,15 +2150,14 @@ bool MSDPIsValidVariable(variable_t variable)
     return variable > eMSDP_NONE && variable < eMSDP_MAX;
 }
 
-// Whether byte may appear in an MSDP value: every byte but NUL, the six MSDP marker bytes and IAC.
+// Returns true if `byte` is permitted in an MSDP value (see MSDPSanitizeValue()).
 static constexpr bool is_allowed_in_msdp_value(unsigned char byte)
 {
     const bool is_marker = byte >= MSDP_VAR && byte <= MSDP_ARRAY_CLOSE;
     return byte != '\0' && !is_marker && byte != IAC;
 }
 
-// The length of value's first run of bytes allowed in an MSDP value: the position of its first
-// forbidden byte, or its size when it has none.
+// Returns the length of the leading run of MSDP-safe bytes in `value`.
 static std::size_t allowed_run_length(std::string_view value)
 {
     const std::string_view::const_iterator forbidden
@@ -1971,8 +2167,8 @@ static std::size_t allowed_run_length(std::string_view value)
     return static_cast<std::size_t>(forbidden - value.begin());
 }
 
-// Removes remaining's first run of allowed bytes and the forbidden byte after it, if any, and
-// returns the run.
+// Consumes and returns the leading run of MSDP-safe bytes from `remaining`, also dropping the
+// forbidden byte immediately following it (if any).
 static std::string_view take_allowed_run(std::string_view& remaining)
 {
     const std::size_t run_length = allowed_run_length(remaining);
@@ -1981,7 +2177,7 @@ static std::string_view take_allowed_run(std::string_view& remaining)
     return run;
 }
 
-// The length of the MSDPSanitizeValue text for value.
+// Returns the byte length `value` will have after MSDP sanitization.
 static std::size_t msdp_sanitized_length(std::string_view value)
 {
     std::size_t length = 0;
@@ -1991,9 +2187,8 @@ static std::size_t msdp_sanitized_length(std::string_view value)
     return length;
 }
 
-// Writes the MSDPSanitizeValue text for value to out_text, which is never null and has room for
-// msdp_sanitized_length(value) characters, and returns the end of what it wrote. Writes no
-// terminating NUL.
+// Writes the sanitized form of `value` to non-null `out_text` (no trailing NUL) and returns the
+// end pointer. Caller must provide at least `msdp_sanitized_length(value)` bytes.
 static char* msdp_write_sanitized(std::string_view value, char* out_text)
 {
     assert(out_text != nullptr);
@@ -2004,12 +2199,12 @@ static char* msdp_write_sanitized(std::string_view value, char* out_text)
     return out_text;
 }
 
-// Whether stored is exactly the MSDPSanitizeValue text for value, compared without building it.
+// Returns true if `stored` equals the sanitized form of `value`, without allocating a temporary.
 static bool equals_sanitized(std::string_view stored, std::string_view value)
 {
     while (!value.empty()) {
         const std::string_view run = take_allowed_run(value);
-        // A stored text shorter than the run gives a shorter substring, which mismatches.
+        // If `stored` is shorter than `run`, substr() returns a shorter view and mismatches.
         if (stored.substr(0, run.size()) != run) {
             return false;
         }
@@ -2018,10 +2213,10 @@ static bool equals_sanitized(std::string_view stored, std::string_view value)
     return stored.empty();
 }
 
-// The bytes msdp_set_wrapped puts around a payload: its open and close markers.
+// Two framing bytes added around a table or array payload: open marker + close marker.
 constexpr std::size_t MSDP_WRAPPER_LENGTH = 2;
 
-// Whether stored is exactly open_marker, then payload, then close_marker.
+// Returns true if `stored` equals `[open_marker] + payload + [close_marker]`.
 static bool equals_wrapped(
     std::string_view stored, char open_marker, std::string_view payload, char close_marker)
 {
@@ -2032,10 +2227,8 @@ static bool equals_wrapped(
         && stored.back() == close_marker;
 }
 
-// Stores open_marker, payload and close_marker as the string variable's value and marks it dirty,
-// unless that is its value already. Returns whether the value changed. The value is written into
-// the stored string, which allocates only when it outgrows its capacity. payload must not point
-// into the stored string.
+// Stores `[open_marker] + payload + [close_marker]` into `variable` and marks it dirty if changed.
+// Returns true if updated. Reuses existing string capacity (`payload` must not alias it).
 static bool msdp_set_wrapped(msdp_variables_t& variables, variable_t variable, char open_marker,
     std::string_view payload, char close_marker)
 {
@@ -2137,7 +2330,7 @@ void MSDPSetTable(const descriptor_t* descriptor, variable_t variable, std::stri
         return;
     }
     if (value.empty()) {
-        // An empty value is stored empty, without the markers.
+        // Store empty tables unwrapped so clients see an empty string rather than empty markers.
         MSDPSetString(descriptor, variable, value);
     } else {
         msdp_set_wrapped(protocol->variables, variable, static_cast<char>(MSDP_TABLE_OPEN), value,
@@ -2193,34 +2386,18 @@ void MXPSendTag(const descriptor_t* descriptor, std::string_view tag)
         return;
     }
 
-    protocol_t* protocol = protocol_of(descriptor);
-    if (protocol != nullptr) {
-        if (protocol->variables.number(eMSDP_MXP) != 0) {
-            char tag_text[MXP_BUFFER_SIZE];
-            std::snprintf(tag_text, sizeof(tag_text), "\033[1z%.*s\033[7z\r\n",
-                printf_precision(tag), tag.data());
-            send_to_client(descriptor, tag_text);
-        } else if (protocol->renegotiate) {
-            // A client that connects automatically, such as MUSHclient, can miss the first
-            // offers, so make them again now that the character has connected, except TTYPE.
-            for (int option_index = eNEGOTIATED_TTYPE + 1; option_index < eNEGOTIATED_MAX;
-                ++option_index) {
-                protocol->option_states[option_index] = false;
-                confirm_negotiation(
-                    descriptor, static_cast<negotiated_t>(option_index), true, true);
-            }
-
-            protocol->renegotiate = false;
-            protocol->needs_mxp_version = true;
-            negotiate(descriptor);
-        }
+    const protocol_t* protocol = protocol_of(descriptor);
+    if (protocol != nullptr && sends_mxp(protocol)) {
+        char tag_text[MXP_BUFFER_SIZE];
+        std::snprintf(tag_text, sizeof(tag_text), "\033[1z%.*s\033[7z\r\n",
+            printf_precision(tag), tag.data());
+        send_to_client(descriptor, tag_text);
     }
 }
 
 std::string_view ColourRGB(const descriptor_t* descriptor, const char* rgb_code)
 {
     if (rgb_code == nullptr) {
-        // An empty code is invalid, as a null one is.
         return ColourRGB(descriptor, std::string_view());
     }
     return ColourRGB(descriptor, std::string_view(rgb_code));
@@ -2260,7 +2437,7 @@ std::string_view UnicodeGet(int code_point)
     UnicodeAdd(&cursor, code_point);
     *cursor = '\0';
 
-    // Up to the first NUL, so a code point whose encoding is a NUL byte gives an empty view.
+    // Constructing from C-string stops at the first NUL, returning "" for NUL/out-of-range inputs.
     return std::string_view(utf8_text);
 }
 
@@ -2285,8 +2462,8 @@ void UnicodeAdd(char** out_cursor, int code_point)
     }
 }
 
-// Once the client has answered TTYPE, asks for its terminal type if it agreed to TTYPE, and
-// offers the other options.
+// Offers the remaining telnet options after the client responds to TTYPE, and requests the
+// client's terminal type if TTYPE was accepted.
 static void negotiate(const descriptor_t* descriptor)
 {
     assert(descriptor != nullptr);
@@ -2313,21 +2490,21 @@ static void negotiate(const descriptor_t* descriptor)
     }
 }
 
-// Which side of the connection performs a telnet option.
+// Which endpoint performs a telnet option.
 enum class option_side {
-    server, // The client answers DO or DONT: ECHO, MSDP, MSSP, MCCP, MSP, EOR, SGA.
-    client, // The client answers WILL or WONT: TTYPE, NAWS, CHARSET, ATCP.
+    server, // Server-side option (client replies DO/DONT).
+    client, // Client-side option (client replies WILL/WONT).
 };
 
-// What the client's command means for an option performed by one side.
+// Interpreted meaning of a client's telnet negotiation command for a given `option_side`.
 enum class option_answer {
-    accept, // DO for a server option, WILL for a client option.
-    decline, // DONT for a server option, WONT for a client option.
-    refuse, // WILL for a server option or DO for a client option: an offer from the wrong side.
-    none, // WONT for a server option, DONT for a client option, or another command.
+    accept, // Client accepted (DO for server option; WILL for client option).
+    decline, // Client declined (DONT for server option; WONT for client option).
+    refuse, // Client offered from the wrong side (WILL for server option; DO for client option).
+    none, // No action needed (WONT for server option, DONT for client option, or other).
 };
 
-// What command means for an option performed by side.
+// Classifies a client's telnet `command` (`DO`/`DONT`/`WILL`/`WONT`) for an option owned by `side`.
 static option_answer answer_of(char command, option_side side)
 {
     char accept_command = TELNET_WILL;
@@ -2353,10 +2530,9 @@ static option_answer answer_of(char command, option_side side)
     return option_answer::none;
 }
 
-// Answers command for an option performed by side, whose state is negotiated and whose flag is
-// enabled, and returns what command meant. Confirms an accept, confirms a decline and clears
-// enabled, and refuses an offer from the wrong side with DONT or WONT. Setting enabled on an
-// accept is left to the caller.
+// Handles a client's telnet negotiation `command` for `option`: confirms accepts, confirms
+// declines and clears `enabled`, and refuses wrong-side offers with DONT/WONT.
+// Callers set `enabled = true` on accept (so option-specific handlers can detect first activation).
 static option_answer answer_option(const descriptor_t* descriptor, char command, char option,
     option_side side, negotiated_t negotiated, bool& enabled)
 {
@@ -2382,7 +2558,7 @@ static option_answer answer_option(const descriptor_t* descriptor, char command,
     return answer;
 }
 
-// answer_option for an option that needs nothing more: an accept sets enabled.
+// Wrapper around answer_option() for options that only need `enabled = true` on accept.
 static option_answer answer_plain_option(const descriptor_t* descriptor, char command, char option,
     option_side side, negotiated_t negotiated, bool& enabled)
 {
@@ -2394,8 +2570,7 @@ static option_answer answer_plain_option(const descriptor_t* descriptor, char co
     return answer;
 }
 
-// Offers the other options the first time the client answers TTYPE, and marks the connection
-// for renegotiation, which a NAWS answer cancels.
+// Triggers the second-stage option offers once, on the client's first TTYPE reply.
 static void start_negotiation_once(const descriptor_t* descriptor)
 {
     assert(descriptor != nullptr);
@@ -2404,11 +2579,10 @@ static void start_negotiation_once(const descriptor_t* descriptor)
     if (!protocol->negotiated) {
         protocol->negotiated = true;
         negotiate(descriptor);
-        protocol->renegotiate = true;
     }
 }
 
-// Answers command for TTYPE, which the client performs.
+// Handles client negotiation for TTYPE (client-side option).
 static void answer_ttype(const descriptor_t* descriptor, char command, char option)
 {
     assert(descriptor != nullptr);
@@ -2420,28 +2594,21 @@ static void answer_ttype(const descriptor_t* descriptor, char command, char opti
         protocol->ttype_enabled = true;
         start_negotiation_once(descriptor);
     } else if (answer == option_answer::decline) {
-        // A WONT still shows the client answers negotiation, so offer the other options;
-        // negotiate does not ask for the terminal type.
+        // WONT still proves the client speaks telnet, so proceed with the remaining option offers.
         start_negotiation_once(descriptor);
     }
 }
 
-// Answers command for NAWS, which the client performs.
+// Handles client negotiation for NAWS (client-side option).
 static void answer_naws(const descriptor_t* descriptor, char command, char option)
 {
     assert(descriptor != nullptr);
     assert(descriptor->pProtocol != nullptr);
-    protocol_t* protocol = descriptor->pProtocol;
-    const option_answer answer = answer_plain_option(descriptor, command, option,
-        option_side::client, eNEGOTIATED_NAWS, protocol->naws_enabled);
-    if (answer == option_answer::accept || answer == option_answer::decline) {
-        // The client answers negotiation, so it needs no renegotiation.
-        protocol->renegotiate = false;
-    }
+    answer_plain_option(descriptor, command, option, option_side::client, eNEGOTIATED_NAWS,
+        descriptor->pProtocol->naws_enabled);
 }
 
-// Answers command for CHARSET, which the client performs, offering ISO-8859-1 on the first
-// accept.
+// Handles client negotiation for CHARSET (client-side option), offering ISO-8859-1 on first accept.
 static void answer_charset(const descriptor_t* descriptor, char command, char option)
 {
     assert(descriptor != nullptr);
@@ -2450,8 +2617,7 @@ static void answer_charset(const descriptor_t* descriptor, char command, char op
     const option_answer answer = answer_option(descriptor, command, option, option_side::client,
         eNEGOTIATED_CHARSET, protocol->charset_enabled);
     if (answer == option_answer::accept && !protocol->charset_enabled) {
-        // Offer ISO-8859-1, because every byte the server sends is latin-1; it never encodes
-        // UTF-8.
+        // Server text is always ISO-8859-1 (latin-1), never UTF-8, so only offer ISO-8859-1.
         static constexpr char charset_latin1[] = { TELNET_IAC, TELNET_SB, TELOPT_CHARSET, 1, ' ',
             'I', 'S', 'O', '-', '8', '8', '5', '9', '-', '1', TELNET_IAC, TELNET_SE, '\0' };
         send_to_client(descriptor, charset_latin1);
@@ -2518,8 +2684,7 @@ static void answer_atcp(const descriptor_t* descriptor, char command, char optio
     }
 }
 
-// Turns MXP on: tells the client, locks secure mode and asks for the client's MXP version when
-// renegotiation wants it.
+// Turns MXP on: tells the client, locks secure mode, and asks for the client's <VERSION>.
 static void start_mxp(const descriptor_t* descriptor)
 {
     assert(descriptor != nullptr);
@@ -2533,15 +2698,28 @@ static void start_mxp(const descriptor_t* descriptor)
     send_to_client(descriptor, "\033[7z");
     protocol->mxp_enabled = true;
     protocol->variables.set_number(eMSDP_MXP, 1);
+    // Sent after eMSDP_MXP is set, since MXPSendTag sends nothing while it is off.
+    MXPSendTag(descriptor, "<VERSION>");
+    // Armed on every agreement, in the game too: Mudlet's leading "\n" would otherwise be a blank
+    // line, which interrupts a spell being cast.
+    protocol->reply_wait = mxp_reply_wait::awaiting_reply;
     flush_detected_variables(descriptor);
+}
 
-    if (protocol->needs_mxp_version) {
-        MXPSendTag(descriptor, "<VERSION>");
+// Turns MXP off after the client refuses it, so no MXP is sent, no <VERSION> reply is awaited and
+// no partial reply is kept.
+static void stop_mxp(protocol_t* protocol)
+{
+    assert(protocol != nullptr);
+    protocol->mxp_enabled = false;
+    protocol->reply_wait = mxp_reply_wait::none;
+    if (protocol->read_mode == input_mode::mxp_line_tag) {
+        abandon_mxp_line_tag(protocol);
     }
 }
 
-// Answers command for MXP, which either side may perform: WILL answers the server's DO MXP
-// (eNEGOTIATED_MXP) and DO its WILL MXP (eNEGOTIATED_MXP2). Nothing is refused.
+// Handles client negotiation for MXP. Because clients disagree on whether the server should
+// send DO MXP (eNEGOTIATED_MXP) or WILL MXP (eNEGOTIATED_MXP2), both directions are accepted.
 static void answer_mxp(const descriptor_t* descriptor, char command)
 {
     assert(descriptor != nullptr);
@@ -2562,20 +2740,18 @@ static void answer_mxp(const descriptor_t* descriptor, char command)
         confirm_negotiation(descriptor, eNEGOTIATED_MXP, false, protocol->mxp_enabled);
 
         if (!protocol->mxp_enabled) {
-            // The MXP standard does not say whether the server sends DO MXP or WILL MXP, and
-            // clients differ, so a WONT to DO MXP brings an offer of WILL MXP.
+            // Client refused DO MXP; fall back to offering WILL MXP.
             confirm_negotiation(descriptor, eNEGOTIATED_MXP2, true, true);
         } else {
-            // A WONT once MXP is on switches it off.
-            protocol->mxp_enabled = false;
+            stop_mxp(protocol);
         }
     } else if (command == TELNET_DONT) {
         confirm_negotiation(descriptor, eNEGOTIATED_MXP2, false, protocol->mxp_enabled);
-        protocol->mxp_enabled = false;
+        stop_mxp(protocol);
     }
 }
 
-// Refuses a WILL or DO for an option the server does not know; other commands need nothing.
+// Rejects a client's WILL/DO for an unsupported telnet option (WONT/DONT need no reply).
 static void refuse_unknown_option(const descriptor_t* descriptor, char command, char option)
 {
     if (command == TELNET_WILL) {
@@ -2585,9 +2761,8 @@ static void refuse_unknown_option(const descriptor_t* descriptor, char command, 
     }
 }
 
-// Answers the client's WILL, WONT, DO or DONT for option and records the result. A WILL or DO
-// that would have the wrong side perform an option, such as DO TTYPE, is refused, as is any WILL
-// or DO for an unknown option.
+// Dispatches a client telnet handshake (`WILL`/`WONT`/`DO`/`DONT` + `option`), refusing
+// wrong-side offers and unknown options.
 static void perform_handshake(const descriptor_t* descriptor, char command, char option)
 {
     assert(descriptor != nullptr);
@@ -2633,7 +2808,7 @@ static void perform_handshake(const descriptor_t* descriptor, char command, char
             protocol->eor_enabled);
         break;
     case static_cast<char>(TELOPT_SGA):
-        // A DO means the client wants no IAC GA after prompts.
+        // Client DO SGA disables IAC GA after prompts.
         answer_plain_option(descriptor, command, option, option_side::server, eNEGOTIATED_SGA,
             protocol->sga_enabled);
         break;
@@ -2643,12 +2818,11 @@ static void perform_handshake(const descriptor_t* descriptor, char command, char
     }
 }
 
-// The most characters of a client's TTYPE name the server keeps.
+// Max length kept from a client's TTYPE string.
 constexpr int MAX_CLIENT_NAME_LENGTH = 64;
 
-// Copies the printable ASCII name after a TTYPE subnegotiation's IS byte into out_name, cut to
-// MAX_CLIENT_NAME_LENGTH characters and NUL-terminated, and returns its length. Other bytes are
-// skipped.
+// Extracts printable ASCII characters after the TTYPE `IS` byte into NUL-terminated `out_name`
+// (capped at MAX_CLIENT_NAME_LENGTH) and returns the length written.
 static int read_ttype_name(const char* data, char (&out_name)[MAX_CLIENT_NAME_LENGTH + 1])
 {
     assert(data != nullptr);
@@ -2682,10 +2856,9 @@ static bool record_first_client_name(
     return std::strcmp(client_name, "ANSI") == 0;
 }
 
-// Asks for the next TTYPE until a name repeats: an RFC 1091 client repeats its last name to end
-// the list, and another may start the list again from the client name. For a name that does not
-// repeat, records it as the last TTYPE, records 256-colour support when the text after its first
-// '-' is "-256color", and sends the request unless stop_cyclic_ttype is set.
+// Cycles through the client's RFC 1091 TTYPE list until a name repeats (either the previous
+// TTYPE or the initial CLIENT_NAME). Enables 256 colours if the suffix from the first '-' is
+// "-256color" (case-insensitive), and sends another TTYPE SEND unless `stop_cyclic_ttype` is true.
 static void request_next_ttype(
     const descriptor_t* descriptor, const char* client_name, bool stop_cyclic_ttype)
 {
@@ -2706,13 +2879,13 @@ static void request_next_ttype(
         = { TELNET_IAC, TELNET_SB, TELOPT_TTYPE, SEND, TELNET_IAC, TELNET_SE, '\0' };
     const char* type_suffix = std::strstr(client_name, "-");
 
-    // Assigned into the stored string once there is one, reusing its buffer.
+    // Reuses the std::string buffer inside std::optional once already engaged.
     protocol->last_ttype = client_name;
 
     const bool names_xterm_256
         = type_suffix != nullptr && ascii::equals_ignoring_case(type_suffix, "-256color");
     if (names_xterm_256) {
-        // TinTin++, WinTin++ and BlowTorch show 256-colour support this way.
+        // TinTin++, WinTin++, and BlowTorch advertise 256 colours with a "-256color" suffix.
         enable_xterm_256(protocol);
     }
 
@@ -2765,7 +2938,7 @@ static bool split_client_version(protocol_t* protocol, char* client_name, std::s
     return true;
 }
 
-// Whether client_name is a client some of whose versions support XTerm 256 colours.
+// Returns true if `client_name` is a client that supports 256 colours in some versions.
 static bool sometimes_supports_xterm_256(const char* client_name)
 {
     assert(client_name != nullptr);
@@ -2778,8 +2951,8 @@ static bool sometimes_supports_xterm_256(const char* client_name)
     return false;
 }
 
-// Records the colour support a TTYPE's client_name shows, and for Mudlet and DecafMUD the name
-// and version it carries, which may cut client_name to the name.
+// Infers colour/UTF-8 support (and splits name/version for Mudlet and DecafMUD) from a TTYPE
+// string; may truncate `client_name` in place when splitting a version suffix.
 static void apply_client_name_capabilities(protocol_t* protocol, char* client_name)
 {
     assert(protocol != nullptr);
@@ -2792,13 +2965,11 @@ static void apply_client_name_capabilities(protocol_t* protocol, char* client_na
         constexpr std::size_t mtts_prefix_length = std::char_traits<char>::length(mtts_prefix);
         apply_mtts_capabilities(protocol, client_name, mtts_prefix_length);
     } else if (ascii::starts_with_ignoring_case(client_name, mudlet_name)) {
-        // Mudlet beta 15 and later support 256 colours, but every Mudlet before 1.1 reports
-        // version 1.0.
+        // Mudlet beta 15+ supports 256 colours, but pre-1.1 builds all report version "1.0".
         protocol->xterm_256_support = eSOMETIMES;
 
         constexpr std::size_t mudlet_name_length = std::char_traits<char>::length(mudlet_name);
         if (split_client_version(protocol, client_name, mudlet_name_length)) {
-            // Mudlet 1.1 and later support 256 colours.
             const std::string_view client_version
                 = protocol->variables.text(eMSDP_CLIENT_VERSION);
             const bool supports_xterm_256 = client_version.compare("1.1") >= 0;
@@ -2836,12 +3007,11 @@ static void answer_ttype_subnegotiation(const descriptor_t* descriptor, const ch
     flush_detected_variables(descriptor);
 }
 
-// The bytes a NAWS report carries: the width, then the height, each as two bytes.
+// Payload size of a NAWS report: 2-byte big-endian width followed by 2-byte big-endian height.
 constexpr int NAWS_REPORT_LENGTH = 4;
 
-// Records the window size a NAWS subnegotiation's size bytes of data carry: the width, then the
-// height, each as two bytes, high byte first. A report shorter than NAWS_REPORT_LENGTH leaves the
-// size as it was.
+// Parses a 4-byte big-endian NAWS window size into `protocol->screen_width`/`screen_height`.
+// Short payloads are ignored.
 static void read_window_size(protocol_t* protocol, const char* data, int size)
 {
     assert(protocol != nullptr);
@@ -2859,8 +3029,7 @@ static void read_window_size(protocol_t* protocol, const char* data, int size)
     protocol->screen_height += static_cast<unsigned char>(data[3]);
 }
 
-// Acts on one complete subnegotiation for option. data is its NUL-terminated payload, size bytes
-// long.
+// Dispatches a complete telnet subnegotiation (`option` + NUL-terminated `data` of length `size`).
 static void perform_subnegotiation(
     const descriptor_t* descriptor, char option, const char* data, int size)
 {
@@ -2882,8 +3051,7 @@ static void perform_subnegotiation(
         break;
 
     case static_cast<char>(TELOPT_CHARSET):
-        // ISO-8859-1 is the only charset offered, and the server sends latin-1 whatever the
-        // client answers, so the answer changes nothing.
+        // Server always sends ISO-8859-1 regardless of the client's CHARSET reply.
         break;
 
     case static_cast<char>(TELOPT_MSDP):
@@ -2894,9 +3062,10 @@ static void perform_subnegotiation(
         break;
 
     case static_cast<char>(TELOPT_ATCP):
-        // A client with MSDP on speaks MSDP only.
+        // MSDP takes precedence over ATCP when both are enabled.
         if (protocol->atcp_enabled && !protocol->msdp_enabled) {
-            parse_atcp(descriptor, data);
+            const std::string_view payload(data, static_cast<std::size_t>(size));
+            parse_atcp(descriptor, payload);
         }
         break;
 
@@ -2907,15 +3076,15 @@ static void perform_subnegotiation(
 
 static void send_negotiation_sequence(const descriptor_t* descriptor, char command, char option)
 {
-    // Sent with its length, since an option byte can be 0 (BINARY).
+    // Pass explicit length because an option code may be 0 (TELOPT_BINARY).
     const char sequence[] = { TELNET_IAC, command, option };
 
     send_to_client(descriptor, std::string_view(sequence, sizeof(sequence)));
 }
 
-// Records will_do as option's state and returns whether the state changed. When it changed and
-// send_reply is set, sends the offer or answer: DO or DONT for an option the client performs,
-// WILL or WONT for one the server performs. MCCP is never sent.
+// Updates `option_states[option]` to `will_do` and returns true if it changed.
+// When changed and `send_reply` is true, sends DO/DONT (client options) or WILL/WONT (server
+// options). MCCP is tracked only and never sent.
 static bool confirm_negotiation(
     const descriptor_t* descriptor, negotiated_t option, bool will_do, bool send_reply)
 {
@@ -2930,8 +3099,6 @@ static bool confirm_negotiation(
             changed = true;
 
             if (send_reply) {
-                // DO and DONT answer for an option the client performs; WILL and WONT for one
-                // the server performs.
                 char client_option_reply = TELNET_DONT;
                 char server_option_reply = TELNET_WONT;
                 if (will_do) {
@@ -2990,14 +3157,14 @@ static bool confirm_negotiation(
     return changed;
 }
 
-// Whether byte is an MSDP marker, MSDP_VAR to MSDP_ARRAY_CLOSE.
+// Returns true if `byte` is one of the 6 MSDP framing markers (MSDP_VAR..MSDP_ARRAY_CLOSE).
 static constexpr bool is_msdp_marker(char byte)
 {
     return byte >= MSDP_VAR && byte <= MSDP_ARRAY_CLOSE;
 }
 
-// The bytes of payload from in_out_position to the next MSDP marker or the payload's end, cut to
-// MAX_MSDP_SIZE. Moves in_out_position to that marker or end.
+// Scans from `in_out_position` to the next MSDP marker (or end of `payload`), advances
+// `in_out_position` to that stop point, and returns the slice truncated to MAX_MSDP_SIZE bytes.
 static std::string_view take_msdp_part(std::string_view payload, std::size_t& in_out_position)
 {
     const std::size_t part_position = in_out_position;
@@ -3012,8 +3179,8 @@ static std::string_view take_msdp_part(std::string_view payload, std::size_t& in
     return payload.substr(part_position, kept_length);
 }
 
-// The position just past the MSDP table that opens at position in payload, nested tables
-// included, or the payload's end when the table never closes.
+// Returns the index just past the MSDP table opening at `position` (handling nested tables),
+// or `payload.size()` if unclosed.
 static std::size_t skip_msdp_table(std::string_view payload, std::size_t position)
 {
     int table_depth = 0;
@@ -3079,7 +3246,7 @@ static void parse_msdp(const descriptor_t* descriptor, std::string_view payload)
     send_requested_variables(descriptor, requests);
 }
 
-// Whether no two variable names in VARIABLE_NAME_TABLE are equal, ignoring case.
+// Compile-time check that all variable names in VARIABLE_NAME_TABLE are case-insensitively unique.
 static constexpr bool variable_names_differ_ignoring_case()
 {
     for (int first_index = eMSDP_NONE + 1; first_index < eMSDP_MAX; ++first_index) {
@@ -3097,19 +3264,19 @@ static constexpr bool variable_names_differ_ignoring_case()
 static_assert(variable_names_differ_ignoring_case(),
     "Two MSDP variable names differ only in case, so find_variable finds only the first.");
 
-// Another name a client may use for a variable, and the variable it means.
+// Legacy/alternate wire name mapped to a canonical MSDP variable.
 struct variable_alias_t {
-    std::string_view name; // The name the client sends.
-    variable_t variable; // The variable that name sets, sends or reports.
+    std::string_view name; // Alternate wire name accepted from clients.
+    variable_t variable; // Canonical variable it resolves to.
 };
 
-// Other names find_variable accepts for variables; LIST shows only VARIABLE_NAME_TABLE's names.
-// Some older clients and web proxies send CLIENT_ID.
+// Alternate wire names accepted by find_variable() (not advertised in LIST replies).
+// Some older clients and web proxies send CLIENT_ID instead of CLIENT_NAME.
 static constexpr std::array<variable_alias_t, 1> VARIABLE_ALIASES = { {
     { "CLIENT_ID", eMSDP_CLIENT_NAME },
 } };
 
-// Whether no alias in VARIABLE_ALIASES equals a name in VARIABLE_NAME_TABLE, ignoring case.
+// Compile-time check that no alias collides with a canonical name in VARIABLE_NAME_TABLE.
 static constexpr bool aliases_differ_from_variable_names()
 {
     for (const variable_alias_t& alias : VARIABLE_ALIASES) {
@@ -3125,7 +3292,8 @@ static constexpr bool aliases_differ_from_variable_names()
 static_assert(aliases_differ_from_variable_names(),
     "An MSDP alias equals a variable name, so find_variable never reaches the alias.");
 
-// The variable whose name or alias is name, ignoring case, or eMSDP_NONE.
+// Looks up an MSDP variable by canonical name or alias (case-insensitive); returns eMSDP_NONE if
+// not found.
 static variable_t find_variable(std::string_view name)
 {
     for (int variable_index = eMSDP_NONE + 1; variable_index < eMSDP_MAX; ++variable_index) {
@@ -3279,7 +3447,7 @@ template <typename Includes>
 static void send_variable_list(
     const descriptor_t* descriptor, std::string_view list_name, Includes includes)
 {
-    char name_list[MAX_OUTPUT_BUFFER];
+    char name_list[MAX_VARIABLE_LENGTH];
     std::size_t list_length = 0;
 
     for (int variable_index = eMSDP_NONE + 1; variable_index < eMSDP_MAX; ++variable_index) {
@@ -3295,8 +3463,8 @@ static void send_variable_list(
 
 // Wire names for each `msdp_list` enumerator (indexed by `msdp_list`).
 constexpr std::array<std::string_view, MSDP_LIST_COUNT> MSDP_LIST_NAMES = { "COMMANDS", "LISTS",
-    "SENDABLE_VARIABLES", "REPORTABLE_VARIABLES", "REPORTED_VARIABLES", "CONFIGURABLE_VARIABLES",
-    "GUI_VARIABLES" };
+    SENDABLE_VARIABLES_LIST, REPORTABLE_VARIABLES_LIST, REPORTED_VARIABLES_LIST,
+    CONFIGURABLE_VARIABLES_LIST, GUI_VARIABLES_LIST };
 
 // Looks up `list_name` (case-insensitive) in MSDP_LIST_NAMES; returns `msdp_list::count` if none.
 static msdp_list find_msdp_list(std::string_view list_name)
@@ -3340,7 +3508,7 @@ static void send_msdp_list(
         });
         break;
     case msdp_list::configurable_variables:
-        send_variable_list(descriptor, "CONFIGURABLE_VARIABLES", [](int variable_index) -> bool {
+        send_variable_list(descriptor, CONFIGURABLE_VARIABLES_LIST, [](int variable_index) -> bool {
             return VARIABLE_NAME_TABLE[variable_index].configurable;
         });
         break;
@@ -3371,13 +3539,12 @@ static void answer_msdp_list(const descriptor_t* descriptor, std::string_view li
     send_msdp_list(descriptor, list, list_name);
 }
 
-// Stores the printable bytes of value, cut to description's maximum, as variable's text when
-// there are at least its minimum of them and the variable may still be written.
+// Writes printable ASCII bytes from `value` (capped at `description.maximum`) to a configurable
+// string variable if at least `description.minimum` bytes survive and write-once rules permit it.
 static void set_configurable_text(msdp_variables_t& variables, variable_t variable,
     const variable_name_t& description, std::string_view value)
 {
-    // A write-once variable, such as the client name, is set only while it is "Unknown": a
-    // client may name itself but not replace a name already found.
+    // Prevent clients from overwriting an already-detected write-once value (e.g., CLIENT_NAME).
     std::string& stored = variables.stored_text(variable);
     const bool can_write = !description.write_once || stored == "Unknown";
     if (!can_write) {
@@ -3396,14 +3563,14 @@ static void set_configurable_text(msdp_variables_t& variables, variable_t variab
     stored_text[stored_length++] = '\0';
 
     if (stored_length > description.minimum) {
-        // stored_length counts the NUL.
+        // Subtract 1 to exclude the trailing NUL counted in `stored_length`.
         const std::size_t text_length = static_cast<std::size_t>(stored_length) - 1;
         stored.assign(stored_text, text_length);
     }
 }
 
-// Stores value, after any leading spaces, as variable's number when it is all digits and within
-// description's minimum and maximum.
+// Parses `value` (ignoring leading spaces) as an integer and stores it if all remaining characters
+// are digits and the value lies within `[description.minimum, description.maximum]`.
 static void set_configurable_number(msdp_variables_t& variables, variable_t variable,
     const variable_name_t& description, std::string_view value)
 {
@@ -3416,7 +3583,7 @@ static void set_configurable_number(msdp_variables_t& variables, variable_t vari
         return;
     }
 
-    // A number too large for an int is out of every variable's range.
+    // Overflow past int fails `from_chars` and is rejected as out of range.
     int number = 0;
     const std::from_chars_result parsed
         = std::from_chars(digits.data(), digits.data() + digits.size(), number);
@@ -3496,52 +3663,64 @@ static void execute_msdp_pair(const descriptor_t* descriptor, std::string_view n
     }
 }
 
-// Parses an ATCP payload (`@<name> <val1> <val2>...`), dispatching each `(name, value)` pair
-// (truncated to MAX_MSDP_SIZE bytes) to execute_msdp_pair() and flushing deduplicated requests.
-static void parse_atcp(const descriptor_t* descriptor, const char* data)
+// Truncates `text` to at most MAX_MSDP_SIZE bytes.
+static std::string_view limit_to_msdp_size(std::string_view text)
 {
-    assert(data != nullptr);
-    msdp_message_requests requests;
-    char pair_parts[MSDP_PAIR_PARTS][MAX_MSDP_SIZE + 1] = { { '\0' }, { '\0' } };
-    char* write_position = nullptr;
-    char* part_start = nullptr;
+    constexpr std::size_t longest_part = MAX_MSDP_SIZE;
+    return text.substr(0, longest_part);
+}
 
-    while (*data != '\0') {
-        switch (*data) {
-        case '@':
-            part_start = pair_parts[0];
-            write_position = part_start;
-            data++;
-            break;
-        case ' ':
-            part_start = pair_parts[1];
-            write_position = part_start;
-            data++;
-            break;
-        default:
-            if (write_position != nullptr && write_position - part_start < MAX_MSDP_SIZE) {
-                *write_position++ = *data;
-                *write_position = '\0';
-            }
+// Executes one ATCP command (the slice after `@`): parses the name up to the first space, then
+// dispatches each space-separated value to execute_msdp_pair() as part of the message requests
+// belongs to. Ignores commands without a space.
+static void execute_atcp_command(const descriptor_t* descriptor, std::string_view command,
+    msdp_message_requests& requests)
+{
+    const std::size_t name_end = command.find(' ');
+    if (name_end == std::string_view::npos) {
+        return;
+    }
+    const std::string_view name_text = command.substr(0, name_end);
+    const std::string_view name = limit_to_msdp_size(name_text);
 
-            ++data;
-            if (*data != '\0') {
-                continue;
-            }
+    std::size_t value_start = name_end + 1;
+    while (value_start <= command.size()) {
+        std::size_t value_end = command.find(' ', value_start);
+        if (value_end == std::string_view::npos) {
+            value_end = command.size();
         }
+        const std::string_view value_text = command.substr(value_start, value_end - value_start);
+        const std::string_view value = limit_to_msdp_size(value_text);
+        execute_msdp_pair(descriptor, name, value, requests);
+        value_start = value_end + 1;
+    }
+}
 
-        execute_msdp_pair(
-            descriptor, pair_parts[MSDP_VAR - 1], pair_parts[MSDP_VAL - 1], requests);
-        pair_parts[MSDP_VAL - 1][0] = '\0';
+// Parses an ATCP payload into `@`-prefixed commands, executes each one, then sends the variables
+// the payload asked for, each at most once. Leading text before the first `@` is ignored.
+static void parse_atcp(const descriptor_t* descriptor, std::string_view payload)
+{
+    msdp_message_requests requests;
+    std::size_t command_start = payload.find('@');
+    while (command_start != std::string_view::npos) {
+        const std::size_t text_start = command_start + 1;
+        const std::size_t next_command = payload.find('@', text_start);
+        std::size_t text_end = payload.size();
+        if (next_command != std::string_view::npos) {
+            text_end = next_command;
+        }
+        const std::string_view command = payload.substr(text_start, text_end - text_start);
+        execute_atcp_command(descriptor, command, requests);
+        command_start = next_command;
     }
 
     send_requested_variables(descriptor, requests);
 }
 
-// Sends the MSSP status message.
+// Sends the server's MSSP status subnegotiation.
 static void send_mssp(const descriptor_t* descriptor)
 {
-    // IAC SB MSSP, and the room kept for IAC SE and the NUL.
+    // Header is `IAC SB MSSP` (3 bytes); reserve 4 bytes at the end for `IAC SE` and NUL.
     constexpr int mssp_header_length = 3;
     constexpr int mssp_trailer_room = 4;
     constexpr int pair_buffer_size = 128;
@@ -3549,8 +3728,7 @@ static void send_mssp(const descriptor_t* descriptor)
     char pair_text[pair_buffer_size];
     int mssp_length = mssp_header_length;
 
-    // Names and values follow the MSSP specification, http://tintin.sourceforge.net/mssp/;
-    // crawlers reject the data when one is misspelt.
+    // Field names must match the MSSP spec verbatim or MUD crawlers reject the payload.
     static constexpr MSSP_t mssp_table[] = {
         // Required
         { "NAME", MUD_NAME },
@@ -3570,7 +3748,7 @@ static void send_mssp(const descriptor_t* descriptor)
             printf_precision(entry.name), entry.name.data(), MSSP_VAL,
             printf_precision(entry.value), entry.value.data());
 
-        // A pair that does not fit is left out.
+        // Omit any entry that would overflow MAX_MSSP_BUFFER.
         pair_length = std::strlen(pair_text);
         if (pair_length + mssp_length < MAX_MSSP_BUFFER - mssp_trailer_room) {
             std::memcpy(
@@ -3585,9 +3763,9 @@ static void send_mssp(const descriptor_t* descriptor)
     send_to_client(descriptor, mssp_text);
 }
 
-// The value after tag, such as "VERSION=", in text: letters, digits and dots, perhaps quoted. It
-// is in a static buffer that the next call overwrites. Returns nullptr when tag is absent, or
-// when its value runs to the end of text or reaches 60 characters.
+// Extracts the value immediately after `tag` (e.g. "VERSION=") in `text`: optional opening quote
+// followed by letters, digits, and dots, stored in a static buffer (overwritten on next call).
+// Returns nullptr if `tag` is absent, reaches end-of-string without a delimiter, or hits 60 chars.
 static char* find_mxp_tag_value(const char* tag, const char* text)
 {
     assert(tag != nullptr);
@@ -3624,8 +3802,8 @@ static char* find_mxp_tag_value(const char* tag, const char* text)
     return nullptr;
 }
 
-// The ANSI colour nearest to the red, green and blue digits, each 0 to 5: the background colour
-// when background is set, otherwise the bold or normal foreground colour.
+// Maps an RGB triple (each channel 0-5) to the nearest 16-colour ANSI escape code (background if
+// `background` is true, else bold or normal foreground).
 static const char* get_ansi_colour(bool background, int red, int green, int blue)
 {
     const char* background_colour = nullptr;
@@ -3669,7 +3847,6 @@ static const char* get_ansi_colour(bool background, int red, int green, int blue
         dark_colour = ANSI_DARK_CYAN;
         is_bright = green >= 3;
     } else {
-        // Blue is the largest.
         background_colour = ANSI_BACKGROUND_BLUE;
         bold_colour = ANSI_BOLD_BLUE;
         dark_colour = ANSI_DARK_BLUE;
@@ -3685,22 +3862,21 @@ static const char* get_ansi_colour(bool background, int red, int green, int blue
     return dark_colour;
 }
 
-// The xterm 256-colour escape code for the red, green and blue digits, each 0 to 5, in a static
-// buffer that the next call overwrites.
+// Formats an xterm-256 escape code for RGB channels in 0-5 into a static buffer (overwritten on
+// next call).
 static const char* get_xterm_colour(bool background, int red, int green, int blue)
 {
     static char escape_code[16];
     int xterm_colour_index = 16 + (red * 36) + (green * 6) + blue;
     std::snprintf(escape_code, sizeof(escape_code), "\033[%c8;5;%c%c%cm",
-        '3' + background, // 3 sets the foreground, 4 the background.
-        '0' + (xterm_colour_index / 100), // The palette index's hundreds,
-        '0' + ((xterm_colour_index % 100) / 10), // tens
-        '0' + (xterm_colour_index % 10)); // and units.
+        '3' + background, // 38 = foreground, 48 = background.
+        '0' + (xterm_colour_index / 100),
+        '0' + ((xterm_colour_index % 100) / 10),
+        '0' + (xterm_colour_index % 10));
     return escape_code;
 }
 
-// Whether rgb_code starts with a colour code: 'F' or 'B' in either case, then three digits from
-// 0 to 5. Characters after the fourth are ignored.
+// Returns true if `rgb_code` matches the RGB colour format accepted by ColourRGB().
 static bool is_valid_colour(std::string_view rgb_code)
 {
     if (rgb_code.size() < static_cast<std::size_t>(RGB_COLOUR_CODE_LENGTH)) {
@@ -3720,7 +3896,7 @@ static bool is_valid_colour(std::string_view rgb_code)
     return true;
 }
 
-// Whether every character of text is a decimal digit; true for an empty string.
+// Returns true if `text` is empty or contains only ASCII decimal digits.
 static bool is_all_digits(std::string_view text)
 {
     return std::all_of(text.begin(), text.end(), ascii::is_digit);
