@@ -8,6 +8,7 @@
 #include "../db.h"
 #include "../exploits_json.h"
 #include "../handler.h"
+#include "../interpre.h"
 #include "../mob_progs/banker.h"
 #include "../object_skins.h"
 #include "../object_text.h"
@@ -18,6 +19,7 @@
 #include "../spells.h" /* SPELL_RESIST_* for the affect-persistence tests */
 #include "../utils.h"
 #include "AccountRecordOnDiskBuilder.h"
+#include "temporary_working_directory.h"
 #include "test_cleanup.h"
 
 #include <gtest/gtest.h>
@@ -64,6 +66,7 @@ void build_player_index(void);
 void save_player(struct char_data* ch, int load_room, int index_pos);
 void store_to_char(const struct char_file_u* st, struct char_data* ch);
 int Crash_alias_load(struct char_data* ch, FILE* fp);
+ACMD(do_alias);
 void Crash_report_object_refreshes(const struct char_data* character);
 int file_to_string_alloc(const char* name, char** buf);
 
@@ -77,7 +80,14 @@ public:
     {
         player_table = new player_index_element[1] {};
         top_of_p_table = 0;
-        player_table[0].name = strdup(name);
+        // malloc and memcpy rather than strdup, which standard C++ lacks; the name is freed with free.
+        const size_t name_size = std::strlen(name) + 1;
+        player_table[0].name = static_cast<char*>(std::malloc(name_size));
+        if (player_table[0].name == nullptr) {
+            ADD_FAILURE() << "could not allocate the player table name " << name;
+            return;
+        }
+        std::memcpy(player_table[0].name, name, name_size);
         player_table[0].level = 1;
         player_table[0].race = 1;
         player_table[0].idnum = 1234;
@@ -2603,6 +2613,63 @@ TEST_F(DbLoader, AnEnchantedWeaponSavedByTheGameLoadsBackAndTheRentListingReadsP
     EXPECT_EQ(loaded_sword->enchants[0].align, ENCHANT_ALIGN_EVIL);
     EXPECT_EQ(count_object_enchants(loaded_pack), 0);
     EXPECT_EQ(loaded_pack->obj_flags.weight, obj_proto[1].obj_flags.weight);
+}
+
+// The keyword of the alias whose command is as long as a typed line allows.
+constexpr const char LONG_ALIAS_KEYWORD[] = "long";
+// The longest alias command a typed line carries: the input line, less "alias <keyword> " before it.
+constexpr size_t LONGEST_TYPED_ALIAS_COMMAND_LENGTH = MAX_INPUT_LENGTH - 1 - (sizeof("alias  ") - 1) - (sizeof(LONG_ALIAS_KEYWORD) - 1);
+
+// Aliases set with the alias command, saved by Crash_crashsave and copied into the account's
+// objects.json, are in that file exactly as set, newest first: the longest keyword, the
+// characters JSON escapes, bytes above 127 and the longest command a typed line carries.
+TEST_F(DbLoader, AliasesSetWithTheAliasCommandAreSavedInTheAccountObjectFileAsSet)
+{
+    rots_tests::TemporaryWorkingDirectory working_directory;
+    ScopedPlayerTableEntry player_table_entry("aragorn");
+    ensure_test_world_room(3001);
+    for (const char* directory : { "accounts/A-E", "players/A-E", "plrobjs/A-E" }) {
+        std::error_code error;
+        std::filesystem::create_directories(directory, error);
+        ASSERT_FALSE(error) << directory << ": " << error.message();
+    }
+
+    std::string error_message;
+    ASSERT_TRUE(account::create_account(".", "alpha-admin", "player@example.com", "ValidPass1", 1700010101, nullptr, &error_message)) << error_message;
+    ASSERT_TRUE(account::admin_link_character(".", "alpha-admin", "aragorn", 1700010102, nullptr, &error_message)) << error_message;
+    char_file_u stored_character = make_stored_character("aragorn");
+    ASSERT_TRUE(account::write_account_character_file(".", "alpha-admin", stored_character, &error_message)) << error_message;
+    LoadedCharacter character;
+    store_to_char(&stored_character, character);
+
+    const std::vector<objects_json::AliasData> aliases = {
+        { std::string(MAX_ALIAS_KEYWORD_LENGTH, 'k'), "kill orc" },
+        { "q", "say \"hi\" \\ there; tell bob $1 &R red" },
+        { "hi8", "say caf\xc3\xa9 \xff\x80" },
+        { LONG_ALIAS_KEYWORD, std::string(LONGEST_TYPED_ALIAS_COMMAND_LENGTH, 'x') },
+    };
+    for (const objects_json::AliasData& alias : aliases) {
+        std::string argument = " " + alias.keyword + " " + alias.command;
+        do_alias(character, argument.data(), nullptr, 0, 0);
+    }
+
+    Crash_crashsave(character);
+    ASSERT_TRUE(character->specials.saved_object_file);
+
+    const std::filesystem::path account_json_path = rooted_account_json_path(".", "player@example.com");
+    const std::filesystem::path account_folder = account_json_path.parent_path();
+    std::ifstream objects_file(account_folder / "aragorn.objects.json", std::ios::binary);
+    ASSERT_TRUE(objects_file.is_open());
+    const std::string objects_text((std::istreambuf_iterator<char>(objects_file)), std::istreambuf_iterator<char>());
+    objects_json::ObjectSaveData saved;
+    ASSERT_TRUE(objects_json::deserialize_objects_from_json(objects_text, &saved, &error_message)) << error_message;
+    ASSERT_EQ(saved.aliases.size(), aliases.size());
+    for (size_t index = 0; index < aliases.size(); ++index) {
+        // do_alias adds each alias at the head of the list, so the newest is saved first.
+        const objects_json::AliasData& expected = aliases[aliases.size() - 1 - index];
+        EXPECT_EQ(saved.aliases[index].keyword, expected.keyword) << index;
+        EXPECT_EQ(saved.aliases[index].command, expected.command) << index;
+    }
 }
 
 void write_object(FILE* f, const struct obj_data* obj, int num);
