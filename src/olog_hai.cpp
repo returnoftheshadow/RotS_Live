@@ -18,7 +18,6 @@ extern struct room_data world;
 extern struct char_data* waiting_list;
 extern struct skill_data skills[];
 void appear(struct char_data* ch);
-int check_overkill(struct char_data* ch);
 const int constexpr FRENZY_TIMER = 600;
 const int constexpr SMASH_TIMER = 120;
 const int constexpr STOMP_TIMER = 120;
@@ -166,31 +165,6 @@ void do_sanctuary_check(char_data* ch)
         send_to_char("You cast off your santuary!\r\n", ch);
         act("$n renouces $s sanctuary!", FALSE, ch, 0, 0, TO_ROOM);
     }
-}
-
-char_data* get_random_target(const char_data* ch, char_data* original_victim)
-{
-    char_data* t;
-    int num = 0;
-    for (t = world[ch->in_room].people; t != nullptr; t = t->next_in_room) {
-        if (t != ch && t != original_victim)
-            num++;
-    }
-
-    if (!num) {
-        return original_victim;
-    }
-
-    num = number(1, num);
-    for (t = world[ch->in_room].people; t != nullptr; t = t->next_in_room) {
-        if (t != ch && t != original_victim) {
-            --num;
-            if (!num) {
-                break;
-            }
-        }
-    }
-    return t;
 }
 
 int get_base_skill_damage(char_data& olog_hai, int prob)

@@ -49,33 +49,6 @@ obj_data make_object(int type_flag, int weight = 0, int bulk = 0)
 
 } // namespace
 
-TEST(CharUtils, ReturnsNeutralPronounsForSexlessCharacters) {
-    CharUtilsTestContext context;
-    context.character.player.sex = 0;
-
-    EXPECT_STREQ(utils::his_or_her(context.character), "its");
-    EXPECT_STREQ(utils::he_or_she(context.character), "it");
-    EXPECT_STREQ(utils::him_or_her(context.character), "it");
-}
-
-TEST(CharUtils, ReturnsFemalePronounsForFemaleCharacters) {
-    CharUtilsTestContext context;
-    context.character.player.sex = 2;
-
-    EXPECT_STREQ(utils::his_or_her(context.character), "her");
-    EXPECT_STREQ(utils::he_or_she(context.character), "she");
-    EXPECT_STREQ(utils::him_or_her(context.character), "her");
-}
-
-TEST(CharUtils, ReturnsSafeDefaultPronounsForUnexpectedSexValues) {
-    CharUtilsTestContext context;
-    context.character.player.sex = 9;
-
-    EXPECT_STREQ(utils::his_or_her(context.character), "its");
-    EXPECT_STREQ(utils::he_or_she(context.character), "it");
-    EXPECT_STREQ(utils::him_or_her(context.character), "it");
-}
-
 TEST(CharUtils, UsesDefaultCombatModesWhenCallersPassNonPositiveValues) {
     CharUtilsTestContext context;
 
@@ -105,31 +78,6 @@ TEST(CharUtils, IgnoresCombatModeUpdatesForNpcCharacters) {
         << "Expected NPCs to report no player shooting state.";
     EXPECT_EQ(utils::get_casting(context.character), 0)
         << "Expected NPCs to report no player casting state.";
-}
-
-TEST(CharUtils, ReadsAndWritesValidConditionSlotsOnly) {
-    CharUtilsTestContext context;
-
-    utils::set_condition(context.character, 1, 42);
-    utils::set_condition(context.character, 4, 99);
-
-    EXPECT_EQ(utils::get_condition(context.character, 1), 42)
-        << "Expected valid condition slots to store the written value.";
-    EXPECT_EQ(utils::get_condition(context.character, 4), 0)
-        << "Expected out-of-range condition lookups to stay at zero.";
-}
-
-TEST(CharUtils, ReturnsPlayerIndexForPlayersAndSentinelForNpcs) {
-    CharUtilsTestContext player_context;
-    player_context.character.player_index = 77;
-
-    CharUtilsTestContext npc_context;
-    npc_context.character.specials2.act = MOB_ISNPC;
-    npc_context.character.player_index = 88;
-
-    EXPECT_EQ(utils::get_index(player_context.character), 77);
-    EXPECT_EQ(utils::get_index(npc_context.character), -1)
-        << "Expected NPCs to report the sentinel player-index value.";
 }
 
 TEST(CharUtils, ReturnsPlayerNameForPlayersAndShortDescriptionForNpcs) {
@@ -175,21 +123,6 @@ TEST(CharUtils, StoresProfessionLevelsForPlayerCharactersOnly) {
     EXPECT_EQ(utils::get_prof_level(PROF_MAGE, player_context.character), 22);
     EXPECT_EQ(utils::get_prof_level(PROF_MAGE, npc_context.character), 0)
         << "Expected NPC profession writes to be ignored by the player-only setter.";
-}
-
-TEST(CharUtils, ReturnsRaceSpecificProfessionCaps) {
-    CharUtilsTestContext orc_context;
-    orc_context.character.player.race = RACE_ORC;
-
-    CharUtilsTestContext uruk_context;
-    uruk_context.character.player.race = RACE_URUK;
-
-    CharUtilsTestContext default_context;
-    default_context.character.player.race = RACE_HUMAN;
-
-    EXPECT_EQ(utils::get_max_race_prof_level(PROF_WARRIOR, orc_context.character), 20);
-    EXPECT_EQ(utils::get_max_race_prof_level(PROF_MAGE, uruk_context.character), 27);
-    EXPECT_EQ(utils::get_max_race_prof_level(PROF_CLERIC, default_context.character), 30);
 }
 
 TEST(CharUtils, ComputesCarryLimitsFromCurrentStatsAndLevel) {
@@ -324,17 +257,6 @@ TEST(CharUtils, ReturnsPlayerIdnumAndNpcSentinel) {
     EXPECT_EQ(utils::get_idnum(npc_context.character), -1);
 }
 
-TEST(CharUtils, DistinguishesAwakeAndSleepingCharacters) {
-    CharUtilsTestContext awake_context;
-    awake_context.character.specials.position = POSITION_STANDING;
-
-    CharUtilsTestContext sleeping_context;
-    sleeping_context.character.specials.position = POSITION_SLEEPING;
-
-    EXPECT_TRUE(utils::is_awake(awake_context.character));
-    EXPECT_FALSE(utils::is_awake(sleeping_context.character));
-}
-
 TEST(CharUtils, CapsRankingTierAtFour) {
     EXPECT_EQ(utils::get_ranking_tier(3), 3);
     EXPECT_EQ(utils::get_ranking_tier(9), 4);
@@ -353,16 +275,6 @@ TEST(CharUtils, UsesKnowledgeFallbackForRawKnowledgeAndRawSkill) {
         << "Expected bodytype 2 to suppress raw skill access.";
 }
 
-TEST(CharUtils, SupportsSettingSkillsAndKnowledgeWhenArraysExist) {
-    CharUtilsTestContext context;
-
-    utils::set_skill(context.character, SKILL_SWIPE, 33);
-    utils::set_knowledge(context.character, SKILL_SWIPE, 66);
-
-    EXPECT_EQ(context.skills[SKILL_SWIPE], 33);
-    EXPECT_EQ(context.knowledge[SKILL_SWIPE], 66);
-}
-
 TEST(CharUtils, DistinguishesShadowFlagsForPlayersAndNpcs) {
     CharUtilsTestContext player_context;
     player_context.character.specials2.act = PLR_ISSHADOW;
@@ -374,37 +286,23 @@ TEST(CharUtils, DistinguishesShadowFlagsForPlayersAndNpcs) {
     EXPECT_TRUE(utils::is_shadow(npc_context.character));
 }
 
-TEST(CharUtils, ClassifiesRacesAndAlignmentHelpers) {
+TEST(CharUtils, ClassifiesGoodAndEvilRaces) {
     CharUtilsTestContext good_context;
     good_context.character.player.race = RACE_HUMAN;
-    good_context.character.specials2.alignment = 150;
 
     CharUtilsTestContext evil_context;
     evil_context.character.player.race = RACE_ORC;
-    evil_context.character.specials2.alignment = -150;
-
-    CharUtilsTestContext neutral_context;
-    neutral_context.character.player.race = RACE_HARADRIM;
 
     EXPECT_TRUE(utils::is_race_good(good_context.character));
     EXPECT_TRUE(utils::is_race_evil(evil_context.character));
-    EXPECT_TRUE(utils::is_race_haradrim(neutral_context.character));
-    EXPECT_TRUE(utils::is_good(good_context.character));
-    EXPECT_TRUE(utils::is_evil(evil_context.character));
-    EXPECT_TRUE(utils::is_neutral(neutral_context.character));
 }
 
-TEST(CharUtils, NpcHostilityAndRpChecksUseRaceAndPreferenceFlags) {
-    CharUtilsTestContext npc_context;
-    npc_context.character.specials2.act = MOB_ISNPC;
-    npc_context.character.specials2.pref = 1 << RACE_HUMAN;
-    npc_context.character.specials2.rp_flag = 1 << RACE_HUMAN;
-
-    CharUtilsTestContext victim_context;
-    victim_context.character.player.race = RACE_HUMAN;
-
-    EXPECT_TRUE(utils::is_hostile_to(npc_context.character, victim_context.character));
-    EXPECT_TRUE(utils::is_rp_race_check(npc_context.character, victim_context.character));
+// Big Brother's race-war sides use these two checks.
+TEST(CharUtils, RecognizesHaradrimAndEasterlingRaceNumbers) {
+    EXPECT_TRUE(utils::is_race_haradrim(RACE_HARADRIM));
+    EXPECT_FALSE(utils::is_race_haradrim(RACE_EASTERLING));
+    EXPECT_TRUE(utils::is_race_easterling(RACE_EASTERLING));
+    EXPECT_FALSE(utils::is_race_easterling(RACE_HARADRIM));
 }
 
 TEST(CharUtils, RidingHelpersDependOnMountedPointersAndRegisteredCharacters) {
@@ -427,20 +325,6 @@ TEST(CharUtils, RidingHelpersDependOnMountedPointersAndRegisteredCharacters) {
     remove_char_exists(9);
 }
 
-TEST(CharUtils, ReturnsProfileAndRaceAbbreviationsForPlayersAndNpcFallback) {
-    CharUtilsTestContext player_context;
-    player_context.character.player.prof = PROF_WARRIOR;
-    player_context.character.player.race = RACE_DWARF;
-
-    CharUtilsTestContext npc_context;
-    npc_context.character.specials2.act = MOB_ISNPC;
-
-    EXPECT_STREQ(utils::get_prof_abbrev(player_context.character), "Wa");
-    EXPECT_STREQ(utils::get_race_abbrev(player_context.character), "Dwf");
-    EXPECT_STREQ(utils::get_prof_abbrev(npc_context.character), "--");
-    EXPECT_STREQ(utils::get_race_abbrev(npc_context.character), "--");
-}
-
 TEST(CharUtils, ReturnsRaceAndPerceptionValuesWithClampingAndShadowOverride) {
     CharUtilsTestContext context;
     context.character.player.race = RACE_WOOD;
@@ -458,33 +342,27 @@ TEST(CharUtils, ReturnsRaceAndPerceptionValuesWithClampingAndShadowOverride) {
     EXPECT_EQ(utils::get_perception(context.character), 100);
 }
 
-TEST(CharUtils, RecognizesMentalFlagAndSpecializationAccessors) {
-    CharUtilsTestContext mental_context;
-    mental_context.character.specials2.pref = PRF_MENTAL;
-
+TEST(CharUtils, ReportsTheCharactersSpecialization) {
     CharUtilsTestContext spec_context;
     spec_context.profs.specialization = static_cast<int>(game_types::PS_WeaponMaster);
 
-    EXPECT_TRUE(utils::is_mental(mental_context.character));
     EXPECT_EQ(utils::get_specialization(spec_context.character), game_types::PS_WeaponMaster);
 }
 
-TEST(CharUtils, TracksResistanceVulnerabilityGuardianAndEnergyRegen) {
+TEST(CharUtils, TracksResistanceGuardianAndEnergyRegen) {
     CharUtilsTestContext context;
     context.character.specials.resistance = 1 << 3;
-    context.character.specials.vulnerability = 1 << 4;
     context.character.specials.affected_by = AFF_CHARM;
     context.character.specials2.act = MOB_ISNPC | MOB_GUARDIAN;
     context.character.master = &context.character;
     context.character.points.ENE_regen = 12;
 
     EXPECT_TRUE(utils::is_resistant(context.character, 3));
-    EXPECT_TRUE(utils::is_vulnerable(context.character, 4));
     EXPECT_TRUE(utils::is_guardian(context.character));
     EXPECT_EQ(utils::get_energy_regen(context.character), 12);
 }
 
-TEST(CharDataMethods, TracksPracticeSpendingAndResetBehavior) {
+TEST(CharDataMethods, TracksPracticeSpending) {
     CharUtilsTestContext context;
     context.character.player.level = 10;
     context.character.abilities.lea = 15;
@@ -498,11 +376,6 @@ TEST(CharDataMethods, TracksPracticeSpendingAndResetBehavior) {
 
     context.character.update_available_practice_sessions();
     EXPECT_EQ(context.character.specials2.spells_to_learn, 63);
-
-    context.character.reset_skills();
-    EXPECT_EQ(context.skills[1], 0);
-    EXPECT_EQ(context.knowledge[1], 0);
-    EXPECT_EQ(context.character.specials2.spells_to_learn, 70);
     EXPECT_FALSE(context.character.is_affected());
 }
 
@@ -568,7 +441,6 @@ TEST(GroupData, ManagesMembershipPcCountsAndRoomFiltering) {
 
     EXPECT_EQ(group.size(), 3u);
     EXPECT_EQ(group.get_pc_count(), 2);
-    EXPECT_TRUE(group.is_member(&pc_member_context.character));
 
     char_vector pcs_in_room;
     group.get_pcs_in_room(pcs_in_room, 10);

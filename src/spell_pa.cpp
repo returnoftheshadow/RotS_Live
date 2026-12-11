@@ -27,7 +27,6 @@
 #include "char_utils.h"
 
 extern struct descriptor_data* descriptor_list;
-extern struct char_data* fast_update_list;
 extern struct char_data* character_list;
 extern struct char_data* waiting_list;
 extern struct skill_data skills[];
@@ -283,16 +282,6 @@ void record_spell_damage(const struct char_data* caster, const struct char_data*
     }
 }
 
-char char_perception_check(const struct char_data* ch)
-{
-    int offense, defense;
-
-    offense = number(0, 90);
-    defense = GET_PERCEPTION(ch) + number(1, 20);
-
-    return offense <= defense;
-}
-
 void check_break_prep(struct char_data* ch)
 {
     ACMD(do_trap);
@@ -545,24 +534,6 @@ bool can_cast_spell(char_data& character, int spell_index, const skill_data& spe
 }
 
 namespace {
-
-//============================================================================
-// Returns the effective casting level for this caster and spell.
-//============================================================================
-double get_casting_level(const char_data* caster, int casting_level, int casting_stat,
-    int spec_number)
-{
-    double final_level(casting_level);
-
-    /* a bonus for anyone who is specialized in this spell's spec */
-    if (utils::get_specialization(*caster) == spec_number) {
-        final_level += (40.0 - final_level) * utils::get_level_legend_cap(*caster) / 150.0;
-    }
-
-    /* we give one level bonus for each 5 int */
-    final_level += casting_stat / 5.0;
-    return final_level;
-}
 
 /* True when spell_number indexes the skills table; otherwise logs the refusal, naming
  * command_name and caster. Mob programs hand spell numbers over unchecked. */

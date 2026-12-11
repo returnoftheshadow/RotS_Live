@@ -17,19 +17,6 @@
 //============================================================================
 namespace utils {
 //============================================================================
-bool is_artifact(const obj_data& object)
-{
-    // drelidan:  This macro always returns false.
-    return false;
-}
-
-//============================================================================
-int get_object_weight(const obj_data& object)
-{
-    return object.obj_flags.weight;
-}
-
-//============================================================================
 bool is_object_stat(const obj_data& object, int stat)
 {
     return utils::is_set(object.obj_flags.extra_flags, stat);
@@ -39,31 +26,6 @@ bool is_object_stat(const obj_data& object, int stat)
 //============================================================================
 // Implementations of functions defined in structs.h
 //============================================================================
-namespace game_types {
-const char* get_weapon_name(weapon_type type)
-{
-    static const char* weapon_types[WT_COUNT] = {
-        "Error, Unused weapon type, contact Imms",
-        "Error, Unused weapon type, contact Imms",
-        "whipping",
-        "slashing",
-        "two-handed slashing",
-        "flailing",
-        "bludgeoning",
-        "bludgeoning",
-        "cleaving",
-        "two-handed cleaving",
-        "stabbing",
-        "piercing",
-        "smiting",
-        "bow",
-        "crossbow",
-    };
-
-    return weapon_types[type];
-}
-}
-
 //============================================================================
 bool obj_data::is_quiver() const
 {

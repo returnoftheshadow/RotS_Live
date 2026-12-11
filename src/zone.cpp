@@ -254,7 +254,6 @@ static int zresolve(int vnum, int kind, bool required)
     }
     return real;
 }
-static int zresolve_mob(int v) { return zresolve(v, ZREF_MOB, false); }
 static int zresolve_obj(int v) { return zresolve(v, ZREF_OBJ, false); }
 static int zresolve_room(int v) { return zresolve(v, ZREF_ROOM, false); }
 /* The args that disable the command when they fail (renum's a and b). */

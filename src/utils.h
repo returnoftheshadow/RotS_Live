@@ -62,7 +62,6 @@ void mudlog_aliased_mob(const char* buf, const char_data* ch, const char* mob_al
 int has_debug_flag(const char_data* ch);
 void debug_flag_msg(const char* buf, const char_data* ch);
 void vmudlog(char type, const char* format, ...);
-void log_death_trap(const struct char_data* ch);
 int number(int from, int to);
 int dice(int number, int size);
 void sprintbit(long vektor, char* names[], char* result, int var);
@@ -101,8 +100,6 @@ void free_function(void* pnt);
 /* `text`, which CREATE allocated, as a value; frees it as RELEASE does. Null gives an empty string. */
 std::string take_allocated_string(char* text);
 
-int get_total_fame(char_data* ch);
-
 int get_confuse_modifier(const char_data* ch);
 int resist_type_for_attack(int attack_type);
 int resist_magnitude_for(const char_data* victim, int resist_type);
@@ -135,7 +132,6 @@ void untrack_specialized_mage(const char_data* mage);
 void forget_freed_exposed_target(const char_data* target);
 
 int has_alias(const char_data* host, const char* keyword);
-int has_program(const char_data* host, int num);
 
 /* Mob aggression and helping as the mob turn applies them (mobact.cpp),
  * shared with the mob programs that run their own turn. */
@@ -713,7 +709,6 @@ void remove_character_from_group(struct char_data* character, struct char_data* 
 namespace string_func {
 bool equals(const char* a, const char* b);
 bool is_null_or_empty(const char* a);
-bool contains(const char* a, const char* b);
 }
 
 #endif /* UTILS_H */

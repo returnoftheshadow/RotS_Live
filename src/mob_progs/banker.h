@@ -135,8 +135,6 @@ struct bank_rebuild {
     bool bad_nesting = false; /* impossible depths: nothing was built */
 };
 bank_rebuild bank_rebuild_records(const std::vector<objects_json::ObjectRecord>& records);
-/* The whole item or nothing: nullptr (and nothing left behind) if anything is missing. */
-struct obj_data* bank_obj_from_records(const std::vector<objects_json::ObjectRecord>& records);
 bool bank_obj_storable(const struct obj_data* obj); /* false if it, or anything inside it, can't be rented */
 const char* bank_slot_name(const bank_slot& slot); /* short description of the stored item */
 

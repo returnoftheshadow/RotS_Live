@@ -30,7 +30,6 @@ union list_field {
     struct room_data* room;
     txt_block* text;
     void* other;
-    void operator=(list_field x) { other = x.other; }
 };
 
 struct special_list {

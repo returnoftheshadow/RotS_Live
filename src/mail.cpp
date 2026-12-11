@@ -528,16 +528,6 @@ SPECIAL(postmaster)
     }
 }
 
-int mail_ok(const struct char_data* ch)
-{
-    if (no_mail) {
-        send_to_char("Sorry, the mail system is having technical difficulties.\n\r", ch);
-        return 0;
-    }
-
-    return 1;
-}
-
 /* Find mailman removed - crashed the mud and isn't needed anyway... */
 
 void postmaster_send_mail(struct char_data* ch, int cmd, const char* arg, char_data* host)

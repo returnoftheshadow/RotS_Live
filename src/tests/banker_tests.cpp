@@ -916,27 +916,25 @@ TEST_F(BankerTest, ObjectRecordsRoundTripANestedContainer)
     extract_obj(pack);
     ASSERT_EQ(object_list, nullptr);
 
-    obj_data* back = bank_obj_from_records(records);
-    ASSERT_NE(back, nullptr);
-    EXPECT_EQ(back->item_number, 1);
-    int direct = 0, swords_inside_inner = 0;
-    for (obj_data* o = back->contains; o; o = o->next_content) {
-        ++direct;
-        if (o->item_number == 1)
-            for (obj_data* p = o->contains; p; p = p->next_content)
-                swords_inside_inner += p->item_number == 0;
+    bank_rebuild built = bank_rebuild_records(records);
+    ASSERT_TRUE(built.missing.empty());
+    ASSERT_EQ(built.tops.size(), 1u);
+    obj_data* rebuilt_pack = built.tops[0];
+    EXPECT_EQ(rebuilt_pack->item_number, 1);
+    int direct_contents = 0;
+    int swords_inside_inner_pack = 0;
+    for (obj_data* content = rebuilt_pack->contains; content; content = content->next_content) {
+        ++direct_contents;
+        if (content->item_number == 1) {
+            for (obj_data* inner_content = content->contains; inner_content; inner_content = inner_content->next_content) {
+                swords_inside_inner_pack += inner_content->item_number == 0;
+            }
+        }
     }
-    EXPECT_EQ(direct, 2);
-    EXPECT_EQ(swords_inside_inner, 1);
-    EXPECT_EQ(GET_OBJ_WEIGHT(back), 10 + 10 + 30 + 30) << "a container weighs itself plus contents";
-    extract_obj(back);
-}
-
-TEST_F(BankerTest, AStoredItemWhosePrototypeIsGoneBuildsNothing)
-{
-    std::vector<objects_json::ObjectRecord> records = { record(kPackVnum, 0), record(9999, 1) };
-    EXPECT_EQ(bank_obj_from_records(records), nullptr);
-    EXPECT_EQ(object_list, nullptr) << "no half-built objects left behind";
+    EXPECT_EQ(direct_contents, 2);
+    EXPECT_EQ(swords_inside_inner_pack, 1);
+    EXPECT_EQ(GET_OBJ_WEIGHT(rebuilt_pack), 10 + 10 + 30 + 30) << "a container weighs itself plus contents";
+    extract_obj(rebuilt_pack);
 }
 
 /* As the rent load: what still exists is built, what is gone is skipped. */

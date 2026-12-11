@@ -26,14 +26,11 @@ void checkpointing(int);
 void logsig(int);
 void diesig(int);
 void hupsig(int);
-void badcrash(int);
 void unrestrict_game(int);
 void reread_wizlists(int);
 void Emergency_save(void);
 void Crash_save_all(void);
 void bank_vaults_write_behind(); /* mob_progs/banker.cpp */
-
-int graceful_tried = 0;
 
 void signal_setup(void)
 {
@@ -164,23 +161,6 @@ GameSignalSteps game_steps;
 SignalRequestSteps& game_signal_steps()
 {
     return game_steps;
-}
-
-void badcrash(int fake)
-{
-    void close_socket(struct descriptor_data * d);
-    struct descriptor_data* desc;
-
-    log("SIGSEGV or SIGBUS received.  Trying to shut down gracefully.");
-    Emergency_save();
-    if (!graceful_tried) {
-        rots_net::close_socket(mother_desc);
-        log("Trying to close all sockets.");
-        graceful_tried = 1;
-        for (desc = descriptor_list; desc; desc = desc->next)
-            rots_net::close_socket(desc->descriptor);
-    }
-    abort();
 }
 
 void diesig(int fake)
