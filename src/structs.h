@@ -403,7 +403,6 @@ inline constexpr int WEAPON_POISON_DUR = 60;
 struct obj_flag_data {
 public:
     int get_ob_coef() const { return value[0]; }
-    int get_parry_coef() const { return value[1]; }
     int get_bulk() const { return value[2]; }
     game_types::weapon_type get_weapon_type() const { return game_types::weapon_type(value[3]); }
     int get_level() const { return level; }
@@ -454,27 +453,6 @@ public:
     int poisondata[5];
 };
 
-/* Wraps the object_flag_data and exposes values that are used for weapons. */
-struct weapon_flag_data {
-    weapon_flag_data(obj_flag_data* data)
-        : object_flag_data(data)
-    {
-        assert(data);
-        assert(data->type_flag == ITEM_WEAPON);
-    }
-
-    int get_ob_coef() const { return object_flag_data->value[0]; }
-    int get_parry_coef() const { return object_flag_data->value[1]; }
-    int get_bulk() const { return object_flag_data->value[2]; }
-    game_types::weapon_type get_weapon_type() const
-    {
-        return game_types::weapon_type(object_flag_data->value[3]);
-    }
-
-private:
-    obj_flag_data* object_flag_data;
-};
-
 /* Used in OBJ_FILE_ELEM *DO*NOT*CHANGE* */
 struct obj_affected_type {
     byte location; /* Which ability to change (APPLY_XXX) */
@@ -504,7 +482,6 @@ class object_text;
 struct obj_data {
 public:
     int get_ob_coef() const { return obj_flags.get_ob_coef(); }
-    int get_parry_coef() const { return obj_flags.get_parry_coef(); }
     int get_bulk() const { return obj_flags.get_bulk(); }
     game_types::weapon_type get_weapon_type() const { return obj_flags.get_weapon_type(); }
     int get_level() const { return obj_flags.get_level(); }
@@ -1320,21 +1297,6 @@ struct char_special2_data {
     int two_handed;
 };
 
-enum source_type {
-    SOURCE_PLAYER,
-    SOURCE_MOB,
-    SOURCE_ROOM,
-    SOURCE_ITEM,
-    SOURCE_OTHER,
-    SOURCE_INVALID,
-};
-
-struct affection_source {
-    source_type type;
-    int source_id;
-    void* source;
-};
-
 /* Used in CHAR_FILE_U Change with the utmost care */
 struct affected_type {
     sh_int type; /* The type of spell that caused this      */
@@ -1649,12 +1611,6 @@ struct specialization_data {
 
 private:
     game_types::player_specs current_spec;
-};
-
-/* ========== Structure used for storing skill data ============= */
-struct player_skill_data {
-    byte skills[MAX_SKILLS];
-    byte knowledge[MAX_SKILLS];
 };
 
 /* ========== Structures used for tracking player damage ============= */

@@ -1,6 +1,5 @@
 
 #include "char_utils.h"
-#include "environment_utils.h"
 #include "object_utils.h"
 #include "spells.h"
 
@@ -504,53 +503,6 @@ int get_bal_strength(const char_data& character)
 }
 
 //============================================================================
-double get_bal_strength_d(const char_data& character)
-{
-    // dgurley:  I agree with the intent behind this function, but not it's implementation.
-    // I don't think that there should be a racial normalization factor.  However, we could
-    // treat all high strength scores with diminishing returns.  This function wouldn't be
-    // the correct place to do that though - it would be in whatever function is using strength.
-
-    static const double max_race_str[] = {
-        22, // IMM
-        22, // HUMAN
-        22, // DWARF
-        22, // WOOD
-        20, // HOBBIT
-        22, // HIGH ELF
-        22,
-        22,
-        22,
-        22,
-        22,
-        22, // URUK
-        22, // HARAD
-        22, // COMMON ORC
-        22, // EASTERLING
-        22, // LHUTH
-        22,
-        22,
-        22,
-        22,
-        22, // TROLL
-        22
-    };
-
-    // If the character's strength is within normal bounds for their race, just return it.
-    int race = character.player.race;
-    if (race > 21)
-        return character.tmpabilities.str;
-
-    double race_strength_cap = max_race_str[race];
-    if (character.tmpabilities.str <= race_strength_cap)
-        return character.tmpabilities.str;
-
-    // Otherwise, only even points of strength count.
-    double bounded_strength = race_strength_cap + ((character.tmpabilities.str - race_strength_cap) * 0.5);
-    return bounded_strength;
-}
-
-//============================================================================
 bool is_evil_race(const char_data& character)
 {
     int race = character.player.race;
@@ -996,68 +948,6 @@ bool is_twohanded(const char_data& character)
 }
 
 //============================================================================
-bool can_carry_object(const char_data& character, const obj_data& object)
-{
-    bool can_lift_object = character.specials.carry_weight + object.obj_flags.weight < get_carry_weight_limit(character);
-    bool has_hands_free = character.specials.carry_items + 1 < get_carry_item_limit(character);
-
-    return can_lift_object && has_hands_free;
-}
-
-//============================================================================
-bool can_see(const char_data& character, const weather_data& weather, const room_data& room)
-{
-    if (character.in_room == NOWHERE)
-        return false;
-
-    if (is_affected_by(character, AFF_BLIND))
-        return false;
-
-    if (is_player_flagged(character, PLR_WRITING))
-        return false;
-
-    if (is_shadow(character))
-        return true;
-
-    // need the current room for the character as well.
-    if (utils::is_light(room, weather))
-        return true;
-
-    if (is_affected_by(character, AFF_INFRARED) || is_preference_flagged(character, PRF_HOLYLIGHT))
-        return true;
-
-    if (weather.moonlight > 0 && is_affected_by(character, AFF_MOONVISION) && utils::is_room_outside(room))
-        return true;
-
-    return true;
-}
-
-//============================================================================
-bool can_see_object(const char_data& character, const obj_data& object, const weather_data& weather,
-    const room_data& room)
-{
-    int item_flags = object.obj_flags.extra_flags;
-
-    if (is_shadow(character)) {
-        return utils::is_set(item_flags, ITEM_MAGIC)
-            || utils::is_set(item_flags, ITEM_WILLPOWER);
-    } else {
-        return can_see(character, weather, room)
-            && (!utils::is_set(item_flags, ITEM_INVISIBLE)
-                || is_affected_by(character, AFF_DETECT_INVISIBLE));
-    }
-}
-
-//============================================================================
-bool can_get_object(const char_data& character, const obj_data& object, const weather_data& weather,
-    const room_data& room)
-{
-    return utils::can_wear(object, ITEM_TAKE)
-        && can_carry_object(character, object)
-        && can_see_object(character, object, weather, room);
-}
-
-//============================================================================
 bool is_shadow(const char_data& character)
 {
     if (is_npc(character)) {
@@ -1125,29 +1015,6 @@ bool is_race_magi(int race)
 bool is_race_haradrim(int race)
 {
     return race == 18;
-}
-
-//============================================================================
-const char* get_object_string(const char_data& character, const obj_data& object,
-    const weather_data& weather, const room_data& room)
-{
-    if (can_see_object(character, object, weather, room)) {
-        return object.short_description;
-    } else {
-        return "something";
-    }
-}
-
-//============================================================================
-const char* get_object_name(const char_data& character, const obj_data& object,
-    const weather_data& weather, const room_data& room)
-{
-    if (can_see_object(character, object, weather, room)) {
-        // dgurley: fname isn't thread safe
-        return fname(object.name);
-    } else {
-        return "something";
-    }
 }
 
 //============================================================================
