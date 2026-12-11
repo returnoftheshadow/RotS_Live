@@ -161,29 +161,6 @@ void boot_social_messages(void)
     //     printf("%s\n",soc_mess_list[nr].command);
 }
 
-int find_action_old(char* arg)
-{
-    int tmp, space_pos;
-    char space_char;
-
-    tmp = strlen(arg);
-    for (space_pos = 0; space_pos < tmp; space_pos++)
-        if (arg[space_pos] <= ' ')
-            break;
-    space_char = arg[space_pos];
-    arg[space_pos] = 0;
-
-    for (tmp = 0; tmp <= social_list_top; tmp++)
-        if (!strncmp(soc_mess_list[tmp].command, arg, strlen(arg)))
-            break;
-
-    arg[space_pos] = space_char;
-
-    if (tmp > social_list_top)
-        return -1;
-    return tmp;
-}
-
 int find_action(const char* arg)
 {
     int bot, top, mid, len;

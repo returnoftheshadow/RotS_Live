@@ -40,7 +40,6 @@ void clear();
 // Whether get() memoizes. Default OFF so the test binary and non-server callers keep exact
 // uncached behavior; the live server calls set_enabled(true) once at boot.
 void set_enabled(bool enabled);
-bool is_enabled();
 
 // Signature of the on-disk reader get() delegates to on a miss.
 using ReaderFn = bool (*)(const std::string&, const std::string&, const std::string&,

@@ -70,19 +70,6 @@ bool write_account_character_file(const std::string& root_directory, const std::
     return true;
 }
 
-bool write_linked_character_file(const std::string& root_directory, const std::string& character_name, const char_file_u& stored_character, std::string* error_message)
-{
-    std::string owner_account_name;
-    if (!find_linked_character_owner_account(root_directory, character_name, &owner_account_name, error_message))
-        return false;
-    if (owner_account_name.empty()) {
-        set_error(error_message, "");
-        return true;
-    }
-
-    return write_account_character_file(root_directory, owner_account_name, stored_character, error_message);
-}
-
 bool read_account_character_file(const std::string& root_directory, const std::string& account_name, const std::string& character_name, char_file_u* stored_character, std::string* error_message)
 {
     AccountData account;
@@ -278,19 +265,6 @@ bool write_default_account_exploit_file(const std::string& root_directory, const
 {
     const exploits_json::ExploitHistoryData empty_history;
     return write_account_exploits_json_file(root_directory, account_name, character_name, empty_history, error_message);
-}
-
-bool write_linked_character_exploit_file(const std::string& root_directory, const std::string& character_name, const std::vector<exploit_record>& records, std::string* error_message)
-{
-    std::string owner_account_name;
-    if (!find_linked_character_owner_account(root_directory, character_name, &owner_account_name, error_message))
-        return false;
-    if (owner_account_name.empty()) {
-        set_error(error_message, "");
-        return true;
-    }
-
-    return write_account_exploit_file(root_directory, owner_account_name, character_name, records, error_message);
 }
 
 bool read_account_exploit_file(const std::string& root_directory, const std::string& account_name, const std::string& character_name, std::vector<exploit_record>* records, std::string* error_message)

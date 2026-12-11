@@ -17,7 +17,6 @@
 
 ACMD(do_move);
 ACMD(do_say);
-ACMD(do_act);
 ACMD(do_cast);
 int find_first_step(int src, int target);
 
@@ -29,12 +28,8 @@ extern struct char_data* waiting_list;
 extern struct char_data* character_list;
 extern int top_of_world;
 
-char mudlle_dummy[] = "Overflowed  buffer overflow.";
-
 extern char* dirs[];
 
-char* mudalloc(char* str);
-void muddealloc(char* str);
 void TO_STACK(struct char_data* host, long x);
 long STACK_VALUE(const struct char_data* host);
 long FROM_STACK(struct char_data* host);
@@ -493,44 +488,6 @@ void int_tolist(struct char_data* host, struct char_data* ch, const char* cmdlin
     //  else TO_STACK(host,0);
     //     if (tmpchar)  printf("got to list %s\n",GET_NAME(tmpchar));
     //     else printf("got to list:0.\n");
-}
-
-void service_get_old(struct char_data* host, struct char_data* ch, const char* cmdline,
-    const char* arg, int cmd, int callflag, const struct waiting_type* wtl)
-{
-    switch (*arg) {
-    case 'I': /* sets call mask */
-        TO_STACK(host, CALL_MASK(host));
-        break;
-
-    case 'S':
-        if (ch)
-            TO_LIST(host, ch, TARGET_CHAR);
-        else
-            TO_LIST(host, 0, SPECIAL_NULL);
-        break;
-
-    case 's':
-        TO_LIST(host, host, TARGET_CHAR);
-        break;
-
-    case 'O':
-        TO_LIST(host, 0, SPECIAL_NULL);
-        break;
-    }
-}
-
-void service_set_old(struct char_data* host, const struct char_data* ch, const char* cmdline,
-    const char* arg, int cmd, int callflag, const struct waiting_type* wtl)
-{
-    int tmpvar;
-
-    switch (*arg) {
-    case 'I': /* sets call mask */
-        tmpvar = FROM_STACK(host);
-        CALL_MASK(host) = tmpvar;
-        break;
-    }
 }
 
 /*

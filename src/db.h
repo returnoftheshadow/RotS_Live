@@ -112,7 +112,6 @@ int load_char_from_text(char*, const char*, struct char_file_u*);
 void save_char(struct char_data*, int, int);
 int create_entry(const char*);
 int ensure_player_index_entry(const char*);
-void update_player_index_entry_from_store(struct char_file_u*);
 bool update_player_index_entry_from_store(
     struct char_file_u*, const char*, std::string* error_message = nullptr);
 void init_char(struct char_data*);
@@ -131,9 +130,6 @@ int real_object(int);
 int real_mobile(int);
 int vnum_mobile(const char*, const struct char_data*);
 int vnum_object(const char*, const struct char_data*);
-void record_crime(const struct char_data*, const struct char_data*, int, int);
-void add_crime(int, int, int, int, int);
-void forget_crimes(const struct char_data*, int);
 // Adds `recordtype` exploit records to the front of the histories they belong in. EXPLOIT_PK
 // gives a trophy naming `victim` to every player fighting it (a fighting pet or orc-friend credits
 // its player master); EXPLOIT_DEATH gives `victim` one "killed by" entry per such player. Every

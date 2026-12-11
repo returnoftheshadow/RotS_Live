@@ -42,13 +42,11 @@ void send_to_char(const char* messg, const struct char_data* ch);
 void send_to_char(const char* message, int character_id);
 const char* get_char_name(int character_id);
 struct char_data* get_character(int character_id);
-void send_to_except(const char* messg, const struct char_data* ch);
 void send_to_room(const char* messg, int room);
 void send_to_room_except(const char* messg, int room, const struct char_data* ch);
 void send_to_room_except_two(const char* messg, int room, const struct char_data* ch1, const struct char_data* ch2);
 void send_to_outdoor(const char* messg, int mode);
 void send_to_sector(const char* messg, int sector_type);
-void perform_to_all(char* messg, struct char_data* ch);
 void close_socket(struct descriptor_data* d, int drop_all = TRUE);
 void check_state_deadlines(time_t now);
 void break_spell(struct char_data* ch);
@@ -156,9 +154,6 @@ char* trim_prompt_blanks(char* prompt);
 #define USING_LARGE(d) (!USING_SMALL(d))
 
 // Implemented in spec_ass.cc.
-typedef int (*special_func_ptr)(char_data* host, char_data* character, int cmd, char* argument, int call_flag, waiting_type* wait_list);
 void* virt_program_number(int number);
-
-special_func_ptr get_special_function(int number);
 
 #endif /* COMM_H */

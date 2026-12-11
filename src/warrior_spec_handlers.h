@@ -14,7 +14,6 @@ public:
     int do_rush(int starting_damage) const;
 
     float get_wild_swing_damage_multiplier() const;
-    bool has_bonus_attack_speed() const;
     float get_attack_speed_multiplier() const;
 
     void on_enter_rage();

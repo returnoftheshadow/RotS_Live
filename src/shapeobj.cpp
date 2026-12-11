@@ -35,7 +35,6 @@ int obj_chain[50] = {
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 1
 };
-int simple_edit(struct char_data* ch, char** str, char* arg); /* exist in objects.c */
 int shape_standup(struct char_data* ch, int pos);
 void shape_flag_value(const struct char_data* ch, char* arg, int* value);
 int shape_help_asked(const char* arg);

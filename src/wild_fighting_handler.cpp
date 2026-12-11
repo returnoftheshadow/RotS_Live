@@ -117,11 +117,6 @@ float wild_fighting_handler::get_wild_swing_damage_multiplier() const
     return 1.0f;
 }
 
-bool wild_fighting_handler::has_bonus_attack_speed() const
-{
-    return spec == game_types::PS_WildFighting && tactics == TACTICS_BERSERK && health_percentage <= 0.45f;
-}
-
 float wild_fighting_handler::get_attack_speed_multiplier() const
 {
     if (spec != game_types::PS_WildFighting)

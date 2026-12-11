@@ -506,11 +506,6 @@ bool operator<(const prof_coof_pair& a, const prof_coof_pair& b)
     return a.prof_coof < b.prof_coof;
 }
 
-bool operator<=(const prof_coof_pair& a, const prof_coof_pair& b)
-{
-    return a.prof_coof <= b.prof_coof;
-}
-
 bool operator==(const prof_coof_pair& a, const prof_coof_pair& b)
 {
     return a.prof_coof == b.prof_coof;
@@ -531,29 +526,6 @@ enum RotS_Stats {
     Invalid,
 };
 
-const char* get_stat_name(RotS_Stats stat)
-{
-    switch (stat) {
-    case _INTERNAL::Strength:
-        return "Strength";
-    case _INTERNAL::Intelligence:
-        return "Intelligence";
-    case _INTERNAL::Will:
-        return "Will";
-    case _INTERNAL::Dexterity:
-        return "Dexterity";
-    case _INTERNAL::Constitution:
-        return "Constitution";
-    case _INTERNAL::Learning:
-        return "Learning";
-    case _INTERNAL::Invalid:
-        return "Invalid";
-    default:
-        assert(false);
-        return "";
-    }
-}
-
 RotS_Stats get_primary_stat(int class_prof)
 {
     switch (class_prof) {
@@ -567,22 +539,6 @@ RotS_Stats get_primary_stat(int class_prof)
         return _INTERNAL::Strength;
     default:
         return _INTERNAL::Invalid;
-    }
-}
-
-const char* get_prof_name(int class_prof)
-{
-    switch (class_prof) {
-    case PROF_MAGE:
-        return "Mage";
-    case PROF_CLERIC:
-        return "Mystic";
-    case PROF_RANGER:
-        return "Ranger";
-    case PROF_WARRIOR:
-        return "Warrior";
-    default:
-        return "Invalid";
     }
 }
 

@@ -108,13 +108,11 @@ inline constexpr int MAX_PARSED_NAME_LENGTH = 16;
 bool parse_name(std::string_view argument, char* name);
 
 void virt_assignmob(const struct char_data*);
-void virt_assignobj(const struct obj_data* obj);
 bool grant_account_character_selection_unlock(
     const account::AccountData& account_data, std::string* error_message);
 // Production seam for tests: drops every pending selection unlock. The game never calls it;
 // tests call it so an unlock one test grants is not still pending in the next.
 void clear_account_character_selection_unlocks_for_testing();
-bool account_has_restricting_active_linked_session(const account::AccountData& account_data);
 
 /* command_info::mask bits */
 inline constexpr int CMD_MASK_MOVE_PENALTY = 0x01; /* command has random move penalty */
@@ -142,19 +140,6 @@ struct command_info {
                 target_mask[index] |= value;
             }
         }
-    }
-
-    /* This is never used anywhere */
-    bool valid_target(int mask_in, int value)
-    {
-        for (int index = 0; index < 32; index++) {
-            int bit_position_as_int = 1 << index;
-            if (bit_position_as_int & mask_in) {
-                return (target_mask[index] & value) != 0;
-            }
-        }
-
-        return false;
     }
 };
 

@@ -1675,27 +1675,6 @@ namespace {
         return true;
     }
 
-    bool parse_snapshot(json_utils::JsonReader* reader, LegacyAssetSnapshot* snapshot, std::string* error_message)
-    {
-        if (reader == nullptr || snapshot == nullptr) {
-            set_error(error_message, "Snapshot parser requires reader and output parameters.");
-            return false;
-        }
-
-        return reader->parse_object([snapshot](const std::string& key, json_utils::JsonReader* nested_reader, std::string* nested_error_message) {
-            if (key == "source_path")
-                return nested_reader->parse_string(&snapshot->source_path, nested_error_message);
-            if (key == "encoding")
-                return nested_reader->parse_string(&snapshot->encoding, nested_error_message);
-            if (key == "content")
-                return nested_reader->parse_string(&snapshot->content, nested_error_message);
-            if (key == "present")
-                return nested_reader->parse_bool(&snapshot->present, nested_error_message);
-            return nested_reader->skip_value(nested_error_message);
-        },
-            error_message);
-    }
-
     bool parse_character_link(json_utils::JsonReader* reader, CharacterLinkReference* link, std::string* error_message)
     {
         if (reader == nullptr || link == nullptr) {
@@ -1822,26 +1801,6 @@ namespace {
             },
                 error_message);
         }
-
-        return reader->skip_value(error_message);
-    }
-
-    bool parse_migration_property(const std::string& key, json_utils::JsonReader* reader, CharacterMigrationData* migration, std::string* error_message)
-    {
-        if (key == "version")
-            return reader->parse_integer(&migration->version, error_message);
-        if (key == "account_name")
-            return reader->parse_string(&migration->account_name, error_message);
-        if (key == "character_name")
-            return reader->parse_string(&migration->character_name, error_message);
-        if (key == "migrated_at")
-            return reader->parse_long(&migration->migrated_at, error_message);
-        if (key == "player_file")
-            return parse_snapshot(reader, &migration->player_file, error_message);
-        if (key == "object_file")
-            return parse_snapshot(reader, &migration->object_file, error_message);
-        if (key == "exploits_file")
-            return parse_snapshot(reader, &migration->exploits_file, error_message);
 
         return reader->skip_value(error_message);
     }
@@ -2022,31 +1981,6 @@ bool write_text_file_atomically(const std::string& path, const std::string& text
 #include "account_management_storage.cpp"
 #include "account_management_assets.cpp"
 // clang-format on
-
-namespace {
-
-    bool validate_migration_identity(const CharacterMigrationData& migration, const std::string& expected_account_name, const std::string& expected_character_name, std::string* error_message)
-    {
-        if (!is_valid_account_name(migration.account_name, error_message))
-            return false;
-        if (!is_valid_character_name(migration.character_name, error_message))
-            return false;
-
-        if (normalize_account_name(expected_account_name) != normalize_account_name(migration.account_name)) {
-            set_error(error_message, "Migration account identity did not match the selected account.");
-            return false;
-        }
-
-        if (normalize_account_name(expected_character_name) != normalize_account_name(migration.character_name)) {
-            set_error(error_message, "Migration character identity did not match the selected character.");
-            return false;
-        }
-
-        set_error(error_message, "");
-        return true;
-    }
-
-} // namespace
 
 // clang-format off
 #include "account_management_migration.cpp"
