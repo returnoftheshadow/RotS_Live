@@ -117,6 +117,9 @@ TELEPORTED_FORMAT = "{} has teleported you!"
 # TELEPORTED_FORMAT's fixed ending, for a check that does not name the teleporter.
 TELEPORTED_END = "has teleported you!"
 
+# The first line of the editor's command list, which opening the editor prints
+# (string_add_commands, modify.cpp).
+EDITOR_OPENED = "Edit the text now. Commands, each at the start of a line:"
 # The prompt a connection is shown while it writes a text (send_prompts, comm.cpp).
 TEXT_EDITOR_PROMPT = "] "
 # What the text editor's %r prints before the text (string_add, modify.cpp).
