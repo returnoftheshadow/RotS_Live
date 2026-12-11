@@ -61,6 +61,22 @@ int get_index(const char_data& character);
 
 const char* get_name(const char_data& character);
 
+// The name get_name_or_someone() gives a character without one.
+inline constexpr const char* UNNAMED_CHARACTER_NAME = "<someone>";
+
+// Returns character's name as get_name() does, or UNNAMED_CHARACTER_NAME when that is null or
+// empty, such as for a character still being built; never null.
+const char* get_name_or_someone(const char_data& character);
+
+// Returns how many whole game hours (ticks) a mobile has been in the world at now; an age that
+// starts later than now reads as 0. Meaningful only after set_mob_age_in_ticks() has set the
+// mobile's age.
+int get_mob_age_in_ticks(const char_data& mob, WorldClock::time_point now);
+
+// Makes a mobile ticks game hours old at now, as if it had entered the world that long ago.
+// ticks is zero or more.
+void set_mob_age_in_ticks(char_data& mob, int ticks, WorldClock::time_point now);
+
 const char* get_skill_name(const int skill_id);
 
 int get_level_a(const char_data& character);
@@ -86,8 +102,6 @@ int get_highest_coeffs(const char_data& character);
 // Returns a capped strength score to offset some of the unbalancing impacts of
 // overly high strength scores.
 int get_bal_strength(const char_data& character);
-
-double get_bal_strength_d(const char_data& character);
 
 bool is_evil_race(const char_data& character);
 
@@ -125,21 +139,11 @@ int get_knowledge(const char_data& character, int skill_index);
 
 void set_knowledge(char_data& character, int skill_index, byte value);
 
-bool can_see(const char_data& character, const weather_data& weather, const room_data& room);
-
 int get_carry_weight_limit(const char_data& character);
 
 int get_carry_item_limit(const char_data& character);
 
 bool is_twohanded(const char_data& character);
-
-bool can_carry_object(const char_data& character, const obj_data& object);
-
-bool can_see_object(const char_data& character, const obj_data& object, const weather_data& weather,
-    const room_data& room);
-
-bool can_get_object(const char_data& character, const obj_data& object, const weather_data& weather,
-    const room_data& room);
 
 bool is_shadow(const char_data& character);
 
@@ -162,12 +166,6 @@ bool is_race_easterling(int race);
 bool is_race_magi(int race);
 
 bool is_race_haradrim(int race);
-
-const char* get_object_string(const char_data& character, const obj_data& object, const weather_data& weather,
-    const room_data& room);
-
-const char* get_object_name(const char_data& character, const obj_data& object, const weather_data& weather,
-    const room_data& room);
 
 bool is_good(const char_data& character);
 
@@ -213,15 +211,15 @@ void split_exp(const group_data& group, int exp);
 
 int get_energy_regen(const char_data& character);
 
-int get_spirits(char_data* character);
+int get_spirits(const char_data* character);
 
 void add_spirits(char_data* character, int spirits);
 
 void set_spirits(char_data* character, int spirits);
 
-int get_current_moves(char_data* character);
+int get_current_moves(const char_data* character);
 
-int get_max_moves(char_data* character);
+int get_max_moves(const char_data* character);
 
 // Gets current hit points of a mobile
 int get_current_hit(const char_data& character);

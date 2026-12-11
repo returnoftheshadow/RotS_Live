@@ -1,6 +1,5 @@
 
 #include "char_utils.h"
-#include "environment_utils.h"
 #include "object_utils.h"
 #include "spells.h"
 
@@ -15,9 +14,11 @@
 #include <cmath>
 
 #include "comm.h" // for send_to_char
+#include <chrono>
 #include <cstring>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <sstream>
 #include <string>
 
@@ -86,7 +87,8 @@ bool is_affected_by(const char_data& character, long skill_id)
     return utils::is_set(character.specials.affected_by, skill_id);
 }
 
-const bool is_fighting(const char_data& character) {
+const bool is_fighting(const char_data& character)
+{
     return character.specials.fighting;
 }
 
@@ -104,17 +106,17 @@ void set_spirits(char_data* character, int spirits)
     }
 }
 
-int get_spirits(char_data* character)
+int get_spirits(const char_data* character)
 {
     return character->points.spirit;
 }
 
-int get_current_moves(char_data* character)
+int get_current_moves(const char_data* character)
 {
     return character->tmpabilities.move;
 }
 
-int get_max_moves(char_data* character)
+int get_max_moves(const char_data* character)
 {
     return character->abilities.move;
 }
@@ -294,6 +296,48 @@ const char* get_name(const char_data& character)
     return character.player.name;
 }
 
+const char* get_name_or_someone(const char_data& character)
+{
+    const char* const name = get_name(character);
+    if (name == nullptr || *name == '\0') {
+        return UNNAMED_CHARACTER_NAME;
+    }
+    return name;
+}
+
+//============================================================================
+namespace {
+    // The world time that one game hour (tick) lasts.
+    constexpr std::chrono::seconds GAME_HOUR_LENGTH(SECS_PER_MUD_HOUR);
+
+    // GAME_HOUR_LENGTH in WorldClock's own units.
+    constexpr WorldClock::duration GAME_HOUR_IN_WORLD_TIME = GAME_HOUR_LENGTH;
+
+    // The longest WorldClock span, counted in game hours. get_mob_age_in_ticks() narrows ages to
+    // int on the strength of this bound.
+    constexpr WorldClock::rep MOST_GAME_HOURS_IN_A_WORLD_SPAN
+        = std::numeric_limits<WorldClock::rep>::max() / GAME_HOUR_IN_WORLD_TIME.count();
+    static_assert(MOST_GAME_HOURS_IN_A_WORLD_SPAN <= std::numeric_limits<int>::max(),
+        "A WorldClock span counted in game hours must fit in an int.");
+}
+
+//============================================================================
+int get_mob_age_in_ticks(const char_data& mob, WorldClock::time_point now)
+{
+    const WorldClock::duration age = now - mob.spawned_at;
+    const WorldClock::rep age_in_ticks = age / GAME_HOUR_LENGTH;
+    if (age_in_ticks < 0) {
+        return 0;
+    }
+    return static_cast<int>(age_in_ticks);
+}
+
+//============================================================================
+void set_mob_age_in_ticks(char_data& mob, int ticks, WorldClock::time_point now)
+{
+    mob.spawned_at = now - ticks * GAME_HOUR_LENGTH;
+}
+
 //============================================================================
 const char* get_skill_name(const int skill_id)
 {
@@ -455,53 +499,6 @@ int get_bal_strength(const char_data& character)
 
     // Otherwise, only even points of strength count.
     int bounded_strength = race_strength_cap + ((character.tmpabilities.str - race_strength_cap) / 2);
-    return bounded_strength;
-}
-
-//============================================================================
-double get_bal_strength_d(const char_data& character)
-{
-    // dgurley:  I agree with the intent behind this function, but not it's implementation.
-    // I don't think that there should be a racial normalization factor.  However, we could
-    // treat all high strength scores with diminishing returns.  This function wouldn't be
-    // the correct place to do that though - it would be in whatever function is using strength.
-
-    static const double max_race_str[] = {
-        22, // IMM
-        22, // HUMAN
-        22, // DWARF
-        22, // WOOD
-        20, // HOBBIT
-        22, // HIGH ELF
-        22,
-        22,
-        22,
-        22,
-        22,
-        22, // URUK
-        22, // HARAD
-        22, // COMMON ORC
-        22, // EASTERLING
-        22, // LHUTH
-        22,
-        22,
-        22,
-        22,
-        22, // TROLL
-        22
-    };
-
-    // If the character's strength is within normal bounds for their race, just return it.
-    int race = character.player.race;
-    if (race > 21)
-        return character.tmpabilities.str;
-
-    double race_strength_cap = max_race_str[race];
-    if (character.tmpabilities.str <= race_strength_cap)
-        return character.tmpabilities.str;
-
-    // Otherwise, only even points of strength count.
-    double bounded_strength = race_strength_cap + ((character.tmpabilities.str - race_strength_cap) * 0.5);
     return bounded_strength;
 }
 
@@ -951,68 +948,6 @@ bool is_twohanded(const char_data& character)
 }
 
 //============================================================================
-bool can_carry_object(const char_data& character, const obj_data& object)
-{
-    bool can_lift_object = character.specials.carry_weight + object.obj_flags.weight < get_carry_weight_limit(character);
-    bool has_hands_free = character.specials.carry_items + 1 < get_carry_item_limit(character);
-
-    return can_lift_object && has_hands_free;
-}
-
-//============================================================================
-bool can_see(const char_data& character, const weather_data& weather, const room_data& room)
-{
-    if (character.in_room == NOWHERE)
-        return false;
-
-    if (is_affected_by(character, AFF_BLIND))
-        return false;
-
-    if (is_player_flagged(character, PLR_WRITING))
-        return false;
-
-    if (is_shadow(character))
-        return true;
-
-    // need the current room for the character as well.
-    if (utils::is_light(room, weather))
-        return true;
-
-    if (is_affected_by(character, AFF_INFRARED) || is_preference_flagged(character, PRF_HOLYLIGHT))
-        return true;
-
-    if (weather.moonlight > 0 && is_affected_by(character, AFF_MOONVISION) && utils::is_room_outside(room))
-        return true;
-
-    return true;
-}
-
-//============================================================================
-bool can_see_object(const char_data& character, const obj_data& object, const weather_data& weather,
-    const room_data& room)
-{
-    int item_flags = object.obj_flags.extra_flags;
-
-    if (is_shadow(character)) {
-        return utils::is_set(item_flags, ITEM_MAGIC)
-            || utils::is_set(item_flags, ITEM_WILLPOWER);
-    } else {
-        return can_see(character, weather, room)
-            && (!utils::is_set(item_flags, ITEM_INVISIBLE)
-                || is_affected_by(character, AFF_DETECT_INVISIBLE));
-    }
-}
-
-//============================================================================
-bool can_get_object(const char_data& character, const obj_data& object, const weather_data& weather,
-    const room_data& room)
-{
-    return utils::can_wear(object, ITEM_TAKE)
-        && can_carry_object(character, object)
-        && can_see_object(character, object, weather, room);
-}
-
-//============================================================================
 bool is_shadow(const char_data& character)
 {
     if (is_npc(character)) {
@@ -1080,29 +1015,6 @@ bool is_race_magi(int race)
 bool is_race_haradrim(int race)
 {
     return race == 18;
-}
-
-//============================================================================
-const char* get_object_string(const char_data& character, const obj_data& object,
-    const weather_data& weather, const room_data& room)
-{
-    if (can_see_object(character, object, weather, room)) {
-        return object.short_description;
-    } else {
-        return "something";
-    }
-}
-
-//============================================================================
-const char* get_object_name(const char_data& character, const obj_data& object,
-    const weather_data& weather, const room_data& room)
-{
-    if (can_see_object(character, object, weather, room)) {
-        // dgurley: fname isn't thread safe
-        return fname(object.name);
-    } else {
-        return "something";
-    }
 }
 
 //============================================================================
@@ -1710,8 +1622,17 @@ std::string player_damage_details::get_damage_report(const char_data* character)
             const attack_hit_type& hit_text = get_hit_text(ability_index);
             sprintf(ability_name, "%-24s", hit_text.singular);
         } else {
-            const skill_data& skill = skills[iter->first];
-            sprintf(ability_name, "%-24s", skill.name);
+            // Only skills have names here; other attack types (TYPE_SUFFERING) get a numbered label.
+            const char* skill_name = nullptr;
+            if (ability_index >= 0 && ability_index < MAX_SKILLS) {
+                skill_name = skills[ability_index].name;
+            }
+            char unnamed_label[sizeof(ability_name)];
+            if (skill_name == nullptr || *skill_name == '\0') {
+                snprintf(unnamed_label, sizeof(unnamed_label), "attack type %d", ability_index);
+                skill_name = unnamed_label;
+            }
+            snprintf(ability_name, sizeof(ability_name), "%-24s", skill_name);
         }
 
         const damage_details& details = iter->second;
@@ -1822,7 +1743,7 @@ bool group_data::remove_member(char_data* member)
 }
 
 //============================================================================
-bool group_data::is_member(struct char_data* character) const
+bool group_data::is_member(const struct char_data* character) const
 {
     return std::find(members.begin(), members.end(), character) != members.end();
 }
