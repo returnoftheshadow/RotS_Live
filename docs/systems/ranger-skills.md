@@ -4,7 +4,7 @@
 `spells.h:45,59-79,164-167`; almost every handler lives in `ranger.cpp`; passive defense/offense
 math in `utility.cpp` (`get_real_dodge`, `get_real_OB`, `get_real_parry`); movement/regen hooks in
 `act_move.cpp` and `profs.cpp`. Damage is applied through the **live** `damage()` /
-`fight.cpp::hit()` path (the `combat_manager` is unused dead code — see CLAUDE.md).
+`fight.cpp::hit()` path.
 **Status:** ✅ ranger skill catalog with gates, plus the DEX-vs-ranger-level analysis for dodge and
 skill effectiveness.
 
@@ -200,8 +200,8 @@ hit if (attack − defense) > 0
 
 ## DEX vs ranger level: who drives dodge and skill effectiveness
 
-This is the headline question, so it gets its own section. All formulas below are the **live**
-ones (`utility.cpp`), not the dead `char_utils_combat.cpp` variants.
+This is the headline question, so it gets its own section. All formulas below come from
+`utility.cpp`.
 
 ### Dodge (`get_real_dodge`, `utility.cpp:860`)
 

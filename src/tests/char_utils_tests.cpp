@@ -245,7 +245,6 @@ TEST(CharUtils, CapsBalancedStrengthByRaceAndLeavesUnknownRacesUntouched) {
     unknown_context.character.tmpabilities.str = 25;
 
     EXPECT_EQ(utils::get_bal_strength(hobbit_context.character), 22);
-    EXPECT_DOUBLE_EQ(utils::get_bal_strength_d(hobbit_context.character), 22.5);
     EXPECT_EQ(utils::get_bal_strength(unknown_context.character), 25);
 }
 
@@ -362,106 +361,6 @@ TEST(CharUtils, SupportsSettingSkillsAndKnowledgeWhenArraysExist) {
 
     EXPECT_EQ(context.skills[SKILL_SWIPE], 33);
     EXPECT_EQ(context.knowledge[SKILL_SWIPE], 66);
-}
-
-TEST(CharUtils, ComputesCarryCapacityChecksFromWeightAndItems) {
-    CharUtilsTestContext context;
-    context.character.tmpabilities.str = 10;
-    context.character.tmpabilities.dex = 8;
-    context.character.player.level = 10;
-    context.character.specials.carry_weight = 100;
-    context.character.specials.carry_items = 3;
-
-    obj_data light_object = make_object(ITEM_ARMOR, 50, 0);
-    obj_data heavy_object = make_object(ITEM_ARMOR, 20000, 0);
-
-    EXPECT_TRUE(utils::can_carry_object(context.character, light_object));
-    EXPECT_FALSE(utils::can_carry_object(context.character, heavy_object));
-}
-
-TEST(CharUtils, BlocksVisionWhenCharacterIsNowhereBlindOrWriting) {
-    weather_data weather{};
-    room_data room{};
-    room.sector_type = SECT_CITY;
-
-    CharUtilsTestContext nowhere_context;
-    nowhere_context.character.in_room = NOWHERE;
-
-    CharUtilsTestContext blind_context;
-    blind_context.character.in_room = 1;
-    blind_context.character.specials.affected_by = AFF_BLIND;
-
-    CharUtilsTestContext writing_context;
-    writing_context.character.in_room = 1;
-    writing_context.character.specials2.act = PLR_WRITING;
-
-    EXPECT_FALSE(utils::can_see(nowhere_context.character, weather, room));
-    EXPECT_FALSE(utils::can_see(blind_context.character, weather, room));
-    EXPECT_FALSE(utils::can_see(writing_context.character, weather, room));
-}
-
-TEST(CharUtils, ShadowCharactersCanSeeButOnlyRecognizeMagicObjects) {
-    weather_data weather{};
-    room_data room{};
-    room.sector_type = SECT_CITY;
-
-    CharUtilsTestContext context;
-    context.character.in_room = 1;
-    context.character.specials2.act = PLR_ISSHADOW;
-
-    obj_data mundane = make_object(ITEM_ARMOR);
-    mundane.short_description = const_cast<char*>("mundane item");
-    mundane.name = const_cast<char*>("mundane item");
-
-    obj_data magic = make_object(ITEM_ARMOR);
-    magic.obj_flags.extra_flags = ITEM_MAGIC;
-    magic.short_description = const_cast<char*>("magic item");
-    magic.name = const_cast<char*>("magic item");
-
-    EXPECT_TRUE(utils::can_see(context.character, weather, room));
-    EXPECT_FALSE(utils::can_see_object(context.character, mundane, weather, room));
-    EXPECT_TRUE(utils::can_see_object(context.character, magic, weather, room));
-    EXPECT_STREQ(utils::get_object_string(context.character, mundane, weather, room), "something");
-    EXPECT_STREQ(utils::get_object_string(context.character, magic, weather, room), "magic item");
-}
-
-TEST(CharUtils, DetectInvisibleAllowsCharactersToSeeInvisibleObjects) {
-    weather_data weather{};
-    room_data room{};
-    room.sector_type = SECT_CITY;
-
-    CharUtilsTestContext context;
-    context.character.in_room = 1;
-    context.character.specials.affected_by = AFF_DETECT_INVISIBLE;
-
-    obj_data invisible = make_object(ITEM_ARMOR);
-    invisible.obj_flags.extra_flags = ITEM_INVISIBLE;
-    invisible.short_description = const_cast<char*>("hidden blade");
-    char object_name[] = "hidden blade";
-    invisible.name = object_name;
-
-    EXPECT_TRUE(utils::can_see_object(context.character, invisible, weather, room));
-    EXPECT_STREQ(utils::get_object_name(context.character, invisible, weather, room), "hidden");
-}
-
-TEST(CharUtils, CanGetObjectRequiresTakeFlagCarryCapacityAndVisibility) {
-    weather_data weather{};
-    room_data room{};
-    room.sector_type = SECT_CITY;
-
-    CharUtilsTestContext context;
-    context.character.in_room = 1;
-    context.character.tmpabilities.str = 10;
-    context.character.tmpabilities.dex = 8;
-    context.character.player.level = 10;
-
-    obj_data takeable = make_object(ITEM_ARMOR, 50, 0);
-    takeable.obj_flags.wear_flags = ITEM_TAKE;
-
-    obj_data not_takeable = make_object(ITEM_ARMOR, 50, 0);
-
-    EXPECT_TRUE(utils::can_get_object(context.character, takeable, weather, room));
-    EXPECT_FALSE(utils::can_get_object(context.character, not_takeable, weather, room));
 }
 
 TEST(CharUtils, DistinguishesShadowFlagsForPlayersAndNpcs) {

@@ -103,8 +103,6 @@ int get_highest_coeffs(const char_data& character);
 // overly high strength scores.
 int get_bal_strength(const char_data& character);
 
-double get_bal_strength_d(const char_data& character);
-
 bool is_evil_race(const char_data& character);
 
 int get_worn_weight(const char_data& character);
@@ -141,21 +139,11 @@ int get_knowledge(const char_data& character, int skill_index);
 
 void set_knowledge(char_data& character, int skill_index, byte value);
 
-bool can_see(const char_data& character, const weather_data& weather, const room_data& room);
-
 int get_carry_weight_limit(const char_data& character);
 
 int get_carry_item_limit(const char_data& character);
 
 bool is_twohanded(const char_data& character);
-
-bool can_carry_object(const char_data& character, const obj_data& object);
-
-bool can_see_object(const char_data& character, const obj_data& object, const weather_data& weather,
-    const room_data& room);
-
-bool can_get_object(const char_data& character, const obj_data& object, const weather_data& weather,
-    const room_data& room);
 
 bool is_shadow(const char_data& character);
 
@@ -178,12 +166,6 @@ bool is_race_easterling(int race);
 bool is_race_magi(int race);
 
 bool is_race_haradrim(int race);
-
-const char* get_object_string(const char_data& character, const obj_data& object, const weather_data& weather,
-    const room_data& room);
-
-const char* get_object_name(const char_data& character, const obj_data& object, const weather_data& weather,
-    const room_data& room);
 
 bool is_good(const char_data& character);
 

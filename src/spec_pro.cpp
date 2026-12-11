@@ -89,11 +89,6 @@ ACMD(do_wear);
 ACMD(do_kick);
 ACMD(do_stat);
 
-struct social_type {
-    char* cmd;
-    int next_line;
-};
-
 char* how_good(int percent)
 {
 
