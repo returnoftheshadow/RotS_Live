@@ -73,6 +73,9 @@ ALIASES = (
     ("q", 'say "hi" \\ there; tell bob $1'),
     ("long", "say " + "x" * 200),
 )
+# ALIASES as the game holds them: reading a typed line doubles each `$` (process_input, comm.cpp),
+# and do_alias keeps the command as it arrives.
+TYPED_ALIASES = tuple((keyword, command.replace("$", "$$")) for keyword, command in ALIASES)
 # What do_alias answers as it adds an alias (act_comm.cpp).
 ALIAS_ADDED_FORMAT = "You added the alias '{}'."
 # What the traveller sets with `set`, and how the game confirms each (do_set, act_othe.cpp). Each
@@ -344,7 +347,8 @@ def assert_saved_every_set_value(saved: SavedCharacter, *, with_gear: bool) -> N
     assert character["skills"] == {"kick": 3, "rescue": 2, "protection": 10}, character["skills"]
     assert [affect["type"] for affect in character["affects"]], character["affects"]
     assert {"say", "tell", "chat"} <= character["colors"].keys(), character["colors"]
-    assert [alias["keyword"] for alias in saved.objects["aliases"]] == [keyword for keyword, _ in reversed(ALIASES)]
+    saved_aliases = [(alias["keyword"], alias["command"]) for alias in saved.objects["aliases"]]
+    assert saved_aliases == list(reversed(TYPED_ALIASES)), saved_aliases
     assert EXPLOIT_NOTE in [record["victim_name"] for record in saved.exploits["records"]], saved.exploits
     assert {"say", "tell", "chat"} <= saved.preferences["colors"].keys(), saved.preferences
     if with_gear:
