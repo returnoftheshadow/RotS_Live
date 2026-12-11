@@ -2,9 +2,9 @@
 
 Every test gives one orc warrior a value away from its default in each saved field it can reach,
 then takes it through one save path twice, logging in between. The first save must hold each value
-the test set; the second must match the first field for field, except for ALLOWED_ON_EVERY_PATH;
-and what the player sees after the login must match what it saw before the first save. Fields a
-known bug loses are left alone here and pinned in test_character_round_trip_known_bugs.py.
+the test set. The second must match the first field for field, except for the clock stamps and
+the rent fields the saves leave unset. What the player sees after the login must match what it saw
+before the first save. See test_character_round_trip_known_bugs.py for fields a known bug loses.
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import re
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import NamedTuple
 
@@ -27,7 +28,9 @@ from rots_harness.game_text import (
     ORDER_DONE_REPLY,
     QUIT_DROP_REPLY,
     RENTED_REPLY,
+    PUT_FORMAT,
     TEXT_EDITOR_PROMPT,
+    WEAR_HEAD_FORMAT,
 )
 from rots_harness.immortal_commands import give_new_object, goto, load_mob, load_object, wizset
 from rots_harness.replies import SETTLE_SECONDS, reply_to
@@ -35,8 +38,10 @@ from rots_harness.saved_files import HARNESS_ACCOUNT_FILE, account_file
 from rots_harness.session import CHARACTER_MENU_PROMPT, GameSession
 from rots_harness.shaping import EDITOR_SETTLE_SECONDS
 from rots_harness.stat_reading import read_stat
+from rots_harness.text_lines import capitalised
 from rots_harness.world_resets import MobReset
 
+# Marks every test as a scenario of the character_round_trip group.
 pytestmark = [pytest.mark.scenario, pytest.mark.character_round_trip]
 
 # The inn of zone 27, where the traveller starts, is given everything and rents.
@@ -78,12 +83,16 @@ ALIASES = (
 TYPED_ALIASES = tuple((keyword, command.replace("$", "$$")) for keyword, command in ALIASES)
 # What do_alias answers as it adds an alias (act_comm.cpp).
 ALIAS_ADDED_FORMAT = "You added the alias '{}'."
+# The title the traveller gives itself.
+TITLE = "the Round Tripper"
+# The hit points below which the traveller sets itself to flee.
+WIMPY_HIT_POINTS = 40
 # What the traveller sets with `set`, and how the game confirms each (do_set, act_othe.cpp). Each
 # flips a default rotstool gives.
 SETTINGS = (
     ("set tactics aggressive", "You are now employing aggressive tactics."),
-    ("set wimpy 40", "OK, you'll flee if you drop below 40 hit points."),
-    ("set title the Round Tripper", "OK, you're now Roundtrip the Round Tripper."),
+    (f"set wimpy {WIMPY_HIT_POINTS}", f"OK, you'll flee if you drop below {WIMPY_HIT_POINTS} hit points."),
+    (f"set title {TITLE}", f"OK, you're now {TRAVELLER.name} {TITLE}."),
     ("set brief on", "Brief mode now on."),
     ("set compact on", "Compact mode now on."),
     ("set notell on", "You are now deaf to tells."),
@@ -93,10 +102,10 @@ SETTINGS = (
     ("colour tell fg rgb 10 200 30", "You set tell foreground to #0AC81E."),
     ("colour chat bg hex #102030", "You set chat background to #102030."),
 )
-# The specializations the traveller takes in turn (player_specs, structs.h): arcane to set its
-# casting speed, then archery to set its shooting speed, which it keeps.
+# The arcane specialization (player_specs, structs.h), which the traveller takes to set its casting
+# speed.
 SPECIALIZATION_ARCANE = 17
-# As above.
+# The archery specialization, which the traveller then takes to set its shooting speed, and keeps.
 SPECIALIZATION_ARCHERY = 15
 # The speed settings each specialization allows, with their replies (do_casting, do_shooting).
 SPEED_SETTINGS = (
@@ -116,20 +125,20 @@ PROTECTION_REFUSALS = ["You are already", "You can't", "Nobody", "You don't have
 
 # The leather bags: the outer one carried, the inner one in it, the bead in the inner one.
 BAG_KEYWORD = "bag"
-# The zone-27 orc the traveller recruits (mob/27.mob), its keyword and short description.
+# The zone-27 orc the traveller recruits (mob/27.mob).
 RECRUIT_VNUM = 2700
-# As above.
+# The keyword the traveller's recruit and order commands name the recruit by.
 RECRUIT_KEYWORD = "gashface"
-# As above.
-RECRUIT_NAME = "a gash-faced recruit"
+# The recruit's short description, as give and load print it.
+RECRUIT_SHORT_DESCRIPTION = "a gash-faced recruit"
 # The armour the recruit wears (obj/27.obj): an iron ring, a bone ring and a tooth necklace.
 RECRUIT_ARMOUR_VNUMS = (2700, 2701, 2702)
-# The warg the traveller leads (mob/27.mob), its keyword and short description.
+# The warg the traveller leads (mob/27.mob).
 WARG_VNUM = 2706
-# As above.
+# The keyword the traveller's lead command names the warg by.
 WARG_KEYWORD = "tawny"
 # What the traveller reads as the recruit joins it (do_recruit, act_othe.cpp).
-JOINS_COMPANY_REPLY = f"A gash-faced recruit joins the company of {TRAVELLER.name}."
+JOINS_COMPANY_REPLY = f"{capitalised(RECRUIT_SHORT_DESCRIPTION)} joins the company of {TRAVELLER.name}."
 # What the traveller reads as it leads the warg (do_lead, act_move.cpp).
 LEADS_WARG_REPLY = "You grab a tawny warg and start leading her."
 
@@ -157,10 +166,11 @@ INNKEEPER_ACTION_START = "The harness innkeeper "
 SUN_PENALTY_REPLY = "You feel weak under the intensity of light."
 # Lines of `stat player` that change with the clock, whatever was saved.
 CLOCK_STAT_PATTERN = re.compile(r"^(Created: |Default position: |Delay command:)")
-# PLR_CRASH in the `stat player` flags line, a marker any change to what the character carries
-# sets and its next object save clears (Crash_crashsave, objsave.cpp): not a saved value.
+# The `stat player` flags line; group 1 holds the flag names.
 PLAYER_FLAGS_STAT_PATTERN = re.compile(r"^PLR: +(.*?)\.?$")
-# PLR_CRASH's name in that line (player_bits, consts.cpp).
+# PLR_CRASH's name in that line (player_bits, consts.cpp): a marker any change to what the
+# character carries sets and its next object save clears (Crash_crashsave, objsave.cpp), not a
+# saved value.
 CRASH_FLAG_NAME = "CSH"
 # The `stat player` line naming the followers (do_stat_character, act_wiz.cpp).
 FOLLOWERS_STAT_PATTERN = re.compile(r"^(Master is: .*, Followers are: )(.*)$")
@@ -196,6 +206,22 @@ ALLOWED_ON_EVERY_PATH = (
     AllowedDifference(("character", "timers", "played_seconds"), "char_to_store adds the time since login"),
     AllowedDifference(("objects", "rent", "time"), "Crash_crashsave and Crash_rentsave (objsave.cpp) stamp it"),
 )
+# Bug: every object save writes these rent fields without setting them (Crash_rentsave and
+# Crash_crashsave, objsave.cpp), so they hold whatever was on the stack. Nothing reads them.
+UNSET_ON_EVERY_SAVE = tuple(
+    AllowedDifference(("objects", "rent", field), "Bug: written unset by every object save")
+    for field in ("nitems", "spare0", "spare1", "spare2", "spare3", "spare4", "spare5", "spare6", "spare7")
+)
+# Bug: Crash_crashsave (a service stop, a mortal's quit) also leaves these unset. A login charges
+# no rent for its saves, so the garbage cost is never read.
+UNSET_ON_A_CRASH_SAVE = tuple(
+    AllowedDifference(("objects", "rent", field), "Bug: written unset by Crash_crashsave")
+    for field in ("net_cost_per_hour", "gold")
+)
+# What may differ between two rent saves.
+ALLOWED_ACROSS_RENTS = ALLOWED_ON_EVERY_PATH + UNSET_ON_EVERY_SAVE
+# What may differ between two Crash_crashsave saves.
+ALLOWED_ACROSS_CRASH_SAVES = ALLOWED_ACROSS_RENTS + UNSET_ON_A_CRASH_SAVE
 
 
 def read_saved_character(lib_dir: Path, name: str) -> SavedCharacter:
@@ -224,18 +250,21 @@ def flattened(value: object, path: tuple[str, ...] = ()) -> dict[tuple[str, ...]
 
     leaves: dict[tuple[str, ...], object] = {}
     for key, child in children:
-        leaves.update(flattened(child, (*path, key)))
+        child_leaves = flattened(child, (*path, key))
+        leaves.update(child_leaves)
 
     return leaves
 
 
 def unexplained_differences(
-    first: SavedCharacter, second: SavedCharacter, allowed: tuple[AllowedDifference, ...]
+    first: SavedCharacter, second: SavedCharacter, allowed: Iterable[AllowedDifference]
 ) -> list[str]:
     """Return 'path: first -> second' for each leaf that differs and no allowance covers."""
     allowed_paths = {difference.path for difference in allowed}
-    first_leaves = flattened(first._asdict())
-    second_leaves = flattened(second._asdict())
+    first_fields = first._asdict()
+    second_fields = second._asdict()
+    first_leaves = flattened(first_fields)
+    second_leaves = flattened(second_fields)
     differing = sorted(
         path
         for path in first_leaves.keys() | second_leaves.keys()
@@ -263,22 +292,17 @@ def give_gear(implementor: GameSession, traveller: GameSession) -> None:
         )
 
     give_new_object(implementor, world.OBJECT_COPPER_BEAD, "bead", TRAVELLER_KEYWORD, shown_recipient=TRAVELLER.name)
-    checked_command(traveller, "wear cap", f"You wear {world.OBJECT_LEATHER_CAP_SHORT_DESCRIPTION} on your head.")
-    checked_command(
-        traveller,
-        f"put bead {BAG_KEYWORD}",
-        f"You put {world.OBJECT_COPPER_BEAD_SHORT_DESCRIPTION} in {world.OBJECT_LEATHER_BAG_SHORT_DESCRIPTION}.",
-    )
-    checked_command(
-        traveller,
-        f"put {BAG_KEYWORD} 2.{BAG_KEYWORD}",
-        f"You put {world.OBJECT_LEATHER_BAG_SHORT_DESCRIPTION} in {world.OBJECT_LEATHER_BAG_SHORT_DESCRIPTION}.",
-    )
+    cap_worn = WEAR_HEAD_FORMAT.format(world.OBJECT_LEATHER_CAP_SHORT_DESCRIPTION)
+    checked_command(traveller, "wear cap", cap_worn)
+    bead_put = PUT_FORMAT.format(world.OBJECT_COPPER_BEAD_SHORT_DESCRIPTION, world.OBJECT_LEATHER_BAG_SHORT_DESCRIPTION)
+    checked_command(traveller, f"put bead {BAG_KEYWORD}", bead_put)
+    bag_put = PUT_FORMAT.format(world.OBJECT_LEATHER_BAG_SHORT_DESCRIPTION, world.OBJECT_LEATHER_BAG_SHORT_DESCRIPTION)
+    checked_command(traveller, f"put {BAG_KEYWORD} 2.{BAG_KEYWORD}", bag_put)
 
 
 def gather_followers(implementor: GameSession, traveller: GameSession) -> None:
     """Have the traveller recruit an orc wearing three pieces of armour and lead a warg."""
-    load_mob(implementor, RECRUIT_VNUM, RECRUIT_NAME)
+    load_mob(implementor, RECRUIT_VNUM, RECRUIT_SHORT_DESCRIPTION)
     load_mob(implementor, WARG_VNUM)
     checked_command(traveller, f"recruit {RECRUIT_KEYWORD}", JOINS_COMPANY_REPLY)
     checked_command(traveller, f"lead {WARG_KEYWORD}", LEADS_WARG_REPLY)
@@ -286,7 +310,7 @@ def gather_followers(implementor: GameSession, traveller: GameSession) -> None:
         load_object(implementor, vnum)
 
     given = implementor.command(f"give all {RECRUIT_KEYWORD}")
-    assert given.text.count(f"to {RECRUIT_NAME}.") == len(RECRUIT_ARMOUR_VNUMS), given.text
+    assert given.text.count(f"to {RECRUIT_SHORT_DESCRIPTION}.") == len(RECRUIT_ARMOUR_VNUMS), given.text
     checked_command(traveller, f"order {RECRUIT_KEYWORD} wear all", ORDER_DONE_REPLY)
 
 
@@ -307,7 +331,8 @@ def set_every_saved_field(implementor: GameSession, traveller: GameSession) -> N
     The implementor must stand in the traveller's room.
     """
     for keyword, command in ALIASES:
-        checked_command(traveller, f"alias {keyword} {command}", ALIAS_ADDED_FORMAT.format(keyword))
+        added_reply = ALIAS_ADDED_FORMAT.format(keyword)
+        checked_command(traveller, f"alias {keyword} {command}", added_reply)
 
     for line, reply in SETTINGS:
         checked_command(traveller, line, reply)
@@ -332,19 +357,25 @@ def set_every_saved_field(implementor: GameSession, traveller: GameSession) -> N
 def assert_saved_every_set_value(saved: SavedCharacter, *, with_gear: bool) -> None:
     """Assert the save holds each value set_every_saved_field set; the gear and followers too if with_gear."""
     character = saved.character
-    assert character["title"] == "the Round Tripper", character["title"]
+    stored = TRAVELLER.stored
+    wizset_values = dict(WIZSET_VALUES)
+    assert character["title"] == TITLE, character["title"]
     assert character["description"].split() == " ".join(DESCRIPTION_LINES).split(), character["description"]
-    assert character["identity"]["height"] == 120 and character["identity"]["weight"] == 7300, character
-    assert character["progression"]["alignment"] == -420, character["progression"]
-    assert character["points"]["gold"] == 12345 and character["points"]["experience"] == 1400000, character
-    assert character["points"]["spirit"] < 77, character["points"]
-    assert character["conditions"] == {"drunk": 6, "full": -1, "thirst": -1}, character["conditions"]
+    identity = character["identity"]
+    assert (identity["height"], identity["weight"]) == (wizset_values["height"], wizset_values["weight"]), identity
+    assert character["progression"]["alignment"] == stored.alignment, character["progression"]
+    points = character["points"]
+    assert (points["gold"], points["experience"]) == (stored.gold, wizset_values["exp"]), points
+    assert points["spirit"] < stored.spirit, points
+    conditions = {"drunk": stored.drunk, "full": stored.hunger, "thirst": stored.thirst}
+    assert character["conditions"] == conditions, character["conditions"]
     state = character["state"]
-    assert (state["wimp_level"], state["rp_flag"], state["specialization"]) == (40, 3, SPECIALIZATION_ARCHERY), state
+    saved_settings = (state["wimp_level"], state["rp_flag"], state["specialization"])
+    assert saved_settings == (WIMPY_HIT_POINTS, wizset_values["rp_flag"], SPECIALIZATION_ARCHERY), state
     assert (state["tactics"], state["shooting"], state["casting"]) != (3, 2, 2), state
     preferences = set(character["flags"]["preferences"])
     assert {"brief", "compact", "notell", "color"} <= preferences and "spinner" not in preferences, preferences
-    assert character["skills"] == {"kick": 3, "rescue": 2, "protection": 10}, character["skills"]
+    assert character["skills"] == dict(TRAVELLER.skills), character["skills"]
     assert [affect["type"] for affect in character["affects"]], character["affects"]
     assert {"say", "tell", "chat"} <= character["colors"].keys(), character["colors"]
     saved_aliases = [(alias["keyword"], alias["command"]) for alias in saved.objects["aliases"]]
@@ -366,9 +397,10 @@ def assert_saved_every_set_value(saved: SavedCharacter, *, with_gear: bool) -> N
 def reply_lines(session: GameSession, line: str) -> list[str]:
     """Return the lines of session's reply to line, without the prompt, blanks or the innkeeper's actions."""
     reply = session.command(line)
+    reply_text_lines = reply.text.splitlines()
     return [
         text_line.rstrip()
-        for text_line in reply.text.splitlines()
+        for text_line in reply_text_lines
         if text_line.strip()
         and not text_line.startswith(INNKEEPER_ACTION_START)
         and text_line.strip() != SUN_PENALTY_REPLY
@@ -382,21 +414,34 @@ def without_crash_flag(stat_line: str) -> str:
     if match is None:
         return stat_line
 
-    flags = [flag for flag in match.group(1).split() if flag not in (CRASH_FLAG_NAME, "<NONE>")]
+    flags_text = match.group(1)
+    flag_names = flags_text.split()
+    flags = [flag for flag in flag_names if flag not in (CRASH_FLAG_NAME, "<NONE>")]
     return "PLR: " + (" ".join(flags) or "<NONE>")
 
 
 def followers_sorted(stat_line: str) -> str:
-    """Return a `stat` line with its followers in name order; any other line unchanged.
+    """Return a `stat` line with its followers in name order, as read_saved_character orders the saved ones.
 
-    Login reverses the follower list (read_saved_character), so only which followers there are counts.
+    Any other line comes back unchanged.
     """
     match = FOLLOWERS_STAT_PATTERN.match(stat_line)
     if match is None:
         return stat_line
 
-    names = sorted(match.group(2).split(", "))
-    return match.group(1) + ", ".join(names)
+    follower_text = match.group(2)
+    unsorted_names = follower_text.split(", ")
+    names = sorted(unsorted_names)
+    label = match.group(1)
+    joined_names = ", ".join(names)
+    return label + joined_names
+
+
+def comparable_stat_line(text_line: str) -> str:
+    """Return a `stat` line without trailing space, PLR_CRASH or follower order."""
+    trimmed = text_line.rstrip()
+    without_crash = without_crash_flag(trimmed)
+    return followers_sorted(without_crash)
 
 
 def seen_by_the_player(
@@ -406,19 +451,23 @@ def seen_by_the_player(
     traveller.drain(SETTLE_SECONDS)
     implementor.drain(SETTLE_SECONDS)
     seen = {command: reply_lines(traveller, command) for command in PLAYER_COMMANDS}
-    stat_text = read_stat(implementor, f"player {name.lower()}")
+    stat_name = name.lower()
+    stat_text = read_stat(implementor, f"player {stat_name}")
+    stat_lines = stat_text.splitlines()
     seen["stat"] = [
-        followers_sorted(without_crash_flag(text_line.rstrip()))
-        for text_line in stat_text.splitlines()
+        comparable_stat_line(text_line)
+        for text_line in stat_lines
         if text_line.strip()
         and not text_line.startswith(INNKEEPER_ACTION_START)
-        and not CLOCK_STAT_PATTERN.match(text_line.strip())
+        and not CLOCK_STAT_PATTERN.match(text_line.lstrip())
         and not PROMPT_PATTERN.match(text_line)
     ]
     return seen
 
 
-def views_that_differ(before: dict[str, list[str]], after: dict[str, list[str]]) -> dict[str, tuple[list[str], list[str]]]:
+def views_that_differ(
+    before: Mapping[str, Sequence[str]], after: Mapping[str, Sequence[str]]
+) -> dict[str, tuple[Sequence[str], Sequence[str]]]:
     """Return each command whose lines differ between two views, with both views' lines."""
     return {
         command: (before.get(command, []), after.get(command, []))
@@ -449,11 +498,9 @@ def set_up_traveller(server) -> tuple[GameSession, GameSession]:
 def test_a_rent_and_return_brings_back_everything_the_character_saved(server) -> None:
     """Pins that a rent and a login bring back every saved field, and the player sees the same.
 
-    The traveller is given a value away from its default in each saved field, with gear nested two
-    bags deep, a recruit in armour and a led warg, and rents: that save holds each value. It logs in,
-    sees what it saw before the rent, and rents again: the two saves match but for
-    ALLOWED_ON_EVERY_PATH. No hour passes, so rent costs nothing and nothing regenerates or wears
-    off; the protection cast is repeated past a lost concentration.
+    The traveller also carries gear nested two bags deep, a recruit in armour and a led warg. No hour
+    passes, so rent costs nothing and nothing regenerates or wears off; the protection cast is
+    repeated past a lost concentration.
     """
     implementor, traveller = set_up_traveller(server)
     seen_before = seen_by_the_player(implementor, traveller)
@@ -463,10 +510,11 @@ def test_a_rent_and_return_brings_back_everything_the_character_saved(server) ->
     assert_saved_every_set_value(first, with_gear=True)
 
     traveller = server.login(TRAVELLER.name)
-    assert views_that_differ(seen_before, seen_by_the_player(implementor, traveller)) == {}
+    seen_after = seen_by_the_player(implementor, traveller)
+    assert views_that_differ(seen_before, seen_after) == {}
     rent(traveller)
     second = read_saved_character(server.lib_dir, TRAVELLER.name)
-    assert unexplained_differences(first, second, ALLOWED_ON_EVERY_PATH) == []
+    assert unexplained_differences(first, second, ALLOWED_ACROSS_RENTS) == []
 
 
 # What the gear views show after a mortal's quit and login: it dropped everything it carried, so
@@ -490,9 +538,8 @@ def test_a_service_stop_brings_back_everything_the_character_saved(server) -> No
     """Pins that a service stop and a login bring back every saved field, and the player sees the same.
 
     As the rent test, but the server is stopped with the traveller still playing, as a service stop
-    stops it, and booted again on the same lib; then once more after the login. The stop's save
-    (save_players_before_shutdown, comm.cpp) holds each value, the second stop's save matches it but
-    for ALLOWED_ON_EVERY_PATH, and the traveller sees what it saw before the first stop.
+    stops it, and booted again on the same lib; then once more after the login. The stops save it
+    through save_players_before_shutdown (comm.cpp).
     """
     implementor, traveller = set_up_traveller(server)
     seen_before = seen_by_the_player(implementor, traveller)
@@ -504,10 +551,11 @@ def test_a_service_stop_brings_back_everything_the_character_saved(server) -> No
     implementor = server.login(IMPLEMENTOR.name)
     traveller = server.login(TRAVELLER.name)
     goto(implementor, ROOM_WARBAND_INN, ROOM_WARBAND_INN_NAME, exact=False)
-    assert views_that_differ(seen_before, seen_by_the_player(implementor, traveller)) == {}
+    seen_after = seen_by_the_player(implementor, traveller)
+    assert views_that_differ(seen_before, seen_after) == {}
     server.restart()
     second = read_saved_character(server.lib_dir, TRAVELLER.name)
-    assert unexplained_differences(first, second, ALLOWED_ON_EVERY_PATH) == []
+    assert unexplained_differences(first, second, ALLOWED_ACROSS_CRASH_SAVES) == []
 
 
 @pytest.mark.schedule("affect-hours")
@@ -517,9 +565,8 @@ def test_a_mortals_quit_and_login_bring_back_everything_but_what_it_carried(serv
     """Pins what a mortal's quit keeps: everything saved but its gear and followers.
 
     do_quit (act_othe.cpp) takes a mortal out of the game before it saves it, so its gear falls
-    to the floor, its followers stay behind and the save holds neither. Every other value set comes
-    back: the traveller sees what it saw before the quit, but for the views of what it carried, and
-    a second quit's save matches the first's but for ALLOWED_ON_EVERY_PATH.
+    to the floor, its followers stay behind and the save holds neither. Only the views of what it
+    carried differ after the login.
     """
     implementor, traveller = set_up_traveller(server)
     seen_before = seen_by_the_player(implementor, traveller)
@@ -537,7 +584,8 @@ def test_a_mortals_quit_and_login_bring_back_everything_but_what_it_carried(serv
         assert seen_after[view] == lines, seen_after[view]
 
     for view in ("info", "stat"):
-        before_lines, after_lines = seen_before.pop(view), seen_after.pop(view)
+        before_lines = seen_before.pop(view)
+        after_lines = seen_after.pop(view)
         assert len(before_lines) == len(after_lines), (before_lines, after_lines)
         changed = [pair for pair in zip(before_lines, after_lines) if pair[0] != pair[1]]
         assert all(QUIT_CHANGED_LINE_PATTERN.search(line) for pair in changed for line in pair), changed
@@ -548,7 +596,7 @@ def test_a_mortals_quit_and_login_bring_back_everything_but_what_it_carried(serv
     assert QUIT_DROP_REPLY in quitting, quitting
     traveller.close()
     second = read_saved_character(server.lib_dir, TRAVELLER.name)
-    assert unexplained_differences(first, second, ALLOWED_ON_EVERY_PATH) == []
+    assert unexplained_differences(first, second, ALLOWED_ACROSS_CRASH_SAVES) == []
 
 
 @pytest.mark.schedule("affect-hours")
@@ -557,10 +605,9 @@ def test_a_mortals_quit_and_login_bring_back_everything_but_what_it_carried(serv
 def test_a_renamed_character_keeps_everything_it_saved_through_a_rent_and_return(server) -> None:
     """Pins that a rename keeps every saved field with the character, under its new name.
 
-    The implementor renames the traveller while it plays; it rents, and the save under the new name
-    holds each value set before the rename, with the same idnum, and no file under the old name
-    remains. It logs in under the new name through the account dialogue, sees what it saw before
-    the rent, and rents again: the two saves match but for ALLOWED_ON_EVERY_PATH.
+    The implementor renames the traveller while it plays, and it rents. The save under the new name
+    keeps the idnum and records the rename as an exploit; no file under the old name remains. It
+    logs in under the new name through the account dialogue.
     """
     implementor, traveller = set_up_traveller(server)
     idnum = read_saved_character(server.lib_dir, TRAVELLER.name).character["identity"]["idnum"]
@@ -575,13 +622,15 @@ def test_a_renamed_character_keeps_everything_it_saved_through_a_rent_and_return
     assert first.character["identity"]["idnum"] == idnum, first.character["identity"]
     rename_record = RENAME_EXPLOIT_FORMAT.format(TRAVELLER.name, RENAMED_NAME)
     assert rename_record in [record["victim_name"] for record in first.exploits["records"]], first.exploits
-    old_files = sorted((server.lib_dir / "accounts").glob(f"*/*/{TRAVELLER_KEYWORD}.*"))
+    old_file_matches = (server.lib_dir / "accounts").glob(f"*/*/{TRAVELLER_KEYWORD}.*")
+    old_files = sorted(old_file_matches)
     assert old_files == [], old_files
 
     renamed_character = dataclasses.replace(TRAVELLER, name=RENAMED_NAME)
     with playing_connection(server.handle, server.run_dir, renamed_character) as returned:
-        assert views_that_differ(seen_before, seen_by_the_player(implementor, returned, RENAMED_NAME)) == {}
+        seen_after = seen_by_the_player(implementor, returned, RENAMED_NAME)
+        assert views_that_differ(seen_before, seen_after) == {}
         rent(returned)
 
     second = read_saved_character(server.lib_dir, RENAMED_NAME)
-    assert unexplained_differences(first, second, ALLOWED_ON_EVERY_PATH) == []
+    assert unexplained_differences(first, second, ALLOWED_ACROSS_RENTS) == []

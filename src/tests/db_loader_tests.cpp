@@ -83,6 +83,10 @@ public:
         // malloc and memcpy rather than strdup, which standard C++ lacks; the name is freed with free.
         const size_t name_size = std::strlen(name) + 1;
         player_table[0].name = static_cast<char*>(std::malloc(name_size));
+        if (player_table[0].name == nullptr) {
+            ADD_FAILURE() << "could not allocate the player table name " << name;
+            return;
+        }
         std::memcpy(player_table[0].name, name, name_size);
         player_table[0].level = 1;
         player_table[0].race = 1;
@@ -2611,8 +2615,10 @@ TEST_F(DbLoader, AnEnchantedWeaponSavedByTheGameLoadsBackAndTheRentListingReadsP
     EXPECT_EQ(loaded_pack->obj_flags.weight, obj_proto[1].obj_flags.weight);
 }
 
-// The longest alias command a typed line carries: the input line, less "alias long " before it.
-constexpr size_t LONGEST_TYPED_ALIAS_COMMAND_LENGTH = MAX_INPUT_LENGTH - 1 - (sizeof("alias long ") - 1);
+// The keyword of the alias whose command is as long as a typed line allows.
+constexpr const char LONG_ALIAS_KEYWORD[] = "long";
+// The longest alias command a typed line carries: the input line, less "alias <keyword> " before it.
+constexpr size_t LONGEST_TYPED_ALIAS_COMMAND_LENGTH = MAX_INPUT_LENGTH - 1 - (sizeof("alias  ") - 1) - (sizeof(LONG_ALIAS_KEYWORD) - 1);
 
 // Aliases set with the alias command, saved by Crash_crashsave and copied into the account's
 // objects.json, are in that file exactly as set, newest first: the longest keyword, the
@@ -2640,17 +2646,18 @@ TEST_F(DbLoader, AliasesSetWithTheAliasCommandAreSavedInTheAccountObjectFileAsSe
         { std::string(MAX_ALIAS_KEYWORD_LENGTH, 'k'), "kill orc" },
         { "q", "say \"hi\" \\ there; tell bob $1 &R red" },
         { "hi8", "say caf\xc3\xa9 \xff\x80" },
-        { "long", std::string(LONGEST_TYPED_ALIAS_COMMAND_LENGTH, 'x') },
+        { LONG_ALIAS_KEYWORD, std::string(LONGEST_TYPED_ALIAS_COMMAND_LENGTH, 'x') },
     };
     for (const objects_json::AliasData& alias : aliases) {
         std::string argument = " " + alias.keyword + " " + alias.command;
-        do_alias(character, &argument[0], nullptr, 0, 0);
+        do_alias(character, argument.data(), nullptr, 0, 0);
     }
 
     Crash_crashsave(character);
     ASSERT_TRUE(character->specials.saved_object_file);
 
-    const std::filesystem::path account_folder = std::filesystem::path(rooted_account_json_path(".", "player@example.com")).parent_path();
+    const std::filesystem::path account_json_path = rooted_account_json_path(".", "player@example.com");
+    const std::filesystem::path account_folder = account_json_path.parent_path();
     std::ifstream objects_file(account_folder / "aragorn.objects.json", std::ios::binary);
     ASSERT_TRUE(objects_file.is_open());
     const std::string objects_text((std::istreambuf_iterator<char>(objects_file)), std::istreambuf_iterator<char>());

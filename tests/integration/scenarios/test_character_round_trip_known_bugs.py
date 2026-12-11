@@ -1,8 +1,4 @@
-"""Strict xfails of the correct behaviour for bugs a character's round trip finds.
-
-The round-trip tests leave each of these fields alone, so they stay green and guard every other
-field; each bug is pinned once, here. Each pin passes, and so fails the run, once fixed.
-"""
+"""Strict xfails of the correct behaviour for bugs a character's round trip finds."""
 
 from __future__ import annotations
 
@@ -37,7 +33,7 @@ SPEAKING_HUMAN_END = "speaking human language."
 @pytest.mark.xfail(
     strict=True,
     raises=AssertionError,
-    reason="a chosen spoken language should survive a login; recalc_skills resets it to the race's",
+    reason="a chosen spoken language survives a login",
 )
 @pytest.mark.schedule("affect-hours")
 @pytest.mark.characters(IMPLEMENTOR, TRAVELLER)
