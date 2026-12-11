@@ -627,6 +627,16 @@ bank_rebuild bank_rebuild_records(const std::vector<objects_json::ObjectRecord>&
     return result;
 }
 
+struct obj_data* bank_obj_from_records(const std::vector<objects_json::ObjectRecord>& records)
+{
+    bank_rebuild built = bank_rebuild_records(records);
+    if (built.missing.empty() && built.tops.size() == 1)
+        return built.tops[0];
+    for (struct obj_data* top : built.tops)
+        extract_obj(top);
+    return nullptr;
+}
+
 const char* bank_slot_name(const bank_slot& slot)
 {
     int rnum = slot.objects.empty() ? -1 : real_object(slot.objects[0].item_number);
