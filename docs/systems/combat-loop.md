@@ -40,7 +40,7 @@ Working value starts at the rolled OB, then:
    natural 35, the swing **misses** — split into an *evade* or a *dodge* message by an
    evasion-vs-dodge roll.
 2. **Frenzy** (`is_frenzy_active`, `fight.cpp:2449`): if the attacker is in a frenzy, the roll
-   is forced to 35 — i.e. **treated as a critical**, which (per `roll_ob`) can't be dragged
+   is forced to 35 — i.e. **treated as a critical**, which (`fight.cpp:2706`) can't be dragged
    below 0 by dodge/parry. This is the live game's "guaranteed-hit" mechanism (there is *no*
    accuracy/"accurate hit" system).
 3. **Position bonus:** if the victim is below `POSITION_FIGHTING`, `+10` per position step
@@ -112,7 +112,7 @@ so the `/10` is just a "move the decimal" readout for players. Typical weapons l
 
 **Where that number comes from (and why two weapons differ).** A weapon's damage rating isn't
 free — it's computed as a **trade-off** against the weapon's other properties
-(`damage_coef`, `object_utils.cpp:246`):
+(`dam_coef`, `utility.cpp:572`):
 ```
 damage ∝ (40 + item_level − parry_coef) · (50 − OB_coef) · (20 − |bulk − 3|) / energy_regen
 ```
