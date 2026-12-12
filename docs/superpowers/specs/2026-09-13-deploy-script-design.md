@@ -117,20 +117,33 @@ Deployers keep their full command in their own notes.
 
 `--dry-run` runs the local checks (step 1's tree checks and the help format check) and prints every
 remaining step with its exact command. It runs nothing on the server and nothing that changes the
-local checkout (no pull, no tag fetch, tag, or push).
+local checkout (no pull, no tag fetch, tag, or push), except that with `--ref` it still adds and
+removes the temporary worktree, because the plan shows that commit's files.
 
 `--ref` (deploy only, any env) deploys a deploy tag (`<prefix>YYYY-MM-DD[-N]` for any tagged env,
-such as `test-2026-10-21`) or a full 40-character commit SHA instead of the checkout. Its use is
-promoting exactly what one port runs to another, e.g. live gets what test was tagged with while
-`release-frodo` has moved on. The script resolves the ref (a tag only under `refs/tags/`, never a
-branch of the same name), adds a detached `git worktree` of that commit in its private temp
-directory, and uploads `src/` and the help files from there; the checkout itself is not pulled, its
-branch is not checked, and its uncommitted or untracked files do not matter. Anything else (a
-branch, a short SHA, a revision expression) is refused. A ref missing locally is refused with the
-`git fetch` command to get it; the script never fetches it. The worktree is removed when the run
-ends, dry run included; the new tag goes on the ref's commit and its message ends `from <ref>`.
+such as `test-2026-10-21`) or a full 40-character lowercase commit SHA instead of the checkout. Its
+use is promoting exactly what one port runs to another, e.g. live gets what test was tagged with
+while `release-frodo` has moved on. Anything else (a branch, a short SHA, a revision expression) is
+refused, and so is:
 
-The script deploys the checkout it lives in: `src/` and `lib/text/` next to the `scripts/` directory
+- a tag this script did not make: it must be annotated, under `refs/tags/` (never a branch of the
+  same name), with a message starting `Deployed <sha> to <env> (` where `<sha>` is the commit the
+  tag points at;
+- for envs that require `release-frodo` (live), a SHA that is not on the checkout's
+  `release-frodo`;
+- a ref missing locally, with the `git fetch` command (against the main repo) to get it; the script
+  never fetches it.
+
+The script adds a detached `git worktree` of the commit in its private temp directory, with hooks
+off, and uploads `src/` and the help files from there; the checkout itself is not pulled, its
+branch is not checked, and its uncommitted or untracked files do not matter. The banner's commit
+line ends `(from --ref <ref>)`; the new tag goes on the ref's commit and its message ends
+`from <ref>`. The worktree is removed when the run ends, dry run included, and stale worktree
+entries (from a killed run) are pruned; SIGTERM and SIGHUP stop the run like Ctrl-C so cleanup
+still happens. A failed removal only warns, with the `git worktree prune` command, and never
+changes the exit status.
+
+Without `--ref`, the script deploys the checkout it lives in: `src/` and `lib/text/` next to the `scripts/` directory
 holding it. In normal use that is `RotS_Live_DEPLOY`.
 
 ## Steps

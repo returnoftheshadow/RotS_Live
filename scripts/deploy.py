@@ -9,7 +9,8 @@ For now only live, test, zzz-forge-test and zzz-forge-test-4k can be deployed or
 live and test can be restarted.
 The login and ssh port are arguments with no defaults, so this file never records them.
 --ref deploys a deploy tag (such as test-2026-10-21) or a full commit SHA instead of the checkout: from
-a temporary worktree, with no pull and no branch check, so live can get what test already runs.
+a temporary worktree, with no pull and no branch check, so live can get what test already runs. The tag
+must be one this script made; a SHA for live must be on the checkout's release-frodo.
 Design: docs/superpowers/specs/2026-09-13-deploy-script-design.md
 """
 
@@ -18,6 +19,7 @@ import datetime
 import os
 import re
 import shlex
+import signal
 import subprocess
 import sys
 import tempfile
@@ -156,10 +158,11 @@ def build_parser() -> argparse.ArgumentParser:
         command_parser.add_argument("--password",
             help="answer the ssh login password prompt with this; sudo still asks for its own")
     deploy_parser.add_argument("--ref", metavar="tag|sha",
-        help="deploy this deploy tag (e.g. test-2026-10-21) or full commit SHA from a temporary worktree, "
-             "instead of the checkout; nothing is pulled")
+        help="deploy this deploy tag (e.g. test-2026-10-21, as made by this script) or full commit SHA "
+             "from a temporary worktree, instead of the checkout; nothing is pulled")
     deploy_parser.add_argument("--dry-run", action="store_true",
-        help="run the local checks and print every step; change nothing")
+        help="run the local checks and print every step; change nothing "
+             "(with --ref, a temporary worktree is still added and removed)")
     deploy_parser.add_argument("--restart", action="store_true",
         help="after a successful deploy, restart the port's service with sudo ("
              + ", ".join(name for name, env in ENVS.items() if env.restart_service) + " only)")
@@ -245,7 +248,9 @@ def current_branch(repo: Path) -> str:
 
 
 FULL_SHA_PATTERN = re.compile(r"^[0-9a-f]{40}$")
-DATE_SUFFIX = r"\d{4}-\d{2}-\d{2}(?:-\d+)?"
+DATE_SUFFIX = r"[0-9]{4}-[0-9]{2}-[0-9]{2}(?:-[0-9]+)?"
+# The first line of every tag create_tag() writes.
+DEPLOYED_LINE_PATTERN = re.compile(r"^Deployed ([0-9a-f]{40}) to [a-z0-9-]+ \(")
 
 
 def deploy_tag_pattern() -> "re.Pattern[str]":
@@ -264,8 +269,8 @@ def check_ref_name(ref: str) -> str:
         return "commit"
     if deploy_tag_pattern().fullmatch(ref):
         return "tag"
-    raise DeployError(f"--ref must be a deploy tag such as test-2026-10-21 or a full 40-character commit SHA, "
-                      f"not {ref!r}")
+    raise DeployError(f"--ref must be a deploy tag such as test-2026-10-21 or a full 40-character lowercase "
+                      f"commit SHA, not {ref!r}")
 
 
 def check_src_extras(repo: Path) -> None:
@@ -321,6 +326,20 @@ def help_changes_line(previous: Optional[str], changed: Sequence[str]) -> str:
     return f"Help changes since {previous}: {', '.join(changed) if changed else 'none'}"
 
 
+def check_deploy_tag(name: str, kind: str, message: str, sha: str) -> None:
+    """Stop unless refs/tags/<name> is an annotated tag this script wrote for the commit it points to.
+
+    A tag pushed by hand with a deploy tag's name proves nothing about what it points at.
+    """
+    match = DEPLOYED_LINE_PATTERN.match(message) if kind == "tag" else None
+    if match is None:
+        raise DeployError(f"--ref {name} is not a tag deploy.py made (an annotated tag starting "
+                          f"'Deployed <sha> to <env> ('); refusing to deploy it")
+    if match.group(1) != sha:
+        raise DeployError(f"--ref {name} says it deployed {match.group(1)[:7]} but points at {sha[:7]}; "
+                          f"refusing to deploy it")
+
+
 def tag_message(env: Env, sha: str, help_line: str, ref: Optional[str] = None) -> str:
     source = f" from {ref}" if ref else ""
     return f"Deployed {sha} to {env.name} ({port_dir(env)}){source}.\n\n{help_line}\n"
@@ -363,38 +382,71 @@ class Checkout:
 
     def prepare(self, env: Env, dry_run: bool) -> List[str]:
         if self.ref is not None:
-            return self._prepare_ref()
+            return self._prepare_ref(env)
         warnings = check_checkout(self.repo, env)
         if not dry_run and current_branch(self.repo) == DEPLOY_BRANCH:
             git(self.repo, "pull", "--ff-only")
         return warnings
 
-    def _resolve_ref(self) -> str:
+    def _resolve_ref(self, env: Env) -> str:
         kind = check_ref_name(self.ref)
         # refs/tags/ so a branch with a tag's name is never taken for it.
         name = f"refs/tags/{self.ref}" if kind == "tag" else self.ref
         try:
-            return git(self.main_repo, "rev-parse", "--verify", "--end-of-options", f"{name}^{{commit}}").strip()
+            sha = git(self.main_repo, "rev-parse", "--verify", "--end-of-options", f"{name}^{{commit}}").strip()
         except DeployError:
-            how = (f"git fetch origin tag {self.ref}" if kind == "tag" else "git fetch origin")
+            how = (shlex.join(["git", "fetch", self.tag_remote, "tag", self.ref]) if kind == "tag"
+                   else f"pull {DEPLOY_BRANCH}")
             raise DeployError(f"--ref {self.ref} not found in this checkout; fetch it first ({how})") from None
+        if kind == "tag":
+            tag_kind = git(self.main_repo, "cat-file", "-t", name).strip()
+            message = git(self.main_repo, "for-each-ref", "--format=%(contents)", name) if tag_kind == "tag" else ""
+            check_deploy_tag(self.ref, tag_kind, message, sha)
+        elif env.require_branch and not self._on_deploy_branch(sha):
+            raise DeployError(f"--ref {sha[:7]} is not on this checkout's {DEPLOY_BRANCH}, which {env.name} requires; "
+                              f"deploy a tag made by deploy.py instead, or pull {DEPLOY_BRANCH}")
+        return sha
 
-    def _prepare_ref(self) -> List[str]:
-        sha = self._resolve_ref()
-        path = self.work_dir / "ref-worktree"
-        git(self.main_repo, "worktree", "add", "--quiet", "--detach", str(path), sha)
-        self.worktree = path
-        self.repo = path
-        check_src_extras(path)
+    def _on_deploy_branch(self, sha: str) -> bool:
+        result = subprocess.run(["git", "-C", str(self.main_repo), "merge-base", "--is-ancestor", sha,
+                                 f"refs/heads/{DEPLOY_BRANCH}"], capture_output=True, text=True)
+        return result.returncode == 0
+
+    def _prepare_ref(self, env: Env) -> List[str]:
+        sha = self._resolve_ref(env)
+        self._prune_worktrees()
+        # Recorded before the add, so close() cleans up even when the add is interrupted.
+        self.worktree = self.work_dir / "ref-worktree"
+        self.repo = self.worktree
+        # No hooks: nothing may change the files between the commit and the upload.
+        git(self.main_repo, "-c", "core.hooksPath=/dev/null", "worktree", "add", "--quiet", "--detach",
+            str(self.worktree), sha)
+        check_src_extras(self.worktree)
         return [f"deploying --ref {self.ref} ({sha[:7]}) from a temporary worktree; "
                 f"the checkout is not pulled and its branch is not checked"]
 
-    def close(self) -> None:
-        """Remove the --ref worktree, if there is one. Safe to call more than once."""
+    def _prune_worktrees(self) -> None:
+        """Forget worktrees whose directory is gone, such as one left by a killed run. Best effort."""
+        subprocess.run(["git", "-C", str(self.main_repo), "worktree", "prune"], capture_output=True)
+
+    def close(self) -> Optional[str]:
+        """Remove the --ref worktree, if there is one; a warning when that fails. Safe to call more than once.
+
+        Never raises: by now the deploy has finished or failed, and a cleanup error must not hide that.
+        """
         if self.worktree is None:
-            return
+            return None
         worktree, self.worktree, self.repo = self.worktree, None, self.main_repo
-        git(self.main_repo, "worktree", "remove", "--force", str(worktree))
+        warning = None
+        if worktree.exists():
+            try:
+                git(self.main_repo, "worktree", "remove", "--force", str(worktree))
+            except DeployError as error:
+                warning = (f"could not remove the temporary worktree {worktree}: {error}\n"
+                           f"  Once that directory is gone, run: git -C {shlex.quote(str(self.main_repo))} "
+                           f"worktree prune")
+        self._prune_worktrees()
+        return warning
 
     def head(self) -> Tuple[str, str]:
         sha, _, subject = git(self.repo, "log", "-1", "--format=%H%x00%s").strip().partition("\0")
@@ -706,12 +758,13 @@ def paint(text: str, color: str, enabled: bool) -> str:
     return f"\033[{color}m{text}\033[0m" if enabled else text
 
 
-def banner(env: Env, server: Server, sha: str, subject: str, help_names: Sequence[str], color: bool) -> str:
+def banner(env: Env, server: Server, sha: str, subject: str, help_names: Sequence[str], color: bool,
+           ref: Optional[str] = None) -> str:
     edits = "; ".join(f"{e.path}: {e.old_line!r} -> {e.new_line!r}" for e in env.source_edits) or "none"
     return "\n".join([
         f"Deploying to: {paint(env.name, env.color, color)}  ->  "
         f"{server.login}:/rots/{paint(env.dir_name, env.color, color)}",
-        f"Commit:       {sha[:7]} {subject}",
+        f"Commit:       {sha[:7]} {subject}" + (f"  (from --ref {ref})" if ref else ""),
         f"Source edits: {edits}",
         f"Help files:   {', '.join(help_names)}",
     ])
@@ -826,7 +879,7 @@ def deploy(env: Env, server: Server, checkout, runner, *, dry_run: bool, restart
         problems = checkout.help_problems()
         if problems:
             raise DeployError("these help files would break in-game help:\n  " + "\n  ".join(problems))
-        out(banner(env, server, sha, subject, help_names, color))
+        out(banner(env, server, sha, subject, help_names, color, checkout.ref))
         if dry_run:
             out(dry_run_plan(env, server, checkout.repo, help_names, restart, checkout.tag_remote,
                              password=runner.password is not None, ref=checkout.ref))
@@ -939,6 +992,11 @@ def revert(env: Env, server: Server, runner, *, color: bool = False,
     return 0
 
 
+def interrupt(number: int, frame) -> None:
+    """SIGTERM and SIGHUP stop the deploy like Ctrl-C, so its failure report and cleanup still run."""
+    raise KeyboardInterrupt
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -957,10 +1015,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if args.command == "revert":
             return revert(env, server, runner, color=color)
         checkout = Checkout(REPO_ROOT, ref=args.ref, work_dir=Path(work_dir))
+        previous = {number: signal.signal(number, interrupt) for number in (signal.SIGTERM, signal.SIGHUP)}
         try:
             return deploy(env, server, checkout, runner, dry_run=args.dry_run, restart=restart, color=color)
         finally:
-            checkout.close()
+            for number, handler in previous.items():
+                signal.signal(number, handler)
+            warning = checkout.close()
+            if warning:
+                print(paint(f"warning: {warning}", YELLOW, color), file=sys.stderr, flush=True)
 
 
 if __name__ == "__main__":

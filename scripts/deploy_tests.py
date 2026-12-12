@@ -403,35 +403,48 @@ class RefNameTest(unittest.TestCase):
                     self.SHA + "0", "test-2026-10-21^", "test-2026-10-21~1", "test-2026-10-21:src",
                     "refs/tags/test-2026-10-21", "test-2026-10-21-", "test-2026-10-21-x", "test-2026-1-21",
                     "zzz-forge-test-2026-10-21", "prod-2026-10-21", "--upload-pack=touch /tmp/x",
-                    "-test-2026-10-21", " test-2026-10-21", "test-2026-10-21\n", "test-2026-10-21\nlive-2026-09-18"):
+                    "-test-2026-10-21", " test-2026-10-21", "test-2026-10-21\n", "test-2026-10-21\nlive-2026-09-18",
+                    "test-\uff12\uff10\uff12\uff16-10-21", "test-\u0968\u0966\u0968\u096c-10-21"):
             with self.subTest(ref=ref), self.assertRaisesRegex(deploy.DeployError, "--ref must be"):
                 deploy.check_ref_name(ref)
 
 
-class RefCheckoutTest(GitRepoTestCase):
-    """--ref deploys a deploy tag or commit from a throwaway worktree and never touches the checkout."""
+class RefFixture(GitRepoTestCase):
+    """live-2026-09-18 on the first commit, test-2026-10-21 on the next, then release-frodo moves on."""
 
     def setUp(self) -> None:
         super().setUp()
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
         self.work_dir = Path(work.name)
+        self.write("lib/text/pray_tbl", "P\n#~\n")
+        self.live = self.commit("what live runs")
+        self.deploy_tag("live-2026-09-18", self.live, "live", "/rots/live-default3791")
         self.write("src/consts.cpp", 'const char *help_content[] = {\n  "text/help_tbl",\n};\n')
+        self.write("lib/text/help_tbl", "A\nB\n#~\n")
         self.tagged = self.commit("what test runs")
-        self.run_git("tag", "-a", "test-2026-10-21", "-m", "Deployed it to test.")
-        # release-frodo moves on past the tag, with a help file that would fail the format check.
+        self.deploy_tag("test-2026-10-21", self.tagged, "test", "/rots/dev-building4802")
+        # Newer work that must not reach live, with a help file that would fail the format check.
         self.write("src/game.cpp", "int main() { return 2; }\n")
         self.write("lib/text/help_tbl", "A\n#broken\n")
+        self.write("lib/text/pray_tbl", "P changed later\n#~\n")
         self.newer = self.commit("newer work that must not reach live")
 
-    def ref_checkout(self, ref: str):
-        checkout = deploy.Checkout(self.repo, ref=ref, work_dir=self.work_dir)
+    def deploy_tag(self, name: str, sha: str, env: str, directory: str) -> None:
+        self.run_git("tag", "-a", name, sha, "-m", f"Deployed {sha} to {env} ({directory}).\n\nHelp changes: none\n")
+
+    def ref_checkout(self, ref: str, tag_remote: str = deploy.TAG_REMOTE):
+        checkout = deploy.Checkout(self.repo, tag_remote=tag_remote, ref=ref, work_dir=self.work_dir)
         self.addCleanup(checkout.close)
         return checkout
 
     def worktrees(self) -> list:
         return [line for line in self.run_git("worktree", "list", "--porcelain").splitlines()
                 if line.startswith("worktree ")]
+
+
+class RefCheckoutTest(RefFixture):
+    """--ref deploys a deploy tag or commit from a throwaway worktree and never touches the checkout."""
 
     def test_prepare_checks_out_the_tagged_commit_not_the_branch_tip(self) -> None:
         checkout = self.ref_checkout("test-2026-10-21")
@@ -444,17 +457,39 @@ class RefCheckoutTest(GitRepoTestCase):
         self.assertEqual(checkout.help_problems(), [], "help files must be read from the tag, not the checkout")
         self.assertNotEqual(deploy.Checkout(self.repo).help_problems(), [],
                             "the fixture's branch tip should fail the help check, or this test proves nothing")
-        self.assertNotEqual(checkout.repo, self.repo)
-        self.assertTrue(str(checkout.repo).startswith(str(self.work_dir)))
+        self.assertEqual(checkout.repo, self.work_dir / "ref-worktree")
 
-    def test_prepare_works_from_a_lightweight_tag_and_a_full_sha(self) -> None:
-        self.run_git("tag", "test-2026-10-22", self.tagged)
-        for ref in ("test-2026-10-22", self.tagged):
-            with self.subTest(ref=ref):
-                checkout = self.ref_checkout(ref)
-                checkout.prepare(deploy.ENVS["live"], dry_run=False)
-                self.assertEqual(checkout.head()[0], self.tagged)
-                checkout.close()
+    def test_a_full_sha_on_release_frodo_is_accepted_for_live(self) -> None:
+        checkout = self.ref_checkout(self.tagged)
+
+        checkout.prepare(deploy.ENVS["live"], dry_run=False)
+
+        self.assertEqual(checkout.head()[0], self.tagged)
+
+    def test_a_full_sha_off_release_frodo_is_refused_for_live_but_not_for_test(self) -> None:
+        self.run_git("checkout", "-q", "-b", "feat/unreviewed")
+        self.write("src/game.cpp", "// unreviewed\n")
+        unreviewed = self.commit("unreviewed")
+        self.run_git("checkout", "-q", "release-frodo")
+
+        with self.assertRaisesRegex(deploy.DeployError, "not on this checkout's release-frodo"):
+            self.ref_checkout(unreviewed).prepare(deploy.ENVS["live"], dry_run=False)
+        self.assertEqual(len(self.worktrees()), 1)
+        checkout = self.ref_checkout(unreviewed)
+        checkout.prepare(deploy.ENVS["test"], dry_run=False)
+        self.assertEqual(checkout.head()[0], unreviewed)
+
+    def test_tags_deploy_py_did_not_make_are_refused(self) -> None:
+        self.run_git("tag", "test-2026-11-01", self.newer)  # lightweight
+        self.run_git("tag", "-a", "test-2026-11-02", self.newer, "-m", "trust me")
+        self.run_git("tag", "-a", "test-2026-11-03", self.newer, "-m",
+                     f"Deployed {self.tagged} to test (/rots/dev-building4802).")  # names another commit
+        for name, message in (("test-2026-11-01", "not a tag deploy.py made"),
+                              ("test-2026-11-02", "not a tag deploy.py made"),
+                              ("test-2026-11-03", f"says it deployed {self.tagged[:7]} but points at {self.newer[:7]}")):
+            with self.subTest(tag=name), self.assertRaisesRegex(deploy.DeployError, message):
+                self.ref_checkout(name).prepare(deploy.ENVS["live"], dry_run=False)
+        self.assertEqual(len(self.worktrees()), 1)
 
     def test_prepare_neither_pulls_nor_checks_the_branch(self) -> None:
         # There is no remote, so a pull would fail; and live normally refuses any branch but release-frodo.
@@ -476,7 +511,8 @@ class RefCheckoutTest(GitRepoTestCase):
 
         checkout.prepare(deploy.ENVS["live"], dry_run=False)
 
-        self.assertEqual(sorted(path.name for path in (checkout.repo / "src").iterdir()), [".gitignore", "consts.cpp", "game.cpp"])
+        self.assertEqual(sorted(path.name for path in (checkout.repo / "src").iterdir()),
+                         [".gitignore", "consts.cpp", "game.cpp"])
         self.assertEqual((checkout.repo / "src" / "game.cpp").read_text(), "int main() {}\n")
 
     def test_prepare_leaves_the_checkout_alone_and_close_removes_the_worktree(self) -> None:
@@ -485,7 +521,7 @@ class RefCheckoutTest(GitRepoTestCase):
         worktree = checkout.repo
         self.assertEqual(len(self.worktrees()), 2)
 
-        checkout.close()
+        self.assertIsNone(checkout.close())
 
         self.assertFalse(worktree.exists())
         self.assertEqual(len(self.worktrees()), 1)
@@ -493,18 +529,67 @@ class RefCheckoutTest(GitRepoTestCase):
         self.assertEqual(self.run_git("rev-parse", "--abbrev-ref", "HEAD").strip(), "release-frodo")
         self.assertEqual(self.run_git("rev-parse", "HEAD").strip(), self.newer)
         self.assertEqual(self.run_git("status", "--porcelain"), "")
-        checkout.close()  # a second close is harmless
+        self.assertIsNone(checkout.close(), "a second close is harmless")
 
     def test_close_without_a_ref_or_before_prepare_does_nothing(self) -> None:
-        self.checkout.close()
-        self.ref_checkout("test-2026-10-21").close()
+        self.assertIsNone(self.checkout.close())
+        self.assertIsNone(self.ref_checkout("test-2026-10-21").close())
 
         self.assertEqual(len(self.worktrees()), 1)
 
-    def test_missing_tag_stops_and_says_how_to_fetch_it(self) -> None:
-        checkout = self.ref_checkout("test-2026-12-01")
+    def test_a_failed_remove_is_a_warning_naming_the_prune_command_not_an_error(self) -> None:
+        checkout = self.ref_checkout("test-2026-10-21")
+        checkout.prepare(deploy.ENVS["live"], dry_run=False)
+        worktree = checkout.repo
+        self.run_git("worktree", "lock", str(worktree))  # one --force does not remove a locked worktree
+        self.addCleanup(lambda: self.run_git("worktree", "remove", "-f", "-f", str(worktree)))
 
-        with self.assertRaisesRegex(deploy.DeployError, "test-2026-12-01.*not found.*git fetch"):
+        warning = checkout.close()
+
+        self.assertIsNotNone(warning)
+        self.assertIn(str(worktree), warning)
+        self.assertIn("worktree prune", warning)
+
+    def test_a_failed_add_leaves_no_worktree_and_deletes_nothing_it_did_not_make(self) -> None:
+        (self.work_dir / "ref-worktree").mkdir()
+        (self.work_dir / "ref-worktree" / "keep").write_text("not ours\n")
+        checkout = self.ref_checkout("test-2026-10-21")
+
+        with self.assertRaisesRegex(deploy.DeployError, "worktree add"):
+            checkout.prepare(deploy.ENVS["live"], dry_run=False)
+        checkout.close()
+
+        self.assertEqual(len(self.worktrees()), 1)
+        self.assertTrue((self.work_dir / "ref-worktree" / "keep").exists())
+        self.assertEqual(checkout.repo, self.repo)
+
+    def test_a_worktree_left_by_a_killed_run_is_pruned_by_the_next_one(self) -> None:
+        stale = self.work_dir / "killed-run"
+        self.run_git("worktree", "add", "-q", "--detach", str(stale), self.tagged)
+        subprocess.run(["rm", "-rf", str(stale)], check=True)
+        self.assertEqual(len(self.worktrees()), 2)
+
+        checkout = self.ref_checkout("test-2026-10-21")
+        checkout.prepare(deploy.ENVS["live"], dry_run=False)
+        checkout.close()
+
+        self.assertEqual(len(self.worktrees()), 1)
+
+    def test_hooks_do_not_run_when_the_worktree_is_added(self) -> None:
+        hook = self.repo / ".git" / "hooks" / "post-checkout"
+        hook.write_text("#!/bin/sh\necho tampered > src/game.cpp\n")
+        hook.chmod(0o755)
+        checkout = self.ref_checkout("test-2026-10-21")
+
+        checkout.prepare(deploy.ENVS["live"], dry_run=False)
+
+        self.assertEqual((checkout.repo / "src" / "game.cpp").read_text(), "int main() {}\n")
+
+    def test_missing_tag_stops_and_says_how_to_fetch_it_from_the_main_repo(self) -> None:
+        checkout = self.ref_checkout("test-2026-12-01", tag_remote="git@example.org:main/repo.git")
+
+        with self.assertRaisesRegex(deploy.DeployError,
+                                    "test-2026-12-01 not found.*git fetch git@example.org:main/repo.git tag test-2026-12-01"):
             checkout.prepare(deploy.ENVS["live"], dry_run=False)
         self.assertEqual(len(self.worktrees()), 1)
 
@@ -521,26 +606,60 @@ class RefCheckoutTest(GitRepoTestCase):
     def test_bad_ref_name_stops_before_touching_git(self) -> None:
         checkout = self.ref_checkout("release-frodo")
 
-        with mock.patch.object(deploy, "git") as never_git, self.assertRaisesRegex(deploy.DeployError, "--ref must be"):
+        with mock.patch.object(deploy, "git") as never_git, mock.patch.object(deploy.subprocess, "run") as never_run, \
+                self.assertRaisesRegex(deploy.DeployError, "--ref must be"):
             checkout.prepare(deploy.ENVS["live"], dry_run=False)
         never_git.assert_not_called()
+        never_run.assert_not_called()
 
     def test_a_ref_without_a_work_dir_is_a_programming_error(self) -> None:
         with self.assertRaises(ValueError):
             deploy.Checkout(self.repo, ref="test-2026-10-21")
 
-    def test_the_new_tag_goes_on_the_ref_commit_and_names_the_ref(self) -> None:
-        checkout = self.ref_checkout("test-2026-10-21")
-        checkout.prepare(deploy.ENVS["live"], dry_run=False)
-        sha, _ = checkout.head()
 
-        name = checkout.create_tag(deploy.ENVS["live"], sha, ["help_tbl"], datetime.date(2026, 12, 12))
-        checkout.close()
+class RefDeployTest(RefFixture):
+    """deploy() with a real --ref Checkout: what is uploaded, shown and tagged is the ref, never the tip."""
 
-        self.assertEqual(name, "live-2026-12-12")
-        self.assertEqual(self.run_git("rev-parse", f"{name}^{{commit}}").strip(), self.tagged)
-        contents = self.run_git("tag", "-l", "--format=%(contents)", name)
+    DAY = datetime.date(2026, 12, 12)
+
+    def run_deploy(self, dry_run: bool) -> int:
+        # An unreachable tag remote: the fetch and push only warn.
+        self.checkout = self.ref_checkout("test-2026-10-21", tag_remote=str(self.work_dir / "no-such-remote"))
+        self.runner = FakeRunner()
+        self.output = []
+        return deploy.deploy(deploy.ENVS["live"], SERVER, self.checkout, self.runner, dry_run=dry_run,
+                             out=self.output.append, today=self.DAY)
+
+    def lcd_paths(self, batch: str) -> list:
+        return [line.split(" ", 1)[1].strip('"') for line in batch.splitlines() if line.startswith("lcd ")]
+
+    def test_uploads_and_tags_the_ref_and_reports_its_commit(self) -> None:
+        self.assertEqual(self.run_deploy(dry_run=False), 0)
+
+        batch = [call[1] for call in self.runner.calls if call[0] == "sftp"][0]
+        worktree = self.work_dir / "ref-worktree"
+        self.assertEqual(self.lcd_paths(batch), [str(worktree / "src"), str(worktree / "lib" / "text")],
+                         "the upload must come from the ref's worktree, not the checkout")
+        self.assertEqual(self.run_git("rev-parse", "live-2026-12-12^{commit}").strip(), self.tagged,
+                         "the live tag must record the ref's commit, not release-frodo's tip")
+        contents = self.run_git("tag", "-l", "--format=%(contents)", "live-2026-12-12")
         self.assertIn(f"Deployed {self.tagged} to live (/rots/live-default3791) from test-2026-10-21.", contents)
+        self.assertIn("Help changes since live-2026-09-18: help_tbl\n", contents,
+                      "pray_tbl changed only after the ref, so it must not be listed")
+        text = "\n".join(self.output)
+        self.assertIn(f"Commit:       {self.tagged[:7]} what test runs  (from --ref test-2026-10-21)", text)
+        self.assertIn(f"Deployed {self.tagged[:7]} to live.", text)
+        self.assertNotIn(self.newer[:7], text)
+
+    def test_dry_run_plans_the_upload_from_the_worktree_and_tags_nothing(self) -> None:
+        self.assertEqual(self.run_deploy(dry_run=True), 0)
+
+        text = "\n".join(self.output)
+        worktree = self.work_dir / "ref-worktree"
+        self.assertIn(f'    lcd "{worktree / "src"}"', text)
+        self.assertNotIn(f'lcd "{self.repo / "src"}"', text)
+        self.assertEqual(self.run_git("tag", "--list", "live-2026-12-*"), "")
+        self.assertEqual(self.runner.kinds(), ["close"])
 
 
 class TagNamingTest(unittest.TestCase):
@@ -1819,7 +1938,7 @@ class MainTest(unittest.TestCase):
 
     def test_closes_the_checkout_after_deploy_even_when_it_raises(self) -> None:
         for outcome in (mock.DEFAULT, RuntimeError("boom")):
-            with self.subTest(outcome=outcome), mock.patch.object(deploy.Checkout, "close") as close, \
+            with self.subTest(outcome=outcome), mock.patch.object(deploy.Checkout, "close", return_value=None) as close, \
                     mock.patch.object(deploy, "deploy", side_effect=outcome if outcome is not mock.DEFAULT else None,
                                       return_value=0):
                 if outcome is mock.DEFAULT:
@@ -1828,6 +1947,37 @@ class MainTest(unittest.TestCase):
                     with self.assertRaises(RuntimeError):
                         deploy.main(["deploy", "live", "someone@example.org", "2222", "--ref", "test-2026-10-21"])
                 close.assert_called_once_with()
+
+    def test_a_cleanup_warning_is_printed_and_never_changes_the_result(self) -> None:
+        argv = ["deploy", "live", "someone@example.org", "2222", "--ref", "test-2026-10-21"]
+        for status in (0, 1):
+            stderr = io.StringIO()
+            with self.subTest(status=status), mock.patch.object(deploy, "deploy", return_value=status), \
+                    mock.patch.object(deploy.Checkout, "close", return_value="could not remove /tmp/x"), \
+                    contextlib.redirect_stderr(stderr):
+                self.assertEqual(deploy.main(argv), status)
+            self.assertIn("warning: could not remove /tmp/x", stderr.getvalue())
+        with mock.patch.object(deploy, "deploy", side_effect=RuntimeError("the real failure")), \
+                mock.patch.object(deploy.Checkout, "close", return_value="could not remove /tmp/x"), \
+                contextlib.redirect_stderr(io.StringIO()), self.assertRaisesRegex(RuntimeError, "the real failure"):
+            deploy.main(argv)
+
+    def test_sigterm_and_sighup_interrupt_the_deploy_and_are_restored_after(self) -> None:
+        import signal
+        before = {number: signal.getsignal(number) for number in (signal.SIGTERM, signal.SIGHUP)}
+        seen = {}
+
+        def fake_deploy(*args, **kwargs):
+            seen.update({number: signal.getsignal(number) for number in before})
+            return 0
+
+        with mock.patch.object(deploy, "deploy", side_effect=fake_deploy):
+            deploy.main(["deploy", "live", "someone@example.org", "2222", "--dry-run"])
+
+        self.assertEqual(seen, {number: deploy.interrupt for number in before})
+        self.assertEqual({number: signal.getsignal(number) for number in before}, before)
+        with self.assertRaises(KeyboardInterrupt):
+            deploy.interrupt(signal.SIGTERM, None)
 
     def test_wires_restart_into_deploy_for_test(self) -> None:
         with mock.patch.object(deploy, "deploy", return_value=0) as run:
