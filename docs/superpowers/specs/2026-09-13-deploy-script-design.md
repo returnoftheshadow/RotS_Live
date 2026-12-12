@@ -90,6 +90,7 @@ before the first scripted deploy.
 scripts/deploy.py deploy <env> <user>@<host> <ssh-port>
 scripts/deploy.py deploy <env> <user>@<host> <ssh-port> --dry-run
 scripts/deploy.py deploy test <user>@<host> <ssh-port> --restart
+scripts/deploy.py deploy <env> <user>@<host> <ssh-port> --ref <deploy-tag|full-sha>
 scripts/deploy.py revert <env> <user>@<host> <ssh-port>
 scripts/deploy.py deploy|revert <env> <user>@<host> <ssh-port> --password <password>
 ```
@@ -118,6 +119,17 @@ Deployers keep their full command in their own notes.
 remaining step with its exact command. It runs nothing on the server and nothing that changes the
 local checkout (no pull, no tag fetch, tag, or push).
 
+`--ref` (deploy only, any env) deploys a deploy tag (`<prefix>YYYY-MM-DD[-N]` for any tagged env,
+such as `test-2026-10-21`) or a full 40-character commit SHA instead of the checkout. Its use is
+promoting exactly what one port runs to another, e.g. live gets what test was tagged with while
+`release-frodo` has moved on. The script resolves the ref (a tag only under `refs/tags/`, never a
+branch of the same name), adds a detached `git worktree` of that commit in its private temp
+directory, and uploads `src/` and the help files from there; the checkout itself is not pulled, its
+branch is not checked, and its uncommitted or untracked files do not matter. Anything else (a
+branch, a short SHA, a revision expression) is refused. A ref missing locally is refused with the
+`git fetch` command to get it; the script never fetches it. The worktree is removed when the run
+ends, dry run included; the new tag goes on the ref's commit and its message ends `from <ref>`.
+
 The script deploys the checkout it lives in: `src/` and `lib/text/` next to the `scripts/` directory
 holding it. In normal use that is `RotS_Live_DEPLOY`.
 
@@ -132,7 +144,9 @@ Each step checks its result; any failure stops the run, skips to step 10, and na
    `put -r *`; dotfiles such as `src/.remember/` are not matched by `*`). Stop if the branch is not
    `release-frodo` — for `test` and `zzz-forge-test*` this is only a warning, so those ports can be
    deployed from a feature branch (with no pull; `test` is still tagged). Then `git pull --ff-only`; record the commit SHA and subject. Then compute the
-   help-file set and run the format check (see **Help files**).
+   help-file set and run the format check (see **Help files**). With `--ref`, all of this is
+   replaced by resolving the ref and adding its worktree (see **Usage**); only the `src/` check runs,
+   on the worktree.
 2. **Banner, then connect.** Print the target (`<user>@<host>:/rots/<dir>`, dir in the env's
    color), the commit, any source edits, and the help files to upload. Then open an OpenSSH master
    connection (`ssh -M -S <socket> -fN -p <ssh-port> <user>@<host>`); this is the only password prompt

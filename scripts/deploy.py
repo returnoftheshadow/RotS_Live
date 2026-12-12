@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Deploy RotS source and help files to one port on the game server.
 
-    scripts/deploy.py deploy <env> <user>@<host> <ssh-port> [--dry-run] [--restart] [--password <password>]
+    scripts/deploy.py deploy <env> <user>@<host> <ssh-port> [--ref <tag|sha>] [--dry-run] [--restart]
+                             [--password <password>]
     scripts/deploy.py revert <env> <user>@<host> <ssh-port> [--password <password>]
 
 For now only live, test, zzz-forge-test and zzz-forge-test-4k can be deployed or reverted, and only
 live and test can be restarted.
 The login and ssh port are arguments with no defaults, so this file never records them.
+--ref deploys a deploy tag (such as test-2026-10-21) or a full commit SHA instead of the checkout: from
+a temporary worktree, with no pull and no branch check, so live can get what test already runs.
 Design: docs/superpowers/specs/2026-09-13-deploy-script-design.md
 """
 
@@ -152,6 +155,9 @@ def build_parser() -> argparse.ArgumentParser:
         command_parser.add_argument("port", type=parse_port, metavar="ssh-port")
         command_parser.add_argument("--password",
             help="answer the ssh login password prompt with this; sudo still asks for its own")
+    deploy_parser.add_argument("--ref", metavar="tag|sha",
+        help="deploy this deploy tag (e.g. test-2026-10-21) or full commit SHA from a temporary worktree, "
+             "instead of the checkout; nothing is pulled")
     deploy_parser.add_argument("--dry-run", action="store_true",
         help="run the local checks and print every step; change nothing")
     deploy_parser.add_argument("--restart", action="store_true",
@@ -238,10 +244,32 @@ def current_branch(repo: Path) -> str:
     return git(repo, "rev-parse", "--abbrev-ref", "HEAD").strip()
 
 
-def check_checkout(repo: Path, env: Env) -> List[str]:
-    """Stop on anything that would deploy the wrong files; return warnings worth showing."""
-    if git(repo, "status", "--porcelain", "--untracked-files=no").strip():
-        raise DeployError("the checkout has uncommitted changes; commit or stash them first")
+FULL_SHA_PATTERN = re.compile(r"^[0-9a-f]{40}$")
+DATE_SUFFIX = r"\d{4}-\d{2}-\d{2}(?:-\d+)?"
+
+
+def deploy_tag_pattern() -> "re.Pattern[str]":
+    """<prefix>YYYY-MM-DD[-N] for every env that is tagged."""
+    prefixes = sorted({re.escape(env.tag_prefix) for env in ENVS.values() if env.tag_prefix})
+    return re.compile(rf"^(?:{'|'.join(prefixes)}){DATE_SUFFIX}$")
+
+
+def check_ref_name(ref: str) -> str:
+    """'tag' for a deploy tag name, 'commit' for a full lowercase SHA; anything else stops the deploy.
+
+    Only these two shapes are allowed, so --ref can never name a branch, a revision expression, or
+    something git would read as an option.
+    """
+    if FULL_SHA_PATTERN.fullmatch(ref):
+        return "commit"
+    if deploy_tag_pattern().fullmatch(ref):
+        return "tag"
+    raise DeployError(f"--ref must be a deploy tag such as test-2026-10-21 or a full 40-character commit SHA, "
+                      f"not {ref!r}")
+
+
+def check_src_extras(repo: Path) -> None:
+    """Stop when src/ holds files that are not committed, which `put -r *` would upload."""
     extras = []
     status = git(repo, "status", "--porcelain", "--ignored", "--untracked-files=all", "--", "src")
     for line in status.splitlines():
@@ -251,6 +279,13 @@ def check_checkout(repo: Path, env: Env) -> List[str]:
             extras.append(path)
     if extras:
         raise DeployError("src/ has untracked or ignored files that `put -r *` would upload: " + ", ".join(extras))
+
+
+def check_checkout(repo: Path, env: Env) -> List[str]:
+    """Stop on anything that would deploy the wrong files; return warnings worth showing."""
+    if git(repo, "status", "--porcelain", "--untracked-files=no").strip():
+        raise DeployError("the checkout has uncommitted changes; commit or stash them first")
+    check_src_extras(repo)
     branch = current_branch(repo)
     if branch == DEPLOY_BRANCH:
         return []
@@ -286,8 +321,9 @@ def help_changes_line(previous: Optional[str], changed: Sequence[str]) -> str:
     return f"Help changes since {previous}: {', '.join(changed) if changed else 'none'}"
 
 
-def tag_message(env: Env, sha: str, help_line: str) -> str:
-    return f"Deployed {sha} to {env.name} ({port_dir(env)}).\n\n{help_line}\n"
+def tag_message(env: Env, sha: str, help_line: str, ref: Optional[str] = None) -> str:
+    source = f" from {ref}" if ref else ""
+    return f"Deployed {sha} to {env.name} ({port_dir(env)}){source}.\n\n{help_line}\n"
 
 
 def fetch_tags_args(remote: str, prefix: str) -> List[str]:
@@ -300,11 +336,23 @@ def push_tag_args(remote: str, name: str) -> List[str]:
 
 
 class Checkout:
-    """The local git checkout being deployed."""
+    """The local git checkout being deployed.
 
-    def __init__(self, repo: Path, tag_remote: str = TAG_REMOTE):
+    With a ref, the files come from a detached worktree of that commit under work_dir instead, and
+    `repo` points at it from prepare() until close(). The checkout itself is never pulled or changed;
+    tags are shared between worktrees, so tagging works the same either way.
+    """
+
+    def __init__(self, repo: Path, tag_remote: str = TAG_REMOTE, ref: Optional[str] = None,
+                 work_dir: Optional[Path] = None):
+        if ref is not None and work_dir is None:
+            raise ValueError("a ref needs a work_dir to hold its worktree")
+        self.main_repo = repo
         self.repo = repo
         self.tag_remote = tag_remote
+        self.ref = ref
+        self.work_dir = work_dir
+        self.worktree: Optional[Path] = None
 
     def fetch_tags(self, prefix: str) -> None:
         """Bring in tags other deployers pushed, so the next tag name is not already taken."""
@@ -314,10 +362,39 @@ class Checkout:
         git(self.repo, *push_tag_args(self.tag_remote, name))
 
     def prepare(self, env: Env, dry_run: bool) -> List[str]:
+        if self.ref is not None:
+            return self._prepare_ref()
         warnings = check_checkout(self.repo, env)
         if not dry_run and current_branch(self.repo) == DEPLOY_BRANCH:
             git(self.repo, "pull", "--ff-only")
         return warnings
+
+    def _resolve_ref(self) -> str:
+        kind = check_ref_name(self.ref)
+        # refs/tags/ so a branch with a tag's name is never taken for it.
+        name = f"refs/tags/{self.ref}" if kind == "tag" else self.ref
+        try:
+            return git(self.main_repo, "rev-parse", "--verify", "--end-of-options", f"{name}^{{commit}}").strip()
+        except DeployError:
+            how = (f"git fetch origin tag {self.ref}" if kind == "tag" else "git fetch origin")
+            raise DeployError(f"--ref {self.ref} not found in this checkout; fetch it first ({how})") from None
+
+    def _prepare_ref(self) -> List[str]:
+        sha = self._resolve_ref()
+        path = self.work_dir / "ref-worktree"
+        git(self.main_repo, "worktree", "add", "--quiet", "--detach", str(path), sha)
+        self.worktree = path
+        self.repo = path
+        check_src_extras(path)
+        return [f"deploying --ref {self.ref} ({sha[:7]}) from a temporary worktree; "
+                f"the checkout is not pulled and its branch is not checked"]
+
+    def close(self) -> None:
+        """Remove the --ref worktree, if there is one. Safe to call more than once."""
+        if self.worktree is None:
+            return
+        worktree, self.worktree, self.repo = self.worktree, None, self.main_repo
+        git(self.main_repo, "worktree", "remove", "--force", str(worktree))
 
     def head(self) -> Tuple[str, str]:
         sha, _, subject = git(self.repo, "log", "-1", "--format=%H%x00%s").strip().partition("\0")
@@ -341,7 +418,8 @@ class Checkout:
             diff = git(self.repo, "diff", "--name-only", previous, sha, "--", *paths)
             changed = [path.rpartition("/")[2] for path in diff.split()]
         name = next_tag_name(env.tag_prefix, day, existing)
-        git(self.repo, "tag", "-a", name, sha, "-m", tag_message(env, sha, help_changes_line(previous, changed)))
+        message = tag_message(env, sha, help_changes_line(previous, changed), self.ref)
+        git(self.repo, "tag", "-a", name, sha, "-m", message)
         return name
 
 
@@ -671,16 +749,20 @@ def failure_report(env: Env, step: int, detail: str, color: bool, server: Option
 
 
 def dry_run_plan(env: Env, server: Server, repo: Path, help_names: Sequence[str], restart: bool = False,
-                 tag_remote: str = TAG_REMOTE, password: bool = False) -> str:
+                 tag_remote: str = TAG_REMOTE, password: bool = False, ref: Optional[str] = None) -> str:
     # A placeholder, never the real password: the plan is printed.
     shell = SshRunner(server, Path(SOCKET_PARENT) / "rots-deploy-XXXXXX", password="" if password else None)
 
     def ssh(command: str, tty: bool = False) -> str:
         return "  " + shlex.join(shell.remote_args(command, tty))
 
-    lines = ["Dry run: nothing below is executed.", f"== 1. {STEP_TITLES[1]}",
-              f"  would run 'git pull --ff-only' when the checkout is on {DEPLOY_BRANCH!r}; "
-              "the commit shown above is the checkout before that pull."]
+    lines = ["Dry run: nothing below is executed.", f"== 1. {STEP_TITLES[1]}"]
+    if ref:
+        lines.append(f"  would deploy --ref {ref} from a temporary worktree (the commit shown above); "
+                     "the checkout is not pulled")
+    else:
+        lines.append(f"  would run 'git pull --ff-only' when the checkout is on {DEPLOY_BRANCH!r}; "
+                     "the commit shown above is the checkout before that pull.")
     lines += [f"== 2. {STEP_TITLES[2]}", "  " + shlex.join(shell.connect_args())]
     if password:
         lines.append(f"  with the --password value sent through SSH_ASKPASS ({PASSWORD_ENV}), not typed")
@@ -747,7 +829,7 @@ def deploy(env: Env, server: Server, checkout, runner, *, dry_run: bool, restart
         out(banner(env, server, sha, subject, help_names, color))
         if dry_run:
             out(dry_run_plan(env, server, checkout.repo, help_names, restart, checkout.tag_remote,
-                             password=runner.password is not None))
+                             password=runner.password is not None, ref=checkout.ref))
             return 0
 
         begin(2)
@@ -874,8 +956,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         runner = SshRunner(server, Path(work_dir), args.password)
         if args.command == "revert":
             return revert(env, server, runner, color=color)
-        return deploy(env, server, Checkout(REPO_ROOT), runner, dry_run=args.dry_run, restart=restart,
-                      color=color)
+        checkout = Checkout(REPO_ROOT, ref=args.ref, work_dir=Path(work_dir))
+        try:
+            return deploy(env, server, checkout, runner, dry_run=args.dry_run, restart=restart, color=color)
+        finally:
+            checkout.close()
 
 
 if __name__ == "__main__":
