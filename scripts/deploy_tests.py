@@ -472,10 +472,24 @@ class RefCheckoutTest(RefFixture):
         unreviewed = self.commit("unreviewed")
         self.run_git("checkout", "-q", "release-frodo")
 
-        with self.assertRaisesRegex(deploy.DeployError, "not on this checkout's release-frodo"):
+        with self.assertRaisesRegex(deploy.DeployError, "not on this checkout's local release-frodo"):
             self.ref_checkout(unreviewed).prepare(deploy.ENVS["live"], dry_run=False)
         self.assertEqual(len(self.worktrees()), 1)
         checkout = self.ref_checkout(unreviewed)
+        checkout.prepare(deploy.ENVS["test"], dry_run=False)
+        self.assertEqual(checkout.head()[0], unreviewed)
+
+    def test_a_proper_test_tag_off_release_frodo_is_refused_for_live_but_not_for_test(self) -> None:
+        # test may be deployed, and is still tagged, from a feature branch.
+        self.run_git("checkout", "-q", "-b", "feat/unreviewed")
+        self.write("src/game.cpp", "// unreviewed\n")
+        unreviewed = self.commit("unreviewed")
+        self.run_git("checkout", "-q", "release-frodo")
+        self.deploy_tag("test-2026-11-05", unreviewed, "test", "/rots/dev-building4802")
+
+        with self.assertRaisesRegex(deploy.DeployError, "test-2026-11-05.*not on this checkout's local release-frodo"):
+            self.ref_checkout("test-2026-11-05").prepare(deploy.ENVS["live"], dry_run=False)
+        checkout = self.ref_checkout("test-2026-11-05")
         checkout.prepare(deploy.ENVS["test"], dry_run=False)
         self.assertEqual(checkout.head()[0], unreviewed)
 
@@ -548,7 +562,7 @@ class RefCheckoutTest(RefFixture):
 
         self.assertIsNotNone(warning)
         self.assertIn(str(worktree), warning)
-        self.assertIn("worktree prune", warning)
+        self.assertIn("worktree remove --force", warning)
 
     def test_a_failed_add_leaves_no_worktree_and_deletes_nothing_it_did_not_make(self) -> None:
         (self.work_dir / "ref-worktree").mkdir()
@@ -557,23 +571,78 @@ class RefCheckoutTest(RefFixture):
 
         with self.assertRaisesRegex(deploy.DeployError, "worktree add"):
             checkout.prepare(deploy.ENVS["live"], dry_run=False)
-        checkout.close()
+        self.assertIsNone(checkout.close(), "nothing was added, so there is nothing to remove or warn about")
 
         self.assertEqual(len(self.worktrees()), 1)
         self.assertTrue((self.work_dir / "ref-worktree" / "keep").exists())
         self.assertEqual(checkout.repo, self.repo)
 
-    def test_a_worktree_left_by_a_killed_run_is_pruned_by_the_next_one(self) -> None:
-        stale = self.work_dir / "killed-run"
-        self.run_git("worktree", "add", "-q", "--detach", str(stale), self.tagged)
-        subprocess.run(["rm", "-rf", str(stale)], check=True)
-        self.assertEqual(len(self.worktrees()), 2)
+    def stale_worktree(self, path: Path) -> None:
+        self.run_git("worktree", "add", "-q", "--detach", str(path), self.tagged)
+        subprocess.run(["rm", "-rf", str(path)], check=True)
+
+    def temp_dir(self, prefix: str) -> Path:
+        path = Path(tempfile.mkdtemp(prefix=prefix, dir=deploy.SOCKET_PARENT))
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(path)]))
+        return path
+
+    def test_only_worktrees_a_killed_run_left_are_forgotten_by_the_next_one(self) -> None:
+        killed_run = self.temp_dir("rots-deploy-")
+        self.stale_worktree(killed_run / "ref-worktree")
+        # Missing worktrees this script did not make, some named almost like its own.
+        others = [self.work_dir / "someone-elses",
+                  self.temp_dir("other-") / "ref-worktree",
+                  self.temp_dir("rots-deploy-") / "ref-worktree" / "extra"]
+        for path in others:
+            self.stale_worktree(path)
+        # Another run that is still going: its worktree matches the pattern but is on disk.
+        running = self.temp_dir("rots-deploy-") / "ref-worktree"
+        self.run_git("worktree", "add", "-q", "--detach", str(running), self.tagged)
+        self.addCleanup(lambda: self.run_git("worktree", "remove", "--force", str(running)))
+        self.assertEqual(len(self.worktrees()), 6)
 
         checkout = self.ref_checkout("test-2026-10-21")
         checkout.prepare(deploy.ENVS["live"], dry_run=False)
+        after_prepare = "\n".join(self.worktrees())
         checkout.close()
 
-        self.assertEqual(len(self.worktrees()), 1)
+        self.assertNotIn(str(killed_run), after_prepare, "the leftover must be forgotten before the new add")
+        remaining = "\n".join(self.worktrees())
+        for path in others:
+            self.assertIn(str(path), remaining, "a worktree this script did not make must never be forgotten")
+        self.assertIn(str(running), remaining, "another run's worktree must never be removed while it exists")
+        self.assertTrue((running / "src" / "game.cpp").exists())
+
+    def test_a_failure_while_forgetting_leftovers_does_not_stop_the_deploy(self) -> None:
+        real_git = deploy.git
+        calls = []
+
+        def flaky_git(repo, *args):
+            calls.append(args)
+            if args[:2] == ("worktree", "list") and calls.count(args) == 1:
+                raise deploy.DeployError("git worktree list failed: busy")
+            return real_git(repo, *args)
+
+        checkout = self.ref_checkout("test-2026-10-21")
+        with mock.patch.object(deploy, "git", side_effect=flaky_git):
+            checkout.prepare(deploy.ENVS["live"], dry_run=False)
+
+        self.assertEqual(checkout.head()[0], self.tagged)
+        self.assertIn(("worktree", "list", "--porcelain"), calls, "the leftover check must have run and failed")
+
+    def test_a_worktree_that_differs_from_its_commit_is_refused(self) -> None:
+        # A smudge filter with no clean filter: the checked-out file no longer matches the commit.
+        self.run_git("config", "filter.tamper.smudge", "sed s/^/tampered/")
+        (self.repo / ".git" / "info").mkdir(exist_ok=True)
+        for path in ("lib/text/help_tbl", "src/game.cpp"):
+            with self.subTest(path=path):
+                (self.repo / ".git" / "info" / "attributes").write_text(f"{path} filter=tamper\n")
+                checkout = self.ref_checkout("test-2026-10-21")
+
+                with self.assertRaisesRegex(deploy.DeployError, f"does not match its commit.*{path}"):
+                    checkout.prepare(deploy.ENVS["live"], dry_run=False)
+                self.assertIsNone(checkout.close())
+                self.assertEqual(len(self.worktrees()), 1)
 
     def test_hooks_do_not_run_when_the_worktree_is_added(self) -> None:
         hook = self.repo / ".git" / "hooks" / "post-checkout"
@@ -600,7 +669,7 @@ class RefCheckoutTest(RefFixture):
             self.ref_checkout("test-2026-12-01").prepare(deploy.ENVS["live"], dry_run=False)
 
     def test_unknown_sha_stops(self) -> None:
-        with self.assertRaisesRegex(deploy.DeployError, "not found"):
+        with self.assertRaisesRegex(deploy.DeployError, r"not found in this checkout; fetch it first \(pull release-frodo\)"):
             self.ref_checkout("0" * 40).prepare(deploy.ENVS["live"], dry_run=False)
 
     def test_bad_ref_name_stops_before_touching_git(self) -> None:
@@ -1957,27 +2026,55 @@ class MainTest(unittest.TestCase):
                     contextlib.redirect_stderr(stderr):
                 self.assertEqual(deploy.main(argv), status)
             self.assertIn("warning: could not remove /tmp/x", stderr.getvalue())
+        with mock.patch.object(deploy, "deploy", return_value=0), \
+                mock.patch.object(deploy.Checkout, "close", return_value="could not remove /tmp/x"), \
+                mock.patch("builtins.print", side_effect=OSError(5, "Input/output error")):
+            self.assertEqual(deploy.main(argv), 0, "a dead terminal must not turn a finished deploy into a failure")
         with mock.patch.object(deploy, "deploy", side_effect=RuntimeError("the real failure")), \
                 mock.patch.object(deploy.Checkout, "close", return_value="could not remove /tmp/x"), \
                 contextlib.redirect_stderr(io.StringIO()), self.assertRaisesRegex(RuntimeError, "the real failure"):
             deploy.main(argv)
 
-    def test_sigterm_and_sighup_interrupt_the_deploy_and_are_restored_after(self) -> None:
+    def test_sigterm_and_sighup_interrupt_a_deploy_or_revert_and_are_restored_after(self) -> None:
         import signal
         before = {number: signal.getsignal(number) for number in (signal.SIGTERM, signal.SIGHUP)}
-        seen = {}
+        for command in ("deploy", "revert"):
+            seen = {}
 
-        def fake_deploy(*args, **kwargs):
-            seen.update({number: signal.getsignal(number) for number in before})
-            return 0
+            def fake(*args, **kwargs):
+                seen.update({number: signal.getsignal(number) for number in before})
+                return 0
 
-        with mock.patch.object(deploy, "deploy", side_effect=fake_deploy):
-            deploy.main(["deploy", "live", "someone@example.org", "2222", "--dry-run"])
+            with self.subTest(command=command), mock.patch.object(deploy, command, side_effect=fake):
+                deploy.main([command, "live", "someone@example.org", "2222"])
 
-        self.assertEqual(seen, {number: deploy.interrupt for number in before})
-        self.assertEqual({number: signal.getsignal(number) for number in before}, before)
+                self.assertEqual(seen, {number: deploy.interrupt for number in before})
+                self.assertEqual({number: signal.getsignal(number) for number in before}, before)
         with self.assertRaises(KeyboardInterrupt):
             deploy.interrupt(signal.SIGTERM, None)
+
+    def test_a_real_sigterm_mid_deploy_reports_the_interrupt_and_still_cleans_up(self) -> None:
+        import signal
+
+        class SignalledCheckout(FakeCheckout):
+            def prepare(self, env, dry_run):
+                os.kill(os.getpid(), signal.SIGTERM)
+                return []
+
+        real_deploy = deploy.deploy
+        output = []
+
+        def deploy_with_signal(env, server, checkout, runner, **kwargs):
+            kwargs.update(out=output.append)
+            return real_deploy(env, server, SignalledCheckout(), FakeRunner(), **kwargs)
+
+        with mock.patch.object(deploy, "deploy", side_effect=deploy_with_signal), \
+                mock.patch.object(deploy.Checkout, "close", return_value=None) as close:
+            status = deploy.main(["deploy", "live", "someone@example.org", "2222", "--ref", "test-2026-10-21"])
+
+        self.assertEqual(status, 130)
+        self.assertIn("FAILED at step 1 (pull and check): interrupted", "\n".join(output))
+        close.assert_called_once_with()
 
     def test_wires_restart_into_deploy_for_test(self) -> None:
         with mock.patch.object(deploy, "deploy", return_value=0) as run:

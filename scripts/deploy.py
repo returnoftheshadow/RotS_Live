@@ -9,8 +9,8 @@ For now only live, test, zzz-forge-test and zzz-forge-test-4k can be deployed or
 live and test can be restarted.
 The login and ssh port are arguments with no defaults, so this file never records them.
 --ref deploys a deploy tag (such as test-2026-10-21) or a full commit SHA instead of the checkout: from
-a temporary worktree, with no pull and no branch check, so live can get what test already runs. The tag
-must be one this script made; a SHA for live must be on the checkout's release-frodo.
+a temporary worktree, with no pull and no branch check, so live can get what test already runs. A tag
+must be one this script made, and for live the commit must be on the checkout's local release-frodo.
 Design: docs/superpowers/specs/2026-09-13-deploy-script-design.md
 """
 
@@ -249,6 +249,8 @@ def current_branch(repo: Path) -> str:
 
 FULL_SHA_PATTERN = re.compile(r"^[0-9a-f]{40}$")
 DATE_SUFFIX = r"[0-9]{4}-[0-9]{2}-[0-9]{2}(?:-[0-9]+)?"
+# A --ref worktree this script made: <SOCKET_PARENT>/rots-deploy-XXXXXXXX/ref-worktree.
+OWN_WORKTREE_PATTERN = re.compile(rf"^{re.escape(os.path.realpath(SOCKET_PARENT))}/rots-deploy-[A-Za-z0-9_]+/ref-worktree$")
 # The first line of every tag create_tag() writes.
 DEPLOYED_LINE_PATTERN = re.compile(r"^Deployed ([0-9a-f]{40}) to [a-z0-9-]+ \(")
 
@@ -402,9 +404,10 @@ class Checkout:
             tag_kind = git(self.main_repo, "cat-file", "-t", name).strip()
             message = git(self.main_repo, "for-each-ref", "--format=%(contents)", name) if tag_kind == "tag" else ""
             check_deploy_tag(self.ref, tag_kind, message, sha)
-        elif env.require_branch and not self._on_deploy_branch(sha):
-            raise DeployError(f"--ref {sha[:7]} is not on this checkout's {DEPLOY_BRANCH}, which {env.name} requires; "
-                              f"deploy a tag made by deploy.py instead, or pull {DEPLOY_BRANCH}")
+        # Tags too: test may be deployed, and tagged, from a feature branch.
+        if env.require_branch and not self._on_deploy_branch(sha):
+            raise DeployError(f"--ref {self.ref} ({sha[:7]}) is not on this checkout's local {DEPLOY_BRANCH}, "
+                              f"which {env.name} requires; pull {DEPLOY_BRANCH} if it was merged since")
         return sha
 
     def _on_deploy_branch(self, sha: str) -> bool:
@@ -414,39 +417,56 @@ class Checkout:
 
     def _prepare_ref(self, env: Env) -> List[str]:
         sha = self._resolve_ref(env)
-        self._prune_worktrees()
+        self._forget_stale_worktrees()
         # Recorded before the add, so close() cleans up even when the add is interrupted.
         self.worktree = self.work_dir / "ref-worktree"
         self.repo = self.worktree
         # No hooks: nothing may change the files between the commit and the upload.
         git(self.main_repo, "-c", "core.hooksPath=/dev/null", "worktree", "add", "--quiet", "--detach",
             str(self.worktree), sha)
-        check_src_extras(self.worktree)
+        changed = git(self.worktree, "status", "--porcelain", "--ignored", "--untracked-files=all", "--",
+                      "src", HELP_DIR).splitlines()
+        if changed:
+            raise DeployError("the --ref worktree does not match its commit: " + ", ".join(changed))
         return [f"deploying --ref {self.ref} ({sha[:7]}) from a temporary worktree; "
                 f"the checkout is not pulled and its branch is not checked"]
 
-    def _prune_worktrees(self) -> None:
-        """Forget worktrees whose directory is gone, such as one left by a killed run. Best effort."""
-        subprocess.run(["git", "-C", str(self.main_repo), "worktree", "prune"], capture_output=True)
+    def _worktrees(self) -> List[Tuple[str, bool]]:
+        """(path, prunable) for every worktree of the checkout."""
+        entries: List[Tuple[str, bool]] = []
+        for line in git(self.main_repo, "worktree", "list", "--porcelain").splitlines():
+            if line.startswith("worktree "):
+                entries.append((os.path.realpath(line[len("worktree "):]), False))
+            elif line.startswith("prunable") and entries:
+                entries[-1] = (entries[-1][0], True)
+        return entries
+
+    def _forget_stale_worktrees(self) -> None:
+        """Forget --ref worktrees a killed run left behind. Never touches any other worktree. Best effort."""
+        try:
+            for path, prunable in self._worktrees():
+                if prunable and OWN_WORKTREE_PATTERN.match(path):
+                    git(self.main_repo, "worktree", "remove", "--force", path)
+        except DeployError:
+            pass
 
     def close(self) -> Optional[str]:
-        """Remove the --ref worktree, if there is one; a warning when that fails. Safe to call more than once.
+        """Remove this run's --ref worktree, if it was added; a warning when that fails. Safe to call twice.
 
         Never raises: by now the deploy has finished or failed, and a cleanup error must not hide that.
         """
         if self.worktree is None:
             return None
         worktree, self.worktree, self.repo = self.worktree, None, self.main_repo
-        warning = None
-        if worktree.exists():
-            try:
-                git(self.main_repo, "worktree", "remove", "--force", str(worktree))
-            except DeployError as error:
-                warning = (f"could not remove the temporary worktree {worktree}: {error}\n"
-                           f"  Once that directory is gone, run: git -C {shlex.quote(str(self.main_repo))} "
-                           f"worktree prune")
-        self._prune_worktrees()
-        return warning
+        path = os.path.realpath(worktree)
+        try:
+            if any(entry == path for entry, _ in self._worktrees()):
+                git(self.main_repo, "worktree", "remove", "--force", path)
+        except DeployError as error:
+            return (f"could not remove the temporary worktree {path}: {error}\n"
+                    f"  To clean up: git -C {shlex.quote(str(self.main_repo))} worktree remove --force "
+                    f"{shlex.quote(path)}")
+        return None
 
     def head(self) -> Tuple[str, str]:
         sha, _, subject = git(self.repo, "log", "-1", "--format=%H%x00%s").strip().partition("\0")
@@ -993,7 +1013,7 @@ def revert(env: Env, server: Server, runner, *, color: bool = False,
 
 
 def interrupt(number: int, frame) -> None:
-    """SIGTERM and SIGHUP stop the deploy like Ctrl-C, so its failure report and cleanup still run."""
+    """SIGTERM and SIGHUP stop a deploy or revert like Ctrl-C, so its failure report and cleanup still run."""
     raise KeyboardInterrupt
 
 
@@ -1012,18 +1032,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     color = sys.stdout.isatty() and "NO_COLOR" not in os.environ
     with tempfile.TemporaryDirectory(prefix="rots-deploy-", dir=SOCKET_PARENT) as work_dir:
         runner = SshRunner(server, Path(work_dir), args.password)
-        if args.command == "revert":
-            return revert(env, server, runner, color=color)
-        checkout = Checkout(REPO_ROOT, ref=args.ref, work_dir=Path(work_dir))
+        checkout = Checkout(REPO_ROOT, ref=getattr(args, "ref", None), work_dir=Path(work_dir))
         previous = {number: signal.signal(number, interrupt) for number in (signal.SIGTERM, signal.SIGHUP)}
         try:
+            if args.command == "revert":
+                return revert(env, server, runner, color=color)
             return deploy(env, server, checkout, runner, dry_run=args.dry_run, restart=restart, color=color)
         finally:
             for number, handler in previous.items():
                 signal.signal(number, handler)
             warning = checkout.close()
             if warning:
-                print(paint(f"warning: {warning}", YELLOW, color), file=sys.stderr, flush=True)
+                try:
+                    print(paint(f"warning: {warning}", YELLOW, color), file=sys.stderr, flush=True)
+                except OSError:
+                    pass  # the terminal is gone (SIGHUP); the worktree is still left for the next run to clear
 
 
 if __name__ == "__main__":

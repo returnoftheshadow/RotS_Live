@@ -129,19 +129,22 @@ refused, and so is:
 - a tag this script did not make: it must be annotated, under `refs/tags/` (never a branch of the
   same name), with a message starting `Deployed <sha> to <env> (` where `<sha>` is the commit the
   tag points at;
-- for envs that require `release-frodo` (live), a SHA that is not on the checkout's
-  `release-frodo`;
+- for envs that require `release-frodo` (live), a tag or SHA whose commit is not on the
+  checkout's local `release-frodo` (test may be deployed, and tagged, from a feature branch, so a
+  `test-*` tag alone does not prove the commit was merged); pull first if it was merged since;
 - a ref missing locally, with the `git fetch` command (against the main repo) to get it; the script
   never fetches it.
 
 The script adds a detached `git worktree` of the commit in its private temp directory, with hooks
-off, and uploads `src/` and the help files from there; the checkout itself is not pulled, its
+off, refuses it if `src/` or the help directory differ from the commit (a checkout filter, say),
+and uploads `src/` and the help files from there; the checkout itself is not pulled, its
 branch is not checked, and its uncommitted or untracked files do not matter. The banner's commit
 line ends `(from --ref <ref>)`; the new tag goes on the ref's commit and its message ends
-`from <ref>`. The worktree is removed when the run ends, dry run included, and stale worktree
-entries (from a killed run) are pruned; SIGTERM and SIGHUP stop the run like Ctrl-C so cleanup
-still happens. A failed removal only warns, with the `git worktree prune` command, and never
-changes the exit status.
+`from <ref>`. The worktree is removed when the run ends, dry run included. An entry a killed run left behind
+(a missing `/tmp/rots-deploy-*/ref-worktree`) is removed by the next `--ref` run; no other
+worktree of the checkout is ever touched. SIGTERM and SIGHUP stop a deploy or revert like Ctrl-C,
+so the failure report and cleanup still run. A failed removal only warns, with the command to
+finish it, and never changes the exit status.
 
 Without `--ref`, the script deploys the checkout it lives in: `src/` and `lib/text/` next to the `scripts/` directory
 holding it. In normal use that is `RotS_Live_DEPLOY`.
