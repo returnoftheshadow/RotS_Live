@@ -250,7 +250,9 @@ def current_branch(repo: Path) -> str:
 FULL_SHA_PATTERN = re.compile(r"^[0-9a-f]{40}$")
 DATE_SUFFIX = r"[0-9]{4}-[0-9]{2}-[0-9]{2}(?:-[0-9]+)?"
 # A --ref worktree this script made: <SOCKET_PARENT>/rots-deploy-XXXXXXXX/ref-worktree.
-OWN_WORKTREE_PATTERN = re.compile(rf"^{re.escape(os.path.realpath(SOCKET_PARENT))}/rots-deploy-[A-Za-z0-9_]+/ref-worktree$")
+OWN_WORKTREE_PATTERN = re.compile(
+    rf"^{re.escape(os.path.realpath(SOCKET_PARENT))}/rots-deploy-[A-Za-z0-9_]+/ref-worktree$"
+)
 # The first line of every tag create_tag() writes.
 DEPLOYED_LINE_PATTERN = re.compile(r"^Deployed ([0-9a-f]{40}) to [a-z0-9-]+ \(")
 

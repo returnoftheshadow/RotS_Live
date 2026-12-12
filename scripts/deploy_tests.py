@@ -608,6 +608,7 @@ class RefCheckoutTest(RefFixture):
 
         self.assertNotIn(str(killed_run), after_prepare, "the leftover must be forgotten before the new add")
         remaining = "\n".join(self.worktrees())
+        self.assertNotIn(str(killed_run), remaining, "close must not bring the leftover back")
         for path in others:
             self.assertIn(str(path), remaining, "a worktree this script did not make must never be forgotten")
         self.assertIn(str(running), remaining, "another run's worktree must never be removed while it exists")
