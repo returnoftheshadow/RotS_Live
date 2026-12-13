@@ -75,8 +75,7 @@ void bfs_enqueue(room_data* room, char dir)
         queue_head = queue_tail = curr;
 }
 
-// Removes the head room from the BFS queue.
-// Bug: dereferences queue_head->bfs_next without checking queue_head != nullptr.
+// Removes the first room from the BFS queue. The queue must be nonempty.
 void bfs_dequeue(void)
 {
 
