@@ -1106,17 +1106,6 @@ int strn_cmp(const char* arg1, const char* arg2, int n)
     return (0);
 }
 
-/* log a death trap hit */
-void log_death_trap(const struct char_data* ch)
-{
-    char buf[150];
-    //   extern struct room_data world;
-
-    sprintf(buf, "%s hit death trap #%d (%s)", GET_NAME(ch),
-        world[ch->in_room].number, world[ch->in_room].name);
-    mudlog(buf, BRF, LEVEL_IMMORT, TRUE);
-}
-
 /* writes a string to the log */
 void log(const char* str)
 {
@@ -2201,11 +2190,3 @@ int has_alias(const char_data* host, const char* keyword)
     }
 }
 
-int has_program(const char_data* host, int num)
-{
-    if ((int)host->specials.store_prog_number == num) {
-        return 1;
-    } else {
-        return 0;
-    }
-}

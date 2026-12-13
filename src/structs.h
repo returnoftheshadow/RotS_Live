@@ -255,9 +255,6 @@ struct combat_result_struct {
     combat_result_struct()
         : wants_to_flee(false)
         , will_die(false) {};
-    combat_result_struct(bool wimpy, bool dead)
-        : wants_to_flee(wimpy)
-        , will_die(dead) {};
 
     bool wants_to_flee;
     bool will_die;
@@ -282,8 +279,6 @@ enum weapon_type {
     WT_CROSSBOW,
     WT_COUNT,
 };
-
-const char* get_weapon_name(weapon_type type);
 } // namespace game_types
 
 /* 0 ("setfree off") makes RELEASE and free_obj keep what they would free. Object text an object
@@ -410,19 +405,11 @@ public:
 
     int get_base_damage_reduction() const { return value[1]; }
 
-    bool is_cloth() const { return material == 1; }
-    bool is_leather() const { return material == 2; }
     bool is_chain() const { return material == 3; }
     bool is_metal() const { return material == 4; }
 
     // Returns true if the object can be equipped.
     bool is_wearable() const;
-
-    // Poison information
-    bool is_weapon_poisoned() const { return poisoned; }
-    int get_poison_duration() const { return poisondata[0]; }
-    int get_poison_strength() const { return poisondata[1]; }
-    int get_poison_multipler() const { return poisondata[2]; }
 
 public:
     int value[5]; /* Values of the item (see list) */ /*changed*/
@@ -673,7 +660,6 @@ struct room_data_extension {
     room_data_extension* extension_next;
 
     room_data_extension();
-    ~room_data_extension();
 };
 
 struct room_data {
@@ -714,7 +700,6 @@ struct room_data {
     int create_room(int zone); /* active constructor, returns real number  -
                                                            use this one to add rooms */
     void create_bulk(int amount); /* initial world constructor, the first alloc*/
-    void delete_room(); /* active destructor - use it when removing rooms */
     void create_exit(int dir, int room, char connect = 1);
 };
 
@@ -939,7 +924,6 @@ extern char* pc_races[];
 extern char* pc_race_types[];
 extern char* pc_race_keywords[];
 extern char* pc_star_types[];
-extern char* pc_named_star_types[];
 #endif
 
 /* sex */
@@ -1149,7 +1133,6 @@ struct char_point_data {
     sh_int spell_pen;
     sh_int spell_power;
     sh_int get_spell_power() const { return spell_power; };
-    void set_spell_power(sh_int bonus) { spell_power += bonus; };
     sh_int get_spell_pen() const { return spell_pen; };
 };
 
@@ -1420,18 +1403,10 @@ public:
     int get_chill_ray_count() const { return total_chill_ray_count; }
     int get_successful_chills() const { return successful_chill_ray_count; }
     int get_saved_chills() const { return failed_chill_ray_count; }
-    double get_chill_success_percentage() const
-    {
-        return double(successful_chill_ray_count) / double(total_chill_ray_count);
-    }
 
     int get_cone_count() const { return total_cone_of_cold_count; }
     int get_successful_cones() const { return successful_cone_of_cold_count; }
     int get_saved_cones() const { return failed_cone_of_cold_count; }
-    double get_cone_success_percentage() const
-    {
-        return double(successful_cone_of_cold_count) / double(total_cone_of_cold_count);
-    }
 
     long get_total_energy_sapped() const { return total_energy_sapped; }
 
@@ -1499,7 +1474,6 @@ struct defender_data : public specialization_info {
     bool is_blocking;
 
     void add_blocked_damage(int damage) { blocked_damage += damage; }
-    unsigned int get_total_blocked_damage() { return blocked_damage; }
 
     virtual std::string to_string(char_data& character) const;
 
@@ -1521,14 +1495,7 @@ struct wild_fighting_data : public specialization_info {
     /* True if the character is currently in a frenzy. */
     bool is_frenzying;
 
-    /* Gets the energy regeneration multiplier for the character. */
-    double get_eneregy_regen_multiplier(int current_hp, int max_hp);
-
-    /* Gets the damage multiplier for the character. */
-    double get_damage_multiplier(int current_hp, int max_hp);
-
     void add_rush_damage(int damage) { rush_forward_damage += damage; }
-    unsigned int get_total_rush_damage() { return rush_forward_damage; }
 
     virtual std::string to_string(char_data& character) const;
 
@@ -1551,7 +1518,6 @@ struct light_fighting_data : public specialization_info {
     sh_int off_hand_energy_regen;
 
     void add_light_fighting_proc() { ++light_fighting_extra_hits; }
-    unsigned int get_total_light_fighting_procs() { return light_fighting_extra_hits; }
 
     virtual std::string to_string(char_data& character) const;
 
@@ -1565,7 +1531,6 @@ struct heavy_fighting_data : public specialization_info {
         : heavy_fighting_damage(0) {};
 
     void add_heavy_fighting_damage(int damage) { heavy_fighting_damage += damage; }
-    unsigned int get_total_heavy_fighting_damage() { return heavy_fighting_damage; }
 
     virtual std::string to_string(char_data& character) const;
 
@@ -1684,7 +1649,6 @@ public:
     }
     virtual ~timed_damage_details() { }
 
-    float get_combat_time() const { return elapsed_combat_seconds; }
     float get_dps() const
     {
         return static_cast<float>(get_total_damage()) / std::max(elapsed_combat_seconds, 0.5f);
@@ -1746,7 +1710,6 @@ public:
     std::string get_damage_report() const { return damage_report.get_damage_report(); }
 
     struct char_data* get_leader() const { return leader; }
-    bool is_member(const struct char_data* character) const;
     bool is_leader(const struct char_data* character) const { return character == leader; }
     int get_pc_count() const { return pc_count; }
 
@@ -1778,17 +1741,10 @@ public:
     int get_cur_wil() const { return tmpabilities.wil; }
     int get_cur_dex() const { return tmpabilities.dex; }
     int get_cur_con() const { return tmpabilities.con; }
-    int get_cur_lea() const { return tmpabilities.lea; }
 
-    int get_max_str() const { return abilities.str; }
-    int get_max_int() const { return abilities.intel; }
-    int get_max_wil() const { return abilities.wil; }
-    int get_max_dex() const { return abilities.dex; }
-    int get_max_con() const { return abilities.con; }
     int get_max_lea() const { return abilities.lea; }
 
     int get_level() const { return player.level; }
-    bool is_legend() const { return player.level >= LEVEL_MAX; }
     // Returns the level of the player, or the 'maximum' level, whichever is lower.
     int get_capped_level() const { return std::min(get_level(), LEVEL_MAX); }
 
@@ -1799,13 +1755,8 @@ public:
     int get_max_practice_count() const;
     void update_available_practice_sessions();
 
-    // Resets all known skills and practice sessions for a character.
-    void reset_skills();
-
     // returns true if the affected pointer is valid
     bool is_affected() const;
-
-    int get_dodge() const { return points.dodge; }
 
 public:
     int abs_number; /* bit number in the control array */
@@ -1851,7 +1802,6 @@ public:
 
     void* temp; /* pointer to any special structures if need be   */
     struct waiting_type delay;
-    struct char_data* next_die; /* next to die in the death_waiting_list :(  */
     int classpoints; /* Only used for character creation in interpre.cc new_player_select.  Move
                         variable elsewhere? */
     int interrupt_count = 0; /* Meant to store times interupted so that npc mages know to stop casting in battle */

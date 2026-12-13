@@ -14,7 +14,6 @@
 
 ACMD(do_move);
 ACMD(do_say);
-ACMD(do_act);
 ACMD(do_cast);
 extern struct room_data world;
 extern char** mobile_program;

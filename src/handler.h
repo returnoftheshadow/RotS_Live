@@ -28,7 +28,6 @@ void affect_total_room(const struct room_data* room, int mode = AFFECT_TOTAL_UPD
 void affect_modify_room(struct room_data* room, byte loc, int mod, long bitv, char add);
 void affect_to_room(struct room_data* room, const struct affected_type* af);
 void affect_remove_room(struct room_data* room, struct affected_type* af);
-void affect_from_room(struct room_data* room, byte skill);
 
 void affect_total(struct char_data* ch, int mode = AFFECT_TOTAL_UPDATE);
 void affect_modify(struct char_data* ch, byte loc, int mod, long bitv, char add, sh_int counter);
@@ -40,7 +39,6 @@ const char* spell_wear_off_message(int spell_number);
 
 void affect_remove_notify(struct char_data*, struct affected_type*);
 void affect_remove(struct char_data* ch, struct affected_type* af);
-void affect_from_char_notify(struct char_data*, byte);
 void affect_from_char(struct char_data* ch, byte skill);
 
 #include <stddef.h>
@@ -48,7 +46,6 @@ void affect_from_char(struct char_data* ch, byte skill);
 class death_watch;
 
 affected_type* affected_by_spell(const char_data* character, byte skill, affected_type* firstaf = 0);
-affected_type* removeable_spell_affection(const char_data* character, const affected_type* aff, affected_type* start_affect);
 affected_type* room_affected_by_spell(const room_data* room, int spell);
 
 void affect_join(struct char_data* ch, struct affected_type* af,
@@ -126,7 +123,6 @@ int count_obj_in_list(int num, struct obj_data* list);
     if num == 0, returns the total number of objects */
 
 struct obj_data* get_obj(const char* name);
-struct obj_data* get_obj_num(int nr);
 
 void obj_to_room(struct obj_data* object, int room);
 void obj_from_room(struct obj_data* object);
@@ -141,7 +137,6 @@ int other_side(const char_data* character, const char_data* other);
 int other_side_num(int ch_race, int i_race);
 
 struct char_data* get_char_room(const char* name, int room);
-struct char_data* get_char_num(int nr);
 struct char_data* get_char(const char* name);
 
 void char_from_room(struct char_data* ch);
@@ -178,8 +173,6 @@ private:
     // The lend made before this one, which is the newest again once this one goes.
     room_lend* m_older;
 };
-
-int in_affected_list(const struct char_data* ch);
 
 /* find if character can see */
 int keyword_matches_char(const struct char_data*, const struct char_data*, const char*);
@@ -255,7 +248,6 @@ inline constexpr int FIND_OBJ_BELT_KEYRING = 64;
 
 int Crash_get_filename(const char* orig_name, char* filename);
 int Crash_delete_file(const char* name);
-int Crash_delete_crashfile(const struct char_data* ch);
 int Crash_clean_file(const char* name);
 void Crash_listrent(const struct char_data* ch, const char* name);
 // int	Crash_load(struct char_data *ch);

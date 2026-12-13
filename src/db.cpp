@@ -103,13 +103,11 @@ struct message_list fight_messages[MAX_MESSAGES]; /* fighting messages	*/
 struct script_head* script_table = 0;
 int top_of_script_table = 0;
 
-extern char* mobile_program_base[];
 char** mobile_program;
 int* mobile_program_zone;
 int num_of_programs;
 
 struct player_index_element* player_table = 0; /* index to player file	*/
-FILE* player_fl = 0; /* file desc of player file	*/
 int top_of_p_table = 0; /* ref to top of table		*/
 int top_of_p_file = 0; /* ref of size of p file	*/
 long top_idnum = 0; /* highest idnum in use		*/
@@ -149,17 +147,11 @@ char* asima_tbl = 0; /* ASIMA help			*/
 char* shape_tbl = 0; /* shape help			*/
 char* msdp_tbl = 0; /* msdp help */
 
-FILE* help_fl = 0; /* file for help text		*/
-struct help_index_element* help_index = 0; /* the help table		*/
-int top_of_helpt; /* top of help index table	*/
-
 long beginning_of_time = 650336715;
 struct time_info_data time_info; /* the infomation about the time   */
 struct weather_data weather_info; /* the infomation about the weather */
 
 struct char_data* waiting_list = 0; /*list of those with delayed commands*/
-struct char_data* fast_update_list = 0; /* list for fast updating */
-struct char_data* death_waiting_list = 0; /* list of those flagged to die... */
 
 char world_map[WORLD_AREA + 1];
 char small_map[2 * SMALL_WORLD_RADIUS + 3]
@@ -197,7 +189,6 @@ void clear_char(struct char_data* ch, int mode);
 void init_boards(void);
 void initialize_buffers();
 // void        add_follower(struct char_data *ch, struct char_data *leader);
-char* fread_line(FILE* fp);
 void move_char_deleted(int index);
 
 /* external functions */
@@ -3183,11 +3174,6 @@ int ensure_player_index_entry(const char* name)
     return create_entry(normalized_name);
 }
 
-void update_player_index_entry_from_store(struct char_file_u* stored_character)
-{
-    update_player_index_entry_from_store(stored_character, nullptr, nullptr);
-}
-
 bool update_player_index_entry_from_store(
     struct char_file_u* stored_character, const char* character_path, std::string* error_message)
 {
@@ -3229,68 +3215,6 @@ bool update_player_index_entry_from_store(
     if (error_message != nullptr)
         error_message->clear();
     return true;
-}
-
-/* create a new entry in the in-memory index table for the player file */
-int old_create_entry(const char* name)
-{
-    int i, num;
-    struct player_index_element* tmpel;
-
-    //   printf("create_entry: top=%d\n",top_of_p_table);
-    if (top_of_p_table == -1) {
-        CREATE(player_table, struct player_index_element, 1);
-        top_of_p_table = 0;
-        num = 0;
-        i = 0;
-    } else {
-        for (i = 0; i <= top_of_p_table; i++)
-            if (player_table + i)
-                if (IS_SET((player_table + i)->flags, PLR_DELETED))
-                    break;
-
-        if (i > top_of_p_table) {
-            log("Could not find a deleted player, reallocating player_table."); // Fingolfin
-                                                                                // -
-                                                                                // looks
-                                                                                // to
-                                                                                // me
-                                                                                // as
-                                                                                // though
-                                                                                // there
-                                                                                // is
-                                                                                // a
-                                                                                // memory
-                                                                                // leak
-                                                                                // here
-            CREATE(tmpel, struct player_index_element,
-                top_of_p_table + 1); // old player_table is not freed
-            if (!tmpel) {
-                perror("create entry");
-                exit(1);
-            }
-            memcpy(tmpel, player_table,
-                top_of_p_table * sizeof(player_index_element));
-            top_of_p_table++;
-        } else
-            RELEASE(player_table[i].name);
-
-        num = i;
-    }
-    //   printf("placing the new player in position %d, total
-    //   %d\n",num,top_of_p_table);
-    CREATE(player_table[num].name, char, strlen(name) + 1);
-    // printf("passed created, i=%d,num=%d\n",i,num);
-    (player_table + i)->flags = 0;
-    // (player_table + i)->title[0] = 0;
-    (player_table + i)->warpoints = 0;
-    (player_table + i)->race = 0;
-    /* copy lowercase equivalent of name to table field */
-    //   printf("create entry:copying the name %s, num=%d\n",name, num);
-    for (i = 0; (*(player_table[num].name + i) = LOWER(*(name + i))); i++)
-        ;
-
-    return (num);
 }
 
 //  Moves a valid character file to the /zzz/ directory and deletes their
@@ -3740,63 +3664,6 @@ char* fread_string(FILE* fl, const char* error)
     return (rslt);
 }
 
-/*
- * Read to end of line into static buffer
- *  this function is an amended version found in Smaug - I think we should
- * credit them in some way, though to say that our code is in any way
- * smaug-based would be misleading.  On the other hand, this function is very
- * simple and we could have written it ourselves :)
- */
-
-char* fread_line(FILE* fp)
-{
-    static char line[MAX_STRING_LENGTH];
-    char* pline;
-    char c;
-    int ln;
-
-    pline = line;
-    line[0] = '\0';
-    ln = 0;
-
-    /*
-     * Skip blanks.
-     * Read first char.
-     */
-    do {
-        if (feof(fp)) {
-            log("fread_line: EOF encountered on read.\n\r");
-            strcpy(line, "");
-            return line;
-        }
-        c = getc(fp);
-    } while (isspace(c));
-
-    ungetc(c, fp);
-    do {
-        if (feof(fp)) {
-            log("fread_line: EOF encountered on read.\n\r");
-            *pline = '\0';
-            return line;
-        }
-        c = getc(fp);
-        *pline++ = c;
-        ln++;
-        if (ln >= (MAX_STRING_LENGTH - 1)) {
-            log("fread_line: line too long");
-            break;
-        }
-    } while (c != '\n' && c != '\r');
-
-    do {
-        c = getc(fp);
-    } while (c == '\n' || c == '\r');
-
-    ungetc(c, fp);
-    *pline = '\0';
-    return line;
-}
-
 /* release memory allocated for a char struct */
 void free_char(struct char_data* ch)
 {
@@ -4117,7 +3984,6 @@ void reset_char(struct char_data* ch)
 
     ch->followers = 0;
     ch->master = 0;
-    ch->next_die = 0;
     ch->carrying = 0;
     ch->next = 0;
     ch->next_fighting = 0;
@@ -4409,28 +4275,10 @@ void boot_mudlle()
 //*************************** Crime functions *****************************
 //*************************************************************************
 
-int know_of_crime(int criminal, int victim, int witness);
 // void forget_crimes(char_data *ch, int criminal);
 void read_crime_file();
 
 void boot_crimes() { read_crime_file(); }
-
-void record_crime(const char_data* criminal, const char_data* victim, int crime,
-    int wit_type)
-{
-    struct char_data* tmpchar;
-
-    if (IS_NPC(victim) || (GET_LEVEL(victim) >= LEVEL_IMMORT) || (IS_NPC(criminal)))
-        return;
-    for (tmpchar = world[victim->in_room].people; tmpchar;
-        tmpchar = tmpchar->next_in_room) {
-        if ((tmpchar == criminal) || (IS_NPC(tmpchar)) || (GET_LEVEL(tmpchar) >= LEVEL_IMMORT))
-            continue;
-        add_crime(criminal->specials2.idnum, victim->specials2.idnum,
-            tmpchar->specials2.idnum, crime, wit_type);
-    }
-    return;
-}
 
 void read_crime_file()
 {
@@ -4463,107 +4311,6 @@ void read_crime_file()
         crime_record[tmp].victim = find_player_in_table("", crime_record[tmp].victim);
         crime_record[tmp].witness = find_player_in_table("", crime_record[tmp].witness);
     }
-}
-
-void add_crime(int criminal, int victim, int witness, int crime, int wit_type)
-{
-    int time_kill;
-    crime_record_type* tmprecord;
-
-    if (know_of_crime(find_player_in_table("", criminal),
-            find_player_in_table("", victim),
-            find_player_in_table("", witness)))
-        return;
-    CREATE(tmprecord, crime_record_type, num_of_crimes + 1);
-    memcpy(tmprecord, crime_record, num_of_crimes * sizeof(crime_record_type));
-    RELEASE(crime_record);
-    crime_record = tmprecord;
-
-    time_kill = time(0);
-    crime_record[num_of_crimes].crime_time = time_kill;
-    crime_record[num_of_crimes].criminal = criminal;
-    crime_record[num_of_crimes].victim = victim;
-    crime_record[num_of_crimes].witness = witness;
-    crime_record[num_of_crimes].crime = crime;
-    crime_record[num_of_crimes].witness_type = wit_type;
-
-    sprintf(buf, "criminal: %d, victim: %d, witness: %d", criminal, victim,
-        witness);
-    log(buf);
-
-    crime_file = fopen(CRIME_FILE, "ab");
-
-    if (crime_file) {
-        fwrite(crime_record + num_of_crimes, sizeof(crime_record_type), 1,
-            crime_file);
-        fclose(crime_file);
-    } else
-        mudlog("Could not open crime_file for writing.", NRM, LEVEL_IMMORT, TRUE);
-
-    crime_record[num_of_crimes].criminal = find_player_in_table("", criminal);
-    crime_record[num_of_crimes].victim = find_player_in_table("", victim);
-    crime_record[num_of_crimes].witness = find_player_in_table("", witness);
-
-    num_of_crimes++;
-}
-
-int know_of_crime(int criminal, int victim, int witness)
-{
-    int tmp;
-
-    for (tmp = 0; tmp < num_of_crimes; tmp++)
-        if ((criminal == crime_record[tmp].criminal) && (victim == crime_record[tmp].victim) && (witness == crime_record[tmp].witness))
-            return 1;
-    return 0;
-}
-
-void forget_crimes(const char_data* ch, int criminal)
-{
-    crime_record_type* tmprecord;
-    int tmp, count, not_write;
-
-    if (IS_NPC(ch) || !RACE_GOOD(ch))
-        return;
-    count = 0;
-    if (criminal == -1) // -1 is forget all crimes witnessed
-        for (tmp = 0; tmp < num_of_crimes; tmp++)
-            if (crime_record[tmp].witness == find_player_in_table("", ch->specials2.idnum))
-                count = 1;
-    if (!(criminal == -1))
-        for (tmp = 0; tmp < num_of_crimes; tmp++)
-            if ((crime_record[tmp].witness == find_player_in_table("", ch->specials2.idnum)) && (crime_record[tmp].criminal == find_player_in_table("", criminal)))
-                count = 1;
-    if (!count)
-        return;
-
-    crime_file = fopen(CRIME_FILE, "wb");
-    if (!crime_file)
-        return;
-    CREATE1(tmprecord, crime_record_type);
-    count = 0;
-
-    for (tmp = 0; tmp < num_of_crimes; tmp++) {
-        if (criminal == -1) // -1 is forget all - player has died etc
-            not_write = !(crime_record[tmp].witness == find_player_in_table("", ch->specials2.idnum));
-        else
-            not_write = !((crime_record[tmp].witness == find_player_in_table("", ch->specials2.idnum)) && (crime_record[tmp].criminal == find_player_in_table("", criminal)));
-        if (not_write) {
-            tmprecord[0].crime_time = crime_record[tmp].crime_time;
-            tmprecord[0].criminal = (player_table + crime_record[tmp].criminal)->idnum;
-            tmprecord[0].victim = (player_table + crime_record[tmp].victim)->idnum;
-            tmprecord[0].witness = (player_table + crime_record[tmp].witness)->idnum;
-            tmprecord[0].crime = crime_record[tmp].crime;
-            tmprecord[0].witness_type = crime_record[tmp].witness_type;
-            fwrite(tmprecord, sizeof(crime_record_type), 1, crime_file);
-            count++;
-        }
-    }
-    fclose(crime_file);
-    sprintf(buf, "Crimes rewritten:%d.", count);
-    log(buf);
-    RELEASE(tmprecord);
-    RELEASE(crime_record);
-    read_crime_file();
 }
 
 //*************************************************************************
@@ -4622,12 +4369,6 @@ room_data_extension::room_data_extension()
     for (tmp = 0; tmp < EXTENSION_SIZE; tmp++)
         dummy_room_data(extension_world + tmp);
     extension_next = 0;
-}
-room_data_extension::~room_data_extension()
-{
-    if (extension_next)
-        delete extension_next;
-    RELEASE(extension_world);
 }
 
 void room_data::create_exit(int dir, int room, char connect)
@@ -4759,13 +4500,6 @@ void room_data::create_bulk(int amount)
 
     // remember that top_of_world is increased due to this in load_rooms
     BASE_EXTENSION = 0;
-}
-//**********************************************************************
-void room_data::delete_room()
-{
-    printf("room_data desctructor was called.\n");
-    if (BASE_EXTENSION)
-        delete BASE_EXTENSION;
 }
 
 int running_mob_vnum = -1;

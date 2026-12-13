@@ -47,9 +47,7 @@ extern int top_of_world;
 extern struct time_info_data time_info;
 extern struct skill_data skills[];
 extern char* spell_wear_off_msg[];
-extern struct char_data* fast_update_list;
 extern int circle_shutdown;
-extern struct char_data* death_waiting_list;
 extern int r_mortal_start_room[];
 
 void recalc_skills(struct char_data* ch);
@@ -64,31 +62,7 @@ void one_mobile_activity(char_data *ch);
 ACMD(do_flee);
 char saves_spell(const struct char_data* ch, sh_int level, int bonus);
 void stop_riding(struct char_data* ch);
-char char_perception_check(const struct char_data* ch);
 int get_sun_level(int room);
-
-/* When age < 15 return the value p0 */
-/* When age in 15..29 calculate the line between p1 & p2 */
-/* When age in 30..44 calculate the line between p2 & p3 */
-/* When age in 45..59 calculate the line between p3 & p4 */
-/* When age in 60..79 calculate the line between p4 & p5 */
-/* When age >= 80 return the value p6 */
-int graf(int age, int p0, int p1, int p2, int p3, int p4, int p5, int p6)
-{
-
-    if (age < 15)
-        return (p0); /* < 15   */
-    else if (age <= 29)
-        return (int)(p1 + (((age - 15) * (p2 - p1)) / 15)); /* 15..29 */
-    else if (age <= 44)
-        return (int)(p2 + (((age - 30) * (p3 - p2)) / 15)); /* 30..44 */
-    else if (age <= 59)
-        return (int)(p3 + (((age - 45) * (p4 - p3)) / 15)); /* 45..59 */
-    else if (age <= 79)
-        return (int)(p4 + (((age - 60) * (p5 - p4)) / 20)); /* 60..79 */
-    else
-        return (p6); /* >= 80 */
-}
 
 int xp_to_level(int lvl) { return lvl * lvl * 1500; }
 
@@ -378,19 +352,6 @@ void set_title(char_data* character)
 
     sprintf(GET_TITLE(character), "the %s", READ_TITLE(character));
     *(GET_TITLE(character) + 4) = ascii::to_upper(*(GET_TITLE(character) + 4));
-}
-
-void check_autowiz(const struct char_data* ch)
-{
-    char buf[100];
-    extern int min_wizlist_lev;
-
-    if (GET_LEVEL(ch) >= LEVEL_IMMORT) {
-        sprintf(buf, "nice ../bin/autowiz %d %s %d %s %d &", min_wizlist_lev, WIZLIST_FILE,
-            LEVEL_IMMORT, IMMLIST_FILE, getpid());
-        mudlog("Initiating autowiz.", NRM, LEVEL_IMMORT, FALSE);
-        system(buf);
-    }
 }
 
 /* EXP for a level, is level^2 * 1500 */
@@ -1119,17 +1080,6 @@ void set_player_mana(struct char_data* ch, int mod, bool mode)
     ch->constabilities.mana += mod;
     ch->abilities.mana += mod;
     ch->tmpabilities.mana += mod;
-}
-
-void set_player_damage(struct char_data* ch, int mod, bool mode)
-{
-    if (!mode)
-        mod = -mod;
-
-    if (!mode && ch->points.damage == 0)
-        return;
-
-    ch->points.damage += mod;
 }
 
 void set_player_spell_pen(struct char_data* ch, int mod, bool mode)

@@ -68,7 +68,6 @@ extern struct index_data* mob_index;
 extern struct index_data* obj_index;
 extern struct char_data* mob_proto;
 extern struct descriptor_data* descriptor_list;
-extern struct char_data* fast_update_list;
 extern char* MENU;
 extern int top_of_world;
 extern struct skill_data skills[];
@@ -80,7 +79,6 @@ extern int max_race_str[];
 /* external functions */
 void free_char(struct char_data*);
 void stop_fighting(struct char_data*);
-void remove_follower(struct char_data*);
 void clear_memory(struct char_data*);
 void show_character_menu(struct descriptor_data* d);
 
@@ -97,7 +95,6 @@ long last_control_set = -1;
    anything off the item itself. Set immediately before the call, cleared on every exit. */
 int eff_mod = 0;
 
-int dummy_affected_var = 17;
 universal_list* affected_list = 0;
 universal_list* affected_list_pool = 0;
 
@@ -870,35 +867,6 @@ void affect_remove_room(struct room_data* room, struct affected_type* af)
     affect_total_room(room);
 }
 
-/* Returns 1 if a character is found in the affected_list.  0 if not */
-
-int in_affected_list(const struct char_data* ch)
-{
-    universal_list* tmplist;
-    int found;
-
-    found = 0;
-    for (tmplist = affected_list; tmplist; tmplist = tmplist->next) {
-        if (tmplist->ptr.ch == ch)
-            found = 1;
-    }
-    return found;
-}
-
-/*
- * Same as affect_from_char below, except also sends a notification
- * to the character that the spell has faded.
- */
-void affect_from_char_notify(struct char_data* ch, byte skill)
-{
-    const char* wear_off = spell_wear_off_message(skill);
-
-    if (wear_off && *wear_off && !PLR_FLAGGED(ch, PLR_WRITING))
-        vsend_to_char(ch, "%s\n", wear_off);
-
-    affect_from_char(ch, skill);
-}
-
 /* Call affect_remove with every spell of spelltype "skill"
    Standard mud call to remove an affection of known type from a character.  */
 
@@ -930,26 +898,6 @@ affected_type* affected_by_spell(const char_data* ch, byte skill, affected_type*
     }
 
     return NULL;
-}
-
-/* Returns aff's counterpart on ch only when it is the sole affect of that type, i.e. when
-   removing it cannot strip a slot something else still depends on. Unused: slot ownership
-   is settled in do_resist_spell (strongest worn item holds it). Kept for reference. */
-affected_type* removeable_spell_affection(const char_data* ch, const affected_type* aff, affected_type* start_affect)
-{
-    int match_count = 0;
-    int count = 0;
-    affected_type* found = NULL;
-
-    for (affected_type* status_affect = start_affect; status_affect && (count < MAX_AFFECT);
-         status_affect = status_affect->next, count++) {
-        if (status_affect->type == aff->type) {
-            found = status_affect;
-            match_count++;
-        }
-    }
-
-    return (match_count == 1) ? found : NULL;
 }
 
 /* Return a pointer to an affection if the room is affected by the spell.
@@ -1855,18 +1803,6 @@ struct obj_data* get_obj(const char* name)
     return (0);
 }
 
-/*search the entire world for an object number, and return a pointer  */
-struct obj_data* get_obj_num(int nr)
-{
-    struct obj_data* i;
-
-    for (i = object_list; i; i = i->next)
-        if (i->item_number == nr)
-            return (i);
-
-    return (0);
-}
-
 /* search a room for a char, and return a pointer if found..  */
 struct char_data* get_char_room(const char* name, int room)
 {
@@ -1909,18 +1845,6 @@ struct char_data* get_char(const char* name)
                 return (i);
             j++;
         }
-
-    return (0);
-}
-
-/* search all over the world for a char num, and return a pointer if found */
-struct char_data* get_char_num(int nr)
-{
-    struct char_data* i;
-
-    for (i = character_list; i; i = i->next)
-        if (i->nr == nr)
-            return (i);
 
     return (0);
 }

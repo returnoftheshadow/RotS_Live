@@ -71,8 +71,6 @@ int trigger_room_enter(const room_data* room, const char_data* ch);
 int trigger_room_event(int trigger_type, room_data* room, char_data* ch);
 int trigger_char_enter(char_data* ch, char_data* vict, room_data* room);
 script_data* char_has_script(int* index, char_data* ch, int script_type);
-int run_char_script(char_data* ch, void* sub1, void* sub2, script_data* position);
-int script_char_do_say(char_data* ch, char* line);
 int trigger_char_die(char_data* ch);
 int trigger_char_path_end(char_data* ch);
 int trigger_char_receive(char_data* ch1, char_data* ch2, obj_data* ob1);
@@ -875,18 +873,6 @@ int int_binary_op(const struct info_script* info, int command, const int* a, con
         }
     case SCRIPT_SET_INT_RANDOM:
         return number(*a, *b);
-    default:
-        op_error(info, command);
-    }
-
-    return 0;
-}
-
-int int_unary_op(const struct info_script* info, int command, const int* a)
-{
-    switch (command) {
-    case SCRIPT_SET_INT_VALUE:
-        return *a;
     default:
         op_error(info, command);
     }

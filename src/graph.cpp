@@ -208,40 +208,6 @@ ACMD(do_wiztrack)
     }
 }
 
-void hunt_victim(struct char_data* ch)
-{
-
-    struct char_data* tmp;
-    int dir;
-    byte found;
-
-    if (!ch || !ch->specials.hunting)
-        return;
-    /* make sure the char still exists */
-    for (found = 0, tmp = character_list; tmp && !found; tmp = tmp->next)
-        if (ch->specials.hunting == tmp)
-            found = 1;
-
-    if (!found) {
-        do_say(ch, "Damn!  My prey is gone!!", 0, 0, 0);
-        ch->specials.hunting = 0;
-        return;
-    }
-
-    dir = find_first_step(ch->in_room, ch->specials.hunting->in_room);
-    if (dir < 0) {
-        sprintf(buf, "Damn!  Lost %s!", HMHR(ch->specials.hunting));
-        do_say(ch, buf, 0, 0, 0);
-        ch->specials.hunting = 0;
-        return;
-    } else {
-        do_move(ch, "", 0, dir + 1, 0);
-        if (ch->in_room == ch->specials.hunting->in_room)
-            hit(ch, ch->specials.hunting, TYPE_UNDEFINED);
-        return;
-    }
-}
-
 const char* track_desc(int track_age)
 {
     switch (track_age) {

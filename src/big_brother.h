@@ -41,11 +41,6 @@ public:
     // This enforces our PK engagement rules.
     bool is_target_valid(const char_data* attacker, const char_data* victim, int skill_id) const;
 
-    // Redirects in an attempt to find a suitable target for the attacker in the case
-    // that their original target was not valid.  If no suitable target is found, NULL
-    // is returned.
-    char_data* get_valid_target(const char_data* attacker, const char_data* victim, const char* argument) const;
-
     // Called when a character dies to create information about loot rules.
     void on_character_died(const char_data* character, const char_data* killer, obj_data* corpse);
 
@@ -93,7 +88,6 @@ private:
             , player_id(0)
             , is_npc(false)
             , is_killer_pc(false) {};
-        player_corpse_data(const char_data* dead_man);
         player_corpse_data(const char_data* dead_man, const char_data* killer);
 
         int num_items_looted;

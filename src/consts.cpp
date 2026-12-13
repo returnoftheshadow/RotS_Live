@@ -1982,31 +1982,6 @@ char* exit_bits[] = { "DOOR", "CLOSED", "LOCKED", "NOFLEE", "LOCKED", "NOPICK",
 //  };
 
 // const
-char* equipment_types[] = { "Special",
-    "Worn on right finger",
-    "Worn on left finger",
-    "First worn around Neck",
-    "Second worn around Neck",
-    "Worn on body",
-    "Worn on head",
-    "Worn on legs",
-    "Worn on feet",
-    "Worn on hands",
-    "Worn on arms",
-    "Worn as shield",
-    "Worn about body",
-    "Worn around waist",
-    "Worn around right wrist",
-    "Worn around left wrist",
-    "Wielded",
-    "Held",
-    "Worn on back",
-    "Worn on belt",
-    "Worn on belt",
-    "Worn on belt",
-    "\n" };
-
-// const
 char* affected_bits[] = { "SENSE",
     "INFRA",
     "SNEAK",
@@ -2053,9 +2028,6 @@ char* apply_types[] = {
 };
 
 // const
-char* pc_prof_types[] = { "UNDEFINED", "Magic User", "Cleric", "Ranger", "Warrior", "\n" };
-
-// const
 char* pc_races[] = { "God", "Human", "Dwarf", "Wood Elf", "Hobbit", "High Elf", "Beorning",
     "UNDEFINED", "UNDEFINED", "UNDEFINED", "UNDEFINED", "Uruk-Hai", "Harad", "Orc",
     "Easterling", "Uruk-Lhuth", "Undead", "Olog-Hai", "Haradrim", "UNDEFINED",
@@ -2085,26 +2057,11 @@ char* pc_star_types[] = { "God", "*a Human*", "*a Dwarf*", "*an Elf*", "*a Hobbi
     /* Orc is 11, 16 total */
     "\n" };
 
-// const
-char* pc_named_star_types[] = {
-    "%s the God", "*%s the Human*", "*%s the Dwarf*", "*%s the Elf*", "*%s the Hobbit*",
-    "*%s the Elf*", "*%s the Beorning*", "%s the UNDEFINED", "%s the UNDEFINED", "%s the UNDEFINED",
-    "%s the UNDEFINED", "*%s the Uruk*", "*%s the Human*", "*%s the Orc*", "*%s the Easterling*",
-    "*%s the Uruk*", "*%s the Undead*", "*%s the Olog-Hai*", "*%s the Haradrim*",
-    "%s the UNDEFINED", "*%s the Troll*",
-    /* Orc is 11, 16 total */
-    "\n"
-};
-
 char* pc_arda_fame_identifier[] = { "", " (Warlord of Arda)", " (Noble Crusader)",
     " (Heroic Knight)", "" };
 
 char* pc_evil_fame_identifier[] = { "", " (Chieftain of Evil)", " (Wicked Commander)",
     " (Sinister Patrol)", "" };
-
-char* pc_arda_fame_keywords[] = { "arda", "warlord", "crusader", "knight", "" };
-
-char* pc_evil_fame_keywords[] = { "evil", "chieftain", "commander", "patrol", "" };
 
 // const
 char* npc_prof_types[] = { "Normal", "Undead", "\n" };
@@ -2381,40 +2338,6 @@ struct prompt_type prompt_move[] = { { " MV:Exhausted", 0 }, { " MV:Fainting", 5
 struct prompt_type prompt_mount[] = { { " Mount:Exhausted", 0 }, { " Mount:Fainting", 50 },
     { " Mount:Fatigued", 100 }, { " Mount:Tired", 200 },
     { " Mount:Weary", 400 }, { "", 1000 } };
-
-struct prompt_type prompt_spirit[] = { /* Notice that the value means different
-                                        thing here, thatn in other prompts */
-    { "Unexperienced", 15 }, /* 5 per level, for now */
-    { "Conscious", 30 }, { "Devoted", 45 }, { "Ardent", 60 },
-    { "Reverend", 75 }, { "Charismatic", 90 }, { "Adept", 105 },
-    { "Harmonic", 120 }, { "Saint", 135 }, { "Apostol", 150 },
-    { "Master", 165 }, { "Buddha", 180 }
-};
-
-char* mobile_program_base[] = {
-    "",
-    "fp035i`Alas, no one is here.`SP135g`Ah, here you are!`S.vH.vh.=097i`I see you're not "
-    "well,`SP135g`I see you're healthy :)`S`magic mi`?U `Let me rest`S ",
-    "`command line 2`S",
-    "`command line 3`S",
-    "`command line 4`S",
-    "`command line 5`S",
-    "`command line 6`S",
-    "`command line 7`S",
-    "`command line 8`S",
-    "`command line 9`S",
-    "`command line 10`S",
-    "`command line 11`S",
-    "`command line 12`S",
-    "`command line 13`S",
-    "`command line 14`S",
-    "`command line 15`S",
-    "`command line 16`S",
-    "`I want to become more inteligent!`S",
-    "`command line 18`S",
-    "`command line 19`S",
-    "`command line 20`S",
-};
 
 int help_summary_length = 9;
 

@@ -445,13 +445,6 @@ void print_group_member(const char_data* group_member)
     }
 }
 
-void display_joined_group(char_data* character, char_data* leader)
-{
-    act("You join the group of $N.", FALSE, character, 0, leader, TO_CHAR);
-    act("$n joins your group.", TRUE, character, 0, leader, TO_VICT);
-    act("$n joins the group of $N.", TRUE, character, 0, leader, TO_NOTVICT);
-}
-
 void add_character_to_group(char_data* character, char_data* group_leader)
 {
     group_data* group = group_leader->group;
@@ -1777,12 +1770,6 @@ ACMD(do_set)
     }
 }
 
-ACMD(do_next)
-{
-    send_to_char("You see no boards here.\n\r", ch);
-    return;
-}
-
 ACMD(do_knock)
 {
     int tmp, room;
@@ -1863,77 +1850,6 @@ ACMD(do_jig)
     act("$n cheers and starts dancing a merry jig.", TRUE, ch, 0, 0, TO_ROOM);
     send_to_char("To celebrate, you dance a merry jig.\n\r", ch);
     ch->specials.store_prog_number = 7;
-}
-
-#define FIRST_BLOCK_PROC 8;
-
-ACMD(do_block)
-{
-    int tmp, len;
-    char str[255];
-
-    if (IS_SHADOW(ch)) {
-        send_to_char("You are too insubstantial to do that.\n\r", ch);
-        return;
-    }
-
-    if (IS_NPC(ch) && mob_index[ch->nr].func) {
-        send_to_char("You are too busy to do that.\n\r", ch);
-        return;
-    }
-
-    if (IS_NPC(ch) && MOB_FLAGGED(ch, MOB_ORC_FRIEND)) {
-        send_to_char("Sorry, you're not big enough for that.\n\r", ch);
-        return;
-    }
-
-    while ((*argument <= ' ') && (*argument))
-        argument++;
-
-    if (!*argument) {
-        tmp = ch->specials.store_prog_number - FIRST_BLOCK_PROC;
-
-        if ((tmp < 0) || (tmp >= NUM_OF_DIRS)) {
-            send_to_char("Which way do you want to block?\n\r", ch);
-            return;
-        } else {
-            sprintf(buf, "You are blocking the way %s.\n\r", dirs[tmp]);
-            send_to_char(buf, ch);
-            return;
-        }
-    }
-
-    one_argument(argument, str);
-    len = strlen(str);
-
-    for (tmp = 0; tmp < NUM_OF_DIRS; tmp++)
-        if (!strncmp(dirs[tmp], str, len))
-            break;
-
-    if (tmp < NUM_OF_DIRS) {
-        ch->specials.store_prog_number = tmp + FIRST_BLOCK_PROC;
-
-        sprintf(buf, "You start blocking the way %s.\n\r", dirs[tmp]);
-        send_to_char(buf, ch);
-        sprintf(buf, "$n starts blocking the way %s.", dirs[tmp]);
-        act(buf, TRUE, ch, 0, 0, TO_ROOM);
-        return;
-    }
-
-    if (!strncmp(str, "none", len)) {
-        tmp = ch->specials.store_prog_number - FIRST_BLOCK_PROC;
-        if ((tmp >= 0) & (tmp < NUM_OF_DIRS)) {
-            ch->specials.store_prog_number = 0;
-            sprintf(buf, "You stop blocking the way %s.\n\r", dirs[tmp]);
-            send_to_char(buf, ch);
-            sprintf(buf, "$n stops blocking the way %s.", dirs[tmp]);
-            act(buf, TRUE, ch, 0, 0, TO_ROOM);
-        } else
-            send_to_char("You are not blocking anything.\n\r", ch);
-    } else
-        send_to_char("You would want to block some direction, or none.\n\r", ch);
-
-    return;
 }
 
 ACMD(do_specialize)

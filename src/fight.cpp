@@ -72,7 +72,6 @@ extern char* pc_star_types[];
 char* fread_string(FILE* fl, const char* error);
 int check_resistances(const char_data* ch, int attacktype, int* matched_resist_type = nullptr);
 void stop_hiding(struct char_data*, char);
-void break_meditation(char_data* ch);
 ACMD(do_flee);
 ACMD(do_stand);
 ACMD(do_mental);
@@ -2154,15 +2153,6 @@ int damage(char_data* attacker, char_data* victim, int dam, int attacktype, int 
     } else {
         return 0;
     }
-}
-
-bool does_victim_save_on_weapon_poison(const struct char_data* victim, const struct obj_data* weapon)
-{
-    int multipler = weapon->obj_flags.get_poison_multipler();
-    int strength = weapon->obj_flags.get_poison_strength();
-    int offense = (((strength * 2) * 8) * multipler) / 100;
-    int defense = (GET_CON(victim) * 5) + (GET_WILLPOWER(victim) * 3) + (GET_RACE(victim) == RACE_WOOD ? 30 : 0);
-    return number(offense / 3, offense) < number(defense / 2, defense) ? false : true;
 }
 
 /*UPDATE* integreate parry message with other messages */

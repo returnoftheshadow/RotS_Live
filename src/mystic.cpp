@@ -83,23 +83,6 @@ int get_mystic_caster_level(const char_data* caster)
 }
 
 /*
- * Use this macro to cause objects to override any affections
- * already on a character.  For example, the onyx ring's evasion
- * affection deletes an previous evasion and replaces it with its
- * permanent evasion.
- */
-#define OBJECT_OVERRIDE_AFFECTIONS(_type, _isobj, _ch, _spl) \
-    do {                                                     \
-        if ((_isobj)) {                                      \
-            if ((_type) == SPELL_TYPE_ANTI) {                \
-                affect_from_char_notify((_ch), (_spl));      \
-                return;                                      \
-            } else                                           \
-                affect_from_char((_ch), (_spl));             \
-        }                                                    \
-    } while (0)
-
-/*
  * Mystic spells are order by category and level
  * The spells are split into 4 Categories
  *  - Perception and Mental Skills

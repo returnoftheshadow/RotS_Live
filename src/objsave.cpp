@@ -63,7 +63,6 @@ extern int r_bugged_start_room;
 ACMD(do_action);
 ACMD(do_tell);
 SPECIAL(receptionist);
-SPECIAL(cryogenicist);
 
 int Crash_alias_load(struct char_data* ch, FILE* fp);
 void Crash_follower_load(struct char_data* ch, FILE* fp);
@@ -108,7 +107,6 @@ static void extract_held_followers(std::vector<held_follower>& followers, size_t
 int calc_load_room(struct char_data* ch, int load_result);
 int Crash_get_filename(const char* orig_name, char* filename);
 
-FILE* fd;
 int Crash_is_unrentable(const struct obj_data* obj);
 
 namespace {
@@ -408,31 +406,6 @@ int Crash_delete_file(const char* name)
     }
 
     return (1);
-}
-
-int Crash_delete_crashfile(const struct char_data* ch)
-{
-
-    char fname[MAX_INPUT_LENGTH];
-    struct rent_info rent;
-    FILE* fl;
-
-    if (!Crash_get_filename(GET_NAME(ch), fname))
-        return 0;
-    if (!(fl = fopen(fname, "rb"))) {
-        if (errno != ENOENT) { /* if it fails, NOT because of no file */
-            sprintf(buf1, "SYSERR: checking for crash file %s (3)", fname);
-            perror(buf1);
-        }
-        return 0;
-    }
-
-    if (!feof(fl))
-        fread(&rent, sizeof(struct rent_info), 1, fl);
-    fclose(fl);
-    if (rent.rentcode == RENT_CRASH)
-        Crash_delete_file(GET_NAME(ch));
-    return 1;
 }
 
 int Crash_clean_file(const char* name)
@@ -1654,26 +1627,6 @@ void Crash_extract_norents(struct obj_data* obj)
         Crash_extract_norents(obj->next_content);
         if (Crash_is_unrentable(obj))
             extract_obj(obj);
-    }
-}
-
-void Crash_extract_expensive(struct obj_data* obj)
-{
-    struct obj_data *tobj, *max;
-
-    max = obj;
-    for (tobj = obj; tobj; tobj = tobj->next_content)
-        if (tobj->obj_flags.cost_per_day > max->obj_flags.cost_per_day)
-            max = tobj;
-    extract_obj(max);
-}
-
-void Crash_calculate_rent(const struct obj_data* obj, int* cost)
-{
-    if (obj) {
-        *cost += MAX(0, cost_per_day(obj) >> 4);
-        Crash_calculate_rent(obj->contains, cost);
-        Crash_calculate_rent(obj->next_content, cost);
     }
 }
 

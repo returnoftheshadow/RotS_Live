@@ -200,56 +200,6 @@ namespace {
         }
     }
 
-    bool write_character_migration_snapshot(const std::string& root_directory, const CharacterMigrationData& snapshot_data, CharacterMigrationData* migration, std::string* error_message)
-    {
-        CharacterMigrationData persisted_snapshot = snapshot_data;
-        // The authoritative migrated player state lives in character.json. Keep
-        // raw legacy player bytes in-memory for the in-flight conversion, but
-        // do not persist them into the transitional migration artifact.
-        persisted_snapshot.player_file = LegacyAssetSnapshot {};
-
-        const std::string account_storage_key = resolve_account_storage_key(root_directory, snapshot_data.account_name);
-        const std::string account_root = root_directory + "/accounts";
-        const std::string bucket_directory = account_root + "/" + account_bucket_for_name(account_storage_key);
-        const std::string account_directory = account_character_directory(root_directory, snapshot_data.account_name, snapshot_data.character_name);
-        if (refuse_invalid_account_storage_directory(account_directory, snapshot_data.account_name, error_message))
-            return false;
-        const std::string final_path = account_character_snapshot_path(root_directory, snapshot_data.account_name, snapshot_data.character_name);
-        const std::string temp_path = final_path + ".tmp";
-
-        if (!create_directory_if_missing(account_root, error_message))
-            return false;
-        if (!create_directory_if_missing(bucket_directory, error_message))
-            return false;
-        if (!create_directory_if_missing(account_directory, error_message))
-            return false;
-
-        FILE* file = open_secure_output_file(temp_path, error_message);
-        if (file == nullptr)
-            return false;
-
-        const std::string json = serialize_character_migration_to_json(persisted_snapshot);
-        const size_t written_length = std::fwrite(json.data(), sizeof(char), json.size(), file);
-        const int close_result = std::fclose(file);
-        if (written_length != json.size() || close_result != 0) {
-            std::remove(temp_path.c_str());
-            set_error(error_message, "Failed to write temporary migration file '" + temp_path + "'.");
-            return false;
-        }
-
-        if (std::rename(temp_path.c_str(), final_path.c_str()) != 0) {
-            std::remove(temp_path.c_str());
-            set_error(error_message, "Failed to move temporary migration file into place: " + std::string(std::strerror(errno)));
-            return false;
-        }
-
-        if (migration)
-            *migration = snapshot_data;
-
-        set_error(error_message, "");
-        return true;
-    }
-
     bool retire_character_migration_snapshot_file(const std::string& root_directory, const std::string& account_name, const std::string& character_name, std::string* error_message)
     {
         const std::string path = account_character_snapshot_path(root_directory, account_name, character_name);

@@ -18,6 +18,7 @@
 #include <cstring>
 #include <ctime>
 #include <dirent.h>
+#include <filesystem>
 #include <limits.h>
 #include <regex>
 #include <sys/stat.h>
@@ -2604,50 +2605,6 @@ TEST_F(AccountManagement, PersistedMigrationSnapshotOmitsLegacyPlayerPasswordAnd
         << "Routine migration should no longer persist a transitional snapshot file at all.";
 }
 
-TEST_F(AccountManagement, ReadingLegacyMigrationSnapshotScrubsPersistedPlayerPayloadFromDisk)
-{
-    TemporaryDirectory temp_directory;
-    std::string error_message;
-    ASSERT_TRUE(account::create_account(temp_directory.path(), "alpha-admin", "player@example.com", "ValidPass1", 1700007776, nullptr, &error_message)) << error_message;
-
-    const std::string snapshot_path = account::account_character_snapshot_path(temp_directory.path(), "alpha-admin", "aragorn");
-    write_text_file(snapshot_path,
-        "{\n"
-        "  \"version\": 1,\n"
-        "  \"account_name\": \"alpha-admin\",\n"
-        "  \"character_name\": \"aragorn\",\n"
-        "  \"migrated_at\": 1700007777,\n"
-        "  \"player_file\": {\n"
-        "    \"source_path\": \"/legacy/players/A-E/aragorn\",\n"
-        "    \"encoding\": \"hex\",\n"
-        "    \"content\": \"686f7374202020202020206c65676163792e6578616d706c652e6f7267\",\n"
-        "    \"present\": true\n"
-        "  },\n"
-        "  \"object_file\": {\n"
-        "    \"source_path\": \"/legacy/plrobjs/A-E/aragorn.objs\",\n"
-        "    \"encoding\": \"hex\",\n"
-        "    \"content\": \"\",\n"
-        "    \"present\": false\n"
-        "  },\n"
-        "  \"exploits_file\": {\n"
-        "    \"source_path\": \"/legacy/exploits/A-E/aragorn.exploits\",\n"
-        "    \"encoding\": \"hex\",\n"
-        "    \"content\": \"\",\n"
-        "    \"present\": false\n"
-        "  }\n"
-        "}\n");
-
-    account::CharacterMigrationData migration;
-    ASSERT_TRUE(account::read_character_migration(temp_directory.path(), "alpha-admin", "aragorn", &migration, &error_message)) << error_message;
-    EXPECT_FALSE(migration.player_file.present);
-    EXPECT_TRUE(migration.player_file.content.empty());
-    EXPECT_TRUE(migration.player_file.source_path.empty());
-
-    const std::string scrubbed_snapshot_json = read_file_contents(snapshot_path);
-    EXPECT_EQ(scrubbed_snapshot_json.find("\"player_file\""), std::string::npos);
-    EXPECT_EQ(scrubbed_snapshot_json.find("legacy.example.org"), std::string::npos);
-}
-
 TEST_F(AccountManagement, ReportsMissingRequiredPlayerFileDuringMigration)
 {
     TemporaryDirectory temp_directory;
@@ -2941,128 +2898,6 @@ TEST_F(AccountManagement, DecodesSnapshotContentBackIntoOriginalBytes)
     EXPECT_EQ(contents, "legacy-player-data");
 }
 
-TEST_F(AccountManagement, RestoresLegacyFilesFromCharacterMigrationSnapshot)
-{
-    TemporaryDirectory temp_directory;
-    ASSERT_EQ(mkdir((temp_directory.path() + "/players").c_str(), 0700), 0);
-    ASSERT_EQ(mkdir((temp_directory.path() + "/players/A-E").c_str(), 0700), 0);
-    ASSERT_EQ(mkdir((temp_directory.path() + "/plrobjs").c_str(), 0700), 0);
-    ASSERT_EQ(mkdir((temp_directory.path() + "/plrobjs/A-E").c_str(), 0700), 0);
-    ASSERT_EQ(mkdir((temp_directory.path() + "/exploits").c_str(), 0700), 0);
-    ASSERT_EQ(mkdir((temp_directory.path() + "/exploits/A-E").c_str(), 0700), 0);
-
-    std::string error_message;
-    ASSERT_TRUE(account::create_account(temp_directory.path(), "alpha-admin", "player@example.com", "ValidPass1", 1700010100, nullptr, &error_message)) << error_message;
-
-    const std::string expected_player_text = write_valid_legacy_player_file(temp_directory.path(), make_stored_character("aragorn"));
-    const std::string expected_object_bytes = make_valid_object_bytes();
-    write_text_file(account::legacy_object_file_path(temp_directory.path(), "aragorn"), expected_object_bytes);
-
-    account::CharacterMigrationData migration;
-    ASSERT_TRUE(account::migrate_legacy_character_by_name(temp_directory.path(), "alpha-admin", "aragorn", 1700010101, &migration, &error_message)) << error_message;
-
-    write_text_file(account::legacy_player_file_path(temp_directory.path(), "aragorn"), "stale-player-data");
-    write_text_file(account::legacy_object_file_path(temp_directory.path(), "aragorn"), "stale-object-data");
-    write_text_file(account::legacy_exploits_file_path(temp_directory.path(), "aragorn"), "stale-exploit-data");
-
-    ASSERT_TRUE(account::restore_character_migration(temp_directory.path(), "alpha-admin", "aragorn", migration, &error_message)) << error_message;
-
-    EXPECT_EQ(read_file_contents(account::legacy_player_file_path(temp_directory.path(), "aragorn")), expected_player_text);
-    EXPECT_EQ(read_file_contents(account::legacy_object_file_path(temp_directory.path(), "aragorn")), expected_object_bytes);
-
-    struct stat file_info { };
-    EXPECT_NE(stat(account::legacy_exploits_file_path(temp_directory.path(), "aragorn").c_str(), &file_info), 0);
-}
-
-TEST_F(AccountManagement, RejectsMismatchedRestoreRequestWithoutTouchingLegacyFiles)
-{
-    TemporaryDirectory temp_directory;
-    ASSERT_EQ(mkdir((temp_directory.path() + "/players").c_str(), 0700), 0);
-    ASSERT_EQ(mkdir((temp_directory.path() + "/players/A-E").c_str(), 0700), 0);
-    ASSERT_EQ(mkdir((temp_directory.path() + "/plrobjs").c_str(), 0700), 0);
-    ASSERT_EQ(mkdir((temp_directory.path() + "/plrobjs/A-E").c_str(), 0700), 0);
-    ASSERT_EQ(mkdir((temp_directory.path() + "/exploits").c_str(), 0700), 0);
-    ASSERT_EQ(mkdir((temp_directory.path() + "/exploits/A-E").c_str(), 0700), 0);
-
-    std::string error_message;
-    ASSERT_TRUE(account::create_account(temp_directory.path(), "alpha-admin", "player@example.com", "ValidPass1", 1700010100, nullptr, &error_message)) << error_message;
-
-    write_valid_legacy_player_file(temp_directory.path(), make_stored_character("aragorn"));
-    write_text_file(account::legacy_object_file_path(temp_directory.path(), "aragorn"), make_valid_object_bytes());
-
-    account::CharacterMigrationData migration;
-    ASSERT_TRUE(account::migrate_legacy_character_by_name(temp_directory.path(), "alpha-admin", "aragorn", 1700010101, &migration, &error_message)) << error_message;
-
-    write_text_file(account::legacy_player_file_path(temp_directory.path(), "aragorn"), "stale-player-data");
-    write_text_file(account::legacy_object_file_path(temp_directory.path(), "aragorn"), "stale-object-data");
-    write_text_file(account::legacy_exploits_file_path(temp_directory.path(), "aragorn"), "stale-exploit-data");
-
-    EXPECT_FALSE(account::restore_character_migration(temp_directory.path(), "beta-admin", "aragorn", migration, &error_message));
-    EXPECT_NE(error_message.find("Migration account identity did not match"), std::string::npos);
-    EXPECT_EQ(read_file_contents(account::legacy_player_file_path(temp_directory.path(), "aragorn")), "stale-player-data");
-    EXPECT_EQ(read_file_contents(account::legacy_object_file_path(temp_directory.path(), "aragorn")), "stale-object-data");
-    EXPECT_EQ(read_file_contents(account::legacy_exploits_file_path(temp_directory.path(), "aragorn")), "stale-exploit-data");
-}
-
-TEST_F(AccountManagement, ClearsRuntimeSupportFilesForAccountBackedPlayWithoutRewritingPlayerFile)
-{
-    TemporaryDirectory temp_directory;
-    ASSERT_EQ(mkdir((temp_directory.path() + "/players").c_str(), 0700), 0);
-    ASSERT_EQ(mkdir((temp_directory.path() + "/players/A-E").c_str(), 0700), 0);
-    ASSERT_EQ(mkdir((temp_directory.path() + "/plrobjs").c_str(), 0700), 0);
-    ASSERT_EQ(mkdir((temp_directory.path() + "/plrobjs/A-E").c_str(), 0700), 0);
-    ASSERT_EQ(mkdir((temp_directory.path() + "/exploits").c_str(), 0700), 0);
-    ASSERT_EQ(mkdir((temp_directory.path() + "/exploits/A-E").c_str(), 0700), 0);
-
-    account::CharacterMigrationData migration;
-    migration.account_name = "alpha-admin";
-    migration.character_name = "aragorn";
-
-    write_text_file(account::legacy_player_file_path(temp_directory.path(), "aragorn"), "player-stays-put");
-    write_text_file(account::legacy_object_file_path(temp_directory.path(), "aragorn"), "stale-object-data");
-    write_text_file(account::legacy_exploits_file_path(temp_directory.path(), "aragorn"), "stale-exploit-data");
-
-    std::string error_message;
-    ASSERT_TRUE(account::clear_character_runtime_support_files_for_account_play(temp_directory.path(), "alpha-admin", "aragorn", migration, &error_message)) << error_message;
-    EXPECT_EQ(read_file_contents(account::legacy_player_file_path(temp_directory.path(), "aragorn")), "player-stays-put");
-
-    struct stat file_info { };
-    EXPECT_NE(stat(account::legacy_object_file_path(temp_directory.path(), "aragorn").c_str(), &file_info), 0);
-    EXPECT_NE(stat(account::legacy_exploits_file_path(temp_directory.path(), "aragorn").c_str(), &file_info), 0);
-}
-
-TEST_F(AccountManagement, RejectsClearingSupportFilesWhenSnapshotIdentityDoesNotMatchSelection)
-{
-    TemporaryDirectory temp_directory;
-    account::CharacterMigrationData migration;
-    migration.account_name = "beta-admin";
-    migration.character_name = "legolas";
-
-    std::string error_message;
-    EXPECT_FALSE(account::clear_character_runtime_support_files_for_account_play(temp_directory.path(), "alpha-admin", "aragorn", migration, &error_message));
-    EXPECT_NE(error_message.find("did not match"), std::string::npos);
-}
-
-TEST_F(AccountManagement, RefreshesSnapshotForLinkedCharactersUsingCurrentLegacyFiles)
-{
-    TemporaryDirectory temp_directory;
-    ASSERT_EQ(mkdir((temp_directory.path() + "/players").c_str(), 0700), 0);
-    ASSERT_EQ(mkdir((temp_directory.path() + "/players/A-E").c_str(), 0700), 0);
-
-    std::string error_message;
-    ASSERT_TRUE(account::create_account(temp_directory.path(), "alpha-admin", "player@example.com", "ValidPass1", 1700010101, nullptr, &error_message)) << error_message;
-    ASSERT_TRUE(account::admin_link_character(temp_directory.path(), "alpha-admin", "aragorn", 1700010102, nullptr, &error_message)) << error_message;
-    char_file_u refreshed_store = make_stored_character("aragorn");
-    refreshed_store.points.gold = 9001;
-    write_valid_legacy_player_file(temp_directory.path(), refreshed_store);
-
-    account::CharacterMigrationData migration;
-    ASSERT_TRUE(account::refresh_linked_character_snapshot(temp_directory.path(), "aragorn", 1700010103, &migration, &error_message)) << error_message;
-    EXPECT_EQ(migration.account_name, "alpha-admin");
-    EXPECT_EQ(migration.character_name, "aragorn");
-    EXPECT_TRUE(migration.player_file.present);
-}
-
 TEST_F(AccountManagement, MigrationWritesAccountNativeObjectFileWhenLegacyObjectDataIsValid)
 {
     TemporaryDirectory temp_directory;
@@ -3107,6 +2942,29 @@ TEST_F(AccountManagement, MigrationWritesAccountNativeObjectFileWhenLegacyObject
     ASSERT_TRUE(account::write_account_object_file(temp_directory.path(), "alpha-admin", "aragorn", loaded_bytes, &error_message)) << error_message;
     ASSERT_TRUE(account::read_account_object_file(temp_directory.path(), "alpha-admin", "aragorn", &loaded_bytes, &error_message, &schema_version)) << error_message;
     EXPECT_EQ(schema_version, objects_json::OBJECTS_SCHEMA_VERSION);
+}
+
+TEST_F(AccountManagement, ClearsRuntimeSupportFilesForAccountBackedPlayWithoutRewritingPlayerFile)
+{
+    TemporaryDirectory temp_directory;
+    const std::string& root = temp_directory.path();
+    ASSERT_FALSE(root.empty());
+    const std::string player_path = account::legacy_player_file_path(root, "aragorn");
+    const std::string object_path = account::legacy_object_file_path(root, "aragorn");
+    const std::string exploits_path = account::legacy_exploits_file_path(root, "aragorn");
+    for (const std::string& path : { player_path, object_path, exploits_path }) {
+        std::filesystem::create_directories(std::filesystem::path(path).parent_path());
+    }
+    write_text_file(player_path, "player-stays-put");
+    write_text_file(object_path, "stale-object-data");
+    write_text_file(exploits_path, "stale-exploit-data");
+
+    std::string error_message;
+    ASSERT_TRUE(account::clear_account_character_runtime_support_files(root, "aragorn", &error_message))
+        << error_message;
+    EXPECT_EQ(read_file_contents(player_path), "player-stays-put");
+    EXPECT_FALSE(std::filesystem::exists(object_path));
+    EXPECT_FALSE(std::filesystem::exists(exploits_path));
 }
 
 TEST_F(AccountManagement, MigrationAcceptsLegacyObjectFileWithoutFollowerSection)
@@ -3636,80 +3494,6 @@ TEST_F(AccountManagement, MigrationFailsWhenLegacyObjectDataIsMalformed)
     account::CharacterMigrationData migration;
     EXPECT_FALSE(account::migrate_legacy_character_by_name(temp_directory.path(), "alpha-admin", "aragorn", 1700010102, &migration, &error_message));
     EXPECT_NE(error_message.find("Truncated objects data"), std::string::npos);
-}
-
-TEST_F(AccountManagement, RestoredSnapshotReflectsRefreshedLinkedCharacterState)
-{
-    TemporaryDirectory temp_directory;
-    ASSERT_EQ(mkdir((temp_directory.path() + "/players").c_str(), 0700), 0);
-    ASSERT_EQ(mkdir((temp_directory.path() + "/players/A-E").c_str(), 0700), 0);
-
-    std::string error_message;
-    ASSERT_TRUE(account::create_account(temp_directory.path(), "alpha-admin", "player@example.com", "ValidPass1", 1700010102, nullptr, &error_message)) << error_message;
-    ASSERT_TRUE(account::admin_link_character(temp_directory.path(), "alpha-admin", "aragorn", 1700010103, nullptr, &error_message)) << error_message;
-    char_file_u latest_store = make_stored_character("aragorn");
-    latest_store.points.gold = 7777;
-    const std::string expected_player_text = write_valid_legacy_player_file(temp_directory.path(), latest_store);
-
-    account::CharacterMigrationData migration;
-    ASSERT_TRUE(account::refresh_linked_character_snapshot(temp_directory.path(), "aragorn", 1700010104, &migration, &error_message)) << error_message;
-
-    std::remove(account::legacy_player_file_path(temp_directory.path(), "aragorn").c_str());
-    ASSERT_TRUE(account::restore_character_migration(temp_directory.path(), "alpha-admin", "aragorn", migration, &error_message)) << error_message;
-    EXPECT_EQ(read_file_contents(account::legacy_player_file_path(temp_directory.path(), "aragorn")), expected_player_text);
-}
-
-TEST_F(AccountManagement, RefreshingSnapshotPreservesExistingExploitHistoryWhenRuntimeExploitFileIsAbsent)
-{
-    TemporaryDirectory temp_directory;
-    ASSERT_EQ(mkdir((temp_directory.path() + "/players").c_str(), 0700), 0);
-    ASSERT_EQ(mkdir((temp_directory.path() + "/players/A-E").c_str(), 0700), 0);
-    ASSERT_EQ(mkdir((temp_directory.path() + "/exploits").c_str(), 0700), 0);
-    ASSERT_EQ(mkdir((temp_directory.path() + "/exploits/A-E").c_str(), 0700), 0);
-
-    std::string error_message;
-    ASSERT_TRUE(account::create_account(temp_directory.path(), "alpha-admin", "player@example.com", "ValidPass1", 1700010102, nullptr, &error_message)) << error_message;
-    ASSERT_TRUE(account::admin_link_character(temp_directory.path(), "alpha-admin", "aragorn", 1700010103, nullptr, &error_message)) << error_message;
-
-    char_file_u first_store = make_stored_character("aragorn");
-    first_store.points.gold = 101;
-    write_valid_legacy_player_file(temp_directory.path(), first_store);
-    write_text_file(account::legacy_exploits_file_path(temp_directory.path(), "aragorn"), make_valid_exploit_bytes());
-
-    account::CharacterMigrationData initial_migration;
-    ASSERT_TRUE(account::refresh_linked_character_snapshot(temp_directory.path(), "aragorn", 1700010104, &initial_migration, &error_message)) << error_message;
-    ASSERT_TRUE(initial_migration.exploits_file.present);
-
-    std::remove(account::legacy_exploits_file_path(temp_directory.path(), "aragorn").c_str());
-    char_file_u second_store = make_stored_character("aragorn");
-    second_store.points.gold = 202;
-    write_valid_legacy_player_file(temp_directory.path(), second_store);
-
-    account::CharacterMigrationData refreshed_migration;
-    ASSERT_TRUE(account::refresh_linked_character_snapshot(temp_directory.path(), "aragorn", 1700010105, &refreshed_migration, &error_message)) << error_message;
-    EXPECT_TRUE(refreshed_migration.exploits_file.present);
-    EXPECT_EQ(refreshed_migration.exploits_file.content, initial_migration.exploits_file.content);
-    EXPECT_TRUE(refreshed_migration.player_file.present);
-
-    struct stat file_info { };
-    EXPECT_NE(stat(account::account_character_snapshot_path(temp_directory.path(), "alpha-admin", "aragorn").c_str(), &file_info), 0);
-}
-
-TEST_F(AccountManagement, RefreshingSnapshotForUnlinkedCharacterSucceedsWithoutWritingMigration)
-{
-    TemporaryDirectory temp_directory;
-    ASSERT_EQ(mkdir((temp_directory.path() + "/players").c_str(), 0700), 0);
-    ASSERT_EQ(mkdir((temp_directory.path() + "/players/A-E").c_str(), 0700), 0);
-    write_valid_legacy_player_file(temp_directory.path(), make_stored_character("aragorn"));
-
-    account::CharacterMigrationData migration;
-    std::string error_message;
-    ASSERT_TRUE(account::refresh_linked_character_snapshot(temp_directory.path(), "aragorn", 1700010104, &migration, &error_message)) << error_message;
-    EXPECT_TRUE(migration.account_name.empty());
-    EXPECT_TRUE(migration.character_name.empty());
-
-    struct stat file_info { };
-    EXPECT_NE(stat(account::account_character_snapshot_path(temp_directory.path(), "alpha-admin", "aragorn").c_str(), &file_info), 0);
 }
 
 TEST_F(AccountManagement, RefusesToOverwriteCorruptExistingAccountFiles)

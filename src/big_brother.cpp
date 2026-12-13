@@ -426,13 +426,6 @@ bool big_brother::is_same_side_race_war(int attacker_race, int victim_race) cons
 }
 
 //============================================================================
-char_data* big_brother::get_valid_target(const char_data* attacker, const char_data* victim, const char* argument) const
-{
-    // TODO(drelidan):  Implement logic here.
-    return NULL;
-}
-
-//============================================================================
 // Data Structure Management Code:
 //   This code is responsible for ensuring that our data structures stay up-to-date.
 //============================================================================
@@ -630,22 +623,6 @@ void big_brother::on_corpse_decayed(obj_data* corpse)
 //============================================================================
 // Private Data Structure implementation
 //============================================================================
-//============================================================================
-big_brother::player_corpse_data::player_corpse_data(const char_data* dead_man)
-    : num_items_looted(0)
-    , killer_id(-1)
-    , is_killer_pc(false)
-{
-    assert(dead_man);
-    player_race = dead_man->player.race;
-    player_id = dead_man->abs_number;
-
-    is_npc = utils::is_npc(*dead_man);
-
-    // Moved here so that we can change it to grant different corpses different protection if we so choose.
-    max_num_items_looted = 2;
-}
-
 //============================================================================
 big_brother::player_corpse_data::player_corpse_data(const char_data* dead_man, const char_data* killer)
     : num_items_looted(0)

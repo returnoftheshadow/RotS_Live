@@ -31,11 +31,7 @@ void boot_ferries();
 SPECIAL(postmaster);
 SPECIAL(receptionist);
 SPECIAL(guild);
-SPECIAL(puff);
-SPECIAL(doorgod);
 SPECIAL(snake);
-SPECIAL(thief);
-SPECIAL(magic_user);
 SPECIAL(intelligent);
 SPECIAL(gatekeeper);
 SPECIAL(gatekeeper_no_knock);
@@ -69,7 +65,6 @@ SPECIAL(mob_magic_user_spec);
 
 SPECIAL(gen_board);
 
-SPECIAL(pet_shop);
 SPECIAL(kit_room);
 SPECIAL(room_temple);
 
@@ -77,7 +72,6 @@ SPECIAL(vortex_elevator); // Vortex elevating player on mob-death
 SPECIAL(wolf_summoner);
 SPECIAL(reciter);
 SPECIAL(herald);
-SPECIAL(drake_one);
 /*  SPECIAL declarations for objects */
 SPECIAL(obj_willpower);
 
@@ -390,86 +384,6 @@ void* virt_program_number(int number)
     }
 }
 
-special_func_ptr get_special_function(int number)
-{
-    switch (number) {
-    case 0:
-        return 0;
-    case 1:
-        return &snake;
-    case 2:
-        return &gatekeeper;
-    case 3:
-        return &mob_cleric;
-    case 4:
-        return &mob_magic_user;
-    case 5:
-        return &mob_warrior;
-    case 6:
-        return &gatekeeper2;
-    case 7:
-        return &mob_jig;
-    case 8:
-        return &block_exit_north;
-    case 9:
-        return &block_exit_east;
-    case 10:
-        return &block_exit_south;
-    case 11:
-        return &block_exit_west;
-    case 12:
-        return &block_exit_up;
-    case 13:
-        return &block_exit_down;
-    case 14:
-        return &resetter;
-    case 15:
-        return &mob_ranger;
-    case 16:
-        return &react_trap;
-    case 17:
-        return &gatekeeper_no_knock;
-    case 18:
-        return &ar_tarthalon;
-    case 19:
-        return &ghoul;
-    case 20:
-        return &vampire_huntress;
-    case 21:
-        return &thuringwethil;
-    case 22:
-        return &vampire_doorkeep;
-    case 23:
-        return &vampire_killer;
-    case 24:
-        return &healing_plant;
-    case 25:
-        return &vortex_elevator;
-    case 26:
-        return &wolf_summoner;
-    case 27:
-        return &reciter;
-    case 28:
-        return &herald;
-    case 29:
-        return &postmaster;
-    case 30:
-        return &dragon;
-    case 31:
-        return &mob_magic_user_spec;
-    case 32:
-        return &mob_ranger_new;
-    case 33:
-        return &barter_vendor;
-    case 34:
-        return &banker;
-    default:
-        log("Virt_assign: unknown prog_number for special mob.");
-        return 0;
-        break;
-    }
-}
-
 void* virt_obj_program_number(int number)
 {
     switch (number) {
@@ -498,17 +412,3 @@ void virt_assignmob(const struct char_data* mob)
     }
 }
 
-void virt_assignobj(const struct obj_data* obj)
-{
-    void* tmpptr;
-    SPECIAL(*tmpfunc);
-
-    if (obj_index[obj->item_number].func)
-        return;
-
-    tmpptr = virt_obj_program_number(obj->obj_flags.prog_number);
-    tmpfunc = (SPECIAL(*))tmpptr;
-    ASSIGNREALOBJ(obj, tmpfunc);
-
-    return;
-}

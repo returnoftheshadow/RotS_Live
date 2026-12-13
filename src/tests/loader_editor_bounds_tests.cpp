@@ -40,8 +40,6 @@ int pkill_update_file(const char* file_name, PKILL pkills[], int pkill_count);
 void list_zone(const struct char_data* character);
 ACMD(do_fame);
 ACMD(do_say);
-int create_room(struct char_data* character, const char* argument);
-int append_room(struct char_data* character, const char* argument);
 int append_object(struct char_data* character, char* argument);
 ACMD(do_emote);
 extern PKILL* pkill_tab;
@@ -870,42 +868,9 @@ protected:
     char_data m_builder {};
     // Frees what clear_char gave m_builder when the test ends.
     ClearedCharacterRelease m_builder_release { &m_builder };
-    // Room editor state, when a test uses the room editor.
-    shape_room m_room_editor {};
     // Object editor state, when a test uses the object editor.
     shape_object m_object_editor {};
 };
-
-TEST_F(EditorFileNameTest, RoomCreateRefusesAFileNameTooLongToStore)
-{
-    m_builder.temp = &m_room_editor;
-    const std::string command = long_name_command("create");
-
-    EXPECT_EQ(create_room(&m_builder, command.c_str()), -1);
-
-    EXPECT_NE(m_descriptor.output().find("That file name is too long."), std::string::npos) << m_descriptor.output();
-}
-
-TEST_F(EditorFileNameTest, RoomAddReadsTheFileNameTyped)
-{
-    m_builder.temp = &m_room_editor;
-
-    EXPECT_EQ(append_room(&m_builder, "add 45"), -1); /* no permission in the test */
-
-    EXPECT_STREQ(m_room_editor.f_from, "world/wld/45.wld");
-    EXPECT_STREQ(m_room_editor.f_old, "world/wld/oldroms/45.wld");
-}
-
-TEST_F(EditorFileNameTest, RoomAddRefusesAFileNameTooLongToStore)
-{
-    m_builder.temp = &m_room_editor;
-    const std::string command = long_name_command("add");
-
-    EXPECT_EQ(append_room(&m_builder, command.c_str()), -1);
-
-    EXPECT_NE(m_descriptor.output().find("That file name is too long."), std::string::npos) << m_descriptor.output();
-    EXPECT_STREQ(m_room_editor.f_from, "");
-}
 
 TEST_F(EditorFileNameTest, ObjectAddStoresAFileNameThatFitsAsBefore)
 {

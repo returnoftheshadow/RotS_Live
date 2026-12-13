@@ -20,7 +20,6 @@ extern struct skill_data skills[];
 
 extern char num_of_sector_types;
 
-int simple_edit(struct char_data* ch, char** str, char* arg);
 int shape_standup(struct char_data* ch, int pos);
 void shape_flag_value(const struct char_data* ch, char* arg, int* value);
 int shape_help_asked(const char* arg);
@@ -31,80 +30,6 @@ void put_to_affected_type_pool(struct affected_type*);
 
 void list_room(const struct char_data* ch, const struct room_data* mob); /* forward declaration */
 void list_help_room(const struct char_data* ch);
-
-int convert_exit_flag(int tmp, int mode)
-{
-    /* mode 0 means formal code to real flag, mode 1 - real flag to formal */
-    int res;
-    // printf("converting %d.\n",tmp);
-    res = 0;
-    if (!mode) {
-        if (tmp >= 100) {
-            res = EX_NOFLEE;
-            tmp -= 100;
-        }
-        do {
-            if ((tmp >= 10) && (tmp < 20)) {
-                res |= EX_NO_LOOK;
-                tmp -= 10;
-                break;
-            }
-            if ((tmp >= 20) && (tmp < 30)) {
-                res |= EX_DOORISHEAVY;
-                tmp -= 20;
-                break;
-            }
-            if ((tmp >= 30) && (tmp < 40)) {
-                res |= EX_NO_LOOK | EX_DOORISHEAVY;
-                tmp -= 30;
-                break;
-            }
-        } while (0);
-        if (tmp == 0)
-            res |= 0;
-        if (tmp == 1)
-            res |= EX_ISDOOR;
-        if (tmp == 2)
-            res |= EX_ISDOOR | EX_ISHIDDEN;
-        if (tmp == 3)
-            res |= EX_ISDOOR | EX_PICKPROOF;
-        if (tmp == 4)
-            res |= EX_ISDOOR | EX_ISHIDDEN | EX_PICKPROOF;
-        // printf("mode 0, returning %d\n",res);
-        return res;
-    } else {
-        res = 0;
-        if (tmp & EX_NO_LOOK)
-            res = 10;
-        if (tmp & EX_DOORISHEAVY)
-            res = 20;
-        if ((tmp & EX_NO_LOOK) && (tmp & EX_DOORISHEAVY))
-            res = 30;
-        if (tmp & EX_NOFLEE)
-            res += 100;
-        tmp &= ~(EX_NO_LOOK | EX_DOORISHEAVY | EX_LOCKED | EX_CLOSED);
-        switch (tmp) {
-        case EX_ISDOOR:
-            res += 1;
-            break;
-        case EX_ISDOOR | EX_ISHIDDEN:
-            res += 2;
-            break;
-        case EX_ISDOOR | EX_PICKPROOF:
-            res += 3;
-            break;
-        case EX_ISDOOR | EX_ISHIDDEN | EX_PICKPROOF:
-            res += 4;
-            break;
-
-        default:
-            break;
-        }
-        // printf("mode 1, returning %d\n",res);
-        return res;
-    }
-    return 0;
-}
 
 int room_chain[50] = {
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -1374,78 +1299,6 @@ int load_room(struct char_data* ch, const char* arg)
     return number;
 }
 /*****************----------------------------------******************/
-int append_room(struct char_data* ch, const char* arg);
-int create_room(struct char_data* ch, const char* arg)
-{
-    int number = 0, tmp; // tmp2,room_number;
-    char str[255], fname[80];
-    FILE* f;
-    //  struct extra_descr_data * tmpdescr;
-    if (2 != sscanf(arg, "%254s %79s\n\r", str, fname)) {
-        send_to_char("format: create <zone number>\n\r", ch);
-        REMOVE_BIT(SHAPE_ROOM(ch)->flags, SHAPE_ROOM_LOADED);
-        return -1;
-    }
-    if (!shape_file_name_fits(SHAPE_ROM_DIR, fname, sizeof(SHAPE_ROOM(ch)->f_from))
-        || !shape_file_name_fits(SHAPE_ROM_BACKDIR, fname, sizeof(SHAPE_ROOM(ch)->f_old))) {
-        send_to_char("That file name is too long.\n\r", ch);
-        REMOVE_BIT(SHAPE_ROOM(ch)->flags, SHAPE_ROOM_LOADED);
-        return -1;
-    }
-
-    tmp = atoi(fname);
-    if ((tmp <= 0) || (tmp > MAX_ZONES)) {
-        send_to_char("Weird zone number. Aborted.\n\r", ch);
-        REMOVE_BIT(SHAPE_ROOM(ch)->flags, SHAPE_ROOM_LOADED);
-        return -1;
-    }
-
-    tmp = get_permission(tmp, ch);
-    SHAPE_ROOM(ch)->permission = tmp;
-    if (!tmp) {
-        send_to_char("You may not create room here. Aborted.\n\r", ch);
-        REMOVE_BIT(SHAPE_ROOM(ch)->flags, SHAPE_ROOM_LOADED);
-        return -1;
-    }
-
-    sprintf(str, SHAPE_ROM_DIR, fname);
-
-    //  send_to_char(str,ch);
-    f = fopen(str, "r+");
-    if (f == 0) {
-        send_to_char("could not open that file.\n\r", ch);
-        REMOVE_BIT(SHAPE_ROOM(ch)->flags, SHAPE_ROOM_LOADED);
-        return -1;
-    }
-    strcpy(SHAPE_ROOM(ch)->f_from, str);
-    SET_BIT(SHAPE_ROOM(ch)->flags, SHAPE_FILENAME);
-    sprintf(SHAPE_ROOM(ch)->f_old, SHAPE_ROM_BACKDIR, fname);
-
-    tmp = find_mob(f, 99999);
-    if (tmp == -1) {
-        send_to_char("corrupted zone file? dropped.\n\r", ch);
-        fclose(f);
-        return -1;
-    }
-
-    sprintf(str, "creating room at zone %s\n\r", fname);
-    send_to_char(str, ch);
-    new_room(ch, number);
-    SET_BIT(SHAPE_ROOM(ch)->flags, SHAPE_ROOM_LOADED);
-    SHAPE_ROOM(ch)
-        ->exit_chosen
-        = -1;
-    fclose(f);
-    SHAPE_ROOM(ch)
-        ->room->number
-        = append_room(ch, arg);
-    if (SHAPE_ROOM(ch)->room->number < 0)
-        return -1; /* append_room said why */
-    sprintf(str, "causing the eternal order to shiver, you created a room #%d\n\r",
-        SHAPE_ROOM(ch)->room->number);
-    send_to_char(str, ch);
-    return number;
-}
 /*****************----------------------------------******************/
 // #define min(a,b) (((a)<(b))? (a):(b))
 int replace_room(const struct char_data* ch, const char* arg)
@@ -1564,141 +1417,6 @@ int replace_room(const struct char_data* ch, const char* arg)
     fclose(f1);
     fclose(f2);
     return num;
-}
-int append_room(struct char_data* ch, const char* arg)
-{
-    /* copy f1 to f2, appending mob #next-in-file with new mob */
-    char str[255], fname[80];
-    char* f_from;
-    char* f_old;
-    char c;
-    int i, i1, check, zone, newnum;
-    FILE* f1;
-    FILE* f2;
-    /*  if(3!=sscanf(arg,"%s %s %s",str,f_from,f_old)){
-    send_to_char("format is <file_from> <file_to>\n\r",ch);
-    return -1;
-  }*/
-    if (!IS_SET(SHAPE_ROOM(ch)->flags, SHAPE_FILENAME)) {
-        if (2 != sscanf(arg, "%254s %79s", str, fname)) {
-            if (!IS_SET(SHAPE_ROOM(ch)->flags, SHAPE_FILENAME)) {
-                send_to_char("No file defined to write into. Use 'add <filename>\n\r'",
-                    ch);
-                return -1;
-            }
-        } else if (!shape_file_name_fits(SHAPE_ROM_DIR, fname, sizeof(SHAPE_ROOM(ch)->f_from))
-            || !shape_file_name_fits(SHAPE_ROM_BACKDIR, fname, sizeof(SHAPE_ROOM(ch)->f_old))) {
-            send_to_char("That file name is too long.\n\r", ch);
-            return -1;
-        } else {
-            sprintf(SHAPE_ROOM(ch)->f_from, SHAPE_ROM_DIR, fname);
-            sprintf(SHAPE_ROOM(ch)->f_old, SHAPE_ROM_BACKDIR, fname);
-            SET_BIT(SHAPE_ROOM(ch)->flags, SHAPE_FILENAME);
-        }
-    }
-    if (SHAPE_ROOM(ch)->permission == 0) {
-        send_to_char("You may not do that in this zone.\n\r", ch);
-        return -1;
-    }
-
-    sprintf(str, "Adding a new room to zone file %s.\n\r", SHAPE_ROOM(ch)->f_from);
-    send_to_char(str, ch);
-    if (!IS_SET(SHAPE_ROOM(ch)->flags, SHAPE_ROOM_LOADED)) {
-        send_to_char("you have no room to add...\n\r", ch);
-        return -1;
-    }
-
-    f_from = SHAPE_ROOM(ch)->f_from;
-    f_old = SHAPE_ROOM(ch)->f_old;
-
-    /* Here goes file backuping... */
-    f1 = fopen(f_from, "r+");
-    if (!f1) {
-        send_to_char("could not open source file\n\r", ch);
-        return -1;
-    }
-    f2 = fopen(f_old, "w+");
-    if (!f2) {
-        send_to_char("could not open backup file\n\r", ch);
-        fclose(f1);
-        return -1;
-    }
-    do {
-        check = fscanf(f1, "%c", &c);
-        fprintf(f2, "%c", c);
-    } while (check != EOF);
-    fclose(f1);
-    fclose(f2);
-
-    if (!strcmp(f_from, f_old)) {
-        send_to_char("better make source and target files different\n\r", ch);
-        return -1;
-    }
-
-    /* The new room is the file's last vnum + 1, which must stay inside this
-     * zone's hundred: past xx99 it would take a vnum of the next zone.
-     * Checked before the source file is rewritten below. */
-    f1 = fopen(f_old, "r");
-    if (!f1) {
-        send_to_char("could not open backup file\n\r", ch);
-        return -1;
-    }
-    i1 = -1;
-    while ((check = fscanf(f1, "%c", &c)) != EOF)
-        if (c == '#' && fscanf(f1, "%d", &i) == 1 && i != 99999)
-            i1 = i;
-    fclose(f1);
-    zone = (strrchr(f_from, '/') ? atoi(strrchr(f_from, '/') + 1) : atoi(f_from));
-    if (i1 < 0)
-        i1 = zone * 100 - 1; /* no rooms yet: start at xx00 */
-    if ((i1 + 1) / 100 != zone) {
-        sprintf(str, "Zone %d is full: its last room is #%d. Nothing added.\n\r", zone, i1);
-        send_to_char(str, ch);
-        return -1;
-    }
-    newnum = i1 + 1;
-
-    f1 = fopen(f_old, "r+");
-    if (!f1) {
-        send_to_char("could not open backup file\n\r", ch);
-        return -1;
-    }
-    f2 = fopen(f_from, "w+");
-    if (!f2) {
-        send_to_char("could not open target file\n\r", ch);
-        fclose(f1);
-        return -1;
-    }
-
-    do {
-
-        do {
-            check = fscanf(f1, "%c", &c);
-            fprintf(f2, "%c", c);
-        } while ((c != '#') && (check != EOF));
-        i1 = i;
-        fscanf(f1, "%d", &i);
-        if (i != 99999)
-            fprintf(f2, "%-d", i);
-    } while ((i != 99999) && (check != EOF));
-
-    if (check == EOF) {
-        send_to_char("no final record  in source file\n\r", ch);
-    }
-
-    fseek(f2, -1, SEEK_CUR);
-    write_room(f2, SHAPE_ROOM(ch)->room, newnum);
-    SHAPE_ROOM(ch)
-        ->room->number
-        = newnum;
-    sprintf(str, "The room is added to database. New number is #%d\n\r", newnum);
-    send_to_char(str, ch);
-    ch->specials.prompt_value = newnum;
-
-    fprintf(f2, "#99999\n\r$~\n\r");
-    fclose(f1);
-    fclose(f2);
-    return newnum;
 }
 // #define RELEASE(x) if(x) RELEASE(x)
 void free_room(struct char_data* ch)
@@ -1841,9 +1559,6 @@ void extra_coms_room(struct char_data* ch, char* argument)
         /* World files are made outside the game; new picked last + 1. */
         shape_disabled(ch, "/", argument);
         break;
-        if (create_room(ch, argument) < 0)
-            free_room(ch);
-        break;
 
     case SHAPE_LOAD:
         if (!IS_SET(SHAPE_ROOM(ch)->flags, SHAPE_ROOM_LOADED)) {
@@ -1863,11 +1578,6 @@ void extra_coms_room(struct char_data* ch, char* argument)
     case SHAPE_ADD:
         /* Appended a new room as last + 1 to the zone file. */
         shape_disabled(ch, "/", argument);
-        break;
-        if (IS_SET(SHAPE_ROOM(ch)->flags, SHAPE_ROOM_LOADED))
-            append_room(ch, argument);
-        else
-            send_to_char("You have nothing to add.\n\r", ch);
         break;
     case SHAPE_DELETE:
         /* Rewrote the zone file to drop the room. */

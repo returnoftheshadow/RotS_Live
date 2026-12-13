@@ -1897,31 +1897,6 @@ ACMD(do_info)
     do_affections(ch, "", 0, 0, 0);
 }
 
-/*
- * This function, when given i < 170*4, returns 200*sqrt(i).
- * CH is only needed to send overflow to.
- */
-int do_squareroot(int i)
-{
-    if (i / 4 > 170) {
-        i = 170 * 4;
-    }
-
-    return (4 - i % 4) * square_root[i / 4] + (i % 4) * square_root[i / 4 + 1];
-}
-
-int test_hp(int war_points, int ran_points, int cler_points, int level, int con_score)
-{
-    int coof_points = 3 * war_points + 2 * ran_points + 1 * cler_points;
-    double class_factor = std::sqrt(coof_points) * 200;
-    class_factor = class_factor * (con_score + 20) / 14.0;
-    class_factor = class_factor * std::min(LEVEL_MAX * 100, level * 100) / 100000.0;
-
-    double const_factor = (11 + (level * 1.94)) * con_score / 20.0;
-    int health = int(10 + std::min(level, LEVEL_MAX) + const_factor + class_factor);
-    return health;
-}
-
 ACMD(do_score)
 {
     int tmp;
@@ -1993,10 +1968,6 @@ ACMD(do_time)
 {
     send_to_char(game_time_text::time_report().c_str(), ch);
 }
-
-char* sky_look[6] = {
-    "cloudless", "cloudy", "rainy", "lit by flashes of lightning", "snowy", "full of driving snow"
-};
 
 ACMD(do_weather)
 {
@@ -2754,24 +2725,6 @@ ACMD(do_levels)
             i * GET_PROF_COOF(PROF_MAGIC_USER, ch) / 1000);
     }
     page_string(ch->desc, buf, 1);
-}
-
-void report_mob_align(struct char_data* ch, struct char_data* victim)
-{
-    if ((GET_ALIGNMENT(ch) > 0) && (GET_ALIGNMENT(victim) > 0))
-        act("It might be evil to kill $M.", FALSE, ch, 0, victim, TO_CHAR);
-
-    else if ((GET_ALIGNMENT(ch) > 0) && (GET_ALIGNMENT(victim) > -GET_ALIGNMENT(ch)))
-        act("It won't make you better to kill $M.", FALSE, ch, 0, victim, TO_CHAR);
-    else if ((GET_ALIGNMENT(ch) > 0) && (GET_ALIGNMENT(victim) < -GET_ALIGNMENT(ch)))
-        act("It might be good to kill $M.", FALSE, ch, 0, victim, TO_CHAR);
-
-    else if ((GET_ALIGNMENT(ch) < 0) && (GET_ALIGNMENT(victim) > GET_ALIGNMENT(ch)))
-        act("It might be evil to kill $M.", FALSE, ch, 0, victim, TO_CHAR);
-    else if ((GET_ALIGNMENT(ch) < 0) && (GET_ALIGNMENT(victim) < GET_ALIGNMENT(ch)))
-        act("It would be noble for you to kill $M.", FALSE, ch, 0, victim, TO_CHAR);
-    else
-        act("Killing $M won't change you.", FALSE, ch, 0, victim, TO_CHAR);
 }
 
 // Built in a fixed array so a caller that runs every pulse allocates nothing for it.

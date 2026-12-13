@@ -43,7 +43,6 @@
 const int IMM_SEE_INVIS_OBJ_MIN_LVL = 92;
 
 /*   external vars  */
-extern FILE* player_fl;
 extern struct room_data world;
 extern struct char_data* character_list;
 extern struct obj_data* object_list;
@@ -90,10 +89,8 @@ extern char* sector_types[];
 
 /* for chars */
 extern struct skill_data skills[];
-extern char* equipment_types[];
 extern char* affected_bits[];
 extern char* apply_types[];
-extern char* pc_prof_types[];
 extern char* npc_prof_types[];
 extern char* action_bits[];
 extern char* player_bits[];
@@ -103,7 +100,6 @@ extern char* connected_types[];
 extern byte language_skills[];
 extern int num_of_object_materials;
 extern char* object_materials[];
-extern char* mobile_program_base[];
 extern char** mobile_program;
 extern int* mobile_program_zone;
 extern int num_of_programs;
@@ -144,32 +140,6 @@ ACMD(do_emote)
             send_to_char("Ok.\n\r", ch);
         else
             act(buf, FALSE, ch, 0, 0, TO_CHAR);
-    }
-}
-
-ACMD(do_send)
-{
-    struct char_data* vict;
-
-    half_chop(argument, arg, buf);
-
-    if (!*arg) {
-        send_to_char("Send what to who?\n\r", ch);
-        return;
-    }
-
-    if (!(vict = get_char_vis(ch, arg))) {
-        send_to_char("No such person around.\n\r", ch);
-        return;
-    }
-
-    send_to_char(buf, vict);
-    send_to_char("\n\r", vict);
-    if (!PRF_FLAGGED(ch, PRF_ECHO))
-        send_to_char("Sent.\n\r", ch);
-    else {
-        sprintf(buf2, "You send '%s' to %s.\n\r", buf, GET_NAME(vict));
-        send_to_char(buf2, ch);
     }
 }
 

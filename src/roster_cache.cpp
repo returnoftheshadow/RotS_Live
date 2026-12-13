@@ -105,11 +105,6 @@ void set_enabled(bool enabled)
     g_enabled = enabled;
 }
 
-bool is_enabled()
-{
-    return g_enabled;
-}
-
 void set_backing_reader_for_testing(ReaderFn reader)
 {
     g_reader = (reader == nullptr) ? &default_reader : reader;

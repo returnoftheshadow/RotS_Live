@@ -27,7 +27,6 @@ int shape_standup(struct char_data* ch, int pos);
 int shape_help_asked(const char* arg);
 void shape_prompt_help(struct char_data* ch, const char* chapter, const char* keyword, int position);
 void shape_prompt_hint(const struct char_data* ch);
-int convert_exit_flag(int tmp, int mode); /* in shaperom.cpp */
 // void symbol_to_map(int x, int y, int symb);
 void draw_map();
 
@@ -74,33 +73,6 @@ int command_room(const struct reset_com* com)
     }
     shapezone_lastroom = rom;
     return rom;
-}
-void set_command_room(struct reset_com* com, int rom)
-{
-    // sets the number of a room the command is performed in.
-
-    switch (com->command) {
-    case 'M':
-    case 'O':
-    case 'L':
-        com->arg2 = rom;
-        break;
-    case 'G':
-    case 'E':
-    case 'K':
-    case 'A':
-        shapezone_lastroom = rom;
-        break;
-    case 'D':
-    case 'R':
-    case 'P':
-        com->arg1 = rom;
-        break;
-    default:
-        break;
-    }
-    shapezone_lastroom = rom;
-    return;
 }
 
 void renum_rooms(struct zone_tree* com)

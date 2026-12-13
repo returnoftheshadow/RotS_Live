@@ -120,7 +120,6 @@ ACMD(do_move);
 ACMD(do_look);
 ACMD(do_read);
 ACMD(do_say);
-ACMD(do_exit);
 ACMD(do_snoop);
 ACMD(do_insult);
 ACMD(do_quit);
@@ -150,7 +149,6 @@ ACMD(do_put);
 ACMD(do_shutdown);
 ACMD(do_save);
 ACMD(do_hit);
-ACMD(do_string);
 ACMD(do_give);
 ACMD(do_stat);
 ACMD(do_wizset);
@@ -172,7 +170,6 @@ ACMD(do_order);
 ACMD(do_follow);
 ACMD(do_refollow);
 ACMD(do_rent);
-ACMD(do_offer);
 ACMD(do_advance);
 ACMD(do_close);
 ACMD(do_open);
@@ -202,7 +199,6 @@ ACMD(do_restore);
 ACMD(do_return);
 ACMD(do_switch);
 ACMD(do_use);
-ACMD(do_credits);
 ACMD(do_pracreset);
 ACMD(do_poofset);
 ACMD(do_teleport);
@@ -244,12 +240,10 @@ ACMD(do_shape);
 ACMD(do_zone);
 ACMD(do_slay);
 ACMD(do_set);
-ACMD(do_display);
 ACMD(do_alias);
 ACMD(do_twohand);
 ACMD(do_register);
 ACMD(do_whois);
-ACMD(do_next);
 ACMD(do_knock);
 ACMD(do_gather_food);
 ACMD(do_map);
@@ -291,8 +285,6 @@ ACMD(do_delete);
 ACMD(do_small_map);
 ACMD(do_board);
 ACMD(do_petitio);
-ACMD(do_namechange);
-ACMD(do_retire);
 ACMD(do_top);
 ACMD(do_account);
 ACMD(do_whoacct);
@@ -2994,13 +2986,6 @@ void show_account_reset_menu(struct descriptor_data* d)
 }
 
 } // namespace
-
-bool account_has_restricting_active_linked_session(const account::AccountData& account_data)
-{
-    return first_restricting_active_account_session_for_account(
-               account_data, active_account_character_sessions(nullptr, account_data))
-        != nullptr;
-}
 
 bool grant_account_character_selection_unlock(
     const account::AccountData& account_data, std::string* error_message)
