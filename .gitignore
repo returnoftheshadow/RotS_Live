@@ -92,3 +92,4 @@ cmake_test_discovery*.json
 # make dependency files and the levgen tool binary
 *.d
 levgen/levgen
+scripts/__pycache__/

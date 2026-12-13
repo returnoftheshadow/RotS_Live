@@ -49,33 +49,6 @@ obj_data make_object(int type_flag, int weight = 0, int bulk = 0)
 
 } // namespace
 
-TEST(CharUtils, ReturnsNeutralPronounsForSexlessCharacters) {
-    CharUtilsTestContext context;
-    context.character.player.sex = 0;
-
-    EXPECT_STREQ(utils::his_or_her(context.character), "its");
-    EXPECT_STREQ(utils::he_or_she(context.character), "it");
-    EXPECT_STREQ(utils::him_or_her(context.character), "it");
-}
-
-TEST(CharUtils, ReturnsFemalePronounsForFemaleCharacters) {
-    CharUtilsTestContext context;
-    context.character.player.sex = 2;
-
-    EXPECT_STREQ(utils::his_or_her(context.character), "her");
-    EXPECT_STREQ(utils::he_or_she(context.character), "she");
-    EXPECT_STREQ(utils::him_or_her(context.character), "her");
-}
-
-TEST(CharUtils, ReturnsSafeDefaultPronounsForUnexpectedSexValues) {
-    CharUtilsTestContext context;
-    context.character.player.sex = 9;
-
-    EXPECT_STREQ(utils::his_or_her(context.character), "its");
-    EXPECT_STREQ(utils::he_or_she(context.character), "it");
-    EXPECT_STREQ(utils::him_or_her(context.character), "it");
-}
-
 TEST(CharUtils, UsesDefaultCombatModesWhenCallersPassNonPositiveValues) {
     CharUtilsTestContext context;
 
@@ -107,29 +80,21 @@ TEST(CharUtils, IgnoresCombatModeUpdatesForNpcCharacters) {
         << "Expected NPCs to report no player casting state.";
 }
 
-TEST(CharUtils, ReadsAndWritesValidConditionSlotsOnly) {
+TEST(CharUtils, ReadsValidConditionsAndReturnsZeroOutsideTheArray) {
     CharUtilsTestContext context;
+    auto& specials = context.character.specials2;
+    // Nonzero neighbors keep an unchecked read from looking like the expected zero.
+    specials.perception = 55;
+    specials.mini_level = 73;
+    specials.conditions[DRUNK] = 3;
+    specials.conditions[FULL] = 42;
+    specials.conditions[THIRST] = 17;
 
-    utils::set_condition(context.character, 1, 42);
-    utils::set_condition(context.character, 4, 99);
-
-    EXPECT_EQ(utils::get_condition(context.character, 1), 42)
-        << "Expected valid condition slots to store the written value.";
-    EXPECT_EQ(utils::get_condition(context.character, 4), 0)
-        << "Expected out-of-range condition lookups to stay at zero.";
-}
-
-TEST(CharUtils, ReturnsPlayerIndexForPlayersAndSentinelForNpcs) {
-    CharUtilsTestContext player_context;
-    player_context.character.player_index = 77;
-
-    CharUtilsTestContext npc_context;
-    npc_context.character.specials2.act = MOB_ISNPC;
-    npc_context.character.player_index = 88;
-
-    EXPECT_EQ(utils::get_index(player_context.character), 77);
-    EXPECT_EQ(utils::get_index(npc_context.character), -1)
-        << "Expected NPCs to report the sentinel player-index value.";
+    EXPECT_EQ(utils::get_condition(context.character, DRUNK), 3);
+    EXPECT_EQ(utils::get_condition(context.character, FULL), 42);
+    EXPECT_EQ(utils::get_condition(context.character, THIRST), 17);
+    EXPECT_EQ(utils::get_condition(context.character, -1), 0);
+    EXPECT_EQ(utils::get_condition(context.character, 3), 0);
 }
 
 TEST(CharUtils, ReturnsPlayerNameForPlayersAndShortDescriptionForNpcs) {
@@ -175,21 +140,6 @@ TEST(CharUtils, StoresProfessionLevelsForPlayerCharactersOnly) {
     EXPECT_EQ(utils::get_prof_level(PROF_MAGE, player_context.character), 22);
     EXPECT_EQ(utils::get_prof_level(PROF_MAGE, npc_context.character), 0)
         << "Expected NPC profession writes to be ignored by the player-only setter.";
-}
-
-TEST(CharUtils, ReturnsRaceSpecificProfessionCaps) {
-    CharUtilsTestContext orc_context;
-    orc_context.character.player.race = RACE_ORC;
-
-    CharUtilsTestContext uruk_context;
-    uruk_context.character.player.race = RACE_URUK;
-
-    CharUtilsTestContext default_context;
-    default_context.character.player.race = RACE_HUMAN;
-
-    EXPECT_EQ(utils::get_max_race_prof_level(PROF_WARRIOR, orc_context.character), 20);
-    EXPECT_EQ(utils::get_max_race_prof_level(PROF_MAGE, uruk_context.character), 27);
-    EXPECT_EQ(utils::get_max_race_prof_level(PROF_CLERIC, default_context.character), 30);
 }
 
 TEST(CharUtils, ComputesCarryLimitsFromCurrentStatsAndLevel) {
@@ -245,7 +195,6 @@ TEST(CharUtils, CapsBalancedStrengthByRaceAndLeavesUnknownRacesUntouched) {
     unknown_context.character.tmpabilities.str = 25;
 
     EXPECT_EQ(utils::get_bal_strength(hobbit_context.character), 22);
-    EXPECT_DOUBLE_EQ(utils::get_bal_strength_d(hobbit_context.character), 22.5);
     EXPECT_EQ(utils::get_bal_strength(unknown_context.character), 25);
 }
 
@@ -325,17 +274,6 @@ TEST(CharUtils, ReturnsPlayerIdnumAndNpcSentinel) {
     EXPECT_EQ(utils::get_idnum(npc_context.character), -1);
 }
 
-TEST(CharUtils, DistinguishesAwakeAndSleepingCharacters) {
-    CharUtilsTestContext awake_context;
-    awake_context.character.specials.position = POSITION_STANDING;
-
-    CharUtilsTestContext sleeping_context;
-    sleeping_context.character.specials.position = POSITION_SLEEPING;
-
-    EXPECT_TRUE(utils::is_awake(awake_context.character));
-    EXPECT_FALSE(utils::is_awake(sleeping_context.character));
-}
-
 TEST(CharUtils, CapsRankingTierAtFour) {
     EXPECT_EQ(utils::get_ranking_tier(3), 3);
     EXPECT_EQ(utils::get_ranking_tier(9), 4);
@@ -354,116 +292,6 @@ TEST(CharUtils, UsesKnowledgeFallbackForRawKnowledgeAndRawSkill) {
         << "Expected bodytype 2 to suppress raw skill access.";
 }
 
-TEST(CharUtils, SupportsSettingSkillsAndKnowledgeWhenArraysExist) {
-    CharUtilsTestContext context;
-
-    utils::set_skill(context.character, SKILL_SWIPE, 33);
-    utils::set_knowledge(context.character, SKILL_SWIPE, 66);
-
-    EXPECT_EQ(context.skills[SKILL_SWIPE], 33);
-    EXPECT_EQ(context.knowledge[SKILL_SWIPE], 66);
-}
-
-TEST(CharUtils, ComputesCarryCapacityChecksFromWeightAndItems) {
-    CharUtilsTestContext context;
-    context.character.tmpabilities.str = 10;
-    context.character.tmpabilities.dex = 8;
-    context.character.player.level = 10;
-    context.character.specials.carry_weight = 100;
-    context.character.specials.carry_items = 3;
-
-    obj_data light_object = make_object(ITEM_ARMOR, 50, 0);
-    obj_data heavy_object = make_object(ITEM_ARMOR, 20000, 0);
-
-    EXPECT_TRUE(utils::can_carry_object(context.character, light_object));
-    EXPECT_FALSE(utils::can_carry_object(context.character, heavy_object));
-}
-
-TEST(CharUtils, BlocksVisionWhenCharacterIsNowhereBlindOrWriting) {
-    weather_data weather{};
-    room_data room{};
-    room.sector_type = SECT_CITY;
-
-    CharUtilsTestContext nowhere_context;
-    nowhere_context.character.in_room = NOWHERE;
-
-    CharUtilsTestContext blind_context;
-    blind_context.character.in_room = 1;
-    blind_context.character.specials.affected_by = AFF_BLIND;
-
-    CharUtilsTestContext writing_context;
-    writing_context.character.in_room = 1;
-    writing_context.character.specials2.act = PLR_WRITING;
-
-    EXPECT_FALSE(utils::can_see(nowhere_context.character, weather, room));
-    EXPECT_FALSE(utils::can_see(blind_context.character, weather, room));
-    EXPECT_FALSE(utils::can_see(writing_context.character, weather, room));
-}
-
-TEST(CharUtils, ShadowCharactersCanSeeButOnlyRecognizeMagicObjects) {
-    weather_data weather{};
-    room_data room{};
-    room.sector_type = SECT_CITY;
-
-    CharUtilsTestContext context;
-    context.character.in_room = 1;
-    context.character.specials2.act = PLR_ISSHADOW;
-
-    obj_data mundane = make_object(ITEM_ARMOR);
-    mundane.short_description = const_cast<char*>("mundane item");
-    mundane.name = const_cast<char*>("mundane item");
-
-    obj_data magic = make_object(ITEM_ARMOR);
-    magic.obj_flags.extra_flags = ITEM_MAGIC;
-    magic.short_description = const_cast<char*>("magic item");
-    magic.name = const_cast<char*>("magic item");
-
-    EXPECT_TRUE(utils::can_see(context.character, weather, room));
-    EXPECT_FALSE(utils::can_see_object(context.character, mundane, weather, room));
-    EXPECT_TRUE(utils::can_see_object(context.character, magic, weather, room));
-    EXPECT_STREQ(utils::get_object_string(context.character, mundane, weather, room), "something");
-    EXPECT_STREQ(utils::get_object_string(context.character, magic, weather, room), "magic item");
-}
-
-TEST(CharUtils, DetectInvisibleAllowsCharactersToSeeInvisibleObjects) {
-    weather_data weather{};
-    room_data room{};
-    room.sector_type = SECT_CITY;
-
-    CharUtilsTestContext context;
-    context.character.in_room = 1;
-    context.character.specials.affected_by = AFF_DETECT_INVISIBLE;
-
-    obj_data invisible = make_object(ITEM_ARMOR);
-    invisible.obj_flags.extra_flags = ITEM_INVISIBLE;
-    invisible.short_description = const_cast<char*>("hidden blade");
-    char object_name[] = "hidden blade";
-    invisible.name = object_name;
-
-    EXPECT_TRUE(utils::can_see_object(context.character, invisible, weather, room));
-    EXPECT_STREQ(utils::get_object_name(context.character, invisible, weather, room), "hidden");
-}
-
-TEST(CharUtils, CanGetObjectRequiresTakeFlagCarryCapacityAndVisibility) {
-    weather_data weather{};
-    room_data room{};
-    room.sector_type = SECT_CITY;
-
-    CharUtilsTestContext context;
-    context.character.in_room = 1;
-    context.character.tmpabilities.str = 10;
-    context.character.tmpabilities.dex = 8;
-    context.character.player.level = 10;
-
-    obj_data takeable = make_object(ITEM_ARMOR, 50, 0);
-    takeable.obj_flags.wear_flags = ITEM_TAKE;
-
-    obj_data not_takeable = make_object(ITEM_ARMOR, 50, 0);
-
-    EXPECT_TRUE(utils::can_get_object(context.character, takeable, weather, room));
-    EXPECT_FALSE(utils::can_get_object(context.character, not_takeable, weather, room));
-}
-
 TEST(CharUtils, DistinguishesShadowFlagsForPlayersAndNpcs) {
     CharUtilsTestContext player_context;
     player_context.character.specials2.act = PLR_ISSHADOW;
@@ -475,37 +303,23 @@ TEST(CharUtils, DistinguishesShadowFlagsForPlayersAndNpcs) {
     EXPECT_TRUE(utils::is_shadow(npc_context.character));
 }
 
-TEST(CharUtils, ClassifiesRacesAndAlignmentHelpers) {
+TEST(CharUtils, ClassifiesGoodAndEvilRaces) {
     CharUtilsTestContext good_context;
     good_context.character.player.race = RACE_HUMAN;
-    good_context.character.specials2.alignment = 150;
 
     CharUtilsTestContext evil_context;
     evil_context.character.player.race = RACE_ORC;
-    evil_context.character.specials2.alignment = -150;
-
-    CharUtilsTestContext neutral_context;
-    neutral_context.character.player.race = RACE_HARADRIM;
 
     EXPECT_TRUE(utils::is_race_good(good_context.character));
     EXPECT_TRUE(utils::is_race_evil(evil_context.character));
-    EXPECT_TRUE(utils::is_race_haradrim(neutral_context.character));
-    EXPECT_TRUE(utils::is_good(good_context.character));
-    EXPECT_TRUE(utils::is_evil(evil_context.character));
-    EXPECT_TRUE(utils::is_neutral(neutral_context.character));
 }
 
-TEST(CharUtils, NpcHostilityAndRpChecksUseRaceAndPreferenceFlags) {
-    CharUtilsTestContext npc_context;
-    npc_context.character.specials2.act = MOB_ISNPC;
-    npc_context.character.specials2.pref = 1 << RACE_HUMAN;
-    npc_context.character.specials2.rp_flag = 1 << RACE_HUMAN;
-
-    CharUtilsTestContext victim_context;
-    victim_context.character.player.race = RACE_HUMAN;
-
-    EXPECT_TRUE(utils::is_hostile_to(npc_context.character, victim_context.character));
-    EXPECT_TRUE(utils::is_rp_race_check(npc_context.character, victim_context.character));
+// Big Brother's race-war sides use these two checks.
+TEST(CharUtils, RecognizesHaradrimAndEasterlingRaceNumbers) {
+    EXPECT_TRUE(utils::is_race_haradrim(RACE_HARADRIM));
+    EXPECT_FALSE(utils::is_race_haradrim(RACE_EASTERLING));
+    EXPECT_TRUE(utils::is_race_easterling(RACE_EASTERLING));
+    EXPECT_FALSE(utils::is_race_easterling(RACE_HARADRIM));
 }
 
 TEST(CharUtils, RidingHelpersDependOnMountedPointersAndRegisteredCharacters) {
@@ -528,20 +342,6 @@ TEST(CharUtils, RidingHelpersDependOnMountedPointersAndRegisteredCharacters) {
     remove_char_exists(9);
 }
 
-TEST(CharUtils, ReturnsProfileAndRaceAbbreviationsForPlayersAndNpcFallback) {
-    CharUtilsTestContext player_context;
-    player_context.character.player.prof = PROF_WARRIOR;
-    player_context.character.player.race = RACE_DWARF;
-
-    CharUtilsTestContext npc_context;
-    npc_context.character.specials2.act = MOB_ISNPC;
-
-    EXPECT_STREQ(utils::get_prof_abbrev(player_context.character), "Wa");
-    EXPECT_STREQ(utils::get_race_abbrev(player_context.character), "Dwf");
-    EXPECT_STREQ(utils::get_prof_abbrev(npc_context.character), "--");
-    EXPECT_STREQ(utils::get_race_abbrev(npc_context.character), "--");
-}
-
 TEST(CharUtils, ReturnsRaceAndPerceptionValuesWithClampingAndShadowOverride) {
     CharUtilsTestContext context;
     context.character.player.race = RACE_WOOD;
@@ -559,33 +359,27 @@ TEST(CharUtils, ReturnsRaceAndPerceptionValuesWithClampingAndShadowOverride) {
     EXPECT_EQ(utils::get_perception(context.character), 100);
 }
 
-TEST(CharUtils, RecognizesMentalFlagAndSpecializationAccessors) {
-    CharUtilsTestContext mental_context;
-    mental_context.character.specials2.pref = PRF_MENTAL;
-
+TEST(CharUtils, ReportsTheCharactersSpecialization) {
     CharUtilsTestContext spec_context;
     spec_context.profs.specialization = static_cast<int>(game_types::PS_WeaponMaster);
 
-    EXPECT_TRUE(utils::is_mental(mental_context.character));
     EXPECT_EQ(utils::get_specialization(spec_context.character), game_types::PS_WeaponMaster);
 }
 
-TEST(CharUtils, TracksResistanceVulnerabilityGuardianAndEnergyRegen) {
+TEST(CharUtils, TracksResistanceGuardianAndEnergyRegen) {
     CharUtilsTestContext context;
     context.character.specials.resistance = 1 << 3;
-    context.character.specials.vulnerability = 1 << 4;
     context.character.specials.affected_by = AFF_CHARM;
     context.character.specials2.act = MOB_ISNPC | MOB_GUARDIAN;
     context.character.master = &context.character;
     context.character.points.ENE_regen = 12;
 
     EXPECT_TRUE(utils::is_resistant(context.character, 3));
-    EXPECT_TRUE(utils::is_vulnerable(context.character, 4));
     EXPECT_TRUE(utils::is_guardian(context.character));
     EXPECT_EQ(utils::get_energy_regen(context.character), 12);
 }
 
-TEST(CharDataMethods, TracksPracticeSpendingAndResetBehavior) {
+TEST(CharDataMethods, TracksPracticeSpending) {
     CharUtilsTestContext context;
     context.character.player.level = 10;
     context.character.abilities.lea = 15;
@@ -599,11 +393,6 @@ TEST(CharDataMethods, TracksPracticeSpendingAndResetBehavior) {
 
     context.character.update_available_practice_sessions();
     EXPECT_EQ(context.character.specials2.spells_to_learn, 63);
-
-    context.character.reset_skills();
-    EXPECT_EQ(context.skills[1], 0);
-    EXPECT_EQ(context.knowledge[1], 0);
-    EXPECT_EQ(context.character.specials2.spells_to_learn, 70);
     EXPECT_FALSE(context.character.is_affected());
 }
 
@@ -669,7 +458,6 @@ TEST(GroupData, ManagesMembershipPcCountsAndRoomFiltering) {
 
     EXPECT_EQ(group.size(), 3u);
     EXPECT_EQ(group.get_pc_count(), 2);
-    EXPECT_TRUE(group.is_member(&pc_member_context.character));
 
     char_vector pcs_in_room;
     group.get_pcs_in_room(pcs_in_room, 10);

@@ -126,8 +126,6 @@ void save_char(struct char_data*, int, int);
 int create_entry(const char*);
 // Returns the case-insensitive player_table index for name, creating one if absent, or -1 if empty.
 int ensure_player_index_entry(const char*);
-// Ensures a player_table entry for stored_character and updates its metadata from the store.
-void update_player_index_entry_from_store(struct char_file_u*);
 // Same as above, also recording character_path in ch_file; returns false (setting error_message)
 // on an empty character name or a path that does not fit in ch_file.
 bool update_player_index_entry_from_store(
@@ -163,12 +161,6 @@ int real_mobile(int);
 int vnum_mobile(const char*, const struct char_data*);
 // Sends matching object prototypes for searchname to ch and returns the match count.
 int vnum_object(const char*, const struct char_data*);
-// Records a witnessed crime against criminal and victim for eligible witnesses in victim's room.
-void record_crime(const struct char_data*, const struct char_data*, int, int);
-// Records a deduplicated crime entry by player IDs.
-void add_crime(int, int, int, int, int);
-// Clears crimes witnessed by ch (all if criminal == -1, otherwise only that criminal ID).
-void forget_crimes(const struct char_data*, int);
 // Adds `recordtype` exploit records to the front of the histories they belong in. EXPLOIT_PK
 // gives a trophy naming `victim` to every player fighting it (a fighting pet or orc-friend credits
 // its player master); EXPLOIT_DEATH gives `victim` one "killed by" entry per such player. Every
@@ -225,8 +217,6 @@ struct char_data* read_mobile(int, int);
 
 // One witnessed player crime entry (stored in crime_record[] and CRIME_FILE).
 // On disk criminal/victim/witness hold player idnums; in memory they hold player_table indices.
-// Bug (latent; add_crime has no live callers): criminal, victim, and witness are sh_int, so
-// add_crime truncates idnums above 32767 on disk.
 struct crime_record_type {
     int crime_time; // Unix timestamp when the crime was recorded
     sh_int criminal; // criminal idnum (on disk) or player_table index (in memory; -1 if absent)

@@ -112,12 +112,6 @@ bool for_each_account_record_on_disk(const std::string& root_directory,
 // Both boot indexing and creation guards must use this helper so keys never diverge.
 std::string account_index_quarantine_key(const AccountRecordOnDisk& record);
 
-// Serializes migration to JSON, omitting player_file so legacy password/host bytes are not stored.
-std::string serialize_character_migration_to_json(const CharacterMigrationData& migration);
-
-// Parses migration JSON into *migration. Returns false if migration is null or validation fails.
-bool deserialize_character_migration_from_json(const std::string& json, CharacterMigrationData* migration, std::string* error_message = nullptr);
-
 // Read an entire text file into *contents (POSIX-backed). Exposed for stage-timing the
 // LOAD pipeline's file-read step.
 bool read_text_file(const std::string& path, std::string* contents, std::string* error_message);

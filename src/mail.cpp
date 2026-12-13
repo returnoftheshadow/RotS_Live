@@ -424,7 +424,7 @@ char* read_delete(const char* recipient, const char* recipient_formatted, int is
 }
 
 // Postmaster mobile special procedure dispatching mail, check, and receive commands.
-// Bug: neither postmaster nor the postmaster_* helpers call mail_ok(ch) or check no_mail.
+// The postmaster and its helpers process commands even when no_mail is set.
 SPECIAL(postmaster)
 {
     if (!ch->desc)
@@ -449,16 +449,7 @@ SPECIAL(postmaster)
     }
 }
 
-// Returns 1 if the mail system is enabled, or notifies ch and returns 0 when no_mail is set.
-int mail_ok(const struct char_data* ch)
-{
-    if (no_mail) {
-        send_to_char("Sorry, the mail system is having technical difficulties.\n\r", ch);
-        return 0;
-    }
-
-    return 1;
-}
+/* Find mailman removed - crashed the mud and isn't needed anyway... */
 
 // Validates level, recipient, and stamp fee, then starts interactive mail editing on ch->desc.
 void postmaster_send_mail(struct char_data* ch, int cmd, const char* arg, char_data* host)

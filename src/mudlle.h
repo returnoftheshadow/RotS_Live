@@ -38,7 +38,6 @@ union list_field {
     struct room_data* room;
     txt_block* text;
     void* other;
-    void operator=(list_field x) { other = x.other; }
 };
 
 // Fixed-capacity intrusive singly linked list of target_data entries held in ch->specials.poofOut.

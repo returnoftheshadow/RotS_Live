@@ -33,8 +33,6 @@ void affect_modify_room(struct room_data* room, byte loc, int mod, long bitv, ch
 void affect_to_room(struct room_data* room, const struct affected_type* af);
 // Removes af from room, reverses its flags, and frees it.
 void affect_remove_room(struct room_data* room, struct affected_type* af);
-// Declared only; not defined.
-void affect_from_room(struct room_data* room, byte skill);
 
 // Recalculates ch's effective stats and affect bits from equipment and active affects.
 void affect_total(struct char_data* ch, int mode = AFFECT_TOTAL_UPDATE);
@@ -51,8 +49,6 @@ void affect_remove_notify(struct char_data*, struct affected_type*);
 // Removes af from ch, reverses its effects, frees it, and updates ch's stats.
 // Precondition: af must be on ch->affected.
 void affect_remove(struct char_data* ch, struct affected_type* af);
-// Notifies ch that skill is wearing off, then removes all affects of type skill from ch.
-void affect_from_char_notify(struct char_data*, byte);
 // Removes every affect of type skill from ch.
 void affect_from_char(struct char_data* ch, byte skill);
 
@@ -63,9 +59,6 @@ class death_watch;
 // Returns the first affect of type skill on character starting at firstaf (or ch->affected),
 // or NULL if not found.
 affected_type* affected_by_spell(const char_data* character, byte skill, affected_type* firstaf = 0);
-// Returns the matching affect on character if it is the sole affect of aff->type from
-// start_affect onward, or NULL otherwise.
-affected_type* removeable_spell_affection(const char_data* character, const affected_type* aff, affected_type* start_affect);
 // Returns the first spell affect matching spell on room, or NULL if none.
 affected_type* room_affected_by_spell(const room_data* room, int spell);
 
@@ -157,8 +150,6 @@ int count_obj_in_list(int num, struct obj_data* list);
 
 // Finds the Nth object in the world matching name, or NULL.
 struct obj_data* get_obj(const char* name);
-// Finds the first object in the world with real number nr, or NULL.
-struct obj_data* get_obj_num(int nr);
 
 // Places object in room (no-op if object is null).
 void obj_to_room(struct obj_data* object, int room);
@@ -183,8 +174,6 @@ int other_side_num(int ch_race, int i_race);
 
 // Finds the Nth character in room matching name (no visibility check), or NULL.
 struct char_data* get_char_room(const char* name, int room);
-// Finds the first character in the world with prototype real number nr, or NULL.
-struct char_data* get_char_num(int nr);
 // Finds the Nth character in the world matching name (no visibility check), or NULL.
 struct char_data* get_char(const char* name);
 
@@ -226,11 +215,6 @@ private:
     // The lend made before this one, which is the newest again once this one goes.
     room_lend* m_older;
 };
-
-// Returns 1 if ch is currently tracked as having active affects, 0 otherwise.
-int in_affected_list(const struct char_data* ch);
-
-// Visibility-aware lookups
 
 // Returns non-zero if keyword matches vict as perceived by ch.
 int keyword_matches_char(const struct char_data*, const struct char_data*, const char*);
@@ -319,8 +303,6 @@ inline constexpr int FIND_OBJ_BELT_KEYRING = 64;
 int Crash_get_filename(const char* orig_name, char* filename);
 // Deletes name's crash-save file; returns 0 on invalid name, else 1.
 int Crash_delete_file(const char* name);
-// Deletes ch's crash-save file if marked RENT_CRASH; returns 1 if the file opened, 0 otherwise.
-int Crash_delete_crashfile(const struct char_data* ch);
 // Boot-time check that opens name's crash-save file and reads its header; always returns 0.
 int Crash_clean_file(const char* name);
 // Displays rented objects saved in name's crash-save file to ch.

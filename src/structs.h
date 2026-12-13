@@ -256,9 +256,6 @@ struct combat_result_struct {
     combat_result_struct()
         : wants_to_flee(false)
         , will_die(false) {};
-    combat_result_struct(bool wimpy, bool dead)
-        : wants_to_flee(wimpy)
-        , will_die(dead) {};
 
     bool wants_to_flee; // True if the target hit wimpy threshold and wants to flee.
     bool will_die; // True if the blow is fatal.
@@ -284,9 +281,6 @@ enum weapon_type {
     WT_CROSSBOW,
     WT_COUNT,
 };
-
-// Returns the display name for weapon_type (type must be a valid enum value below WT_COUNT).
-const char* get_weapon_name(weapon_type type);
 } // namespace game_types
 
 /* 0 ("setfree off") makes RELEASE and free_obj keep what they would free. Object text an object
@@ -406,7 +400,6 @@ struct obj_flag_data {
 public:
     // Weapon/armor accessors over value[], level, weight (minimum 1), and material.
     int get_ob_coef() const { return value[0]; }
-    int get_parry_coef() const { return value[1]; }
     int get_bulk() const { return value[2]; }
     game_types::weapon_type get_weapon_type() const { return game_types::weapon_type(value[3]); }
     int get_level() const { return level; }
@@ -414,19 +407,11 @@ public:
 
     int get_base_damage_reduction() const { return value[1]; }
 
-    bool is_cloth() const { return material == 1; }
-    bool is_leather() const { return material == 2; }
     bool is_chain() const { return material == 3; }
     bool is_metal() const { return material == 4; }
 
     // Returns true if the object can be equipped.
     bool is_wearable() const;
-
-    // Weapon poison accessors.
-    bool is_weapon_poisoned() const { return poisoned; }
-    int get_poison_duration() const { return poisondata[0]; }
-    int get_poison_strength() const { return poisondata[1]; }
-    int get_poison_multipler() const { return poisondata[2]; }
 
 public:
     int value[5]; // Type-specific item values.
@@ -453,27 +438,6 @@ public:
     struct info_script* script_info; // Active script runtime state (protos.h), or null.
     bool poisoned; // True if weapon is coated with poison.
     int poisondata[5]; // Poison parameters: [0] duration, [1] strength, [2] multiplier.
-};
-
-/* Wraps the object_flag_data and exposes values that are used for weapons. */
-struct weapon_flag_data {
-    weapon_flag_data(obj_flag_data* data)
-        : object_flag_data(data)
-    {
-        assert(data);
-        assert(data->type_flag == ITEM_WEAPON);
-    }
-
-    int get_ob_coef() const { return object_flag_data->value[0]; }
-    int get_parry_coef() const { return object_flag_data->value[1]; }
-    int get_bulk() const { return object_flag_data->value[2]; }
-    game_types::weapon_type get_weapon_type() const
-    {
-        return game_types::weapon_type(object_flag_data->value[3]);
-    }
-
-private:
-    obj_flag_data* object_flag_data;
 };
 
 /* Used in OBJ_FILE_ELEM *DO*NOT*CHANGE* */
@@ -506,7 +470,6 @@ struct obj_data {
 public:
     // Convenience forwarders to obj_flags accessors and carried_by.
     int get_ob_coef() const { return obj_flags.get_ob_coef(); }
-    int get_parry_coef() const { return obj_flags.get_parry_coef(); }
     int get_bulk() const { return obj_flags.get_bulk(); }
     game_types::weapon_type get_weapon_type() const { return obj_flags.get_weapon_type(); }
     int get_level() const { return obj_flags.get_level(); }
@@ -701,7 +664,6 @@ struct room_data_extension {
     room_data_extension* extension_next; // Next extension chunk, or null.
 
     room_data_extension();
-    ~room_data_extension();
 };
 
 // World room node; the global `world` object also provides operator[] indexing into BASE_WORLD
@@ -746,8 +708,6 @@ struct room_data {
     int create_room(int zone);
     // Allocates BASE_WORLD for amount rooms at server boot.
     void create_bulk(int amount);
-    // Unused legacy method; does not free this room (deletes BASE_EXTENSION, leaving it dangling).
-    void delete_room();
     // Creates an exit in direction dir to real room index room (and reverse link if connect != 0).
     void create_exit(int dir, int room, char connect = 1);
 };
@@ -974,7 +934,6 @@ extern char* pc_races[];
 extern char* pc_race_types[];
 extern char* pc_race_keywords[];
 extern char* pc_star_types[];
-extern char* pc_named_star_types[];
 #endif
 
 /* sex */
@@ -1182,8 +1141,6 @@ struct char_point_data {
     sh_int spell_power; // Spell power bonus.
     // Returns spell_power.
     sh_int get_spell_power() const { return spell_power; };
-    // Note: despite its name, adds bonus to spell_power. No callers.
-    void set_spell_power(sh_int bonus) { spell_power += bonus; };
     // Returns spell_pen.
     sh_int get_spell_pen() const { return spell_pen; };
 };
@@ -1330,23 +1287,6 @@ struct char_special2_data {
     int two_handed; // Saved two-handed wield flag.
 };
 
-// Origin category for an affection_source record.
-enum source_type {
-    SOURCE_PLAYER,
-    SOURCE_MOB,
-    SOURCE_ROOM,
-    SOURCE_ITEM,
-    SOURCE_OTHER,
-    SOURCE_INVALID,
-};
-
-// Identifies the entity that applied an affect.
-struct affection_source {
-    source_type type; // Kind of source entity.
-    int source_id; // Source entity ID/vnum.
-    void* source; // Raw pointer to the source entity.
-};
-
 // Active spell/skill affect node on a character or room (serialized in char_file_u; change with
 // the utmost care).
 struct affected_type {
@@ -1482,22 +1422,10 @@ public:
     int get_chill_ray_count() const { return total_chill_ray_count; }
     int get_successful_chills() const { return successful_chill_ray_count; }
     int get_saved_chills() const { return failed_chill_ray_count; }
-    // Returns successful_chill_ray_count / total_chill_ray_count.
-    // Bug: divides by total_chill_ray_count without checking for zero.
-    double get_chill_success_percentage() const
-    {
-        return double(successful_chill_ray_count) / double(total_chill_ray_count);
-    }
 
     int get_cone_count() const { return total_cone_of_cold_count; }
     int get_successful_cones() const { return successful_cone_of_cold_count; }
     int get_saved_cones() const { return failed_cone_of_cold_count; }
-    // Returns successful_cone_of_cold_count / total_cone_of_cold_count.
-    // Bug: divides by total_cone_of_cold_count without checking for zero.
-    double get_cone_success_percentage() const
-    {
-        return double(successful_cone_of_cold_count) / double(total_cone_of_cold_count);
-    }
 
     long get_total_energy_sapped() const { return total_energy_sapped; }
 
@@ -1570,7 +1498,6 @@ struct defender_data : public specialization_info {
     bool is_blocking;
 
     void add_blocked_damage(int damage) { blocked_damage += damage; }
-    unsigned int get_total_blocked_damage() { return blocked_damage; }
 
     virtual std::string to_string(char_data& character) const;
 
@@ -1593,14 +1520,7 @@ struct wild_fighting_data : public specialization_info {
     // True while in frenzy.
     bool is_frenzying;
 
-    // Returns the energy regeneration multiplier for current_hp / max_hp.
-    double get_eneregy_regen_multiplier(int current_hp, int max_hp);
-
-    // Returns the damage multiplier for current_hp / max_hp.
-    double get_damage_multiplier(int current_hp, int max_hp);
-
     void add_rush_damage(int damage) { rush_forward_damage += damage; }
-    unsigned int get_total_rush_damage() { return rush_forward_damage; }
 
     virtual std::string to_string(char_data& character) const;
 
@@ -1625,7 +1545,6 @@ struct light_fighting_data : public specialization_info {
     sh_int off_hand_energy_regen;
 
     void add_light_fighting_proc() { ++light_fighting_extra_hits; }
-    unsigned int get_total_light_fighting_procs() { return light_fighting_extra_hits; }
 
     virtual std::string to_string(char_data& character) const;
 
@@ -1640,7 +1559,6 @@ struct heavy_fighting_data : public specialization_info {
         : heavy_fighting_damage(0) {};
 
     void add_heavy_fighting_damage(int damage) { heavy_fighting_damage += damage; }
-    unsigned int get_total_heavy_fighting_damage() { return heavy_fighting_damage; }
 
     virtual std::string to_string(char_data& character) const;
 
@@ -1691,12 +1609,6 @@ struct specialization_data {
 
 private:
     game_types::player_specs current_spec;
-};
-
-// Skill practice and computed knowledge arrays for a player character.
-struct player_skill_data {
-    byte skills[MAX_SKILLS]; // Practice sessions spent per skill.
-    byte knowledge[MAX_SKILLS]; // Effective skill knowledge computed from skills[] at logon.
 };
 
 // Accumulates hit count, total damage, and peak single-hit damage for one damage bucket.
@@ -1780,7 +1692,6 @@ public:
     }
     virtual ~timed_damage_details() { }
 
-    float get_combat_time() const { return elapsed_combat_seconds; }
     // Returns total damage divided by max(elapsed_combat_seconds, 0.5f).
     float get_dps() const
     {
@@ -1857,8 +1768,6 @@ public:
     std::string get_damage_report() const { return damage_report.get_damage_report(); }
 
     struct char_data* get_leader() const { return leader; }
-    // Returns true if character is currently a member of this group.
-    bool is_member(const struct char_data* character) const;
     bool is_leader(const struct char_data* character) const { return character == leader; }
     int get_pc_count() const { return pc_count; }
 
@@ -1892,19 +1801,11 @@ public:
     int get_cur_wil() const { return tmpabilities.wil; }
     int get_cur_dex() const { return tmpabilities.dex; }
     int get_cur_con() const { return tmpabilities.con; }
-    int get_cur_lea() const { return tmpabilities.lea; }
 
-    int get_max_str() const { return abilities.str; }
-    int get_max_int() const { return abilities.intel; }
-    int get_max_wil() const { return abilities.wil; }
-    int get_max_dex() const { return abilities.dex; }
-    int get_max_con() const { return abilities.con; }
     int get_max_lea() const { return abilities.lea; }
 
     // Returns player.level.
     int get_level() const { return player.level; }
-    // Returns true if player.level >= LEVEL_MAX.
-    bool is_legend() const { return player.level >= LEVEL_MAX; }
     // Returns min(player.level, LEVEL_MAX).
     int get_capped_level() const { return std::min(get_level(), LEVEL_MAX); }
 
@@ -1918,14 +1819,8 @@ public:
     // Recomputes specials2.spells_to_learn from earned minus spent practice sessions.
     void update_available_practice_sessions();
 
-    // Resets all known skills and practice sessions for a character.
-    void reset_skills();
-
     // Returns true if affected != NULL.
     bool is_affected() const;
-
-    // Returns points.dodge.
-    int get_dodge() const { return points.dodge; }
 
 public:
     int abs_number; /* bit number in the control array */
@@ -1971,7 +1866,6 @@ public:
 
     void* temp; // Active shaping-editor session pointer (see protos.h), or null.
     struct waiting_type delay; // Active delayed-command state.
-    struct char_data* next_die; // Next character in death_waiting_list.
     int classpoints; // Character creation class points (interpre.cpp).
     int interrupt_count = 0; // Spell interrupt count for NPC casters.
     int interrupt_time = 0; // Countdown ticks until interrupt_count decrements.

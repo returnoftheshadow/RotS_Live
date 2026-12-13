@@ -169,31 +169,6 @@ void boot_social_messages(void)
     //     printf("%s\n",soc_mess_list[nr].command);
 }
 
-// Legacy linear prefix search over soc_mess_list for the first whitespace-delimited token of arg.
-// Temporarily NUL-terminates arg in place. Returns the matching index or -1.
-int find_action_old(char* arg)
-{
-    int tmp, space_pos;
-    char space_char;
-
-    tmp = strlen(arg);
-    for (space_pos = 0; space_pos < tmp; space_pos++)
-        if (arg[space_pos] <= ' ')
-            break;
-    space_char = arg[space_pos];
-    arg[space_pos] = 0;
-
-    for (tmp = 0; tmp <= social_list_top; tmp++)
-        if (!strncmp(soc_mess_list[tmp].command, arg, strlen(arg)))
-            break;
-
-    arg[space_pos] = space_char;
-
-    if (tmp > social_list_top)
-        return -1;
-    return tmp;
-}
-
 // Binary-searches soc_mess_list for a social whose command starts with arg. Returns index or -1.
 // Bug: relies on boot_social_messages()'s min(len1, len2) sort and prefix strncmp, which can
 // return the wrong entry when one social name is a prefix of another.

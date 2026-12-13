@@ -93,13 +93,6 @@ void free_script_list(script_data* root)
     }
 }
 
-// Stub placeholder for creating a blank script (currently a no-op).
-void new_script(const struct char_data* ch)
-{
-
-    // Should CREATE1 a script and initialise all variables
-}
-
 // Copies script `number` from in-memory script_table into SHAPE_SCRIPT(ch) (after checking that
 // its zone file exists), or creates an empty placeholder command if the script is new.
 // Returns the script vnum or -1 on error.
@@ -1068,7 +1061,7 @@ void extra_coms_script(struct char_data* ch, char* argument)
 {
 
     char str[255], str2[50];
-    int room_number, comm_key, zonnum;
+    int room_number, comm_key;
 
     room_number = ch->in_room;
 
@@ -1144,34 +1137,6 @@ void extra_coms_script(struct char_data* ch, char* argument)
     case SHAPE_CREATE:
         /* World files are made outside the game; new picked last + 1. */
         shape_disabled(ch, "/", argument);
-        break;
-        if (str2[0] == 0) {
-            send_to_char("Choose zone of script by 'new <zone_number>'.\n\r", ch);
-            free_script(ch);
-            break;
-        }
-        zonnum = atoi(str2);
-        if (zonnum <= 0 || zonnum >= MAX_ZONES) {
-            send_to_char("Weird script number. Aborted.\n\r", ch);
-            free_script(ch);
-            break;
-        }
-        SHAPE_SCRIPT(ch)
-            ->permission
-            = get_permission(zonnum, ch);
-        sprintf(SHAPE_SCRIPT(ch)->f_from, SHAPE_SCRIPT_DIR, str2);
-        sprintf(SHAPE_SCRIPT(ch)->f_old, SHAPE_SCRIPT_BACKDIR, str2);
-        SET_BIT(SHAPE_SCRIPT(ch)->flags, SHAPE_FILENAME);
-        new_script(ch);
-        SET_BIT(SHAPE_SCRIPT(ch)->flags, SHAPE_SCRIPT_LOADED);
-        SHAPE_SCRIPT(ch)
-            ->procedure
-            = SHAPE_EDIT;
-        SHAPE_SCRIPT(ch)
-            ->editflag
-            = 49;
-        send_to_char("OK. You created a new script. Do '/save' to assign a number to your script\n\r", ch);
-        shape_center_script(ch, "");
         break;
 
     case SHAPE_LOAD:

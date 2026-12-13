@@ -89,8 +89,6 @@ int has_debug_flag(const char_data* ch);
 void debug_flag_msg(const char* buf, const char_data* ch);
 // Printf-formatted wrapper around mudlog().
 void vmudlog(char type, const char* format, ...);
-// Logs a brief immortal mudlog entry when ch enters a death-trap room.
-void log_death_trap(const struct char_data* ch);
 // Returns a random integer in [from, to] (swapping bounds if from > to).
 int number(int from, int to);
 // Rolls number dice of size sides (returns 0 if size < 1).
@@ -154,9 +152,6 @@ void free_function(void* pnt);
 /* `text`, which CREATE allocated, as a value; frees it as RELEASE does. Null gives an empty string. */
 std::string take_allocated_string(char* text);
 
-// Declared only: no definition or callers in src/.
-int get_total_fame(char_data* ch);
-
 // Returns ch's confusion penalty from SPELL_CONFUSE, or 0 if unaffected.
 int get_confuse_modifier(const char_data* ch);
 // Maps attack_type (weapon type, archery, or skill index) to its RESIST_* element.
@@ -201,8 +196,6 @@ void forget_freed_exposed_target(const char_data* target);
 
 // Returns 1 if host->player.name contains substring keyword, 0 otherwise.
 int has_alias(const char_data* host, const char* keyword);
-// Returns 1 if host->specials.store_prog_number equals num, 0 otherwise.
-int has_program(const char_data* host, int num);
 
 /* Mob aggression and helping as the mob turn applies them (mobact.cpp),
  * shared with the mob programs that run their own turn. */
@@ -812,8 +805,6 @@ namespace string_func {
 bool equals(const char* a, const char* b);
 // Returns true if a is null or empty.
 bool is_null_or_empty(const char* a);
-// Returns true if substring b appears in a (assumes both are non-null).
-bool contains(const char* a, const char* b);
 }
 
 #endif /* UTILS_H */

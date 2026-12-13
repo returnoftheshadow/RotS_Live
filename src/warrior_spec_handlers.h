@@ -21,8 +21,6 @@ public:
 
     // Returns the wild-swing damage multiplier (1.0f when inactive).
     float get_wild_swing_damage_multiplier() const;
-    // Returns true if the character currently qualifies for bonus attack speed.
-    bool has_bonus_attack_speed() const;
     // Returns the wild-fighting attack speed multiplier (1.0f when inactive).
     float get_attack_speed_multiplier() const;
 

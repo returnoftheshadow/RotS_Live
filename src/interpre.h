@@ -124,8 +124,6 @@ bool parse_name(std::string_view argument, char* name);
 
 // Assigns the special procedure for mob's prototype if not yet bound.
 void virt_assignmob(const struct char_data*);
-// Assigns the special procedure for obj's prototype if not yet bound.
-void virt_assignobj(const struct obj_data* obj);
 // Grants a one-time unlock allowing account_data to select another character despite a
 // restricting active linked session. Returns false and sets *error_message (if non-null) on
 // refusal.
@@ -134,9 +132,6 @@ bool grant_account_character_selection_unlock(
 // Production seam for tests: drops every pending selection unlock. The game never calls it;
 // tests call it so an unlock one test grants is not still pending in the next.
 void clear_account_character_selection_unlocks_for_testing();
-// Returns true if account_data has an online/linkless linked session blocking selection of a
-// different character.
-bool account_has_restricting_active_linked_session(const account::AccountData& account_data);
 
 // command_info::mask bits
 inline constexpr int CMD_MASK_MOVE_PENALTY = 0x01;    // Command incurs a random move penalty.
@@ -175,19 +170,6 @@ struct command_info {
                 target_mask[index] |= value;
             }
         }
-    }
-
-    // Unused; checks value against target_mask for only the lowest set bit of mask_in.
-    bool valid_target(int mask_in, int value)
-    {
-        for (int index = 0; index < 32; index++) {
-            int bit_position_as_int = 1 << index;
-            if (bit_position_as_int & mask_in) {
-                return (target_mask[index] & value) != 0;
-            }
-        }
-
-        return false;
     }
 };
 

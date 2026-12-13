@@ -100,15 +100,12 @@ set(ROTS_SERVER_SOURCES
     class_menu.cpp
     clerics.cpp
     color.cpp
-    combat_manager.cpp
     comm.cpp
     config.cpp
     consts.cpp
     crashsave_schedule.cpp
     damage_meters.cpp
     db.cpp
-    delayed_command_interpreter.cpp
-    environment_utils.cpp
     fight.cpp
     freed_watch.cpp
     game_heartbeat.cpp
@@ -173,7 +170,6 @@ set(ROTS_SERVER_SOURCES
     spell_pa.cpp
     standard_classes.cpp
     utility.cpp
-    wait_functions.cpp
     weapon_master_handler.cpp
     weather.cpp
     wild_fighting_handler.cpp

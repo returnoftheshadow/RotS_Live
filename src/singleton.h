@@ -3,52 +3,6 @@
 struct weather_data;
 struct room_data;
 
-// CRTP base class managing a single function-local static instance of T.
-template <class T>
-class singleton {
-public:
-    // Constructs the function-local static T instance on first call and stores its address.
-    static void create()
-    {
-        static T theInstance;
-        m_pInstance = &theInstance;
-    }
-
-    // Returns a reference to the singleton instance created by create().
-    // Bug: never instantiated; this body would not compile if it were (returns T* as T&, calls
-    // non-static hooks from a static function).
-    static T& instance()
-    {
-        if (!m_pInstance) {
-            if (m_bDestroyed) {
-                on_instance_destroyed();
-            } else {
-                on_instance_not_created();
-            }
-        }
-        return m_pInstance;
-    }
-
-protected:
-    // Virtual destructor for derived singletons (does not reset m_pInstance or m_bDestroyed).
-    virtual ~singleton() { }
-
-    // Hook intended to run when instance() is called after destruction (no-op by default).
-    virtual void on_instance_destroyed() {};
-    // Hook intended to run when instance() is called before create() (no-op by default).
-    virtual void on_instance_not_created() {};
-
-private:
-    // Non-copyable; left undefined so accidental copies fail to link.
-    singleton<T>(const singleton<T>& other);
-    singleton<T>& operator=(const singleton<T>&);
-
-    // Pointer to the live singleton instance, or nullptr before create().
-    static T* m_pInstance;
-    // Flag intended to track destruction (checked in instance(), never updated by ~singleton()).
-    static bool m_bDestroyed;
-};
-
 // CRTP singleton base for subsystems holding non-owning pointers to global weather and world.
 template <class T>
 class world_singleton {

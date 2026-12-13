@@ -78,7 +78,6 @@ extern int restrict;
 extern int mini_mud;
 extern int new_mud;
 extern int no_rent_check;
-extern FILE* player_fl;
 extern char* DFLT_DIR;
 extern int mortal_start_room[];
 extern struct room_data world; /* In db.c */
@@ -87,7 +86,6 @@ extern struct index_data* mob_index;
 extern int top_of_world; /* In db.c */
 extern struct time_info_data time_info; /* In db.c */
 extern struct char_data* waiting_list; /* in db.cpp */
-extern struct char_data* fast_update_list; /* in db.cpp */
 extern char help[];
 extern unsigned long stat_ticks_passed;
 extern unsigned long stat_mortals_counter;
@@ -470,7 +468,6 @@ unsigned int draw_clock_seed()
 void boot_db(void);
 void string_add(struct descriptor_data* d, char* str);
 void show_string(struct descriptor_data* d, char* input);
-void check_reboot(void);
 int isbanned(char* hostname);
 void* virt_program_number(int number);
 void* virt_obj_program_number(int number);
@@ -1639,40 +1636,6 @@ void write_to_q(char* txt, struct txt_q* queue)
     }
 }
 
-// Appends txt (up to 255 chars) to queue, garbling each character with probability
-// (100 - freq)%.
-// Bug: terminates txt instead of pnew->text, so a reused pool block keeps the tail of its
-// previous text. Unused.
-void write_to_q_lang(char* txt, struct txt_q* queue, int freq)
-{
-    struct txt_block* pnew;
-    int i, len;
-
-    pnew = get_from_txt_block_pool();
-
-    len = strlen(txt);
-    if (len > 255)
-        len = 255;
-    //   strcpy(pnew->text, txt);
-    for (i = 0; i < len; i++) {
-        if (number(1, 100) > freq)
-            pnew->text[i] = number(60, 90);
-        else
-            pnew->text[i] = txt[i];
-    }
-    txt[i] = 0;
-
-    /* Q empty? */
-    if (!queue->head) {
-        pnew->next = NULL;
-        queue->head = queue->tail = pnew;
-    } else {
-        queue->tail->next = pnew;
-        queue->tail = pnew;
-        pnew->next = NULL;
-    }
-}
-
 // Returns any large_outbuf to bufpool and drains d->input before closing a connection.
 void flush_queues(struct descriptor_data* d)
 {
@@ -2535,17 +2498,6 @@ void send_to_sector(const char* messg, int sector_type)
             if (!i->connected && (i->character->in_room != NOWHERE))
                 if ((world[i->character->in_room].sector_type == sector_type) && (i->character->specials.position > POSITION_SLEEPING) && (!PLR_FLAGGED(i->character, PLR_WRITING)) && OUTSIDE(i->character))
                     SEND_TO_Q(messg, i);
-}
-
-void send_to_except(const char* messg, const struct char_data* ch)
-{
-    struct descriptor_data* i;
-
-    if (messg)
-        for (i = descriptor_list; i; i = i->next)
-            // Bug: dereferences ch without checking for null.
-            if (ch->desc != i && !i->connected)
-                SEND_TO_Q(messg, i);
 }
 
 void send_to_room(const char* messg, int room)

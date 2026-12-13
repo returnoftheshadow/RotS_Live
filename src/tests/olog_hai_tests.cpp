@@ -12,7 +12,6 @@ bool is_skill_valid(const char_data* ch, const int& skill_id);
 char_data* is_target_valid(char_data* attacker, const waiting_type* target);
 char_data* is_smash_target_valid(char_data* attacker, const waiting_type* target);
 bool is_target_in_room(const char_data* attacker, const char_data* victim);
-char_data* get_random_target(const char_data* ch, char_data* original_victim);
 int get_base_skill_damage(char_data& olog_hai, int prob);
 int calculate_overrun_damage(char_data& attacker, int prob);
 int calculate_smash_damage(char_data& attacker, int prob);
@@ -154,23 +153,6 @@ TEST(OlogHaiHelpers, DetectsWhetherTargetRemainsInSameRoom) {
 
     context.original_victim.in_room = 8;
     EXPECT_FALSE(olog_hai::is_target_in_room(&context.attacker, &context.original_victim));
-}
-
-TEST_F(OlogHaiProcTest, ReturnsOriginalVictimWhenNoAlternateTargetsExist) {
-    OlogHaiTestContext context;
-    context.attacker.next_in_room = &context.original_victim;
-    context.original_victim.next_in_room = nullptr;
-
-    EXPECT_EQ(olog_hai::get_random_target(&context.attacker, &context.original_victim), &context.original_victim)
-        << "Expected random target selection to fall back to the original victim when no one else is present.";
-}
-
-TEST_F(OlogHaiProcTest, ChoosesAlternateTargetWhenRandomSelectionFindsOne) {
-    OlogHaiTestContext context;
-    push_test_random_value(0.0);
-
-    EXPECT_EQ(olog_hai::get_random_target(&context.attacker, &context.original_victim), &context.extra_target)
-        << "Expected random target selection to choose another room occupant when one is available.";
 }
 
 TEST_F(OlogHaiProcTest, ComputesProbSkillFromStatsAndRandomRoll) {

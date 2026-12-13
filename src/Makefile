@@ -44,14 +44,12 @@ SOURCES := \
     class_menu.cpp \
     clerics.cpp \
     color.cpp \
-    combat_manager.cpp \
     comm.cpp \
     config.cpp \
     consts.cpp \
     crashsave_schedule.cpp \
     damage_meters.cpp \
     db.cpp \
-    delayed_command_interpreter.cpp \
     fight.cpp \
     freed_watch.cpp \
     game_heartbeat.cpp \
@@ -59,7 +57,6 @@ SOURCES := \
     graph.cpp \
     handler.cpp \
     interpre.cpp \
-    environment_utils.cpp \
     account_management.cpp \
     account_cache.cpp \
     account_ppc.cpp \
@@ -130,7 +127,6 @@ SOURCES := \
     spell_pa.cpp \
     standard_classes.cpp \
     utility.cpp \
-    wait_functions.cpp \
     weapon_master_handler.cpp \
     wild_fighting_handler.cpp \
     weather.cpp \

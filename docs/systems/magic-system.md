@@ -9,8 +9,7 @@ spell table `consts.cpp:489-572`; spell ids `spells.h:118-155`; Battle-Mage hand
 **Status:** ✅ mage offensive + utility spells, scaling, saves, resistance, penetration; **mana
 regen** (§12). Cleric/mystic powers live in [cleric-mystic-system.md](cleric-mystic-system.md).
 
-> **Live path note.** Unlike melee (where `combat_manager.cpp` is dead — see AGENTS.md), the mage
-> code in `mage.cpp`/`spell_pa.cpp` *is* the live path. Spell damage is finalized by the **same
+> **Live path note.** The mage code in `mage.cpp`/`spell_pa.cpp` is the live path. Spell damage is finalized by the **same
 > live `damage()`** used by melee (combat-loop §3), so the "no armor on spells" and
 > resistance/cap rules below are the real ones.
 

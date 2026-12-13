@@ -101,15 +101,6 @@ inline void to_lower_in_place(std::string& in_out_text)
     }
 }
 
-// Puts every ASCII small letter of the null-terminated in_out_text in upper case. in_out_text
-// must not be null.
-inline void to_upper_in_place(char* in_out_text)
-{
-    for (; *in_out_text != '\0'; ++in_out_text) {
-        *in_out_text = to_upper(*in_out_text);
-    }
-}
-
 // Puts every ASCII small letter of in_out_text in upper case.
 inline void to_upper_in_place(std::string& in_out_text)
 {

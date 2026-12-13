@@ -8,11 +8,6 @@ namespace account {
 // Writes stored_character to account_name's character file atomically. Returns false and
 // populates error_message (if non-null) if validation or writing fails.
 bool write_account_character_file(const std::string& root_directory, const std::string& account_name, const char_file_u& stored_character, std::string* error_message = nullptr);
-
-// Writes stored_character to character_name's owning account. Returns true without writing when
-// character_name is not linked to any account.
-bool write_linked_character_file(const std::string& root_directory, const std::string& character_name, const char_file_u& stored_character, std::string* error_message = nullptr);
-
 // Reads character_name's character data under account_name into *stored_character.
 // Returns false if stored_character is null or the record cannot be read.
 bool read_account_character_file(const std::string& root_directory, const std::string& account_name, const std::string& character_name, char_file_u* stored_character, std::string* error_message = nullptr);
@@ -66,10 +61,6 @@ bool write_account_exploit_file(const std::string& root_directory, const std::st
 
 // Writes an empty default exploit history for character_name under account_name.
 bool write_default_account_exploit_file(const std::string& root_directory, const std::string& account_name, const std::string& character_name, std::string* error_message = nullptr);
-
-// Writes records to character_name's owning account. Returns true without writing when unlinked.
-bool write_linked_character_exploit_file(const std::string& root_directory, const std::string& character_name, const std::vector<exploit_record>& records, std::string* error_message = nullptr);
-
 // Reads character_name's exploit records under account_name into *records. Returns false if
 // records is null or reading fails.
 bool read_account_exploit_file(const std::string& root_directory, const std::string& account_name, const std::string& character_name, std::vector<exploit_record>* records, std::string* error_message = nullptr);

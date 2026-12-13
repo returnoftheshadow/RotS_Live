@@ -67,11 +67,4 @@ void update_pos(struct char_data* victim);
 // Removes fame-war PK stat bonuses from ch and recalculates abilities.
 void remove_fame_war_bonuses(struct char_data* ch, const struct affected_type* pkaff);
 
-// Legacy level-based title table entry.
-struct title_type {
-    char* title_m; // Male title string.
-    char* title_f; // Female title string.
-    int exp; // Experience threshold for this title.
-};
-
 #endif /* LIMITS_H */

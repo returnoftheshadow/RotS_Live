@@ -668,24 +668,6 @@ namespace {
         return "color_" + std::to_string(index);
     }
 
-    int talk_index_for_key(const std::string& key)
-    {
-        for (int index = 0; index < MAX_TOUNGE; ++index) {
-            if (talk_key_for_index(index) == key)
-                return index;
-        }
-        return -1;
-    }
-
-    int skill_index_for_key(const std::string& key)
-    {
-        for (int index = 0; index < MAX_SKILLS; ++index) {
-            if (skill_key_for_index(index) == key)
-                return index;
-        }
-        return -1;
-    }
-
     int color_index_for_key(const std::string& key)
     {
         for (int index = 0; index < MAX_COLOR_FIELDS; ++index) {
@@ -701,8 +683,7 @@ namespace {
 
     int skill_index_for_key_memoized(const std::string& key)
     {
-        // Lazy slug->index map for skills; built once, INSERT-IF-ABSENT so the LOWEST index wins on a
-        // slug collision -- exactly matching skill_index_for_key's first-match linear scan.
+        // Keep the lowest skill index when multiple skills share a slug.
         static const std::unordered_map<std::string, int> index_by_key = [] {
             std::unordered_map<std::string, int> table;
             table.reserve(MAX_SKILLS * 2);
@@ -716,7 +697,7 @@ namespace {
 
     int talk_index_for_key_memoized(const std::string& key)
     {
-        // Lazy slug->index map for talks; INSERT-IF-ABSENT (lowest index wins) like talk_index_for_key.
+        // Keep the lowest talk index when multiple talks share a slug.
         static const std::unordered_map<std::string, int> index_by_key = [] {
             std::unordered_map<std::string, int> table;
             for (int index = 0; index < MAX_TOUNGE; ++index)

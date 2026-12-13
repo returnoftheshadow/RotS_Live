@@ -55,8 +55,6 @@ void send_to_char(const char* message, int character_id);
 const char* get_char_name(int character_id);
 // Returns the online playing character with character_id, or nullptr if not online.
 struct char_data* get_character(int character_id);
-// Sends messg to every playing connection except ch (ch must be non-null).
-void send_to_except(const char* messg, const struct char_data* ch);
 // Sends messg to every connected character in the given room (room must be a valid index).
 void send_to_room(const char* messg, int room);
 // Same as send_to_room, skipping ch.
@@ -67,8 +65,6 @@ void send_to_room_except_two(const char* messg, int room, const struct char_data
 void send_to_outdoor(const char* messg, int mode);
 // Sends messg to awake, non-writing outdoor playing characters in sector_type.
 void send_to_sector(const char* messg, int sector_type);
-// Legacy declaration with no definition in the current codebase.
-void perform_to_all(char* messg, struct char_data* ch);
 // Closes d's connection. Saves playing characters as link-dead and frees non-playing ones.
 // Unlinks and frees d unless left link-dead with drop_all false; callers must clear any
 // remaining character->desc pointer when d is freed under a link-dead character.
@@ -196,12 +192,7 @@ char* trim_prompt_blanks(char* prompt);
 #define USING_SMALL(d) ((d)->output == (d)->small_outbuf)
 #define USING_LARGE(d) (!USING_SMALL(d))
 
-// Special-procedure pointer type and lookup tables (implemented in spec_ass.cpp).
-typedef int (*special_func_ptr)(char_data* host, char_data* character, int cmd, char* argument, int call_flag, waiting_type* wait_list);
 // Maps a mob special-program number to its procedure as void*, or 0 if unknown.
 void* virt_program_number(int number);
-
-// Typed equivalent of virt_program_number; returns 0 if number is unknown.
-special_func_ptr get_special_function(int number);
 
 #endif /* COMM_H */

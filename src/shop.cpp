@@ -487,28 +487,6 @@ void shopping_list(const char* arg, struct char_data* ch,
     return;
 }
 
-// Tells ch a warning message based on shop_nr's temper2 (currently unused by shop_keeper).
-void shopping_kill(const char* arg, const struct char_data* ch,
-    struct char_data* keeper, int shop_nr)
-{
-    char buf[100];
-
-    switch (shop_index[shop_nr].temper2) {
-    case 0:
-        sprintf(buf, "%s Don't ever try that again!", GET_NAME(ch));
-        do_tell(keeper, buf, 0, 19, 0);
-        return;
-
-    case 1:
-        sprintf(buf, "%s Scram - midget!", GET_NAME(ch));
-        do_tell(keeper, buf, 0, 19, 0);
-        return;
-
-    default:
-        return;
-    }
-}
-
 // int	shop_keeper(struct char_data *ch, int cmd, char *arg)
 // Shopkeeper mobile special procedure handling buy/sell/value/list commands, opening/closing
 // hours, periodic gold regeneration, and death/damage reactions.

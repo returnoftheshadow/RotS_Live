@@ -8,7 +8,12 @@ engineering documentation.
 > clarity pass (commit `80b7f569`). These notes preserve historical intent and context and are
 > **not** authoritative specifications for current server behavior (see `docs/` for current specs).
 
-In `src/`, archived sites carry a single-line pointer such as:
+The archive retains six excerpts whose source was removed in #643 and #644.
+These cover `combat_manager`, `wait_functions`, `fread_line`, and the two object-level
+and weight helpers in `object_utils.cpp`. Use the source revision in each entry to
+read the original code.
+
+Surviving sites in `src/` carry a single-line pointer such as:
 
 ```cpp
 // History: history/fight.md#damage-shield-spell-designs
