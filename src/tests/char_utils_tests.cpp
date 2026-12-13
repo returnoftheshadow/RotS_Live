@@ -80,6 +80,23 @@ TEST(CharUtils, IgnoresCombatModeUpdatesForNpcCharacters) {
         << "Expected NPCs to report no player casting state.";
 }
 
+TEST(CharUtils, ReadsValidConditionsAndReturnsZeroOutsideTheArray) {
+    CharUtilsTestContext context;
+    auto& specials = context.character.specials2;
+    // Nonzero neighbors keep an unchecked read from looking like the expected zero.
+    specials.perception = 55;
+    specials.mini_level = 73;
+    specials.conditions[DRUNK] = 3;
+    specials.conditions[FULL] = 42;
+    specials.conditions[THIRST] = 17;
+
+    EXPECT_EQ(utils::get_condition(context.character, DRUNK), 3);
+    EXPECT_EQ(utils::get_condition(context.character, FULL), 42);
+    EXPECT_EQ(utils::get_condition(context.character, THIRST), 17);
+    EXPECT_EQ(utils::get_condition(context.character, -1), 0);
+    EXPECT_EQ(utils::get_condition(context.character, 3), 0);
+}
+
 TEST(CharUtils, ReturnsPlayerNameForPlayersAndShortDescriptionForNpcs) {
     CharUtilsTestContext player_context;
     CharUtilsTestContext npc_context;

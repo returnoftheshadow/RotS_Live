@@ -18,6 +18,7 @@
 #include <cstring>
 #include <ctime>
 #include <dirent.h>
+#include <filesystem>
 #include <limits.h>
 #include <regex>
 #include <sys/stat.h>
@@ -2941,6 +2942,29 @@ TEST_F(AccountManagement, MigrationWritesAccountNativeObjectFileWhenLegacyObject
     ASSERT_TRUE(account::write_account_object_file(temp_directory.path(), "alpha-admin", "aragorn", loaded_bytes, &error_message)) << error_message;
     ASSERT_TRUE(account::read_account_object_file(temp_directory.path(), "alpha-admin", "aragorn", &loaded_bytes, &error_message, &schema_version)) << error_message;
     EXPECT_EQ(schema_version, objects_json::OBJECTS_SCHEMA_VERSION);
+}
+
+TEST_F(AccountManagement, ClearsRuntimeSupportFilesForAccountBackedPlayWithoutRewritingPlayerFile)
+{
+    TemporaryDirectory temp_directory;
+    const std::string& root = temp_directory.path();
+    ASSERT_FALSE(root.empty());
+    const std::string player_path = account::legacy_player_file_path(root, "aragorn");
+    const std::string object_path = account::legacy_object_file_path(root, "aragorn");
+    const std::string exploits_path = account::legacy_exploits_file_path(root, "aragorn");
+    for (const std::string& path : { player_path, object_path, exploits_path }) {
+        std::filesystem::create_directories(std::filesystem::path(path).parent_path());
+    }
+    write_text_file(player_path, "player-stays-put");
+    write_text_file(object_path, "stale-object-data");
+    write_text_file(exploits_path, "stale-exploit-data");
+
+    std::string error_message;
+    ASSERT_TRUE(account::clear_account_character_runtime_support_files(root, "aragorn", &error_message))
+        << error_message;
+    EXPECT_EQ(read_file_contents(player_path), "player-stays-put");
+    EXPECT_FALSE(std::filesystem::exists(object_path));
+    EXPECT_FALSE(std::filesystem::exists(exploits_path));
 }
 
 TEST_F(AccountManagement, MigrationAcceptsLegacyObjectFileWithoutFollowerSection)
