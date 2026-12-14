@@ -2416,6 +2416,19 @@ class WorldBackupCheckCommandTest(WorldBackupCommandTestCase):
         self.assertIn("cannot create", self.sh(deploy.world_backup_check_command(LIVE)).stdout,
                       "backups/ must already exist on the port")
 
+    def test_folders_du_cannot_read_only_warn(self) -> None:
+        # On the server lib/accounts/* is root's, mode 2770, so the ssh user's du exits 1 with a total.
+        locked = self.root / "lib" / "accounts" / "A-E"
+        locked.chmod(0)
+        self.addCleanup(locked.chmod, 0o755)
+        if os.access(locked, os.R_OK):
+            self.skipTest("running as root: nothing is unreadable")
+
+        result = self.sh(deploy.world_backup_check_command(LIVE))
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("warning: du could not read some data folders", result.stdout)
+
     def test_free_space_exactly_equal_to_the_data_is_not_enough(self) -> None:
         data = [str(self.root / "lib" / sub) for sub in deploy.WORLD_DIRS]
         need = subprocess.run(["du", "-sck", *data], capture_output=True, text=True).stdout.split()[-2]
@@ -2538,6 +2551,18 @@ class WorldBackupRemoteCommandTest(WorldBackupCommandTestCase):
         self.assertEqual(result.returncode, deploy.WORLD_BACKUP_NOT_STOPPED)
         self.assertEqual(self.calls(), [])
         self.assertEqual(os.listdir(outside), [], "nothing may be written through the swapped folder")
+
+    def test_a_backups_folder_swapped_for_a_symlink_gets_nothing_made_in_it(self) -> None:
+        outside = self.root.parent / "elsewhere"
+        outside.mkdir()
+        (self.root / "backups").rmdir()
+        (self.root / "backups").symlink_to(outside)
+
+        result = self.run_backup()
+
+        self.assertEqual(result.returncode, deploy.WORLD_BACKUP_NOT_STOPPED)
+        self.assertEqual(os.listdir(outside), [], "not even an empty folder may be made outside the port")
+        self.assertEqual(self.calls(), [])
 
     def test_a_planted_symlink_at_the_partial_name_is_refused(self) -> None:
         self.deploy_dir.mkdir(mode=0o700)

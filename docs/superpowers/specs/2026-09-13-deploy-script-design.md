@@ -269,18 +269,20 @@ remote command string is built with `shlex.quote`.
    - Step 3 also checks that `lib/accounts`, `players`, `plrobjs`, `exploits` and `world` are real
      folders (tar would store a symlink, not the data), that `backups/` and `backups/deploy/` are
      not symlinks or files, that `backups/deploy/` (if present) is the deploy user's and writable,
-     and that the free space covers those folders uncompressed (a `du` error fails the check).
+     and that the free space covers those folders uncompressed. The deploy user cannot read every
+     folder (`lib/accounts/*` is root's, 2770), so `du` exiting 1 with a total only warns that the
+     size may be low; on 2026-12-14 the data was about 255 MB on live with 19 GB free.
      `backups/` must already exist. Then it lists `backups/deploy/` and
      picks the name `rots_world_YY_MM_DD.tar.gz` (or `_2`, `_3`, … when that name or its `.partial`
      is taken). Nothing is stopped or uploaded if a check fails.
-   - Step 9 is one remote script over `ssh -t`. As the deploy user it makes `backups/deploy/`,
-     enters it, and checks that it is the real folder (`pwd -P`) and its own (`-O`), then sets it
+   - Step 9 is one remote script over `ssh -t`. As the deploy user it enters the port dir, then
+     `backups/` (checked to be the real one), makes `deploy/` there, enters it, and checks that it is the real folder (`pwd -P`) and its own (`-O`), then sets it
      to mode 700 with no setgid bit. From then on it uses only relative names. The port dir and
      `backups/` are group-writable and not sticky, so a group member could rename
      `backups/deploy` during the build. A full path could then lead root anywhere, but the
      current folder cannot be moved. It refuses if the name or its `.partial` exists (symlinks
      included), checks the free space again, and runs `sudo -v`, the one password prompt. Ctrl-C
-     or a hangup there exits 20 with nothing stopped or written. Only then does it make the empty
+     or a hangup there exits 20 with nothing stopped and no file written. Only then does it make the empty
      `.partial` under `umask 077` and `set -C`. Next, `sudo sh -c` runs as root, in the same
      folder. From the password on, both shells ignore `HUP INT TERM PIPE TSTP TTIN TTOU`, so a
      lost connection (a closed pipe when ssh got no pty), Ctrl-C or Ctrl-Z cannot leave the game
@@ -311,7 +313,8 @@ remote command string is built with `shlex.quote`.
      tar, then check the archive and `systemctl is-active`) before the first live use. If sudo dies,
      run the root part through `setsid -f` or `systemd-run`.
      Also check that logind on the server does not kill a session's processes when it ends
-     (`KillUserProcesses`, in `loginctl show-session` or `logind.conf`).
+     (`KillUserProcesses`, in `loginctl show-session` or `logind.conf`). Checked 2026-12-14: the game
+     host leaves it at the default (`no`).
    - Root's `tar -C <port>/lib` still goes through folders group members can rename, so a hostile
      member could get a wrong or empty archive (never a leak: tar stores symlinks as links, and the
      file is the deploy user's, mode 600). When restoring, list the archive first and extract as

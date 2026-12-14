@@ -771,12 +771,15 @@ def world_backup_path(env: Env, name: str) -> str:
 def _world_free_space_check(env: Env) -> str:
     """Shell that fails, saying so, unless the free space covers the data folders uncompressed.
 
-    A du error (an unreadable folder) fails too, because its total would be too low.
+    The ssh user cannot read every folder (lib/accounts/* is root's, mode 2770), so du's exit 1 with a
+    total only warns that the size may be low; tar runs as root and compresses, so the margin is wide.
     """
     base = port_dir(env)
     data = " ".join(q(f"{base}/lib/{sub}") for sub in WORLD_DIRS)
     return (
-        f"sizes=$(du -sck {data}) || {{ echo 'world backup: du could not measure the data folders'; exit 1; }}; "
+        f"sizes=$(du -sck {data} 2>/dev/null); s=$?; "
+        '[ "$s" -le 1 ] && [ -n "$sizes" ] || { echo "world backup: du could not measure the data folders"; exit 1; }; '
+        '[ "$s" = 0 ] || echo "world backup: warning: du could not read some data folders, so their size may be low"; '
         """need=$(printf '%s\\n' "$sizes" | awk 'END {print $1}'); """
         f"avail=$(df -Pk {q(base)} | awk 'NR == 2 {{print $4}}'); "
         '[ "$avail" -gt "$need" ] 2>/dev/null || '
@@ -784,16 +787,19 @@ def _world_free_space_check(env: Env) -> str:
     )
 
 
-def _world_backup_cd(env: Env) -> str:
-    """Shell that enters the backup folder and fails unless it is the real one and private to the ssh user.
+def _world_backup_cd(env: Env, create: bool = False) -> str:
+    """Shell that enters the backup folder and fails unless it is the real one and owned by the ssh user.
 
-    Group members can rename folders in the port dir, so everything after this uses the current
+    Group members can rename folders in the port dir, so it goes one checked folder at a time (making
+    deploy/ inside the checked backups/ when create is set), and everything after it uses the current
     folder and relative names, never the full path again.
     """
-    base = port_dir(env)
+    parent, _, leaf = WORLD_BACKUP_DIR.rpartition("/")
+    make = f"{{ [ -L {leaf} ] || mkdir {leaf} 2>/dev/null || [ -d {leaf} ]; }} && " if create else ""
     return (
-        f"real=$(cd {q(base)} && pwd -P)/{WORLD_BACKUP_DIR} && cd {q(f'{base}/{WORLD_BACKUP_DIR}')} && "
-        '[ "$(pwd -P)" = "$real" ] && [ -O . ]'
+        f"cd {q(port_dir(env))} && real=$(pwd -P) && cd {parent} && "
+        f'[ "$(pwd -P)" = "$real/{parent}" ] && {make}cd {leaf} && '
+        f'[ "$(pwd -P)" = "$real/{WORLD_BACKUP_DIR}" ] && [ -O . ]'
     )
 
 
@@ -875,8 +881,7 @@ def world_backup_command(env: Env, name: str, settle_seconds: int = WORLD_START_
         say(f"World backup: {path}"),
     ])
     return "; ".join([
-        f"mkdir -p {q(port_dir(env) + '/' + WORLD_BACKUP_DIR)}",
-        f"{_world_backup_cd(env)} && chmod 700 . && chmod g-s . || "
+        f"{_world_backup_cd(env, create=True)} && chmod 700 . && chmod g-s . || "
         f"{{ echo {q('world backup: the backup folder is not a private folder of the ssh user')}; exit {not_stopped}; }}",
         f"[ ! -e {final} ] && [ ! -L {final} ] && [ ! -e {part} ] && [ ! -L {part} ] || "
         f"{{ echo {q(f'world backup: {name} or its .partial already exists')}; exit {not_stopped}; }}",
@@ -894,7 +899,7 @@ def world_backup_prune_command(env: Env, names: Sequence[str]) -> str:
     """Removes the given world backups from the backup folder, and nothing else."""
     for name in names:
         _check_world_backup_name(name)
-    return (f"{_world_backup_cd(env)} || {{ echo {q('world backup: the backup folder is not the real, private one')}; "
+    return (f"{_world_backup_cd(env)} || {{ echo {q('world backup: the backup folder is not the real one owned by the ssh user')}; "
             "exit 1; }; rm -f -- " + " ".join(q(f"./{name}") for name in names))
 
 
@@ -1124,8 +1129,9 @@ def dry_run_plan(env: Env, server: Server, repo: Path, help_names: Sequence[str]
     if world_backup:
         lines += [f"== 9. {WORLD_BACKUP_STEP_TITLE}", ssh(world_backup_command(env, world_backup), tty=True),
                   f"== 10. {STEP_TITLES[10]}", ssh(world_backup_list_command(env)),
-                  f"  then, over ssh: cd {q(port_dir(env) + '/' + WORLD_BACKUP_DIR)} && rm -f -- <each backup dated "
-                  f"before the {WORLD_BACKUP_KEEP_DAYS} newest backup dates>",
+                  f"  then, over ssh: enter {port_dir(env)}/{WORLD_BACKUP_DIR} (checked to be the real folder and the "
+                  f"ssh user's, as in step 9) and rm -f -- ./<each backup dated before the {WORLD_BACKUP_KEEP_DAYS} "
+                  "newest backup dates>",
                   f"  keeps the {WORLD_BACKUP_KEEP_DAYS} newest backup days whole, however many backups each has; "
                   "touches no other file"]
     else:
