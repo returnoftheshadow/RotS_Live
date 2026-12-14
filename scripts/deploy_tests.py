@@ -2304,7 +2304,7 @@ class WorldBackupCommandTestCase(RemoteCommandTestCase):
             "sudo": '#!/bin/sh\nprintf "%s\\n" "sudo $1" >> "$LOG"\n[ -z "$FAIL_SUDO" ] || exit 1\n'
                     '[ "$1" != "-v" ] || { [ -z "$BLOCK_SUDO_V" ] || sleep 30; exit 0; }\n'
                     '[ -z "$BEFORE_ROOT" ] || sh -c "$BEFORE_ROOT"\n'
-                    'SUDO_UID=$(id -u) exec "$@"\n',
+                    'SUDO_UID=${FAKE_SUDO_UID:-$(id -u)} exec "$@"\n',
             "systemctl": '#!/bin/sh\necho "systemctl $*" >> "$LOG"\ncase "$1" in\n'
                          ' stop) [ -z "$FAIL_STOP" ] || exit 1\n'
                          '  [ -z "$SIGNAL_ON_STOP" ] || for sig in HUP INT TERM TSTP TTIN TTOU; do kill -$sig $PPID; done\n'
@@ -2314,6 +2314,7 @@ class WorldBackupCommandTestCase(RemoteCommandTestCase):
                          'esac\nexit 9\n',
             "tar": f'#!/bin/sh\n[ -z "$FAIL_TAR" ] || {{ echo "tar $*" >> "$LOG"; exit 2; }}\n'
                    f'[ -z "$TAR_EXIT_1" ] || [ "$1" != "-czf" ] || {{ {real_tar} "$@"; exit 1; }}\n'
+                   f'[ -z "$TAR_EXIT_2" ] || [ "$1" != "-czf" ] || {{ {real_tar} "$@"; exit 2; }}\n'
                    f'[ -z "$TAR_SIGNALS_GROUP" ] || [ "$1" != "-czf" ] || '
                    f'for sig in HUP INT TERM PIPE TSTP; do kill -$sig 0; done\n'
                    f'exec {real_tar} "$@"\n',
@@ -2603,10 +2604,16 @@ class WorldBackupRemoteCommandTest(WorldBackupCommandTestCase):
         process = subprocess.Popen(["sh", "-c", local], env=env, start_new_session=True,
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         deadline = time.time() + 10
-        while "sudo -v" not in self.log.read_text() and time.time() < deadline:
-            time.sleep(0.05)
-        os.killpg(process.pid, signal.SIGINT)
-        process.communicate(timeout=30)
+        try:
+            while "sudo -v" not in self.log.read_text() and time.time() < deadline:
+                time.sleep(0.05)
+            self.assertIn("sudo -v", self.log.read_text(), "the script never reached the password prompt")
+            os.killpg(process.pid, signal.SIGINT)
+            process.communicate(timeout=30)
+        finally:
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.communicate()
 
         self.assertEqual(process.returncode, deploy.WORLD_BACKUP_NOT_STOPPED)
         self.assertEqual(self.calls(), [])
@@ -2677,7 +2684,7 @@ class WorldBackupRemoteCommandTest(WorldBackupCommandTestCase):
         local = deploy.world_backup_command(LIVE, self.NAME, settle_seconds=0).replace(deploy.port_dir(LIVE),
                                                                                       str(self.root))
         env = {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "LOG": str(self.log)}
-        subprocess.run(["sh", "-c", f"( {local} ) | head -c 0"], env=env, start_new_session=True,
+        subprocess.run(["sh", "-c", f"( {local} ) | head -n 1 > /dev/null"], env=env, start_new_session=True,
                        capture_output=True, timeout=60)
         deadline = time.time() + 20
         while "systemctl is-active" not in self.log.read_text() and time.time() < deadline:
@@ -2685,6 +2692,53 @@ class WorldBackupRemoteCommandTest(WorldBackupCommandTestCase):
 
         self.assertIn("systemctl start rotslive", self.calls(), "SIGPIPE must not kill the script after the stop")
         self.assertTrue((self.deploy_dir / self.NAME).exists())
+
+    def test_tar_fatal_error_with_a_listable_archive_is_a_failure(self) -> None:
+        # tar's exit 2 (e.g. an unreadable file skipped) can still leave an archive that lists fine.
+        result = self.run_backup(TAR_EXIT_2="1")
+
+        self.assertEqual(result.returncode, deploy.WORLD_BACKUP_FAILED)
+        self.assertNotIn("systemctl start rotslive", self.calls())
+        self.assertEqual(os.listdir(self.deploy_dir), [])
+
+    def test_works_when_the_port_path_has_a_symlinked_component(self) -> None:
+        link = self.root.parent / "port-link"
+        link.symlink_to(self.root)
+        local = deploy.world_backup_command(LIVE, self.NAME, settle_seconds=0).replace(deploy.port_dir(LIVE),
+                                                                                      str(link))
+        env = {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "LOG": str(self.log)}
+        result = subprocess.run(["sh", "-c", local], env=env, capture_output=True, text=True, timeout=60)
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue((self.deploy_dir / self.NAME).exists())
+
+    def test_root_refuses_a_folder_owned_by_someone_other_than_the_sudo_user(self) -> None:
+        result = self.run_backup(FAKE_SUDO_UID="54321")
+
+        self.assertEqual(result.returncode, deploy.WORLD_BACKUP_NOT_STOPPED)
+        self.assertEqual(self.calls(), [])
+
+    def test_root_refuses_a_partial_swapped_for_a_symlink_to_an_empty_file(self) -> None:
+        bait = self.root.parent / "bait"
+        bait.write_text("")
+        result = self.run_backup(BEFORE_ROOT=f"rm ./*.partial && ln -s {bait} ./{self.NAME}.partial")
+
+        self.assertEqual(result.returncode, deploy.WORLD_BACKUP_NOT_STOPPED)
+        self.assertEqual(self.calls(), [])
+        self.assertEqual(bait.stat().st_size, 0, "root must not write through the symlink")
+
+    def test_root_refuses_a_partial_that_is_no_longer_empty(self) -> None:
+        result = self.run_backup(BEFORE_ROOT=f"echo x > ./{self.NAME}.partial")
+
+        self.assertEqual(result.returncode, deploy.WORLD_BACKUP_NOT_STOPPED)
+        self.assertEqual(self.calls(), [])
+
+    def test_root_refuses_when_the_final_name_appeared_meanwhile(self) -> None:
+        result = self.run_backup(BEFORE_ROOT=f"echo earlier > ./{self.NAME}")
+
+        self.assertEqual(result.returncode, deploy.WORLD_BACKUP_NOT_STOPPED)
+        self.assertEqual(self.calls(), [])
+        self.assertEqual((self.deploy_dir / self.NAME).read_text(), "earlier\n", "an earlier backup must survive")
 
     def test_refuses_a_name_the_prune_step_would_not_recognise(self) -> None:
         for name in ("rots_world_26_12_14.tar", "../x.tar.gz", "rots_world_26_12_14_1.tar.gz"):
