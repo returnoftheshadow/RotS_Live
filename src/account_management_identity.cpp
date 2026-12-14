@@ -775,8 +775,8 @@ bool start_password_reset(const std::string& root_directory, const std::string& 
 
     if (stored_account.password_reset_code_sent_at != 0
         && sent_at < stored_account.password_reset_code_sent_at + PASSWORD_RESET_RESEND_COOLDOWN_SECONDS) {
-        // Within resend cooldown the previous code remains valid; keep the synthetic
-        // *code_expires_at set above rather than leaking the stored expiry.
+        // Suppress resends and keep the synthetic expiry even if the attempt limit
+        // has already invalidated the previous code.
         set_error(error_message, "");
         return true;
     }
@@ -1011,8 +1011,7 @@ bool find_linked_character_owner_account_uncached(const std::string& root_direct
             return true;
         }
 
-        // Return the normalized account_name directly from the authoritative index instead of
-        // reading and parsing account.json on every character save.
+        // Trust the index so each character save can skip rereading account.json.
         *owner_account_name = indexed_owner_account_name;
         set_error(error_message, "");
         return true;

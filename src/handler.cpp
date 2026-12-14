@@ -517,8 +517,8 @@ void affect_naked(char_data* ch)
     GET_WILLPOWER(ch) = get_naked_willpower(ch);
     ch->specials.affected_by |= race_affect[GET_RACE(ch)];
 
-    // Reset masks to intrinsic defaults: 0 for PCs, prototype masks for NPCs (when mob_proto
-    // is loaded and ch->nr > -1).
+    // Removing a temporary resistance can also clear a mob's innate resistance to
+    // the same element. Restore the prototype masks before reapplying effects.
     if (!IS_NPC(ch)) {
         GET_RESISTANCES(ch) = 0;
         GET_VULNERABILITIES(ch) = 0;
