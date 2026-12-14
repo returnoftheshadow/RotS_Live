@@ -54,6 +54,54 @@ namespace {
         return character >= '0' && character <= '9';
     }
 
+    // Parses a base-10 signed 64-bit integer starting at input[io_position]. Advances io_position
+    // and writes *out_value only on success; leaves both unchanged on failure. Uses std::from_chars
+    // for portable, width-independent parsing across 32-bit and 64-bit builds.
+    bool parse_int64_token(const std::string& input, size_t& io_position, std::int64_t* out_value,
+        std::string* out_error_message)
+    {
+        if (out_value == nullptr) {
+            set_error(out_error_message, "Int64 output parameter must not be null.");
+            return false;
+        }
+
+        if (io_position >= input.size()) {
+            set_error(out_error_message, "Expected integer value.");
+            return false;
+        }
+
+        size_t position = io_position;
+        const size_t start = position;
+        if (input[position] == '-')
+            ++position;
+
+        if (position >= input.size() || !is_json_digit(input[position])) {
+            set_error(out_error_message, "Expected integer value.");
+            return false;
+        }
+
+        while (position < input.size() && is_json_digit(input[position]))
+            ++position;
+
+        const char* const first = input.data() + start;
+        const char* const last = input.data() + position;
+        std::int64_t parsed = 0;
+        const std::from_chars_result result = std::from_chars(first, last, parsed, 10);
+        if (result.ec == std::errc::result_out_of_range) {
+            set_error(out_error_message, "Integer value is out of range.");
+            return false;
+        }
+
+        if (result.ec != std::errc() || result.ptr != last) {
+            set_error(out_error_message, "Invalid integer value.");
+            return false;
+        }
+
+        io_position = position;
+        *out_value = parsed;
+        return true;
+    }
+
 } // namespace
 
 std::string escape_json_string(const std::string& value)
@@ -383,6 +431,11 @@ bool JsonReader::parse_long(long* value, std::string* error_message)
     return true;
 }
 
+bool JsonReader::parse_int64(std::int64_t* out_value, std::string* out_error_message)
+{
+    return parse_int64_token(m_input, m_position, out_value, out_error_message);
+}
+
 bool JsonReader::parse_string_array(std::vector<std::string>* values, std::string* error_message)
 {
     if (values == nullptr) {
@@ -452,8 +505,8 @@ bool JsonReader::skip_value(std::string* error_message)
     }
 
     if (current == '-' || std::isdigit(static_cast<unsigned char>(current))) {
-        long ignored = 0;
-        return parse_long(&ignored, error_message);
+        std::int64_t ignored = 0;
+        return parse_int64(&ignored, error_message);
     }
 
     set_error(error_message, "Unsupported JSON value.");
@@ -779,6 +832,11 @@ bool JsonReaderV2::parse_long(long* value, std::string* error_message)
     return true;
 }
 
+bool JsonReaderV2::parse_int64(std::int64_t* out_value, std::string* out_error_message)
+{
+    return parse_int64_token(m_input, m_position, out_value, out_error_message);
+}
+
 bool JsonReaderV2::parse_string_array(std::vector<std::string>* values, std::string* error_message)
 {
     if (values == nullptr) {
@@ -848,8 +906,8 @@ bool JsonReaderV2::skip_value(std::string* error_message)
     }
 
     if (current == '-' || is_json_digit(current)) {
-        long ignored = 0;
-        return parse_long(&ignored, error_message);
+        std::int64_t ignored = 0;
+        return parse_int64(&ignored, error_message);
     }
 
     set_error(error_message, "Unsupported JSON value.");

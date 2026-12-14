@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -25,7 +26,7 @@ boot_options_values g_running = boot_options_defaults();
 boot_options_values g_pending = boot_options_defaults();
 bool g_file_unreadable = false;
 
-bool in_range(int index, long value)
+bool in_range(int index, std::int64_t value)
 {
     return value >= BOOT_OPTION_DEFS[index].min && value <= BOOT_OPTION_DEFS[index].max;
 }
@@ -67,8 +68,8 @@ boot_options_values boot_options_parse(const std::string& json, std::vector<std:
                 found.push_back("BOOT OPTIONS: " + key + ": unknown setting - ignored");
                 return nested->skip_value(nested_error);
             }
-            long value = 0;
-            if (!nested->parse_long(&value, nested_error))
+            std::int64_t value = 0;
+            if (!nested->parse_int64(&value, nested_error))
                 return false;
             if (!in_range(index, value)) {
                 const boot_option_def& def = BOOT_OPTION_DEFS[index];
@@ -77,7 +78,7 @@ boot_options_values boot_options_parse(const std::string& json, std::vector<std:
                     + std::to_string(def.def) + " used");
                 return true;
             }
-            values.v[index] = (int)value;
+            values.v[index] = static_cast<int>(value);
             return true;
         },
         &error);

@@ -49,9 +49,10 @@ struct boot_options_values {
 // Returns a boot_options_values populated with each option's built-in default.
 boot_options_values boot_options_defaults();
 // Parses JSON option overrides onto built-in defaults.
-// Unknown keys are ignored and out-of-range values fall back to defaults, appending messages
-// to `warnings` (if non-null). Malformed JSON or non-integer values return all defaults with
-// a single unreadable-file warning.
+// Unknown keys are ignored and signed 64-bit integer values outside an option's bounds fall back
+// to defaults, appending messages to `warnings` (if non-null). Malformed JSON, non-integer values,
+// or integers outside signed 64-bit (`int64_t`) range return all defaults with a single
+// unreadable-file warning.
 boot_options_values boot_options_parse(const std::string& json, std::vector<std::string>* warnings);
 // Formats `values` as a pretty-printed JSON object containing all BOOT_OPTION_DEFS keys.
 std::string boot_options_serialize(const boot_options_values& values);
