@@ -768,11 +768,41 @@ def world_backup_path(env: Env, name: str) -> str:
     return f"{port_dir(env)}/{WORLD_BACKUP_DIR}/{_check_world_backup_name(name)}"
 
 
+def _world_free_space_check(env: Env) -> str:
+    """Shell that fails, saying so, unless the free space covers the data folders uncompressed.
+
+    A du error (an unreadable folder) fails too, because its total would be too low.
+    """
+    base = port_dir(env)
+    data = " ".join(q(f"{base}/lib/{sub}") for sub in WORLD_DIRS)
+    return (
+        f"sizes=$(du -sck {data}) || {{ echo 'world backup: du could not measure the data folders'; exit 1; }}; "
+        """need=$(printf '%s\\n' "$sizes" | awk 'END {print $1}'); """
+        f"avail=$(df -Pk {q(base)} | awk 'NR == 2 {{print $4}}'); "
+        '[ "$avail" -gt "$need" ] 2>/dev/null || '
+        '{ echo "world backup: not enough free space: the data is ${need} KB, ${avail} KB free"; exit 1; }'
+    )
+
+
+def _world_backup_cd(env: Env) -> str:
+    """Shell that enters the backup folder and fails unless it is the real one and private to the ssh user.
+
+    Group members can rename folders in the port dir, so everything after this uses the current
+    folder and relative names, never the full path again.
+    """
+    base = port_dir(env)
+    return (
+        f"real=$(cd {q(base)} && pwd -P)/{WORLD_BACKUP_DIR} && cd {q(f'{base}/{WORLD_BACKUP_DIR}')} && "
+        '[ "$(pwd -P)" = "$real" ] && [ -O . ]'
+    )
+
+
 def world_backup_check_command(env: Env) -> str:
     """Step 3 with --world-backup: refuses before anything changes when the backup could not be made.
 
     The data folders must be real folders (tar would store a symlink, not the data), the backup folder
     must not be reached through a symlink, and the free space must cover the data uncompressed.
+    backups/ must already exist; backups/deploy is made in step 9.
     """
     base = port_dir(env)
     data = " ".join(q(f"{base}/lib/{sub}") for sub in WORLD_DIRS)
@@ -785,10 +815,7 @@ def world_backup_check_command(env: Env) -> str:
         'if [ -d "$t" ]; then [ -O "$t" ] && [ -w "$t" ] || '
         '{ echo "world backup: $t is not owned and writable by $(id -un)"; exit 1; }; '
         'else [ -d "$b" ] && [ -w "$b" ] || { echo "world backup: cannot create $t"; exit 1; }; fi; '
-        f"need=$(du -sk {data} 2>/dev/null | awk '{{s += $1}} END {{print s + 0}}'); "
-        f"avail=$(df -Pk {q(base)} | awk 'NR == 2 {{print $4}}'); "
-        '[ "$avail" -gt "$need" ] 2>/dev/null || '
-        '{ echo "world backup: not enough free space: the data is ${need} KB, ${avail} KB free"; exit 1; }'
+        + _world_free_space_check(env)
     )
 
 
@@ -801,59 +828,83 @@ def world_backup_list_command(env: Env) -> str:
 def world_backup_command(env: Env, name: str, settle_seconds: int = WORLD_START_SETTLE_SECONDS) -> str:
     """Stop the service, tar the game data, check the archive, start the service.
 
-    Runs on a tty so sudo can ask for its password once (sudo -v, before anything is stopped). The
-    part run as root ignores HUP, INT and TERM, so a dropped connection or Ctrl-C cannot leave the
-    game down halfway. If the backup fails the game stays stopped. The archive is created first by
-    the ssh user with umask 077, so root's tar only refills a file the ssh user owns, mode 600. Exit
-    statuses: 0, WORLD_BACKUP_NOT_STOPPED, _STOP_FAILED, _FAILED, _START_FAILED; anything else is unknown.
+    Runs on a tty so sudo asks for its password once, with sudo -v, before anything is stopped or
+    written; Ctrl-C there exits WORLD_BACKUP_NOT_STOPPED. As the ssh user it then enters the backup
+    folder (made private: mode 700, checked to be the real folder and its own) and from there uses
+    only relative names, so a group member renaming folders cannot redirect what root writes. It
+    creates the empty .partial under umask 077, so root's tar only refills a file the ssh user owns,
+    mode 600. Once sudo has its password, both shells ignore HUP, INT, TERM and the stop signals, so a
+    lost connection or a stray key cannot leave the game down halfway. Root checks the folder again
+    before stopping. A failed backup leaves the game stopped; tar's exit 1 (a file changed while it was
+    read) only warns when the archive checks out. Exit statuses: 0, WORLD_BACKUP_NOT_STOPPED,
+    _STOP_FAILED, _FAILED, _START_FAILED; anything else is unknown.
     """
     if env.restart_service is None:
         raise DeployError(f"{env.name} has no service to stop and start")
-    service = q(env.restart_service)
-    folder = f"{port_dir(env)}/{WORLD_BACKUP_DIR}"
+    service = env.restart_service
     path = world_backup_path(env, name)
-    part = q(path + ".partial")
+    final, part = q(f"./{name}"), q(f"./{name}.partial")
     dirs = " ".join(q(sub) for sub in WORLD_DIRS)
-    root = (
-        "trap '' HUP INT TERM; "
-        # Writing to a closed terminal must not end the script.
-        "say() { printf '%s\\n' \"$*\" 2>/dev/null || true; }; "
-        f"say 'Stopping {env.restart_service}.'; "
-        f"systemctl stop {service} || {{ rm -f {part}; say 'systemctl stop failed; no backup was made.'; "
-        f"exit {WORLD_BACKUP_STOP_FAILED}; }}; "
-        f"say 'Backing up the world to {path}.'; "
-        f"if tar -czf - -C {q(port_dir(env) + '/lib')} {dirs} > {part} && tar -tzf {part} > /dev/null && "
-        f"mv {part} {q(path)}; then :; else rm -f {part}; "
-        f"say 'The world backup failed: {env.restart_service} is left STOPPED.'; exit {WORLD_BACKUP_FAILED}; fi; "
-        f"say 'Starting {env.restart_service}.'; "
-        f"systemctl start {service} && sleep {int(settle_seconds)} && systemctl is-active --quiet {service} || "
-        f"{{ say '{env.restart_service} did not start.'; exit {WORLD_BACKUP_START_FAILED}; }}; "
-        f"say 'World backup: {path}'"
-    )
     not_stopped = WORLD_BACKUP_NOT_STOPPED
-    return (
-        f"t={q(folder)}; f={q(path)}; p={part}; "
-        f'[ ! -e "$f" ] && [ ! -e "$p" ] || {{ echo "world backup: $f already exists"; exit {not_stopped}; }}; '
-        'mkdir -p "$t" && chmod 700 "$t" && (umask 077 && : > "$p") || '
-        f'{{ echo "world backup: cannot write $p"; exit {not_stopped}; }}; '
-        f'sudo -v || {{ rm -f "$p"; exit {not_stopped}; }}; '
-        f"sudo sh -c {q(root)}"
-    )
+    ignore = "trap '' HUP INT TERM TSTP TTIN TTOU"
+
+    def say(text: str) -> str:
+        return f"say {q(text)}"
+
+    root = "; ".join([
+        ignore,
+        # Writing to a closed terminal must not end the script.
+        "say() { printf '%s\\n' \"$*\" 2>/dev/null || true; }",
+        f'[ "$(pwd -P)" = "$1" ] && [ "$(stat -c %u:%a .)" = "$SUDO_UID:700" ] && [ -f {part} ] && '
+        f"[ ! -L {part} ] && [ ! -s {part} ] && [ ! -e {final} ] && [ ! -L {final} ] || "
+        f"{{ {say('world backup: the backup folder changed before the stop; nothing was stopped.')}; "
+        f"exit {not_stopped}; }}",
+        say(f"Stopping {service}."),
+        f"systemctl stop {q(service)} || {{ rm -f {part}; {say('systemctl stop failed; no backup was made.')}; "
+        f"exit {WORLD_BACKUP_STOP_FAILED}; }}",
+        say(f"Backing up the world to {path}."),
+        f"tar -czf - -C {q(port_dir(env) + '/lib')} {dirs} > {part}; s=$?",
+        f'if [ "$s" -le 1 ] && tar -tzf {part} > /dev/null && mv {part} {final}; then '
+        f'[ "$s" = 0 ] || {say("warning: tar said a file changed while it was read; the archive checks out.")}; '
+        f"else rm -f {part}; {say(f'The world backup failed: {service} is left STOPPED.')}; "
+        f"exit {WORLD_BACKUP_FAILED}; fi",
+        say(f"Starting {service}."),
+        f"systemctl start {q(service)} && sleep {int(settle_seconds)} && systemctl is-active --quiet {q(service)} || "
+        f"{{ {say(f'{service} did not start.')}; exit {WORLD_BACKUP_START_FAILED}; }}",
+        say(f"World backup: {path}"),
+    ])
+    return "; ".join([
+        f"mkdir -p {q(port_dir(env) + '/' + WORLD_BACKUP_DIR)}",
+        f"{_world_backup_cd(env)} && chmod 700 . && chmod g-s . || "
+        f"{{ echo {q('world backup: the backup folder is not a private folder of the ssh user')}; exit {not_stopped}; }}",
+        f"[ ! -e {final} ] && [ ! -L {final} ] && [ ! -e {part} ] && [ ! -L {part} ] || "
+        f"{{ echo {q(f'world backup: {name} or its .partial already exists')}; exit {not_stopped}; }}",
+        f"( {_world_free_space_check(env)} ) || exit {not_stopped}",
+        # Ctrl-C or a hangup at the password prompt: nothing was stopped or written.
+        f"trap 'exit {not_stopped}' HUP INT TERM",
+        f"sudo -v || exit {not_stopped}",
+        ignore,
+        f"( umask 077 && set -C && : > {part} ) || exit {not_stopped}",
+        f'sudo sh -c {q(root)} sh "$(pwd -P)"',
+    ])
 
 
 def world_backup_prune_command(env: Env, names: Sequence[str]) -> str:
     """Removes the given world backups from the backup folder, and nothing else."""
     for name in names:
         _check_world_backup_name(name)
-    return f"cd {q(port_dir(env) + '/' + WORLD_BACKUP_DIR)} && rm -f -- " + " ".join(q(name) for name in names)
+    return (f"{_world_backup_cd(env)} || {{ echo {q('world backup: the backup folder is not the real, private one')}; "
+            "exit 1; }; rm -f -- " + " ".join(q(f"./{name}") for name in names))
 
 
 def world_backup_failure(env: Env, path: str, status: int) -> str:
     """What a failed world_backup_command left behind, from its exit status."""
     service = env.restart_service
     if status == WORLD_BACKUP_NOT_STOPPED:
-        return (f"the world backup did not run (sudo was refused, or {path} could not be written), so {service} "
-                f"was not stopped and still runs the old build. To run the new one: sudo systemctl restart {service}")
+        return (f"the world backup did not run (sudo was refused or interrupted, {path} or its .partial already "
+                "exists, the backup folder is not the ssh user's private folder, or there is not enough free space), "
+                f"so {service} was not stopped and still runs the old build. To run the new one without a "
+                f"backup: sudo systemctl restart {service}")
     if status == WORLD_BACKUP_STOP_FAILED:
         return (f"systemctl stop {service} failed and no backup was made; "
                 f"check whether the game is running: systemctl status {service}")
@@ -982,13 +1033,17 @@ def failure_report(env: Env, step: int, detail: str, color: bool, server: Option
         lines.append("Nothing was uploaded; the source and help file contents on the server are unchanged.")
     elif step == 8:
         lines.append("The upload and build finished; only the local tag failed.")
-        if restart:
-            lines.append(f"The port was not restarted{' and the world was not backed up' if world_backup else ''}; "
-                         f"on the server: {restart_command(env)}")
+        if restart and world_backup:
+            lines.append("The port was not restarted and the world was not backed up. On the server, "
+                         f"{restart_command(env)} runs the new build WITHOUT a world backup; for one, stop "
+                         f"{env.restart_service}, back up lib/, then start it (docs: step 9 of the deploy design).")
+        elif restart:
+            lines.append(f"The port was not restarted; on the server: {restart_command(env)}")
     elif step == 9 and world_backup:
         lines.append("The upload, build and tag finished.")
         if detail == "interrupted":
-            lines.append(f"The script on the server ignores the lost connection and carries on. In a minute, check: "
+            lines.append(f"If sudo already had its password, the script on the server ignores the lost connection "
+                         f"and carries on; if not, nothing was stopped. In a minute, check: "
                          f"systemctl status {env.restart_service}, and {world_backup}")
     elif step == 10:
         lines.append("The deploy, world backup and start finished; only removing old world backups did not.")

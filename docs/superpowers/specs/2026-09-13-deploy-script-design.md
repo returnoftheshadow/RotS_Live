@@ -153,7 +153,7 @@ holding it. In normal use that is `RotS_Live_DEPLOY`.
 
 ## Steps
 
-Each step checks its result; any failure stops the run, skips to step 10, and names the failed step.
+Each step checks its result; any failure stops the run, skips to step 11 (close and report), and names the failed step.
 
 **Local**
 
@@ -269,23 +269,50 @@ remote command string is built with `shlex.quote`.
    - Step 3 also checks that `lib/accounts`, `players`, `plrobjs`, `exploits` and `world` are real
      folders (tar would store a symlink, not the data), that `backups/` and `backups/deploy/` are
      not symlinks or files, that `backups/deploy/` (if present) is the deploy user's and writable,
-     and that the free space covers those folders uncompressed. Then it lists `backups/deploy/` and
+     and that the free space covers those folders uncompressed (a `du` error fails the check).
+     `backups/` must already exist. Then it lists `backups/deploy/` and
      picks the name `rots_world_YY_MM_DD.tar.gz` (or `_2`, `_3`, … when that name or its `.partial`
      is taken). Nothing is stopped or uploaded if a check fails.
-   - Step 9 is one remote script over `ssh -t`. As the deploy user, it refuses an existing name,
-     creates `backups/deploy/` (mode 700) and an empty `<name>.partial` under `umask 077`, then
-     runs `sudo -v` (the one password prompt; Ctrl-C there changes nothing). Then
-     `sudo sh -c` runs, as root and ignoring `HUP`, `INT` and `TERM`, so a lost connection or Ctrl-C
-     cannot leave the game down halfway: `systemctl stop`, then `tar -czf` the five folders into the
-     `.partial` (root refills a file the deploy user owns, so the result is the deploy user's, mode
-     600), then `tar -tzf` to check it, then rename it. Last, `systemctl start` and, after 5 seconds,
-     `systemctl is-active`. The game saves its players on the stop's SIGTERM.
-   - The exit status says what state the game is in, and the report says it too: 20 means nothing
-     was stopped (sudo refused or the file could not be written); 21 means the stop failed; 22 means
-     **the backup failed and the game is left stopped** (decided 2026-12-13: the deployer is at the
-     keyboard and decides whether to start without a backup); 23 means the backup is fine but the
-     game did not start or did not stay up; any other status means the state is unknown. An
-     interrupt prints that the server side carries on and what to check.
+   - Step 9 is one remote script over `ssh -t`. As the deploy user it makes `backups/deploy/`,
+     enters it, and checks that it is the real folder (`pwd -P`) and its own (`-O`), then sets it
+     to mode 700 with no setgid bit. From then on it uses only relative names. The port dir and
+     `backups/` are group-writable and not sticky, so a group member could rename
+     `backups/deploy` during the build. A full path could then lead root anywhere, but the
+     current folder cannot be moved. It refuses if the name or its `.partial` exists (symlinks
+     included), checks the free space again, and runs `sudo -v`, the one password prompt. Ctrl-C
+     or a hangup there exits 20 with nothing stopped or written. Only then does it make the empty
+     `.partial` under `umask 077` and `set -C`. Next, `sudo sh -c` runs as root, in the same
+     folder. From the password on, both shells ignore `HUP INT TERM TSTP TTIN TTOU`, so a lost
+     connection, Ctrl-C or Ctrl-Z cannot leave the game down halfway. Root then:
+     1. checks again that the folder is the same real one (path given by the deploy user), owned by
+        `SUDO_UID` and mode 700, and that the `.partial` is an empty plain file. If not, it exits 20
+        with nothing stopped.
+     2. runs `systemctl stop`.
+     3. runs `tar -czf` on the five folders into `./<name>.partial`. Root refills a file the deploy
+        user owns, so the result is the deploy user's and mode 600. tar's exit 1 ("file changed as
+        we read it") is only a warning if the archive checks out.
+     4. checks the archive with `tar -tzf` and renames it.
+     5. runs `systemctl start` and, after 5 seconds, `systemctl is-active`.
+
+     The game saves its players on the stop's SIGTERM.
+   - The exit status says what state the game is in, and the report says it too:
+     - 20: nothing was stopped. Sudo was refused or interrupted, the name already exists, the
+       folder is not the deploy user's private one, or there is not enough space.
+     - 21: the stop failed.
+     - 22: **the backup failed and the game is left stopped.** Decided 2026-12-13: the deployer is at
+       the keyboard and decides whether to start without a backup.
+     - 23: the backup is fine, but the game did not start or did not stay up.
+     - Any other status: the state is unknown.
+
+     An interrupt prints what to check.
+   - Not yet proven on the server: that `sudo` (with `use_pty`) keeps the root part running when
+     the ssh connection drops mid-tar. Hand test it on the test port (kill the local ssh during the
+     tar, then check the archive and `systemctl is-active`) before the first live use. If sudo dies,
+     run the root part through `setsid -f` or `systemd-run`.
+   - Root's `tar -C <port>/lib` still goes through folders group members can rename, so a hostile
+     member could get a wrong or empty archive (never a leak: tar stores symlinks as links, and the
+     file is the deploy user's, mode 600). When restoring, list the archive first and extract as
+     root without `--absolute-names`.
    - The backups live in the port dir, never in a home folder, because the deploy changes nothing
      outside `/rots/<dir>`. `revert` does not touch them: it restores code only.
    - Without a password-less sudoers rule for `stop` and `start`, the test port asks for a password
@@ -294,7 +321,8 @@ remote command string is built with `shlex.quote`.
    `backups/deploy/` again and remove, as the deploy user, every world backup dated before the 10
    newest backup dates. A date counts once however many backups it has, so a day of several deploys
    never pushes an earlier day's backups out. Dates come from the file name, not the file time.
-   Only exact `rots_world_YY_MM_DD[_N].tar.gz` names in that folder are ever removed (so not
+   It enters the folder and checks it the same way as step 9 first. Only exact
+   `rots_world_YY_MM_DD[_N].tar.gz` names in that folder are ever removed (so not
    `.partial` files, `backups/daily` or `backups/weekly`), and never the backup just made. A failure
    here only warns: the deploy is done and the game is running.
 11. **Close and report.** Always close the master connection (`ssh -S <socket> -O exit`) and delete the
