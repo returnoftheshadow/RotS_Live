@@ -1603,6 +1603,9 @@ class FakeRunner:
     def remote(self, command, capture=False, tty=False):
         self._record(("remote", command, tty))
         if capture and "-printf" in command:
+            # A list gives one listing per call (step 3, then step 10); a string is every call's.
+            if isinstance(self.listing, list):
+                return self.listing.pop(0) if len(self.listing) > 1 else self.listing[0]
             return self.listing
         if capture:
             return self.unwritable.pop(0) if len(self.unwritable) > 1 else self.unwritable[0]
@@ -2213,7 +2216,7 @@ class WorldBackupNameTest(unittest.TestCase):
         taken = []
         for _ in range(12):
             name = deploy.world_backup_name(self.DAY, taken)
-            self.assertIsNotNone(deploy.WORLD_BACKUP_PATTERN.match(name), name)
+            self.assertIsNotNone(deploy.WORLD_BACKUP_PATTERN.fullmatch(name), name)
             taken.append(name)
 
 
@@ -2311,7 +2314,10 @@ class WorldBackupCommandTestCase(RemoteCommandTestCase):
                          'esac\nexit 9\n',
             "tar": f'#!/bin/sh\n[ -z "$FAIL_TAR" ] || {{ echo "tar $*" >> "$LOG"; exit 2; }}\n'
                    f'[ -z "$TAR_EXIT_1" ] || [ "$1" != "-czf" ] || {{ {real_tar} "$@"; exit 1; }}\n'
+                   f'[ -z "$TAR_SIGNALS_GROUP" ] || [ "$1" != "-czf" ] || '
+                   f'for sig in HUP INT TERM PIPE TSTP; do kill -$sig 0; done\n'
                    f'exec {real_tar} "$@"\n',
+            "sleep": f'#!/bin/sh\n[ -z "$LOG_SLEEP" ] || echo "sleep $*" >> "$LOG"\nexec {shutil.which("sleep")} "$@"\n',
             "df": f'#!/bin/sh\n[ -n "$FAKE_AVAIL" ] || exec {real_df} "$@"\n'
                   'echo "Filesystem 1024-blocks Used Available Capacity Mounted"\n'
                   'echo "/dev/x 100 0 $FAKE_AVAIL 1% /"\n',
@@ -2365,14 +2371,15 @@ class WorldBackupCheckCommandTest(WorldBackupCommandTestCase):
                 if target.exists():
                     target.rename(self.root.parent / "moved-backups")
                 target.symlink_to(outside)
+                try:
+                    result = self.sh(deploy.world_backup_check_command(LIVE))
 
-                result = self.sh(deploy.world_backup_check_command(LIVE))
-
-                self.assertNotEqual(result.returncode, 0, f"{link} as a symlink must be refused")
-                self.assertIn("symlink", result.stdout)
-                target.unlink()
-                if link == "backups":
-                    (self.root.parent / "moved-backups").rename(self.root / "backups")
+                    self.assertNotEqual(result.returncode, 0, f"{link} as a symlink must be refused")
+                    self.assertIn("symlink", result.stdout)
+                finally:
+                    target.unlink()
+                    if link == "backups":
+                        (self.root.parent / "moved-backups").rename(self.root / "backups")
 
     def test_refuses_a_backup_dir_that_is_not_a_directory(self) -> None:
         self.deploy_dir.write_text("oops")
@@ -2387,6 +2394,35 @@ class WorldBackupCheckCommandTest(WorldBackupCommandTestCase):
 
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("free space", result.stdout)
+
+    def test_refuses_a_backup_folder_it_cannot_write(self) -> None:
+        self.deploy_dir.mkdir()
+        self.deploy_dir.chmod(0o500)
+        self.addCleanup(self.deploy_dir.chmod, 0o700)
+
+        result = self.sh(deploy.world_backup_check_command(LIVE))
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("not owned and writable", result.stdout)
+
+    def test_refuses_when_backups_is_missing_or_unwritable(self) -> None:
+        backups = self.root / "backups"
+        backups.chmod(0o500)
+        try:
+            self.assertIn("cannot create", self.sh(deploy.world_backup_check_command(LIVE)).stdout)
+        finally:
+            backups.chmod(0o755)
+        backups.rmdir()
+        self.assertIn("cannot create", self.sh(deploy.world_backup_check_command(LIVE)).stdout,
+                      "backups/ must already exist on the port")
+
+    def test_free_space_exactly_equal_to_the_data_is_not_enough(self) -> None:
+        data = [str(self.root / "lib" / sub) for sub in deploy.WORLD_DIRS]
+        need = subprocess.run(["du", "-sck", *data], capture_output=True, text=True).stdout.split()[-2]
+
+        self.assertNotEqual(self.sh(deploy.world_backup_check_command(LIVE), FAKE_AVAIL=need).returncode, 0)
+        self.assertEqual(self.sh(deploy.world_backup_check_command(LIVE),
+                                 FAKE_AVAIL=str(int(need) + 1)).returncode, 0)
 
 
 class WorldBackupListCommandTest(WorldBackupCommandTestCase):
@@ -2439,7 +2475,7 @@ class WorldBackupRemoteCommandTest(WorldBackupCommandTestCase):
 
         self.assertEqual(result.returncode, deploy.WORLD_BACKUP_NOT_STOPPED)
         self.assertEqual(self.calls(), [])
-        self.assertFalse((self.deploy_dir / self.NAME).exists())
+        self.assertEqual(os.listdir(self.deploy_dir), [], "a refused sudo must leave no .partial behind")
 
     def test_an_existing_backup_name_is_refused_before_anything_stops(self) -> None:
         self.deploy_dir.mkdir()
@@ -2456,7 +2492,7 @@ class WorldBackupRemoteCommandTest(WorldBackupCommandTestCase):
 
         self.assertEqual(result.returncode, deploy.WORLD_BACKUP_STOP_FAILED)
         self.assertEqual(self.calls(), ["systemctl stop rotslive"])
-        self.assertFalse((self.deploy_dir / self.NAME).exists())
+        self.assertEqual(os.listdir(self.deploy_dir), [], "a failed stop must leave no .partial behind")
 
     def test_failed_backup_leaves_the_game_stopped_and_removes_the_partial_file(self) -> None:
         result = self.run_backup(FAIL_TAR="1")
@@ -2573,6 +2609,58 @@ class WorldBackupRemoteCommandTest(WorldBackupCommandTestCase):
 
         self.assertEqual(oct(self.deploy_dir.stat().st_mode & 0o7777), "0o700")
 
+    def test_a_leftover_partial_with_content_is_refused_and_kept(self) -> None:
+        self.deploy_dir.mkdir(mode=0o700)
+        leftover = self.deploy_dir / (self.NAME + ".partial")
+        leftover.write_text("half an old archive")
+
+        result = self.run_backup()
+
+        self.assertEqual(result.returncode, deploy.WORLD_BACKUP_NOT_STOPPED)
+        self.assertEqual(self.calls(), [])
+        self.assertEqual(leftover.read_text(), "half an old archive")
+
+    def test_an_existing_open_backup_folder_is_made_private(self) -> None:
+        self.deploy_dir.mkdir()
+        self.deploy_dir.chmod(0o755)
+
+        self.assertEqual(self.run_backup().returncode, 0)
+
+        self.assertEqual(oct(self.deploy_dir.stat().st_mode & 0o7777), "0o700")
+
+    def test_waits_for_the_service_to_settle_before_checking_it(self) -> None:
+        result = self.sh(deploy.world_backup_command(LIVE, self.NAME), LOG_SLEEP="1")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.calls()[1:], ["systemctl start rotslive", f"sleep {deploy.WORLD_START_SETTLE_SECONDS}",
+                                            "systemctl is-active --quiet rotslive"])
+
+    def test_signals_to_the_whole_process_group_during_the_tar_do_not_strand_the_game(self) -> None:
+        local = deploy.world_backup_command(LIVE, self.NAME, settle_seconds=0).replace(deploy.port_dir(LIVE),
+                                                                                      str(self.root))
+        env = {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "LOG": str(self.log),
+               "TAR_SIGNALS_GROUP": "1"}
+        result = subprocess.run(["sh", "-c", local], env=env, start_new_session=True, capture_output=True,
+                                text=True, timeout=60)
+
+        self.assertIn("systemctl start rotslive", self.calls(), "the tar and both shells must ignore the signals")
+        self.assertTrue((self.deploy_dir / self.NAME).exists(), result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 0)
+
+    def test_a_closed_output_pipe_after_the_stop_does_not_strand_the_game(self) -> None:
+        # ssh -t without a terminal on stdin gives no pty: a lost connection is then a closed pipe.
+        local = deploy.world_backup_command(LIVE, self.NAME, settle_seconds=0).replace(deploy.port_dir(LIVE),
+                                                                                      str(self.root))
+        env = {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "LOG": str(self.log)}
+        subprocess.run(["sh", "-c", f"( {local} ) | head -c 0"], env=env, start_new_session=True,
+                       capture_output=True, timeout=60)
+        deadline = time.time() + 20
+        while "systemctl is-active" not in self.log.read_text() and time.time() < deadline:
+            time.sleep(0.05)
+
+        self.assertIn("systemctl start rotslive", self.calls(), "SIGPIPE must not kill the script after the stop")
+        self.assertTrue((self.deploy_dir / self.NAME).exists())
+
     def test_refuses_a_name_the_prune_step_would_not_recognise(self) -> None:
         for name in ("rots_world_26_12_14.tar", "../x.tar.gz", "rots_world_26_12_14_1.tar.gz"):
             with self.subTest(name=name), self.assertRaises(deploy.DeployError):
@@ -2638,6 +2726,15 @@ class WorldBackupDeployTest(DeployTest):
         self.assertIn("/rots/dev-building4802/backups/deploy/rots_world_26_09_13_2.tar.gz", self.text())
         self.assertIn("Restarted rotsbuilding", self.text())
 
+    def test_never_prunes_the_backup_it_just_made_even_when_later_dates_exist(self) -> None:
+        later = [f"rots_world_26_10_{d:02d}.tar.gz" for d in range(1, 11)]
+        runner = FakeRunner(listing=["\n".join(later), "\n".join(later + ["rots_world_26_09_13.tar.gz"])])
+
+        self.assertEqual(self.run_deploy("test", runner=runner, restart=True, world_backup=True), 0)
+
+        self.assertNotIn("wb-prune", self.runner.kinds(),
+                         "the only backup outside the 10 newest days is today's, which must be kept")
+
     def test_no_prune_when_there_are_ten_or_fewer_backup_days(self) -> None:
         self.assertEqual(self.run_deploy("test", restart=True, world_backup=True), 0)
 
@@ -2690,6 +2787,7 @@ class WorldBackupDeployTest(DeployTest):
 
                 self.assertIn("systemctl status rotslive", text)
                 self.assertIn("backups/deploy", text)
+                self.assertIn("unknown", text)
                 self.assertNotIn("STOPPED", text)
 
     def test_interrupt_during_the_world_backup_says_the_server_carries_on(self) -> None:

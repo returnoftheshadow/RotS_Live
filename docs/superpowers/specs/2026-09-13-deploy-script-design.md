@@ -282,8 +282,9 @@ remote command string is built with `shlex.quote`.
      included), checks the free space again, and runs `sudo -v`, the one password prompt. Ctrl-C
      or a hangup there exits 20 with nothing stopped or written. Only then does it make the empty
      `.partial` under `umask 077` and `set -C`. Next, `sudo sh -c` runs as root, in the same
-     folder. From the password on, both shells ignore `HUP INT TERM TSTP TTIN TTOU`, so a lost
-     connection, Ctrl-C or Ctrl-Z cannot leave the game down halfway. Root then:
+     folder. From the password on, both shells ignore `HUP INT TERM PIPE TSTP TTIN TTOU`, so a
+     lost connection (a closed pipe when ssh got no pty), Ctrl-C or Ctrl-Z cannot leave the game
+     down halfway. Root then:
      1. checks again that the folder is the same real one (path given by the deploy user), owned by
         `SUDO_UID` and mode 700, and that the `.partial` is an empty plain file. If not, it exits 20
         with nothing stopped.
@@ -309,6 +310,8 @@ remote command string is built with `shlex.quote`.
      the ssh connection drops mid-tar. Hand test it on the test port (kill the local ssh during the
      tar, then check the archive and `systemctl is-active`) before the first live use. If sudo dies,
      run the root part through `setsid -f` or `systemd-run`.
+     Also check that logind on the server does not kill a session's processes when it ends
+     (`KillUserProcesses`, in `loginctl show-session` or `logind.conf`).
    - Root's `tar -C <port>/lib` still goes through folders group members can rename, so a hostile
      member could get a wrong or empty archive (never a leak: tar stores symlinks as links, and the
      file is the deploy user's, mode 600). When restoring, list the archive first and extract as

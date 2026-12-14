@@ -833,7 +833,7 @@ def world_backup_command(env: Env, name: str, settle_seconds: int = WORLD_START_
     folder (made private: mode 700, checked to be the real folder and its own) and from there uses
     only relative names, so a group member renaming folders cannot redirect what root writes. It
     creates the empty .partial under umask 077, so root's tar only refills a file the ssh user owns,
-    mode 600. Once sudo has its password, both shells ignore HUP, INT, TERM and the stop signals, so a
+    mode 600. Once sudo has its password, both shells ignore HUP, INT, TERM, PIPE and the stop signals, so a
     lost connection or a stray key cannot leave the game down halfway. Root checks the folder again
     before stopping. A failed backup leaves the game stopped; tar's exit 1 (a file changed while it was
     read) only warns when the archive checks out. Exit statuses: 0, WORLD_BACKUP_NOT_STOPPED,
@@ -846,7 +846,8 @@ def world_backup_command(env: Env, name: str, settle_seconds: int = WORLD_START_
     final, part = q(f"./{name}"), q(f"./{name}.partial")
     dirs = " ".join(q(sub) for sub in WORLD_DIRS)
     not_stopped = WORLD_BACKUP_NOT_STOPPED
-    ignore = "trap '' HUP INT TERM TSTP TTIN TTOU"
+    # PIPE too: without a pty (ssh -t with stdin not a terminal) a lost connection is a closed pipe.
+    ignore = "trap '' HUP INT TERM PIPE TSTP TTIN TTOU"
 
     def say(text: str) -> str:
         return f"say {q(text)}"
