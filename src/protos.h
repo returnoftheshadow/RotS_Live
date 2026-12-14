@@ -88,88 +88,95 @@ inline bool shape_file_name_fits(const char* file_format, const char* name, size
 
 struct script_data; //  Declaration.  Definition follows below.
 
+// Editor session state for shaping mobile prototypes (stored in ch->temp).
 struct shape_proto {
-    sh_int act; /* descriptor for what kind of struct is this */
-    char mode; /* 'N', 'M', or whatthehell is this mob */
-    struct char_data* proto; /* the proto to shape, to allocate here */
-    sh_int procedure; /* which procedure is active now        */
-    sh_int shift; /* for editor, how much was typed already */
-    char editflag; /* for edit, which case is invoked      */
-    sh_int flags; /* and flags they are                   */
-    char f_from[80]; /* file descriptors for loading         */
-    char f_old[80]; /* and saving mobiles                   */
-    char* tmpstr;
-    sh_int position;
-    int number;
-    int permission;
+    sh_int act; // Editor kind tag (SHAPE_PROTOS); must be the first field.
+    char mode; // Mob file format marker (e.g. 'N' or 'M').
+    struct char_data* proto; // Mobile prototype currently being edited.
+    sh_int procedure; // Active editor sub-procedure (SHAPE_*).
+    sh_int shift; // Bytes already consumed in the active input buffer.
+    char editflag; // Active field/edit case selector.
+    sh_int flags; // Session state flags (SHAPE_*).
+    char f_from[80]; // Source .mob file path.
+    char f_old[80]; // Backup .mob file path.
+    char* tmpstr; // Scratch string buffer for multi-line edits.
+    sh_int position; // Builder's saved position while shaping.
+    int number; // Vnum of the mobile prototype being edited.
+    int permission; // Non-zero if builder has write permission for the zone.
 };
+
+// Editor session state for shaping object prototypes (stored in ch->temp).
 struct shape_object {
-    sh_int act; /* descriptor for what kind of struct is this */
-    struct obj_data* object; /* the proto to shape, to allocate here */
-    sh_int procedure; /* which procedure is active now        */
-    sh_int shift; /* for editor, how much was typed already */
-    char editflag; /* for edit, which case is invoked      */
-    sh_int flags; /* and flags they are                   */
-    char f_from[80]; /* file descriptors for loading         */
-    char f_old[80]; /* and saving mobiles                   */
-    int basenum; /* number of object in database, or -1  */
-    char* tmpstr;
-    sh_int position;
-    int number;
-    int permission;
+    sh_int act; // Editor kind tag (SHAPE_OBJECTS); must be the first field.
+    struct obj_data* object; // Object prototype currently being edited.
+    sh_int procedure; // Active editor sub-procedure (SHAPE_*).
+    sh_int shift; // Bytes already consumed in the active input buffer.
+    char editflag; // Active field/edit case selector.
+    sh_int flags; // Session state flags (SHAPE_*).
+    char f_from[80]; // Source .obj file path.
+    char f_old[80]; // Backup .obj file path.
+    int basenum; // Vnum of the object being edited (resolve with real_object()), or -1 if new.
+    char* tmpstr; // Scratch string buffer for multi-line edits.
+    sh_int position; // Builder's saved position while shaping.
+    int number; // Vnum of the object prototype being edited.
+    int permission; // Non-zero if builder has write permission for the zone.
 };
 
+// Editor session state for shaping rooms (stored in ch->temp).
 struct shape_room {
-    sh_int act; /* descriptor for what kind of struct is this */
-    struct room_data* room; /* the proto to shape, to allocate here */
-    sh_int procedure; /* which procedure is active now        */
-    sh_int shift; /* for editor, how much was typed already */
-    char editflag; /* for edit, which case is invoked      */
-    sh_int flags; /* and flags they are                   */
-    char f_from[80]; /* file descriptors for loading         */
-    char f_old[80]; /* and saving mobiles                   */
-    sh_int exit_chosen; /* number of exit chosen for editing   */
-    char* tmpstr;
-    sh_int position;
-    sh_int permission;
-};
-struct zone_tree {
-    struct reset_com comm;
-    int room;
-    int number;
-    struct zone_tree* next;
-    struct zone_tree* prev;
-    char* comment;
-    sh_int permission;
+    sh_int act; // Editor kind tag (SHAPE_ROOMS); must be the first field.
+    struct room_data* room; // Room copy currently being edited.
+    sh_int procedure; // Active editor sub-procedure (SHAPE_*).
+    sh_int shift; // Bytes already consumed in the active input buffer.
+    char editflag; // Active field/edit case selector.
+    sh_int flags; // Session state flags (SHAPE_*).
+    char f_from[80]; // Source .wld file path.
+    char f_old[80]; // Backup .wld file path.
+    sh_int exit_chosen; // Exit direction index currently selected for editing.
+    char* tmpstr; // Scratch string buffer for multi-line edits.
+    sh_int position; // Builder's saved position while shaping.
+    sh_int permission; // Non-zero if builder has write permission for the zone.
 };
 
+// Doubly linked node holding one editable zone reset command in shape_zone.
+struct zone_tree {
+    struct reset_com comm; // Reset command data.
+    int room; // Associated room vnum for filtering/display.
+    int number; // 1-based command sequence number in the editor list.
+    struct zone_tree* next; // Next command node.
+    struct zone_tree* prev; // Previous command node.
+    char* comment; // Trailing comment text (or "title | comment" for '=' section rows).
+    sh_int permission; // Write permission flag for this command.
+};
+
+// Editor session state for shaping zones (stored in ch->temp).
 struct shape_zone {
-    sh_int act; /* descriptor for what kind of struct is this */
-    struct zone_tree* root; /* the root of the loaded command record*/
-    sh_int procedure; /* which procedure is active now        */
-    sh_int shift; /* for editor, how much was typed already */
-    char editflag; /* for edit, which case is invoked      */
-    sh_int flags; /* and flags they are                   */
-    char f_from[80]; /* file descriptors for loading         */
-    char f_old[80]; /* and saving mobiles                   */
-    struct zone_tree* curr; /* currently reviewed command   */
-    char* zone_name;
-    char* zone_descr;
-    char* zone_map;
-    int zone_number;
-    int top;
-    int lifespan;
-    int reset_mode;
-    struct owner_list* root_owner;
-    int x, y, level;
-    char symbol;
-    struct reset_com mask; /* for masked listing */
-    int cur_room; /* for 'in this room only' mode */
-    int list_start; /* /52 list range, command numbers; 0 = all */
-    int list_end; /* 0 = to the end */
-    sh_int position;
-    sh_int permission;
-    char* tmpstr;
+    sh_int act; // Editor kind tag (SHAPE_ZONES); must be the first field.
+    struct zone_tree* root; // Head of the loaded zone command list.
+    sh_int procedure; // Active editor sub-procedure (SHAPE_*).
+    sh_int shift; // Bytes already consumed in the active input buffer.
+    char editflag; // Active field/edit case selector.
+    sh_int flags; // Session state flags (SHAPE_*).
+    char f_from[80]; // Source .zon file path.
+    char f_old[80]; // Backup .zon file path.
+    struct zone_tree* curr; // Currently selected command node.
+    char* zone_name; // Editable zone name.
+    char* zone_descr; // Editable zone description.
+    char* zone_map; // Editable zone map text.
+    int zone_number; // Virtual zone number.
+    int top; // Highest room vnum in this zone.
+    int lifespan; // Reset interval in minutes.
+    int reset_mode; // Zone reset mode (0..3).
+    struct owner_list* root_owner; // Linked list of zone builder IDs (0-terminated).
+    int x, y, level; // Map coordinates and suggested zone level.
+    char symbol; // Map symbol character.
+    struct reset_com mask; // Filter mask for masked command listing.
+    int cur_room; // Room vnum filter for "in this room only" listing.
+    int list_start; // /52 list range start command number (0 = from start).
+    int list_end; // /52 list range end command number (0 = to end).
+    sh_int position; // Builder's saved position while shaping.
+    sh_int permission; // Non-zero if builder has write permission for the zone.
+    char* tmpstr; // Scratch string buffer for multi-line edits.
 };
 
 struct info_script { //  The structure which each char/obj/zon will have if it has a script.
@@ -192,86 +199,113 @@ struct script_head { //  The header structure for a linked list of scripts - for
     struct script_data* script; //  The first command in the script
 };
 
+// Single command node in a doubly linked script program.
 struct script_data {
-    int room; //  Room in which the command is executed (if needed)
-    int number; //  Number of the command in the script.
-    struct script_data* next; //  Next command in the script.
-    struct script_data* prev; //  Previous command in the script
-    int command_type; //  See script.h - type of command
-    char* text; //  General text field - eg for do_say, send_to_room etc (also for comments)
-    int param[6]; //  Parameters for command (if needed)  Refers to a char_script variable
+    int room; // Room in which the command is executed (if needed).
+    int number; // 1-based command sequence number in the script.
+    struct script_data* next; // Next command in the script.
+    struct script_data* prev; // Previous command in the script.
+    int command_type; // Command opcode (see script.h).
+    char* text; // Text payload (e.g. say/room message or comment).
+    int param[6]; // Command parameters referencing script variables.
 };
 
+// Editor session state for shaping scripts (stored in ch->temp).
 struct shape_script {
-    sh_int act; //  Type of thing being shaped - must be 1st field in structure
-    int index_pos; //  Position in the script_table (-1 if not present)
-    struct script_data* script; //  Current command in the script
-    struct script_data* root; //  1st command in the script;
-    sh_int position; //  Position of immortal shaping (standing, sitting etc)
-    sh_int procedure;
-    sh_int permission; //  Zone permission
-    char f_from[80]; //  File
-    char f_old[80]; //  Old file
-    sh_int flags;
-    int cur_room; //  Current room (if set)
-    int list_start; //  /52 list range, command numbers; 0 = all
-    int list_end; //  0 = to the end
-    char editflag; //  Current shaping (internal) command
-    char* name; //  Name of script
-    char* description; //  Long description
-    int number; //  vnum - ie zone + number in zone
-    char* tmpstr; //  Like it says... a pointer to a temporary string
+    sh_int act; // Editor kind tag (SHAPE_SCRIPTS); must be the first field.
+    int index_pos; // Index in script_table, or -1 if not yet installed.
+    struct script_data* script; // Currently selected command node.
+    struct script_data* root; // First command node in the script.
+    sh_int position; // Builder's saved position while shaping.
+    sh_int procedure; // Active editor sub-procedure (SHAPE_*).
+    sh_int permission; // Non-zero if builder has write permission for the zone.
+    char f_from[80]; // Source .scr file path.
+    char f_old[80]; // Backup .scr file path.
+    sh_int flags; // Session state flags (SHAPE_*).
+    int cur_room; // Room filter (if set).
+    int list_start; // /52 list range start command number (0 = from start).
+    int list_end; // /52 list range end command number (0 = to end).
+    char editflag; // Active field/edit case selector.
+    char* name; // Script name.
+    char* description; // Script description.
+    int number; // Script vnum (zone + offset).
+    char* tmpstr; // Scratch string buffer for multi-line edits.
 };
 
+// Editor session state for shaping mudlle programs (stored in ch->temp).
 struct shape_mudlle {
-    sh_int act;
-    char* txt;
-    int prog_num;
-    int real_num;
-    sh_int permission;
-    char f_from[80]; /* file descriptors for loading         */
-    char f_old[80]; /* and saving mobiles                   */
+    sh_int act; // Editor kind tag (SHAPE_MUDLLES); must be the first field.
+    char* txt; // Mudlle source text buffer.
+    int prog_num; // Mudlle program virtual number.
+    int real_num; // Real index in the mudlle program table.
+    sh_int permission; // Non-zero if builder has write permission for the zone.
+    char f_from[80]; // Source .mdl file path.
+    char f_old[80]; // Backup .mdl file path.
 };
 
+// Dispatches an input line to the active mobile prototype shaping session on ch.
 void shape_center_proto(struct char_data* ch, char* argument);
+// Dispatches an input line to the active object prototype shaping session on ch.
 void shape_center_obj(struct char_data* ch, char* argument);
+// Dispatches an input line to the active room shaping session on ch.
 void shape_center_room(struct char_data* ch, char* argument);
+// Dispatches an input line to the active zone shaping session on ch.
 void shape_center_zone(struct char_data* ch, char* argument);
+// Dispatches an input line to the active mudlle shaping session on ch.
 void shape_center_mudlle(struct char_data* ch, const char* argument);
+// Dispatches an input line to the active script shaping session on ch.
 void shape_center_script(struct char_data* ch, char* argument);
+// Routes an input line from ch to the active shaping editor based on ch->temp's act tag.
 void shape_center(struct char_data* ch, char* argument);
+
+// Returns 1 if ch has builder write permission for zone zonnum, or 0 otherwise.
+// When mode != 0, access to unowned ("unlocked") zones is restricted.
 int get_permission(int zonnum, const struct char_data* ch, int mode = 0);
-/* mode != 0 denies permission to "unlocked" zones */
-void clean_text(char*); /* ~ everywhere, # at the start of a line (zone, mudlle) */
-void clean_record_text(char*); /* ~ and # everywhere (mob, obj, room, script) */
-bool ban_site_ok(char* site); /* ban.cpp: trims trailing blanks; false on inner spaces */
-void clean_record_name(char*); /* clean_record_text, then drop a leading $ */
+
+// Replaces '~' everywhere and '#' at line starts with safe characters (zone/mudlle text).
+void clean_text(char*);
+// Replaces '~' and '#' everywhere with safe characters (mob/obj/room/script records).
+void clean_record_text(char*);
+// Trims trailing spaces from site and returns false if it contains internal whitespace (ban.cpp).
+bool ban_site_ok(char* site);
+// Runs clean_record_text() and strips a leading '$' if present.
+void clean_record_name(char*);
+// Immortal command entry point for entering and controlling the online shaping editors.
 ACMD(do_shape);
 
-/* /52 list range, shared by the zone and script editors (shapemob.cpp). */
+// /52 list range and output-budget helpers shared by the zone and script editors (shapemob.cpp).
+// Prompts ch to enter a list range, displaying the current [start, end] range.
 void shape_range_prompt(const struct char_data* ch, int start, int end);
+// Parses "start [end]" from arg into *start/*end (blank keeps, "0" clears; invalid leaves intact).
 void shape_range_set(const struct char_data* ch, const char* arg, int* start, int* end);
+// Returns true if number lies within [start, end] (0 means unbounded on that end).
 bool shape_range_includes(int start, int end, int number);
+// Formats the /50 list range footer into out (caller must provide at least 80 bytes).
 void shape_range_footer(int start, int end, char* out);
+// Returns the initial wrap-overhead byte count for ch's queued output (seed for shape_list_fits).
 int shape_list_begin(const struct char_data* ch);
+// Returns true if line + footer fit in ch's remaining output space, updating *wrapped on success.
 bool shape_list_fits(const struct char_data* ch, const char* line, const char* footer, int* wrapped);
+// Sends footer to ch and marks descriptor overflow if cut is true.
 void shape_list_finish(const struct char_data* ch, const char* footer, bool cut);
 
-/*
- * Section rows, shared by the zone and script editors (shapemob.cpp).  A
- * section does nothing when the zone resets or the script runs: it is a
- * title for the list, with an optional comment, kept in the row's one text
- * field as "title | comment".
- */
-inline constexpr int SHAPE_LIST_WIDTH = 78; /* a list line, under the 79-column screen */
-inline constexpr int SHAPE_SECTION_TITLE_MAX = 66; /* fits every list row up to number 999 */
-inline constexpr int SHAPE_SECTION_TITLE = 0;
-inline constexpr int SHAPE_SECTION_COMMENT = 1;
+// Section rows, shared by the zone and script editors (shapemob.cpp).
+// A section does nothing at reset/run time; its single text field stores "title | comment".
+inline constexpr int SHAPE_LIST_WIDTH = 78; // List line width (under 79-column screen).
+inline constexpr int SHAPE_SECTION_TITLE_MAX = 66; // Max title length fitting rows up to #999.
+inline constexpr int SHAPE_SECTION_TITLE = 0; // Part selector for section title.
+inline constexpr int SHAPE_SECTION_COMMENT = 1; // Part selector for section comment.
+// Extracts and trims the title portion (before the first '|') of section text (null-safe).
 std::string shape_section_title(const char* text);
+// Extracts and trims the comment portion (after the first '|') of section text (null-safe).
 std::string shape_section_comment(const char* text);
+// Centers title in a row of '=' of length width (at least two '=' per side; trims if too long).
 std::string shape_section_banner(const char* title, int width);
+// Updates title or comment in *text (reallocating *text); returns a static truncation note or null.
 const char* shape_section_set(char** text, int part, const char* typed);
+// Formats the builder prompt for editing part (title or comment) into out (outsz bytes).
 void shape_section_prompt(char* out, size_t outsz, const char* text, int part);
+// Formats a section banner and optional wrapped comment into out (outsz bytes), truncating to fit.
 void shape_section_show(char* out, size_t outsz, const char* label, const char* text, int lead, int comment_indent);
 
 #endif /* PROTOS_H */

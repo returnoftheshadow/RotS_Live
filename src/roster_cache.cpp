@@ -12,10 +12,12 @@ namespace {
 
     std::unordered_map<std::string, RosterSummary> g_summaries;
 
-    // Unit separator: cannot appear in a filesystem path component, so (root, name) pairs never
-    // collide or bleed across roots. Same rationale as account_cache's key.
+    // ASCII unit separator prevents collisions between root_directory and character_name.
     const char kKeySeparator = '\x1f';
 
+    // Builds the cache key from `root_directory` and the normalized `character_name`.
+    // Bug: omits `account_name`, so a non-owning lookup in get() caches readable == false under
+    // this key and returns that failure for subsequent calls with the real owning account.
     std::string compose_key(const std::string& root_directory, const std::string& character_name)
     {
         std::string key;
@@ -28,6 +30,7 @@ namespace {
 
     bool g_enabled = false;
 
+    // Default backing reader forwarding to account::read_account_character_file().
     bool default_reader(const std::string& root_directory, const std::string& account_name,
         const std::string& character_name, char_file_u* stored_character, std::string* error_message)
     {
@@ -37,10 +40,9 @@ namespace {
 
     ReaderFn g_reader = &default_reader;
 
+    // Clamps a profession coefficient to the 0..170 domain of square_root[] in consts.cpp.
     short clamp_coefficient(int value)
     {
-        // Domain of square_root[] is 0..170 (consts.cpp). Clamp so a corrupt file cannot produce a
-        // wild sort key or, later, an out-of-bounds index.
         if (value < 0)
             return 0;
         if (value > 170)
@@ -48,6 +50,7 @@ namespace {
         return static_cast<short>(value);
     }
 
+    // Extracts the roster-relevant fields from a loaded character record and marks it readable.
     RosterSummary summarize(const char_file_u& stored_character)
     {
         RosterSummary summary;
@@ -81,7 +84,7 @@ bool get(const std::string& root_directory, const std::string& account_name,
     RosterSummary loaded;
     if (g_reader(root_directory, account_name, character_name, &stored_character, &read_error))
         loaded = summarize(stored_character);
-    // else: loaded keeps its defaults, readable == false -- the "[ ?? ???]" row.
+    // On read failure, `loaded` stays default-constructed with readable == false.
 
     if (g_enabled)
         g_summaries[key] = loaded;

@@ -32,6 +32,8 @@ void draw_map();
 
 int shapezone_lastroom;
 
+// Returns the room vnum associated with zone reset command `com`, updating shapezone_lastroom
+// for dependent commands ('G', 'E', 'K', 'A', '=', or relative 'P'/'L').
 int command_room(const struct reset_com* com)
 {
     // returns the number of a room the command is performed in.
@@ -75,6 +77,7 @@ int command_room(const struct reset_com* com)
     return rom;
 }
 
+// Sequentially numbers zone commands starting at 1 and caches each command's resolved room vnum.
 void renum_rooms(struct zone_tree* com)
 {
     int num;
@@ -255,6 +258,7 @@ void list_zone(const struct char_data* ch); /* forward declaration */
 
 void list_help_zone(const struct char_data* ch);
 
+// Serializes one zone_tree reset command (or '*' note / '=' section) to stream f.
 void write_command(FILE* f, struct zone_tree* zon)
 {
 
@@ -304,6 +308,8 @@ void write_command(FILE* f, struct zone_tree* zon)
     fprintf(f, "\n");
 }
 
+// Sanitizes zone header strings and serializes ch's shaped zone header, owners, and reset
+// commands (terminated by 'S') to stream f.
 void write_zone(FILE* f, const struct char_data* ch)
 {
 
@@ -419,6 +425,8 @@ void reattach_loaded_mobs(int zone)
     }
 }
 
+// Applies ch's shaped zone metadata, owners, and reset command list to the live zone_table
+// entry and reattaches existing loaded mobiles via reattach_loaded_mobs().
 void implement_zone(const struct char_data* ch)
 {
 
@@ -724,12 +732,7 @@ void implement_zone(const struct char_data* ch)
             = 0;                                                       \
     } while (0);
 
-/*
- * Builds the /4 prompt for the current command letter: what the command
- * does, the fields to type in order, and, unless the letter was just
- * changed, the values the row holds now.
- */
-/* Appends to the zone prompt buffer; stops quietly when it is full. */
+// Appends formatted text to the zone prompt buffer; stops quietly when full.
 static void zone_prompt_add(char* buf, int size, int* len, const char* fmt, ...)
 {
     va_list ap;
@@ -741,6 +744,8 @@ static void zone_prompt_add(char* buf, int size, int* len, const char* fmt, ...)
     va_end(ap);
 }
 
+// Builds the /4 parameter prompt for reset command `c` in a static buffer, listing field names,
+// notes, and (when show_current is non-zero) the row's current values.
 static const char* zone_param_prompt(const struct reset_com* c, int show_current)
 {
     static char buf[2048];
@@ -892,6 +897,8 @@ static const char* zone_param_prompt(const struct reset_com* c, int show_current
 
 void extra_coms_zone(struct char_data* ch, const char* argument);
 
+// Main input handler for zone shaping: dispatches numbered command/header edits and delegates
+// named commands to extra_coms_zone().
 void shape_center_zone(struct char_data* ch, char* arg)
 {
 
@@ -1861,6 +1868,7 @@ void shape_center_zone(struct char_data* ch, char* arg)
 #undef LINECHANGE
 #undef DIGITCHANGE
 
+// Lists available numbered fields for the zone shaper.
 void list_help_zone(const struct char_data* ch)
 {
 
@@ -1905,6 +1913,7 @@ void list_help_zone(const struct char_data* ch)
 
 /*********--------------------------------*********/
 
+// Lists zone reset commands matching ch's active mask, room filter, and /52 range.
 void list_zone(const struct char_data* ch)
 {
 
@@ -2008,6 +2017,7 @@ void list_zone(const struct char_data* ch)
 }
 /*********--------------------------------*********/
 
+// Scans a .zon file forward to the record matching `#n`; returns n or -1 at EOF.
 int find_zone(FILE* f, int n)
 {
 
@@ -2036,7 +2046,7 @@ int find_zone(FILE* f, int n)
         return i;
 }
 
-int get_text(FILE* f, char** line); /* exist in protos.c */
+int get_text(FILE* f, char** line); // Defined in shapemob.cpp.
 
 /****************-------------------------------------****************/
 
@@ -2057,6 +2067,8 @@ static std::string read_line_rest(FILE* f)
     return line;
 }
 
+// Loads a zone header, owner list, and reset commands from its .zon file into SHAPE_ZONE(ch).
+// Returns the zone number or -1 on error.
 int load_zone(struct char_data* ch, const char* arg)
 {
 
@@ -2142,6 +2154,7 @@ int load_zone(struct char_data* ch, const char* arg)
         send_to_char("You have no authority over this zone. Limited permission only.\n\r", ch);
 
     fgets(str, 255, f);
+    // Bug: fread() loop on symbol has no EOF check and loops infinitely on EOF.
     do {
         fread(&(SHAPE_ZONE(ch)->symbol), 1, 1, f);
     } while (SHAPE_ZONE(ch)->symbol <= ' ');
@@ -2273,6 +2286,9 @@ int load_zone(struct char_data* ch, const char* arg)
 
 /*****************----------------------------------******************/
 
+// Backs up f_from to f_old and rewrites f_from replacing or deleting zone #num.
+// Returns num on success or -1 on error.
+// Bug: does not clear mybuf when fgets() returns NULL, reusing stale line data.
 int replace_zone(const struct char_data* ch, const char* arg)
 {
 
@@ -2430,6 +2446,7 @@ int replace_zone(const struct char_data* ch, const char* arg)
 
     return num;
 }
+// Frees ch's zone shaping command list, owner list, and header strings, and restores ch's flags.
 void free_zone(struct char_data* ch)
 {
     struct zone_tree *tmp, *tmp2;
@@ -2466,8 +2483,8 @@ void free_zone(struct char_data* ch)
         GET_POS(ch) = POSITION_STANDING;
 }
 
-/****************************** main() ********************************/
-
+// Dispatches named zone-shaping commands (create, load, save, add, free, done, delete, current,
+// implement).
 void extra_coms_zone(struct char_data* ch, const char* argument)
 {
 

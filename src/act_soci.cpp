@@ -39,6 +39,9 @@ int social_command_number = -1;
 
 struct social_messg* soc_mess_list = 0;
 
+// Reads one social message line from fl, returning a heap copy or nullptr on a '#' sentinel.
+// Exits the process on unexpected EOF.
+// Bug: *(buf + strlen(buf) - 1) = '\0' underflows buf[-1] if fgets reads an empty string.
 char* fread_action(FILE* fl, int nr)
 {
     char buf[MAX_STRING_LENGTH], *rslt;
@@ -60,6 +63,11 @@ char* fread_action(FILE* fl, int nr)
     }
 }
 
+// Loads SOCMESS_FILE into the global soc_mess_list array and bubble-sorts entries by command.
+// Exits the process if the file cannot be opened or reallocation fails.
+// Note: the if (!tmp) format check is dead (tmp stays -1).
+// Bug: the sort compares only min(len1, len2) characters, leaving prefix pairs (e.g. "bow" and
+// "bowing") in file order.
 void boot_social_messages(void)
 {
     FILE* fl;
@@ -161,6 +169,9 @@ void boot_social_messages(void)
     //     printf("%s\n",soc_mess_list[nr].command);
 }
 
+// Binary-searches soc_mess_list for a social whose command starts with arg. Returns index or -1.
+// Bug: relies on boot_social_messages()'s min(len1, len2) sort and prefix strncmp, which can
+// return the wrong entry when one social name is a prefix of another.
 int find_action(const char* arg)
 {
     int bot, top, mid, len;

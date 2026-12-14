@@ -35,6 +35,8 @@ extern char* drinks[];
 extern int drink_aff[][3];
 ACMD(do_twohand);
 
+// Adjusts obj's weight by weight, updating carried/container weight totals if obj is carried or
+// inside another object.
 void weight_change_object(struct obj_data* obj, int weight)
 {
     struct obj_data* tmp_obj;
@@ -64,6 +66,7 @@ static void rename_object(obj_data& object, std::string new_name)
     object.set_text(create_object_text(std::move(text)));
 }
 
+// Strips the leading space-delimited liquid keyword from a drink container's name.
 void name_from_drinkcon(struct obj_data* obj)
 {
     int i;
@@ -77,6 +80,7 @@ void name_from_drinkcon(struct obj_data* obj)
     }
 }
 
+// Prepends drinknames[type] to a drink container's name when filled from empty.
 void name_to_drinkcon(struct obj_data* obj, int type)
 {
     extern char* drinknames[];
@@ -494,6 +498,8 @@ ACMD(do_pour)
     return;
 }
 
+// Sends room and wearer messages for equipping obj in slot where, using Beorning-specific body
+// terms when ch is RACE_BEORNING.
 void wear_message(struct char_data* ch, const struct obj_data* obj, int where)
 {
     char* wear_messages[][2] = {
@@ -644,6 +650,8 @@ void wear_message(struct char_data* ch, const struct obj_data* obj, int where)
     }
 }
 
+// Returns true (and notifies character) if an Olog-Hai is blocked from wielding a small weapon;
+// returns false if allowed.
 bool ologhai_item_restriction(const char_data* character, const obj_data* item)
 {
     // Only Olog-Hais here
@@ -660,6 +668,8 @@ bool ologhai_item_restriction(const char_data* character, const obj_data* item)
     return false;
 }
 
+// Returns true if a Beorning may wear item; otherwise notifies character and returns false for
+// disallowed wear slots and absorbing armor.
 bool beorning_item_restriction(const char_data* character, const obj_data* item)
 {
     if (CAN_WEAR(item, ITEM_WEAR_SHIELD)) {
@@ -867,6 +877,9 @@ bool perform_wear(char_data* character, obj_data* item, int item_slot, bool wear
     return equip_char(character, item, item_slot);
 }
 
+// Resolves the wear slot for obj from explicit keyword arg (notifying ch if invalid) or from
+// obj's wear flags when arg is null/empty; returns -1 if none matches.
+// Bug: keywords[WEAR_SHIELD] is misspelled "sheild", causing `wear <item> shield` to fail.
 int find_eq_pos(const struct char_data* ch, const struct obj_data* obj, char* arg)
 {
     int where = -1;
@@ -1067,6 +1080,8 @@ ACMD(do_wield)
                 send_to_char("It's way too heavy for you to use.\n\r", ch);
             }
         } else {
+            // Bug: clears AFF_TWOHANDED before perform_wear() succeeds, and calls do_twohand()
+            // based on obj->obj_flags.value[2] > 4 even if perform_wear() did not equip obj.
             REMOVE_BIT(ch->specials.affected_by, AFF_TWOHANDED);
             const bool weapon_and_wielder_remain = perform_wear(ch, obj, WIELD);
             if (weapon_and_wielder_remain && obj->obj_flags.value[2] > 4 && !ch->equipment[WEAR_SHIELD]) {
@@ -1292,6 +1307,7 @@ ACMD(do_blowout)
     }
 
     if (!torch) {
+        // Bug: prints a light prompt instead of a blow-out prompt when no light is found.
         send_to_char("What do you want to light?\n\r", ch);
         return;
     }

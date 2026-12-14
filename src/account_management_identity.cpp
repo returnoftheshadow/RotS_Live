@@ -44,10 +44,8 @@ bool is_valid_account_name(const std::string& account_name, std::string* error_m
     return true;
 }
 
-// An EXISTING character's name, as the account layer stores it and builds paths from it. No
-// 3-character minimum: live data still holds legacy characters from before that rule (Ao, El, Pi,
-// ...), and linking them must not fail on length. New names are held to MIN_NAME_LENGTH by
-// valid_name (ban.cpp) before they ever reach here; this only guards the path component.
+// Validates path components for existing/legacy characters; new-character minimum length is
+// enforced separately by valid_name() in ban.cpp.
 bool is_valid_character_name(const std::string& character_name, std::string* error_message)
 {
     const std::string normalized_name = normalize_account_name(character_name);
@@ -75,9 +73,7 @@ bool is_valid_character_name(const std::string& character_name, std::string* err
 bool is_valid_email(const std::string& email, std::string* error_message)
 {
     const std::string normalized_email = normalize_email(email);
-    // First, so an absurd address is refused for its length rather than for whichever shape rule it
-    // happens to trip. The normalized form is the one checked because that is the one stored and
-    // composed into paths -- see MAX_EMAIL_LENGTH for why a path component needs a bound at all.
+    // Check length on the normalized form first (see MAX_EMAIL_LENGTH for the path-length bound).
     if (normalized_email.length() > static_cast<size_t>(MAX_EMAIL_LENGTH)) {
         set_error(error_message, "Email addresses must be " + std::to_string(MAX_EMAIL_LENGTH) + " characters or fewer.");
         return false;
@@ -386,9 +382,7 @@ bool select_linked_character(const std::string& root_directory, const AccountDat
     }
 
     if (selection_is_numeric) {
-        // The SAME ordered list the roster rendered, so row N always selects the character shown
-        // at row N. Deriving an order here independently is what would reintroduce the PR #289
-        // class of bug.
+        // Use ordered_roster_indices so numeric selection matches the displayed row numbers.
         const std::vector<size_t> indices = ordered_roster_indices(root_directory, account, sort, filter);
 
         char* end_ptr = nullptr;
@@ -403,12 +397,8 @@ bool select_linked_character(const std::string& root_directory, const AccountDat
         return true;
     }
 
-    // By name, the active filter is deliberately ignored: a filter narrows what is LISTED, it must
-    // never make one of the player's own characters unreachable. Resolved against the SAME ordered
-    // list as the numeric path (filter neutralised to None), so "reachable by name" means exactly
-    // "would be listed if no filter were active" -- not a separately-derived insertion-order scan,
-    // which would disagree with ordered_roster_indices' sort-then-cap under any non-Account sort on
-    // an account over the display cap (PR #289 again, this time on the name path).
+    // Name selection ignores the active filter so characters remain reachable, while still using
+    // ordered_roster_indices to apply the same sort and display cap as the roster.
     const std::string normalized_selection = normalize_account_name(trimmed_selection);
     const std::vector<size_t> unfiltered_indices = ordered_roster_indices(root_directory, account, sort, RosterFilter::None);
     for (size_t index : unfiltered_indices) {
@@ -501,26 +491,10 @@ bool create_account(const std::string& root_directory, const std::string& accoun
     if (!is_valid_email(email, error_message))
         return false;
 
-    // The same guard create_account_for_email applies, deliberately duplicated rather than left to
-    // that one caller. This function is public header API, and the quarantine shape it protects
-    // against is one account_storage_contains_unreadable_records below cannot see: a record whose
-    // stored email disagrees with the directory it is filed under parses perfectly, so only the
-    // index knows it is unusable. Without this, a future direct caller would create a fresh account
-    // straight over a real player's record. Reached today only via create_account_for_email, whose
-    // own guard has already refused, so this changes no live behaviour.
-    // An address the index already holds is TAKEN, whether or not its record still reads. Without
-    // this, a record that went unreadable after boot fails find_account_by_email_internal's read, the
-    // address reads as free, and a second record is written at the same email -- which the next boot
-    // sees as two records disputing one address and refuses permanently. The write-time
-    // "Existing account file could not be read safely." guard does not cover it: that inspects the
-    // DIRECTORY path, and a legacy flat record has nothing there.
+    // Reject emails the authoritative index already holds or marks contested: a record that went
+    // unreadable after boot or two conflicting records would otherwise look free to lookup below.
     if (account_index_is_authoritative_for(root_directory)) {
         std::string occupied_path;
-        // is_contested_email as well as the lookup: find_path_by_email refuses a DISPUTED address
-        // exactly the way it refuses an absent one, so the lookup alone reads two records fighting
-        // over an address as nobody holding it. find_account_by_email_internal below refuses for
-        // the same reason and its caller only asks whether one was FOUND, so without this a third
-        // record gets written at an address that already has two.
         if (account_index::find_path_by_email(email, &occupied_path, nullptr)
             || account_index::is_contested_email(email)) {
             set_error(error_message, "An account already exists for that email address.");
@@ -528,17 +502,14 @@ bool create_account(const std::string& root_directory, const std::string& accoun
         }
     }
 
-    // NOT gated on the index being authoritative. Boot switches the index off for LOOKUPS the moment
-    // a bucket cannot be read -- which is precisely when these reservations matter most, because the
-    // scan that replaces it cannot see into that bucket either. What boot could not read stays
-    // recorded regardless of whether the index is answering queries.
+    // Quarantine checks are not gated on index authority: an unreadable bucket disables index
+    // lookups at boot, which is when these reservations prevent overwriting unseen records.
     if (account_index::is_quarantined(email) || email_bucket_is_quarantined(root_directory, email)) {
         set_error(error_message, "That email address cannot be used right now.");
         return false;
     }
 
-    // The quadratic this whole index exists to remove; see create_account_for_email for the
-    // reasoning, which applies identically here.
+    // Fallback full scan for non-authoritative roots (see create_account_for_email).
     if (!account_index_is_authoritative_for(root_directory)) {
         std::string storage_error;
         if (account_storage_contains_unreadable_records(root_directory, &storage_error)) {
@@ -585,24 +556,10 @@ bool create_account_for_email(const std::string& root_directory, const std::stri
     if (!is_valid_email(email, error_message))
         return false;
 
-    // A quarantined record's lookup below fails the same way an unused address does (see
-    // find_account_by_email_internal's nullptr error_message), which would otherwise read as "this
-    // address is free" and let a new account overwrite a real player's unparseable-but-real record.
-    // Guarded the same way as the resolver fast paths: the index only speaks for the tree it was
-    // built against.
-    // An address the index already holds is TAKEN, whether or not its record still reads. Without
-    // this, a record that went unreadable after boot fails find_account_by_email_internal's read, the
-    // address reads as free, and a second record is written at the same email -- which the next boot
-    // sees as two records disputing one address and refuses permanently. The write-time
-    // "Existing account file could not be read safely." guard does not cover it: that inspects the
-    // DIRECTORY path, and a legacy flat record has nothing there.
+    // Same pre-creation email and quarantine guards as create_account, checked before iterating
+    // candidate account names.
     if (account_index_is_authoritative_for(root_directory)) {
         std::string occupied_path;
-        // is_contested_email as well as the lookup: find_path_by_email refuses a DISPUTED address
-        // exactly the way it refuses an absent one, so the lookup alone reads two records fighting
-        // over an address as nobody holding it. find_account_by_email_internal below refuses for
-        // the same reason and its caller only asks whether one was FOUND, so without this a third
-        // record gets written at an address that already has two.
         if (account_index::find_path_by_email(email, &occupied_path, nullptr)
             || account_index::is_contested_email(email)) {
             set_error(error_message, "An account already exists for that email address.");
@@ -610,37 +567,17 @@ bool create_account_for_email(const std::string& root_directory, const std::stri
         }
     }
 
-    // NOT gated on the index being authoritative. Boot switches the index off for LOOKUPS the moment
-    // a bucket cannot be read -- which is precisely when these reservations matter most, because the
-    // scan that replaces it cannot see into that bucket either. What boot could not read stays
-    // recorded regardless of whether the index is answering queries.
+    // Not gated on index authority; see create_account.
     if (account_index::is_quarantined(email) || email_bucket_is_quarantined(root_directory, email)) {
         set_error(error_message, "That email address cannot be used right now.");
         return false;
     }
 
-    // THE quadratic. account_storage_contains_unreadable_records opens and JSON-parses EVERY
-    // account record on the box, and this is an unauthenticated path -- anyone who can reach the
-    // login prompt can make the single-threaded pulse loop do it, once per attempt, stalling every
-    // player in the game. N creations cost N full parse-walks.
-    //
-    // With the index authoritative the walk answers a question the index has already answered.
-    // After the boot sweep every record on disk has been VISITED: readable ones are indexed and
-    // unreadable ones are quarantined (which is what this wave's shared-classifier change
-    // guarantees -- an unreadable candidate is visited, not skipped), and boot refuses to run at
-    // all past MAX_QUARANTINED_RECORDS_AT_BOOT. So the guard's real question, "is there a record we
-    // cannot read that the index does not already know about", is answered "no" by construction,
-    // and its escape hatch would have skipped every record it found anyway.
-    //
-    // What the guard was actually protecting -- creating a fresh account straight over a real
-    // player's unparseable record -- is protected per address, twice over and without a walk: the
-    // is_quarantined() refusal directly above reserves the address of every record boot could not
-    // read, and write_account_file refuses with "Existing account file could not be read safely."
-    // if anything unreadable is sitting at the destination path. That second one also covers the
-    // residual case the index cannot see, a record that becomes unreadable AFTER boot.
-    //
-    // When the index is not authoritative for this root (the test binary, or a caller working
-    // against another tree) the full scan still runs, unchanged.
+    // Skip the full-disk unreadable-record scan when the index is authoritative: boot already
+    // quarantined unreadable records (checked above) and write_account_file guards the target path.
+    // The scan parses every account record and is reachable from the login prompt before
+    // authentication, so it must not run on the live path. Non-authoritative roots (e.g., tests or
+    // alternate trees) still run the full scan.
     if (!account_index_is_authoritative_for(root_directory)) {
         std::string storage_error;
         if (account_storage_contains_unreadable_records(root_directory, &storage_error)) {
@@ -707,18 +644,13 @@ bool authenticate_account(const std::string& root_directory, const std::string& 
         return false;
     }
 
-    // The record just read, so it is no longer unreadable-since-boot. Cleared here rather than left
-    // to the write chokepoint that set it: a plain login writes NOTHING (interpre.cpp only calls
-    // clear_account_login_failures when there is a failure notice to show, and that function
-    // early-returns when the counters are already zero), so a record repaired by hand went on being
-    // listed by `account index` until something happened to write it or the server rebooted.
+    // Clear any runtime-unreadable mark once the record reads cleanly (plain logins do not write
+    // account.json, so the write chokepoint alone would leave a manually repaired record flagged).
     if (account_index_is_authoritative_for(root_directory))
         account_index::clear_unreadable_at_runtime(normalize_email(stored_account.normalized_email));
 
-    // The two checks that need no password, one each side of it: a blocked account is refused
-    // before its password is hashed, and an unverified one is handed back, for the verification
-    // prompt, only to the holder of its password. The harness entry (harness::TokenEntryPolicy)
-    // runs the same two, so a refusal added here belongs there too.
+    // Check blocked status before hashing the password, and populate *account for pending email
+    // verification only after the password matches. Keep checks in sync with TokenEntryPolicy.
     if (!check_account_not_blocked(stored_account, error_message)) {
         return false;
     }
@@ -756,14 +688,14 @@ bool authenticate_account_by_email(const std::string& root_directory, const std:
     return authenticate_account(root_directory, stored_account.account_name, password, account, error_message);
 }
 
+// Keeps only printable ASCII (0x20-0x7E) from attacker-controlled reverse-DNS host strings and
+// caps length at MAX_FAILED_LOGIN_HOST_LENGTH before storing or displaying them.
 std::string sanitize_failed_login_host(const std::string& host)
 {
     std::string sanitized;
     sanitized.reserve(host.size());
     for (const char raw_character : host) {
         const unsigned char character = static_cast<unsigned char>(raw_character);
-        // Reverse DNS supplies this string (comm.cpp: populate_descriptor_host), so it is
-        // attacker-controlled and ends up both in the account file and on a player's screen.
         if (character < 0x20 || character > 0x7e)
             continue;
         sanitized.push_back(raw_character);
@@ -843,15 +775,8 @@ bool start_password_reset(const std::string& root_directory, const std::string& 
 
     if (stored_account.password_reset_code_sent_at != 0
         && sent_at < stored_account.password_reset_code_sent_at + PASSWORD_RESET_RESEND_COOLDOWN_SECONDS) {
-        // Inside the cooldown the previous code is still pending and still works, so a player who
-        // reconnected mid-flow can finish with the code already in their inbox.
-        //
-        // *code_expires_at deliberately keeps the synthetic value set above rather than the real
-        // pending expiry: the caller stamps a visible connection deadline from it, and reporting
-        // the stored expiry here made the moment the connection closed depend on when the earlier
-        // code was issued -- an attacker-chosen, deterministic account-existence oracle. The real
-        // code can therefore lapse a little before the connection does, which the code prompt
-        // already handles.
+        // Within resend cooldown the previous code remains valid; keep the synthetic
+        // *code_expires_at set above rather than leaking the stored expiry.
         set_error(error_message, "");
         return true;
     }
@@ -883,10 +808,8 @@ bool start_password_reset(const std::string& root_directory, const std::string& 
 
 namespace {
 
-// Shared by verify_password_reset_code and complete_password_reset so the two can never disagree
-// about what counts as a failure. Loads the account, checks the code, and charges an attempt on
-// mismatch (clearing the code at the cap). Writes only on mismatch -- a correct code leaves the
-// stored record untouched.
+// Shared by verify_password_reset_code and complete_password_reset. Validates email and code,
+// charges an attempt on mismatch (clearing the code at the cap), and writes only on mismatch.
 bool check_password_reset_code(const std::string& root_directory, const std::string& email, const std::string& reset_code, long attempted_at, AccountData* stored_account, std::string* error_message)
 {
     if (!is_valid_email(email, nullptr)) {
@@ -916,20 +839,12 @@ bool check_password_reset_code(const std::string& root_directory, const std::str
 
         const bool exhausted = stored_account->password_reset_attempt_count >= MAX_PASSWORD_RESET_ATTEMPTS;
         if (exhausted) {
-            // The code dies, but password_reset_code_sent_at survives on purpose: it is the only
-            // thing start_password_reset's resend cooldown reads. Clearing it here turned the cap
-            // into an email-bombing tool -- burn five guesses, reconnect, and a fresh code was
-            // mailed to the victim immediately, forever.
+            // Clear the code at the cap but keep password_reset_code_sent_at so cooldown holds.
             stored_account->password_reset_code_hash.clear();
             stored_account->password_reset_code_expires_at = 0;
         }
 
-        // If this write fails, the incremented attempt count (and, at the cap, the cleared code)
-        // never reaches disk -- there is no way to enforce a persistent attempt cap from this layer
-        // when persistence itself is broken. The result is captured (rather than discarded) so that
-        // is visibly a considered decision, not an oversight: the user-facing outcome is unchanged
-        // either way, since the caller already disconnects on this error, which remains the actual
-        // enforcement.
+        // Best-effort persistence of failed attempts; caller disconnects on this error regardless.
         const bool write_succeeded = write_account_file(root_directory, *stored_account, nullptr);
         (void)write_succeeded;
         set_error(error_message, exhausted ? "Too many invalid reset codes." : "That reset code is invalid.");
@@ -1070,15 +985,8 @@ bool find_linked_character_owner_account_uncached(const std::string& root_direct
     if (!is_valid_character_name(character_name, error_message))
         return false;
 
-    // Index fast path. The scan below (find_character_owner_account) is what runs when the index is
-    // not authoritative for this root: the test binary, or a caller whose root_directory is not the
-    // tree the index was built against (its stored paths would belong to the wrong tree).
-    //
-    // The return convention here is the whole risk of this function and is taken verbatim from the
-    // scan: "resolved, and this character is linked to no account" is SUCCESS -- true, an empty
-    // owner name and an empty error -- while false means a genuine failure to resolve. The
-    // not-linked case is the common one (every save of an unlinked character), and account_cache
-    // memoizes it, so returning false for it would make ordinary saves look like errors.
+    // Use the authoritative index when available; otherwise fall back to scanning accounts/.
+    // Returning true with an empty owner name means "resolved as unlinked" (memoized by cache).
     if (account_index::is_enabled() && account_index::matches_root(root_directory)) {
         if (owner_account_name == nullptr) {
             set_error(error_message, "Owner-account output parameter must not be null.");
@@ -1092,10 +1000,8 @@ bool find_linked_character_owner_account_uncached(const std::string& root_direct
         std::string indexed_owner_account_name;
         if (!account_index::find_owner_email_by_character(character_name, &owner_email, &index_error,
                 &indexed_owner_account_name)) {
-            // The index reports the two outcomes apart by whether it set a message: empty means
-            // "no account owns this character" (the scan walks the whole tree, matches nothing and
-            // returns true with an empty owner); non-empty means the owning record exists but is
-            // quarantined, which the scan surfaces as a hard failure when the file will not parse.
+            // Empty index_error means unlinked; non-empty means the character is contested or its
+            // owning record is quarantined or missing.
             if (!index_error.empty()) {
                 set_error(error_message, index_error);
                 return false;
@@ -1105,20 +1011,8 @@ bool find_linked_character_owner_account_uncached(const std::string& root_direct
             return true;
         }
 
-        // The index answers with the owner's account name directly. This used to read and JSON-parse
-        // the whole account record just to pull `account_name` back out of it -- on every save of
-        // every linked character, which is the hottest caller this function has -- and the value was
-        // already in hand: deserialize_account_from_json normalizes account_name with the same
-        // normalize_account_name() upsert applied (account_management_storage.cpp:151), so the read
-        // could only ever return the string the index already held.
-        //
-        // The trade being made: that read also proved the record still existed and still parsed, and
-        // dropping it means trusting the index instead. That IS this design's premise -- the index is
-        // authoritative while enabled, maintained at the single write chokepoint, and nothing in the
-        // codebase deletes an account record (character deletion rewrites the record, it does not
-        // remove one; see the no-erase-API note in account_index.h). A record that would not parse is
-        // quarantined at boot and refused above rather than resolved. The scan below still reads
-        // for the roots the index does not speak for.
+        // Return the normalized account_name directly from the authoritative index instead of
+        // reading and parsing account.json on every character save.
         *owner_account_name = indexed_owner_account_name;
         set_error(error_message, "");
         return true;
@@ -1193,6 +1087,9 @@ bool admin_rename_linked_character(const std::string& root_directory, const std:
         set_error(error_message, "Character is not linked to this account.");
         return false;
     }
+    // Bug: checks account_has_character on this account only; does not verify whether
+    // normalized_new_name is already linked to another account. rename_char's player_table check
+    // (db.cpp) covers indexed characters only.
     if (account_has_character(stored_account, normalized_new_name)) {
         set_error(error_message, "This account already has a character named '" + normalized_new_name + "'.");
         return false;
@@ -1209,20 +1106,13 @@ bool admin_rename_linked_character(const std::string& root_directory, const std:
         std::string from;
         std::string to;
         const char* label = "";
-        // The character file is the character. An object or exploits file may legitimately not
-        // exist yet; the character file not existing is the one condition that means this rename
-        // cannot be carried out at all, so it must not be forgiven along with them.
+        // Character JSON is mandatory; object and exploit files may legitimately be absent.
         bool required = false;
         bool moved = false;
     };
 
-    // Both ends of every move come from the SAME derivation of the account's directory: the record
-    // already in hand, via resolved_*_path -> account_record_directory, which reads
-    // stored_account.normalized_email directly. Composing the destinations from the account NAME
-    // instead would round-trip through resolve_account_storage_key, and one function holding two
-    // independent derivations of one directory is the bug this branch has already had to fix twice
-    // over in the quarantine key. For the new name there is no character link yet, so the object
-    // and exploits forms fall through to their default file names -- which is what is wanted.
+    // Derive both source and destination paths from stored_account directly so both ends use the
+    // same account directory (new names have no link entry yet and fall through to default names).
     std::vector<StagedMove> staged_moves = {
         { resolved_character_path(stored_account, root_directory, normalized_character_name),
             resolved_character_path(stored_account, root_directory, normalized_new_name),
@@ -1235,9 +1125,7 @@ bool admin_rename_linked_character(const std::string& root_directory, const std:
             "account exploits file", false, false }
     };
 
-    // Refuse before moving anything if a destination is already occupied. account_has_character
-    // above catches the ordinary case; this catches a stray file left by an interrupted rename,
-    // which would otherwise be silently overwritten by std::rename.
+    // Refuse if any destination file already exists (e.g., leftovers from an interrupted rename).
     for (const StagedMove& staged_move : staged_moves) {
         struct stat file_info { };
         if (stat(staged_move.to.c_str(), &file_info) == 0) {
@@ -1260,14 +1148,8 @@ bool admin_rename_linked_character(const std::string& root_directory, const std:
     for (StagedMove& staged_move : staged_moves) {
         struct stat file_info { };
         if (stat(staged_move.from.c_str(), &file_info) != 0) {
-            // A character can legitimately lack an object or exploits file, so those are skipped.
-            // The character file is NOT skippable: validate_account_owned_character_path vouches
-            // only for the SHAPE of the stored path (it string-compares against
-            // character_json_file_name and stats nothing), so nothing before this point has
-            // established that the file is there. Forgiving it moved nothing while account.json,
-            // the index and player_table[].ch_file were all repointed at a name with no file --
-            // the "[ ?? ???]" roster row this whole function exists to prevent, reported to the
-            // immortal as a success.
+            // Skip missing optional files; fail if the required character JSON is absent (path
+            // validation above checks only filename shape, not file existence).
             if (errno == ENOENT && !staged_move.required)
                 continue;
 
@@ -1302,12 +1184,8 @@ bool admin_rename_linked_character(const std::string& root_directory, const std:
     }
     updated_account.updated_at = updated_at;
 
-    // The write is last, so a failure here leaves the account describing the state the files were
-    // just restored to rather than a state that never existed on disk -- but only while nothing has
-    // been committed. Once account.json is at its final path it names the moved files, and undoing
-    // the moves then produces the "[ ?? ???]" roster row this function exists to prevent, reported
-    // to the immortal as an error. What can still fail after the commit is retiring a stale copy,
-    // which leaves litter, not a broken character.
+    // Commit account.json last: undo moved files only if the record was not committed. Once
+    // committed, post-commit retirement failures leave stale copies rather than a broken character.
     bool record_committed = false;
     std::string write_error;
     if (!write_account_file(root_directory, updated_account, &write_error, &record_committed)) {
@@ -1571,10 +1449,8 @@ bool admin_delete_linked_character(const std::string& root_directory, const std:
         updated_account.character_links.end());
     updated_account.updated_at = updated_at;
 
-    // Restoring the staged files is right only while nothing has been committed. Once account.json
-    // is at its final path it no longer lists the character, so putting its files back produces a
-    // record and a set of files that disagree -- and db.cpp, reading the false as "nothing
-    // happened", removes the players/ZZZ archive it made for exactly this recovery.
+    // Restore staged files only if account.json was not committed; once committed, restoring files
+    // or returning false would disagree with the record and discard the caller's archive.
     bool record_committed = false;
     std::string write_error;
     if (!write_account_file(root_directory, updated_account, &write_error, &record_committed)) {
@@ -1588,8 +1464,7 @@ bool admin_delete_linked_character(const std::string& root_directory, const std:
             normalized_character_name.c_str(), account_name.c_str(), write_error.c_str());
     }
 
-    // Past the commit the character is deleted whatever happens here: a staged copy that will not
-    // unlink is litter beside the account, and reporting it as a failed deletion costs the archive.
+    // Best-effort cleanup after commit; failing to unlink a staged copy does not fail deletion.
     for (const StagedRemoval& staged_removal : staged_removals) {
         if (!staged_removal.existed)
             continue;

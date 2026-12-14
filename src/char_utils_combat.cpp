@@ -30,6 +30,7 @@ std::vector<char_data*> get_engaged_characters(const char_data* character, const
     }
 
     // Add everyone in the room that is fighting the character to the list.
+    // Bug: inserts other->specials.fighting (character) instead of other.
     for (char_data* other = room.people; other; other = other->next_in_room) {
         if (other->specials.fighting == character) {
             if (seen_fighters.insert(other->specials.fighting).second) {

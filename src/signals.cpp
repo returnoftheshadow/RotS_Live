@@ -48,6 +48,7 @@ void signal_setup(void)
     //   signal(SIGSEGV, diesig); Also should be included once the bugs are found :-)
     signal(SIGFPE, diesig);
     /*   signal(SIGTRAP, diesig); */
+    // Redundant: SIGFPE is already registered above.
     signal(SIGFPE, diesig);
     signal(SIGBUS, diesig);
     /*   signal(SIGIOT, diesig);  */
@@ -68,6 +69,9 @@ void signal_setup(void)
     signal(SIGVTALRM, checkpointing);
 }
 
+// Deadlock watchdog handler for SIGVTALRM: aborts if `tics` did not advance since the last
+// firing, otherwise resets `tics` to 0.
+// Bug: calls log(), which is not async-signal-safe, directly inside a signal handler.
 void checkpointing(int fake)
 {
     extern int tics;
@@ -163,9 +167,10 @@ SignalRequestSteps& game_signal_steps()
     return game_steps;
 }
 
+// Fatal-signal handler (SIGILL, SIGFPE, SIGBUS): runs Emergency_save() and exits with 0.
+// Bug: calls non-async-signal-safe functions (Emergency_save, exit) inside a signal handler.
 void diesig(int fake)
 {
-    // Try to save everyone.
     Emergency_save();
     exit(0);
 }

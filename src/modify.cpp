@@ -37,6 +37,7 @@ extern sh_int screen_width;
  *  modification of malloc'ed strings                                      *
  ************************************************************************ */
 
+// Returns the length of the leading run of non-whitespace printable characters (> ' ') in str.
 int word_length(const char* str)
 {
     int tmp = 0;
@@ -44,6 +45,7 @@ int word_length(const char* str)
         tmp++;
     return tmp;
 }
+// Returns the length of the leading run of whitespace or control characters (<= ' ') in str.
 int space_length(const char* str)
 {
     int tmp = 0;
@@ -52,6 +54,8 @@ int space_length(const char* str)
     return tmp;
 }
 
+// Word-wraps str (assumed free of "\n\r") to screen_width with a 3-space paragraph indent.
+// Returns a newly allocated copy via str_dup() (built in the global buf).
 char* format_string(const char* str)
 {
     /* the string should be without '\n\r' already */
@@ -228,6 +232,9 @@ static void string_add_commands(const struct char_data* ch, char** str)
         send_to_char("  %h more on these commands\n\r", ch);
 }
 
+// Starts interactive multi-line editing on descriptor d, targeting *str.
+// Prints editor commands and existing text, copies *str into a BLOCK_STR_LEN-aligned buffer (or
+// initializes "\n\r" if empty), places the cursor at the end, and sets PLR_WRITING.
 void string_add_init(struct descriptor_data* d, char** str)
 {
     char* tmpstr;
@@ -274,8 +281,9 @@ void string_add_init(struct descriptor_data* d, char** str)
     SET_BIT(PLR_FLAGS(d->character), PLR_WRITING);
 }
 
+// Finalizes an active editor session on d: clamps text to MAX_EDITED_TEXT_LENGTH, persists any
+// note being written, clears d->str/str_limit, and clears PLR_WRITING for playing PCs.
 void string_add_finish(struct descriptor_data* d)
-/*** Our writer has decided to stop writing. ***/
 {
     if (!d->str)
         printf("no text!\n");
@@ -299,6 +307,8 @@ void string_add_finish(struct descriptor_data* d)
     }
 }
 
+// Cancels any open string_add session whose d->str matches one of the given field pointers
+// (e.g. when the object or mob owning those fields is freed) and notifies the writer.
 void stop_editing_text(std::initializer_list<char**> fields)
 {
     extern struct descriptor_data* descriptor_list;
@@ -320,8 +330,9 @@ void stop_editing_text(std::initializer_list<char**> fields)
     }
 }
 
+// Processes one line of input during interactive text editing on d->str, handling %-prefixed
+// editor commands (%e, %q, %d, %l, %r, %s, %f, %%, %h) and inserting ordinary lines at d->cur_str.
 void string_add(struct descriptor_data* d, char* str)
-/*** Add some user input to the current string: d->str ***/
 {
     char* scan;
     char *tmpstr, *tmpstr2;
@@ -343,7 +354,9 @@ void string_add(struct descriptor_data* d, char* str)
     tmpmark = d->cur_str;
     crmark = 1;
 
-    /* determine if this is the terminal string, and truncate if so */
+    // Skip leading whitespace/control characters (<= ' ').
+    // Bug: the '$' check is unreachable because '$' (36) > ' ' (32), and its memmove omits + 1
+    // for the NUL terminator.
     for (scan = str; *scan && *scan <= ' '; scan++) {
         if (*scan == '$') {
             memmove(scan, scan + 1, strlen(scan + 1));
@@ -424,6 +437,7 @@ void string_add(struct descriptor_data* d, char* str)
             crmark = 0;
             *str = 0;
             *(scan + 1) = 0;
+            // Bug: reads PRF_FLAGS(d->character) without checking d->character != nullptr.
             if (!IS_SET(PRF_FLAGS(d->character), PRF_SPAM))
                 break;
         case 'r':
@@ -499,6 +513,8 @@ void string_add(struct descriptor_data* d, char* str)
             char* flattened;
             CREATE(flattened, char, d->len_str + 1);
             memcpy(flattened, *d->str, d->len_str);
+            // Bug: memmove shifts characters left without adjusting tmp or d->len_str, skipping
+            // the shifted-in character.
             for (tmp = 0; tmp < (int)d->len_str; tmp++)
                 if (*(flattened + tmp) == '\n')
                     *(flattened + tmp) = ' ';
@@ -629,9 +645,8 @@ void string_add(struct descriptor_data* d, char* str)
 
 /* db stuff *********************************************** */
 
-/* One_Word is like one_argument, execpt that words in quotes "" are */
-/* regarded as ONE word                                              */
-
+// Extracts the next non-filler word from argument into first_arg (lowercased), treating
+// double-quoted phrases as a single word, and returns a pointer past the consumed token.
 char* one_word(char* argument, char* first_arg)
 {
     int found, begin, look_at;
@@ -661,6 +676,12 @@ char* one_word(char* argument, char* first_arg)
     return (argument + begin);
 }
 
+// Reads a '#'-delimited help file (terminated by "#~"), builds a keyword-sorted array of file
+// offsets, stores the highest valid index in *num and the array in *listpt, and returns it.
+// Bug: fgets() results are unchecked, so a help file without the closing "#~" loops forever at
+// EOF, and *(buf + strlen(buf) - 1) = '\0' writes buf[-1] when nothing was read. (The list grows
+// one slot per keyword after discarding the first 10-slot allocation; wasteful, not out of
+// bounds.)
 struct help_index_element*
 build_help_index(FILE* fl, int* num, struct help_index_element** listpt)
 {
@@ -721,6 +742,8 @@ build_help_index(FILE* fl, int* num, struct help_index_element** listpt)
     return (list);
 }
 
+// Starts paged display of str to descriptor d (duplicating str into d->showstr_head when
+// keep_internal is non-zero) and immediately queues the first page via show_string().
 void page_string(struct descriptor_data* d, char* str, int keep_internal)
 {
     if (!d)
@@ -739,6 +762,8 @@ void page_string(struct descriptor_data* d, char* str, int keep_internal)
 /* The lines show_string sends at a time; the reader presses return for the next page. */
 constexpr int PAGE_LINES = 22;
 
+// Sends the next PAGE_LINES chunk from d->showstr_point, or cancels paging if input contains
+// any non-whitespace token. Frees d->showstr_head once the text ends or is cancelled.
 void show_string(struct descriptor_data* d, char* input)
 {
     char buffer[MAX_STRING_LENGTH], buf[MAX_INPUT_LENGTH];

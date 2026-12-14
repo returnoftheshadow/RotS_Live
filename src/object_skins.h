@@ -11,6 +11,7 @@ struct obj_data;
 inline constexpr int SKIN_OWN_COST = 1;
 inline constexpr int SKIN_OWN_MATERIAL = 2;
 
+// Returns true if proto is a skin prototype.
 bool obj_is_skin(const obj_data& proto);
 
 /* Copies every stat (never the text, skin_base or skin_own) from base into skin. Cost and material
@@ -49,6 +50,7 @@ void refresh_skins_of_base(int base_rnum);
  * read (0-7); the others are set to 0. */
 int read_object_level_line(FILE* f, int nums[7]);
 
+// Outcome of restyle_object().
 enum class restyle_result { ok,
     no_such_object,
     same_object,

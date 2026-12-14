@@ -59,13 +59,11 @@ void do_power_of_arda(char_data* ch);
 
 ACMD(do_look);
 
-/* Set by a caller that already fired ON_BEFORE_ENTER via its own
-   check_simple_move() call and is about to invoke do_move() for the exact
-   same character+transition (e.g. do_flee(), on_windblast_hit()) -- lets
-   check_simple_move() skip re-firing the trigger for that one redundant
-   internal call instead of running it (and any side effects) twice. */
+// Set by callers (do_flee, on_windblast_hit) that already ran check_simple_move() so the
+// immediately following do_move() skips firing ON_BEFORE_ENTER a second time.
 char_data* g_skip_next_before_enter_for = nullptr;
 
+// Returns true if character (or a mount's primary rider) has Heavy Fighting specialization.
 bool should_double_strength(char_data* character)
 {
     char_data* master = NULL;
@@ -84,6 +82,7 @@ bool should_double_strength(char_data* character)
     return false;
 }
 
+// Returns sector movement penalty for character, halved (min 1) for unmounted Stealth specs.
 int get_room_move_penalty(const char_data* character, int room_sector)
 {
     int room_move_penalty = movement_loss[room_sector];
@@ -95,6 +94,8 @@ int get_room_move_penalty(const char_data* character, int room_sector)
     return room_move_penalty;
 }
 
+// Computes the randomized movement cost (min 1) for character to traverse new_room, factoring
+// in carry weight, leg encumbrance, sector penalty, mount status, and riding skills.
 int room_move_cost(char_data* character, const room_data* new_room)
 {
     assert(character);
@@ -141,37 +142,24 @@ int room_move_cost(char_data* character, const room_data* new_room)
     return std::max(move_cost, 1);
 }
 
-//***********************************************************************
+// Validates a single-character move in direction cmd and writes the movement cost to *mv_cost.
+// Return codes:
+// - 0: move allowed.
+// - 1: blocked by special, posture/writing/delay, invalid exit, or ON_BEFORE_ENTER (may free ch).
+// - 2: water room requires swimming or a boat.
+// - 3: insufficient movement points.
+// - 5: uncharmed NPC blocked by NO_MOB, MOB_STAY_ZONE, or MOB_STAY_TYPE.
+// - 6: mounted character does not control the mount (mode != SCMD_CARRIED).
+// - 7: mounted entry blocked by EX_NORIDE, INDOORS, or NORIDE.
+// - 8: EX_NOWALK exit or a MOB_RACE_GUARD of another race in the destination room.
+// History: history/act_move.md#check-simple-move-return-codes
 int check_simple_move(struct char_data* ch, int cmd, int* mv_cost, int mode)
-/* Assumes,
-     1. That there is no master and no followers.
-     2. That the direction exists.
-
-     Returns :
-
-     0 : success
-     1 : intercepted by specials, or something like that; also when a special
-         procedure or an ON_BEFORE_ENTER script removed ch, which the caller must
-         then not touch
-     2 : need a boat
-     3 : not enough move points
-     4 : mount exhausted // obsolete
-     5 : mount would not move // obsolete
-     6 : has no control over mount
-     7 : riders can't go indoors
-     8 : race guard mob is in the room
-
-     Also returns movement cost in mv_cost
-  */
 {
     int need_movement;
     struct char_data* tmpch;
     struct room_data *room_to, *room_from;
 
-    /* Consume the caller's skip-trigger request unconditionally, as the very
-       first thing this function does, so it can never dangle past one of the
-       early returns below and wrongly suppress ON_BEFORE_ENTER on a later,
-       unrelated move for this character. */
+    // Consume any skip-trigger flag up front so early returns never leave it dangling.
     bool skip_before_enter = (g_skip_next_before_enter_for == ch);
     if (skip_before_enter)
         g_skip_next_before_enter_for = nullptr;
@@ -306,12 +294,7 @@ int check_simple_move(struct char_data* ch, int cmd, int* mv_cost, int mode)
     return 0;
 }
 
-/*=================================================================================
-   set_blood_trail:
-   Here we are setting the blood trail for the harad ability in rooms.
-   ------------------------------Change Log---------------------------------------
-   slyon: Sept 8, 2017 - Created
-==================================================================================*/
+// Records a Haradrim bleed-track entry in ch->in_room for direction dir (skips non-NPC gods).
 void set_blood_trail(const struct char_data* ch, int dir)
 {
     int tmp;
@@ -373,6 +356,10 @@ int perform_move_mount(struct char_data* ch, int dir)
         return MOUNT_MOVE_CALLED_OFF;
     }
 
+    // Bug: the step reads ch->mount_data.next_rider_number (the mount's own field, normally 0)
+    // instead of tmpch's, so from the third rider on the loop tests slot 0, not the rider: the
+    // move aborts and unseats everyone when slot 0 is free, and skips the rider check when
+    // slot 0 is in use.
     for (tmpch = ch->mount_data.rider->mount_data.next_rider,
         num2 = ch->mount_data.rider->mount_data.next_rider_number;
          char_exists(num2) && tmpch;
@@ -393,6 +380,9 @@ int perform_move_mount(struct char_data* ch, int dir)
             stop_riding_all(ch);
             return MOUNT_MOVE_CALLED_OFF;
         }
+        // Bug: sends "You are too exhausted!" to ch (the mount) instead of tmpch, the rider who
+        // ran out of moves. The bloodied and power-of-Arda checks below test the mount; the
+        // rider's own were already applied in check_simple_move().
         if (tmp) {
             if (tmp == 3)
                 send_to_char("You are too exhausted!\n\r", ch);
@@ -534,6 +524,7 @@ int perform_move_mount(struct char_data* ch, int dir)
     return 1;
 }
 
+// Recursively drops any ITEM_STAY_ZONE items inside container (and nested containers) into room.
 void parse_container_for_stay_zone(char_data* ch, const obj_data* container, const int room)
 {
     obj_data* next_item = nullptr;
@@ -767,10 +758,8 @@ void set_msdp_room_identity(const descriptor_data* desc, const char_data& ch, bo
     MSDPSetNumber(desc, eMSDP_ROOM_VNUM, room.number);
 }
 
-// What ch can see of the room it stands in, given whether it sees the room and the exits the
-// protocols show it there, as one number that changes exactly when the room ch would be sent
-// does: one bit for seeing the room and, for each direction, one bit for a shown exit and one for
-// a room ch can tell it leads to. It is never MSDP_ROOM_SIGHT_UNSENT.
+// Packs room and exit visibility into a bitmask (bit 0: sees_room; two bits per direction for
+// exit shown and destination visible). Never equals MSDP_ROOM_SIGHT_UNSENT.
 int msdp_room_sight(const char_data& ch, bool sees_room, const room_exit_view& seen_exits)
 {
     int sight = 0;
@@ -877,6 +866,7 @@ void msdp_room_refresh(const descriptor_data* desc, const char_data& ch)
     set_msdp_room_identity(desc, ch, sees_room);
 }
 
+// Returns true if non-shadow ch can auto-open a closed, unlocked, non-hidden, non-lever door.
 bool mob_opens_door_on_move(const char_data* ch, int dir)
 {
     const room_direction_data* exit = world[ch->in_room].dir_option[dir];
@@ -903,18 +893,8 @@ ACMD(do_move)
     /* An ON_BEFORE_ENTER script can remove the mover before it moves: then nothing moves. */
     freed_watch mover_watch(ch);
 
-    /* Consume the caller's skip-trigger request (if any) once, unconditionally,
-       before anything else -- including the AFF_HAZE re-roll below -- so it can
-       never dangle. do_flee()/on_windblast_hit() set this flag for the exact
-       direction they already validated via their own check_simple_move() call,
-       expecting the redundant internal check_simple_move() call below to be the
-       one that consumes it. If AFF_HAZE re-rolls cmd to a different direction,
-       or an early return below never reaches check_simple_move() at all (no
-       exit, closed door, hidden exit, wrong mount, etc.), the flag must not
-       survive to wrongly suppress ON_BEFORE_ENTER for a different destination
-       or a later, unrelated move. So: capture it here, and only re-arm it
-       immediately before each check_simple_move(ch, cmd, ...) call site below,
-       gated on the direction still matching what was originally requested. */
+    // Consume g_skip_next_before_enter_for at entry so early returns or AFF_HAZE re-rolls never
+    // leave it dangling; re-arm below only if cmd still matches the caller's direction.
     bool skip_before_enter_requested = (g_skip_next_before_enter_for == ch);
     if (skip_before_enter_requested) {
         g_skip_next_before_enter_for = nullptr;
@@ -941,11 +921,7 @@ ACMD(do_move)
         fol_people.push_back({ fol->follower, fol->follower->abs_number });
 
     if (IS_RIDDEN(ch)) {
-        /* This branch never reaches check_simple_move(ch, ...) below (only
-           perform_move_mount()'s own check_simple_move() calls for ch's
-           riders, a different pointer). No separate consume needed here --
-           the flag was already unconditionally consumed at function entry
-           above, so nothing can dangle past this early return. */
+        // Already consumed g_skip_next_before_enter_for above; perform_move_mount checks riders.
         perform_move_mount(ch, cmd);
         return;
     }
@@ -1131,6 +1107,7 @@ ACMD(do_move)
                      tmpvict = tmpvict->next_in_room) {
                     if ((tmpvict == ch) || !CAN_SEE(tmpvict, ch))
                         continue;
+                    // Bug: checks !PRF_FLAGGED(ch, PRF_SPAM) (mover) instead of tmpvict.
                     if (!PRF_FLAGGED(ch, PRF_SPAM) && (subcmd == SCMD_FOLLOW) && ch->master && ((tmpvict->master == ch->master) || (tmpvict == ch->master)))
                         continue;
                     show_char_to_char(ch, tmpvict, 0, buf2);
@@ -1319,6 +1296,8 @@ ACMD(do_move)
     }
 }
 
+// Finds a room exit matching door keyword type and optional direction dir; notifies ch and
+// returns -1 if none matches.
 int find_door(const struct char_data* ch, const char* type, char* dir)
 {
     int door;
@@ -1581,6 +1560,7 @@ ACMD(do_close)
     }
 }
 
+// Returns true if item has type ITEM_KEY.
 bool is_key(const obj_data* item) { return item->obj_flags.type_flag == ITEM_KEY; }
 
 /* True for an unbroken key that opens lock number key. */
@@ -1625,6 +1605,7 @@ obj_data* has_key(const char_data* character, int key)
     return NULL;
 }
 
+// Marks an unbroken ITEM_BREAKABLE key as ITEM_BROKEN on use and notifies ch and the room.
 void check_break_key(struct obj_data* obj, struct char_data* ch)
 {
     if (!(IS_SET(obj->obj_flags.extra_flags, ITEM_BREAKABLE)) || IS_SET(obj->obj_flags.extra_flags, ITEM_BROKEN))
@@ -1950,6 +1931,7 @@ ACMD(do_rest)
         act("You stop floating around, and stop to rest your tired bones.", FALSE, ch, 0, 0,
             TO_CHAR);
         act("$n stops floating around, and rests.", FALSE, ch, 0, 0, TO_ROOM);
+        // Bug: sets POSITION_SITTING instead of POSITION_RESTING.
         GET_POS(ch) = POSITION_SITTING;
         break;
     }
@@ -2315,6 +2297,7 @@ ACMD(do_pull)
     if (next_room->dir_option[exit_num]->to_room != room_num)
         return;
 
+    // Bug: opens next_room even when would_open == 0 if the two door sides were desynced.
     if (IS_SET(next_room->dir_option[exit_num]->exit_info, EX_CLOSED) || would_open) {
         REMOVE_BIT(next_room->dir_option[exit_num]->exit_info, EX_CLOSED);
         sprintf(buf, "The %s opens slowly.\n\r", next_room->dir_option[exit_num]->keyword);

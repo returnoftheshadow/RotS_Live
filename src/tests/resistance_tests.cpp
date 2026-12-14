@@ -303,23 +303,9 @@ TEST(ResistanceDamage, AVulnerabilityStillAddsAHalf)
         << "30 fire damage against a fire vulnerability should land as 45.";
 }
 
-/* The one-in-three physical roll has to gate BOTH sides of check_resistances.
-
-   Before magnitudes existed the roll simply zeroed tmp:
-
-       if (number(0,2) == 0 && IS_PHYSICAL(attacktype)) tmp = 0;
-
-   which skipped the resistance branch and the vulnerability branch alike, so a victim
-   vulnerable to physical damage felt it on roughly two swings in three. Moving the roll into
-   physical_resist_misses and consulting it only under `tmp > 0` left the vulnerability branch
-   unguarded and made it fire on every single swing - about 25% more damage against anyone
-   carrying V-PHYSICAL, with nothing in the design calling for it.
-
-   The roll is real RNG, so this is asserted statistically. Seeing at least one unboosted swing
-   in 300 is what distinguishes correct from broken: with the bug every swing is boosted, and
-   the chance of 300 consecutive boosts when the roll works is (2/3)^300, which will not happen
-   before the heat death of the universe. The band around it is loose on purpose - it is there
-   to catch the odds being changed wholesale, not to police sampling noise. */
+// The 1-in-3 physical miss roll gates both resistance and vulnerability in check_resistances.
+// Sampling 300 swings verifies statistically that roughly two-thirds are boosted while some are
+// spared (catching an unguarded vulnerability branch without flaking on sampling noise).
 TEST(ResistanceDamage, ThePhysicalRollSparesAVulnerableVictimAboutOneSwingInThree)
 {
     constexpr int swings = 300;
@@ -358,28 +344,13 @@ TEST(ResistanceDamage, ThePhysicalRollSparesAVulnerableVictimAboutOneSwingInThre
                                         << ", expected roughly two thirds";
 }
 
-/* Weapon hits keep checking the legacy "ungrouped" bit before physical.
-
-   Weapon damage types (130-143) and archery (61) sit below MAX_SKILLS, so the live check reaches
-   them through its generic skills[attack_type].skill_spec lookup before it ever gets to its own
-   weapon block. Those rows are blank placeholders naming bit 0 (and "defend" - bit 14 - at 131,
-   which collides with bludgeon), so on live every weapon swing tests bit 0 first. It is an
-   accident of MAX_SKILLS being raised 128 -> 256 in 2018, not a design, and correcting it would
-   move 46 live mobs.
-
-   That correction is deliberately NOT part of the resistance work: changing mob toughness in the
-   same release would contaminate the before/after comparison of the resistance change itself. The
-   legacy order is preserved on purpose, and these tests exist to keep it preserved and to fail
-   loudly if it is "fixed" without that being the intent.
-
-   Each case samples many swings rather than one. The one-in-three roll means a single swing at
-   full damage is ambiguous - it could be the roll sparing the victim, or the resistance not
-   applying at all - and an assertion that accepts both proves nothing. Over 200 swings the
-   difference is absolute: a working legacy check reduces roughly two thirds of them, a broken one
-   reduces none.
-
-   Scope matters: the pre-check covers ONLY weapon types and archery, the exact set the branch had
-   rerouted. Spells and special attacks resolve through skills[].resist as before. */
+// Weapon damage types (130-143) and archery (61) check their legacy skills[].skill_spec bit
+// before physical resistance: bit 0 ("ungrouped") for all of them except bludgeon (131), whose
+// row is "defend" and names bit 14. The order is an accident of the skill table growing, kept on
+// purpose so live mob toughness does not move; if a test here fails, decide whether that was
+// intended rather than relaxing it. Spells and special attacks resolve via skills[].resist. The
+// swing tests sample 200 swings so the 1-in-3 physical miss roll cannot mask whether the legacy
+// resistance applied.
 namespace {
 
 /* How many of `swings` landed for each amount, against a victim the caller has set up. */
@@ -539,16 +510,8 @@ TEST(RemovePattern, StripsTheVulnerabilityPrefix)
     EXPECT_STREQ(out, "FIRE");
 }
 
-/* A match at the very end of the string used to walk off the end of it.
-
-   After consuming the pattern, i indexes the terminator; the old loop copied str[i] - the NUL
-   itself - into result and then let its own i++ step past it, so it carried on reading whatever
-   followed the string in memory and appending it to result. The result still *looked* right to
-   strcmp, because the NUL it had just copied terminated it, which is why this survived: the
-   damage is the out-of-bounds read and the writes past the terminator into the caller's buffer.
-
-   The input therefore carries known bytes after its terminator and the output buffer is filled
-   with a sentinel, so the assertion can see writes that strcmp cannot. */
+// Seeds trailing bytes past the NUL terminator and fills `out` with '#' sentinels so reading or
+// copying past the end of an input ending in the pattern is caught even when strcmp passes.
 TEST(RemovePattern, StopsAtTheTerminatorWhenThePatternMatchesAtTheEnd)
 {
     char pattern[] = "V-";
@@ -806,18 +769,9 @@ TEST(ClampResistMagnitude, HoldsAnItemGrantedStrengthInsideZeroToOneHundred)
     EXPECT_EQ(clamp_resist_magnitude(-5), 0);
 }
 
-/* Strength comes from the caster's mystic profession level, not their overall level.
-
-   The two are different numbers whenever the cleric coefficient is not dominant: profession
-   level is derived from the coefficient, so a mostly-warrior character can sit at overall level
-   30 with a cleric profession level of 10. Keying the magnitude off GET_LEVEL handed that
-   dabbler the same 40% ceiling as a dedicated mystic and differed only in duration.
-
-   Deliberately the RAW profession level rather than get_mystic_caster_level(): that helper adds
-   a will factor and contains a random roll, so feeding it here would make a resistance's
-   strength reroll on every cast and leave `affections` disagreeing with itself. Duration keeps
-   using the helper - varying how long it lasts is harmless in a way that varying how much it
-   blocks is not. */
+// Resist magnitude uses the caster's raw cleric profession level (not overall level, and not
+// get_mystic_caster_level(), whose random roll would vary resistance strength per cast; duration
+// still uses the helper).
 /* A player caster. get_prof_level() answers an NPC with its overall level, so the distinction
    this test exists for is only visible on a PC - which also means the change leaves mob casters
    exactly where they were. clear_char allocates the profs block the profession levels live in. */
@@ -1064,16 +1018,11 @@ TEST(RoomSpellMessage, KnownRoomAffectsHaveAMessage)
     }
 }
 
-/* A flag-only source and a magnitude on the same element: the higher one wins.
-
-   A flag-only source is an APPLY_RESIST worn item ("A 30 <element>"), a mob's own record, or a
-   resist affect with no strength. It is worth the flat third, or on average two thirds of
-   that (22%) against a melee hit, because the physical flag rule does not fire one swing in
-   three. When it wins, the live flag rule applies unchanged; when a magnitude is higher, the
-   magnitude applies on every hit.
-
-   Before this, any magnitude replaced the flag rule, so casting a weak protection lowered the
-   resistance a worn item or a mob record already gave (issue #452). */
+// When a flag-only resistance (APPLY_RESIST item, mob record, or zero-magnitude affect) coexists
+// with a magnitude affect on the same element, the stronger one wins:
+// - Flag-only gives a flat 1/3 reduction (~22% average vs melee due to the 1-in-3 miss roll).
+// - A higher magnitude applies on every hit; otherwise the flag rule applies unchanged.
+// Guards issue #452: a weaker cast magnitude used to replace, and so lower, a flag resistance.
 
 namespace {
 

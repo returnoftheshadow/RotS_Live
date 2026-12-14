@@ -414,26 +414,20 @@ class ReportedLine:
     boot_reports: int
 
 
-# Script 1704: CHANGE_EXIT_TO on the up exit of room 1101, which has no exits
-# (report_script_bad_exit). Script 1705: TELEPORT_CHAR_XL to rm1, which is unset, after a line
-# that leaves tmpint at room 1101's real number (report_script_no_room). Scripts 1706 and 1707:
-# ASSIGN_EQ and DO_REMOVE on slot 22, outside 0 to MAX_WEAR - 1 (report_script_range), which the
-# boot check also reports. Script 1734: LOAD_MOB of mob 1799, which does not exist, into ch3
-# (report_script_vnum), which the boot check also reports, then a TELEPORT_CHAR of ch3, which the
-# missing mob leaves unset, so it moves nobody.
+# Script 1704: CHANGE_EXIT_TO on room 1101's missing up exit (report_script_bad_exit).
 SURVEYOR_LINE = ReportedLine(
     ScriptMob(vnum=1704, keyword="surveyor", short_description="a surveyor"),
     "SCRIPT ERROR: script #1704, line 2 (change exit to): room 1101 has no exit 4",
     0,
 )
-# The mobs whose scripts reach the reported lines below, each running the script of its own
-# number. The courier runs script 1705.
+# Script 1705: TELEPORT_CHAR_XL to unset rm1 after tmpint holds room 1101 (report_script_no_room).
 COURIER = ScriptMob(vnum=1705, keyword="courier", short_description="a courier")
-# The valet runs script 1706.
+# Script 1706: ASSIGN_EQ on out-of-range slot 22 (report_script_range; also reported at boot).
 VALET = ScriptMob(vnum=1706, keyword="valet", short_description="a valet")
-# The dresser runs script 1707.
+# Script 1707: DO_REMOVE on out-of-range slot 22 (report_script_range; also reported at boot).
 DRESSER = ScriptMob(vnum=1707, keyword="dresser", short_description="a dresser")
-# The hapless summoner runs script 1734.
+# Script 1734: LOAD_MOB of missing mob 1799 into ch3 (report_script_vnum; also reported at boot),
+# followed by TELEPORT_CHAR on the still-unset ch3 (moves nobody).
 HAPLESS_SUMMONER = ScriptMob(vnum=1734, keyword="hapless", short_description="a hapless summoner")
 # Every reported-line case, each placing its own mob at boot.
 REPORTED_LINES = [
@@ -603,17 +597,13 @@ class UnsetVariableLine:
     log_message: str | None
 
 
-# Script 1710: ASSIGN_STR to ch1.name, which get_text_param_writable refuses. Script 1711:
-# DO_SOCIAL performed by ch3, which is unset. Script 1712: DO_WEAR of ob1, which a hear trigger
-# leaves unset. Script 1713: LOAD_OBJ_X, which copies ob1.
-# The mobs whose scripts run the unset-variable lines below, each running the script of its own
-# number. The renamer runs script 1710.
+# Script 1710: ASSIGN_STR to read-only ch1.name (refused by get_text_param_writable).
 RENAMER = ScriptMob(vnum=1710, keyword="renamer", short_description="a renamer")
-# The smiler runs script 1711.
+# Script 1711: DO_SOCIAL performed by unset ch3.
 SMILER = ScriptMob(vnum=1711, keyword="smiler", short_description="a smiler")
-# The fitter runs script 1712.
+# Script 1712: DO_WEAR of ob1 (left unset by ON_HEAR_SAY).
 FITTER = ScriptMob(vnum=1712, keyword="fitter", short_description="a fitter")
-# The copier runs script 1713.
+# Script 1713: LOAD_OBJ_X copying ob1 (left unset by ON_HEAR_SAY).
 COPIER = ScriptMob(vnum=1713, keyword="copier", short_description="a copier")
 # Every unset-variable case, each placing its own mob at boot.
 UNSET_VARIABLE_LINES = [

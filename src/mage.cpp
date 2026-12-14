@@ -32,6 +32,8 @@ extern struct room_data world;
 int apply_spell_damage(char_data* caster, char_data* victim, int damage_dealt, int spell_number, int hit_location);
 bool new_saves_spell(const char_data* caster, const char_data* victim, int save_bonus);
 
+// Returns caster's effective mage level (PROF_MAGE level + intel / 5 + random remainder).
+// Bug: rolls number(0, intel_factor % 5) using (intel / 5) % 5 instead of intel % 5.
 int get_mage_caster_level(const char_data* caster)
 {
     int mage_level = utils::get_prof_level(PROF_MAGE, *caster);
@@ -45,6 +47,10 @@ int get_mage_caster_level(const char_data* caster)
     return mage_level + intel_factor;
 }
 
+// Computes mage offensive spell power from caster level (which already includes intel / 5),
+// race cap scaling, spell_power, and a second intel / 5 term.
+// Bug: rolls number(0, intel_factor % 5) using (intel / 5) % 5 instead of intel % 5 (both here
+// and inside get_mage_caster_level()).
 int get_magic_power(const char_data* caster)
 {
     player_spec::battle_mage_handler battle_mage_handler(caster);
@@ -61,6 +67,7 @@ int get_magic_power(const char_data* caster)
     return caster_level + level_modifier + intel_factor;
 }
 
+// Returns true for PCs and charmed MOB_ORC_FRIEND mobs owned by a PC.
 bool should_apply_spell_penetration(const char_data* caster)
 {
     bool apply_spell_pen = utils::is_pc(*caster);
@@ -72,6 +79,7 @@ bool should_apply_spell_penetration(const char_data* caster)
     return apply_spell_pen;
 }
 
+// Returns spell penetration (mage_level / 5.0, adding 1/3 of a charmed NPC's master's mage level).
 double get_spell_pen_value(const char_data* caster)
 {
     int mage_level = utils::get_prof_level(PROF_MAGE, *caster);
@@ -82,6 +90,7 @@ double get_spell_pen_value(const char_data* caster)
     return mage_level / 5.0;
 }
 
+// Computes victim's net spell-damage save after caster's spell penetration and PC level offset.
 double get_victim_saving_throw(const char_data* caster, const char_data* victim)
 {
     double saving_throw = victim->specials2.saving_throw; // this value comes from gear and/or spells.
@@ -100,6 +109,7 @@ double get_victim_saving_throw(const char_data* caster, const char_data* victim)
     return saving_throw;
 }
 
+// Scales damage_dealt by victim's effective saving throw and applies it via damage().
 int apply_spell_damage(char_data* caster, char_data* victim, int damage_dealt, int spell_number, int hit_location)
 {
     double saving_throw = get_victim_saving_throw(caster, victim);
@@ -116,6 +126,7 @@ int apply_spell_damage(char_data* caster, char_data* victim, int damage_dealt, i
     return damage(caster, victim, damage_dealt, spell_number, hit_location);
 }
 
+// Returns true if room indices was_in and to_room belong to different zones.
 bool different_zone(int was_in, int to_room)
 {
     return world[was_in].zone != world[to_room].zone;
@@ -147,45 +158,10 @@ void do_identify_object(const struct char_data*, struct obj_data*);
 char saves_spell(const char_data* victim, sh_int caster_level, int bonus);
 bool new_saves_spell(const char_data* caster, const char_data* victim, int save_bonus);
 
-/*
- *Spells are listed below have been split into five categories.
- * - Non Offensive spells.
- * - Teleportation spells.
- * - Offensive spells.
- * - Uruk Lhuth spells.
- * - Specilization spells.
- *Each group of spells is seperated by a double commented striaght line, with the group
- * name and which spells are withing the code segement.
- *Each single Spell function is seperated by a _SINGLE_ commented line, under which the
- * spells general details will commented.
- *I'm quite aware at the fact that this is probably not needed, but i think this is a
- * good practice, as it makes code easily readable.
- * Khronos 26/03/05
- */
+// Non-offensive mage spells.
+// History: history/mage.md#spell-categories-and-create-light
 
-/*-----------------------------------------------------------------------------------------------------------*/
-/*-----------------------------------------------------------------------------------------------------------*/
-/*
- * Non Offensive Spells
- * Spells in this segement in order
- * - Create Light
- * - Locate Living (plus the locate life coordinates function)
- * - Cure Self
- * - Detect Evil
- * - Reveal Life
- * - Shield
- * - Flash
- * - Vitalize Self
- * - Summon
- * - Identify
- */
-
-/*-----------------------------------------------------------------------------------------------------------*/
-/*
- * Spell Create light
- * Basically loads object 7006 (a brilliant orb of light) to the caster
- */
-
+// Loads light orb object vnum 7006 into caster's inventory.
 ASPELL(spell_create_light)
 {
     struct obj_data* tmpobj;
@@ -207,17 +183,16 @@ ASPELL(spell_create_light)
     return;
 }
 
-/*----------------------------------------------------------------------------------------------------------*/
-/*
- *These functions  provide the coordinates for the locate life spell
- */
+// Room index and relative (north, east, up) offset used by spell_locate_living().
 struct loclife_coord {
     int number; // room number in world[]
-    signed char n; //
-    signed char e; // north/east/up coordinates
-    signed char u; //
+    signed char n; // north/south delta
+    signed char e; // east/west delta
+    signed char u; // up/down delta
 };
 
+// Appends unvisited adjacent rooms (excluding closed heavy doors and room_not) to roomlist
+// up to 254 entries; returns the number of rooms added.
 int loclife_add_rooms(loclife_coord room, loclife_coord* roomlist,
     int* roomnum, int room_not)
 {
@@ -411,6 +386,7 @@ const char* loclife_dirnames[216] = {
     "up and northeast",
 
 };
+// Converts a relative (n, e, u) room offset into a compass description from loclife_dirnames[].
 char* loclife_dir_convert(loclife_coord rm)
 {
     signed char nr, er, ur;
@@ -540,11 +516,8 @@ ASPELL(spell_cure_self)
 
 /*----------------------------------------------------------------------------------------------------------*/
 
-/*
- * Gets the zone allignment, the same as our mage sense ability
- * Do we need this as a spell, Does anyone even use it?
- */
-
+// Reports whether a power hostile to the caster's race dominates the zone
+// (report_zone_power() == -1).
 ASPELL(spell_detect_evil)
 {
     if (report_zone_power(caster) == -1)
@@ -554,32 +527,10 @@ ASPELL(spell_detect_evil)
 }
 
 /*----------------------------------------------------------------------------------------------------------*/
-/*
- * Saving a reveal spell:
- * Saving a reveal spell is a tricky deal, since we're dealing
- * with so many factors.  These are:
- *   - the hider's spell save: half of the hider's spell save
- *     is effective when determining a save against a reveal
- *     spell; this is accomplished by adding a negative bonus
- *     to the saves_spell function.
- *   - the hider's hide level: for every x points of hide level
- *     the hider is bonused by one spell save.  This x is
- *     dependent on the spell being cast; word of sight has a
- *     slightly higher x, thus making it harder to save.
- *   - the LEVELA/GET_PROF_MAGE difference: since the LEVELA /
- *     GET_PROF_MAGE difference is so extreme (in order to give
- *     offensive mid-ranged mages a much harder time), we have
- *     to give these mid-mages a bit of a bonus for reveal,
- *     otherwise, it'd be absolutely useless at lower levels,
- *     and this is not the intent of the LEVELA/GPM difference.
- *     We achieve this difference in the 'negative bonus' way.
- *
- * Additionally, when a reveal spell saves, it has a decent
- * chance to lower the hider's GET_HIDING value (hide level);
- * this chance is slightly higher for word of sight than it is
- * for reveal life.
- */
-
+// Reveals hidden characters in caster's room via new_saves_spell().
+// - Each hider's save bonus scales with GET_HIDING / 25 minus (30 - caster_level) / 3.
+// - Hiders who save may still lose GET_PROF_LEVEL(PROF_MAGE, caster) / 3 hiding.
+// History: history/mage.md#spell-reveal-life-save-mechanics
 ASPELL(spell_reveal_life)
 {
     struct char_data* hider;
@@ -626,15 +577,8 @@ ASPELL(spell_reveal_life)
         list_char_to_char(world[caster->in_room].people, caster, 0);
 }
 
-/*----------------------------------------------------------------------------------------------------------*/
-/* Spell Shield
- * Gives the caster a magical shield that absorbs damage
- * which is currently hugely disproportioned to the actual
- * ammount of mana lose, making this spell as it stands very
- * overpowered. IT NEEDS TO BE CHANGED
- * Khronos 27/03/05
- */
-
+// Applies SPELL_SHIELD (absorbing up to 40% damage at a mana cost in fight.cpp) to victim.
+// History: history/mage.md#spell-shield-balance-note
 ASPELL(spell_shield)
 {
     if (!victim)
@@ -662,13 +606,10 @@ ASPELL(spell_shield)
 
 /*----------------------------------------------------------------------------------------------------------*/
 
-/*
- * Flash Spell Whitie Only
- * Disengages the caster from their victim
- * Gives darkie races POA when cast in the same room as them
- * Should we prehaps give Darkies a similar ability?
- */
-
+// Drains 400 energy from each fighting occupant (800 if fighting the caster); anyone failing a
+// save (caster included) stops fighting, has low-priority spells interrupted (excluding caster),
+// and (for non-Haradrim evil races) gains SPELL_ARDA.
+// History: history/mage.md#spell-flash-balance-note
 ASPELL(spell_flash)
 {
     char_data* tmpch;
@@ -753,14 +694,8 @@ ASPELL(spell_vitalize_self)
 }
 
 /*----------------------------------------------------------------------------------------------------------*/
-/*
- * Summon spell
- * Transfers a character from where they are to
- * the casters room.
- * We don't use this spell anymore should it be completely
- * removed?
- */
-
+// Summons a non-fighting, non-immortal same-side PC into caster's room on a failed save.
+// History: history/mage.md#spell-summon-removal-note
 ASPELL(spell_summon)
 {
     int ch_x, ch_y, v_x, v_y, dist;
@@ -812,6 +747,7 @@ ASPELL(spell_summon)
     ch_y = zone_table[world[caster->in_room].zone].y;
     v_x = zone_table[world[victim->in_room].zone].x;
     v_y = zone_table[world[victim->in_room].zone].y;
+    // Bug: uses bitwise XOR (^ 2) instead of squaring the zone coordinate deltas.
     dist = ((ch_x - v_x) ^ 2) + ((ch_y - v_y) ^ 2);
 
     int save_bonus = dist;
@@ -860,28 +796,14 @@ ASPELL(spell_identify)
 
 /*----------------------------------------------------------------------------------------------------------*/
 
-/*----------------------------------------------------------------------------------------------------------*/
-/*----------------------------------------------------------------------------------------------------------*/
+// Teleportation spells.
+// History: history/mage.md#teleportation-spells-lore-note
 
-/* Teleportation Spells
- *Spells in this segement in order
- * - Blink (and blink related funcations)
- * - Relocate
- * - Beacon
- * On the note of Teleportation spells they are very
- * UnTolkienish, even moreso than our other spells
- * should we perhaps give thought to removing them from the
- * game completely, with the possible exception of blink
- * Khronos 27/03/05
- */
-
-/*----------------------------------------------------------------------------------------------------------*/
-
+// Selects a random exit from room excluding EX_NOBLINK, closed heavy doors (closed light doors
+// remain eligible), and DEATH/NO_MAGIC/SECURITYROOM destinations; returns room if none exist or
+// NOWHERE if room is out of bounds.
 int random_exit(int room)
 {
-    // selects a random exit from the room (real number 'room')
-    // and returns the real number of the new room.
-
     int tmp, num, res;
     sh_int romfl;
     int ex_rooms[NUM_OF_DIRS];
@@ -911,6 +833,7 @@ int random_exit(int room)
     return ex_rooms[res];
 }
 
+// Teleports victim (defaulting to caster) 3 random exits (5 for PLRSPEC_TELE).
 ASPELL(spell_blink)
 {
     int room;
@@ -944,6 +867,7 @@ ASPELL(spell_blink)
     if (room == NOWHERE)
         fail = 1;
 
+    // Bug: reads world[room].room_flags when room == NOWHERE (-1) before checking fail.
     if (IS_SET(world[room].room_flags, NO_TELEPORT)) {
         // Oops, this is a NO_TELEPORT room, we fail.
         fail = 1;
@@ -975,6 +899,7 @@ ASPELL(spell_blink)
     }
 }
 
+// Returns true if room is empty and lacks DEATH, SECURITYROOM, NO_TELEPORT, and GODROOM.
 bool is_teleportation_room_valid(const room_data* room)
 {
     // Don't teleport the caster into a room with people
@@ -1000,6 +925,8 @@ bool is_teleportation_room_valid(const room_data* room)
 }
 
 /*----------------------------------------------------------------------------------------------------------*/
+// Teleports caster up to 4 zones (+1 PLRSPEC_TELE, -2 SPELL_ANGER) in direction digit,
+// applying SPELL_CONFUSE and SPELL_HAZE upon arrival.
 ASPELL(spell_relocate)
 {
     int zon_start, zon_target, zon_try, dist, was_in;
@@ -1082,6 +1009,7 @@ ASPELL(spell_relocate)
                 zon_target = zon_try;
         }
 
+        // Bug: rejects zon_try >= top_of_zone_table while the loop iterates <= top_of_zone_table.
         if ((zon_try >= top_of_zone_table) || !(del_x || del_y))
             break;
 
@@ -1095,6 +1023,7 @@ ASPELL(spell_relocate)
                     num++;
             }
         }
+        // Bug: halves del_x/del_y without resetting zon_try = 0.
         if ((num == 0) || !(del_x || del_y)) {
             zon_target = -1;
             del_x /= 2;
@@ -1135,6 +1064,8 @@ ASPELL(spell_relocate)
                     break;
             }
         }
+        // Bug: if tmpnum == 0, clears zon_target without advancing zon_try, looping on the
+        // same zone.
         if (tmpnum == 0)
             zon_target = -1;
         if (tmpnum == num)
@@ -1196,6 +1127,7 @@ ASPELL(spell_relocate)
 
 /*----------------------------------------------------------------------------------------------------------*/
 
+// Manages a recall beacon on caster ('set', 'return', or 'release').
 ASPELL(spell_beacon)
 {
 
@@ -1260,6 +1192,7 @@ ASPELL(spell_beacon)
             return;
         }
 
+        // Bug: checks oldaf->modifier > top_of_world without checking < 0 before indexing world[].
         if (oldaf->modifier > top_of_world) {
 
             send_to_char("Your beacon has been corruped, you cannot return to it.\n\r", caster);
@@ -1366,6 +1299,10 @@ ASPELL(spell_magic_missile)
     apply_spell_damage(caster, victim, dam, SPELL_MAGIC_MISSILE, 0);
 }
 
+// Drains victim's combat energy and records it on PS_Cold casters.
+// Bug: casts and dereferences current_spec_info as cold_spec_data* without checking it;
+// reachable after the wizard set command changes specialization without rebuilding spec data
+// (act_wiz.cpp).
 void apply_chilled_effect(const char_data* caster, char_data* victim)
 {
     int energy_lost = victim->specials.ENERGY / 2 + utils::get_energy_regen(*victim) * 4;
@@ -1377,16 +1314,11 @@ void apply_chilled_effect(const char_data* caster, char_data* victim)
     }
 }
 
-/*----------------------------------------------------------------------------------------------------------*/
-/*
- * Spell Chill Ray
- * This spell is supposed to do medium ammounts of damage
- * but is currently our MOST effective spells vs everything
- * its "freezeing" affect means people can spam chill ray smobs
- * and never get hit. Plus i've seen it do 48 damage a cast
- * This spell needs to be addresses ASAP AND CHANGED
- * Khronos 27/03/05
- */
+// Deals cold damage to victim and drains energy via apply_chilled_effect() on a failed save.
+// Bug: PS_Cold branches cast and dereference current_spec_info as cold_spec_data* without
+// checking it; reachable after the wizard set command changes specialization without
+// rebuilding spec data (act_wiz.cpp).
+// History: history/mage.md#spell-chill-ray-balance-note
 ASPELL(spell_chill_ray)
 {
     if (spell_lacks_victim(caster, victim, SPELL_CHILL_RAY)) {
@@ -1424,18 +1356,8 @@ ASPELL(spell_chill_ray)
     apply_spell_damage(caster, victim, dam, SPELL_CHILL_RAY, 0);
 }
 
-/*----------------------------------------------------------------------------------------------------------*/
-/*
- * Spell Lightning bolt
- * Very effective spell if a little under used
- * Its fast and does reasonable damage, if we tweak chill ray
- * i can see this spell becomming more popular, also if lightning
- * spec was introduced this could become a prefered spell
- * On a side note if we do introduce spec lightning perhaps if a
- * player was speced in lightning there would be no lose of spell
- * affectiveness if they were indoors
- */
-
+// Deals lightning damage to victim (stronger outdoors or for PS_Lightning casters).
+// History: history/mage.md#spell-lightning-bolt-spec-note
 ASPELL(spell_lightning_bolt)
 {
     if (spell_lacks_victim(caster, victim, SPELL_LIGHTNING_BOLT)) {
@@ -1534,16 +1456,12 @@ ASPELL(spell_firebolt)
     apply_spell_damage(caster, victim, dam, SPELL_FIREBOLT, 0);
 }
 
-/*----------------------------------------------------------------------------------------------------------*/
-/*
- * Spell cone of cold
- * Powerful upper end cold spell
- * not as popular as chill ray as it can't perma bash chars
- * Should we perhaps remove the directional stuff on this spell
- * Will we ever use it??
- * Khronos 27/03/05
- */
-
+// Deals cold damage to a single victim (with PS_Cold chill proc) or casts directionally
+// into an adjacent open room.
+// Bug: PS_Cold branches cast and dereference current_spec_info as cold_spec_data* without
+// checking it; reachable after the wizard set command changes specialization without
+// rebuilding spec data (act_wiz.cpp).
+// History: history/mage.md#spell-cone-of-cold-design-note
 ASPELL(spell_cone_of_cold)
 {
     int dam = 25 + number(1, get_magic_power(caster)) / 2 + get_magic_power(caster) / 4;
@@ -1611,6 +1529,8 @@ ASPELL(spell_cone_of_cold)
     for (tmpch = world[EXIT(caster, digit)->to_room].people;
          tmpch;
          tmpch = tmpch->next_in_room) {
+        // Bug: passes reversed specs (PS_Fire, PS_Cold) to get_save_bonus() and inverts
+        // if (saved), damaging only targets that saved and leaving failed saves unharmed.
         int save_bonus = get_save_bonus(*caster, *tmpch, game_types::PS_Fire, game_types::PS_Cold);
         bool saved = new_saves_spell(caster, tmpch, save_bonus);
         if (saved) {
@@ -1628,15 +1548,9 @@ ASPELL(spell_cone_of_cold)
     }
 }
 
-/*----------------------------------------------------------------------------------------------------------*/
-/*
- * Spell earthquake
- * Powerful spell that deals damage to every character in the room
- * has the ability to demolish Orc's quite quickly, perhaps orcs should
- * have a specific save vs the spell
- * Khronos 27/03/05
- */
-
+// Deals area earthquake damage to everyone else in caster's room, optionally opening
+// a crack/down-exit and dropping occupants into it.
+// History: history/mage.md#spell-earthquake-balance-note
 ASPELL(spell_earthquake)
 {
     int dam_value, crack_chance, tmp;
@@ -1661,6 +1575,8 @@ ASPELL(spell_earthquake)
     if (cur_room->dir_option[DOWN] && IS_SET(cur_room->dir_option[DOWN]->exit_info, EX_CLOSED | EX_DOORISHEAVY))
         crack_chance = 0;
 
+    // Note: a flagless DOWN exit (exit_info == 0) forces crack_chance = 1, overriding the
+    // sector/INDOORS checks and the level roll; unclear whether intended.
     if (cur_room->dir_option[DOWN] && !cur_room->dir_option[DOWN]->exit_info)
         crack_chance = 1;
     else if (number(0, 100) > level)
@@ -1741,6 +1657,8 @@ ASPELL(spell_earthquake)
         for (tmpch = cur_room->people; tmpch; tmpch = tmpch_next) {
             bool saved = new_saves_spell(caster, tmpch, tmpch->tmpabilities.dex / 4);
             tmpch_next = tmpch->next_in_room;
+            // Bug: missing parentheses around !saved && (tmpch != caster) || (!number(0, 1))
+            // give everyone (including caster and targets who saved) a 50% chance to fall in.
             if (!saved && (tmpch != caster) || (!number(0, 1))) {
                 act("$n loses balance and falls down!", TRUE, tmpch, 0, 0, TO_ROOM);
                 send_to_char("The earthquake throws you down!\n\r", tmpch);
@@ -1768,17 +1686,8 @@ ASPELL(spell_earthquake)
     }
 }
 
-/*----------------------------------------------------------------------------------------------------------*/
-/*
- * Spell lightning strike
- * Very powerful spell capable of doing huge damage
- * Only works when the weather is stormy
- * Perhaps in future if we imp a lighhning spec a character
- * speced in lightning won't have to wait on weather to cast
- * this spell (but have the damage reduced slightly)
- * Khronos 27/03/05
- */
-
+// Strikes victim with outdoor lightning (requires SKY_LIGHTNING, or 4/5 damage for PS_Lightning).
+// History: history/mage.md#spell-lightning-strike-spec-note
 ASPELL(spell_lightning_strike)
 {
     if (spell_lacks_victim(caster, victim, SPELL_LIGHTNING_STRIKE)) {
@@ -1869,6 +1778,8 @@ ASPELL(spell_searing_darkness)
  * does big damage at the risk of hitting others in the room
  */
 
+// Returns true if victim is caster; otherwise checks victim's master chain if following someone,
+// or whether victim is on the same side as caster.
 bool is_friendly_taget(const char_data* caster, const char_data* victim)
 {
     if (victim == caster)
@@ -1929,7 +1840,9 @@ ASPELL(spell_fireball)
         if (potential_victim == caster || potential_victim == victim)
             continue;
 
-        // Fire specialization mages won't hit friendly targets.
+        // Bug: for PS_Fire casters (meant to spare friendly targets), checks
+        // is_friendly_taget(caster, victim) instead of potential_victim, skipping all splash if
+        // the victim was friendly and still hitting friendly bystanders otherwise.
         bool victim_is_friendly = victim_was_friendly;
         if (!victim_watch.freed()) {
             victim_is_friendly = is_fire_spec && is_friendly_taget(caster, victim);
@@ -2272,14 +2185,10 @@ ASPELL(spell_spear_of_darkness)
  */
 /*----------------------------------------------------------------------------------------------------------*/
 
-/*
- * Spell blaze
- * powerful spell that sets the room the spell is casted in
- * on fire, literally.
- * Are we going to imp this every?
- * Khronos 27/03/05
- */
-
+// Deals room-wide fire damage and attaches a persistent SPELL_BLAZE room affect,
+// or deals single-target blaze damage when called with victim.
+// Bug: dereferences caster at entry (and in the victim branch) before null-checking caster.
+// History: history/mage.md#spell-blaze-history-note
 ASPELL(spell_blaze)
 {
     struct affected_type af{};
@@ -2310,6 +2219,8 @@ ASPELL(spell_blaze)
             dam = number(1, 30) + get_magic_power(caster) / 2; /* same as earthquake */
 
             int save_bonus = get_save_bonus(*caster, *tmpch, game_types::PS_Fire, game_types::PS_Cold);
+            // Bug: operator precedence parses save_bonus + tmpch == caster ? 3 : 0 as
+            // pointer arithmetic (tmpch + save_bonus == caster) instead of save_bonus + (...).
             bool saved = new_saves_spell(caster, tmpch, save_bonus + tmpch == caster ? 3 : 0);
 
             if (saved) {
@@ -2371,27 +2282,8 @@ ASPELL(spell_blaze)
 
 /*----------------------------------------------------------------------------------------------------------*/
 
-/*
- * Bear in mind that `targ2' is the target_info structure that
- * contains our door.  Also realize that we don't really do any
- * exit validation at this point in the game; that's all been
- * done in (first) interpre.cc when the command was originally
- * entered, and then done again in spell_pa.cc's do_cast.
- *
- * TODO: now we just need to make a new 'is frozen' affection
- * for exits, add behavior all over the code for that flag
- * (mainly in stuff like do_open, do_close, maybe pick, and, of
- * course, the shaping interface [including manuals]).  We also
- * need a flag like NO_FREEZE for exits so that builders can
- * designate certain doors as unfreezable.
- */
-
-/*
- *I think personally this spell is a bad idea,
- * i envisage alot of trap kills from it
- * Khronos 27/03/05
- */
-
+// Announces frost forming on a closed exit in direction digit (no exit flag is modified yet).
+// History: history/mage.md#spell-freeze-design-and-balance-note
 ASPELL(spell_freeze)
 
 {
@@ -2417,21 +2309,10 @@ ASPELL(spell_freeze)
 
 /*----------------------------------------------------------------------------------------------------------*/
 
-/*
- * uruk mage spell: mist of baazunga
- * The mist of baazunga causes the room it is casted in to
- * be affected become dark for a short period of time.
- * Additionally, every room directly connected to the misted
- * room is affected.  The only other place where the mists
- * are dealt with is in affect_update_room in limits.cc:
- * that code maintains the mist, and causes it to float
- * about from room to room.
- *
- * TODO: mist should actually cause rooms to be dark.  We
- * should also generalize the affection "branching" code so
- * that we can also have things like blaze branch from room
- * to room.
- */
+// Applies a SPELL_MIST_OF_BAAZUNGA room affect to caster's room and directly connected rooms
+// (maintained by affect_update_room() in limits.cpp).
+// Bug: indexes world[caster->in_room] without checking NOWHERE.
+// History: history/mage.md#spell-mist-of-baazunga-design-note
 ASPELL(spell_mist_of_baazunga)
 {
     struct affected_type af{}, af2{};
@@ -2464,12 +2345,9 @@ ASPELL(spell_mist_of_baazunga)
              SPELL_MIST_OF_BAAZUNGA))) {
         if (oldaf->duration < af.duration)
             oldaf->duration = af.duration;
-        /*
-         * This has been commented out for a pretty long time;
-         * why exactly don't we want to output a message if the
-         * caster is renewing the mists?
-         *
-         * act("$n breathes out dark mists.", TRUE, caster, 0, 0, TO_ROOM);
+        // Renewal messages have long been commented out (reason unrecorded):
+        // History: history/mage.md#spell-mist-of-baazunga-renewal-messages
+        /* act("$n breathes out dark mists.", TRUE, caster, 0, 0, TO_ROOM);
          * send_to_char("You breathe out dark mists.\n\r", caster);
          */
     } else {
@@ -2500,6 +2378,7 @@ ASPELL(spell_mist_of_baazunga)
 
                 if ((oldaf = room_affected_by_spell(&world[roomnum],
                          SPELL_MIST_OF_BAAZUNGA))) {
+                    // Bug: uses af.duration (level / 5) instead of af2.duration (level / 6).
                     if (oldaf->duration < af.duration)
                         oldaf->duration = af.duration;
                 } else
@@ -2511,6 +2390,7 @@ ASPELL(spell_mist_of_baazunga)
     return;
 }
 
+// Returns the confirmation string shown to caster when exposing a target to spell_id.
 const char* get_expose_spell_message(int spell_id)
 {
     switch (spell_id) {
@@ -2546,6 +2426,8 @@ const char* get_expose_spell_message(int spell_id)
     }
 }
 
+// Marks an NPC victim as exposed to a specialization-chosen elemental spell on caster's
+// elemental_spec_data (making that follow-up spell free/discounted in spell_pa.cpp).
 void spell_expose_elements(char_data* caster, char* arg, int type, char_data* victim, obj_data* obj, int digit, int is_object)
 {
     const int max_valid_specs = 6;
@@ -2585,6 +2467,7 @@ void spell_expose_elements(char_data* caster, char* arg, int type, char_data* vi
     spec_data->reset();
     spec_data->exposed_target = victim;
 
+    // Bug: indexes world[caster->in_room] without checking NOWHERE.
     const room_data& current_room = world[caster->in_room];
     int weather_type = weather_info.sky[current_room.sector_type];
 

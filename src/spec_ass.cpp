@@ -8,6 +8,8 @@
  *  CircleMUD is based on DikuMUD, Copyright (C) 1990, 1991.               *
  ************************************************************************ */
 
+// Special procedure assignments for mobiles, objects, and rooms (spec_ass.cpp).
+
 #include <stdio.h>
 
 #include "comm.h"
@@ -75,7 +77,8 @@ SPECIAL(herald);
 /*  SPECIAL declarations for objects */
 SPECIAL(obj_willpower);
 
-/* assign special procedures to mobiles */
+// Assigns hardcoded mobile special procedures (receptionists, guildmasters, postmaster, ferry
+// captain, dragon) by mobile vnum at boot.
 void assign_mobiles(void)
 {
     ASSIGNMOB(1105, receptionist);
@@ -206,7 +209,8 @@ void assign_mobiles(void)
     ASSIGNMOB(32800, receptionist); // Olog-Hai Rent
 }
 
-/* assign special procedures to objects */
+// Boots ferries, assigns gen_board and ferry_boat special procedures by object vnum, and
+// initializes the shared generic_water and generic_poison fountain templates.
 void assign_objects(void)
 {
     boot_ferries();
@@ -255,7 +259,7 @@ void assign_objects(void)
     generic_poison.obj_flags.value[3] = 1;
 }
 
-/* assign special procedures to rooms */
+// Assigns hardcoded room special procedures (kit_room, room_temple, pet_shops) by room vnum.
 void assign_rooms(void)
 {
     SPECIAL(pet_shops);
@@ -304,6 +308,8 @@ char* spec_pro_message[] = {
     "" // 34 banker
 };
 
+// Maps a numeric mobile special-procedure ID (0..34) to its function pointer as void*, or
+// nullptr (logging on unknown IDs).
 void* virt_program_number(int number)
 {
     switch (number) {
@@ -384,6 +390,8 @@ void* virt_program_number(int number)
     }
 }
 
+// Maps a numeric object special-procedure ID (currently only 1 = obj_willpower) to void*, or
+// nullptr (logging on unknown IDs).
 void* virt_obj_program_number(int number)
 {
     switch (number) {
@@ -397,6 +405,8 @@ void* virt_obj_program_number(int number)
     }
 }
 
+// Assigns mob->specials.store_prog_number to mob_index[mob->nr].func if MOB_SPEC is set and no
+// boot-time special procedure is already attached.
 void virt_assignmob(const struct char_data* mob)
 {
     void* tmpptr;

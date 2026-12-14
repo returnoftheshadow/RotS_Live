@@ -53,14 +53,15 @@ const char* const stat_word[] = {
 };
 
 namespace {
-//============================================================================
+// Returns true if stat_num is a mental stat (1=int, 2=wil, 5=lea, 6=concentration).
 bool is_mental_stat(int stat_num)
 {
     return stat_num == 1 || stat_num == 2 || stat_num > 4;
 }
 } // end anonymous helper namespace
 
-//============================================================================
+// Rolls a 20% chance for SPELL_MIND_BLOCK to absorb a mental-stat attack, reducing its
+// duration by amount (breaking it at <= 0). Returns false if blocked, true otherwise.
 bool check_mind_block(char_data* character, char_data* attacker, int amount, int stat_num)
 {
     affected_type* mind_block_affect = affected_by_spell(character, SPELL_MIND_BLOCK);
@@ -88,6 +89,8 @@ void report_char_mentals(const struct char_data*, char*, int);
 void appear(struct char_data*);
 combat_result_struct damage_stat(struct char_data*, struct char_data*, int, int);
 
+// Executes a mental (willpower) combat round against a target, applying stat drain,
+// spell/prep interruption, flee checks, and self-damage on failed willpower rolls.
 void do_mental(struct char_data* ch, char* argument, struct waiting_type* wtl, int cmd, int subcmd)
 {
     char_data* victim;
@@ -193,7 +196,7 @@ void do_mental(struct char_data* ch, char* argument, struct waiting_type* wtl, i
         // Ending ch's own delay runs the rest of a paused script, which can remove either.
         freed_watch attacker_watch(ch);
         freed_watch victim_watch(victim);
-        (void)WAIT_STATE(ch, 2); // HVORFOR DET??
+        (void)WAIT_STATE(ch, 2);
         if (attacker_watch.freed() || victim_watch.freed()) {
             return;
         }
@@ -264,6 +267,8 @@ void do_mental(struct char_data* ch, char* argument, struct waiting_type* wtl, i
         if (tmp == 6) /* Hitting concentration */
             utils::add_spirits(ch, damg);
 
+        // Bug: damage_stat() also calls check_mind_block() for this same hit, giving two
+        // 20% block rolls and allowing the second call to break mind block after the first passed.
         if (!(check_mind_block(victim, ch, damg, tmp)))
             return;
 
@@ -360,11 +365,9 @@ void do_mental(struct char_data* ch, char* argument, struct waiting_type* wtl, i
     }
 }
 
-/*
- * returns 1 if the victim dies, else 0
- */
 void die(struct char_data* ch, struct char_data* killer, int attacktype);
 
+// Returns true if any of victim's six temporary stats has dropped below MIN_SAFE_STAT.
 bool is_stat_critical(const char_data* victim)
 {
     assert(victim);
@@ -403,7 +406,7 @@ combat_result_struct damage_stat(struct char_data* killer, struct char_data* vic
         }
     }
 
-    // This isn't technically a curse, but it's close enough.
+    // Bug: sends the protection message ("protecting your target...") to victim instead of killer.
     game_rules::big_brother& bb_instance = game_rules::big_brother::instance();
     if (!bb_instance.is_target_valid(killer, victim)) {
         send_to_char("You feel the Gods looking down upon you, and protecting your target.  Your mind falters.\r\n", victim);
@@ -413,6 +416,9 @@ combat_result_struct damage_stat(struct char_data* killer, struct char_data* vic
     if (IS_AFFECTED(killer, AFF_SANCTUARY))
         appear(killer);
 
+    // Bug: for do_mental() hits this repeats the check_mind_block() roll do_mental() already made;
+    // do_mental() self-damage, do_concentrate(), weapon_willpower_damage(), and spell_curse() rely
+    // on this as their only mind-block check.
     if (!(check_mind_block(victim, killer, amount, stat_num)))
         return combat_results;
 
@@ -488,10 +494,7 @@ combat_result_struct damage_stat(struct char_data* killer, struct char_data* vic
             act("You turn to fight $N.", FALSE, victim, 0, killer, TO_CHAR);
         }
 
-        /*
-         * would_flee should not depend on a wimpy level, because that is for
-         * physical attacks.  ugh.  -- Seether
-         */
+        // PCs and MOB_WIMPY NPCs flee when any stat drops below MIN_SAFE_STAT.
         bool would_flee = (IS_NPC(victim) && MOB_FLAGGED(victim, MOB_WIMPY)) || !IS_NPC(victim);
         if (would_flee) {
             combat_results.wants_to_flee = would_flee && is_stat_critical(victim);
@@ -558,6 +561,8 @@ int restore_stat(char_data* character, int stat_num, int amount)
     return 0;
 }
 
+// Starts (subcmd != -1) or releases (subcmd == -1) mental concentration, unleashing
+// extra willpower stat-damage rolls when released in combat.
 ACMD(do_concentrate)
 {
     char str[255];
@@ -642,10 +647,7 @@ ACMD(do_concentrate)
     }
 }
 
-//============================================================================
-// Deals willpower based damage to the victim's stat.  If the attack was successful,
-// this function returns true.  Otherwise it weapons false.
-//============================================================================
+// Attempts willpower stat damage from an ITEM_WILLPOWER weapon; returns true on hit.
 bool weapon_willpower_damage(char_data* attacker, char_data* victim)
 {
     obj_data* weapon = attacker->equipment[WIELD];

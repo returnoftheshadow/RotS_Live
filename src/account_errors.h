@@ -15,26 +15,37 @@
 // no disk touched at any point.
 namespace account_errors {
 
+// Maximum number of distinct failure entries kept in the ring buffer.
 static constexpr std::size_t MAX_RECORDED_ERRORS = 100;
 
 // Bounds one stored entry so a long path or reader message cannot make the ring grow without limit.
 static constexpr std::size_t MAX_RECORDED_FIELD_LENGTH = 240;
 
+// Subsystem phase where an account or character failure occurred.
 enum class Source {
-    Boot, // the boot walk could not read an account-native character file, or quarantined an account record
-    Migration, // a legacy character would not convert into account storage
-    Save, // a character save was refused rather than written
+    // Boot walk failed to read a character file or quarantined an account record.
+    Boot,
+    // Legacy character failed to convert into account storage.
+    Migration,
+    // Character save was refused instead of writing to disk.
+    Save,
 };
 
+// One recorded failure in the ring buffer.
 struct Entry {
-    std::time_t when = 0; // when it last happened
-    // How many times this exact failure has been recorded. A refused save recurs on every autosave,
-    // so appending each one would overwrite the whole ring with duplicates within the hour.
+    // Unix timestamp when this failure was most recently recorded.
+    std::time_t when = 0;
+    // Number of times this failure has been recorded since it entered the ring.
     std::size_t occurrences = 1;
+    // Subsystem phase that reported the failure.
     Source source = Source::Boot;
+    // Account name involved, truncated to MAX_RECORDED_FIELD_LENGTH (may be empty).
     std::string account;
+    // Character name involved, truncated to MAX_RECORDED_FIELD_LENGTH (may be empty).
     std::string character;
-    std::string actor; // the immortal who asked for it, when a person did
+    // Immortal who initiated the operation, if any, truncated to MAX_RECORDED_FIELD_LENGTH.
+    std::string actor;
+    // Failure description, truncated to MAX_RECORDED_FIELD_LENGTH.
     std::string reason;
 };
 
@@ -49,12 +60,15 @@ struct Entry {
 void record(Source source, const std::string& account, const std::string& character,
     const std::string& reason, const std::string& actor = std::string());
 
-// Newest first, at most `limit` entries.
+// Returns at most `limit` recorded entries, ordered newest first.
 std::vector<Entry> recent(std::size_t limit);
 
+// Returns the number of entries currently in the ring buffer.
 std::size_t size();
+// Removes all recorded entries from the ring buffer.
 void clear();
 
+// Returns the lowercase log label for `source` ("boot", "migration", "save", or "unknown").
 const char* source_name(Source source);
 
 } // namespace account_errors

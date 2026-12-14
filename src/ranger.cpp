@@ -62,6 +62,7 @@ int check_hallucinate(struct char_data* ch, struct char_data* victim);
 extern void say_spell(char_data* caster, int spell_index);
 
 namespace Gather {
+// Object VNUMs for do_gather_food() (Poison and Antidote are currently unused).
 enum class Item : int {
     Food = 7218,
     Light = 7007,
@@ -78,6 +79,7 @@ ACMD(do_hit);
 ACMD(do_gen_com);
 ACMD(do_flee);
 
+// Mounts a following or named MOB_MOUNT NPC in ch->in_room.
 ACMD(do_ride)
 {
 
@@ -202,6 +204,7 @@ ACMD(do_ride)
     IS_CARRYING_W(mountch) += GET_WEIGHT(ch) + IS_CARRYING_W(ch);
 }
 
+// Dismounts ch from its current mount and re-attaches an NPC mount as a follower.
 ACMD(do_dismount)
 {
     if (ch == NULL) {
@@ -232,6 +235,7 @@ ACMD(do_dismount)
     }
 }
 
+// Starts (subcmd == 0) or finishes (subcmd == 1) searching the room for tracks.
 ACMD(do_track)
 {
     int count;
@@ -294,19 +298,10 @@ int sector_variables[] = {
     20 /*Swamp*/
 };
 
-/*
- * This function checks the conditions needed to gather
- * with success.
- */
+// Checks gather argument, cooldown, race, and room sector preconditions.
 int check_gather_conditions(const struct char_data* ch, int percent, int gather_type)
 {
-
-    /*
-     * The way gather was originally implemented was terrible,
-     * because of this i have to but in a second checker for
-     * argument here to stop a bug. Nested switch statements
-     * using the same variable to switch is a bad idea. . .
-     */
+    // History: history/ranger.md#check-gather-conditions-nested-switch
     if (gather_type == 0) {
         send_to_char("You can gather food, healing, energy, bows, arrows, or light.\n\r", ch);
         return FALSE;
@@ -362,6 +357,9 @@ int check_gather_conditions(const struct char_data* ch, int percent, int gather_
     return TRUE;
 }
 
+// Gathers food, torches, herbs (healing/energy), bows, arrows, or blinding dust.
+// Bug: gather_type[] accepts "poison" (8) and "antidote" (9), deducts move cost, and
+// has no switch cases for 8 or 9 when the gather completes.
 ACMD(do_gather_food)
 {
     struct obj_data* obj;
@@ -555,6 +553,7 @@ ACMD(do_gather_food)
     } /*subcommand switch statement*/
 }
 
+// Attempts to pick the lock on a container or door using SKILL_PICK_LOCK.
 ACMD(do_pick)
 {
     byte percent;
@@ -639,11 +638,9 @@ ACMD(do_pick)
         }
 }
 
+// Clears AFF_HIDE, HIDING_SNUCK_IN, and GET_HIDING(ch); notifies ch if mode is non-zero.
 void stop_hiding(struct char_data* ch, char mode)
 {
-    /*
-     *if mode is FALSE, then we don't send the "step" message
-     */
     if (IS_SET(ch->specials.affected_by, AFF_HIDE) && mode)
         send_to_char("You step out of your cover.\r\n", ch);
 
@@ -652,6 +649,7 @@ void stop_hiding(struct char_data* ch, char mode)
     GET_HIDING(ch) = 0;
 }
 
+// Starts (subcmd == 0) or finishes (subcmd == 1) hiding (optionally "hide well").
 ACMD(do_hide)
 {
     sh_int hide_skill, hide_chance;
@@ -659,15 +657,8 @@ ACMD(do_hide)
 
     one_argument(argument, first_argument);
 
-    /*
-     * We can't use an in-function `well' flag for this.  why?  because then
-     * we charge the player 5* as many beats for hide, then return.  we're
-     * then called again to perform the actual hide, but our well variable
-     * has been lost.  making `well' static well also not work, because then
-     * if two people hid on the same tick, we could confuse who hid well and
-     * who did not
-     */
-
+    // Persist "hide well" on ch->specials2.hide_flags across the hide wait delay.
+    // History: history/ranger.md#do-hide-well-flag-persistence
     if (!strcmp(first_argument, "well"))
         SET_BIT(ch->specials2.hide_flags, HIDING_WELL);
     else {
@@ -753,6 +744,7 @@ ACMD(do_hide)
         SET_BIT(ch->specials.affected_by, AFF_HIDE);
 }
 
+// Toggles AFF_SNEAK on a PC.
 ACMD(do_sneak)
 {
     if (IS_NPC(ch)) {
@@ -844,6 +836,7 @@ int ambush_calculate_success(const struct char_data* ch, const struct char_data*
     return percent;
 }
 
+// Returns the soft ambush damage cap scaled by attacker's PROF_RANGER level.
 int calculate_ambush_damage_cap(const char_data* attacker)
 {
     assert(attacker);
@@ -911,6 +904,7 @@ int ambush_calculate_damage(const char_data* attacker, const char_data* victim, 
     return damage_dealt;
 }
 
+// Starts (subcmd == 0) or resolves (subcmd == 1) a SKILL_AMBUSH attack.
 ACMD(do_ambush)
 {
     struct char_data* victim;
@@ -1101,6 +1095,7 @@ struct char_data* trap_get_valid_victim(struct char_data* ch, const struct waiti
     return victim;
 }
 
+// Clears ch's trap delay, target blocks, and store_prog_number 16 without messaging.
 void trap_cleanup_quiet(struct char_data* ch)
 {
     abort_delay(ch);
@@ -1111,6 +1106,7 @@ void trap_cleanup_quiet(struct char_data* ch)
         ch->specials.store_prog_number = 0;
 }
 
+// Validates non-shadow state, SKILL_AMBUSH, and light wielded weapon (bulk <= 2) for trapping.
 bool can_do_trap(char_data& character, int subcmd)
 {
     const int max_trap_weapon_bulk = 2;
@@ -1165,6 +1161,7 @@ bool can_do_trap(char_data& character, int subcmd)
     return true;
 }
 
+// Returns false (and logs) if a callback trap subcommand (> 0) lacks a waiting_type context.
 bool is_valid_subcommand(char_data& character, int sub_command, const waiting_type* wtl)
 {
     /* Sanity check ... All subcmds past 0 are callbacks and require a context */
@@ -1181,48 +1178,30 @@ bool is_valid_subcommand(char_data& character, int sub_command, const waiting_ty
     return true;
 }
 
+// Manages the trap state machine across subcmd -1 (cancel), 0 (start), 1 (armed),
+// 2 (triggered by react_trap in spec_pro.cpp), and 3 (spring trap for half ambush damage + bash).
 // drelidan:  Copied ACMD macro here so I could see the arguments.
 // void do_trap(struct char_data *ch, char *argument, struct waiting_type * wtl, int cmd, int
 // subcmd)
 ACMD(do_trap)
 {
+    // Bug: ignore_recursion is a process-wide static flag shared across all characters.
     static int ignore_recursion = 0;
     struct char_data* victim;
     int dmg;
     int success;
 
-    // Early out if some preconditions aren't met.
     if (!can_do_trap(*ch, subcmd))
         return;
 
-    // Perform a command sanity check.
     if (!is_valid_subcommand(*ch, subcmd, wtl))
         return;
 
     game_rules::big_brother& bb_instance = game_rules::big_brother::instance();
 
-    /*
-     * Subcommand callbacks:
-     *  -1   Cancel the current trap.  See the SUPER HACK note in case 2 to
-     *       see what the purpose of ignore_recursion is.
-     *   0   Command issued by a player or mob.  Has either a text keyword
-     *       as an argument or has no argument.
-     *   1   Callback: trap setup complete.  We cheat a little and store
-     *       important target data on the character's waiting structure.
-     *       This may cause problems if some other wait activity happens,
-     *       because then the target data for our trap will be cleared.
-     *   2   do_trap was called from react_trap in spec_pro.cc.  This means
-     *       that someone has entered the room with ch.  If the person who
-     *       entered matches ch's target data, then ch will attempt to trap
-     *       them.  We delay ch's trap for 1 game tick before letting it go
-     *       off.
-     *   3   The trap is actually occurring.  Damage and bash the victim if
-     *       the trap is successful.  Damage and success percent are heavily
-     *       based on ambush success and damage.
-     */
+    // History: history/ranger.md#do-trap-subcommand-callbacks
     switch (subcmd) {
     case -1:
-        /* XXX: SUPER HACK */
         if (ignore_recursion) {
             ignore_recursion = 0;
             return;
@@ -1234,7 +1213,7 @@ ACMD(do_trap)
     case 0:
         send_to_char("You begin setting up your trap...\r\n", ch);
 
-        /* If there's a target keyword, then store it */
+        // Bug: dereferences wtl->targ1 without checking wtl != nullptr.
         if (wtl->targ1.type == TARGET_TEXT) {
             txt_block* trapped_keyword = get_from_txt_block_pool(wtl->targ1.ptr.text->text);
             (void)WAIT_STATE_FULL(ch, skills[SKILL_AMBUSH].beats * 2, CMD_TRAP, 1, 30, 0, 0,
@@ -1271,19 +1250,9 @@ ACMD(do_trap)
 
         ch->specials.store_prog_number = 0;
 
-        /*
-         * XXX: SUPER HACK.  If we are here, then case 1 has happened already.
-         * In case 1, we store trap's target information in the character's
-         * delay variable.  However, when we call WAIT_STATE_FULL, it will call
-         * complete_delay, which will then call do_trap with subcmd -1 to clear
-         * the data we stored there.  Once those targets are deleted, we're
-         * screwed.
-         *
-         * So what we have here is a static variable that we set to 1 when we
-         * know this screwball scenario is going to happen.  When ignore_recursion
-         * is 1, then case -1 above reacts accordingly and does not clear the
-         * target data.
-         */
+        // Suppress the subcmd -1 cancellation callback triggered when WAIT_STATE_FULL()
+        // replaces the armed wait state from case 1, preserving trap target data.
+        // History: history/ranger.md#do-trap-ignore-recursion-hack
         ignore_recursion = 1;
         if (wtl->targ1.type == TARGET_TEXT) {
             txt_block* trapped_keyword = get_from_txt_block_pool(wtl->targ1.ptr.text->text);
@@ -1357,6 +1326,7 @@ ACMD(do_trap)
     }
 }
 
+// Calms an aggressive animal NPC (removing MOB_AGGRESSIVE and applying SKILL_CALM).
 ACMD(do_calm)
 {
     int calm_skill;
@@ -1423,6 +1393,7 @@ ACMD(do_calm)
         return;
     } else if (GET_POS(victim) < POSITION_FIGHTING) {
         send_to_char("Your target needs to be standing.\r\n", ch);
+        // Bug: missing return here falls through to calm non-standing animals.
     }
     switch (subcmd) {
     case 0:
@@ -1481,11 +1452,13 @@ ACMD(do_calm)
     }
 }
 
+// Returns true if tamer's ranger level and taming/animal skills are sufficient for animal.
 bool is_strong_enough_to_tame(const char_data* tamer, const char_data* animal, bool include_current_followers)
 {
     int tame_skill = GET_SKILL(tamer, SKILL_TAME) + GET_RAW_SKILL(tamer, SKILL_ANIMALS) / 2;
 
     int levels_over_required = (GET_PROF_LEVEL(PROF_RANGER, tamer) / 3 + tame_skill / 30 - GET_LEVEL(animal));
+    // Bug: subtracts without assigning, making include_current_followers a no-op.
     if (include_current_followers) {
         levels_over_required - get_followers_level(tamer);
     }
@@ -1499,6 +1472,7 @@ bool is_strong_enough_to_tame(const char_data* tamer, const char_data* animal, b
     return levels_over_required >= 0;
 }
 
+// Attempts to tame a non-fighting animal NPC into a charmed MOB_PET follower.
 ACMD(do_tame)
 {
     int tame_skill, levels_over_required, tmp_abil;
@@ -1548,6 +1522,7 @@ ACMD(do_tame)
     double ranger_level = (double)GET_PROF_LEVEL(PROF_RANGER, ch) / 3;
     double divided_tame_skill = (double)tame_skill / 30;
     double skill_total = ranger_level + divided_tame_skill;
+    // Bug: dereferences victim before validating subcmd (invalid subcmds leave victim null).
     levels_over_required = (int)skill_total - GET_LEVEL(victim) - get_followers_level(ch);
 
     if (affected_by_spell(victim, SKILL_CALM))
@@ -1699,6 +1674,7 @@ ACMD(do_tame)
     }
 }
 
+// Whistles across ch's zone to disengage fighting pets or recall idle pets via AFF_HUNT.
 ACMD(do_whistle)
 {
     int rm_num, zone_num, cur_room_num;
@@ -1780,6 +1756,7 @@ ACMD(do_whistle)
     }
 }
 
+// Moves discreetly in a direction (SCMD_STALK) after a SKILL_STALK delay to mask tracks.
 ACMD(do_stalk)
 {
     int dir;
@@ -1833,6 +1810,7 @@ ACMD(do_stalk)
     return;
 }
 
+// Ages or erases tracks in ch->in_room using SKILL_STALK.
 ACMD(do_cover)
 {
     room_data* tmproom;
@@ -1890,6 +1868,7 @@ ACMD(do_cover)
     send_to_char("You sweep over the room, getting rid of the tracks.\r\n", ch);
 }
 
+// Toggles AFF_HUNT so ch automatically notices fresh tracks while moving.
 ACMD(do_hunt)
 {
     if (IS_SHADOW(ch)) {
@@ -1906,27 +1885,12 @@ ACMD(do_hunt)
     }
 }
 
-/*
- * Used when a character successfully sneaks into a room
- * without anyone noticing.  As the name implies, `snuck_in'
- * assumes that `ch' has snuck into his new room successfully;
- * this, of course, assumes that `ch' is at least sneaking!
- * Note also that the small hide value awarded by snuck_in is
- * a normal hide value, and will vanish should the character
- * perform any revealing action; because of the HIDE_SNUCK_IN
- * bit, stop_hiding needs to unset this bit in addition to
- * removing the GET_HIDING level.  snuck_in also facilitates
- * the small delay associated with using sneak.
- * The purpose is to:
- *   - notify the player that he moved without catching attention,
- *     assuming that there is at least one visible character visible
- *     to `ch' in the room he is entering.
- *   - cause a regular hide (this is so that sneak can actually be
- *     used vs. mobs.)
- *   - set the SNUCK_IN bit in specials2, so that get_real_stealth
- *     calls can determine whether or not we should bonus this
- *     character for his sneaking
- */
+// Applies post-sneak entry effects after ch sneaks unnoticed into ch->in_room:
+// - Sets a partial hide value, AFF_HIDE, and HIDING_SNUCK_IN.
+// - Notifies ch if another visible character is present in the room.
+// - Replaces any active delay (its command gets the -1 cancel) with a plain wait of its
+//   remaining time + 1-2 pulses; PS_Stealth halves the total.
+// History: history/ranger.md#snuck-in-design-notes
 void snuck_in(struct char_data* ch)
 {
     GET_HIDING(ch) = number(hide_prof(ch) / 3, hide_prof(ch) * 4 / 5);
@@ -1946,34 +1910,8 @@ void snuck_in(struct char_data* ch)
         send_to_char("You managed to enter without anyone noticing.\r\n", ch);
     }
 
-    /*
-     * If you're hunting, we don't want sneak to make your hunt delay
-     * non-existent, so we add the hunt delay to the sneak delay if
-     * you're hunting.
-     *
-     * For those confused as to why we use the variable `wait': since
-     * macro expansion simply replaces the text in the macro with the
-     * text we send it as arguments, sending 'ch->delay.wait_value + 2'
-     * doesn't actually work.  WAIT_STATE is called, it calls
-     * WAIT_STATE_FULL, which will call abort_delay (in the case of
-     * hunt), which will set ch->delay.wait_value to 0.  Your wait time
-     * will still be using the simple ch->delay.wait_value + 2 syntax
-     * when it actually performs the wait_value assignment in
-     * WAIT_STATE_FULL, but the value in ch->delay.wait_value will
-     * already be 0.
-     *
-     * Another worthy thing to note is that the WAIT_STATE macros seem
-     * to go through a lot of angst to circumvent the buzz-worthy 'double
-     * delays'; a double delay is just what is happening here: the hunt
-     * delay is still active, and we're throwing another on top of it.
-     * I don't really see what the problem with this is, assuming both
-     * delays were set with WAIT_STATE (and they are, for this case).
-     * Notice that if anyone ever muddles any sort of delay, sneak won't
-     * destroy the delay's value, but it'll destroy its other info.. not
-     * quite sure what we should do about this.
-     */
-
-    // Characters that are stealth spec do not have a sneak delay.
+    // Compute wait before calling WAIT_STATE(), which aborts and zeroes ch->delay.wait_value.
+    // History: history/ranger.md#snuck-in-wait-state-and-double-delays
     int wait = ch->delay.wait_value + 2;
     if (GET_PROF_LEVEL(PROF_RANGER, ch) > number(0, 60))
         wait = wait - 1;
@@ -2010,24 +1948,8 @@ int hide_roll(int prof, bool well)
     return well ? number(prof * 3 / 4, prof) : number(prof / 2, prof * 3 / 4);
 }
 
-/*
- * hide_prof calculates the level of GET_HIDING that `hider'
- * should be able to hide himsef at, using mainly the number
- * generated by get_real_stealth and `hider's hide skill.
- * See get_real_stealth to see what's involved in this.
- *
- * Numbers for non-30 ranger below are absolete
- * hide_chance for a level 30 ranger with 100% hide and 100%
- * stealth in the an average stealth-bonus area operates in the
- * range of [75, 125].  A level 36 ranger hobbit with 100% hide/
- * stealth in the highest stealth area pulls a hide_chance in the
- * range of [135, 180].  In all generality, it's pretty safe to
- * target the [110, 140] range as the "legend hide" range.
- *
- * Note: the low end of the ranges above assume the hider is
- * performing a normal hide; the high end assumes the hider is
- * performing a hide well.
- */
+// Computes hider's baseline hide proficiency from SKILL_HIDE, stealth, and ranger level.
+// History: history/ranger.md#hide-prof-tuning-ranges
 int hide_prof(const struct char_data* hider)
 {
     int hide_value;
@@ -2067,6 +1989,7 @@ int see_hiding(const struct char_data* seeker)
     return can_see;
 }
 
+// Rolls whether archer's shot bypasses chain/metal armor via SKILL_ACCURACY.
 bool check_archery_accuracy(const char_data& archer, const char_data& victim)
 {
     using namespace utils;
@@ -2081,6 +2004,7 @@ bool check_archery_accuracy(const char_data& archer, const char_data& victim)
     return roll < probability;
 }
 
+// Returns archer's percentage hit chance (SKILL_ARCHERY + SKILL_ACCURACY / 10).
 int shoot_calculate_success(const char_data& archer)
 {
     int success_chance = 0;
@@ -2090,6 +2014,7 @@ int shoot_calculate_success(const char_data& archer)
     return success_chance;
 }
 
+// Rolls a weighted bodypart hit location for victim from bodyparts[].
 int get_hit_location(const char_data& victim)
 {
     int hit_location = 0;
@@ -2110,9 +2035,10 @@ int get_hit_location(const char_data& victim)
     return hit_location;
 }
 
+// Reduces arrow damage by victim's chain/metal armor at location (min 1), unless accurate.
 int apply_armor_to_arrow_damage(char_data& archer, char_data& victim, int damage, int location)
 {
-    /* Bogus hit location */
+    // Bug: checks location > MAX_WEAR instead of >= MAX_WEAR, allowing OOB read at MAX_WEAR.
     if (location < 0 || location > MAX_WEAR)
         return 0;
 
@@ -2166,20 +2092,9 @@ double get_ranger_level_multiplier(int ranger_level)
     return base_multiplier + num_steps * 0.02; // ranger level 20 is 80% damage, 25 is 90% damage, 30 is base damage
 }
 
-/*
- * shoot_calculate_damage
- *
- * Damage should be based on the archer's ranger level, dexterity modifier,
- *  the arrows that they are using, and the bow that they are using.
- *
- * If the archer performs an accurate shot, the target's armor is ignored.
- * --------------------------- Change Log --------------------------------
- * slyon: Jan 24, 2017 - Created function
- * drelidan: Jan 31, 2017 - First pass implementation.  Doesn't take weapon or
- *   arrow type into account.
- * slyon: Feb 3, 2017 - Added arrowto_dam into the equation
- * drelidan: Feburary 7, 2017 - Add weapon damage into the equation.
- */
+// Computes arrow damage from ranger level, strength, bow/arrow damage, and victim armor,
+// writing the rolled bodypart index into hit_location.
+// History: history/ranger.md#shoot-calculate-damage-history
 int shoot_calculate_damage(char_data* archer, char_data* victim, const obj_data* arrow,
     int& hit_location)
 {
@@ -2215,6 +2130,7 @@ int shoot_calculate_damage(char_data* archer, char_data* victim, const obj_data*
     return damage;
 }
 
+// Computes bow draw wait delay in pulses from ENE_regen, ranger level, race, and shooting mode.
 int shoot_calculate_wait(const char_data* archer)
 {
     const int base_beats = 12;
@@ -2240,15 +2156,14 @@ int shoot_calculate_wait(const char_data* archer)
     return total_beats;
 }
 
-/*
- * This function will determine if an arrow breaks based on the
- * victims armor and percentage on arrows themself.
- * --------------------------- Change Log --------------------------------
- * drelidan: Jan 26, 2017 - Created function
- */
+// Destroys arrow and returns true if it breaks against chain/metal armor at hit_location.
 bool does_arrow_break(const char_data* archer, const char_data* victim, obj_data* arrow,
     int hit_location)
 {
+    // Bug: on_arrow_hit passes a body-part index, which this uses as a WEAR_* slot without
+    // mapping it through armor_location[] as shoot_calculate_damage does, so it checks the
+    // wrong item. Also checks > MAX_WEAR instead of >= MAX_WEAR; not reachable from
+    // on_arrow_hit, whose index stays below MAX_BODYPARTS.
     if (hit_location < 0 || hit_location > MAX_WEAR) {
         return false;
     }
@@ -2312,20 +2227,9 @@ static void take_arrow_into_inventory(char_data* archer, obj_data* arrow)
     }
 }
 
-/*
- * move_arrow_to_victim will take the arrow out of the shooters quiver and
- * tag the arrow with their character_id. After that it will move the arrow
- * into the victims inventory. We tag the arrow so the shooter can type recover
- * after the kill, and it will return all arrows with his character_id on it.
- *
- * This function will also handle the breaking of arrows based on the
- * victims armor and percentage on arrows themselves.
- *
- * Returns true if the arrow was moved to the victim, false if it was destroyed.
- * --------------------------- Change Log --------------------------------
- * slyon: Jan 25, 2017 - Created function
- * drelidan: Jan 26, 2017 - Implemented function logic.
- */
+// Removes arrow from archer's quiver/inventory, tags value[2] with archer's ID for
+// do_recover(), and moves arrow into victim's inventory. Returns true.
+// History: history/ranger.md#move-arrow-to-victim-design
 bool move_arrow_to_victim(char_data* archer, char_data* victim, obj_data* arrow)
 {
     take_arrow_into_inventory(archer, arrow);
@@ -2345,19 +2249,9 @@ bool move_arrow_to_victim(char_data* archer, char_data* victim, obj_data* arrow)
     return true;
 }
 
-/*
- * move_arrow_to_room will take the arrow out of the shooters quiver and
- * tag the arrow with their character_id. After that it will deposit the arrow
- * on the ground. We tag the arrow so the shooter can type recover
- * after the kill and it will return all arrows with his character_id on it.
- *
- * This function will also handle the breaking of arrows based on the
- * victims armor and percentage on arrows themself.
- *
- * Returns true if the arrow was moved to the victim, false if it was destroyed.
- * --------------------------- Change Log --------------------------------
- * drelidan: Feb 07, 2017 - Created function
- */
+// Removes arrow from archer's quiver/inventory, tags value[2] with archer's ID, and drops
+// arrow into room_num.
+// History: history/ranger.md#move-arrow-to-room-design
 void move_arrow_to_room(char_data* archer, obj_data* arrow, int room_num)
 {
     take_arrow_into_inventory(archer, arrow);
@@ -2370,14 +2264,7 @@ void move_arrow_to_room(char_data* archer, obj_data* arrow, int room_num)
     obj_to_room(arrow, room_num);
 }
 
-/*
- * can_ch_shoot will check all the prereqs for shooting a bow
- *  -- Does the ch have the correct equipment
- *  -- Does the ch have SKILL_ARCHERY prac'd
- * --------------------------- Change Log --------------------------------
- * slyon: Jan 24, 2017 - Created function
- * slyon: Jan 25, 2017 - Renamed function to better reflect what it's doing
- */
+// Validates bow, quiver/arrows, two-handed grip, SKILL_ARCHERY, and room flags for shooting.
 bool can_ch_shoot(char_data* archer)
 {
     using namespace utils;
@@ -2443,12 +2330,8 @@ bool can_ch_shoot(char_data* archer)
     return true;
 }
 
-/*
- * is_targ_valid will check to see if the target the shoot is a valid
- * one and return true if so and false if not.
- * --------------------------- Change Log --------------------------------
- * slyon: Jan 25, 2017 - Created function
- */
+// Resolves and validates a shooting target from target->targ1 (or archer's current opponent);
+// returns the victim pointer or nullptr.
 char_data* is_target_valid(char_data* archer, const waiting_type* target)
 {
     char_data* victim = nullptr;
@@ -2585,7 +2468,8 @@ int get_arrow_landing_location(const room_data& room)
     }
 
     if (valid_dirs == 0) {
-        // The arrow has to fall in the room passed in.
+        // Bug: returns room.number (VNUM) instead of a real world[] index like the else branch,
+        // which on_arrow_miss() passes to move_arrow_to_room() -> obj_to_room().
         return room.number;
     } else {
         int random_exit = number(0, valid_dirs - 1);
@@ -2626,12 +2510,7 @@ void on_arrow_miss(char_data* archer, char_data* victim, obj_data* arrow)
     damage(archer, victim, 0, SKILL_ARCHERY, hit_location);
 }
 
-/*
- * do_shoot will attempt to shoot the victim with a bow or crossbow
- * There is a lot of things going on with this ACMD so just read through it.
- * --------------------------- Change Log --------------------------------
- * slyon: Jan 25, 2017 - Created ACMD
- */
+// Draws (subcmd == 0) and fires (subcmd == 1) an arrow at a target using SKILL_ARCHERY.
 ACMD(do_shoot)
 {
     one_argument(argument, arg);
@@ -2659,6 +2538,7 @@ ACMD(do_shoot)
         return;
     }
 
+    // Bug: strips AFF_SANCTUARY and runs check_hallucinate() before checking victim == NULL.
     if (utils::is_affected_by(*ch, AFF_SANCTUARY)) {
         appear(ch);
         send_to_char("You cast off your sanctuary!\r\n", ch);
@@ -2902,15 +2782,9 @@ void do_recover(char_data* character, char* argument, waiting_type* wait_list, i
     act("$n recovers some arrows.\n\r", FALSE, character, NULL, NULL, TO_ROOM);
 }
 
-/*=================================================================================
-   do_scan:
-   This will scan all rooms in a straight line from the player and report back
-   all mobs in the rooms. The characters ranger level determines how far they
-   can scan. There are two hard stops for the loop one is if the room is dark and
-   the player doesn't have infravision and two is if the direction is a door.
-   ------------------------------Change Log---------------------------------------
-   slyon: Sept 6, 2017 - Documented
-==================================================================================*/
+// Scans outward in straight lines along each direction up to maxdis rooms (stopping at
+// closed/unpassable exits, loops back to origin, or EX_NO_LOOK) and lists visible occupants.
+// History: history/ranger.md#do-scan-design-notes
 void do_scan(char_data* character, char* argument, waiting_type* wait_list, int command,
     int sub_command)
 {
@@ -2963,6 +2837,8 @@ void do_scan(char_data* character, char* argument, waiting_type* wait_list, int 
             if (((dis == 0) && (dir == 0)) || (dis > 0)) {
                 for (i = world[character->in_room].people; i; i = i->next_in_room) {
                     if ((!((character == i) && (dis == 0))) && CAN_SEE(character, i)) {
+                        // Bug: skips printing when dis == 0 so distance[0] ("right here")
+                        // is never printed, while still incrementing found++.
                         if (dis > 0) {
                             sprintf(buf, "%33s: %s%s%s%s",
                                 (IS_NPC(i) ? GET_NAME(i) : pc_star_types[i->player.race]),
@@ -2987,13 +2863,8 @@ void do_scan(char_data* character, char* argument, waiting_type* wait_list, int 
     character->in_room = is_in;
 }
 
-/*=================================================================================
-   mark_calculate_duration:
-   The duration for mark is ranger level - 10 and then ranger_level / 2 *
-   sec_per_mud_hour(60) * 4 / pulse_fast_update (12)
-   ------------------------------Change Log---------------------------------------
-   slyon: Sept 5, 2017 - Created
-==================================================================================*/
+// Computes SKILL_MARK duration in fast-update ticks from marker's ranger level.
+// History: history/ranger.md#mark-calculate-duration-formula
 int mark_calculate_duration(const char_data* marker)
 {
     int mark_duration = utils::get_prof_level(PROF_RANGER, *marker) - 10;
@@ -3001,18 +2872,14 @@ int mark_calculate_duration(const char_data* marker)
     return mark_duration;
 }
 
-/*=================================================================================
-   mark_calculate_damage:
-   Here we do a simple damage calculation on mark. It's damage is similar to
-   magic missile. The mark ability isn't meant to do that much damage.
-   ------------------------------Change Log---------------------------------------
-   slyon: Sept 5, 2017 - Created
-==================================================================================*/
+// Computes SKILL_MARK initial hit damage from ranger level, strength, and dexterity.
+// History: history/ranger.md#mark-calculate-damage-rationale
 int mark_calculate_damage(const char_data* marker, const char_data* victim)
 {
     int ranger_level = utils::get_prof_level(PROF_RANGER, *marker);
     int str_factor = marker->tmpabilities.str / 5;
     int dex_factor = marker->tmpabilities.dex / 3;
+    // Bug: checks dex_factor % 5 instead of dex % 3 or dex % 5.
     if (number(0, dex_factor % 5) > 0) {
         ++dex_factor;
     }
@@ -3022,13 +2889,7 @@ int mark_calculate_damage(const char_data* marker, const char_data* victim)
     return damage;
 }
 
-/*=================================================================================
-   on_mark_hit:
-   When a harads mark is successful and hits the target it will apply the mark
-   affection and do small damage to them.
-   ------------------------------Change Log---------------------------------------
-   slyon: Sept 5, 2017 - Created
-==================================================================================*/
+// Applies SKILL_MARK affect (if not already marked) and deals mark hit damage to victim.
 void on_mark_hit(char_data* marker, char_data* victim)
 {
     struct affected_type af{};
@@ -3045,27 +2906,15 @@ void on_mark_hit(char_data* marker, char_data* victim)
     damage(marker, victim, damage_dealt, SKILL_MARK, 0);
 }
 
-/*=================================================================================
-   on_mark_miss:
-   If the harad archer misses his mark it moves the arrow they used to shoot
-   to the room they are in.
-   ------------------------------Change Log---------------------------------------
-   slyon: Sept 5, 2017 - Created
-==================================================================================*/
+// Registers a zero-damage SKILL_MARK miss against victim.
+// History: history/ranger.md#on-mark-miss-original-archery-design
 void on_mark_miss(char_data* marker, char_data* victim)
 {
     damage(marker, victim, 0, SKILL_MARK, 0);
 }
 
-/*=================================================================================
-   mark_calculate_success:
-   Here we calculate the success chance of the Haradrim using the mark skill. Current
-   forumla is ranger level + (ranger dex / 2) + (mark skill / 2)
-   ------------------------------Change Log---------------------------------------
-   slyon: Sept 6, 2017 - Created
-   slyon: June 12, 2018 - Remove archery and make success based on touch attack
-   slyon: April 21, 2020 - Changes success rate to a better formula
-==================================================================================*/
+// Computes Haradrim SKILL_MARK hit score (> 0 hits) from skill, OB, ranger level, and defense.
+// History: history/ranger.md#mark-calculate-success-history
 int mark_calculate_success(char_data* marker, char_data* victim)
 {
     int prob = GET_SKILL(marker, SKILL_MARK);
@@ -3078,17 +2927,10 @@ int mark_calculate_success(char_data* marker, char_data* victim)
     return prob;
 }
 
-/*=================================================================================
-   can_ch_mark:
-   Check to see if the archer is a Haradrim and they have the skill mark.
-   ------------------------------Change Log---------------------------------------
-   slyon: Sept 6, 2017 - Created
-   slyon: June 12, 2018 - Redesigned check
-==================================================================================*/
+// Validates Haradrim race, SKILL_MARK knowledge, non-shadow, non-peace room, and mana.
 bool can_ch_mark(const char_data* ch)
 {
     using namespace utils;
-    // Check to see if archer is a player haradrim
     if (GET_RACE(ch) != RACE_HARADRIM) {
         send_to_char("Unrecognized command.\r\n", ch);
         return false;
@@ -3118,12 +2960,7 @@ bool can_ch_mark(const char_data* ch)
     return true;
 }
 
-/*=================================================================================
-   is_targ_valid_mark:
-   Check to see if the mark target is valid and return NULL if not
-   ------------------------------Change Log---------------------------------------
-   slyon: June 12, 2018 - Created
-==================================================================================*/
+// Resolves and validates a SKILL_MARK target from target->targ1 (or current opponent), or NULL.
 char_data* is_targ_valid_mark(char_data* marker, const waiting_type* target)
 {
     char_data* victim = NULL;
@@ -3163,12 +3000,7 @@ char_data* is_targ_valid_mark(char_data* marker, const waiting_type* target)
     return victim;
 }
 
-/*=================================================================================
-   mark_calculate_wait:
-   Figure out how long the wait wheel should be for the Haradrim
-   ------------------------------Change Log---------------------------------------
-   slyon: June 12, 2018 - Created
-==================================================================================*/
+// Computes SKILL_MARK preparation delay in pulses (minimum 6) from ENE_regen and ranger level.
 int mark_calculate_wait(const char_data* marker)
 {
     const int base_beats = 12;
@@ -3181,16 +3013,8 @@ int mark_calculate_wait(const char_data* marker)
     return total_beats;
 }
 
-/*=================================================================================
-   do_mark:
-   This is a race specific harad ability. It will mark the victim and they
-   will leave a blood trail as they enter and leave rooms. It will also
-   slow down movement regeneration. When the harad is shooting a marked target they
-   will receive a bonus on damage and their success rate.
-   Cure self and regeneration will reduce the duration of the mark ability.
-   ------------------------------Change Log---------------------------------------
-   slyon: Sept 5, 2017 - Created
-==================================================================================*/
+// Haradrim SKILL_MARK command: marks victim with a blood trail and movement-regen penalty.
+// History: history/ranger.md#do-mark-ability-design
 ACMD(do_mark)
 {
     one_argument(argument, arg);
@@ -3218,6 +3042,7 @@ ACMD(do_mark)
         return;
     }
 
+    // Bug: strips AFF_SANCTUARY before checking victim == NULL.
     if (utils::is_affected_by(*ch, AFF_SANCTUARY)) {
         appear(ch);
         send_to_char("You cast off your sanctuary!\r\n", ch);
@@ -3258,7 +3083,8 @@ ACMD(do_mark)
             return;
         }
 
-        // Reduce mana for using the skill.
+        // Note: hardcoded 20 matches skills[SKILL_MARK].min_usesmana today (drift hazard if the
+        // skills table changes).
         ch->tmpabilities.mana -= 20;
 
         // Did we land our touch attack???
@@ -3288,6 +3114,7 @@ ACMD(do_mark)
     }
 }
 
+// Validates Haradrim PC, non-shadow, non-peace room, SKILL_BLINDING, mana, and blinding dust.
 bool can_ch_blind(char_data* ch, int mana_cost)
 {
     const room_data& room = world[ch->in_room];
@@ -3325,6 +3152,7 @@ bool can_ch_blind(char_data* ch, int mana_cost)
         return false;
     }
 
+    // Bug: skips the dust check when ch->carrying == NULL, returning true with empty inventory.
     if (ch->carrying != NULL) {
         for (obj_data* item = ch->carrying; item; item = item->next_content) {
             if (item->item_number == real_object(static_cast<int>(Gather::Item::Dust))) {
@@ -3343,6 +3171,7 @@ bool can_ch_blind(char_data* ch, int mana_cost)
     return true;
 }
 
+// Resolves and validates a SKILL_BLINDING target from target->targ1 (or current opponent).
 char_data* is_targ_blind_valid(char_data* ch, const waiting_type* target)
 {
     char_data* victim = NULL;
@@ -3382,6 +3211,7 @@ char_data* is_targ_blind_valid(char_data* ch, const waiting_type* target)
     return victim;
 }
 
+// Computes attack_dc - victim_save for Haradrim skills (>= 0 hits, < 0 victim saves).
 int harad_skill_calculate_save(const char_data* ch, const char_data* victim, int skill_check)
 {
     int random_roll = number(0, 99);
@@ -3404,6 +3234,7 @@ int harad_skill_calculate_save(const char_data* ch, const char_data* victim, int
     return attack_dc - victim_save;
 }
 
+// Deducts half mana cost and registers a zero-damage SKILL_BLINDING miss.
 void on_dust_miss(char_data* ch, char_data* victim, int mana_cost)
 {
     byte sex = ch->player.sex;
@@ -3412,6 +3243,7 @@ void on_dust_miss(char_data* ch, char_data* victim, int mana_cost)
     damage(ch, victim, 0, SKILL_BLINDING, 0);
 }
 
+// Deducts mana, deals 1 SKILL_BLINDING damage, and applies AFF_BLIND | AFF_HAZE if victim lives.
 void on_dust_hit(char_data* ch, char_data* victim, int mana_cost)
 {
     int ranger_bonus = 15; // Setting this as a default for now.
@@ -3432,13 +3264,8 @@ void on_dust_hit(char_data* ch, char_data* victim, int mana_cost)
     }
 }
 
-/*=================================================================================
-  do_blinding:
-  This is a race specific harad ability. It will blind the target provided the harad
-  has GATHER_DUST in his inventory and the target fails their dex and con save.
-  ------------------------------Change Log---------------------------------------
-  slyon: Sept 27, 2017 - Created
-==================================================================================*/
+// Haradrim SKILL_BLINDING command: consumes Gather::Item::Dust to blind and haze a target.
+// History: history/ranger.md#do-blinding-ability-design
 ACMD(do_blinding)
 {
     const int mana_cost = skills[SKILL_BLINDING].min_usesmana;
@@ -3477,6 +3304,7 @@ ACMD(do_blinding)
         act("$n renounces $s sanctuary!", FALSE, ch, 0, 0, TO_ROOM);
     }
 
+    // Bug: passes AFF_BLIND bitvector instead of SKILL_BLINDING to affected_by_spell().
     if (affected_by_spell(victim, AFF_BLIND)) {
         act("$N is already blind.\r\n", FALSE, ch, 0, victim, TO_CHAR);
         return;
@@ -3553,6 +3381,8 @@ ACMD(do_blinding)
     }
 }
 
+// Validates Haradrim PC, non-shadow, non-peace room, skill knowledge, mana, and move cost.
+// Bug: NPC and unlearned-skill error messages hardcode "bend time" for all skills.
 bool can_harad_use_skill(char_data* ch, int mana_cost, int move_cost, int skill)
 {
     const room_data& room = world[ch->in_room];
@@ -3596,6 +3426,7 @@ bool can_harad_use_skill(char_data* ch, int mana_cost, int move_cost, int skill)
     return true;
 }
 
+// Rolls a 1..99 check against ch's skill percentage; returns true if roll <= skill.
 bool check_skill_success(const char_data* ch, int skill)
 {
     int skill_percent = utils::get_skill(*ch, skill);
@@ -3606,6 +3437,7 @@ bool check_skill_success(const char_data* ch, int skill)
         return true;
 }
 
+// Deducts mana/move cost and applies SKILL_BEND_TIME (APPLY_BEND +20 for 15 ticks).
 void on_bend_success(char_data* ch, int mana_cost, int move_cost)
 {
     GET_MANA(ch) -= mana_cost;
@@ -3623,14 +3455,9 @@ void on_bend_success(char_data* ch, int mana_cost, int move_cost)
     act("$n starts to blur in and out of existance.\r\n", FALSE, ch, 0, 0, TO_ROOM);
 }
 
-/*=================================================================================
-  do_bendtime:
-  This is a race specific harad ability. It will allow the Haradrim to double it's
-  current energy and increase their temporary ob by 20, for a short duration.
-  The cost of this skill is the players max mana and 100 moves.
-  ------------------------------Change Log---------------------------------------
-  slyon: Oct 04, 2018 - Created
-==================================================================================*/
+// Haradrim SKILL_BEND_TIME command: spends max mana and 100 moves to apply APPLY_BEND
+// (+50% energy regen and +20 OB).
+// History: history/ranger.md#do-bendtime-ability-design
 ACMD(do_bendtime)
 {
     const int mana_cost = ch->abilities.mana;
@@ -3686,6 +3513,7 @@ ACMD(do_bendtime)
     }
 }
 
+// Dismounts ch and attempts to push non-berserk standing targets out a random safe exit.
 void on_windblast_hit(char_data* ch)
 {
     int i, attempt, res, die, move_cost = 0;
@@ -3749,6 +3577,7 @@ void on_windblast_hit(char_data* ch)
     return;
 }
 
+// Deducts mana/move and blasts every other occupant in ch->in_room with SKILL_WINDBLAST.
 void on_windblast_success(char_data* ch, int mana_cost, int move_cost)
 {
     int dam_value, tmp, power_level;
@@ -3785,6 +3614,9 @@ void on_windblast_success(char_data* ch, int mana_cost, int move_cost)
 
             freed_watch target_watch(tmpch);
             freed_watch next_target_watch(tmpch_next);
+            // Bug: calls harad_skill_calculate_save() with skill 0 instead of SKILL_WINDBLAST,
+            // evaluates dam_value >> 1 without assigning, and calls on_windblast_hit(tmpch)
+            // (moving tmpch out of the room) before damage().
             int saved = harad_skill_calculate_save(ch, tmpch, 0);
             if (saved < 0) {
                 dam_value >> 1;
@@ -3808,17 +3640,12 @@ void on_windblast_success(char_data* ch, int mana_cost, int move_cost)
     }
 }
 
-/*=================================================================================
-  do_windblast:
-  This is a race specific harad ability. Each creature in the room must make a
-  saving throw. Any creature that fails their saving throw takes damage and are
-  pushed out of the room, random directions. On a successful save, they take reduced
-  damage.
-  ------------------------------Change Log---------------------------------------
-  slyon: Feb 17, 2019 - Created
-==================================================================================*/
+// Haradrim SKILL_WINDBLAST command: damages and pushes occupants out of ch->in_room.
+// History: history/ranger.md#do-windblast-ability-design
 ACMD(do_windblast)
 {
+    // Note: reads skills[SKILL_BLINDING].min_usesmana instead of SKILL_WINDBLAST; both are 20
+    // today (copy-paste drift hazard).
     const int mana_cost = skills[SKILL_BLINDING].min_usesmana;
     const int move_cost = 40;
 

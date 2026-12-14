@@ -13,9 +13,13 @@ class Stopwatch {
     std::chrono::steady_clock::time_point stop_;
 
 public:
+    // Records the current steady_clock time as the start of the interval.
     void start() { start_ = std::chrono::steady_clock::now(); }
+    // Records the current steady_clock time as the end of the interval.
     void stop() { stop_ = std::chrono::steady_clock::now(); }
 
+    // Returns the span from start() to stop() truncated to DurationT (default microseconds).
+    // Requires start() and stop() to have been called first.
     template <typename DurationT = std::chrono::microseconds>
     DurationT elapsed() const {
         return std::chrono::duration_cast<DurationT>(stop_ - start_);

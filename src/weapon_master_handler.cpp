@@ -11,17 +11,25 @@ namespace player_spec {
 //============================================================================
 
 namespace {
+    // Returns smiting haze proc probability scaled linearly by damage dealt (0.5% per point).
     constexpr float smiting_proc_chance(int damage)
     {
         return damage * 0.005f;
     }
+    // Proc chance for bludgeon energy drain on hit.
     constexpr const float bludgeon_proc_chance = 0.25f;
+    // Proc chance for cleaving weapon damage reroll.
     constexpr const float cleave_proc_chance = 0.50f;
 
+    // Proc chance for flail shield bypass.
     constexpr const float flail_proc_chance = 0.40f;
+    // Proc chance for piercing weapon armor bypass.
     constexpr const float piercing_proc_chance = 0.25f;
+    // Proc chance for slashing weapon momentum energy regain.
     constexpr const float slashing_proc_chance = 0.40f;
+    // Proc chance for stabbing weapon armor-pierce proc.
     constexpr const float stabbing_proc_chance = 0.50f;
+    // Proc chance for whip shield bypass.
     constexpr const float whipping_proc_chance = 0.40f;
 
 } // namespace
@@ -93,7 +101,7 @@ bool weapon_master_handler::ignores_shields(char_data* victim)
     if (victim == nullptr || victim->equipment[WEAR_SHIELD] == nullptr)
         return false;
 
-    // whips and flails can ignore armor
+    // Flails and whips can bypass shields.
     if (weapon_type != game_types::WT_FLAILING && weapon_type != game_types::WT_WHIPPING)
         return false;
 
@@ -125,7 +133,8 @@ bool weapon_master_handler::ignores_armor(char_data* victim)
     if (number() > piercing_proc_chance)
         return false;
 
-    // act so people know armor is ignored
+    // Bug: no victim null check (unlike ignores_shields()); act()'s $N then dereferences it for
+    // a linked attacker.
     act("You find a weakness in $N's armor and slip your weapon right through!", FALSE, character, NULL, victim, TO_CHAR);
     act("$n finds a weakness in your armor and slips $s weapon right through!", FALSE, character, NULL, victim, TO_VICT);
     return true;
@@ -142,6 +151,8 @@ bool weapon_master_handler::does_spear_proc(char_data* victim)
     if (number() > stabbing_proc_chance)
         return false;
 
+    // Bug: no victim null check (unlike ignores_shields()); act()'s $N then dereferences it for
+    // a linked attacker.
     act("Your spear punches through $N's armor!", FALSE, character, nullptr, victim, TO_CHAR);
     act("$n thrusts $s spear forcefully, punching a hole in your armor!", FALSE, character, nullptr, victim, TO_VICT);
     return true;
@@ -163,6 +174,7 @@ void weapon_master_handler::regain_energy(char_data* victim)
     character->specials.ENERGY += ENE_TO_HIT / 2;
 }
 
+// Returns true if a PS_WeaponMaster wielding a slashing weapon passes the proc roll.
 bool weapon_master_handler::does_sword_proc() const
 {
     if (spec != game_types::PS_WeaponMaster)
@@ -179,6 +191,7 @@ void weapon_master_handler::do_on_damage_dealt(int damage, char_data* victim)
     if (spec != game_types::PS_WeaponMaster)
         return;
 
+    // Bug: both branches dereference victim without checking victim != nullptr.
     if (weapon_type == game_types::WT_BLUDGEONING || weapon_type == game_types::WT_BLUDGEONING_TWO) {
         if (number() <= bludgeon_proc_chance) {
             int lost_energy = damage * 10; // victim loses 10x damage taken as energy
@@ -266,6 +279,7 @@ int weapon_master_handler::append_score_message(char* message_buffer) const
     case game_types::WT_STABBING:
         return sprintf(message_buffer, "Your mastery grants defensive prowess and armor piercing blows.\r\n");
     case game_types::WT_WHIPPING:
+        // Bug: claims "renders armor useless", though whipping procs ignores_shields().
         return sprintf(message_buffer, "Your mastery grants swiftness to your blows and renders armor useless.\r\n");
     default:
         break;
