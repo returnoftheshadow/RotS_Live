@@ -1,6 +1,7 @@
 #ifndef JSON_UTILS_H
 #define JSON_UTILS_H
 
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <vector>
@@ -47,10 +48,14 @@ public:
     bool parse_integer(int* value, std::string* error_message);
     // Parses a base-10 signed integer fitting in long into *value (fails if value is null).
     bool parse_long(long* value, std::string* error_message);
+    // Parses a base-10 signed integer fitting in int64_t into *out_value (fails if out_value is
+    // null; leaves cursor and *out_value unchanged on failure).
+    bool parse_int64(std::int64_t* out_value, std::string* out_error_message);
     // Clears *values and parses a JSON array of strings into it (fails if values is null).
     bool parse_string_array(std::vector<std::string>* values, std::string* error_message);
     // Skips whitespace and discards one supported JSON value; fails on null, unknown tokens, or
-    // EOF (numbers parse as integers only, leaving any fractional/exponent suffix unconsumed).
+    // EOF (numbers parse as signed 64-bit integers only, leaving any fractional/exponent suffix
+    // unconsumed).
     bool skip_value(std::string* error_message);
 
 private:
@@ -90,6 +95,7 @@ public:
     bool parse_bool(bool* value, std::string* error_message);
     bool parse_integer(int* value, std::string* error_message);
     bool parse_long(long* value, std::string* error_message);
+    bool parse_int64(std::int64_t* out_value, std::string* out_error_message);
     bool parse_string_array(std::vector<std::string>* values, std::string* error_message);
     bool skip_value(std::string* error_message);
 

@@ -245,70 +245,236 @@ protected:
 
 } // namespace
 
-// Legacy pin: boot_options_parse() currently calls JsonReader::parse_long(), whose range
-// depends on sizeof(long):
-// - On 32-bit (ILP32, -m32, sizeof(long) == 4): 2147483648 and -2147483649 overflow long (ERANGE),
-//   aborting the whole parse, discarding sibling valid keys, and returning the unreadable warning.
-// - On 64-bit (LP64, sizeof(long) == 8): both values parse cleanly into long, trigger per-key
-//   in_range() fallback to defaults, and preserve sibling valid keys.
-TEST_F(BootOptionsPortableTest, LegacyPinInt32OverflowDependsOnLongWidth)
+// Legacy negative pin: prior to width-independent int64_t parsing, 32-bit (-m32) builds
+// overflowed JsonReader::parse_long() on 2147483648 and -2147483649, aborting the whole parse
+// with the unreadable warning, dropping sibling keys, and blocking boot_option_set(). That
+// 32-bit-only failure no longer occurs.
+TEST_F(BootOptionsPortableTest, Int32OverflowIsNoLongerUnreadableOn32Bit)
 {
     const char* inputs[] = {
         "{\"bank_slots\": 2147483648, \"daily_reboot_hour_utc\": 7}",
         "{\"bank_slots\": -2147483649, \"daily_reboot_hour_utc\": 7}",
     };
-    const char* expected_values[] = { "2147483648", "-2147483649" };
 
     for (size_t i = 0; i < 2; ++i) {
         std::vector<std::string> warnings;
         const boot_options_values parsed = boot_options_parse(inputs[i], &warnings);
         EXPECT_EQ(parsed.v[BOOT_BANK_SLOTS], 10) << inputs[i];
+        EXPECT_EQ(parsed.v[BOOT_DAILY_REBOOT_HOUR_UTC], 7)
+            << "valid sibling key must no longer be discarded: " << inputs[i];
+        ASSERT_EQ(warnings.size(), 1u) << inputs[i];
+        EXPECT_NE(warnings[0], "BOOT OPTIONS: file unreadable - defaults used")
+            << "int32 overflow must no longer mark the file unreadable: " << inputs[i];
 
-        if constexpr (sizeof(long) == 4) {
-            EXPECT_EQ(parsed.v[BOOT_DAILY_REBOOT_HOUR_UTC], 10)
-                << "32-bit long overflow aborts parse and drops sibling keys: " << inputs[i];
-            ASSERT_EQ(warnings.size(), 1u) << inputs[i];
-            EXPECT_EQ(warnings[0], "BOOT OPTIONS: file unreadable - defaults used") << inputs[i];
-        } else {
-            EXPECT_EQ(parsed.v[BOOT_DAILY_REBOOT_HOUR_UTC], 7)
-                << "64-bit long represents int32 overflow and preserves sibling keys: " << inputs[i];
-            ASSERT_EQ(warnings.size(), 1u) << inputs[i];
-            EXPECT_EQ(warnings[0],
-                std::string("BOOT OPTIONS: bank_slots: ") + expected_values[i]
-                    + " out of range 1-100 - default 10 used")
-                << inputs[i];
+        const std::string path
+            = m_temp_dir.file_path("legacy_negative_pin_" + std::to_string(i) + ".json").string();
+        {
+            std::ofstream out(path, std::ios::binary);
+            ASSERT_TRUE(out.good());
+            out << inputs[i];
         }
+        boot_options_load(path.c_str());
+        EXPECT_FALSE(boot_options_file_unreadable())
+            << "int32 overflow must no longer trip the unreadable-file write guard: " << inputs[i];
     }
 }
 
-// Legacy pin: host boot_options_load() write-guard parity delta for 2147483648.
-// On 32-bit today, 2147483648 marks the file unreadable and blocks boot_option_set();
-// on 64-bit today, the file stays usable, sibling keys load, and boot_option_set() succeeds.
-TEST_F(BootOptionsPortableTest, LegacyPinHostLoadWriteGuardDependsOnLongWidth)
+// New-behaviour pin: values outside 32-bit int range that fit in int64_t — including values whose
+// low 32 bits fall inside a valid option range (catching any narrowing regression in in_range()) —
+// produce the same recoverable per-key out-of-range warning and preserve sibling keys on both
+// 32-bit and 64-bit builds.
+TEST_F(BootOptionsPortableTest, Int32OverflowValuesUseDefaultWarnAndPreserveOtherKeys)
 {
-    const std::string path = m_temp_dir.file_path("game_boot_options.json").string();
-    {
-        std::ofstream out(path, std::ios::binary);
-        ASSERT_TRUE(out.good());
-        out << "{\"bank_slots\": 2147483648, \"daily_reboot_hour_utc\": 7}";
+    const char* bank_slots_values[] = {
+        "2147483647",
+        "-2147483648",
+        "2147483648",
+        "-2147483649",
+        "4294967321",
+        "-4294967271",
+        "9223372036854775807",
+        "-9223372036854775808",
+    };
+
+    for (const char* value_text : bank_slots_values) {
+        const std::string input = std::string("{\"bank_slots\": ") + value_text
+            + ", \"daily_reboot_hour_utc\": 7}";
+        std::vector<std::string> warnings;
+        const boot_options_values parsed = boot_options_parse(input, &warnings);
+        EXPECT_EQ(parsed.v[BOOT_BANK_SLOTS], 10) << input;
+        EXPECT_EQ(parsed.v[BOOT_DAILY_REBOOT_HOUR_UTC], 7) << input;
+        ASSERT_EQ(warnings.size(), 1u) << input;
+        EXPECT_EQ(warnings[0],
+            std::string("BOOT OPTIONS: bank_slots: ") + value_text
+                + " out of range 1-100 - default 10 used")
+            << input;
     }
 
-    boot_options_load(path.c_str());
-    EXPECT_EQ(boot_option(BOOT_BANK_SLOTS), 10);
-
-    std::string error;
-    if constexpr (sizeof(long) == 4) {
-        EXPECT_TRUE(boot_options_file_unreadable())
-            << "32-bit long overflow marks the on-disk file unreadable";
-        EXPECT_EQ(boot_option(BOOT_DAILY_REBOOT_HOUR_UTC), 10);
-        EXPECT_FALSE(boot_option_set(BOOT_BANK_COIN_LIMIT_GOLD, 2000, &error, path.c_str()));
-        EXPECT_EQ(error, "The settings file was unreadable at boot. Fix or remove it first.");
-    } else {
-        EXPECT_FALSE(boot_options_file_unreadable())
-            << "64-bit long keeps the on-disk file usable";
-        EXPECT_EQ(boot_option(BOOT_DAILY_REBOOT_HOUR_UTC), 7);
-        EXPECT_TRUE(boot_option_set(BOOT_BANK_COIN_LIMIT_GOLD, 2000, &error, path.c_str()))
-            << error;
-        EXPECT_EQ(boot_option_pending(BOOT_BANK_COIN_LIMIT_GOLD), 2000);
+    // 4294967303 (2^32 + 7) narrows modulo 2^32 to 7 and -9223372036854775808 narrows to 0;
+    // both would falsely appear valid for daily_reboot_hour_utc (0-23) if narrowed to 32 bits.
+    const char* reboot_hour_narrowing_traps[] = {
+        "4294967303",
+        "-9223372036854775808",
+    };
+    for (const char* value_text : reboot_hour_narrowing_traps) {
+        const std::string input = std::string("{\"daily_reboot_hour_utc\": ") + value_text
+            + ", \"bank_slots\": 25}";
+        std::vector<std::string> warnings;
+        const boot_options_values parsed = boot_options_parse(input, &warnings);
+        EXPECT_EQ(parsed.v[BOOT_DAILY_REBOOT_HOUR_UTC], 10) << input;
+        EXPECT_EQ(parsed.v[BOOT_BANK_SLOTS], 25) << input;
+        ASSERT_EQ(warnings.size(), 1u) << input;
+        EXPECT_EQ(warnings[0],
+            std::string("BOOT OPTIONS: daily_reboot_hour_utc: ") + value_text
+                + " out of range 0-23 - default 10 used")
+            << input;
     }
+}
+
+// New-behaviour pin: host boot_options_load() keeps the file usable, allows edits, and persists
+// cleanly on reload when an option exceeds 32-bit int range (positive or negative) but fits in
+// int64_t, identically on 32-bit and 64-bit builds.
+TEST_F(BootOptionsPortableTest, HostLoadWithInt32OverflowKeepsFileUsableAndAllowsEdits)
+{
+    const char* inputs[] = {
+        "{\"bank_slots\": 2147483648, \"daily_reboot_hour_utc\": 7}",
+        "{\"bank_slots\": -2147483649, \"daily_reboot_hour_utc\": 7}",
+    };
+
+    for (size_t i = 0; i < 2; ++i) {
+        const std::string path
+            = m_temp_dir.file_path("usable_overflow_" + std::to_string(i) + ".json").string();
+        {
+            std::ofstream out(path, std::ios::binary);
+            ASSERT_TRUE(out.good());
+            out << inputs[i];
+        }
+
+        boot_options_load(path.c_str());
+        EXPECT_FALSE(boot_options_file_unreadable()) << inputs[i];
+        EXPECT_EQ(boot_option(BOOT_BANK_SLOTS), 10) << inputs[i];
+        EXPECT_EQ(boot_option(BOOT_BANK_COIN_LIMIT_GOLD), 1000) << inputs[i];
+        EXPECT_EQ(boot_option(BOOT_DAILY_REBOOT_HOUR_UTC), 7) << inputs[i];
+
+        std::string error;
+        ASSERT_TRUE(boot_option_set(BOOT_BANK_COIN_LIMIT_GOLD, 2000, &error, path.c_str()))
+            << inputs[i] << ": " << error;
+        EXPECT_EQ(boot_option(BOOT_BANK_COIN_LIMIT_GOLD), 1000) << inputs[i];
+        EXPECT_EQ(boot_option_pending(BOOT_BANK_COIN_LIMIT_GOLD), 2000) << inputs[i];
+        EXPECT_EQ(boot_option_pending(BOOT_DAILY_REBOOT_HOUR_UTC), 7) << inputs[i];
+
+        // Reload the rewritten file to prove persisted values round-trip cleanly.
+        boot_options_load(path.c_str());
+        EXPECT_FALSE(boot_options_file_unreadable()) << inputs[i];
+        EXPECT_EQ(boot_option(BOOT_BANK_SLOTS), 10) << inputs[i];
+        EXPECT_EQ(boot_option(BOOT_BANK_COIN_LIMIT_GOLD), 2000) << inputs[i];
+        EXPECT_EQ(boot_option(BOOT_DAILY_REBOOT_HOUR_UTC), 7) << inputs[i];
+    }
+}
+
+// Width-independent boundary: values outside signed 64-bit range fail parsing, restore all
+// defaults, leave the on-disk file untouched, and trip the unreadable-file write guard on both
+// 32-bit and 64-bit builds.
+TEST_F(BootOptionsPortableTest, Int64OverflowValuesAreUnreadableOnAllWidths)
+{
+    const char* inputs[] = {
+        "{\"bank_slots\": 9223372036854775808, \"daily_reboot_hour_utc\": 7}",
+        "{\"bank_slots\": -9223372036854775809, \"daily_reboot_hour_utc\": 7}",
+    };
+
+    for (size_t i = 0; i < 2; ++i) {
+        std::vector<std::string> warnings;
+        const boot_options_values parsed = boot_options_parse(inputs[i], &warnings);
+        EXPECT_EQ(parsed.v[BOOT_BANK_SLOTS], 10) << inputs[i];
+        EXPECT_EQ(parsed.v[BOOT_DAILY_REBOOT_HOUR_UTC], 10) << inputs[i];
+        ASSERT_EQ(warnings.size(), 1u) << inputs[i];
+        EXPECT_EQ(warnings[0], "BOOT OPTIONS: file unreadable - defaults used") << inputs[i];
+
+        const std::string path
+            = m_temp_dir.file_path("int64_overflow_" + std::to_string(i) + ".json").string();
+        {
+            std::ofstream out(path, std::ios::binary);
+            ASSERT_TRUE(out.good());
+            out << inputs[i];
+        }
+        boot_options_load(path.c_str());
+        EXPECT_TRUE(boot_options_file_unreadable()) << inputs[i];
+        EXPECT_EQ(boot_option(BOOT_BANK_SLOTS), 10) << inputs[i];
+        EXPECT_EQ(boot_option(BOOT_DAILY_REBOOT_HOUR_UTC), 10) << inputs[i];
+
+        std::string error;
+        EXPECT_FALSE(boot_option_set(BOOT_BANK_COIN_LIMIT_GOLD, 2000, &error, path.c_str()))
+            << inputs[i];
+        EXPECT_EQ(error, "The settings file was unreadable at boot. Fix or remove it first.")
+            << inputs[i];
+        EXPECT_EQ(boot_option_pending(BOOT_BANK_COIN_LIMIT_GOLD), 1000) << inputs[i];
+
+        std::ifstream in(path, std::ios::binary);
+        const std::string on_disk(
+            (std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        EXPECT_EQ(on_disk, inputs[i]) << "hand-edited file must remain untouched";
+        std::error_code fs_error;
+        EXPECT_FALSE(std::filesystem::exists(path + ".tmp", fs_error))
+            << "refused write must not leave a temp file behind";
+    }
+}
+
+// Skipping unknown settings with signed 64-bit integer values behaves identically across 32-bit
+// and 64-bit builds, while int64 overflow on an unknown setting aborts the parse and rolls back
+// prior warnings.
+TEST_F(BootOptionsPortableTest, UnknownKeyWithInt64ValuesAndOverflow)
+{
+    const char* skippable_values[] = {
+        "2147483648",
+        "-2147483649",
+        "9223372036854775807",
+        "-9223372036854775808",
+    };
+    for (const char* value_text : skippable_values) {
+        const std::string input = std::string("{\"bogus\": ") + value_text
+            + ", \"daily_reboot_hour_utc\": 7}";
+        std::vector<std::string> warnings;
+        const boot_options_values parsed = boot_options_parse(input, &warnings);
+        EXPECT_EQ(parsed.v[BOOT_DAILY_REBOOT_HOUR_UTC], 7) << input;
+        ASSERT_EQ(warnings.size(), 1u) << input;
+        EXPECT_EQ(warnings[0], "BOOT OPTIONS: bogus: unknown setting - ignored") << input;
+    }
+
+    const char* overflow_inputs[] = {
+        "{\"bogus\": 9223372036854775808, \"daily_reboot_hour_utc\": 7}",
+        "{\"bogus\": -9223372036854775809, \"daily_reboot_hour_utc\": 7}",
+    };
+    for (const char* input : overflow_inputs) {
+        std::vector<std::string> warnings;
+        const boot_options_values parsed = boot_options_parse(input, &warnings);
+        EXPECT_EQ(parsed.v[BOOT_DAILY_REBOOT_HOUR_UTC], 10) << input;
+        ASSERT_EQ(warnings.size(), 1u) << input;
+        EXPECT_EQ(warnings[0], "BOOT OPTIONS: file unreadable - defaults used") << input;
+    }
+}
+
+// Fatal errors later in the document (int64 overflow or non-integer tokens like floats) roll back
+// earlier recoverable out-of-range warnings; passing nullptr for warnings is safe on all paths.
+TEST_F(BootOptionsPortableTest, FatalErrorRollsBackEarlierWarningsAndSupportsNullWarnings)
+{
+    const char* fatal_after_recoverable[] = {
+        "{\"bank_slots\": 2147483648, \"daily_reboot_hour_utc\": 9223372036854775808}",
+        "{\"bank_slots\": 2147483648, \"daily_reboot_hour_utc\": 7.5}",
+    };
+    for (const char* input : fatal_after_recoverable) {
+        std::vector<std::string> warnings;
+        const boot_options_values parsed = boot_options_parse(input, &warnings);
+        EXPECT_EQ(parsed.v[BOOT_BANK_SLOTS], 10) << input;
+        EXPECT_EQ(parsed.v[BOOT_DAILY_REBOOT_HOUR_UTC], 10) << input;
+        ASSERT_EQ(warnings.size(), 1u) << input;
+        EXPECT_EQ(warnings[0], "BOOT OPTIONS: file unreadable - defaults used") << input;
+
+        const boot_options_values parsed_no_warnings = boot_options_parse(input, nullptr);
+        EXPECT_EQ(parsed_no_warnings.v[BOOT_DAILY_REBOOT_HOUR_UTC], 10) << input;
+    }
+
+    const boot_options_values recoverable_no_warnings = boot_options_parse(
+        "{\"bank_slots\": 2147483648, \"daily_reboot_hour_utc\": 7}", nullptr);
+    EXPECT_EQ(recoverable_no_warnings.v[BOOT_BANK_SLOTS], 10);
+    EXPECT_EQ(recoverable_no_warnings.v[BOOT_DAILY_REBOOT_HOUR_UTC], 7);
 }
