@@ -90,12 +90,14 @@ before the first scripted deploy.
 scripts/deploy.py deploy <env> <user>@<host> <ssh-port>
 scripts/deploy.py deploy <env> <user>@<host> <ssh-port> --dry-run
 scripts/deploy.py deploy test <user>@<host> <ssh-port> --restart
+scripts/deploy.py deploy live <user>@<host> <ssh-port> --restart --world-backup
 scripts/deploy.py deploy <env> <user>@<host> <ssh-port> --ref <deploy-tag|full-sha>
 scripts/deploy.py revert <env> <user>@<host> <ssh-port>
 scripts/deploy.py deploy|revert <env> <user>@<host> <ssh-port> --password <password>
 ```
 
 `<env>` must be an approved env (see **Environments**); `--restart` is only accepted for `live` and `test`.
+`--world-backup` needs `--restart` (see step 9).
 
 `--password` (deploy and revert) answers the ssh login prompt so the run does not stop for it. The
 script passes the value to the master connection through `SSH_ASKPASS` with
@@ -261,7 +263,41 @@ remote command string is built with `shlex.quote`.
    asks for a password, and step 3's `sudo chown` is not covered. Undo:
    `sudo rm /etc/sudoers.d/rots-deploy`. The script works the same either way; it only changes
    whether step 9 prompts.
-10. **Close and report.** Always close the master connection (`ssh -S <socket> -O exit`) and delete the
+
+   **With `--world-backup`** (added 2026-12-13), step 9 becomes *stop, world backup, start* instead
+   of the restart. It replaces the by-hand backup taken for `live-2026-12-12`.
+   - Step 3 also checks that `lib/accounts`, `players`, `plrobjs`, `exploits` and `world` are real
+     folders (tar would store a symlink, not the data), that `backups/` and `backups/deploy/` are
+     not symlinks or files, that `backups/deploy/` (if present) is the deploy user's and writable,
+     and that the free space covers those folders uncompressed. Then it lists `backups/deploy/` and
+     picks the name `rots_world_YY_MM_DD.tar.gz` (or `_2`, `_3`, … when that name or its `.partial`
+     is taken). Nothing is stopped or uploaded if a check fails.
+   - Step 9 is one remote script over `ssh -t`. As the deploy user, it refuses an existing name,
+     creates `backups/deploy/` (mode 700) and an empty `<name>.partial` under `umask 077`, then
+     runs `sudo -v` (the one password prompt; Ctrl-C there changes nothing). Then
+     `sudo sh -c` runs, as root and ignoring `HUP`, `INT` and `TERM`, so a lost connection or Ctrl-C
+     cannot leave the game down halfway: `systemctl stop`, then `tar -czf` the five folders into the
+     `.partial` (root refills a file the deploy user owns, so the result is the deploy user's, mode
+     600), then `tar -tzf` to check it, then rename it. Last, `systemctl start` and, after 5 seconds,
+     `systemctl is-active`. The game saves its players on the stop's SIGTERM.
+   - The exit status says what state the game is in, and the report says it too: 20 means nothing
+     was stopped (sudo refused or the file could not be written); 21 means the stop failed; 22 means
+     **the backup failed and the game is left stopped** (decided 2026-12-13: the deployer is at the
+     keyboard and decides whether to start without a backup); 23 means the backup is fine but the
+     game did not start or did not stay up; any other status means the state is unknown. An
+     interrupt prints that the server side carries on and what to check.
+   - The backups live in the port dir, never in a home folder, because the deploy changes nothing
+     outside `/rots/<dir>`. `revert` does not touch them: it restores code only.
+   - Without a password-less sudoers rule for `stop` and `start`, the test port asks for a password
+     here as well; live always does.
+10. **Prune world backups** (only with `--world-backup`, after a successful step 9). List
+   `backups/deploy/` again and remove, as the deploy user, every world backup dated before the 10
+   newest backup dates. A date counts once however many backups it has, so a day of several deploys
+   never pushes an earlier day's backups out. Dates come from the file name, not the file time.
+   Only exact `rots_world_YY_MM_DD[_N].tar.gz` names in that folder are ever removed (so not
+   `.partial` files, `backups/daily` or `backups/weekly`), and never the backup just made. A failure
+   here only warns: the deploy is done and the game is running.
+11. **Close and report.** Always close the master connection (`ssh -S <socket> -O exit`) and delete the
    temp directory, including after a failure or Ctrl-C. Print either success with the tag name, or
    the failed step plus a revert hint:
    - envs with a backup: `scripts/deploy.py revert <env> <user>@<host> <ssh-port>`, with the

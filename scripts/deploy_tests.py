@@ -7,6 +7,7 @@ import io
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -1581,22 +1582,27 @@ class FakeCheckout:
 
 
 class FakeRunner:
-    def __init__(self, fail_when=lambda call: False, unwritable=("",), password=None) -> None:
+    def __init__(self, fail_when=lambda call: False, unwritable=("",), password=None, listing="",
+                 fail_status=1) -> None:
         self.password = password
         self.calls = []
         self.fail_when = fail_when
         self.unwritable = list(unwritable)
+        self.listing = listing
+        self.fail_status = fail_status
 
     def _record(self, call):
         self.calls.append(call)
         if self.fail_when(call):
-            raise deploy.DeployError("boom")
+            raise deploy.CommandError("boom", self.fail_status)
 
     def connect(self):
         self._record(("connect",))
 
     def remote(self, command, capture=False, tty=False):
         self._record(("remote", command, tty))
+        if capture and "-printf" in command:
+            return self.listing
         if capture:
             return self.unwritable.pop(0) if len(self.unwritable) > 1 else self.unwritable[0]
         return ""
@@ -1614,6 +1620,14 @@ class FakeRunner:
                 labels.append(call[0])
             elif "find backup -mindepth" in call[1]:
                 labels.append("revert")
+            elif "systemctl stop" in call[1]:
+                labels.append("world-backup")
+            elif "-printf" in call[1]:
+                labels.append("wb-list")
+            elif "free space" in call[1]:
+                labels.append("wb-check")
+            elif "rm -f --" in call[1]:
+                labels.append("wb-prune")
             elif "readlink -m" in call[1]:
                 labels.append("links")
             elif call[1].startswith("touch ") and deploy.DEPLOY_MARKER in call[1]:
@@ -1644,12 +1658,13 @@ class FakeRunner:
 class DeployTest(unittest.TestCase):
     DAY = datetime.date(2026, 9, 13)
 
-    def run_deploy(self, env_name, checkout=None, runner=None, dry_run=False, restart=False):
+    def run_deploy(self, env_name, checkout=None, runner=None, dry_run=False, restart=False, world_backup=False):
         self.checkout = checkout or FakeCheckout()
         self.runner = runner or FakeRunner()
         self.output = []
         status = deploy.deploy(deploy.ENVS[env_name], SERVER, self.checkout, self.runner, dry_run=dry_run,
-                               restart=restart, out=self.output.append, today=self.DAY)
+                               restart=restart, world_backup=world_backup, out=self.output.append,
+                               today=self.DAY)
         return status
 
     def text(self):
@@ -2163,6 +2178,481 @@ class RevertTest(unittest.TestCase):
 
         self.assertEqual(self.runner.kinds(), ["close"])
         self.assertIn("interrupted", self.text())
+
+
+# ---------------------------------------------------------------------------------------------
+# World backup (--world-backup): stop the game, tar its data, start it, keep 10 backup days
+# ---------------------------------------------------------------------------------------------
+
+LIVE = deploy.ENVS["live"]
+
+
+class WorldBackupNameTest(unittest.TestCase):
+    DAY = datetime.date(2026, 12, 14)
+
+    def test_first_backup_of_the_day_has_no_suffix(self) -> None:
+        self.assertEqual(deploy.world_backup_name(self.DAY, []), "rots_world_26_12_14.tar.gz")
+
+    def test_later_backups_the_same_day_count_up_from_2(self) -> None:
+        taken = ["rots_world_26_12_14.tar.gz", "rots_world_26_12_14_2.tar.gz"]
+
+        self.assertEqual(deploy.world_backup_name(self.DAY, taken), "rots_world_26_12_14_3.tar.gz")
+
+    def test_a_leftover_partial_file_also_takes_the_name(self) -> None:
+        taken = ["rots_world_26_12_14.tar.gz.partial"]
+
+        self.assertEqual(deploy.world_backup_name(self.DAY, taken), "rots_world_26_12_14_2.tar.gz",
+                         "a name whose .partial is still there must not be reused")
+
+    def test_other_days_do_not_affect_the_name(self) -> None:
+        self.assertEqual(deploy.world_backup_name(self.DAY, ["rots_world_26_12_13.tar.gz"]),
+                         "rots_world_26_12_14.tar.gz")
+
+    def test_every_generated_name_matches_the_pattern_the_prune_step_trusts(self) -> None:
+        taken = []
+        for _ in range(12):
+            name = deploy.world_backup_name(self.DAY, taken)
+            self.assertIsNotNone(deploy.WORLD_BACKUP_PATTERN.match(name), name)
+            taken.append(name)
+
+
+class WorldBackupsToPruneTest(unittest.TestCase):
+    @staticmethod
+    def names(*days, per_day=1):
+        out = []
+        for day in days:
+            out.append(f"rots_world_{day}.tar.gz")
+            out += [f"rots_world_{day}_{n}.tar.gz" for n in range(2, per_day + 1)]
+        return out
+
+    def days(self, count):
+        start = datetime.date(2026, 11, 1)
+        return [(start + datetime.timedelta(days=3 * i)).strftime("%y_%m_%d") for i in range(count)]
+
+    def test_ten_or_fewer_backup_days_are_all_kept(self) -> None:
+        for count in (0, 1, 10):
+            with self.subTest(days=count):
+                self.assertEqual(deploy.world_backups_to_prune(self.names(*self.days(count)), keep_days=10), [])
+
+    def test_an_eleventh_day_prunes_the_oldest_day(self) -> None:
+        days = self.days(11)
+
+        self.assertEqual(deploy.world_backups_to_prune(self.names(*days), keep_days=10),
+                         [f"rots_world_{days[0]}.tar.gz"])
+
+    def test_a_day_with_several_backups_counts_as_one_day_and_is_kept_whole(self) -> None:
+        days = self.days(10)
+        names = self.names(*days[:9]) + self.names(days[9], per_day=5)
+
+        self.assertEqual(deploy.world_backups_to_prune(names, keep_days=10), [],
+                         "five backups on one heavy fix day must not push older days out")
+
+    def test_an_old_day_with_several_backups_is_pruned_whole(self) -> None:
+        days = self.days(11)
+        names = self.names(days[0], per_day=3) + self.names(*days[1:])
+
+        self.assertEqual(sorted(deploy.world_backups_to_prune(names, keep_days=10)),
+                         sorted(self.names(days[0], per_day=3)))
+
+    def test_days_are_ranked_by_date_not_by_listing_order(self) -> None:
+        days = self.days(11)
+        names = list(reversed(self.names(*days)))
+
+        self.assertEqual(deploy.world_backups_to_prune(names, keep_days=10), [f"rots_world_{days[0]}.tar.gz"])
+
+    def test_names_that_do_not_match_exactly_are_never_pruned(self) -> None:
+        strangers = [
+            "rots_world_20_01_01.tar.gz.partial", "rots_world_20_01_01_1.tar.gz", "rots_world_20_01_01_02.tar.gz",
+            "rots_world_live_20_01_01.tar.gz", "rots_world_2020_01_01.tar.gz", "accounts-2020-01-01.tar.gz",
+            "rots_world_20_13_40.tar.gz", "rots_world_20_01_01.tar.gz~", " rots_world_20_01_01.tar.gz",
+            "notes.txt",
+        ]
+        names = strangers + self.names(*self.days(12))
+
+        pruned = deploy.world_backups_to_prune(names, keep_days=10)
+
+        self.assertEqual(len(pruned), 2)
+        self.assertFalse(set(pruned) & set(strangers), f"pruned something it does not own: {pruned}")
+
+    def test_the_protected_name_is_never_pruned_even_if_its_date_is_oldest(self) -> None:
+        days = self.days(11)
+        names = self.names(*days)
+        protected = f"rots_world_{days[0]}.tar.gz"
+
+        self.assertEqual(deploy.world_backups_to_prune(names, keep_days=10, protect=protected), [])
+
+
+class WorldBackupCommandTestCase(RemoteCommandTestCase):
+    """Runs the remote scripts against a fake port, with sudo, systemctl, tar and df stubbed on PATH."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        for sub in deploy.WORLD_DIRS:
+            (self.root / "lib" / sub / "A-E").mkdir(parents=True)
+            (self.root / "lib" / sub / "A-E" / f"{sub}.data").write_text(f"{sub} contents\n")
+        (self.root / "backups").mkdir()
+        self.bin = self.root.parent / "fakebin"
+        self.bin.mkdir()
+        self.log = self.root.parent / "calls.log"
+        self.log.write_text("")
+        real_tar, real_df = shutil.which("tar"), shutil.which("df")
+        stubs = {
+            "sudo": '#!/bin/sh\nprintf "%s\\n" "sudo $1" >> "$LOG"\n[ -z "$FAIL_SUDO" ] || exit 1\n'
+                    '[ "$1" != "-v" ] || exit 0\nexec "$@"\n',
+            "systemctl": '#!/bin/sh\necho "systemctl $*" >> "$LOG"\ncase "$1" in\n'
+                         ' stop) [ -z "$FAIL_STOP" ] || exit 1\n'
+                         '  [ -z "$SIGNAL_ON_STOP" ] || { kill -HUP $PPID; kill -INT $PPID; kill -TERM $PPID; }\n'
+                         '  exit 0 ;;\n'
+                         ' start) [ -z "$FAIL_START" ] || exit 1; exit 0 ;;\n'
+                         ' is-active) [ -z "$NOT_ACTIVE" ] || exit 3; exit 0 ;;\n'
+                         'esac\nexit 9\n',
+            "tar": f'#!/bin/sh\n[ -z "$FAIL_TAR" ] || {{ echo "tar $*" >> "$LOG"; exit 2; }}\nexec {real_tar} "$@"\n',
+            "df": f'#!/bin/sh\n[ -n "$FAKE_AVAIL" ] || exec {real_df} "$@"\n'
+                  'echo "Filesystem 1024-blocks Used Available Capacity Mounted"\n'
+                  'echo "/dev/x 100 0 $FAKE_AVAIL 1% /"\n',
+        }
+        for name, text in stubs.items():
+            (self.bin / name).write_text(text)
+            (self.bin / name).chmod(0o755)
+        self.deploy_dir = self.root / "backups" / "deploy"
+
+    def sh(self, command: str, **env) -> subprocess.CompletedProcess:
+        local = command.replace(deploy.port_dir(LIVE), str(self.root))
+        self.assertNotIn("/rots/", local)
+        full_env = {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "LOG": str(self.log), **env}
+        return subprocess.run(["sh", "-c", local], capture_output=True, text=True, env=full_env, timeout=60)
+
+    def calls(self):
+        return [line for line in self.log.read_text().splitlines() if not line.startswith("sudo")]
+
+
+class WorldBackupCheckCommandTest(WorldBackupCommandTestCase):
+    def test_passes_with_the_five_data_dirs_and_room_to_spare(self) -> None:
+        result = self.sh(deploy.world_backup_check_command(LIVE))
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(self.deploy_dir.exists(), "the check must not create anything")
+
+    def test_refuses_a_missing_data_dir(self) -> None:
+        shutil.rmtree(self.root / "lib" / "plrobjs")
+
+        result = self.sh(deploy.world_backup_check_command(LIVE))
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("lib/plrobjs", result.stdout)
+
+    def test_refuses_a_symlinked_data_dir_because_tar_would_store_only_the_link(self) -> None:
+        real = self.root.parent / "world-elsewhere"
+        (self.root / "lib" / "world").rename(real)
+        (self.root / "lib" / "world").symlink_to(real)
+
+        result = self.sh(deploy.world_backup_check_command(LIVE))
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("lib/world", result.stdout)
+
+    def test_refuses_a_symlinked_backup_dir_so_nothing_is_written_outside_the_port(self) -> None:
+        for link in ("backups/deploy", "backups"):
+            with self.subTest(link=link):
+                outside = self.root.parent / f"outside-{link.replace('/', '-')}"
+                outside.mkdir()
+                target = self.root / link
+                if target.exists():
+                    target.rename(self.root.parent / "moved-backups")
+                target.symlink_to(outside)
+
+                result = self.sh(deploy.world_backup_check_command(LIVE))
+
+                self.assertNotEqual(result.returncode, 0, f"{link} as a symlink must be refused")
+                self.assertIn("symlink", result.stdout)
+                target.unlink()
+                if link == "backups":
+                    (self.root.parent / "moved-backups").rename(self.root / "backups")
+
+    def test_refuses_a_backup_dir_that_is_not_a_directory(self) -> None:
+        self.deploy_dir.write_text("oops")
+
+        result = self.sh(deploy.world_backup_check_command(LIVE))
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("backups/deploy", result.stdout)
+
+    def test_refuses_when_free_space_does_not_cover_the_uncompressed_data(self) -> None:
+        result = self.sh(deploy.world_backup_check_command(LIVE), FAKE_AVAIL="1")
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("free space", result.stdout)
+
+
+class WorldBackupListCommandTest(WorldBackupCommandTestCase):
+    def test_lists_nothing_when_the_backup_dir_does_not_exist_yet(self) -> None:
+        result = self.sh(deploy.world_backup_list_command(LIVE))
+
+        self.assertEqual((result.returncode, result.stdout), (0, ""))
+
+    def test_lists_file_names_in_the_backup_dir_only(self) -> None:
+        self.deploy_dir.mkdir()
+        (self.deploy_dir / "rots_world_26_12_14.tar.gz").write_text("x")
+        (self.deploy_dir / "sub").mkdir()
+        (self.deploy_dir / "sub" / "rots_world_20_01_01.tar.gz").write_text("x")
+
+        result = self.sh(deploy.world_backup_list_command(LIVE))
+
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(sorted(result.stdout.split()), ["rots_world_26_12_14.tar.gz", "sub"])
+
+
+class WorldBackupRemoteCommandTest(WorldBackupCommandTestCase):
+    NAME = "rots_world_26_12_14.tar.gz"
+
+    def run_backup(self, **env) -> subprocess.CompletedProcess:
+        return self.sh(deploy.world_backup_command(LIVE, self.NAME, settle_seconds=0), **env)
+
+    def test_stops_backs_up_then_starts_and_leaves_a_private_readable_archive(self) -> None:
+        self.addCleanup(os.umask, os.umask(0o002))
+        result = self.run_backup()
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.calls(), ["systemctl stop rotslive", "systemctl start rotslive",
+                                        "systemctl is-active --quiet rotslive"])
+        archive = self.deploy_dir / self.NAME
+        self.assertEqual(oct(archive.stat().st_mode & 0o777), "0o600")
+        self.assertEqual(oct(self.deploy_dir.stat().st_mode & 0o777), "0o700")
+        self.assertFalse((self.deploy_dir / (self.NAME + ".partial")).exists())
+        listing = subprocess.run(["tar", "-tzf", str(archive)], capture_output=True, text=True).stdout.split()
+        for sub in deploy.WORLD_DIRS:
+            self.assertIn(f"{sub}/A-E/{sub}.data", listing, f"{sub} missing from the archive")
+        self.assertIn(str(archive), result.stdout)
+
+    def test_asks_sudo_before_stopping_anything(self) -> None:
+        self.run_backup()
+
+        self.assertTrue(self.log.read_text().startswith("sudo -v\n"), self.log.read_text())
+
+    def test_sudo_refused_stops_nothing_and_exits_20(self) -> None:
+        result = self.run_backup(FAIL_SUDO="1")
+
+        self.assertEqual(result.returncode, deploy.WORLD_BACKUP_NOT_STOPPED)
+        self.assertEqual(self.calls(), [])
+        self.assertFalse((self.deploy_dir / self.NAME).exists())
+
+    def test_an_existing_backup_name_is_refused_before_anything_stops(self) -> None:
+        self.deploy_dir.mkdir()
+        (self.deploy_dir / self.NAME).write_text("earlier backup")
+
+        result = self.run_backup()
+
+        self.assertEqual(result.returncode, deploy.WORLD_BACKUP_NOT_STOPPED)
+        self.assertEqual(self.calls(), [])
+        self.assertEqual((self.deploy_dir / self.NAME).read_text(), "earlier backup")
+
+    def test_failed_stop_exits_21_without_backing_up_or_starting(self) -> None:
+        result = self.run_backup(FAIL_STOP="1")
+
+        self.assertEqual(result.returncode, deploy.WORLD_BACKUP_STOP_FAILED)
+        self.assertEqual(self.calls(), ["systemctl stop rotslive"])
+        self.assertFalse((self.deploy_dir / self.NAME).exists())
+
+    def test_failed_backup_leaves_the_game_stopped_and_removes_the_partial_file(self) -> None:
+        result = self.run_backup(FAIL_TAR="1")
+
+        self.assertEqual(result.returncode, deploy.WORLD_BACKUP_FAILED)
+        self.assertNotIn("systemctl start rotslive", self.calls(), "the game must stay stopped without a backup")
+        self.assertEqual(os.listdir(self.deploy_dir), [])
+
+    def test_an_unreadable_archive_counts_as_a_failed_backup(self) -> None:
+        # tar "succeeds" but writes garbage: the listing check must catch it.
+        (self.bin / "tar").write_text('#!/bin/sh\ncase "$1" in -tzf) exit 2 ;; esac\necho junk\n')
+
+        result = self.run_backup()
+
+        self.assertEqual(result.returncode, deploy.WORLD_BACKUP_FAILED)
+        self.assertNotIn("systemctl start rotslive", self.calls())
+        self.assertEqual(os.listdir(self.deploy_dir), [])
+
+    def test_failed_start_exits_23_and_keeps_the_backup(self) -> None:
+        for flag in ("FAIL_START", "NOT_ACTIVE"):
+            with self.subTest(flag=flag):
+                for leftover in self.deploy_dir.glob("*"):
+                    leftover.unlink()
+                result = self.run_backup(**{flag: "1"})
+
+                self.assertEqual(result.returncode, deploy.WORLD_BACKUP_START_FAILED)
+                self.assertTrue((self.deploy_dir / self.NAME).exists())
+
+    def test_hangup_interrupt_and_term_during_the_stop_do_not_strand_the_game(self) -> None:
+        result = self.run_backup(SIGNAL_ON_STOP="1")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("systemctl start rotslive", self.calls(), "a dropped connection must not leave the game down")
+        self.assertTrue((self.deploy_dir / self.NAME).exists())
+
+    def test_refuses_a_name_the_prune_step_would_not_recognise(self) -> None:
+        for name in ("rots_world_26_12_14.tar", "../x.tar.gz", "rots_world_26_12_14_1.tar.gz"):
+            with self.subTest(name=name), self.assertRaises(deploy.DeployError):
+                deploy.world_backup_command(LIVE, name)
+
+    def test_an_env_without_a_service_has_no_world_backup_command(self) -> None:
+        with self.assertRaises(deploy.DeployError):
+            deploy.world_backup_command(TEST_ENV, self.NAME)
+
+
+class WorldBackupPruneCommandTest(WorldBackupCommandTestCase):
+    def test_removes_only_the_named_files_in_the_backup_dir(self) -> None:
+        self.deploy_dir.mkdir()
+        for name in ("rots_world_20_01_01.tar.gz", "rots_world_20_01_02.tar.gz", "rots_world_26_12_14.tar.gz"):
+            (self.deploy_dir / name).write_text("x")
+        (self.root / "backups" / "rots_world_20_01_01.tar.gz").write_text("not ours")
+
+        result = self.sh(deploy.world_backup_prune_command(
+            LIVE, ["rots_world_20_01_01.tar.gz", "rots_world_20_01_02.tar.gz"]))
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(os.listdir(self.deploy_dir), ["rots_world_26_12_14.tar.gz"])
+        self.assertTrue((self.root / "backups" / "rots_world_20_01_01.tar.gz").exists())
+
+    def test_refuses_names_it_does_not_own(self) -> None:
+        for name in ("../../lib/world", "*", "rots_world_20_01_01.tar.gz.partial", "-rf"):
+            with self.subTest(name=name), self.assertRaises(deploy.DeployError):
+                deploy.world_backup_prune_command(LIVE, ["rots_world_20_01_01.tar.gz", name])
+
+
+class WorldBackupDeployTest(DeployTest):
+    LISTING = "\n".join(["rots_world_26_09_13.tar.gz"] + [f"rots_world_26_08_{d:02d}.tar.gz" for d in range(1, 11)])
+
+    def world_backup_call(self):
+        return [call for call in self.runner.calls if call[0] == "remote" and "systemctl stop" in call[1]][0]
+
+    def test_runs_the_checks_in_step_3_and_stop_backup_start_then_prune_after_the_tag(self) -> None:
+        runner = FakeRunner(listing=self.LISTING)
+
+        self.assertEqual(self.run_deploy("test", runner=runner, restart=True, world_backup=True), 0)
+
+        self.assertEqual(self.runner.kinds(), ["connect", "dirs", "links", "unfinished", "unwritable", "wb-check",
+                                               "wb-list", "backup", "mark", "sftp", "edit", "build", "finish",
+                                               "world-backup", "wb-list", "wb-prune", "close"])
+        self.assertTrue(self.world_backup_call()[2], "the stop/backup/start must run on a tty so sudo can prompt")
+        self.assertNotIn("restart", self.runner.kinds(), "the world backup replaces the plain restart")
+        self.assertIn("rots_world_26_09_13_2.tar.gz", self.world_backup_call()[1],
+                      "today's name is taken, so this backup must be _2")
+        prune = [call for call in self.runner.calls if call[0] == "remote" and "rm -f --" in call[1]][0]
+        self.assertIn("rots_world_26_08_01.tar.gz", prune[1])
+        self.assertNotIn("rots_world_26_08_02.tar.gz", prune[1])
+        self.assertIn("/rots/dev-building4802/backups/deploy/rots_world_26_09_13_2.tar.gz", self.text())
+        self.assertIn("Restarted rotsbuilding", self.text())
+
+    def test_no_prune_when_there_are_ten_or_fewer_backup_days(self) -> None:
+        self.assertEqual(self.run_deploy("test", restart=True, world_backup=True), 0)
+
+        self.assertNotIn("wb-prune", self.runner.kinds())
+
+    def test_a_failed_check_stops_the_deploy_before_anything_is_uploaded(self) -> None:
+        runner = FakeRunner(fail_when=lambda call: call[0] == "remote" and "free space" in call[1])
+
+        self.assertEqual(self.run_deploy("test", runner=runner, restart=True, world_backup=True), 1)
+
+        self.assertNotIn("sftp", self.runner.kinds())
+        self.assertIn("FAILED at step 3", self.text())
+
+    def failed_at_step_9(self, status):
+        runner = FakeRunner(fail_when=lambda call: call[0] == "remote" and "systemctl stop" in call[1],
+                            fail_status=status)
+        self.assertEqual(self.run_deploy("live", runner=runner, restart=True, world_backup=True), 1)
+        self.assertNotIn("wb-prune", self.runner.kinds())
+        self.assertNotIn("Deployed abc1234", self.text())
+        return self.text()
+
+    def test_refused_sudo_says_the_game_was_not_stopped(self) -> None:
+        text = self.failed_at_step_9(deploy.WORLD_BACKUP_NOT_STOPPED)
+
+        self.assertIn("was not stopped", text)
+        self.assertIn("sudo systemctl restart rotslive", text)
+
+    def test_failed_stop_says_to_check_the_service(self) -> None:
+        text = self.failed_at_step_9(deploy.WORLD_BACKUP_STOP_FAILED)
+
+        self.assertIn("systemctl status rotslive", text)
+
+    def test_failed_backup_says_the_game_is_stopped_and_how_to_start_it(self) -> None:
+        text = self.failed_at_step_9(deploy.WORLD_BACKUP_FAILED)
+
+        self.assertIn("STOPPED", text)
+        self.assertIn("sudo systemctl start rotslive", text)
+
+    def test_failed_start_names_the_backup_and_the_service(self) -> None:
+        text = self.failed_at_step_9(deploy.WORLD_BACKUP_START_FAILED)
+
+        self.assertIn("/rots/live-default3791/backups/deploy/rots_world_26_09_13.tar.gz", text)
+        self.assertIn("did not start", text)
+        self.assertIn("systemctl status rotslive", text)
+
+    def test_any_other_failure_says_the_state_is_unknown(self) -> None:
+        for status in (1, 255):
+            with self.subTest(status=status):
+                text = self.failed_at_step_9(status)
+
+                self.assertIn("systemctl status rotslive", text)
+                self.assertIn("backups/deploy", text)
+                self.assertNotIn("STOPPED", text)
+
+    def test_interrupt_during_the_world_backup_says_the_server_carries_on(self) -> None:
+        runner = FakeRunner()
+        real_remote = runner.remote
+
+        def remote(command, capture=False, tty=False):
+            if "systemctl stop" in command:
+                raise KeyboardInterrupt
+            return real_remote(command, capture, tty)
+        runner.remote = remote
+
+        self.assertEqual(self.run_deploy("live", runner=runner, restart=True, world_backup=True), 130)
+
+        self.assertIn("carries on", self.text())
+        self.assertIn("systemctl status rotslive", self.text())
+
+    def test_a_failed_prune_only_warns(self) -> None:
+        runner = FakeRunner(listing=self.LISTING, fail_when=lambda call: call[0] == "remote" and "rm -f --" in call[1])
+
+        self.assertEqual(self.run_deploy("test", runner=runner, restart=True, world_backup=True), 0)
+
+        self.assertIn("warning: old world backups were not removed", self.text())
+        self.assertIn("Deployed abc1234", self.text())
+
+    def test_dry_run_prints_the_world_backup_steps_and_runs_nothing(self) -> None:
+        self.assertEqual(self.run_deploy("live", dry_run=True, restart=True, world_backup=True), 0)
+
+        self.assertEqual(self.runner.kinds(), ["close"])
+        self.assertIn("free space", self.text())
+        self.assertIn("systemctl stop rotslive", self.text())
+        self.assertIn("keeps the 10 newest backup days", self.text())
+        self.assertNotIn("sudo systemctl restart rotslive'", self.text())
+
+
+class WorldBackupArgumentsTest(unittest.TestCase):
+    def assert_refused(self, argv, message):
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit):
+            deploy.main(argv)
+        self.assertIn(message, stderr.getvalue())
+
+    def test_world_backup_needs_restart(self) -> None:
+        self.assert_refused(["deploy", "live", "someone@example.org", "2222", "--world-backup"],
+                            "--world-backup needs --restart")
+
+    def test_world_backup_is_refused_where_restart_is(self) -> None:
+        self.assert_refused(["deploy", "zzz-forge-test", "someone@example.org", "2222", "--restart",
+                             "--world-backup"], "--restart is not available")
+
+    def test_revert_has_no_world_backup_flag(self) -> None:
+        self.assert_refused(["revert", "live", "someone@example.org", "2222", "--world-backup"], "unrecognized")
+
+    def test_wires_world_backup_into_deploy(self) -> None:
+        for flags, expected in (([], False), (["--world-backup"], True)):
+            with self.subTest(flags=flags), mock.patch.object(deploy, "deploy", return_value=0) as run:
+                self.assertEqual(deploy.main(["deploy", "live", "someone@example.org", "2222", "--restart", *flags]),
+                                 0)
+
+                self.assertEqual(run.call_args.kwargs["world_backup"], expected)
 
 
 if __name__ == "__main__":
