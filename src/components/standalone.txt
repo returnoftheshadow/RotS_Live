@@ -10,3 +10,6 @@ intrusive_lists
 clocks
 dice
 color_palette
+persistence_dto
+storage_ports
+storage_fs

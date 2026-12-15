@@ -2,8 +2,8 @@
 
 The server still has five transitional object libraries. Each owns complete translation
 units, any source fragments included as text, legacy headers and server-only tests.
-Twelve portable libraries now build independently. Only boot options depend on JSON
-and only the color palette depends on text formatting within that layer.
+Fifteen portable libraries build independently. Within Layer 0 only boot options
+depend on JSON and only the color palette depends on text formatting.
 
 ## Phase 0 — build and deployment checks
 
@@ -153,6 +153,52 @@ the fixed samples and how to check an offline world without editing it.
 
 These stages divide the work within Phase 3. The full phase still requires both
 persistence parity and an independently linked offline tool.
+
+### Phase 3A — persistence foundations
+
+The first of six changes adds three libraries. The game, harness and offline
+tool keep their existing writers until each format has passed the checks above.
+
+* `persistence_dto` owns values shared between readers and writers. It uses
+  fixed-width fields and owning strings, with signed legacy exploit references
+  separate from newly assigned IDs. World documents own the original bytes and
+  use offsets so moving a document leaves its record locations valid.
+* `storage_ports` names operations per aggregate. A vault belongs to the
+  normalized account name and side. Addressing it by email could create two
+  balances for one account. A world document key retains the index entry
+  because named files like `guildmasters.mob` have no numeric zone key.
+* `storage_fs` provides the filesystem transaction coordinator and atomic file
+  store for the format adapters. Pass a physical absolute root with existing,
+  privately controlled parent directories. On Windows configure inherited
+  access controls before storing sensitive data. Serialize access to the tree
+  during commit. Path checks reject symbolic links but cannot defend against a
+  process concurrently replacing a directory. Keys are portable relative paths.
+  Adapters must encode names outside the supported filename subset.
+
+A guard owns staged bytes until commit. Dropping it before commit makes no
+changes. A failed stage invalidates the batch. Each destination reserves a
+sibling `.rots-txn-<name>` directory for the replacement and previous bytes.
+If a reservation already exists, inspect it before retrying. The store never
+reuses or deletes an unclaimed reservation.
+
+Each replacement is atomic. Multiple renames may be visible in sequence.
+On reported errors the store compensates in reverse order. A process crash
+or power loss can interrupt that sequence. The filesystem backend provides
+neither a durable transaction journal nor automatic crash recovery.
+
+| Commit outcome | Caller action |
+| --- | --- |
+| Success | All replacements published. |
+| `CommittedCleanupFailed` | All replacements published. Inspect retained scratch files and avoid replay. |
+| `RecoveryRequired` | Stop writes. Inspect the targets and retained directories. An `old` file holds the original when restoration failed. A failed removal can leave a newly created target with no original. |
+| `CleanupFailed` | No replacement remains published. Inspect the retained scratch files before retrying. |
+| Other first-commit failure | No replacement remains published. Correct the cause before starting a new batch. |
+
+The records define the shared fields for this stage. Format-specific fields,
+codecs and concrete aggregate adapters must land together with parity tests
+before a caller switch. Player formats and ID allocation follow in 3B, world
+codecs and compilation in 3C, account and character services in 3D, operational
+stores in 3E and independent offline tools in 3F.
 
 ## Verification and maintenance
 
