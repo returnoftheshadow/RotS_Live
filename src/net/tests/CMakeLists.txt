@@ -11,12 +11,15 @@ target_link_libraries(rots_net_test_support
     PRIVATE rots_net_warnings
 )
 
-if(ROTS_NET_BUILD_TESTS)
-    add_executable(rots_net_tests
-        rots_net_tests.cpp
-        rots_net_test_main.cpp
-    )
-    target_link_libraries(rots_net_tests PRIVATE RotS::net_test_support rots_net_warnings)
-    add_test(NAME rots_net_tests COMMAND rots_net_tests)
-    set_tests_properties(rots_net_tests PROPERTIES TIMEOUT 60)
+if(ROTS_NET_BUILD_TESTS OR TARGET rots_codegen)
+    include(../../cmake/RotsLeaf.cmake)
+    rots_component_tests(net TESTS rots_net_tests.cpp
+        SUPPORT RotS::net_test_support MAIN rots_net_test_main.cpp)
+    if(ROTS_NET_BUILD_TESTS)
+        if(TARGET rots_codegen)
+            set_property(TARGET rots_net_tests PROPERTY EXCLUDE_FROM_ALL FALSE)
+            add_test(NAME rots_net_tests COMMAND rots_net_tests --gtest_fail_if_no_test_linked)
+        endif()
+        set_tests_properties(rots_net_tests PROPERTIES TIMEOUT 60)
+    endif()
 endif()

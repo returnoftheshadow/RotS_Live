@@ -121,7 +121,6 @@ rots_component(
         tests/protocol_output_tests.cpp
         tests/protocol_allocation_tests.cpp
         tests/real_time_tick_schedule_tests.cpp
-        net/tests/rots_net_tests.cpp
         tests/scripted_socket.cpp
         tests/comm_socket_io_tests.cpp
         tests/harness_affect_hours_schedule_tests.cpp

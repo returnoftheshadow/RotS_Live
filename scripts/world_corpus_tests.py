@@ -1,0 +1,98 @@
+"""Verify that world preservation checks fail before a changed input goes unnoticed."""
+
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import world_corpus
+
+
+class WorldCorpusTests(unittest.TestCase):
+    """Use synthetic inputs except for the repository's own recorded fixtures."""
+
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        for extension in world_corpus.FORMATS:
+            folder = self.root / extension
+            folder.mkdir()
+            (folder / "index").write_bytes(f"named-file.{extension}\r\n$\r\n".encode())
+            (folder / f"named-file.{extension}").write_bytes(b"record\xff~  \r\n")
+
+    def test_versioned_fixtures_match_all_seven_formats(self) -> None:
+        actual = world_corpus.inventory(world_corpus.TEST_WORLD, supplement=world_corpus.SHOP_SAMPLE)
+        world_corpus.verify(actual, world_corpus.FIXTURE_MANIFEST)
+        for extension in world_corpus.FORMATS:
+            self.assertTrue(any(name.endswith("." + extension) for name in actual), extension)
+
+    def test_detects_changes_to_bytes_and_inventory(self) -> None:
+        folder = self.root / "wld"
+        record = folder / "named-file.wld"
+        unindexed = folder / "spare.wld"
+        unindexed.write_bytes(b"unused\n")
+        original = world_corpus.inventory(self.root)
+        manifest = self.root / "snapshot.json"
+        manifest.write_text(world_corpus.render(original), encoding="utf-8")
+        self.assertFalse(original["wld/spare.wld"]["indexed"])
+        world_corpus.verify(world_corpus.inventory(self.root), manifest)
+        for content in (b"record\xff~  \n", b"record\xff~\r\n", b"record?~  \r\n"):
+            record.write_bytes(content)
+            with self.assertRaisesRegex(ValueError, "named-file.wld"):
+                world_corpus.verify(world_corpus.inventory(self.root), manifest)
+        record.write_bytes(b"record\xff~  \r\n")
+        (folder / "index").write_bytes(b"spare.wld\nnamed-file.wld\n$\n")
+        with self.assertRaisesRegex(ValueError, "wld/index"):
+            world_corpus.verify(world_corpus.inventory(self.root), manifest)
+        (folder / "index").write_bytes(b"named-file.wld\r\n$\r\n")
+        unindexed.unlink()
+        with self.assertRaisesRegex(ValueError, "spare.wld"):
+            world_corpus.verify(world_corpus.inventory(self.root), manifest)
+
+    def test_detects_index_order_when_membership_and_line_endings_are_unchanged(self) -> None:
+        index = self.root / "wld/index"
+        (index.parent / "other.wld").write_bytes(b"other\n")
+        index.write_bytes(b"named-file.wld\r\nother.wld\r\n$\r\n")
+        manifest = self.root / "snapshot.json"
+        manifest.write_text(world_corpus.render(world_corpus.inventory(self.root)), encoding="utf-8")
+        index.write_bytes(b"other.wld\r\nnamed-file.wld\r\n$\r\n")
+        with self.assertRaisesRegex(ValueError, "wld/index"):
+            world_corpus.verify(world_corpus.inventory(self.root), manifest)
+
+    def test_incomplete_directory_scan_fails_instead_of_omitting_unindexed_records(self) -> None:
+        with mock.patch.object(Path, "iterdir", side_effect=PermissionError("cannot list")):
+            with self.assertRaisesRegex(PermissionError, "cannot list"):
+                world_corpus.inventory(self.root)
+
+    def test_changed_names_cannot_inject_log_lines(self) -> None:
+        manifest = self.root / "snapshot.json"
+        manifest.write_bytes(b'{"untrusted\\n::message": {}}')
+        with self.assertRaises(ValueError) as error:
+            world_corpus.verify({}, manifest)
+        self.assertIn(r"untrusted\n::message", str(error.exception))
+
+    def test_refuses_bad_indexes_empty_files_and_redirected_records(self) -> None:
+        index = self.root / "obj/index"
+        original = index.read_bytes()
+        index.write_bytes(b"../esc.obj\n$")
+        with self.assertRaisesRegex(ValueError, "Invalid filename"):
+            world_corpus.inventory(self.root)
+        for content in (b"named-file.obj\n", b"missing.obj\n$",
+                        b"named-file.obj\nnamed-file.obj\n$", b"$\nnamed-file.obj", b"$\n"):
+            with self.subTest(content=content), self.assertRaises(ValueError):
+                index.write_bytes(content)
+                world_corpus.inventory(self.root)
+        index.write_bytes(original)
+        record = self.root / "obj/named-file.obj"
+        record.write_bytes(b"")
+        with self.assertRaisesRegex(ValueError, "Empty"):
+            world_corpus.inventory(self.root)
+        record.unlink()
+        record.symlink_to(self.root / "wld/named-file.wld")
+        with self.assertRaisesRegex(ValueError, "regular file"):
+            world_corpus.inventory(self.root)
+
+
+if __name__ == "__main__":
+    unittest.main()

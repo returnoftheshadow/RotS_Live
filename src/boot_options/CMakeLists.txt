@@ -7,7 +7,8 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
 endif()
 include(../cmake/RotsLeaf.cmake)
 rots_leaf(boot_options
+    LAYER 0
     SOURCES boot_options.cpp
-    DEPENDS json
+    PRIVATE_DEPENDS json
     TESTS tests/boot_options_tests.cpp
 )

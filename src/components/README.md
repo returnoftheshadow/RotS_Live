@@ -23,6 +23,27 @@ legacy warnings and reject ignored results in shared objects as well as test sou
   up obsolete fragments left on an incrementally updated host. Revert refreshes nested
   object timestamps while skipping both backup trees and symbolic links.
 
+## Independent component tests
+
+Every entry in `src/components/standalone.txt` has one GoogleTest object library per
+build, `rots_<name>_test_objects`. The 32-bit build links those objects directly into
+both `rots_<name>_tests` and `ageland_tests`. This keeps the test registrations even
+when no symbol refers to them. The server's default CTest run discovers them once in
+`ageland_tests`. Existing filters and ASan selection continue to use `bin/tests`.
+
+Inside the configured 32-bit development environment, use
+
+```sh
+cmake --build build --target check_boot_options
+cmake --build build --target check_components --parallel 4
+```
+
+The first command builds and runs just the boot options suite. The second does the
+same for every component. The runners use the component and its declared
+dependencies without the legacy server objects. For a native 64-bit build, see
+the independent configuration example below. Only the selected top-level component
+runs tests in that configuration. The net suite keeps its own socket initialization.
+
 ## Phase 1 — ownership and dependency checks
 
 The five `legacy_*.cmake` declarations replace the single shared server object list.
@@ -46,6 +67,21 @@ The remaining entries describe specific debt, including upward references in the
 old gameplay cycle. This check cannot prove runtime independence or see calls
 made only through function pointers. A new or changed standalone edge needs a
 declaration. Only legacy-to-legacy exceptions can have a baseline.
+
+### Adding a standalone component
+
+List the component directory once in `src/components/standalone.txt` after its
+dependencies. The server and native CI jobs read the same list. Add the component's
+`component.mk` to `src/Makefile`. In the component's CMake project, declare `LAYER`
+(0 through 5), `TESTS`, and `SOURCES` for compiled libraries. Use `PUBLIC_DEPENDS`
+for dependencies required by public headers and `PRIVATE_DEPENDS` for implementation
+details. Header-only components can only export public requirements.
+
+CMake checks the direction of each dependency during native configuration.
+The server graph checks headers inherited through public requirements and still
+requires direct declarations for symbol references. Registering a library gives
+it an independent test target. Put tests that need the live server's types or
+linker wrappers in the owning legacy component instead.
 
 ### Moving existing exceptions
 
@@ -91,6 +127,17 @@ the adapter to the bank, staff command and reboot scheduler. The portable rules
 remain stateless. The heartbeat accepts a clock early so its wall and steady
 read cadence can be tested. Both entry points still supply real time.
 
+## Persistence preparation
+
+Before extracting codecs, run the aggregate suite with
+`--gtest_filter=ObjectsJson.*:CharacterJson.*:ExploitsJson.*:PlayerFinalize.*:LoadZones.*:DbLoader.FreadString*`.
+In particular, a failed save result can mean that publication already succeeded and
+cleanup failed. The legacy world string reader can exit with status zero on malformed
+input. Its regression test checks the diagnostic as well as the exit status.
+
+[World input verification](../../tests/fixtures/persistence/README.md) describes
+the tracked samples and how to check an offline world without editing it.
+
 ## Verification and maintenance
 
 From the repository root, using the 32-bit Linux development environment and a
@@ -100,6 +147,7 @@ fresh build directory, run
 make configure CMAKE_CONFIGURE_ARGS="-DCMAKE_CXX_COMPILER=g++ -DROTS_SUPPRESS_TEST_WARNINGS=OFF"
 make test
 python3 scripts/component_build_tests.py
+python3 scripts/world_corpus_tests.py
 python3 scripts/makefile_parity.py build
 python3 scripts/component_graph.py build
 ```

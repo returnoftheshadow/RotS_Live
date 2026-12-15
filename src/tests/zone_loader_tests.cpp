@@ -86,6 +86,31 @@ private:
 
 const std::string kNextLine = "O 0 200 9001 0 100 1 next line\r\n";
 
+TEST(LoadZones, KeepsOwnerOrderAndVariableWidthCommandsUntilTheFirstStop)
+{
+    std::string contents = zone_file("P 1 101 102 3 4 5 6 comment\r\n"
+                                     "M 0 201 202 3 4 5 7 8 comment\r\n");
+    const auto owners = contents.find("\r\n0\r\n");
+    ASSERT_NE(std::string::npos, owners);
+    contents.insert(owners + 2, "41 27 ");
+    LoadedZone loaded(contents + kNextLine);
+    const auto& zone = loaded.zone();
+    ASSERT_NE(nullptr, zone.owners);
+    EXPECT_EQ(41, zone.owners->owner);
+    ASSERT_NE(nullptr, zone.owners->next);
+    EXPECT_EQ(27, zone.owners->next->owner);
+    ASSERT_NE(nullptr, zone.owners->next->next);
+    EXPECT_EQ(0, zone.owners->next->next->owner);
+    ASSERT_EQ(2, zone.cmdno);
+    EXPECT_EQ('P', zone.cmd[0].command);
+    EXPECT_EQ(1, zone.cmd[0].if_flag);
+    EXPECT_EQ(6, zone.cmd[0].arg6);
+    EXPECT_EQ('M', zone.cmd[1].command);
+    EXPECT_EQ(201, zone.cmd[1].arg1);
+    EXPECT_EQ(7, zone.cmd[1].arg6);
+    EXPECT_EQ(8, zone.cmd[1].arg7);
+}
+
 TEST(LoadZones, ReadsEveryCommandWhenCommentsAreShort)
 {
     LoadedZone z(zone_file("M 0 100 9001 0 100 100 1 1 a mob\r\n" + kNextLine));

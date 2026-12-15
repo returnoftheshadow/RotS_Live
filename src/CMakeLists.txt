@@ -73,11 +73,6 @@ set(ROTS_LIB_DIR "${ROTS_REPO_ROOT}/lib")
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-# The socket layer, its own project in net/ so it also builds on its own on any platform. Inside
-# the server it is built with the server's 32-bit settings, like everything it links into.
-add_subdirectory(net)
-target_link_libraries(rots_net PUBLIC rots_codegen)
-
 include(cmake/RotsGuards.cmake)
 add_library(rots_legacy_options INTERFACE)
 target_link_libraries(rots_legacy_options INTERFACE rots_codegen)
@@ -88,29 +83,19 @@ else()
 endif()
 
 include(cmake/RotsComponent.cmake)
-rots_register_leaf(net)
-add_subdirectory(json)
-rots_register_leaf(json)
-add_subdirectory(boot_options)
-rots_register_leaf(boot_options)
-add_subdirectory(outcome)
-rots_register_leaf(outcome)
-add_subdirectory(diagnostic_log)
-rots_register_leaf(diagnostic_log)
-add_subdirectory(domain_ids)
-rots_register_leaf(domain_ids)
-add_subdirectory(text_formatting)
-rots_register_leaf(text_formatting)
-add_subdirectory(bit_flags)
-rots_register_leaf(bit_flags)
-add_subdirectory(intrusive_lists)
-rots_register_leaf(intrusive_lists)
-add_subdirectory(clocks)
-rots_register_leaf(clocks)
-add_subdirectory(dice)
-rots_register_leaf(dice)
-add_subdirectory(color_palette)
-rots_register_leaf(color_palette)
+# Use the same dependency-first inventory as the native CI builds.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS components/standalone.txt)
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/components/standalone.txt" standalone)
+if(BUILD_TESTING)
+    add_custom_target(check_components)
+endif()
+foreach(component IN LISTS standalone)
+    if(NOT component MATCHES "^[a-z][a-z0-9_]*$")
+        message(FATAL_ERROR "Invalid component name: ${component}")
+    endif()
+    add_subdirectory("${component}")
+    rots_register_leaf("${component}")
+endforeach()
 include(components/legacy_entities_and_world.cmake)
 include(components/legacy_gameplay_combat_magic.cmake)
 include(components/legacy_gameplay_world_actors.cmake)
@@ -222,6 +207,7 @@ if(BUILD_TESTING)
     target_compile_options(gtest_main PRIVATE -w)
     include(GoogleTest)
 
+    get_property(component_tests GLOBAL PROPERTY ROTS_COMPONENT_TEST_OBJECTS)
     add_executable(ageland_tests
         ${ROTSTOOL_COMMAND_SOURCES}
         ${HARNESS_SOURCES}
@@ -249,6 +235,7 @@ if(BUILD_TESTING)
     # reads and writes still reach the scripted sockets through the --wrap options below.
     target_link_libraries(ageland_tests PRIVATE
         ${ROTS_TEST_LIBRARIES}
+        ${component_tests}
         RotS::net_test_support
         rots_codegen
         GTest::gtest

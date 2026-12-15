@@ -1,7 +1,9 @@
 #include "../player_file_finalize.h"
+#include "temporary_working_directory.h"
 #include <gtest/gtest.h>
 
 #include <dirent.h>
+#include <filesystem>
 #include <stdio.h>
 #include <string>
 #include <sys/stat.h>
@@ -100,4 +102,33 @@ TEST(PlayerFinalize, ByteIdenticalAndSingleFile) {
     unlink("pf_test_new_scratch");
     rmdir(legacy_dir);
     rmdir(new_dir);
+}
+
+TEST(PlayerFinalize, FailedRenameKeepsTheScratchAndPreviousSave)
+{
+    rots_tests::TemporaryWorkingDirectory sandbox;
+    ASSERT_FALSE(HasFailure());
+    ASSERT_EQ(0, mkdir("probe.new", 0700));
+    ASSERT_NO_FATAL_FAILURE(write_file("scratch", "replacement"));
+    ASSERT_NO_FATAL_FAILURE(write_file("probe.old", "saved"));
+
+    EXPECT_FALSE(finalize_player_file_rename("scratch", ".", "probe", "./probe.new"));
+    EXPECT_EQ("replacement", read_file("scratch"));
+    EXPECT_EQ("saved", read_file("probe.old"));
+    EXPECT_TRUE(std::filesystem::is_directory("probe.new"));
+}
+
+TEST(PlayerFinalize, FailedCleanupReportsFailureAfterPublishingTheReplacement)
+{
+    rots_tests::TemporaryWorkingDirectory sandbox;
+    ASSERT_FALSE(HasFailure());
+    ASSERT_EQ(0, mkdir("probe.stale", 0700));
+    ASSERT_NO_FATAL_FAILURE(write_file("probe.stale/child", "keep"));
+    ASSERT_NO_FATAL_FAILURE(write_file("scratch", "replacement"));
+    ASSERT_NO_FATAL_FAILURE(write_file("probe.new", "old"));
+
+    EXPECT_FALSE(finalize_player_file_rename("scratch", ".", "probe", "./probe.new"));
+    EXPECT_FALSE(std::filesystem::exists("scratch"));
+    EXPECT_EQ("replacement", read_file("probe.new"));
+    EXPECT_EQ("keep", read_file("probe.stale/child"));
 }

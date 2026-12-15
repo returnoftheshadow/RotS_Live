@@ -241,6 +241,73 @@ TEST(ObjectsJson, LegacyBinaryStillRejectsMissingFollowerSentinelAfterFollowerRe
     EXPECT_NE(error_message.find("Truncated objects data while reading follower record"), std::string::npos);
 }
 
+TEST(ObjectsJson, LegacyShortIdsOverrideTheWideFieldForPlayerAndFollowerObjects)
+{
+    auto expected = make_object_save_data();
+    std::string bytes;
+    std::string error;
+    ASSERT_TRUE(objects_json::object_save_data_to_binary(expected, &bytes, &error)) << error;
+
+    // This fixture has no extra version or enchant records. The last follower
+    // object precedes the object sentinel and the final follower sentinel.
+    constexpr size_t tail = sizeof(follower_file_elem) + 2 * sizeof(obj_file_elem);
+    ASSERT_GE(bytes.size(), sizeof(rent_info) + sizeof(obj_file_elem) + tail);
+    const auto replace_short_id = [&](size_t offset, sh_int short_id, int wide_id) {
+        obj_file_elem record {};
+        std::memcpy(&record, bytes.data() + offset, sizeof(record));
+        ASSERT_EQ(wide_id, record.item_number);
+        record.item_number_deprecated = short_id;
+        std::memcpy(bytes.data() + offset, &record, sizeof(record));
+    };
+    ASSERT_NO_FATAL_FAILURE(replace_short_id(sizeof(rent_info), 123, 1200));
+    ASSERT_NO_FATAL_FAILURE(replace_short_id(bytes.size() - tail, 456, 2200));
+    expected.objects.front().item_number = 123;
+    expected.followers.front().objects.front().item_number = 456;
+
+    objects_json::ObjectSaveData strict;
+    ASSERT_TRUE(objects_json::object_save_data_from_binary(bytes, &strict, &error)) << error;
+    expect_object_save_data_equal(expected, strict);
+    objects_json::ObjectSaveData legacy;
+    bool missing = true;
+    ASSERT_TRUE(objects_json::legacy_object_save_data_from_binary(bytes, &legacy, &missing, &error)) << error;
+    EXPECT_FALSE(missing);
+    expect_object_save_data_equal(expected, legacy);
+}
+
+TEST(ObjectsJson, FailedBinaryReadsPreserveThePreviousSaveInBothModes)
+{
+    auto previous = make_object_save_data();
+    previous.rent.gold = 777;
+    previous.aliases.clear();
+    previous.followers.clear();
+    std::string bytes;
+    std::string error;
+    ASSERT_TRUE(objects_json::object_save_data_to_binary(make_object_save_data(), &bytes, &error)) << error;
+    const auto reject = [&](const std::string& input, const char* diagnostic) {
+        SCOPED_TRACE(diagnostic);
+        auto parsed = previous;
+        error.clear();
+        EXPECT_FALSE(objects_json::object_save_data_from_binary(input, &parsed, &error));
+        EXPECT_NE(std::string::npos, error.find(diagnostic)) << error;
+        expect_object_save_data_equal(previous, parsed);
+        bool missing = true;
+        error.clear();
+        parsed = previous;
+        EXPECT_FALSE(objects_json::legacy_object_save_data_from_binary(input, &parsed, &missing, &error));
+        EXPECT_FALSE(missing);
+        EXPECT_NE(std::string::npos, error.find(diagnostic)) << error;
+        expect_object_save_data_equal(previous, parsed);
+    };
+    reject(bytes + "!", "unexpected trailing bytes");
+    reject(bytes.substr(0, bytes.size() - 1), "Truncated objects data while reading follower record");
+    const auto command = bytes.find("kill orc");
+    ASSERT_NE(std::string::npos, command);
+    const int invalid_length = -1;
+    ASSERT_GE(command, sizeof(invalid_length));
+    std::memcpy(bytes.data() + command - sizeof(invalid_length), &invalid_length, sizeof(invalid_length));
+    reject(bytes, "Alias command length is malformed");
+}
+
 TEST(ObjectsJson, RejectsTruncatedBinaryObjectPayload)
 {
     const objects_json::ObjectSaveData original = make_object_save_data();

@@ -7,6 +7,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
 endif()
 include(../cmake/RotsLeaf.cmake)
 rots_leaf(bit_flags
+    LAYER 0
     SOURCES bit_flags.cpp
     TESTS tests/base_utils_tests.cpp tests/bit_flags_tests.cpp
 )

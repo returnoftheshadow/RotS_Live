@@ -5777,6 +5777,18 @@ TEST_F(DbLoader, FreadStringStopsAtTheTildeTerminator)
     EXPECT_EQ(read_tilde_terminated_string("~\n"), "");
 }
 
+TEST_F(DbLoader, FreadStringKeepsEmbeddedTildesAndMixedLineEndings)
+{
+    EXPECT_EQ("first ~ line\r\n\rsecond\n\rlast",
+        read_tilde_terminated_string("first ~ line\r\nsecond\nlast~  \t\r\nignored\n"));
+}
+
+TEST_F(DbLoader, FreadStringReportsMissingTerminatorEvenThoughItExitsWithZero)
+{
+    EXPECT_EXIT(read_tilde_terminated_string("unterminated\n"), ::testing::ExitedWithCode(0),
+        "fread_string: format error at or near db_loader_tests");
+}
+
 TEST_F(DbLoader, FreadStringLoadsTheLargestStringThatFits)
 {
     // The last line takes the accumulated text to one byte short of the buffer, leaving room for
