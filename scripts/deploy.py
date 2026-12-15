@@ -930,8 +930,9 @@ def world_backup_failure(env: Env, path: str, status: int) -> str:
                 f"backup fails. If not, nothing was stopped and the old build still runs. Do NOT start or restart "
                 f"{service} by hand while {path}.partial exists: root is still writing the backup. In a minute, "
                 f"check: ls -l {folder} (the finished backup is {path}), and systemctl status {service}. "
-                f"A .partial that stays with no tar running is a leftover from a run that never started; "
-                f"it is safe to delete.")
+                f"If the .partial stays and pgrep -a tar shows no tar: an empty one is a leftover from a run "
+                f"that never stopped the game, safe to delete; a non-empty one means the backup died and "
+                f"{service} may be STOPPED: check systemctl status {service}.")
     return (f"the stop, world backup and start ended with status {status}, so the game's state is unknown. "
             f"Check: systemctl status {service}, and {port_dir(env)}/{WORLD_BACKUP_DIR}")
 

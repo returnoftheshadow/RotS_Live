@@ -2882,6 +2882,9 @@ class WorldBackupDeployTest(DeployTest):
         self.assertIn("In a minute", text)
         self.assertIn("ls -l /rots/live-default3791/backups/deploy ", text)
         self.assertIn("systemctl status rotslive", text)
+        self.assertIn("pgrep -a tar", text)
+        self.assertIn("an empty one is a leftover", text)
+        self.assertIn("a non-empty one means the backup died and rotslive may be STOPPED", text)
         self.assertNotIn("unknown", text)
 
     def test_interrupt_during_the_world_backup_says_the_server_carries_on(self) -> None:
