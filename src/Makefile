@@ -137,6 +137,9 @@ include intrusive_lists/component.mk
 include clocks/component.mk
 include dice/component.mk
 include color_palette/component.mk
+include persistence_dto/component.mk
+include storage_ports/component.mk
+include storage_fs/component.mk
 OBJFILES := $(SOURCES:.cpp=.o)
 DEPFILES := $(OBJFILES:.o=.d)
 
