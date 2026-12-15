@@ -32,5 +32,7 @@ TEST(Clock, SystemReadingsUseTheExpectedDomains)
     EXPECT_GE(clock.steady_now(), start);
     const auto epoch = std::chrono::system_clock::now().time_since_epoch();
     const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(epoch);
-    EXPECT_NEAR(seconds.count(), clock.now_epoch_seconds(), 2);
+    const auto observed_seconds = clock.now_epoch_seconds();
+    EXPECT_GE(observed_seconds, seconds.count() - 2);
+    EXPECT_LE(observed_seconds, seconds.count() + 2);
 }
