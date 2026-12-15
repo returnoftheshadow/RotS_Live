@@ -72,10 +72,11 @@ RENAMED_NAME = "Tripround"
 RENAME_DONE_REPLY = "You changed their name successfully."
 
 # The aliases the traveller defines, in the order it defines them: the longest keyword do_alias
-# takes, the characters the save's JSON escapes, and a long command.
+# takes, the characters the save's JSON escapes, accented Latin-1 letters and a long command.
 ALIASES = (
     ("nineteen_characters", "kill orc"),
     ("q", 'say "hi" \\ there; tell bob $1'),
+    ("accented", "say caf\u00e9 se\u00f1or"),
     ("long", "say " + "x" * 200),
 )
 # ALIASES as the game holds them: reading a typed line doubles each `$` (process_input, comm.cpp),
@@ -96,6 +97,7 @@ SETTINGS = (
     ("set brief on", "Brief mode now on."),
     ("set compact on", "Compact mode now on."),
     ("set notell on", "You are now deaf to tells."),
+    ("set latin1 on", "You will now use the latin-1 character set."),
     ("set spinner off", "You will no longer see a spinner during skill and spell delays."),
     ("colour on", "Colours turned on."),
     ("colour say fg ansi red", "You set say foreground to red."),
@@ -107,6 +109,12 @@ SETTINGS = (
 SPECIALIZATION_ARCANE = 17
 # The archery specialization, which the traveller then takes to set its shooting speed, and keeps.
 SPECIALIZATION_ARCHERY = 15
+# The tactics SETTINGS picks, as the character file stores them (TACTICS_AGGRESSIVE, utils.h).
+TACTICS_AGGRESSIVE = 4
+# The shooting speed SPEED_SETTINGS picks, as the character file stores it (SHOOTING_FAST, utils.h).
+SHOOTING_FAST = 3
+# The casting speed SPEED_SETTINGS picks, as the character file stores it (CASTING_FAST, utils.h).
+CASTING_FAST = 3
 # The speed settings each specialization allows, with their replies (do_casting, do_shooting).
 SPEED_SETTINGS = (
     (SPECIALIZATION_ARCANE, "set casting fast", "You are now using fast casting."),
@@ -120,6 +128,10 @@ WIZSET_VALUES = (("height", 120), ("weight", 7300), ("exp", 1400000), ("rp_flag"
 EXPLOIT_NOTE = "met the round tripper"
 # What the traveller reads as its protection from fire lands (mystic.cpp).
 PROTECTED_REPLY = "You feel resistant to fire!"
+# The type the character file stores for protection's affect (SPELL_PROTECTION, spells.h).
+SPELL_PROTECTION = 89
+# The modifier protection from fire gives that affect (RESIST_FIRE, structs.h).
+RESIST_FIRE = 1
 # The protection spell's other outcomes for the traveller.
 PROTECTION_REFUSALS = ["You are already", "You can't", "Nobody", "You don't have"]
 
@@ -228,7 +240,9 @@ def read_saved_character(lib_dir: Path, name: str) -> SavedCharacter:
     """Return the character's three saved files and its account's preferences, parsed."""
     files = {}
     for kind in ("character", "objects", "exploits"):
-        saved_text = account_file(lib_dir, name, kind).read_text(encoding="utf-8")
+        # The game writes an accented letter as the one Latin-1 byte the player typed
+        # (escape_json_string, json_utils.cpp), which is not valid UTF-8.
+        saved_text = account_file(lib_dir, name, kind).read_text(encoding="latin-1")
         files[kind] = json.loads(saved_text)
 
     account_text = (lib_dir / HARNESS_ACCOUNT_FILE).read_text(encoding="utf-8")
@@ -372,11 +386,14 @@ def assert_saved_every_set_value(saved: SavedCharacter, *, with_gear: bool) -> N
     state = character["state"]
     saved_settings = (state["wimp_level"], state["rp_flag"], state["specialization"])
     assert saved_settings == (WIMPY_HIT_POINTS, wizset_values["rp_flag"], SPECIALIZATION_ARCHERY), state
-    assert (state["tactics"], state["shooting"], state["casting"]) != (3, 2, 2), state
+    saved_modes = (state["tactics"], state["shooting"], state["casting"])
+    assert saved_modes == (TACTICS_AGGRESSIVE, SHOOTING_FAST, CASTING_FAST), state
     preferences = set(character["flags"]["preferences"])
-    assert {"brief", "compact", "notell", "color"} <= preferences and "spinner" not in preferences, preferences
+    assert {"brief", "compact", "notell", "latin1", "color"} <= preferences, preferences
+    assert "spinner" not in preferences, preferences
     assert character["skills"] == dict(TRAVELLER.skills), character["skills"]
-    assert [affect["type"] for affect in character["affects"]], character["affects"]
+    saved_affects = [(affect["type"], affect["modifier"]) for affect in character["affects"]]
+    assert saved_affects == [(SPELL_PROTECTION, RESIST_FIRE)], character["affects"]
     assert {"say", "tell", "chat"} <= character["colors"].keys(), character["colors"]
     saved_aliases = [(alias["keyword"], alias["command"]) for alias in saved.objects["aliases"]]
     assert saved_aliases == list(reversed(TYPED_ALIASES)), saved_aliases
