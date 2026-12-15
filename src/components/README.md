@@ -130,13 +130,29 @@ read cadence can be tested. Both entry points still supply real time.
 ## Persistence preparation
 
 Before extracting codecs, run the aggregate suite with
-`--gtest_filter=ObjectsJson.*:CharacterJson.*:ExploitsJson.*:PlayerFinalize.*:LoadZones.*:DbLoader.FreadString*`.
+`--gtest_filter=ObjectsJson.*:CharacterJson.*:ExploitsJson.*:PlayerFinalize.*:LoadZones.*:DbLoader.ShopFixture*:DbLoader.FreadString*`.
 In particular, a failed save result can mean that publication already succeeded and
 cleanup failed. The legacy world string reader can exit with status zero on malformed
 input. Its regression test checks the diagnostic as well as the exit status.
 
 [World input verification](../../tests/fixtures/persistence/README.md) describes
-the tracked samples and how to check an offline world without editing it.
+the fixed samples and how to check an offline world without editing it.
+
+### Phase 3 handoff
+
+1. **Persistence foundations.** Keep the existing writer for each format while
+   the new codec reads the same bytes and writes only to a scratch destination.
+   Preserve raw source spans for untouched fields, comments and separators.
+   Test byte-identical round trips, single-field edit boundaries and field-by-field
+   parity with the legacy loader across the offline snapshot. Record any accepted
+   departures by path and reason, and reject growth in that list.
+2. **Offline tool extraction.** Switch each format's callers together to the
+   verified writer behind the storage interface. Keep one active writer per
+   format and roll back by selecting the previous writer. Remove the server loop
+   and network dependencies from `rotstool` and check the linked symbols.
+
+These stages divide the work within Phase 3. The full phase still requires both
+persistence parity and an independently linked offline tool.
 
 ## Verification and maintenance
 

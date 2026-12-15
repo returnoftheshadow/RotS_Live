@@ -1,23 +1,31 @@
-# Inputs for the first persistence extraction
+# World files for persistence tests
 
-The v1 manifest records the seven integration world indexes, all of their record
-files and one synthetic shop outside the boot tree. The integration world deliberately
-has an empty shop index. The sample exercises the shop file format without registering
-a keeper in scenarios. Each row records a byte length, SHA-256 and index membership.
-Raw bytes preserve mixed line endings, spaces, comments and non-UTF-8 input.
+The `world/` directory holds one synthetic file and one index for each of the
+seven legacy formats. These files are inputs for loader and codec tests.
+Editing a scenario or its integration world requires no change here.
 
-Run the following from the repository root on a checkout preserving the original
-file bytes. CI uses Linux.
+- `wld/11.wld` mixes LF and CRLF, has two trailing spaces on a description
+  line and spells café with a single legacy byte (`0xe9`). Keep the raw bytes.
+- `zon/11.zon` contains multiple owners, a numbered section heading, a long
+  disabled command and a following keeper command. The zone loader test checks
+  the order and the keeper's destination.
+- `shp/11.shp` has two opening intervals and five trade types. The shop loader
+  test checks keeper assignment, trading rules and opening times.
+
+The other four files give each format a minimal example. The fixture directory
+disables Git line-ending conversion. The manifest records byte lengths, SHA-256
+digests and index membership for the seven files and their indexes.
+
+Run these checks from the repository root.
 
 ```sh
 python3 scripts/world_corpus_tests.py
 python3 scripts/world_corpus.py --verify tests/fixtures/persistence/world-v1.json
 ```
 
-When changing the integration world intentionally, generate a candidate with
-`python3 scripts/world_corpus.py > build/world-candidate.json` and review its diff
-against the checked-in inventory. Update the inventory with the intended fixture
-changes. Git retains the earlier inputs and hashes.
+For an intentional fixture change, generate a candidate with
+`python3 scripts/world_corpus.py > build/world-candidate.json`. Compare it
+with `world-v1.json` and commit the reviewed manifest with the fixture.
 
 ## Check a private offline snapshot
 

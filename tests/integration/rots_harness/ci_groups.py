@@ -6,8 +6,8 @@ only their subgroups for a group whose subgroups it also marks, and the groups o
 file that imports it (one level). A changed group file
 (tests/integration/groups/<group>.txt, or <group>/<sub>.txt for a subgroup) adds its group or
 subgroup. These run every group:
-a push; a change to the harness itself; a change to `src/CMakeLists.txt`, whose compile settings
-reach every program; and a change to the `lib/` files the harness copies into every test's lib
+a push, a change to the harness itself, a change to shared or standalone component build
+settings, and a change to the `lib/` files the harness copies into every test's lib
 (`lib/text/` and the `lib/misc` files in libbuilder.TRACKED_MISC_FILES). Only a run of every group
 is split across parallel shards; a run of chosen groups is one job.
 
@@ -72,13 +72,6 @@ HARNESS_FILES = frozenset({
     ".github/workflows/integration.yml",
     ".github/actions/dev-image/action.yml",
 })
-# Build settings shared by the server, the harness and rotstool.
-BUILD_FILES = frozenset({"src/CMakeLists.txt", *(
-    f"src/{component}/CMakeLists.txt" for component in (
-        "net", "outcome", "diagnostic_log", "domain_ids", "json", "boot_options",
-        "text_formatting", "bit_flags", "intrusive_lists", "clocks", "color_palette", "dice",
-    )
-)})
 # The lib folder the lib builder copies whole into every test's lib.
 COPIED_LIB_TEXT_DIRECTORY = "lib/text/"
 # The lib/misc files the lib builder copies into every test's lib.
@@ -246,11 +239,20 @@ def is_harness_path(path: str) -> bool:
     return path.startswith(SCENARIO_DIRECTORY) and not Path(path).name.startswith("test_")
 
 
-def every_group_reason(path: str) -> Optional[str]:
+def read_build_files(repo_root: Path) -> frozenset[str]:
+    """Read the same standalone components as CMake and native CI for this checkout."""
+    inventory = repo_root / "src/components/standalone.txt"
+    names = inventory.read_text(encoding="utf-8").splitlines()
+    if not names or len(set(names)) != len(names) or any(not re.fullmatch(r"[a-z][a-z0-9_]*", name) for name in names):
+        raise ValueError(f"Empty, duplicate or invalid component in {inventory}")
+    return frozenset({"src/CMakeLists.txt", *(f"src/{name}/CMakeLists.txt" for name in names)})
+
+
+def every_group_reason(path: str, build_files: frozenset[str]) -> Optional[str]:
     """Return why a change to this repository path runs every group, or None when it does not."""
     if is_harness_path(path):
         return f"every group: harness file {path} changed"
-    if (path in BUILD_FILES or path.startswith(("src/components/", "src/cmake/"))
+    if (path in build_files or path.startswith(("src/components/", "src/cmake/"))
             or (path.startswith("src/") and path.endswith("/component.mk"))):
         return f"every group: {path} changed, and its compile settings reach every program"
     if path.startswith(COPIED_LIB_TEXT_DIRECTORY) or path in COPIED_LIB_MISC_FILES:
@@ -283,6 +285,8 @@ def select_groups(
     groups: list[str],
     subgroups: Optional[Mapping[str, Sequence[str]]] = None,
     scenario_paths: Iterable[str] = (),
+    *,
+    build_files: Optional[frozenset[str]] = None,
 ) -> Selection:
     """Return the groups a CI run tests.
 
@@ -303,8 +307,10 @@ def select_groups(
         return Selection(None, [f"every group: the description has @integration-test-{ALL_GROUPS_TOKEN}"])
     changed = list(changed_paths)
     all_scenarios = list(scenario_paths)
+    if build_files is None:
+        build_files = read_build_files(Path(__file__).resolve().parents[3])
     for path in changed:
-        reason = every_group_reason(path)
+        reason = every_group_reason(path, build_files)
         if reason is not None:
             return Selection(None, [reason])
     selected = [ALWAYS_RUN_GROUP]
@@ -350,7 +356,7 @@ def summary_markdown(selection: Selection, shard_count: int = 1) -> str:
 def main(argv: Optional[list[str]] = None) -> int:
     """Write `group=<expression>` and `shards=<JSON list>` to --output and the summary to --summary.
 
-    Returns 2 when the description names an unknown group or a group file cannot be read.
+    Returns 2 when the description names an unknown group or the group or component inventory is invalid.
     """
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--event", required=True, help="the GitHub event name: pull_request or push")
@@ -374,6 +380,11 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 2
     groups = [group.name for group in group_list]
     subgroups = group_files.subgroups_by_parent(group_list)
+    try:
+        build_files = read_build_files(repo_root)
+    except (OSError, ValueError) as error:
+        print(f"error: cannot read standalone.txt: {error}", file=sys.stderr)
+        return 2
     changed = []
     if arguments.changed_files is not None:
         # surrogateescape keeps the bytes of a file name that is not valid UTF-8, so the name still
@@ -393,6 +404,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             groups,
             subgroups,
             scenario_file_paths(repo_root),
+            build_files=build_files,
         )
     except UnknownGroups as unknown:
         print(f"error: {unknown}", file=sys.stderr)

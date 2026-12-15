@@ -22,10 +22,24 @@ class WorldCorpusTests(unittest.TestCase):
             (folder / f"named-file.{extension}").write_bytes(b"record\xff~  \r\n")
 
     def test_versioned_fixtures_match_all_seven_formats(self) -> None:
-        actual = world_corpus.inventory(world_corpus.TEST_WORLD, supplement=world_corpus.SHOP_SAMPLE)
+        root = Path(__file__).resolve().parents[1] / "tests/fixtures/persistence/world"
+        self.assertEqual(root, world_corpus.TEST_WORLD)
+        actual = world_corpus.inventory(root)
         world_corpus.verify(actual, world_corpus.FIXTURE_MANIFEST)
-        for extension in world_corpus.FORMATS:
-            self.assertTrue(any(name.endswith("." + extension) for name in actual), extension)
+        for extension in ("wld", "mob", "obj", "zon", "shp", "scr", "mdl"):
+            self.assertIn(f"{extension}/index", actual)
+            self.assertTrue(any(name.endswith("." + extension) and entry["indexed"]
+                                for name, entry in actual.items()), extension)
+
+    def test_fixtures_keep_bytes_a_world_writer_must_preserve(self) -> None:
+        room = (world_corpus.TEST_WORLD / "wld/11.wld").read_bytes()
+        self.assertIn(b"\r\n", room)
+        self.assertIn(b"\n", room.replace(b"\r\n", b""))
+        self.assertIn(b"  \r\n", room)
+        self.assertIn(b"caf\xe9", room)
+        zone = (world_corpus.TEST_WORLD / "zon/11.zon").read_bytes()
+        self.assertIn(b"\n= ", zone)
+        self.assertIn(b"\n* ", zone)
 
     def test_detects_changes_to_bytes_and_inventory(self) -> None:
         folder = self.root / "wld"
@@ -73,6 +87,10 @@ class WorldCorpusTests(unittest.TestCase):
         self.assertIn(r"untrusted\n::message", str(error.exception))
 
     def test_refuses_bad_indexes_empty_files_and_redirected_records(self) -> None:
+        (self.root / "shp/index").write_bytes(b"$\n")
+        with self.assertRaisesRegex(ValueError, "Empty index for shp"):
+            world_corpus.inventory(self.root)
+        (self.root / "shp/index").write_bytes(b"named-file.shp\n$\n")
         index = self.root / "obj/index"
         original = index.read_bytes()
         index.write_bytes(b"../esc.obj\n$")

@@ -13,9 +13,8 @@ from pathlib import Path
 FORMATS = ("wld", "mob", "obj", "zon", "shp", "scr", "mdl")
 # Public test data, kept separate from the operator's private world.
 TESTS = Path(__file__).resolve().parents[1] / "tests"
-TEST_WORLD = TESTS / "integration/world"
-SHOP_SAMPLE = TESTS / "fixtures/persistence/sample.shp"
-FIXTURE_MANIFEST = TESTS / "fixtures/persistence/world-v1.json"
+TEST_WORLD = TESTS / "fixtures/persistence/world"
+FIXTURE_MANIFEST = TEST_WORLD.parent / "world-v1.json"
 
 # Each relative filename maps to a byte fingerprint and its index membership.
 Inventory = dict[str, dict[str, object]]
@@ -36,7 +35,7 @@ def fingerprint(content: bytes, *, indexed: bool) -> dict[str, object]:
     return {"bytes": len(content), "sha256": hashlib.sha256(content).hexdigest(), "indexed": indexed}
 
 
-def inventory(root: Path, *, supplement: Path | None = None) -> Inventory:
+def inventory(root: Path) -> Inventory:
     """Record all seven indexes and their sibling records, including unlisted ones."""
     if root.is_symlink() or not root.is_dir():
         raise ValueError(f"Expected a world directory: {root!r}")
@@ -56,16 +55,12 @@ def inventory(root: Path, *, supplement: Path | None = None) -> Inventory:
         for name in names:
             if not re.fullmatch(r"[a-zA-Z0-9_-]+\." + extension, name):
                 raise ValueError(f"Invalid filename in {extension}/index: {name!r}")
-        if not names and not (extension == "shp" and supplement is not None):
+        if not names:
             raise ValueError(f"Empty index for {extension}")
         records = names.union(path.name for path in folder.iterdir() if path.name.endswith(f".{extension}"))
         for name in sorted(records):
             result[f"{extension}/{name}"] = fingerprint(read_bytes(folder / name), indexed=name in names)
 
-    # The test world's shop index intentionally has no entries. Never inject a
-    # sample into its boot sequence or into a private world's inventory.
-    if supplement is not None:
-        result["fixtures/sample.shp"] = fingerprint(read_bytes(supplement), indexed=False)
     return result
 
 
@@ -89,14 +84,11 @@ def verify(records: Inventory, manifest: Path) -> None:
 def main() -> int:
     """Print an inventory to stdout or verify one against an existing snapshot."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--world", type=Path, help="offline world directory (defaults to public fixtures)")
+    parser.add_argument("--world", type=Path, default=TEST_WORLD, help="offline world directory (defaults to public fixtures)")
     parser.add_argument("--verify", type=Path, help="compare against this inventory instead of printing JSON")
     args = parser.parse_args()
     try:
-        if args.world is None:
-            records = inventory(TEST_WORLD, supplement=SHOP_SAMPLE)
-        else:
-            records = inventory(args.world)
+        records = inventory(args.world)
         if args.verify is None:
             sys.stdout.write(render(records))
         else:

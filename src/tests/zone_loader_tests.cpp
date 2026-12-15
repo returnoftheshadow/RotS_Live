@@ -13,11 +13,14 @@
 #include "../db.h"
 #include "../structs.h"
 #include "../zone.h"
+#include "world_fixture.h"
 
 #include <gtest/gtest.h>
 
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
+#include <iterator>
 #include <string>
 
 namespace {
@@ -109,6 +112,28 @@ TEST(LoadZones, KeepsOwnerOrderAndVariableWidthCommandsUntilTheFirstStop)
     EXPECT_EQ(201, zone.cmd[1].arg1);
     EXPECT_EQ(7, zone.cmd[1].arg6);
     EXPECT_EQ(8, zone.cmd[1].arg7);
+}
+
+void check_zone_fixture()
+{
+    const auto path = rots_tests::world_fixture("zon/11.zon");
+    std::ifstream stream(path, std::ios::binary);
+    ASSERT_TRUE(stream) << path;
+    const std::string contents(std::istreambuf_iterator<char>(stream), {});
+    ASSERT_NE(std::string::npos, contents.find("\nS\n"));
+    LoadedZone loaded(contents);
+    const auto& zone = loaded.zone();
+    ASSERT_EQ(3, zone.cmdno);
+    EXPECT_EQ('=', zone.cmd[0].command);
+    EXPECT_EQ('*', zone.cmd[1].command);
+    EXPECT_EQ('M', zone.cmd[2].command);
+    EXPECT_EQ(1105, zone.cmd[2].arg1);
+    EXPECT_EQ(1101, zone.cmd[2].arg2);
+}
+
+TEST(LoadZones, PreservesSectionAndDisabledRowsBeforeTheFixtureKeeper)
+{
+    rots_tests::expect_world_fixture(check_zone_fixture);
 }
 
 TEST(LoadZones, ReadsEveryCommandWhenCommentsAreShort)
