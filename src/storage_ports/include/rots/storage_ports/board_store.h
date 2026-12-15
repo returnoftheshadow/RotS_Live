@@ -9,7 +9,7 @@ namespace rots::storage_ports {
 class BoardStore {
 public:
     // One complete versioned collection.
-    using Records = persistence_dto::OperationalRecords<persistence_dto::BoardPost>;
+    using Records = persistence_dto::BoardRecord;
     virtual ~BoardStore() = default;
     // Read the posts in display order.
     [[nodiscard]] virtual StoreResult<Records> load_board(std::int32_t board) const = 0;

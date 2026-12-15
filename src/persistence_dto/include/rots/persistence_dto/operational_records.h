@@ -10,15 +10,26 @@ namespace rots::persistence_dto {
 
 // A saved bulletin without runtime links or editor state.
 struct BoardPost {
+    std::int32_t message_number = 0; // Stable post number across deletions.
+    std::int64_t posted_at = 0; // Unix seconds when authored.
     std::string heading; // Displayed subject line.
     std::string body; // Authored message.
     std::int32_t level = 0; // Author level when posted.
 };
 
-// One delivered letter.
+// The allocation counter survives even when the most recent post is removed.
+struct BoardRecord {
+    std::uint32_t schema_version = 1; // Portable board revision.
+    std::int32_t last_message = 0; // Last allocated message number.
+    std::vector<BoardPost> entries; // Posts in display order.
+};
+
+// One delivered letter. Names survive character deletion or renaming.
 struct MailMessage {
-    domain_ids::PersistentId sender { 0u }; // Originating character.
-    domain_ids::PersistentId recipient { 0u }; // Addressed character.
+    std::optional<domain_ids::PersistentId> sender; // Absent for unresolved historical senders.
+    std::optional<domain_ids::PersistentId> recipient; // Absent until legacy delivery names are resolved.
+    std::string sender_name; // Original sender as displayed.
+    std::string recipient_name; // Stored delivery name.
     std::int64_t sent_at = 0; // Unix seconds.
     std::string body; // Complete letter across legacy blocks.
 };

@@ -163,36 +163,84 @@ tool keep their existing writers until each format has passed the checks above.
   fixed-width fields and owning strings, with signed legacy exploit references
   separate from newly assigned IDs. World documents own the original bytes and
   use offsets so moving a document leaves its record locations valid.
+  Board posts keep their numbers and timestamps. The board keeps its last
+  allocated number even after the newest post is removed. Mail keeps both
+  original names when persistent identities are unavailable.
 * `storage_ports` names operations per aggregate. A vault belongs to the
   normalized account name and side. Addressing it by email could create two
   balances for one account. A world document key retains the index entry
   because named files like `guildmasters.mob` have no numeric zone key.
+  Import legacy mail by normalized delivery name, preserving oldest-first order.
+  Resolve identity before switching to ID-based delivery. For a level and stat
+  gain in one batch, pass all events to `ExploitLogStore::append` once per
+  character, newest first. Prepend them to prior history in that order.
 * `storage_fs` provides the filesystem transaction coordinator and atomic file
-  store for the format adapters. Pass a physical absolute root with existing,
-  privately controlled parent directories. On Windows configure inherited
-  access controls before storing sensitive data. Serialize access to the tree
-  during commit. Path checks reject symbolic links but cannot defend against a
-  process concurrently replacing a directory. Keys are portable relative paths.
-  Adapters must encode names outside the supported filename subset.
+  store for the format adapters. Pass an existing physical absolute root.
+  The host must control the tree exclusively during inspection, recovery
+  and commit. Path checks reject symbolic links but cannot defend against a
+  process concurrently replacing a directory. Use portable relative keys and
+  trusted parent directories with private inherited access for sensitive data.
+
+#### Writing files
 
 A guard owns staged bytes until commit. Dropping it before commit makes no
-changes. A failed stage invalidates the batch. Each destination reserves a
-sibling `.rots-txn-<name>` directory for the replacement and previous bytes.
-If a reservation already exists, inspect it before retrying. The store never
-reuses or deletes an unclaimed reservation.
+changes. A failed stage invalidates the batch, including a second write or
+erase of the same key. To archive a record, stage its bytes at a distinct
+destination with `create_only`, then `stage_erase` the original in the same
+batch. An existing archive or missing original prevents publication. Erasing
+moves the original to the reservation until every publication succeeds.
 
-Each replacement is atomic. Multiple renames may be visible in sequence.
-On reported errors the store compensates in reverse order. A process crash
-or power loss can interrupt that sequence. The filesystem backend provides
-neither a durable transaction journal nor automatic crash recovery.
+Parents must exist unless the write opts into `create_parents`. Commit creates
+private parents during preparation. Failed batches remove only newly created,
+empty directories in reverse order. A pending reservation blocks reuse of
+its missing target as a parent. Readers can use `list(directory)` for sorted
+immediate children, excluding reservations. Empty input selects the root.
+An invalid entry or incomplete scan fails the whole listing.
+
+Published files default to owner read/write (0600) on mode-based filesystems.
+Use `FileAccess::Preserve` for existing world files (ordinary access bits only,
+0600 for new files) or `GroupReadWrite` for 0660. Provision shared parents
+separately. Private staging directories retain inherited setgid where supported.
+Replacement and copy-based rollback cannot guarantee arbitrary ownership,
+group or ACL preservation. Configure and verify host access controls, including
+Windows inheritance, before adopting a writer.
+
+#### Recovery and durability
+
+Each destination reserves a sibling `.rots-txn-<name>` directory. At startup,
+before enabling writes, the host should call `inspect_recovery(directory)` for
+each managed directory and check the result. Use `list` to descend into child
+directories. Keep the returned keys private. Diagnostics use operation names,
+one-based batch positions and error categories with numeric codes when
+available. File paths can include account email addresses.
+
+* Inspect the target and other members of any interrupted batch first.
+  An empty reservation can follow publication or failed rollback. After
+  reconciliation, `release_empty_reservation(target)` removes only an empty
+  directory. It checks the current state even after a previous inspection.
+* Retain any `old`, `new` or unexpected contents for manual review. A crash
+  can leave a partial copy. Verify against known good data before restoring
+  or retiring those files. Never infer a batch decision from one directory.
+
+Each rename is atomic. Multiple renames may be visible in sequence.
+On publication failure the store attempts to undo earlier changes in reverse
+order. A crash can interrupt that sequence. Closing the stream does not
+synchronize file data or directory entries to stable storage. **Even a successful single-file save
+can be lost or damaged on power failure.** There is no durable transaction
+journal or automatic replay.
 
 | Commit outcome | Caller action |
 | --- | --- |
-| Success | All replacements published. |
-| `CommittedCleanupFailed` | All replacements published. Inspect retained scratch files and avoid replay. |
+| Success | All writes and erases published. |
+| `CommittedCleanupFailed` | All writes and erases published. Inspect retained scratch files and avoid replay. |
 | `RecoveryRequired` | Stop writes. Inspect the targets and retained directories. An `old` file holds the original when restoration failed. A failed removal can leave a newly created target with no original. |
-| `CleanupFailed` | No replacement remains published. Inspect the retained scratch files before retrying. |
-| Other first-commit failure | No replacement remains published. Correct the cause before starting a new batch. |
+| `CleanupFailed` | No file change remains published. Inspect retained scratch files and newly created parents before retrying. |
+| Other first-commit failure | No file change remains published. Correct the cause before starting a new batch. |
+
+Before switching player callers, 3B must migrate existing names such as
+`con.smith@example.com` and `Aux` to reversible, collision-safe portable keys.
+The portable checks apply on every platform. Before production adoption,
+decide and test the required durability and restart guarantees.
 
 The records define the shared fields for this stage. Format-specific fields,
 codecs and concrete aggregate adapters must land together with parity tests

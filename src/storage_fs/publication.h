@@ -1,7 +1,8 @@
 #pragma once
 
-#include "rots/storage_ports/store_result.h"
+#include "rots/storage_fs/atomic_file_store.h"
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -10,7 +11,8 @@ namespace rots::storage_fs::detail {
 // Owned until the batch is committed or discarded.
 struct Replacement {
     std::filesystem::path key; // Relative destination.
-    std::string bytes; // Complete replacement payload.
+    std::optional<std::string> bytes; // Absent for erase, distinct from an empty file.
+    WriteOptions options { }; // Access and creation policy for replacements.
 };
 
 // Mutations of directory entries during publication, compensation and cleanup.
@@ -25,6 +27,6 @@ public:
 
 // Prepare the entire batch before changing the first destination.
 [[nodiscard]] storage_ports::StoreStatus commit_files(const std::filesystem::path& root,
-    const std::vector<Replacement>& changes, const FileOperations& operations);
+    const std::vector<Replacement>& changes, const FileOperations& operations, diagnostic_log::DiagnosticLogger* logger = nullptr);
 
 } // namespace rots::storage_fs::detail

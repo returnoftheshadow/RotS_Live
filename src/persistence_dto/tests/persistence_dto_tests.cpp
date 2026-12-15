@@ -85,13 +85,45 @@ TEST(PersistenceDto, RetainsRawWorldBytesAndOwnedRecordSpansAcrossCopies)
     EXPECT_EQ(document.source, edited.source);
 }
 
+TEST(PersistenceDto, KeepsPostNumbersAndAllocationHistoryAfterDeletingTheLatestPost)
+{
+    BoardRecord board;
+    board.last_message = 19;
+    auto& post = board.entries.emplace_back();
+    post.message_number = 7;
+    post.posted_at = 4'294'967'298LL;
+    const auto saved = board;
+    board.entries.clear();
+    EXPECT_EQ(board.last_message, 19);
+    EXPECT_EQ(saved.schema_version, 1u);
+    ASSERT_EQ(saved.entries.size(), 1u);
+    EXPECT_EQ(saved.entries.front().message_number, 7);
+    EXPECT_EQ(saved.entries.front().posted_at, 4'294'967'298LL);
+}
+
+TEST(PersistenceDto, RetainsMailNamesWithoutResolvableCharacters)
+{
+    MailMessage letter;
+    letter.sender_name = "Former";
+    letter.recipient_name = "mira";
+    letter.body = "first\r\nsecond";
+    const auto saved = letter;
+    letter.sender_name.clear();
+    EXPECT_FALSE(saved.sender);
+    EXPECT_FALSE(saved.recipient);
+    EXPECT_EQ(saved.sender_name, "Former");
+    EXPECT_EQ(saved.recipient_name, "mira");
+    EXPECT_EQ(saved.body, "first\r\nsecond");
+}
+
 TEST(PersistenceDto, PreservesWideOperationalReferencesAndTimestamps)
 {
     MailMessage letter;
     letter.recipient = PersistentId { 4'294'967'297ULL };
     letter.sent_at = 4'294'967'298LL;
     CrimeRecord crime;
-    crime.offender = letter.recipient;
+    ASSERT_TRUE(letter.recipient);
+    crime.offender = *letter.recipient;
     EXPECT_EQ(crime.offender.value(), 4'294'967'297ULL);
     EXPECT_EQ(letter.sent_at, 4'294'967'298LL);
 }

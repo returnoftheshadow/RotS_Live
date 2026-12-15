@@ -9,6 +9,7 @@
 #include "rots/storage_ports/vault_store.h"
 #include "rots/storage_ports/world_definition_store.h"
 #include <gtest/gtest.h>
+#include <map>
 
 namespace {
 using namespace rots::storage_ports;
@@ -79,6 +80,60 @@ class RecordingGuard final : public TransactionGuard {
 public:
     StoreStatus commit() override { return StoreStatus::success({ }); }
 };
+
+// Name-only import fixture. Do not silently deliver legacy mail to a newly assigned ID.
+class LegacyMail final : public MailStore {
+public:
+    StoreResult<Records> load_mailbox(Recipient recipient) const override
+    {
+        const auto* name = std::get_if<std::string_view>(&recipient);
+        const auto found = name ? mailboxes.find(*name) : mailboxes.end();
+        if (found == mailboxes.end()) {
+            return StoreResult<Records>::failure(StoreError::NotFound);
+        }
+        return StoreResult<Records>::success(found->second);
+    }
+
+    StoreStatus save_mailbox(TransactionGuard&, Recipient recipient, const Records& records) override
+    {
+        const auto* name = std::get_if<std::string_view>(&recipient);
+        if (!name) {
+            return StoreStatus::failure(StoreError::InvalidArgument);
+        }
+        mailboxes[std::string(*name)] = records;
+        return StoreStatus::success({ });
+    }
+
+private:
+    std::map<std::string, Records, std::less<>> mailboxes; // Owned snapshots grouped by delivery name.
+};
+
+TEST(StoragePorts, SeparatesUnresolvedLegacyRecipientsAndKeepsOldestMailFirst)
+{
+    LegacyMail adapter;
+    MailStore& store = adapter;
+    RecordingGuard batch;
+    for (const std::string name : { "mira", "tala" }) {
+        MailStore::Records letters;
+        for (const int sent : { 10, 20 }) {
+            auto& letter = letters.entries.emplace_back();
+            letter.recipient_name = name;
+            letter.sent_at = sent;
+        }
+        ASSERT_TRUE(store.save_mailbox(batch, std::string_view(name), letters));
+    }
+    ASSERT_TRUE(batch.commit());
+    EXPECT_FALSE(store.load_mailbox(rots::domain_ids::PersistentId { 0u }));
+    for (const std::string_view name : { "mira", "tala" }) {
+        const auto saved = store.load_mailbox(name);
+        ASSERT_TRUE(saved);
+        const auto& letters = saved.value()->entries;
+        ASSERT_EQ(letters.size(), 2u);
+        EXPECT_EQ(letters.front().recipient_name, name);
+        EXPECT_EQ(letters.front().sent_at, 10);
+        EXPECT_EQ(letters.back().sent_at, 20);
+    }
+}
 
 TEST(StoragePorts, KeepsNamedMobileFilesInIndexOrderThroughLoadAndSave)
 {

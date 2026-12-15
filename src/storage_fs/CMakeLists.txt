@@ -9,6 +9,6 @@ include(../cmake/RotsLeaf.cmake)
 rots_leaf(storage_fs
     LAYER 2
     PUBLIC_DEPENDS storage_ports diagnostic_log
-    SOURCES atomic_file_store.cpp
+    SOURCES atomic_file_store.cpp storage_paths.cpp
     TESTS tests/storage_fs_tests.cpp
 )
