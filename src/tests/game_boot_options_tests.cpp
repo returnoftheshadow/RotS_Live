@@ -402,3 +402,31 @@ TEST_F(BootOptions, DistinguishesAnEmptyFileFromAnOpenedPathThatCannotBeRead)
     EXPECT_TRUE(std::filesystem::is_directory(folder, status));
     EXPECT_FALSE(status);
 }
+
+TEST_F(BootOptions, BlocksReplacementWhenFileStatusFailsAndRecoversAfterRemoval)
+{
+    using rots::boot_options::OptionId;
+    const auto path = m_temp_dir.file_path("options");
+    // A loop makes the status query fail even when the test runs as root.
+    std::error_code status;
+    std::filesystem::create_symlink(path.filename(), path, status);
+    ASSERT_FALSE(status) << status.message();
+    ASSERT_FALSE(std::filesystem::exists(path, status));
+    ASSERT_EQ(std::errc::too_many_symbolic_link_levels, status);
+
+    game_boot_options.load(path.c_str());
+    EXPECT_TRUE(game_boot_options.file_unreadable());
+    EXPECT_EQ(10, game_boot_options.running(OptionId::BankSlots));
+    std::string error;
+    EXPECT_FALSE(game_boot_options.set_pending(OptionId::BankSlots, 42, &error, path.c_str()));
+    EXPECT_EQ("The settings file was unreadable at boot. Fix or remove it first.", error);
+    EXPECT_EQ(10, game_boot_options.pending(OptionId::BankSlots));
+    ASSERT_TRUE(std::filesystem::is_symlink(path));
+
+    ASSERT_TRUE(std::filesystem::remove(path));
+    game_boot_options.load(path.c_str());
+    EXPECT_FALSE(game_boot_options.file_unreadable());
+    ASSERT_TRUE(game_boot_options.set_pending(OptionId::BankSlots, 42, &error, path.c_str())) << error;
+    game_boot_options.load(path.c_str());
+    EXPECT_EQ(42, game_boot_options.running(OptionId::BankSlots));
+}

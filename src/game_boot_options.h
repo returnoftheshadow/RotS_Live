@@ -23,7 +23,7 @@ public:
     int running(OptionId option) const { return active[option]; }
     // Return the value scheduled for the next boot.
     int pending(OptionId option) const { return scheduled[option]; }
-    // True if a present file could not be opened, read completely or decoded.
+    // Block writes if file status is unknown or a present file failed to open, read or decode.
     bool file_unreadable() const { return unreadable; }
     // Publish the new pending value only after atomic replacement. On failure write the reason.
     [[nodiscard]] bool set_pending(OptionId option, int value, std::string* out_error, const char* path = BOOT_OPTIONS_PATH);
