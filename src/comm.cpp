@@ -1622,8 +1622,7 @@ void flush_queues(struct descriptor_data* d)
  *  socket handling						    *
  ****************************************************************** */
 
-// Exit on setup errors reported by the network adapter. Legacy POSIX startup
-// continues with a bound descriptor if the final listen call fails.
+// Exit on listener setup errors. Only bind failures request the restart marker.
 SocketType init_socket(sh_int port)
 {
     char hostname[MAX_HOSTNAME + 1];

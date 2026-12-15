@@ -70,8 +70,8 @@ struct ListenerResult {
 // Open a nonblocking IPv4 listener with linger disabled. POSIX allows address
 // reuse after restart and Windows requests exclusive ownership of the port.
 // The address is in network byte order, the port in host order. As for set_nonblocking,
-// inability to switch the socket to nonblocking mode is fatal. For legacy POSIX
-// compatibility, a failed listen still returns the bound socket.
+// inability to switch the socket to nonblocking mode is fatal. If listen fails,
+// close the socket and report the original error separately from a bind failure.
 [[nodiscard]] ListenerResult open_listener(std::uint32_t address, std::uint16_t port, int backlog);
 
 // Return a caller-owned client socket or INVALID_SOCKET_HANDLE with last_error() set.

@@ -7,6 +7,9 @@ Settings, random stream and legacy listener behavior are pinned. All 3,424 serve
 1,551 harness unit tests and 17 build checks passed locally. Verify the hosted checks on the
 replacement draft and review the listener startup change separately.
 
+The listener follow-up to #654 replaces the legacy bound-socket return on POSIX with a clean
+startup failure. Both the adapter and host regressions reproduced the old behavior before the fix.
+
 ## Current Feature Planning Task - MSDP Unit Test Coverage
 - Active implementation slice complete: `GROUP` MSDP reporting now emits all group members with health/mana/movement percentages.
 - User requirement:
