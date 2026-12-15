@@ -17,7 +17,10 @@ TEST(DomainIds, RejectsTruncationAcrossBothLegacyWidths)
     EXPECT_EQ(4294967303ULL, persistent.value());
     EXPECT_FALSE(persistent.to<std::int32_t>());
     EXPECT_FALSE(RoomVnum { 32768 }.to<std::int16_t>());
+    EXPECT_FALSE(RoomRnum { -32769 }.to<std::int16_t>());
+    EXPECT_EQ(-32768, RoomRnum { -32768 }.to<std::int16_t>());
     EXPECT_EQ(-1, RoomRnum { -1 }.to<std::int16_t>());
+    EXPECT_EQ(0u, RoomRnum { 0 }.to<unsigned>());
     EXPECT_FALSE(RoomRnum { -1 }.to<unsigned>());
     EXPECT_EQ(32767, ObjVnum { 32767 }.to<std::int16_t>());
     const ConnectionId last { UINT64_MAX };

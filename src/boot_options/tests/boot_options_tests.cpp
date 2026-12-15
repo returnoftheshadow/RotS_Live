@@ -82,23 +82,25 @@ TEST(BootOptionRules, IndexByName)
 /* The reboot hour used to be written into limits.cpp as 10. */
 TEST(DailyReboot, NoticesAndTheRebootFollowTheSetHourInUtc)
 {
-    constexpr std::int64_t day = 1790812800; /* 2026-10-01 00:00:00 UTC */
-    auto at = [](int hour, int minute) -> std::int64_t { return day + hour * 3600 + minute * 60 + 7; };
-    EXPECT_EQ(daily_reboot_minutes_left(at(9, 30), 10), 30);
-    EXPECT_EQ(daily_reboot_minutes_left(at(9, 55), 10), 5);
-    EXPECT_EQ(daily_reboot_minutes_left(at(9, 56), 10), 4);
-    EXPECT_EQ(daily_reboot_minutes_left(at(9, 59), 10), 1);
-    EXPECT_EQ(daily_reboot_minutes_left(at(10, 0), 10), 0);
-    EXPECT_EQ(daily_reboot_minutes_left(at(10, 1), 10), 0);
-    EXPECT_EQ(daily_reboot_minutes_left(at(10, 2), 10), -1);
-    EXPECT_EQ(daily_reboot_minutes_left(at(9, 31), 10), -1);
-    EXPECT_EQ(daily_reboot_minutes_left(at(8, 30), 10), -1);
-    EXPECT_EQ(daily_reboot_minutes_left(at(22, 0), 10), -1) << "not twice a day";
+    const auto utc_time = [](int hour, int minute) -> std::int64_t {
+        constexpr std::int64_t midnight = 1790812800; // 2026-10-01 00:00:00 UTC
+        return midnight + hour * 3600 + minute * 60 + 7;
+    };
+    EXPECT_EQ(daily_reboot_minutes_left(utc_time(9, 30), 10), 30);
+    EXPECT_EQ(daily_reboot_minutes_left(utc_time(9, 55), 10), 5);
+    EXPECT_EQ(daily_reboot_minutes_left(utc_time(9, 56), 10), 4);
+    EXPECT_EQ(daily_reboot_minutes_left(utc_time(9, 59), 10), 1);
+    EXPECT_EQ(daily_reboot_minutes_left(utc_time(10, 0), 10), 0);
+    EXPECT_EQ(daily_reboot_minutes_left(utc_time(10, 1), 10), 0);
+    EXPECT_EQ(daily_reboot_minutes_left(utc_time(10, 2), 10), -1);
+    EXPECT_EQ(daily_reboot_minutes_left(utc_time(9, 31), 10), -1);
+    EXPECT_EQ(daily_reboot_minutes_left(utc_time(8, 30), 10), -1);
+    EXPECT_EQ(daily_reboot_minutes_left(utc_time(22, 0), 10), -1) << "not twice a day";
 
-    EXPECT_EQ(daily_reboot_minutes_left(at(23, 30), 0), 30) << "an hour of 0 warns the evening before";
-    EXPECT_EQ(daily_reboot_minutes_left(at(0, 0), 0), 0);
-    EXPECT_EQ(daily_reboot_minutes_left(at(14, 59), 15), 1);
-    EXPECT_EQ(daily_reboot_minutes_left(at(15, 1), 15), 0);
+    EXPECT_EQ(daily_reboot_minutes_left(utc_time(23, 30), 0), 30) << "an hour of 0 warns the evening before";
+    EXPECT_EQ(daily_reboot_minutes_left(utc_time(0, 0), 0), 0);
+    EXPECT_EQ(daily_reboot_minutes_left(utc_time(14, 59), 15), 1);
+    EXPECT_EQ(daily_reboot_minutes_left(utc_time(15, 1), 15), 0);
 }
 
 // New-behaviour pin: values outside 32-bit int range that fit in int64_t — including values whose

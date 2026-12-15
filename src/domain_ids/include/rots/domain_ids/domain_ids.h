@@ -30,10 +30,12 @@ public:
             if (identifier < 0) {
                 if constexpr (std::is_unsigned_v<Integer>) {
                     return std::nullopt;
-                } else if (identifier < std::numeric_limits<Integer>::lowest()) {
-                    return std::nullopt;
+                } else {
+                    if (identifier < std::numeric_limits<Integer>::lowest()) {
+                        return std::nullopt;
+                    }
+                    return static_cast<Integer>(identifier);
                 }
-                return static_cast<Integer>(identifier);
             }
         }
         if (static_cast<std::uintmax_t>(identifier) > static_cast<std::uintmax_t>(std::numeric_limits<Integer>::max())) {
