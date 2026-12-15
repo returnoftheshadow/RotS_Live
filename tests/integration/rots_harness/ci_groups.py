@@ -72,8 +72,13 @@ HARNESS_FILES = frozenset({
     ".github/workflows/integration.yml",
     ".github/actions/dev-image/action.yml",
 })
-# The build file whose compile settings reach every program the scenarios run.
-BUILD_FILE = "src/CMakeLists.txt"
+# Build settings shared by the server, the harness and rotstool.
+BUILD_FILES = frozenset({"src/CMakeLists.txt", *(
+    f"src/{component}/CMakeLists.txt" for component in (
+        "net", "outcome", "diagnostic_log", "domain_ids", "json", "boot_options",
+        "text_formatting", "bit_flags", "intrusive_lists", "clocks", "color_palette", "dice",
+    )
+)})
 # The lib folder the lib builder copies whole into every test's lib.
 COPIED_LIB_TEXT_DIRECTORY = "lib/text/"
 # The lib/misc files the lib builder copies into every test's lib.
@@ -245,7 +250,8 @@ def every_group_reason(path: str) -> Optional[str]:
     """Return why a change to this repository path runs every group, or None when it does not."""
     if is_harness_path(path):
         return f"every group: harness file {path} changed"
-    if path == BUILD_FILE:
+    if (path in BUILD_FILES or path.startswith(("src/components/", "src/cmake/"))
+            or (path.startswith("src/") and path.endswith("/component.mk"))):
         return f"every group: {path} changed, and its compile settings reach every program"
     if path.startswith(COPIED_LIB_TEXT_DIRECTORY) or path in COPIED_LIB_MISC_FILES:
         return f"every group: {path} changed, and the harness copies it into every test's lib"

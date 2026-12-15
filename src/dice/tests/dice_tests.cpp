@@ -1,0 +1,64 @@
+#include "rots/dice/seeded_random_source.h"
+#include "rots/dice/stdlib_random_source.h"
+#include <cstdint>
+#include <cstdlib>
+#include <gtest/gtest.h>
+#include <limits>
+
+TEST(Dice, SeededStreamsAdvanceIndependentlyWithDefinedDrawCounts)
+{
+    rots::dice::SeededRandomSource first(42);
+    rots::dice::SeededRandomSource second(42);
+    std::mt19937 expected(42);
+    EXPECT_EQ(7, first.next_int(7, 7));
+    EXPECT_EQ(0, first.roll_dice(3, 0));
+    EXPECT_EQ(0, first.roll_dice(-1, 6));
+    const int initial = static_cast<int>(expected() % 9) - 3;
+    EXPECT_EQ(initial, first.next_int(5, -3));
+    EXPECT_EQ(initial, second.next_int(-3, 5));
+    EXPECT_EQ(2, first.roll_dice(2, 1));
+    expected.discard(2);
+    EXPECT_EQ(static_cast<int>(expected() % 20 + 1), first.next_int(1, 20));
+}
+
+TEST(Dice, LegacyRollsFollowTheSharedStreamAndDoNotDrawForEqualEndpoints)
+{
+    std::srand(9);
+    const int first = std::rand();
+    const int second = std::rand();
+    const int third = std::rand();
+    std::srand(9);
+    rots::dice::StdlibRandomSource source;
+    EXPECT_EQ(4, source.next_int(4, 4));
+    EXPECT_EQ(first % 4 + 1, source.next_int(4, 1));
+    EXPECT_EQ(second % 6 + third % 6 + 2, source.roll_dice(2, 6));
+    std::srand(1);
+}
+
+TEST(Dice, FullIntegerIntervalConsumesOneDrawWithoutOverflowingTheWidth)
+{
+    rots::dice::SeededRandomSource source(42);
+    std::mt19937 expected(42);
+    constexpr int minimum = std::numeric_limits<int>::min();
+    constexpr int maximum = std::numeric_limits<int>::max();
+    const auto offset = static_cast<std::int64_t>(expected());
+    EXPECT_EQ(minimum + offset, source.next_int(minimum, maximum));
+    EXPECT_EQ(static_cast<int>(expected() % 6) + 1, source.next_int(1, 6));
+}
+
+TEST(Dice, FullIntegerIntervalUsesOneSharedDrawInEitherOrder)
+{
+    constexpr int minimum = std::numeric_limits<int>::min();
+    constexpr int maximum = std::numeric_limits<int>::max();
+    std::srand(42);
+    const int first = std::rand();
+    const int second = std::rand();
+    const int third = std::rand();
+
+    std::srand(42);
+    rots::dice::StdlibRandomSource source;
+    EXPECT_EQ(minimum + first, source.next_int(minimum, maximum));
+    EXPECT_EQ(minimum + second, source.next_int(maximum, minimum));
+    EXPECT_EQ(third, std::rand());
+    std::srand(1);
+}

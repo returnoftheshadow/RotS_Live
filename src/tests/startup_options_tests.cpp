@@ -1,6 +1,8 @@
+#include "startup_seed.h"
+#include "rots/clocks/clock.h"
 #include "../comm.h"
 #include "../db.h"
-#include "rots_net.h"
+#include "rots/net/rots_net.h"
 #include "../structs.h"
 
 #include "scoped_socket.h"
@@ -401,7 +403,7 @@ TEST_F(RandomSeedTest, SeedsAndLogsTheRequestedSeed)
     const std::vector<int> expected_numbers = next_random_numbers();
 
     testing::internal::CaptureStderr();
-    seed_random_numbers(requested_seed, draw_fake_fresh_seed);
+    seed_and_log_random_numbers(requested_seed, draw_fake_fresh_seed);
     const std::string log_text = testing::internal::GetCapturedStderr();
 
     EXPECT_EQ(next_random_numbers(), expected_numbers);
@@ -417,7 +419,7 @@ TEST_F(RandomSeedTest, SeedsAndLogsAFreshSeedWhenNoneIsRequested)
     const std::vector<int> expected_numbers = next_random_numbers();
 
     testing::internal::CaptureStderr();
-    seed_random_numbers(std::nullopt, draw_fake_fresh_seed);
+    seed_and_log_random_numbers(std::nullopt, draw_fake_fresh_seed);
     const std::string log_text = testing::internal::GetCapturedStderr();
 
     EXPECT_EQ(next_random_numbers(), expected_numbers);

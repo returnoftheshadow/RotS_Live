@@ -1,7 +1,7 @@
 // The rots_net functions for POSIX platforms, Linux and Apple, which make their sockets'
 // calls through libc and report errors in errno.
 
-#include "rots_net.h"
+#include "rots/net/rots_net.h"
 
 #if !defined(PREDEF_PLATFORM_POSIX)
 #error "rots_net_posix.cpp is built only for POSIX platforms; see src/CMakeLists.txt"

@@ -1,16 +1,22 @@
 #include "../comm.h"
 #include "../protocol.h"
-#include "rots_net.h"
+#include "rots/net/rots_net.h"
 #include "../structs.h"
 
 #include "scripted_socket.h"
+#include "temporary_working_directory.h"
 
 #include <gtest/gtest.h>
 
+#include <cerrno>
 #include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fcntl.h>
 #include <string>
 #include <string_view>
 
+SocketType init_socket(sh_int port);
 int process_input(struct descriptor_data* descriptor);
 int get_from_q(struct txt_q* queue, char* dest);
 void flush_queues(struct descriptor_data* descriptor);
@@ -268,3 +274,42 @@ TEST(ProcessInput, ReturnsMinusOneWhenTheSocketFailsDuringTheProxyHeader)
 }
 
 } // namespace
+
+namespace {
+// Record the descriptor only on the thread injecting the listen failure.
+thread_local bool fail_listen = false;
+thread_local int failed_handle = -1;
+}
+
+extern "C" int __real_listen(int handle, int backlog);
+
+extern "C" int __wrap_listen(int handle, int backlog)
+{
+    if (fail_listen) {
+        failed_handle = handle;
+        errno = EOPNOTSUPP;
+        return -1;
+    }
+    return __real_listen(handle, backlog);
+}
+
+TEST(Listener, LegacyStartupReturnsTheBoundSocketEvenWhenListenFails)
+{
+    rots_tests::TemporaryWorkingDirectory sandbox;
+    ASSERT_FALSE(HasFailure());
+    ASSERT_TRUE(std::filesystem::create_directory("server"));
+    EXPECT_EXIT(
+        {
+            std::filesystem::current_path("server");
+            fail_listen = true;
+            const auto listener = init_socket(0);
+            sockaddr_in endpoint {};
+            socklen_t size = sizeof(endpoint);
+            const bool bound = getsockname(listener, reinterpret_cast<sockaddr*>(&endpoint), &size) == 0
+                && endpoint.sin_port != 0;
+            const bool closed = rots_net::close_socket(listener) == 0;
+            std::_Exit(listener == failed_handle && bound && closed ? 0 : 2);
+        },
+        ::testing::ExitedWithCode(0), "");
+    EXPECT_FALSE(std::filesystem::exists(".killscript"));
+}

@@ -577,17 +577,6 @@ const char* command[] = {
 /* CEND: search for me when you're looking for the end of the cmd list! :) */
 
 /* these words are effectively ignored */
-char* fill[] = {
-    "in",
-    "from",
-    "with",
-    "the",
-    "on",
-    "at",
-    "to",
-    "\n"
-};
-
 int search_block(char* arg, char** list, char exact)
 {
     register int i, l;
@@ -1486,41 +1475,6 @@ void command_interpreter(struct char_data* ch, char* argument_chr,
         send_to_char("Huh?!?\n\r", ch);
 }
 
-void argument_interpreter(const char* argument, char* first_arg, char* second_arg)
-{
-    int look_at, found, begin;
-
-    found = begin = 0;
-
-    do {
-        /* Find first non blank */
-        for (; *(argument + begin) == ' '; begin++)
-            ;
-
-        /* Find length of first word */
-        for (look_at = 0; *(argument + begin + look_at) > ' '; look_at++)
-            /* Make all letters lower case, AND copy them to first_arg */
-            *(first_arg + look_at) = LOWER(*(argument + begin + look_at));
-
-        *(first_arg + look_at) = '\0';
-        begin += look_at;
-    } while (fill_word(first_arg));
-
-    do {
-        /* Find first non blank */
-        for (; *(argument + begin) == ' '; begin++)
-            ;
-
-        /* Find length of first word */
-        for (look_at = 0; *(argument + begin + look_at) > ' '; look_at++)
-            /* Make all letters lower case, AND copy them to second_arg */
-            *(second_arg + look_at) = LOWER(*(argument + begin + look_at));
-
-        *(second_arg + look_at) = '\0';
-        begin += look_at;
-    } while (fill_word(second_arg));
-}
-
 int is_number(const char* str)
 {
     int look_at;
@@ -1535,44 +1489,6 @@ int is_number(const char* str)
     return 1;
 }
 
-char* one_argument(char* argument, char* first_arg)
-/*
- * find the first sub-argument of a string, return pointer to first char
- * in primary argument, following the sub-arg
- */
-{
-    int found, begin, look_at;
-
-    found = begin = 0;
-
-    do {
-        // Bug: passes signed char to isspace (UB on Latin-1 bytes).
-        for (; isspace(*(argument + begin)); begin++)
-            ;
-
-        /* Find length of first word */
-        /* Make all letters lower case, AND copy them to first_arg */
-        if (*(argument + begin) == '\'') {
-            /* A word that opens with a quote comes back empty, with only the quote consumed. */
-            *first_arg = '\0';
-            look_at = 1;
-        } else {
-            for (look_at = 0; *(argument + begin + look_at) > ' '; look_at++)
-                *(first_arg + look_at) = LOWER(*(argument + begin + look_at));
-        }
-
-        *(first_arg + look_at) = '\0';
-        begin += look_at;
-    } while (fill_word(first_arg));
-
-    return (argument + begin);
-}
-
-int fill_word(char* argument)
-{
-    return (search_block(argument, fill, TRUE) >= 0);
-}
-
 int is_abbrev(const char* arg1, const char* arg2)
 /* determine if a given string is an abbreviation of another string */
 {
@@ -1584,31 +1500,6 @@ int is_abbrev(const char* arg1, const char* arg2)
             return (0);
 
     return (1);
-}
-
-void half_chop(const char* string, char* arg1, char* arg2)
-{
-    // Bug: passes signed char to isspace (UB on Latin-1 bytes).
-    for (; isspace(*string); string++)
-        ;
-
-    if (*string == '\'') {
-        for (string++; (*string != '\'') && *string; string++, arg1++)
-            *arg1 = *string;
-
-        if (*string == '\'')
-            string++;
-    } else
-        for (; !isspace(*string) && *string; string++, arg1++)
-            *arg1 = *string;
-
-    *arg1 = '\0';
-
-    for (; isspace(*string); string++)
-        ;
-
-    for (; (*arg2 = *string); string++, arg2++)
-        ;
 }
 
 void* virt_program_number(int);

@@ -8,6 +8,7 @@
  *  CircleMUD is based on DikuMUD, Copyright (C) 1990, 1991.               *
  ************************************************************************ */
 
+#include "rots/text_formatting/argument_split.h"
 #include "platdef.h"
 #include <stdio.h>
 #include <string.h>
@@ -49,7 +50,6 @@ extern char_data* g_skip_next_before_enter_for;
 int get_real_stealth(const struct char_data* ch);
 int find_door(const struct char_data* ch, const char* type, char* dir);
 void group_gain(struct char_data* ch, const struct char_data* victim);
-int get_number(char** name);
 int check_hallucinate(struct char_data* ch, struct char_data* victim);
 void appear(struct char_data* ch);
 bool is_frenzy_active(char_data& attacker);

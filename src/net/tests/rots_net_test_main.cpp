@@ -1,7 +1,7 @@
 // The entry point of the standalone rots_net tests (src/net/CMakeLists.txt). The server's test
 // binary has its own main in src/tests/gtest_main.cpp.
 
-#include "rots_net.h"
+#include "rots/net/rots_net.h"
 
 #include <gtest/gtest.h>
 

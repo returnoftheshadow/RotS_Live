@@ -1,6 +1,6 @@
 #include "standard_classes.h"
 
-#include "ascii.h"
+#include "rots/text_formatting/ascii.h"
 #include "char_utils.h"
 #include "owned_character.h"
 #include "profession_points.h"

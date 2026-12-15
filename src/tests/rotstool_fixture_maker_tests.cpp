@@ -163,7 +163,7 @@ protected:
         std::string split_error;
         spec.profession_points = ProfessionPoints::create({ 0, 70, 20, 0, 60 }, split_error);
         spec.level = level;
-        spec.load_room = fixture_load_room;
+        spec.load_room = rots::domain_ids::RoomVnum { fixture_load_room };
         return spec;
     }
 

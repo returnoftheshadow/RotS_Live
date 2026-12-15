@@ -28,14 +28,16 @@
 #include <string.h>
 #include <time.h>
 
-#include "ascii.h"
+#include "rots/text_formatting/ascii.h"
+#include "rots/bit_flags/bit_flags.h"
+#include "rots/dice/stdlib_random_source.h"
 #include "color.h"
 #include "comm.h"
 #include "db.h"
 #include "freed_watch.h"
 #include "handler.h"
 #include "interpre.h"
-#include "rots_net.h"
+#include "rots/net/rots_net.h"
 #include "spells.h"
 #include "structs.h"
 #include "utils.h"
@@ -993,69 +995,35 @@ int get_followers_level(const char_data* ch)
     return levels;
 }
 
-// returns a random number from 0.0 to 1.0
+// Keep the wrapped entry points in this translation unit. Its own calls use the
+// process stream even when the test linker intercepts calls from other files.
 double number()
 {
-    double roll = std::rand();
-    double max = RAND_MAX;
-    return roll / max;
+    return rots::dice::StdlibRandomSource {}.unit();
 }
 
-// returns a random number from 0.0 to max
-double number(double max)
+double number(double maximum)
 {
-    return number() * max;
+    return number() * maximum;
 }
 
-// Returns a random double intended for [from, to].
-// Bug: returns number(to) + from (range [from, from + to]) instead of [from, to].
 double number_d(double from, double to)
 {
-    if (from > to) {
-        std::swap(from, to);
-    }
-
-    return number(to) + from;
+    return rots::dice::StdlibRandomSource {}.offset(from, to);
 }
 
-/* creates a random number in interval [from;to] */
 int number(int from, int to)
 {
-    if (from == to) {
-        return from;
-    }
-    // Ensure that our to/from is in the proper order.
-    if (from > to) {
-        std::swap(to, from);
-    }
-
-    int upper_end = to - from + 1;
-    // Bug: sets to = from without updating upper_end, causing std::rand() % 0 below.
-    if (upper_end == 0) {
-        //       fprintf(stderr, "SYSERR: number(%d, %d)\n",from,to);
-        to = from;
-    }
-
-    return (std::rand() % upper_end) + from;
+    return rots::dice::StdlibRandomSource {}.next_int(from, to);
 }
 
-/* simulates dice roll */
-int dice(int number, int size)
+int dice(int count, int sides)
 {
-    int r;
-    int sum = 0;
-
-    //   assert(size >= 1);
-    if (size < 1) {
+    if (sides < 1) {
         mudlog("Dice rolled with size < 1!", BRF, LEVEL_IMMORT, TRUE);
         return 0;
     }
-
-    for (r = 1; r <= number; r++) {
-        sum += (std::rand() % size) + 1;
-    }
-
-    return (sum);
+    return rots::dice::StdlibRandomSource {}.roll_dice(count, sides);
 }
 
 /* Create a duplicate of a string */
@@ -1219,59 +1187,8 @@ void vmudlog(char type, const char* format, ...)
  */
 void sprintbit(long vektor, char* names[], char* result, int var)
 {
-    long nr;
-    int count;
-    // Flags are 32 bits. Take the low 32 unsigned so bit 31 (e.g. PRF_ADVANCED_PROMPT) neither
-    // sign-extends nor, where long is 64-bit, fills the upper half with extra bits.
-    unsigned long bits = (unsigned long)(unsigned int)vektor;
-
-    *result = '\0';
-    count = 0;
-
-    if (bits == 0) {
-        if (var != 0)
-            strcpy(result, "has no additional attributes. ");
-        else
-            strcpy(result, "<NONE>");
-        return;
-    }
-
-    for (nr = 0; bits; bits >>= 1) {
-        if (IS_SET(1, bits) && (bits != BFS_MARK)) {
-            /*
-             * Where the variable passed in is not 0
-             * then identify is using sprintbit
-             * The block of code contained here is used only
-             * for identify.
-             */
-            if (var != 0) {
-                if (var == 2) {
-                    if (count == 0)
-                        strcat(result, " ");
-                    else
-                        strcat(result, " and ");
-                } else {
-                    if (count == 0)
-                        strcat(result, "has the following attributes:\r\n");
-                    else
-                        strcat(result, "\r\n");
-                }
-            } else /* normal sprintbit resumes here */
-                strcat(result, " ");
-            // A bit past the end of the names list still gets a separator.
-            strcat(result, *names[nr] != '\n' ? names[nr] : "UNDEFINE");
-            count++;
-        }
-        if (*names[nr] != '\n')
-            nr++;
-    }
-
-    if (!*result)
-        strcat(result, "NOFLAGS");
-
-    // Identify lists one attribute per line, without a closing period.
-    if (var != 1)
-        strcat(result, ".");
+    const auto text = rots::bit_flags::format_bitflags(static_cast<std::uint32_t>(vektor), names, var);
+    std::memcpy(result, text.c_str(), text.size() + 1);
 }
 
 void sprinttype(int type, char* names[], char* result)

@@ -27,7 +27,7 @@ add_library(rots_net_warnings INTERFACE)
 if(MSVC)
     target_compile_options(rots_net_warnings INTERFACE /W4)
 else()
-    target_compile_options(rots_net_warnings INTERFACE -Wall -Wextra)
+    target_compile_options(rots_net_warnings INTERFACE -Wall -Wextra -Werror=unused-result)
 endif()
 
 # Exactly one platform file is compiled; Linux and Apple share the POSIX one.
@@ -42,7 +42,7 @@ add_library(rots_net STATIC
     ${ROTS_NET_PLATFORM_SOURCE}
 )
 add_library(RotS::net ALIAS rots_net)
-target_include_directories(rots_net PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_include_directories(rots_net PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_compile_features(rots_net PUBLIC cxx_std_17)
 target_link_libraries(rots_net
     PUBLIC $<$<PLATFORM_ID:Windows>:ws2_32>

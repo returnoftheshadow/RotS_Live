@@ -71,281 +71,63 @@ set(ROTS_BIN_DIR "${ROTS_REPO_ROOT}/bin" CACHE PATH "Output directory for the ag
 set(ROTS_LOG_DIR "${ROTS_REPO_ROOT}/log")
 set(ROTS_LIB_DIR "${ROTS_REPO_ROOT}/lib")
 
-set(ROTS_SERVER_SOURCES
-    act_comm.cpp
-    act_info.cpp
-    act_move.cpp
-    act_obj1.cpp
-    act_obj2.cpp
-    act_offe.cpp
-    act_othe.cpp
-    act_soci.cpp
-    act_wiz.cpp
-    account_management.cpp
-    account_cache.cpp
-    account_ppc.cpp
-    account_index.cpp
-    account_errors.cpp
-    roster_cache.cpp
-    character_json.cpp
-    exploits_json.cpp
-    json_utils.cpp
-    objects_json.cpp
-    ban.cpp
-    battle_mage_handler.cpp
-    big_brother.cpp
-    boards.cpp
-    char_utils.cpp
-    char_utils_combat.cpp
-    class_menu.cpp
-    clerics.cpp
-    color.cpp
-    comm.cpp
-    config.cpp
-    consts.cpp
-    crashsave_schedule.cpp
-    damage_meters.cpp
-    db.cpp
-    fight.cpp
-    freed_watch.cpp
-    game_heartbeat.cpp
-    game_time_text.cpp
-    graph.cpp
-    handler.cpp
-    interpre.cpp
-    lap_timer.cpp
-    limits.cpp
-    log_once.cpp
-    mage.cpp
-    mail.cpp
-    mob_csv_extract.cpp
-    mob_options.cpp
-    mob_walker.cpp
-    mob_progs/shopkeeper.cpp
-    mob_progs/banker.cpp
-    mob_progs/ranger_prog.cpp
-    mob_progs/mage_prog.cpp
-    game_boot_options.cpp
-    mobact.cpp
-    modify.cpp
-    msdp_autoexits_bit.cpp
-    msdp_mode.cpp
-    mudlle.cpp
-    mudlle2.cpp
-    mystic.cpp
-    note_writing.cpp
-    number_text.cpp
-    obj2html.cpp
-    object_skins.cpp
-    object_text.cpp
-    object_utils.cpp
-    objsave.cpp
-    olog_hai.cpp
-    owned_character.cpp
-    pkill.cpp
-    player_file_finalize.cpp
-    profession_points.cpp
-    profs.cpp
-    prompt_marker.cpp
-    protocol.cpp
-    ranger.cpp
-    real_time_tick_schedule.cpp
-    room_exits.cpp
-    save_benchmark.cpp
-    savebench.cpp
-    script.cpp
-    server_startup.cpp
-    shapemdl.cpp
-    shapemob.cpp
-    shapeobj.cpp
-    shaperom.cpp
-    shapescript.cpp
-    shapezon.cpp
-    shop.cpp
-    signal_requests.cpp
-    signals.cpp
-    skill_timer.cpp
-    spec_ass.cpp
-    spec_pro.cpp
-    spell_pa.cpp
-    standard_classes.cpp
-    utility.cpp
-    weapon_master_handler.cpp
-    weather.cpp
-    wild_fighting_handler.cpp
-    world_clock.cpp
-    zone.cpp
-)
-
-set(ROTS_TEST_SOURCES
-    tests/barter_vendor_tests.cpp
-    tests/banker_tests.cpp
-    tests/keyring_tests.cpp
-    tests/ranger_prog_tests.cpp
-    tests/mage_prog_tests.cpp
-    tests/guild_practice_tests.cpp
-    tests/game_boot_options_tests.cpp
-    tests/resistance_tests.cpp
-    tests/resist_item_slot_tests.cpp
-    tests/battle_mage_handler_tests.cpp
-    tests/big_brother_tests.cpp
-    tests/account_management_tests.cpp
-    tests/account_cache_tests.cpp
-    tests/account_index_tests.cpp
-    tests/account_errors_tests.cpp
-    tests/roster_cache_tests.cpp
-    tests/account_ppc_tests.cpp
-    tests/account_management_assets_header_compile.cpp
-    tests/account_management_identity_header_compile.cpp
-    tests/account_management_migration_header_compile.cpp
-    tests/account_management_presentation_header_compile.cpp
-    tests/account_management_storage_header_compile.cpp
-    tests/account_management_types_header_compile.cpp
-    tests/act_comm_tests.cpp
-    tests/act_wiz_tests.cpp
-    tests/CharPlayerDataBuilder.cpp
-    tests/char_utils_tests.cpp
-    tests/character_json_tests.cpp
-    tests/color_tests.cpp
-    tests/crashsave_schedule_tests.cpp
-    tests/current_time_phase_tests.cpp
-    tests/damage_meters_tests.cpp
-    tests/damage_tests.cpp
-    tests/db_loader_tests.cpp
-    tests/exploit_record_tests.cpp
-    tests/exploits_json_tests.cpp
-    tests/interpre_account_menu_tests.cpp
-    tests/login_entry_tests.cpp
-    tests/msdp_autoexits_bit_tests.cpp
-    tests/intrusive_list_tests.cpp
-    tests/room_lists_tests.cpp
-    tests/fight_proc_tests.cpp
-    tests/game_heartbeat_tests.cpp
-    tests/game_time_text_tests.cpp
-    tests/mage_tests.cpp
-    tests/mystic_tests.cpp
-    tests/ranger_tests.cpp
-    tests/ranger_shoot_tests.cpp
-    tests/expose_elements_tests.cpp
-    tests/ObjFlagDataBuilder.cpp
-    tests/json_utils_tests.cpp
-    tests/kill_experience_tests.cpp
-    tests/lap_timer_tests.cpp
-    tests/limits_tests.cpp
-    tests/log_once_tests.cpp
-    tests/affect_join_tests.cpp
-    tests/affect_tick_tests.cpp
-    tests/raw_kill_kit_flag_tests.cpp
-    tests/quiet_gear_change_tests.cpp
-    tests/room_light_tests.cpp
-    tests/weather_tests.cpp
-    tests/mob_options_tests.cpp
-    tests/mob_walker_tests.cpp
-    tests/sprintbit_tests.cpp
-    tests/script_flow_tests.cpp
-    tests/script_command_tests.cpp
-    tests/object_trigger_extract_tests.cpp
-    tests/character_trigger_extract_tests.cpp
-    tests/freed_watch_tests.cpp
-    tests/memory_release_tests.cpp
-    tests/combat_movement_extract_tests.cpp
-    tests/death_and_damage_paths_tests.cpp
-    tests/spec_pro_tests.cpp
-    tests/read_mobile_bounds_tests.cpp
-    tests/stay_zone_death_tests.cpp
-    tests/loader_editor_bounds_tests.cpp
-    tests/spell_affect_tests.cpp
-    tests/spell_removal_tests.cpp
-    tests/special_procedure_extract_tests.cpp
-    tests/command_interpreter_callback_tests.cpp
-    tests/fish_and_use_tests.cpp
-    tests/mudlle_stack_tests.cpp
-    tests/string_value_tests.cpp
-    tests/argument_split_tests.cpp
-    tests/zone_loader_tests.cpp
-    tests/shape_section_tests.cpp
-    tests/signal_requests_tests.cpp
-    tests/idle_follower_tests.cpp
-    tests/room_contents_tests.cpp
-    tests/room_exits_tests.cpp
-    tests/negative_room_report_tests.cpp
-    tests/note_writing_tests.cpp
-    tests/process_output_tests.cpp
-    tests/json_perf_tests.cpp
-    tests/objects_json_tests.cpp
-    tests/player_finalize_tests.cpp
-    tests/protocol_tests.cpp
-    tests/protocol_output_tests.cpp
-    tests/protocol_allocation_tests.cpp
-    tests/real_time_tick_schedule_tests.cpp
-    net/tests/rots_net_tests.cpp
-    tests/scripted_socket.cpp
-    tests/comm_socket_io_tests.cpp
-    tests/harness_affect_hours_schedule_tests.cpp
-    tests/harness_advance_hours_request_tests.cpp
-    tests/harness_request_dispatch_tests.cpp
-    tests/harness_request_registry_tests.cpp
-    tests/harness_schedule_registry_tests.cpp
-    tests/harness_background_line_reader_tests.cpp
-    tests/harness_standard_stream_channel_tests.cpp
-    tests/harness_controlled_schedule_tests.cpp
-    tests/harness_affect_hours_transcript_tests.cpp
-    tests/harness_command_line_parser_tests.cpp
-    tests/harness_options_tests.cpp
-    tests/harness_run_token_tests.cpp
-    tests/harness_token_entry_policy_tests.cpp
-    tests/rescue_tests.cpp
-    tests/save_benchmark_tests.cpp
-    tests/spell_pa_tests.cpp
-    tests/startup_options_tests.cpp
-    tests/gtest_main.cpp
-    tests/olog_hai_tests.cpp
-    tests/password_login_only_tests.cpp
-    tests/ascii_tests.cpp
-    tests/base_utils_tests.cpp
-    tests/number_text_tests.cpp
-    tests/prompt_marker_tests.cpp
-    tests/obj_flag_data_tests.cpp
-    tests/object_skins_tests.cpp
-    tests/object_text_tests.cpp
-    tests/object_utils_tests.cpp
-    tests/test_random_utils.cpp
-    tests/test_random_utils_tests.cpp
-    tests/weapon_master_handler_tests.cpp
-    tests/world_clock_tests.cpp
-    tests/load_scalp_tests.cpp
-    tests/creation_dialogue_tests.cpp
-    tests/profession_points_tests.cpp
-    tests/standard_classes_tests.cpp
-    tests/rotstool_command_tests.cpp
-    tests/rotstool_fixture_spec_tests.cpp
-    tests/rotstool_fixture_maker_tests.cpp
-    tests/rotstool_fixture_lib_writer_tests.cpp
-    tests/rotstool_fixtures_write_tests.cpp
-)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # The socket layer, its own project in net/ so it also builds on its own on any platform. Inside
 # the server it is built with the server's 32-bit settings, like everything it links into.
 add_subdirectory(net)
 target_link_libraries(rots_net PUBLIC rots_codegen)
 
-# The server's code, compiled once for every program built from it.
-add_library(rots_server_objects OBJECT ${ROTS_SERVER_SOURCES})
-target_compile_options(rots_server_objects PRIVATE
-    -w
-    -g
-)
-target_link_libraries(rots_server_objects PUBLIC rots_codegen RotS::net)
+include(cmake/RotsGuards.cmake)
+add_library(rots_legacy_options INTERFACE)
+target_link_libraries(rots_legacy_options INTERFACE rots_codegen)
+if(ROTS_SUPPRESS_TEST_WARNINGS)
+    target_compile_options(rots_legacy_options INTERFACE -g -w)
+else()
+    target_compile_options(rots_legacy_options INTERFACE -g -Wall -Wextra -Werror=unused-result)
+endif()
 
-# The live server is built from these objects and must not contain the integration harness's
-# code, which lives under harness/.
-get_target_property(ROTS_SERVER_OBJECT_SOURCES rots_server_objects SOURCES)
-foreach(server_source IN LISTS ROTS_SERVER_OBJECT_SOURCES)
-    if(server_source MATCHES "(^|/)harness/")
-        message(FATAL_ERROR "rots_server_objects compiles ${server_source}, which is the integration "
-            "harness's code; harness sources belong in HARNESS_SOURCES.")
-    endif()
-endforeach()
+include(cmake/RotsComponent.cmake)
+rots_register_leaf(net)
+add_subdirectory(json)
+rots_register_leaf(json)
+add_subdirectory(boot_options)
+rots_register_leaf(boot_options)
+add_subdirectory(outcome)
+rots_register_leaf(outcome)
+add_subdirectory(diagnostic_log)
+rots_register_leaf(diagnostic_log)
+add_subdirectory(domain_ids)
+rots_register_leaf(domain_ids)
+add_subdirectory(text_formatting)
+rots_register_leaf(text_formatting)
+add_subdirectory(bit_flags)
+rots_register_leaf(bit_flags)
+add_subdirectory(intrusive_lists)
+rots_register_leaf(intrusive_lists)
+add_subdirectory(clocks)
+rots_register_leaf(clocks)
+add_subdirectory(dice)
+rots_register_leaf(dice)
+add_subdirectory(color_palette)
+rots_register_leaf(color_palette)
+include(components/legacy_entities_and_world.cmake)
+include(components/legacy_gameplay_combat_magic.cmake)
+include(components/legacy_gameplay_world_actors.cmake)
+include(components/legacy_olc_authoring.cmake)
+include(components/legacy_session_and_transport.cmake)
+
+get_property(ROTS_SERVER_SOURCES GLOBAL PROPERTY ROTS_ALL_LEGACY_SOURCES)
+get_property(ROTS_TEST_SOURCES GLOBAL PROPERTY ROTS_ALL_TEST_SOURCES)
+get_property(ROTS_SERVER_LIBRARIES GLOBAL PROPERTY ROTS_PROD_OBJECT_TARGETS)
+get_property(ROTS_TEST_LIBRARIES GLOBAL PROPERTY ROTS_TEST_OBJECT_TARGETS)
+get_property(ROTS_COMPONENT_LIBRARIES GLOBAL PROPERTY ROTS_LEAF_TARGETS)
+list(REMOVE_ITEM ROTS_COMPONENT_LIBRARIES rots_net)
+list(APPEND ROTS_SERVER_LIBRARIES RotS::net ${ROTS_COMPONENT_LIBRARIES})
+list(APPEND ROTS_TEST_LIBRARIES RotS::net ${ROTS_COMPONENT_LIBRARIES})
+get_property(declarations GLOBAL PROPERTY ROTS_COMPONENT_DECLARATIONS)
+string(REPLACE ";" "\n" declarations "${declarations}")
+file(WRITE "${PROJECT_BINARY_DIR}/components.txt" "${declarations}\n")
 
 add_executable(ageland main.cpp)
 target_compile_options(ageland PRIVATE
@@ -356,7 +138,7 @@ target_compile_options(ageland PRIVATE
 target_link_options(ageland PRIVATE -g -rdynamic)
 # A bare "crypt" lets the linker find the libcrypt that matches -m32; a find_library() path
 # can resolve to the 64-bit library on a multilib host.
-target_link_libraries(ageland PRIVATE rots_server_objects rots_codegen crypt)
+target_link_libraries(ageland PRIVATE ${ROTS_SERVER_LIBRARIES} rots_codegen crypt)
 set_target_properties(ageland PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${ROTS_BIN_DIR}"
 )
@@ -380,7 +162,7 @@ target_compile_options(rotstool PRIVATE
     -w
     -g
 )
-target_link_libraries(rotstool PRIVATE rots_server_objects rots_codegen crypt)
+target_link_libraries(rotstool PRIVATE ${ROTS_SERVER_LIBRARIES} rots_codegen crypt)
 set_target_properties(rotstool PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${ROTS_BIN_DIR}"
 )
@@ -419,7 +201,7 @@ target_compile_options(ageland_harness PRIVATE
 # -rdynamic exports the server's symbols so backtrace_symbols() can name crash frames.
 target_link_options(ageland_harness PRIVATE -g -rdynamic)
 target_link_libraries(ageland_harness PRIVATE
-    rots_server_objects
+    ${ROTS_SERVER_LIBRARIES}
     rots_codegen
     crypt
     Threads::Threads
@@ -441,7 +223,6 @@ if(BUILD_TESTING)
     include(GoogleTest)
 
     add_executable(ageland_tests
-        ${ROTS_SERVER_SOURCES}
         ${ROTSTOOL_COMMAND_SOURCES}
         ${HARNESS_SOURCES}
         ${ROTS_TEST_SOURCES}
@@ -467,7 +248,7 @@ if(BUILD_TESTING)
     # rots_net has no test-only code, so the tests link the same library the server does; its
     # reads and writes still reach the scripted sockets through the --wrap options below.
     target_link_libraries(ageland_tests PRIVATE
-        RotS::net
+        ${ROTS_TEST_LIBRARIES}
         RotS::net_test_support
         rots_codegen
         GTest::gtest
@@ -478,6 +259,7 @@ if(BUILD_TESTING)
     # and rots_net's socket reads and writes through the scripted sockets in
     # tests/scripted_socket.cpp.
     target_link_options(ageland_tests PRIVATE
+        -Wl,--wrap=listen
         -Wl,--wrap=_Z6numberv
         -Wl,--wrap=_Z6numberii
         -Wl,--wrap=_ZN8rots_net11read_socketEiPvj
@@ -493,20 +275,18 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY "${ROTS_REPO_ROOT}"
     )
 
-    # The live server must not contain the integration harness's code, so ageland's symbol table
-    # may name nothing in namespace harness. Listing it needs nm, which a toolchain without
-    # binutils lacks.
-    if(CMAKE_NM)
-        add_test(NAME ageland_has_no_harness_symbols
-            COMMAND "${CMAKE_COMMAND}"
-                "-DNM=${CMAKE_NM}"
-                "-DBINARY=$<TARGET_FILE:ageland>"
-                -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_no_harness_symbols.cmake"
-        )
-    else()
-        message(STATUS "No nm program found: skipping the check that ageland holds no harness:: symbols.")
-    endif()
+    # The root test target only requests ageland and ageland_tests.
+    get_property(header_targets GLOBAL PROPERTY ROTS_HEADER_TARGETS)
+    add_dependencies(ageland_tests ageland_harness rotstool ${header_targets})
+    rots_check_symbols(ageland "run_the_game(" "harness::,rotstool::")
+    rots_check_symbols(ageland_harness "run_the_game(,harness::" "rotstool::")
+    rots_check_symbols(rotstool "rotstool::" "harness::")
 endif()
+
+rots_guard_binary(ageland "harness|tools/rotstool")
+rots_guard_binary(ageland_harness "tools/rotstool")
+rots_guard_binary(rotstool "harness")
+rots_make_manifest()
 
 set(ROTS_RUNTIME_DIRS
     "${ROTS_BIN_DIR}"
@@ -535,7 +315,7 @@ if(CLANG_FORMAT_EXECUTABLE)
     file(GLOB ROTS_FORMAT_FILES CONFIGURE_DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/*.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/*.h"
-        "${CMAKE_CURRENT_SOURCE_DIR}/intrusive/*.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/*/include/rots/*/*.h"
     )
     add_custom_target(format
         COMMAND "${CLANG_FORMAT_EXECUTABLE}" -i -style=WebKit ${ROTS_FORMAT_FILES}

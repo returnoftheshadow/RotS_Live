@@ -1,14 +1,15 @@
+#include "rots/text_formatting/argument_split.h"
 #include "banker.h"
 
 #include "../account_management_identity.h"
 #include "../account_management_storage.h"
-#include "../ascii.h"
+#include "rots/text_formatting/ascii.h"
 #include "../comm.h"
 #include "../db.h"
 #include "../game_boot_options.h"
 #include "../handler.h"
 #include "../interpre.h"
-#include "../json_utils.h"
+#include "rots/json/json_utils.h"
 #include "../roster_cache.h"
 #include "../structs.h"
 #include "../utils.h"
@@ -34,7 +35,6 @@ extern struct index_data* obj_index;
 extern struct time_info_data time_info;
 extern int generic_scalp;
 
-int get_number(char** name);
 
 int Crash_is_unrentable(const struct obj_data* obj);
 struct obj_data* Crash_obj2char(const struct char_data* ch, const struct obj_file_elem* object, const struct obj_file_extra& extra, const struct char_data* owner);
@@ -218,7 +218,7 @@ std::string serialize_bank_vault(const bank_vault& vault)
 
 bool deserialize_bank_vault(const std::string& json, bank_vault* vault, std::string* error)
 {
-    using json_utils::JsonReader;
+    using rots::json::JsonReader;
     bank_vault parsed;
     int version = 0;
     bool saw_version = false, saw_coins = false, saw_slots = false;
@@ -700,7 +700,7 @@ bool banker_admits(struct char_data* host, struct char_data* ch, const banker_co
 
 long long slot_fee(const banker_config& config, const bank_slot& slot, const struct char_data* host, const struct char_data* ch)
 {
-    int days = bank_days_stored(slot.deposited, bank_now(), boot_option(BOOT_DAILY_REBOOT_HOUR_UTC));
+    int days = bank_days_stored(slot.deposited, bank_now(), game_boot_options.running(rots::boot_options::OptionId::DailyRebootHourUtc));
     /* Only what a withdrawal hands back is charged for: a stored object whose
      * prototype a builder has deleted since is dropped (bank_rebuild_records). */
     int items = 0;
@@ -728,8 +728,8 @@ void banker_balance(const struct char_data* host, const struct char_data* ch, co
     else
         send_to_char((greeting + "\n\r").c_str(), ch);
     std::string coins = money_message(customer.vault->coins, 0);
-    send_to_char(format_bank_balance(coins, boot_option(BOOT_BANK_COIN_LIMIT_GOLD), (int)customer.vault->slots.size(),
-                     boot_option(BOOT_BANK_SLOTS), rows, config.fee > 0)
+    send_to_char(format_bank_balance(coins, game_boot_options.running(rots::boot_options::OptionId::BankCoinLimitGold), (int)customer.vault->slots.size(),
+                     game_boot_options.running(rots::boot_options::OptionId::BankSlots), rows, config.fee > 0)
                      .c_str(),
         ch);
 }
@@ -832,7 +832,7 @@ void bank_deposit_coins(struct char_data* host, struct char_data* ch, const bank
         vendor_tell(host, ch, "You don't have that much.");
         return;
     }
-    long long room = (long long)boot_option(BOOT_BANK_COIN_LIMIT_GOLD) * COPP_IN_GOLD - customer.vault->coins;
+    long long room = (long long)game_boot_options.running(rots::boot_options::OptionId::BankCoinLimitGold) * COPP_IN_GOLD - customer.vault->coins;
     if (room <= 0) {
         vendor_tell(host, ch, "Your vault can hold no more coins.");
         return;
@@ -894,7 +894,7 @@ void bank_deposit(struct char_data* host, struct char_data* ch, char* arg, const
         vendor_tell(host, ch, "I can't keep that for you.");
         return;
     }
-    if ((int)customer.vault->slots.size() >= boot_option(BOOT_BANK_SLOTS)) {
+    if ((int)customer.vault->slots.size() >= game_boot_options.running(rots::boot_options::OptionId::BankSlots)) {
         vendor_tell(host, ch, "Your vault is full.");
         return;
     }
@@ -1279,13 +1279,13 @@ std::string format_vault_view(const bank_account_ref&, const std::string&, int s
     char line[160];
     std::string coins = money_message(vault.coins, 0);
     snprintf(line, sizeof(line), "%s vault: %s, %d of %d slots\n\r", side_title(side), coins.c_str(),
-        (int)vault.slots.size(), boot_option(BOOT_BANK_SLOTS));
+        (int)vault.slots.size(), game_boot_options.running(rots::boot_options::OptionId::BankSlots));
     std::string out = line;
     if (vault.slots.empty())
         return out + "  (empty)\n\r";
     for (size_t i = 0; i < vault.slots.size(); ++i) {
         const bank_slot& slot = vault.slots[i];
-        int days = bank_days_stored(slot.deposited, bank_now(), boot_option(BOOT_DAILY_REBOOT_HOUR_UTC));
+        int days = bank_days_stored(slot.deposited, bank_now(), game_boot_options.running(rots::boot_options::OptionId::DailyRebootHourUtc));
         snprintf(line, sizeof(line), "%2d  %-40.40s stored %d day%s\n\r", (int)(i + 1), stored_name(slot.objects[0]).c_str(),
             days, days == 1 ? "" : "s");
         out += line;
@@ -1359,7 +1359,7 @@ std::string vault_side_text(const bank_account_ref& account, const std::string& 
         return format_vault_view(account, character, side, *vault);
     char line[160];
     snprintf(line, sizeof(line), "%s vault: %s, %d of %d slots\n\r", side_title(side),
-        money_message(vault->coins, 0), (int)vault->slots.size(), boot_option(BOOT_BANK_SLOTS));
+        money_message(vault->coins, 0), (int)vault->slots.size(), game_boot_options.running(rots::boot_options::OptionId::BankSlots));
     return line;
 }
 
@@ -1509,7 +1509,7 @@ void vault_change(struct char_data* ch, bool take, const char* text)
                 send_to_char("You don't have that much.\n\r", ch);
                 return;
             }
-            if (vault->coins + copper > (long long)boot_option(BOOT_BANK_COIN_LIMIT_GOLD) * COPP_IN_GOLD) {
+            if (vault->coins + copper > (long long)game_boot_options.running(rots::boot_options::OptionId::BankCoinLimitGold) * COPP_IN_GOLD) {
                 send_to_char("That would pass the vault's coin limit.\n\r", ch);
                 return;
             }
@@ -1600,7 +1600,7 @@ void vault_change(struct char_data* ch, bool take, const char* text)
         send_to_char("The bank can't hold that.\n\r", ch);
         return;
     }
-    if ((int)vault->slots.size() >= boot_option(BOOT_BANK_SLOTS)) {
+    if ((int)vault->slots.size() >= game_boot_options.running(rots::boot_options::OptionId::BankSlots)) {
         send_to_char("That vault is full.\n\r", ch);
         return;
     }

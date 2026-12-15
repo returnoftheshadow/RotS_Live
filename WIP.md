@@ -1,5 +1,12 @@
 # Work In Progress
 
+## Layer 0 review (TASK-535, 2026-12-15)
+
+Review of #652 identified missing workflow triggers and overly strict dependency identity checks.
+Settings, random stream and legacy listener behavior are pinned. All 3,424 server tests,
+1,551 harness unit tests and 17 build checks passed locally. Verify the hosted checks on the
+replacement draft and review the listener startup change separately.
+
 ## Current Feature Planning Task - MSDP Unit Test Coverage
 - Active implementation slice complete: `GROUP` MSDP reporting now emits all group members with health/mana/movement percentages.
 - User requirement:

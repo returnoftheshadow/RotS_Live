@@ -2,6 +2,7 @@
 #define FIXTURE_SPEC_H
 
 #include "profession_points.h"
+#include "rots/domain_ids/domain_ids.h"
 
 #include <optional>
 #include <string>
@@ -52,7 +53,7 @@ struct FixtureSpec {
         // The level to reach, 1 to LEVEL_IMPL.
         int level = 0;
         // Virtual number of the room the character enters the game in.
-        int load_room = 0;
+        rots::domain_ids::RoomVnum load_room { 0 };
         // Practice sessions per skill, as (skill index, practices) pairs in spec order.
         std::vector<std::pair<int, int>> skill_practices;
         // Current hit points after levelling, 1 to 32767, when the spec sets it; make_fixture_character

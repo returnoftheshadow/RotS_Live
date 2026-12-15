@@ -24,7 +24,7 @@
 #include "account_management.h"
 #include "account_ppc.h"
 #include "act_move.h"
-#include "ascii.h"
+#include "rots/text_formatting/ascii.h"
 #include "char_utils.h"
 #include "color.h"
 #include "comm.h"

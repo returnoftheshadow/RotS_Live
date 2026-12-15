@@ -2,6 +2,7 @@
 
 #ifndef COLOR_H
 #define COLOR_H
+#include "rots/color_palette/color_palette.h"
 
 // Number of configurable color slots (COLOR_NARR through COLOR_MOB).
 inline constexpr int MAX_COLOR_FIELDS = 16;
@@ -25,55 +26,6 @@ inline constexpr int COLOR_CHAR = 8;
 #define COLOR_MOB 15
 
 // ANSI-16 color indices into color_color[] and color_sequence[].
-// CNRM (0) is terminal default/reset; 1..7 are standard colors; 8..14 are bold/bright variants.
-inline constexpr int CNRM = 0;
-inline constexpr int CRED = 1;
-inline constexpr int CGRN = 2;
-inline constexpr int CYEL = 3;
-inline constexpr int CBLU = 4;
-inline constexpr int CMAG = 5;
-inline constexpr int CCYN = 6;
-inline constexpr int CWHT = 7;
-inline constexpr int CBRED = 8;
-inline constexpr int CBGRN = 9;
-inline constexpr int CBYEL = 10;
-inline constexpr int CBBLU = 11;
-#define CBMAG 12
-#define CBCYN 13
-#define CBWHT 14
-
-// How a foreground or background color value is stored and rendered.
-enum color_value_mode {
-    // Inherit terminal default (or legacy foreground color if set).
-    COLOR_VALUE_DEFAULT = 0,
-    // Render using the 16-color palette index stored in color_value_data::ansi.
-    COLOR_VALUE_ANSI16 = 1,
-    // Render using the 24-bit RGB triplet stored in color_value_data::red/green/blue.
-    COLOR_VALUE_TRUECOLOR = 2,
-};
-
-// One foreground or background color value for a color slot.
-struct color_value_data {
-    // Active representation; holds a color_value_mode enumerator.
-    unsigned char mode = COLOR_VALUE_DEFAULT;
-    // ANSI-16 index (CNRM..CBWHT); also stores the nearest ANSI-16 fallback in truecolor mode.
-    unsigned char ansi = CNRM;
-    // 8-bit red channel (0..255), used when mode is COLOR_VALUE_TRUECOLOR.
-    unsigned char red = 0;
-    // 8-bit green channel (0..255), used when mode is COLOR_VALUE_TRUECOLOR.
-    unsigned char green = 0;
-    // 8-bit blue channel (0..255), used when mode is COLOR_VALUE_TRUECOLOR.
-    unsigned char blue = 0;
-};
-
-// Foreground and background color settings for one configurable color slot.
-struct color_slot_data {
-    // Foreground color applied to text rendered in this slot.
-    color_value_data foreground;
-    // Background color applied to text rendered in this slot.
-    color_value_data background;
-};
-
 // Evaluates to 1 if `ch` has PRF_COLOR enabled, or 0 otherwise.
 #define clr(ch) (PRF_FLAGGED((ch), PRF_COLOR) ? 1 : 0)
 
@@ -110,7 +62,7 @@ void clear_color_background(const struct char_data*, int);
 // Resets slot `col`'s foreground to default (no-op if `ch` lacks color data or `col` is invalid).
 void clear_color_foreground(const struct char_data*, int);
 // Returns the ANSI-16 index (CNRM..CBWHT) closest to the given RGB color.
-int nearest_ansi_color(int red, int green, int blue);
+using rots::color_palette::nearest_ansi_color;
 // Enables color on `ch` and resets all configurable foreground slots to RotS defaults.
 void set_colors_default(struct char_data*);
 // Returns COLOR_MOB for NPCs and COLOR_CHAR for player characters (or null target).

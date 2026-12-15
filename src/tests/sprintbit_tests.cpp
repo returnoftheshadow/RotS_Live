@@ -60,3 +60,16 @@ TEST(Sprintbit, WearMessagesStopAtTheEndOfTheList)
 }
 
 } // namespace
+
+TEST(Sprintbit, DistinguishesEmptyFlagsAndRepeatsUnknownNamesAfterTheSentinel)
+{
+    char sentinel[] = "\n";
+    char* names[] = { sentinel };
+    char output[128];
+    sprintbit(0, names, output, 0);
+    EXPECT_STREQ("<NONE>", output);
+    sprintbit(0, names, output, 2);
+    EXPECT_STREQ("has no additional attributes. ", output);
+    sprintbit(5, names, output, 2);
+    EXPECT_STREQ(" UNDEFINE and UNDEFINE.", output);
+}

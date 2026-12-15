@@ -1,4 +1,4 @@
-#include "../json_utils.h"
+#include "rots/json/json_utils.h"
 
 #include "../character_json.h"
 #include "../color.h"
@@ -81,11 +81,11 @@ TEST(JsonPerf, JsonReaderV2MatchesBaselineParse)
 
     ParsedDocument v1;
     std::string v1_error;
-    ASSERT_TRUE(parse_document<json_utils::JsonReader>(json, &v1, &v1_error)) << v1_error;
+    ASSERT_TRUE(parse_document<rots::json::JsonReader>(json, &v1, &v1_error)) << v1_error;
 
     ParsedDocument v2;
     std::string v2_error;
-    ASSERT_TRUE(parse_document<json_utils::JsonReaderV2>(json, &v2, &v2_error)) << v2_error;
+    ASSERT_TRUE(parse_document<rots::json::JsonReaderV2>(json, &v2, &v2_error)) << v2_error;
 
     EXPECT_EQ(v1.name, v2.name);
     EXPECT_EQ(v1.level, v2.level);
@@ -120,8 +120,8 @@ TEST(JsonPerf, AppendEscapedMatchesEscapeJsonString)
     };
     for (const std::string& input : inputs) {
         std::string appended = "PREFIX:";
-        json_utils::append_escaped_json_string(appended, input);
-        EXPECT_EQ(std::string("PREFIX:") + json_utils::escape_json_string(input), appended);
+        rots::json::append_escaped_json_string(appended, input);
+        EXPECT_EQ(std::string("PREFIX:") + rots::json::escape_json_string(input), appended);
     }
 }
 

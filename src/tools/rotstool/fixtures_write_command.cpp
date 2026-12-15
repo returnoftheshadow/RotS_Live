@@ -1,3 +1,5 @@
+#include "startup_seed.h"
+#include "rots/clocks/clock.h"
 #include "fixtures_write_command.h"
 
 #include "comm.h"
@@ -185,7 +187,7 @@ int run_fixtures_write(const std::vector<std::string>& arguments, std::ostream& 
         return EXIT_CODE_FAILURE;
     }
 
-    seed_random_numbers(options.seed, draw_clock_seed);
+    seed_and_log_random_numbers(options.seed, rots::clocks::draw_clock_seed);
     const long now = current_time_in_seconds();
     std::vector<WrittenFixtureCharacter> written;
     if (!write_fixtures_to_lib(spec, options.lib, now, written, error_message)) {

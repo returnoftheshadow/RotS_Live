@@ -684,7 +684,7 @@ def revert_command(env: Env) -> str:
         f"find backup/lib-text -mindepth 1 -maxdepth 1 -exec cp -p -t {text_dir} {{}} +",
         "find backup -mindepth 1 -maxdepth 1 ! -name lib-text -exec cp -rp -t . {} +",
         # Force make to relink even when ../bin/ageland is newer than the restored objects.
-        "find . -maxdepth 1 -name '*.o' -exec touch {} +",
+        "find . \\( -path ./backup -o -path ./backup.new \\) -prune -o -type f -name '*.o' -exec touch {} +",
         "make all -j2",
         f"rm -f {marker}",
     ])

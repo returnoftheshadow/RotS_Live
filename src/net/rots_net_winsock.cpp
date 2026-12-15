@@ -1,7 +1,7 @@
 // The rots_net functions for Windows, which make their sockets' calls through Winsock and report
 // errors through WSAGetLastError().
 
-#include "rots_net.h"
+#include "rots/net/rots_net.h"
 
 #if !defined(PREDEF_PLATFORM_WINDOWS)
 #error "rots_net_winsock.cpp is built only for Windows; see src/CMakeLists.txt"

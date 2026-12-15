@@ -13,7 +13,7 @@
 #ifndef ROOM_LISTS_H
 #define ROOM_LISTS_H
 
-#include "intrusive/each.h"
+#include "rots/intrusive_lists/each.h"
 #include "structs.h"
 
 // The characters in a room, linked through next_in_room.

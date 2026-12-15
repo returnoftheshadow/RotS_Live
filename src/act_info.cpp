@@ -17,7 +17,7 @@
 #include <time.h>
 
 #include "act_move.h"
-#include "ascii.h"
+#include "rots/text_formatting/ascii.h"
 #include "boards.h"
 #include "color.h"
 #include "comm.h"
@@ -26,6 +26,7 @@
 #include "game_time_text.h"
 #include "handler.h"
 #include "interpre.h"
+#include "rots/text_formatting/argument_split.h"
 #include "limits.h"
 #include "msdp_mode.h"
 #include "pkill.h"
@@ -291,35 +292,6 @@ private:
     std::vector<inventory_data> m_seen_items;
 };
 } // namespace
-
-// Copies the first two space-delimited words of argument (lowercased) into first_arg/second_arg.
-void argument_split_2(const char* argument, char* first_arg, char* second_arg)
-{
-    int look_at, found, begin;
-    found = begin = 0;
-
-    /* Find first non blank */
-    for (; *(argument + begin) == ' '; begin++)
-        ;
-
-    /* Find length of first word */
-    for (look_at = 0; *(argument + begin + look_at) > ' '; look_at++)
-        /* Make all letters lower case, AND copy them to first_arg */
-        *(first_arg + look_at) = LOWER(*(argument + begin + look_at));
-    *(first_arg + look_at) = '\0';
-    begin += look_at;
-
-    /* Find first non blank */
-    for (; *(argument + begin) == ' '; begin++)
-        ;
-
-    /* Find length of second word */
-    for (look_at = 0; *(argument + begin + look_at) > ' '; look_at++)
-        /* Make all letters lower case, AND copy them to second_arg */
-        *(second_arg + look_at) = LOWER(*(argument + begin + look_at));
-    *(second_arg + look_at) = '\0';
-    begin += look_at;
-}
 
 // Searches an extra_descr_data list for word via isname(), returning its description or nullptr.
 char* find_ex_description(const char* word, struct extra_descr_data* list)

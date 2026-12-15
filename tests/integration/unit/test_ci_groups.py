@@ -203,6 +203,13 @@ IMPORT_GROUPS = ["boot", "poison", "shaping", "shaping_commands", "shaping_zone_
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
+@pytest.mark.parametrize("workflow", ["integration", "asan"])
+def test_architecture_pull_requests_can_run_both_checks(workflow: str) -> None:
+    source = (REPO_ROOT / ".github/workflows" / f"{workflow}.yml").read_text(encoding="utf-8")
+    trigger = source.split("\n  pull_request:\n", 1)[1].split("\n    types:", 1)[0]
+    assert "      - release-frodo-architecture" in trigger.splitlines()
+
+
 def select_with_importers(changed: tuple[str, ...], sources: dict[str, str]) -> ci_groups.Selection:
     """Return select_groups for a pull request over IMPORT_GROUPS.
 
@@ -392,7 +399,7 @@ def test_a_harness_change_runs_every_group(path: str) -> None:
         "lib/world/wld/11.wld",
         # A game header runs every group only locally (changed_groups); in CI it selects boot.
         "src/structs.h",
-        # Only src/CMakeLists.txt, lib/text/ and the tracked lib/misc names match, not their
+        # Only known CMake files, lib/text/ and the tracked lib/misc names match, not their
         # look-alikes.
         "src/tools/CMakeLists.txt",
         "lib/text",
@@ -404,11 +411,19 @@ def test_other_changes_do_not_run_every_group(path: str) -> None:
     assert select(changed=(path,)).groups == ["boot"]
 
 
-def test_a_changed_build_file_runs_every_group() -> None:
-    selection = select(changed=("src/spells.cpp", "src/CMakeLists.txt"))
+@pytest.mark.parametrize("path", [
+    "src/CMakeLists.txt",
+    "src/net/CMakeLists.txt",
+    "src/json/CMakeLists.txt",
+    "src/components/legacy_entities_and_world.cmake",
+    "src/cmake/RotsLeaf.cmake",
+    "src/json/component.mk",
+])
+def test_a_changed_build_file_runs_every_group(path: str) -> None:
+    selection = select(changed=("src/spells.cpp", path))
     assert selection.groups is None
     assert selection.reasons == [
-        "every group: src/CMakeLists.txt changed, and its compile settings reach every program"
+        f"every group: {path} changed, and its compile settings reach every program"
     ]
 
 

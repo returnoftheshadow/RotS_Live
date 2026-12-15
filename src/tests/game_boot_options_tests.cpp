@@ -1,183 +1,23 @@
 #include "../game_boot_options.h"
+#include "rots/diagnostic_log/diagnostic_logger.h"
 
 #include <gtest/gtest.h>
 
 #include <cstdio>
-#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <random>
 #include <string>
 #include <system_error>
-#include <unistd.h>
+#include <vector>
 
-namespace {
-std::string temp_file()
-{
-    char path[] = "/tmp/bootopts_XXXXXX";
-    int fd = mkstemp(path);
-    EXPECT_GE(fd, 0);
-    close(fd);
-    std::remove(path); /* tests start with the file missing */
-    return path;
-}
+#include "../structs.h"
+#include "temporary_working_directory.h"
+#include "test_cleanup.h"
 
-/* The running values are one table for the whole test program: each test
- * leaves the defaults behind, whatever it loaded or set and in any order. */
-class BootOptions : public ::testing::Test {
-protected:
-    void TearDown() override { boot_options_load(temp_file().c_str()); /* a missing file: all defaults */ }
-};
-} // namespace
+using rots::boot_options::parse;
 
-TEST_F(BootOptions, DefaultsWhenTextIsEmpty)
-{
-    std::vector<std::string> warnings;
-    boot_options_values v = boot_options_parse("", &warnings);
-    EXPECT_EQ(v.v[BOOT_BANK_SLOTS], 10);
-    EXPECT_EQ(v.v[BOOT_BANK_COIN_LIMIT_GOLD], 1000);
-    EXPECT_EQ(v.v[BOOT_DAILY_REBOOT_HOUR_UTC], 10);
-    EXPECT_TRUE(warnings.empty());
-}
-
-TEST_F(BootOptions, MissingKeyKeepsItsDefault)
-{
-    std::vector<std::string> warnings;
-    boot_options_values v = boot_options_parse("{\"bank_slots\": 20}", &warnings);
-    EXPECT_EQ(v.v[BOOT_BANK_SLOTS], 20);
-    EXPECT_EQ(v.v[BOOT_BANK_COIN_LIMIT_GOLD], 1000);
-    EXPECT_TRUE(warnings.empty());
-}
-
-TEST_F(BootOptions, OutOfRangeValueUsesDefaultAndWarns)
-{
-    std::vector<std::string> warnings;
-    boot_options_values v = boot_options_parse(
-        "{\"bank_slots\": 0, \"daily_reboot_hour_utc\": 24, \"bank_coin_limit_gold\": 500}", &warnings);
-    EXPECT_EQ(v.v[BOOT_BANK_SLOTS], 10);
-    EXPECT_EQ(v.v[BOOT_DAILY_REBOOT_HOUR_UTC], 10);
-    EXPECT_EQ(v.v[BOOT_BANK_COIN_LIMIT_GOLD], 500);
-    ASSERT_EQ(warnings.size(), 2u);
-    EXPECT_EQ(warnings[0], "BOOT OPTIONS: bank_slots: 0 out of range 1-100 - default 10 used");
-}
-
-TEST_F(BootOptions, UnknownKeyWarnsAndIsSkipped)
-{
-    std::vector<std::string> warnings;
-    boot_options_values v = boot_options_parse("{\"bogus\": 3, \"bank_slots\": 12}", &warnings);
-    EXPECT_EQ(v.v[BOOT_BANK_SLOTS], 12);
-    ASSERT_EQ(warnings.size(), 1u);
-    EXPECT_EQ(warnings[0], "BOOT OPTIONS: bogus: unknown setting - ignored");
-}
-
-TEST_F(BootOptions, BrokenFileUsesAllDefaultsAndWarnsOnce)
-{
-    const char* broken[] = { "{", "not json", "{\"bank_slots\": \"ten\"}", "[1,2]" };
-    for (const char* text : broken) {
-        std::vector<std::string> warnings;
-        boot_options_values v = boot_options_parse(text, &warnings);
-        EXPECT_EQ(v.v[BOOT_BANK_SLOTS], 10) << text;
-        EXPECT_EQ(v.v[BOOT_BANK_COIN_LIMIT_GOLD], 1000) << text;
-        ASSERT_EQ(warnings.size(), 1u) << text;
-        EXPECT_EQ(warnings[0].compare(0, 37, "BOOT OPTIONS: file unreadable - defau"), 0) << warnings[0];
-    }
-}
-
-TEST_F(BootOptions, SerializeRoundTrips)
-{
-    boot_options_values v = boot_options_defaults();
-    v.v[BOOT_BANK_SLOTS] = 25;
-    std::vector<std::string> warnings;
-    boot_options_values back = boot_options_parse(boot_options_serialize(v), &warnings);
-    EXPECT_TRUE(warnings.empty());
-    EXPECT_EQ(back.v[BOOT_BANK_SLOTS], 25);
-}
-
-TEST_F(BootOptions, IndexByName)
-{
-    EXPECT_EQ(boot_option_index("bank_slots"), BOOT_BANK_SLOTS);
-    EXPECT_EQ(boot_option_index("BANK_SLOTS"), -1);
-    EXPECT_EQ(boot_option_index(""), -1);
-}
-
-TEST_F(BootOptions, MissingFileLoadsDefaults)
-{
-    std::string path = temp_file();
-    boot_options_load(path.c_str());
-    EXPECT_EQ(boot_option(BOOT_BANK_SLOTS), 10);
-    EXPECT_EQ(boot_option_pending(BOOT_BANK_SLOTS), 10);
-}
-
-TEST_F(BootOptions, SetWritesTheFileButNotTheRunningValue)
-{
-    std::string path = temp_file();
-    boot_options_load(path.c_str());
-    std::string error;
-    ASSERT_TRUE(boot_option_set(BOOT_BANK_SLOTS, 30, &error, path.c_str())) << error;
-    EXPECT_EQ(boot_option(BOOT_BANK_SLOTS), 10);
-    EXPECT_EQ(boot_option_pending(BOOT_BANK_SLOTS), 30);
-    boot_options_load(path.c_str()); /* "reboot" */
-    EXPECT_EQ(boot_option(BOOT_BANK_SLOTS), 30);
-    std::remove(path.c_str());
-}
-
-TEST_F(BootOptions, SetRefusesOutOfRangeAndLeavesTheFileAlone)
-{
-    std::string path = temp_file();
-    boot_options_load(path.c_str());
-    std::string error;
-    EXPECT_FALSE(boot_option_set(BOOT_BANK_SLOTS, 101, &error, path.c_str()));
-    EXPECT_EQ(error, "bank_slots must be 1-100.");
-    EXPECT_EQ(boot_option_pending(BOOT_BANK_SLOTS), 10);
-    EXPECT_FALSE(std::ifstream(path).good());
-}
-
-TEST_F(BootOptions, SetIsRefusedWhileTheFileOnDiskWasUnreadableAtBoot)
-{
-    std::string path = temp_file();
-    {
-        std::ofstream out(path);
-        out << "{ \"bank_slots\": 20, \"daily_reboot_hour_utc\": \"5\" }";
-    }
-    boot_options_load(path.c_str());
-    EXPECT_TRUE(boot_options_file_unreadable());
-    EXPECT_EQ(boot_option(BOOT_BANK_SLOTS), 10) << "boot behaviour unchanged: all defaults";
-    std::string error;
-    EXPECT_FALSE(boot_option_set(BOOT_BANK_COIN_LIMIT_GOLD, 2000, &error, path.c_str()));
-    EXPECT_EQ(error, "The settings file was unreadable at boot. Fix or remove it first.");
-    std::ifstream in(path);
-    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    EXPECT_NE(text.find("\"bank_slots\": 20"), std::string::npos) << "the hand-edited file is left alone";
-    std::remove(path.c_str());
-
-    boot_options_load(path.c_str()); /* missing file: fine again */
-    EXPECT_FALSE(boot_options_file_unreadable());
-    EXPECT_TRUE(boot_option_set(BOOT_BANK_COIN_LIMIT_GOLD, 2000, &error, path.c_str())) << error;
-    std::remove(path.c_str());
-    boot_options_load(path.c_str());
-}
-
-/* The reboot hour used to be written into limits.cpp as 10. */
-TEST(DailyReboot, NoticesAndTheRebootFollowTheSetHourInUtc)
-{
-    const time_t day = 1790812800; /* 2026-10-01 00:00:00 UTC */
-    auto at = [day](int hour, int minute) { return day + hour * 3600 + minute * 60 + 7; };
-    EXPECT_EQ(daily_reboot_minutes_left(at(9, 30), 10), 30);
-    EXPECT_EQ(daily_reboot_minutes_left(at(9, 55), 10), 5);
-    EXPECT_EQ(daily_reboot_minutes_left(at(9, 56), 10), 4);
-    EXPECT_EQ(daily_reboot_minutes_left(at(9, 59), 10), 1);
-    EXPECT_EQ(daily_reboot_minutes_left(at(10, 0), 10), 0);
-    EXPECT_EQ(daily_reboot_minutes_left(at(10, 1), 10), 0);
-    EXPECT_EQ(daily_reboot_minutes_left(at(10, 2), 10), -1);
-    EXPECT_EQ(daily_reboot_minutes_left(at(9, 31), 10), -1);
-    EXPECT_EQ(daily_reboot_minutes_left(at(8, 30), 10), -1);
-    EXPECT_EQ(daily_reboot_minutes_left(at(22, 0), 10), -1) << "not twice a day";
-
-    EXPECT_EQ(daily_reboot_minutes_left(at(23, 30), 0), 30) << "an hour of 0 warns the evening before";
-    EXPECT_EQ(daily_reboot_minutes_left(at(0, 0), 0), 0);
-    EXPECT_EQ(daily_reboot_minutes_left(at(14, 59), 15), 1);
-    EXPECT_EQ(daily_reboot_minutes_left(at(15, 1), 15), 0);
-}
+void clear_char(struct char_data* character, int mode);
 
 namespace {
 
@@ -224,7 +64,7 @@ public:
     std::filesystem::path file_path(const std::string& filename) const { return m_folder / filename; }
 
 private:
-    std::filesystem::path m_folder;
+    std::filesystem::path m_folder; // Private location for one test and its temporary files.
 };
 
 // Portable fixture that resets global boot-option state after each test without POSIX helpers.
@@ -236,18 +76,77 @@ protected:
     {
         if (!m_temp_dir.empty()) {
             const std::string missing_path = m_temp_dir.file_path("missing.json").string();
-            boot_options_load(missing_path.c_str());
+            game_boot_options.load(missing_path.c_str());
         }
     }
 
-    ScopedBootOptionsTempDir m_temp_dir;
+    ScopedBootOptionsTempDir m_temp_dir; // Removed after resetting the host state.
 };
 
 } // namespace
 
+using BootOptions = BootOptionsPortableTest;
+
+TEST_F(BootOptions, MissingFileLoadsDefaults)
+{
+    const auto path = m_temp_dir.file_path("options.json").string();
+    game_boot_options.load(path.c_str());
+    EXPECT_EQ(game_boot_options.running(rots::boot_options::OptionId::BankSlots), 10);
+    EXPECT_EQ(game_boot_options.pending(rots::boot_options::OptionId::BankSlots), 10);
+}
+
+TEST_F(BootOptions, SetWritesTheFileButNotTheRunningValue)
+{
+    const auto path = m_temp_dir.file_path("options.json").string();
+    game_boot_options.load(path.c_str());
+    std::string error;
+    ASSERT_TRUE(game_boot_options.set_pending(rots::boot_options::OptionId::BankSlots, 30, &error, path.c_str())) << error;
+    EXPECT_EQ(game_boot_options.running(rots::boot_options::OptionId::BankSlots), 10);
+    EXPECT_EQ(game_boot_options.pending(rots::boot_options::OptionId::BankSlots), 30);
+    game_boot_options.load(path.c_str()); /* "reboot" */
+    EXPECT_EQ(game_boot_options.running(rots::boot_options::OptionId::BankSlots), 30);
+    std::remove(path.c_str());
+}
+
+TEST_F(BootOptions, SetRefusesOutOfRangeAndLeavesTheFileAlone)
+{
+    const auto path = m_temp_dir.file_path("options.json").string();
+    game_boot_options.load(path.c_str());
+    std::string error;
+    EXPECT_FALSE(game_boot_options.set_pending(rots::boot_options::OptionId::BankSlots, 101, &error, path.c_str()));
+    EXPECT_EQ(error, "bank_slots must be 1-100.");
+    EXPECT_EQ(game_boot_options.pending(rots::boot_options::OptionId::BankSlots), 10);
+    EXPECT_FALSE(std::ifstream(path).good());
+}
+
+TEST_F(BootOptions, SetIsRefusedWhileTheFileOnDiskWasUnreadableAtBoot)
+{
+    const auto path = m_temp_dir.file_path("options.json").string();
+    {
+        std::ofstream out(path);
+        out << "{ \"bank_slots\": 20, \"daily_reboot_hour_utc\": \"5\" }";
+    }
+    game_boot_options.load(path.c_str());
+    EXPECT_TRUE(game_boot_options.file_unreadable());
+    EXPECT_EQ(game_boot_options.running(rots::boot_options::OptionId::BankSlots), 10) << "boot behaviour unchanged: all defaults";
+    std::string error;
+    EXPECT_FALSE(game_boot_options.set_pending(rots::boot_options::OptionId::BankCoinLimitGold, 2000, &error, path.c_str()));
+    EXPECT_EQ(error, "The settings file was unreadable at boot. Fix or remove it first.");
+    std::ifstream in(path);
+    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    EXPECT_NE(text.find("\"bank_slots\": 20"), std::string::npos) << "the hand-edited file is left alone";
+    std::remove(path.c_str());
+
+    game_boot_options.load(path.c_str()); /* missing file: fine again */
+    EXPECT_FALSE(game_boot_options.file_unreadable());
+    EXPECT_TRUE(game_boot_options.set_pending(rots::boot_options::OptionId::BankCoinLimitGold, 2000, &error, path.c_str())) << error;
+    std::remove(path.c_str());
+    game_boot_options.load(path.c_str());
+}
+
 // Legacy negative pin: prior to width-independent int64_t parsing, 32-bit (-m32) builds
 // overflowed JsonReader::parse_long() on 2147483648 and -2147483649, aborting the whole parse
-// with the unreadable warning, dropping sibling keys, and blocking boot_option_set(). That
+// with the unreadable warning, dropping sibling keys, and blocking game_boot_options.set_pending(). That
 // 32-bit-only failure no longer occurs.
 TEST_F(BootOptionsPortableTest, Int32OverflowIsNoLongerUnreadableOn32Bit)
 {
@@ -257,10 +156,11 @@ TEST_F(BootOptionsPortableTest, Int32OverflowIsNoLongerUnreadableOn32Bit)
     };
 
     for (size_t i = 0; i < 2; ++i) {
-        std::vector<std::string> warnings;
-        const boot_options_values parsed = boot_options_parse(inputs[i], &warnings);
-        EXPECT_EQ(parsed.v[BOOT_BANK_SLOTS], 10) << inputs[i];
-        EXPECT_EQ(parsed.v[BOOT_DAILY_REBOOT_HOUR_UTC], 7)
+        const auto decoded = parse(inputs[i]);
+        const auto& parsed = decoded.values;
+        const auto& warnings = decoded.warnings;
+        EXPECT_EQ(parsed[rots::boot_options::OptionId::BankSlots], 10) << inputs[i];
+        EXPECT_EQ(parsed[rots::boot_options::OptionId::DailyRebootHourUtc], 7)
             << "valid sibling key must no longer be discarded: " << inputs[i];
         ASSERT_EQ(warnings.size(), 1u) << inputs[i];
         EXPECT_NE(warnings[0], "BOOT OPTIONS: file unreadable - defaults used")
@@ -273,65 +173,13 @@ TEST_F(BootOptionsPortableTest, Int32OverflowIsNoLongerUnreadableOn32Bit)
             ASSERT_TRUE(out.good());
             out << inputs[i];
         }
-        boot_options_load(path.c_str());
-        EXPECT_FALSE(boot_options_file_unreadable())
+        game_boot_options.load(path.c_str());
+        EXPECT_FALSE(game_boot_options.file_unreadable())
             << "int32 overflow must no longer trip the unreadable-file write guard: " << inputs[i];
     }
 }
 
-// New-behaviour pin: values outside 32-bit int range that fit in int64_t — including values whose
-// low 32 bits fall inside a valid option range (catching any narrowing regression in in_range()) —
-// produce the same recoverable per-key out-of-range warning and preserve sibling keys on both
-// 32-bit and 64-bit builds.
-TEST_F(BootOptionsPortableTest, Int32OverflowValuesUseDefaultWarnAndPreserveOtherKeys)
-{
-    const char* bank_slots_values[] = {
-        "2147483647",
-        "-2147483648",
-        "2147483648",
-        "-2147483649",
-        "4294967321",
-        "-4294967271",
-        "9223372036854775807",
-        "-9223372036854775808",
-    };
-
-    for (const char* value_text : bank_slots_values) {
-        const std::string input = std::string("{\"bank_slots\": ") + value_text
-            + ", \"daily_reboot_hour_utc\": 7}";
-        std::vector<std::string> warnings;
-        const boot_options_values parsed = boot_options_parse(input, &warnings);
-        EXPECT_EQ(parsed.v[BOOT_BANK_SLOTS], 10) << input;
-        EXPECT_EQ(parsed.v[BOOT_DAILY_REBOOT_HOUR_UTC], 7) << input;
-        ASSERT_EQ(warnings.size(), 1u) << input;
-        EXPECT_EQ(warnings[0],
-            std::string("BOOT OPTIONS: bank_slots: ") + value_text
-                + " out of range 1-100 - default 10 used")
-            << input;
-    }
-
-    // 4294967303 (2^32 + 7) narrows modulo 2^32 to 7 and -9223372036854775808 narrows to 0;
-    // both would falsely appear valid for daily_reboot_hour_utc (0-23) if narrowed to 32 bits.
-    const char* reboot_hour_narrowing_traps[] = {
-        "4294967303",
-        "-9223372036854775808",
-    };
-    for (const char* value_text : reboot_hour_narrowing_traps) {
-        const std::string input = std::string("{\"daily_reboot_hour_utc\": ") + value_text
-            + ", \"bank_slots\": 25}";
-        std::vector<std::string> warnings;
-        const boot_options_values parsed = boot_options_parse(input, &warnings);
-        EXPECT_EQ(parsed.v[BOOT_DAILY_REBOOT_HOUR_UTC], 10) << input;
-        EXPECT_EQ(parsed.v[BOOT_BANK_SLOTS], 25) << input;
-        ASSERT_EQ(warnings.size(), 1u) << input;
-        EXPECT_EQ(warnings[0],
-            std::string("BOOT OPTIONS: daily_reboot_hour_utc: ") + value_text
-                + " out of range 0-23 - default 10 used")
-            << input;
-    }
-}
-
-// New-behaviour pin: host boot_options_load() keeps the file usable, allows edits, and persists
+// New-behaviour pin: host game_boot_options.load() keeps the file usable, allows edits, and persists
 // cleanly on reload when an option exceeds 32-bit int range (positive or negative) but fits in
 // int64_t, identically on 32-bit and 64-bit builds.
 TEST_F(BootOptionsPortableTest, HostLoadWithInt32OverflowKeepsFileUsableAndAllowsEdits)
@@ -350,25 +198,25 @@ TEST_F(BootOptionsPortableTest, HostLoadWithInt32OverflowKeepsFileUsableAndAllow
             out << inputs[i];
         }
 
-        boot_options_load(path.c_str());
-        EXPECT_FALSE(boot_options_file_unreadable()) << inputs[i];
-        EXPECT_EQ(boot_option(BOOT_BANK_SLOTS), 10) << inputs[i];
-        EXPECT_EQ(boot_option(BOOT_BANK_COIN_LIMIT_GOLD), 1000) << inputs[i];
-        EXPECT_EQ(boot_option(BOOT_DAILY_REBOOT_HOUR_UTC), 7) << inputs[i];
+        game_boot_options.load(path.c_str());
+        EXPECT_FALSE(game_boot_options.file_unreadable()) << inputs[i];
+        EXPECT_EQ(game_boot_options.running(rots::boot_options::OptionId::BankSlots), 10) << inputs[i];
+        EXPECT_EQ(game_boot_options.running(rots::boot_options::OptionId::BankCoinLimitGold), 1000) << inputs[i];
+        EXPECT_EQ(game_boot_options.running(rots::boot_options::OptionId::DailyRebootHourUtc), 7) << inputs[i];
 
         std::string error;
-        ASSERT_TRUE(boot_option_set(BOOT_BANK_COIN_LIMIT_GOLD, 2000, &error, path.c_str()))
+        ASSERT_TRUE(game_boot_options.set_pending(rots::boot_options::OptionId::BankCoinLimitGold, 2000, &error, path.c_str()))
             << inputs[i] << ": " << error;
-        EXPECT_EQ(boot_option(BOOT_BANK_COIN_LIMIT_GOLD), 1000) << inputs[i];
-        EXPECT_EQ(boot_option_pending(BOOT_BANK_COIN_LIMIT_GOLD), 2000) << inputs[i];
-        EXPECT_EQ(boot_option_pending(BOOT_DAILY_REBOOT_HOUR_UTC), 7) << inputs[i];
+        EXPECT_EQ(game_boot_options.running(rots::boot_options::OptionId::BankCoinLimitGold), 1000) << inputs[i];
+        EXPECT_EQ(game_boot_options.pending(rots::boot_options::OptionId::BankCoinLimitGold), 2000) << inputs[i];
+        EXPECT_EQ(game_boot_options.pending(rots::boot_options::OptionId::DailyRebootHourUtc), 7) << inputs[i];
 
         // Reload the rewritten file to prove persisted values round-trip cleanly.
-        boot_options_load(path.c_str());
-        EXPECT_FALSE(boot_options_file_unreadable()) << inputs[i];
-        EXPECT_EQ(boot_option(BOOT_BANK_SLOTS), 10) << inputs[i];
-        EXPECT_EQ(boot_option(BOOT_BANK_COIN_LIMIT_GOLD), 2000) << inputs[i];
-        EXPECT_EQ(boot_option(BOOT_DAILY_REBOOT_HOUR_UTC), 7) << inputs[i];
+        game_boot_options.load(path.c_str());
+        EXPECT_FALSE(game_boot_options.file_unreadable()) << inputs[i];
+        EXPECT_EQ(game_boot_options.running(rots::boot_options::OptionId::BankSlots), 10) << inputs[i];
+        EXPECT_EQ(game_boot_options.running(rots::boot_options::OptionId::BankCoinLimitGold), 2000) << inputs[i];
+        EXPECT_EQ(game_boot_options.running(rots::boot_options::OptionId::DailyRebootHourUtc), 7) << inputs[i];
     }
 }
 
@@ -383,10 +231,11 @@ TEST_F(BootOptionsPortableTest, Int64OverflowValuesAreUnreadableOnAllWidths)
     };
 
     for (size_t i = 0; i < 2; ++i) {
-        std::vector<std::string> warnings;
-        const boot_options_values parsed = boot_options_parse(inputs[i], &warnings);
-        EXPECT_EQ(parsed.v[BOOT_BANK_SLOTS], 10) << inputs[i];
-        EXPECT_EQ(parsed.v[BOOT_DAILY_REBOOT_HOUR_UTC], 10) << inputs[i];
+        const auto decoded = parse(inputs[i]);
+        const auto& parsed = decoded.values;
+        const auto& warnings = decoded.warnings;
+        EXPECT_EQ(parsed[rots::boot_options::OptionId::BankSlots], 10) << inputs[i];
+        EXPECT_EQ(parsed[rots::boot_options::OptionId::DailyRebootHourUtc], 10) << inputs[i];
         ASSERT_EQ(warnings.size(), 1u) << inputs[i];
         EXPECT_EQ(warnings[0], "BOOT OPTIONS: file unreadable - defaults used") << inputs[i];
 
@@ -397,17 +246,17 @@ TEST_F(BootOptionsPortableTest, Int64OverflowValuesAreUnreadableOnAllWidths)
             ASSERT_TRUE(out.good());
             out << inputs[i];
         }
-        boot_options_load(path.c_str());
-        EXPECT_TRUE(boot_options_file_unreadable()) << inputs[i];
-        EXPECT_EQ(boot_option(BOOT_BANK_SLOTS), 10) << inputs[i];
-        EXPECT_EQ(boot_option(BOOT_DAILY_REBOOT_HOUR_UTC), 10) << inputs[i];
+        game_boot_options.load(path.c_str());
+        EXPECT_TRUE(game_boot_options.file_unreadable()) << inputs[i];
+        EXPECT_EQ(game_boot_options.running(rots::boot_options::OptionId::BankSlots), 10) << inputs[i];
+        EXPECT_EQ(game_boot_options.running(rots::boot_options::OptionId::DailyRebootHourUtc), 10) << inputs[i];
 
         std::string error;
-        EXPECT_FALSE(boot_option_set(BOOT_BANK_COIN_LIMIT_GOLD, 2000, &error, path.c_str()))
+        EXPECT_FALSE(game_boot_options.set_pending(rots::boot_options::OptionId::BankCoinLimitGold, 2000, &error, path.c_str()))
             << inputs[i];
         EXPECT_EQ(error, "The settings file was unreadable at boot. Fix or remove it first.")
             << inputs[i];
-        EXPECT_EQ(boot_option_pending(BOOT_BANK_COIN_LIMIT_GOLD), 1000) << inputs[i];
+        EXPECT_EQ(game_boot_options.pending(rots::boot_options::OptionId::BankCoinLimitGold), 1000) << inputs[i];
 
         std::ifstream in(path, std::ios::binary);
         const std::string on_disk(
@@ -419,62 +268,165 @@ TEST_F(BootOptionsPortableTest, Int64OverflowValuesAreUnreadableOnAllWidths)
     }
 }
 
-// Skipping unknown settings with signed 64-bit integer values behaves identically across 32-bit
-// and 64-bit builds, while int64 overflow on an unknown setting aborts the parse and rolls back
-// prior warnings.
-TEST_F(BootOptionsPortableTest, UnknownKeyWithInt64ValuesAndOverflow)
+TEST_F(BootOptionsPortableTest, FailedOpenAndRenameKeepPriorPendingEdits)
 {
-    const char* skippable_values[] = {
-        "2147483648",
-        "-2147483649",
-        "9223372036854775807",
-        "-9223372036854775808",
-    };
-    for (const char* value_text : skippable_values) {
-        const std::string input = std::string("{\"bogus\": ") + value_text
-            + ", \"daily_reboot_hour_utc\": 7}";
-        std::vector<std::string> warnings;
-        const boot_options_values parsed = boot_options_parse(input, &warnings);
-        EXPECT_EQ(parsed.v[BOOT_DAILY_REBOOT_HOUR_UTC], 7) << input;
-        ASSERT_EQ(warnings.size(), 1u) << input;
-        EXPECT_EQ(warnings[0], "BOOT OPTIONS: bogus: unknown setting - ignored") << input;
-    }
+    const auto file = m_temp_dir.file_path("options");
+    const auto blocked = m_temp_dir.file_path("blocked");
+    const auto temporary = m_temp_dir.file_path("blocked.tmp");
+    const auto filename = file.string();
+    const auto destination = blocked.string();
+    game_boot_options.load(filename.c_str());
+    std::string error;
+    ASSERT_TRUE(game_boot_options.set_pending(rots::boot_options::OptionId::BankSlots, 19, &error, filename.c_str()));
+    ASSERT_TRUE(game_boot_options.set_pending(rots::boot_options::OptionId::DailyRebootHourUtc, 3, &error, filename.c_str()));
 
-    const char* overflow_inputs[] = {
-        "{\"bogus\": 9223372036854775808, \"daily_reboot_hour_utc\": 7}",
-        "{\"bogus\": -9223372036854775809, \"daily_reboot_hour_utc\": 7}",
-    };
-    for (const char* input : overflow_inputs) {
-        std::vector<std::string> warnings;
-        const boot_options_values parsed = boot_options_parse(input, &warnings);
-        EXPECT_EQ(parsed.v[BOOT_DAILY_REBOOT_HOUR_UTC], 10) << input;
-        ASSERT_EQ(warnings.size(), 1u) << input;
-        EXPECT_EQ(warnings[0], "BOOT OPTIONS: file unreadable - defaults used") << input;
-    }
+    std::error_code status;
+    ASSERT_TRUE(std::filesystem::create_directory(temporary, status));
+    EXPECT_FALSE(game_boot_options.set_pending(rots::boot_options::OptionId::BankSlots, 22, &error, destination.c_str()));
+    EXPECT_EQ(0u, error.find("Can't write the settings file: "));
+    EXPECT_NE("Can't write the settings file: Success", error);
+    EXPECT_EQ(19, game_boot_options.pending(rots::boot_options::OptionId::BankSlots));
+    ASSERT_TRUE(std::filesystem::remove(temporary, status));
+    ASSERT_TRUE(std::filesystem::create_directory(blocked, status));
+    EXPECT_FALSE(game_boot_options.set_pending(rots::boot_options::OptionId::BankSlots, 22, &error, destination.c_str()));
+    EXPECT_FALSE(std::filesystem::exists(temporary, status));
+    EXPECT_FALSE(status);
+    EXPECT_EQ(19, game_boot_options.pending(rots::boot_options::OptionId::BankSlots));
+    EXPECT_EQ(10, game_boot_options.running(rots::boot_options::OptionId::BankSlots));
+    game_boot_options.load(filename.c_str());
+    EXPECT_EQ(19, game_boot_options.running(rots::boot_options::OptionId::BankSlots));
+    EXPECT_EQ(3, game_boot_options.running(rots::boot_options::OptionId::DailyRebootHourUtc));
 }
 
-// Fatal errors later in the document (int64 overflow or non-integer tokens like floats) roll back
-// earlier recoverable out-of-range warnings; passing nullptr for warnings is safe on all paths.
-TEST_F(BootOptionsPortableTest, FatalErrorRollsBackEarlierWarningsAndSupportsNullWarnings)
+TEST_F(BootOptionsPortableTest, DeliversOrderedWarningsAndRollsThemBackOnMalformedInput)
 {
-    const char* fatal_after_recoverable[] = {
-        "{\"bank_slots\": 2147483648, \"daily_reboot_hour_utc\": 9223372036854775808}",
-        "{\"bank_slots\": 2147483648, \"daily_reboot_hour_utc\": 7.5}",
+    class Recorder final : public rots::diagnostic_log::DiagnosticLogger {
+    public:
+        void log(rots::diagnostic_log::Severity severity, std::string_view message) noexcept override
+        {
+            EXPECT_EQ(rots::diagnostic_log::Severity::Warning, severity);
+            messages.emplace_back(message);
+        }
+        std::vector<std::string> messages; // Synchronous copies in delivery order.
     };
-    for (const char* input : fatal_after_recoverable) {
-        std::vector<std::string> warnings;
-        const boot_options_values parsed = boot_options_parse(input, &warnings);
-        EXPECT_EQ(parsed.v[BOOT_BANK_SLOTS], 10) << input;
-        EXPECT_EQ(parsed.v[BOOT_DAILY_REBOOT_HOUR_UTC], 10) << input;
-        ASSERT_EQ(warnings.size(), 1u) << input;
-        EXPECT_EQ(warnings[0], "BOOT OPTIONS: file unreadable - defaults used") << input;
+    Recorder recorder;
+    BootOptionsHostAdapter adapter(recorder);
+    const auto path = m_temp_dir.file_path("options").string();
+    std::ofstream(path) << R"({"unknown":true,"bank_slots":101,"daily_reboot_hour_utc":8})";
+    adapter.load(path.c_str());
+    EXPECT_FALSE(adapter.file_unreadable());
+    EXPECT_EQ(8, adapter.running(rots::boot_options::OptionId::DailyRebootHourUtc));
+    EXPECT_EQ(10, game_boot_options.running(rots::boot_options::OptionId::DailyRebootHourUtc));
+    ASSERT_EQ(2u, recorder.messages.size());
+    EXPECT_EQ("BOOT OPTIONS: unknown: unknown setting - ignored", recorder.messages[0]);
+    EXPECT_EQ("BOOT OPTIONS: bank_slots: 101 out of range 1-100 - default 10 used", recorder.messages[1]);
 
-        const boot_options_values parsed_no_warnings = boot_options_parse(input, nullptr);
-        EXPECT_EQ(parsed_no_warnings.v[BOOT_DAILY_REBOOT_HOUR_UTC], 10) << input;
-    }
+    recorder.messages.clear();
+    std::ofstream(path) << R"({"unknown":true,"bank_slots":1.5})";
+    adapter.load(path.c_str());
+    EXPECT_TRUE(adapter.file_unreadable());
+    EXPECT_EQ(10, adapter.pending(rots::boot_options::OptionId::DailyRebootHourUtc));
+    ASSERT_EQ(1u, recorder.messages.size());
+    EXPECT_EQ("BOOT OPTIONS: file unreadable - defaults used", recorder.messages.front());
+}
 
-    const boot_options_values recoverable_no_warnings = boot_options_parse(
-        "{\"bank_slots\": 2147483648, \"daily_reboot_hour_utc\": 7}", nullptr);
-    EXPECT_EQ(recoverable_no_warnings.v[BOOT_BANK_SLOTS], 10);
-    EXPECT_EQ(recoverable_no_warnings.v[BOOT_DAILY_REBOOT_HOUR_UTC], 7);
+TEST_F(BootOptions, StaffCommandListsAndSchedulesChangesWithoutChangingRunningValues)
+{
+    rots_tests::TemporaryWorkingDirectory directory;
+    ASSERT_FALSE(HasFailure());
+    std::error_code error;
+    ASSERT_TRUE(std::filesystem::create_directory("misc", error)) << error.message();
+    game_boot_options.load();
+
+    char_data staff { };
+    clear_char(&staff, MOB_VOID);
+    ClearedCharacterRelease release(&staff);
+    descriptor_data descriptor { };
+    descriptor.connected = CON_PLYNG;
+    descriptor.character = &staff;
+    staff.desc = &descriptor;
+    char staff_name[] = "Tester";
+    staff.player.name = staff_name;
+    const auto command = [&](std::string input) -> std::string {
+        TestDescriptorRelease cleanup(&descriptor);
+        descriptor.output = descriptor.small_outbuf;
+        descriptor.small_outbuf[0] = '\0';
+        descriptor.bufptr = 0;
+        descriptor.bufspace = SMALL_BUFSIZE - 1;
+        do_gameoptions(&staff, input.data(), nullptr, 0, 0);
+        return std::string(descriptor.output);
+    };
+    EXPECT_EQ("No such setting. Type 'gameoptions' for the list.\n\r", command("BANK_SLOTS 42"));
+    EXPECT_EQ("Usage: gameoptions <name> <number>\n\r", command("bank_slots 42bad"));
+    EXPECT_EQ("bank_slots must be 1-100.\n\r", command("bank_slots 101"));
+    EXPECT_FALSE(std::filesystem::exists(BOOT_OPTIONS_PATH, error));
+    EXPECT_FALSE(error) << error.message();
+    EXPECT_EQ("bank_slots set to 42. It takes effect at the next reboot.\n\r", command("bank_slots 42"));
+    const auto listing = command("");
+    EXPECT_EQ(0u, listing.find("Setting                   Now  After reboot  Default  Range\n\r"));
+    EXPECT_NE(std::string::npos, listing.find("10            42       10  1-100\n\r"));
+    EXPECT_NE(std::string::npos, listing.find("  item slots in each bank vault\n\r"));
+    game_boot_options.load();
+    EXPECT_EQ(42, game_boot_options.running(rots::boot_options::OptionId::BankSlots));
+
+    std::ofstream(BOOT_OPTIONS_PATH) << "{";
+    game_boot_options.load();
+    EXPECT_EQ(0u, command("").find("The settings file was unreadable at boot: defaults are in use, and no\n\r"));
+    EXPECT_EQ("The settings file was unreadable at boot. Fix or remove it first.\n\r", command("bank_slots 50"));
+    staff.player.name = nullptr;
+    staff.desc = nullptr;
+}
+
+TEST_F(BootOptions, DistinguishesAnEmptyFileFromAnOpenedPathThatCannotBeRead)
+{
+    using rots::boot_options::OptionId;
+    const auto empty = m_temp_dir.file_path("empty").string();
+    const auto folder = m_temp_dir.file_path("folder");
+    const auto unreadable = folder.string();
+    std::error_code status;
+    ASSERT_TRUE(std::filesystem::create_directory(folder, status)) << status.message();
+    ASSERT_TRUE(std::ofstream(empty).good());
+
+    std::string error;
+    game_boot_options.load(empty.c_str());
+    EXPECT_FALSE(game_boot_options.file_unreadable());
+    EXPECT_EQ(10, game_boot_options.running(OptionId::BankSlots));
+    ASSERT_TRUE(game_boot_options.set_pending(OptionId::BankSlots, 42, &error, empty.c_str())) << error;
+
+    // Linux opens directories for reading as files, then fails on the first read.
+    game_boot_options.load(unreadable.c_str());
+    EXPECT_TRUE(game_boot_options.file_unreadable());
+    EXPECT_EQ(10, game_boot_options.pending(OptionId::BankSlots));
+    EXPECT_FALSE(game_boot_options.set_pending(OptionId::BankSlots, 33, &error, unreadable.c_str()));
+    EXPECT_EQ("The settings file was unreadable at boot. Fix or remove it first.", error);
+    EXPECT_TRUE(std::filesystem::is_directory(folder, status));
+    EXPECT_FALSE(status);
+}
+
+TEST_F(BootOptions, BlocksReplacementWhenFileStatusFailsAndRecoversAfterRemoval)
+{
+    using rots::boot_options::OptionId;
+    const auto path = m_temp_dir.file_path("options");
+    // A loop makes the status query fail even when the test runs as root.
+    std::error_code status;
+    std::filesystem::create_symlink(path.filename(), path, status);
+    ASSERT_FALSE(status) << status.message();
+    ASSERT_FALSE(std::filesystem::exists(path, status));
+    ASSERT_EQ(std::errc::too_many_symbolic_link_levels, status);
+
+    game_boot_options.load(path.c_str());
+    EXPECT_TRUE(game_boot_options.file_unreadable());
+    EXPECT_EQ(10, game_boot_options.running(OptionId::BankSlots));
+    std::string error;
+    EXPECT_FALSE(game_boot_options.set_pending(OptionId::BankSlots, 42, &error, path.c_str()));
+    EXPECT_EQ("The settings file was unreadable at boot. Fix or remove it first.", error);
+    EXPECT_EQ(10, game_boot_options.pending(OptionId::BankSlots));
+    ASSERT_TRUE(std::filesystem::is_symlink(path));
+
+    ASSERT_TRUE(std::filesystem::remove(path));
+    game_boot_options.load(path.c_str());
+    EXPECT_FALSE(game_boot_options.file_unreadable());
+    ASSERT_TRUE(game_boot_options.set_pending(OptionId::BankSlots, 42, &error, path.c_str())) << error;
+    game_boot_options.load(path.c_str());
+    EXPECT_EQ(42, game_boot_options.running(OptionId::BankSlots));
 }

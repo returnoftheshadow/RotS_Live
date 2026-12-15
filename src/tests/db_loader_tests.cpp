@@ -2,7 +2,7 @@
 #include "../account_errors.h"
 #include "../account_index.h"
 #include "../account_management.h"
-#include "../ascii.h"
+#include "rots/text_formatting/ascii.h"
 #include "../char_utils.h"
 #include "../color.h"
 #include "../db.h"

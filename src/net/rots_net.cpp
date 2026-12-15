@@ -1,7 +1,7 @@
 // The rots_net functions every platform implements the same way. rots_platform.h, through
 // rots_net.h, includes each platform's socket headers.
 
-#include "rots_net.h"
+#include "rots/net/rots_net.h"
 
 #include <algorithm>
 #include <limits>
@@ -20,6 +20,55 @@ namespace {
     }
 
 } // namespace
+
+ListenerResult open_listener(std::uint32_t address, std::uint16_t port, int backlog)
+{
+    const SocketType listener = socket(AF_INET, SOCK_STREAM, 0);
+    if (!is_valid_socket(listener)) {
+        return { INVALID_SOCKET_HANDLE, "Init-socket", last_error() };
+    }
+    const auto fail = [listener](const char* operation, bool bind_failed = false) {
+        const int error = last_error();
+        close_socket(listener);
+        return ListenerResult { INVALID_SOCKET_HANDLE, operation, error, bind_failed };
+    };
+#if defined(PREDEF_PLATFORM_WINDOWS)
+    // Winsock's SO_REUSEADDR would allow another listener on an occupied port.
+    if (!enable_socket_option(listener, SOL_SOCKET, SO_EXCLUSIVEADDRUSE)) {
+        return fail("setsockopt EXCLUSIVEADDRUSE");
+    }
+#else
+    if (!enable_socket_option(listener, SOL_SOCKET, SO_REUSEADDR)) {
+        return fail("setsockopt REUSEADDR");
+    }
+#endif
+    const linger disabled {};
+    if (setsockopt(listener, SOL_SOCKET, SO_LINGER, reinterpret_cast<const char*>(&disabled), sizeof(disabled)) != 0) {
+        return fail("setsockopt LINGER");
+    }
+    sockaddr_in endpoint {};
+    endpoint.sin_family = AF_INET;
+    endpoint.sin_port = htons(port);
+    endpoint.sin_addr.s_addr = address;
+    if (bind(listener, reinterpret_cast<const sockaddr*>(&endpoint), sizeof(endpoint)) != 0) {
+        return fail("bind", true);
+    }
+    set_nonblocking(listener);
+#if defined(PREDEF_PLATFORM_WINDOWS)
+    if (listen(listener, backlog) != 0) {
+        return fail("listen");
+    }
+#else
+    // Preserve the deployed startup policy until the host failure path changes separately.
+    (void)listen(listener, backlog);
+#endif
+    return { listener };
+}
+
+SocketType accept(SocketType listener)
+{
+    return ::accept(listener, nullptr, nullptr);
+}
 
 bool set_tcp_nodelay(SocketType socket_handle)
 {

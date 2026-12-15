@@ -7,7 +7,7 @@
 #include <string.h>
 
 #include "account_ppc.h"
-#include "ascii.h"
+#include "rots/text_formatting/ascii.h"
 #include "color.h"
 #include "comm.h"
 #include "db.h"
@@ -18,33 +18,6 @@ namespace {
 
     constexpr size_t kColorRenderBufferCount = 8;
     constexpr size_t kColorRenderBufferSize = 96;
-
-    // Returns the ANSI SGR background escape sequence for `color_index` (CNRM..CBWHT),
-    // or "\x1B[49m" (default background) if out of range.
-    const char* ansi_background_sequence(int color_index)
-    {
-        static const char* background_sequences[] = {
-            "\x1B[49m",
-            "\x1B[41m",
-            "\x1B[42m",
-            "\x1B[43m",
-            "\x1B[44m",
-            "\x1B[45m",
-            "\x1B[46m",
-            "\x1B[47m",
-            "\x1B[01m\x1B[41m",
-            "\x1B[01m\x1B[42m",
-            "\x1B[01m\x1B[43m",
-            "\x1B[01m\x1B[44m",
-            "\x1B[01m\x1B[45m",
-            "\x1B[01m\x1B[46m",
-            "\x1B[01m\x1B[47m",
-        };
-
-        if (color_index < 0 || color_index >= 15)
-            return "\x1B[49m";
-        return background_sequences[color_index];
-    }
 
     // Copies legacy profs->colors[col] into color_settings[col].foreground as ANSI-16 and
     // zeroes its RGB channels. No-op on null `profs` or out-of-range `col`.
@@ -58,50 +31,6 @@ namespace {
         profs->color_settings[col].foreground.red = 0;
         profs->color_settings[col].foreground.green = 0;
         profs->color_settings[col].foreground.blue = 0;
-    }
-
-    // Appends `escape_sequence` to `buffer` (capacity `buffer_size`), advancing `*length`
-    // without overflowing. No-op on null pointers or a full buffer.
-    void append_escape(char* buffer, size_t buffer_size, size_t* length, const char* escape_sequence)
-    {
-        if (buffer == nullptr || buffer_size == 0 || length == nullptr || escape_sequence == nullptr)
-            return;
-
-        const size_t remaining = (*length < buffer_size) ? (buffer_size - *length) : 0;
-        if (remaining == 0)
-            return;
-
-        const int written = snprintf(buffer + *length, remaining, "%s", escape_sequence);
-        if (written <= 0)
-            return;
-
-        *length += static_cast<size_t>(written);
-        if (*length >= buffer_size)
-            *length = buffer_size - 1;
-    }
-
-    // Appends an SGR 24-bit color sequence (38;2;R;G;B foreground or 48;2;R;G;B background)
-    // to `buffer`, advancing `*length`. No-op on null pointers or a full buffer.
-    void append_truecolor_escape(char* buffer, size_t buffer_size, size_t* length, bool foreground, const color_value_data& value)
-    {
-        if (buffer == nullptr || buffer_size == 0 || length == nullptr)
-            return;
-
-        const size_t remaining = (*length < buffer_size) ? (buffer_size - *length) : 0;
-        if (remaining == 0)
-            return;
-
-        const int written = snprintf(buffer + *length, remaining, "\x1B[%d;2;%u;%u;%um",
-            foreground ? 38 : 48,
-            static_cast<unsigned int>(value.red),
-            static_cast<unsigned int>(value.green),
-            static_cast<unsigned int>(value.blue));
-        if (written <= 0)
-            return;
-
-        *length += static_cast<size_t>(written);
-        if (*length >= buffer_size)
-            *length = buffer_size - 1;
     }
 
     bool has_non_default_background(const color_slot_data& slot)
@@ -362,48 +291,6 @@ void set_colornum(const struct char_data* ch, int col, int value)
     sync_color_slot_foreground_from_ansi(ch->profs, col);
 }
 
-int nearest_ansi_color(int red, int green, int blue)
-{
-    struct AnsiColor {
-        int red;
-        int green;
-        int blue;
-    };
-
-    static const AnsiColor ansi_palette[] = {
-        { 0, 0, 0 },
-        { 170, 0, 0 },
-        { 0, 170, 0 },
-        { 170, 85, 0 },
-        { 0, 0, 170 },
-        { 170, 0, 170 },
-        { 0, 170, 170 },
-        { 170, 170, 170 },
-        { 255, 85, 85 },
-        { 85, 255, 85 },
-        { 255, 255, 85 },
-        { 85, 85, 255 },
-        { 255, 85, 255 },
-        { 85, 255, 255 },
-        { 255, 255, 255 },
-    };
-
-    int best_index = CNRM;
-    long best_distance = std::numeric_limits<long>::max();
-    for (int index = 0; index < num_of_colors - 1; ++index) {
-        const long red_distance = red - ansi_palette[index].red;
-        const long green_distance = green - ansi_palette[index].green;
-        const long blue_distance = blue - ansi_palette[index].blue;
-        const long distance = red_distance * red_distance + green_distance * green_distance + blue_distance * blue_distance;
-        if (distance < best_distance) {
-            best_distance = distance;
-            best_index = index;
-        }
-    }
-
-    return best_index;
-}
-
 void set_truecolor_foreground(const struct char_data* ch, int col, int red, int green, int blue)
 {
     if (!ch || !ch->profs || col < 0 || col >= MAX_COLOR_FIELDS)
@@ -475,7 +362,6 @@ const char* get_color_sequence(const struct char_data* ch, int col)
 
     const color_slot_data& slot = ch->profs->color_settings[col];
     const color_value_data& foreground = slot.foreground;
-    const color_value_data& background = slot.background;
 
     const bool use_foreground = foreground.mode != COLOR_VALUE_DEFAULT || ch->profs->colors[col] != CNRM;
     const bool use_background = has_non_default_background(slot);
@@ -484,26 +370,7 @@ const char* get_color_sequence(const struct char_data* ch, int col)
 
     char* buffer = render_buffers[next_render_buffer];
     next_render_buffer = (next_render_buffer + 1) % kColorRenderBufferCount;
-    buffer[0] = '\0';
-    size_t length = 0;
-
-    if (foreground.mode == COLOR_VALUE_TRUECOLOR) {
-        append_truecolor_escape(buffer, kColorRenderBufferSize, &length, true, foreground);
-    } else {
-        const int ansi_index = (foreground.mode == COLOR_VALUE_ANSI16)
-            ? static_cast<int>(foreground.ansi)
-            : static_cast<int>(ch->profs->colors[col]);
-        // Guard against corrupt or hand-edited character/account files; out-of-range ANSI
-        // indices render as no color instead of indexing past color_sequence[].
-        if (ansi_index > CNRM && ansi_index <= CBWHT)
-            append_escape(buffer, kColorRenderBufferSize, &length, color_sequence[ansi_index]);
-    }
-
-    if (background.mode == COLOR_VALUE_TRUECOLOR)
-        append_truecolor_escape(buffer, kColorRenderBufferSize, &length, false, background);
-    else if (background.mode == COLOR_VALUE_ANSI16)
-        append_escape(buffer, kColorRenderBufferSize, &length, ansi_background_sequence(background.ansi));
-
+    rots::color_palette::render_slot(slot, ch->profs->colors[col], color_sequence, buffer, kColorRenderBufferSize);
     return buffer;
 }
 

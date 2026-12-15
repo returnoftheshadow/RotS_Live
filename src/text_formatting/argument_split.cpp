@@ -1,0 +1,136 @@
+#include "rots/text_formatting/argument_split.h"
+#include "rots/text_formatting/ascii.h"
+
+#include <cctype>
+#include <limits>
+#include <cstring>
+
+int get_number(char** name)
+{
+    char* separator = std::strchr(*name, '.');
+    if (!separator) {
+        return 1;
+    }
+    *separator = '\0';
+    // Match the deployed 32-bit strtol saturation and still reject a trailing non-digit.
+    constexpr int maximum = std::numeric_limits<int>::max();
+    int ordinal = 0;
+    for (const char* digit = *name; *digit; ++digit) {
+        if (!ascii::is_digit(*digit)) {
+            ordinal = 0;
+            break;
+        }
+        const int value = *digit - '0';
+        ordinal = ordinal > (maximum - value) / 10 ? maximum : ordinal * 10 + value;
+    }
+    ++separator;
+    std::memmove(*name, separator, std::strlen(separator) + 1);
+    return ordinal;
+}
+
+int find_all_dots(char* argument)
+{
+    if (std::strcmp(argument, "all") == 0) {
+        return FIND_ALL;
+    }
+    constexpr std::string_view prefix = "all.";
+    if (std::strncmp(argument, prefix.data(), prefix.size()) != 0) {
+        return FIND_INDIV;
+    }
+    const char* keyword = argument + prefix.size();
+    std::memmove(argument, keyword, std::strlen(keyword) + 1);
+    return FIND_ALLDOT;
+}
+
+int fill_word(char* argument)
+{
+    ascii::to_lower_in_place(argument);
+    constexpr std::string_view fillers[] = { "in", "from", "with", "the", "on", "at", "to" };
+    for (const auto word : fillers) {
+        if (word == argument) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+namespace {
+const char* skip_whitespace(const char* text)
+{
+    while (std::isspace(static_cast<unsigned char>(*text))) {
+        ++text;
+    }
+    return text;
+}
+
+const char* copy_word(const char* text, char* out_word)
+{
+    while (static_cast<unsigned char>(*text) > ' ') {
+        *out_word++ = ascii::to_lower(*text++);
+    }
+    *out_word = '\0';
+    return text;
+}
+}
+
+char* one_argument(char* argument, char* out_word)
+{
+    const char* cursor = argument;
+    do {
+        cursor = skip_whitespace(cursor);
+        if (*cursor == '\'') {
+            // Only the opening quote is consumed by this parser.
+            out_word[0] = '\0';
+            out_word[1] = '\0';
+            ++cursor;
+        } else {
+            cursor = copy_word(cursor, out_word);
+        }
+    } while (fill_word(out_word));
+    return argument + (cursor - argument);
+}
+
+void argument_split_2(const char* argument, char* out_first, char* out_second)
+{
+    char* outputs[] = { out_first, out_second };
+    for (char* word : outputs) {
+        while (*argument == ' ') {
+            ++argument;
+        }
+        argument = copy_word(argument, word);
+    }
+}
+
+void argument_interpreter(const char* argument, char* out_first, char* out_second)
+{
+    char* outputs[] = { out_first, out_second };
+    for (char* word : outputs) {
+        do {
+            while (*argument == ' ') {
+                ++argument;
+            }
+            argument = copy_word(argument, word);
+        } while (fill_word(word));
+    }
+}
+
+void half_chop(const char* text, char* out_first, char* out_rest)
+{
+    text = skip_whitespace(text);
+    if (*text == '\'') {
+        ++text;
+        while (*text && *text != '\'') {
+            *out_first++ = *text++;
+        }
+        if (*text) {
+            ++text;
+        }
+    } else {
+        while (*text && !std::isspace(static_cast<unsigned char>(*text))) {
+            *out_first++ = *text++;
+        }
+    }
+    *out_first = '\0';
+    text = skip_whitespace(text);
+    std::memmove(out_rest, text, std::strlen(text) + 1);
+}
