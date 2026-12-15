@@ -4,15 +4,19 @@
 #include "../structs.h"
 
 #include "scripted_socket.h"
+#include "temporary_working_directory.h"
 
 #include <gtest/gtest.h>
 
 #include <cerrno>
 #include <cstdio>
+#include <cstdlib>
+#include <filesystem>
 #include <fcntl.h>
 #include <string>
 #include <string_view>
 
+SocketType init_socket(sh_int port);
 int process_input(struct descriptor_data* descriptor);
 int get_from_q(struct txt_q* queue, char* dest);
 void flush_queues(struct descriptor_data* descriptor);
@@ -272,7 +276,7 @@ TEST(ProcessInput, ReturnsMinusOneWhenTheSocketFailsDuringTheProxyHeader)
 } // namespace
 
 namespace {
-// The thread running the failure test records the handle before the listener closes it.
+// Record the descriptor only on the thread injecting the listen failure.
 thread_local bool fail_listen = false;
 thread_local int failed_handle = -1;
 }
@@ -289,18 +293,23 @@ extern "C" int __wrap_listen(int handle, int backlog)
     return __real_listen(handle, backlog);
 }
 
-TEST(Listener, ClosesTheSocketAndReportsListenFailureSeparatelyFromBindFailure)
+TEST(Listener, LegacyStartupReturnsTheBoundSocketEvenWhenListenFails)
 {
-    fail_listen = true;
-    const auto listener = rots_net::open_listener(htonl(INADDR_LOOPBACK), 0, 3);
-    fail_listen = false;
-    ASSERT_GE(failed_handle, 0);
-    EXPECT_EQ(rots_net::INVALID_SOCKET_HANDLE, listener.handle);
-    EXPECT_FALSE(listener.bind_failed);
-    EXPECT_STREQ("listen", listener.operation);
-    EXPECT_EQ(EOPNOTSUPP, listener.error);
-    const int flags = fcntl(failed_handle, F_GETFD);
-    const int error = errno;
-    EXPECT_EQ(-1, flags);
-    EXPECT_EQ(EBADF, error);
+    rots_tests::TemporaryWorkingDirectory sandbox;
+    ASSERT_FALSE(HasFailure());
+    ASSERT_TRUE(std::filesystem::create_directory("server"));
+    EXPECT_EXIT(
+        {
+            std::filesystem::current_path("server");
+            fail_listen = true;
+            const auto listener = init_socket(0);
+            sockaddr_in endpoint {};
+            socklen_t size = sizeof(endpoint);
+            const bool bound = getsockname(listener, reinterpret_cast<sockaddr*>(&endpoint), &size) == 0
+                && endpoint.sin_port != 0;
+            const bool closed = rots_net::close_socket(listener) == 0;
+            std::_Exit(listener == failed_handle && bound && closed ? 0 : 2);
+        },
+        ::testing::ExitedWithCode(0), "");
+    EXPECT_FALSE(std::filesystem::exists(".killscript"));
 }

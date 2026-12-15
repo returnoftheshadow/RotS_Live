@@ -1622,8 +1622,8 @@ void flush_queues(struct descriptor_data* d)
  *  socket handling						    *
  ****************************************************************** */
 
-// Creates, binds, and listens on a non-blocking TCP listening socket for port;
-// exits the process on failure.
+// Exit on setup errors reported by the network adapter. Legacy POSIX startup
+// continues with a bound descriptor if the final listen call fails.
 SocketType init_socket(sh_int port)
 {
     char hostname[MAX_HOSTNAME + 1];

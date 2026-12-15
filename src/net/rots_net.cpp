@@ -54,9 +54,14 @@ ListenerResult open_listener(std::uint32_t address, std::uint16_t port, int back
         return fail("bind", true);
     }
     set_nonblocking(listener);
+#if defined(PREDEF_PLATFORM_WINDOWS)
     if (listen(listener, backlog) != 0) {
         return fail("listen");
     }
+#else
+    // Preserve the deployed startup policy until the host failure path changes separately.
+    (void)listen(listener, backlog);
+#endif
     return { listener };
 }
 
