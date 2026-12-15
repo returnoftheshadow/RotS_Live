@@ -7,6 +7,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
 endif()
 include(../cmake/RotsLeaf.cmake)
 rots_leaf(json
+    LAYER 0
     SOURCES json_utils.cpp
     TESTS tests/json_utils_tests.cpp
 )

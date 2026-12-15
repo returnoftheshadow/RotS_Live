@@ -31,10 +31,59 @@ class ComponentBuildTest(unittest.TestCase):
         (self.build / "components.txt").write_text(text, encoding="utf-8")
         return graph.read_manifest(self.build)
 
+    def configure_components(self, child_layer: int, parent_layer: int, *, cycle: bool = False):
+        """Configure two tiny components using the production CMake helpers."""
+        helpers = Path(__file__).resolve().parents[1] / "src/cmake"
+        extra = "PUBLIC_DEPENDS caller" if cycle else ""
+        for name, layer, options in (("provider", child_layer, extra),
+                                     ("caller", parent_layer, "PUBLIC_DEPENDS provider PRIVATE_DEPENDS internal"),
+                                     ("internal", 0, "")):
+            folder = self.source / name
+            (folder / "include").mkdir(parents=True)
+            (folder / "include" / f"{name}.h").write_text("#pragma once\n", encoding="utf-8")
+            (folder / "source.cpp").write_text(f'#include "{name}.h"\n', encoding="utf-8")
+            (folder / "CMakeLists.txt").write_text(
+                f'include("{helpers}/RotsLeaf.cmake")\n'
+                f'rots_leaf({name} LAYER {layer} SOURCES source.cpp TESTS test.cpp {options})\n',
+                encoding="utf-8")
+        (self.source / "CMakeLists.txt").write_text(
+            "cmake_minimum_required(VERSION 3.18)\nproject(Probe LANGUAGES CXX)\n"
+            f'include("{helpers}/RotsComponent.cmake")\n'
+            "add_subdirectory(caller)\nrots_register_leaf(caller)\n"
+            "get_property(records GLOBAL PROPERTY ROTS_COMPONENT_DECLARATIONS)\n"
+            'file(WRITE "${CMAKE_BINARY_DIR}/manifest" "${records}")\n'
+            "add_library(consumer OBJECT consumer.cpp)\n"
+            "target_link_libraries(consumer PRIVATE RotS::caller)\n", encoding="utf-8")
+        (self.source / "consumer.cpp").write_text(
+            '#include "provider.h"\n#if __has_include("internal.h")\n#error Private leak\n#endif\n',
+            encoding="utf-8")
+        return subprocess.run(["cmake", "-S", self.source, "-B", self.build],
+                              text=True, capture_output=True, timeout=60)
+
+    def test_layer_and_visibility_reach_the_manifest_and_consumer(self):
+        result = self.configure_components(1, 2)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("caller|2|A|caller/source.cpp|provider,internal||provider",
+                      (self.build / "manifest").read_text(encoding="utf-8"))
+        subprocess.run(["cmake", "--build", self.build, "--target", "consumer"], check=True,
+                       stdout=subprocess.PIPE, timeout=60)
+
+    def test_cmake_rejects_upward_standalone_edges(self):
+        result = self.configure_components(2, 1)
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("Upward dependency", result.stderr)
+
+    def test_cmake_rejects_recursive_component_imports(self):
+        result = self.configure_components(1, 1, cycle=True)
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("Cyclic dependency", result.stderr)
+
     def test_rejects_invalid_ownership_or_edges(self):
         for text in (
             "",
             "../bad|0|A|file.cpp||",
+            "first|6|A|||",
+            "first|1|A||||missing",
             "same|0|A|||\nsame|0|A|||",
             "first|0|A|file.cpp||\nsecond|0|A|||file.cpp",
             "first|0|A||missing|",
@@ -80,6 +129,44 @@ class ComponentBuildTest(unittest.TestCase):
                 else:
                     self.assertEqual({"first": {"first.cpp -> second symbol call"}},
                                      graph.observe_dependencies(*arguments))
+
+    def test_only_public_headers_flow_through_a_dependency(self):
+        components, owners, _ = self.manifest(
+            "consumer|2|A|consumer.cpp|api||\napi|1|A|api.cpp|values,internal||values\n"
+            "values|0|A|values.cpp|||\ninternal|0|A||||")
+        output = self.build / "consumer.o"
+        arguments = (self.source, components, owners, {output: "consumer.cpp"}, {output: self.build}, {})
+        with mock.patch.object(graph, "symbol_edges", return_value=set()) as symbols:
+            with mock.patch.object(graph, "includes", return_value={"values/include/rots/values/values.h"}):
+                self.assertFalse(graph.observe_dependencies(*arguments))
+                symbols.return_value = {("consumer.cpp", "values.cpp", "implementation")}
+                with self.assertRaisesRegex(ValueError, "symbol implementation"):
+                    graph.observe_dependencies(*arguments)
+            symbols.return_value = set()
+            for header in ("internal/include/rots/internal/internal.h", "values/private.h", "api/private.h"):
+                with self.subTest(header=header), mock.patch.object(graph, "includes", return_value={header}):
+                    with self.assertRaisesRegex(ValueError, "include " + header):
+                        graph.observe_dependencies(*arguments)
+
+    @mock.patch.object(graph, "symbol_edges", return_value=set())
+    def test_header_probe_requires_public_edges_but_implementation_can_use_private_ones(self, _symbols):
+        components, owners, _ = self.manifest(
+            "api|1|A|api.cpp|values,internal||values\nvalues|0|A||||\ninternal|0|A||||")
+        output = self.build / "api-public.o"
+        arguments = (self.source, components, owners)
+        directories = {output: self.build}
+        with mock.patch.object(graph, "includes", return_value={"values/include/rots/values/values.h"}):
+            self.assertFalse(graph.observe_dependencies(*arguments, {}, directories, {output: "api"}))
+        with mock.patch.object(graph, "includes", return_value={"internal/include/rots/internal/internal.h"}):
+            self.assertFalse(graph.observe_dependencies(*arguments, {output: "api.cpp"}, directories, {}))
+            with self.assertRaisesRegex(ValueError, "internal.h"):
+                graph.observe_dependencies(*arguments, {}, directories, {output: "api"})
+
+    def test_native_inventory_covers_each_component_once(self):
+        source = Path(__file__).resolve().parents[1] / "src"
+        names = (source / "components/standalone.txt").read_text(encoding="utf-8").splitlines()
+        self.assertTrue(names)
+        self.assertCountEqual(names, [fragment.parent.name for fragment in source.glob("*/component.mk")])
 
     def test_header_only_dependencies_cannot_escape_standalone_checks(self):
         components, owners, _ = self.manifest("first|0|A|||\nsecond|2|B|||private.h")

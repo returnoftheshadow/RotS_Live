@@ -7,5 +7,6 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
 endif()
 include(../cmake/RotsLeaf.cmake)
 rots_leaf(intrusive_lists
+    LAYER 0
     TESTS tests/intrusive_lists_tests.cpp
 )

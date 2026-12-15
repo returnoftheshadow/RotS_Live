@@ -59,6 +59,9 @@ def select(body: str = "", changed: tuple[str, ...] = (), event: str = "pull_req
 
 def write_repo(repo_root: Path) -> None:
     """Write a repository: the integration folder and a file per group in GROUP_DESCRIPTIONS."""
+    inventory = repo_root / "src/components/standalone.txt"
+    inventory.parent.mkdir(parents=True)
+    inventory.write_bytes(b"example_component\r\n")
     groups_dir = repo_root / ci_groups.GROUPS_DIRECTORY
     groups_dir.mkdir(parents=True)
     (repo_root / "tests/integration/scenarios").mkdir(parents=True)
@@ -558,6 +561,32 @@ def run_main_on_changed_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, l
     ])
     assert status == 0
     return output.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("component,full_run", [("example_component", True), ("json", False)])
+def test_main_uses_the_selected_checkout_component_inventory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, component: str, full_run: bool
+) -> None:
+    write_repo(tmp_path / "repo")
+    output = run_main_on_changed_files(tmp_path, monkeypatch, f"src/{component}/CMakeLists.txt\0".encode())
+    assert output == ("group=\nshards=[1, 2, 3, 4, 5, 6, 7, 8]\n" if full_run else "group=boot\nshards=[1]\n")
+
+
+@pytest.mark.parametrize("contents", [None, "", "../bad", "net\nnet\n"])
+def test_main_refuses_a_missing_or_invalid_component_inventory(
+    tmp_path: Path, contents: Optional[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_repo(tmp_path)
+    inventory = tmp_path / "src/components/standalone.txt"
+    if contents is None:
+        inventory.unlink()
+    else:
+        inventory.write_text(contents, encoding="utf-8")
+    output = tmp_path / "output"
+    status = ci_groups.main(["--event", "pull_request", "--repo-root", str(tmp_path), "--output", str(output)])
+    assert status == 2
+    assert "standalone.txt" in capsys.readouterr().err
+    assert not output.exists()
 
 
 def test_main_reads_nul_separated_paths_whole(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

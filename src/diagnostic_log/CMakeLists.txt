@@ -7,5 +7,6 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
 endif()
 include(../cmake/RotsLeaf.cmake)
 rots_leaf(diagnostic_log
+    LAYER 0
     TESTS tests/diagnostic_log_tests.cpp
 )

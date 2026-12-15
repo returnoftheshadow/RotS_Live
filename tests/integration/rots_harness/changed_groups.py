@@ -102,6 +102,8 @@ def select_local_groups(
     groups: list[str],
     subgroups: Optional[Mapping[str, Sequence[str]]] = None,
     scenario_paths: Iterable[str] = (),
+    *,
+    build_files: Optional[frozenset[str]] = None,
 ) -> ci_groups.Selection:
     """Return the groups a local run of these changed paths tests.
 
@@ -111,7 +113,7 @@ def select_local_groups(
     """
     changed_list = list(changed)
     selection = ci_groups.select_groups(
-        "pull_request", "", changed_list, read_scenario, groups, subgroups, scenario_paths
+        "pull_request", "", changed_list, read_scenario, groups, subgroups, scenario_paths, build_files=build_files
     )
     if selection.groups is None:
         return selection
@@ -180,7 +182,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         base_commit = resolve_base(arguments.base, run_git)
         group_list = group_files.read_groups(repo_root / ci_groups.GROUPS_DIRECTORY)
         changed = changed_paths(base_commit, run_git)
-    except (GitFailed, group_files.GroupFileError, OSError) as error:
+        build_files = ci_groups.read_build_files(repo_root)
+    except (GitFailed, group_files.GroupFileError, OSError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
 
@@ -190,7 +193,9 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     groups = [group.name for group in group_list]
     subgroups = group_files.subgroups_by_parent(group_list)
-    selection = select_local_groups(changed, read_scenario, groups, subgroups, ci_groups.scenario_file_paths(repo_root))
+    selection = select_local_groups(
+        changed, read_scenario, groups, subgroups, ci_groups.scenario_file_paths(repo_root), build_files=build_files
+    )
     # The reasons quote changed paths, which may hold bytes that are not UTF-8.
     ci_groups.escape_unencodable_output(sys.stdout)
     # A short commit id shows when a remote-tracking base is out of date.

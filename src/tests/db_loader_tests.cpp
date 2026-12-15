@@ -19,6 +19,7 @@
 #include "../utils.h"
 #include "AccountRecordOnDiskBuilder.h"
 #include "test_cleanup.h"
+#include "world_fixture.h"
 
 #include <gtest/gtest.h>
 
@@ -59,6 +60,13 @@ extern int top_of_objt;
 extern struct char_data* mob_proto;
 extern struct index_data* mob_index;
 extern int top_of_mobt;
+extern int number_of_shops;
+extern struct time_info_data time_info;
+void boot_the_shops(FILE* file, const char* filename);
+void assign_the_shopkeepers();
+SPECIAL(shop_keeper);
+int is_ok(char_data* keeper, char_data* customer, int shop_number);
+int trade_with(const obj_data* item, int shop_number);
 extern struct char_data* character_list;
 void build_player_index(void);
 void save_player(struct char_data* ch, int load_room, int index_pos);
@@ -5685,6 +5693,44 @@ TEST_F(DbLoader, FileToStringAllocRefusesADirectoryWithASyserr)
 
 namespace {
 
+void check_shop_fixture()
+{
+    const auto path = rots_tests::world_fixture("shp/11.shp");
+    std::unique_ptr<FILE, decltype(&std::fclose)> file(std::fopen(path.string().c_str(), "rb"), &std::fclose);
+    ASSERT_NE(nullptr, file) << path;
+
+    // The legacy assignment indexes even a failed lookup (-1). Give that
+    // slot backing storage so a wrong keeper produces an assertion failure.
+    index_data keepers[3] {};
+    mob_index = keepers + 1;
+    mob_index[1].virt = 1105;
+    top_of_mobt = 1;
+    number_of_shops = 0;
+    time_info.hours = 0;
+    boot_the_shops(file.get(), "11.shp");
+    ASSERT_EQ(1, number_of_shops);
+    ensure_test_world_room(1102);
+    assign_the_shopkeepers();
+    EXPECT_EQ(&shop_keeper, mob_index[1].func);
+    EXPECT_EQ(nullptr, mob_index[0].func);
+    const auto open_at = [](int hour) {
+        time_info.hours = hour;
+        return is_ok(nullptr, nullptr, 0) != 0;
+    };
+    EXPECT_FALSE(open_at(7));
+    EXPECT_TRUE(open_at(8));
+    EXPECT_FALSE(open_at(12));
+    EXPECT_TRUE(open_at(13));
+    EXPECT_FALSE(open_at(18));
+
+    obj_data item {};
+    item.obj_flags.cost = 10;
+    item.obj_flags.type_flag = 5;
+    EXPECT_TRUE(trade_with(&item, 0));
+    item.obj_flags.type_flag = 6;
+    EXPECT_FALSE(trade_with(&item, 0));
+}
+
 // The text fread_string reads from 'contents', which must hold a '~'-terminated string.
 std::string read_tilde_terminated_string(std::string_view contents)
 {
@@ -5770,11 +5816,28 @@ TEST_F(DbLoader, FreadStringSkipsLeadingBlankLines)
     EXPECT_EQ(read_tilde_terminated_string("\n\nA dusty hall.\n~\n"), "A dusty hall.\n\r");
 }
 
+TEST_F(DbLoader, ShopFixtureLoadsTradingRulesAndBothOpeningIntervals)
+{
+    rots_tests::expect_world_fixture(check_shop_fixture);
+}
+
 TEST_F(DbLoader, FreadStringStopsAtTheTildeTerminator)
 {
     EXPECT_EQ(read_tilde_terminated_string("A dusty hall.\n~\nignored\n"), "A dusty hall.\n\r");
     EXPECT_EQ(read_tilde_terminated_string("A dusty hall.~\n"), "A dusty hall.");
     EXPECT_EQ(read_tilde_terminated_string("~\n"), "");
+}
+
+TEST_F(DbLoader, FreadStringKeepsEmbeddedTildesAndMixedLineEndings)
+{
+    EXPECT_EQ("first ~ line\r\n\rsecond\n\rlast",
+        read_tilde_terminated_string("first ~ line\r\nsecond\nlast~  \t\r\nignored\n"));
+}
+
+TEST_F(DbLoader, FreadStringReportsMissingTerminatorEvenThoughItExitsWithZero)
+{
+    EXPECT_EXIT(read_tilde_terminated_string("unterminated\n"), ::testing::ExitedWithCode(0),
+        "fread_string: format error at or near db_loader_tests");
 }
 
 TEST_F(DbLoader, FreadStringLoadsTheLargestStringThatFits)

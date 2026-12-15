@@ -203,6 +203,9 @@ def test_changed_game_code_is_listed_without_selecting_a_group() -> None:
 
 def write_repo(repo_root: Path) -> None:
     """Write a repository with one file per group in GROUP_DESCRIPTIONS and the poison scenario."""
+    inventory = repo_root / "src/components/standalone.txt"
+    inventory.parent.mkdir(parents=True)
+    inventory.write_bytes(b"example_component\r\n")
     groups_dir = repo_root / ci_groups.GROUPS_DIRECTORY
     groups_dir.mkdir(parents=True)
     for name, description in GROUP_DESCRIPTIONS.items():
@@ -269,6 +272,14 @@ def make_fake_run(tmp_path: Path, committed: str, **options: object) -> FakeRun:
     repo_root = tmp_path / "repo"
     write_repo(repo_root)
     return FakeRun(repo_root, committed, **options)  # type: ignore[arg-type]
+
+
+def test_local_run_uses_the_selected_checkout_component_inventory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_run = make_fake_run(tmp_path, "src/example_component/CMakeLists.txt\0")
+    assert run_main(tmp_path, monkeypatch, fake_run) == 0
+    assert fake_run.commands == [(["gmake", "integration", "PYTHON=.venv/bin/python", "GROUP="], tmp_path / "repo")]
 
 
 def test_main_runs_make_integration_with_the_chosen_groups(

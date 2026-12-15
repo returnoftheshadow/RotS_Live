@@ -63,6 +63,7 @@ jobs:
         run: |
           python3 scripts/makefile_parity.py build
           python3 scripts/component_build_tests.py
+          python3 scripts/world_corpus_tests.py
           if [[ -n "$BASE_REVISION" && ! "$BASE_REVISION" =~ ^0+$ ]]; then
             python3 scripts/component_graph.py --base "$BASE_REVISION"
           fi
@@ -106,6 +107,11 @@ jobs:
           docker run --rm --user "$(id -u):$(id -g)" --volume "$PWD:/rots" --workdir /rots
           rots-dev:ci make test
 
+      - name: Run the independent 32-bit component suites
+        run: >-
+          docker run --rm --user "$(id -u):$(id -g)" --volume "$PWD:/rots" --workdir /rots
+          rots-dev:ci cmake --build build --target check_components --parallel 2
+
       # Measure object symbols on the same GCC and standard library used for the baseline.
       - name: Check component dependencies
         run: >-
@@ -131,9 +137,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for component in net outcome diagnostic_log domain_ids json boot_options text_formatting bit_flags intrusive_lists clocks color_palette dice; do
+          count=0
+          while IFS= read -r component <&3 || [[ -n "$component" ]]; do
+            component=${component%$'\r'}
+            [[ "$component" =~ ^[a-z][a-z0-9_]*$ ]] || exit 1
+            count=$((count + 1))
             tree="build-native/$component"
             cmake -S "src/$component" -B "$tree" -DCMAKE_BUILD_TYPE=Debug
             cmake --build "$tree" --config Debug --parallel 4
             ctest --test-dir "$tree" -C Debug --no-tests=error --output-on-failure
-          done
+          done 3< src/components/standalone.txt
+          (( count > 0 ))

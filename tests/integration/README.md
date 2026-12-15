@@ -209,8 +209,10 @@ broken world fails in seconds. A pull request runs:
   `test_*.py`, `src/harness/`, `src/tools/rotstool/`, the `Dockerfile`, the image action
   (`.github/actions/dev-image/`) or `integration.yml` itself, though not the ASan workflow
   (below);
-- every group when it changes `src/CMakeLists.txt`, whose compile settings reach every program,
-  or a `lib/` file the harness copies into every test's lib (`lib/text/` and the tracked
+- every group for shared build changes under `src/cmake/` or `src/components/`, a
+  `component.mk` under `src/`, `src/CMakeLists.txt`, or the `CMakeLists.txt` of any
+  component listed in the checkout's `src/components/standalone.txt`
+- every group for a `lib/` file the harness copies into every test's lib (`lib/text/` and the tracked
   `lib/misc` files in `rots_harness/libbuilder.py`).
 
 A renamed file counts as both its old and its new path, so moving a file out of one of these

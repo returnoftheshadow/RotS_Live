@@ -7,6 +7,7 @@ import shlex
 import subprocess
 from collections import defaultdict
 from dataclasses import dataclass
+from functools import lru_cache
 from graphlib import TopologicalSorter
 from pathlib import Path
 
@@ -21,6 +22,8 @@ class Component:
     tier: str
     # Same-layer edges also need a declaration.
     dependencies: frozenset[str]
+    # Headers inherited by consumers, including transitive public requirements.
+    exports: frozenset[str] = frozenset()
 
 
 def read_manifest(build: Path) -> tuple[dict[str, Component], dict[str, str], set[str]]:
@@ -30,12 +33,18 @@ def read_manifest(build: Path) -> tuple[dict[str, Component], dict[str, str], se
     compiled = set()
     records = (build / "components.txt").read_text(encoding="utf-8").splitlines()
     for line in records:
-        name, layer, tier, files, dependencies, headers = line.split("|")
+        # Older build directories have six columns and only private dependencies.
+        name, layer, tier, files, dependencies, headers, *visibility = line.split("|")
+        if len(visibility) > 1 or not re.fullmatch(r"[0-5]", layer):
+            raise ValueError(f"Invalid component record: {line}")
         if name in components or not re.fullmatch(r"[a-z][a-z0-9_]*", name) or tier not in ("A", "B"):
             raise ValueError(f"Invalid or duplicate component {name!r} ({tier})")
         compiled.update(filter(None, files.split(",")))
         required = frozenset(filter(None, dependencies.split(",")))
-        components[name] = Component(int(layer), tier, required)
+        exports = frozenset(filter(None, visibility[0].split(","))) if visibility else frozenset()
+        if not exports.issubset(required):
+            raise ValueError(f"Undeclared public dependencies for {name}: {exports - required}")
+        components[name] = Component(int(layer), tier, required, exports)
         for source in filter(None, (files + "," + headers).split(",")):
             if source in owners:
                 raise ValueError(f"Duplicate owner for {source}")
@@ -140,12 +149,27 @@ def observe_dependencies(root: Path, components: dict[str, Component], owners: d
     exceptions = defaultdict(set)
     owners = owners.copy()
 
-    def observe(source: str, target: str, detail: str) -> None:
+    @lru_cache(maxsize=None)
+    def public_headers(name: str) -> frozenset[str]:
+        """The manifest has already been checked for cycles."""
+        exports = components[name].exports
+        return exports.union(*(public_headers(dependency) for dependency in exports))
+
+    def observe(source: str, target: str, detail: str, *, probe: bool = False) -> None:
         """Reject undeclared standalone edges even during baseline generation."""
         name = owners[source]
         provider = owners.get(target, target.split("/")[0])
         component = components[name]
-        if provider == name or provider in component.dependencies:
+        if provider == name:
+            return
+        # Depfiles include nested headers. Public probes have only the exported
+        # edges available to consumers. Symbols always need a direct edge.
+        dependencies = component.exports if probe else component.dependencies
+        if detail.startswith("include ") and provider in components and components[provider].tier == "A":
+            if target.startswith(f"{provider}/include/rots/{provider}/") and (
+                    provider in dependencies or any(provider in public_headers(item) for item in dependencies)):
+                return
+        elif provider in dependencies:
             return
         edge = f"{source} -> {provider} {detail}"
         if provider not in components or component.tier == "A" or components[provider].tier == "A":
@@ -155,7 +179,7 @@ def observe_dependencies(root: Path, components: dict[str, Component], owners: d
     for output, name in probes.items():
         owners[output.name] = name
         for header in includes(output, root, directories[output]):
-            observe(output.name, header, f"include {header}")
+            observe(output.name, header, f"include {header}", probe=True)
 
     for output, source in objects.items():
         for header in includes(output, root, directories[output]):

@@ -3,6 +3,7 @@
 *.lo
 *.o
 *.obj
+!tests/fixtures/persistence/world/obj/*.obj
 
 # Precompiled Headers
 *.gch
