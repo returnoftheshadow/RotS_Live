@@ -11,6 +11,7 @@
 #ifndef INTERPRE_H
 #define INTERPRE_H
 
+#include "rots/text_formatting/argument_split.h"
 #include "platdef.h" /* For sh_int, ush_int, byte, etc. */
 #include "structs.h" /* For the NOWHERE macro */
 
@@ -86,8 +87,6 @@ int search_block(char* arg, char** list, char exact);
 // Searches the "\n"-terminated list for argument[begin..begin+length) (exact if mode != 0,
 // prefix if 0). Returns the 1-based match index (0 when length == 0), or -1.
 int old_search_block(const char* argument, int begin, unsigned int length, const char** list, int mode);
-// Extracts the first two non-fill words from argument, lowercased into first_arg and second_arg.
-void argument_interpreter(const char* argument, char* first_arg, char* second_arg);
 // Offers cmd by ch to the special procedures selected by callflag: for SPECIAL_DEATH ch's own;
 // for SPECIAL_TARGET and SPECIAL_DAMAGE those of wtl's targets; otherwise in_room's (ch's room
 // for NOWHERE), ch's equipment and inventory when that is ch's room, and the people and objects
@@ -98,14 +97,6 @@ int special(struct char_data* ch, int cmd, char* arg, int callflag, waiting_type
 int activate_char_special(char_data* k, char_data* ch, int cmd, char* arg, int callflag,
     waiting_type* wtl, int in_room);
 
-// Extracts the next non-fill word from argument, lowercased into first_arg, and returns a
-// pointer to the remainder of argument.
-char* one_argument(char* argument, char* first_arg);
-// Returns nonzero if argument (lowercased in place) is an ignored filler word.
-int fill_word(char* argument);
-// Splits string into its first word (or '...'-quoted phrase) in arg1 and trimmed remainder in
-// arg2, preserving case.
-void half_chop(const char* string, char* arg1, char* arg2);
 // Advances the pre-game login, account, character-creation, and menu state machine for d.
 void nanny(struct descriptor_data* d, char* arg);
 // Returns 1 if non-empty arg1 is a case-insensitive prefix of arg2, else 0.

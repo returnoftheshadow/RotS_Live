@@ -4,6 +4,7 @@
 #define GAME_RUN_SETTINGS_H
 
 #include "platdef.h"
+#include "rots/clocks/system_clock.h"
 
 #include <memory>
 
@@ -21,6 +22,7 @@ struct GameRunSettings {
     // Offered each line typed at the account email prompt. Not owned: it must outlive
     // run_the_game.
     ConnectionEntryPolicy& entry_policy;
+    const rots::clocks::Clock& clock; // Borrowed until the game loop returns.
 };
 
 #endif /* GAME_RUN_SETTINGS_H */

@@ -4,7 +4,7 @@
 #include "../character_json.h"
 #include "../color.h"
 #include "../db.h"
-#include "../json_utils.h"
+#include "rots/json/json_utils.h"
 #include "../msdp_mode.h"
 #include "../owned_character.h"
 #include "../protocol.h"
@@ -174,9 +174,9 @@ TEST(AccountPpcColorSlots, RoundTripsAnsiAndTruecolorSlots)
     char decoded_colors[MAX_COLOR_FIELDS] = {};
     color_slot_data decoded_settings[MAX_COLOR_FIELDS] = {};
     std::string error_message;
-    json_utils::JsonReader reader(document);
+    rots::json::JsonReader reader(document);
     const bool parsed = reader.parse_root_object(
-        [&](const std::string& key, json_utils::JsonReader* nested, std::string* nested_error) {
+        [&](const std::string& key, rots::json::JsonReader* nested, std::string* nested_error) {
             if (key == "colors")
                 return character_json::parse_color_slots_object(nested, decoded_colors, decoded_settings, nested_error);
             return nested->skip_value(nested_error);
@@ -210,9 +210,9 @@ TEST(AccountPpcColorSlots, OmitsDefaultSlotsAndResetsOnParse)
     // Named: JsonReader keeps a reference to its input, so the deleted rvalue constructor refuses
     // a temporary here.
     const std::string colors_json = "{\"colors\": {}}";
-    json_utils::JsonReader reader(colors_json);
+    rots::json::JsonReader reader(colors_json);
     ASSERT_TRUE(reader.parse_root_object(
-        [&](const std::string& key, json_utils::JsonReader* nested, std::string* nested_error) {
+        [&](const std::string& key, rots::json::JsonReader* nested, std::string* nested_error) {
             if (key == "colors")
                 return character_json::parse_color_slots_object(nested, decoded_colors, decoded_settings, nested_error);
             return nested->skip_value(nested_error);

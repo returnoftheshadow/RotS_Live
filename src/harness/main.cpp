@@ -85,7 +85,8 @@ int main(int argc, char** argv)
     std::shared_ptr<GameTickSchedule> tick_schedule
         = std::make_shared<harness::HarnessControlledSchedule>(
             definition->name, std::move(setup), std::move(channel));
-    GameRunSettings settings { options.startup.port, std::move(tick_schedule), entry_policy };
+    rots::clocks::SystemClock clock;
+    GameRunSettings settings { options.startup.port, std::move(tick_schedule), entry_policy, clock };
     run_the_game(std::move(settings));
     return EXIT_SUCCESS;
 }

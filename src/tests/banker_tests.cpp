@@ -634,9 +634,9 @@ protected:
             (void)ch;
             return m_save_ok;
         });
-        boot_options_set_running_for_tests(BOOT_BANK_SLOTS, 10);
-        boot_options_set_running_for_tests(BOOT_BANK_COIN_LIMIT_GOLD, 1000);
-        boot_options_set_running_for_tests(BOOT_DAILY_REBOOT_HOUR_UTC, 10);
+        game_boot_options.set_running_for_tests(rots::boot_options::OptionId::BankSlots, 10);
+        game_boot_options.set_running_for_tests(rots::boot_options::OptionId::BankCoinLimitGold, 1000);
+        game_boot_options.set_running_for_tests(rots::boot_options::OptionId::DailyRebootHourUtc, 10);
     }
 
     void TearDown() override
@@ -647,8 +647,11 @@ protected:
         banker_config_rebuild(0, nullptr); /* erases the registry entry */
         bank_set_clock(nullptr);
         bank_set_character_saver(nullptr);
-        for (int i = 0; i < BOOT_OPTION_COUNT; ++i) /* tests change the running values */
-            boot_options_set_running_for_tests(i, BOOT_OPTION_DEFS[i].def);
+        const auto defaults = rots::boot_options::defaults();
+        for (std::size_t index = 0; index < defaults.entries.size(); ++index) {
+            const auto option = static_cast<rots::boot_options::OptionId>(index);
+            game_boot_options.set_running_for_tests(option, defaults[option]);
+        }
         restore_world();
         release_cleared_character(&m_banker);
         release_cleared_character(&m_player);
@@ -1500,7 +1503,7 @@ TEST_F(BankerTest, WornItemsCannotBeDeposited)
 
 TEST_F(BankerTest, FullVaultRefusesAndALoweredLimitRemovesNothing)
 {
-    boot_options_set_running_for_tests(BOOT_BANK_SLOTS, 2);
+    game_boot_options.set_running_for_tests(rots::boot_options::OptionId::BankSlots, 2);
     for (int i = 0; i < 3; ++i)
         give(0);
     call(CMD_DEPOSIT, "sword");
@@ -1510,7 +1513,7 @@ TEST_F(BankerTest, FullVaultRefusesAndALoweredLimitRemovesNothing)
     EXPECT_EQ(vault()->slots.size(), 2u);
     EXPECT_EQ(carried(0), 1);
 
-    boot_options_set_running_for_tests(BOOT_BANK_SLOTS, 1); /* lowered below contents */
+    game_boot_options.set_running_for_tests(rots::boot_options::OptionId::BankSlots, 1); /* lowered below contents */
     call(CMD_DEPOSIT, "sword");
     EXPECT_EQ(vault()->slots.size(), 2u);
     call(CMD_BALANCE, "");
@@ -1533,7 +1536,7 @@ TEST_F(BankerTest, DepositCoinsAndThePartialCase)
     call(CMD_DEPOSIT, "7 coins");
     EXPECT_EQ(vault()->coins, 2507);
 
-    boot_options_set_running_for_tests(BOOT_BANK_COIN_LIMIT_GOLD, 3);
+    game_boot_options.set_running_for_tests(rots::boot_options::OptionId::BankCoinLimitGold, 3);
     call(CMD_DEPOSIT, "2 gold"); /* only 493 copper fit */
     EXPECT_EQ(vault()->coins, 3000);
     EXPECT_EQ(GET_GOLD(&m_player), 3000 - 500 - 7 - 493);
@@ -2078,7 +2081,7 @@ TEST_F(VaultCommandTest, TakeAndPutCoins)
     EXPECT_EQ(vault()->coins, 3500);
     EXPECT_NE(run("take tester 1 coins 9 gold").find("The vault doesn't hold that much."), std::string::npos);
     EXPECT_NE(run("put tester 1 coins 9 gold").find("You don't have that much."), std::string::npos);
-    boot_options_set_running_for_tests(BOOT_BANK_COIN_LIMIT_GOLD, 3);
+    game_boot_options.set_running_for_tests(rots::boot_options::OptionId::BankCoinLimitGold, 3);
     GET_GOLD(&m_imm) = 9000;
     EXPECT_NE(run("put tester 1 coins 1 gold").find("That would pass the vault's coin limit."), std::string::npos);
     EXPECT_EQ(vault()->coins, 3500);
@@ -2102,7 +2105,7 @@ TEST_F(VaultCommandTest, PutRefusals)
     obj_to_char(read_object(2, REAL), &m_imm);
     EXPECT_NE(run("put tester 1 key").find("The bank can't hold that."), std::string::npos);
     EXPECT_NE(run("put tester 1 sword").find("You don't have that."), std::string::npos);
-    boot_options_set_running_for_tests(BOOT_BANK_SLOTS, 0 + 1);
+    game_boot_options.set_running_for_tests(rots::boot_options::OptionId::BankSlots, 0 + 1);
     vault()->slots.push_back({ 5, { record(kSwordVnum, 0) } });
     obj_to_char(read_object(0, REAL), &m_imm);
     EXPECT_NE(run("put tester 1 sword").find("That vault is full."), std::string::npos);

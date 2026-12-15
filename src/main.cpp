@@ -29,7 +29,8 @@ int main(int argc, char** argv)
     prepare_server_process(startup_options);
     std::shared_ptr<GameTickSchedule> tick_schedule = std::make_shared<RealTimeTickSchedule>();
     PasswordLoginOnly entry_policy;
-    GameRunSettings settings { startup_options.port, std::move(tick_schedule), entry_policy };
+    rots::clocks::SystemClock clock;
+    GameRunSettings settings { startup_options.port, std::move(tick_schedule), entry_policy, clock };
     run_the_game(std::move(settings));
     return (0);
 }

@@ -392,7 +392,7 @@ def test_a_harness_change_runs_every_group(path: str) -> None:
         "lib/world/wld/11.wld",
         # A game header runs every group only locally (changed_groups); in CI it selects boot.
         "src/structs.h",
-        # Only src/CMakeLists.txt, lib/text/ and the tracked lib/misc names match, not their
+        # Only known CMake files, lib/text/ and the tracked lib/misc names match, not their
         # look-alikes.
         "src/tools/CMakeLists.txt",
         "lib/text",
@@ -404,11 +404,19 @@ def test_other_changes_do_not_run_every_group(path: str) -> None:
     assert select(changed=(path,)).groups == ["boot"]
 
 
-def test_a_changed_build_file_runs_every_group() -> None:
-    selection = select(changed=("src/spells.cpp", "src/CMakeLists.txt"))
+@pytest.mark.parametrize("path", [
+    "src/CMakeLists.txt",
+    "src/net/CMakeLists.txt",
+    "src/json/CMakeLists.txt",
+    "src/components/legacy_entities_and_world.cmake",
+    "src/cmake/RotsLeaf.cmake",
+    "src/json/component.mk",
+])
+def test_a_changed_build_file_runs_every_group(path: str) -> None:
+    selection = select(changed=("src/spells.cpp", path))
     assert selection.groups is None
     assert selection.reasons == [
-        "every group: src/CMakeLists.txt changed, and its compile settings reach every program"
+        f"every group: {path} changed, and its compile settings reach every program"
     ]
 
 

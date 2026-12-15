@@ -25,8 +25,9 @@
 #include <variant>
 
 #include "protocol.h"
+#include "rots/color_palette/color_palette.h"
 
-#include "ascii.h"
+#include "rots/text_formatting/ascii.h"
 #include "msdp_mode.h"
 
 // Telnet command bytes from <arpa/telnet.h>, cast to char for buffer operations.
@@ -497,10 +498,6 @@ static void send_mssp(const descriptor_t* descriptor);
 
 static char* find_mxp_tag_value(const char* tag, const char* text);
 
-static const char* get_ansi_colour(bool background, int red, int green, int blue);
-static const char* get_xterm_colour(bool background, int red, int green, int blue);
-static bool is_valid_colour(std::string_view rgb_code);
-
 static bool is_all_digits(std::string_view text);
 static std::size_t msdp_sanitized_length(std::string_view value);
 static char* msdp_write_sanitized(std::string_view value, char* out_text);
@@ -509,36 +506,6 @@ static void msdp_set_sanitized(
 
 // Resets all ANSI text attributes.
 static const char ANSI_CLEAR[] = "\033[0;00m";
-
-// Normal-intensity ANSI foreground colours.
-static const char ANSI_DARK_BLACK[] = "\033[0;30m";
-static const char ANSI_DARK_RED[] = "\033[0;31m";
-static const char ANSI_DARK_GREEN[] = "\033[0;32m";
-static const char ANSI_DARK_YELLOW[] = "\033[0;33m";
-static const char ANSI_DARK_BLUE[] = "\033[0;34m";
-static const char ANSI_DARK_MAGENTA[] = "\033[0;35m";
-static const char ANSI_DARK_CYAN[] = "\033[0;36m";
-static const char ANSI_DARK_WHITE[] = "\033[0;37m";
-
-// Bold/bright ANSI foreground colours (bold black renders as dark grey).
-static const char ANSI_BOLD_BLACK[] = "\033[1;30m";
-static const char ANSI_BOLD_RED[] = "\033[1;31m";
-static const char ANSI_BOLD_GREEN[] = "\033[1;32m";
-static const char ANSI_BOLD_YELLOW[] = "\033[1;33m";
-static const char ANSI_BOLD_BLUE[] = "\033[1;34m";
-static const char ANSI_BOLD_MAGENTA[] = "\033[1;35m";
-static const char ANSI_BOLD_CYAN[] = "\033[1;36m";
-static const char ANSI_BOLD_WHITE[] = "\033[1;37m";
-
-// ANSI background colours (also enable bold foreground).
-static const char ANSI_BACKGROUND_BLACK[] = "\033[1;40m";
-static const char ANSI_BACKGROUND_RED[] = "\033[1;41m";
-static const char ANSI_BACKGROUND_GREEN[] = "\033[1;42m";
-static const char ANSI_BACKGROUND_YELLOW[] = "\033[1;43m";
-static const char ANSI_BACKGROUND_BLUE[] = "\033[1;44m";
-static const char ANSI_BACKGROUND_MAGENTA[] = "\033[1;45m";
-static const char ANSI_BACKGROUND_CYAN[] = "\033[1;46m";
-static const char ANSI_BACKGROUND_WHITE[] = "\033[1;47m";
 
 protocol_t* ProtocolCreate()
 {
@@ -1314,48 +1281,6 @@ constexpr int MAX_BRACKET_TEXT_LENGTH = 7;
 static_assert(RGB_COLOUR_CODE_LENGTH <= MAX_BRACKET_TEXT_LENGTH,
     "An RGB colour code does not fit a \\t[...] code's text.");
 
-// Maps a single-letter `\t<letter>` shorthand to its 4-character ColourRGB() code.
-struct colour_letter {
-    char letter; // Shorthand letter following `\t`.
-    std::string_view rgb_code; // Equivalent ColourRGB() code (e.g. "F200").
-};
-
-static_assert(sizeof(colour_letter)
-        == unpadded_size(sizeof(colour_letter::letter) + sizeof(colour_letter::rgb_code),
-            alignof(colour_letter)),
-    "colour_letter has padding between its fields.");
-
-constexpr colour_letter COLOUR_LETTERS[] = {
-    { 'r', "F200" },
-    { 'R', "F500" },
-    { 'g', "F020" },
-    { 'G', "F050" },
-    { 'y', "F220" },
-    { 'Y', "F550" },
-    { 'b', "F002" },
-    { 'B', "F005" },
-    { 'm', "F202" },
-    { 'M', "F505" },
-    { 'c', "F022" },
-    { 'C', "F055" },
-    { 'w', "F222" },
-    { 'W', "F555" },
-    { 'a', "F014" },
-    { 'A', "F025" },
-    { 'j', "F031" },
-    { 'J', "F052" },
-    { 'l', "F140" },
-    { 'L', "F250" },
-    { 'o', "F520" },
-    { 'O', "F530" },
-    { 'p', "F301" },
-    { 'P', "F502" },
-    { 't', "F210" },
-    { 'T', "F321" },
-    { 'v', "F104" },
-    { 'V', "F205" },
-};
-
 // Working state for a single ProtocolOutput() expansion pass.
 struct output_scan {
     const descriptor_t* descriptor; // Target connection.
@@ -1545,7 +1470,7 @@ static void append_rgb_code(output_scan& scan)
             layer_name, &code_text[1]);
         // Only halt the scan if we hit end-of-input (unclosed and within capacity).
         scan.reached_end = read.fits;
-    } else if (!is_valid_colour(code_text)) {
+    } else if (!rots::color_palette::is_valid_colour(code_text)) {
         report_code_bug("BUG: RGB %sground colour '%s' invalid (each digit must be "
                         "in the range 0-5).",
             layer_name, &code_text[1]);
@@ -1626,12 +1551,10 @@ static void append_mxp_code(output_scan& scan, char code)
 // Expands a single-letter `\t<letter>` colour code; unrecognized letters produce no output.
 static void append_colour_code(output_scan& scan, char letter)
 {
-    for (const colour_letter& colour : COLOUR_LETTERS) {
-        if (colour.letter == letter) {
-            const std::string_view colour_text = ColourRGB(scan.descriptor, colour.rgb_code);
-            append_output(scan, colour_text);
-            return;
-        }
+    const auto code = rots::color_palette::letter_code(letter);
+    if (!code.empty()) {
+        const auto text = ColourRGB(scan.descriptor, code);
+        append_output(scan, text);
     }
 }
 
@@ -2405,28 +2328,18 @@ std::string_view ColourRGB(const descriptor_t* descriptor, const char* rgb_code)
 
 std::string_view ColourRGB(const descriptor_t* descriptor, std::string_view rgb_code)
 {
-    protocol_t* protocol = protocol_of(descriptor);
-
-    const bool uses_ansi_colour
-        = protocol != nullptr && protocol->variables.number(eMSDP_ANSI_COLORS) != 0;
-    if (uses_ansi_colour) {
-        if (is_valid_colour(rgb_code)) {
-            const bool background = ascii::to_lower(rgb_code[0]) == 'b';
-            int red = rgb_code[1] - '0';
-            int green = rgb_code[2] - '0';
-            int blue = rgb_code[3] - '0';
-
-            if (protocol->variables.number(eMSDP_XTERM_256_COLORS) != 0) {
-                return get_xterm_colour(background, red, green, blue);
-            } else {
-                return get_ansi_colour(background, red, green, blue);
-            }
-        } else {
-            return ANSI_CLEAR;
-        }
-    } else {
+    const auto* protocol = protocol_of(descriptor);
+    using rots::color_palette::ColorCapability;
+    if (!protocol || !protocol->variables.number(eMSDP_ANSI_COLORS)) {
         return "";
     }
+    auto capability = ColorCapability::Ansi;
+    if (protocol->variables.number(eMSDP_XTERM_256_COLORS)) {
+        capability = ColorCapability::Xterm;
+    }
+    // Protocol callers borrow this storage until the next 256-color expansion.
+    static char scratch[24];
+    return rots::color_palette::color_escape(rgb_code, capability, scratch);
 }
 
 std::string_view UnicodeGet(int code_point)
@@ -3800,100 +3713,6 @@ static char* find_mxp_tag_value(const char* tag, const char* text)
     }
 
     return nullptr;
-}
-
-// Maps an RGB triple (each channel 0-5) to the nearest 16-colour ANSI escape code (background if
-// `background` is true, else bold or normal foreground).
-static const char* get_ansi_colour(bool background, int red, int green, int blue)
-{
-    const char* background_colour = nullptr;
-    const char* bold_colour = nullptr;
-    const char* dark_colour = nullptr;
-    bool is_bright = false;
-
-    if (red == green && red == blue && red < 2) {
-        background_colour = ANSI_BACKGROUND_BLACK;
-        bold_colour = ANSI_BOLD_BLACK;
-        dark_colour = ANSI_DARK_BLACK;
-        is_bright = red >= 1;
-    } else if (red == green && red == blue) {
-        background_colour = ANSI_BACKGROUND_WHITE;
-        bold_colour = ANSI_BOLD_WHITE;
-        dark_colour = ANSI_DARK_WHITE;
-        is_bright = red >= 4;
-    } else if (red > green && red > blue) {
-        background_colour = ANSI_BACKGROUND_RED;
-        bold_colour = ANSI_BOLD_RED;
-        dark_colour = ANSI_DARK_RED;
-        is_bright = red >= 3;
-    } else if (red == green && red > blue) {
-        background_colour = ANSI_BACKGROUND_YELLOW;
-        bold_colour = ANSI_BOLD_YELLOW;
-        dark_colour = ANSI_DARK_YELLOW;
-        is_bright = red >= 3;
-    } else if (red == blue && red > green) {
-        background_colour = ANSI_BACKGROUND_MAGENTA;
-        bold_colour = ANSI_BOLD_MAGENTA;
-        dark_colour = ANSI_DARK_MAGENTA;
-        is_bright = red >= 3;
-    } else if (green > blue) {
-        background_colour = ANSI_BACKGROUND_GREEN;
-        bold_colour = ANSI_BOLD_GREEN;
-        dark_colour = ANSI_DARK_GREEN;
-        is_bright = green >= 3;
-    } else if (green == blue) {
-        background_colour = ANSI_BACKGROUND_CYAN;
-        bold_colour = ANSI_BOLD_CYAN;
-        dark_colour = ANSI_DARK_CYAN;
-        is_bright = green >= 3;
-    } else {
-        background_colour = ANSI_BACKGROUND_BLUE;
-        bold_colour = ANSI_BOLD_BLUE;
-        dark_colour = ANSI_DARK_BLUE;
-        is_bright = blue >= 3;
-    }
-
-    if (background) {
-        return background_colour;
-    }
-    if (is_bright) {
-        return bold_colour;
-    }
-    return dark_colour;
-}
-
-// Formats an xterm-256 escape code for RGB channels in 0-5 into a static buffer (overwritten on
-// next call).
-static const char* get_xterm_colour(bool background, int red, int green, int blue)
-{
-    static char escape_code[16];
-    int xterm_colour_index = 16 + (red * 36) + (green * 6) + blue;
-    std::snprintf(escape_code, sizeof(escape_code), "\033[%c8;5;%c%c%cm",
-        '3' + background, // 38 = foreground, 48 = background.
-        '0' + (xterm_colour_index / 100),
-        '0' + ((xterm_colour_index % 100) / 10),
-        '0' + (xterm_colour_index % 10));
-    return escape_code;
-}
-
-// Returns true if `rgb_code` matches the RGB colour format accepted by ColourRGB().
-static bool is_valid_colour(std::string_view rgb_code)
-{
-    if (rgb_code.size() < static_cast<std::size_t>(RGB_COLOUR_CODE_LENGTH)) {
-        return false;
-    }
-
-    if (ascii::to_lower(rgb_code[0]) != 'f' && ascii::to_lower(rgb_code[0]) != 'b') {
-        return false;
-    }
-
-    for (int digit_index = 1; digit_index < RGB_COLOUR_CODE_LENGTH; ++digit_index) {
-        if (rgb_code[digit_index] < '0' || rgb_code[digit_index] > '5') {
-            return false;
-        }
-    }
-
-    return true;
 }
 
 // Returns true if `text` is empty or contains only ASCII decimal digits.

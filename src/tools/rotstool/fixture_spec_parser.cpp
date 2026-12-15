@@ -1,9 +1,9 @@
 #include "fixture_spec_parser.h"
 
 #include "account_management.h"
-#include "ascii.h"
+#include "rots/text_formatting/ascii.h"
 #include "character_json.h"
-#include "json_utils.h"
+#include "rots/json/json_utils.h"
 #include "spells.h"
 #include "standard_classes.h"
 #include "structs.h"
@@ -46,7 +46,7 @@ static_assert(FIXTURE_SPEC_READ_LIMIT <= static_cast<std::uintmax_t>(std::numeri
 static_assert(FIXTURE_SPEC_READ_LIMIT <= std::numeric_limits<std::size_t>::max(),
     "the read limit must fit a string's size");
 
-using json_utils::JsonReader;
+using rots::json::JsonReader;
 
 // Records key as seen in the current object; refuses a key the object already had.
 bool note_new_key(const std::string& key, std::set<std::string>& seen_keys, std::string& out_error_message)
@@ -381,8 +381,13 @@ bool parse_character_object(JsonReader& reader, FixtureSpec::Character& out_char
             return read_bounded_integer(*property_reader, key, 1, LEVEL_IMPL, out_character.level, out_error_message);
         }
         if (key == "load_room") {
-            return read_bounded_integer(*property_reader, key, std::numeric_limits<int>::min(),
-                std::numeric_limits<int>::max(), out_character.load_room, out_error_message);
+            int room_number = 0;
+            if (!read_bounded_integer(*property_reader, key, std::numeric_limits<int>::min(),
+                    std::numeric_limits<int>::max(), room_number, out_error_message)) {
+                return false;
+            }
+            out_character.load_room = rots::domain_ids::RoomVnum { room_number };
+            return true;
         }
         if (key == "skills") {
             if (!parse_skills_object(*property_reader, out_character.skill_practices, out_error_message)) {

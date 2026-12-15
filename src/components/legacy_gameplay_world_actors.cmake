@@ -1,0 +1,66 @@
+rots_component(
+    NAME legacy_gameplay_world_actors
+    LAYER 3
+    SOURCES
+        act_comm.cpp
+        act_info.cpp
+        act_move.cpp
+        act_obj1.cpp
+        act_obj2.cpp
+        act_othe.cpp
+        act_soci.cpp
+        act_wiz.cpp
+        ban.cpp
+        boards.cpp
+        graph.cpp
+        mail.cpp
+        mob_walker.cpp
+        mob_progs/shopkeeper.cpp
+        mob_progs/ranger_prog.cpp
+        mob_progs/mage_prog.cpp
+        mobact.cpp
+        modify.cpp
+        mudlle.cpp
+        mudlle2.cpp
+        note_writing.cpp
+        script.cpp
+        shop.cpp
+        spec_ass.cpp
+        spec_pro.cpp
+    HEADERS
+        act_move.h
+        boards.h
+        mail.h
+        mob_progs/banker.h
+        mob_progs/mage_prog.h
+        mob_progs/ranger_prog.h
+        mob_progs/shopkeeper.h
+        mob_walker.h
+        mudlle.h
+        note_writing.h
+        script.h
+        spec_pro.h
+    TEST_SOURCES
+        tests/barter_vendor_tests.cpp
+        tests/banker_tests.cpp
+        tests/keyring_tests.cpp
+        tests/ranger_prog_tests.cpp
+        tests/mage_prog_tests.cpp
+        tests/guild_practice_tests.cpp
+        tests/act_comm_tests.cpp
+        tests/act_wiz_tests.cpp
+        tests/quiet_gear_change_tests.cpp
+        tests/mob_walker_tests.cpp
+        tests/script_flow_tests.cpp
+        tests/script_command_tests.cpp
+        tests/object_trigger_extract_tests.cpp
+        tests/character_trigger_extract_tests.cpp
+        tests/spec_pro_tests.cpp
+        tests/stay_zone_death_tests.cpp
+        tests/special_procedure_extract_tests.cpp
+        tests/fish_and_use_tests.cpp
+        tests/mudlle_stack_tests.cpp
+        tests/note_writing_tests.cpp
+    TESTING_VARIANT_SOURCES mob_progs/banker.cpp
+    DEPENDS color_palette clocks intrusive_lists bit_flags text_formatting boot_options json net legacy_entities_and_world
+)

@@ -1,13 +1,15 @@
 #include "../comm.h"
 #include "../protocol.h"
-#include "rots_net.h"
+#include "rots/net/rots_net.h"
 #include "../structs.h"
 
 #include "scripted_socket.h"
 
 #include <gtest/gtest.h>
 
+#include <cerrno>
 #include <cstdio>
+#include <fcntl.h>
 #include <string>
 #include <string_view>
 
@@ -268,3 +270,37 @@ TEST(ProcessInput, ReturnsMinusOneWhenTheSocketFailsDuringTheProxyHeader)
 }
 
 } // namespace
+
+namespace {
+// The thread running the failure test records the handle before the listener closes it.
+thread_local bool fail_listen = false;
+thread_local int failed_handle = -1;
+}
+
+extern "C" int __real_listen(int handle, int backlog);
+
+extern "C" int __wrap_listen(int handle, int backlog)
+{
+    if (fail_listen) {
+        failed_handle = handle;
+        errno = EOPNOTSUPP;
+        return -1;
+    }
+    return __real_listen(handle, backlog);
+}
+
+TEST(Listener, ClosesTheSocketAndReportsListenFailureSeparatelyFromBindFailure)
+{
+    fail_listen = true;
+    const auto listener = rots_net::open_listener(htonl(INADDR_LOOPBACK), 0, 3);
+    fail_listen = false;
+    ASSERT_GE(failed_handle, 0);
+    EXPECT_EQ(rots_net::INVALID_SOCKET_HANDLE, listener.handle);
+    EXPECT_FALSE(listener.bind_failed);
+    EXPECT_STREQ("listen", listener.operation);
+    EXPECT_EQ(EOPNOTSUPP, listener.error);
+    const int flags = fcntl(failed_handle, F_GETFD);
+    const int error = errno;
+    EXPECT_EQ(-1, flags);
+    EXPECT_EQ(EBADF, error);
+}

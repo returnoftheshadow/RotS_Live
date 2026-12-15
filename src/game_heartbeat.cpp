@@ -31,8 +31,10 @@ extern int autosave_time;
 extern struct descriptor_data* descriptor_list;
 
 //============================================================================
-GameHeartbeat::GameHeartbeat(const std::shared_ptr<GameTickSchedule>& schedule)
+GameHeartbeat::GameHeartbeat(const std::shared_ptr<GameTickSchedule>& schedule, const rots::clocks::Clock& clock)
     : tick_schedule(schedule)
+    , combat_timer(clock)
+    , wall_clock(clock)
 {
     if (schedule == nullptr) {
         report_schedule_loss();
@@ -123,7 +125,7 @@ void GameHeartbeat::run_pass()
     }
 
     if (!(pulse % 4)) {
-        check_state_deadlines(time(0));
+        check_state_deadlines(static_cast<time_t>(wall_clock.now_epoch_seconds()));
     }
 
     if (!(pulse % 1200)) {

@@ -13,7 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#include "rots_net.h"
+#include "rots/net/rots_net.h"
 #include "signal_requests.h"
 #include "signals.h"
 #include "structs.h"

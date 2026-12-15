@@ -101,7 +101,7 @@ FixtureSpec::Character make_character(std::string_view name, int level)
     std::string split_error;
     character.profession_points = ProfessionPoints::create({ 0, 70, 20, 0, 60 }, split_error);
     character.level = level;
-    character.load_room = fixture_load_room;
+    character.load_room = rots::domain_ids::RoomVnum { fixture_load_room };
     return character;
 }
 

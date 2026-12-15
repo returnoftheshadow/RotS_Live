@@ -1,87 +1,44 @@
-#ifndef GAME_BOOT_OPTIONS_H
-#define GAME_BOOT_OPTIONS_H
-
-// Game-wide settings staff can change without a code change. Read once at boot from
-// lib/misc/game_boot_options.json; changes take effect at the next reboot. A missing file,
-// missing key, or bad value falls back to the built-in default and never stops the boot.
+#pragma once
 
 #include "interpre.h"
+#include "rots/boot_options/boot_options.h"
 
-#include <ctime>
-#include <string>
-#include <vector>
+namespace rots::diagnostic_log {
+class DiagnosticLogger;
+}
 
-// Default path relative to the server's lib/ working directory.
-constexpr const char* BOOT_OPTIONS_PATH = "misc/game_boot_options.json";
+// Default path relative to the server's lib directory.
+inline constexpr const char* BOOT_OPTIONS_PATH = "misc/game_boot_options.json";
 
-// Indices into BOOT_OPTION_DEFS and boot_options_values::v:
-// - BOOT_BANK_SLOTS: maximum item slots in each bank vault.
-// - BOOT_BANK_COIN_LIMIT_GOLD: maximum gold a single bank vault can hold.
-// - BOOT_DAILY_REBOOT_HOUR_UTC: UTC hour of the daily reboot and bank fee-day boundary.
-// - BOOT_OPTION_COUNT: sentinel count sizing BOOT_OPTION_DEFS and boot_options_values::v.
-enum { BOOT_BANK_SLOTS,
-    BOOT_BANK_COIN_LIMIT_GOLD,
-    BOOT_DAILY_REBOOT_HOUR_UTC,
-    BOOT_OPTION_COUNT };
+// Owns running and next-boot settings and protects unreadable files from writes.
+class BootOptionsHostAdapter {
+public:
+    using OptionId = rots::boot_options::OptionId;
 
-// Static metadata and validation bounds for one boot option.
-struct boot_option_def {
-    // JSON key and command-line setting name.
-    const char* name;
-    // Built-in default value used when the file or key is missing or invalid.
-    int def;
-    // Minimum allowed integer value (inclusive).
-    int min;
-    // Maximum allowed integer value (inclusive).
-    int max;
-    // Human-readable description shown by do_gameoptions.
-    const char* what;
-};
-// Metadata table indexed by the BOOT_* enum constants.
-extern const boot_option_def BOOT_OPTION_DEFS[BOOT_OPTION_COUNT];
+    // The diagnostic sink must outlive the adapter.
+    explicit BootOptionsHostAdapter(rots::diagnostic_log::DiagnosticLogger& sink);
+    // Reset both snapshots from disk. Missing files use defaults.
+    void load(const char* path = BOOT_OPTIONS_PATH);
+    // Return the value active this boot.
+    int running(OptionId option) const { return active[option]; }
+    // Return the value scheduled for the next boot.
+    int pending(OptionId option) const { return scheduled[option]; }
+    // True if a present file could not be opened, read completely or decoded.
+    bool file_unreadable() const { return unreadable; }
+    // Publish the new pending value only after atomic replacement. On failure write the reason.
+    [[nodiscard]] bool set_pending(OptionId option, int value, std::string* out_error, const char* path = BOOT_OPTIONS_PATH);
+    // Override the active value without writing the file in server tests.
+    void set_running_for_tests(OptionId option, int value) { active[option] = value; }
 
-// Snapshot of integer values for all boot options.
-struct boot_options_values {
-    // Option values indexed by the BOOT_* enum constants.
-    int v[BOOT_OPTION_COUNT];
+private:
+    rots::diagnostic_log::DiagnosticLogger& logger; // Borrowed host diagnostic sink.
+    rots::boot_options::Values active = rots::boot_options::defaults(); // Fixed until reload.
+    rots::boot_options::Values scheduled = active; // Last successfully saved snapshot.
+    bool unreadable = false; // Protect a hand-edited file until the next load.
 };
 
-// Returns a boot_options_values populated with each option's built-in default.
-boot_options_values boot_options_defaults();
-// Parses JSON option overrides onto built-in defaults.
-// Unknown keys are ignored and signed 64-bit integer values outside an option's bounds fall back
-// to defaults, appending messages to `warnings` (if non-null). Malformed JSON, non-integer values,
-// or integers outside signed 64-bit (`int64_t`) range return all defaults with a single
-// unreadable-file warning.
-boot_options_values boot_options_parse(const std::string& json, std::vector<std::string>* warnings);
-// Formats `values` as a pretty-printed JSON object containing all BOOT_OPTION_DEFS keys.
-std::string boot_options_serialize(const boot_options_values& values);
-// Returns the BOOT_* index matching `name`, or -1 if unknown.
-int boot_option_index(const std::string& name);
+// Server configuration shared by the bank, the reboot scheduler and the staff command.
+extern BootOptionsHostAdapter game_boot_options;
 
-// Loads `path` into running and pending option values, logging any warnings.
-// Marks the file unreadable if it exists on disk but cannot be opened or parsed.
-void boot_options_load(const char* path = BOOT_OPTIONS_PATH);
-// Returns the value in use for this boot (`index` must be in [0, BOOT_OPTION_COUNT)).
-int boot_option(int index);
-// Returns the pending value active after the next reboot (`index` in [0, BOOT_OPTION_COUNT)).
-int boot_option_pending(int index);
-// Validates `value`, saves it to `path`, and updates the pending value for `index`.
-// Requires `index` in [0, BOOT_OPTION_COUNT) and non-null `error`; on failure returns false
-// and writes a user-facing reason to `*error`.
-bool boot_option_set(int index, int value, std::string* error, const char* path = BOOT_OPTIONS_PATH);
-// Overwrites the running value for `index` in place (test helper; valid `index` required).
-void boot_options_set_running_for_tests(int index, int value);
-// Returns true if the options file existed at boot but could not be read or parsed.
-// When true, defaults are in use and boot_option_set refuses so the file is not overwritten.
-bool boot_options_file_unreadable();
-
-// Minutes until the routine daily reboot for which a notice is due at `now`:
-// 30, 5, 4, or 1; 0 when it is time to reboot; -1 otherwise.
-// Evaluated in UTC so the reboot never shifts with daylight saving.
-int daily_reboot_minutes_left(time_t now, int reboot_hour_utc);
-
-// Immortal command (`gameoptions`) to list boot options or schedule a change for next reboot.
+// List boot options or schedule a change for next reboot.
 ACMD(do_gameoptions);
-
-#endif

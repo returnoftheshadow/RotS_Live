@@ -19,7 +19,7 @@
 #include "platdef.h" /* For sh_int, ush_int, byte, etc. */
 
 #include "protocol.h"
-#include "world_clock.h"
+#include "rots/clocks/world_clock.h"
 #include <algorithm>
 #include <assert.h>
 #include <map>

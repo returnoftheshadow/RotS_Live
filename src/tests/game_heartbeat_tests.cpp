@@ -1,5 +1,6 @@
-#include "../crashsave_schedule.h"
+#include "rots/clocks/crashsave_schedule.h"
 #include "../game_heartbeat.h"
+#include "rots/clocks/system_clock.h"
 #include "../game_tick_schedule.h"
 #include "../structs.h"
 #include "../utils.h"
@@ -87,7 +88,8 @@ int count_occurrences(std::string_view text, std::string_view phrase)
 TEST_F(GameHeartbeatTest, AsksTheScheduleOncePerPass)
 {
     const std::shared_ptr<IdleTickSchedule> schedule = std::make_shared<IdleTickSchedule>();
-    GameHeartbeat heartbeat(schedule);
+    rots::clocks::SystemClock clock;
+    GameHeartbeat heartbeat(schedule, clock);
 
     for (int pass_number = 1; pass_number <= PASSES_TO_RUN; ++pass_number) {
         heartbeat.run_pass();
@@ -100,7 +102,8 @@ TEST_F(GameHeartbeatTest, AsksTheScheduleOncePerPass)
 TEST_F(GameHeartbeatTest, PublishesThePhaseOfEachPass)
 {
     const std::shared_ptr<IdleTickSchedule> schedule = std::make_shared<IdleTickSchedule>();
-    GameHeartbeat heartbeat(schedule);
+    rots::clocks::SystemClock clock;
+    GameHeartbeat heartbeat(schedule, clock);
 
     for (int phase_of_pass = 0; phase_of_pass < PASSES_TO_RUN; ++phase_of_pass) {
         // Starts at phase 1, so the first pass cannot pass on the phase 0 the fixture restores.
@@ -117,7 +120,8 @@ TEST_F(GameHeartbeatTest, DoesNotKeepTheScheduleAlive)
 {
     std::shared_ptr<IdleTickSchedule> schedule = std::make_shared<IdleTickSchedule>();
     const std::weak_ptr<IdleTickSchedule> schedule_observer = schedule;
-    GameHeartbeat heartbeat(schedule);
+    rots::clocks::SystemClock clock;
+    GameHeartbeat heartbeat(schedule, clock);
 
     schedule.reset();
 
@@ -128,7 +132,8 @@ TEST_F(GameHeartbeatTest, DoesNotKeepTheScheduleAlive)
 TEST_F(GameHeartbeatTest, LogsOnceAndKeepsThePublishedPhaseWhenTheScheduleIsGone)
 {
     std::shared_ptr<IdleTickSchedule> schedule = std::make_shared<IdleTickSchedule>();
-    GameHeartbeat heartbeat(schedule);
+    rots::clocks::SystemClock clock;
+    GameHeartbeat heartbeat(schedule, clock);
     heartbeat.run_pass();
     schedule.reset();
 
@@ -148,7 +153,8 @@ TEST_F(GameHeartbeatTest, LogsOnceAndKeepsThePublishedPhaseWhenTheScheduleIsGone
 TEST_F(GameHeartbeatTest, ReportsAMissingScheduleWhenBuiltAndNotAgain)
 {
     testing::internal::CaptureStderr();
-    GameHeartbeat heartbeat(nullptr);
+    rots::clocks::SystemClock clock;
+    GameHeartbeat heartbeat(nullptr, clock);
     const std::string logged_when_built = testing::internal::GetCapturedStderr();
 
     testing::internal::CaptureStderr();
@@ -164,4 +170,35 @@ TEST_F(GameHeartbeatTest, ReportsAMissingScheduleWhenBuiltAndNotAgain)
     const int reports_by_passes = count_occurrences(logged_by_passes, SCHEDULE_LOSS_PHRASE);
     EXPECT_EQ(reports_by_passes, 0)
         << "Expected no further report from the passes. Logged: " << logged_by_passes;
+}
+
+TEST_F(GameHeartbeatTest, ReadsMonotonicTimeEachPassAndLoginTimeEveryFourthPass)
+{
+    class CountingClock final : public rots::clocks::Clock {
+    public:
+        std::int64_t now_epoch_seconds() const override
+        {
+            return ++epoch_reads;
+        }
+
+        std::chrono::steady_clock::time_point steady_now() const override
+        {
+            ++steady_reads;
+            return {};
+        }
+
+        mutable int epoch_reads = 0; // Read once per second of pulses.
+        mutable int steady_reads = 0; // Initial lap baseline and each pass.
+    };
+    static_assert(!std::is_constructible_v<GameHeartbeat, std::shared_ptr<GameTickSchedule>, CountingClock&&>);
+    CountingClock clock;
+    auto schedule = std::make_shared<IdleTickSchedule>();
+    GameHeartbeat heartbeat(schedule, clock);
+    EXPECT_EQ(1, clock.steady_reads);
+    EXPECT_EQ(0, clock.epoch_reads);
+    for (int pass = 1; pass <= 8; ++pass) {
+        heartbeat.run_pass();
+        EXPECT_EQ(pass / 4, clock.epoch_reads);
+        EXPECT_EQ(pass + 1, clock.steady_reads);
+    }
 }

@@ -11,7 +11,7 @@
 #ifndef UTILS_H
 #define UTILS_H
 
-#include "ascii.h"
+#include "rots/text_formatting/ascii.h"
 #include "platdef.h" /* For byte, sh_int, ush_int, etc. */
 #include "structs.h" /* For time_info_data */
 

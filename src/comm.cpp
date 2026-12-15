@@ -39,7 +39,7 @@
 #include "note_writing.h"
 #include "prompt_marker.h"
 #include "protocol.h"
-#include "rots_net.h"
+#include "rots/net/rots_net.h"
 #include "script.h"
 #include "signal_requests.h"
 #include "signals.h"
@@ -431,37 +431,6 @@ bool parse_startup_options(int argc, char** argv, StartupOptions* options, std::
 
     *options = parsed_options;
     return true;
-}
-
-void seed_random_numbers(
-    std::optional<unsigned int> requested_seed, RandomSeedSource& draw_fresh_seed)
-{
-    if (requested_seed.has_value()) {
-        std::srand(*requested_seed);
-        const std::string message = "Random numbers seeded with "
-            + std::to_string(*requested_seed) + " from --random-seed.";
-        log(message.c_str());
-        return;
-    }
-
-    const unsigned int fresh_seed = draw_fresh_seed();
-    std::srand(fresh_seed);
-    const std::string message = "Random numbers seeded with " + std::to_string(fresh_seed)
-        + "; start with --random-seed " + std::to_string(fresh_seed) + " to repeat them.";
-    log(message.c_str());
-}
-
-unsigned int draw_clock_seed()
-{
-    // Folding the high half into the low half keeps both the fast-changing nanoseconds and the
-    // date in the 32 bits std::srand takes.
-    const std::chrono::system_clock::time_point now = std::chrono::system_clock::now();
-    const std::chrono::system_clock::duration since_epoch = now.time_since_epoch();
-    const std::chrono::nanoseconds nanoseconds_since_epoch
-        = std::chrono::duration_cast<std::chrono::nanoseconds>(since_epoch);
-    const std::uint64_t nanoseconds = static_cast<std::uint64_t>(nanoseconds_since_epoch.count());
-    static_assert(std::numeric_limits<unsigned int>::digits >= 32, "the folded seed must fit");
-    return static_cast<std::uint32_t>(nanoseconds ^ (nanoseconds >> 32));
 }
 
 /* extern fcnts */
@@ -1462,7 +1431,7 @@ static void save_players_before_shutdown()
 void game_loop(SocketType s, const GameRunSettings& settings)
 {
     // The heartbeat only observes the schedule; settings keeps it alive for the loop.
-    GameHeartbeat heartbeat(settings.schedule);
+    GameHeartbeat heartbeat(settings.schedule, settings.clock);
     fd_set input_set, output_set, exception_set;
     // The earliest instant the next pass may start: each pass moves it to the end of its sleep.
     std::chrono::steady_clock::time_point pulse_start = std::chrono::steady_clock::now();
@@ -1657,72 +1626,28 @@ void flush_queues(struct descriptor_data* d)
 // exits the process on failure.
 SocketType init_socket(sh_int port)
 {
-    SocketType s;
-    int opt = 1;
     char hostname[MAX_HOSTNAME + 1];
-    struct sockaddr_in sa;
-    struct sockaddr* saddr;
-
-    saddr = (struct sockaddr*)&sa;
-    memset(saddr, 0, sizeof(struct sockaddr_in));
     if (gethostname(hostname, MAX_HOSTNAME)) {
         perror("gethostname");
         exit(1);
     }
-
-    sa.sin_port = htons(port);
-    sa.sin_family = AF_INET;
-    sa.sin_addr.s_addr = 0;
-
-    s = socket(AF_INET, SOCK_STREAM, 0);
-    if (!rots_net::is_valid_socket(s)) {
-        perror("Init-socket");
-        exit(1);
-    }
-
-    if (setsockopt(s, SOL_SOCKET, SO_REUSEADDR, (char*)&opt, sizeof(opt)) < 0) {
-        perror("setsockopt REUSEADDR");
-        exit(1);
-    }
-
-    /* #ifdef USE_LINGER */
-    {
-        struct linger ld;
-
-        ld.l_onoff = 0; // FINGOLFIN changed from 1 on 24th April 2001
-        ld.l_linger = 0;
-        if (setsockopt(s, SOL_SOCKET, SO_LINGER, (char*)&ld, sizeof(ld)) < 0) {
-            perror("setsockopt LINGER");
-            exit(1);
+    const auto listener = rots_net::open_listener(htonl(INADDR_ANY), static_cast<std::uint16_t>(port), 3);
+    if (!rots_net::is_valid_socket(listener.handle)) {
+        errno = listener.error;
+        perror(listener.operation);
+        if (listener.bind_failed) {
+            system("touch ../.killscript");
         }
-    }
-    /* #endif */
-
-    if (bind(s, saddr, sizeof(struct sockaddr)) != 0) {
-        perror("bind");
-        rots_net::close_socket(s);
-        system("touch ../.killscript");
         exit(1);
     }
-
-    // set_nonblocking handles its own problems
-    rots_net::set_nonblocking(s);
-
-    listen(s, 3);
-
-    return (s);
+    return listener.handle;
 }
 
 // Accepts a client socket from listening socket s and sets TCP_NODELAY and SO_KEEPALIVE.
 // Returns the accepted socket, or 0 on failure.
 SocketType pnew_connection(SocketType s)
 {
-    struct sockaddr_in isa;
-    socklen_t i;
-    SocketType t;
-
-    i = sizeof(isa);
-    t = accept(s, (struct sockaddr*)(&isa), &i);
+    const SocketType t = rots_net::accept(s);
     if (!rots_net::is_valid_socket(t)) {
         perror("Accept");
         return (0);

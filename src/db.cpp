@@ -12,7 +12,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "ascii.h"
+#include "rots/text_formatting/ascii.h"
 #include "color.h"
 #include "comm.h"
 #include "db.h"
@@ -495,7 +495,7 @@ void boot_db(void)
     }
 
     log("Reading game boot options.");
-    boot_options_load();
+    game_boot_options.load();
 
     log("Checking barter vendors.");
     vendor_config_boot();

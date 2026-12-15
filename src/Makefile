@@ -15,8 +15,7 @@ AGELAND := $(BIN_DIR)/ageland
 # -m32, -funsigned-char and -fstrict-aliasing match rots_codegen in src/CMakeLists.txt, which
 # the unit tests are built with; change both together.
 ROTS_CXXFLAGS := -std=c++17 -m32 -w -fstrict-aliasing -funsigned-char
-# rots_net's headers, which the rots_net library target puts on the CMake build's include path.
-ROTS_CPPFLAGS := -Inet
+ROTS_CPPFLAGS :=
 # -rdynamic exports the server's symbols so backtrace_symbols() can name crash frames.
 ROTS_LDFLAGS := -m32 -rdynamic
 CXXFLAGS ?= -g
@@ -47,7 +46,6 @@ SOURCES := \
     comm.cpp \
     config.cpp \
     consts.cpp \
-    crashsave_schedule.cpp \
     damage_meters.cpp \
     db.cpp \
     fight.cpp \
@@ -65,16 +63,13 @@ SOURCES := \
     roster_cache.cpp \
     character_json.cpp \
     exploits_json.cpp \
-    json_utils.cpp \
     objects_json.cpp \
-    lap_timer.cpp \
     limits.cpp \
     log_once.cpp \
     main.cpp \
     mail.cpp \
     mystic.cpp \
     note_writing.cpp \
-    number_text.cpp \
     mage.cpp \
     mobact.cpp \
     modify.cpp \
@@ -106,8 +101,6 @@ SOURCES := \
     ranger.cpp \
     real_time_tick_schedule.cpp \
     room_exits.cpp \
-    net/rots_net.cpp \
-    net/rots_net_posix.cpp \
     save_benchmark.cpp \
     savebench.cpp \
     script.cpp \
@@ -130,9 +123,20 @@ SOURCES := \
     weapon_master_handler.cpp \
     wild_fighting_handler.cpp \
     weather.cpp \
-    world_clock.cpp \
     zone.cpp
 
+include net/component.mk
+include json/component.mk
+include boot_options/component.mk
+include outcome/component.mk
+include diagnostic_log/component.mk
+include domain_ids/component.mk
+include text_formatting/component.mk
+include bit_flags/component.mk
+include intrusive_lists/component.mk
+include clocks/component.mk
+include dice/component.mk
+include color_palette/component.mk
 OBJFILES := $(SOURCES:.cpp=.o)
 DEPFILES := $(OBJFILES:.o=.d)
 
@@ -164,7 +168,7 @@ clean:
 
 # See the warning above the root Makefile's format target before running this.
 format:
-	clang-format -i -style=WebKit *.cpp *.h intrusive/*.h
+	clang-format -i -style=WebKit *.cpp *.h */include/rots/*/*.h
 
 # The unit tests are built by CMake only.
 test:

@@ -1,7 +1,7 @@
 #include "fixture_lib_writer.h"
 
 #include "account_management.h"
-#include "ascii.h"
+#include "rots/text_formatting/ascii.h"
 #include "fixture_character_maker.h"
 #include "structs.h"
 

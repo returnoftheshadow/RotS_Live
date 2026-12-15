@@ -125,7 +125,7 @@ TEST(RotstoolFixtureSpec, ParsesAValidSpecIntoGameNumbers)
     EXPECT_EQ(spec.characters[0].race, RACE_HUMAN);
     EXPECT_EQ(spec.characters[0].sex, SEX_FEMALE);
     EXPECT_EQ(spec.characters[0].level, 30);
-    EXPECT_EQ(spec.characters[0].load_room, 1101);
+    EXPECT_EQ(spec.characters[0].load_room.value(), 1101);
     ASSERT_TRUE(spec.characters[0].profession_points.has_value());
     EXPECT_EQ(spec.characters[0].profession_points->points(PROF_MAGE), 121);
     ASSERT_EQ(spec.characters[0].skill_practices.size(), 1u);
@@ -220,6 +220,20 @@ TEST(RotstoolFixtureSpec, RefusesARepeatedKey)
 
     const std::string in_set = parse_error_of(spec_with_character("", R"("set": { "hit": 10, "hit": 20 })"));
     EXPECT_TRUE(contains(in_set, "'set': Repeated key 'hit'")) << in_set;
+}
+
+TEST(RotstoolFixtureSpec, KeepsSignedRoomNumbersBeyondTheShortRangeAndRejectsOverflow)
+{
+    for (int number : { -1, 32768, 2147483647 }) {
+        FixtureSpec spec;
+        std::string error;
+        const auto input = spec_with_character("load_room", "\"load_room\": " + std::to_string(number));
+        ASSERT_TRUE(parse_fixture_spec(input, spec, error)) << error;
+        ASSERT_EQ(1u, spec.characters.size());
+        EXPECT_EQ(number, spec.characters.front().load_room.value());
+    }
+    const auto overflow = spec_with_character("load_room", R"("load_room": 2147483648)");
+    EXPECT_FALSE(parse_error_of(overflow).empty());
 }
 
 TEST(RotstoolFixtureSpec, RefusesAMissingRequiredField)

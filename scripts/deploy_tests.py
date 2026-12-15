@@ -1131,6 +1131,25 @@ class BackupCommandTest(RemoteCommandTestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertGreater(binary.stat().st_mtime, newer)
 
+    def test_revert_relinks_nested_objects_without_touching_backup(self) -> None:
+        source = self.root / "src"
+        (source / "Makefile").write_text(
+            "all: ../bin/ageland\n../bin/ageland: json/parser.o\n\ttouch ../bin/ageland\n")
+        nested = source / "json" / "parser.o"
+        nested.parent.mkdir()
+        nested.touch()
+        os.utime(nested, (100, 100))
+        self.assertEqual(self.sh(deploy.backup_command(TEST_ENV, ["help_tbl"])).returncode, 0)
+        binary = self.root / "bin" / "ageland"
+        binary.touch()
+        os.utime(binary, (200, 200))
+
+        result = self.sh(deploy.revert_command(TEST_ENV))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertGreater(binary.stat().st_mtime, 200)
+        self.assertEqual((source / "backup/json/parser.o").stat().st_mtime, 100)
+
     def test_revert_tolerates_an_empty_help_backup(self) -> None:
         (self.root / "src" / "Makefile").write_text("all:\n\ttouch ../bin/ageland\n")
         # A help name that does not exist on the server, so backup/lib-text ends up empty.

@@ -25,7 +25,7 @@
 #include "spells.h"
 #include "structs.h"
 #include "utils.h"
-#include "world_clock.h"
+#include "rots/clocks/world_clock.h"
 
 extern struct room_data world;
 extern struct descriptor_data* descriptor_list;

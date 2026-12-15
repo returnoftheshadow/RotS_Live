@@ -244,13 +244,13 @@ bool make_fixture_character(const FixtureSpec::Character& spec, const std::strin
         return false;
     }
 
-    character->specials2.load_room = spec.load_room;
+    character->specials2.load_room = spec.load_room.value();
     character->desc = nullptr;
     stand_in.character = nullptr;
 
     out_stored_character = char_file_u {};
     char_to_store(character.get(), &out_stored_character);
-    out_stored_character.specials2.load_room = spec.load_room;
+    out_stored_character.specials2.load_room = spec.load_room.value();
     out_stored_character.last_logon = now;
 
     // char_to_store recomputes the maximums and clamps the current values to them.

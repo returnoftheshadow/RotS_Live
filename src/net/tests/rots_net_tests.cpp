@@ -1,6 +1,7 @@
-#include "rots_net.h"
+#include "rots/net/rots_net.h"
 
 #include "socket_test_support.h"
+#include "scoped_socket.h"
 
 #include <gtest/gtest.h>
 
@@ -8,6 +9,10 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
+
+#if defined(PREDEF_PLATFORM_POSIX)
+#include <fcntl.h>
+#endif
 
 namespace {
 
@@ -46,6 +51,62 @@ std::string read_bytes(SocketType socket_handle, size_t expected_length)
         received.append(buffer, static_cast<size_t>(bytes_read));
     }
     return received;
+}
+
+TEST(RotsNet, ListenerWouldBlockUntilAClientConnectsAndTransfersOwnership)
+{
+    using socket_test_support::ScopedSocket;
+    const auto opened = rots_net::open_listener(loopback_address(), 0, 3);
+    ScopedSocket listener(opened.handle);
+    ASSERT_TRUE(listener.is_valid()) << opened.operation << " error " << opened.error;
+    EXPECT_EQ(nullptr, opened.operation);
+    EXPECT_EQ(0, opened.error);
+    EXPECT_FALSE(opened.bind_failed);
+#if defined(PREDEF_PLATFORM_POSIX)
+    const int flags = fcntl(listener.get(), F_GETFL, 0);
+    ASSERT_GE(flags, 0);
+    ASSERT_NE(0, flags & O_NONBLOCK);
+    EXPECT_GT(read_int_option(listener.get(), SOL_SOCKET, SO_REUSEADDR), 0);
+#endif
+    linger option {};
+    socklen_t option_length = sizeof(option);
+    ASSERT_EQ(0, getsockopt(listener.get(), SOL_SOCKET, SO_LINGER, reinterpret_cast<char*>(&option), &option_length));
+    EXPECT_EQ(0, option.l_onoff);
+    const SocketType empty = rots_net::accept(listener.get());
+    const int error = rots_net::last_error();
+    EXPECT_FALSE(rots_net::is_valid_socket(empty));
+    EXPECT_TRUE(rots_net::error_is_would_block(error));
+
+    sockaddr_in endpoint {};
+    socklen_t length = sizeof(endpoint);
+    ASSERT_EQ(0, getsockname(listener.get(), reinterpret_cast<sockaddr*>(&endpoint), &length));
+    EXPECT_EQ(loopback_address(), endpoint.sin_addr.s_addr);
+    ScopedSocket client(socket_test_support::connect_loopback_client(ntohs(endpoint.sin_port)));
+    ASSERT_TRUE(client.is_valid());
+    ASSERT_TRUE(socket_test_support::wait_for_readable(listener.get(), DELIVERY_WAIT));
+    ScopedSocket accepted(rots_net::accept(listener.get()));
+    ASSERT_TRUE(accepted.is_valid());
+    ASSERT_EQ(4, rots_net::write_socket(client.get(), "test", 4));
+    EXPECT_EQ("test", read_bytes(accepted.get(), 4));
+}
+
+TEST(RotsNet, ListenerReportsOccupiedPortWithoutClosingTheOriginalSocket)
+{
+    const auto original = rots_net::open_listener(loopback_address(), 0, 1);
+    socket_test_support::ScopedSocket listener(original.handle);
+    ASSERT_TRUE(listener.is_valid());
+    sockaddr_in endpoint {};
+    socklen_t length = sizeof(endpoint);
+    ASSERT_EQ(0, getsockname(listener.get(), reinterpret_cast<sockaddr*>(&endpoint), &length));
+    const auto port = ntohs(endpoint.sin_port);
+    const auto duplicate = rots_net::open_listener(loopback_address(), port, 1);
+    socket_test_support::ScopedSocket rejected(duplicate.handle);
+    EXPECT_FALSE(rejected.is_valid());
+    EXPECT_TRUE(duplicate.bind_failed);
+    EXPECT_STREQ("bind", duplicate.operation);
+    EXPECT_NE(0, duplicate.error);
+    socket_test_support::ScopedSocket client(socket_test_support::connect_loopback_client(port));
+    EXPECT_TRUE(client.is_valid());
 }
 
 TEST(RotsNet, TheInvalidHandleIsNotAValidSocket)

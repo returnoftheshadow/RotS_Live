@@ -1,5 +1,5 @@
 #include "objects_json.h"
-#include "json_utils.h"
+#include "rots/json/json_utils.h"
 
 #include <algorithm>
 #include <cstring>
@@ -111,10 +111,10 @@ namespace {
         return true;
     }
 
-    bool parse_exact_integer_array(json_utils::JsonReader* reader, size_t expected_size, std::vector<long>* values, std::string* error_message)
+    bool parse_exact_integer_array(rots::json::JsonReader* reader, size_t expected_size, std::vector<long>* values, std::string* error_message)
     {
         std::vector<long> parsed_values;
-        if (!reader->parse_array([&parsed_values](json_utils::JsonReader* nested_reader, std::string* nested_error_message) {
+        if (!reader->parse_array([&parsed_values](rots::json::JsonReader* nested_reader, std::string* nested_error_message) {
                 long value = 0;
                 if (!nested_reader->parse_long(&value, nested_error_message))
                     return false;
@@ -134,7 +134,7 @@ namespace {
         return true;
     }
 
-    bool parse_object_affect(json_utils::JsonReader* reader, ObjectAffectData* affect, std::string* error_message)
+    bool parse_object_affect(rots::json::JsonReader* reader, ObjectAffectData* affect, std::string* error_message)
     {
         if (affect == nullptr) {
             set_error(error_message, "Object affect output parameter must not be null.");
@@ -144,7 +144,7 @@ namespace {
         ObjectAffectData parsed_affect;
         bool saw_location = false;
         bool saw_modifier = false;
-        if (!reader->parse_object([&parsed_affect, &saw_location, &saw_modifier](const std::string& key, json_utils::JsonReader* nested_reader, std::string* nested_error_message) {
+        if (!reader->parse_object([&parsed_affect, &saw_location, &saw_modifier](const std::string& key, rots::json::JsonReader* nested_reader, std::string* nested_error_message) {
                 if (key == "location")
                     return saw_location = true, nested_reader->parse_integer(&parsed_affect.location, nested_error_message);
                 if (key == "modifier")
@@ -164,13 +164,13 @@ namespace {
         return true;
     }
 
-    bool parse_object_enchant(json_utils::JsonReader* reader, ObjectEnchantData* enchant, std::string* error_message)
+    bool parse_object_enchant(rots::json::JsonReader* reader, ObjectEnchantData* enchant, std::string* error_message)
     {
         ObjectEnchantData parsed_enchant;
         bool saw_type = false;
         bool saw_amount = false;
         bool saw_align = false;
-        if (!reader->parse_object([&parsed_enchant, &saw_type, &saw_amount, &saw_align](const std::string& key, json_utils::JsonReader* nested_reader, std::string* nested_error_message) {
+        if (!reader->parse_object([&parsed_enchant, &saw_type, &saw_amount, &saw_align](const std::string& key, rots::json::JsonReader* nested_reader, std::string* nested_error_message) {
                 if (key == "type" || key == "align") {
                     std::string name;
                     if (!nested_reader->parse_string(&name, nested_error_message))
@@ -201,7 +201,7 @@ namespace {
 
     // Parses one JSON object record into *record, skipping unknown keys.
     // All core fields are required; "version" and "enchants" are optional.
-    bool parse_object_record(json_utils::JsonReader* reader, ObjectRecord* record, std::string* error_message)
+    bool parse_object_record(rots::json::JsonReader* reader, ObjectRecord* record, std::string* error_message)
     {
         if (record == nullptr) {
             set_error(error_message, "Object record output parameter must not be null.");
@@ -218,7 +218,7 @@ namespace {
         bool saw_wear_pos = false;
         bool saw_loaded_by = false;
         bool saw_affects = false;
-        if (!reader->parse_object([&parsed_record, &saw_item_number, &saw_values, &saw_extra_flags, &saw_weight, &saw_timer, &saw_bitvector, &saw_wear_pos, &saw_loaded_by, &saw_affects](const std::string& key, json_utils::JsonReader* nested_reader, std::string* nested_error_message) {
+        if (!reader->parse_object([&parsed_record, &saw_item_number, &saw_values, &saw_extra_flags, &saw_weight, &saw_timer, &saw_bitvector, &saw_wear_pos, &saw_loaded_by, &saw_affects](const std::string& key, rots::json::JsonReader* nested_reader, std::string* nested_error_message) {
                 if (key == "item_number")
                     return saw_item_number = true, nested_reader->parse_integer(&parsed_record.item_number, nested_error_message);
                 if (key == "values") {
@@ -246,7 +246,7 @@ namespace {
                 if (key == "version")
                     return nested_reader->parse_integer(&parsed_record.version, nested_error_message);
                 if (key == "enchants") {
-                    return nested_reader->parse_array([&parsed_record](json_utils::JsonReader* enchant_reader, std::string* enchant_error_message) {
+                    return nested_reader->parse_array([&parsed_record](rots::json::JsonReader* enchant_reader, std::string* enchant_error_message) {
                         ObjectEnchantData enchant;
                         if (!parse_object_enchant(enchant_reader, &enchant, enchant_error_message))
                             return false;
@@ -257,7 +257,7 @@ namespace {
                 if (key == "affects") {
                     saw_affects = true;
                     std::vector<ObjectAffectData> affects;
-                    if (!nested_reader->parse_array([&affects](json_utils::JsonReader* affect_reader, std::string* affect_error_message) {
+                    if (!nested_reader->parse_array([&affects](rots::json::JsonReader* affect_reader, std::string* affect_error_message) {
                             ObjectAffectData affect;
                             if (!parse_object_affect(affect_reader, &affect, affect_error_message))
                                 return false;
@@ -291,12 +291,12 @@ namespace {
         return true;
     }
 
-    bool parse_alias_record(json_utils::JsonReader* reader, AliasData* alias, std::string* error_message)
+    bool parse_alias_record(rots::json::JsonReader* reader, AliasData* alias, std::string* error_message)
     {
         AliasData parsed_alias;
         bool saw_keyword = false;
         bool saw_command = false;
-        if (!reader->parse_object([&parsed_alias, &saw_keyword, &saw_command](const std::string& key, json_utils::JsonReader* nested_reader, std::string* nested_error_message) {
+        if (!reader->parse_object([&parsed_alias, &saw_keyword, &saw_command](const std::string& key, rots::json::JsonReader* nested_reader, std::string* nested_error_message) {
                 if (key == "keyword")
                     return saw_keyword = true, nested_reader->parse_string(&parsed_alias.keyword, nested_error_message);
                 if (key == "command")
@@ -323,7 +323,7 @@ namespace {
 
     // Parses one JSON follower record and its nested objects array into *follower.
     // All seven scalar fields and "objects" are required; unknown keys are skipped.
-    bool parse_follower_record(json_utils::JsonReader* reader, FollowerData* follower, std::string* error_message)
+    bool parse_follower_record(rots::json::JsonReader* reader, FollowerData* follower, std::string* error_message)
     {
         FollowerData parsed_follower;
         bool saw_fol_vnum = false;
@@ -334,7 +334,7 @@ namespace {
         bool saw_spare1 = false;
         bool saw_spare2 = false;
         bool saw_objects = false;
-        if (!reader->parse_object([&parsed_follower, &saw_fol_vnum, &saw_mount_vnum, &saw_wimpy, &saw_exp, &saw_flag_config, &saw_spare1, &saw_spare2, &saw_objects](const std::string& key, json_utils::JsonReader* nested_reader, std::string* nested_error_message) {
+        if (!reader->parse_object([&parsed_follower, &saw_fol_vnum, &saw_mount_vnum, &saw_wimpy, &saw_exp, &saw_flag_config, &saw_spare1, &saw_spare2, &saw_objects](const std::string& key, rots::json::JsonReader* nested_reader, std::string* nested_error_message) {
                 if (key == "fol_vnum")
                     return saw_fol_vnum = true, nested_reader->parse_integer(&parsed_follower.fol_vnum, nested_error_message);
                 if (key == "mount_vnum")
@@ -352,7 +352,7 @@ namespace {
                 if (key == "objects") {
                     saw_objects = true;
                     std::vector<ObjectRecord> objects;
-                    if (!nested_reader->parse_array([&objects](json_utils::JsonReader* object_reader, std::string* object_error_message) {
+                    if (!nested_reader->parse_array([&objects](rots::json::JsonReader* object_reader, std::string* object_error_message) {
                             ObjectRecord object_record;
                             if (!parse_object_record(object_reader, &object_record, object_error_message))
                                 return false;
@@ -614,7 +614,7 @@ void write_object_record_json(std::ostringstream& output, const ObjectRecord& re
     write_object_record(output, record, indent);
 }
 
-bool parse_object_record_json(json_utils::JsonReader* reader, ObjectRecord* record, std::string* error_message)
+bool parse_object_record_json(rots::json::JsonReader* reader, ObjectRecord* record, std::string* error_message)
 {
     return parse_object_record(reader, record, error_message);
 }
@@ -808,8 +808,8 @@ std::string serialize_objects_to_json(const ObjectSaveData& data)
     output << "  \"aliases\": [\n";
     for (size_t index = 0; index < data.aliases.size(); ++index) {
         const AliasData& alias = data.aliases[index];
-        output << "    {\"keyword\": \"" << json_utils::escape_json_string(alias.keyword)
-               << "\", \"command\": \"" << json_utils::escape_json_string(alias.command) << "\"}";
+        output << "    {\"keyword\": \"" << rots::json::escape_json_string(alias.keyword)
+               << "\", \"command\": \"" << rots::json::escape_json_string(alias.command) << "\"}";
         if (index + 1 < data.aliases.size())
             output << ",";
         output << "\n";
@@ -859,13 +859,13 @@ bool deserialize_objects_from_json(const std::string& json, ObjectSaveData* data
     bool saw_board_points = false;
     bool saw_aliases = false;
     bool saw_followers = false;
-    json_utils::JsonReader reader(json);
-    if (!reader.parse_root_object([&parsed_data, &saw_rent, &saw_objects, &saw_board_points, &saw_aliases, &saw_followers](const std::string& key, json_utils::JsonReader* nested_reader, std::string* nested_error_message) {
+    rots::json::JsonReader reader(json);
+    if (!reader.parse_root_object([&parsed_data, &saw_rent, &saw_objects, &saw_board_points, &saw_aliases, &saw_followers](const std::string& key, rots::json::JsonReader* nested_reader, std::string* nested_error_message) {
             if (key == "version")
                 return nested_reader->parse_integer(&parsed_data.version, nested_error_message);
             if (key == "rent") {
                 saw_rent = true;
-                return nested_reader->parse_object([&parsed_data](const std::string& rent_key, json_utils::JsonReader* rent_reader, std::string* rent_error_message) {
+                return nested_reader->parse_object([&parsed_data](const std::string& rent_key, rots::json::JsonReader* rent_reader, std::string* rent_error_message) {
                     if (rent_key == "time")
                         return rent_reader->parse_integer(&parsed_data.rent.time, rent_error_message);
                     if (rent_key == "rentcode")
@@ -898,7 +898,7 @@ bool deserialize_objects_from_json(const std::string& json, ObjectSaveData* data
             if (key == "objects") {
                 saw_objects = true;
                 std::vector<ObjectRecord> objects;
-                if (!nested_reader->parse_array([&objects](json_utils::JsonReader* object_reader, std::string* object_error_message) {
+                if (!nested_reader->parse_array([&objects](rots::json::JsonReader* object_reader, std::string* object_error_message) {
                         ObjectRecord record;
                         if (!parse_object_record(object_reader, &record, object_error_message))
                             return false;
@@ -923,7 +923,7 @@ bool deserialize_objects_from_json(const std::string& json, ObjectSaveData* data
             if (key == "aliases") {
                 saw_aliases = true;
                 std::vector<AliasData> aliases;
-                if (!nested_reader->parse_array([&aliases](json_utils::JsonReader* alias_reader, std::string* alias_error_message) {
+                if (!nested_reader->parse_array([&aliases](rots::json::JsonReader* alias_reader, std::string* alias_error_message) {
                         AliasData alias;
                         if (!parse_alias_record(alias_reader, &alias, alias_error_message))
                             return false;
@@ -938,7 +938,7 @@ bool deserialize_objects_from_json(const std::string& json, ObjectSaveData* data
             if (key == "followers") {
                 saw_followers = true;
                 std::vector<FollowerData> followers;
-                if (!nested_reader->parse_array([&followers](json_utils::JsonReader* follower_reader, std::string* follower_error_message) {
+                if (!nested_reader->parse_array([&followers](rots::json::JsonReader* follower_reader, std::string* follower_error_message) {
                         FollowerData follower;
                         if (!parse_follower_record(follower_reader, &follower, follower_error_message))
                             return false;

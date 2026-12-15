@@ -16,7 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "ascii.h"
+#include "rots/text_formatting/ascii.h"
 #include "char_utils.h"
 #include "damage_meters.h"
 #include "comm.h"

@@ -1,180 +1,135 @@
-#include "game_boot_options.h"
+#include <cerrno>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <string>
 
 #include "comm.h"
-#include "json_utils.h"
+#include "game_boot_options.h"
+#include "rots/diagnostic_log/diagnostic_logger.h"
+#include "rots/outcome/outcome.h"
 #include "structs.h"
 #include "utils.h"
 
-#include <algorithm>
-#include <cerrno>
-#include <cstdint>
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
-#include <fstream>
-#include <sstream>
-#include <unistd.h>
+using rots::boot_options::OptionId;
 
-const boot_option_def BOOT_OPTION_DEFS[BOOT_OPTION_COUNT] = {
-    { "bank_slots", 10, 1, 100, "item slots in each bank vault" },
-    { "bank_coin_limit_gold", 1000, 0, 100000, "most gold a bank vault holds" },
-    { "daily_reboot_hour_utc", 10, 0, 23, "hour (UTC) of the daily reboot and of the bank's new fee day" },
+namespace {
+// Keeps the server's log-line limit and synchronous delivery.
+class BootLogger final : public rots::diagnostic_log::DiagnosticLogger {
+public:
+    // Forward a boot warning while the borrowed text is valid.
+    void log(rots::diagnostic_log::Severity, std::string_view message) noexcept override
+    {
+        char line[512] { };
+        const auto length = message.copy(line, sizeof(line) - 1);
+        line[length] = '\0';
+        ::log(line);
+    }
 };
 
-namespace {
-boot_options_values g_running = boot_options_defaults();
-boot_options_values g_pending = boot_options_defaults();
-bool g_file_unreadable = false;
+BootLogger boot_logger;
 
-bool in_range(int index, std::int64_t value)
+using WriteResult = rots::outcome::Outcome<std::monostate, std::error_code>;
+
+// A stream may set failbit without a corresponding system error.
+std::error_code stream_error()
 {
-    return value >= BOOT_OPTION_DEFS[index].min && value <= BOOT_OPTION_DEFS[index].max;
-}
-} // namespace
-
-namespace {
-const char* const kUnreadableWarning = "BOOT OPTIONS: file unreadable - defaults used";
-}
-
-boot_options_values boot_options_defaults()
-{
-    boot_options_values values;
-    for (int i = 0; i < BOOT_OPTION_COUNT; ++i)
-        values.v[i] = BOOT_OPTION_DEFS[i].def;
-    return values;
-}
-
-int boot_option_index(const std::string& name)
-{
-    for (int i = 0; i < BOOT_OPTION_COUNT; ++i)
-        if (name == BOOT_OPTION_DEFS[i].name)
-            return i;
-    return -1;
-}
-
-boot_options_values boot_options_parse(const std::string& json, std::vector<std::string>* warnings)
-{
-    boot_options_values values = boot_options_defaults();
-    if (json.find_first_not_of(" \t\r\n") == std::string::npos)
-        return values;
-
-    std::vector<std::string> found;
-    std::string error;
-    json_utils::JsonReader reader(json);
-    bool ok = reader.parse_root_object(
-        [&values, &found](const std::string& key, json_utils::JsonReader* nested, std::string* nested_error) {
-            int index = boot_option_index(key);
-            if (index < 0) {
-                found.push_back("BOOT OPTIONS: " + key + ": unknown setting - ignored");
-                return nested->skip_value(nested_error);
-            }
-            std::int64_t value = 0;
-            if (!nested->parse_int64(&value, nested_error))
-                return false;
-            if (!in_range(index, value)) {
-                const boot_option_def& def = BOOT_OPTION_DEFS[index];
-                found.push_back("BOOT OPTIONS: " + key + ": " + std::to_string(value) + " out of range "
-                    + std::to_string(def.min) + "-" + std::to_string(def.max) + " - default "
-                    + std::to_string(def.def) + " used");
-                return true;
-            }
-            values.v[index] = static_cast<int>(value);
-            return true;
-        },
-        &error);
-    if (!ok) {
-        if (warnings)
-            warnings->push_back(kUnreadableWarning);
-        return boot_options_defaults();
+    if (errno) {
+        return { errno, std::generic_category() };
     }
-    if (warnings)
-        warnings->insert(warnings->end(), found.begin(), found.end());
-    return values;
+    return std::make_error_code(std::errc::io_error);
 }
 
-std::string boot_options_serialize(const boot_options_values& values)
+// Replace only after a complete write and successful close, preserving the original error.
+WriteResult save_options(const std::filesystem::path& path, std::string_view text)
 {
-    std::ostringstream out;
-    out << "{\n";
-    for (int i = 0; i < BOOT_OPTION_COUNT; ++i)
-        out << "  \"" << BOOT_OPTION_DEFS[i].name << "\": " << values.v[i] << (i + 1 < BOOT_OPTION_COUNT ? ",\n" : "\n");
-    out << "}\n";
-    return out.str();
+    auto temporary = path;
+    temporary += ".tmp";
+    errno = 0;
+    std::ofstream output(temporary, std::ios::binary);
+    if (!output) {
+        return WriteResult::failure(stream_error());
+    }
+    errno = 0;
+    output.write(text.data(), static_cast<std::streamsize>(text.size()));
+    std::error_code error;
+    if (!output) {
+        error = stream_error();
+    }
+    errno = 0;
+    output.close();
+    if (!output && !error) {
+        error = stream_error();
+    }
+    if (!error) {
+        std::filesystem::rename(temporary, path, error);
+        if (!error) {
+            return WriteResult::success({ });
+        }
+    }
+    std::error_code ignored;
+    std::filesystem::remove(temporary, ignored);
+    return WriteResult::failure(error);
+}
 }
 
-void boot_options_load(const char* path)
+BootOptionsHostAdapter game_boot_options(boot_logger);
+
+BootOptionsHostAdapter::BootOptionsHostAdapter(rots::diagnostic_log::DiagnosticLogger& sink)
+    : logger(sink)
 {
+}
+
+void BootOptionsHostAdapter::load(const char* path)
+{
+    std::ifstream input(path, std::ios::binary);
+    const bool opened = input.good();
     std::string text;
-    std::ifstream in(path, std::ios::binary);
-    bool opened = in.good();
     if (opened) {
-        std::ostringstream buffer;
-        buffer << in.rdbuf();
-        text = buffer.str();
+        // Distinguish clean EOF (including an empty file) from an I/O error.
+        // A partial document may itself be valid, so never publish a failed read.
+        char chunk[4096];
+        while (input) {
+            input.read(chunk, sizeof(chunk));
+            text.append(chunk, static_cast<std::size_t>(input.gcount()));
+        }
     }
-    std::vector<std::string> warnings;
-    g_running = boot_options_parse(text, &warnings);
-    g_pending = g_running;
-    /* There but not usable: the next set must not write defaults over it. */
-    g_file_unreadable = opened ? std::find(warnings.begin(), warnings.end(), kUnreadableWarning) != warnings.end()
-                               : access(path, F_OK) == 0;
-    for (const std::string& warning : warnings) {
-        char line[512];
-        snprintf(line, sizeof(line), "%s", warning.c_str());
-        log(line);
+    const bool read_failed = opened && (input.bad() || !input.eof());
+    if (read_failed) {
+        text.clear();
+    }
+    const auto decoded = rots::boot_options::parse(text);
+    active = decoded.values;
+    scheduled = active;
+    std::error_code error;
+    unreadable = decoded.malformed || read_failed || (!opened && (std::filesystem::exists(path, error) || error));
+    for (const auto& warning : decoded.warnings) {
+        logger.log(rots::diagnostic_log::Severity::Warning, warning);
     }
 }
 
-// Bug: boot_option(), boot_option_pending(), and boot_options_set_running_for_tests() do not
-// bounds-check `index` against [0, BOOT_OPTION_COUNT).
-int boot_option(int index) { return g_running.v[index]; }
-int boot_option_pending(int index) { return g_pending.v[index]; }
-void boot_options_set_running_for_tests(int index, int value) { g_running.v[index] = value; }
-bool boot_options_file_unreadable() { return g_file_unreadable; }
-
-bool boot_option_set(int index, int value, std::string* error, const char* path)
+bool BootOptionsHostAdapter::set_pending(OptionId option, int value, std::string* out_error, const char* path)
 {
-    // Bug: does not bounds-check `index` against [0, BOOT_OPTION_COUNT) and dereferences
-    // `error` without checking for null.
-    const boot_option_def& def = BOOT_OPTION_DEFS[index];
-    if (g_file_unreadable) {
-        *error = "The settings file was unreadable at boot. Fix or remove it first.";
+    if (unreadable) {
+        *out_error = "The settings file was unreadable at boot. Fix or remove it first.";
         return false;
     }
-    if (!in_range(index, value)) {
-        *error = std::string(def.name) + " must be " + std::to_string(def.min) + "-" + std::to_string(def.max) + ".";
+    if (!is_in_range(option, value)) {
+        const auto& spec = spec_for(option);
+        *out_error = std::string(spec.name) + " must be " + std::to_string(spec.min_value)
+            + "-" + std::to_string(spec.max_value) + ".";
         return false;
     }
-    boot_options_values next = g_pending;
-    next.v[index] = value;
-    std::string temp = std::string(path) + ".tmp";
-    FILE* file = fopen(temp.c_str(), "w");
-    if (!file) {
-        *error = std::string("Can't write the settings file: ") + strerror(errno);
+    auto next = scheduled;
+    next[option] = value;
+    const auto text = serialize(next);
+    const auto result = save_options(path, text);
+    if (!result) {
+        *out_error = "Can't write the settings file: " + result.error()->message();
         return false;
     }
-    std::string json = boot_options_serialize(next);
-    size_t written = fwrite(json.data(), 1, json.size(), file);
-    if (fclose(file) != 0 || written != json.size() || rename(temp.c_str(), path) != 0) {
-        *error = std::string("Can't write the settings file: ") + strerror(errno);
-        remove(temp.c_str());
-        return false;
-    }
-    g_pending = next;
+    scheduled = next;
     return true;
-}
-
-int daily_reboot_minutes_left(time_t now, int reboot_hour_utc)
-{
-    const int hour = (int)((now / 3600) % 24), minute = (int)((now / 60) % 60);
-    if (hour == reboot_hour_utc)
-        return minute <= 1 ? 0 : -1; /* two minutes wide: the caller does not run every minute */
-    if (hour != (reboot_hour_utc + 23) % 24)
-        return -1;
-    return minute == 30 ? 30 : minute == 55 ? 5
-        : minute == 56                      ? 4
-        : minute == 59                      ? 1
-                                            : -1;
 }
 
 ACMD(do_gameoptions)
@@ -183,26 +138,29 @@ ACMD(do_gameoptions)
     half_chop(argument, name, value);
 
     if (!*name) {
-        if (boot_options_file_unreadable())
+        if (game_boot_options.file_unreadable()) {
             send_to_char("The settings file was unreadable at boot: defaults are in use, and no\n\r"
                          "setting can be changed until the file is fixed or removed.\n\r\n\r",
                 ch);
+        }
         send_to_char("Setting                   Now  After reboot  Default  Range\n\r", ch);
-        for (int i = 0; i < BOOT_OPTION_COUNT; ++i) {
-            const boot_option_def& def = BOOT_OPTION_DEFS[i];
+        for (std::size_t index = 0; index < static_cast<std::size_t>(OptionId::Count); ++index) {
+            const auto option = static_cast<OptionId>(index);
+            const auto& def = spec_for(option);
             char pending[16] = "";
-            if (boot_option_pending(i) != boot_option(i))
-                snprintf(pending, sizeof(pending), "%d", boot_option_pending(i));
-            snprintf(line, sizeof(line), "%-22s %6d  %12s  %7d  %d-%d\n\r", def.name, boot_option(i), pending,
-                def.def, def.min, def.max);
+            if (game_boot_options.pending(option) != game_boot_options.running(option)) {
+                snprintf(pending, sizeof(pending), "%d", game_boot_options.pending(option));
+            }
+            snprintf(line, sizeof(line), "%-22s %6d  %12s  %7d  %d-%d\n\r", def.name, game_boot_options.running(option), pending,
+                def.default_value, def.min_value, def.max_value);
             send_to_char(line, ch);
-            snprintf(line, sizeof(line), "  %s\n\r", def.what);
+            snprintf(line, sizeof(line), "  %s\n\r", def.description);
             send_to_char(line, ch);
         }
         return;
     }
-    int index = boot_option_index(name);
-    if (index < 0) {
+    const auto option = rots::boot_options::find_option(name);
+    if (!option) {
         send_to_char("No such setting. Type 'gameoptions' for the list.\n\r", ch);
         return;
     }
@@ -213,12 +171,13 @@ ACMD(do_gameoptions)
         return;
     }
     std::string error;
-    if (!boot_option_set(index, (int)number, &error)) {
+    if (!game_boot_options.set_pending(*option, (int)number, &error)) {
         send_to_char((error + "\n\r").c_str(), ch);
         return;
     }
-    snprintf(line, sizeof(line), "%s set to %ld. It takes effect at the next reboot.\n\r", name, number);
+    const auto* setting = spec_for(*option).name;
+    snprintf(line, sizeof(line), "%s set to %ld. It takes effect at the next reboot.\n\r", setting, number);
     send_to_char(line, ch);
-    snprintf(line, sizeof(line), "(GC) %s set boot option %s to %ld.", GET_NAME(ch), name, number);
+    snprintf(line, sizeof(line), "(GC) %s set boot option %s to %ld.", GET_NAME(ch), setting, number);
     mudlog(line, BRF, LEVEL_IMPL, TRUE);
 }

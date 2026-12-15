@@ -11,7 +11,7 @@
 #include "limits.h"
 #include "mob_walker.h"
 #include "game_boot_options.h"
-#include "ascii.h"
+#include "rots/text_formatting/ascii.h"
 #include "comm.h"
 #include "db.h"
 #include "freed_watch.h"
@@ -31,7 +31,7 @@
 
 #include "big_brother.h"
 #include "char_utils.h"
-#include "world_clock.h"
+#include "rots/clocks/world_clock.h"
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -620,7 +620,7 @@ void point_update(void)
 
     /* The routine daily reboot: the hour is the daily_reboot_hour_utc game
      * option (it was written here as 10), shared with the bank's fee day. */
-    switch (daily_reboot_minutes_left(mytime, boot_option(BOOT_DAILY_REBOOT_HOUR_UTC))) {
+    switch (rots::boot_options::daily_reboot_minutes_left(mytime, game_boot_options.running(rots::boot_options::OptionId::DailyRebootHourUtc))) {
     case 30:
         send_to_all("ROUTINE REBOOT IN 30 MINUTES.\n\r");
         break;

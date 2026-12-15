@@ -2,10 +2,10 @@
 #include "account_cache.h"
 #include "account_errors.h"
 #include "account_index.h"
-#include "ascii.h"
+#include "rots/text_formatting/ascii.h"
 #include "character_json.h"
 #include "exploits_json.h"
-#include "json_utils.h"
+#include "rots/json/json_utils.h"
 #include "objects_json.h"
 #include "roster_cache.h"
 #include "utils.h"
@@ -1612,14 +1612,14 @@ namespace {
         return true;
     }
 
-    bool parse_character_link(json_utils::JsonReader* reader, CharacterLinkReference* link, std::string* error_message)
+    bool parse_character_link(rots::json::JsonReader* reader, CharacterLinkReference* link, std::string* error_message)
     {
         if (reader == nullptr || link == nullptr) {
             set_error(error_message, "Character link parser requires reader and output parameters.");
             return false;
         }
 
-        return reader->parse_object([link](const std::string& key, json_utils::JsonReader* nested_reader, std::string* nested_error_message) {
+        return reader->parse_object([link](const std::string& key, rots::json::JsonReader* nested_reader, std::string* nested_error_message) {
             if (key == "character_name")
                 return nested_reader->parse_string(&link->character_name, nested_error_message);
             if (key == "character_path" || key == "player_path")
@@ -1633,7 +1633,7 @@ namespace {
             error_message);
     }
 
-    bool parse_character_link_array(json_utils::JsonReader* reader, std::vector<CharacterLinkReference>* links, std::string* error_message)
+    bool parse_character_link_array(rots::json::JsonReader* reader, std::vector<CharacterLinkReference>* links, std::string* error_message)
     {
         if (reader == nullptr || links == nullptr) {
             set_error(error_message, "Character link output parameter must not be null.");
@@ -1641,7 +1641,7 @@ namespace {
         }
 
         links->clear();
-        return reader->parse_array([links](json_utils::JsonReader* nested_reader, std::string* nested_error_message) {
+        return reader->parse_array([links](rots::json::JsonReader* nested_reader, std::string* nested_error_message) {
             CharacterLinkReference link;
             if (!parse_character_link(nested_reader, &link, nested_error_message))
                 return false;
@@ -1651,7 +1651,7 @@ namespace {
             error_message);
     }
 
-    bool parse_account_property(const std::string& key, json_utils::JsonReader* reader, AccountData* account, std::string* error_message)
+    bool parse_account_property(const std::string& key, rots::json::JsonReader* reader, AccountData* account, std::string* error_message)
     {
         if (key == "version")
             return reader->parse_integer(&account->version, error_message);
@@ -1718,7 +1718,7 @@ namespace {
         if (key == "preferences") {
             account->preferences.present = true;
             return reader->parse_object([account](const std::string& nested_key,
-                                            json_utils::JsonReader* nested_reader, std::string* nested_error_message) {
+                                            rots::json::JsonReader* nested_reader, std::string* nested_error_message) {
                 if (nested_key == "flags") {
                     std::vector<std::string> flag_names;
                     if (!nested_reader->parse_string_array(&flag_names, nested_error_message))

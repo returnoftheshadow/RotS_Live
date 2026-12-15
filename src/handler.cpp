@@ -33,7 +33,7 @@
 #include "utils.h"
 #include "zone.h" /* For zone_table */
 
-#include "base_utils.h"
+#include "rots/bit_flags/base_utils.h"
 #include "char_utils.h"
 #include "damage_meters.h"
 #include <algorithm>
@@ -1660,29 +1660,6 @@ void extract_carried_objects(char_data* holder)
     }
 }
 
-int get_number(char** name)
-{
-
-    int i;
-    char* ppos;
-    char number[MAX_INPUT_LENGTH] = "";
-
-    if ((ppos = strchr(*name, '.'))) {
-        *ppos++ = '\0';
-        strcpy(number, *name);
-        // ppos points into *name, so the copy must allow overlap.
-        memmove(*name, ppos, strlen(ppos) + 1);
-
-        for (i = 0; *(number + i); i++)
-            if (!isdigit(*(number + i)))
-                return (0);
-
-        return (atoi(number));
-    }
-
-    return (1);
-}
-
 /* Search a given list for an object, and return a pointer to that object */
 struct obj_data* get_obj_in_list(const char* name, struct obj_data* list)
 {
@@ -2685,19 +2662,6 @@ bool refuse_keyring(char_data* ch, const obj_data* obj, keyring_action action)
                                                       : "A keyring has no lock.\n\r",
         ch);
     return true;
-}
-
-/* a function to scan for "all" or "all.x" */
-int find_all_dots(char* arg)
-{
-    if (!strcmp(arg, "all"))
-        return FIND_ALL;
-    else if (!strncmp(arg, "all.", 4)) {
-        // The keyword follows "all." in the same buffer, so the copy must allow overlap.
-        memmove(arg, arg + 4, strlen(arg + 4) + 1);
-        return FIND_ALLDOT;
-    } else
-        return FIND_INDIV;
 }
 
 char* money_message(int sum, int mode)

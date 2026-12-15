@@ -69,15 +69,15 @@ std::string serialize_account_to_json(const AccountData& account)
     std::ostringstream output;
     output << "{\n";
     output << "  \"version\": " << account.version << ",\n";
-    output << "  \"account_name\": \"" << json_utils::escape_json_string(account.account_name) << "\",\n";
-    output << "  \"normalized_email\": \"" << json_utils::escape_json_string(account.normalized_email) << "\",\n";
-    output << "  \"password_hash\": \"" << json_utils::escape_json_string(account.password_hash) << "\",\n";
-    output << "  \"password_salt\": \"" << json_utils::escape_json_string(account.password_salt) << "\",\n";
+    output << "  \"account_name\": \"" << rots::json::escape_json_string(account.account_name) << "\",\n";
+    output << "  \"normalized_email\": \"" << rots::json::escape_json_string(account.normalized_email) << "\",\n";
+    output << "  \"password_hash\": \"" << rots::json::escape_json_string(account.password_hash) << "\",\n";
+    output << "  \"password_salt\": \"" << rots::json::escape_json_string(account.password_salt) << "\",\n";
     output << "  \"characters\": [";
     for (size_t index = 0; index < account.characters.size(); ++index) {
         if (index > 0)
             output << ", ";
-        output << "\"" << json_utils::escape_json_string(account.characters[index]) << "\"";
+        output << "\"" << rots::json::escape_json_string(account.characters[index]) << "\"";
     }
     output << "],\n";
     output << "  \"character_links\": [";
@@ -86,38 +86,38 @@ std::string serialize_account_to_json(const AccountData& account)
         if (index > 0)
             output << ", ";
         output << "{";
-        output << "\"character_name\": \"" << json_utils::escape_json_string(link.character_name) << "\", ";
-        output << "\"character_path\": \"" << json_utils::escape_json_string(json_path_or_empty(link.character_path)) << "\", ";
-        output << "\"object_path\": \"" << json_utils::escape_json_string(json_path_or_empty(link.object_path)) << "\", ";
-        output << "\"exploits_path\": \"" << json_utils::escape_json_string(json_path_or_empty(link.exploits_path)) << "\"";
+        output << "\"character_name\": \"" << rots::json::escape_json_string(link.character_name) << "\", ";
+        output << "\"character_path\": \"" << rots::json::escape_json_string(json_path_or_empty(link.character_path)) << "\", ";
+        output << "\"object_path\": \"" << rots::json::escape_json_string(json_path_or_empty(link.object_path)) << "\", ";
+        output << "\"exploits_path\": \"" << rots::json::escape_json_string(json_path_or_empty(link.exploits_path)) << "\"";
         output << "}";
     }
     output << "],\n";
     output << "  \"email_verified\": " << (account.email_verified ? "true" : "false") << ",\n";
-    output << "  \"email_verified_by\": \"" << json_utils::escape_json_string(account.email_verified_by) << "\",\n";
+    output << "  \"email_verified_by\": \"" << rots::json::escape_json_string(account.email_verified_by) << "\",\n";
     output << "  \"email_verified_at\": " << account.email_verified_at << ",\n";
-    output << "  \"verification_code_hash\": \"" << json_utils::escape_json_string(account.verification_code_hash) << "\",\n";
+    output << "  \"verification_code_hash\": \"" << rots::json::escape_json_string(account.verification_code_hash) << "\",\n";
     output << "  \"verification_code_sent_at\": " << account.verification_code_sent_at << ",\n";
     output << "  \"verification_code_expires_at\": " << account.verification_code_expires_at << ",\n";
     output << "  \"verification_attempt_count\": " << account.verification_attempt_count << ",\n";
     output << "  \"verification_last_attempt_at\": " << account.verification_last_attempt_at << ",\n";
     output << "  \"blocked\": " << (account.blocked ? "true" : "false") << ",\n";
-    output << "  \"block_reason\": \"" << json_utils::escape_json_string(account.block_reason) << "\",\n";
-    output << "  \"blocked_by\": \"" << json_utils::escape_json_string(account.blocked_by) << "\",\n";
+    output << "  \"block_reason\": \"" << rots::json::escape_json_string(account.block_reason) << "\",\n";
+    output << "  \"blocked_by\": \"" << rots::json::escape_json_string(account.blocked_by) << "\",\n";
     output << "  \"blocked_at\": " << account.blocked_at << ",\n";
     output << "  \"created_at\": " << account.created_at << ",\n";
     output << "  \"updated_at\": " << account.updated_at << ",\n";
     output << "  \"password_reset_at\": " << account.password_reset_at << ",\n";
-    output << "  \"password_reset_by\": \"" << json_utils::escape_json_string(account.password_reset_by) << "\",\n";
+    output << "  \"password_reset_by\": \"" << rots::json::escape_json_string(account.password_reset_by) << "\",\n";
     output << "  \"failed_login_count\": " << account.failed_login_count << ",\n";
     output << "  \"failed_login_last_at\": " << account.failed_login_last_at << ",\n";
-    output << "  \"failed_login_last_host\": \"" << json_utils::escape_json_string(account.failed_login_last_host) << "\",\n";
-    output << "  \"password_reset_code_hash\": \"" << json_utils::escape_json_string(account.password_reset_code_hash) << "\",\n";
+    output << "  \"failed_login_last_host\": \"" << rots::json::escape_json_string(account.failed_login_last_host) << "\",\n";
+    output << "  \"password_reset_code_hash\": \"" << rots::json::escape_json_string(account.password_reset_code_hash) << "\",\n";
     output << "  \"password_reset_code_sent_at\": " << account.password_reset_code_sent_at << ",\n";
     output << "  \"password_reset_code_expires_at\": " << account.password_reset_code_expires_at << ",\n";
     // Keep password_reset_attempt_count last (comma-less) so optional fields before it can be
     // omitted without leaving a trailing comma before '}'.
-    output << "  \"roster_sort\": \"" << json_utils::escape_json_string(account.roster_sort) << "\",\n";
+    output << "  \"roster_sort\": \"" << rots::json::escape_json_string(account.roster_sort) << "\",\n";
     if (account.preferences.present) {
         output << "  \"preferences\": {\"flags\": [";
         const std::vector<std::string> flag_names
@@ -125,7 +125,7 @@ std::string serialize_account_to_json(const AccountData& account)
         for (size_t index = 0; index < flag_names.size(); ++index) {
             if (index > 0)
                 output << ", ";
-            output << "\"" << json_utils::escape_json_string(flag_names[index]) << "\"";
+            output << "\"" << rots::json::escape_json_string(flag_names[index]) << "\"";
         }
         output << "], \"colors\": {"
                << character_json::encode_color_slots_object(
@@ -145,8 +145,8 @@ bool deserialize_account_from_json(const std::string& json, AccountData* account
     }
 
     AccountData parsed_account;
-    json_utils::JsonReader reader(json);
-    if (!reader.parse_root_object([&parsed_account](const std::string& key, json_utils::JsonReader* nested_reader, std::string* nested_error_message) {
+    rots::json::JsonReader reader(json);
+    if (!reader.parse_root_object([&parsed_account](const std::string& key, rots::json::JsonReader* nested_reader, std::string* nested_error_message) {
             return parse_account_property(key, nested_reader, &parsed_account, nested_error_message);
         },
             error_message))

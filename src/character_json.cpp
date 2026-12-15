@@ -1,7 +1,8 @@
 #include "character_json.h"
 
-#include "ascii.h"
-#include "json_utils.h"
+#include "rots/text_formatting/ascii.h"
+#include "rots/json/json_utils.h"
+#include "rots/json/json_writer.h"
 #include "spells.h"
 #include "utils.h"
 
@@ -607,7 +608,7 @@ namespace {
         for (size_t index = 0; index < values.size(); ++index) {
             if (index > 0)
                 output << ", ";
-            output << "\"" << json_utils::escape_json_string(values[index]) << "\"";
+            output << "\"" << rots::json::escape_json_string(values[index]) << "\"";
         }
         output << "]";
     }
@@ -714,7 +715,7 @@ namespace {
         for (size_t index = 0; index < values.size(); ++index) {
             if (index > 0)
                 output << ", ";
-            output << "\"" << json_utils::escape_json_string(values[index].key) << "\": " << values[index].value;
+            output << "\"" << rots::json::escape_json_string(values[index].key) << "\": " << values[index].value;
         }
         output << "}";
     }
@@ -974,62 +975,7 @@ namespace {
     // character serializes larger), so it never affects output bytes.
     constexpr std::size_t kSerializeReserveHint = 8192;
 
-    // Reusable JSON text accumulator for the v2 serializers: owns the growing output buffer and one
-    // scratch buffer reused for every integer->text conversion, so a serialize pass does no per-field
-    // heap churn (v1's ostringstream + .str() double-allocates). One instance per serialize call.
-    class JsonWriter {
-    public:
-        // reserve_hint pre-sizes the buffer to a typical serialized document so growth reallocs are rare.
-        explicit JsonWriter(std::size_t reserve_hint)
-        {
-            m_out.reserve(reserve_hint);
-        }
-
-        // Appends a NUL-terminated literal fragment verbatim (punctuation, field names, bool literals).
-        void raw(const char* literal)
-        {
-            m_out.append(literal);
-        }
-
-        // Appends a single character verbatim.
-        void raw(char character)
-        {
-            m_out.push_back(character);
-        }
-
-        // Appends a std::string fragment verbatim (no escaping).
-        void raw(const std::string& fragment)
-        {
-            m_out.append(fragment);
-        }
-
-        // Appends the decimal text of a signed integer via std::to_chars (locale-free, allocation-free),
-        // reusing m_scratch. Templated so int and long share one body; integer overloads only (g++ 9.4).
-        template <class IntT>
-        void number(IntT value)
-        {
-            const std::to_chars_result result = std::to_chars(m_scratch, m_scratch + sizeof(m_scratch), value);
-            m_out.append(m_scratch, result.ptr);
-        }
-
-        // Direct buffer access for in-place escape helpers (append_escaped_json_string).
-        std::string& buffer()
-        {
-            return m_out;
-        }
-
-        // Hands the finished buffer to the caller by move (no final whole-buffer copy like v1's .str()).
-        std::string take()
-        {
-            return std::move(m_out);
-        }
-
-    private:
-        // The growing serialized-JSON text; reserved up front, returned by take() at the end.
-        std::string m_out;
-        // Reusable scratch for std::to_chars; 24 bytes covers any 64-bit value plus sign.
-        char m_scratch[24];
-    };
+    using rots::json::JsonWriter;
 
     void write_ability_v2(JsonWriter& writer, const AbilityData& ability)
     {
@@ -1161,7 +1107,7 @@ namespace {
             if (index > 0)
                 writer.raw(", ");
             writer.raw('"');
-            writer.raw(json_utils::escape_json_string(values[index]));
+            writer.raw(rots::json::escape_json_string(values[index]));
             writer.raw('"');
         }
         writer.raw(']');
@@ -1175,7 +1121,7 @@ namespace {
             if (index > 0)
                 writer.raw(", ");
             writer.raw('"');
-            json_utils::append_escaped_json_string(writer.buffer(), values[index]);
+            rots::json::append_escaped_json_string(writer.buffer(), values[index]);
             writer.raw('"');
         }
         writer.raw(']');
@@ -1188,7 +1134,7 @@ namespace {
             if (index > 0)
                 writer.raw(", ");
             writer.raw('"');
-            writer.raw(json_utils::escape_json_string(values[index].key));
+            writer.raw(rots::json::escape_json_string(values[index].key));
             writer.raw("\": ");
             writer.number(values[index].value);
         }
@@ -1202,7 +1148,7 @@ namespace {
             if (index > 0)
                 writer.raw(", ");
             writer.raw('"');
-            json_utils::append_escaped_json_string(writer.buffer(), values[index].key);
+            rots::json::append_escaped_json_string(writer.buffer(), values[index].key);
             writer.raw("\": ");
             writer.number(values[index].value);
         }
@@ -1873,14 +1819,14 @@ std::string encode_color_slots_object(const char* colors, const color_slot_data*
 
         if (wrote_any)
             output << ", ";
-        output << "\"" << json_utils::escape_json_string(color_key_for_index(index)) << "\": ";
+        output << "\"" << rots::json::escape_json_string(color_key_for_index(index)) << "\": ";
         write_color_setting(output, setting);
         wrote_any = true;
     }
     return output.str();
 }
 
-bool parse_color_slots_object(json_utils::JsonReader* reader, char* colors,
+bool parse_color_slots_object(rots::json::JsonReader* reader, char* colors,
     color_slot_data* color_settings, std::string* error_message, bool skip_unknown_keys)
 {
     if (reader == nullptr || colors == nullptr || color_settings == nullptr) {
@@ -1892,7 +1838,7 @@ bool parse_color_slots_object(json_utils::JsonReader* reader, char* colors,
     std::vector<ColorSettingData> parsed_settings(MAX_COLOR_FIELDS, default_color_setting());
 
     if (!reader->parse_object([&parsed_colors, &parsed_settings, skip_unknown_keys](const std::string& key,
-                                  json_utils::JsonReader* nested_reader, std::string* nested_error_message) {
+                                  rots::json::JsonReader* nested_reader, std::string* nested_error_message) {
             const int index = color_index_for_key(key);
             if (index < 0) {
                 if (skip_unknown_keys)
@@ -2184,9 +2130,9 @@ std::string serialize_character_to_json(const CharacterData& character)
     std::ostringstream output;
     output << "{\n";
     output << "  \"schema_version\": " << character.schema_version << ",\n";
-    output << "  \"character_name\": \"" << json_utils::escape_json_string(character.character_name) << "\",\n";
-    output << "  \"title\": \"" << json_utils::escape_json_string(character.title) << "\",\n";
-    output << "  \"description\": \"" << json_utils::escape_json_string(character.description) << "\",\n";
+    output << "  \"character_name\": \"" << rots::json::escape_json_string(character.character_name) << "\",\n";
+    output << "  \"title\": \"" << rots::json::escape_json_string(character.title) << "\",\n";
+    output << "  \"description\": \"" << rots::json::escape_json_string(character.description) << "\",\n";
     output << "  \"identity\": {\n";
     output << "    \"idnum\": " << character.idnum << ",\n";
     output << "    \"race\": " << character.race << ",\n";
@@ -2274,7 +2220,7 @@ std::string serialize_character_to_json(const CharacterData& character)
             setting.foreground.value = character.colors[slot_index];
         }
         normalize_color_setting(&setting);
-        output << "\"" << json_utils::escape_json_string(color_slots[index].key) << "\": ";
+        output << "\"" << rots::json::escape_json_string(color_slots[index].key) << "\": ";
         write_color_setting(output, setting);
     }
     output << "},\n";
@@ -2328,13 +2274,13 @@ std::string serialize_character_to_json_v2a(const CharacterData& character)
     writer.number(character.schema_version);
     writer.raw(",\n");
     writer.raw("  \"character_name\": \"");
-    writer.raw(json_utils::escape_json_string(character.character_name));
+    writer.raw(rots::json::escape_json_string(character.character_name));
     writer.raw("\",\n");
     writer.raw("  \"title\": \"");
-    writer.raw(json_utils::escape_json_string(character.title));
+    writer.raw(rots::json::escape_json_string(character.title));
     writer.raw("\",\n");
     writer.raw("  \"description\": \"");
-    writer.raw(json_utils::escape_json_string(character.description));
+    writer.raw(rots::json::escape_json_string(character.description));
     writer.raw("\",\n");
     writer.raw("  \"identity\": {\n");
     writer.raw("    \"idnum\": ");
@@ -2490,7 +2436,7 @@ std::string serialize_character_to_json_v2a(const CharacterData& character)
         }
         normalize_color_setting(&setting);
         writer.raw('"');
-        writer.raw(json_utils::escape_json_string(color_slots[index].key));
+        writer.raw(rots::json::escape_json_string(color_slots[index].key));
         writer.raw("\": ");
         write_color_setting_v2(writer, setting);
     }
@@ -2583,13 +2529,13 @@ std::string serialize_character_to_json_v2b(const CharacterData& character)
     writer.number(character.schema_version);
     writer.raw(",\n");
     writer.raw("  \"character_name\": \"");
-    json_utils::append_escaped_json_string(writer.buffer(), character.character_name);
+    rots::json::append_escaped_json_string(writer.buffer(), character.character_name);
     writer.raw("\",\n");
     writer.raw("  \"title\": \"");
-    json_utils::append_escaped_json_string(writer.buffer(), character.title);
+    rots::json::append_escaped_json_string(writer.buffer(), character.title);
     writer.raw("\",\n");
     writer.raw("  \"description\": \"");
-    json_utils::append_escaped_json_string(writer.buffer(), character.description);
+    rots::json::append_escaped_json_string(writer.buffer(), character.description);
     writer.raw("\",\n");
     writer.raw("  \"identity\": {\n");
     writer.raw("    \"idnum\": ");
@@ -2745,7 +2691,7 @@ std::string serialize_character_to_json_v2b(const CharacterData& character)
         }
         normalize_color_setting(&setting);
         writer.raw('"');
-        json_utils::append_escaped_json_string(writer.buffer(), color_slots[index].key);
+        rots::json::append_escaped_json_string(writer.buffer(), color_slots[index].key);
         writer.raw("\": ");
         write_color_setting_v2(writer, setting);
     }
@@ -2838,7 +2784,7 @@ bool deserialize_character_from_json(const std::string& json, CharacterData* cha
     }
 
     CharacterData parsed_character;
-    json_utils::JsonReader reader(json);
+    rots::json::JsonReader reader(json);
     bool saw_schema_version = false;
     bool saw_character_name = false;
     bool saw_title = false;
@@ -2860,7 +2806,7 @@ bool deserialize_character_from_json(const std::string& json, CharacterData* cha
     bool saw_affects = false;
     parsed_character.colors.assign(MAX_COLOR_FIELDS, 0);
     parsed_character.color_settings.assign(MAX_COLOR_FIELDS, default_color_setting());
-    if (!reader.parse_root_object([&parsed_character, &saw_schema_version, &saw_character_name, &saw_title, &saw_description, &saw_identity, &saw_progression, &saw_abilities, &saw_points, &saw_professions, &saw_flags, &saw_conditions, &saw_color_mask, &saw_colors, &saw_timers, &saw_perception, &saw_state, &saw_talks, &saw_skills, &saw_affects](const std::string& key, json_utils::JsonReader* nested_reader, std::string* nested_error_message) {
+    if (!reader.parse_root_object([&parsed_character, &saw_schema_version, &saw_character_name, &saw_title, &saw_description, &saw_identity, &saw_progression, &saw_abilities, &saw_points, &saw_professions, &saw_flags, &saw_conditions, &saw_color_mask, &saw_colors, &saw_timers, &saw_perception, &saw_state, &saw_talks, &saw_skills, &saw_affects](const std::string& key, rots::json::JsonReader* nested_reader, std::string* nested_error_message) {
             if (key == "schema_version")
                 return saw_schema_version = true, nested_reader->parse_integer(&parsed_character.schema_version, nested_error_message);
             if (key == "character_name")
@@ -3079,12 +3025,12 @@ bool deserialize_character_v2_dispatch(const std::string& json, CharacterData* c
 
 bool deserialize_character_from_json_v2a(const std::string& json, CharacterData* character, std::string* error_message)
 {
-    return deserialize_character_v2_dispatch<json_utils::JsonReader>(json, character, error_message);
+    return deserialize_character_v2_dispatch<rots::json::JsonReader>(json, character, error_message);
 }
 
 bool deserialize_character_from_json_v2b(const std::string& json, CharacterData* character, std::string* error_message)
 {
-    return deserialize_character_v2_dispatch<json_utils::JsonReaderV2>(json, character, error_message);
+    return deserialize_character_v2_dispatch<rots::json::JsonReaderV2>(json, character, error_message);
 }
 
 // Walks one name-keyed table and reports every key more than one slot produces.

@@ -143,7 +143,7 @@ LoopbackConnection::LoopbackConnection()
     m_client = connect_loopback_client(port);
     if (rots_net::is_valid_socket(m_client)) {
         // The connection is already queued on the listener, so this returns at once.
-        m_accepted = accept(listener, nullptr, nullptr);
+        m_accepted = rots_net::accept(listener);
         if (!rots_net::is_valid_socket(m_accepted)) {
             ADD_FAILURE() << "accept() failed with error " << rots_net::last_error();
         }
