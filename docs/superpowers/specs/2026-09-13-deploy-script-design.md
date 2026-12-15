@@ -305,17 +305,23 @@ remote command string is built with `shlex.quote`.
      - 22: **the backup failed and the game is left stopped.** Decided 2026-12-13: the deployer is at
        the keyboard and decides whether to start without a backup.
      - 23: the backup is fine, but the game did not start or did not stay up.
-     - 255: ssh lost the connection. The report says the server carries on if sudo already had its
-       password (it finishes the backup and starts the game, or leaves it stopped if the backup
-       fails), that nothing was stopped if not, and to check `systemctl status` and the archive.
+     - 255: ssh failed or lost the connection. The report says the server carries on if the root
+       part had started (it finishes the backup and starts the game, or leaves it stopped if the
+       backup fails), that nothing was stopped if not, and NOT to start the game by hand while the
+       `.partial` exists: mid-tar the game looks stopped and the final name does not exist yet, so
+       an early check looks like a failed backup. Then check the folder and `systemctl status`.
      - Any other status: the state is unknown.
 
      An interrupt prints what to check.
-   - Proven on the server 2026-12-14: `sudo` (with `use_pty`) keeps the root part running when the
-     ssh connection drops mid-tar. On the test port the ssh master was killed right after "Backing up
-     the world"; the report said the connection was lost (status 255), and the server still finished
-     a complete archive (file counts equal to the live folders, no `.partial`) and started the game.
-     If a later sudo or OS change breaks this, run the root part through `setsid -f` or `systemd-run`.
+   - Hand-tested once on the server, 2026-12-14: with a pty (`ssh -t`, as deploy.py runs it),
+     `sudo` (with `use_pty`) keeps the root part running when the ssh master is killed mid-tar. The
+     master was killed right after "Backing up the world"; the report gave status 255, and the
+     server still finished a complete archive (file counts equal to the live folders, no `.partial`)
+     and started the game. Not hand-tested: a run without a pty (the PIPE trap is what keeps it
+     alive there, covered only by the unit tests), and a sudo policy with `timestamp_timeout=0`,
+     where the second `sudo` would ask again on a dead tty: nothing is stopped, but an empty
+     `.partial` is left behind (safe to delete; the next run picks the next name). If a later sudo
+     or OS change breaks this, run the root part through `setsid -f` or `systemd-run`.
      Also check that logind on the server does not kill a session's processes when it ends
      (`KillUserProcesses`, in `loginctl show-session` or `logind.conf`). Checked 2026-12-14: the game
      host leaves it at the default (`no`).

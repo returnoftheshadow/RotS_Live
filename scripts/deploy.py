@@ -53,7 +53,7 @@ WORLD_BACKUP_NOT_STOPPED = 20
 WORLD_BACKUP_STOP_FAILED = 21
 WORLD_BACKUP_FAILED = 22
 WORLD_BACKUP_START_FAILED = 23
-# ssh's own status when the connection drops (the remote script never exits with it).
+# ssh's own status when it fails or the connection drops; the remote script never exits with it.
 SSH_CONNECTION_LOST = 255
 # The ssh control socket has to fit in a Unix socket path (about 108 bytes), so it lives under
 # /tmp rather than a possibly long $TMPDIR.
@@ -923,10 +923,15 @@ def world_backup_failure(env: Env, path: str, status: int) -> str:
         return (f"the world backup is at {path}, but {service} did not start (or stopped within "
                 f"{WORLD_START_SETTLE_SECONDS} seconds). Check: systemctl status {service}, and the game log")
     if status == SSH_CONNECTION_LOST:
-        return (f"the ssh connection was lost during the stop, world backup and start. If sudo already had its "
-                f"password, the server carries on without the connection: it finishes the backup to {path} and "
-                f"starts {service}, or leaves {service} STOPPED if the backup fails; if not, nothing was stopped "
-                f"and the old build still runs. Check: systemctl status {service}, and ls -l {path}")
+        folder = f"{port_dir(env)}/{WORLD_BACKUP_DIR}"
+        return (f"ssh failed or lost the connection (status 255) during the stop, world backup and start. If the "
+                f"root part had already started on the server (sudo had its password), it carries on without the "
+                f"connection: it finishes the backup and starts {service}, or leaves {service} STOPPED if the "
+                f"backup fails. If not, nothing was stopped and the old build still runs. Do NOT start or restart "
+                f"{service} by hand while {path}.partial exists: root is still writing the backup. In a minute, "
+                f"check: ls -l {folder} (the finished backup is {path}), and systemctl status {service}. "
+                f"A .partial that stays with no tar running is a leftover from a run that never started; "
+                f"it is safe to delete.")
     return (f"the stop, world backup and start ended with status {status}, so the game's state is unknown. "
             f"Check: systemctl status {service}, and {port_dir(env)}/{WORLD_BACKUP_DIR}")
 

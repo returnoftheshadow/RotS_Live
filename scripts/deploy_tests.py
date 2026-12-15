@@ -2860,7 +2860,7 @@ class WorldBackupDeployTest(DeployTest):
         self.assertIn("systemctl status rotslive", text)
 
     def test_any_other_failure_says_the_state_is_unknown(self) -> None:
-        for status in (1, 254):
+        for status in (1, 137, 254):
             with self.subTest(status=status):
                 text = self.failed_at_step_9(status)
 
@@ -2872,11 +2872,16 @@ class WorldBackupDeployTest(DeployTest):
     def test_lost_connection_says_the_server_carries_on_and_what_to_check(self) -> None:
         text = self.failed_at_step_9(deploy.SSH_CONNECTION_LOST)
 
-        self.assertIn("ssh connection was lost", text)
+        self.assertIn("lost the connection (status 255)", text)
         self.assertIn("carries on", text)
+        self.assertIn("STOPPED if the backup fails", text)
         self.assertIn("nothing was stopped", text)
+        # Mid-tar only the .partial exists and the game looks stopped: the report must say to wait.
+        self.assertIn("Do NOT start or restart rotslive by hand while "
+                      "/rots/live-default3791/backups/deploy/rots_world_26_09_13.tar.gz.partial exists", text)
+        self.assertIn("In a minute", text)
+        self.assertIn("ls -l /rots/live-default3791/backups/deploy ", text)
         self.assertIn("systemctl status rotslive", text)
-        self.assertIn("ls -l /rots/live-default3791/backups/deploy/rots_world_26_09_13.tar.gz", text)
         self.assertNotIn("unknown", text)
 
     def test_interrupt_during_the_world_backup_says_the_server_carries_on(self) -> None:
