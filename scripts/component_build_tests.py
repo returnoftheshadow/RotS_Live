@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import os
 import subprocess
 import tempfile
 import unittest
@@ -108,9 +109,133 @@ class ComponentBuildTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "new exceptions"):
             graph.compare_revision(self.root, "a" * 40)
         original.rename(directory / "second.txt")
-        listing.side_effect = ["src/components/baselines/first.txt\n"]
+        listing.side_effect = ["src/components/baselines/first.txt\n", "old\n"]
         with self.assertRaisesRegex(ValueError, "new exceptions"):
             graph.compare_revision(self.root, "a" * 40)
+
+    def prepare_revision(self, entries: dict[str, list[str]]) -> str:
+        """Commit a tiny base so comparisons exercise real Git paths and rename detection."""
+        environment = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        environment.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+        isolated = mock.patch.dict(os.environ, environment, clear=True)
+        isolated.start()
+        self.addCleanup(isolated.stop)
+        subprocess.run(["git", "init", "--template=", "--object-format=sha1", "-q", self.root], check=True)
+        self.baselines = self.source / "components" / "baselines"
+        self.baselines.mkdir(parents=True)
+        for owner, edges in entries.items():
+            (self.baselines / f"{owner}.txt").write_text("\n".join(edges) + "\n", encoding="utf-8")
+        (self.source / "old.cpp").write_text("int main() {}\n", encoding="utf-8")
+        (self.source / "old.h").write_text("int calculate();\n", encoding="utf-8")
+        subprocess.run(["git", "-C", self.root, "add", "src"], check=True)
+        subprocess.run(["git", "-C", self.root, "-c", "user.name=Test", "-c", "user.email=test@example.org",
+                        "-c", "commit.gpgSign=false", "-c", "core.hooksPath=/dev/null", "commit", "-qm", "Base"],
+                       check=True)
+        return subprocess.check_output(["git", "-C", self.root, "rev-parse", "HEAD"], text=True).strip()
+
+    def write_migrations(self, revision: str, *pairs: str) -> None:
+        """Supply explicit old and new identities only for the requested base."""
+        folder = self.baselines.parent / "migrations"
+        folder.mkdir(exist_ok=True)
+        (folder / f"{revision}.txt").write_text("\n".join(pairs) + "\n", encoding="utf-8")
+
+    def test_only_reviewed_relocations_can_replace_removed_edges(self):
+        original = "old.cpp -> storage include disk.h"
+        changed = "new.cpp -> storage include disk.h"
+        before = "reader.cpp -> storage symbol _Z4readi"
+        after = "reader.cpp -> storage symbol _Z4readl"
+        moved = "writer.cpp -> storage include disk.h"
+        incoming = "other.cpp -> session include writer.h"
+        split = "other.cpp -> output include writer.h"
+        revision = self.prepare_revision({"session": [original, before, moved], "storage": [incoming]})
+        (self.source / "old.cpp").rename(self.source / "new.cpp")
+        subprocess.run(["git", "-C", self.root, "add", "src"], check=True)
+        (self.baselines / "session.txt").write_text(f"{changed}\n{after}\n", encoding="utf-8")
+        (self.baselines / "output.txt").write_text(moved + "\n", encoding="utf-8")
+        (self.baselines / "storage.txt").write_text(split + "\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "new exceptions"):
+            graph.compare_revision(self.root, revision)
+
+        pairs = [f"session {original} => session {changed}", f"session {before} => session {after}",
+                 f"session {moved} => output {moved}", f"storage {incoming} => storage {split}"]
+        self.write_migrations(revision, *pairs)
+        graph.compare_revision(self.root, revision)
+        self.write_migrations(revision, *pairs, pairs[0])
+        with self.assertRaises(ValueError):
+            graph.compare_revision(self.root, revision)
+
+    def test_source_and_header_migrations_require_git_rename_evidence(self):
+        original = "old.cpp -> storage include old.h"
+        revision = self.prepare_revision({"session": [original]})
+        for source, header, reason in (("new.cpp", "old.h", "Missing source rename"),
+                                       ("old.cpp", "new.h", "Unrelated dependency")):
+            changed = f"{source} -> storage include {header}"
+            (self.baselines / "session.txt").write_text(changed + "\n", encoding="utf-8")
+            self.write_migrations(revision, f"session {original} => session {changed}")
+            with self.assertRaisesRegex(ValueError, reason):
+                graph.compare_revision(self.root, revision)
+        (self.source / "old.h").rename(self.source / "new.h")
+        subprocess.run(["git", "-C", self.root, "add", "src"], check=True)
+        graph.compare_revision(self.root, revision)
+
+    def test_split_cannot_feed_an_existing_group_or_combine_two_owners(self):
+        first = "caller.cpp -> storage include old.h"
+        second = "other.cpp -> storage include old.h"
+        revision = self.prepare_revision({"session": [first], "world": [second]})
+        (self.baselines / "session.txt").write_text("", encoding="utf-8")
+        (self.baselines / "world.txt").write_text(first + "\n", encoding="utf-8")
+        self.write_migrations(revision, f"session {first} => world {first}")
+        with self.assertRaisesRegex(ValueError, "Expected a split"):
+            graph.compare_revision(self.root, revision)
+        (self.baselines / "world.txt").write_text("", encoding="utf-8")
+        (self.baselines / "new.txt").write_text(f"{first}\n{second}\n", encoding="utf-8")
+        self.write_migrations(revision, f"session {first} => new {first}", f"world {second} => new {second}")
+        with self.assertRaisesRegex(ValueError, "Expected a split"):
+            graph.compare_revision(self.root, revision)
+
+    @mock.patch.object(graph.subprocess, "check_output")
+    def test_nested_backups_never_authorize_active_exceptions(self, listing):
+        directory = self.source / "components" / "baselines"
+        directory.mkdir(parents=True)
+        (directory / "session.txt").write_text("unapproved\n", encoding="utf-8")
+        listing.side_effect = ["src/components/baselines/session.txt\n"
+                               "src/components/baselines/archive/session.txt\n", "", "unapproved\n"]
+        with self.assertRaisesRegex(ValueError, "new exceptions"):
+            graph.compare_revision(self.root, "a" * 40)
+
+    def test_data_members_cannot_replace_method_dependencies(self):
+        self.assertFalse(graph.same_function("_ZN3Foo4readEi", "_ZN3Foo4readE"))
+
+    def test_inactive_components_cannot_keep_old_allowances(self):
+        directory = self.source / "components" / "baselines"
+        directory.mkdir(parents=True)
+        (directory / "retired.txt").write_text("stale\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Inactive"):
+            graph.check_baseline_owners(directory, {"live": graph.Component(1, "B", frozenset())})
+
+    def test_migrations_cannot_trade_deletions_for_unrelated_debt_or_growth(self):
+        original = "caller.cpp -> storage symbol _Z4readi"
+        changed = "caller.cpp -> storage symbol _Z4readl"
+        another = "caller.cpp -> storage symbol _Z4readc"
+        unrelated = "caller.cpp -> storage symbol _Z5writei"
+        revision = self.prepare_revision({"session": [original, "retired.cpp -> storage include disk.h",
+                                                      "removed.cpp -> storage include disk.h"]})
+        pair = f"session {original} => session {changed}"
+        for entries, pairs in (
+            ([original, changed], [pair]),
+            ([changed, another], [pair, f"session {original} => session {another}"]),
+            ([changed, unrelated], [pair]),
+            ([unrelated], [f"session {original} => session {unrelated}"]),
+            ([changed], [f"session {another} => session {changed}"]),
+            ([changed], ["malformed"]),
+            ([], [pair]),
+        ):
+            with self.subTest(entries=entries, pairs=pairs):
+                (self.baselines / "session.txt").write_text("".join(f"{item}\n" for item in entries),
+                                                          encoding="utf-8")
+                self.write_migrations(revision, *pairs)
+                with self.assertRaises(ValueError):
+                    graph.compare_revision(self.root, revision)
 
     def test_cmake_rejects_a_forbidden_source_in_a_nested_object_library(self):
         guards = Path(__file__).resolve().parents[1] / "src/cmake/RotsGuards.cmake"

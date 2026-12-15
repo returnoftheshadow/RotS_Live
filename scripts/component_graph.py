@@ -167,26 +167,106 @@ def observe_dependencies(root: Path, components: dict[str, Component], owners: d
     return exceptions
 
 
+def renamed_files(root: Path, revision: str) -> set[tuple[str, str]]:
+    """Use Git's rename evidence for source and header moves under src."""
+    listing = subprocess.check_output(
+        ["git", "-C", root, "diff", "--find-renames", "--diff-filter=R", "--name-status", "-z",
+         revision, "--", "src"], text=True)
+    fields = listing.split("\0")
+    return set(zip(fields[1::3], fields[2::3]))
+
+
+def same_function(before: str, after: str) -> bool:
+    """Allow changed parameters only when both symbols name the same C++ function."""
+    if not all(re.fullmatch(r"_Z[a-zA-Z0-9_]+", name) for name in (before, after)):
+        return False
+    symbols = f"{before}\n{after}\n"
+    names = subprocess.check_output(["c++filt", "-n", "-p"], text=True, input=symbols).splitlines()
+    if len(names) != 2 or names[0] != names[1]:
+        return False
+    # A static data member has the same stripped name as a method.
+    signatures = subprocess.check_output(["c++filt", "-n"], text=True, input=symbols).splitlines()
+    return len(signatures) == 2 and all(item.startswith(names[0] + "(") for item in signatures)
+
+
+def apply_migrations(root: Path, revision: str, previous: set[str], current: set[str],
+                     old_groups: set[str], new_groups: set[str]) -> set[str]:
+    """Consume each removed exception at most once and return any unaccounted additions."""
+    removed = previous - current
+    added = current - previous
+    folder = root / "src/components/migrations"
+    path = folder / f"{revision}.txt"
+    if folder.is_symlink() or path.is_symlink():
+        raise ValueError(f"Refusing redirected migration: {path}")
+    if not path.exists():
+        return added
+
+    renames = renamed_files(root, revision)
+    parents = {}
+    split_groups = new_groups - old_groups
+    for line in path.read_text(encoding="utf-8").splitlines():
+        before, separator, after = line.partition(" => ")
+        if not separator or before not in removed or after not in added:
+            raise ValueError(f"Expected a unique removed and added exception: {line}")
+        owner, source, arrow, provider, kind, detail = before.split()
+        target, moved, new_arrow, dependency, category, replacement = after.split()
+        if arrow != "->" or new_arrow != arrow or kind != category:
+            raise ValueError(f"Changed dependency kind: {line}")
+        for original, candidate in ((owner, target), (provider, dependency)):
+            if original == candidate:
+                continue
+            if (original not in old_groups or candidate not in split_groups
+                    or parents.setdefault(candidate, original) != original):
+                raise ValueError(f"Expected a split into a new legacy group: {line}")
+        if source != moved and (f"src/{source}", f"src/{moved}") not in renames:
+            raise ValueError(f"Missing source rename: {line}")
+        if detail != replacement:
+            if kind == "include":
+                equivalent = (f"src/{detail}", f"src/{replacement}") in renames
+            else:
+                equivalent = kind == "symbol" and same_function(detail, replacement)
+            if not equivalent:
+                raise ValueError(f"Unrelated dependency: {line}")
+        removed.remove(before)
+        added.remove(after)
+    return added
+
+
 def compare_revision(root: Path, revision: str) -> None:
-    """Reject baseline growth even if the candidate also regenerated its allowances."""
+    """Reject new legacy edges, including those hidden by unrelated deletions."""
     if not re.fullmatch(r"[a-fA-F0-9]{40}", revision) or not int(revision, 16):
         raise ValueError("Expected a nonzero base commit SHA")
     directory = Path("src/components/baselines")
     listing = subprocess.check_output(
         ["git", "-C", root, "ls-tree", "-r", "--name-only", revision, "--", directory], text=True)
-    if not listing.strip():
+    paths = [Path(name) for name in listing.splitlines()
+             if name.endswith(".txt") and Path(name).parent == directory]
+    if not paths:
         # The first migration commit establishes the starting inventory.
         return
-    existing = set(listing.splitlines())
-    for baseline in (root / directory).glob("*.txt"):
-        relative = baseline.relative_to(root)
-        previous = ""
-        if str(relative) in existing:
-            previous = subprocess.check_output(
-                ["git", "-C", root, "show", f"{revision}:{relative}"], text=True)
-        added = set(baseline.read_text(encoding="utf-8").splitlines()).difference(previous.splitlines())
-        if added:
-            raise ValueError(f"{relative}: {len(added)} new exceptions against {revision}: {min(added)}")
+    previous = set()
+    for path in paths:
+        content = subprocess.check_output(["git", "-C", root, "show", f"{revision}:{path}"], text=True)
+        previous.update(f"{path.stem} {edge}" for edge in content.splitlines())
+    baselines = list((root / directory).glob("*.txt"))
+    current = set()
+    for path in baselines:
+        if path.is_symlink() or path.parent.is_symlink() or path.parent.parent.is_symlink():
+            raise ValueError(f"Refusing redirected baseline: {path}")
+        content = path.read_text(encoding="utf-8")
+        current.update(f"{path.stem} {edge}" for edge in content.splitlines())
+    added = apply_migrations(root, revision, previous, current,
+                             {path.stem for path in paths}, {path.stem for path in baselines})
+    if added:
+        raise ValueError(f"{len(added)} new exceptions against {revision}: {min(added)}")
+
+
+def check_baseline_owners(directory: Path, components: dict[str, Component]) -> None:
+    """Retired and standalone components may not carry unused allowances forward."""
+    active = {name for name, component in components.items() if component.tier == "B"}
+    for path in directory.glob("*.txt"):
+        if path.stem not in active:
+            raise ValueError(f"Inactive legacy baseline: {path}")
 
 
 def main() -> None:
@@ -209,6 +289,7 @@ def main() -> None:
     objects, directories, probes = read_objects(arguments.build, root, compiled)
     exceptions = observe_dependencies(root, components, owners, objects, directories, probes)
 
+    check_baseline_owners(root / "components" / "baselines", components)
     failures = 0
     for name, component in components.items():
         if component.tier == "B":
