@@ -47,17 +47,49 @@ old gameplay cycle. This check cannot prove runtime independence or see calls
 made only through function pointers. A new or changed standalone edge needs a
 declaration. Only legacy-to-legacy exceptions can have a baseline.
 
+### Moving existing exceptions
+
+Keep exact matches for normal edits. When a refactor changes an exception's
+identity, regenerate the baselines, stage any file moves and add one line per
+replacement to `src/components/migrations/<base-sha>.txt`. Use the full 40-digit
+target commit ID. Prefix each original and replacement baseline line with its
+component name, omitting the `.txt` suffix. For example,
+
+```text
+session old.cpp -> storage include disk.h => session new.cpp -> storage include disk.h
+session reader.cpp -> storage symbol _Z4readi => session reader.cpp -> storage symbol _Z4readl
+session writer.cpp -> storage include disk.h => output writer.cpp -> storage include disk.h
+```
+
+Each mapping consumes a distinct deletion and addition. Git must detect source
+and header renames. Parameter changes must keep the qualified C++ function name
+as reported by `c++filt`. A split may move callers or providers to a new legacy
+group with a single parent. Remove retired baseline files. Previously internal
+edges exposed by a split need a declared dependency or further extraction.
+
+Review each pair for semantic equivalence, especially overloads. Check the
+migration with `python3 scripts/component_graph.py --base <base-sha>`. If the
+target advances before merge, verify the pairs against the new base and rename
+the migration file accordingly. Old files grant no future allowances. CI still
+checks actual dependencies against the complete current inventory.
+
 ## Layer 0 — compatibility decisions
 
 | Area | Decision and reconciliation |
 | --- | --- |
 | Build | Concrete implementations are static libraries. The value types, logger contracts and intrusive lists use interface targets to avoid empty archives. Each leaf declares its tests once for native and server builds. |
-| JSON and options | Readers borrow bounded input and reject temporary strings. Signed 64-bit parsing handles options and skipped values. Existing `parse_long` consumers retain platform width and cursor behavior. Integer conversion avoids a temporary string. Decoded strings, callbacks, warning lists and growing output can still allocate. The host owns disk replacement, running and pending snapshots, diagnostics and the staff command. A read error after a successful open now protects the file from replacement. Clean EOF on an empty file still permits edits. |
+| JSON and options | Readers borrow bounded input and reject temporary strings. Signed 64-bit parsing handles options and skipped values. Existing `parse_long` consumers retain platform width and cursor behavior. Integer conversion avoids a temporary string. Decoded strings, callbacks, warning lists and growing output can still allocate. The host owns disk replacement, running and pending snapshots, diagnostics and the staff command. As a safety exception, a read failure or unknown file status now blocks replacement. A missing file and clean EOF on an empty file still permit edits. |
 | Outcomes, diagnostics and IDs | The options host uses a typed write result and a synchronous diagnostic sink. Immortal notices stay in the game. Fixture room numbers are typed through parsing and unwrapped when stored. Allocation of connection and persistent IDs, changes to saved fields and migration of entity layouts belong to the transport and repository work. |
 | Text, flags and lists | Existing decimal and ordinal wording, quote handling, fill words and flag punctuation are preserved. The new English cardinal formatter is opt-in because existing callers expect digits. The deployed 32-bit ordinal overflow behavior is explicit. The game owns its cached time strings. The pointer-bearing object flags and existing singly linked entity layout stay in the host. Separate hooks support doubly linked membership without changing saved layouts. |
-| Clocks and dice | The entry points supply the clock and seed source. The heartbeat samples steady time every pass and wall time every fourth pass. Both server variants use real time by default. The legacy random adapter preserves the process stream, draw counts, double scaling and linker interception. The seeded generator owns its own state. Full-range integer draws use wide arithmetic to avoid the old zero divisor. |
+| Clocks and dice | The entry points supply the clock and seed source. The heartbeat samples steady time every pass and wall time every fourth pass. Both server variants use real time by default. The legacy random adapter preserves the process stream, draw counts, double scaling and linker interception. The seeded generator owns its own state. As a safety exception, wide interval arithmetic avoids signed overflow and a possible zero divisor. The production adapter still consumes a single draw and retains the range limits of `rand()`. |
 | Color | Rendering uses caller-provided storage. Protocol capability negotiation, player choices and the legacy return-buffer lifetime stay with the host. |
-| Network | The original portable library lacked listener setup and accept. The host keeps its bind-failure marker and startup policy. A failed `listen` now closes the unusable socket and fails startup instead of entering the loop. The test linker forces this branch. POSIX retains address reuse. Winsock requests exclusive binding to prevent a second listener on the same port. |
+| Network | The original portable library lacked listener setup and accept. The host keeps its bind-failure marker and startup policy. POSIX startup retains the legacy behavior of returning the bound socket when `listen` fails. A linker-injected failure pins this behavior for a separate startup fix. POSIX retains address reuse. Winsock requests exclusive binding to prevent a second listener on the same port. |
+
+The host's shared `game_boot_options` adapter is transitional. When the server
+and harness acquire a session owner, move the mutable snapshots there and pass
+the adapter to the bank, staff command and reboot scheduler. The portable rules
+remain stateless. The heartbeat accepts a clock early so its wall and steady
+read cadence can be tested. Both entry points still supply real time.
 
 ## Verification and maintenance
 

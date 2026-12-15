@@ -1,5 +1,10 @@
 # Features to Add
 
+## Layer 0 review scope (TASK-535, 2026-12-15)
+
+Run integration and sanitizer checks on architecture PRs. Allow reviewed migrations of existing
+legacy dependencies. Keep the change to listener startup policy independently reviewable.
+
 ## MSDP Unit Test Coverage Requirements
 
 Add broad unit-test coverage for the game's MSDP implementation. The goal is to test as much of the current MSDP behavior as practical without depending on a live server socket, live telnet client, or full interactive smoke flow.
