@@ -53,6 +53,8 @@ WORLD_BACKUP_NOT_STOPPED = 20
 WORLD_BACKUP_STOP_FAILED = 21
 WORLD_BACKUP_FAILED = 22
 WORLD_BACKUP_START_FAILED = 23
+# ssh's own status when the connection drops (the remote script never exits with it).
+SSH_CONNECTION_LOST = 255
 # The ssh control socket has to fit in a Unix socket path (about 108 bytes), so it lives under
 # /tmp rather than a possibly long $TMPDIR.
 SOCKET_PARENT = "/tmp"
@@ -920,6 +922,11 @@ def world_backup_failure(env: Env, path: str, status: int) -> str:
     if status == WORLD_BACKUP_START_FAILED:
         return (f"the world backup is at {path}, but {service} did not start (or stopped within "
                 f"{WORLD_START_SETTLE_SECONDS} seconds). Check: systemctl status {service}, and the game log")
+    if status == SSH_CONNECTION_LOST:
+        return (f"the ssh connection was lost during the stop, world backup and start. If sudo already had its "
+                f"password, the server carries on without the connection: it finishes the backup to {path} and "
+                f"starts {service}, or leaves {service} STOPPED if the backup fails; if not, nothing was stopped "
+                f"and the old build still runs. Check: systemctl status {service}, and ls -l {path}")
     return (f"the stop, world backup and start ended with status {status}, so the game's state is unknown. "
             f"Check: systemctl status {service}, and {port_dir(env)}/{WORLD_BACKUP_DIR}")
 
