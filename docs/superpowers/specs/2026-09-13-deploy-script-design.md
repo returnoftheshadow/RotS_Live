@@ -90,12 +90,14 @@ before the first scripted deploy.
 scripts/deploy.py deploy <env> <user>@<host> <ssh-port>
 scripts/deploy.py deploy <env> <user>@<host> <ssh-port> --dry-run
 scripts/deploy.py deploy test <user>@<host> <ssh-port> --restart
+scripts/deploy.py deploy live <user>@<host> <ssh-port> --restart --world-backup
 scripts/deploy.py deploy <env> <user>@<host> <ssh-port> --ref <deploy-tag|full-sha>
 scripts/deploy.py revert <env> <user>@<host> <ssh-port>
 scripts/deploy.py deploy|revert <env> <user>@<host> <ssh-port> --password <password>
 ```
 
 `<env>` must be an approved env (see **Environments**); `--restart` is only accepted for `live` and `test`.
+`--world-backup` needs `--restart` (see step 9).
 
 `--password` (deploy and revert) answers the ssh login prompt so the run does not stop for it. The
 script passes the value to the master connection through `SSH_ASKPASS` with
@@ -151,7 +153,7 @@ holding it. In normal use that is `RotS_Live_DEPLOY`.
 
 ## Steps
 
-Each step checks its result; any failure stops the run, skips to step 10, and names the failed step.
+Each step checks its result; any failure stops the run, skips to step 11 (close and report), and names the failed step.
 
 **Local**
 
@@ -261,7 +263,85 @@ remote command string is built with `shlex.quote`.
    asks for a password, and step 3's `sudo chown` is not covered. Undo:
    `sudo rm /etc/sudoers.d/rots-deploy`. The script works the same either way; it only changes
    whether step 9 prompts.
-10. **Close and report.** Always close the master connection (`ssh -S <socket> -O exit`) and delete the
+
+   **With `--world-backup`** (added 2026-12-13), step 9 becomes *stop, world backup, start* instead
+   of the restart. It replaces the by-hand backup taken for `live-2026-12-12`.
+   - Step 3 also checks that `lib/accounts`, `players`, `plrobjs`, `exploits` and `world` are real
+     folders (tar would store a symlink, not the data), that `backups/` and `backups/deploy/` are
+     not symlinks or files, that `backups/deploy/` (if present) is the deploy user's and writable,
+     and that the free space covers those folders uncompressed. The deploy user cannot read every
+     folder (`lib/accounts/*` is root's, 2770), so `du` exiting 1 with a total only warns that the
+     size may be low; on 2026-12-14 the data was about 255 MB on live with 19 GB free.
+     `backups/` must already exist. Then it lists `backups/deploy/` and
+     picks the name `rots_world_YY_MM_DD.tar.gz` (or `_2`, `_3`, … when that name or its `.partial`
+     is taken). Nothing is stopped or uploaded if a check fails.
+   - Step 9 is one remote script over `ssh -t`. As the deploy user it enters the port dir, then
+     `backups/` (checked to be the real one), makes `deploy/` there, enters it, and checks that it is the real folder (`pwd -P`) and its own (`-O`), then sets it
+     to mode 700 with no setgid bit. From then on it uses only relative names. The port dir and
+     `backups/` are group-writable and not sticky, so a group member could rename
+     `backups/deploy` during the build. A full path could then lead root anywhere, but the
+     current folder cannot be moved. It refuses if the name or its `.partial` exists (symlinks
+     included), checks the free space again, and runs `sudo -v`, the one password prompt. Ctrl-C
+     or a hangup there exits 20 with nothing stopped and no file written. Only then does it make the empty
+     `.partial` under `umask 077` and `set -C`. Next, `sudo sh -c` runs as root, in the same
+     folder. From the password on, both shells ignore `HUP INT TERM PIPE TSTP TTIN TTOU`, so a
+     lost connection (a closed pipe when ssh got no pty), Ctrl-C or Ctrl-Z cannot leave the game
+     down halfway. Root then:
+     1. checks again that the folder is the same real one (path given by the deploy user), owned by
+        `SUDO_UID` and mode 700, and that the `.partial` is an empty plain file. If not, it exits 20
+        with nothing stopped.
+     2. runs `systemctl stop`.
+     3. runs `tar -czf` on the five folders into `./<name>.partial`. Root refills a file the deploy
+        user owns, so the result is the deploy user's and mode 600. tar's exit 1 ("file changed as
+        we read it") is only a warning if the archive checks out.
+     4. checks the archive with `tar -tzf` and renames it.
+     5. runs `systemctl start` and, after 5 seconds, `systemctl is-active`.
+
+     The game saves its players on the stop's SIGTERM.
+   - The exit status says what state the game is in, and the report says it too:
+     - 20: nothing was stopped. Sudo was refused or interrupted, the name already exists, the
+       folder is not the deploy user's private one, or there is not enough space.
+     - 21: the stop failed.
+     - 22: **the backup failed and the game is left stopped.** Decided 2026-12-13: the deployer is at
+       the keyboard and decides whether to start without a backup.
+     - 23: the backup is fine, but the game did not start or did not stay up.
+     - 255: ssh failed or lost the connection. The report says the server carries on if the root
+       part had started (it finishes the backup and starts the game, or leaves it stopped if the
+       backup fails), that nothing was stopped if not, and NOT to start the game by hand while the
+       `.partial` exists: mid-tar the game looks stopped and the final name does not exist yet, so
+       an early check looks like a failed backup. Then check the folder and `systemctl status`.
+     - Any other status: the state is unknown.
+
+     An interrupt prints what to check.
+   - Hand-tested once on the server, 2026-12-14: with a pty (`ssh -t`, as deploy.py runs it),
+     `sudo` (with `use_pty`) keeps the root part running when the ssh master is killed mid-tar. The
+     master was killed right after "Backing up the world"; the report gave status 255, and the
+     server still finished a complete archive (file counts equal to the live folders, no `.partial`)
+     and started the game. Not hand-tested: a run without a pty (the PIPE trap is what keeps it
+     alive there, covered only by the unit tests), and a sudo policy with `timestamp_timeout=0`,
+     where the second `sudo` would ask again on a dead tty: nothing is stopped, but an empty
+     `.partial` is left behind (safe to delete; the next run picks the next name). If a later sudo
+     or OS change breaks this, run the root part through `setsid -f` or `systemd-run`.
+     Also check that logind on the server does not kill a session's processes when it ends
+     (`KillUserProcesses`, in `loginctl show-session` or `logind.conf`). Checked 2026-12-14: the game
+     host leaves it at the default (`no`).
+   - Root's `tar -C <port>/lib` still goes through folders group members can rename, so a hostile
+     member could get a wrong or empty archive (never a leak: tar stores symlinks as links, and the
+     file is the deploy user's, mode 600). When restoring, list the archive first and extract as
+     root without `--absolute-names`.
+   - The backups live in the port dir, never in a home folder, because the deploy changes nothing
+     outside `/rots/<dir>`. `revert` does not touch them: it restores code only.
+   - Without a password-less sudoers rule for `stop` and `start`, the test port asks for a password
+     here as well; live always does.
+10. **Prune world backups** (only with `--world-backup`, after a successful step 9). List
+   `backups/deploy/` again and remove, as the deploy user, every world backup dated before the 10
+   newest backup dates. A date counts once however many backups it has, so a day of several deploys
+   never pushes an earlier day's backups out. Dates come from the file name, not the file time.
+   It enters the folder and checks it the same way as step 9 first. Only exact
+   `rots_world_YY_MM_DD[_N].tar.gz` names in that folder are ever removed (so not
+   `.partial` files, `backups/daily` or `backups/weekly`), and never the backup just made. A failure
+   here only warns: the deploy is done and the game is running.
+11. **Close and report.** Always close the master connection (`ssh -S <socket> -O exit`) and delete the
    temp directory, including after a failure or Ctrl-C. Print either success with the tag name, or
    the failed step plus a revert hint:
    - envs with a backup: `scripts/deploy.py revert <env> <user>@<host> <ssh-port>`, with the
