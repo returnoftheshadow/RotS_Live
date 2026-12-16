@@ -138,7 +138,7 @@ class Recruit(NamedTuple):
     title: str
     # The answer to CLASS_PROMPT.
     class_letter: str
-    # The class's points (STANDARD_CLASS_DEFINITIONS, standard_classes.cpp).
+    # The class's points (STANDARD_CLASS_DEFINITIONS, class_catalog/standard_classes.cpp).
     points: ProfessionPoints
     # The room the character starts in on the test world.
     start_room: int

@@ -52,7 +52,7 @@ void script_creation(ScriptedRandomSource& random, int hit_point_coin, int lucky
     random.add_int(0, 1, hit_point_coin);
     random.add_int(200, 300, 257);
     for (int draw = 0; draw < HIT_POINT_DRAWS; ++draw) {
-        random.add_unit(draw < lucky_draws ? 0.98 : 0.979999);
+        random.add_unit(draw < lucky_draws ? 0.980001 : 0.979999);
     }
 }
 

@@ -76,7 +76,7 @@ NEW_PASSWORD_MISMATCH_REPLY = "Passwords don't match... start over."
 NO_ACCOUNT_REPLY = "No account exists for that email address."
 # What an answer that is neither yes nor no prints (CON_ACCTNEWCNF in nanny).
 YES_OR_NO_PROMPT = "Please type yes or no:"
-# What a malformed address prints (is_valid_email, account_management_identity.cpp).
+# What a malformed address prints (describe, account_domain/identity_rules.cpp).
 MALFORMED_EMAIL_REPLY = "Email addresses must contain text before and after '@'."
 # What a registration prints when the server could mail the code (CON_ACCTNEWPWDCNF in nanny).
 ACCOUNT_CREATED_REPLY = "Account created."

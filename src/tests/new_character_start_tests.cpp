@@ -161,8 +161,10 @@ struct CreationDraws {
 
 // The mini-level draws of a creation: one for level 1 and one for each mini-level up to 141.
 constexpr int MINI_LEVEL_DRAWS = 42;
-// The lowest mini-level draw that gives a base hit point.
-constexpr double LUCKY_DRAW = 0.98;
+// Mini-level draws just above and just below the 0.98 that gives a base hit point. No value
+// number() returns equals 0.98 itself, and compilers round it differently on x87.
+constexpr double LUCKY_DRAW = 0.980001;
+constexpr double UNLUCKY_DRAW = 0.979999;
 
 void add_creation_draws(DrawScript& script, const CreationDraws& draws)
 {
@@ -178,7 +180,7 @@ void add_creation_draws(DrawScript& script, const CreationDraws& draws)
     script.add_integer(draws.hit_point_coin, 0, 1);
     script.add_integer(draws.gold, 200, 300);
     for (int draw = 0; draw < MINI_LEVEL_DRAWS; ++draw) {
-        script.add_unit(draw < draws.lucky_mini_levels ? LUCKY_DRAW : LUCKY_DRAW - 0.000001);
+        script.add_unit(draw < draws.lucky_mini_levels ? LUCKY_DRAW : UNLUCKY_DRAW);
     }
     script.finish();
 }

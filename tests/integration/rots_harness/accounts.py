@@ -28,7 +28,7 @@ NEW_CHARACTER_NAME_PROMPT = "New character name:"
 # BAD_CREDENTIALS_START.
 INVALID_CREDENTIALS_REPLY = "Invalid account credentials."
 # What a password too short for the account layer prints, at the reset menu's new password and
-# for `account passwd` (is_valid_password, account_management_identity.cpp).
+# for `account passwd` (describe, account_domain/identity_rules.cpp).
 SHORT_PASSWORD_REPLY = "Passwords must be at least 8 characters long."
 # The start of the character list line of `account show` (format_account_summary,
 # account_management_presentation.cpp).

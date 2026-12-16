@@ -37,7 +37,7 @@ SOURCE_DIR = Path(__file__).resolve().parents[3] / "src"
 ACCOUNT_TEXT_SOURCES = [
     (NEW_CHARACTER_NAME_PROMPT, "interpre.cpp"),
     (INVALID_CREDENTIALS_REPLY, "interpre.cpp"),
-    (SHORT_PASSWORD_REPLY, "account_management_identity.cpp"),
+    (SHORT_PASSWORD_REPLY, "account_domain/identity_rules.cpp"),
     (ACCOUNT_SHOW_CHARACTERS_START, "account_management_presentation.cpp"),
     (UNREADABLE_ROW_PART, "account_management.cpp"),
     (CREATE_ACCOUNT_QUESTION, "interpre.cpp"),
