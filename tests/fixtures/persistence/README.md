@@ -43,6 +43,36 @@ including unindexed ones. It excludes backup subdirectories. Each private index
 must list at least one file. Missing files, empty records, symlinks and malformed
 index entries fail the check. Keep private manifests and world contents out of Git.
 
-This baseline detects input drift. Phase 3 still needs real parse and write
-round trips, byte comparisons after individual edits and field-by-field comparison
-with legacy world loading for every virtual number.
+## Compare world definitions
+
+Run the standalone `world_codecs`, `world_catalog` and `storage_fs` tests.
+The public tests compare exact output before and after one edit per format.
+The aggregate `WorldBootDeathTest.*` suite runs the original definition
+passes in isolated children. It also checks the committed edits through
+both readers. A successful child must reach the final assertion because
+some legacy loader failures exit with status zero.
+
+For the optional tests set `ROTS_WORLD_SNAPSHOT` to the absolute directory
+containing the verified, read-only `world` tree. Run the following filter
+in the 32-bit test environment. Keep stdout and stderr, including verifier
+diagnostics, in a restricted directory outside version control.
+
+```sh
+timeout 1500 build-3c/bin/tests --gtest_filter='WorldCodecs.OfflineFiles:WorldBootDeathTest.OfflineSnapshot'
+```
+
+The codec check includes unindexed definitions. Only explicitly reviewed
+unindexed non-definitions can be held separately as read-only byte copies
+at `archive/<format>/<entry>` alongside `world`. Verify archive membership
+against the reviewed snapshot before the run. Never create archive entries
+automatically when parsing fails. Each archived input must still fail
+definition parsing and match its original bytes. An indexed file cannot
+use this path. The server and compiler read only indexed definitions.
+The byte departure list in `src/world_codecs/tests` remains empty.
+
+The legacy comparison checks every table position as well as lookup
+results. It compares the fields the server actually stores. The server
+discards the mobile owner column and shop header number. For a missing
+second closing hour there is no reliable legacy value to compare.
+Recheck the same manifest after the run. Report only aggregate counts
+and sanitized reasons.

@@ -76,7 +76,10 @@ TEST(PersistenceDto, RetainsRawWorldBytesAndOwnedRecordSpansAcrossCopies)
 {
     RoomFileDocument document;
     document.source = "* note\r\n#7\nHall  ~\r\n$\n";
-    document.records.push_back({ { 8, 12 }, { RoomVnum { 7 }, "Hall" } });
+    auto& room = document.records.emplace_back();
+    room.source = { 8, 12 };
+    room.record.number = RoomVnum { 7 };
+    room.record.name = "Hall";
     auto edited = document;
     edited.records.front().record.name = "Garden";
     const auto span = edited.records.front().source;

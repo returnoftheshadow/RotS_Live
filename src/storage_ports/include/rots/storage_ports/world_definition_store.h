@@ -8,16 +8,8 @@ namespace rots::storage_ports {
 // Access authored documents by their original file keys.
 class WorldDefinitionStore {
 public:
-    // The seven legacy file families.
-    enum class Format {
-        Rooms, // wld
-        Mobiles, // mob
-        Objects, // obj
-        Zones, // zon
-        Shops, // shp
-        Scripts, // scr
-        Mudlle // mdl
-    };
+    // The file family identifies the codec and index.
+    using Format = persistence_dto::WorldFormat;
     // Preserve the original index token, including named files sharing a zone.
     struct DocumentKey {
         Format format = Format::Rooms; // Selects the definition family.
