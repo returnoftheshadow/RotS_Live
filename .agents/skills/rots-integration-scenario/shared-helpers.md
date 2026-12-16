@@ -120,7 +120,7 @@ Each sends through `GameSession.command` and asserts only what its keyword argum
 | Objects | `GET_FORMAT`, `GET_FROM_START_FORMAT`, `DROP_FORMAT`, `PUT_FORMAT`, `WEAR_HEAD_FORMAT`, `WEAR_WAIST_FORMAT`, `STOP_USING_FORMAT`, `INVENTORY_HEADER`, `CORPSE_CONTENTS_HEADER`, `QUIT_DROP_REPLY` |
 | Food, drink, poison, positions | `EATEN_POISON_REPLY`, `DRINK_EMPTY_REPLY`, `POISON_TICK`, `SIT_DOWN_REPLY`, `STAND_UP_REPLY` |
 | Where, rent, overflow | `NOTHING_FOUND_REPLY`, `RENTED_REPLY`, `INNKEEPER_TELLS_START`, `OUTPUT_OVERFLOW` |
-| The text editor | `TEXT_EDITOR_PROMPT`, `TEXT_SO_FAR`, `TEXT_EDITOR_CURSOR` |
+| The text editor | `EDITOR_OPENED`, `TEXT_EDITOR_PROMPT`, `TEXT_SO_FAR`, `TEXT_EDITOR_CURSOR` |
 
 ### The test world (`world`)
 
