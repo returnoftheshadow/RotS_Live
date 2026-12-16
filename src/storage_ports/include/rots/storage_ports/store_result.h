@@ -1,28 +1,30 @@
 #pragma once
 
 #include "rots/outcome/outcome.h"
+#include <variant>
 
 namespace rots::storage_ports {
 
-// Caller actions for failed store operations. Missing records are ordinary lookups.
+// Why a store operation failed, in terms of what the caller does next. A load by a valid key
+// returns NotFound when nothing is saved under that key.
 enum class StoreError {
     NotFound, // No record exists.
     AlreadyExists, // Creation would overwrite a record.
     Conflict, // Competing change or duplicate target.
     CorruptData, // Existing record could not be decoded.
-    InvalidArgument, // Unsupported key or location.
+    InvalidArgument, // The store cannot accept this key, value or batch.
     IoFailure, // Operation failed before publication or rolled back.
     TransactionClosed, // The batch has already finished.
-    Aborted, // A prior staging failure invalidated this batch.
+    Aborted, // abort() or a failed staging call invalidated this batch.
     CleanupFailed, // No changes remain published, but scratch data remains.
     RecoveryRequired, // Rollback was incomplete. Preserve recovery files.
     CommittedCleanupFailed // All changes published. Do not repeat the operation.
 };
 
-// A typed result with distinct success and failure arms.
+// The value a store operation produced, or why it failed.
 template <class Value>
 using StoreResult = outcome::Outcome<Value, StoreError>;
-// Successful mutation without a return value.
+// The result of a store operation that produces no value.
 using StoreStatus = StoreResult<std::monostate>;
 
 // True when the entire commit is visible, even if cleanup still needs attention.

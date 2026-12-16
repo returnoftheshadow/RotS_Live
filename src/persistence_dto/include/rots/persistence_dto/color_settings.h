@@ -5,22 +5,27 @@
 
 namespace rots::persistence_dto {
 
-// Named portable color channel, including the ANSI fallback for RGB clients.
+// One foreground or background color.
 struct ColorValue {
     std::string mode = "default"; // default, ansi16 or truecolor.
-    std::int32_t value = 0; // ANSI fallback.
-    std::int32_t red = 0; // Red channel.
-    std::int32_t green = 0; // Green channel.
-    std::int32_t blue = 0; // Blue channel.
+
+    // ANSI palette index: the color itself in ansi16 mode, the fallback in truecolor mode.
+    std::int32_t value = 0;
+
+    // Channels 0-255, used only in truecolor mode.
+    std::int32_t red = 0;
+    std::int32_t green = 0;
+    std::int32_t blue = 0;
 };
 
-// Both channels persist independently.
+// The colors saved for one slot; either may stay default.
 struct ColorSetting {
-    ColorValue foreground; // Text color.
-    ColorValue background; // Background color.
+    // Colors of the text and of the area behind it.
+    ColorValue foreground;
+    ColorValue background;
 };
 
-// Preserve slot names across changes to runtime ordering.
+// Saved colors by slot name, such as "chat" or "tell".
 using ColorSettings = std::map<std::string, ColorSetting>;
 
 } // namespace rots::persistence_dto

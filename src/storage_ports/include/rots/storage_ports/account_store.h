@@ -7,16 +7,19 @@
 
 namespace rots::storage_ports {
 
-// Access account identities independently of character payloads.
+// Reads and stages accounts, each with its character roster.
 class AccountStore {
 public:
     virtual ~AccountStore() = default;
-    // Look up the normalized login identity. Absence returns NotFound.
-    [[nodiscard]] virtual StoreResult<persistence_dto::AccountRecord> load_by_email(std::string_view normalized_email) const = 0;
+    // Returns the account whose login email is normalized_email.
+    [[nodiscard]] virtual StoreResult<persistence_dto::AccountRecord> load_by_email(
+        std::string_view normalized_email) const = 0;
     // Stage the account and roster together.
-    [[nodiscard]] virtual StoreStatus save(TransactionGuard& batch, const persistence_dto::AccountRecord& account) = 0;
-    // Return a complete snapshot for index rebuilds or a failure.
-    [[nodiscard]] virtual StoreResult<std::vector<persistence_dto::AccountRecord>> list_all() const = 0;
+    [[nodiscard]] virtual StoreStatus save(
+        TransactionGuard& batch, const persistence_dto::AccountRecord& account) = 0;
+    // Returns every account, or a failure when any one cannot be read; never a partial list.
+    [[nodiscard]] virtual StoreResult<std::vector<persistence_dto::AccountRecord>>
+    list_all() const = 0;
 };
 
 } // namespace rots::storage_ports

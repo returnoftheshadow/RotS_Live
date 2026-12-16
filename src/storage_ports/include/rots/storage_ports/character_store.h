@@ -4,12 +4,14 @@
 #include "rots/persistence_dto/inventory_bundle_record.h"
 #include "rots/storage_ports/character_key.h"
 #include "rots/storage_ports/transaction_coordinator.h"
+#include <cstdint>
+#include <string>
 #include <string_view>
 #include <vector>
 
 namespace rots::storage_ports {
 
-// Persist the character and its separately saved inventory within one write scope.
+// Reads and stages characters and their separately saved inventories.
 class CharacterStore {
 public:
     // Index fields available without loading inventory.
@@ -26,17 +28,23 @@ public:
     };
 
     virtual ~CharacterStore() = default;
-    // Load saved values without attaching the character to a world.
-    [[nodiscard]] virtual StoreResult<persistence_dto::CharacterRecord> load_character(CharacterKey key) const = 0;
-    // Load equipment and saved companions separately.
-    [[nodiscard]] virtual StoreResult<persistence_dto::InventoryBundleRecord> load_inventory(CharacterKey key) const = 0;
+    // Returns the character as last saved.
+    [[nodiscard]] virtual StoreResult<persistence_dto::CharacterRecord> load_character(
+        CharacterKey key) const = 0;
+    // Returns the character's saved items, gold, aliases and companions.
+    [[nodiscard]] virtual StoreResult<persistence_dto::InventoryBundleRecord> load_inventory(
+        CharacterKey key) const = 0;
     // Stage a character under its recorded name.
-    [[nodiscard]] virtual StoreStatus save_character(TransactionGuard& batch, std::string_view owner_email, const persistence_dto::CharacterRecord& character) = 0;
-    // Stage the named character's equipment.
-    [[nodiscard]] virtual StoreStatus save_inventory(TransactionGuard& batch, CharacterKey key, const persistence_dto::InventoryBundleRecord& inventory) = 0;
-    // Stage removal of the character and its inventory.
-    [[nodiscard]] virtual StoreStatus delete_character(TransactionGuard& batch, CharacterKey key, Removal removal) = 0;
-    // Read all index entries or return the scan failure.
+    [[nodiscard]] virtual StoreStatus save_character(TransactionGuard& batch,
+        std::string_view owner_email, const persistence_dto::CharacterRecord& character) = 0;
+    // Stages inventory as the named character's whole saved inventory.
+    [[nodiscard]] virtual StoreStatus save_inventory(TransactionGuard& batch, CharacterKey key,
+        const persistence_dto::InventoryBundleRecord& inventory) = 0;
+    // Stages removal of the character, its inventory and its exploit history. removal says whether
+    // a copy is kept.
+    [[nodiscard]] virtual StoreStatus delete_character(
+        TransactionGuard& batch, CharacterKey key, Removal removal) = 0;
+    // Returns a summary of every saved character, or a failure when any cannot be read.
     [[nodiscard]] virtual StoreResult<std::vector<Summary>> scan_summaries() const = 0;
 };
 

@@ -15,7 +15,7 @@ namespace {
 using namespace rots::storage_ports;
 using namespace rots::persistence_dto;
 
-// Return an ordinary missing lookup with a successful empty index scan.
+// Finds no account by email and lists none.
 class MissingAccount final : public AccountStore {
 public:
     StoreResult<AccountRecord> load_by_email(std::string_view) const override
@@ -47,12 +47,13 @@ TEST(StoragePorts, DistinguishesMissingAccountFromAnEmptySuccessfulScan)
     EXPECT_TRUE(scanned.value()->empty());
 }
 
-// Capture the indexed destination independently of any record number.
+// Lists three mobile files and records the key of each one saved.
 class MobileFiles final : public WorldDefinitionStore {
 public:
     StoreResult<std::vector<DocumentKey>> index(Format format) const override
     {
-        return StoreResult<std::vector<DocumentKey>>::success({ { format, "20.mob" }, { format, "guildmaster-uruk.mob" }, { format, "guildmasters.mob" } });
+        return StoreResult<std::vector<DocumentKey>>::success({ { format, "20.mob" },
+            { format, "guildmaster-uruk.mob" }, { format, "guildmasters.mob" } });
     }
 
     StoreResult<WorldDocument> load(const DocumentKey& key) const override
@@ -62,7 +63,8 @@ public:
         return StoreResult<WorldDocument>::success(std::move(document));
     }
 
-    StoreStatus save(TransactionGuard&, const DocumentKey& key, const WorldDocument& document) override
+    StoreStatus save(
+        TransactionGuard&, const DocumentKey& key, const WorldDocument& document) override
     {
         const auto* mobiles = std::get_if<WorldFileDocument<WorldMobDef>>(&document);
         if (!mobiles || key.format != Format::Mobiles || key.entry != mobiles->source) {
@@ -75,30 +77,41 @@ public:
     std::vector<std::string> staged; // Captured destinations in call order.
 };
 
-// Accept a synthetic batch without a filesystem backend.
+// A batch that stages nothing and fails its commit after abort().
 class RecordingGuard final : public TransactionGuard {
 public:
     void abort() noexcept override { aborted = true; }
-    StoreStatus commit() override { return aborted ? StoreStatus::failure(StoreError::Aborted) : StoreStatus::success({ }); }
+    StoreStatus commit() override
+    {
+        if (aborted) {
+            return StoreStatus::failure(StoreError::Aborted);
+        }
+        return StoreStatus::success({ });
+    }
 
 private:
-    bool aborted = false; // Preserve a failed precondition until commit.
+    bool aborted = false; // Set by abort(); makes commit() fail.
 };
 
-// Name-only import fixture. Do not silently deliver legacy mail to a newly assigned ID.
+// Keeps mailboxes by delivery name and finds none for a character ID.
 class LegacyMail final : public MailStore {
 public:
     StoreResult<Records> load_mailbox(Recipient recipient) const override
     {
         const auto* name = std::get_if<std::string_view>(&recipient);
-        const auto found = name ? mailboxes.find(*name) : mailboxes.end();
+        if (name == nullptr) {
+            return StoreResult<Records>::failure(StoreError::NotFound);
+        }
+
+        const auto found = mailboxes.find(*name);
         if (found == mailboxes.end()) {
             return StoreResult<Records>::failure(StoreError::NotFound);
         }
         return StoreResult<Records>::success(found->second);
     }
 
-    StoreStatus save_mailbox(TransactionGuard&, Recipient recipient, const Records& records) override
+    StoreStatus save_mailbox(
+        TransactionGuard&, Recipient recipient, const Records& records) override
     {
         const auto* name = std::get_if<std::string_view>(&recipient);
         if (!name) {
@@ -109,7 +122,8 @@ public:
     }
 
 private:
-    std::map<std::string, Records, std::less<>> mailboxes; // Owned snapshots grouped by delivery name.
+    // Owned snapshots grouped by delivery name.
+    std::map<std::string, Records, std::less<>> mailboxes;
 };
 
 TEST(StoragePorts, SeparatesUnresolvedLegacyRecipientsAndKeepsOldestMailFirst)
@@ -152,11 +166,13 @@ TEST(StoragePorts, KeepsNamedMobileFilesInIndexOrderThroughLoadAndSave)
         ASSERT_TRUE(loaded);
         EXPECT_TRUE(store.save(batch, key, *loaded.value()));
     }
-    const std::vector<std::string> expected { "20.mob", "guildmaster-uruk.mob", "guildmasters.mob" };
+    const std::vector<std::string> expected {
+        "20.mob", "guildmaster-uruk.mob", "guildmasters.mob"
+    };
     EXPECT_EQ(files.staged, expected);
 }
 
-TEST(StoragePorts, IdentifiesTheOnlyFailureThatAlreadyPublishedTheWholeBatch)
+TEST(StoragePorts, TreatsACleanupFailureAfterCommitAsPublished)
 {
     EXPECT_TRUE(published(StoreStatus::success({ })));
     EXPECT_TRUE(published(StoreStatus::failure(StoreError::CommittedCleanupFailed)));

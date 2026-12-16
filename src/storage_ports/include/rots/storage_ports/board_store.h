@@ -2,19 +2,21 @@
 
 #include "rots/persistence_dto/operational_records.h"
 #include "rots/storage_ports/transaction_coordinator.h"
+#include <cstdint>
 
 namespace rots::storage_ports {
 
-// Own the persisted posts in display order.
+// Reads and replaces saved bulletin boards, one per board number.
 class BoardStore {
 public:
-    // One complete versioned collection.
+    // One board's posts and its message counter.
     using Records = persistence_dto::BoardRecord;
     virtual ~BoardStore() = default;
-    // Read the posts in display order.
+    // Returns the whole board with that number.
     [[nodiscard]] virtual StoreResult<Records> load_board(std::int32_t board) const = 0;
-    // Stage the replacement collection in source order.
-    [[nodiscard]] virtual StoreStatus save_board(TransactionGuard& batch, std::int32_t board, const Records& records) = 0;
+    // Stages records as the whole board.
+    [[nodiscard]] virtual StoreStatus save_board(
+        TransactionGuard& batch, std::int32_t board, const Records& records) = 0;
 };
 
 } // namespace rots::storage_ports

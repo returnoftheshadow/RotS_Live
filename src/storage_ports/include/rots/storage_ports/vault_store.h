@@ -6,20 +6,25 @@
 
 namespace rots::storage_ports {
 
-// Key each side's vault by normalized account name. An email alias could duplicate a balance.
+// Reads and stages bank vaults, one per account and side. Keys are account names, never emails,
+// because an email alias could duplicate a balance.
 class VaultStore {
 public:
-    // Independent vault partitions.
+    // Which of an account's vaults to use; each side has its own.
     enum class Side {
-        Light, // Light side.
-        Dark, // Dark side.
-        Third // Third side.
+        Light,
+        Dark,
+        Third
     };
     virtual ~VaultStore() = default;
-    // Read the current vault for an account and side.
-    [[nodiscard]] virtual StoreResult<persistence_dto::BankVaultRecord> load_vault(std::string_view normalized_account_name, Side side) const = 0;
-    // Stage the new contents alongside the character's inventory change.
-    [[nodiscard]] virtual StoreStatus save_vault(TransactionGuard& batch, std::string_view normalized_account_name, Side side, const persistence_dto::BankVaultRecord& vault) = 0;
+    // Returns the saved vault for that account and side.
+    [[nodiscard]] virtual StoreResult<persistence_dto::BankVaultRecord> load_vault(
+        std::string_view normalized_account_name, Side side) const = 0;
+    // Stages vault as the new contents. Stage the matching inventory change in the same batch so
+    // both publish together.
+    [[nodiscard]] virtual StoreStatus save_vault(TransactionGuard& batch,
+        std::string_view normalized_account_name, Side side,
+        const persistence_dto::BankVaultRecord& vault) = 0;
 };
 
 } // namespace rots::storage_ports

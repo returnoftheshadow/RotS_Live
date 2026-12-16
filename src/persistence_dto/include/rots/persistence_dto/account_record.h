@@ -8,15 +8,18 @@
 
 namespace rots::persistence_dto {
 
-// Account identity and ordered roster, independent of on-disk paths.
+// One saved account: login identity, credentials, character roster and shared preferences.
 struct AccountRecord {
-    // Relative references carried for format compatibility, never used as trusted paths.
+    // One roster character's saved file names, relative to the account; untrusted until checked.
     struct Link {
-        std::string character_name; // Roster member.
-        std::string character_path; // Player record.
-        std::string object_path; // Inventory record.
-        std::string exploits_path; // Exploit history.
-        std::string source_element { }; // Exact source token for matching edits within this document.
+        std::string character_name; // Normalized roster name these files belong to.
+
+        // Saved file names of the character's player, inventory and exploit records.
+        std::string character_path;
+        std::string object_path;
+        std::string exploits_path;
+
+        std::string source_element { }; // This element's JSON as read; empty for a new one.
     };
 
     std::uint32_t schema_version = 1; // Account JSON revision.
@@ -25,36 +28,53 @@ struct AccountRecord {
     std::string password_hash; // Encoded verifier, never plaintext.
     std::string password_salt; // Salt for the stored verifier.
     std::vector<std::string> characters; // Names in insertion order.
-    std::string roster_sort; // Empty retains insertion order.
+    std::string roster_sort; // "" for insertion order, or name, level, race or side.
     std::string last_played_character; // Empty before the first successful login.
-    bit_flags::BitFlags preference_flags = 0; // Shared player configuration.
-    bool email_verified = false; // Verification state before admission.
-    bool blocked = false; // Account-wide login restriction.
-    std::vector<Link> character_links; // Ordered roster references.
-    bool preferences_present = false; // Distinguishes an unseeded account.
+    bit_flags::BitFlags preference_flags = 0; // PRF_* bits the account's characters share.
+    bool email_verified = false; // True once the login address has been confirmed.
+    bool blocked = false; // True while every login to the account is refused.
+    std::vector<Link> character_links; // File references for the roster names.
+    bool preferences_present = false; // False until a character's preferences seed the account.
     ColorSettings colors; // Account-wide display preferences.
-    std::string email_verified_by; // Verification actor.
-    std::int64_t email_verified_at = 0; // Confirmation timestamp.
-    std::string verification_code_hash; // Pending challenge verifier.
-    std::int64_t verification_code_sent_at = 0; // Challenge issue time.
-    std::int64_t verification_code_expires_at = 0; // Challenge expiry time.
-    std::int32_t verification_attempt_count = 0; // Attempts on this challenge.
-    std::int64_t verification_last_attempt_at = 0; // Latest attempt.
-    std::string block_reason; // Recorded restriction.
-    std::string blocked_by; // Restricting actor.
-    std::int64_t blocked_at = 0; // Restriction time.
-    std::int64_t created_at = 0; // Registration time.
-    std::int64_t updated_at = 0; // Latest account write.
-    std::int64_t password_reset_at = 0; // Last successful reset.
-    std::string password_reset_by; // Reset actor.
-    std::int32_t failed_login_count = 0; // Consecutive failures.
-    std::int64_t failed_login_last_at = 0; // Most recent failure.
-    std::string failed_login_last_host; // Source recorded on the last failure.
-    std::string password_reset_code_hash; // Reset challenge verifier.
-    std::int64_t password_reset_code_sent_at = 0; // Reset issue time.
-    std::int64_t password_reset_code_expires_at = 0; // Reset expiry.
-    std::int32_t password_reset_attempt_count = 0; // Reset retries.
-    std::string source_json; // Original bytes for lossless saves and localized edits.
+
+    // Who or what confirmed the address, and when (Unix seconds); empty and 0 until then.
+    std::string email_verified_by;
+    std::int64_t email_verified_at = 0;
+
+    // Hash of the pending email code, and when it was sent and expires (Unix seconds, 0 for none).
+    std::string verification_code_hash;
+    std::int64_t verification_code_sent_at = 0;
+    std::int64_t verification_code_expires_at = 0;
+
+    // Failed tries on the latest email code, and when the last one was made (Unix seconds).
+    std::int32_t verification_attempt_count = 0;
+    std::int64_t verification_last_attempt_at = 0;
+
+    // Why the account is blocked, by whom and since when (Unix seconds); empty and 0 if it is not.
+    std::string block_reason;
+    std::string blocked_by;
+    std::int64_t blocked_at = 0;
+
+    // When the record was created and last updated, in Unix seconds.
+    std::int64_t created_at = 0;
+    std::int64_t updated_at = 0;
+
+    // When the password was last reset (Unix seconds, 0 if never) and who or what reset it.
+    std::int64_t password_reset_at = 0;
+    std::string password_reset_by;
+
+    // Failed logins since the last success, and the time (Unix seconds) and host of the latest.
+    std::int32_t failed_login_count = 0;
+    std::int64_t failed_login_last_at = 0;
+    std::string failed_login_last_host;
+
+    // The password-reset code: its hash, sent and expiry times (Unix seconds) and failed tries.
+    std::string password_reset_code_hash;
+    std::int64_t password_reset_code_sent_at = 0;
+    std::int64_t password_reset_code_expires_at = 0;
+    std::int32_t password_reset_attempt_count = 0;
+
+    std::string source_json; // The whole document as read; empty for a new record.
 };
 
 } // namespace rots::persistence_dto
