@@ -2,7 +2,7 @@
 
 The server still has five transitional object libraries. Each owns complete translation
 units, any source fragments included as text, legacy headers and server-only tests.
-Sixteen portable libraries build independently. Within Layer 0 only boot options
+Eighteen portable libraries build independently. Within Layer 0 only boot options
 depend on JSON and only the color palette depends on text formatting.
 
 ## Phase 0 — build and deployment checks
@@ -413,3 +413,42 @@ An optional private `ROTS_PLAYER_EXCEPTIONS` file contains one exact failure
 category, a tab and a lib-relative path per line. Unexpected failures and stale
 entries fail the run. Exceptions never authorize an import. Keep both the
 manifest and snapshot out of version control.
+
+### Phase 3C — offline world compilation
+
+The gameplay loaders and online editors remain active. Use the new libraries
+on an offline input tree and direct writes to a disposable copy.
+
+* `world_codecs` reads the seven authored formats into owning documents.
+  `parse` retains the entire source and byte ranges for each record.
+  `serialize` scans the original fields, replaces changed values and checks
+  the result against the requested document. Keep original bytes and
+  record spans intact. Structural changes such as inserting a record need
+  a separate editor policy. Tilde-terminated text accepts LF or decoded
+  server line endings. The reader rejects comments outside zone commands,
+  short reset rows that can consume the next line and room numbers that
+  would fall outside the server's single read.
+* `storage_fs::WorldFiles` reads indexes relative to the absolute lib root
+  of an `AtomicFileStore`. Construct it with the store and a diagnostic
+  logger. Keep the log private because failures identify relative files
+  and give zero-based byte offsets for malformed input. Pass the selected
+  index explicitly for mini or new worlds. The reader stops at the first
+  dollar-prefixed token. Save an edited document
+  under its original format and index token in a transaction on that store.
+  A stale source or invalid document aborts the batch. Commit before reading
+  the new files. The same exclusive access and recovery rules apply as in 3A.
+* `world_catalog::WorldCompiler::compile(files, diagnostics)` accepts a
+  `WorldDefinitionStore` and a synchronous logger. It reads the indexed
+  scripts, zones and programs, then binds rooms, mobiles, objects and shops.
+  It preserves source order for duplicate lookups, the distinct program
+  search bounds, zone reset diagnostics and post-skin item stats. Missing
+  shop keepers, trading rooms, stock rooms and product objects produce
+  warnings. A failed load returns a storage error without a partial catalog.
+* Keep the returned `WorldCatalog` alive for its borrowed views. Use
+  `PrototypeCatalog` for read-only mobile, object and saved room lookups.
+  Room indices exclude the extension head from dereferenceable storage.
+  Spawn policy, player indexes, live counters and keeper activation belong
+  to the host. A shop's omitted final closing hour remains absent.
+
+See [world input verification](../../tests/fixtures/persistence/README.md)
+for the public and offline comparisons.

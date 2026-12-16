@@ -39,6 +39,7 @@ rots_component(
         mudlle.h
         note_writing.h
         script.h
+        shop_data.h
         spec_pro.h
     TEST_SOURCES
         tests/barter_vendor_tests.cpp

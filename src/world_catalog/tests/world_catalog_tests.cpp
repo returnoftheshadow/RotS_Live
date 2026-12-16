@@ -1,0 +1,206 @@
+#include "rots/world_catalog/world_compiler.h"
+#include <gtest/gtest.h>
+#include <map>
+
+namespace {
+using namespace rots::world_catalog;
+using namespace rots::domain_ids;
+using namespace rots::persistence_dto;
+using namespace rots::storage_ports;
+using namespace rots::diagnostic_log;
+
+class Input final : public WorldDefinitionStore, public DiagnosticLogger {
+public:
+    std::map<Format, WorldDocument> documents; // Indexed files returned by load.
+    mutable std::vector<Format> order; // Requested indexes in pass order.
+    std::vector<Severity> levels; // Severity for each diagnostic in delivery order.
+    std::vector<std::string> messages; // Synchronous diagnostics.
+
+    template <class Definition>
+    void put(Format format, Definition definition)
+    {
+        WorldFileDocument<Definition> file;
+        file.records.push_back({ { }, definition });
+        documents[format] = file;
+    }
+
+    Input()
+    {
+        WorldZoneDef zone;
+        zone.top = 100;
+        zone.commands = { { 'M', 0, { 7, 10 } }, { 'P', 1, { 77, 0, 9 } }, { 'L', 0, { 4, 0, -1 } } };
+        put(Format::Zones, zone);
+        WorldRoomDef room;
+        room.number = RoomVnum { 10 };
+        room.exits.push_back({ 0, "", "", 0, -1, room.number, 4 });
+        put(Format::Rooms, room);
+        WorldMobDef vendor;
+        vendor.number = MobVnum { 7 };
+        vendor.program = 8;
+        vendor.options = "shop";
+        put(Format::Mobiles, vendor);
+        WorldObjDef item;
+        item.number = ObjVnum { 8 };
+        item.cost = 70;
+        item.material = 4;
+        put(Format::Objects, item);
+        WorldScriptDef script;
+        script.commands = { { 50, 1, { 0, 6, 88 }, "" }, { 79, 2, { 0, 402 }, "" } };
+        put(Format::Scripts, script);
+        put(Format::Mudlle, WorldMudlleDef { 8, "Mend $00008 @end \140a b\140" });
+        WorldShopDef shop;
+        shop.keeper = vendor.number;
+        shop.room = 10;
+        shop.stock = 10;
+        shop.products = { 8, -1, -1, -1, -1 };
+        put(Format::Shops, shop);
+    }
+
+    StoreResult<std::vector<DocumentKey>> index(Format format) const override
+    {
+        order.push_back(format);
+        return StoreResult<std::vector<DocumentKey>>::success({ { format, "named" } });
+    }
+    StoreResult<WorldDocument> load(const DocumentKey& key) const override
+    {
+        const auto found = documents.find(key.format);
+        if (found == documents.end()) {
+            return StoreResult<WorldDocument>::failure(StoreError::IoFailure);
+        }
+        return StoreResult<WorldDocument>::success(found->second);
+    }
+    StoreStatus save(TransactionGuard&, const DocumentKey&, const WorldDocument&) override
+    {
+        ADD_FAILURE() << "Compilation must be read-only";
+        return StoreStatus::failure(StoreError::InvalidArgument);
+    }
+    void log(Severity level, std::string_view message) noexcept override
+    {
+        levels.push_back(level);
+        messages.emplace_back(message);
+    }
+};
+
+TEST(WorldCompiler, BindsInBootOrderAndReportsEveryMissingReference)
+{
+    Input input;
+    const auto result = WorldCompiler::compile(input, input);
+    ASSERT_TRUE(result);
+    using Format = WorldFormat;
+    const std::vector<Format> expected = { Format::Scripts, Format::Zones, Format::Mudlle, Format::Rooms, Format::Mobiles, Format::Objects, Format::Shops };
+    EXPECT_EQ(expected, input.order);
+    const auto& tables = result.value()->tables();
+    ASSERT_EQ(1u, tables.rooms.size());
+    EXPECT_EQ(std::vector<RoomRnum> { RoomRnum { 0 } }, tables.rooms.front().destinations);
+    ASSERT_EQ(1u, tables.programs.size());
+    EXPECT_EQ("0010099999\140a b\140", tables.programs.front().source);
+    const PrototypeCatalog& prototypes = *result.value();
+    const auto* vendor = prototypes.find_mobile(MobVnum { 7 });
+    ASSERT_NE(nullptr, vendor);
+    EXPECT_EQ(1, vendor->program);
+    EXPECT_EQ("shop", vendor->options);
+    EXPECT_EQ(nullptr, prototypes.find_mobile(MobVnum { 0 }));
+    EXPECT_EQ(nullptr, prototypes.find_object(ObjVnum { 1 }));
+    EXPECT_EQ(RoomRnum { -1 }, prototypes.resolve_load_room(RoomVnum { 33 }));
+    ASSERT_EQ(1u, tables.shops.size());
+    EXPECT_EQ(0, tables.shops[0].keeper);
+    EXPECT_EQ(RoomRnum { 0 }, tables.shops[0].stock);
+    EXPECT_EQ(0, tables.shops[0].definition.products[0]);
+    ASSERT_EQ(1u, tables.zones.size());
+    const auto& zone = tables.zones.front();
+    EXPECT_EQ(1, zone.disabled);
+    EXPECT_EQ((std::vector<int> { 0, 3, 0 }), zone.bad_arguments);
+    ASSERT_EQ(3u, zone.definition.commands.size());
+    EXPECT_EQ('*', zone.definition.commands[1].opcode);
+    EXPECT_EQ(-1, zone.definition.commands[2].args[2]);
+    const std::vector<std::string> reports = {
+        "ZONE ERROR: zone #-1, command 2 (P): object vnum 0 not found - command disabled",
+        "ZONE ERROR: zone #-1, command 2 (P): room vnum 77 not found",
+        "ZONE ERROR: zone #-1, command 2 (P): object vnum 9 not found",
+        "SCRIPT ERROR: script #-1, line 1 (change exit to): direction 6 is not 0-5",
+        "SCRIPT ERROR: script #-1, line 1 (change exit to): room vnum 88 not found"
+    };
+    EXPECT_EQ(reports, input.messages);
+}
+
+TEST(WorldCompiler, WarnsForMissingShopReferencesAndKeepsNegativeProductMarkers)
+{
+    Input input;
+    input.put(WorldFormat::Scripts, WorldScriptDef { });
+    WorldZoneDef zone;
+    zone.top = 100;
+    input.put(WorldFormat::Zones, zone);
+    WorldShopDef shop;
+    shop.number = 91;
+    shop.keeper = MobVnum { 71 };
+    shop.room = 72;
+    shop.stock = 73;
+    shop.products = { 8, -1, 74, 0, -2 };
+    input.put(WorldFormat::Shops, shop);
+    const auto result = WorldCompiler::compile(input, input);
+    ASSERT_TRUE(result);
+    const std::vector<std::string> expected = {
+        "SHOP ERROR: shop #91: keeper mobile 71 not found",
+        "SHOP ERROR: shop #91: trading room 72 not found",
+        "SHOP ERROR: shop #91: stock room 73 not found",
+        "SHOP ERROR: shop #91: product object 74 not found",
+        "SHOP ERROR: shop #91: product object 0 not found"
+    };
+    EXPECT_EQ(expected, input.messages);
+    EXPECT_EQ(std::vector<Severity>(expected.size(), Severity::Warning), input.levels);
+    const auto& shops = result.value()->tables().shops;
+    ASSERT_EQ(1u, shops.size());
+    EXPECT_EQ(-1, shops.front().keeper);
+    EXPECT_EQ(RoomRnum { -1 }, shops.front().stock);
+    EXPECT_EQ((std::array<int, 5> { 0, -1, -1, -1, -2 }), shops.front().definition.products);
+}
+
+TEST(WorldCompiler, RejectsChainsBeforeDemotionAndKeepsOnlyOwnedOverrides)
+{
+    Input input;
+    auto& objects = std::get<WorldFileDocument<WorldObjDef>>(input.documents[WorldFormat::Objects]).records;
+    for (int number = 9; number <= 11; ++number) {
+        WorldObjDef skin;
+        skin.number = ObjVnum { number };
+        skin.skin_base = number == 9 ? 8 : number - 1;
+        skin.skin_own = 1;
+        skin.cost = 3;
+        objects.push_back({ { }, skin });
+    }
+    const auto result = WorldCompiler::compile(input, input);
+    ASSERT_TRUE(result);
+    input.documents.clear();
+    const auto& items = result.value()->tables().objects;
+    ASSERT_EQ(4u, items.size());
+    EXPECT_EQ(3, items[1].cost);
+    EXPECT_EQ(4, items[1].material);
+    EXPECT_EQ(0, items[2].skin_own);
+    EXPECT_EQ(0, items[3].skin_base);
+}
+
+TEST(WorldCompiler, NeverPublishesAnIncompleteOrMisclassifiedWorld)
+{
+    Input input;
+    input.documents.erase(WorldFormat::Shops);
+    auto result = WorldCompiler::compile(input, input);
+    ASSERT_FALSE(result);
+    EXPECT_EQ(StoreError::IoFailure, *result.error());
+    input.put(WorldFormat::Zones, WorldRoomDef { });
+    result = WorldCompiler::compile(input, input);
+    ASSERT_FALSE(result);
+    EXPECT_EQ(StoreError::CorruptData, *result.error());
+    Input truncated;
+    truncated.put(WorldFormat::Mudlle, WorldMudlleDef { 1, "$7" });
+    EXPECT_FALSE(WorldCompiler::compile(truncated, truncated));
+    std::string labels;
+    for (int count = 0; count <= 1000; ++count) {
+        labels += "@abc";
+    }
+    truncated.put(WorldFormat::Mudlle, WorldMudlleDef { 1, labels });
+    EXPECT_FALSE(WorldCompiler::compile(truncated, truncated));
+    Input outside;
+    outside.put(WorldFormat::Zones, WorldZoneDef { });
+    EXPECT_FALSE(WorldCompiler::compile(outside, outside));
+    EXPECT_EQ((std::vector<std::string> { "Room 10 is outside of any zone." }), outside.messages);
+}
+} // namespace
