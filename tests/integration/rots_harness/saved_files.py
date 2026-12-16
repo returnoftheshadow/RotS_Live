@@ -38,6 +38,28 @@ def stored_account(lib_dir: Path) -> dict:
     return json.loads(record_text)
 
 
+def folder_of_account(lib_dir: Path, email: str) -> Path:
+    """Return the folder of the account registered as email, in lower case.
+
+    Looks under every letter range and asserts exactly one such folder exists.
+    """
+    matches = (lib_dir / "accounts").glob(f"*/{email}")
+    folders = sorted(matches)
+    assert len(folders) == 1, f"expected one folder for {email} under accounts: {folders}"
+    return folders[0]
+
+
+def record_of_account(lib_dir: Path, email: str) -> dict:
+    """Return the account.json of the account registered as email, found as folder_of_account does.
+
+    FileNotFoundError passes through when the folder has no record, and json.JSONDecodeError when
+    it is not JSON.
+    """
+    record_path = folder_of_account(lib_dir, email) / "account.json"
+    record_text = record_path.read_text(encoding="utf-8")
+    return json.loads(record_text)
+
+
 def account_file(lib_dir: Path, character_name: str, kind: str) -> Path:
     """Return the path of the character's <lowercased name>.<kind>.json.
 
