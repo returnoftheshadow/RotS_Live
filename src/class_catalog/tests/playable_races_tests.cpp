@@ -34,7 +34,8 @@ TEST(ClassCatalogPlayableRaces, ListsTheTenRacesInMenuOrder)
 
 TEST(ClassCatalogPlayableRaces, FindsEachRaceByItsLetterAndByItsName)
 {
-    for (const PlayableRace& playable : class_catalog::playable_races()) {
+    const auto& races = class_catalog::playable_races();
+    for (const PlayableRace& playable : races) {
         EXPECT_EQ(class_catalog::find_playable_race(playable.letter), &playable) << playable.name;
         EXPECT_EQ(class_catalog::find_playable_race_named(playable.name), &playable) << playable.name;
     }
@@ -46,6 +47,7 @@ TEST(ClassCatalogPlayableRaces, FindsNothingForAnythingElse)
     for (const char letter : { 'H', 'e', 'a', '?', ' ', '\0' }) {
         EXPECT_EQ(class_catalog::find_playable_race(letter), nullptr) << letter;
     }
+
     for (const char* name : { "", "High Elf", "Troll", "Wood", "Humans" }) {
         EXPECT_EQ(class_catalog::find_playable_race_named(name), nullptr) << name;
     }

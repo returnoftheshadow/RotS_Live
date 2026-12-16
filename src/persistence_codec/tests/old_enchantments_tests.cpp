@@ -1,12 +1,13 @@
-#include "rots/character_repository/old_enchantments.h"
+#include "rots/persistence_codec/old_enchantments.h"
 
 #include <gtest/gtest.h>
 
+#include <optional>
 #include <string>
 #include <vector>
 
 namespace {
-using namespace rots::character_repository;
+using namespace rots::persistence_codec;
 
 // Saved codes from the server's structs.h.
 constexpr std::int32_t WEAPON = 5;
@@ -35,7 +36,9 @@ SavedObjectTraits enchanted_sword(unsigned caster_flags = 0)
 // Looks every number up as one prototype.
 PrototypeLookup always(std::int32_t type, unsigned extra_flags = 0)
 {
-    return [type, extra_flags](std::int32_t) { return PrototypeTraits { type, extra_flags }; };
+    return [type, extra_flags](std::int32_t) -> std::optional<PrototypeTraits> {
+        return PrototypeTraits { type, extra_flags };
+    };
 }
 
 // Expects an offensive bonus of 6 from a caster of that alignment.
@@ -70,9 +73,10 @@ TEST(OldEnchantments, AFlagThePrototypeHasIsNotTheCastersWhenBothAreSet)
 
 TEST(OldEnchantments, AnythingTheSpellWouldNotLeaveIsNotLookedUp)
 {
+    // An object the spell did not leave as it is.
     struct PlainCase {
         std::string name; // Shown when the case fails.
-        SavedObjectTraits object;
+        SavedObjectTraits object; // The object as saved.
     };
     std::vector<PlainCase> cases;
     cases.push_back({ "not magic", enchanted_sword() });
@@ -95,10 +99,11 @@ TEST(OldEnchantments, AnythingTheSpellWouldNotLeaveIsNotLookedUp)
 
     for (const PlainCase& plain_case : cases) {
         int lookups = 0;
-        const auto found = find_old_enchantment(plain_case.object, [&lookups](std::int32_t) {
-            ++lookups;
-            return PrototypeTraits { WEAPON, 0 };
-        });
+        const auto found = find_old_enchantment(plain_case.object,
+            [&lookups](std::int32_t) -> std::optional<PrototypeTraits> {
+                ++lookups;
+                return PrototypeTraits { WEAPON, 0 };
+            });
         EXPECT_FALSE(found) << plain_case.name;
         EXPECT_EQ(lookups, 0) << plain_case.name;
     }

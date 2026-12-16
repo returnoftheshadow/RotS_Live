@@ -371,7 +371,7 @@ StoreResult<std::vector<PlayerFiles::Summary>> PlayerFiles::scan_summaries() con
                 || !identities.insert(record.persistent_id.value()).second) {
                 return Response::failure(StoreError::CONFLICT);
             }
-            result.push_back({ record.persistent_id, record.name, record.level });
+            result.push_back({ record.persistent_id, record.name, record.level, email });
         }
     }
     return Response::success(std::move(result));

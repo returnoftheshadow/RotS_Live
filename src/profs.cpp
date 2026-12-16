@@ -12,6 +12,7 @@
 #include "limits.h"
 #include "profs.h"
 #include "rots/character_creation/ability_rolls.h"
+#include "rots/class_catalog/profession_coefficient.h"
 #include "rots/class_catalog/profession_points.h"
 #include "rots/class_catalog/race_traits.h"
 #include "rots/dice/random_source.h"
@@ -119,8 +120,8 @@ rots::class_catalog::ProfessionPoints::Split get_profession_split(const char_dat
 // Returns how strongly character's profession points and race favour hit points.
 inline int class_HP(const char_data* character)
 {
-    return rots::character_creation::hit_point_coefficient(
-        get_profession_split(*character), GET_RACE(character));
+    const rots::class_catalog::ProfessionPoints::Split points = get_profession_split(*character);
+    return rots::class_catalog::hit_point_coefficient(points, GET_RACE(character));
 }
 
 void draw_line(char* buf, int length)
@@ -143,9 +144,8 @@ void draw_coofs(char* buf, const struct char_data* ch)
                  "\n\r"
                  "    |         |         |         |         |         |\n\r");
 
-    // No clamp on GET_PROF_COOF / 20: safe only because square_root[] tops out at 1303 (65 stars,
-    // 73 bytes with NUL in buf2[80]). A prof_coof outside 0..170 reads square_root[] out of
-    // bounds first and could then overflow buf2.
+    // A coefficient is at most 1303, whatever the points, so a line is at most 65 stars: 73 bytes
+    // with its label and NUL in buf2[80].
     sprintf(buf2, "Mag: ");
     draw_line(buf2, GET_PROF_COOF(1, ch) / 20);
     strcat(buf, buf2);
@@ -418,14 +418,16 @@ public:
 };
 } // end anonymous helper namespace
 
-/* Give pointers to the six abilities */
+// Rolls character's six base abilities, whose sum before the race's modifiers is from min_sum to
+// max_sum, then recalculates its abilities and refills its current ones.
 void roll_abilities(char_data* character, int min_sum, int max_sum)
 {
     char stats[256];
 
     GameRandomSource random;
+    const rots::class_catalog::ProfessionPoints::Split points = get_profession_split(*character);
     const rots::character_creation::BaseAbilities rolled = rots::character_creation::roll_base_abilities(
-        random, get_profession_split(*character), GET_RACE(character), { min_sum, max_sum });
+        random, points, GET_RACE(character), { min_sum, max_sum });
     character->constabilities.str = static_cast<signed char>(rolled.strength);
     character->constabilities.intel = static_cast<signed char>(rolled.intelligence);
     character->constabilities.wil = static_cast<signed char>(rolled.will);

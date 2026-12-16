@@ -20,9 +20,10 @@ AccountRecord make_account(const std::string& email, const std::vector<std::stri
     return account;
 }
 
-Summary make_summary(const std::string& name, std::uint64_t number, int level)
+Summary make_summary(const std::string& name, std::uint64_t number, int level,
+    const std::string& owner_email = "one@example.com")
 {
-    return { PersistentId { number }, name, level };
+    return { PersistentId { number }, name, level, owner_email };
 }
 
 // Returns "owner id level" for name, or "unknown".
@@ -44,7 +45,7 @@ PlayerDirectory make_directory()
     const auto built
         = directory.rebuild({ make_account("one@example.com", { "aragorn", "legolas" }),
                                 make_account("two@example.com", { "gimli" }) },
-            { make_summary("Gimli", 7, 30), make_summary("Aragorn", 5, 20) });
+            { make_summary("Gimli", 7, 30, "two@example.com"), make_summary("Aragorn", 5, 20) });
     EXPECT_TRUE(built);
     return directory;
 }
@@ -61,11 +62,12 @@ TEST(PlayerDirectory, RebuildingListsEveryRosterNameWithWhatIsSavedForIt)
 
 TEST(PlayerDirectory, RecordsThatDisagreeAreRefusedAndLeaveTheDirectoryAlone)
 {
+    // Records that cannot all be true.
     struct BadRecords {
         std::string name; // Shown when the case fails.
-        std::vector<AccountRecord> accounts;
-        std::vector<Summary> characters;
-        StoreError error;
+        std::vector<AccountRecord> accounts; // The accounts given to rebuild.
+        std::vector<Summary> characters; // The saved characters given to rebuild.
+        StoreError error; // What rebuild must report.
     };
     const AccountRecord first = make_account("one@example.com", { "bilbo", "frodo" });
     const std::vector<BadRecords> cases {
@@ -79,6 +81,11 @@ TEST(PlayerDirectory, RecordsThatDisagreeAreRefusedAndLeaveTheDirectoryAlone)
             StoreError::CORRUPT_DATA },
         { "a character without an ID", { first }, { make_summary("bilbo", 0, 1) },
             StoreError::CORRUPT_DATA },
+        { "a character filed under another account than the one that lists it",
+            { first, make_account("two@example.com", { "gimli" }) },
+            { make_summary("bilbo", 5, 1, "two@example.com") }, StoreError::CORRUPT_DATA },
+        { "a character filed under no known account", { first },
+            { make_summary("bilbo", 5, 1, "") }, StoreError::CORRUPT_DATA },
     };
     for (const BadRecords& bad : cases) {
         SCOPED_TRACE(bad.name);

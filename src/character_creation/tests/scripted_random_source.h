@@ -8,6 +8,8 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdlib>
+#include <iostream>
 #include <vector>
 
 // Six ability rolls, in the order they are made.
@@ -22,8 +24,8 @@ public:
     // Expects a unit draw next, and gives it value.
     void add_unit(double value) { script.push_back({ UNIT_DRAW, UNIT_DRAW, 0, value }); }
 
-    // Expects the 24 dice of one set of ability rolls. Each roll's lowest die comes first or last
-    // by turns.
+    // Expects the 24 dice of one set of ability rolls. The lowest die comes last for an even roll
+    // and first for an odd one.
     void add_ability_dice(const AbilityRolls& rolls)
     {
         for (const int roll : rolls) {
@@ -35,6 +37,7 @@ public:
             if (roll % 2 == 0) {
                 dice = { first, second, third, lowest };
             }
+
             for (const int die : dice) {
                 add_int(1, 6, die);
             }
@@ -69,6 +72,10 @@ private:
     // The interval ends that mark a unit draw.
     static constexpr int UNIT_DRAW = -1;
 
+    // Draws after the script's end that stop the program, because the rolls asking for them may
+    // never end.
+    static constexpr int MISSING_DRAW_LIMIT = 200;
+
     // One expected draw.
     struct Draw {
         int from; // The interval's lower end.
@@ -77,19 +84,25 @@ private:
         double value; // What a unit draw returns.
     };
 
-    // Returns the next scripted draw. A missing one returns a die that lets a new character's
-    // rolls end.
+    // Returns the next scripted draw. A missing one alternates 5 and 4, whose ability sum of 84
+    // ends the rolls of a new character and of a reroll.
     Draw take()
     {
         if (next_draw == script.size()) {
             ADD_FAILURE() << "More draws than the script has.";
-            return { 0, 0, 5, 0.0 };
+            ++missing_draws;
+            if (missing_draws > MISSING_DRAW_LIMIT) {
+                std::cerr << "The rolls did not end when the script ran out.\n";
+                std::abort();
+            }
+            return { 0, 0, 4 + missing_draws % 2, 0.0 };
         }
         return script[next_draw++];
     }
 
     std::vector<Draw> script; // Every expected draw, in order.
     std::size_t next_draw = 0; // Index of the draw to make next.
+    int missing_draws = 0; // Draws made after the script ran out.
 };
 
 #endif

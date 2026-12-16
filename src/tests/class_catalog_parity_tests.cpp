@@ -14,6 +14,7 @@
 
 #include <array>
 #include <cstddef>
+#include <limits>
 #include <string>
 
 namespace class_catalog = rots::class_catalog;
@@ -61,6 +62,19 @@ namespace {
 constexpr int SQUARE_ROOT_ENTRIES = 171;
 static_assert(SQUARE_ROOT_ENTRIES == class_catalog::MAX_COEFFICIENT_POINTS + 1);
 
+// What GET_PROF_COOF gives a race without a penalty, by profession points.
+constexpr std::array<int, SQUARE_ROOT_ENTRIES> EXPECTED_COEFFICIENTS = { 0, 100, 141, 173, 200, 223,
+    244, 264, 282, 300, 316, 331, 346, 360, 374, 387, 400, 412, 424, 435, 447, 458, 469, 479, 489,
+    500, 509, 519, 529, 538, 547, 556, 565, 574, 583, 591, 600, 608, 616, 624, 632, 640, 648, 655,
+    663, 670, 678, 685, 692, 700, 707, 714, 721, 728, 734, 741, 748, 754, 761, 768, 774, 781, 787,
+    793, 800, 806, 812, 818, 824, 830, 836, 842, 848, 854, 860, 866, 871, 877, 883, 888, 894, 900,
+    905, 911, 916, 921, 927, 932, 938, 943, 948, 953, 959, 964, 969, 974, 979, 984, 989, 994, 1000,
+    1004, 1009, 1014, 1019, 1024, 1029, 1034, 1039, 1044, 1048, 1053, 1058, 1063, 1067, 1072, 1077,
+    1081, 1086, 1090, 1095, 1100, 1104, 1109, 1113, 1118, 1122, 1126, 1131, 1135, 1140, 1144, 1148,
+    1153, 1157, 1161, 1166, 1170, 1174, 1178, 1183, 1187, 1191, 1195, 1200, 1204, 1208, 1212, 1216,
+    1220, 1224, 1228, 1232, 1236, 1240, 1244, 1248, 1252, 1256, 1260, 1264, 1268, 1272, 1276, 1280,
+    1284, 1288, 1292, 1296, 1300, 1303 };
+
 // What the server gives one race.
 struct ExpectedRace {
     // Strength, intelligence, will, dexterity, constitution and learning modifiers.
@@ -104,7 +118,10 @@ constexpr std::array<ExpectedRace, 21> EXPECTED_RACES = { {
 const ExpectedRace& expected_race(int race)
 {
     const std::size_t race_index = static_cast<std::size_t>(race);
-    return race_index < EXPECTED_RACES.size() ? EXPECTED_RACES[race_index] : UNUSED_RACE;
+    if (race_index >= EXPECTED_RACES.size()) {
+        return UNUSED_RACE;
+    }
+    return EXPECTED_RACES[race_index];
 }
 
 // What the server decides about one race's senses, speech and looks.
@@ -121,7 +138,8 @@ struct ExpectedRaceFacts {
     const char* title;
 };
 
-// Indexed by race number. Races the title table names; later numbers read past its end.
+// Indexed by race number, for the races the title table names; set_title() reads past that table's
+// end for later numbers.
 constexpr std::array<ExpectedRaceFacts, 21> EXPECTED_RACE_FACTS = { {
     { 0, 0, LANG_BASIC, 1, "the God" },
     { 30, 30, LANG_HUMAN, 1, "the Human" },
@@ -151,9 +169,12 @@ constexpr int UNSPOKEN_LANGUAGE = 77;
 
 const ExpectedRaceFacts& expected_race_facts(int race)
 {
-    static constexpr ExpectedRaceFacts UNUSED_RACE_FACTS { 0, 0, LANG_BASIC, 1, "" };
+    static constexpr ExpectedRaceFacts unused_race_facts { 0, 0, LANG_BASIC, 1, "" };
     const std::size_t race_index = static_cast<std::size_t>(race);
-    return race_index < EXPECTED_RACE_FACTS.size() ? EXPECTED_RACE_FACTS[race_index] : UNUSED_RACE_FACTS;
+    if (race_index >= EXPECTED_RACE_FACTS.size()) {
+        return unused_race_facts;
+    }
+    return EXPECTED_RACE_FACTS[race_index];
 }
 
 } // namespace
@@ -183,11 +204,14 @@ TEST(RaceTraitsOnTheServer, EveryRaceAndSexHasItsWeightAndHeight)
         for (const int sex : { SEX_NEUTRAL, SEX_MALE, SEX_FEMALE, SEX_FEMALE + 1 }) {
             GET_RACE(character) = race;
             GET_SEX(character) = sex;
-            const bool is_female = sex == SEX_FEMALE;
-            EXPECT_EQ(get_race_weight(character), is_female ? expected.female_weight : expected.weight)
-                << "race " << race << " sex " << sex;
-            EXPECT_EQ(get_race_height(character), is_female ? expected.female_height : expected.height)
-                << "race " << race << " sex " << sex;
+            int weight = expected.weight;
+            int height = expected.height;
+            if (sex == SEX_FEMALE) {
+                weight = expected.female_weight;
+                height = expected.female_height;
+            }
+            EXPECT_EQ(get_race_weight(character), weight) << "race " << race << " sex " << sex;
+            EXPECT_EQ(get_race_height(character), height) << "race " << race << " sex " << sex;
         }
     }
 }
@@ -261,7 +285,45 @@ TEST(ProfessionCoefficientOnTheServer, EveryRaceProfessionAndPointCountHasItsCoe
     }
 }
 
-// GET_PROF_COOF reads square_root[] directly.
+TEST(ProfessionCoefficientOnTheServer, TheMacroGivesEveryRaceProfessionAndPointCountItsCoefficient)
+{
+    owned_character character;
+    for (int race = 0; race < MAX_RACES; ++race) {
+        GET_RACE(character) = race;
+        EXPECT_EQ(GET_PROF_COOF(PROF_GENERAL, character), 1000) << race;
+        for (int profession = PROF_MAGE; profession <= PROF_WARRIOR; ++profession) {
+            for (int points = 0; points < SQUARE_ROOT_ENTRIES; ++points) {
+                GET_PROF_POINTS(profession, character) = points;
+                int expected = EXPECTED_COEFFICIENTS[points];
+                if (race == RACE_ORC) {
+                    // Two thirds, rounded up.
+                    expected = (expected * 2 + 2) / 3;
+                } else if (race == RACE_URUK && profession == PROF_MAGE) {
+                    expected -= 100;
+                }
+                EXPECT_EQ(GET_PROF_COOF(profession, character), expected)
+                    << "race " << race << " profession " << profession << " points " << points;
+            }
+        }
+    }
+}
+
+TEST(ProfessionCoefficientOnTheServer, TheMacroCountsPointsOutsideTheTableAsItsNearestEnd)
+{
+    owned_character character;
+    GET_RACE(character) = RACE_HUMAN;
+    for (const int points : { 171, 200, std::numeric_limits<int>::max() }) {
+        GET_PROF_POINTS(PROF_WARRIOR, character) = points;
+        EXPECT_EQ(GET_PROF_COOF(PROF_WARRIOR, character), 1303) << points;
+    }
+
+    for (const int points : { -1, std::numeric_limits<int>::min() }) {
+        GET_PROF_POINTS(PROF_WARRIOR, character) = points;
+        EXPECT_EQ(GET_PROF_COOF(PROF_WARRIOR, character), 0) << points;
+    }
+}
+
+// do_squareroot() reads the server's own table.
 TEST(ProfessionCoefficientOnTheServer, TheSquareRootTableEqualsTheCatalog)
 {
     for (int points = 0; points < SQUARE_ROOT_ENTRIES; ++points) {
@@ -271,7 +333,8 @@ TEST(ProfessionCoefficientOnTheServer, TheSquareRootTableEqualsTheCatalog)
 
 TEST(PlayableRacesOnTheServer, CatalogNamesEqualTheServerNames)
 {
-    for (const class_catalog::PlayableRace& playable : class_catalog::playable_races()) {
+    const auto& races = class_catalog::playable_races();
+    for (const class_catalog::PlayableRace& playable : races) {
         EXPECT_EQ(playable.name, pc_races[playable.race]) << playable.letter;
     }
 }

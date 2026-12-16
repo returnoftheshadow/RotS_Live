@@ -22,6 +22,7 @@ using namespace rots::class_catalog;
 using rots::domain_ids::PersistentId;
 using rots::domain_ids::RoomVnum;
 using rots::persistence_dto::CharacterRecord;
+using rots::persistence_dto::InitialCharacterBundle;
 
 constexpr std::int64_t CREATED_AT = 1700010200;
 constexpr std::string_view CREATED_AT_TEXT = "Wed Nov 15 01:03:20 2023";
@@ -52,7 +53,11 @@ void script_creation(ScriptedRandomSource& random, int hit_point_coin, int lucky
     random.add_int(0, 1, hit_point_coin);
     random.add_int(200, 300, 257);
     for (int draw = 0; draw < HIT_POINT_DRAWS; ++draw) {
-        random.add_unit(draw < lucky_draws ? 0.980001 : 0.979999);
+        double value = 0.979999;
+        if (draw < lucky_draws) {
+            value = 0.980001;
+        }
+        random.add_unit(value);
     }
 }
 
@@ -114,7 +119,8 @@ struct ExpectedStart {
     const char* scores; // As describe_scores writes them.
 };
 
-// One class per race; together they reach level 1 in every profession and in none.
+// One class per race, none with equal professions. Together they reach level 1 as a mage, as a
+// mystic and in no profession.
 constexpr std::array<ExpectedStart, 10> EXPECTED_STARTS = { {
     { RACE_HUMAN, "Mage", "the Human", 15640, 192, 1, 122,
         "str 11 int 19 wil 17 dex 14 con 13 lea 15\n"
@@ -312,6 +318,7 @@ TEST(CharacterInitializer, TakesNamesOfThreeToTwelveLetters)
         draft.name = name;
         EXPECT_EQ(name, create(draft).character.name);
     }
+
     for (const char* name : { "", "Bo", "Abcdefghijklm", "Ara gorn", "Aragorn1", " Aragorn",
              "Ara-gorn", "Arag\xf3rn" }) {
         draft.name = name;
@@ -321,10 +328,11 @@ TEST(CharacterInitializer, TakesNamesOfThreeToTwelveLetters)
 
 TEST(CharacterInitializer, TakesExactlyThePlayableRaces)
 {
+    const auto& races = playable_races();
     for (int race = -1; race <= 40; ++race) {
         SCOPED_TRACE(race);
         bool is_playable = false;
-        for (const PlayableRace& playable : playable_races()) {
+        for (const PlayableRace& playable : races) {
             is_playable = is_playable || playable.race == race;
         }
         // No race has equal professions as a Wizard, so the script needs no tie draws.

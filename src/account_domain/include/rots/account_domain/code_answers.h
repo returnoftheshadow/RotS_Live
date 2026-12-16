@@ -5,6 +5,7 @@
 #include "rots/account_domain/mailed_code.h"
 
 #include <cstdint>
+#include <string>
 #include <string_view>
 
 // Judges a typed code against the one an account has pending. Record is any type
@@ -49,11 +50,13 @@ template <class Record, class Matches>
     }
 
     if (!matches(code, in_out_record.verification_code_hash)) {
-        const bool exhausted = charge_verification_attempt(in_out_record, now);
-        return exhausted ? CodeAnswer::EXHAUSTED : CodeAnswer::WRONG;
+        if (charge_verification_attempt(in_out_record, now)) {
+            return CodeAnswer::EXHAUSTED;
+        }
+        return CodeAnswer::WRONG;
     }
 
-    mark_email_verified(in_out_record, verified_by, now);
+    mark_email_verified(in_out_record, std::string(verified_by), now);
     return CodeAnswer::ACCEPTED;
 }
 
@@ -73,8 +76,10 @@ template <class Record, class Matches>
 
     const std::string_view code = trim_code(typed_code);
     if (code.empty() || !matches(code, in_out_record.password_reset_code_hash)) {
-        const bool exhausted = charge_reset_attempt(in_out_record, now);
-        return exhausted ? CodeAnswer::EXHAUSTED : CodeAnswer::WRONG;
+        if (charge_reset_attempt(in_out_record, now)) {
+            return CodeAnswer::EXHAUSTED;
+        }
+        return CodeAnswer::WRONG;
     }
     return CodeAnswer::ACCEPTED;
 }

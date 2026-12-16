@@ -1,22 +1,10 @@
-#include "rots/character_repository/old_enchantments.h"
+#include "rots/persistence_codec/old_enchantments.h"
 
 #include <algorithm>
 
-namespace rots::character_repository {
+namespace rots::persistence_codec {
 
 namespace {
-
-    // Saved codes from the server's structs.h.
-    constexpr std::int32_t ITEM_WEAPON = 5;
-    constexpr bit_flags::BitFlags ITEM_MAGIC = 1U << 6;
-    constexpr bit_flags::BitFlags ITEM_ANTI_GOOD = 1U << 9;
-    constexpr bit_flags::BitFlags ITEM_ANTI_EVIL = 1U << 10;
-    constexpr std::int32_t APPLY_NONE = 0;
-    constexpr std::int32_t APPLY_OB = 18;
-    constexpr std::int32_t ENCHANT_OB = 1;
-    constexpr std::int32_t ENCHANT_ALIGN_NEUTRAL = 0;
-    constexpr std::int32_t ENCHANT_ALIGN_GOOD = 1;
-    constexpr std::int32_t ENCHANT_ALIGN_EVIL = 2;
 
     // Offensive bonus the spell gives.
     constexpr std::int32_t ENCHANT_WEAPON_BONUS = 6;
@@ -80,4 +68,4 @@ std::optional<persistence_dto::ObjectRecord::Enchantment> find_old_enchantment(
     return enchantment;
 }
 
-} // namespace rots::character_repository
+} // namespace rots::persistence_codec

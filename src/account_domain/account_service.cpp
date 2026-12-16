@@ -7,6 +7,7 @@
 
 #include <set>
 #include <string>
+#include <vector>
 
 namespace rots::account_domain {
 using persistence_dto::AccountRecord;
@@ -23,7 +24,10 @@ namespace {
     // Keeps whether the operation succeeded and drops the account.
     AccountStatus status_of(const AccountOutcome& outcome)
     {
-        return outcome ? done() : AccountStatus::failure(*outcome.error());
+        if (!outcome) {
+            return AccountStatus::failure(*outcome.error());
+        }
+        return done();
     }
 
     AccountError storage_failure(StoreError reason)
@@ -40,10 +44,19 @@ namespace {
         return reason == AccountError::NOT_FOUND || reason == AccountError::INVALID_INPUT;
     }
 
+    // Returns the refusal for a wrong code that was counted. answer is WRONG or EXHAUSTED.
+    AccountError counted_refusal(CodeAnswer answer)
+    {
+        if (answer == CodeAnswer::EXHAUSTED) {
+            return AccountError::CODE_EXHAUSTED;
+        }
+        return AccountError::CODE_INVALID;
+    }
+
     // Returns the code test that code_answers.h asks for. hasher must outlive it.
     auto hash_check(PasswordHasher& hasher)
     {
-        return [&hasher](std::string_view code, std::string_view code_hash) {
+        return [&hasher](std::string_view code, std::string_view code_hash) -> bool {
             return hasher.matches(code, code_hash);
         };
     }
@@ -51,8 +64,8 @@ namespace {
 
 // A code to mail and the hash to store for it.
 struct AccountService::NewCode {
-    std::string digits;
-    std::string hash;
+    std::string digits; // The code as mailed.
+    std::string hash; // Its verifier, as stored.
 };
 
 AccountResult<AccountRecord> AccountService::load(std::string_view email) const
@@ -103,8 +116,9 @@ AccountResult<std::string> AccountService::free_account_name(
         return NameResult::failure(storage_failure(*listed.error()));
     }
 
+    const std::vector<AccountRecord>& accounts = *listed.value();
     std::set<std::string_view> taken_names;
-    for (const AccountRecord& account : *listed.value()) {
+    for (const AccountRecord& account : accounts) {
         taken_names.insert(account.account_name);
     }
 
@@ -143,14 +157,15 @@ AccountResult<AccountRecord> AccountService::register_account(
         return existing;
     }
 
+    // Judged before the search for a name, which reads every account.
+    if (check_password(password)) {
+        return AccountOutcome::failure(AccountError::INVALID_INPUT);
+    }
+
     const std::string key = normalize_identity(email);
     const auto account_name = free_account_name(key);
     if (!account_name) {
         return AccountOutcome::failure(*account_name.error());
-    }
-
-    if (check_password(password)) {
-        return AccountOutcome::failure(AccountError::INVALID_INPUT);
     }
 
     const auto secret = services.hasher.hash(password);
@@ -168,8 +183,10 @@ AccountResult<AccountRecord> AccountService::authenticate(
 {
     const auto account = load(email);
     if (!account) {
-        const bool unknown = *account.error() == AccountError::NOT_FOUND;
-        return unknown ? AccountOutcome::failure(AccountError::REFUSED) : account;
+        if (*account.error() == AccountError::NOT_FOUND) {
+            return AccountOutcome::failure(AccountError::REFUSED);
+        }
+        return account;
     }
 
     if (account.value()->blocked
@@ -188,7 +205,10 @@ AccountStatus AccountService::record_login_failure(
 {
     const auto loaded = load(email);
     if (!loaded) {
-        return no_such_account(*loaded.error()) ? done() : status_of(loaded);
+        if (no_such_account(*loaded.error())) {
+            return done();
+        }
+        return status_of(loaded);
     }
 
     AccountRecord account = *loaded.value();
@@ -241,6 +261,22 @@ AccountResult<AccountRecord> AccountService::start_verification(
     return saved;
 }
 
+AccountResult<std::int64_t> AccountService::verification_resend_wait(
+    std::string_view email, std::int64_t now) const
+{
+    using WaitResult = AccountResult<std::int64_t>;
+    const auto loaded = load(email);
+    if (!loaded) {
+        return WaitResult::failure(*loaded.error());
+    }
+
+    if (loaded.value()->email_verified) {
+        return WaitResult::success(0);
+    }
+    return WaitResult::success(
+        seconds_until_resend(loaded.value()->verification_code_sent_at, now));
+}
+
 AccountResult<AccountRecord> AccountService::confirm_verification(std::string_view email,
     std::string_view typed_code, std::string_view verified_by, std::int64_t now)
 {
@@ -274,9 +310,8 @@ AccountResult<AccountRecord> AccountService::confirm_verification(std::string_vi
         return saved;
     }
 
-    const bool exhausted = answer == CodeAnswer::EXHAUSTED;
-    return AccountOutcome::failure(
-        exhausted ? AccountError::CODE_EXHAUSTED : AccountError::CODE_INVALID);
+    const AccountError refusal = counted_refusal(answer);
+    return AccountOutcome::failure(refusal);
 }
 
 AccountResult<std::int64_t> AccountService::start_password_reset(
@@ -289,8 +324,10 @@ AccountResult<std::int64_t> AccountService::start_password_reset(
 
     const auto loaded = load(email);
     if (!loaded) {
-        return no_such_account(*loaded.error()) ? answered
-                                                : DeadlineResult::failure(*loaded.error());
+        if (no_such_account(*loaded.error())) {
+            return answered;
+        }
+        return DeadlineResult::failure(*loaded.error());
     }
 
     AccountRecord account = *loaded.value();
@@ -321,30 +358,32 @@ AccountResult<AccountRecord> AccountService::accept_reset_code(
 {
     const auto loaded = load(email);
     if (!loaded) {
-        const bool hidden = no_such_account(*loaded.error());
-        return hidden ? AccountOutcome::failure(AccountError::CODE_INVALID) : loaded;
+        if (no_such_account(*loaded.error())) {
+            return AccountOutcome::failure(AccountError::CODE_INVALID);
+        }
+        return loaded;
     }
 
     AccountRecord account = *loaded.value();
     const auto matches = hash_check(services.hasher);
     const CodeAnswer answer = answer_reset_code(account, typed_code, now, matches);
-    if (answer == CodeAnswer::ACCEPTED) {
-        return loaded;
+    if (answer == CodeAnswer::NOT_PENDING) {
+        return AccountOutcome::failure(AccountError::CODE_INVALID);
     }
 
     if (answer == CodeAnswer::EXPIRED) {
         return AccountOutcome::failure(AccountError::CODE_EXPIRED);
     }
 
-    if (answer == CodeAnswer::WRONG || answer == CodeAnswer::EXHAUSTED) {
-        // The wrong code is the answer whether or not it could be counted.
-        const auto saved = save(account);
-        static_cast<void>(saved);
+    // A right code is written too, unchanged. Otherwise a store that cannot be written would tell
+    // right guesses from wrong ones without counting any.
+    const auto saved = save(account);
+    if (!saved || answer == CodeAnswer::ACCEPTED) {
+        return saved;
     }
 
-    const bool exhausted = answer == CodeAnswer::EXHAUSTED;
-    return AccountOutcome::failure(
-        exhausted ? AccountError::CODE_EXHAUSTED : AccountError::CODE_INVALID);
+    const AccountError refusal = counted_refusal(answer);
+    return AccountOutcome::failure(refusal);
 }
 
 AccountStatus AccountService::check_reset_code(
@@ -387,7 +426,7 @@ AccountResult<AccountRecord> AccountService::verify_email(
     }
 
     AccountRecord account = *loaded.value();
-    mark_email_verified(account, verified_by, now);
+    mark_email_verified(account, std::string(verified_by), now);
     return save(account);
 }
 
@@ -414,7 +453,7 @@ AccountResult<AccountRecord> AccountService::block_account(
     }
 
     AccountRecord account = *loaded.value();
-    mark_blocked(account, blocked_by, reason, now);
+    mark_blocked(account, std::string(blocked_by), std::string(reason), now);
     return save(account);
 }
 
@@ -450,7 +489,7 @@ AccountResult<AccountRecord> AccountService::reset_password(std::string_view ema
     }
 
     AccountRecord account = *loaded.value();
-    replace_password(account, secret->hash, secret->salt, reset_by, now);
+    replace_password(account, secret->hash, secret->salt, std::string(reset_by), now);
     return save(account);
 }
 

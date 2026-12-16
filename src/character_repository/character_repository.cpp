@@ -1,7 +1,8 @@
 #include "rots/character_repository/character_repository.h"
 
-#include "rots/character_repository/old_enchantments.h"
+#include "rots/bit_flags/bit_flags.h"
 #include "rots/persistence_codec/identity.h"
+#include "rots/persistence_codec/old_enchantments.h"
 
 #include <algorithm>
 #include <utility>
@@ -9,6 +10,9 @@
 namespace rots::character_repository {
 using diagnostic_log::Severity;
 using persistence_codec::normalize;
+using persistence_codec::PrototypeLookup;
+using persistence_codec::PrototypeTraits;
+using persistence_codec::SavedObjectTraits;
 using persistence_dto::AccountRecord;
 using persistence_dto::BankVaultRecord;
 using persistence_dto::CharacterRecord;
@@ -16,6 +20,9 @@ using persistence_dto::ExploitEntry;
 using persistence_dto::ExploitHistory;
 using persistence_dto::InventoryBundleRecord;
 using persistence_dto::ObjectRecord;
+using roster_order::RosterFilter;
+using roster_order::RosterRow;
+using roster_order::RosterSort;
 using storage_ports::CharacterKey;
 using storage_ports::CharacterStore;
 using storage_ports::StoreError;
@@ -91,10 +98,11 @@ namespace {
             std::remove(characters.begin(), characters.end(), character_name), characters.end());
         auto& links = in_out_account.character_links;
         links.erase(std::remove_if(links.begin(), links.end(),
-                        [&character_name](const AccountRecord::Link& link) {
+                        [&character_name](const AccountRecord::Link& link) -> bool {
                             return link.character_name == character_name;
                         }),
             links.end());
+
         if (last_played(in_out_account, character_name)) {
             in_out_account.last_played_character.clear();
         }
@@ -115,27 +123,35 @@ namespace {
                     = { object.affects[slot].location, object.affects[slot].modifier };
             }
 
-            const auto enchantment = find_old_enchantment(traits, find_prototype);
+            const auto enchantment
+                = persistence_codec::find_old_enchantment(traits, find_prototype);
             if (enchantment) {
                 object.enchants.push_back(*enchantment);
             }
         }
     }
 
-    // Brings the belongings of a character and its followers to the current schema. Returns
-    // whether they were older.
-    bool upgrade(
-        InventoryBundleRecord& in_out_inventory, const world_catalog::PrototypeCatalog& prototypes)
+    // Names the old enchantments on the belongings of a character and its followers. Returns
+    // whether that brought older belongings to the current schema. They keep the old one when an
+    // object that looks enchanted has no prototype, so that a later load can still name its
+    // enchantment.
+    bool upgrade(InventoryBundleRecord& in_out_inventory,
+        const world_catalog::PrototypeCatalog& prototypes,
+        diagnostic_log::DiagnosticLogger& diagnostics)
     {
         if (in_out_inventory.schema_version != UNRECORDED_ENCHANTMENTS_SCHEMA) {
             return false;
         }
 
+        bool prototype_missing = false;
+        // Asked only about objects that look enchanted.
         const PrototypeLookup find_prototype
-            = [&prototypes](std::int32_t item_number) -> std::optional<PrototypeTraits> {
+            = [&prototypes, &prototype_missing](
+                  std::int32_t item_number) -> std::optional<PrototypeTraits> {
             const auto* const prototype
                 = prototypes.find_object(domain_ids::ObjVnum { item_number });
             if (prototype == nullptr) {
+                prototype_missing = true;
                 return std::nullopt;
             }
             return PrototypeTraits { prototype->type,
@@ -145,11 +161,17 @@ namespace {
         for (InventoryBundleRecord::Follower& follower : in_out_inventory.followers) {
             record_old_enchantments(follower.objects, find_prototype);
         }
+
+        if (prototype_missing) {
+            diagnostics.log(Severity::WARNING,
+                "old inventory not upgraded, an object that looks enchanted has no prototype");
+            return false;
+        }
         in_out_inventory.schema_version = RECORDED_ENCHANTMENTS_SCHEMA;
         return true;
     }
 
-    // Returns what ordering needs of the character saved for a roster name.
+    // Returns the roster row of a saved character, without its name.
     RosterRow make_row(const CharacterRecord& character)
     {
         RosterRow row;
@@ -161,7 +183,12 @@ namespace {
             = std::min(character.professions.size(), row.points.size() - 1);
         for (std::size_t index = 0; index < professions; ++index) {
             const CharacterRecord::Profession& profession = character.professions[index];
-            row.points[index + 1] = profession.coeff != 0 ? profession.coeff : profession.points;
+            // A save may hold the points in either field. The server takes coeff first.
+            std::int32_t points = profession.points;
+            if (profession.coeff != 0) {
+                points = profession.coeff;
+            }
+            row.points[index + 1] = points;
         }
         return row;
     }
@@ -207,16 +234,21 @@ StoreResult<std::vector<RosterEntry>> CharacterRepository::roster(
         return Roster::failure(*account.error());
     }
 
+    const std::vector<std::string>& names = account.value()->characters;
     std::vector<RosterRow> rows;
-    for (const std::string& name : account.value()->characters) {
+    for (const std::string& name : names) {
         const auto character = stores.characters.load_character({ owner_email, name });
-        RosterRow& row
-            = rows.emplace_back(character ? make_row(*character.value()) : RosterRow { });
+        RosterRow row;
+        if (character) {
+            row = make_row(*character.value());
+        }
         row.name = name;
+        rows.push_back(row);
     }
 
+    const std::vector<std::size_t> order = roster_order::order_roster(rows, sort, filter);
     std::vector<RosterEntry> entries;
-    for (const std::size_t position : order_roster(rows, sort, filter)) {
+    for (const std::size_t position : order) {
         const RosterRow& row = rows[position];
         entries.push_back({ std::string(row.name), row.level, row.race, row.readable });
     }
@@ -244,13 +276,13 @@ StoreResult<PlayerAggregate> CharacterRepository::load_for_login(CharacterKey ke
     PlayerAggregate player { *account.value(), *character.value(), std::nullopt, false };
     if (inventory) {
         player.inventory = *inventory.value();
-        player.inventory_upgraded = upgrade(*player.inventory, prototypes);
+        player.inventory_upgraded = upgrade(*player.inventory, prototypes, diagnostics);
     }
     return Login::success(std::move(player));
 }
 
 StoreStatus CharacterRepository::create_character(std::string_view owner_email,
-    const character_creation::InitialCharacterBundle& bundle, std::int64_t now)
+    const persistence_dto::InitialCharacterBundle& bundle, std::int64_t now)
 {
     if (!index_ready) {
         return StoreStatus::failure(StoreError::RECOVERY_REQUIRED);
@@ -279,14 +311,18 @@ StoreStatus CharacterRepository::create_character(std::string_view owner_email,
     add_to_roster(account, normalize(character.name));
     account.updated_at = now;
 
-    const auto stage = [&](TransactionGuard& batch) {
+    const auto stage = [&](TransactionGuard& batch) -> StoreStatus {
         StoreStatus staged = stage_character(batch, owner_email, character, &bundle.inventory);
         if (staged) {
             staged = stage_first_events(batch, { owner_email, character.name }, bundle.exploits);
         }
-        return staged ? stores.accounts.save(batch, account) : staged;
+
+        if (!staged) {
+            return staged;
+        }
+        return stores.accounts.save(batch, account);
     };
-    return commit(stage, [&] {
+    return commit(stage, [&]() -> void {
         directory.add(
             { character.name, std::string(owner_email), character.persistent_id, character.level });
     });
@@ -300,11 +336,11 @@ StoreStatus CharacterRepository::save(
         return allowed;
     }
 
-    const auto stage = [&](TransactionGuard& batch) {
+    const auto stage = [&](TransactionGuard& batch) -> StoreStatus {
         return stage_character(batch, key.owner_email, character, inventory);
     };
-    return commit(
-        stage, [&] { directory.update(key.name, character.persistent_id, character.level); });
+    return commit(stage,
+        [&]() -> void { directory.update(key.name, character.persistent_id, character.level); });
 }
 
 StoreStatus CharacterRepository::append_exploits(
@@ -315,9 +351,10 @@ StoreStatus CharacterRepository::append_exploits(
         return listed;
     }
 
-    const auto stage
-        = [&](TransactionGuard& batch) { return stores.exploits.append(batch, key, events); };
-    return commit(stage, [] { });
+    const auto stage = [&](TransactionGuard& batch) -> StoreStatus {
+        return stores.exploits.append(batch, key, events);
+    };
+    return commit(stage, []() -> void { });
 }
 
 StoreStatus CharacterRepository::commit_bank_transaction(CharacterKey key, VaultStore::Side side,
@@ -335,12 +372,15 @@ StoreStatus CharacterRepository::commit_bank_transaction(CharacterKey key, Vault
     }
 
     const std::string& account_name = account.value()->account_name;
-    const auto stage = [&](TransactionGuard& batch) {
+    const auto stage = [&](TransactionGuard& batch) -> StoreStatus {
         const StoreStatus staged = stores.vaults.save_vault(batch, account_name, side, vault);
-        return staged ? stage_character(batch, key.owner_email, character, inventory) : staged;
+        if (!staged) {
+            return staged;
+        }
+        return stage_character(batch, key.owner_email, character, inventory);
     };
-    return commit(
-        stage, [&] { directory.update(key.name, character.persistent_id, character.level); });
+    return commit(stage,
+        [&]() -> void { directory.update(key.name, character.persistent_id, character.level); });
 }
 
 StoreStatus CharacterRepository::record_last_played(CharacterKey key)
@@ -362,9 +402,10 @@ StoreStatus CharacterRepository::record_last_played(CharacterKey key)
 
     AccountRecord account = *loaded.value();
     account.last_played_character = character_name;
-    const auto stage
-        = [&](TransactionGuard& batch) { return stores.accounts.save(batch, account); };
-    return commit(stage, [] { });
+    const auto stage = [&](TransactionGuard& batch) -> StoreStatus {
+        return stores.accounts.save(batch, account);
+    };
+    return commit(stage, []() -> void { });
 }
 
 StoreStatus CharacterRepository::rename_character(
@@ -409,7 +450,7 @@ StoreStatus CharacterRepository::rename_character(
     CharacterRecord character = *saved.value();
     character.name = new_name;
 
-    const auto stage = [&](TransactionGuard& batch) {
+    const auto stage = [&](TransactionGuard& batch) -> StoreStatus {
         StoreStatus staged = stage_character(batch, key.owner_email, character, inventory.value());
         if (staged && history) {
             staged = stage_first_events(batch, { key.owner_email, new_name }, *history.value());
@@ -418,9 +459,13 @@ StoreStatus CharacterRepository::rename_character(
         if (staged) {
             staged = stores.characters.delete_character(batch, key, CharacterStore::Removal::ERASE);
         }
-        return staged ? stores.accounts.save(batch, account) : staged;
+
+        if (!staged) {
+            return staged;
+        }
+        return stores.accounts.save(batch, account);
     };
-    return commit(stage, [&] { directory.rename(key.name, new_name); });
+    return commit(stage, [&]() -> void { directory.rename(key.name, new_name); });
 }
 
 StoreStatus CharacterRepository::delete_character(
@@ -441,12 +486,16 @@ StoreStatus CharacterRepository::delete_character(
     account.updated_at = now;
 
     const bool only_listed = nothing_saved(key);
-    const auto stage = [&](TransactionGuard& batch) {
-        const StoreStatus staged
-            = only_listed ? done() : stores.characters.delete_character(batch, key, removal);
-        return staged ? stores.accounts.save(batch, account) : staged;
+    const auto stage = [&](TransactionGuard& batch) -> StoreStatus {
+        if (!only_listed) {
+            const StoreStatus staged = stores.characters.delete_character(batch, key, removal);
+            if (!staged) {
+                return staged;
+            }
+        }
+        return stores.accounts.save(batch, account);
     };
-    return commit(stage, [&] { directory.remove(key.name); });
+    return commit(stage, [&]() -> void { directory.remove(key.name); });
 }
 
 StoreStatus CharacterRepository::commit(

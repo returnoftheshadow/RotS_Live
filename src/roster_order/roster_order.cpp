@@ -1,4 +1,4 @@
-#include "rots/character_repository/roster_order.h"
+#include "rots/roster_order/roster_order.h"
 
 #include "rots/class_catalog/profession_coefficient.h"
 #include "rots/class_catalog/profession_points.h"
@@ -7,7 +7,7 @@
 
 #include <algorithm>
 
-namespace rots::character_repository {
+namespace rots::roster_order {
 
 static_assert(
     std::tuple_size_v<decltype(RosterRow::points)> == class_catalog::PROFESSION_WARRIOR + 1);
@@ -44,7 +44,7 @@ namespace {
             return false;
         }
 
-        const auto strength = [&row](int profession) {
+        const auto strength = [&row](int profession) -> int {
             return class_catalog::profession_coefficient(
                 row.points[profession], profession, row.race);
         };
@@ -98,7 +98,7 @@ std::vector<std::size_t> order_roster(
 
     if (sort != RosterSort::ACCOUNT) {
         std::stable_sort(
-            order.begin(), order.end(), [&rows, sort](std::size_t left, std::size_t right) {
+            order.begin(), order.end(), [&rows, sort](std::size_t left, std::size_t right) -> bool {
                 return comes_before(rows[left], rows[right], sort);
             });
     }
@@ -144,11 +144,11 @@ const char* roster_sort_name(RosterSort sort)
 std::optional<RosterSort> find_roster_sort(std::string_view name)
 {
     const auto found = std::find_if(ROSTER_SORTS.begin(), ROSTER_SORTS.end(),
-        [name](RosterSort sort) { return name == roster_sort_name(sort); });
+        [name](RosterSort sort) -> bool { return name == roster_sort_name(sort); });
     if (found == ROSTER_SORTS.end()) {
         return std::nullopt;
     }
     return *found;
 }
 
-} // namespace rots::character_repository
+} // namespace rots::roster_order

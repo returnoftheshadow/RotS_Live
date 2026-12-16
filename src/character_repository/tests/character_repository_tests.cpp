@@ -12,8 +12,8 @@
 namespace {
 using namespace rots::character_repository;
 using namespace rots::persistence_dto;
+using namespace rots::roster_order;
 using namespace rots::storage_ports;
-using rots::character_creation::InitialCharacterBundle;
 using rots::character_repository::testing_support::MemoryStores;
 using rots::character_repository::testing_support::Records;
 using rots::character_repository::testing_support::to_text;
@@ -32,27 +32,43 @@ constexpr CharacterKey GIMLI { "two@example.com", "Gimli" };
 constexpr CharacterKey SAM { "one@example.com", "Sam" };
 constexpr std::int64_t NOW = 5000;
 
-// Number of the one object whose prototype is a weapon.
+// Number of the weapon whose prototype is always loaded.
 constexpr std::int32_t SWORD = 1001;
+// Number of a weapon whose prototype is missing until add_later_sword is called.
+constexpr std::int32_t LATER_SWORD = 1002;
 
-// Knows one weapon.
-class OneSword final : public rots::world_catalog::PrototypeCatalog {
+// Knows one weapon, and a second once it is added.
+class FewSwords final : public rots::world_catalog::PrototypeCatalog {
 public:
-    OneSword()
+    FewSwords()
     {
         sword.number = ObjVnum { SWORD };
         sword.type = 5; // ITEM_WEAPON
     }
 
+    void add_later_sword()
+    {
+        later_sword = sword;
+        later_sword->number = ObjVnum { LATER_SWORD };
+    }
+
     const WorldObjDef* find_object(ObjVnum number) const override
     {
-        return number == sword.number ? &sword : nullptr;
+        if (later_sword && number == later_sword->number) {
+            return &*later_sword;
+        }
+
+        if (number == sword.number) {
+            return &sword;
+        }
+        return nullptr;
     }
     const WorldMobDef* find_mobile(MobVnum) const override { return nullptr; }
     RoomRnum resolve_load_room(RoomVnum) const override { return RoomRnum { -1 }; }
 
 private:
-    WorldObjDef sword; // The only prototype.
+    WorldObjDef sword; // The prototype numbered SWORD.
+    std::optional<WorldObjDef> later_sword; // The prototype numbered LATER_SWORD, once added.
 };
 
 // Keeps every message, one a line.
@@ -107,10 +123,10 @@ ObjectRecord make_enchanted_sword()
     return sword;
 }
 
-void add_to_roster(AccountRecord& out_account, const std::string& name)
+void add_to_roster(AccountRecord& in_out_account, const std::string& name)
 {
-    out_account.characters.push_back(name);
-    AccountRecord::Link& link = out_account.character_links.emplace_back();
+    in_out_account.characters.push_back(name);
+    AccountRecord::Link& link = in_out_account.character_links.emplace_back();
     link.character_name = name;
     link.character_path = name + ".character.json";
     link.object_path = name + ".objects.json";
@@ -130,7 +146,7 @@ std::optional<StoreError> error_of(const StoreResult<Value>& result)
 // One change a test can make to the fixture's records.
 struct Change {
     std::string name; // Shown when the test fails.
-    std::function<StoreStatus(CharacterRepository&)> run;
+    std::function<StoreStatus(CharacterRepository&)> run; // Makes the change.
 };
 
 // Returns one of every change, each of which succeeds on the fixture's records.
@@ -138,20 +154,20 @@ std::vector<Change> all_changes()
 {
     return {
         { "create_character",
-            [](CharacterRepository& repository) {
+            [](CharacterRepository& repository) -> StoreStatus {
                 return repository.create_character(SECOND_EMAIL, make_bundle("Boromir", 9), NOW);
             } },
         { "save",
-            [](CharacterRepository& repository) {
+            [](CharacterRepository& repository) -> StoreStatus {
                 const InventoryBundleRecord inventory = make_inventory(77);
                 return repository.save(ARAGORN, make_character("Aragorn", 1, 11), &inventory);
             } },
         { "append_exploits",
-            [](CharacterRepository& repository) {
+            [](CharacterRepository& repository) -> StoreStatus {
                 return repository.append_exploits(ARAGORN, make_history({ "newest" }).entries);
             } },
         { "commit_bank_transaction",
-            [](CharacterRepository& repository) {
+            [](CharacterRepository& repository) -> StoreStatus {
                 const InventoryBundleRecord inventory = make_inventory(77);
                 BankVaultRecord vault;
                 vault.coins = 23;
@@ -159,15 +175,15 @@ std::vector<Change> all_changes()
                     make_character("Aragorn", 1, 11), &inventory);
             } },
         { "record_last_played",
-            [](CharacterRepository& repository) {
+            [](CharacterRepository& repository) -> StoreStatus {
                 return repository.record_last_played(LEGOLAS);
             } },
         { "rename_character",
-            [](CharacterRepository& repository) {
+            [](CharacterRepository& repository) -> StoreStatus {
                 return repository.rename_character(ARAGORN, "Strider", NOW);
             } },
         { "delete_character",
-            [](CharacterRepository& repository) {
+            [](CharacterRepository& repository) -> StoreStatus {
                 return repository.delete_character(ARAGORN, CharacterStore::Removal::ARCHIVE, NOW);
             } },
     };
@@ -219,13 +235,14 @@ struct World {
     }
 
     MemoryStores stores; // The records.
-    OneSword prototypes; // The world.
+    FewSwords prototypes; // The world.
     MessageLog messages; // What the repository logged.
     // Under test.
     CharacterRepository repository { { stores, stores, stores, stores, stores }, prototypes,
         messages };
 };
 
+// Runs a repository over World's records.
 class CharacterRepositoryTest : public testing::Test {
 protected:
     Records& records() { return world.stores.records; }
@@ -239,14 +256,15 @@ protected:
     }
 
     World world; // The fixture's records with the repository over them.
-    CharacterRepository& repository = world.repository;
+    CharacterRepository& repository = world.repository; // Under test.
     std::string records_before = to_text(world.stores.records); // As the test began.
     std::string index_before = world.index_text(); // As the test began.
 };
 
 TEST_F(CharacterRepositoryTest, NothingIsChangedOrReadBeforeTheFirstIndex)
 {
-    for (const Change& change : all_changes()) {
+    const std::vector<Change> changes = all_changes();
+    for (const Change& change : changes) {
         SCOPED_TRACE(change.name);
         CharacterRepository unindexed(
             { world.stores, world.stores, world.stores, world.stores, world.stores },
@@ -285,6 +303,17 @@ TEST_F(CharacterRepositoryTest, AFailedRebuildReportsWhyAndKeepsTheOldIndexInUse
     EXPECT_TRUE(repository.append_exploits(ARAGORN, make_history({ "newest" }).entries));
 }
 
+TEST_F(CharacterRepositoryTest, ACharacterFiledUnderAnotherAccountThanItsOwnersStopsTheIndex)
+{
+    auto& characters = records().characters;
+    characters[SECOND_EMAIL + "/legolas"] = characters[FIRST_EMAIL + "/legolas"];
+    characters.erase(FIRST_EMAIL + "/legolas");
+    EXPECT_EQ(error_of(repository.rebuild_index()), StoreError::CORRUPT_DATA);
+    EXPECT_EQ(world.messages.text,
+        "character index not rebuilt, rosters and characters disagree\n");
+    EXPECT_EQ(world.index_text(), index_before);
+}
+
 TEST_F(CharacterRepositoryTest, ALoginLoadsTheAccountTheCharacterAndItsBelongings)
 {
     const auto player = repository.load_for_login({ FIRST_EMAIL, "ARAGORN" });
@@ -305,8 +334,9 @@ TEST_F(CharacterRepositoryTest, ALoginLoadsTheAccountTheCharacterAndItsBelonging
 
 TEST_F(CharacterRepositoryTest, ALoginIsRefusedWhateverPartIsMissingOrUnreadable)
 {
-    const auto login_error
-        = [this](CharacterKey key) { return error_of(repository.load_for_login(key)); };
+    const auto login_error = [this](CharacterKey key) -> std::optional<StoreError> {
+        return error_of(repository.load_for_login(key));
+    };
     EXPECT_EQ(login_error({ SECOND_EMAIL, "aragorn" }), StoreError::NOT_FOUND);
     EXPECT_EQ(login_error({ FIRST_EMAIL, "gimli" }), StoreError::NOT_FOUND);
     EXPECT_EQ(login_error({ "nobody@example.com", "aragorn" }), StoreError::NOT_FOUND);
@@ -353,6 +383,64 @@ TEST_F(CharacterRepositoryTest, ALoginNamesOldEnchantmentsOnceAndStoresNothing)
     ASSERT_TRUE(again);
     EXPECT_FALSE(again.value()->inventory_upgraded);
     EXPECT_EQ(again.value()->inventory->objects[0].enchants.size(), 1u);
+}
+
+TEST_F(CharacterRepositoryTest, AnOldSaveKeepsItsSchemaWhileAnEnchantedObjectHasNoPrototype)
+{
+    InventoryBundleRecord& stored = records().inventories[FIRST_EMAIL + "/aragorn"];
+    stored.schema_version = 1;
+    ObjectRecord unknown_sword = make_enchanted_sword();
+    unknown_sword.prototype = ObjVnum { LATER_SWORD };
+    stored.objects = { unknown_sword, make_enchanted_sword() };
+    stored.followers.emplace_back().objects = { make_enchanted_sword() };
+
+    const auto partly_named = repository.load_for_login(ARAGORN);
+    ASSERT_TRUE(partly_named);
+    EXPECT_FALSE(partly_named.value()->inventory_upgraded);
+    const InventoryBundleRecord inventory = *partly_named.value()->inventory;
+    EXPECT_EQ(inventory.schema_version, 1u);
+    EXPECT_TRUE(inventory.objects[0].enchants.empty());
+    EXPECT_EQ(inventory.objects[1].enchants.size(), 1u);
+    EXPECT_EQ(inventory.followers[0].objects[0].enchants.size(), 1u);
+    EXPECT_EQ(world.messages.text,
+        "old inventory not upgraded, an object that looks enchanted has no prototype\n");
+
+    // Saving that loses nothing: with the whole world loaded, the last one is named too.
+    const CharacterRecord character = partly_named.value()->character;
+    ASSERT_TRUE(repository.save(ARAGORN, character, &inventory));
+    world.prototypes.add_later_sword();
+    const auto upgraded = repository.load_for_login(ARAGORN);
+    ASSERT_TRUE(upgraded);
+    EXPECT_TRUE(upgraded.value()->inventory_upgraded);
+    EXPECT_EQ(upgraded.value()->inventory->schema_version, 2u);
+    ASSERT_EQ(upgraded.value()->inventory->objects[0].enchants.size(), 1u);
+    EXPECT_EQ(upgraded.value()->inventory->objects[0].enchants[0].alignment, 1);
+    EXPECT_EQ(upgraded.value()->inventory->objects[1].enchants.size(), 1u) << "named only once";
+    EXPECT_EQ(upgraded.value()->inventory->followers[0].objects[0].enchants.size(), 1u);
+}
+
+TEST_F(CharacterRepositoryTest, AnOldSaveWithAPlainObjectOfNoPrototypeIsUpgraded)
+{
+    InventoryBundleRecord& stored = records().inventories[FIRST_EMAIL + "/aragorn"];
+    stored.schema_version = 1;
+    stored.objects.emplace_back().prototype = ObjVnum { LATER_SWORD };
+    const auto player = repository.load_for_login(ARAGORN);
+    ASSERT_TRUE(player);
+    EXPECT_TRUE(player.value()->inventory_upgraded);
+    EXPECT_EQ(world.messages.text, "");
+}
+
+TEST_F(CharacterRepositoryTest, AFollowersObjectWithoutAPrototypeAlsoKeepsTheOldSchema)
+{
+    InventoryBundleRecord& stored = records().inventories[FIRST_EMAIL + "/aragorn"];
+    stored.schema_version = 1;
+    ObjectRecord unknown_sword = make_enchanted_sword();
+    unknown_sword.prototype = ObjVnum { LATER_SWORD };
+    stored.followers.emplace_back().objects = { unknown_sword };
+    const auto player = repository.load_for_login(ARAGORN);
+    ASSERT_TRUE(player);
+    EXPECT_FALSE(player.value()->inventory_upgraded);
+    EXPECT_EQ(player.value()->inventory->schema_version, 1u);
 }
 
 TEST_F(CharacterRepositoryTest, AnOldSaveWithoutEnchantmentsIsUpgradedAndACurrentOneNeverIs)
@@ -440,9 +528,10 @@ TEST_F(CharacterRepositoryTest, ANewCharacterMayHaveNoHistory)
 TEST_F(CharacterRepositoryTest, ANameOrIdAnyAccountUsesCannotBeCreatedAgain)
 {
     const auto create
-        = [this](const std::string& email, const std::string& name, std::uint64_t number) {
-              return repository.create_character(email, make_bundle(name, number), NOW);
-          };
+        = [this](const std::string& email, const std::string& name,
+              std::uint64_t number) -> StoreStatus {
+        return repository.create_character(email, make_bundle(name, number), NOW);
+    };
     expect_refused(create(SECOND_EMAIL, "ARAGORN", 9), StoreError::ALREADY_EXISTS);
     expect_refused(create(FIRST_EMAIL, "aragorn", 9), StoreError::ALREADY_EXISTS);
     expect_refused(create(SECOND_EMAIL, "sam", 9), StoreError::ALREADY_EXISTS);
@@ -515,8 +604,9 @@ TEST_F(CharacterRepositoryTest, AListedCharacterTakesTheIdOfItsFirstSave)
 TEST_F(CharacterRepositoryTest, NewEventsGoBeforeTheHistoryAlreadyStored)
 {
     ASSERT_TRUE(repository.append_exploits(ARAGORN, make_history({ "newest", "newer" }).entries));
+    const ExploitHistory& history = records().histories[FIRST_EMAIL + "/aragorn"];
     std::vector<std::string> events;
-    for (const ExploitEntry& entry : records().histories[FIRST_EMAIL + "/aragorn"].entries) {
+    for (const ExploitEntry& entry : history.entries) {
         events.push_back(entry.victim_name);
     }
     EXPECT_EQ(events, (std::vector<std::string> { "newest", "newer", "late", "early" }));
@@ -659,7 +749,8 @@ TEST_F(CharacterRepositoryTest, BelongingsWithoutACharacterAreNotSilentlyLeftBeh
 // after a failed read, and must then finish.
 TEST(CharacterRepositoryFailures, AChangeThatFailsAtAnyStepChangesNothing)
 {
-    for (const Change& change : all_changes()) {
+    const std::vector<Change> changes = all_changes();
+    for (const Change& change : changes) {
         SCOPED_TRACE(change.name);
         World finished;
         ASSERT_TRUE(change.run(finished.repository));
@@ -695,7 +786,8 @@ TEST(CharacterRepositoryFailures, AChangeThatFailsAtAnyStepChangesNothing)
 
 TEST(CharacterRepositoryFailures, AChangeStoredWithoutCleanupIsIndexedAndReported)
 {
-    for (const Change& change : all_changes()) {
+    const std::vector<Change> changes = all_changes();
+    for (const Change& change : changes) {
         SCOPED_TRACE(change.name);
         World finished;
         ASSERT_TRUE(change.run(finished.repository));
@@ -707,13 +799,14 @@ TEST(CharacterRepositoryFailures, AChangeStoredWithoutCleanupIsIndexedAndReporte
 
         world.stores.commit_failure.reset();
         EXPECT_TRUE(world.repository.append_exploits(GIMLI, make_history({ "later" }).entries))
-            << "later changes are not held up";
+            << "a change to other files goes ahead";
     }
 }
 
 TEST(CharacterRepositoryFailures, ACommitThatStopsHalfwayBlocksEveryChangeUntilTheIndexIsRebuilt)
 {
-    for (const Change& stopped : all_changes()) {
+    const std::vector<Change> changes = all_changes();
+    for (const Change& stopped : changes) {
         SCOPED_TRACE(stopped.name);
         World world;
         const std::string index_before = world.index_text();
@@ -725,7 +818,7 @@ TEST(CharacterRepositoryFailures, ACommitThatStopsHalfwayBlocksEveryChangeUntilT
 
         world.stores.commit_failure.reset();
         world.stores.calls = 0;
-        for (const Change& change : all_changes()) {
+        for (const Change& change : changes) {
             EXPECT_EQ(error_of(change.run(world.repository)), StoreError::RECOVERY_REQUIRED);
         }
         EXPECT_EQ(world.stores.calls, 0);

@@ -51,7 +51,8 @@ TEST(ClassCatalogStandardClasses, ListsEveryClassInMenuOrder)
 
 TEST(ClassCatalogStandardClasses, FindsEachClassByLetterNameAndPoints)
 {
-    for (const StandardClass& standard_class : class_catalog::standard_classes()) {
+    const auto& classes = class_catalog::standard_classes();
+    for (const StandardClass& standard_class : classes) {
         EXPECT_EQ(class_catalog::find_standard_class(standard_class.letter), &standard_class) << standard_class.name;
         EXPECT_EQ(class_catalog::find_standard_class_named(standard_class.name), &standard_class)
             << standard_class.name;

@@ -1,10 +1,10 @@
 #include "rots/class_catalog/profession_coefficient.h"
 
-#include "rots/class_catalog/profession_points.h"
 #include "rots/class_catalog/race_traits.h"
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 
 namespace rots::class_catalog {
 
@@ -202,10 +202,21 @@ int profession_coefficient(int points, int profession, int race)
         // Two thirds, rounded up.
         return (coefficient * 2 + 2) / 3;
     }
+
     if (race == RACE_URUK_HAI && profession == PROFESSION_MAGE) {
         return coefficient - URUK_MAGE_PENALTY;
     }
     return coefficient;
+}
+
+int hit_point_coefficient(const ProfessionPoints::Split& points, int race)
+{
+    double weighted_points = 3 * points[PROFESSION_WARRIOR] + 2 * points[PROFESSION_RANGER]
+        + points[PROFESSION_MYSTIC];
+    if (race == RACE_ORC) {
+        weighted_points = weighted_points * 4.0 / 7.0;
+    }
+    return static_cast<int>(std::sqrt(weighted_points) * 200.0);
 }
 
 } // namespace rots::class_catalog

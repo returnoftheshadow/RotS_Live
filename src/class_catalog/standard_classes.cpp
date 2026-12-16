@@ -3,6 +3,7 @@
 #include "rots/text_formatting/ascii.h"
 
 #include <algorithm>
+#include <cassert>
 #include <iterator>
 #include <optional>
 #include <string>
@@ -35,15 +36,16 @@ namespace {
         { 'a', "Adventurer", { 0, 36, 36, 36, 42 } },
     };
 
-    // Returns the definitions with their points checked. The unit tests list every class, so a
-    // definition ProfessionPoints refuses cannot go unnoticed.
+    // Returns the definitions with their points checked.
     StandardClassList build_standard_classes()
     {
         StandardClassList classes;
         classes.reserve(std::size(STANDARD_CLASS_DEFINITIONS));
         for (const StandardClassDefinition& definition : STANDARD_CLASS_DEFINITIONS) {
             std::string error_message;
-            const std::optional<ProfessionPoints> points = ProfessionPoints::create(definition.points, error_message);
+            const std::optional<ProfessionPoints> points
+                = ProfessionPoints::create(definition.points, error_message);
+            assert(points && "A standard class must be one a player could create.");
             if (points) {
                 classes.push_back(StandardClass { definition.letter, definition.name, *points });
             }
@@ -73,20 +75,21 @@ const StandardClassList& standard_classes()
 
 const StandardClass* find_standard_class(char letter)
 {
-    return find_standard_class_where(
-        [letter](const StandardClass& standard_class) { return standard_class.letter == letter; });
+    return find_standard_class_where([letter](const StandardClass& standard_class) -> bool {
+        return standard_class.letter == letter;
+    });
 }
 
 const StandardClass* find_standard_class_named(std::string_view name)
 {
-    return find_standard_class_where([name](const StandardClass& standard_class) {
+    return find_standard_class_where([name](const StandardClass& standard_class) -> bool {
         return ascii::equals_ignoring_case(standard_class.name, name);
     });
 }
 
 const StandardClass* find_standard_class_with_points(const ProfessionPoints& points)
 {
-    return find_standard_class_where([&points](const StandardClass& standard_class) {
+    return find_standard_class_where([&points](const StandardClass& standard_class) -> bool {
         return standard_class.points.split() == points.split();
     });
 }

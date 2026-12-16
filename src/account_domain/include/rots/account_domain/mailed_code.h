@@ -20,7 +20,7 @@ inline constexpr int MAX_CODE_ATTEMPTS = 5; // The wrong answer that withdraws a
 // now. last_sent_at is when the latest code was sent.
 [[nodiscard]] std::int64_t seconds_until_resend(std::int64_t last_sent_at, std::int64_t now);
 
-// True when a code is stored that could still be answered.
+// True when a code is stored and not withdrawn. It may have expired: see code_expired.
 [[nodiscard]] bool code_pending(std::string_view code_hash, std::int64_t expires_at);
 
 // True once expires_at has passed. The code is still good in that second.

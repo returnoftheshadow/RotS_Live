@@ -19,8 +19,13 @@ import pytest
 from rots_harness import world
 from rots_harness.accounts import (
     ACCOUNT_MENU_NEW_CHARACTER,
+    CHARACTER_MENU_BACK,
+    NAME_ALREADY_LINKED_REPLY,
     NEW_CHARACTER_NAME_PROMPT,
+    ROLEPLAY_QUESTION_END,
+    ROLEPLAY_QUESTION_FORMAT,
     account_connection,
+    new_name_answer,
     open_account_menu,
     register_account,
     verify_account,
@@ -28,6 +33,7 @@ from rots_harness.accounts import (
 from rots_harness.characters import HARNESS_EMAIL, HARNESS_PASSWORD, IMPLEMENTOR, ProfessionPoints
 from rots_harness.game_text import INVENTORY_HEADER
 from rots_harness.immortal_commands import set_holylight
+from rots_harness.replies import reply_to
 from rots_harness.saved_files import CHARACTER_FILE_KINDS, account_file, folder_of_account, record_of_account
 from rots_harness.session import (
     ACCOUNT_MENU_PROMPT,
@@ -39,13 +45,6 @@ from rots_harness.session import (
 )
 from rots_harness.stat_reading import LEVEL_PATTERN, PRACTICE_SESSIONS_PATTERN, read_stat
 from rots_harness.text_lines import first_number, stripped_lines
-from test_account_menu import (
-    CHARACTER_MENU_BACK,
-    NAME_ALREADY_LINKED_REPLY,
-    ROLEPLAY_QUESTION_END,
-    ROLEPLAY_QUESTION_FORMAT,
-    new_name_answer,
-)
 
 pytestmark = [pytest.mark.scenario, pytest.mark.character_creation, pytest.mark.real_login]
 
@@ -186,30 +185,23 @@ UNLINKED_NAME = "Testloner"
 UNLINKED_PLAYER_TEXT = "#player\nend\n"
 
 
-def dialogue_answer(connection: GameSession, answer: str, outcomes: Sequence[str]) -> str:
-    """Send answer and return the reply, up to the first of outcomes."""
-    connection.send_line(answer)
-    return connection.expect(outcomes)
-
-
 def start_dialogue(connection: GameSession, name: str) -> None:
     """Choose a new character from the account menu and confirm its name, up to SEX_PROMPT."""
-    dialogue_answer(connection, ACCOUNT_MENU_NEW_CHARACTER, [NEW_CHARACTER_NAME_PROMPT])
+    reply_to(connection, ACCOUNT_MENU_NEW_CHARACTER, [NEW_CHARACTER_NAME_PROMPT], settle=0)
     question = new_name_answer(connection, name)
     assert ROLEPLAY_QUESTION_FORMAT.format(name) in question, question
-    dialogue_answer(connection, "y", [SEX_PROMPT])
+    reply_to(connection, "y", [SEX_PROMPT], settle=0)
 
 
 def answer_up_to_the_class(connection: GameSession, recruit: Recruit) -> str:
     """Name the recruit and choose its sex, race and class; return the class's reply."""
     start_dialogue(connection, recruit.name)
-    race_menu = dialogue_answer(connection, recruit.sex_answer, [RACE_PROMPT])
+    race_menu = reply_to(connection, recruit.sex_answer, [RACE_PROMPT], settle=0)
     for menu_row in RACE_MENU_ROWS:
         assert menu_row in race_menu, race_menu
-    dialogue_answer(connection, recruit.race_letter, [CLASS_PROMPT])
-    return dialogue_answer(
-        connection, recruit.class_letter, [CHARACTER_MENU_PROMPT, COLOUR_QUESTION, NOT_A_CLASS_REPLY]
-    )
+    reply_to(connection, recruit.race_letter, [CLASS_PROMPT], settle=0)
+    class_outcomes = [CHARACTER_MENU_PROMPT, COLOUR_QUESTION, NOT_A_CLASS_REPLY]
+    return reply_to(connection, recruit.class_letter, class_outcomes, settle=0)
 
 
 def create_unasked(connection: GameSession, recruit: Recruit) -> None:
@@ -220,15 +212,15 @@ def create_unasked(connection: GameSession, recruit: Recruit) -> None:
 
 def enter_new_character(connection: GameSession) -> None:
     """Enter the game from the character menu and read up to the arrival prompt."""
-    arrival = dialogue_answer(connection, CHARACTER_MENU_ENTER, [ENTER_GAME_REPLY])
+    arrival = reply_to(connection, CHARACTER_MENU_ENTER, [ENTER_GAME_REPLY], settle=0)
     if not ends_with_prompt(arrival):
         connection.wait_for_prompt(after=CHARACTER_MENU_ENTER)
 
 
 def leave_to_the_account_menu(connection: GameSession) -> None:
     """Quit the playing character back through the character menu."""
-    dialogue_answer(connection, "quit", [CHARACTER_MENU_PROMPT])
-    dialogue_answer(connection, CHARACTER_MENU_BACK, [ACCOUNT_MENU_PROMPT])
+    reply_to(connection, "quit", [CHARACTER_MENU_PROMPT], settle=0)
+    reply_to(connection, CHARACTER_MENU_BACK, [ACCOUNT_MENU_PROMPT], settle=0)
 
 
 def saved_json(lib_dir: Path, name: str, kind: str) -> dict:
@@ -340,8 +332,8 @@ def test_each_offered_race_is_created_saved_and_enters_the_game(server, recruits
 
 def add_points(connection: GameSession, points: int, class_letter: str, remaining: int) -> None:
     """Add points to one class of a custom class and assert how many the game says remain."""
-    dialogue_answer(connection, str(points), [WHICH_CLASS_PROMPT])
-    changed = dialogue_answer(connection, class_letter, [POINTS_PROMPT])
+    reply_to(connection, str(points), [WHICH_CLASS_PROMPT], settle=0)
+    changed = reply_to(connection, class_letter, [POINTS_PROMPT], settle=0)
     remaining_line = POINTS_REMAINING_FORMAT.format(remaining)
     assert remaining_line in stripped_lines(changed), changed
 
@@ -355,27 +347,27 @@ def test_a_custom_class_is_refused_over_budget_and_saved_once_revised(server) ->
     with account_connection(server.handle, server.run_dir, "custom") as connection:
         open_account_menu(connection, HARNESS_EMAIL, HARNESS_PASSWORD)
         start_dialogue(connection, HUMAN.name)
-        dialogue_answer(connection, HUMAN.sex_answer, [RACE_PROMPT])
-        wrong_race = dialogue_answer(connection, "z", [RACE_PROMPT, CLASS_PROMPT])
+        reply_to(connection, HUMAN.sex_answer, [RACE_PROMPT], settle=0)
+        wrong_race = reply_to(connection, "z", [RACE_PROMPT, CLASS_PROMPT], settle=0)
         assert NOT_A_RACE_REPLY in wrong_race and CLASS_PROMPT not in wrong_race, wrong_race
-        dialogue_answer(connection, HUMAN.race_letter, [CLASS_PROMPT])
-        wrong_class = dialogue_answer(connection, "z", [CLASS_PROMPT, POINTS_PROMPT, COLOUR_QUESTION])
+        reply_to(connection, HUMAN.race_letter, [CLASS_PROMPT], settle=0)
+        wrong_class = reply_to(connection, "z", [CLASS_PROMPT, POINTS_PROMPT, COLOUR_QUESTION], settle=0)
         assert NOT_A_CLASS_REPLY in wrong_class and CLASS_PROMPT in wrong_class, wrong_class
 
-        dialogue_answer(connection, CUSTOM_CLASS_LETTER, [POINTS_PROMPT])
+        reply_to(connection, CUSTOM_CLASS_LETTER, [POINTS_PROMPT], settle=0)
         add_points(connection, 60, "m", 90)
         add_points(connection, 50, "t", 40)
         add_points(connection, 30, "r", 10)
         add_points(connection, 11, "w", -1)
-        over_budget = dialogue_answer(connection, "=", [POINTS_PROMPT, COLOUR_QUESTION])
+        over_budget = reply_to(connection, "=", [POINTS_PROMPT, COLOUR_QUESTION], settle=0)
         for refusal_line in OVER_BUDGET_LINES:
             assert refusal_line in over_budget, over_budget
         assert COLOUR_QUESTION not in over_budget, over_budget
         add_points(connection, -10, "m", 9)
-        finished = dialogue_answer(connection, "=", [POINTS_PROMPT, COLOUR_QUESTION])
+        finished = reply_to(connection, "=", [POINTS_PROMPT, COLOUR_QUESTION], settle=0)
         assert COLOUR_QUESTION in finished, finished
-        dialogue_answer(connection, "y", [LATIN1_QUESTION])
-        dialogue_answer(connection, "y", [CHARACTER_MENU_PROMPT])
+        reply_to(connection, "y", [LATIN1_QUESTION], settle=0)
+        reply_to(connection, "y", [CHARACTER_MENU_PROMPT], settle=0)
 
         assert_linked(server.lib_dir, HARNESS_EMAIL, HUMAN.name)
         custom_recruit = HUMAN._replace(points=ProfessionPoints(mage=50, mystic=50, ranger=30, warrior=11))
@@ -403,13 +395,13 @@ def test_only_an_accounts_first_character_is_asked_about_colours_and_latin_1(
         open_account_menu(connection, NEW_EMAIL, NEW_PASSWORD)
         asked = answer_up_to_the_class(connection, first)
         assert COLOUR_QUESTION in asked, asked
-        unclear_colours = dialogue_answer(connection, "maybe", [NOT_AN_OPTION_LINES[1], LATIN1_QUESTION])
+        unclear_colours = reply_to(connection, "maybe", [NOT_AN_OPTION_LINES[1], LATIN1_QUESTION], settle=0)
         assert NOT_AN_OPTION_LINES[0] in unclear_colours and LATIN1_QUESTION not in unclear_colours, unclear_colours
-        coloured = dialogue_answer(connection, colour_answer, [LATIN1_QUESTION])
+        coloured = reply_to(connection, colour_answer, [LATIN1_QUESTION], settle=0)
         assert (COLOURS_ENABLED_REPLY in coloured) == (colour_answer == "yes"), coloured
-        unclear_latin1 = dialogue_answer(connection, "maybe", [NOT_AN_OPTION_LINES[1], CHARACTER_MENU_PROMPT])
+        unclear_latin1 = reply_to(connection, "maybe", [NOT_AN_OPTION_LINES[1], CHARACTER_MENU_PROMPT], settle=0)
         assert NOT_AN_OPTION_LINES[0] in unclear_latin1 and CHARACTER_MENU_PROMPT not in unclear_latin1, unclear_latin1
-        finished = dialogue_answer(connection, latin1_answer, [CHARACTER_MENU_PROMPT])
+        finished = reply_to(connection, latin1_answer, [CHARACTER_MENU_PROMPT], settle=0)
         latin1_reply = LATIN1_ENABLED_REPLY if latin1_answer == "y" else LATIN1_DECLINED_REPLY
         assert latin1_reply in finished, finished
 
@@ -417,7 +409,7 @@ def test_only_an_accounts_first_character_is_asked_about_colours_and_latin_1(
         assert (COLOUR_PREFERENCE in preferences["flags"]) == (colour_answer == "yes"), preferences
         assert (LATIN1_PREFERENCE in preferences["flags"]) == (latin1_answer == "y"), preferences
 
-        dialogue_answer(connection, CHARACTER_MENU_BACK, [ACCOUNT_MENU_PROMPT])
+        reply_to(connection, CHARACTER_MENU_BACK, [ACCOUNT_MENU_PROMPT], settle=0)
         create_unasked(connection, second)
 
     record = record_of_account(server.lib_dir, NEW_EMAIL)
@@ -453,13 +445,13 @@ def test_a_name_in_an_unfinished_dialogue_is_offered_to_another_until_its_charac
             # introduce_char has discarded.
             start_dialogue(second, HUMAN.name)
 
-        dialogue_answer(first, HUMAN.sex_answer, [RACE_PROMPT])
-        dialogue_answer(first, HUMAN.race_letter, [CLASS_PROMPT])
-        dialogue_answer(first, HUMAN.class_letter, [CHARACTER_MENU_PROMPT])
+        reply_to(first, HUMAN.sex_answer, [RACE_PROMPT], settle=0)
+        reply_to(first, HUMAN.race_letter, [CLASS_PROMPT], settle=0)
+        reply_to(first, HUMAN.class_letter, [CHARACTER_MENU_PROMPT], settle=0)
 
     with account_connection(server.handle, server.run_dir, "third") as third:
         open_account_menu(third, HARNESS_EMAIL, HARNESS_PASSWORD)
-        dialogue_answer(third, ACCOUNT_MENU_NEW_CHARACTER, [NEW_CHARACTER_NAME_PROMPT])
+        reply_to(third, ACCOUNT_MENU_NEW_CHARACTER, [NEW_CHARACTER_NAME_PROMPT], settle=0)
         refused = new_name_answer(third, HUMAN.name)
         assert NAME_ALREADY_LINKED_REPLY in refused and NEW_CHARACTER_NAME_PROMPT in refused, refused
 
@@ -475,8 +467,8 @@ def test_leaving_the_dialogue_saves_nothing_and_frees_the_name(server) -> None:
     with account_connection(server.handle, server.run_dir, "leaver") as connection:
         open_account_menu(connection, HARNESS_EMAIL, HARNESS_PASSWORD)
         start_dialogue(connection, HUMAN.name)
-        dialogue_answer(connection, HUMAN.sex_answer, [RACE_PROMPT])
-        dialogue_answer(connection, HUMAN.race_letter, [CLASS_PROMPT])
+        reply_to(connection, HUMAN.sex_answer, [RACE_PROMPT], settle=0)
+        reply_to(connection, HUMAN.race_letter, [CLASS_PROMPT], settle=0)
 
     with account_connection(server.handle, server.run_dir, "returner") as connection:
         open_account_menu(connection, HARNESS_EMAIL, HARNESS_PASSWORD)
@@ -498,7 +490,7 @@ def test_the_name_of_a_character_no_account_links_is_refused_as_in_use(server) -
     server.restart()
     with account_connection(server.handle, server.run_dir, "inuse") as connection:
         open_account_menu(connection, HARNESS_EMAIL, HARNESS_PASSWORD)
-        dialogue_answer(connection, ACCOUNT_MENU_NEW_CHARACTER, [NEW_CHARACTER_NAME_PROMPT])
+        reply_to(connection, ACCOUNT_MENU_NEW_CHARACTER, [NEW_CHARACTER_NAME_PROMPT], settle=0)
         refused = new_name_answer(connection, UNLINKED_NAME)
         assert NAME_IN_USE_REPLY in refused and NEW_CHARACTER_NAME_PROMPT in refused, refused
         assert ROLEPLAY_QUESTION_END not in refused, refused

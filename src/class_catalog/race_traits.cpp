@@ -47,8 +47,8 @@ namespace {
     // Returns race's traits, or null for a number no race uses.
     const RaceTraits* find_race_traits(int race)
     {
-        const auto found = std::find_if(
-            RACES.begin(), RACES.end(), [race](const RaceTraits& traits) { return traits.race == race; });
+        const auto found = std::find_if(RACES.begin(), RACES.end(),
+            [race](const RaceTraits& traits) -> bool { return traits.race == race; });
         if (found == RACES.end()) {
             return nullptr;
         }
@@ -72,7 +72,11 @@ int base_weight(int race, int sex)
     if (traits == nullptr) {
         return UNKNOWN_RACE_WEIGHT;
     }
-    return sex == SEX_FEMALE ? traits->weight * FEMALE_WEIGHT_TENTHS / 10 : traits->weight;
+
+    if (sex == SEX_FEMALE) {
+        return traits->weight * FEMALE_WEIGHT_TENTHS / 10;
+    }
+    return traits->weight;
 }
 
 int base_height(int race, int sex)
@@ -81,24 +85,37 @@ int base_height(int race, int sex)
     if (traits == nullptr) {
         return UNKNOWN_RACE_HEIGHT;
     }
-    return sex == SEX_FEMALE ? traits->height * FEMALE_HEIGHT_TENTHS / 10 : traits->height;
+
+    if (sex == SEX_FEMALE) {
+        return traits->height * FEMALE_HEIGHT_TENTHS / 10;
+    }
+    return traits->height;
 }
 
 int base_perception(int race)
 {
     const RaceTraits* const traits = find_race_traits(race);
-    return traits == nullptr ? 0 : traits->perception;
+    if (traits == nullptr) {
+        return 0;
+    }
+    return traits->perception;
 }
 
 int spoken_language(int race)
 {
     const RaceTraits* const traits = find_race_traits(race);
-    return traits == nullptr ? LANGUAGE_COMMON : traits->language;
+    if (traits == nullptr) {
+        return LANGUAGE_COMMON;
+    }
+    return traits->language;
 }
 
 int player_body_type(int race)
 {
-    return race == RACE_BEORNING ? BODY_BEAR : BODY_HUMANOID;
+    if (race == RACE_BEORNING) {
+        return BODY_BEAR;
+    }
+    return BODY_HUMANOID;
 }
 
 } // namespace rots::class_catalog

@@ -1,11 +1,12 @@
 # Stats, level & proficiency — how a character's power is built
 
-**Source files:** `src/profs.cpp` (`class_HP:136`, `existing_profs:37`, `race_modifiers:50`,
-`get_primary_stat:548`, `stat_assigner:580`, `roll_abilities:693`, `recalc_abilities:716`,
-`advance_level_prof:190`), `src/limits.cpp` (`advance_mini_level:86`, `mana_gain:128`,
+**Source files:** `src/class_catalog/` (class points, race modifiers, profession and hit point
+coefficients), `src/character_creation/ability_rolls.cpp` (`roll_base_abilities`),
+`src/profs.cpp` (`existing_profs`, `roll_abilities`, `recalc_abilities`,
+`advance_level_prof`), `src/limits.cpp` (`advance_mini_level:86`, `mana_gain:128`,
 `hit_gain:200`, `do_start:864`), `src/db.cpp` (`init_char:2895`), `src/interpre.cpp`
 (creation `nanny:2261`), `src/utils.h` (stat/derived macros), `src/consts.cpp`
-(`square_root:2100`, `max_race_str:2256`)
+(`max_race_str`)
 **Status:** ✅ baseline complete. Combat-applied stats (OB/damage/parry/dodge) and
 willpower/spell-power are derived in the combat/magic systems — forward-referenced here.
 
@@ -60,9 +61,8 @@ The creation prompt warns: *"the more points you spend on any class, the less ea
 following point will benefit you."* That diminishing return is literal — see below.
 
 ### Points → proficiency coefficient (the sqrt curve)
-`GET_PROF_COOF(prof, ch)` = `square_root[prof_points]`, with race tweaks
-(orc ×≈⅔, uruk mage penalty) (`utils.h:330`). The `square_root` table is
-**`square_root[x] = round(100·√x)`** (`consts.cpp:2100`), so:
+`GET_PROF_COOF(prof, ch)` is `profession_coefficient` (`class_catalog/profession_coefficient.cpp`):
+**`100·√points`, rounded down**, with race tweaks (orc ×≈⅔, uruk mage penalty), so:
 
 | Points | Coefficient | "%" (coef/10) |
 |-------:|------------:|--------------:|
@@ -85,7 +85,7 @@ class_level(i) = i · GET_PROF_COOF(prof) / 1000        (integer division)
 At the level-30 row this is `30 · coef / 1000 = 3 · √points` for normal races. Class levels
 are only displayed/earned through character level 30 (the loop stops at `i < 31`), so this is
 your **final** class level in each profession. Mapping for representative point buys
-(non-orc/uruk; `square_root` table values from `consts.cpp:2100`):
+(non-orc/uruk; values of `square_root_coefficient`):
 
 | Points | Coef | Class level @ L30 |
 |-------:|-----:|------------------:|
@@ -108,28 +108,28 @@ So with the 150-point budget, the **maximum class level in any single profession
 class maluses (§9) reduce `coef` and therefore these class levels — e.g. a Common Orc's
 coefficient is ×≈⅔, so the same points give a proportionally lower class level.
 
-### Points → hit points (`class_HP:136`)
+### Points → hit points (`class_HP`, which is `hit_point_coefficient`)
 ```
 class_HP = √(3·WarriorPts + 2·RangerPts + 1·ClericPts) · 200      (orc ×4/7)
 ```
 **Mage points contribute zero HP.** Warrior points are worth 3× ranger-equivalent and
 6× cleric-equivalent for survivability. `class_HP` feeds the HP formula (§6) and also decides
 whether Con or Learning is your 3rd-vs-5th-priority rolled stat — Con is prioritized when
-`class_HP ≥ HEALTH_PROF_CUTOFF` (**3000**, `profs.cpp:513,634`).
+`class_HP ≥ CONSTITUTION_FIRST_COEFFICIENT` (**3000**, `ability_rolls.cpp`).
 
 ---
 
 ## 3. How abilities are rolled at creation
 `do_start` → `roll_abilities(ch, 80, 85)` (`limits.cpp:879`, `profs.cpp:693`):
 1. `init_char` seeds all abilities to 9 (`db.cpp:2913`).
-2. `stat_assigner` builds a **priority order**: each profession's **primary stat**
-   (Mage→Int, Cleric→Will, Ranger→Dex, Warrior→Str — `get_primary_stat:548`) is ranked by
+2. `roll_base_abilities` builds a **priority order**: each profession's **primary stat**
+   (Mage→Int, Cleric→Will, Ranger→Dex, Warrior→Str — `rank_professions`) is ranked by
    how many points you put in that class. The highest-invested class's primary stat gets the
-   highest roll. Con and Learning fill the remaining (3rd/5th) slots (`stat_assigner:580-637`).
-3. `get_stat_array` rolls six values summing to **80–85** and assigns them in that priority
-   order (`assign_stats:640`).
-4. **Race modifiers** (`race_modifiers:50`) are added, floored at **1**
-   (`assign_stats:655-675`). Example (str,int,wil,dex,con,lea): Dwarf `+2,0,-2,-3,+4,-1`;
+   highest roll. Con and Learning fill the remaining (3rd/5th) slots (`order_abilities`).
+3. `roll_sorted_abilities` rolls six values summing to **80–85**, and they are assigned in that
+   priority order.
+4. **Race modifiers** (`ability_modifiers`, `class_catalog/race_traits.cpp`) are added, floored
+   at **1**. Example (str,int,wil,dex,con,lea): Dwarf `+2,0,-2,-3,+4,-1`;
    Wood Elf `-1,+1,0,+2,-2,0`; Olog-Hai `+4,-4,-4,-3,+4,-3`.
 
 So your class allocation doesn't just buy proficiency — it **steers your best rolled stats
@@ -294,10 +294,9 @@ Preset `'w'`: Mage 9 / Cleric 16 / Ranger 25 / Warrior 100.
 
 ## 9. Racial information
 
-### Stat modifiers (`race_modifiers`, `profs.cpp:50`)
-Added to the rolled scores at creation, then floored at 1 (`assign_stats:655`). Column order
-is **str, int, wil, dex, con, lea** (confirmed by `get_str_mod`…`get_lea_mod`,
-`profs.cpp:75-126`; columns 7–8 are unused). Race ids from `structs.h:858-869`:
+### Stat modifiers (`ability_modifiers`, `class_catalog/race_traits.cpp`)
+Added to the rolled scores at creation, then floored at 1 (`roll_base_abilities`). Column order
+is **str, int, wil, dex, con, lea**. Race ids from `structs.h:858-869`:
 
 | Race (id) | Str | Int | Wil | Dex | Con | Lea | Playable? |
 |-----------|----:|----:|----:|----:|----:|----:|-----------|
@@ -319,11 +318,12 @@ is **str, int, wil, dex, con, lea** (confirmed by `get_str_mod`…`get_lea_mod`,
 
 ### Class maluses
 Two races take penalties to their proficiency coefficient (and thus class levels, §2) — built
-into `GET_PROF_COOF` (`utils.h:330`) and `class_HP` (`profs.cpp:140`):
+into `profession_coefficient` and `hit_point_coefficient`
+(`class_catalog/profession_coefficient.cpp`):
 
 - **Common Orc (RACE_ORC, 13):** coefficient for **every** class is reduced to
-  `(square_root[pts]·2 + 2)/3` ≈ **⅔ of normal** — so the same point buy yields ~⅔ the class
-  level. Additionally `class_HP` is scaled **×4/7** (`profs.cpp:140-142`), reducing the HP
+  `(⌊100·√pts⌋·2 + 2)/3` ≈ **⅔ of normal** — so the same point buy yields ~⅔ the class
+  level. Additionally the weighted points behind hit points are scaled **×4/7**, reducing the HP
   pool. Orcs are the most penalized progression-wise.
 - **Uruk-Hai (RACE_URUK, 11):** **Mage** coefficient only is reduced by a flat **−100**
   (`GET_URUK_MAGE_PENALTY`, `utils.h:327`) — i.e. ~−10 proficiency points of mage power; their

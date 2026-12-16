@@ -6,7 +6,6 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
-#include <cmath>
 #include <cstddef>
 #include <numeric>
 #include <utility>
@@ -36,7 +35,8 @@ namespace {
     std::array<Ability, 4> rank_professions(
         dice::RandomSource& random, const class_catalog::ProfessionPoints::Split& points, int race)
     {
-        const auto rank = [&points, race](int profession, Ability primary_ability) {
+        const auto rank
+            = [&points, race](int profession, Ability primary_ability) -> RankedProfession {
             return RankedProfession { primary_ability,
                 class_catalog::profession_coefficient(points[profession], profession, race) };
         };
@@ -49,18 +49,19 @@ namespace {
         // The draws below pick equal professions by position, so equals must keep the order above
         // for a seed to give the same character with every standard library.
         std::stable_sort(ranked.begin(), ranked.end(),
-            [](const RankedProfession& first, const RankedProfession& second) {
+            [](const RankedProfession& first, const RankedProfession& second) -> bool {
                 return first.coefficient < second.coefficient;
             });
 
         for (auto current = ranked.begin(); current != ranked.end(); ++current) {
             const auto equals_current = [coefficient = current->coefficient](
-                                            const RankedProfession& other) {
+                                            const RankedProfession& other) -> bool {
                 return other.coefficient == coefficient;
             };
             const auto equal_count = std::count_if(current, ranked.end(), equals_current);
             if (equal_count > 1) {
-                std::swap(*current, current[random.next_int(0, static_cast<int>(equal_count) - 1)]);
+                const int chosen = random.next_int(0, static_cast<int>(equal_count) - 1);
+                std::swap(*current, current[chosen]);
             }
         }
         return { ranked[0].primary_ability, ranked[1].primary_ability, ranked[2].primary_ability,
@@ -74,7 +75,8 @@ namespace {
         const std::array<Ability, 4> by_profession = rank_professions(random, points, race);
         Ability second_lowest = &BaseAbilities::constitution;
         Ability fourth_lowest = &BaseAbilities::learning;
-        if (hit_point_coefficient(points, race) >= CONSTITUTION_FIRST_COEFFICIENT) {
+        const int coefficient = class_catalog::hit_point_coefficient(points, race);
+        if (coefficient >= CONSTITUTION_FIRST_COEFFICIENT) {
             std::swap(second_lowest, fourth_lowest);
         }
         return { by_profession[0], second_lowest, by_profession[1], fourth_lowest, by_profession[2],
@@ -94,12 +96,13 @@ namespace {
         return sum - lowest;
     }
 
-    // Returns six ability rolls whose sum is in range, from the lowest to the highest.
-    // Bug: loops forever when no possible sum is in range.
+    // Returns six ability rolls whose sum is in range, from the lowest to the highest. Never
+    // returns when no possible sum is in range.
     std::array<int, ABILITY_COUNT> roll_sorted_abilities(
         dice::RandomSource& random, AbilitySumRange sums)
     {
-        assert(sums.lowest <= sums.highest);
+        assert(sums.lowest <= sums.highest && sums.lowest <= MAX_ABILITY_SUM
+            && sums.highest >= MIN_ABILITY_SUM);
         std::array<int, ABILITY_COUNT> rolls { };
         int sum = 0;
         do {
@@ -114,16 +117,7 @@ namespace {
 
 } // namespace
 
-int hit_point_coefficient(const class_catalog::ProfessionPoints::Split& points, int race)
-{
-    double weighted_points = 3 * points[class_catalog::PROFESSION_WARRIOR]
-        + 2 * points[class_catalog::PROFESSION_RANGER] + points[class_catalog::PROFESSION_MYSTIC];
-    if (race == class_catalog::RACE_ORC) {
-        weighted_points = weighted_points * 4.0 / 7.0;
-    }
-    return static_cast<int>(std::sqrt(weighted_points) * 200.0);
-}
-
+// Draws one value for each profession that still has equals after it, then 24 dice per attempt.
 BaseAbilities roll_base_abilities(dice::RandomSource& random,
     const class_catalog::ProfessionPoints::Split& points, int race, AbilitySumRange sums)
 {
@@ -136,7 +130,8 @@ BaseAbilities roll_base_abilities(dice::RandomSource& random,
     }
 
     const class_catalog::AbilityModifiers modifiers = class_catalog::ability_modifiers(race);
-    const auto adjust = [](int roll, int modifier) { return std::max(roll + 1 + modifier, 1); };
+    const auto adjust
+        = [](int roll, int modifier) -> int { return std::max(roll + 1 + modifier, 1); };
     return { adjust(rolled.strength, modifiers.strength),
         adjust(rolled.intelligence, modifiers.intelligence), adjust(rolled.will, modifiers.will),
         adjust(rolled.dexterity, modifiers.dexterity),

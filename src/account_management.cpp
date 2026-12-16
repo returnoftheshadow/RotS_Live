@@ -13,7 +13,7 @@
 #include "rots/account_domain/code_answers.h"
 #include "rots/account_domain/identity_rules.h"
 #include "rots/account_domain/mailed_code.h"
-#include "rots/character_repository/roster_order.h"
+#include "rots/roster_order/roster_order.h"
 #include "utils.h"
 
 #include <cerrno>
@@ -41,7 +41,7 @@ extern char* race_abbrevs[];
 namespace account {
 namespace {
     namespace domain = rots::account_domain;
-    namespace repository = rots::character_repository;
+    namespace roster = rots::roster_order;
 
     using CharacterLinkReference = AccountData::CharacterLinkReference;
 
@@ -66,15 +66,15 @@ namespace {
 
     // Writes why the text was refused, or "" when it was not. Returns whether it was accepted.
     bool report_rule(
-        const std::optional<domain::IdentityError>& refusal, std::string* error_message)
+        const std::optional<domain::IdentityError>& refusal, std::string* out_error_message)
     {
         if (!refusal) {
-            set_error(error_message, "");
+            set_error(out_error_message, "");
             return true;
         }
 
         const std::string reason(domain::describe(*refusal));
-        set_error(error_message, reason);
+        set_error(out_error_message, reason);
         return false;
     }
 
@@ -127,28 +127,29 @@ namespace {
         return line;
     }
 
-    // Whether a roster sort or filter has the same number here and in the library.
+    // Whether a roster sort or filter has the same number here and in the library; the roster
+    // functions below convert between the two by number.
     template <class LiveChoice, class SharedChoice>
     constexpr bool same_number(LiveChoice live_choice, SharedChoice shared_choice)
     {
         return static_cast<int>(live_choice) == static_cast<int>(shared_choice);
     }
 
-    static_assert(same_number(RosterSort::Account, repository::RosterSort::ACCOUNT));
-    static_assert(same_number(RosterSort::Name, repository::RosterSort::NAME));
-    static_assert(same_number(RosterSort::Level, repository::RosterSort::LEVEL));
-    static_assert(same_number(RosterSort::Race, repository::RosterSort::RACE));
-    static_assert(same_number(RosterSort::Side, repository::RosterSort::SIDE));
-    static_assert(same_number(RosterFilter::None, repository::RosterFilter::NONE));
-    static_assert(same_number(RosterFilter::Warrior, repository::RosterFilter::WARRIOR));
-    static_assert(same_number(RosterFilter::Ranger, repository::RosterFilter::RANGER));
-    static_assert(same_number(RosterFilter::Mystic, repository::RosterFilter::MYSTIC));
-    static_assert(same_number(RosterFilter::Mage, repository::RosterFilter::MAGE));
+    static_assert(same_number(RosterSort::Account, roster::RosterSort::ACCOUNT));
+    static_assert(same_number(RosterSort::Name, roster::RosterSort::NAME));
+    static_assert(same_number(RosterSort::Level, roster::RosterSort::LEVEL));
+    static_assert(same_number(RosterSort::Race, roster::RosterSort::RACE));
+    static_assert(same_number(RosterSort::Side, roster::RosterSort::SIDE));
+    static_assert(same_number(RosterFilter::None, roster::RosterFilter::NONE));
+    static_assert(same_number(RosterFilter::Warrior, roster::RosterFilter::WARRIOR));
+    static_assert(same_number(RosterFilter::Ranger, roster::RosterFilter::RANGER));
+    static_assert(same_number(RosterFilter::Mystic, roster::RosterFilter::MYSTIC));
+    static_assert(same_number(RosterFilter::Mage, roster::RosterFilter::MAGE));
 
     // Side ordering: gods, lights, darks, third side. Derived from race, never stored.
     int side_rank_for_race(int race)
     {
-        return static_cast<int>(repository::roster_side(race));
+        return static_cast<int>(roster::roster_side(race));
     }
 
     // Side rank reserved for characters whose file could not be read. They have no race and so no
@@ -1698,13 +1699,13 @@ namespace {
 std::vector<size_t> ordered_roster_indices(const std::string& root_directory,
     const AccountData& account, RosterSort sort, RosterFilter filter)
 {
-    static_assert(std::tuple_size_v<decltype(repository::RosterRow::points)> == MAX_PROFS + 1);
-    std::vector<repository::RosterRow> rows;
+    static_assert(std::tuple_size_v<decltype(roster::RosterRow::points)> == MAX_PROFS + 1);
+    std::vector<roster::RosterRow> rows;
     for (const std::string& character_name : account.characters) {
         roster_cache::RosterSummary summary {};
         roster_cache::get(root_directory, account.account_name, character_name, &summary);
 
-        repository::RosterRow& row = rows.emplace_back();
+        roster::RosterRow& row = rows.emplace_back();
         row.name = character_name;
         row.level = summary.level;
         row.race = summary.race;
@@ -1712,15 +1713,15 @@ std::vector<size_t> ordered_roster_indices(const std::string& root_directory,
         std::copy(std::begin(summary.prof_coof), std::end(summary.prof_coof), row.points.begin());
     }
 
-    // The cap in order_roster also keeps a roster well below the ~585 rows that would overflow a
+    // MAX_ROSTER_ROWS also keeps a roster well below the ~585 rows that would overflow a
     // descriptor's LARGE_BUFSIZE.
-    return repository::order_roster(rows, static_cast<repository::RosterSort>(sort),
-        static_cast<repository::RosterFilter>(filter));
+    return roster::order_roster(rows, static_cast<roster::RosterSort>(sort),
+        static_cast<roster::RosterFilter>(filter));
 }
 
 const char* roster_sort_to_string(RosterSort sort)
 {
-    return repository::roster_sort_name(static_cast<repository::RosterSort>(sort));
+    return roster::roster_sort_name(static_cast<roster::RosterSort>(sort));
 }
 
 bool roster_sort_from_string(const std::string& value, RosterSort* sort)
@@ -1728,9 +1729,10 @@ bool roster_sort_from_string(const std::string& value, RosterSort* sort)
     if (sort == nullptr)
         return false;
 
-    const auto found = repository::find_roster_sort(value);
-    if (!found)
+    const auto found = roster::find_roster_sort(value);
+    if (!found) {
         return false;
+    }
 
     *sort = static_cast<RosterSort>(*found);
     return true;

@@ -9,7 +9,8 @@ namespace rots::account_domain {
 class EmailDelivery {
 public:
     virtual ~EmailDelivery() = default;
-    // Returns whether the mail system accepted the message for recipient.
+    // Returns whether the mail system accepted the message for recipient. A recipient may start
+    // with '-', so never pass it to a program as a command argument.
     [[nodiscard]] virtual bool send(
         std::string_view recipient, std::string_view subject, std::string_view body) = 0;
 };

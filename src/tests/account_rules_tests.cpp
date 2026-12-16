@@ -5,6 +5,7 @@
 #include "../account_management.h"
 #include "../roster_cache.h"
 #include "rots/persistence_codec/identity.h"
+#include "server_mail_command.h"
 #include "temporary_working_directory.h"
 
 #include <gtest/gtest.h>
@@ -81,7 +82,11 @@ void make_directory(const std::string& path)
 // Returns a six-digit code that differs from code in its last digit.
 std::string wrong_code_for(std::string code)
 {
-    code.back() = code.back() == '0' ? '1' : '0';
+    if (code.back() == '0') {
+        code.back() = '1';
+    } else {
+        code.back() = '0';
+    }
     return code;
 }
 
@@ -100,6 +105,7 @@ account::AccountData make_untouched_record()
     return record;
 }
 
+// One text and what a rule says of it.
 struct TextRuleCase {
     // The text given to the rule.
     std::string input;
@@ -107,8 +113,10 @@ struct TextRuleCase {
     std::string error;
 };
 
+// A server check that returns whether a text is accepted and gives the reason when it is not.
 using TextRule = bool (*)(const std::string&, std::string*);
 
+// Expects the rule to give each case's message, with and without an error output.
 void expect_rule(TextRule rule, const std::vector<TextRuleCase>& cases)
 {
     for (const TextRuleCase& rule_case : cases) {
@@ -245,6 +253,8 @@ protected:
 private:
     // The working directory every storage path in the test is relative to.
     rots_tests::TemporaryWorkingDirectory working_directory;
+    // Keeps a mail the server should not have sent from leaving the machine.
+    rots_tests::ServerMailCommand mail_command { rots_tests::DISCARDS_MAIL };
 };
 
 // A call that changes an account by name.
@@ -259,65 +269,77 @@ std::vector<AccountCall> calls_by_account_name()
 {
     return {
         { "start_email_verification",
-            [](const std::string& name, account::AccountData* out_record, std::string* out_error) {
+            [](const std::string& name, account::AccountData* out_record,
+                std::string* out_error) -> bool {
                 return account::start_email_verification(
                     ROOT, name, SENT_AT, out_record, out_error);
             } },
         { "complete_email_verification",
-            [](const std::string& name, account::AccountData* out_record, std::string* out_error) {
+            [](const std::string& name, account::AccountData* out_record,
+                std::string* out_error) -> bool {
                 return account::complete_email_verification(
                     ROOT, name, "123456", "email-code", SENT_AT, out_record, out_error);
             } },
         { "clear_account_login_failures",
-            [](const std::string& name, account::AccountData*, std::string* out_error) {
+            [](const std::string& name, account::AccountData*, std::string* out_error) -> bool {
                 return account::clear_account_login_failures(ROOT, name, out_error);
             } },
         { "admin_link_character",
-            [](const std::string& name, account::AccountData* out_record, std::string* out_error) {
+            [](const std::string& name, account::AccountData* out_record,
+                std::string* out_error) -> bool {
                 return account::admin_link_character(
                     ROOT, name, "aragorn", SENT_AT, out_record, out_error);
             } },
         { "admin_link_and_migrate_character",
-            [](const std::string& name, account::AccountData* out_record, std::string* out_error) {
+            [](const std::string& name, account::AccountData* out_record,
+                std::string* out_error) -> bool {
                 return account::admin_link_and_migrate_character(
                     ROOT, name, "aragorn", SENT_AT, out_record, nullptr, out_error);
             } },
         { "admin_rename_linked_character",
-            [](const std::string& name, account::AccountData* out_record, std::string* out_error) {
+            [](const std::string& name, account::AccountData* out_record,
+                std::string* out_error) -> bool {
                 return account::admin_rename_linked_character(
                     ROOT, name, "aragorn", "strider", SENT_AT, out_record, out_error);
             } },
         { "admin_delete_linked_character",
-            [](const std::string& name, account::AccountData* out_record, std::string* out_error) {
+            [](const std::string& name, account::AccountData* out_record,
+                std::string* out_error) -> bool {
                 return account::admin_delete_linked_character(
                     ROOT, name, "aragorn", SENT_AT, out_record, out_error);
             } },
         { "admin_block_account",
-            [](const std::string& name, account::AccountData* out_record, std::string* out_error) {
+            [](const std::string& name, account::AccountData* out_record,
+                std::string* out_error) -> bool {
                 return account::admin_block_account(
                     ROOT, name, "Warden", "spam", SENT_AT, out_record, out_error);
             } },
         { "admin_unblock_account",
-            [](const std::string& name, account::AccountData* out_record, std::string* out_error) {
+            [](const std::string& name, account::AccountData* out_record,
+                std::string* out_error) -> bool {
                 return account::admin_unblock_account(ROOT, name, SENT_AT, out_record, out_error);
             } },
         { "admin_verify_email",
-            [](const std::string& name, account::AccountData* out_record, std::string* out_error) {
+            [](const std::string& name, account::AccountData* out_record,
+                std::string* out_error) -> bool {
                 return account::admin_verify_email(
                     ROOT, name, "Verifier", SENT_AT, out_record, out_error);
             } },
         { "admin_unverify_email",
-            [](const std::string& name, account::AccountData* out_record, std::string* out_error) {
+            [](const std::string& name, account::AccountData* out_record,
+                std::string* out_error) -> bool {
                 return account::admin_unverify_email(ROOT, name, SENT_AT, out_record, out_error);
             } },
         { "admin_reset_password",
-            [](const std::string& name, account::AccountData* out_record, std::string* out_error) {
+            [](const std::string& name, account::AccountData* out_record,
+                std::string* out_error) -> bool {
                 return account::admin_reset_password(
                     ROOT, name, NEW_PASSWORD, "Keeper", SENT_AT, out_record, out_error);
             } },
     };
 }
 
+// What a roster character's file holds.
 struct RosterCharacter {
     // Race number the character file holds.
     int race;
@@ -374,8 +396,10 @@ protected:
 
     std::vector<std::string> names(account::RosterSort sort, account::RosterFilter filter) const
     {
+        const std::vector<std::size_t> positions
+            = account::ordered_roster_indices(ROOT, record, sort, filter);
         std::vector<std::string> ordered_names;
-        for (std::size_t index : account::ordered_roster_indices(ROOT, record, sort, filter)) {
+        for (const std::size_t index : positions) {
             ordered_names.push_back(record.characters[index]);
         }
         return ordered_names;
@@ -760,6 +784,37 @@ TEST(AccountRecordRules, UnblockingClearsTheBlockButNotTheUpdateTime)
     account::unblock_account(nullptr);
 }
 
+TEST(AccountRecordRules, AChangeMayTakeItsTextsFromTheRecordItself)
+{
+    // Long enough to live on the heap, where a view of a replaced field would dangle.
+    const std::string long_text(100, 'x');
+    account::AccountData record;
+    record.blocked_by = "forgot-password";
+    record.block_reason = long_text;
+    account::block_account(&record, record.block_reason, record.blocked_by, SENT_AT);
+    EXPECT_EQ(record.blocked_by, long_text);
+    EXPECT_EQ(record.block_reason, "forgot-password");
+
+    record.verification_code_hash = long_text;
+    account::verify_email(&record, record.email_verified_by, SENT_AT);
+    EXPECT_EQ(record.email_verified_by, "");
+    account::verify_email(&record, record.blocked_by, SENT_AT);
+    EXPECT_EQ(record.email_verified_by, long_text);
+    account::verify_email(&record, record.email_verified_by, SENT_AT);
+    EXPECT_EQ(record.email_verified_by, long_text);
+
+    std::string error;
+    ASSERT_TRUE(account::reset_account_password(
+        &record, NEW_PASSWORD, record.password_salt, SENT_AT, &error))
+        << error;
+    EXPECT_EQ(record.password_reset_by, "");
+    record.password_salt = long_text;
+    ASSERT_TRUE(account::reset_account_password(
+        &record, NEW_PASSWORD, record.password_salt, SENT_AT, &error))
+        << error;
+    EXPECT_EQ(record.password_reset_by, long_text);
+}
+
 TEST(AccountRecordRules, AddingACharacterRefusesABlankOrLinkedName)
 {
     account::AccountData record;
@@ -792,8 +847,14 @@ TEST(AccountRecordRules, AddingACharacterRepairsTheExistingLinkRows)
     ASSERT_TRUE(account::add_character_to_account(&record, "Legolas"));
 
     struct ExpectedLink {
-        // The four stored fields of one link row.
-        std::string name, character, objects, exploits;
+        // The stored character name.
+        std::string name;
+        // The stored character path.
+        std::string character;
+        // The stored object path.
+        std::string objects;
+        // The stored exploits path.
+        std::string exploits;
     };
     const std::vector<ExpectedLink> expected = {
         { "aragorn", "aragorn.character.json", "old/aragorn.objects.json",
@@ -817,7 +878,7 @@ TEST_F(AccountRosterRules, SelectingACharacterTakesARowNumberOrAFullName)
     struct SelectionCase {
         // What the player typed.
         std::string input;
-        // The character selected, or "" when the selection is refused.
+        // The character selected, or "kept" when the selection is refused.
         std::string selected;
         // The message given.
         std::string error;
@@ -826,15 +887,15 @@ TEST_F(AccountRosterRules, SelectingACharacterTakesARowNumberOrAFullName)
         { "1", "aragorn", "" },
         { " 000002\n", "legolas", "" },
         { "ARAGORN", "aragorn", "" },
-        { "3", "", SELECTION_REFUSAL },
-        { "0", "", SELECTION_REFUSAL },
-        { "000", "", SELECTION_REFUSAL },
-        { "99999999999999999999999999", "", SELECTION_REFUSAL },
-        { "-1", "", SELECTION_REFUSAL },
-        { "1x", "", SELECTION_REFUSAL },
-        { "ara", "", SELECTION_REFUSAL },
-        { "", "", "Character selection must not be empty." },
-        { " \t\r\n", "", "Character selection must not be empty." },
+        { "3", "kept", SELECTION_REFUSAL },
+        { "0", "kept", SELECTION_REFUSAL },
+        { "000", "kept", SELECTION_REFUSAL },
+        { "99999999999999999999999999", "kept", SELECTION_REFUSAL },
+        { "-1", "kept", SELECTION_REFUSAL },
+        { "1x", "kept", SELECTION_REFUSAL },
+        { "ara", "kept", SELECTION_REFUSAL },
+        { "", "kept", "Character selection must not be empty." },
+        { " \t\r\n", "kept", "Character selection must not be empty." },
     };
     for (const SelectionCase& selection : cases) {
         SCOPED_TRACE("input: \"" + selection.input + "\"");
@@ -843,7 +904,7 @@ TEST_F(AccountRosterRules, SelectingACharacterTakesARowNumberOrAFullName)
         EXPECT_EQ(account::select_linked_character(ROOT, record, selection.input,
                       account::RosterSort::Account, account::RosterFilter::None, &selected, &error),
             selection.error.empty());
-        EXPECT_EQ(selected, selection.error.empty() ? selection.selected : "kept");
+        EXPECT_EQ(selected, selection.selected);
         EXPECT_EQ(error, selection.error);
     }
 
@@ -856,8 +917,12 @@ TEST_F(AccountRosterRules, SelectingACharacterTakesARowNumberOrAFullName)
 TEST_F(AccountRules, CreatingAnAccountRefusesBadInputAndWritesNothing)
 {
     struct CreationCase {
-        // The creation arguments.
-        std::string name, email, password;
+        // The account name given.
+        std::string name;
+        // The address given.
+        std::string email;
+        // The password given.
+        std::string password;
         // The message given.
         std::string error;
     };
@@ -896,7 +961,7 @@ TEST_F(AccountRules, CreatingAnAccountRefusesATakenNameOrEmail)
     const std::string before = record_text(stored());
     // The answer is the same whether the records or the account index supply it.
     for (bool index_enabled : { false, true }) {
-        SCOPED_TRACE(index_enabled ? "account index" : "records on disk");
+        SCOPED_TRACE("account index enabled: " + std::to_string(index_enabled));
         account_index::set_enabled(index_enabled);
         account::AccountData record = make_untouched_record();
         std::string error;
@@ -1007,7 +1072,10 @@ TEST_F(AccountRules, NumberedNamesRunOutAfterNineHundredAndNinetyNine)
     account_index::set_enabled(true);
     account::AccountData filler;
     for (int number = 0; number < 999; ++number) {
-        const std::string suffix = number == 0 ? "" : std::to_string(number);
+        std::string suffix;
+        if (number > 0) {
+            suffix = std::to_string(number);
+        }
         filler.account_name = "acct" + suffix;
         filler.normalized_email = "filler" + std::to_string(number) + "@example.com";
         ASSERT_TRUE(account::write_account_file(ROOT, filler));
@@ -1131,7 +1199,7 @@ TEST_F(AccountRules, ClearingLoginFailuresWritesOnlyWhenThereIsSomethingToClear)
 }
 
 // The start-of-reset and start-of-verification tests stop at the record write, which comes before
-// the mail: choosing a mail program for a test needs an environment variable.
+// the mail.
 TEST_F(AccountRules, AResetCodeIsIssuedAgainSixtySecondsAfterTheLastOne)
 {
     create();
@@ -1214,13 +1282,18 @@ TEST_F(AccountRules, TheFifthWrongResetCodeWithdrawsTheCodeAndEveryAttemptIsStor
     for (int attempt = 1; attempt <= 5; ++attempt) {
         EXPECT_FALSE(account::verify_password_reset_code(
             ROOT, EMAIL, wrong_codes[attempt - 1], SENT_AT + attempt, &error));
-        EXPECT_EQ(error,
-            attempt < 5 ? "That reset code is invalid." : "Too many invalid reset codes.");
+        std::string expected_error = "That reset code is invalid.";
+        long expected_deadline = EXPIRES_AT;
+        if (attempt == 5) {
+            expected_error = "Too many invalid reset codes.";
+            expected_deadline = 0;
+        }
+        EXPECT_EQ(error, expected_error);
         const account::AccountData record = stored();
         EXPECT_EQ(record.password_reset_attempt_count, attempt);
         EXPECT_EQ(record.updated_at, SENT_AT + attempt);
         EXPECT_EQ(record.password_reset_code_hash.empty(), attempt == 5);
-        EXPECT_EQ(record.password_reset_code_expires_at, attempt == 5 ? 0 : EXPIRES_AT);
+        EXPECT_EQ(record.password_reset_code_expires_at, expected_deadline);
         EXPECT_EQ(record.password_reset_code_sent_at, SENT_AT);
     }
 
@@ -1246,8 +1319,15 @@ TEST_F(AccountRules, AWrongResetCodeIsRefusedEvenWhenTheAttemptCannotBeStored)
 TEST_F(AccountRules, CompletingAResetVerifiesAnUnverifiedAccountOnly)
 {
     for (bool already_verified : { false, true }) {
-        SCOPED_TRACE(already_verified ? "verified" : "unverified");
-        const std::string name = already_verified ? "verified" : "unverified";
+        std::string name = "unverified";
+        std::string expected_verifier = "forgot-password";
+        long expected_verified_at = EXPIRES_AT;
+        if (already_verified) {
+            name = "verified";
+            expected_verifier = "Verifier";
+            expected_verified_at = CREATED_AT + 1;
+        }
+        SCOPED_TRACE(name);
         const std::string email = name + "@example.com";
         account::AccountData record = create(name, email);
         if (already_verified) {
@@ -1274,8 +1354,8 @@ TEST_F(AccountRules, CompletingAResetVerifiesAnUnverifiedAccountOnly)
         EXPECT_EQ(error, "");
         EXPECT_EQ(record_text(stored(name)), record_text(completed));
         EXPECT_TRUE(completed.email_verified);
-        EXPECT_EQ(completed.email_verified_by, already_verified ? "Verifier" : "forgot-password");
-        EXPECT_EQ(completed.email_verified_at, already_verified ? CREATED_AT + 1 : EXPIRES_AT);
+        EXPECT_EQ(completed.email_verified_by, expected_verifier);
+        EXPECT_EQ(completed.email_verified_at, expected_verified_at);
         EXPECT_EQ(completed.password_reset_by, "forgot-password");
         EXPECT_EQ(completed.password_reset_at, EXPIRES_AT);
         EXPECT_EQ(completed.updated_at, EXPIRES_AT);
@@ -1411,7 +1491,8 @@ TEST_F(AccountRules, AVerificationThatCannotBeStoredReportsTheWriteFailure)
 TEST_F(AccountRules, EveryCallByAccountNameRefusesABadNameAndAMissingRecord)
 {
     create();
-    for (const AccountCall& call : calls_by_account_name()) {
+    const std::vector<AccountCall> calls = calls_by_account_name();
+    for (const AccountCall& call : calls) {
         SCOPED_TRACE(call.label);
         account::AccountData record = make_untouched_record();
         std::string error;
@@ -1437,7 +1518,8 @@ TEST_F(AccountRules, EveryCallByAccountNameReportsAFailedWriteAndStoresNothing)
     const std::string before = record_text(stored());
     block_account_writes();
 
-    for (const AccountCall& call : calls_by_account_name()) {
+    const std::vector<AccountCall> calls = calls_by_account_name();
+    for (const AccountCall& call : calls) {
         // These two are refused before the write: the character is linked and has no legacy file.
         if (call.label == "admin_link_character"
             || call.label == "admin_link_and_migrate_character") {
@@ -1566,7 +1648,7 @@ TEST_F(AccountRules, FindingAnOwnerGivesTheSameAnswersWithAndWithoutTheIndex)
 {
     create_with_characters({ "aragorn" });
     for (bool index_enabled : { false, true }) {
-        SCOPED_TRACE(index_enabled ? "account index" : "records on disk");
+        SCOPED_TRACE("account index enabled: " + std::to_string(index_enabled));
         account_index::set_enabled(index_enabled);
         std::string owner = "kept";
         std::string error;
@@ -1726,8 +1808,10 @@ TEST_F(AccountRules, ARefusedRenameChangesNothing)
     write_character_files("aragorn");
     const std::string before = record_text(stored());
     struct RenameCase {
-        // The current and new names given.
-        std::string from, into;
+        // The name the character has.
+        std::string from;
+        // The name asked for.
+        std::string into;
         // The message given.
         std::string error;
     };
@@ -1891,9 +1975,11 @@ TEST(AccountRosterSortRules, SortsAreStoredByTheirLowercaseNames)
     };
     for (const SortCase& sort_case : cases) {
         EXPECT_EQ(account::roster_sort_to_string(sort_case.sort), sort_case.text);
-        account::RosterSort parsed = sort_case.sort == account::RosterSort::Side
-            ? account::RosterSort::Account
-            : account::RosterSort::Side;
+        // Starts as another sort, so that the call has to set it.
+        account::RosterSort parsed = account::RosterSort::Side;
+        if (sort_case.sort == account::RosterSort::Side) {
+            parsed = account::RosterSort::Account;
+        }
         EXPECT_TRUE(account::roster_sort_from_string(sort_case.text, &parsed));
         EXPECT_EQ(parsed, sort_case.sort);
     }

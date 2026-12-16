@@ -1,15 +1,15 @@
 #ifndef ROTS_CHARACTER_REPOSITORY_CHARACTER_REPOSITORY_H
 #define ROTS_CHARACTER_REPOSITORY_CHARACTER_REPOSITORY_H
 
-#include "rots/character_creation/initial_character_bundle.h"
 #include "rots/character_repository/player_directory.h"
-#include "rots/character_repository/roster_order.h"
 #include "rots/diagnostic_log/diagnostic_logger.h"
 #include "rots/persistence_dto/account_record.h"
 #include "rots/persistence_dto/bank_vault_record.h"
 #include "rots/persistence_dto/character_record.h"
 #include "rots/persistence_dto/exploit_history.h"
+#include "rots/persistence_dto/initial_character_bundle.h"
 #include "rots/persistence_dto/inventory_bundle_record.h"
+#include "rots/roster_order/roster_order.h"
 #include "rots/storage_ports/account_store.h"
 #include "rots/storage_ports/character_key.h"
 #include "rots/storage_ports/character_store.h"
@@ -32,10 +32,14 @@ namespace rots::character_repository {
 struct PlayerAggregate {
     persistence_dto::AccountRecord account; // The owning account.
     persistence_dto::CharacterRecord character; // The character as last saved.
-    // Belongings as last saved, at the current schema. Nothing when none were ever saved.
+    // Belongings as last saved, with old enchantments named as far as the catalog allows. Nothing
+    // when none were ever saved.
     std::optional<persistence_dto::InventoryBundleRecord> inventory;
-    // True when inventory was stored before saves named enchantments. Any it carries are named
-    // here; the stored copy stays old until the next save.
+    // True when inventory came from an older save and was brought up to the current schema, its
+    // enchantments named. The stored copy stays old until the next save.
+    //
+    // An older inventory keeps its schema when an object that looks enchanted has no prototype in
+    // the catalog. Saved like that, it is examined again at the next login.
     bool inventory_upgraded = false;
 };
 
@@ -50,10 +54,7 @@ struct RosterEntry {
 // Loads and commits a player's account roster, character, belongings, vault and history as one
 // unit, so that the stored records always agree.
 //
-// It is the only writer of account rosters and of last_played_character. Every change is one
-// batch: published() tells whether all of it is stored, and any other result but RECOVERY_REQUIRED
-// means that none is. COMMITTED_CLEANUP_FAILED is a stored change that needs an operator's
-// attention; do not repeat it.
+// Every change is one batch, and published() tells whether it is stored.
 //
 // Changes are RECOVERY_REQUIRED, with nothing tried, until rebuild_index has succeeded once, and
 // again after a commit that stopped halfway. Then inspect the store before rebuilding.
@@ -86,29 +87,34 @@ public:
     }
 
     // Reads every account and character and replaces the index. Fails on any unreadable record, a
-    // name or ID used twice, and a character no roster lists, leaving the index as it was.
+    // name or ID used twice, and a character its own account does not list, leaving the index as it
+    // was.
     [[nodiscard]] storage_ports::StoreStatus rebuild_index();
-    // Returns who owns name, in any case, or null. It stays valid until the next change.
+    // Returns who owns name, in any case, or null. Null means that the name is free only once
+    // rebuild_index has succeeded; before that every name is null. The entry stays valid until the
+    // next change.
     [[nodiscard]] const PlayerDirectory::Entry* find_player(std::string_view name) const;
 
     // Returns the account's characters as order_roster orders them, reading each one.
     [[nodiscard]] storage_ports::StoreResult<std::vector<RosterEntry>> roster(
-        std::string_view owner_email, RosterSort sort, RosterFilter filter) const;
-    // Returns the player's records and writes nothing. Works without an index.
+        std::string_view owner_email, roster_order::RosterSort sort,
+        roster_order::RosterFilter filter) const;
+    // Returns the player's records and writes nothing. Works without an index. NOT_FOUND also when
+    // the character was never saved.
     [[nodiscard]] storage_ports::StoreResult<PlayerAggregate> load_for_login(
         storage_ports::CharacterKey key) const;
 
     // Stores a new character and lists it last on the account. ALREADY_EXISTS when any account
     // lists the name, CONFLICT when its ID is in use, INVALID_ARGUMENT without an ID.
     [[nodiscard]] storage_ports::StoreStatus create_character(std::string_view owner_email,
-        const character_creation::InitialCharacterBundle& bundle, std::int64_t now);
+        const persistence_dto::InitialCharacterBundle& bundle, std::int64_t now);
     // Stores the character, and its belongings unless inventory is null. INVALID_ARGUMENT when the
     // record has another name or no ID. CONFLICT when its ID is not the listed character's, as for
     // a save that comes after the character was replaced.
     [[nodiscard]] storage_ports::StoreStatus save(storage_ports::CharacterKey key,
         const persistence_dto::CharacterRecord& character,
         const persistence_dto::InventoryBundleRecord* inventory);
-    // Adds events, newest first, to the character's history.
+    // Adds events, newest first, to the character's history. INVALID_ARGUMENT when events is empty.
     [[nodiscard]] storage_ports::StoreStatus append_exploits(
         storage_ports::CharacterKey key, const std::vector<persistence_dto::ExploitEntry>& events);
     // Stores one of the account's vaults together with what save would store.
@@ -121,7 +127,8 @@ public:
     [[nodiscard]] storage_ports::StoreStatus record_last_played(storage_ports::CharacterKey key);
 
     // Gives the character new_name, as spelled, and keeps its place on the roster, belongings and
-    // history. ALREADY_EXISTS when any account lists the name, this character included.
+    // history. ALREADY_EXISTS when any account lists the name, this character included. NOT_FOUND
+    // also when the character was never saved.
     [[nodiscard]] storage_ports::StoreStatus rename_character(
         storage_ports::CharacterKey key, std::string_view new_name, std::int64_t now);
     // Removes the character from the store and the roster. One with no saved records is only
@@ -149,7 +156,7 @@ private:
     [[nodiscard]] storage_ports::StoreStatus stage_character(storage_ports::TransactionGuard& batch,
         std::string_view owner_email, const persistence_dto::CharacterRecord& character,
         const persistence_dto::InventoryBundleRecord* inventory);
-    // Stages events as the start of a new character's history. No events leave it without one.
+    // Stages history as the character's first events, or nothing when it is empty.
     [[nodiscard]] storage_ports::StoreStatus stage_first_events(
         storage_ports::TransactionGuard& batch, storage_ports::CharacterKey key,
         const persistence_dto::ExploitHistory& history);

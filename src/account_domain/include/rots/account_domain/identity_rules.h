@@ -12,10 +12,16 @@ namespace rots::account_domain {
 
 // Length limits in bytes, counted after normalize_identity except for passwords.
 inline constexpr std::size_t MIN_ACCOUNT_NAME_LENGTH = 3;
-inline constexpr std::size_t MAX_ACCOUNT_NAME_LENGTH = 20; // Also the limit for character names.
+// Also the limit for an existing character's name; new ones are shorter.
+inline constexpr std::size_t MAX_ACCOUNT_NAME_LENGTH = 20;
+// Also bounds the server's character file paths: "<root>/accounts/<bucket>/<email>/
+// <name>.character.json" must fit in player_index_element::ch_file[160] with a name of
+// MAX_NAME_LENGTH (12). Pinned by
+// DbLoader.TheLongestPermittedEmailAndCharacterNameStillFitThePlayerIndexField.
 inline constexpr std::size_t MAX_EMAIL_LENGTH = 100;
 inline constexpr std::size_t MIN_PASSWORD_LENGTH = 8;
-inline constexpr std::size_t MAX_LOGIN_HOST_LENGTH = 49; // Longest host printable_login_host keeps.
+// Longest host printable_login_host keeps. The server's descriptor_data::host holds no more.
+inline constexpr std::size_t MAX_LOGIN_HOST_LENGTH = 49;
 
 // How many names account_name_candidate offers one address before registration gives up.
 inline constexpr int ACCOUNT_NAME_CANDIDATES = 1000;
@@ -60,8 +66,7 @@ enum class IdentityError {
 // too little of it is usable. A positive sequence is appended within the length limit.
 [[nodiscard]] std::string account_name_candidate(std::string_view normalized_email, int sequence);
 
-// Returns the printable ASCII characters of host, cut to MAX_LOGIN_HOST_LENGTH. A remote party
-// chooses its host name, so it is never stored or shown as received.
+// Returns the printable ASCII characters of host, cut to MAX_LOGIN_HOST_LENGTH.
 [[nodiscard]] std::string printable_login_host(std::string_view host);
 
 } // namespace rots::account_domain

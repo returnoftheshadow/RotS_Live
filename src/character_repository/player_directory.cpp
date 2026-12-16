@@ -25,7 +25,8 @@ StoreStatus PlayerDirectory::rebuild(const std::vector<AccountRecord>& accounts,
 
     for (const auto& saved : saved_characters) {
         const Entry* const listed = rebuilt.find(saved.name);
-        if (listed == nullptr || saved.persistent_id.value() == 0) {
+        if (listed == nullptr || listed->owner_email != saved.owner_email
+            || saved.persistent_id.value() == 0) {
             return StoreStatus::failure(StoreError::CORRUPT_DATA);
         }
 
@@ -43,7 +44,10 @@ StoreStatus PlayerDirectory::rebuild(const std::vector<AccountRecord>& accounts,
 const PlayerDirectory::Entry* PlayerDirectory::find(std::string_view name) const
 {
     const auto found = entries.find(normalize(name));
-    return found == entries.end() ? nullptr : &found->second;
+    if (found == entries.end()) {
+        return nullptr;
+    }
+    return &found->second;
 }
 
 bool PlayerDirectory::used_by_another(

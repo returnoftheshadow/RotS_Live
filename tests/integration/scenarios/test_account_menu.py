@@ -16,14 +16,30 @@ import pytest
 
 from rots_harness import world
 from rots_harness.accounts import (
+    ACCOUNT_MENU_LOG_OUT,
     ACCOUNT_MENU_NEW_CHARACTER,
+    ATTEMPTS_ALLOWED,
+    CHARACTER_MENU_BACK,
+    CLOSE_TIMEOUT_SECONDS,
+    GOODBYE_REPLY,
     INVALID_CREDENTIALS_REPLY,
+    INVALID_RESET_CODE_REPLY,
+    NAME_ALREADY_LINKED_REPLY,
     NEW_CHARACTER_NAME_PROMPT,
+    NEW_PASSWORD_PROMPT,
+    PASSWORD_UPDATED_LINES,
+    RESET_CODE_PROMPT,
+    RESET_MENU_LINES,
+    RESET_MENU_RESET,
+    RETYPE_PASSWORD_PROMPT,
+    ROLEPLAY_QUESTION_FORMAT,
     SHORT_PASSWORD_REPLY,
     UNREADABLE_ROW_PART,
+    WRONG_PASSWORD,
     account_connection,
     account_show_characters,
     closes_within,
+    new_name_answer,
     playing_connection,
 )
 from rots_harness.characters import HARNESS_EMAIL, HARNESS_PASSWORD, IMPLEMENTOR, Character
@@ -50,8 +66,6 @@ ROOM_URUK_IDLE = 1190
 # The name look shows for ROOM_URUK_IDLE.
 ROOM_URUK_IDLE_NAME = "Uruk Idle"
 
-# A password the harness account does not have.
-WRONG_PASSWORD = "Wrongpass9"
 # A reset code that can never match: the game's codes are six digits
 # (generate_numeric_verification_code, account_management.cpp).
 WRONG_RESET_CODE = "notacode"
@@ -62,55 +76,24 @@ NEW_PASSWORD = "Newpass77x"
 SHORT_PASSWORD = "Short1"
 # A valid password that differs from NEW_PASSWORD, for the retype prompt.
 MISMATCHED_PASSWORD = "Newpass88x"
-# The account menu's log-out choice (show_account_menu, interpre.cpp).
-ACCOUNT_MENU_LOG_OUT = "0"
-# The character menu's back-to-the-account-menu choice (show_character_menu_impl, interpre.cpp).
-CHARACTER_MENU_BACK = "0"
-# The reset menu's reset choice (CON_ACCTPWDFAIL in nanny, interpre.cpp).
-RESET_MENU_RESET = "1"
-# Wrong passwords before the reset menu, and wrong reset codes before the connection closes
-# (nanny, interpre.cpp).
-ATTEMPTS_ALLOWED = 5
-# Seconds a connection is given to close after its last line: the game loop closes it in the
-# CON_CLOSE sweep of a later pass (game_loop, comm.cpp).
-CLOSE_TIMEOUT_SECONDS = 3.0
 # Seconds start_password_reset waits before it sends another code
-# (PASSWORD_RESET_RESEND_COOLDOWN_SECONDS, account_management_types.h).
+# (CODE_RESEND_COOLDOWN_SECONDS, account_domain/mailed_code.h).
 RESET_RESEND_COOLDOWN_SECONDS = 60
 # The longest the cooldown scenario may take between its two requests: the cooldown less a margin
 # for the server clock's whole seconds.
 RESET_REQUESTS_TIME_ALLOWED = RESET_RESEND_COOLDOWN_SECONDS - 5
 
-# What account log-out prints before the connection closes (CON_ACCTMENU in nanny, interpre.cpp).
-GOODBYE_REPLY = "Goodbye."
 # The line every account menu opens with (show_account_menu, interpre.cpp).
 ACCOUNT_MENU_HEADER = f"Account: {HARNESS_EMAIL}"
-# The reset menu shown instead of the password prompt after the last wrong password
-# (show_account_reset_menu, interpre.cpp).
-RESET_MENU_LINES = (
-    "1) Reset your account password",
-    "0) Disconnect",
-    "This menu will close in 90 seconds.",
-)
 # What a reset request prints whether or not a code was sent (CON_ACCTPWDFAIL in nanny).
 RESET_REQUESTED_LINES = (
     "If an account exists for that address, a reset code has been sent to it.",
     "The code is valid for 15 minutes.",
 )
-# The prompt for the emailed reset code (CON_ACCTPWDFAIL and CON_ACCTFORGOTCODE in nanny).
-RESET_CODE_PROMPT = "Reset code:"
-# What each wrong reset code but the last prints (CON_ACCTFORGOTCODE in nanny).
-INVALID_RESET_CODE_REPLY = "That reset code is invalid."
 # What the last wrong reset code prints before the connection closes (CON_ACCTFORGOTCODE).
 TOO_MANY_RESET_CODES_LINES = ("Too many invalid reset codes.", "Please reconnect and try again.")
-# The prompt after a correct reset code (CON_ACCTFORGOTCODE in nanny).
-NEW_PASSWORD_PROMPT = "New account password:"
-# The prompt after the new password (CON_ACCTFORGOTNEW in nanny).
-RETYPE_PASSWORD_PROMPT = "Retype the new password:"
 # What a retyped password that differs prints (CON_ACCTFORGOTCNF in nanny).
 PASSWORD_MISMATCH_REPLY = "Passwords don't match... start over."
-# What a completed reset prints before the connection closes (CON_ACCTFORGOTCNF).
-PASSWORD_UPDATED_LINES = ("Your password has been updated.", "Please log in again with your new password.")
 # The game.log lines a reset request writes (mudlog_account_event, interpre.cpp): requested when
 # start_password_reset succeeds, which includes a request inside the cooldown, send failed when
 # the server could not mail the code.
@@ -131,14 +114,8 @@ FAILED_LOGIN_PLURAL_WORD = "ATTEMPTS"
 # The words every failed-login notice contains, whatever the count.
 FAILED_LOGIN_NOTICE_WORDS = "SINCE YOUR LAST SUCCESSFUL LOGIN."
 
-# What a name another account (or this one) already links prints (CON_ACCTNEWCHAR in nanny).
-NAME_ALREADY_LINKED_REPLY = "That character name is already linked to an account."
 # What a name with anything but letters prints (CON_ACCTNEWCHAR, _parse_name in interpre.cpp).
 INVALID_NAME_REPLY = "Invalid character name."
-# The end of the question a free name gets (CON_ACCTNEWCHAR in nanny).
-ROLEPLAY_QUESTION_END = "a suitable name for roleplay in Middle-earth (Y/N)?"
-# The full question a free name gets; format with the name (CON_ACCTNEWCHAR in nanny).
-ROLEPLAY_QUESTION_FORMAT = "Is {} a suitable name for roleplay in Middle-earth (Y/N)?"
 # A free name for a new character: letters only, unused in every test world.
 FREE_NEW_NAME = "Thorin"
 # A name _parse_name refuses for its digit.
@@ -287,13 +264,6 @@ def enter_selected_character(connection: GameSession) -> str:
     connection.expect([ENTER_GAME_REPLY])
     looked = connection.command("look")
     return looked.room_name()
-
-
-def new_name_answer(connection: GameSession, name: str) -> str:
-    """Send name at the new character name prompt and return the reply up to the next prompt."""
-    connection.send_line(name)
-    outcomes = [NEW_CHARACTER_NAME_PROMPT, ROLEPLAY_QUESTION_END, ACCOUNT_MENU_PROMPT, LOGIN_EMAIL_PROMPT]
-    return connection.expect(outcomes)
 
 
 def start_new_character(connection: GameSession) -> None:

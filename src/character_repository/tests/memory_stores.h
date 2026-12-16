@@ -93,7 +93,7 @@ public:
 
     StoreStatus save(TransactionGuard&, const persistence_dto::AccountRecord& account) override
     {
-        return stage([&] { staged.accounts[account.normalized_email] = account; });
+        return stage([&]() -> void { staged.accounts[account.normalized_email] = account; });
     }
 
     storage_ports::StoreResult<std::vector<persistence_dto::AccountRecord>>
@@ -126,7 +126,9 @@ public:
     StoreStatus save_character(TransactionGuard&, std::string_view owner_email,
         const persistence_dto::CharacterRecord& character) override
     {
-        return stage([&] { staged.characters[path({ owner_email, character.name })] = character; });
+        return stage([&]() -> void {
+            staged.characters[path({ owner_email, character.name })] = character;
+        });
     }
 
     StoreStatus save_inventory(TransactionGuard&, CharacterKey key,
@@ -135,7 +137,7 @@ public:
         if (staged.characters.count(path(key)) == 0) {
             return StoreStatus::failure(StoreError::NOT_FOUND);
         }
-        return stage([&] { staged.inventories[path(key)] = inventory; });
+        return stage([&]() -> void { staged.inventories[path(key)] = inventory; });
     }
 
     StoreStatus delete_character(TransactionGuard&, CharacterKey key, Removal removal) override
@@ -143,7 +145,7 @@ public:
         if (staged.characters.count(path(key)) == 0) {
             return StoreStatus::failure(StoreError::NOT_FOUND);
         }
-        return stage([&] {
+        return stage([&]() -> void {
             staged.characters.erase(path(key));
             staged.inventories.erase(path(key));
             staged.histories.erase(path(key));
@@ -163,7 +165,9 @@ public:
         std::vector<Summary> summaries;
         for (const auto& entry : records.characters) {
             const auto& character = entry.second;
-            summaries.push_back({ character.persistent_id, character.name, character.level });
+            const std::string owner_email = entry.first.substr(0, entry.first.find('/'));
+            summaries.push_back(
+                { character.persistent_id, character.name, character.level, owner_email });
         }
         return Summaries::success(std::move(summaries));
     }
@@ -177,7 +181,7 @@ public:
     StoreStatus save_vault(TransactionGuard&, std::string_view normalized_account_name, Side side,
         const persistence_dto::BankVaultRecord& vault) override
     {
-        return stage([&] { staged.vaults[path(normalized_account_name, side)] = vault; });
+        return stage([&]() -> void { staged.vaults[path(normalized_account_name, side)] = vault; });
     }
 
     storage_ports::StoreResult<persistence_dto::ExploitHistory> load_history(
@@ -196,7 +200,7 @@ public:
         if (staged.characters.count(path(key)) == 0) {
             return StoreStatus::failure(StoreError::NOT_FOUND);
         }
-        return stage([&] {
+        return stage([&]() -> void {
             auto& entries = staged.histories[path(key)].entries;
             entries.insert(entries.begin(), events.begin(), events.end());
         });
@@ -240,7 +244,11 @@ private:
             if (!failure || *failure == StoreError::COMMITTED_CLEANUP_FAILED) {
                 stores.records = stores.staged;
             }
-            return failure ? StoreStatus::failure(*failure) : StoreStatus::success({ });
+
+            if (failure) {
+                return StoreStatus::failure(*failure);
+            }
+            return StoreStatus::success({ });
         }
 
     private:
@@ -251,8 +259,11 @@ private:
     {
         std::string file = std::string(key.owner_email) + "/";
         for (const char letter : key.name) {
-            const bool capital = letter >= 'A' && letter <= 'Z';
-            file += capital ? static_cast<char>(letter - 'A' + 'a') : letter;
+            if (letter >= 'A' && letter <= 'Z') {
+                file += static_cast<char>(letter - 'A' + 'a');
+            } else {
+                file += letter;
+            }
         }
         return file;
     }

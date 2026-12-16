@@ -1,4 +1,5 @@
 #include "rots/account_domain/identity_rules.h"
+#include "rots/persistence_codec/identity.h"
 
 #include <gtest/gtest.h>
 
@@ -10,6 +11,7 @@
 namespace {
 using namespace rots::account_domain;
 
+// Text given to an identity rule and the refusal expected.
 struct RuleCase {
     std::string text; // The text given to the rule.
     std::optional<IdentityError> refusal; // Nothing when the rule accepts the text.
@@ -26,8 +28,9 @@ void expect_rule(Rule rule, const std::vector<RuleCase>& cases)
 
 TEST(AccountDomainIdentity, EveryRefusalHasItsOwnSentence)
 {
+    // One refusal and how it reads.
     struct Wording {
-        IdentityError error;
+        IdentityError error; // The broken rule.
         std::string_view text; // The exact sentence shown.
     };
     const std::vector<Wording> wordings {
@@ -126,6 +129,42 @@ TEST(AccountDomainIdentity, EmailAddressesReportTheFirstRuleTheyBreak)
             { "pla,yer@example.com", unsupported }, { "player@exam_ple.com", unsupported },
             { "player@other@example.com", unsupported },
             { "player\xe9@example.com", unsupported } });
+}
+
+// An address or name that passes here but not there would be accepted and then fail to be stored.
+TEST(AccountDomainIdentity, TheStorageCodecAcceptsTheSameAddressesAndNames)
+{
+    namespace codec = rots::persistence_codec;
+    const std::string longest_address = std::string(88, 'a') + "@example.com";
+    std::vector<std::string> addresses { "", "player", "player@", "@example.com", "@", "a@b.c",
+        longest_address, "a" + longest_address, "player@example", "player@example.com.",
+        "player@.example.com", ".player@example.com", "player.@example.com",
+        "pla..yer@example.com", "player@example..com", "player@other@example.com",
+        "player@example.com,a@b.c", "player@example.com;", "a b@example.com" };
+    std::vector<std::string> names { "", "a", "ab", "abc", "a_b-1", "-_-", std::string(20, 'a'),
+        std::string(21, 'a'), "pi pi", "../pi" };
+    // Every byte in each part of an address and inside a name.
+    for (int byte = 0; byte < 256; ++byte) {
+        const std::string character(1, static_cast<char>(byte));
+        addresses.push_back("pla" + character + "yer@example.com");
+        addresses.push_back("player@exam" + character + "ple.com");
+        names.push_back("pla" + character + "yer");
+    }
+
+    for (const std::string& address : addresses) {
+        const std::string key = normalize_identity(address);
+        EXPECT_EQ(codec::normalize(address), key);
+        EXPECT_EQ(codec::valid_email(key), !check_email(address))
+            << "address: \"" << address << '"';
+    }
+
+    for (const std::string& name : names) {
+        const std::string key = normalize_identity(name);
+        EXPECT_EQ(codec::valid_name(key), !check_character_name(name)) << "name: \"" << name << '"';
+        const bool long_enough = key.size() >= MIN_ACCOUNT_NAME_LENGTH;
+        EXPECT_EQ(codec::valid_name(key) && long_enough, !check_account_name(name))
+            << "name: \"" << name << '"';
+    }
 }
 
 TEST(AccountDomainIdentity, PasswordsReportTheFirstRuleTheyBreakAndAreNotTrimmed)

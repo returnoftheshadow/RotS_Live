@@ -210,11 +210,16 @@ std::string account_name_candidate(std::string_view normalized_email, int sequen
         name = FALLBACK_ACCOUNT_NAME;
     }
 
-    const std::string suffix = sequence > 0 ? std::to_string(sequence) : std::string();
+    std::string suffix;
+    if (sequence > 0) {
+        suffix = std::to_string(sequence);
+    }
+
     const std::size_t prefix_limit = MAX_ACCOUNT_NAME_LENGTH - suffix.size();
     return name.substr(0, prefix_limit) + suffix;
 }
 
+// A remote party chooses its host name, so control characters must not reach files or screens.
 std::string printable_login_host(std::string_view host)
 {
     std::string printable;

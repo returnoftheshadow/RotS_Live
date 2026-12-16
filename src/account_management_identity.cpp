@@ -75,7 +75,7 @@ bool verify_password(const std::string& password, const std::string& password_ha
 
 namespace {
 
-// Whether code is the one code_hash was made from, as rots/account_domain/code_answers.h asks.
+// Whether code is the one code_hash was made from. Passed to the domain's answer functions.
 bool code_matches(std::string_view code, const std::string& code_hash)
 {
     const std::string code_text(code);
@@ -99,8 +99,9 @@ bool initialize_new_account(const std::string& account_name, const std::string& 
 
     std::string password_hash;
     std::string password_salt;
-    if (!generate_password_credentials(password, &password_hash, &password_salt, error_message))
+    if (!generate_password_credentials(password, &password_hash, &password_salt, error_message)) {
         return false;
+    }
 
     const std::string normalized_name = normalize_account_name(account_name);
     const std::string normalized_email = normalize_email(email);
@@ -128,8 +129,9 @@ bool prepare_email_verification_code(AccountData* account, long sent_at, std::st
     std::string verification_hash;
     std::string verification_salt;
     if (!generate_hash_for_secret(
-            generated_code, &verification_hash, &verification_salt, error_message))
+            generated_code, &verification_hash, &verification_salt, error_message)) {
         return false;
+    }
 
     domain::store_verification_code(*account, verification_hash, sent_at);
     *verification_code = generated_code;
@@ -596,8 +598,9 @@ bool start_password_reset(const std::string& root_directory, const std::string& 
 
     std::string reset_hash;
     std::string reset_salt;
-    if (!generate_hash_for_secret(generated_code, &reset_hash, &reset_salt, error_message))
+    if (!generate_hash_for_secret(generated_code, &reset_hash, &reset_salt, error_message)) {
         return false;
+    }
 
     domain::store_reset_code(stored_account, reset_hash, sent_at);
 
@@ -645,9 +648,11 @@ bool check_password_reset_code(const std::string& root_directory, const std::str
         (void)write_succeeded;
     }
 
-    const bool exhausted = answer == domain::CodeAnswer::EXHAUSTED;
-    set_error(
-        error_message, exhausted ? "Too many invalid reset codes." : "That reset code is invalid.");
+    std::string refusal = "That reset code is invalid.";
+    if (answer == domain::CodeAnswer::EXHAUSTED) {
+        refusal = "Too many invalid reset codes.";
+    }
+    set_error(error_message, refusal);
     return false;
 }
 
@@ -672,8 +677,9 @@ bool complete_password_reset(const std::string& root_directory, const std::strin
 
     std::string password_hash;
     std::string password_salt;
-    if (!generate_password_credentials(new_password, &password_hash, &password_salt, error_message))
+    if (!generate_password_credentials(new_password, &password_hash, &password_salt, error_message)) {
         return false;
+    }
 
     domain::finish_password_reset(stored_account, password_hash, password_salt, reset_at);
     if (!write_account_file(root_directory, stored_account, error_message))

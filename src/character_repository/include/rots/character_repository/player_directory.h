@@ -29,7 +29,8 @@ public:
 
     // Replaces the contents by every name on the accounts' rosters, with the ID and level of its
     // saved character. A name or ID used twice is CONFLICT. A saved character without an ID, or
-    // that no roster lists, is CORRUPT_DATA. A failure leaves the contents as they were.
+    // that the account it is filed under does not list, is CORRUPT_DATA. A failure leaves the
+    // contents as they were.
     [[nodiscard]] storage_ports::StoreStatus rebuild(
         const std::vector<persistence_dto::AccountRecord>& accounts,
         const std::vector<storage_ports::CharacterStore::Summary>& saved_characters);

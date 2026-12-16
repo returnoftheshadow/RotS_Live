@@ -1,6 +1,6 @@
 // Runs the same character changes through the server's own functions and through
 // rots::character_repository::CharacterRepository, each on its own files, and compares what is
-// stored. The repository works on real files here; its own tests use stores in memory.
+// stored.
 
 #include "../account_management.h"
 #include "../character_json.h"
@@ -41,6 +41,7 @@ namespace {
 namespace codec = rots::persistence_codec;
 namespace dto = rots::persistence_dto;
 namespace repo = rots::character_repository;
+namespace roster_order = rots::roster_order;
 namespace storage = rots::storage_fs;
 using rots::domain_ids::MobVnum;
 using rots::domain_ids::ObjVnum;
@@ -174,8 +175,9 @@ std::string as_server_reads(const std::string& path, const std::string& bytes)
 // Returns the server's records by "<email>/<file>". Its files are below accounts/<letters>/.
 std::map<std::string, std::string> server_records()
 {
+    const std::map<std::string, std::string> tree = read_tree(SERVER_ROOT);
     std::map<std::string, std::string> records;
-    for (const auto& [path, bytes] : read_tree(SERVER_ROOT)) {
+    for (const auto& [path, bytes] : tree) {
         const std::size_t email = path.find('/', path.find('/') + 1) + 1;
         records[path.substr(email)] = as_server_reads(path, bytes);
     }
@@ -186,8 +188,9 @@ std::map<std::string, std::string> server_records()
 // accounts/u-<email>/, its vaults below vaults/u-<account name>/.
 std::map<std::string, std::string> repository_records()
 {
+    const std::map<std::string, std::string> tree = read_tree(SCRATCH_ROOT);
     std::map<std::string, std::string> records;
-    for (const auto& [path, bytes] : read_tree(SCRATCH_ROOT)) {
+    for (const auto& [path, bytes] : tree) {
         const bool vault = path.find("vaults/") == 0;
         if (!vault && path.find("accounts/") != 0) {
             continue;
@@ -196,9 +199,15 @@ std::map<std::string, std::string> repository_records()
         const std::size_t owner = path.find("u-") + 2;
         const std::size_t separator = path.find('/', owner);
         std::string key = path.substr(owner, separator - owner);
-        key += vault ? "@example.com/" : "/";
-        const std::string file = path.substr(separator + 1);
-        key += file.find("u-") == 0 ? file.substr(2) : file;
+        if (vault) {
+            key += "@example.com";
+        }
+        key += "/";
+        std::string file = path.substr(separator + 1);
+        if (file.find("u-") == 0) {
+            file.erase(0, 2);
+        }
+        key += file;
         records[key] = as_server_reads(path, bytes);
     }
     return records;
@@ -293,8 +302,9 @@ protected:
     // Copies the server's files into the repository's store and opens it.
     void import()
     {
+        const std::map<std::string, std::string> tree = read_tree(SERVER_ROOT);
         std::vector<storage::SnapshotFile> snapshot;
-        for (const auto& [key, bytes] : read_tree(SERVER_ROOT)) {
+        for (const auto& [key, bytes] : tree) {
             snapshot.push_back({ key, bytes });
         }
         ASSERT_TRUE(storage::migrate_players(store, snapshot));
@@ -337,7 +347,10 @@ protected:
     // Returns the bytes of one of the server's files for a character.
     std::string server_file(const std::string& email, const std::string& file)
     {
-        const std::string buckets = email == FIRST_EMAIL ? "K-O" : "P-T";
+        std::string buckets = "P-T";
+        if (email == FIRST_EMAIL) {
+            buckets = "K-O";
+        }
         return read_file(SERVER_ROOT + "/accounts/" + buckets + "/" + email + "/" + file);
     }
 
@@ -345,20 +358,29 @@ protected:
     dto::CharacterRecord server_character(const std::string& email, const std::string& name)
     {
         const auto record = codec::decode_character(server_file(email, name + ".character.json"));
-        EXPECT_TRUE(record);
-        return record ? *record.value() : dto::CharacterRecord { };
+        if (!record) {
+            ADD_FAILURE() << "The codec refused the server's file of " << name;
+            return { };
+        }
+        return *record.value();
     }
     dto::InventoryBundleRecord server_inventory(const std::string& email, const std::string& name)
     {
         const auto record = codec::decode_inventory(server_file(email, name + ".objects.json"));
-        EXPECT_TRUE(record);
-        return record ? *record.value() : dto::InventoryBundleRecord { };
+        if (!record) {
+            ADD_FAILURE() << "The codec refused the server's file of " << name;
+            return { };
+        }
+        return *record.value();
     }
     dto::ExploitHistory server_history(const std::string& email, const std::string& name)
     {
         const auto record = codec::decode_exploits(server_file(email, name + ".exploits.json"));
-        EXPECT_TRUE(record);
-        return record ? *record.value() : dto::ExploitHistory { };
+        if (!record) {
+            ADD_FAILURE() << "The codec refused the server's file of " << name;
+            return { };
+        }
+        return *record.value();
     }
 
     // Expects every record to agree on both sides, and the repository's index to be what another
@@ -388,8 +410,11 @@ protected:
     std::string last_played() const
     {
         const auto loaded = files.load_by_email(FIRST_EMAIL);
-        EXPECT_TRUE(loaded);
-        return loaded ? loaded.value()->last_played_character : "";
+        if (!loaded) {
+            ADD_FAILURE() << "The first account cannot be read.";
+            return "";
+        }
+        return loaded.value()->last_played_character;
     }
 
     // The working directory both roots are relative to. It outlives the stores below.
@@ -442,8 +467,9 @@ TEST_F(CharacterRepositoryParity, ABankDepositStoresTheSameVaultAndCharacter)
 {
     import();
     bank_vault_forget_all_for_tests();
-    bank_set_directory_resolver(
-        [](const std::string&) { return SERVER_ROOT + "/accounts/K-O/" + FIRST_EMAIL; });
+    bank_set_directory_resolver([](const std::string&) -> std::string {
+        return SERVER_ROOT + "/accounts/K-O/" + FIRST_EMAIL;
+    });
     std::string error;
     bank_vault* const vault = bank_vault_open("one", BANK_SIDE_LIGHT, &error);
     ASSERT_NE(vault, nullptr) << error;
@@ -471,7 +497,8 @@ TEST_F(CharacterRepositoryParity, ARenameMovesAndRelinksTheSameRecords)
 {
     import();
     ASSERT_TRUE(repository.record_last_played(ARAGORN));
-    const auto rename_both = [this](CharacterKey key, const char* new_name, int number, int level) {
+    const auto rename_both = [this](CharacterKey key, const char* new_name, int number,
+                                 int level) -> void {
         ASSERT_TRUE(account::admin_rename_linked_character(
             SERVER_ROOT, "one", std::string(key.name), new_name, NOW, nullptr, &server_error))
             << server_error;
@@ -496,7 +523,7 @@ TEST_F(CharacterRepositoryParity, ARenameIsRefusedWhereTheServerRefusesIt)
     import();
     const auto before = repository_records();
     const auto expect_both_refuse = [this](CharacterKey key, const std::string& new_name,
-                                        const std::string& text, StoreError reason) {
+                                        const std::string& text, StoreError reason) -> void {
         EXPECT_FALSE(account::admin_rename_linked_character(
             SERVER_ROOT, "one", std::string(key.name), new_name, NOW, nullptr, &server_error));
         EXPECT_EQ(server_error, text);
@@ -529,7 +556,7 @@ TEST_F(CharacterRepositoryParity, ADeletionRemovesTheSameRecords)
 {
     import();
     ASSERT_TRUE(repository.record_last_played(ARAGORN));
-    const auto delete_both = [this](CharacterKey key, CharacterStore::Removal removal) {
+    const auto delete_both = [this](CharacterKey key, CharacterStore::Removal removal) -> void {
         ASSERT_TRUE(account::admin_delete_linked_character(
             SERVER_ROOT, "one", std::string(key.name), NOW, nullptr, &server_error))
             << server_error;
@@ -564,7 +591,7 @@ TEST_F(CharacterRepositoryParity, AChangeTheFilesRefuseLeavesEveryFileAlone)
     for (const std::string& email : { FIRST_EMAIL, SECOND_EMAIL }) {
         make_directory(SCRATCH_ROOT + "/accounts/u-" + email + "/.rots-txn-account.json");
     }
-    const auto expect_refused = [&](const rots::storage_ports::StoreStatus& result) {
+    const auto expect_refused = [&](const rots::storage_ports::StoreStatus& result) -> void {
         EXPECT_EQ(error_of(result), StoreError::CONFLICT);
         EXPECT_EQ(read_tree(SCRATCH_ROOT), before);
     };
@@ -591,11 +618,12 @@ TEST_F(CharacterRepositoryParity, AChangeTheFilesRefuseLeavesEveryFileAlone)
 TEST_F(CharacterRepositoryParity, RandomRostersAreOrderedAlike)
 {
     std::mt19937 random(20261216);
-    const auto pick = [&random](int lowest, int highest) {
+    const auto pick = [&random](int lowest, int highest) -> int {
         return std::uniform_int_distribution<int>(lowest, highest)(random);
     };
     for (int number = 10; number < 50; ++number) {
-        // Two letters after the number keep the names unique, and few levels make ties common.
+        // The number keeps the names unique, the random first letter shuffles their order, and few
+        // levels make ties common.
         const std::string name
             = std::string(1, static_cast<char>('a' + pick(0, 25))) + "x" + std::to_string(number);
         char_file_u character = make_stored_character(name.c_str(), number, pick(1, 5) * 20);
@@ -616,18 +644,21 @@ TEST_F(CharacterRepositoryParity, RandomRostersAreOrderedAlike)
     for (int sort = 0; sort < 5; ++sort) {
         for (int filter = 0; filter < 5; ++filter) {
             SCOPED_TRACE(std::to_string(sort) + " " + std::to_string(filter));
+            const std::vector<std::size_t> positions = account::ordered_roster_indices(SERVER_ROOT,
+                account, static_cast<account::RosterSort>(sort),
+                static_cast<account::RosterFilter>(filter));
             std::vector<std::string> expected;
-            for (const std::size_t position : account::ordered_roster_indices(SERVER_ROOT, account,
-                     static_cast<account::RosterSort>(sort),
-                     static_cast<account::RosterFilter>(filter))) {
+            for (const std::size_t position : positions) {
                 expected.push_back(account.characters[position]);
             }
 
-            const auto roster = repository.roster(SECOND_EMAIL, static_cast<repo::RosterSort>(sort),
-                static_cast<repo::RosterFilter>(filter));
+            const auto roster = repository.roster(SECOND_EMAIL,
+                static_cast<roster_order::RosterSort>(sort),
+                static_cast<roster_order::RosterFilter>(filter));
             ASSERT_TRUE(roster);
+            const std::vector<repo::RosterEntry>& entries = *roster.value();
             std::vector<std::string> names;
-            for (const repo::RosterEntry& entry : *roster.value()) {
+            for (const repo::RosterEntry& entry : entries) {
                 names.push_back(entry.name);
             }
             EXPECT_EQ(names, expected);
@@ -636,7 +667,8 @@ TEST_F(CharacterRepositoryParity, RandomRostersAreOrderedAlike)
     }
 }
 
-// Every combination of what the spell leaves and what it does not, on weapons and on armour.
+// Every combination of what the spell leaves and what it does not, on weapons and on armour. An
+// enchanted object without a prototype is left out: the next test covers the one difference.
 TEST_F(CharacterRepositoryParity, OldEnchantmentsAreRecordedOnTheSameObjects)
 {
     std::vector<index_data> numbers(5);
@@ -645,7 +677,10 @@ TEST_F(CharacterRepositoryParity, OldEnchantmentsAreRecordedOnTheSameObjects)
     const std::vector<int> prototype_flags { 0, ITEM_ANTI_GOOD, ITEM_ANTI_EVIL, 0, 0 };
     for (std::size_t index = 0; index < item_numbers.size(); ++index) {
         numbers[index].virt = item_numbers[index];
-        objects[index].obj_flags.type_flag = item_numbers[index] == 1004 ? ITEM_ARMOR : ITEM_WEAPON;
+        objects[index].obj_flags.type_flag = ITEM_WEAPON;
+        if (item_numbers[index] == 1004) {
+            objects[index].obj_flags.type_flag = ITEM_ARMOR;
+        }
         objects[index].obj_flags.extra_flags = prototype_flags[index];
     }
     const ScopedGlobal<index_data*> index_scope(obj_index, numbers.data());
@@ -659,6 +694,9 @@ TEST_F(CharacterRepositoryParity, OldEnchantmentsAreRecordedOnTheSameObjects)
         for (const int caster_flags :
             { 0, ITEM_ANTI_GOOD, ITEM_ANTI_EVIL, ITEM_ANTI_GOOD | ITEM_ANTI_EVIL }) {
             for (const int change : { 0, 1, 2, 3, 4 }) {
+                if (item_number == 9999 && change == 0) {
+                    continue;
+                }
                 objects_json::ObjectRecord object;
                 object.item_number = item_number;
                 object.wear_pos = MAX_WEAR;
@@ -716,6 +754,59 @@ TEST_F(CharacterRepositoryParity, OldEnchantmentsAreRecordedOnTheSameObjects)
     objects_json::ObjectSaveData second_save;
     ASSERT_TRUE(objects_json::deserialize_objects_from_json(*encoded_again.value(), &second_save));
     EXPECT_EQ(objects_json::first_differing_field(second_save, server_save), "");
+}
+
+// The server marks such a save as current, and never looks at its objects again.
+TEST_F(CharacterRepositoryParity, AnEnchantedObjectWithoutAPrototypeIsNamedByALaterLogin)
+{
+    constexpr int sword = 1001;
+    constexpr int later_sword = 9999;
+    std::vector<index_data> numbers(2);
+    std::vector<obj_data> objects(2);
+    numbers[0].virt = sword;
+    numbers[1].virt = later_sword;
+    objects[0].obj_flags.type_flag = ITEM_WEAPON;
+    objects[1].obj_flags.type_flag = ITEM_WEAPON;
+    const ScopedGlobal<index_data*> index_scope(obj_index, numbers.data());
+    const ScopedGlobal<obj_data*> object_scope(obj_proto, objects.data());
+    const ScopedGlobal<int> top_scope(top_of_objt, 0);
+
+    objects_json::ObjectSaveData save = make_object_save(50, sword);
+    save.version = objects_json::OBJECTS_SCHEMA_VERSION_UNRECORDED_ENCHANTS;
+    save.objects.clear();
+    for (const int item_number : { sword, later_sword }) {
+        objects_json::ObjectRecord object;
+        object.item_number = item_number;
+        object.wear_pos = MAX_WEAR;
+        object.extra_flags = ITEM_MAGIC | ITEM_ANTI_GOOD;
+        object.affects[0] = { APPLY_OB, 6 };
+        save.objects.push_back(object);
+    }
+    write_file(account::account_character_object_path(SERVER_ROOT, "one", "aragorn"),
+        objects_json::serialize_objects_to_json(save));
+    import();
+
+    const auto player = repository.load_for_login(ARAGORN);
+    ASSERT_TRUE(player);
+    EXPECT_FALSE(player.value()->inventory_upgraded);
+    ASSERT_TRUE(player.value()->inventory);
+    EXPECT_EQ(player.value()->inventory->schema_version, 1u);
+    EXPECT_EQ(player.value()->inventory->objects[0].enchants.size(), 1u);
+    EXPECT_TRUE(player.value()->inventory->objects[1].enchants.empty());
+    ASSERT_TRUE(repository.save(ARAGORN, player.value()->character, &*player.value()->inventory));
+
+    // The same world with every prototype.
+    top_of_objt = 1;
+    const auto again = repository.load_for_login(ARAGORN);
+    ASSERT_TRUE(again);
+    EXPECT_TRUE(again.value()->inventory_upgraded);
+    const dto::InventoryBundleRecord& inventory = *again.value()->inventory;
+    EXPECT_EQ(inventory.schema_version, 2u);
+    ASSERT_EQ(inventory.objects.size(), 2u);
+    for (const dto::ObjectRecord& object : inventory.objects) {
+        ASSERT_EQ(object.enchants.size(), 1u) << object.prototype.value();
+        EXPECT_EQ(object.enchants[0].alignment, ENCHANT_ALIGN_EVIL) << object.prototype.value();
+    }
 }
 
 } // namespace

@@ -39,7 +39,7 @@ def stored_account(lib_dir: Path) -> dict:
 
 
 def folder_of_account(lib_dir: Path, email: str) -> Path:
-    """Return the folder of the account registered as email, in lower case.
+    """Return the folder of the account registered as email, which is given in lower case.
 
     Looks under every letter range and asserts exactly one such folder exists.
     """

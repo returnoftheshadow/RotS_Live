@@ -1,4 +1,4 @@
-#include "rots/character_repository/roster_order.h"
+#include "rots/roster_order/roster_order.h"
 
 #include <gtest/gtest.h>
 
@@ -8,7 +8,7 @@
 #include <vector>
 
 namespace {
-using namespace rots::character_repository;
+using namespace rots::roster_order;
 
 // Race numbers as saved.
 constexpr int GOD = 0;
@@ -57,8 +57,9 @@ RosterRow make_unreadable_row(std::string_view name)
 std::vector<std::string> ordered_names(
     const std::vector<RosterRow>& rows, RosterSort sort, RosterFilter filter = RosterFilter::NONE)
 {
+    const std::vector<std::size_t> order = order_roster(rows, sort, filter);
     std::vector<std::string> names;
-    for (const std::size_t position : order_roster(rows, sort, filter)) {
+    for (const std::size_t position : order) {
         names.emplace_back(rows[position].name);
     }
     return names;
@@ -102,8 +103,9 @@ TEST(RosterOrder, AFilterKeepsEveryCharacterStrongestInItsProfession)
         make_classed_row("ranger", HUMAN, 30, 30, 60, 30),
         make_classed_row("warrior", HUMAN, 30, 30, 30, 60),
         make_classed_row("gish", HUMAN, 60, 0, 0, 60), make_unreadable_row("lost") };
-    const auto kept
-        = [&rows](RosterFilter filter) { return ordered_names(rows, RosterSort::ACCOUNT, filter); };
+    const auto kept = [&rows](RosterFilter filter) -> Names {
+        return ordered_names(rows, RosterSort::ACCOUNT, filter);
+    };
     EXPECT_EQ(kept(RosterFilter::MAGE), (Names { "mage", "gish" }));
     EXPECT_EQ(kept(RosterFilter::MYSTIC), (Names { "mystic" }));
     EXPECT_EQ(kept(RosterFilter::RANGER), (Names { "ranger" }));
@@ -128,8 +130,12 @@ TEST(RosterOrder, TwoHundredRowsAreShownAfterSortingAndFiltering)
 {
     std::vector<RosterRow> rows;
     for (int level = 1; level <= 250; ++level) {
+        int profession = WARRIOR;
+        if (level <= 20) {
+            profession = MAGE;
+        }
         rows.push_back(make_row("same", level, HUMAN));
-        rows.back().points[level <= 20 ? MAGE : WARRIOR] = 100;
+        rows.back().points[profession] = 100;
     }
     const auto unsorted = order_roster(rows, RosterSort::ACCOUNT, RosterFilter::NONE);
     ASSERT_EQ(unsorted.size(), 200u);
@@ -148,14 +154,18 @@ TEST(RosterOrder, TwoHundredRowsAreShownAfterSortingAndFiltering)
 TEST(RosterOrder, RandomRostersAreOrderedPairByPair)
 {
     std::mt19937 random(20261216);
-    const auto pick = [&random](int lowest, int highest) {
+    const auto pick = [&random](int lowest, int highest) -> int {
         return std::uniform_int_distribution<int>(lowest, highest)(random);
     };
     const auto key = [](const RosterRow& row, RosterSort sort) -> std::string {
         // The keys have fixed widths, so comparing text compares numbers.
         std::string name(row.name);
-        std::transform(name.begin(), name.end(), name.begin(),
-            [](char letter) { return letter < 'a' ? static_cast<char>(letter + 32) : letter; });
+        std::transform(name.begin(), name.end(), name.begin(), [](char letter) -> char {
+            if (letter < 'a') {
+                return static_cast<char>(letter + 32);
+            }
+            return letter;
+        });
         switch (sort) {
         case RosterSort::NAME:
             return name;

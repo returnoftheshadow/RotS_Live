@@ -12,7 +12,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "rots/character_repository/old_enchantments.h"
+#include "rots/persistence_codec/old_enchantments.h"
 #include "rots/text_formatting/ascii.h"
 #include "color.h"
 #include "comm.h"
@@ -4765,8 +4765,21 @@ bool write_exploit_record_for_character(const std::string& root_directory, const
 
 namespace {
 
-// Returns what the old-enchantment rule needs to know of an object's prototype.
-std::optional<rots::character_repository::PrototypeTraits> find_prototype_traits(int item_number)
+// The old-enchantment rule uses the server's codes.
+static_assert(rots::persistence_codec::ITEM_WEAPON == ITEM_WEAPON);
+static_assert(rots::persistence_codec::ITEM_MAGIC == ITEM_MAGIC);
+static_assert(rots::persistence_codec::ITEM_ANTI_GOOD == ITEM_ANTI_GOOD);
+static_assert(rots::persistence_codec::ITEM_ANTI_EVIL == ITEM_ANTI_EVIL);
+static_assert(rots::persistence_codec::APPLY_NONE == APPLY_NONE);
+static_assert(rots::persistence_codec::APPLY_OB == APPLY_OB);
+static_assert(rots::persistence_codec::ENCHANT_OB == ENCHANT_OB);
+static_assert(rots::persistence_codec::ENCHANT_ALIGN_NEUTRAL == ENCHANT_ALIGN_NEUTRAL);
+static_assert(rots::persistence_codec::ENCHANT_ALIGN_GOOD == ENCHANT_ALIGN_GOOD);
+static_assert(rots::persistence_codec::ENCHANT_ALIGN_EVIL == ENCHANT_ALIGN_EVIL);
+
+// Returns what the old-enchantment rule needs to know of an object's prototype, or nothing when no
+// prototype has that number.
+std::optional<rots::persistence_codec::PrototypeTraits> find_prototype_traits(int item_number)
 {
     const int rnum = real_object(item_number);
     if (rnum < 0) {
@@ -4774,14 +4787,14 @@ std::optional<rots::character_repository::PrototypeTraits> find_prototype_traits
     }
 
     const obj_flag_data& flags = obj_proto[rnum].obj_flags;
-    return rots::character_repository::PrototypeTraits { flags.type_flag,
+    return rots::persistence_codec::PrototypeTraits { flags.type_flag,
         static_cast<std::uint32_t>(flags.extra_flags) };
 }
 
 // Returns the parts of a saved object that the old-enchantment rule looks at.
-rots::character_repository::SavedObjectTraits saved_object_traits(const objects_json::ObjectRecord& record)
+rots::persistence_codec::SavedObjectTraits saved_object_traits(const objects_json::ObjectRecord& record)
 {
-    rots::character_repository::SavedObjectTraits traits;
+    rots::persistence_codec::SavedObjectTraits traits;
     static_assert(std::tuple_size_v<decltype(traits.affects)> == MAX_OBJ_AFFECT);
     traits.item_number = record.item_number;
     traits.extra_flags = static_cast<std::uint32_t>(record.extra_flags);
@@ -4798,8 +4811,9 @@ int record_old_enchants_in(std::vector<objects_json::ObjectRecord>* records)
 {
     int recorded = 0;
     for (objects_json::ObjectRecord& record : *records) {
-        const auto enchantment = rots::character_repository::find_old_enchantment(
-            saved_object_traits(record), find_prototype_traits);
+        const rots::persistence_codec::SavedObjectTraits traits = saved_object_traits(record);
+        const auto enchantment
+            = rots::persistence_codec::find_old_enchantment(traits, find_prototype_traits);
         if (enchantment) {
             record.enchants.push_back({ enchantment->type, enchantment->alignment, enchantment->amount });
             recorded++;

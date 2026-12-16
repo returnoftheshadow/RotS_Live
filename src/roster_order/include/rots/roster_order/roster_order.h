@@ -1,5 +1,5 @@
-#ifndef ROTS_CHARACTER_REPOSITORY_ROSTER_ORDER_H
-#define ROTS_CHARACTER_REPOSITORY_ROSTER_ORDER_H
+#ifndef ROTS_ROSTER_ORDER_ROSTER_ORDER_H
+#define ROTS_ROSTER_ORDER_ROSTER_ORDER_H
 
 #include <array>
 #include <cstddef>
@@ -8,7 +8,7 @@
 #include <vector>
 
 // Decides which of an account's characters a roster shows, and in what order.
-namespace rots::character_repository {
+namespace rots::roster_order {
 
 // Most characters one roster shows.
 inline constexpr std::size_t MAX_ROSTER_ROWS = 200;
@@ -64,6 +64,6 @@ struct RosterRow {
 // Returns the sort stored as name, or nothing when no sort is. Case and spaces count.
 [[nodiscard]] std::optional<RosterSort> find_roster_sort(std::string_view name);
 
-} // namespace rots::character_repository
+} // namespace rots::roster_order
 
 #endif

@@ -13,12 +13,24 @@ import re
 import pytest
 
 from rots_harness.accounts import (
+    ACCOUNT_MENU_LOG_OUT,
+    ATTEMPTS_ALLOWED,
+    CLOSE_TIMEOUT_SECONDS,
     CREATE_ACCOUNT_QUESTION,
+    GOODBYE_REPLY,
     INVALID_CREDENTIALS_REPLY,
+    INVALID_RESET_CODE_REPLY,
     NEW_ACCOUNT_PASSWORD_PROMPT,
+    NEW_PASSWORD_PROMPT,
+    PASSWORD_UPDATED_LINES,
+    RESET_CODE_PROMPT,
+    RESET_MENU_LINES,
+    RESET_MENU_RESET,
     RETYPE_ACCOUNT_PASSWORD_PROMPT,
+    RETYPE_PASSWORD_PROMPT,
     SHORT_PASSWORD_REPLY,
     VERIFICATION_CODE_PROMPT,
+    WRONG_PASSWORD,
     account_connection,
     closes_within,
     open_account_menu,
@@ -36,20 +48,6 @@ from rots_harness.session import (
     GameSession,
 )
 from rots_harness.text_lines import stripped_lines
-from test_account_menu import (
-    ACCOUNT_MENU_LOG_OUT,
-    ATTEMPTS_ALLOWED,
-    CLOSE_TIMEOUT_SECONDS,
-    GOODBYE_REPLY,
-    INVALID_RESET_CODE_REPLY,
-    NEW_PASSWORD_PROMPT,
-    PASSWORD_UPDATED_LINES,
-    RESET_CODE_PROMPT,
-    RESET_MENU_LINES,
-    RESET_MENU_RESET,
-    RETYPE_PASSWORD_PROMPT,
-    WRONG_PASSWORD,
-)
 
 pytestmark = [pytest.mark.scenario, pytest.mark.account_registration, pytest.mark.real_login]
 
@@ -89,9 +87,9 @@ EMAIL_TAKEN_REPLY = "An account already exists for that email address."
 # What signing in to an unverified account prints within a minute of its last code
 # (start_email_verification, account_management_identity.cpp).
 RESEND_WAIT_PATTERN = re.compile(r"Please wait (\d+) seconds before requesting another verification code\.")
-# The longest such wait (EMAIL_VERIFICATION_RESEND_COOLDOWN_SECONDS, account_management_types.h).
+# The longest such wait (CODE_RESEND_COOLDOWN_SECONDS, account_domain/mailed_code.h).
 LONGEST_RESEND_WAIT_SECONDS = 60
-# How long a code is valid (EMAIL_VERIFICATION_WINDOW_SECONDS, account_management_types.h).
+# How long a code is valid (CODE_LIFETIME_SECONDS, account_domain/mailed_code.h).
 CODE_VALID_SECONDS = 15 * 60
 # The account menu's line for an account without characters (show_account_menu, interpre.cpp).
 NO_CHARACTERS_LINE = "Linked characters: 0"
@@ -241,14 +239,12 @@ def test_an_unverified_account_cannot_sign_in_until_an_implementor_verifies_it(s
 
 
 def make_the_password_the_reset_code(server) -> None:
-    """Store the new account's password hash as its reset code's, so its password is the code.
-
-    The server keeps only the mailed code's hash, made by the password's own crypt call, and reads
-    the record again for every code it checks.
-    """
+    """Store the new account's password hash as its reset code's, so its password is the code."""
     record_path = folder_of_account(server.lib_dir, NEW_EMAIL) / "account.json"
     record_text = record_path.read_text(encoding="utf-8")
     record = json.loads(record_text)
+    # The server keeps only the mailed code's hash, made by the password's own crypt call, and reads
+    # the record again for every code it checks.
     code_hash = record["password_reset_code_hash"]
     assert code_hash and record_text.count(code_hash) == 1, record
     record_path.write_text(record_text.replace(code_hash, record["password_hash"]), encoding="utf-8")
@@ -256,7 +252,7 @@ def make_the_password_the_reset_code(server) -> None:
 
 @pytest.mark.characters(IMPLEMENTOR)
 def test_a_password_reset_verifies_an_account_that_never_entered_its_code(server) -> None:
-    """Legacy pin: a completed password reset verifies the address, and the new password signs in."""
+    """Legacy pin: a completed password reset verifies the address; the new password signs in."""
     with account_connection(server.handle, server.run_dir, "forgetful") as connection:
         register_account(connection, NEW_EMAIL, FIRST_PASSWORD)
         registration_answer(connection, NEW_EMAIL)

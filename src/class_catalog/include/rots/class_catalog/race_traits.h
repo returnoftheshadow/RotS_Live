@@ -69,7 +69,7 @@ struct AbilityModifiers {
 // Returns the language race speaks; LANGUAGE_COMMON for a number no race uses.
 [[nodiscard]] int spoken_language(int race);
 
-// Returns the body a player of race has.
+// Returns BODY_BEAR for a Beorning and BODY_HUMANOID for any other number.
 [[nodiscard]] int player_body_type(int race);
 
 } // namespace rots::class_catalog

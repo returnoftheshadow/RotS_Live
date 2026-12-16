@@ -18,7 +18,6 @@ inline constexpr int PROFESSION_WARRIOR = 4;
 inline constexpr int CREATION_POINT_BUDGET = 150;
 
 // Most points the creation dialogue lets one profession hold while a player is still adjusting.
-// A finished split never reaches it, because the budget is lower.
 inline constexpr int CREATION_POINT_STEP_CAP = 165;
 
 // One valid split of creation points across the four professions: none below zero and no more

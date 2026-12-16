@@ -11,6 +11,7 @@
 #include "limits.h"
 #include "mob_walker.h"
 #include "game_boot_options.h"
+#include "rots/character_creation/ability_rolls.h"
 #include "rots/class_catalog/race_traits.h"
 #include "rots/text_formatting/ascii.h"
 #include "comm.h"
@@ -902,7 +903,9 @@ void do_start(struct char_data* ch)
     GET_BODYTYPE(ch) = rots::class_catalog::player_body_type(GET_RACE(ch));
     set_title(ch);
 
-    roll_abilities(ch, 80, 85);
+    constexpr rots::character_creation::AbilitySumRange sums
+        = rots::character_creation::CREATION_ABILITY_SUMS;
+    roll_abilities(ch, sums.lowest, sums.highest);
 
     ch->constabilities.move = 80;
     ch->constabilities.mana = 40;

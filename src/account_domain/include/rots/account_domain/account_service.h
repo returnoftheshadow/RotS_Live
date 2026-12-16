@@ -19,7 +19,7 @@ namespace rots::account_domain {
 
 // Why an account operation was refused.
 enum class AccountError {
-    INVALID_INPUT, // An address, name or password its check_ function refuses, or a blank code.
+    INVALID_INPUT, // An address or password its check_ function refuses, or a blank code to verify.
     NOT_FOUND, // No such account.
     ALREADY_EXISTS, // The address already has an account.
     NO_NAME_AVAILABLE, // Every account name the address could have is taken.
@@ -29,7 +29,7 @@ enum class AccountError {
     CODE_INVALID, // The code is wrong. For a reset, also when there is nothing to answer.
     CODE_EXPIRED, // The code came too late.
     CODE_EXHAUSTED, // One wrong code too many. The code is withdrawn.
-    RESEND_TOO_SOON, // seconds_until_resend gives the wait.
+    RESEND_TOO_SOON, // The last code was sent too recently. See verification_resend_wait.
     SECRET_UNAVAILABLE, // No random code or no hash could be made.
     DELIVERY_FAILED, // The code is stored but its mail was not accepted.
     STORAGE_FAILED, // The account could not be read or written. Nothing changed.
@@ -49,10 +49,17 @@ using AccountStatus = AccountResult<std::monostate>;
 // operation says otherwise, a malformed address is INVALID_INPUT, an unknown one NOT_FOUND, and a
 // successful change returns the account as stored. now is the current time in Unix seconds.
 //
-// STORAGE_FAILED, SECRET_UNAVAILABLE and DELIVERY_FAILED can reveal that an account exists when
-// the caller has not signed in. Log them and answer such a caller as for an unknown address.
+// Let a player in only through authenticate. The other operations succeed for a blocked account
+// too, so confirm_verification and complete_password_reset are not sign-ins.
 //
-// Each operation reads and then writes, so the caller serializes calls that share a store.
+// To a caller who has not signed in, every error but the one an unknown address gets can reveal
+// that an account exists. Log it and answer such a caller as for an unknown address.
+//
+// The caller bounds the length of every text it passes on from a player.
+//
+// Each operation reads and then writes, so the caller serializes calls that share a store. A write
+// that was stored but could not be cleaned up counts as a success. Only the store's log reports it,
+// and later changes to that account may be STORAGE_FAILED until an operator clears the leftovers.
 class AccountService {
 public:
     // Everything the service works on. Each must outlive the service.
@@ -69,15 +76,17 @@ public:
     {
     }
 
-    // Creates an unverified account with a free name made from the address. Reads every account to
-    // find that name, so one unreadable account is STORAGE_FAILED.
+    // Creates an unverified account with a free name made from the address. An address that has an
+    // account is reported before an unacceptable password.
+    //
+    // Reads every account to find that name, so one unreadable account is STORAGE_FAILED. Do not
+    // offer this to callers who have not signed in without limiting how often they may ask.
     [[nodiscard]] AccountResult<persistence_dto::AccountRecord> register_account(
         std::string_view email, std::string_view password, std::int64_t now);
 
-    // Returns the account when its password is right and it may sign in. A block is REFUSED before
-    // the password is looked at. VERIFICATION_PENDING is only ever told to the right password.
-    // An unknown address is REFUSED too. Records nothing: the caller reports the outcome to one of
-    // the next two functions.
+    // Returns the account when its password is right and it may sign in. Unlike elsewhere, an
+    // unknown address is REFUSED. Only the right password is told VERIFICATION_PENDING. Records
+    // nothing: report the outcome to record_login_failure or clear_login_failures.
     [[nodiscard]] AccountResult<persistence_dto::AccountRecord> authenticate(
         std::string_view email, std::string_view password);
     // Counts a failed login from host. Succeeds without doing anything for an unknown or malformed
@@ -91,19 +100,25 @@ public:
     // the address is already verified.
     [[nodiscard]] AccountResult<persistence_dto::AccountRecord> start_verification(
         std::string_view email, std::int64_t now);
-    // Marks the address verified by verified_by when typed_code is the mailed one. A wrong code is
-    // counted in the store. A blank one is INVALID_INPUT and not counted.
+    // Returns how many seconds start_verification will still refuse the account as RESEND_TOO_SOON,
+    // or 0 when it will not.
+    [[nodiscard]] AccountResult<std::int64_t> verification_resend_wait(
+        std::string_view email, std::int64_t now) const;
+    // Marks the address verified by verified_by when typed_code is the mailed one. An address
+    // already verified succeeds whatever the code. A wrong code is counted in the store. A blank
+    // one is INVALID_INPUT and not counted.
     [[nodiscard]] AccountResult<persistence_dto::AccountRecord> confirm_verification(
         std::string_view email, std::string_view typed_code, std::string_view verified_by,
         std::int64_t now);
 
     // Mails a reset code and returns the last second at which it is accepted. An unknown or
-    // malformed address, and one that was sent a code under a minute ago, gets the same answer and
-    // no mail.
+    // malformed address, and one sent a code within CODE_RESEND_COOLDOWN_SECONDS, gets the same
+    // answer and no mail.
     [[nodiscard]] AccountResult<std::int64_t> start_password_reset(
         std::string_view email, std::int64_t now);
     // Succeeds when typed_code is the mailed reset code, which stays usable. A wrong one is
-    // counted in the store. An unknown or malformed address is CODE_INVALID.
+    // counted in the store. While the account cannot be written, a right code and a wrong one get
+    // the same storage error. An unknown or malformed address is CODE_INVALID.
     [[nodiscard]] AccountStatus check_reset_code(
         std::string_view email, std::string_view typed_code, std::int64_t now);
     // Checks the code as check_reset_code does, then replaces the password, uses up the code and
@@ -113,8 +128,8 @@ public:
         std::string_view email, std::string_view typed_code, std::string_view new_password,
         std::int64_t now);
 
-    // Administrator changes, each recording the named administrator where the record has a field
-    // for one. verify_email and unverify_email also withdraw a pending verification code.
+    // Administrator changes. verify_email and unverify_email also withdraw a pending verification
+    // code.
     [[nodiscard]] AccountResult<persistence_dto::AccountRecord> verify_email(
         std::string_view email, std::string_view verified_by, std::int64_t now);
     [[nodiscard]] AccountResult<persistence_dto::AccountRecord> unverify_email(
@@ -140,7 +155,8 @@ private:
     struct NewCode;
     // Makes a code and its hash, or returns nothing when either fails.
     [[nodiscard]] std::optional<NewCode> make_code();
-    // Returns the account when typed_code answers its reset code, counting a wrong one.
+    // Returns the account when typed_code answers its reset code, counting a wrong one. Writes the
+    // account before telling a right code from a wrong one.
     [[nodiscard]] AccountResult<persistence_dto::AccountRecord> accept_reset_code(
         std::string_view email, std::string_view typed_code, std::int64_t now);
 

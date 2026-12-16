@@ -79,7 +79,7 @@ TEST(ProfessionPoints, PointsOutsideTheFourProfessionsAreZero)
     EXPECT_EQ(points->points(PROF_WARRIOR + 1), 0);
 }
 
-TEST(ProfessionPoints, ApplyToSetsTheCharacterPointsAndFromCharacterReadsThemBack)
+TEST(ProfessionPoints, SettingPointsChangesTheCharacterAndAllottedPointsReadsThemBack)
 {
     owned_character character;
     std::string error_message;
@@ -119,7 +119,7 @@ TEST(ProfessionPoints, ASpreadOverTheBudgetMatchesNoStandardClass)
     EXPECT_EQ(find_standard_class_matching(*character), nullptr);
 }
 
-TEST(ProfessionPoints, FromCharacterRefusesACharacterOverTheBudget)
+TEST(ProfessionPoints, AllottedPointsRefusesACharacterOverTheBudget)
 {
     owned_character character;
     GET_PROF_POINTS(PROF_MAGE, character) = CREATION_POINT_STEP_CAP;

@@ -2,6 +2,7 @@
 #include "owned_character.h"
 #include "profession_points.h"
 #include "scoped_global.h"
+#include "server_new_character.h"
 #include "standard_classes.h"
 #include "test_connection.h"
 
@@ -27,6 +28,7 @@ extern struct help_index_summary help_content[];
 namespace {
 
 using login_tests::TestConnection;
+using new_character_tests::make_split;
 
 // What the sex prompt sends once it has an answer.
 constexpr std::string_view RACE_MENU = "\r\n"
@@ -116,7 +118,7 @@ std::optional<int> offered_race(char letter)
 {
     const char lower_case_letter = LOWER(letter);
     const auto found = std::find_if(OFFERED_RACES.begin(), OFFERED_RACES.end(),
-        [lower_case_letter](const OfferedRace& offered) { return offered.letter == lower_case_letter; });
+        [lower_case_letter](const OfferedRace& offered) -> bool { return offered.letter == lower_case_letter; });
     if (found == OFFERED_RACES.end()) {
         return std::nullopt;
     }
@@ -219,16 +221,6 @@ std::string profession_chart(int mage, int mystic, int ranger, int warrior)
         + "\n\rWar: " + std::string(warrior, '*') + "\n\r";
 }
 
-ProfessionPoints::Split make_split(int mage, int mystic, int ranger, int warrior)
-{
-    ProfessionPoints::Split split { };
-    split[PROF_MAGE] = mage;
-    split[PROF_CLERIC] = mystic;
-    split[PROF_RANGER] = ranger;
-    split[PROF_WARRIOR] = warrior;
-    return split;
-}
-
 // The reason ProfessionPoints::create refuses split, or an empty string if it accepts it.
 std::string create_refusal(const ProfessionPoints::Split& split)
 {
@@ -262,6 +254,7 @@ TEST(CreationSexPrompt, TakesAnyAbbreviationOfMaleOrFemaleAndShowsTheRaceMenu)
         EXPECT_EQ(GET_SEX(connection.character()), SEX_MALE) << line;
         EXPECT_EQ(connection.state(), CON_QRACE) << line;
     }
+
     for (const std::string_view line : { "f", "fem", "female", "F", "FEMALE", "  f" }) {
         CreationConnection connection(CON_QSEX);
         EXPECT_EQ(connection.answer(line), RACE_MENU) << line;
@@ -503,7 +496,11 @@ TEST(CreationPointsPrompt, NumberGoesToTheClassLetterInEitherCase)
             connection.answer("25");
             connection.answer(std::string(1, letter));
             for (int profession = PROF_MAGE; profession <= PROF_WARRIOR; ++profession) {
-                EXPECT_EQ(connection.points(profession), profession == chosen_profession ? 25 : 0) << letter;
+                int expected_points = 0;
+                if (profession == chosen_profession) {
+                    expected_points = 25;
+                }
+                EXPECT_EQ(connection.points(profession), expected_points) << letter;
             }
             EXPECT_EQ(connection.state(), CON_CREATE) << letter;
         }
@@ -582,7 +579,7 @@ TEST(ProfessionPointRules, TheUnusedSlotIsZeroOnTheCharacter)
     EXPECT_TRUE(std::equal(expected_points.begin(), expected_points.end(), character_points));
 }
 
-TEST(ProfessionPointRules, FromCharacterGivesTheSameReasonsAsCreate)
+TEST(ProfessionPointRules, AllottedPointsGivesTheSameReasonsAsCreate)
 {
     owned_character character;
     GET_PROF_POINTS(PROF_MAGE, character) = 100;

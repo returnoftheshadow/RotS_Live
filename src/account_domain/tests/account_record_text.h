@@ -47,8 +47,8 @@ inline std::string record_text(const persistence_dto::AccountRecord& record)
     return text.str();
 }
 
-// Returns a record whose every field differs from a new record's, so that a change to any field
-// it should leave alone shows.
+// Returns an unverified, unblocked record. Every other field record_text prints differs from a new
+// record's, so that a change to a field an operation should leave alone shows.
 inline persistence_dto::AccountRecord make_full_record()
 {
     persistence_dto::AccountRecord record;

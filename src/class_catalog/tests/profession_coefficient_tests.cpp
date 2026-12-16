@@ -8,8 +8,19 @@
 #include <limits>
 
 namespace class_catalog = rots::class_catalog;
+using class_catalog::hit_point_coefficient;
 using class_catalog::profession_coefficient;
 using class_catalog::square_root_coefficient;
+
+namespace {
+
+// Points per profession: mage, mystic, ranger, warrior.
+class_catalog::ProfessionPoints::Split make_split(int mage, int mystic, int ranger, int warrior)
+{
+    return { 0, mage, mystic, ranger, warrior };
+}
+
+} // namespace
 
 TEST(ClassCatalogProfessionCoefficient, IsOneHundredTimesTheSquareRootRoundedDown)
 {
@@ -54,4 +65,21 @@ TEST(ClassCatalogProfessionCoefficient, OtherRacesGetTheWholeCoefficient)
     for (const int race : { class_catalog::RACE_HUMAN, class_catalog::RACE_URUK_LHUTH, class_catalog::RACE_OLOG_HAI }) {
         EXPECT_EQ(profession_coefficient(100, class_catalog::PROFESSION_MAGE, race), 1000) << race;
     }
+}
+
+TEST(ClassCatalogHitPointCoefficient, CountsWarriorThreeTimesRangerTwiceAndMysticOnce)
+{
+    EXPECT_EQ(0, hit_point_coefficient(make_split(150, 0, 0, 0), class_catalog::RACE_HUMAN));
+    EXPECT_EQ(2000, hit_point_coefficient(make_split(0, 100, 0, 0), class_catalog::RACE_HUMAN));
+    EXPECT_EQ(2828, hit_point_coefficient(make_split(0, 0, 100, 0), class_catalog::RACE_HUMAN));
+    EXPECT_EQ(3464, hit_point_coefficient(make_split(0, 0, 0, 100), class_catalog::RACE_HUMAN));
+    EXPECT_EQ(2993, hit_point_coefficient(make_split(5, 0, 1, 74), class_catalog::RACE_HUMAN));
+    EXPECT_EQ(3000, hit_point_coefficient(make_split(5, 0, 3, 73), class_catalog::RACE_HUMAN));
+}
+
+TEST(ClassCatalogHitPointCoefficient, AnOrcsPointsCountFourSevenths)
+{
+    EXPECT_EQ(2618, hit_point_coefficient(make_split(0, 0, 0, 100), class_catalog::RACE_ORC));
+    // 252 weighted points make exactly 144.
+    EXPECT_EQ(2400, hit_point_coefficient(make_split(0, 0, 0, 84), class_catalog::RACE_ORC));
 }

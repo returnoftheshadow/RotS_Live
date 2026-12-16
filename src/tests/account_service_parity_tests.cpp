@@ -7,6 +7,7 @@
 #include "rots/persistence_codec/player_codec.h"
 #include "rots/storage_fs/atomic_file_store.h"
 #include "rots/storage_fs/player_files.h"
+#include "server_mail_command.h"
 #include "temporary_working_directory.h"
 
 #include <gtest/gtest.h>
@@ -34,24 +35,11 @@ const std::string PASSWORD = "ValidPass1";
 const std::string NEW_PASSWORD = "Different2";
 // Where the server's mail command leaves the latest mail.
 const std::string MAIL_FILE = "mail.txt";
-const std::string ACCEPTS_MAIL = "dd of=mail.txt status=none";
+// Mail commands for ServerMailCommand: one keeps the mail in MAIL_FILE, one fails. Both are POSIX
+// programs, because the server runs its mail command as a process.
+const std::string ACCEPTS_MAIL = "dd of=" + MAIL_FILE + " status=none";
 const std::string REFUSES_MAIL = "false";
 constexpr long CREATED_AT = 1700001000;
-
-// Names the server's mail command. The server reads it only from the environment, which standard
-// C++ cannot set, so this one helper uses setenv. Without it the tests could send real mail.
-class ServerMailCommand {
-public:
-    explicit ServerMailCommand(const std::string& command) { set(command); }
-    ~ServerMailCommand() { unsetenv("ROTS_SENDMAIL_COMMAND"); }
-    ServerMailCommand(const ServerMailCommand&) = delete;
-    ServerMailCommand& operator=(const ServerMailCommand&) = delete;
-
-    void set(const std::string& command)
-    {
-        EXPECT_EQ(setenv("ROTS_SENDMAIL_COMMAND", command.c_str(), 1), 0);
-    }
-};
 
 // Hashes "abc" to "hash:abc". The server's salted hashes cannot be reproduced, so hashes are
 // compared by what they accept.
@@ -123,10 +111,12 @@ std::string code_in(const std::string& mail, const std::string& label)
     return mail.substr(found + label.size(), 6);
 }
 
-// Replaces a salted value by whether it is set.
+// Replaces a secret with "set", or leaves it empty, so that differently salted ones compare equal.
 void hide(std::string& in_out_secret)
 {
-    in_out_secret = in_out_secret.empty() ? "" : "set";
+    if (!in_out_secret.empty()) {
+        in_out_secret = "set";
+    }
 }
 
 void hide_secrets(account::AccountData& in_out_record)
@@ -203,12 +193,14 @@ protected:
         EXPECT_EQ(service_error, expected_error);
     }
 
-    // Signs in on both sides.
+    // Signs in to the server's account; a refusal leaves its message in server_error.
     bool server_signs_in(const std::string& password)
     {
         return account::authenticate_account_by_email(
             ROOT, EMAIL, password, nullptr, &server_error);
     }
+
+    // Signs in to the service's account. Returns why it refused, or nothing when it succeeded.
     std::optional<AccountError> service_signs_in(const std::string& password)
     {
         return error_of(service.authenticate(EMAIL, password));
@@ -216,7 +208,8 @@ protected:
 
     // The working directory every server path is relative to. It outlives the stores below.
     rots_tests::TemporaryWorkingDirectory working_directory;
-    ServerMailCommand mail_command { ACCEPTS_MAIL }; // Writes the server's mail to MAIL_FILE.
+    // Writes the server's mail to MAIL_FILE.
+    rots_tests::ServerMailCommand mail_command { ACCEPTS_MAIL };
     QuietLogger logger; // The file store needs one.
     storage::AtomicFileStore store { make_service_root(), logger }; // The service's files.
     storage::PlayerFiles files { store }; // Reads and writes the service's accounts.
@@ -227,6 +220,18 @@ protected:
     account::AccountData server_account; // The registered account, for its normalized keys.
     std::string server_error; // Message of the latest server call.
 };
+
+TEST(ServerMailCommand, TheEarlierCommandIsRestoredWhenTheScopeEnds)
+{
+    const rots_tests::ServerMailCommand outer("outer");
+    {
+        rots_tests::ServerMailCommand inner("inner");
+        EXPECT_STREQ(std::getenv("ROTS_SENDMAIL_COMMAND"), "inner");
+        inner.set("replaced");
+        EXPECT_STREQ(std::getenv("ROTS_SENDMAIL_COMMAND"), "replaced");
+    }
+    EXPECT_STREQ(std::getenv("ROTS_SENDMAIL_COMMAND"), "outer");
+}
 
 TEST_F(AccountServiceParity, RegistrationSavesTheSameRecordAndNumbersTheSameNames)
 {
@@ -249,11 +254,13 @@ TEST_F(AccountServiceParity, RegistrationSavesTheSameRecordAndNumbersTheSameName
 
 TEST_F(AccountServiceParity, RegistrationRefusesTheSameRequests)
 {
-    const auto server_registers = [this](const std::string& email, const std::string& password) {
+    const auto server_registers
+        = [this](const std::string& email, const std::string& password) -> bool {
         return account::create_account_for_email(
             ROOT, email, password, CREATED_AT, nullptr, &server_error);
     };
-    const auto service_registers = [this](const std::string& email, const std::string& password) {
+    const auto service_registers = [this](const std::string& email,
+                                       const std::string& password) -> std::optional<AccountError> {
         return error_of(service.register_account(email, password, CREATED_AT));
     };
     expect_refusal(server_registers("player", PASSWORD),
@@ -288,12 +295,16 @@ TEST_F(AccountServiceParity, VerificationByMailedCodeSavesTheSameRecords)
         account::start_email_verification(ROOT, name, sent_at + 59, nullptr, &server_error),
         "Please wait 1 seconds before requesting another verification code.",
         error_of(service.start_verification(EMAIL, sent_at + 59)), AccountError::RESEND_TOO_SOON);
+    const auto wait = service.verification_resend_wait(EMAIL, sent_at + 59);
+    ASSERT_TRUE(wait);
+    EXPECT_EQ(*wait.value(), 1) << "the server's message gives the same wait";
 
-    const auto server_confirms = [&](const std::string& code, long now) {
+    const auto server_confirms = [&](const std::string& code, long now) -> bool {
         return account::complete_email_verification(
             ROOT, name, code, "email-code", now, nullptr, &server_error);
     };
-    const auto service_confirms = [&](const std::string& code, long now) {
+    const auto service_confirms
+        = [&](const std::string& code, long now) -> std::optional<AccountError> {
         return error_of(service.confirm_verification(EMAIL, code, "email-code", now));
     };
     expect_refusal(server_confirms("wrong", sent_at + 5), "That verification code is invalid.",
@@ -324,11 +335,11 @@ TEST_F(AccountServiceParity, VerificationByMailedCodeSavesTheSameRecords)
 TEST_F(AccountServiceParity, FiveWrongVerificationCodesWithdrawTheCode)
 {
     const std::string& name = server_account.account_name;
-    const auto server_confirms = [&](long now) {
+    const auto server_confirms = [&](long now) -> bool {
         return account::complete_email_verification(
             ROOT, name, "wrong", "email-code", now, nullptr, &server_error);
     };
-    const auto service_confirms = [&](long now) {
+    const auto service_confirms = [&](long now) -> std::optional<AccountError> {
         return error_of(service.confirm_verification(EMAIL, "wrong", "email-code", now));
     };
     const std::string no_code = "No email verification code is currently pending.";
@@ -369,7 +380,7 @@ TEST_F(AccountServiceParity, ACodeWhoseMailIsRefusedStaysStored)
 TEST_F(AccountServiceParity, PasswordResetSavesTheSameRecords)
 {
     const long sent_at = CREATED_AT + 100;
-    const auto expect_same_answer = [&](const std::string& email, long now) {
+    const auto expect_same_answer = [&](const std::string& email, long now) -> void {
         SCOPED_TRACE(email);
         long server_deadline = 0;
         EXPECT_TRUE(
@@ -397,11 +408,13 @@ TEST_F(AccountServiceParity, PasswordResetSavesTheSameRecords)
     EXPECT_EQ(read_file(MAIL_FILE), server_mail);
     expect_same_records();
 
-    const auto server_completes = [&](const std::string& code, const std::string& password) {
+    const auto server_completes
+        = [&](const std::string& code, const std::string& password) -> bool {
         return account::complete_password_reset(
             ROOT, EMAIL, code, password, sent_at + 900, nullptr, &server_error);
     };
-    const auto service_completes = [&](const std::string& code, const std::string& password) {
+    const auto service_completes
+        = [&](const std::string& code, const std::string& password) -> std::optional<AccountError> {
         return error_of(service.complete_password_reset(EMAIL, code, password, sent_at + 900));
     };
     EXPECT_TRUE(account::verify_password_reset_code(ROOT, EMAIL, server_code, sent_at + 1));
@@ -431,10 +444,11 @@ TEST_F(AccountServiceParity, FiveWrongResetCodesWithdrawTheCode)
 {
     ASSERT_TRUE(account::start_password_reset(ROOT, EMAIL, CREATED_AT, nullptr));
     ASSERT_TRUE(service.start_password_reset(EMAIL, CREATED_AT));
-    const auto server_checks = [&](const std::string& email, long now) {
+    const auto server_checks = [&](const std::string& email, long now) -> bool {
         return account::verify_password_reset_code(ROOT, email, "wrong", now, &server_error);
     };
-    const auto service_checks = [&](const std::string& email, long now) {
+    const auto service_checks
+        = [&](const std::string& email, long now) -> std::optional<AccountError> {
         return error_of(service.check_reset_code(email, "wrong", now));
     };
     const std::string invalid = "That reset code is invalid.";

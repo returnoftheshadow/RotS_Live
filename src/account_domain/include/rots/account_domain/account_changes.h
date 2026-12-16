@@ -5,32 +5,35 @@
 #include "rots/account_domain/mailed_code.h"
 
 #include <cstdint>
+#include <string>
 #include <string_view>
+#include <utility>
 
-// The field changes that make up each account operation. They are templates because the server's
-// AccountData and persistence_dto::AccountRecord share these field names. Times are Unix seconds.
-// A change that leaves updated_at alone says so.
+// The field changes that make up each account operation. Record is persistence_dto::AccountRecord
+// or a type with the same field names. Times are Unix seconds. A change that leaves updated_at
+// alone says so.
+//
+// Stored texts are taken by value, so a caller may pass a field of the same record.
 namespace rots::account_domain {
 
 // Fills an empty record for a registration. The name and address must already be normalized.
 template <class Record>
-void fill_new_account(Record& out_record, std::string_view account_name,
-    std::string_view normalized_email, std::string_view password_hash,
-    std::string_view password_salt, std::int64_t now)
+void fill_new_account(Record& out_record, std::string account_name, std::string normalized_email,
+    std::string password_hash, std::string password_salt, std::int64_t now)
 {
-    out_record.account_name = account_name;
-    out_record.normalized_email = normalized_email;
-    out_record.password_hash = password_hash;
-    out_record.password_salt = password_salt;
+    out_record.account_name = std::move(account_name);
+    out_record.normalized_email = std::move(normalized_email);
+    out_record.password_hash = std::move(password_hash);
+    out_record.password_salt = std::move(password_salt);
     out_record.created_at = now;
     out_record.updated_at = now;
 }
 
 // Replaces the pending verification code and starts its window with no wrong answers.
 template <class Record>
-void store_verification_code(Record& in_out_record, std::string_view code_hash, std::int64_t now)
+void store_verification_code(Record& in_out_record, std::string code_hash, std::int64_t now)
 {
-    in_out_record.verification_code_hash = code_hash;
+    in_out_record.verification_code_hash = std::move(code_hash);
     in_out_record.verification_code_sent_at = now;
     in_out_record.verification_code_expires_at = code_expiry(now);
     in_out_record.verification_attempt_count = 0;
@@ -68,10 +71,10 @@ void clear_verification_code(Record& in_out_record)
 
 // Marks the address confirmed by verified_by and withdraws any pending code.
 template <class Record>
-void mark_email_verified(Record& in_out_record, std::string_view verified_by, std::int64_t now)
+void mark_email_verified(Record& in_out_record, std::string verified_by, std::int64_t now)
 {
     in_out_record.email_verified = true;
-    in_out_record.email_verified_by = verified_by;
+    in_out_record.email_verified_by = std::move(verified_by);
     in_out_record.email_verified_at = now;
     clear_verification_code(in_out_record);
     in_out_record.updated_at = now;
@@ -90,11 +93,11 @@ void mark_email_unverified(Record& in_out_record)
 // Refuses every later login, recording who asked for it and why.
 template <class Record>
 void mark_blocked(
-    Record& in_out_record, std::string_view blocked_by, std::string_view reason, std::int64_t now)
+    Record& in_out_record, std::string blocked_by, std::string reason, std::int64_t now)
 {
     in_out_record.blocked = true;
-    in_out_record.blocked_by = blocked_by;
-    in_out_record.block_reason = reason;
+    in_out_record.blocked_by = std::move(blocked_by);
+    in_out_record.block_reason = std::move(reason);
     in_out_record.blocked_at = now;
     in_out_record.updated_at = now;
 }
@@ -111,12 +114,12 @@ void mark_unblocked(Record& in_out_record)
 
 // Replaces the password, recording who or what reset it.
 template <class Record>
-void replace_password(Record& in_out_record, std::string_view password_hash,
-    std::string_view password_salt, std::string_view reset_by, std::int64_t now)
+void replace_password(Record& in_out_record, std::string password_hash, std::string password_salt,
+    std::string reset_by, std::int64_t now)
 {
-    in_out_record.password_hash = password_hash;
-    in_out_record.password_salt = password_salt;
-    in_out_record.password_reset_by = reset_by;
+    in_out_record.password_hash = std::move(password_hash);
+    in_out_record.password_salt = std::move(password_salt);
+    in_out_record.password_reset_by = std::move(reset_by);
     in_out_record.password_reset_at = now;
     in_out_record.updated_at = now;
 }
@@ -149,17 +152,16 @@ void forget_login_failures(Record& in_out_record)
 
 // Replaces the pending reset code and starts its window with no wrong answers.
 template <class Record>
-void store_reset_code(Record& in_out_record, std::string_view code_hash, std::int64_t now)
+void store_reset_code(Record& in_out_record, std::string code_hash, std::int64_t now)
 {
-    in_out_record.password_reset_code_hash = code_hash;
+    in_out_record.password_reset_code_hash = std::move(code_hash);
     in_out_record.password_reset_code_sent_at = now;
     in_out_record.password_reset_code_expires_at = code_expiry(now);
     in_out_record.password_reset_attempt_count = 0;
     in_out_record.updated_at = now;
 }
 
-// Counts one wrong reset code. Returns true when that withdraws the code. The sent time stays, so
-// the resend cooldown still applies.
+// Counts one wrong reset code, as charge_verification_attempt does for a verification code.
 template <class Record>
 [[nodiscard]] bool charge_reset_attempt(Record& in_out_record, std::int64_t now)
 {
@@ -174,15 +176,15 @@ template <class Record>
     return true;
 }
 
-// Replaces the password of a player who answered the reset code. Withdraws the code, and confirms
-// the address if it was not, because the code reached it. Forgets the failed logins, which were
-// the player's own.
+// Replaces the password of a player who answered the reset code. Withdraws the code, forgets the
+// failed logins, and confirms the address if it was not, because the code reached it.
 template <class Record>
-void finish_password_reset(Record& in_out_record, std::string_view password_hash,
-    std::string_view password_salt, std::int64_t now)
+void finish_password_reset(Record& in_out_record, std::string password_hash,
+    std::string password_salt, std::int64_t now)
 {
-    constexpr std::string_view reset_actor = "forgot-password";
-    replace_password(in_out_record, password_hash, password_salt, reset_actor, now);
+    constexpr const char* reset_actor = "forgot-password";
+    replace_password(
+        in_out_record, std::move(password_hash), std::move(password_salt), reset_actor, now);
     in_out_record.password_reset_code_hash.clear();
     in_out_record.password_reset_code_sent_at = 0;
     in_out_record.password_reset_code_expires_at = 0;

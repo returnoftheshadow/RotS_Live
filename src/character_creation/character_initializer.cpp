@@ -1,13 +1,17 @@
 #include "rots/character_creation/character_initializer.h"
 
 #include "rots/character_creation/ability_rolls.h"
+#include "rots/class_catalog/playable_races.h"
 #include "rots/class_catalog/profession_coefficient.h"
 #include "rots/class_catalog/race_traits.h"
 #include "rots/text_formatting/ascii.h"
 
 #include <algorithm>
 #include <array>
+#include <iterator>
 #include <optional>
+#include <string_view>
+#include <type_traits>
 #include <utility>
 
 namespace rots::character_creation {
@@ -47,9 +51,6 @@ namespace {
     constexpr int PRACTICES_PER_LEVEL = 3;
     constexpr int LEARNING_PER_PRACTICE = 5;
 
-    constexpr int CRASH_RENT_CODE = 1; // RENT_CRASH: the save is not a rent.
-    constexpr int BIRTH_EXPLOIT = 4; // EXPLOIT_BIRTH.
-
     // Every color slot's name. A saved character lists them all, normal colors included.
     constexpr std::array<const char*, 16> COLOR_SLOTS = { "narrate", "chat", "yell", "tell", "say",
         "roomname", "hit", "damage", "character", "object", "enemy", "description", "group",
@@ -64,7 +65,7 @@ namespace {
     };
 
     // One entry for each race class_catalog::playable_races() lists.
-    constexpr std::array<RaceStart, 10> RACE_STARTS = { {
+    constexpr RaceStart RACE_STARTS[] = {
         { class_catalog::RACE_HUMAN, "the Human", 0 },
         { class_catalog::RACE_DWARF, "the Dwarf", 0 },
         { class_catalog::RACE_WOOD_ELF, "the Elf", 15 },
@@ -75,20 +76,22 @@ namespace {
         { class_catalog::RACE_URUK_LHUTH, "the Uruk-lhuth", 0 },
         { class_catalog::RACE_OLOG_HAI, "the Olog-hai", 0 },
         { class_catalog::RACE_HARADRIM, "the Haradrim", 0 },
-    } };
+    };
+    using PlayableRaces = std::decay_t<decltype(class_catalog::playable_races())>;
+    static_assert(std::size(RACE_STARTS) == std::tuple_size_v<PlayableRaces>);
 
     // Returns what race gives, or null for a race no player can create.
     const RaceStart* find_race_start(int race)
     {
-        const auto found = std::find_if(RACE_STARTS.begin(), RACE_STARTS.end(),
-            [race](const RaceStart& start) { return start.race == race; });
-        if (found == RACE_STARTS.end()) {
+        const auto found = std::find_if(std::begin(RACE_STARTS), std::end(RACE_STARTS),
+            [race](const RaceStart& start) -> bool { return start.race == race; });
+        if (found == std::end(RACE_STARTS)) {
             return nullptr;
         }
         return &*found;
     }
 
-    bool is_valid_name(const std::string& name)
+    bool is_valid_name(std::string_view name)
     {
         const bool fits = name.size() >= MIN_CHARACTER_NAME_LENGTH
             && name.size() <= MAX_CHARACTER_NAME_LENGTH;
@@ -101,9 +104,11 @@ namespace {
         if (!is_valid_name(draft.name)) {
             return CreationError::INVALID_NAME;
         }
+
         if (find_race_start(draft.race) == nullptr) {
             return CreationError::RACE_NOT_PLAYABLE;
         }
+
         if (draft.sex != class_catalog::SEX_MALE && draft.sex != class_catalog::SEX_FEMALE) {
             return CreationError::INVALID_SEX;
         }
@@ -113,13 +118,17 @@ namespace {
     // Returns a drawn weight or height for a race whose usual one is usual_size.
     int roll_size(dice::RandomSource& random, int usual_size)
     {
-        return usual_size * (SMALLEST_SIZE_PERCENT + random.next_int(0, SIZE_PERCENT_SPREAD)) / 100;
+        const int percent = SMALLEST_SIZE_PERCENT + random.next_int(0, SIZE_PERCENT_SPREAD);
+        return usual_size * percent / 100;
     }
 
     // Returns the base hit points: one more than BASE_HIT on a drawn 0.
     int roll_base_hit(dice::RandomSource& random)
     {
-        return BASE_HIT + (random.next_int(0, 1) == 0 ? 1 : 0);
+        if (random.next_int(0, 1) == 0) {
+            return BASE_HIT + 1;
+        }
+        return BASE_HIT;
     }
 
     // Returns the base hit points won on the way to START_MINI_LEVEL.
@@ -148,10 +157,12 @@ namespace {
     // gives.
     StartRolls roll_start(dice::RandomSource& random, const CharacterCreationDraft& draft)
     {
+        const int usual_weight = class_catalog::base_weight(draft.race, draft.sex);
+        const int usual_height = class_catalog::base_height(draft.race, draft.sex);
         StartRolls rolls { };
         rolls.hometown = random.next_int(1, HOMETOWN_COUNT);
-        rolls.weight = roll_size(random, class_catalog::base_weight(draft.race, draft.sex));
-        rolls.height = roll_size(random, class_catalog::base_height(draft.race, draft.sex));
+        rolls.weight = roll_size(random, usual_weight);
+        rolls.height = roll_size(random, usual_height);
         rolls.scores = roll_base_abilities(
             random, draft.points.split(), draft.race, CREATION_ABILITY_SUMS);
         rolls.base_hit = roll_base_hit(random);
@@ -179,8 +190,10 @@ namespace {
     // Returns the highest hit points the abilities, the professions and base_hit allow.
     int max_hit_points(const CharacterCreationDraft& draft, int constitution, int base_hit)
     {
-        const int from_professions = hit_point_coefficient(draft.points.split(), draft.race)
-            * (constitution + 20) / 14 * START_MINI_LEVEL / 100000;
+        const int coefficient
+            = class_catalog::hit_point_coefficient(draft.points.split(), draft.race);
+        const int from_professions
+            = coefficient * (constitution + 20) / 14 * START_MINI_LEVEL / 100000;
         return 10 + START_LEVEL + base_hit * constitution / 20 + from_professions;
     }
 
@@ -281,18 +294,20 @@ CharacterInitializer::CharacterInitializer(dice::RandomSource& random)
 {
 }
 
-outcome::Outcome<InitialCharacterBundle, CreationError> CharacterInitializer::materialize(
-    const CharacterCreationDraft& draft, domain_ids::PersistentId persistent_id,
+outcome::Outcome<persistence_dto::InitialCharacterBundle, CreationError>
+CharacterInitializer::materialize(const CharacterCreationDraft& draft,
+    domain_ids::PersistentId persistent_id,
     domain_ids::RoomVnum start_room, std::int64_t now, std::string_view birth_time_text)
 {
-    using Result = outcome::Outcome<InitialCharacterBundle, CreationError>;
+    using Result = outcome::Outcome<persistence_dto::InitialCharacterBundle, CreationError>;
     if (const std::optional<CreationError> refusal = check_draft(draft)) {
         return Result::failure(*refusal);
     }
 
+    const RaceStart& race_start = *find_race_start(draft.race);
     const StartRolls rolls = roll_start(random_source, draft);
-    InitialCharacterBundle bundle;
-    bundle.character = make_character(draft, *find_race_start(draft.race), rolls);
+    persistence_dto::InitialCharacterBundle bundle;
+    bundle.character = make_character(draft, race_start, rolls);
     bundle.character.persistent_id = persistent_id;
     bundle.character.load_room = start_room;
     bundle.character.birth = now;

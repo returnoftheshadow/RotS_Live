@@ -9,7 +9,7 @@ namespace rots::account_domain {
 
 // One mail, without its recipient.
 struct AccountEmail {
-    std::string subject;
+    std::string subject; // The subject line.
     std::string body; // Lines end with '\n'; the last line has no ending.
 };
 

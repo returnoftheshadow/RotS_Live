@@ -87,6 +87,7 @@ public:
         if (next_draw == FIRST_LEFTOVER) {
             return ::testing::AssertionSuccess();
         }
+
         if (next_draw == SECOND_LEFTOVER) {
             return ::testing::AssertionFailure() << "one draw too many";
         }
@@ -119,6 +120,7 @@ void add_stat_dice(DrawScript& script, int roll)
     if (roll % 2 == 0) {
         dice = { first, second, third, lowest };
     }
+
     for (const int die : dice) {
         script.add_integer(die, 1, die_faces);
     }
@@ -174,13 +176,18 @@ void add_creation_draws(DrawScript& script, const CreationDraws& draws)
     for (const TieDraw& tie_draw : draws.tie_draws) {
         script.add_integer(tie_draw.result, 0, tie_draw.highest);
     }
+
     for (const StatRolls& rolls : draws.ability_rolls) {
         add_stat_dice(script, rolls);
     }
     script.add_integer(draws.hit_point_coin, 0, 1);
     script.add_integer(draws.gold, 200, 300);
     for (int draw = 0; draw < MINI_LEVEL_DRAWS; ++draw) {
-        script.add_unit(draw < draws.lucky_mini_levels ? LUCKY_DRAW : UNLUCKY_DRAW);
+        double value = UNLUCKY_DRAW;
+        if (draw < draws.lucky_mini_levels) {
+            value = LUCKY_DRAW;
+        }
+        script.add_unit(value);
     }
     script.finish();
 }
@@ -203,7 +210,10 @@ std::string abilities_from_lowest(const char_ability_data& abilities)
     std::sort(named_values.begin(), named_values.end());
     std::string names;
     for (const auto& [value, name] : named_values) {
-        names += (names.empty() ? "" : " ") + name;
+        if (!names.empty()) {
+            names += " ";
+        }
+        names += name;
     }
     return names;
 }
@@ -212,7 +222,7 @@ template <typename Values>
 int count_nonzero(const Values& values)
 {
     return static_cast<int>(
-        std::count_if(std::begin(values), std::end(values), [](const auto& value) { return value != 0; }));
+        std::count_if(std::begin(values), std::end(values), [](const auto& value) -> bool { return value != 0; }));
 }
 
 std::string describe_abilities(const char_ability_data& abilities)
@@ -736,7 +746,27 @@ TEST(NewCharacterDraws, TheRangesHoldForTheSmallestAndLargestRandomValues)
     constexpr double largest = 0.999999;
     // Dice showing only ones and sixes that sum to 83: 18, 18, 18, 13, 13 and 3.
     constexpr std::string_view dice = "666666666666661166111111";
-    for (const double value : { smallest, largest }) {
+    // What one end of every range gives.
+    struct RangeEnd {
+        // The value of every draw but the dice.
+        double value;
+        // The home town number.
+        int hometown;
+        // Hundredths of a pound.
+        int weight;
+        // Centimetres.
+        int height;
+        // Copper coins.
+        int gold;
+        // Hit points before constitution and the professions.
+        int base_hit;
+    };
+    constexpr std::array<RangeEnd, 2> range_ends = { {
+        { smallest, 1, 14450, 153, 200, 11 },
+        { largest, 4, 19550, 207, 300, 10 + MINI_LEVEL_DRAWS },
+    } };
+    for (const RangeEnd& range_end : range_ends) {
+        const double value = range_end.value;
         DrawScript script;
         for (int draw = 0; draw < 3; ++draw) {
             script.add_unit(value);
@@ -744,7 +774,11 @@ TEST(NewCharacterDraws, TheRangesHoldForTheSmallestAndLargestRandomValues)
         // The Conjurer's mage and mystic points tie.
         script.add_unit(value);
         for (const char die : dice) {
-            script.add_unit(die == '6' ? largest : smallest);
+            double die_value = smallest;
+            if (die == '6') {
+                die_value = largest;
+            }
+            script.add_unit(die_value);
         }
         script.add_unit(value);
         script.add_unit(value);
@@ -755,12 +789,11 @@ TEST(NewCharacterDraws, TheRangesHoldForTheSmallestAndLargestRandomValues)
 
         const NewCharacter created = create_on_server({ RACE_HUMAN, SEX_MALE, class_points("Conjurer") });
         EXPECT_TRUE(DrawScript::used_up());
-        const bool is_smallest = value == smallest;
-        EXPECT_EQ(created.stored.hometown, is_smallest ? 1 : 4);
-        EXPECT_EQ(created.stored.weight, is_smallest ? 14450 : 19550);
-        EXPECT_EQ(created.stored.height, is_smallest ? 153 : 207);
-        EXPECT_EQ(created.stored.points.gold, is_smallest ? 200 : 300);
-        EXPECT_EQ(created.stored.constabilities.hit, is_smallest ? 11 : 10 + MINI_LEVEL_DRAWS);
+        EXPECT_EQ(created.stored.hometown, range_end.hometown);
+        EXPECT_EQ(created.stored.weight, range_end.weight);
+        EXPECT_EQ(created.stored.height, range_end.height);
+        EXPECT_EQ(created.stored.points.gold, range_end.gold);
+        EXPECT_EQ(created.stored.constabilities.hit, range_end.base_hit);
         EXPECT_EQ(describe_abilities(created.stored.constabilities), "str 14 int 19 wil 19 dex 4 con 14 lea 19");
     }
 }
@@ -835,8 +868,7 @@ TEST(NewCharacterAbilityOrder, TwoTiesDrawOnceEachTheLowerPairFirst)
     EXPECT_EQ(ability_order(points, { { 0, 1 }, { 1, 1 } }), "wil con dex lea str int");
 }
 
-// std::sort leaves the order of equal elements open. These orders show that libstdc++ keeps mage,
-// mystic, ranger, warrior among equals before the draws swap them.
+// Equal professions start in the order mage, mystic, ranger, warrior, and the draws then swap them.
 TEST(NewCharacterAbilityOrder, AThreeWayTieDrawsFromThreeThenFromTwo)
 {
     const ProfessionPoints::Split adventurer = class_points("Adventurer");
@@ -931,12 +963,18 @@ TEST(NewCharacterStart, EveryRaceAndSexGetsItsBody)
         for (const int sex : { SEX_MALE, SEX_FEMALE }) {
             const std::string trace = std::string(body.title) + " sex " + std::to_string(sex);
             SCOPED_TRACE(trace);
+            int weight = body.male_weight;
+            int height = body.male_height;
+            if (sex == SEX_FEMALE) {
+                weight = body.female_weight;
+                height = body.female_height;
+            }
             const NewCharacter created = create_with_draws({ body.race, sex, class_points("Wizard") }, { });
             EXPECT_EQ(created.stored.race, body.race);
             EXPECT_EQ(created.stored.sex, sex);
             EXPECT_STREQ(created.stored.title, body.title);
-            EXPECT_EQ(created.stored.weight, sex == SEX_MALE ? body.male_weight : body.female_weight);
-            EXPECT_EQ(created.stored.height, sex == SEX_MALE ? body.male_height : body.female_height);
+            EXPECT_EQ(created.stored.weight, weight);
+            EXPECT_EQ(created.stored.height, height);
             EXPECT_EQ(created.stored.bodytype, body.body_type);
             EXPECT_EQ(created.stored.language, body.language);
             EXPECT_EQ(created.affect_bits, body.affect_bits);
@@ -976,7 +1014,6 @@ TEST(NewCharacterStart, TheTimesComeFromTheClock)
     EXPECT_LE(created.stored.played, after - before);
 }
 
-// The records another implementation must match seed for seed.
 TEST(NewCharacterStart, SeededCharactersMatchTheirRecords)
 {
     if (!random_stream_is_glibc()) {

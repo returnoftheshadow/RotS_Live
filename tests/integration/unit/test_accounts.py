@@ -12,16 +12,27 @@ from rots_harness.accounts import (
     ACCOUNT_SHOW_CHARACTERS_START,
     ACCOUNT_VERIFIED_REPLY,
     CREATE_ACCOUNT_QUESTION,
+    GOODBYE_REPLY,
     INVALID_CREDENTIALS_REPLY,
+    INVALID_RESET_CODE_REPLY,
+    NAME_ALREADY_LINKED_REPLY,
     NEW_ACCOUNT_PASSWORD_PROMPT,
     NEW_CHARACTER_NAME_PROMPT,
+    NEW_PASSWORD_PROMPT,
+    PASSWORD_UPDATED_LINES,
+    RESET_CODE_PROMPT,
+    RESET_MENU_LINES,
     RETYPE_ACCOUNT_PASSWORD_PROMPT,
+    RETYPE_PASSWORD_PROMPT,
+    ROLEPLAY_QUESTION_END,
+    ROLEPLAY_QUESTION_FORMAT,
     SHORT_PASSWORD_REPLY,
     UNREADABLE_ROW_PART,
     VERIFICATION_CODE_PROMPT,
     account_connection,
     account_show_characters,
     closes_within,
+    new_name_answer,
     open_account_menu,
     playing_connection,
     register_account,
@@ -45,6 +56,14 @@ ACCOUNT_TEXT_SOURCES = [
     (RETYPE_ACCOUNT_PASSWORD_PROMPT, "interpre.cpp"),
     (VERIFICATION_CODE_PROMPT, "interpre.cpp"),
     (ACCOUNT_VERIFIED_REPLY, "act_wiz.cpp"),
+    (GOODBYE_REPLY, "interpre.cpp"),
+    (RESET_CODE_PROMPT, "interpre.cpp"),
+    (INVALID_RESET_CODE_REPLY, "interpre.cpp"),
+    (NEW_PASSWORD_PROMPT, "interpre.cpp"),
+    (RETYPE_PASSWORD_PROMPT, "interpre.cpp"),
+    (NAME_ALREADY_LINKED_REPLY, "interpre.cpp"),
+    (ROLEPLAY_QUESTION_END, "interpre.cpp"),
+    *[(line, "interpre.cpp") for line in (*RESET_MENU_LINES, *PASSWORD_UPDATED_LINES)],
 ]
 # A kept transcript's `account show harness@example.com`, abridged, ended as the game ends lines.
 ACCOUNT_SHOW_REPLY = "\n\r".join(
@@ -56,8 +75,9 @@ ACCOUNT_SHOW_REPLY = "\n\r".join(
     ]
 )
 
-# The address and password the registration tests register.
+# The address the registration tests register.
 NEW_EMAIL = "new@example.com"
+# NEW_EMAIL's password.
 NEW_ACCOUNT_PASSWORD = "Newpass1x"
 # What the game answers to each line of a registration before its last reply, in order.
 REGISTRATION_PROMPTS = [
@@ -202,3 +222,14 @@ def test_open_account_menu_signs_in_and_returns_the_menu() -> None:
     connection = RecordingSession(["Account password: ", menu])
     assert open_account_menu(connection, NEW_EMAIL, NEW_ACCOUNT_PASSWORD) == menu
     assert sent_lines(connection) == [NEW_EMAIL, NEW_ACCOUNT_PASSWORD]
+
+
+def test_new_name_answer_sends_the_name_and_returns_the_reply() -> None:
+    question = f"\n\r{ROLEPLAY_QUESTION_FORMAT.format('Thorin')} "
+    connection = RecordingSession([question])
+    assert new_name_answer(connection, "Thorin") == question
+    assert sent_lines(connection) == ["Thorin"]
+
+
+def test_the_name_question_format_ends_as_the_prompt_the_answer_waits_for() -> None:
+    assert ROLEPLAY_QUESTION_FORMAT.endswith(ROLEPLAY_QUESTION_END)

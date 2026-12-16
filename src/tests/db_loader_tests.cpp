@@ -2,6 +2,7 @@
 #include "../account_errors.h"
 #include "../account_index.h"
 #include "../account_management.h"
+#include "rots/account_domain/identity_rules.h"
 #include "rots/text_formatting/ascii.h"
 #include "../char_utils.h"
 #include "../color.h"
@@ -1340,8 +1341,8 @@ TEST_F(DbLoader, TheLongestPermittedEmailAndCharacterNameStillFitThePlayerIndexF
     ASSERT_EQ(mkdir("players/U-Z", 0700), 0);
     ASSERT_EQ(mkdir("accounts", 0700), 0);
 
-    const std::string longest_email = std::string(account::MAX_EMAIL_LENGTH - std::strlen("@example.com"), 'a') + "@example.com";
-    ASSERT_EQ(longest_email.length(), static_cast<std::size_t>(account::MAX_EMAIL_LENGTH));
+    const std::string longest_email = std::string(rots::account_domain::MAX_EMAIL_LENGTH - std::strlen("@example.com"), 'a') + "@example.com";
+    ASSERT_EQ(longest_email.length(), rots::account_domain::MAX_EMAIL_LENGTH);
     const char longest_character_name[] = "abcdefghijkl";
     ASSERT_EQ(std::strlen(longest_character_name), static_cast<std::size_t>(MAX_NAME_LENGTH));
 

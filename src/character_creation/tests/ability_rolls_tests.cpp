@@ -3,6 +3,7 @@
 #include "rots/dice/seeded_random_source.h"
 #include "scripted_random_source.h"
 
+#include <gtest/gtest-spi.h>
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -64,7 +65,10 @@ std::string ability_order(
     std::sort(named_values.begin(), named_values.end());
     std::string names;
     for (const auto& [value, name] : named_values) {
-        names += (names.empty() ? "" : " ") + name;
+        if (!names.empty()) {
+            names += " ";
+        }
+        names += name;
     }
     return names;
 }
@@ -83,23 +87,6 @@ std::string roll_until_accepted(int race, const ProfessionPoints::Split& points,
 }
 
 } // namespace
-
-TEST(HitPointCoefficient, CountsWarriorThreeTimesRangerTwiceAndMysticOnce)
-{
-    EXPECT_EQ(0, hit_point_coefficient(make_split(150, 0, 0, 0), RACE_HUMAN));
-    EXPECT_EQ(2000, hit_point_coefficient(make_split(0, 100, 0, 0), RACE_HUMAN));
-    EXPECT_EQ(2828, hit_point_coefficient(make_split(0, 0, 100, 0), RACE_HUMAN));
-    EXPECT_EQ(3464, hit_point_coefficient(make_split(0, 0, 0, 100), RACE_HUMAN));
-    EXPECT_EQ(2993, hit_point_coefficient(make_split(5, 0, 1, 74), RACE_HUMAN));
-    EXPECT_EQ(3000, hit_point_coefficient(make_split(5, 0, 3, 73), RACE_HUMAN));
-}
-
-TEST(HitPointCoefficient, AnOrcsPointsCountFourSevenths)
-{
-    EXPECT_EQ(2618, hit_point_coefficient(make_split(0, 0, 0, 100), RACE_ORC));
-    // 252 weighted points make exactly 144.
-    EXPECT_EQ(2400, hit_point_coefficient(make_split(0, 0, 0, 84), RACE_ORC));
-}
 
 TEST(AbilityRolls, FollowTheProfessionsFromFewestPointsToMost)
 {
@@ -177,6 +164,21 @@ TEST(AbilityRolls, AcceptTheLowestAndHighestPossibleSums)
             { { 18, 18, 18, 18, 18, 18 } }));
 }
 
+#ifndef NDEBUG
+TEST(AbilityRolls, ARangeNoRollsCanReachIsCaughtInsteadOfRollingForever)
+{
+    const std::vector<AbilitySumRange> impossible_ranges { { 0, MIN_ABILITY_SUM - 1 },
+        { MAX_ABILITY_SUM + 1, 200 }, { 85, 80 } };
+    for (const AbilitySumRange& sums : impossible_ranges) {
+        rots::dice::SeededRandomSource random(7);
+        EXPECT_DEATH_IF_SUPPORTED(static_cast<void>(roll_base_abilities(
+                                      random, make_split(37, 37, 37, 37), RACE_HUMAN, sums)),
+            "MAX_ABILITY_SUM")
+            << sums.lowest << " to " << sums.highest;
+    }
+}
+#endif
+
 TEST(AbilityRolls, TheRaceChangesEachAbilityButNeverBelowOne)
 {
     constexpr AbilityRolls lowest_roll_of_three = { 18, 18, 18, 18, 5, 3 };
@@ -199,4 +201,31 @@ TEST(AbilityRolls, OneSeedGivesOneCharacter)
         + rolled.constitution + rolled.learning - 6;
     EXPECT_GE(sum, CREATION_ABILITY_SUMS.lowest);
     EXPECT_LE(sum, CREATION_ABILITY_SUMS.highest);
+}
+
+TEST(ScriptedRandomSource, ADrawTheScriptLacksFailsTheTestAndLetsTheRollsEnd)
+{
+    ScriptedRandomSource random;
+    random.add_int(1, 6, 6);
+    testing::TestPartResultArray failures;
+    BaseAbilities rolled;
+    {
+        const testing::ScopedFakeTestPartResultReporter reporter(
+            testing::ScopedFakeTestPartResultReporter::INTERCEPT_ONLY_CURRENT_THREAD, &failures);
+        rolled = roll_base_abilities(
+            random, make_split(100, 25, 16, 9), RACE_HUMAN, CREATION_ABILITY_SUMS);
+    }
+    EXPECT_EQ("str 15 int 15 wil 15 dex 15 con 15 lea 15", describe(rolled));
+    ASSERT_GT(failures.size(), 0);
+    const std::string first_failure = failures.GetTestPartResult(0).message();
+    EXPECT_NE(std::string::npos, first_failure.find("More draws than the script has."));
+}
+
+TEST(ScriptedRandomSource, RollsThatTheSubstituteDiceCannotEndStopTheProgram)
+{
+    ScriptedRandomSource random;
+    EXPECT_DEATH_IF_SUPPORTED(
+        static_cast<void>(roll_base_abilities(random, make_split(100, 25, 16, 9), RACE_HUMAN,
+            { MIN_ABILITY_SUM, MIN_ABILITY_SUM })),
+        "The rolls did not end");
 }

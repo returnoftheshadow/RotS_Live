@@ -3,10 +3,10 @@
 HarnessServer.login logs a character in and quits it after the test. A scenario about the account
 menu itself needs a connection that stops at the email prompt, or one it closes without quitting;
 these helpers open one for the length of a with block and close it at the end. Others register a
-new account and open the account menu of any account. The texts here
-are the account-menu and `account` command texts two or more account scenario files share; the
-login dialogue's own prompts are in session.py and launcher.py. Callers pass the server's handle
-and run directory (server.handle, server.run_dir), as GameSession takes them.
+new account, open the account menu of any account and answer the new character name prompt. The
+texts here are the account-menu and `account` command texts two or more account scenario files
+share; the login dialogue's own prompts are in session.py and launcher.py. Callers pass the
+server's handle and run directory (server.handle, server.run_dir), as GameSession takes them.
 """
 
 from __future__ import annotations
@@ -50,6 +50,45 @@ VERIFICATION_CODE_PROMPT = "Verification code (or type RESEND/CANCEL):"
 VERIFICATION_CANCEL = "cancel"
 # What `account verify` prints (do_account, act_wiz.cpp).
 ACCOUNT_VERIFIED_REPLY = "Account email verified."
+# The account menu's log-out choice (show_account_menu, interpre.cpp).
+ACCOUNT_MENU_LOG_OUT = "0"
+# What account log-out prints before the connection closes (CON_ACCTMENU in nanny, interpre.cpp).
+GOODBYE_REPLY = "Goodbye."
+# Seconds a connection is given to close after its last line: the game loop closes it in the
+# CON_CLOSE sweep of a later pass (game_loop, comm.cpp).
+CLOSE_TIMEOUT_SECONDS = 3.0
+# A password no test gives an account.
+WRONG_PASSWORD = "Wrongpass9"
+# Wrong passwords before the reset menu, and wrong reset codes before the connection closes
+# (nanny, interpre.cpp).
+ATTEMPTS_ALLOWED = 5
+# The reset menu shown instead of the password prompt after the last wrong password
+# (show_account_reset_menu, interpre.cpp).
+RESET_MENU_LINES = (
+    "1) Reset your account password",
+    "0) Disconnect",
+    "This menu will close in 90 seconds.",
+)
+# The reset menu's reset choice (CON_ACCTPWDFAIL in nanny, interpre.cpp).
+RESET_MENU_RESET = "1"
+# The prompt for the emailed reset code (CON_ACCTPWDFAIL and CON_ACCTFORGOTCODE in nanny).
+RESET_CODE_PROMPT = "Reset code:"
+# What each wrong reset code but the last prints (CON_ACCTFORGOTCODE in nanny).
+INVALID_RESET_CODE_REPLY = "That reset code is invalid."
+# The prompt after a correct reset code (CON_ACCTFORGOTCODE in nanny).
+NEW_PASSWORD_PROMPT = "New account password:"
+# The prompt after the new password (CON_ACCTFORGOTNEW in nanny).
+RETYPE_PASSWORD_PROMPT = "Retype the new password:"
+# What a completed reset prints before the connection closes (CON_ACCTFORGOTCNF).
+PASSWORD_UPDATED_LINES = ("Your password has been updated.", "Please log in again with your new password.")
+# The character menu's back-to-the-account-menu choice (show_character_menu_impl, interpre.cpp).
+CHARACTER_MENU_BACK = "0"
+# What a name another account (or this one) already links prints (CON_ACCTNEWCHAR in nanny).
+NAME_ALREADY_LINKED_REPLY = "That character name is already linked to an account."
+# The end of the question a free name gets (CON_ACCTNEWCHAR in nanny).
+ROLEPLAY_QUESTION_END = "a suitable name for roleplay in Middle-earth (Y/N)?"
+# The full question a free name gets; format with the name (CON_ACCTNEWCHAR in nanny).
+ROLEPLAY_QUESTION_FORMAT = "Is {} a suitable name for roleplay in Middle-earth (Y/N)?"
 
 
 @contextlib.contextmanager
@@ -148,3 +187,10 @@ def open_account_menu(connection: GameSession, email: str, password: str) -> str
     connection.expect([LOGIN_PASSWORD_PROMPT])
     connection.send_line(password)
     return connection.expect([ACCOUNT_MENU_PROMPT])
+
+
+def new_name_answer(connection: GameSession, name: str) -> str:
+    """Send name at the new character name prompt and return the reply up to the next prompt."""
+    connection.send_line(name)
+    outcomes = [NEW_CHARACTER_NAME_PROMPT, ROLEPLAY_QUESTION_END, ACCOUNT_MENU_PROMPT, LOGIN_EMAIL_PROMPT]
+    return connection.expect(outcomes)

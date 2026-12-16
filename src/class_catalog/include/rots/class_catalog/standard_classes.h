@@ -8,9 +8,6 @@
 
 namespace rots::class_catalog {
 
-// The preset classes the creation menu offers. The list never changes during the run, so the
-// references, pointers and names handed out stay valid for the whole run.
-
 // A preset class.
 struct StandardClass {
     // The lower-case letter that picks this class on the creation menu.
@@ -21,10 +18,11 @@ struct StandardClass {
     ProfessionPoints points;
 };
 
-// The standard classes, in the order the creation menu lists them.
+// Every preset class.
 using StandardClassList = std::vector<StandardClass>;
 
-// Returns every standard class, in the order the creation menu lists them.
+// Returns every standard class, in the order the creation menu lists them. The list and all it
+// refers to stay valid for the whole run.
 [[nodiscard]] const StandardClassList& standard_classes();
 
 // Returns the standard class with this lower-case menu letter, or null if no class has it.

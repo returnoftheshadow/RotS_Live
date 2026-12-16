@@ -18,3 +18,8 @@ rots_leaf(account_domain
         tests/identity_rules_tests.cpp
         tests/mailed_code_tests.cpp
 )
+
+# identity_rules_tests.cpp compares the rules with the storage codec's.
+if(TARGET rots_account_domain_test_objects)
+    target_link_libraries(rots_account_domain_test_objects PRIVATE RotS::persistence_codec)
+endif()

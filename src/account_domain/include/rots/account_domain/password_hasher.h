@@ -14,6 +14,10 @@ struct HashedSecret {
 };
 
 // Turns passwords and mailed codes into verifiers and checks them.
+//
+// A secret may hold any bytes; the service's caller bounds its length. One with a NUL byte must
+// fail to hash and match nothing, because a hash of only the part before it would accept every
+// secret that starts the same.
 class PasswordHasher {
 public:
     virtual ~PasswordHasher() = default;

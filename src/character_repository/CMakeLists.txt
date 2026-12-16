@@ -12,19 +12,14 @@ rots_leaf(character_repository
         storage_ports
         persistence_dto
         world_catalog
-        character_creation
+        roster_order
         diagnostic_log
         domain_ids
-        bit_flags
-    PRIVATE_DEPENDS class_catalog persistence_codec text_formatting
+    PRIVATE_DEPENDS bit_flags persistence_codec
     SOURCES
         character_repository.cpp
-        old_enchantments.cpp
         player_directory.cpp
-        roster_order.cpp
     TESTS
         tests/character_repository_tests.cpp
-        tests/old_enchantments_tests.cpp
         tests/player_directory_tests.cpp
-        tests/roster_order_tests.cpp
 )

@@ -123,6 +123,68 @@ TEST(AccountDomainChanges, ReplacingThePasswordRecordsWhoResetIt)
     EXPECT_EQ(record_text(record), record_text(expected));
 }
 
+// Long enough to live on the heap, where a view of a replaced field would dangle.
+const std::string LONG_TEXT(100, 'x');
+
+TEST(AccountDomainChanges, ABlockMayTakeItsTextsFromTheRecord)
+{
+    AccountRecord record = make_full_record();
+    record.blocked_by = "forgot-password";
+    record.block_reason = LONG_TEXT;
+    mark_blocked(record, record.block_reason, record.blocked_by, 2000);
+    EXPECT_EQ(record.blocked_by, LONG_TEXT);
+    EXPECT_EQ(record.block_reason, "forgot-password");
+    mark_blocked(record, record.blocked_by, record.blocked_by, 2000);
+    EXPECT_EQ(record.blocked_by, LONG_TEXT);
+    EXPECT_EQ(record.block_reason, LONG_TEXT);
+}
+
+TEST(AccountDomainChanges, ANewPasswordMayTakeItsTextsFromTheRecord)
+{
+    AccountRecord record = make_full_record();
+    record.password_hash = "hash";
+    record.password_salt = LONG_TEXT;
+    record.password_reset_by = "someone";
+    replace_password(
+        record, record.password_salt, record.password_reset_by, record.password_hash, 2000);
+    EXPECT_EQ(record.password_hash, LONG_TEXT);
+    EXPECT_EQ(record.password_salt, "someone");
+    EXPECT_EQ(record.password_reset_by, "hash");
+
+    finish_password_reset(record, record.password_salt, record.password_hash, 2001);
+    EXPECT_EQ(record.password_hash, "someone");
+    EXPECT_EQ(record.password_salt, LONG_TEXT);
+}
+
+TEST(AccountDomainChanges, TheOtherChangesMayTakeTheirTextsFromTheRecord)
+{
+    AccountRecord record;
+    record.account_name = "b@example.com";
+    record.normalized_email = LONG_TEXT;
+    fill_new_account(record, record.normalized_email, record.account_name, record.account_name,
+        record.normalized_email, 50);
+    EXPECT_EQ(record.account_name, LONG_TEXT);
+    EXPECT_EQ(record.normalized_email, "b@example.com");
+    EXPECT_EQ(record.password_hash, "b@example.com");
+    EXPECT_EQ(record.password_salt, LONG_TEXT);
+
+    record.verification_code_hash = LONG_TEXT;
+    store_verification_code(record, record.verification_code_hash, 2000);
+    EXPECT_EQ(record.verification_code_hash, LONG_TEXT);
+    mark_email_verified(record, record.verification_code_hash, 2000);
+    EXPECT_EQ(record.email_verified_by, LONG_TEXT);
+    EXPECT_EQ(record.verification_code_hash, "");
+    mark_email_verified(record, record.email_verified_by, 2001);
+    EXPECT_EQ(record.email_verified_by, LONG_TEXT);
+
+    record.password_reset_code_hash = LONG_TEXT;
+    store_reset_code(record, record.password_reset_code_hash, 2000);
+    EXPECT_EQ(record.password_reset_code_hash, LONG_TEXT);
+    record.failed_login_last_host = "host";
+    add_login_failure(record, record.failed_login_last_host, 2000);
+    EXPECT_EQ(record.failed_login_last_host, "host");
+}
+
 TEST(AccountDomainChanges, LoginFailuresAreCountedAndForgottenWithoutAnUpdateTime)
 {
     AccountRecord record = make_full_record();

@@ -42,13 +42,15 @@ const std::array<PlayableRace, 10>& playable_races()
 
 const PlayableRace* find_playable_race(char letter)
 {
-    return find_playable_race_where([letter](const PlayableRace& playable) { return playable.letter == letter; });
+    return find_playable_race_where(
+        [letter](const PlayableRace& playable) -> bool { return playable.letter == letter; });
 }
 
 const PlayableRace* find_playable_race_named(std::string_view name)
 {
-    return find_playable_race_where(
-        [name](const PlayableRace& playable) { return ascii::equals_ignoring_case(playable.name, name); });
+    return find_playable_race_where([name](const PlayableRace& playable) -> bool {
+        return ascii::equals_ignoring_case(playable.name, name);
+    });
 }
 
 } // namespace rots::class_catalog

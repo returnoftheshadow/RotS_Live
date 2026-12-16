@@ -41,7 +41,14 @@ namespace codec = rots::persistence_codec;
 using namespace new_character_tests;
 using rots::persistence_dto::CharacterRecord;
 using rots::persistence_dto::ExploitHistory;
+using rots::persistence_dto::InitialCharacterBundle;
 using rots::persistence_dto::InventoryBundleRecord;
+
+// The library's numbers are the server's.
+static_assert(creation::MIN_CHARACTER_NAME_LENGTH == MIN_NAME_LENGTH);
+static_assert(creation::MAX_CHARACTER_NAME_LENGTH == MAX_NAME_LENGTH);
+static_assert(creation::CRASH_RENT_CODE == RENT_CRASH);
+static_assert(creation::BIRTH_EXPLOIT == EXPLOIT_BIRTH);
 
 // The wimp level the creation dialogue sets before it creates the character.
 constexpr int DIALOGUE_WIMP_LEVEL = 10;
@@ -57,10 +64,12 @@ constexpr std::array<int, 10> CREATION_RACES = { RACE_HUMAN, RACE_DWARF, RACE_WO
 // from which constitution beats learning.
 std::vector<ProfessionPoints::Split> splits_to_compare()
 {
+    const StandardClassList& classes = standard_classes();
     std::vector<ProfessionPoints::Split> splits;
-    for (const StandardClass& standard_class : standard_classes()) {
+    for (const StandardClass& standard_class : classes) {
         splits.push_back(standard_class.points.split());
     }
+
     for (const ProfessionPoints::Split& custom :
         { make_split(37, 37, 37, 37), make_split(0, 0, 0, 0), make_split(150, 0, 0, 0), make_split(0, 150, 0, 0),
             make_split(0, 0, 150, 0), make_split(0, 0, 0, 150), make_split(25, 9, 9, 25), make_split(16, 9, 9, 16),
@@ -205,7 +214,7 @@ std::string rewritten_by_server(const std::string& document)
 
 // Creates a character through the library from this seed of the server's random stream, leaving
 // the stream where creation stopped drawing.
-creation::InitialCharacterBundle create_in_library(
+InitialCharacterBundle create_in_library(
     const CreationChoice& choice, unsigned int seed, std::time_t created_at, const std::string& birth_time_text)
 {
     std::string error_message;
@@ -237,9 +246,14 @@ char_file_u create_on_server_within_a_second(const CreationChoice& choice, unsig
     return stored;
 }
 
-// Compares both creations of one choice and seed, and returns whether they agree. Comparing the
-// documents they save to as well is slow.
-bool creations_agree(const CreationChoice& choice, unsigned int seed, bool compares_documents)
+// What creations_agree compares. Comparing the documents is slow.
+enum class Comparison {
+    RECORDS, // The records both sides make.
+    RECORDS_AND_DOCUMENTS // Also the documents the records save to.
+};
+
+// Compares both creations of one choice and seed, and returns whether they agree.
+bool creations_agree(const CreationChoice& choice, unsigned int seed, Comparison comparison)
 {
     char_file_u stored = create_on_server_within_a_second(choice, seed);
     const int next_server_draw = std::rand();
@@ -252,7 +266,7 @@ bool creations_agree(const CreationChoice& choice, unsigned int seed, bool compa
     const CharacterRecord server_character = decode_fresh(codec::decode_character, document);
     EXPECT_EQ(describe_record(library_character), describe_record(server_character));
 
-    if (compares_documents) {
+    if (comparison == Comparison::RECORDS_AND_DOCUMENTS) {
         const std::string library_document = encode(codec::encode_character, library_character);
         EXPECT_EQ(library_document, encode(codec::encode_character, server_character));
         EXPECT_EQ(rewritten_by_server(library_document), document);
@@ -319,8 +333,11 @@ TEST_P(CharacterCreationParity, EverySeedGivesTheServersCharacterAndLeavesTheStr
         for (const ProfessionPoints::Split& points : splits) {
             for (unsigned int count = 0; count < SEEDS_PER_SPLIT; ++count) {
                 ++seed;
-                const bool is_first_seed = count == 0;
-                ASSERT_TRUE(creations_agree({ GetParam(), sex, points }, seed, is_first_seed))
+                Comparison comparison = Comparison::RECORDS;
+                if (count == 0) {
+                    comparison = Comparison::RECORDS_AND_DOCUMENTS;
+                }
+                ASSERT_TRUE(creations_agree({ GetParam(), sex, points }, seed, comparison))
                     << describe_choice(GetParam(), sex, points, seed);
             }
         }
@@ -361,7 +378,7 @@ TEST_P(IntroducedCharacterParity, TheThreeFilesOfANewCharacterHoldTheLibrarysRec
         ++recorded_at;
     }
 
-    const creation::InitialCharacterBundle bundle
+    const InitialCharacterBundle bundle
         = create_in_library(choice, seed, static_cast<std::time_t>(birth), exploit_time_text(recorded_at));
     EXPECT_EQ(describe_record(bundle.character), describe_record(server_character));
     EXPECT_EQ(encode(codec::encode_character, bundle.character), encode(codec::encode_character, server_character));

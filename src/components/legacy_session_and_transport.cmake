@@ -165,8 +165,8 @@ rots_component(
         intrusive_lists
         bit_flags
         text_formatting
-        character_repository
         class_catalog
+        roster_order
         account_domain
         diagnostic_log
         outcome

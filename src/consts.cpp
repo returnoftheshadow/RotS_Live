@@ -2102,6 +2102,8 @@ char* connected_types[] = { "Playing",
 // const
 char* ban_types[] = { "no", "new", "select", "all", "ERROR" };
 
+// 100 times the square root of the index, rounded down, for do_squareroot() in utility.cpp.
+// Profession coefficients come from rots/class_catalog/profession_coefficient.h.
 sh_int square_root[171] = {
     0,
     100,
