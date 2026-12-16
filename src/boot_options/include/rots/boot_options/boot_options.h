@@ -54,9 +54,10 @@ struct ParseResult {
 [[nodiscard]] bool is_in_range(OptionId option, std::int64_t value);
 // Return the built-in configuration.
 [[nodiscard]] Values defaults();
-// Reads a JSON object of option keys and whole numbers; blank text gives the defaults. An unknown
-// key or an out-of-range value adds a warning and leaves the earlier value in place. Malformed
-// text gives the defaults, malformed set and a single warning.
+// Reads a JSON object of option keys and whole numbers; blank text gives the defaults. The last
+// accepted value for a key wins. An unknown key or an out-of-range value is ignored with a
+// warning, which for a value names the one used instead. Malformed text gives the defaults,
+// malformed set and a single warning.
 [[nodiscard]] ParseResult parse(std::string_view text);
 // Writes every option as JSON that parse() reads, in schema order, ending with a newline.
 [[nodiscard]] std::string serialize(const Values& values);

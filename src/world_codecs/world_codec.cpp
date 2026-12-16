@@ -223,6 +223,28 @@ namespace {
             return true;
         }
 
+        // The server reads a marker as one whole word, so text joined to it would be lost. Checks
+        // that whitespace follows, and moves past it.
+        bool marker_end()
+        {
+            if (!is_space(peek())) {
+                return reject("missing marker separator");
+            }
+
+            skip();
+            return true;
+        }
+
+        // Reads the number joined to a marker, as in "D3". The server finds no number after "D ".
+        template <class Number>
+        bool marker_number(Number& in_out_field)
+        {
+            if (is_space(peek())) {
+                return reject("missing marker number");
+            }
+            return integer(in_out_field) && marker_end();
+        }
+
         template <class... Fields>
         bool numbers(Fields&... in_out_fields)
         {
@@ -539,11 +561,11 @@ namespace {
         std::size_t copied = 0; // Start of the next verbatim span.
     };
 
-    // Reads one extra description: a keyword string, then its text.
+    // Reads one extra description after its E marker: a keyword string, then its text.
     bool extra(Reader& input, WorldExtra& in_out_detail)
     {
-        input.skip();
-        return input.text(in_out_detail.keyword) && input.text(in_out_detail.description);
+        return input.marker_end() && input.text(in_out_detail.keyword)
+            && input.text(in_out_detail.description);
     }
 
     // Each body overload reads one record after its number, in the legacy loader's field order.
@@ -567,20 +589,18 @@ namespace {
         while (input.good()) {
             input.skip();
             if (input.take('S')) {
-                input.skip();
-                return exit_count == in_out_room.exits.size()
+                return input.marker_end() && exit_count == in_out_room.exits.size()
                     && extra_count == in_out_room.extras.size()
                     && effect_count == in_out_room.effects.size();
             }
 
             if (input.take('D')) {
                 if (!input.element(in_out_room.exits, exit_count++, [&](auto& exit) -> bool {
-                        if (!input.integer(exit.direction) || exit.direction < 0
+                        if (!input.marker_number(exit.direction) || exit.direction < 0
                             || exit.direction >= DIRECTION_COUNT) {
                             return input.reject("invalid exit direction");
                         }
 
-                        input.skip();
                         return input.text(exit.description) && input.text(exit.keyword)
                             && input.numbers(exit.flags, exit.key, exit.destination, exit.width);
                     })) {
@@ -593,14 +613,9 @@ namespace {
                 }
             } else if (input.take('F')) {
                 if (!input.element(in_out_room.effects, effect_count++, [&](auto& effect) -> bool {
-                        // The section scanner consumes the F token and following whitespace.
-                        if (!is_space(input.peek())) {
-                            return input.reject("missing room effect separator");
-                        }
-
-                        input.skip();
-                        return input.room_numbers(
-                            { &effect.type, &effect.location, &effect.modifier, &effect.flags });
+                        return input.marker_end()
+                            && input.room_numbers({ &effect.type, &effect.location,
+                                &effect.modifier, &effect.flags });
                     })) {
                     return false;
                 }
@@ -714,7 +729,7 @@ namespace {
 
         for (auto& affect : in_out_object.affects) {
             if (input.take('A')) {
-                if (!input.numbers(affect.location, affect.modifier)) {
+                if (!input.marker_end() || !input.numbers(affect.location, affect.modifier)) {
                     return false;
                 }
 
@@ -944,15 +959,17 @@ namespace {
 
             if (!input.element(in_out_document.records, count++, [&](auto& annotated) -> bool {
                     auto& record = annotated.record;
-                    if (!input.integer(record.number) || !body(input, record)) {
-                        return false;
-                    }
-
                     if constexpr (std::is_same_v<Definition, WorldMobDef>
                         || std::is_same_v<Definition, WorldObjDef>) {
+                        if (!input.marker_number(record.number) || !body(input, record)) {
+                            return false;
+                        }
+
                         if (record.number.value() >= END_NUMBER) {
                             return input.reject("reserved record number");
                         }
+                    } else if (!input.integer(record.number) || !body(input, record)) {
+                        return false;
                     }
 
                     const auto length = input.position() - start;
