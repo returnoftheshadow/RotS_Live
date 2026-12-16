@@ -18,7 +18,12 @@ namespace disk = std::filesystem;
 namespace {
     using namespace detail;
     using Plan = std::map<disk::path, std::string>;
-    using Source = std::map<std::string, std::string_view>;
+    using Reason = MigrationIssue::Reason;
+    struct Input {
+        std::string_view bytes; // Borrowed from the original snapshot.
+        std::size_t position = 0; // Keep the source position even after resolving a version.
+    };
+    using Source = std::map<std::string, Input>;
     using Identity = domain_ids::PersistentId;
     constexpr const char* COUNTER = "player-id";
 
@@ -64,12 +69,19 @@ namespace {
 
     // Consume each logical source exactly once. Any leftovers fail closed.
     struct Import {
+        MigrationIssue issue; // First rejection in validation order.
         Source sources; // Borrowed bytes indexed by canonical source path.
         Plan outputs; // Validated, uniquely addressed private destinations.
         std::set<std::string> accounts; // Account names also key vaults.
         std::set<std::string> roster; // A character may have only one owner.
         std::set<std::uint64_t> ids; // Identity collisions block publication.
         std::uint64_t highest = LEGACY_LIMIT; // Reserve even retired legacy IDs.
+
+        bool fail(std::size_t position, Reason reason)
+        {
+            issue = { position, reason };
+            return false;
+        }
 
         template <class Record>
         bool asset_file(CharacterKey key, const std::string& source, const std::string& extension, const std::string& legacy,
@@ -81,30 +93,28 @@ namespace {
                 found = sources.find(legacy);
             }
             if (found == sources.end()) {
-                return extension != ".character.json";
+                return extension != ".character.json" || fail(issue.position, Reason::MissingCharacter);
             }
-            const auto parsed = current ? decode(found->second) : convert(found->second);
-            if (!parsed || !observe(key, *parsed.value())) {
-                return false;
+            const auto input = found->second;
+            const auto parsed = current ? decode(input.bytes) : convert(input.bytes);
+            if (!parsed) {
+                return fail(input.position, Reason::InvalidRecord);
             }
-            auto record = *parsed.value();
+            const auto& record = *parsed.value();
+            if (!observe(key, record)) {
+                return fail(input.position, Reason::IdentityConflict);
+            }
             if constexpr (std::is_same_v<Record, CharacterRecord>) {
                 if (indexed_id && record.persistent_id.value() != indexed_id) {
-                    return false;
-                }
-            }
-            if constexpr (std::is_same_v<Record, InventoryBundleRecord>) {
-                if (!current) {
-                    // The first login infers unrecorded enchants only on converted v1 files.
-                    record.schema_version = 1;
+                    return fail(input.position, Reason::IdentityConflict);
                 }
             }
             const auto encoded = encode(record);
-            if (!encoded || (current && *encoded.value() != found->second)) {
-                return false;
+            if (!encoded || (current && *encoded.value() != input.bytes)) {
+                return fail(input.position, Reason::InvalidRecord);
             }
             sources.erase(found);
-            return outputs.emplace(asset(key, extension), *encoded.value()).second;
+            return outputs.emplace(asset(key, extension), *encoded.value()).second || fail(input.position, Reason::IdentityConflict);
         }
 
         bool observe(CharacterKey key, const CharacterRecord& record)
@@ -143,20 +153,20 @@ namespace {
             // bytes. Never attribute a longer, partially indexed name to an ID.
             const auto basename = first->first.rfind('/') + 1;
             if (first->first.size() - basename > 79) {
-                return false;
+                return fail(first->second.position, Reason::InvalidRecord);
             }
             auto suffix = std::string_view(first->first).substr(prefix.size());
             for (int index = 0; index < 5; ++index) {
                 const auto dot = suffix.find('.');
                 const auto value = suffix.substr(0, dot);
                 if (value.empty() || value.find_first_not_of("0123456789") != value.npos || ((index == 4) != (dot == suffix.npos))) {
-                    return false;
+                    return fail(first->second.position, Reason::InvalidRecord);
                 }
                 if (index == 2) {
                     // The legacy player table takes its identity from the filename.
                     const auto parsed = std::from_chars(value.data(), value.data() + value.size(), out_indexed_id);
                     if (parsed.ec != std::errc() || !out_indexed_id || out_indexed_id > LEGACY_LIMIT) {
-                        return false;
+                        return fail(first->second.position, Reason::InvalidRecord);
                     }
                 }
                 if (index < 4) {
@@ -165,7 +175,7 @@ namespace {
             }
             auto next = std::next(first);
             if (next != sources.end() && next->first.find(prefix) == 0) {
-                return false;
+                return fail(next->second.position, Reason::AmbiguousVersion);
             }
             sources[flat] = first->second;
             sources.erase(first);
@@ -176,7 +186,7 @@ namespace {
         {
             const auto& name = link.character_name;
             if (link.character_path != name + ".character.json" || link.exploits_path != name + ".exploits.json" || !safe_object_key(link.object_path, name + ".objects.json")) {
-                return false;
+                return fail(issue.position, Reason::InvalidLink);
             }
             const CharacterKey key { owner.normalized_email, name };
             const auto prefix = account_prefix(owner);
@@ -186,8 +196,10 @@ namespace {
                 return false;
             }
             const bool legacy = sources.count("players" + tail) != 0;
-            if (!roster.insert(name).second
-                || !asset_file(key, prefix + link.character_path, ".character.json", "players" + tail, decode_character, LegacyMigrationAdapter::player, encode_character, indexed_id)
+            if (!roster.insert(name).second) {
+                return fail(issue.position, Reason::IdentityConflict);
+            }
+            if (!asset_file(key, prefix + link.character_path, ".character.json", "players" + tail, decode_character, LegacyMigrationAdapter::player, encode_character, indexed_id)
                 || !asset_file(key, prefix + link.object_path, ".objects.json", "plrobjs" + tail + ".obj", decode_inventory, LegacyMigrationAdapter::inventory, encode_inventory)
                 || !asset_file(key, prefix + link.exploits_path, ".exploits.json", "exploits" + tail + ".exploits", decode_exploits, LegacyMigrationAdapter::exploits, encode_exploits)) {
                 return false;
@@ -198,34 +210,40 @@ namespace {
                 const auto inventory = encode_inventory(empty);
                 const auto history = encode_exploits({ });
                 if (!inventory || !history) {
-                    return false;
+                    return fail(issue.position, Reason::InvalidRecord);
                 }
                 outputs.try_emplace(asset(key, ".objects.json"), *inventory.value());
                 outputs.try_emplace(asset(key, ".exploits.json"), *history.value());
             }
             const auto snapshot = sources.find(prefix + name + ".migration.json");
             if (snapshot != sources.end()) {
-                outputs.emplace(asset(key, ".migration.json"), snapshot->second);
+                outputs.emplace(asset(key, ".migration.json"), snapshot->second.bytes);
                 sources.erase(snapshot);
             }
             return true;
         }
 
-        bool account(const SnapshotFile& file)
+        bool account(const SnapshotFile& file, std::size_t position)
         {
+            issue.position = position;
             const auto parsed = decode_account(file.bytes);
             if (!parsed) {
-                return false;
+                return fail(position, Reason::InvalidRecord);
             }
             const auto& owner = *parsed.value();
             const auto encoded = encode_account(owner);
-            if (!encoded || *encoded.value() != file.bytes || !valid_email(owner.normalized_email) || !account_key(file.key, owner)
-                || !accounts.insert(owner.account_name).second || !outputs.emplace(account_directory(owner.normalized_email) / "account.json", file.bytes).second) {
-                return false;
+            if (!encoded || *encoded.value() != file.bytes) {
+                return fail(position, Reason::InvalidRecord);
+            }
+            if (!valid_email(owner.normalized_email) || !account_key(file.key, owner)) {
+                return fail(position, Reason::InvalidLink);
+            }
+            if (!accounts.insert(owner.account_name).second || !outputs.emplace(account_directory(owner.normalized_email) / "account.json", file.bytes).second) {
+                return fail(position, Reason::IdentityConflict);
             }
             // Decoding adds links for every roster entry. Remaining extras have no owner.
             if (owner.characters.size() != owner.character_links.size()) {
-                return false;
+                return fail(position, Reason::InvalidLink);
             }
             sources.erase(file.key);
             for (const auto& link : owner.character_links) {
@@ -236,16 +254,16 @@ namespace {
             for (const std::string side : { "vault_light.json", "vault_dark.json", "vault_third.json" }) {
                 const auto vault = sources.find(account_prefix(owner) + side);
                 if (vault != sources.end()) {
-                    const auto loaded = decode_vault(vault->second);
+                    const auto loaded = decode_vault(vault->second.bytes);
                     if (!loaded) {
-                        return false;
+                        return fail(vault->second.position, Reason::InvalidRecord);
                     }
                     highest = std::max(highest, largest_loader(*loaded.value()));
                     const auto saved = encode_vault(*loaded.value());
-                    if (!saved || *saved.value() != vault->second) {
-                        return false;
+                    if (!saved || *saved.value() != vault->second.bytes) {
+                        return fail(vault->second.position, Reason::InvalidRecord);
                     }
-                    outputs.emplace(vault_path(owner.account_name, side), vault->second);
+                    outputs.emplace(vault_path(owner.account_name, side), vault->second.bytes);
                     sources.erase(vault);
                 }
             }
@@ -259,7 +277,7 @@ namespace {
     {
         const auto state = scratch.inspect_recovery(directory);
         if (!state || !state.value()->empty()) {
-            return StoreStatus::failure(StoreError::RecoveryRequired);
+            return StoreStatus::failure(state ? StoreError::RecoveryRequired : *state.error());
         }
         const auto entries = scratch.list(directory);
         if (!entries) {
@@ -291,25 +309,39 @@ namespace {
     }
 } // namespace
 
-StoreStatus migrate_players(AtomicFileStore& scratch, const std::vector<SnapshotFile>& snapshot)
+StoreStatus migrate_players(AtomicFileStore& scratch, const std::vector<SnapshotFile>& snapshot, MigrationIssue* out_issue)
 {
+    if (out_issue) {
+        *out_issue = { };
+    }
+    const auto refuse = [&](StoreError error, MigrationIssue issue) {
+        if (out_issue) {
+            *out_issue = issue;
+        }
+        return StoreStatus::failure(error);
+    };
     Import importer;
-    for (const auto& file : snapshot) {
-        if (!importer.sources.emplace(file.key, file.bytes).second) {
-            return StoreStatus::failure(StoreError::Conflict);
+    for (std::size_t index = 0; index < snapshot.size(); ++index) {
+        const auto& file = snapshot[index];
+        if (!importer.sources.emplace(file.key, Input { file.bytes, index + 1 }).second) {
+            return refuse(StoreError::Conflict, { index + 1, Reason::DuplicateKey });
         }
     }
-    for (const auto& file : snapshot) {
+    for (std::size_t index = 0; index < snapshot.size(); ++index) {
+        const auto& file = snapshot[index];
         if (file.key.find("accounts/") != 0) {
             continue;
         }
         const auto separators = std::count(file.key.begin(), file.key.end(), '/');
-        if ((separators == 2 || file.key.substr(file.key.rfind('/') + 1) == "account.json") && !importer.account(file)) {
-            return StoreStatus::failure(StoreError::CorruptData);
+        if ((separators == 2 || file.key.substr(file.key.rfind('/') + 1) == "account.json") && !importer.account(file, index + 1)) {
+            return refuse(StoreError::CorruptData, importer.issue);
         }
     }
-    if (!importer.sources.empty() || importer.accounts.empty()) {
-        return StoreStatus::failure(StoreError::Conflict);
+    if (!importer.sources.empty()) {
+        return refuse(StoreError::Conflict, { importer.sources.begin()->second.position, Reason::Unclaimed });
+    }
+    if (importer.accounts.empty()) {
+        return refuse(StoreError::Conflict, { 0, Reason::MissingAccount });
     }
     auto& plan = importer.outputs;
     plan.emplace(COUNTER, checkpoint(importer.highest));
@@ -340,7 +372,7 @@ StoreResult<std::uint64_t> detail::high_water(const AtomicFileStore& scratch)
     using Response = StoreResult<std::uint64_t>;
     const auto state = scratch.inspect_recovery();
     if (!state || !state.value()->empty()) {
-        return Response::failure(StoreError::RecoveryRequired);
+        return Response::failure(state ? StoreError::RecoveryRequired : *state.error());
     }
     const auto bytes = scratch.read(COUNTER);
     if (!bytes) {

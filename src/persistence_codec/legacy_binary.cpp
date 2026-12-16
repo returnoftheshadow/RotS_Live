@@ -123,6 +123,8 @@ Result<InventoryBundleRecord> LegacyMigrationAdapter::inventory(std::string_view
         return Response::failure(CodecError::Malformed);
     }
     InventoryBundleRecord record;
+    // First login infers enchantments only on converted schema 1 saves.
+    record.schema_version = 1;
     record.saved_at = integer(bytes, 0);
     record.rent_code = integer(bytes, 4);
     record.net_cost_per_hour = integer(bytes, 8);

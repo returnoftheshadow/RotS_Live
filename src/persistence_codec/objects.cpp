@@ -117,12 +117,12 @@ namespace {
 
     bool exploit(Fields fields, ExploitEntry& entry)
     {
-        if (!(fields.field("type", entry.type)
-                && fields.field("chtime", entry.time_text)
-                && fields.field("victim_name", entry.victim_name)
-                && fields.field("victim_level", entry.victim_level)
-                && fields.field("killer_level", entry.killer_level)
-                && fields.field("int_param", entry.detail) && fields.field("victim_id", entry.victim))) {
+        if (!(fields.field("type", entry.type, true)
+                && fields.field("chtime", entry.time_text, true)
+                && fields.field("victim_name", entry.victim_name, true)
+                && fields.field("victim_level", entry.victim_level, true)
+                && fields.field("killer_level", entry.killer_level, true)
+                && fields.field("int_param", entry.detail, true) && fields.field("victim_id", entry.victim, true))) {
             return false;
         }
         if (!fields.writing && entry.victim_name.size() > 29) {
@@ -167,7 +167,7 @@ bool schema(Fields fields, BankVaultRecord& record)
 
 bool schema(Fields fields, ExploitHistory& record)
 {
-    return fields.field("version", record.schema_version) && record.schema_version == 1
-        && fields.array("records", record.entries, exploit);
+    return fields.field("version", record.schema_version, true) && record.schema_version == 1
+        && fields.array("records", record.entries, exploit, true);
 }
 } // namespace rots::persistence_codec::detail

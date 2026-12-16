@@ -16,6 +16,7 @@ struct Value {
     std::vector<Value> elements; // Array entries in source order.
     std::string_view source_element; // Borrow an element token from the input or projected DTO.
     std::type_index element_type = typeid(void); // Scope token matches to the same record schema.
+    bool unclaimed_unsigned = false; // Only typed unsigned fields can consume a value above INT64_MAX.
     bool materialize = false; // A sibling edit can change the default for this field.
     bool partial_set = false; // Only names represented in the projection can be removed.
     std::size_t begin = 0; // First token byte.
@@ -24,10 +25,12 @@ struct Value {
 
 // Parse exactly one supported object with bounded nesting.
 [[nodiscard]] bool parse_document(std::string_view source, Value& out_document);
+// Unknown fields must fit the signed integer range used by JsonReader::skip_value.
+[[nodiscard]] bool has_unclaimed_unsigned(const Value& value);
 // Emit a fresh JSON value.
 [[nodiscard]] std::string render(const Value& value);
 // Apply only the differences between two typed projections to the complete original.
-[[nodiscard]] std::string edit(std::string_view source, const Value& original, const Value& before, const Value& after);
+[[nodiscard]] Result<std::string> edit(std::string_view source, const Value& original, const Value& before, const Value& after);
 
 // One schema traversal for both directions. Missing optional fields retain their DTO defaults.
 struct Fields {
@@ -93,7 +96,11 @@ struct Fields {
         }
         const auto* finish = node.text.data() + node.text.size();
         const auto result = std::from_chars(node.text.data(), finish, value);
-        return result.ec == std::errc() && result.ptr == finish;
+        if (result.ec != std::errc() || result.ptr != finish) {
+            return false;
+        }
+        node.unclaimed_unsigned = false;
+        return true;
     }
 
     template <class Kind, class Representation>

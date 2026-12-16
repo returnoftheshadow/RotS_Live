@@ -552,6 +552,35 @@ TEST_F(StorageFs, ReportsNestedReservationsWithoutChoosingWhichVersionToRestore)
     EXPECT_EQ(bytes("bucket/.rots-txn-record/new"), "pending");
 }
 
+TEST_F(StorageFs, ReadsOnlyTheOwningOpenBatchAndHonorsPendingErases)
+{
+    AtomicFileStore store(root, *this);
+    AtomicFileStore separate(root, *this);
+    ASSERT_TRUE(store.replace("current", "old"));
+    const auto guard = store.begin_write();
+    ASSERT_TRUE(guard);
+    auto& batch = **guard.value();
+    ASSERT_TRUE(store.stage(batch, "pending", "new"));
+    const auto pending = store.read_for_update(batch, "pending");
+    ASSERT_TRUE(pending);
+    EXPECT_EQ(*pending.value(), "new");
+    EXPECT_FALSE(store.read("pending"));
+    EXPECT_FALSE(separate.read_for_update(batch, "pending"));
+    const auto current = store.read_for_update(batch, "current");
+    ASSERT_TRUE(current);
+    EXPECT_EQ(*current.value(), "old");
+    ASSERT_TRUE(store.stage_erase(batch, "current"));
+    const auto erased = store.read_for_update(batch, "current");
+    ASSERT_FALSE(erased);
+    EXPECT_EQ(*erased.error(), StoreError::NotFound);
+    batch.abort();
+    EXPECT_FALSE(store.read_for_update(batch, "pending"));
+    EXPECT_FALSE(batch.commit());
+    EXPECT_FALSE(store.read_for_update(batch, "current"));
+    EXPECT_EQ(bytes("current"), "old");
+    EXPECT_FALSE(present("pending"));
+}
+
 TEST_F(StorageFs, LogsOperationAndBatchPositionWithoutPathsOrPayloads)
 {
     AtomicFileStore store(root, *this);

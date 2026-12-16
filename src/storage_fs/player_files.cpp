@@ -22,9 +22,9 @@ namespace {
     }
 
     template <class Record>
-    StoreResult<Record> load(const AtomicFileStore& files, const disk::path& key, Result<Record> (*decode)(std::string_view))
+    StoreResult<Record> load(const AtomicFileStore& files, const disk::path& key, Result<Record> (*decode)(std::string_view), const TransactionGuard* batch = nullptr)
     {
-        const auto bytes = files.read(key);
+        const auto bytes = batch ? files.read_for_update(*batch, key) : files.read(key);
         if (!bytes) {
             return StoreResult<Record>::failure(*bytes.error());
         }
@@ -33,6 +33,19 @@ namespace {
             return StoreResult<Record>::failure(StoreError::CorruptData);
         }
         return StoreResult<Record>::success(*record.value());
+    }
+
+    StoreResult<CharacterRecord> character_at(const AtomicFileStore& files, CharacterKey key, const TransactionGuard* batch = nullptr)
+    {
+        using Response = StoreResult<CharacterRecord>;
+        if (!valid(key)) {
+            return Response::failure(StoreError::InvalidArgument);
+        }
+        auto loaded = load(files, asset(key, ".character.json"), decode_character, batch);
+        if (loaded && (normalize(loaded.value()->name) != normalize(key.name) || !loaded.value()->persistent_id.value())) {
+            return Response::failure(StoreError::CorruptData);
+        }
+        return loaded;
     }
 
     StoreStatus stage(AtomicFileStore& files, TransactionGuard& batch, const disk::path& key, const Result<std::string>& encoded)
@@ -131,14 +144,7 @@ StoreResult<std::vector<AccountRecord>> PlayerFiles::list_all() const
 
 StoreResult<CharacterRecord> PlayerFiles::load_character(CharacterKey key) const
 {
-    if (!valid(key)) {
-        return StoreResult<CharacterRecord>::failure(StoreError::InvalidArgument);
-    }
-    auto loaded = load(files, asset(key, ".character.json"), decode_character);
-    if (loaded && (normalize(loaded.value()->name) != normalize(key.name) || !loaded.value()->persistent_id.value())) {
-        return StoreResult<CharacterRecord>::failure(StoreError::CorruptData);
-    }
-    return loaded;
+    return character_at(files, key);
 }
 
 StoreResult<InventoryBundleRecord> PlayerFiles::load_inventory(CharacterKey key) const
@@ -162,6 +168,14 @@ StoreStatus PlayerFiles::save_character(TransactionGuard& batch, std::string_vie
     if (previous && previous.value()->persistent_id != character.persistent_id) {
         return reject(batch, StoreError::Conflict);
     }
+    if (!previous) {
+        for (const std::string_view suffix : { ".objects.json", ".exploits.json", ".migration.json" }) {
+            const auto orphan = files.read_for_update(batch, asset(key, suffix));
+            if (orphan || *orphan.error() != StoreError::NotFound) {
+                return reject(batch, orphan ? StoreError::Conflict : *orphan.error());
+            }
+        }
+    }
     const auto allowed = issued(files, batch, std::max(character.persistent_id.value(), referenced_id(character.owner)));
     if (!allowed) {
         return allowed;
@@ -171,8 +185,9 @@ StoreStatus PlayerFiles::save_character(TransactionGuard& batch, std::string_vie
 
 StoreStatus PlayerFiles::save_inventory(TransactionGuard& batch, CharacterKey key, const InventoryBundleRecord& inventory)
 {
-    if (!valid(key)) {
-        return reject(batch);
+    const auto character = character_at(files, key, &batch);
+    if (!character) {
+        return reject(batch, *character.error());
     }
     const auto allowed = issued(files, batch, detail::largest_loader(inventory));
     if (!allowed) {
@@ -186,6 +201,14 @@ StoreStatus PlayerFiles::delete_character(TransactionGuard& batch, CharacterKey 
     if (!valid(key) || (removal != Removal::Archive && removal != Removal::Erase)) {
         return reject(batch);
     }
+    disk::path archive;
+    if (removal == Removal::Archive) {
+        const auto character = load_character(key);
+        if (!character) {
+            return reject(batch, *character.error());
+        }
+        archive = disk::path("archive") / std::to_string(character.value()->persistent_id.value());
+    }
     for (const std::string_view suffix : { ".character.json", ".objects.json", ".exploits.json", ".migration.json" }) {
         const auto path = asset(key, suffix);
         const auto existing = files.read(path);
@@ -198,7 +221,7 @@ StoreStatus PlayerFiles::delete_character(TransactionGuard& batch, CharacterKey 
                 if (removal == Removal::Archive) {
                     // A stale sidecar must never attach to a different character
                     // with the same name. Reserve missing archive paths as a set.
-                    const auto destination = "archive" / path;
+                    const auto destination = archive / path;
                     const auto archived = files.read(destination);
                     if (archived || *archived.error() != StoreError::NotFound) {
                         return reject(batch, archived ? StoreError::Conflict : *archived.error());
@@ -213,7 +236,7 @@ StoreStatus PlayerFiles::delete_character(TransactionGuard& batch, CharacterKey 
             return reject(batch, *existing.error());
         }
         if (removal == Removal::Archive) {
-            const auto archived = files.stage(batch, "archive" / path, *existing.value(), { FileAccess::Private, true, true });
+            const auto archived = files.stage(batch, archive / path, *existing.value(), { FileAccess::Private, true, true });
             if (!archived) {
                 return archived;
             }
@@ -303,15 +326,9 @@ StoreStatus PlayerFiles::append(TransactionGuard& batch, CharacterKey key, const
     if (events.empty()) {
         return reject(batch);
     }
-    std::uint64_t largest = 0;
-    for (const auto& event : events) {
-        if (const auto* reference = std::get_if<domain_ids::PersistentId>(&event.victim)) {
-            largest = std::max(largest, reference->value());
-        }
-    }
-    const auto allowed = issued(files, batch, largest);
-    if (!allowed) {
-        return allowed;
+    const auto character = character_at(files, key, &batch);
+    if (!character) {
+        return reject(batch, *character.error());
     }
     const auto previous = load_history(key);
     if (!previous && *previous.error() != StoreError::NotFound) {
@@ -319,6 +336,14 @@ StoreStatus PlayerFiles::append(TransactionGuard& batch, CharacterKey key, const
     }
     ExploitHistory history = previous ? *previous.value() : ExploitHistory { };
     history.entries.insert(history.entries.begin(), events.begin(), events.end());
+    std::uint64_t largest = 0;
+    for (const auto& event : history.entries) {
+        largest = std::max(largest, referenced_id(event.victim));
+    }
+    const auto allowed = issued(files, batch, largest);
+    if (!allowed) {
+        return allowed;
+    }
     return stage(files, batch, asset(key, ".exploits.json"), encode_exploits(history));
 }
 } // namespace rots::storage_fs

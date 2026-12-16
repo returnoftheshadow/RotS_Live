@@ -52,6 +52,9 @@ public:
 
     // Return all bytes, including embedded zeros, or NotFound for a missing file.
     [[nodiscard]] storage_ports::StoreResult<std::string> read(const std::filesystem::path& key) const;
+    // Read the exact key as staged in this store's open batch, falling back to
+    // committed bytes. An erase reads as NotFound. Ordinary reads stay isolated.
+    [[nodiscard]] storage_ports::StoreResult<std::string> read_for_update(const storage_ports::TransactionGuard& batch, const std::filesystem::path& key) const;
     // Atomically replace one file or create it. See published() for cleanup errors.
     [[nodiscard]] storage_ports::StoreStatus replace(const std::filesystem::path& key, std::string bytes, WriteOptions options = { });
     // Stage owned bytes for a guard from this instance. Invalid keys, ASCII case

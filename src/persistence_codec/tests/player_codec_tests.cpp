@@ -156,6 +156,150 @@ TEST(PlayerCodec, KeepsItemExtensionsWhenMovingToAnExistingOrNewFollowerAndEditi
     }
 }
 
+TEST(PlayerCodec, EditsHistoricalMobColorsWithoutCreatingASecondSlot)
+{
+    CharacterRecord character;
+    character.name = "Aux";
+    character.colors["mob"].foreground = { "ansi16", 4 };
+    const auto encoded = encode_character(character);
+    ASSERT_TRUE(encoded);
+    auto source = *encoded.value();
+    const auto position = source.find(R"("mob":{)");
+    ASSERT_NE(position, source.npos);
+    source.replace(position, 7, R"("reserved_15":{"extra":42,)");
+    const auto parsed = decode_character(source);
+    ASSERT_TRUE(parsed);
+    auto edited = *parsed.value();
+    ASSERT_EQ(edited.colors.count("mob"), 1u);
+    EXPECT_EQ(edited.colors.count("reserved_15"), 0u);
+    EXPECT_EQ(edited.colors.at("mob").foreground.value, 4);
+    const auto unchanged = encode_character(edited);
+    ASSERT_TRUE(unchanged);
+    EXPECT_EQ(*unchanged.value(), source);
+    edited.colors.at("mob").foreground.value = 8;
+    const auto changed = encode_character(edited);
+    ASSERT_TRUE(changed);
+    EXPECT_NE(changed.value()->find(R"("reserved_15":{"extra":42)"), source.npos);
+    EXPECT_EQ(changed.value()->find(R"("mob":)"), source.npos);
+    const auto reloaded = decode_character(*changed.value());
+    ASSERT_TRUE(reloaded);
+    ASSERT_EQ(reloaded.value()->colors.count("mob"), 1u);
+    EXPECT_EQ(reloaded.value()->colors.at("mob").foreground.value, 8);
+    edited.source_json.clear();
+    const auto fresh = encode_character(edited);
+    ASSERT_TRUE(fresh);
+    EXPECT_NE(fresh.value()->find(R"("mob":)"), source.npos);
+    EXPECT_EQ(fresh.value()->find("reserved_15"), source.npos);
+}
+
+TEST(PlayerCodec, RetainsLegacyNumericAccountColorsWithoutRelaxingCharacterColors)
+{
+    const std::string source = R"({"version":1,"account_name":"abc","preferences":{"colors":{"reserved_15":4,"chat":15,"say":{"foreground":{"mode":"ansi16","value":15}}}}})";
+    const auto parsed = decode_account(source);
+    ASSERT_TRUE(parsed);
+    auto account = *parsed.value();
+    ASSERT_EQ(account.colors.count("mob"), 1u);
+    EXPECT_EQ(account.colors.at("mob").foreground.value, 4);
+    EXPECT_EQ(account.colors.at("chat").foreground.value, 15);
+    EXPECT_EQ(account.colors.at("say").foreground.value, 0);
+    const auto unchanged = encode_account(account);
+    ASSERT_TRUE(unchanged);
+    EXPECT_EQ(*unchanged.value(), source);
+    account.colors.erase("mob");
+    const auto saved = encode_account(account);
+    ASSERT_TRUE(saved);
+    EXPECT_EQ(saved.value()->find("reserved_15"), source.npos);
+    EXPECT_NE(saved.value()->find(R"("chat":15)"), source.npos);
+    EXPECT_FALSE(decode_account(R"({"version":1,"account_name":"abc","preferences":{"colors":{"reserved_15":4,"mob":5}}})"));
+    CharacterRecord character;
+    character.name = "Aux";
+    character.colors["chat"] = account.colors.at("chat");
+    EXPECT_FALSE(encode_character(character));
+}
+
+TEST(PlayerCodec, RefusesToReplaceStructuredAccountColorsWithLegacyNumbers)
+{
+    const auto parsed = decode_account(R"({"version":1,"account_name":"abc","preferences":{"colors":{"chat":{"future":42,"foreground":{"mode":"ansi16","value":4,"other":5}}}}})");
+    ASSERT_TRUE(parsed);
+    auto edited = *parsed.value();
+    edited.colors.at("chat").foreground.value = 15;
+    EXPECT_FALSE(encode_account(edited));
+    edited.colors.at("chat").foreground.value = 6;
+    const auto changed = encode_account(edited);
+    ASSERT_TRUE(changed);
+    EXPECT_NE(changed.value()->find(R"("future":42)"), std::string::npos);
+    EXPECT_NE(changed.value()->find(R"("other":5)"), std::string::npos);
+}
+
+TEST(PlayerCodec, PreservesNumericAccountByteValuesAcrossFreshAndRetainedSaves)
+{
+    const std::string source = R"({"version":1,"account_name":"abc","preferences":{"colors":{"chat":-1,"say":255}}})";
+    const auto parsed = decode_account(source);
+    ASSERT_TRUE(parsed);
+    auto account = *parsed.value();
+    EXPECT_EQ(account.colors.at("chat").foreground.value, 255);
+    EXPECT_EQ(account.colors.at("say").foreground.value, 255);
+    const auto unchanged = encode_account(account);
+    ASSERT_TRUE(unchanged);
+    EXPECT_EQ(*unchanged.value(), source);
+    account.source_json.clear();
+    const auto fresh = encode_account(account);
+    ASSERT_TRUE(fresh);
+    const auto reloaded = decode_account(*fresh.value());
+    ASSERT_TRUE(reloaded);
+    EXPECT_EQ(reloaded.value()->colors.at("chat").foreground.value, 255);
+    EXPECT_EQ(reloaded.value()->colors.at("say").foreground.value, 255);
+}
+
+TEST(PlayerCodec, LimitsUnknownIntegersEvenWhenTheirNamesMatchTypedIds)
+{
+    EXPECT_TRUE(decode_account(R"({"version":1,"account_name":"abc","extension":[-9223372036854775808,9223372036854775807]})"));
+    EXPECT_FALSE(decode_account(R"({"version":1,"account_name":"abc","extension":[{"loaded_by":9223372036854775808}]})"));
+    EXPECT_FALSE(decode_exploits(R"({"version":1,"records":[],"extra":{"victim_id":18446744073709551615}})"));
+    EXPECT_FALSE(decode_account(R"({"version":1,"account_name":"abc","extension":-9223372036854775809})"));
+}
+
+TEST(PlayerCodec, DefaultsAbsentHistoryFieldsAndPreservesSparseRecordsAcrossAppends)
+{
+    const std::string source = R"({"records":[{"type":7,"future":42},{}]})";
+    const auto parsed = decode_exploits(source);
+    ASSERT_TRUE(parsed);
+    auto history = *parsed.value();
+    ASSERT_EQ(history.entries.size(), 2u);
+    EXPECT_EQ(history.entries.front().type, 7);
+    EXPECT_EQ(referenced_id(history.entries.front().victim), 0u);
+    EXPECT_EQ(history.entries.back().type, 0);
+    EXPECT_TRUE(history.entries.back().time_text.empty());
+    const auto unchanged = encode_exploits(history);
+    ASSERT_TRUE(unchanged);
+    EXPECT_EQ(*unchanged.value(), source);
+    ExploitEntry latest;
+    latest.type = 23;
+    history.entries.insert(history.entries.begin(), latest);
+    const auto saved = encode_exploits(history);
+    ASSERT_TRUE(saved);
+    EXPECT_NE(saved.value()->find(R"({"type":7,"future":42},{})"), source.npos);
+    const auto reloaded = decode_exploits(*saved.value());
+    ASSERT_TRUE(reloaded);
+    ASSERT_EQ(reloaded.value()->entries.size(), 3u);
+    EXPECT_EQ(reloaded.value()->entries[0].type, 23);
+    EXPECT_EQ(reloaded.value()->entries[1].type, 7);
+    EXPECT_EQ(reloaded.value()->entries[2].type, 0);
+    const auto empty = decode_exploits("{}");
+    ASSERT_TRUE(empty);
+    auto initial = *empty.value();
+    initial.entries.push_back(latest);
+    const auto first = encode_exploits(initial);
+    ASSERT_TRUE(first);
+    const auto created = decode_exploits(*first.value());
+    ASSERT_TRUE(created);
+    ASSERT_EQ(created.value()->entries.size(), 1u);
+    EXPECT_EQ(created.value()->entries.front().type, 23);
+    EXPECT_FALSE(decode_exploits(R"({"records":[false]})"));
+    EXPECT_FALSE(decode_exploits(R"({"records":[{"type":false}]})"));
+    EXPECT_FALSE(decode_exploits(R"({"version":2})"));
+}
+
 TEST(PlayerCodec, RejectsDuplicateKeysMalformedTreesAndConflictingRosterNames)
 {
     for (const std::string input : {
@@ -164,7 +308,7 @@ TEST(PlayerCodec, RejectsDuplicateKeysMalformedTreesAndConflictingRosterNames)
              R"({"version":01,"account_name":"abc"})",
              R"({"version":1,"account_name":"abc","characters":["Aux","aux"]})",
              R"({"version":1,"account_name":"abc","password_hash":"x\u0000z"})",
-             R"({"version":1,"account_name":"abc","preferences":{"colors":{"chat":15}}})",
+             R"({"version":1,"account_name":"abc","preferences":{"colors":{"chat":false}}})",
              R"({"version":1,"account_name":"abc","blocked":"true"})",
              R"({"version":1,"account_name":"abc"}{})" }) {
         EXPECT_FALSE(decode_account(input)) << input;
@@ -564,6 +708,7 @@ TEST(PlayerCodec, LegacyObjectMarkersSelectTheRightPrototype)
     put(bytes, 160, -17, 2);
     const auto parsed = LegacyMigrationAdapter::inventory(bytes);
     ASSERT_TRUE(parsed);
+    EXPECT_EQ(parsed.value()->schema_version, 1u);
     ASSERT_EQ(parsed.value()->objects.size(), 2u);
     EXPECT_EQ(parsed.value()->objects.front().prototype.value(), 31);
     EXPECT_EQ(parsed.value()->objects.back().prototype.value(), 76543);

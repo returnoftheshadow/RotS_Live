@@ -170,7 +170,7 @@ namespace detail {
 
     StoreError Operation::failure(const char* action, StoreError reason, std::error_code error) const noexcept
     {
-        if (!logger) {
+        if (!logger || (allow_missing && reason == StoreError::NotFound)) {
             return reason;
         }
         const char* cause = "io_failure";
@@ -263,7 +263,7 @@ namespace {
 
 Listing AtomicFileStore::list(const disk::path& directory) const
 {
-    return scan(root, directory, false, { &diagnostics });
+    return scan(root, directory, false, { &diagnostics, 1, !directory.empty() });
 }
 
 Report AtomicFileStore::inspect_recovery(const disk::path& directory) const

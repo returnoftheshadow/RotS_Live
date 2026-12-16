@@ -166,6 +166,23 @@ namespace {
         {
         }
 
+        // Consult only this guard. Reservations without a payload never supply bytes.
+        ReadResult read(const AtomicFileStore& store, const disk::path& key) const
+        {
+            if (&owner != &store) {
+                return ReadResult::failure(StoreError::InvalidArgument);
+            }
+            if (closed || aborted) {
+                return ReadResult::failure(closed ? StoreError::TransactionClosed : StoreError::Aborted);
+            }
+            for (const auto& change : changes) {
+                if (change.key == key) {
+                    return change.bytes ? ReadResult::success(*change.bytes) : ReadResult::failure(StoreError::NotFound);
+                }
+            }
+            return owner.read(key);
+        }
+
         // Mismatched stores and invalid or duplicate destinations abort all staged writes.
         StoreStatus claim(const AtomicFileStore& store, const disk::path& key)
         {
@@ -344,7 +361,7 @@ ReadResult AtomicFileStore::read(const disk::path& key) const
         diagnostics.log(Severity::Error, "read requires a valid storage root");
         return ReadResult::failure(*checked.error());
     }
-    const auto existing = inspect(root, key, { &diagnostics });
+    const auto existing = inspect(root, key, { &diagnostics, 1, true });
     if (!existing) {
         return ReadResult::failure(*existing.error());
     }
@@ -367,6 +384,12 @@ ReadResult AtomicFileStore::read(const disk::path& key) const
     }
     bytes.append(buffer.data(), static_cast<std::size_t>(input.gcount()));
     return ReadResult::success(std::move(bytes));
+}
+
+ReadResult AtomicFileStore::read_for_update(const TransactionGuard& batch, const disk::path& key) const
+{
+    const auto* transaction = dynamic_cast<const FileTransaction*>(&batch);
+    return transaction ? transaction->read(*this, key) : ReadResult::failure(StoreError::InvalidArgument);
 }
 
 StoreStatus AtomicFileStore::replace(const disk::path& key, std::string bytes, WriteOptions options)

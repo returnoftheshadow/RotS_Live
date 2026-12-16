@@ -2,7 +2,7 @@
 
 The server still has five transitional object libraries. Each owns complete translation
 units, any source fragments included as text, legacy headers and server-only tests.
-Fifteen portable libraries build independently. Within Layer 0 only boot options
+Sixteen portable libraries build independently. Within Layer 0 only boot options
 depend on JSON and only the color palette depends on text formatting.
 
 ## Phase 0 — build and deployment checks
@@ -321,7 +321,11 @@ The importer holds the export and staged outputs in memory.
   precedence over a stale flat file. The filename's indexed player ID must
   agree with the record. The original holds the stale copy.
   Conflicting versions, unmatched files and ambiguous owners stop the import.
-  An offline operator must reconcile unclaimed legacy characters before import.
+  Pass a `MigrationIssue` pointer to `migrate_players` to get the rejection reason
+  and one-based position in the original export. A missing character points
+  to the referring account. Position zero means no specific input. A destination
+  failure returns a storage error and clears the input diagnostic. Reconcile all
+  unclaimed files, including archived deletions in `players/ZZZ`, before import.
 * Use `accounts/u-<email>/account.json` and sibling
   `u-<character>.<asset>.json` files. Vaults live in
   `vaults/u-<account>/vault_<side>.json`. Normalize using legacy ASCII case
@@ -367,7 +371,15 @@ Use `PlayerFiles` under the coordinator's exclusive access contract from read
 through commit. The host owns the unique account and character indexes, roster
 changes and assignment of issued IDs. The adapter checks that wide references
 are already reserved. Never feed wide IDs to a narrow production caller.
-Character deletion and archival include equipment, history and sidecars.
+Save a new character before its inventory or history in the same batch.
+An ordinary read sees only committed data. A character cannot be created over
+leftover equipment, history or migration files. Appends check every victim
+reference in the merged history. Keys identify the account and character name.
+Before reusing a name, the host must cancel pending saves for the old character
+or verify the expected persistent ID under exclusive access before staging.
+Deletion includes all four files. Archives use
+`archive/<player-id>/accounts/u-<email>/u-<character>.<asset>.json`. Reusing a
+name with a new ID keeps both archives. Repeating the same archive key fails.
 
 An unchanged decoded JSON record returns its original bytes. For local edits,
 keep `source_json` and child source tokens intact. They retain unknown fields,
@@ -378,7 +390,13 @@ extension beyond the depth limit fails before publication. Fresh records and ite
 transferred to another document use the typed schema. Cross-document extension
 migration needs a separate policy before switching gameplay writers. The JSON
 grammar matches the project's integer, boolean, string, array and object subset.
-Duplicate keys, out-of-range values and excessive nesting fail validation.
+Unknown integers must fit signed 64 bits. Typed player IDs retain all 64 bits.
+The historical `reserved_15` color is exposed as `mob`. A retained document
+keeps its original spelling and a fresh document uses `mob`. Numeric account
+colors use the legacy byte representation. Converting a retained structured
+color to a number would discard extension fields, so that edit fails.
+Missing history fields take the server defaults. Duplicate keys, out-of-range
+values and excessive nesting fail validation.
 As in the server's character reader, one `trash` key means skill slot 125.
 The old JSON has no way to distinguish slot 126. A second key is rejected,
 and the portable writer rejects a nonzero slot 126 instead of moving it.

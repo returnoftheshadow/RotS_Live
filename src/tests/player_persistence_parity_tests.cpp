@@ -1,5 +1,6 @@
 #include "../account_management_storage.h"
 #include "../character_json.h"
+#include "../color.h"
 #include "../exploits_json.h"
 #include "../mob_progs/banker.h"
 #include "../objects_json.h"
@@ -143,6 +144,9 @@ std::string compare_inventory(const std::string& bytes)
     if (!difference.empty()) {
         return difference;
     }
+    // The server's binary reader defaults to the current version. Its migration
+    // writer explicitly labels converted equipment for first-login inference.
+    original.version = objects_json::OBJECTS_SCHEMA_VERSION_UNRECORDED_ENCHANTS;
     const auto expected = objects_json::serialize_objects_to_json(original);
     const auto decoded = decode_inventory(expected);
     if (!decoded) {
@@ -243,6 +247,30 @@ TEST(PlayerPersistenceParity, ReadsLegacySavesAndReturnsEverySerializedField)
     other.iVictimLevel = 42;
     ASSERT_TRUE(exploits_json::exploit_records_to_binary({ event, other }, &binary));
     EXPECT_EQ(compare_history(binary), "");
+}
+
+TEST(PlayerPersistenceParity, ServerReadsLegacyAccountColorsAndLimitsSkippedIntegers)
+{
+    account::AccountData restored;
+    ASSERT_TRUE(account::deserialize_account_from_json(R"({"version":1,"account_name":"fixture","preferences":{"colors":{"reserved_15":4,"chat":15,"say":-1}},"extension":[9223372036854775807]})", &restored, nullptr));
+    EXPECT_EQ(restored.preferences.colors[COLOR_MOB], 4);
+    EXPECT_EQ(restored.preferences.color_settings[COLOR_CHAT].foreground.ansi, 15);
+    EXPECT_EQ(restored.preferences.color_settings[COLOR_SAY].foreground.ansi, 255);
+    EXPECT_FALSE(account::deserialize_account_from_json(R"({"version":1,"account_name":"fixture","extension":[9223372036854775808]})", &restored, nullptr));
+}
+
+TEST(PlayerPersistenceParity, ServerDefaultsOmittedHistoryFieldsAndRejectsWrongTypes)
+{
+    exploits_json::ExploitHistoryData history;
+    ASSERT_TRUE(exploits_json::deserialize_exploits_from_json(R"({"records":[{"type":7},{}]})", &history));
+    ASSERT_EQ(history.records.size(), 2u);
+    EXPECT_EQ(history.records.front().type, 7);
+    EXPECT_EQ(history.records.front().lVictimID, 0);
+    EXPECT_EQ(history.records.back().type, 0);
+    EXPECT_STREQ(history.records.back().chtime, "");
+    EXPECT_FALSE(exploits_json::deserialize_exploits_from_json(R"({"records":[{"type":false}]})", &history));
+    ASSERT_TRUE(exploits_json::deserialize_exploits_from_json("{}", &history));
+    EXPECT_TRUE(history.records.empty());
 }
 
 TEST(PlayerPersistenceParity, FreshAccountAndVaultFilesLoadThroughCurrentServer)

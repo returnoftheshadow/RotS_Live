@@ -51,6 +51,7 @@ namespace {
             std::int64_t signed_value = 0;
             std::uint64_t unsigned_value = 0;
             valid = negative ? reader.parse_int64(&signed_value, nullptr) : reader.parse_uint64(&unsigned_value, nullptr);
+            out_value.unclaimed_unsigned = unsigned_value > INT64_MAX;
             out_value.text = negative ? std::to_string(signed_value) : std::to_string(unsigned_value);
             break;
         }
@@ -86,11 +87,13 @@ namespace {
         std::string_view source; // Original bytes borrowed for the duration of edit().
         std::map<std::pair<std::type_index, std::string_view>, Origin> origins; // Only verified object tokens from this document.
 
+        bool lost_structure = false; // A scalar replacement cannot retain object extensions.
+
         void index_elements(const Value& original, const Value& projection);
-        std::string emit(const Value& value) const;
-        std::string rewrite_object(const Value& original, const Value& before, const Value& after) const;
-        std::string rewrite_array(const Value& original, const Value& before, const Value& after) const;
-        std::string rewrite(const Value& original, const Value& before, const Value& after) const;
+        std::string emit(const Value& value);
+        std::string rewrite_object(const Value& original, const Value& before, const Value& after);
+        std::string rewrite_array(const Value& original, const Value& before, const Value& after);
+        std::string rewrite(const Value& original, const Value& before, const Value& after);
     };
 
     void Editor::index_elements(const Value& original, const Value& projection)
@@ -112,7 +115,7 @@ namespace {
         }
     }
 
-    std::string Editor::emit(const Value& value) const
+    std::string Editor::emit(const Value& value)
     {
         if (!value.source_element.empty()) {
             const auto match = origins.find({ value.element_type, value.source_element });
@@ -145,7 +148,7 @@ namespace {
 
     // Preserve original key spelling, order, whitespace, and unknown members even
     // when an optional sibling is removed. Only punctuation next to edits can change.
-    std::string Editor::rewrite_object(const Value& original, const Value& before, const Value& after) const
+    std::string Editor::rewrite_object(const Value& original, const Value& before, const Value& after)
     {
         std::vector<const decltype(Value::fields)::value_type*> ordered;
         for (const auto& member : original.fields) {
@@ -219,7 +222,7 @@ namespace {
 
     // Elements carry their original tokens through moves and edits. Value equality
     // alone cannot distinguish two matching items with different extension fields.
-    std::string Editor::rewrite_array(const Value& original, const Value& before, const Value& after) const
+    std::string Editor::rewrite_array(const Value& original, const Value& before, const Value& after)
     {
         const bool prepended = after.elements.size() > before.elements.size() && std::equal(before.elements.rbegin(), before.elements.rend(), after.elements.rbegin(), equal);
         const auto added = prepended ? after.elements.size() - before.elements.size() : 0;
@@ -273,10 +276,16 @@ namespace {
         return result;
     }
 
-    std::string Editor::rewrite(const Value& original, const Value& before, const Value& after) const
+    std::string Editor::rewrite(const Value& original, const Value& before, const Value& after)
     {
         if (equal(before, after)) {
             return std::string(source.substr(original.begin, original.end - original.begin));
+        }
+        if (original.kind == '{' && after.kind != '{') {
+            // A structured color cannot be reduced to a legacy numeric slot
+            // without discarding its unknown channel and slot fields.
+            lost_structure = true;
+            return { };
         }
         if (original.kind == '{' && before.kind == '{' && after.kind == '{') {
             return rewrite_object(original, before, after);
@@ -301,12 +310,19 @@ bool parse_document(std::string_view source, Value& out_document)
     return parse(reader, source.size(), 0, out_document) && reader.remaining().find_first_not_of(" \r\t\n") == source.npos;
 }
 
+bool has_unclaimed_unsigned(const Value& value)
+{
+    return value.unclaimed_unsigned
+        || std::any_of(value.fields.begin(), value.fields.end(), [](const auto& member) { return has_unclaimed_unsigned(member.second); })
+        || std::any_of(value.elements.begin(), value.elements.end(), has_unclaimed_unsigned);
+}
+
 std::string render(const Value& value)
 {
     return Editor { }.emit(value);
 }
 
-std::string edit(std::string_view source, const Value& original, const Value& before, const Value& after)
+Result<std::string> edit(std::string_view source, const Value& original, const Value& before, const Value& after)
 {
     std::string output(source.substr(0, original.begin));
     Editor editor { source, { } };
@@ -314,7 +330,10 @@ std::string edit(std::string_view source, const Value& original, const Value& be
         editor.index_elements(original, before);
     }
     output += editor.rewrite(original, before, after);
+    if (editor.lost_structure) {
+        return Result<std::string>::failure(CodecError::InvalidRecord);
+    }
     output.append(source.substr(original.end));
-    return output;
+    return Result<std::string>::success(std::move(output));
 }
 } // namespace rots::persistence_codec::detail

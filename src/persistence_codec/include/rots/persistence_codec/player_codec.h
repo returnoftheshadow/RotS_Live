@@ -13,8 +13,7 @@ namespace rots::persistence_codec {
 // No input bytes, credentials or filenames are included in a failure.
 enum class CodecError {
     Malformed, // Invalid syntax or truncated record.
-    InvalidRecord, // Unsupported schema, field value or shape.
-    Ambiguous // Legacy keys or identities would overwrite each other.
+    InvalidRecord // Unsupported schema, field value or shape.
 };
 
 template <class Value>

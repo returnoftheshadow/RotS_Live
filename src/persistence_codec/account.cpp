@@ -74,7 +74,18 @@ namespace {
         if (!fields.writing && fields.node.kind == 'n') {
             auto& color = slot.foreground;
             color.mode = "ansi16";
-            return fields.scalar(color.value) && color.value >= 0 && color.value <= 14;
+            if (!fields.scalar(color.value)) {
+                return false;
+            }
+            if (account) {
+                // Legacy numeric slots go directly into the server's byte array.
+                // Structured ANSI channels instead use the fallback in channel().
+                color.value = static_cast<std::uint8_t>(color.value);
+            }
+            return color.value >= 0 && (account || color.value <= 14);
+        }
+        if (fields.writing && account && slot.foreground.mode == "ansi16" && slot.foreground.value > 14) {
+            return slot.foreground.value <= 255 && slot.background.mode == "default" && fields.scalar(slot.foreground.value);
         }
         return fields.member("foreground", [&](Fields value) { return channel(value, slot.foreground, account); }, true) && fields.member("background", [&](Fields value) { return channel(value, slot.background, account); }, true);
     }
@@ -191,13 +202,22 @@ namespace {
 bool colors(Fields fields, ColorSettings& settings, bool account)
 {
     const auto known = [](const std::string& key) {
-        return key == "reserved_15" || std::find(std::begin(COLOR_KEYS), std::end(COLOR_KEYS), key) != std::end(COLOR_KEYS);
+        return std::find(std::begin(COLOR_KEYS), std::end(COLOR_KEYS), key) != std::end(COLOR_KEYS);
     };
     const auto visit = [&](Fields slots) {
         if (!slots.shape('{')) {
             return false;
         }
         if (!fields.writing) {
+            // Index the legacy spelling under the active slot while retaining
+            // the original token offsets for byte-preserving edits.
+            auto legacy = slots.node.fields.extract("reserved_15");
+            if (!legacy.empty()) {
+                legacy.key() = "mob";
+                if (!slots.node.fields.insert(std::move(legacy)).inserted) {
+                    return false;
+                }
+            }
             for (const auto& item : slots.node.fields) {
                 if (known(item.first)) {
                     settings.try_emplace(item.first);
@@ -205,9 +225,6 @@ bool colors(Fields fields, ColorSettings& settings, bool account)
                     return false;
                 }
             }
-        }
-        if (settings.count("mob") && settings.count("reserved_15")) {
-            return false;
         }
         for (auto& item : settings) {
             if (!known(item.first) || !slots.member(item.first, [&](Fields value) { return setting(value, item.second, account); })) {

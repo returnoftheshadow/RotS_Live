@@ -9,6 +9,7 @@ namespace rots::storage_fs::detail {
 struct Operation {
     diagnostic_log::DiagnosticLogger* logger = nullptr; // Optional synchronous failure sink.
     std::size_t item = 1; // Staging order, or the single resource being inspected.
+    bool allow_missing = false; // An ordinary lookup can miss without reporting an error.
 
     // Report a fixed operation label and the platform code when available.
     storage_ports::StoreError failure(const char* action, storage_ports::StoreError reason, std::error_code error = { }) const noexcept;
