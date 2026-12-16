@@ -8,6 +8,12 @@
 #include "rots/json/json_utils.h"
 #include "objects_json.h"
 #include "roster_cache.h"
+#include "rots/account_domain/account_changes.h"
+#include "rots/account_domain/account_emails.h"
+#include "rots/account_domain/code_answers.h"
+#include "rots/account_domain/identity_rules.h"
+#include "rots/account_domain/mailed_code.h"
+#include "rots/character_repository/roster_order.h"
 #include "utils.h"
 
 #include <cerrno>
@@ -25,17 +31,17 @@
 #include <algorithm>
 #include <cctype>
 #include <limits>
+#include <optional>
 #include <sstream>
+#include <string_view>
 #include <utility>
 
 extern char* race_abbrevs[];
 
 namespace account {
 namespace {
-    // Caps both roster rendering and select_linked_character (by number and by name) so displayed
-    // and selectable sets always match. Chosen well below the descriptor LARGE_BUFSIZE overflow
-    // cliff (~585 rows unsectioned, fewer under Side sort) to avoid truncated output and prompts.
-    constexpr size_t kMaxDisplayedAccountCharacters = 200;
+    namespace domain = rots::account_domain;
+    namespace repository = rots::character_repository;
 
     using CharacterLinkReference = AccountData::CharacterLinkReference;
 
@@ -56,6 +62,20 @@ namespace {
     {
         if (error_message)
             *error_message = message;
+    }
+
+    // Writes why the text was refused, or "" when it was not. Returns whether it was accepted.
+    bool report_rule(
+        const std::optional<domain::IdentityError>& refusal, std::string* error_message)
+    {
+        if (!refusal) {
+            set_error(error_message, "");
+            return true;
+        }
+
+        const std::string reason(domain::describe(*refusal));
+        set_error(error_message, reason);
+        return false;
     }
 
     std::string json_path_or_empty(const std::string& path)
@@ -107,30 +127,28 @@ namespace {
         return line;
     }
 
-    // Computes effective profession coefficient from cached raw values (mirroring get_prof_coof).
-    // Applies Orc uniform scaling and the profession-specific Uruk mage -100 penalty so class
-    // filters match the true highest profession.
-    int derived_prof_coof(const roster_cache::RosterSummary& summary, int profession)
+    // Whether a roster sort or filter has the same number here and in the library.
+    template <class LiveChoice, class SharedChoice>
+    constexpr bool same_number(LiveChoice live_choice, SharedChoice shared_choice)
     {
-        const short raw = summary.prof_coof[profession];
-        int derived = square_root[raw];
-        if (summary.race == RACE_ORC)
-            derived = (derived * 2 + 2) / 3;
-        else if (summary.race == RACE_URUK && profession == PROF_MAGE)
-            derived -= 100;
-        return derived;
+        return static_cast<int>(live_choice) == static_cast<int>(shared_choice);
     }
+
+    static_assert(same_number(RosterSort::Account, repository::RosterSort::ACCOUNT));
+    static_assert(same_number(RosterSort::Name, repository::RosterSort::NAME));
+    static_assert(same_number(RosterSort::Level, repository::RosterSort::LEVEL));
+    static_assert(same_number(RosterSort::Race, repository::RosterSort::RACE));
+    static_assert(same_number(RosterSort::Side, repository::RosterSort::SIDE));
+    static_assert(same_number(RosterFilter::None, repository::RosterFilter::NONE));
+    static_assert(same_number(RosterFilter::Warrior, repository::RosterFilter::WARRIOR));
+    static_assert(same_number(RosterFilter::Ranger, repository::RosterFilter::RANGER));
+    static_assert(same_number(RosterFilter::Mystic, repository::RosterFilter::MYSTIC));
+    static_assert(same_number(RosterFilter::Mage, repository::RosterFilter::MAGE));
 
     // Side ordering: gods, lights, darks, third side. Derived from race, never stored.
     int side_rank_for_race(int race)
     {
-        if (race == RACE_GOD)
-            return 0;
-        if (race >= RACE_HUMAN && race <= RACE_BEORNING)
-            return 1;
-        if (race == RACE_MAGUS || race == RACE_HARADRIM)
-            return 3;
-        return 2;
+        return static_cast<int>(repository::roster_side(race));
     }
 
     // Side rank reserved for characters whose file could not be read. They have no race and so no
@@ -157,34 +175,6 @@ namespace {
     int side_rank_for_summary(const roster_cache::RosterSummary& summary)
     {
         return summary.readable ? side_rank_for_race(summary.race) : kUnreadableSideRank;
-    }
-
-    // Returns true if summary's highest derived profession coefficient matches filter (ties match
-    // every tied class; unreadable summaries are excluded by any active filter).
-    bool summary_matches_filter(const roster_cache::RosterSummary& summary, RosterFilter filter)
-    {
-        if (filter == RosterFilter::None)
-            return true;
-        if (!summary.readable)
-            return false; // no coefficients known; spec says unreadable rows are excluded by filters
-
-        int wanted = PROF_WARRIOR;
-        if (filter == RosterFilter::Ranger)
-            wanted = PROF_RANGER;
-        else if (filter == RosterFilter::Mystic)
-            wanted = PROF_CLERIC;
-        else if (filter == RosterFilter::Mage)
-            wanted = PROF_MAGE;
-
-        const int wanted_value = derived_prof_coof(summary, wanted);
-        for (int profession = 1; profession <= MAX_PROFS; ++profession) {
-            if (profession == wanted)
-                continue;
-            if (derived_prof_coof(summary, profession) > wanted_value)
-                return false;
-        }
-        // >= every other profession, so ties match under every tied letter.
-        return true;
     }
 
     const char* roster_filter_label(RosterFilter filter)
@@ -533,27 +523,18 @@ namespace {
 
     bool send_verification_email(const AccountData& account, const std::string& verification_code, std::string* error_message)
     {
-        std::ostringstream body;
-        body << "A verification code was requested for your RotS account.\n\n";
-        body << "Email: " << account.normalized_email << "\n";
-        body << "Verification code: " << verification_code << "\n";
-        body << "This code is valid for 15 minutes.\n\n";
-        body << "If you did not request this code, you can ignore this email.";
-
-        return send_email_message(account.normalized_email, "RotS account verification code", body.str(), error_message);
+        const domain::AccountEmail email
+            = domain::verification_email(account.normalized_email, verification_code);
+        return send_email_message(
+            account.normalized_email, email.subject, email.body, error_message);
     }
 
     bool send_password_reset_email(const AccountData& account, const std::string& reset_code, std::string* error_message)
     {
-        std::ostringstream body;
-        body << "A password reset was requested for your RotS account.\n\n";
-        body << "Email: " << account.normalized_email << "\n";
-        body << "Password reset code: " << reset_code << "\n";
-        body << "This code is valid for 15 minutes.\n\n";
-        body << "If you did not request this reset, you can ignore this email. Your password has\n";
-        body << "not been changed.";
-
-        return send_email_message(account.normalized_email, "RotS account password reset code", body.str(), error_message);
+        const domain::AccountEmail email
+            = domain::password_reset_email(account.normalized_email, reset_code);
+        return send_email_message(
+            account.normalized_email, email.subject, email.body, error_message);
     }
 
     std::string hex_encode(const std::string& bytes)
@@ -1314,36 +1295,6 @@ namespace {
         return false;
     }
 
-    // Builds a valid candidate account name from normalized_email's local part (falling back to
-    // "acct") with an optional numeric suffix capped to MAX_ACCOUNT_NAME_LENGTH.
-    std::string make_account_name_candidate_from_email(const std::string& normalized_email, int sequence_number)
-    {
-        std::string local_part = normalized_email;
-        const size_t at_position = normalized_email.find('@');
-        if (at_position != std::string::npos)
-            local_part = normalized_email.substr(0, at_position);
-
-        std::string sanitized_name;
-        sanitized_name.reserve(local_part.size());
-        for (char character : local_part) {
-            if (std::isalnum(static_cast<unsigned char>(character)) || character == '-' || character == '_')
-                sanitized_name += character;
-        }
-
-        if (sanitized_name.length() < MIN_ACCOUNT_NAME_LENGTH)
-            sanitized_name = "acct";
-
-        if (sanitized_name.length() > MAX_ACCOUNT_NAME_LENGTH)
-            sanitized_name.resize(MAX_ACCOUNT_NAME_LENGTH);
-
-        if (sequence_number <= 0)
-            return sanitized_name;
-
-        const std::string suffix = std::to_string(sequence_number);
-        const size_t prefix_length = suffix.length() >= MAX_ACCOUNT_NAME_LENGTH ? 0 : MAX_ACCOUNT_NAME_LENGTH - suffix.length();
-        return sanitized_name.substr(0, prefix_length) + suffix;
-    }
-
     bool read_file_bytes(const std::string& path, bool required, LegacyAssetSnapshot* snapshot, std::string* error_message)
     {
         if (snapshot == nullptr) {
@@ -1747,90 +1698,42 @@ namespace {
 std::vector<size_t> ordered_roster_indices(const std::string& root_directory,
     const AccountData& account, RosterSort sort, RosterFilter filter)
 {
-    std::vector<size_t> indices;
-    std::vector<roster_cache::RosterSummary> summaries(account.characters.size());
+    static_assert(std::tuple_size_v<decltype(repository::RosterRow::points)> == MAX_PROFS + 1);
+    std::vector<repository::RosterRow> rows;
+    for (const std::string& character_name : account.characters) {
+        roster_cache::RosterSummary summary {};
+        roster_cache::get(root_directory, account.account_name, character_name, &summary);
 
-    for (size_t index = 0; index < account.characters.size(); ++index) {
-        roster_cache::get(root_directory, account.account_name, account.characters[index], &summaries[index]);
-        if (summary_matches_filter(summaries[index], filter))
-            indices.push_back(index);
+        repository::RosterRow& row = rows.emplace_back();
+        row.name = character_name;
+        row.level = summary.level;
+        row.race = summary.race;
+        row.readable = summary.readable;
+        std::copy(std::begin(summary.prof_coof), std::end(summary.prof_coof), row.points.begin());
     }
 
-    // stable_sort so equal keys keep insertion order and a redraw never reshuffles them.
-    // Unreadable characters have no level/race/coefficients and sort last under every ordering.
-    if (sort != RosterSort::Account) {
-        std::stable_sort(indices.begin(), indices.end(),
-            [&](size_t left, size_t right) {
-                const roster_cache::RosterSummary& a = summaries[left];
-                const roster_cache::RosterSummary& b = summaries[right];
-                if (a.readable != b.readable)
-                    return a.readable;
-                if (!a.readable)
-                    return false;
-
-                if (sort == RosterSort::Name)
-                    return ascii::less_ignoring_case(account.characters[left], account.characters[right]);
-                if (sort == RosterSort::Level)
-                    return a.level > b.level;
-                if (sort == RosterSort::Race)
-                    return a.race < b.race;
-                // Side groups by side, then A-Z within the side. Falling back to insertion order
-                // here would make the side key look inert for any account whose link order already
-                // happens to be side-grouped.
-                const int left_side = side_rank_for_race(a.race);
-                const int right_side = side_rank_for_race(b.race);
-                if (left_side != right_side)
-                    return left_side < right_side;
-                return ascii::less_ignoring_case(account.characters[left], account.characters[right]);
-            });
-    }
-
-    if (indices.size() > kMaxDisplayedAccountCharacters)
-        indices.resize(kMaxDisplayedAccountCharacters);
-    return indices;
+    // The cap in order_roster also keeps a roster well below the ~585 rows that would overflow a
+    // descriptor's LARGE_BUFSIZE.
+    return repository::order_roster(rows, static_cast<repository::RosterSort>(sort),
+        static_cast<repository::RosterFilter>(filter));
 }
 
 const char* roster_sort_to_string(RosterSort sort)
 {
-    switch (sort) {
-    case RosterSort::Name:
-        return "name";
-    case RosterSort::Level:
-        return "level";
-    case RosterSort::Race:
-        return "race";
-    case RosterSort::Side:
-        return "side";
-    default:
-        return "";
-    }
+    return repository::roster_sort_name(static_cast<repository::RosterSort>(sort));
 }
 
 bool roster_sort_from_string(const std::string& value, RosterSort* sort)
 {
     if (sort == nullptr)
         return false;
-    if (value.empty()) {
-        *sort = RosterSort::Account;
-        return true;
-    }
-    if (value == "name") {
-        *sort = RosterSort::Name;
-        return true;
-    }
-    if (value == "level") {
-        *sort = RosterSort::Level;
-        return true;
-    }
-    if (value == "race") {
-        *sort = RosterSort::Race;
-        return true;
-    }
-    if (value == "side") {
-        *sort = RosterSort::Side;
-        return true;
-    }
-    return false;
+
+    const auto found = repository::find_roster_sort(value);
+    if (!found)
+        return false;
+
+    *sort = static_cast<RosterSort>(*found);
+    return true;
 }
 
 // Read an entire text file into *contents (POSIX-backed). Exposed for stage-timing the

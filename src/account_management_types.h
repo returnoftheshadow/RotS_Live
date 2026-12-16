@@ -3,6 +3,8 @@
 
 #include "color.h"
 #include "db.h"
+#include "rots/account_domain/identity_rules.h"
+#include "rots/account_domain/mailed_code.h"
 #include "structs.h"
 
 #include <string>
@@ -42,24 +44,26 @@ enum class RosterFilter {
 // Current JSON schema version written to AccountData and CharacterMigrationData files.
 static constexpr int ACCOUNT_SCHEMA_VERSION = 1;
 // Minimum length accepted for an account password.
-static constexpr int MIN_PASSWORD_LENGTH = 8;
+static constexpr int MIN_PASSWORD_LENGTH = rots::account_domain::MIN_PASSWORD_LENGTH;
 // Minimum length of an account's internal name (from email local part; not typed at login).
-static constexpr int MIN_ACCOUNT_NAME_LENGTH = 3;
+static constexpr int MIN_ACCOUNT_NAME_LENGTH = rots::account_domain::MIN_ACCOUNT_NAME_LENGTH;
 // Maximum length of an account's internal name (from email local part; not typed at login).
-static constexpr int MAX_ACCOUNT_NAME_LENGTH = 20;
+static constexpr int MAX_ACCOUNT_NAME_LENGTH = rots::account_domain::MAX_ACCOUNT_NAME_LENGTH;
 // Maximum permitted email length (nothing else bounds it). Character files live at
 // "<root>/accounts/<bucket>/<email>/<name>.character.json", which must fit in
 // player_index_element::ch_file[160] alongside MAX_NAME_LENGTH (12); 100 leaves headroom.
 // Pinned by DbLoader.TheLongestPermittedEmailAndCharacterNameStillFitThePlayerIndexField.
-static constexpr int MAX_EMAIL_LENGTH = 100;
+static constexpr int MAX_EMAIL_LENGTH = rots::account_domain::MAX_EMAIL_LENGTH;
 // Lifetime of an issued email-verification code, in seconds.
-static constexpr long EMAIL_VERIFICATION_WINDOW_SECONDS = 15 * 60;
+static constexpr long EMAIL_VERIFICATION_WINDOW_SECONDS
+    = rots::account_domain::CODE_LIFETIME_SECONDS;
 // Minimum delay between email-verification code resends, in seconds.
-static constexpr long EMAIL_VERIFICATION_RESEND_COOLDOWN_SECONDS = 60;
+static constexpr long EMAIL_VERIFICATION_RESEND_COOLDOWN_SECONDS
+    = rots::account_domain::CODE_RESEND_COOLDOWN_SECONDS;
 // Maximum failed attempts allowed per issued email-verification code.
-static constexpr int MAX_EMAIL_VERIFICATION_ATTEMPTS = 5;
+static constexpr int MAX_EMAIL_VERIFICATION_ATTEMPTS = rots::account_domain::MAX_CODE_ATTEMPTS;
 // Maximum recorded host length for failed logins; matches descriptor_data::host width in structs.h.
-static constexpr int MAX_FAILED_LOGIN_HOST_LENGTH = 49;
+static constexpr int MAX_FAILED_LOGIN_HOST_LENGTH = rots::account_domain::MAX_LOGIN_HOST_LENGTH;
 // Password-reset timing and retry limits mirror the email-verification policy above.
 static constexpr long PASSWORD_RESET_WINDOW_SECONDS = EMAIL_VERIFICATION_WINDOW_SECONDS;
 static constexpr long PASSWORD_RESET_RESEND_COOLDOWN_SECONDS = EMAIL_VERIFICATION_RESEND_COOLDOWN_SECONDS;

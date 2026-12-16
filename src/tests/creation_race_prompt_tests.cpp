@@ -575,7 +575,7 @@ TEST(ProfessionPointRules, TheUnusedSlotIsZeroOnTheCharacter)
 
     owned_character character;
     character->profs->prof_coof[PROF_GENERAL] = 7;
-    points->apply_to(*character);
+    set_profession_points(*character, *points);
 
     const int* const character_points = character->profs->prof_coof;
     const std::array<int, 5> expected_points { 0, 10, 20, 30, 40 };
@@ -588,7 +588,7 @@ TEST(ProfessionPointRules, FromCharacterGivesTheSameReasonsAsCreate)
     GET_PROF_POINTS(PROF_MAGE, character) = 100;
     GET_PROF_POINTS(PROF_WARRIOR, character) = 51;
     std::string error_message;
-    EXPECT_FALSE(ProfessionPoints::from_character(*character, error_message).has_value());
+    EXPECT_FALSE(allotted_points(*character, error_message).has_value());
     EXPECT_EQ(error_message, "Profession points total 151; the most is 150.");
 }
 
@@ -601,7 +601,7 @@ TEST(ProfessionPointRules, WithoutProfessionDataNothingIsReadOrWrittenAndTheLogS
     const ScopedMissingProfessionData missing_profession_data(*character);
 
     testing::internal::CaptureStderr();
-    const bool has_points = ProfessionPoints::from_character(*character, error_message).has_value();
+    const bool has_points = allotted_points(*character, error_message).has_value();
     const std::string from_character_log = testing::internal::GetCapturedStderr();
     EXPECT_FALSE(has_points);
     EXPECT_EQ(error_message, "The character has no profession data.");
@@ -609,7 +609,7 @@ TEST(ProfessionPointRules, WithoutProfessionDataNothingIsReadOrWrittenAndTheLogS
         << from_character_log;
 
     testing::internal::CaptureStderr();
-    points->apply_to(*character);
+    set_profession_points(*character, *points);
     const std::string apply_to_log = testing::internal::GetCapturedStderr();
     EXPECT_NE(apply_to_log.find("apply_to: the character has no profession data."), std::string::npos) << apply_to_log;
 
@@ -621,20 +621,15 @@ TEST(ProfessionPointRules, WithoutProfessionDataNothingIsReadOrWrittenAndTheLogS
         << points_used_log;
 }
 
-TEST(ProfessionPointRules, AskingForAnUnknownProfessionIsLogged)
+TEST(ProfessionPointRules, AskingForAnUnknownProfessionGivesNoPoints)
 {
     std::string error_message;
     const std::optional<ProfessionPoints> points = ProfessionPoints::create(make_split(10, 0, 0, 0), error_message);
     ASSERT_TRUE(points.has_value()) << error_message;
 
     for (const int profession : { -1, PROF_GENERAL, PROF_WARRIOR + 1 }) {
-        testing::internal::CaptureStderr();
         const int unknown_points = points->points(profession);
-        const std::string log_output = testing::internal::GetCapturedStderr();
         EXPECT_EQ(unknown_points, 0) << profession;
-        const std::string expected_line = "points: profession " + std::to_string(profession)
-            + " is not one of the four.";
-        EXPECT_NE(log_output.find(expected_line), std::string::npos) << log_output;
     }
 }
 

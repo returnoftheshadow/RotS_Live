@@ -89,6 +89,7 @@ rots_component(
         tests/game_boot_options_tests.cpp
         tests/account_management_tests.cpp
         tests/account_rules_tests.cpp
+        tests/account_service_parity_tests.cpp
         tests/creation_race_prompt_tests.cpp
         tests/account_cache_tests.cpp
         tests/account_index_tests.cpp
@@ -103,6 +104,8 @@ rots_component(
         tests/account_management_types_header_compile.cpp
         tests/character_json_tests.cpp
         tests/player_persistence_parity_tests.cpp
+        tests/character_creation_parity_tests.cpp
+        tests/character_repository_parity_tests.cpp
         tests/color_tests.cpp
         tests/current_time_phase_tests.cpp
         tests/exploit_record_tests.cpp
@@ -162,6 +165,9 @@ rots_component(
         intrusive_lists
         bit_flags
         text_formatting
+        character_repository
+        class_catalog
+        account_domain
         diagnostic_log
         outcome
         boot_options

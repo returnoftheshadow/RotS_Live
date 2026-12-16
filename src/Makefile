@@ -140,8 +140,12 @@ include color_palette/component.mk
 include persistence_dto/component.mk
 include persistence_codec/component.mk
 include storage_ports/component.mk
+include account_domain/component.mk
 include world_codecs/component.mk
 include world_catalog/component.mk
+include class_catalog/component.mk
+include character_creation/component.mk
+include character_repository/component.mk
 include storage_fs/component.mk
 OBJFILES := $(SOURCES:.cpp=.o)
 DEPFILES := $(OBJFILES:.o=.d)

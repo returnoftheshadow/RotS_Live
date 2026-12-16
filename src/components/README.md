@@ -452,3 +452,61 @@ on an offline input tree and direct writes to a disposable copy.
 
 See [world input verification](../../tests/fixtures/persistence/README.md)
 for the public and offline comparisons.
+
+### Phase 3D — accounts, characters and creation
+
+The game keeps its loaders and writers. It now takes its rules from four
+libraries, and two of them also offer services for saved records on a scratch tree.
+
+* `class_catalog` holds creation points, the standard classes, the playable
+  races, race traits and profession coefficients. Creation, levelling, the
+  roster filter and `rotstool` all read them here. A race number or point value
+  outside its table gets no modifiers or the nearest coefficient.
+* `account_domain` holds the rules for names, email addresses, passwords and
+  mailed codes. Live account functions call the same checks and field changes
+  as `AccountService`, so a rule has one copy. The service reads and writes
+  accounts through the storage interfaces. The host supplies hashing, random
+  codes and mail through `PasswordHasher`, `SecretSource` and `EmailDelivery`.
+  Its errors distinguish cases a player must not see: answer storage, secret
+  and delivery failures at the login prompt as for an unknown address.
+* `character_creation` rolls abilities for new characters and live rerolls, and
+  builds the complete starting record of a level 1 character from a draft.
+  Draw order is part of its contract. The rule that makes the first player ever
+  an implementor needs the player table and stays in the server.
+* `character_repository` commits a character with its account roster,
+  belongings, history and vault in one batch. It alone writes rosters and
+  `last_played_character`. Call `rebuild_index` before the first change and
+  after `RECOVERY_REQUIRED`, once the stored files have been inspected. The
+  live roster and the recognition of old weapon enchantments use its rules.
+
+#### Differences from the live functions
+
+* Renaming refuses a name that any account lists. The live command checks only
+  the character's own account.
+* Renaming stores the new name in the character record at once, where the server
+  does so at the next save. The host still adds the name-change event.
+* Renaming keeps no migration backup and no unknown top-level fields of the
+  history file.
+* An unreadable account is reported as a storage failure. The live login and
+  password reset hide it from the player, and a caller must do the same.
+
+#### Verification
+
+`Account*Rules.*`, `NewCharacter*`, `Creation*` and the integration groups
+`character_creation` and `account_registration` record the server's behaviour.
+The `*Parity*` and `*OnTheServer` suites compare each library with the server:
+the same sequence of account operations, every playable race and standard class
+seed for seed, race facts for every race number, and each repository change
+against the server's own files. Run all of them before changing a rule. The
+seeded records need the glibc random stream and skip themselves elsewhere.
+
+Only `make smoke-account` reaches the prompt for a mailed verification code on a
+running server. CI skips it because a plain checkout has no world files, so run
+it by hand for any change to accounts or login.
+
+Two live functions disagree about the perception of Beornings, Olog-hai and
+Haradrim. The catalog holds the values new characters get, and
+`utils::get_race_perception` keeps its three exceptions.
+
+Before connecting gameplay to these services, resolve the rejected saves and
+the power-loss guarantees described above, and serialize every user of a store.

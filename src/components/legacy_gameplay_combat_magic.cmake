@@ -41,6 +41,7 @@ rots_component(
         tests/kill_experience_tests.cpp
         tests/limits_tests.cpp
         tests/new_character_start_tests.cpp
+        tests/class_catalog_parity_tests.cpp
         tests/affect_join_tests.cpp
         tests/affect_tick_tests.cpp
         tests/raw_kill_kit_flag_tests.cpp
@@ -55,9 +56,13 @@ rots_component(
     DEPENDS
         color_palette
         clocks
+        dice
         intrusive_lists
         bit_flags
         text_formatting
+        class_catalog
+        character_creation
+        account_domain
         boot_options
         net
         legacy_entities_and_world

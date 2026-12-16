@@ -30,6 +30,7 @@
 
 #include "rots/text_formatting/ascii.h"
 #include "rots/bit_flags/bit_flags.h"
+#include "rots/class_catalog/race_traits.h"
 #include "rots/dice/stdlib_random_source.h"
 #include "color.h"
 #include "comm.h"
@@ -197,174 +198,18 @@ int default_exit_width[] = {
 
 int get_race_weight(const struct char_data* ch)
 {
-    int gender_mod;
-
-    if (GET_SEX(ch) == SEX_FEMALE)
-        gender_mod = 8;
-    else
-        gender_mod = 10;
-
-    switch (GET_RACE(ch)) {
-    case RACE_GOD:
-        return 100000 * gender_mod / 10;
-
-    case RACE_HUMAN:
-        return 17000 * gender_mod / 10;
-
-    case RACE_DWARF:
-        return 20000 * gender_mod / 10;
-
-    case RACE_WOOD:
-        return 12000 * gender_mod / 10;
-
-    case RACE_HOBBIT:
-        return 7000 * gender_mod / 10;
-
-    case RACE_HIGH:
-        return 13000 * gender_mod / 10;
-
-    case RACE_URUK:
-        return 16000 * gender_mod / 10;
-
-    case RACE_HARAD:
-        return 17000 * gender_mod / 10;
-
-    case RACE_ORC:
-        return 9000 * gender_mod / 10;
-
-    case RACE_EASTERLING:
-        return 17000 * gender_mod / 10;
-
-    case RACE_MAGUS:
-        return 16000 * gender_mod / 10;
-
-    case RACE_TROLL:
-        return 80000 * gender_mod / 10;
-
-    case RACE_BEORNING:
-        return 80000 * gender_mod / 10;
-
-    case RACE_OLOGHAI:
-        return 40000 * gender_mod / 10;
-
-    case RACE_HARADRIM:
-        return 17000 * gender_mod / 10;
-
-    case RACE_UNDEAD:
-        return 5000 * gender_mod / 10;
-
-    default:
-        return 15000;
-    }
-
-    return 0;
+    return rots::class_catalog::base_weight(GET_RACE(ch), GET_SEX(ch));
 }
 
 int get_race_height(const struct char_data* ch)
 {
-    int gender_mod;
-
-    if (GET_SEX(ch) == SEX_FEMALE)
-        gender_mod = 9;
-    else
-        gender_mod = 10;
-
-    switch (GET_RACE(ch)) {
-    case RACE_GOD:
-        return 200 * gender_mod / 10;
-
-    case RACE_HUMAN:
-        return 180 * gender_mod / 10;
-
-    case RACE_DWARF:
-        return 130 * gender_mod / 10;
-
-    case RACE_WOOD:
-        return 200 * gender_mod / 10;
-
-    case RACE_HOBBIT:
-        return 110 * gender_mod / 10;
-
-    case RACE_HIGH:
-        return 210 * gender_mod / 10;
-
-    case RACE_URUK:
-        return 170 * gender_mod / 10;
-
-    case RACE_HARAD:
-        return 180 * gender_mod / 10;
-
-    case RACE_ORC:
-        return 120 * gender_mod / 10;
-
-    case RACE_EASTERLING:
-        return 180 * gender_mod / 10;
-
-    case RACE_MAGUS:
-        return 170 * gender_mod / 10;
-
-    case RACE_TROLL:
-        return 225 * gender_mod / 10;
-
-    case RACE_UNDEAD:
-        return 180 * gender_mod / 10;
-
-    case RACE_HARADRIM:
-        return 180 * gender_mod / 10;
-
-    case RACE_BEORNING:
-        return 225 * gender_mod / 10;
-
-    case RACE_OLOGHAI:
-        return 200 * gender_mod / 10;
-
-    default:
-        return 200;
-    }
-
-    return 0;
+    return rots::class_catalog::base_height(GET_RACE(ch), GET_SEX(ch));
 }
 
 sh_int
 get_race_perception(const struct char_data* ch)
 {
-    switch (GET_RACE(ch)) {
-    case RACE_GOD:
-        return 0;
-    case RACE_HUMAN:
-        return 30;
-    case RACE_DWARF:
-        return 0;
-    case RACE_WOOD:
-        return 50;
-    case RACE_HOBBIT:
-        return 30;
-    case RACE_HIGH:
-        return 100;
-    case RACE_URUK:
-        return 30;
-    case RACE_HARAD:
-        return 30;
-    case RACE_ORC:
-        return 10;
-    case RACE_EASTERLING:
-        return 30;
-    case RACE_MAGUS:
-        return 30;
-    case RACE_UNDEAD:
-        return 60;
-    case RACE_TROLL:
-        return 30;
-    case RACE_HARADRIM:
-        return 30;
-    case RACE_BEORNING:
-        return 30;
-    case RACE_OLOGHAI:
-        return 30;
-    default:
-        return 0;
-    }
-    return 0;
+    return static_cast<sh_int>(rots::class_catalog::base_perception(GET_RACE(ch)));
 }
 
 sh_int

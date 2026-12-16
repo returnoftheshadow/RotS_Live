@@ -3,6 +3,7 @@
 #include "account_management.h"
 #include "rots/text_formatting/ascii.h"
 #include "character_json.h"
+#include "rots/class_catalog/playable_races.h"
 #include "rots/json/json_utils.h"
 #include "spells.h"
 #include "standard_classes.h"
@@ -24,12 +25,6 @@
 extern const char* specialize_name[];
 
 namespace {
-
-// The races the creation menu offers, as RACE_* numbers; each one's name is pc_races[race].
-constexpr std::array<int, 10> OFFERED_RACES = {
-    RACE_HUMAN, RACE_DWARF, RACE_WOOD, RACE_HOBBIT, RACE_URUK,
-    RACE_ORC, RACE_MAGUS, RACE_BEORNING, RACE_OLOGHAI, RACE_HARADRIM,
-};
 
 // Most practice sessions one skill can store, because a character file keeps them in a byte.
 constexpr int MAX_PRACTICES = std::numeric_limits<unsigned char>::max();
@@ -94,11 +89,11 @@ bool read_bounded_integer(JsonReader& reader, std::string_view key, int minimum,
 
 bool resolve_race(std::string_view race_name, int& out_race, std::string& out_error_message)
 {
-    for (const int race : OFFERED_RACES) {
-        if (ascii::equals_ignoring_case(pc_races[race], race_name)) {
-            out_race = race;
-            return true;
-        }
+    const rots::class_catalog::PlayableRace* const playable_race
+        = rots::class_catalog::find_playable_race_named(race_name);
+    if (playable_race != nullptr) {
+        out_race = playable_race->race;
+        return true;
     }
     out_error_message = "'race': '" + std::string(race_name) + "' is not a race the creation menu offers.";
     return false;

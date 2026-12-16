@@ -79,6 +79,9 @@ rots_component(
         intrusive_lists
         bit_flags
         text_formatting
+        character_repository
+        class_catalog
+        account_domain
         boot_options
         json
         net

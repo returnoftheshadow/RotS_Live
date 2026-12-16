@@ -10,178 +10,39 @@ std::string format_character_name_for_display(const std::string& character_name)
 
 std::string normalize_account_name(const std::string& account_name)
 {
-    const std::string trimmed_name = trim_copy(account_name);
-    return ascii::to_lower_copy(trimmed_name);
+    return domain::normalize_identity(account_name);
 }
 
 std::string normalize_email(const std::string& email)
 {
-    const std::string trimmed_email = trim_copy(email);
-    return ascii::to_lower_copy(trimmed_email);
+    return domain::normalize_identity(email);
 }
 
 bool is_valid_account_name(const std::string& account_name, std::string* error_message)
 {
-    const std::string normalized_name = normalize_account_name(account_name);
-    if (normalized_name.length() < MIN_ACCOUNT_NAME_LENGTH) {
-        set_error(error_message, "Account names must be at least 3 characters long.");
-        return false;
-    }
-
-    if (normalized_name.length() > MAX_ACCOUNT_NAME_LENGTH) {
-        set_error(error_message, "Account names must be 20 characters or fewer.");
-        return false;
-    }
-
-    for (char character : normalized_name) {
-        if (!std::isalnum(static_cast<unsigned char>(character)) && character != '_' && character != '-') {
-            set_error(error_message, "Account names may only contain letters, numbers, '-' and '_'.");
-            return false;
-        }
-    }
-
-    set_error(error_message, "");
-    return true;
+    const std::optional<domain::IdentityError> refusal = domain::check_account_name(account_name);
+    return report_rule(refusal, error_message);
 }
 
 // Validates path components for existing/legacy characters; new-character minimum length is
 // enforced separately by valid_name() in ban.cpp.
 bool is_valid_character_name(const std::string& character_name, std::string* error_message)
 {
-    const std::string normalized_name = normalize_account_name(character_name);
-    if (normalized_name.empty()) {
-        set_error(error_message, "Character names must not be empty.");
-        return false;
-    }
-
-    if (normalized_name.length() > MAX_ACCOUNT_NAME_LENGTH) {
-        set_error(error_message, "Character names must be 20 characters or fewer.");
-        return false;
-    }
-
-    for (char character : normalized_name) {
-        if (!std::isalnum(static_cast<unsigned char>(character)) && character != '_' && character != '-') {
-            set_error(error_message, "Character names may only contain letters, numbers, '-' and '_'.");
-            return false;
-        }
-    }
-
-    set_error(error_message, "");
-    return true;
+    const std::optional<domain::IdentityError> refusal
+        = domain::check_character_name(character_name);
+    return report_rule(refusal, error_message);
 }
 
 bool is_valid_email(const std::string& email, std::string* error_message)
 {
-    const std::string normalized_email = normalize_email(email);
-    // Check length on the normalized form first (see MAX_EMAIL_LENGTH for the path-length bound).
-    if (normalized_email.length() > static_cast<size_t>(MAX_EMAIL_LENGTH)) {
-        set_error(error_message, "Email addresses must be " + std::to_string(MAX_EMAIL_LENGTH) + " characters or fewer.");
-        return false;
-    }
-
-    const size_t at_position = normalized_email.find('@');
-    if (normalized_email.empty() || at_position == std::string::npos || at_position == 0 || at_position + 1 >= normalized_email.length()) {
-        set_error(error_message, "Email addresses must contain text before and after '@'.");
-        return false;
-    }
-
-    for (char character : normalized_email) {
-        if (std::iscntrl(static_cast<unsigned char>(character)) || std::isspace(static_cast<unsigned char>(character))) {
-            set_error(error_message, "Email addresses may not contain whitespace or control characters.");
-            return false;
-        }
-    }
-
-    if (normalized_email.find(',', at_position) != std::string::npos || normalized_email.find(';', at_position) != std::string::npos) {
-        set_error(error_message, "Email addresses must contain exactly one recipient address.");
-        return false;
-    }
-
-    const std::string local_part = normalized_email.substr(0, at_position);
-    const std::string domain_part = normalized_email.substr(at_position + 1);
-    if (domain_part.find('.') == std::string::npos) {
-        set_error(error_message, "Email addresses must include a domain like 'example.com'.");
-        return false;
-    }
-
-    auto is_valid_local_character = [](char character) {
-        return std::isalnum(static_cast<unsigned char>(character))
-            || character == '.'
-            || character == '_'
-            || character == '%'
-            || character == '+'
-            || character == '-';
-    };
-
-    auto is_valid_domain_character = [](char character) {
-        return std::isalnum(static_cast<unsigned char>(character))
-            || character == '.'
-            || character == '-';
-    };
-
-    if (local_part.front() == '.' || local_part.back() == '.' || domain_part.front() == '.' || domain_part.back() == '.') {
-        set_error(error_message, "Email addresses may not start or end a section with '.'.");
-        return false;
-    }
-
-    if (local_part.find("..") != std::string::npos || domain_part.find("..") != std::string::npos) {
-        set_error(error_message, "Email addresses may not contain repeated '.'.");
-        return false;
-    }
-
-    for (char character : local_part) {
-        if (!is_valid_local_character(character)) {
-            set_error(error_message, "Email addresses contain unsupported characters.");
-            return false;
-        }
-    }
-
-    for (char character : domain_part) {
-        if (!is_valid_domain_character(character)) {
-            set_error(error_message, "Email addresses contain unsupported characters.");
-            return false;
-        }
-    }
-
-    set_error(error_message, "");
-    return true;
+    const std::optional<domain::IdentityError> refusal = domain::check_email(email);
+    return report_rule(refusal, error_message);
 }
 
 bool is_valid_password(const std::string& password, std::string* error_message)
 {
-    if (static_cast<int>(password.length()) < MIN_PASSWORD_LENGTH) {
-        set_error(error_message, "Passwords must be at least 8 characters long.");
-        return false;
-    }
-
-    bool has_uppercase = false;
-    bool has_lowercase = false;
-    bool has_number = false;
-
-    for (char character : password) {
-        const unsigned char normalized_character = static_cast<unsigned char>(character);
-        has_uppercase = has_uppercase || std::isupper(normalized_character);
-        has_lowercase = has_lowercase || std::islower(normalized_character);
-        has_number = has_number || std::isdigit(normalized_character);
-    }
-
-    if (!has_uppercase) {
-        set_error(error_message, "Passwords must include at least one uppercase letter.");
-        return false;
-    }
-
-    if (!has_lowercase) {
-        set_error(error_message, "Passwords must include at least one lowercase letter.");
-        return false;
-    }
-
-    if (!has_number) {
-        set_error(error_message, "Passwords must include at least one number.");
-        return false;
-    }
-
-    set_error(error_message, "");
-    return true;
+    const std::optional<domain::IdentityError> refusal = domain::check_password(password);
+    return report_rule(refusal, error_message);
 }
 
 bool generate_password_credentials(const std::string& password, std::string* password_hash, std::string* password_salt, std::string* error_message)
@@ -212,6 +73,17 @@ bool verify_password(const std::string& password, const std::string& password_ha
     return password_hash == hashed_password;
 }
 
+namespace {
+
+// Whether code is the one code_hash was made from, as rots/account_domain/code_answers.h asks.
+bool code_matches(std::string_view code, const std::string& code_hash)
+{
+    const std::string code_text(code);
+    return verify_password(code_text, code_hash);
+}
+
+} // namespace
+
 bool initialize_new_account(const std::string& account_name, const std::string& email, const std::string& password, long created_at, AccountData* account, std::string* error_message)
 {
     if (account == nullptr) {
@@ -225,17 +97,16 @@ bool initialize_new_account(const std::string& account_name, const std::string& 
         return false;
     }
 
-    AccountData new_account;
-    new_account.account_name = normalize_account_name(account_name);
-    new_account.normalized_email = normalize_email(email);
-    new_account.created_at = created_at;
-    new_account.updated_at = created_at;
-    new_account.email_verified = false;
-    new_account.blocked = false;
-
-    if (!generate_password_credentials(password, &new_account.password_hash, &new_account.password_salt, error_message))
+    std::string password_hash;
+    std::string password_salt;
+    if (!generate_password_credentials(password, &password_hash, &password_salt, error_message))
         return false;
 
+    const std::string normalized_name = normalize_account_name(account_name);
+    const std::string normalized_email = normalize_email(email);
+    AccountData new_account;
+    domain::fill_new_account(
+        new_account, normalized_name, normalized_email, password_hash, password_salt, created_at);
     *account = std::move(new_account);
     set_error(error_message, "");
     return true;
@@ -254,15 +125,13 @@ bool prepare_email_verification_code(AccountData* account, long sent_at, std::st
         return false;
     }
 
+    std::string verification_hash;
     std::string verification_salt;
-    if (!generate_hash_for_secret(generated_code, &account->verification_code_hash, &verification_salt, error_message))
+    if (!generate_hash_for_secret(
+            generated_code, &verification_hash, &verification_salt, error_message))
         return false;
 
-    account->verification_code_sent_at = sent_at;
-    account->verification_code_expires_at = sent_at + EMAIL_VERIFICATION_WINDOW_SECONDS;
-    account->verification_attempt_count = 0;
-    account->verification_last_attempt_at = 0;
-    account->updated_at = sent_at;
+    domain::store_verification_code(*account, verification_hash, sent_at);
     *verification_code = generated_code;
 
     set_error(error_message, "");
@@ -276,45 +145,31 @@ bool confirm_email_verification_code(AccountData* account, const std::string& ve
         return false;
     }
 
-    const std::string trimmed_code = trim_copy(verification_code);
-    if (trimmed_code.empty()) {
-        set_error(error_message, "Verification code must not be empty.");
-        return false;
-    }
-
-    if (account->email_verified) {
+    const domain::CodeAnswer answer = domain::answer_verification_code(
+        *account, verification_code, verified_by, verified_at, code_matches);
+    switch (answer) {
+    case domain::CodeAnswer::ACCEPTED:
+    case domain::CodeAnswer::ALREADY_VERIFIED:
         set_error(error_message, "");
         return true;
-    }
-
-    if (account->verification_code_hash.empty() || account->verification_code_expires_at == 0) {
+    case domain::CodeAnswer::BLANK:
+        set_error(error_message, "Verification code must not be empty.");
+        break;
+    case domain::CodeAnswer::NOT_PENDING:
         set_error(error_message, "No email verification code is currently pending.");
-        return false;
-    }
-
-    if (verified_at > account->verification_code_expires_at) {
+        break;
+    case domain::CodeAnswer::EXPIRED:
         set_error(error_message, "That verification code has expired.");
-        return false;
-    }
-
-    if (!verify_password(trimmed_code, account->verification_code_hash)) {
-        ++account->verification_attempt_count;
-        account->verification_last_attempt_at = verified_at;
-        account->updated_at = verified_at;
-        if (account->verification_attempt_count >= MAX_EMAIL_VERIFICATION_ATTEMPTS) {
-            account->verification_code_hash.clear();
-            account->verification_code_expires_at = 0;
-            set_error(error_message, "Too many invalid verification attempts. Please request a new verification code.");
-            return false;
-        }
-
+        break;
+    case domain::CodeAnswer::WRONG:
         set_error(error_message, "That verification code is invalid.");
-        return false;
+        break;
+    case domain::CodeAnswer::EXHAUSTED:
+        set_error(error_message,
+            "Too many invalid verification attempts. Please request a new verification code.");
+        break;
     }
-
-    verify_email(account, verified_by, verified_at);
-    set_error(error_message, "");
-    return true;
+    return false;
 }
 
 void verify_email(AccountData* account, const std::string& verified_by, long verified_at)
@@ -322,15 +177,7 @@ void verify_email(AccountData* account, const std::string& verified_by, long ver
     if (account == nullptr)
         return;
 
-    account->email_verified = true;
-    account->email_verified_by = verified_by;
-    account->email_verified_at = verified_at;
-    account->verification_code_hash.clear();
-    account->verification_code_sent_at = 0;
-    account->verification_code_expires_at = 0;
-    account->verification_attempt_count = 0;
-    account->verification_last_attempt_at = 0;
-    account->updated_at = verified_at;
+    domain::mark_email_verified(*account, verified_by, verified_at);
 }
 
 void unverify_email(AccountData* account)
@@ -338,14 +185,7 @@ void unverify_email(AccountData* account)
     if (account == nullptr)
         return;
 
-    account->email_verified = false;
-    account->email_verified_by.clear();
-    account->email_verified_at = 0;
-    account->verification_code_hash.clear();
-    account->verification_code_sent_at = 0;
-    account->verification_code_expires_at = 0;
-    account->verification_attempt_count = 0;
-    account->verification_last_attempt_at = 0;
+    domain::mark_email_unverified(*account);
 }
 
 bool account_has_character(const AccountData& account, const std::string& character_name)
@@ -444,11 +284,7 @@ void block_account(AccountData* account, const std::string& blocked_by, const st
     if (account == nullptr)
         return;
 
-    account->blocked = true;
-    account->blocked_by = blocked_by;
-    account->block_reason = block_reason;
-    account->blocked_at = blocked_at;
-    account->updated_at = blocked_at;
+    domain::mark_blocked(*account, blocked_by, block_reason, blocked_at);
 }
 
 void unblock_account(AccountData* account)
@@ -456,10 +292,7 @@ void unblock_account(AccountData* account)
     if (account == nullptr)
         return;
 
-    account->blocked = false;
-    account->block_reason.clear();
-    account->blocked_by.clear();
-    account->blocked_at = 0;
+    domain::mark_unblocked(*account);
 }
 
 bool reset_account_password(AccountData* account, const std::string& new_password, const std::string& reset_by, long reset_at, std::string* error_message)
@@ -474,12 +307,7 @@ bool reset_account_password(AccountData* account, const std::string& new_passwor
     if (!generate_password_credentials(new_password, &password_hash, &password_salt, error_message))
         return false;
 
-    account->password_hash = password_hash;
-    account->password_salt = password_salt;
-    account->password_reset_by = reset_by;
-    account->password_reset_at = reset_at;
-    account->updated_at = reset_at;
-
+    domain::replace_password(*account, password_hash, password_salt, reset_by, reset_at);
     set_error(error_message, "");
     return true;
 }
@@ -593,8 +421,10 @@ bool create_account_for_email(const std::string& root_directory, const std::stri
     }
 
     const std::string normalized_email = normalize_email(email);
-    for (int sequence_number = 0; sequence_number < 1000; ++sequence_number) {
-        const std::string candidate_name = make_account_name_candidate_from_email(normalized_email, sequence_number);
+    for (int sequence_number = 0; sequence_number < domain::ACCOUNT_NAME_CANDIDATES;
+        ++sequence_number) {
+        const std::string candidate_name
+            = domain::account_name_candidate(normalized_email, sequence_number);
         AccountData candidate_account;
         std::string create_error;
         if (create_account(root_directory, candidate_name, normalized_email, password, created_at, &candidate_account, &create_error)) {
@@ -688,23 +518,6 @@ bool authenticate_account_by_email(const std::string& root_directory, const std:
     return authenticate_account(root_directory, stored_account.account_name, password, account, error_message);
 }
 
-// Keeps only printable ASCII (0x20-0x7E) from attacker-controlled reverse-DNS host strings and
-// caps length at MAX_FAILED_LOGIN_HOST_LENGTH before storing or displaying them.
-std::string sanitize_failed_login_host(const std::string& host)
-{
-    std::string sanitized;
-    sanitized.reserve(host.size());
-    for (const char raw_character : host) {
-        const unsigned char character = static_cast<unsigned char>(raw_character);
-        if (character < 0x20 || character > 0x7e)
-            continue;
-        sanitized.push_back(raw_character);
-        if (sanitized.size() >= static_cast<size_t>(MAX_FAILED_LOGIN_HOST_LENGTH))
-            break;
-    }
-    return sanitized;
-}
-
 bool record_account_login_failure(const std::string& root_directory, const std::string& email, const std::string& host, long attempted_at, std::string* error_message)
 {
     if (!is_valid_email(email, nullptr)) {
@@ -718,9 +531,7 @@ bool record_account_login_failure(const std::string& root_directory, const std::
         return true;
     }
 
-    ++stored_account.failed_login_count;
-    stored_account.failed_login_last_at = attempted_at;
-    stored_account.failed_login_last_host = sanitize_failed_login_host(host);
+    domain::add_login_failure(stored_account, host, attempted_at);
 
     if (!write_account_file(root_directory, stored_account, error_message))
         return false;
@@ -738,15 +549,12 @@ bool clear_account_login_failures(const std::string& root_directory, const std::
     if (!read_account_file(root_directory, account_name, &stored_account, error_message))
         return false;
 
-    if (stored_account.failed_login_count == 0 && stored_account.failed_login_last_at == 0
-        && stored_account.failed_login_last_host.empty()) {
+    if (!domain::has_login_failures(stored_account)) {
         set_error(error_message, "");
         return true;
     }
 
-    stored_account.failed_login_count = 0;
-    stored_account.failed_login_last_at = 0;
-    stored_account.failed_login_last_host.clear();
+    domain::forget_login_failures(stored_account);
 
     if (!write_account_file(root_directory, stored_account, error_message))
         return false;
@@ -760,7 +568,7 @@ bool start_password_reset(const std::string& root_directory, const std::string& 
     // Set unconditionally up front: every early return below must leave the caller with the same
     // observable deadline, or the timeout becomes an account-existence oracle.
     if (code_expires_at != nullptr)
-        *code_expires_at = sent_at + PASSWORD_RESET_WINDOW_SECONDS;
+        *code_expires_at = domain::code_expiry(sent_at);
 
     if (!is_valid_email(email, nullptr)) {
         set_error(error_message, "");
@@ -773,8 +581,7 @@ bool start_password_reset(const std::string& root_directory, const std::string& 
         return true;
     }
 
-    if (stored_account.password_reset_code_sent_at != 0
-        && sent_at < stored_account.password_reset_code_sent_at + PASSWORD_RESET_RESEND_COOLDOWN_SECONDS) {
+    if (domain::seconds_until_resend(stored_account.password_reset_code_sent_at, sent_at) > 0) {
         // Within resend cooldown the previous code remains valid; keep the synthetic
         // *code_expires_at set above rather than leaking the stored expiry.
         set_error(error_message, "");
@@ -787,14 +594,12 @@ bool start_password_reset(const std::string& root_directory, const std::string& 
         return false;
     }
 
+    std::string reset_hash;
     std::string reset_salt;
-    if (!generate_hash_for_secret(generated_code, &stored_account.password_reset_code_hash, &reset_salt, error_message))
+    if (!generate_hash_for_secret(generated_code, &reset_hash, &reset_salt, error_message))
         return false;
 
-    stored_account.password_reset_code_sent_at = sent_at;
-    stored_account.password_reset_code_expires_at = sent_at + PASSWORD_RESET_WINDOW_SECONDS;
-    stored_account.password_reset_attempt_count = 0;
-    stored_account.updated_at = sent_at;
+    domain::store_reset_code(stored_account, reset_hash, sent_at);
 
     if (!write_account_file(root_directory, stored_account, error_message))
         return false;
@@ -822,37 +627,28 @@ bool check_password_reset_code(const std::string& root_directory, const std::str
         return false;
     }
 
-    if (stored_account->password_reset_code_hash.empty() || stored_account->password_reset_code_expires_at == 0) {
-        set_error(error_message, "That reset code is invalid.");
-        return false;
+    const domain::CodeAnswer answer
+        = domain::answer_reset_code(*stored_account, reset_code, attempted_at, code_matches);
+    if (answer == domain::CodeAnswer::ACCEPTED) {
+        set_error(error_message, "");
+        return true;
     }
 
-    if (attempted_at > stored_account->password_reset_code_expires_at) {
+    if (answer == domain::CodeAnswer::EXPIRED) {
         set_error(error_message, "That reset code has expired.");
         return false;
     }
 
-    const std::string trimmed_code = trim_copy(reset_code);
-    if (trimmed_code.empty() || !verify_password(trimmed_code, stored_account->password_reset_code_hash)) {
-        ++stored_account->password_reset_attempt_count;
-        stored_account->updated_at = attempted_at;
-
-        const bool exhausted = stored_account->password_reset_attempt_count >= MAX_PASSWORD_RESET_ATTEMPTS;
-        if (exhausted) {
-            // Clear the code at the cap but keep password_reset_code_sent_at so cooldown holds.
-            stored_account->password_reset_code_hash.clear();
-            stored_account->password_reset_code_expires_at = 0;
-        }
-
+    if (answer == domain::CodeAnswer::WRONG || answer == domain::CodeAnswer::EXHAUSTED) {
         // Best-effort persistence of failed attempts; caller disconnects on this error regardless.
         const bool write_succeeded = write_account_file(root_directory, *stored_account, nullptr);
         (void)write_succeeded;
-        set_error(error_message, exhausted ? "Too many invalid reset codes." : "That reset code is invalid.");
-        return false;
     }
 
-    set_error(error_message, "");
-    return true;
+    const bool exhausted = answer == domain::CodeAnswer::EXHAUSTED;
+    set_error(
+        error_message, exhausted ? "Too many invalid reset codes." : "That reset code is invalid.");
+    return false;
 }
 
 } // namespace
@@ -874,25 +670,12 @@ bool complete_password_reset(const std::string& root_directory, const std::strin
     if (!is_valid_password(new_password, error_message))
         return false;
 
-    if (!reset_account_password(&stored_account, new_password, "forgot-password", reset_at, error_message))
+    std::string password_hash;
+    std::string password_salt;
+    if (!generate_password_credentials(new_password, &password_hash, &password_salt, error_message))
         return false;
 
-    stored_account.password_reset_code_hash.clear();
-    stored_account.password_reset_code_sent_at = 0;
-    stored_account.password_reset_code_expires_at = 0;
-    stored_account.password_reset_attempt_count = 0;
-
-    // Receiving the code proves control of the address, which also unsticks an account that never
-    // finished verification.
-    if (!stored_account.email_verified)
-        verify_email(&stored_account, "forgot-password", reset_at);
-
-    // These failures were the player's own, on the way to this reset; leaving them would greet them
-    // with a warning about themselves.
-    stored_account.failed_login_count = 0;
-    stored_account.failed_login_last_at = 0;
-    stored_account.failed_login_last_host.clear();
-
+    domain::finish_password_reset(stored_account, password_hash, password_salt, reset_at);
     if (!write_account_file(root_directory, stored_account, error_message))
         return false;
 
@@ -919,9 +702,9 @@ bool start_email_verification(const std::string& root_directory, const std::stri
         return true;
     }
 
-    if (stored_account.verification_code_sent_at != 0
-        && sent_at < stored_account.verification_code_sent_at + EMAIL_VERIFICATION_RESEND_COOLDOWN_SECONDS) {
-        const long retry_after_seconds = (stored_account.verification_code_sent_at + EMAIL_VERIFICATION_RESEND_COOLDOWN_SECONDS) - sent_at;
+    const auto retry_after_seconds
+        = domain::seconds_until_resend(stored_account.verification_code_sent_at, sent_at);
+    if (retry_after_seconds > 0) {
         set_error(error_message, "Please wait " + std::to_string(retry_after_seconds) + " seconds before requesting another verification code.");
         return false;
     }

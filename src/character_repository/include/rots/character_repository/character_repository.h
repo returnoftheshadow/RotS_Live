@@ -1,0 +1,166 @@
+#ifndef ROTS_CHARACTER_REPOSITORY_CHARACTER_REPOSITORY_H
+#define ROTS_CHARACTER_REPOSITORY_CHARACTER_REPOSITORY_H
+
+#include "rots/character_creation/initial_character_bundle.h"
+#include "rots/character_repository/player_directory.h"
+#include "rots/character_repository/roster_order.h"
+#include "rots/diagnostic_log/diagnostic_logger.h"
+#include "rots/persistence_dto/account_record.h"
+#include "rots/persistence_dto/bank_vault_record.h"
+#include "rots/persistence_dto/character_record.h"
+#include "rots/persistence_dto/exploit_history.h"
+#include "rots/persistence_dto/inventory_bundle_record.h"
+#include "rots/storage_ports/account_store.h"
+#include "rots/storage_ports/character_key.h"
+#include "rots/storage_ports/character_store.h"
+#include "rots/storage_ports/exploit_log_store.h"
+#include "rots/storage_ports/store_result.h"
+#include "rots/storage_ports/transaction_coordinator.h"
+#include "rots/storage_ports/vault_store.h"
+#include "rots/world_catalog/prototype_catalog.h"
+
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace rots::character_repository {
+
+// Everything a login needs, read together.
+struct PlayerAggregate {
+    persistence_dto::AccountRecord account; // The owning account.
+    persistence_dto::CharacterRecord character; // The character as last saved.
+    // Belongings as last saved, at the current schema. Nothing when none were ever saved.
+    std::optional<persistence_dto::InventoryBundleRecord> inventory;
+    // True when inventory was stored before saves named enchantments. Any it carries are named
+    // here; the stored copy stays old until the next save.
+    bool inventory_upgraded = false;
+};
+
+// One line of an account's roster.
+struct RosterEntry {
+    std::string name; // Normalized roster name.
+    std::int32_t level = 0; // Zero, like race, when the character cannot be read.
+    std::int32_t race = 0; // RACE_* number.
+    bool readable = false; // False when the saved character is missing or damaged.
+};
+
+// Loads and commits a player's account roster, character, belongings, vault and history as one
+// unit, so that the stored records always agree.
+//
+// It is the only writer of account rosters and of last_played_character. Every change is one
+// batch: published() tells whether all of it is stored, and any other result but RECOVERY_REQUIRED
+// means that none is. COMMITTED_CLEANUP_FAILED is a stored change that needs an operator's
+// attention; do not repeat it.
+//
+// Changes are RECOVERY_REQUIRED, with nothing tried, until rebuild_index has succeeded once, and
+// again after a commit that stopped halfway. Then inspect the store before rebuilding.
+//
+// A key names the account by its normalized email and the character in any case. It is NOT_FOUND
+// when that account does not list the character, whoever else may. Names are checked only for
+// being storable; the caller applies the naming rules first. now is in Unix seconds. Other store
+// failures are passed on.
+//
+// Each operation reads and then writes, so the caller serializes calls that share a store.
+class CharacterRepository {
+public:
+    // The records it works on, all of one backend. Each must outlive the repository.
+    struct Stores {
+        storage_ports::AccountStore& accounts; // Accounts with their rosters.
+        storage_ports::CharacterStore& characters; // Characters and their belongings.
+        storage_ports::VaultStore& vaults; // Bank vaults by account name.
+        storage_ports::ExploitLogStore& exploits; // Characters' histories.
+        storage_ports::TransactionCoordinator& transactions; // Opens batches for all of them.
+    };
+
+    // The catalog and the logger must outlive the repository. Log lines name no player.
+    CharacterRepository(const Stores& borrowed_stores,
+        const world_catalog::PrototypeCatalog& world_prototypes,
+        diagnostic_log::DiagnosticLogger& logger)
+        : stores(borrowed_stores)
+        , prototypes(world_prototypes)
+        , diagnostics(logger)
+    {
+    }
+
+    // Reads every account and character and replaces the index. Fails on any unreadable record, a
+    // name or ID used twice, and a character no roster lists, leaving the index as it was.
+    [[nodiscard]] storage_ports::StoreStatus rebuild_index();
+    // Returns who owns name, in any case, or null. It stays valid until the next change.
+    [[nodiscard]] const PlayerDirectory::Entry* find_player(std::string_view name) const;
+
+    // Returns the account's characters as order_roster orders them, reading each one.
+    [[nodiscard]] storage_ports::StoreResult<std::vector<RosterEntry>> roster(
+        std::string_view owner_email, RosterSort sort, RosterFilter filter) const;
+    // Returns the player's records and writes nothing. Works without an index.
+    [[nodiscard]] storage_ports::StoreResult<PlayerAggregate> load_for_login(
+        storage_ports::CharacterKey key) const;
+
+    // Stores a new character and lists it last on the account. ALREADY_EXISTS when any account
+    // lists the name, CONFLICT when its ID is in use, INVALID_ARGUMENT without an ID.
+    [[nodiscard]] storage_ports::StoreStatus create_character(std::string_view owner_email,
+        const character_creation::InitialCharacterBundle& bundle, std::int64_t now);
+    // Stores the character, and its belongings unless inventory is null. INVALID_ARGUMENT when the
+    // record has another name or no ID. CONFLICT when its ID is not the listed character's, as for
+    // a save that comes after the character was replaced.
+    [[nodiscard]] storage_ports::StoreStatus save(storage_ports::CharacterKey key,
+        const persistence_dto::CharacterRecord& character,
+        const persistence_dto::InventoryBundleRecord* inventory);
+    // Adds events, newest first, to the character's history.
+    [[nodiscard]] storage_ports::StoreStatus append_exploits(
+        storage_ports::CharacterKey key, const std::vector<persistence_dto::ExploitEntry>& events);
+    // Stores one of the account's vaults together with what save would store.
+    [[nodiscard]] storage_ports::StoreStatus commit_bank_transaction(
+        storage_ports::CharacterKey key, storage_ports::VaultStore::Side side,
+        const persistence_dto::BankVaultRecord& vault,
+        const persistence_dto::CharacterRecord& character,
+        const persistence_dto::InventoryBundleRecord* inventory);
+    // Records that the character entered the game: it becomes its account's last played one.
+    [[nodiscard]] storage_ports::StoreStatus record_last_played(storage_ports::CharacterKey key);
+
+    // Gives the character new_name, as spelled, and keeps its place on the roster, belongings and
+    // history. ALREADY_EXISTS when any account lists the name, this character included.
+    [[nodiscard]] storage_ports::StoreStatus rename_character(
+        storage_ports::CharacterKey key, std::string_view new_name, std::int64_t now);
+    // Removes the character from the store and the roster. One with no saved records is only
+    // taken off the roster.
+    [[nodiscard]] storage_ports::StoreStatus delete_character(storage_ports::CharacterKey key,
+        storage_ports::CharacterStore::Removal removal, std::int64_t now);
+
+private:
+    using StageChange = std::function<storage_ports::StoreStatus(storage_ports::TransactionGuard&)>;
+
+    // Stages a change and commits it. Runs update_directory only once the change is published.
+    [[nodiscard]] storage_ports::StoreStatus commit(
+        const StageChange& stage, const std::function<void()>& update_directory);
+    // Returns the account key names, if it lists the character.
+    [[nodiscard]] storage_ports::StoreResult<persistence_dto::AccountRecord> load_owner(
+        storage_ports::CharacterKey key) const;
+    // Succeeds when key may be overwritten with character.
+    [[nodiscard]] storage_ports::StoreStatus check_save(
+        storage_ports::CharacterKey key, const persistence_dto::CharacterRecord& character) const;
+    // Succeeds when the index is current and lists the character for key's account.
+    [[nodiscard]] storage_ports::StoreStatus check_listed(storage_ports::CharacterKey key) const;
+    // True when the store holds no part of the character.
+    [[nodiscard]] bool nothing_saved(storage_ports::CharacterKey key) const;
+    // Stages the character and, unless null, its belongings.
+    [[nodiscard]] storage_ports::StoreStatus stage_character(storage_ports::TransactionGuard& batch,
+        std::string_view owner_email, const persistence_dto::CharacterRecord& character,
+        const persistence_dto::InventoryBundleRecord* inventory);
+    // Stages events as the start of a new character's history. No events leave it without one.
+    [[nodiscard]] storage_ports::StoreStatus stage_first_events(
+        storage_ports::TransactionGuard& batch, storage_ports::CharacterKey key,
+        const persistence_dto::ExploitHistory& history);
+
+    Stores stores; // Borrowed record stores.
+    const world_catalog::PrototypeCatalog& prototypes; // Tells which saved objects are weapons.
+    diagnostic_log::DiagnosticLogger& diagnostics; // Receives failures an operator must see.
+    PlayerDirectory directory; // Every listed character, as of the last published change.
+    bool index_ready = false; // False until directory agrees with the store.
+};
+
+} // namespace rots::character_repository
+
+#endif

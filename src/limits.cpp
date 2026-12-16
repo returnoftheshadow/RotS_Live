@@ -11,6 +11,7 @@
 #include "limits.h"
 #include "mob_walker.h"
 #include "game_boot_options.h"
+#include "rots/class_catalog/race_traits.h"
 #include "rots/text_formatting/ascii.h"
 #include "comm.h"
 #include "db.h"
@@ -898,11 +899,7 @@ void do_start(struct char_data* ch)
     GET_LEVEL(ch) = 0;
     GET_EXP(ch) = 1500;
 
-    if (GET_RACE(ch) == RACE_BEORNING) {
-        GET_BODYTYPE(ch) = 15;
-    } else {
-        GET_BODYTYPE(ch) = 1;
-    }
+    GET_BODYTYPE(ch) = rots::class_catalog::player_body_type(GET_RACE(ch));
     set_title(ch);
 
     roll_abilities(ch, 80, 85);
