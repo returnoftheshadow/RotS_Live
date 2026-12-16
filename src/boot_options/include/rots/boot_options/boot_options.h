@@ -21,19 +21,20 @@ enum class OptionId : std::size_t {
 // Metadata for one staff-editable option.
 struct OptionSpec {
     const char* name; // Exact JSON and command key.
-    int default_value; // Fallback for an absent setting.
+    int default_value; // Used when the file gives no usable value.
     int min_value; // Inclusive lower bound.
     int max_value; // Inclusive upper bound.
     const char* description; // Staff-facing help.
 };
 
-// One snapshot in schema order.
+// One value for every boot option.
 struct Values {
-    std::array<int, static_cast<std::size_t>(OptionId::Count)> entries {}; // Indexed by valid OptionId.
+    // Indexed by valid OptionId.
+    std::array<int, static_cast<std::size_t>(OptionId::Count)> entries { };
 
-    // Read a setting by schema key.
+    // The value of option, which must not be Count.
     int operator[](OptionId option) const { return entries[static_cast<std::size_t>(option)]; }
-    // Update a setting after validation.
+    // The value of option for writing. The caller checks is_in_range() first.
     int& operator[](OptionId option) { return entries[static_cast<std::size_t>(option)]; }
 };
 
@@ -46,15 +47,17 @@ struct ParseResult {
 
 // Look up metadata for a valid option.
 [[nodiscard]] const OptionSpec& spec_for(OptionId option);
-// Find an exact, case-sensitive key.
+// The option whose key is exactly name, case included; nullopt when there is none.
 [[nodiscard]] std::optional<OptionId> find_option(std::string_view name);
-// Validate before narrowing the supplied value.
+// Whether value lies between option's min_value and max_value, both included.
 [[nodiscard]] bool is_in_range(OptionId option, std::int64_t value);
 // Return the built-in configuration.
 [[nodiscard]] Values defaults();
-// Blank text uses defaults. Unknown and out-of-range entries leave prior values intact.
+// Reads a JSON object of option keys and whole numbers; blank text gives the defaults. An unknown
+// key or an out-of-range value adds a warning and leaves the earlier value in place. Malformed
+// text gives the defaults, malformed set and a single warning.
 [[nodiscard]] ParseResult parse(std::string_view text);
-// Format every setting in schema order with a final newline.
+// Writes every option as JSON that parse() reads, in schema order, ending with a newline.
 [[nodiscard]] std::string serialize(const Values& values);
 // Return 30, 5, 4 or 1 at notice times, 0 during the two reboot minutes, otherwise -1.
 [[nodiscard]] int daily_reboot_minutes_left(std::int64_t epoch_seconds_utc, int reboot_hour_utc);

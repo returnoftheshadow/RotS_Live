@@ -15,17 +15,30 @@ std::string format_bitflags(BitFlags bits, const char* const* names, int mode)
         if ((bits & 1u) != 0) {
             if (mode == 0) {
                 result += " ";
+            } else if (result.empty()) {
+                if (mode == 2) {
+                    result += " ";
+                } else {
+                    result += "has the following attributes:\r\n";
+                }
             } else if (mode == 2) {
-                result += result.empty() ? " " : " and ";
+                result += " and ";
             } else {
-                result += result.empty() ? "has the following attributes:\r\n" : "\r\n";
+                result += "\r\n";
             }
-            result += **names == '\n' ? "UNDEFINE" : *names;
+
+            if (**names == '\n') {
+                result += "UNDEFINE";
+            } else {
+                result += *names;
+            }
         }
+
         if (**names != '\n') {
             ++names;
         }
     }
+
     if (mode != 1) {
         result += ".";
     }

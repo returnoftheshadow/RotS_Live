@@ -2,52 +2,63 @@
 #include "rots/text_formatting/ascii.h"
 
 #include <cctype>
-#include <limits>
 #include <cstring>
+#include <limits>
 
-int get_number(char** name)
+int get_number(char** in_out_name)
 {
-    char* separator = std::strchr(*name, '.');
+    char* separator = std::strchr(*in_out_name, '.');
     if (!separator) {
         return 1;
     }
     *separator = '\0';
-    // Match the deployed 32-bit strtol saturation and still reject a trailing non-digit.
+
+    // A number too large for int counts as the largest int; the scan goes on so a later non-digit
+    // still gives 0.
     constexpr int maximum = std::numeric_limits<int>::max();
     int ordinal = 0;
-    for (const char* digit = *name; *digit; ++digit) {
+    for (const char* digit = *in_out_name; *digit; ++digit) {
         if (!ascii::is_digit(*digit)) {
             ordinal = 0;
             break;
         }
+
         const int value = *digit - '0';
-        ordinal = ordinal > (maximum - value) / 10 ? maximum : ordinal * 10 + value;
+        if (ordinal > (maximum - value) / 10) {
+            ordinal = maximum;
+        } else {
+            ordinal = ordinal * 10 + value;
+        }
     }
+
     ++separator;
-    std::memmove(*name, separator, std::strlen(separator) + 1);
+    const std::size_t keyword_size = std::strlen(separator) + 1;
+    std::memmove(*in_out_name, separator, keyword_size);
     return ordinal;
 }
 
-int find_all_dots(char* argument)
+int find_all_dots(char* in_out_argument)
 {
-    if (std::strcmp(argument, "all") == 0) {
+    if (std::strcmp(in_out_argument, "all") == 0) {
         return FIND_ALL;
     }
+
     constexpr std::string_view prefix = "all.";
-    if (std::strncmp(argument, prefix.data(), prefix.size()) != 0) {
+    if (std::strncmp(in_out_argument, prefix.data(), prefix.size()) != 0) {
         return FIND_INDIV;
     }
-    const char* keyword = argument + prefix.size();
-    std::memmove(argument, keyword, std::strlen(keyword) + 1);
+    const char* keyword = in_out_argument + prefix.size();
+    const std::size_t keyword_size = std::strlen(keyword) + 1;
+    std::memmove(in_out_argument, keyword, keyword_size);
     return FIND_ALLDOT;
 }
 
-int fill_word(char* argument)
+int fill_word(char* in_out_word)
 {
-    ascii::to_lower_in_place(argument);
+    ascii::to_lower_in_place(in_out_word);
     constexpr std::string_view fillers[] = { "in", "from", "with", "the", "on", "at", "to" };
     for (const auto word : fillers) {
-        if (word == argument) {
+        if (word == in_out_word) {
             return 1;
         }
     }
@@ -63,6 +74,8 @@ const char* skip_whitespace(const char* text)
     return text;
 }
 
+// Copies text into out_word in lower case, up to the first space or control character, and
+// terminates it. Returns that character's position in text.
 const char* copy_word(const char* text, char* out_word)
 {
     while (static_cast<unsigned char>(*text) > ' ') {
@@ -87,6 +100,7 @@ char* one_argument(char* argument, char* out_word)
             cursor = copy_word(cursor, out_word);
         }
     } while (fill_word(out_word));
+    // Rebuilds a writable pointer from the const cursor.
     return argument + (cursor - argument);
 }
 
@@ -122,6 +136,7 @@ void half_chop(const char* text, char* out_first, char* out_rest)
         while (*text && *text != '\'') {
             *out_first++ = *text++;
         }
+
         if (*text) {
             ++text;
         }
@@ -132,5 +147,6 @@ void half_chop(const char* text, char* out_first, char* out_rest)
     }
     *out_first = '\0';
     text = skip_whitespace(text);
-    std::memmove(out_rest, text, std::strlen(text) + 1);
+    const std::size_t rest_size = std::strlen(text) + 1;
+    std::memmove(out_rest, text, rest_size);
 }

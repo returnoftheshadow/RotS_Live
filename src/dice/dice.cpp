@@ -1,41 +1,47 @@
 #include "rots/dice/seeded_random_source.h"
 #include "rots/dice/stdlib_random_source.h"
 
-#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
+#include <utility>
 
 namespace rots::dice {
 namespace {
-template <typename Draw>
-int inclusive(int from, int to, Draw draw)
-{
-    if (from == to) {
-        return from;
+    // Maps one draw onto the inclusive interval between from and to, in either order. Equal
+    // endpoints skip the draw. draw must return a non-negative number.
+    template <typename Draw>
+    int inclusive(int from, int to, Draw draw)
+    {
+        if (from == to) {
+            return from;
+        }
+
+        if (from > to) {
+            std::swap(from, to);
+        }
+        const std::int64_t width = static_cast<std::int64_t>(to) - from + 1;
+        const std::int64_t sample = draw();
+        return static_cast<int>(from + sample % width);
     }
-    if (from > to) {
-        std::swap(from, to);
+
+    // Adds count rolls of 1 to sides, calling draw once per die. Returns 0 without drawing when
+    // count or sides is below one.
+    template <typename Draw>
+    int rolls(int count, int sides, Draw draw)
+    {
+        if (sides < 1) {
+            return 0;
+        }
+        std::int64_t result = 0;
+        for (int index = 0; index < count; ++index) {
+            result += draw() % sides + 1;
+        }
+        return static_cast<int>(result);
     }
-    const std::int64_t width = static_cast<std::int64_t>(to) - from + 1;
-    const std::int64_t sample = draw();
-    return static_cast<int>(from + sample % width);
 }
 
-template <typename Draw>
-int rolls(int count, int sides, Draw draw)
-{
-    if (sides < 1) {
-        return 0;
-    }
-    std::int64_t result = 0;
-    for (int index = 0; index < count; ++index) {
-        result += draw() % sides + 1;
-    }
-    return static_cast<int>(result);
-}
-}
-
-unsigned int seed_random_numbers(std::optional<unsigned int> requested_seed, unsigned int (&draw_fresh_seed)())
+unsigned int seed_random_numbers(
+    std::optional<unsigned int> requested_seed, unsigned int (&draw_fresh_seed)())
 {
     if (!requested_seed) {
         requested_seed = draw_fresh_seed();

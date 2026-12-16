@@ -8,7 +8,7 @@ endif()
 include(../cmake/RotsLeaf.cmake)
 rots_leaf(boot_options
     LAYER 0
-    SOURCES boot_options.cpp
     PRIVATE_DEPENDS json
+    SOURCES boot_options.cpp
     TESTS tests/boot_options_tests.cpp
 )

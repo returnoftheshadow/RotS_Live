@@ -23,12 +23,13 @@ TEST(Outcome, TransfersOwnershipAndPropagatesDistinctFailureReasons)
     const auto value = Result::success(std::make_unique<int>(42));
     ASSERT_TRUE(value);
     EXPECT_EQ(42, **value.value());
-    const ErrorCategory reasons[] = { ErrorCategory::Rejected, ErrorCategory::Io, ErrorCategory::Contract };
+    const ErrorCategory reasons[]
+        = { ErrorCategory::Rejected, ErrorCategory::Io, ErrorCategory::Contract };
     for (const auto reason : reasons) {
         const auto failure = Result::failure(reason);
         const auto status = Status::failure(*failure.error());
         ASSERT_FALSE(status);
         EXPECT_EQ(reason, *status.error());
     }
-    EXPECT_TRUE(Status::success({}));
+    EXPECT_TRUE(Status::success({ }));
 }

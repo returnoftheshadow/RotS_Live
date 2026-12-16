@@ -13,10 +13,19 @@ TEST(ColorPalette, KeepsCallerBuffersIndependentAcrossCapabilities)
     EXPECT_EQ("\033[48;5;021m", second);
     render_color("F555", ColorCapability::TrueColor, first);
     EXPECT_EQ("\033[38;2;255;255;255m", first);
-    render_color("F555", ColorCapability::Plain, first);
-    EXPECT_TRUE(first.empty());
-    render_color("f006", ColorCapability::Ansi, second);
-    EXPECT_EQ("\033[0;00m", second);
+}
+
+TEST(ColorPalette, PlainClearsTheTextAndAnInvalidCodeResetsColor)
+{
+    std::string text = "earlier text";
+    render_color("F555", ColorCapability::Plain, text);
+    EXPECT_TRUE(text.empty());
+    render_color("f006", ColorCapability::Ansi, text);
+    EXPECT_EQ("\033[0;00m", text);
+}
+
+TEST(ColorPalette, NearestAnsiColorPrefersTheLowestIndexOnATie)
+{
     EXPECT_EQ(0, nearest_ansi_color(85, 0, 0));
 }
 
@@ -25,7 +34,7 @@ TEST(ColorPalette, BoundsSlotOutputAndResetsInvalidBackground)
     color_slot_data slot;
     slot.foreground = { COLOR_VALUE_TRUECOLOR, 0, 1, 2, 3 };
     slot.background = { COLOR_VALUE_ANSI16, 255, 0, 0, 0 };
-    const char* palette[15] {};
+    const char* palette[15] { };
     char buffer[64];
     render_slot(slot, 0, palette, buffer, sizeof(buffer));
     EXPECT_STREQ("\033[38;2;1;2;3m\033[49m", buffer);

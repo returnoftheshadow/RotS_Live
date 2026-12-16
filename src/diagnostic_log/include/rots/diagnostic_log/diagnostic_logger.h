@@ -12,11 +12,12 @@ enum class Severity {
     Error // Failed operation.
 };
 
-// Consumes borrowed messages before returning. Implementations absorb sink failures.
+// Receives diagnostic messages for a destination the host chooses.
 class DiagnosticLogger {
 public:
     virtual ~DiagnosticLogger() = default;
-    // Deliver the exact message synchronously without retaining the view.
+    // Finishes with message before returning, keeping no view of it. A delivered message is
+    // unchanged. Implementations absorb sink failures.
     virtual void log(Severity severity, std::string_view message) noexcept = 0;
 };
 

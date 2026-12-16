@@ -14,7 +14,7 @@ public:
     {
     }
 
-    // Exactly one caller reaches the sink, including concurrent or recursive calls.
+    // Concurrent and recursive calls after the first are dropped.
     void log(Severity severity, std::string_view message) noexcept override
     {
         if (!reported.test_and_set()) {
@@ -24,7 +24,7 @@ public:
 
 private:
     DiagnosticLogger& sink; // Borrowed destination for the first line.
-    std::atomic_flag reported = ATOMIC_FLAG_INIT; // Claimed before entering the sink.
+    std::atomic_flag reported = ATOMIC_FLAG_INIT; // Set by the first call, before it enters the sink.
 };
 
 } // namespace rots::diagnostic_log

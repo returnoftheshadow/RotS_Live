@@ -6,7 +6,7 @@
 using namespace rots::diagnostic_log;
 
 namespace {
-// Captures the message while the caller still owns it.
+// Records the text of every message it receives and the severity of the latest.
 class Capture final : public DiagnosticLogger {
 public:
     void log(Severity severity, std::string_view message) noexcept override
@@ -33,15 +33,19 @@ TEST(DiagnosticLog, SuppressesOnlyWithinOneScopeAndPreservesBorrowedBytes)
     second.log(Severity::Warning, "two");
     EXPECT_EQ("one\r\ntwo", capture.lines);
     EXPECT_EQ(Severity::Warning, capture.last);
+}
+
+TEST(DiagnosticLog, NullLoggerDiscardsMessagesWithoutWritingToStderr)
+{
     NullLogger discard;
     testing::internal::CaptureStderr();
     discard.log(Severity::Error, "ignored");
     EXPECT_TRUE(testing::internal::GetCapturedStderr().empty());
-    EXPECT_EQ("one\r\ntwo", capture.lines);
 }
 
 TEST(DiagnosticLog, ClaimsTheFirstDeliveryBeforeCallingAReentrantSink)
 {
+    // A sink that logs back into the scope delivering to it.
     class ReentrantSink final : public DiagnosticLogger {
     public:
         void log(Severity severity, std::string_view message) noexcept override
@@ -50,7 +54,8 @@ TEST(DiagnosticLog, ClaimsTheFirstDeliveryBeforeCallingAReentrantSink)
                 once.log(severity, message);
             }
         }
-        int calls = 0; // Bounded recursion even when suppression fails.
+        // Deliveries received. Only the first recurses, so broken suppression cannot loop forever.
+        int calls = 0;
         ScopedLogOnce once { *this }; // Callback into the same scope.
     };
     ReentrantSink sink;

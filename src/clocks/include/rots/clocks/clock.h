@@ -15,7 +15,7 @@ public:
     virtual std::chrono::steady_clock::time_point steady_now() const = 0;
 };
 
-// Return a 32-bit seed folded from the current system time.
+// Returns a seed for std::srand taken from the current system time.
 [[nodiscard]] unsigned int draw_clock_seed();
 
 } // namespace rots::clocks

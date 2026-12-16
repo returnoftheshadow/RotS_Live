@@ -5,17 +5,15 @@
 
 namespace rots::dice {
 
-// An independent reproducible stream for scripted runs.
+// A random stream of its own: equal seeds give equal draws.
 class SeededRandomSource final : public RandomSource {
 public:
-    // Initialize this stream without disturbing the server stream.
+    // Starts the stream at seed.
     explicit SeededRandomSource(unsigned int seed)
         : engine(seed)
     {
     }
-    // Draw from the inclusive interval in either order.
     int next_int(int from, int to) override;
-    // Consume one engine output per positive-sized die.
     int roll_dice(int count, int sides) override;
 
 private:
