@@ -93,6 +93,20 @@ Zone files are created outside the game. You shape a vnum that belongs
 to your zone; if it is not in the file yet, the editor starts a blank one
 and /save puts it in. 'new', '/add' and '/delete' are disabled.
 
+Copy and reset write one record straight to its file after you type 'yes':
+  shape copy <obj|mob|room|script> <from> <to>
+  shape reset <obj|mob|room|script> <number>
+Copy writes <from>'s record onto <to> and changes nothing else: <from>, and
+anything that points at either number, stay as they are. Reset puts the
+record back to the blank one the editor starts with (a gizmo, a golem, an
+empty room or script). You need rights on the zone being written only.
+Short forms work: 'shape c o 1350 1360', 'shape re mob 2210' ('r' is
+still room). Zones and programs cannot be copied or reset.
+Objects: a copy to a new number starts at version 0. A copy over an
+existing object, or a reset, bumps its version, so every copy players own
+becomes the new record at its owner's next login - on live too, once the
+files are copied there. A new number appears in game after the next reboot.
+
 See also: SHAPE OBJECT, SHAPE MOB, SHAPE ZONE
 #
 GENERAL
