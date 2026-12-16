@@ -392,6 +392,7 @@ void free_object(struct char_data* ch);
 int replace_proto(struct char_data* ch, char* arg);
 void free_proto(struct char_data* ch);
 int replace_room(const struct char_data* ch, const char* arg);
+void free_script(struct char_data* ch);
 extern struct index_data* obj_index;
 extern struct obj_data* obj_proto;
 extern int top_of_objt;
@@ -907,6 +908,124 @@ TEST(ShapeCopyMob, OverAMobInTheGameUpdatesThatPrototypeOnly)
     EXPECT_STREQ(mob_proto[1].player.short_descr, "a cave troll");
     EXPECT_STREQ(mob_proto[0].player.short_descr, "a cave troll") << "source prototype untouched";
     EXPECT_EQ(mob_proto[1].nr, 1);
+}
+
+/* ================================================================ reset */
+
+TEST(ShapeReset, AnObjectBecomesAGizmoAndItsVersionBumps)
+{
+    CopyWorld world;
+    save_object(world.builder, 1350, "a long sword", 3);
+
+    const std::string prompt = world.builder.shape("reset obj 1350");
+    EXPECT_TRUE(has(prompt, "Reset object 1350 (a long sword) to a blank gizmo?")) << prompt;
+    EXPECT_TRUE(has(prompt, "WARNING: every copy players own")) << prompt;
+    EXPECT_TRUE(has(prompt, "becomes this blank")) << prompt;
+    expect_lines_fit(prompt);
+    const std::string done = answer(world.builder, "yes");
+
+    EXPECT_TRUE(has(done, "Reset obj 1350.")) << done;
+    EXPECT_EQ(world.builder.ch.temp, nullptr);
+    EXPECT_EQ(read_object(world.builder, 1350), std::make_pair(std::string("gizmo"), 4));
+}
+
+TEST(ShapeReset, AMobBecomesAGolem)
+{
+    CopyWorld world;
+    save_mob(world.builder, 1350, "a cave troll");
+
+    const std::string prompt = world.builder.shape("reset mob 1350");
+    EXPECT_TRUE(has(prompt, "Reset mob 1350 (a cave troll) to a blank golem?")) << prompt;
+    EXPECT_TRUE(has(prompt, "keep the old version until they load again")) << prompt;
+    answer(world.builder, "yes");
+
+    EXPECT_EQ(read_mob(world.builder, 1350), "golem");
+}
+
+TEST(ShapeReset, ARoomBecomesBlank)
+{
+    CopyWorld world;
+    save_room(world.builder, 1350, "A dark cave");
+
+    const std::string prompt = world.builder.shape("reset room 1350");
+    EXPECT_TRUE(has(prompt, "Reset room 1350 (A dark cave) to a blank room?")) << prompt;
+    answer(world.builder, "yes");
+
+    const std::string file = ScratchWorld::read("world/wld/13.wld");
+    EXPECT_TRUE(has(file, "#1350")) << file;
+    EXPECT_FALSE(has(file, "A dark cave")) << file;
+}
+
+TEST(ShapeReset, AScriptBecomesBlankInTheGame)
+{
+    CopyWorld world;
+    ScopedScriptTable scripts({ running_script(1350, "greeter", "Hello.") });
+
+    const std::string prompt = world.builder.shape("reset script 1350");
+    EXPECT_TRUE(has(prompt, "Reset script 1350 (greeter) to a blank script?")) << prompt;
+    answer(world.builder, "yes");
+
+    ASSERT_NE(script_table[0].script, nullptr);
+    EXPECT_EQ(script_table[0].script->command_type, SCRIPT_COMMAND_NONE);
+    EXPECT_EQ(script_table[0].script->next, nullptr);
+    EXPECT_FALSE(has(ScratchWorld::read("world/scr/13.scr"), "Hello.")) << ScratchWorld::read("world/scr/13.scr");
+}
+
+TEST(ShapeReset, UpdatesTheObjectInTheGame)
+{
+    CopyWorld world;
+    save_object(world.builder, 1350, "a long sword", 3);
+    ScopedObjects objects;
+
+    world.builder.shape("reset obj 1350");
+    answer(world.builder, "yes");
+
+    EXPECT_STREQ(obj_proto[0].short_description, "gizmo");
+    EXPECT_EQ(obj_proto[0].obj_flags.version, 4);
+}
+
+TEST(ShapeReset, CancelLeavesTheFileUnchanged)
+{
+    CopyWorld world;
+    save_object(world.builder, 1350, "a long sword", 3);
+    const std::string before = ScratchWorld::read("world/obj/13.obj");
+    CapturedLog log;
+
+    world.builder.shape("reset obj 1350");
+    EXPECT_TRUE(has(answer(world.builder, "no"), "Reset cancelled."));
+
+    EXPECT_EQ(world.builder.ch.temp, nullptr);
+    EXPECT_EQ(ScratchWorld::read("world/obj/13.obj"), before);
+    EXPECT_FALSE(has(log.text(), "(GC)"));
+}
+
+TEST(ShapeReset, LogsAGCLineOnYes)
+{
+    CopyWorld world;
+    save_mob(world.builder, 1350, "a cave troll");
+    CapturedLog log;
+
+    world.builder.shape("reset mob 1350");
+    answer(world.builder, "yes");
+
+    EXPECT_TRUE(has(log.text(), "(GC) shape reset: mob 1350 by Builder")) << log.text();
+}
+
+/* load_script's blank script for a number the game does not run, which reset builds too. */
+TEST(ShapeReset, LoadingAScriptTheGameDoesNotRunStillBuildsABlankOne)
+{
+    CopyWorld world;
+
+    world.builder.shape("script 1399");
+    ASSERT_NE(world.builder.ch.temp, nullptr);
+    const shape_script* session = SHAPE_SCRIPT(&world.builder.ch);
+    EXPECT_EQ(session->number, 1399);
+    EXPECT_EQ(session->index_pos, -1);
+    EXPECT_EQ(session->name, nullptr);
+    ASSERT_NE(session->root, nullptr);
+    EXPECT_EQ(session->root->command_type, SCRIPT_COMMAND_NONE);
+    EXPECT_EQ(session->root->number, 1);
+    free_script(&world.builder.ch);
 }
 
 } // namespace

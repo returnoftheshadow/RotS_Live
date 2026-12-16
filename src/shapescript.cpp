@@ -96,6 +96,26 @@ void free_script_list(script_data* root)
 // Copies script `number` from in-memory script_table into SHAPE_SCRIPT(ch) (after checking that
 // its zone file exists), or creates an empty placeholder command if the script is new.
 // Returns the script vnum or -1 on error.
+void new_script(struct char_data* ch, int number)
+{
+    SHAPE_SCRIPT(ch)->name = 0;
+    SHAPE_SCRIPT(ch)->description = 0;
+    SHAPE_SCRIPT(ch)->number = number;
+    SHAPE_SCRIPT(ch)->index_pos = -1;
+    script_data* newscript = 0;
+    CREATE1(newscript, script_data);
+    newscript->room = 0;
+    newscript->number = 1;
+    newscript->next = 0;
+    newscript->prev = 0;
+    newscript->text = 0;
+    newscript->command_type = SCRIPT_COMMAND_NONE;
+    for (int tmp = 0; tmp < 6; tmp++)
+        newscript->param[tmp] = 0;
+    SHAPE_SCRIPT(ch)->root = newscript;
+    SHAPE_SCRIPT(ch)->script = newscript;
+}
+
 int load_script(struct char_data* ch, const char* arg)
 {
     int number, index, i, tmp;
@@ -136,33 +156,7 @@ int load_script(struct char_data* ch, const char* arg)
     if ((index = find_script_by_number(number)) == -1) {
         sprintf(str, " could not find script #%d, created it.\n\r", number);
         send_to_char(str, ch);
-        SHAPE_SCRIPT(ch)
-            ->name
-            = 0;
-        SHAPE_SCRIPT(ch)
-            ->description
-            = 0;
-        SHAPE_SCRIPT(ch)
-            ->number
-            = number;
-        SHAPE_SCRIPT(ch)
-            ->index_pos
-            = -1;
-        CREATE1(newscript, script_data);
-        newscript->room = 0;
-        newscript->number = 1;
-        newscript->next = 0;
-        newscript->prev = 0;
-        newscript->text = 0;
-        newscript->command_type = SCRIPT_COMMAND_NONE;
-        for (tmp = 0; tmp < 6; tmp++)
-            newscript->param[tmp] = 0;
-        SHAPE_SCRIPT(ch)
-            ->root
-            = newscript;
-        SHAPE_SCRIPT(ch)
-            ->script
-            = newscript;
+        new_script(ch, number);
     } else {
 
         SHAPE_SCRIPT(ch)

@@ -332,6 +332,9 @@ void shape_copy_start(struct char_data* ch, int act, int from, int to);
 void shape_reset_start(struct char_data* ch, int act, int vnum);
 // Whether ch's session is a copy or reset waiting for its yes; shape_center hands the next line
 // to shape_copy_answer, which writes on "yes", cancels on anything else, and frees either way.
+// The script editor's blank script numbered `number` in ch's script session (shapescript.cpp):
+// no name, not in the game (index_pos -1), one empty command.
+void new_script(struct char_data* ch, int number);
 bool shape_copy_pending(const struct char_data* ch);
 void shape_copy_answer(struct char_data* ch, char* argument);
 

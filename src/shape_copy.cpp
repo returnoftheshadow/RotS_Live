@@ -214,6 +214,9 @@ void free_object(struct char_data* ch);
 void free_proto(struct char_data* ch);
 void free_room(struct char_data* ch);
 void free_script(struct char_data* ch);
+void new_obj(const struct char_data* ch);
+void new_mob(const struct char_data* ch);
+int new_room(const struct char_data* ch, int number);
 int shape_standup(struct char_data* ch, int pos);
 
 namespace {
@@ -500,6 +503,69 @@ void shape_copy_prompt(char_data* ch, int act, int from, const std::string& from
     send_to_char(text.c_str(), ch);
 }
 
+const char* shape_copy_blank_word(int act)
+{
+    if (act == SHAPE_OBJECTS)
+        return "gizmo";
+    if (act == SHAPE_PROTOS)
+        return "golem";
+    return shape_copy_kind_word(act);
+}
+
+void shape_reset_prompt(char_data* ch, int act, int vnum, const std::string& name)
+{
+    char first[MAX_STRING_LENGTH], second[MAX_STRING_LENGTH];
+    snprintf(first, sizeof(first), "Reset %s %d (%s)", shape_copy_long_word(act), vnum, name.c_str());
+    snprintf(second, sizeof(second), "to a blank %s?", shape_copy_blank_word(act));
+    std::string text = shape_copy_join(first, second);
+    if (act == SHAPE_OBJECTS)
+        text += "WARNING: every copy players own - worn, carried, rented or in a vault,\n\r"
+                "here or on live once these files are copied there - becomes this blank\n\r"
+                "record at its owner's next login. This cannot be undone in game.\n\r";
+    else
+        text += shape_copy_short_warning(act);
+    text += "Type 'yes' to confirm:\n\r";
+    send_to_char(text.c_str(), ch);
+}
+
+/* Builds kind act's blank record numbered vnum in ch's open session, as each editor builds one
+ * for a number it does not find. */
+void shape_reset_blank(char_data* ch, int act, int vnum)
+{
+    if (act == SHAPE_OBJECTS) {
+        new_obj(ch);
+        SET_BIT(SHAPE_OBJECT(ch)->flags, SHAPE_OBJECT_LOADED | SHAPE_FILENAME);
+    } else if (act == SHAPE_PROTOS) {
+        new_mob(ch);
+        SET_BIT(SHAPE_PROTO(ch)->flags, SHAPE_PROTO_LOADED | SHAPE_FILENAME);
+    } else if (act == SHAPE_ROOMS) {
+        new_room(ch, vnum);
+        SET_BIT(SHAPE_ROOM(ch)->flags, SHAPE_ROOM_LOADED | SHAPE_FILENAME);
+    } else {
+        new_script(ch, vnum);
+        SET_BIT(SHAPE_SCRIPT(ch)->flags, SHAPE_SCRIPT_LOADED | SHAPE_FILENAME);
+    }
+}
+
+/* Puts ch in shaping position, waiting for the answer, and keeps the position it had. */
+void shape_copy_wait(char_data* ch)
+{
+    const int position = shape_standup(ch, POSITION_SHAPING);
+    switch (shape_copy_act(ch)) {
+    case SHAPE_OBJECTS:
+        SHAPE_OBJECT(ch)->position = position;
+        break;
+    case SHAPE_PROTOS:
+        SHAPE_PROTO(ch)->position = position;
+        break;
+    case SHAPE_ROOMS:
+        SHAPE_ROOM(ch)->position = position;
+        break;
+    default:
+        SHAPE_SCRIPT(ch)->position = position;
+    }
+}
+
 } // namespace
 
 bool shape_copy_pending(const char_data* ch)
@@ -530,20 +596,7 @@ void shape_copy_start(char_data* ch, int act, int from, int to)
     shape_copy_state_of(ch) = shape_copy_state { from, to, existed };
     *shape_copy_procedure(ch) = SHAPE_COPY_CONFIRM;
     shape_copy_prompt(ch, act, from, from_name, to, to_name, existed);
-    const int position = shape_standup(ch, POSITION_SHAPING);
-    switch (act) {
-    case SHAPE_OBJECTS:
-        SHAPE_OBJECT(ch)->position = position;
-        break;
-    case SHAPE_PROTOS:
-        SHAPE_PROTO(ch)->position = position;
-        break;
-    case SHAPE_ROOMS:
-        SHAPE_ROOM(ch)->position = position;
-        break;
-    default:
-        SHAPE_SCRIPT(ch)->position = position;
-    }
+    shape_copy_wait(ch);
 }
 
 void shape_copy_answer(char_data* ch, char* argument)
@@ -615,5 +668,21 @@ void shape_copy_answer(char_data* ch, char* argument)
     shape_copy_free(ch);
 }
 
-/* Filled in by the reset task. */
-void shape_reset_start(char_data*, int, int) { }
+void shape_reset_start(char_data* ch, int act, int vnum)
+{
+    std::string name;
+    int version = 0;
+    if (!shape_copy_peek(ch, act, vnum, &name, &version)) {
+        send_to_char("Could not read the record.\n\r", ch);
+        return;
+    }
+    shape_copy_open(ch, act);
+    shape_reset_blank(ch, act, vnum);
+    shape_copy_retarget(ch, act, vnum);
+    if (act == SHAPE_OBJECTS)
+        SHAPE_OBJECT(ch)->object->obj_flags.version = bumped_object_version(version);
+    shape_copy_state_of(ch) = shape_copy_state { -1, vnum, true };
+    *shape_copy_procedure(ch) = SHAPE_RESET_CONFIRM;
+    shape_reset_prompt(ch, act, vnum, name);
+    shape_copy_wait(ch);
+}
