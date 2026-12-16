@@ -9,6 +9,7 @@ using namespace persistence_dto;
 namespace {
     using Key = WorldDefinitionStore::DocumentKey;
 
+    // Directory name and file extension of a format, or empty for an unknown one.
     std::string_view suffix(WorldFormat format)
     {
         switch (format) {
@@ -51,11 +52,13 @@ namespace {
         return false;
     }
 
+    // True for a plain file name of letters, digits, '_' and '-' with the format's extension.
     bool valid(const Key& key)
     {
         const auto extension = suffix(key.format);
         const auto dot = key.entry.find('.');
-        if (extension.empty() || dot == key.entry.npos || dot == 0 || key.entry.substr(dot + 1) != extension) {
+        if (extension.empty() || dot == key.entry.npos || dot == 0
+            || key.entry.substr(dot + 1) != extension) {
             return false;
         }
         const auto end = key.entry.begin() + dot;
@@ -70,15 +73,22 @@ namespace {
         return std::filesystem::path("world") / suffix(format);
     }
 
-    void report_read_failure(diagnostic_log::DiagnosticLogger& diagnostics, const std::filesystem::path& path, StoreError error)
+    void report_read_failure(diagnostic_log::DiagnosticLogger& diagnostics,
+        const std::filesystem::path& path, StoreError error)
     {
-        const auto reason = error == StoreError::NotFound ? "file not found" : "read failed";
+        const char* reason = "read failed";
+        if (error == StoreError::NotFound) {
+            reason = "file not found";
+        }
         diagnostics.log(diagnostic_log::Severity::Error, path.generic_string() + ": " + reason);
     }
 
-    void report_problem(diagnostic_log::DiagnosticLogger& diagnostics, const std::filesystem::path& path, std::size_t offset, std::string_view reason)
+    void report_problem(diagnostic_log::DiagnosticLogger& diagnostics,
+        const std::filesystem::path& path, std::size_t offset, std::string_view reason)
     {
-        diagnostics.log(diagnostic_log::Severity::Error, path.generic_string() + " at byte " + std::to_string(offset) + ": " + std::string(reason));
+        diagnostics.log(diagnostic_log::Severity::Error,
+            path.generic_string() + " at byte " + std::to_string(offset) + ": "
+                + std::string(reason));
     }
 
     StoreStatus abort_edit(TransactionGuard& batch, StoreError failure)
@@ -118,10 +128,12 @@ StoreResult<std::vector<Key>> WorldFiles::index(Format format) const
         }
         remaining.remove_prefix(start);
         const auto offset = bytes.value()->size() - remaining.size();
-        const auto token = remaining.substr(0, remaining.find_first_of(whitespace));
+        const auto length = remaining.find_first_of(whitespace);
+        const auto token = remaining.substr(0, length);
         remaining.remove_prefix(token.size());
         // Both index_boot passes stop on the first dollar-prefixed token.
         if (token.front() == '$') {
+            // The server refuses to boot on any empty index except the shops'.
             if (keys.empty() && format != Format::Shops) {
                 report_problem(diagnostics, path, offset, "empty index");
                 return Result::failure(StoreError::CorruptData);
@@ -139,6 +151,7 @@ StoreResult<std::vector<Key>> WorldFiles::index(Format format) const
                 value += 'a' - 'A';
             }
         }
+
         if (!names.insert(std::move(folded)).second) {
             report_problem(diagnostics, path, offset, "duplicate index entry");
             return Result::failure(StoreError::CorruptData);
@@ -167,7 +180,8 @@ StoreResult<WorldDocument> WorldFiles::load(const DocumentKey& key) const
     return Result::success(*parsed.value());
 }
 
-StoreStatus WorldFiles::save(TransactionGuard& batch, const DocumentKey& key, const WorldDocument& document)
+StoreStatus WorldFiles::save(
+    TransactionGuard& batch, const DocumentKey& key, const WorldDocument& document)
 {
     if (!valid(key) || !matches(key.format, document)) {
         return abort_edit(batch, StoreError::InvalidArgument);
@@ -177,7 +191,8 @@ StoreStatus WorldFiles::save(TransactionGuard& batch, const DocumentKey& key, co
     if (!original) {
         return abort_edit(batch, *original.error());
     }
-    const auto& source = std::visit([](const auto& file) -> const std::string& { return file.source; }, document);
+    const auto& source = std::visit(
+        [](const auto& file) -> const std::string& { return file.source; }, document);
     if (source != *original.value()) {
         return abort_edit(batch, StoreError::Conflict);
     }

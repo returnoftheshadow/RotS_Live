@@ -3,7 +3,6 @@
 #include "rots/storage_ports/board_store.h"
 #include "rots/storage_ports/exploit_log_store.h"
 #include "storage_fixture.h"
-#include <chrono>
 #include <fstream>
 #include <gtest/gtest.h>
 
@@ -12,6 +11,7 @@ namespace disk = std::filesystem;
 using namespace rots::storage_fs;
 using namespace rots::storage_ports;
 
+using testing_support::NEW_WITH_PARENTS;
 using StorageFs = testing_support::ScratchTree;
 
 TEST_F(StorageFs, ReplacesBinaryContentWithoutTouchingTheOtherRootOrWorkingDirectory)
@@ -42,6 +42,7 @@ TEST_F(StorageFs, ReadsExactBlocksAndBinaryTailsThroughNestedKeys)
     AtomicFileStore store(root, *this);
     std::string payload(8192, 'a');
     for (int extra = 0; extra <= 1; ++extra) {
+        SCOPED_TRACE(extra);
         ASSERT_TRUE(store.replace("records/account", payload));
         const auto result = store.read("records/account");
         ASSERT_TRUE(result);
@@ -79,8 +80,8 @@ TEST_F(StorageFs, RejectsAmbiguousKeysAndRelativeRootsWithoutLeakingPayloads)
     ASSERT_FALSE(opened);
     EXPECT_EQ(*opened.error(), StoreError::InvalidArgument);
     const std::vector<disk::path> invalid { "", ".", "../escape", "dir/../file", root / "absolute",
-        "C:other", "..\\other", "NuL.txt", "name.", "file:stream", ".RoTs-txn-state/new", "COM1.device",
-        std::string("hidden\0suffix", 13) };
+        "C:other", "..\\other", "NuL.txt", "name.", "file:stream", ".RoTs-txn-state/new",
+        "COM1.device", std::string("hidden\0suffix", 13) };
     for (const auto& key : invalid) {
         const auto saved = store.replace(key, "secret");
         ASSERT_FALSE(saved) << key;
@@ -103,8 +104,9 @@ TEST_F(StorageFs, RejectsRedirectedLeavesAndParents)
     AtomicFileStore store(root / "owned", *this);
     std::ofstream(root / "other") << "outside";
     disk::create_symlink(root / "other", root / "owned/link", error);
-    constexpr int WINDOWS_PRIVILEGE_NOT_HELD = 1314;
-    if (error == std::errc::operation_not_permitted || error == std::errc::permission_denied || error.value() == WINDOWS_PRIVILEGE_NOT_HELD) {
+    constexpr int windows_privilege_not_held = 1314;
+    if (error == std::errc::operation_not_permitted || error == std::errc::permission_denied
+        || error.value() == windows_privilege_not_held) {
         GTEST_SKIP() << error.message();
     }
     ASSERT_FALSE(error) << error.message();
@@ -144,7 +146,8 @@ TEST_F(StorageFs, ReplacesDirectoryEntryWithoutTruncatingThePreviousFile)
     EXPECT_EQ(bytes("record"), "new");
 }
 
-// Use a one-byte event code to exercise the append contract without defining a player codec.
+// An exploit log kept as one byte per event, its type, newest first, in a file named for the
+// character.
 class ScratchExploitLog final : public ExploitLogStore {
 public:
     explicit ScratchExploitLog(AtomicFileStore& store)
@@ -160,13 +163,15 @@ public:
             return StoreResult<History>::failure(*saved.error());
         }
         History history;
-        for (const auto code : *saved.value()) {
+        const auto& codes = *saved.value();
+        for (const auto code : codes) {
             history.entries.emplace_back().type = code;
         }
         return StoreResult<History>::success(std::move(history));
     }
 
-    StoreStatus append(TransactionGuard& batch, CharacterKey key, const std::vector<rots::persistence_dto::ExploitEntry>& events) override
+    StoreStatus append(TransactionGuard& batch, CharacterKey key,
+        const std::vector<rots::persistence_dto::ExploitEntry>& events) override
     {
         const auto previous = files.read(key.name);
         if (!previous) {
@@ -180,7 +185,7 @@ public:
     }
 
 private:
-    AtomicFileStore& files; // Shares a batch with the character write.
+    AtomicFileStore& files; // Borrowed store of the logs, so a batch can carry other files too.
 };
 
 TEST_F(StorageFs, StagesMultipleExploitsNewestFirstWithTheCharacterSave)
@@ -210,7 +215,7 @@ TEST_F(StorageFs, StagesMultipleExploitsNewestFirstWithTheCharacterSave)
     EXPECT_EQ(saved.value()->entries.back().type, 'P');
 }
 
-// A one-post scratch board exercises the port without defining a production wire format.
+// A board store that keeps one post body per board, in a file named for the board number.
 class ScratchBoard final : public BoardStore {
 public:
     explicit ScratchBoard(AtomicFileStore& store)
@@ -230,7 +235,8 @@ public:
         return StoreResult<Records>::success(std::move(posts));
     }
 
-    StoreStatus save_board(TransactionGuard& batch, std::int32_t board, const Records& records) override
+    StoreStatus save_board(
+        TransactionGuard& batch, std::int32_t board, const Records& records) override
     {
         if (records.entries.size() != 1) {
             return StoreStatus::failure(StoreError::InvalidArgument);
@@ -298,14 +304,32 @@ TEST_F(StorageFs, RejectsCaseAliasesAndNestedTargetsInEitherReservationOrder)
 {
     AtomicFileStore store(root, *this);
     for (const auto* conflict : { "Archive/GEAR", "archive/gear/child", "ARCHIVE" }) {
+        SCOPED_TRACE(conflict);
         for (const bool reserve_first : { false, true }) {
+            SCOPED_TRACE(reserve_first);
             const auto batch = store.begin_write();
             ASSERT_TRUE(batch);
             auto& guard = **batch.value();
-            const auto reserve = [&]() { return store.reserve_absent(guard, "archive/gear"); };
-            const auto stage = [&]() { return store.stage(guard, conflict, "data", { FileAccess::Private, true, true }); };
-            ASSERT_TRUE(reserve_first ? reserve() : stage());
-            const auto rejected = reserve_first ? stage() : reserve();
+            const auto reserve = [&]() -> StoreStatus {
+                return store.reserve_absent(guard, "archive/gear");
+            };
+            const auto stage = [&]() -> StoreStatus {
+                return store.stage(guard, conflict, "data", NEW_WITH_PARENTS);
+            };
+            const auto claim_first = [&]() -> StoreStatus {
+                if (reserve_first) {
+                    return reserve();
+                }
+                return stage();
+            };
+            const auto claim_second = [&]() -> StoreStatus {
+                if (reserve_first) {
+                    return stage();
+                }
+                return reserve();
+            };
+            ASSERT_TRUE(claim_first());
+            const auto rejected = claim_second();
             ASSERT_FALSE(rejected) << conflict;
             EXPECT_EQ(*rejected.error(), StoreError::Conflict);
             EXPECT_FALSE(guard.commit());
@@ -316,7 +340,7 @@ TEST_F(StorageFs, RejectsCaseAliasesAndNestedTargetsInEitherReservationOrder)
     ASSERT_TRUE(siblings);
     auto& guard = **siblings.value();
     ASSERT_TRUE(store.reserve_absent(guard, "archive/gear"));
-    ASSERT_TRUE(store.stage(guard, "archive/gear.json", "data", { FileAccess::Private, true, true }));
+    ASSERT_TRUE(store.stage(guard, "archive/gear.json", "data", NEW_WITH_PARENTS));
     ASSERT_TRUE(guard.commit());
     EXPECT_EQ(bytes("archive/gear.json"), "data");
 }
@@ -373,7 +397,7 @@ TEST_F(StorageFs, PreparationFailurePreservesOriginalAndForeignScratchFiles)
     EXPECT_EQ(bytes(".rots-txn-second/old"), "untouched");
 }
 
-TEST_F(StorageFs, CreatesPrivateParentsAtCommitAndListsSortedRelativeKeys)
+TEST_F(StorageFs, CreatesParentsAtCommitAndListsSortedRelativeKeys)
 {
     AtomicFileStore store(root, *this);
     const auto missing = store.list("accounts");
@@ -413,6 +437,7 @@ TEST_F(StorageFs, ArchivesAndErasesOnlyAtCommitAndRefusesToOverwriteAnArchive)
     WriteOptions options;
     options.create_only = true;
     for (const bool commit : { false, true }) {
+        SCOPED_TRACE(commit);
         const auto batch = store.begin_write();
         ASSERT_TRUE(batch);
         auto& guard = **batch.value();
@@ -443,15 +468,23 @@ TEST_F(StorageFs, EraseRejectsMissingAndDuplicateTargetsWithoutPublishingOtherWr
 {
     AtomicFileStore store(root, *this);
     for (const bool duplicate : { false, true }) {
+        SCOPED_TRACE(duplicate);
+        std::string_view target = "missing";
+        auto expected = StoreError::NotFound;
+        if (duplicate) {
+            target = "other";
+            expected = StoreError::Aborted;
+        }
+
         const auto batch = store.begin_write();
         ASSERT_TRUE(batch);
         auto& guard = **batch.value();
         ASSERT_TRUE(store.stage(guard, "other", "new"));
-        const auto erased = store.stage_erase(guard, duplicate ? "other" : "missing");
+        const auto erased = store.stage_erase(guard, target);
         EXPECT_EQ(static_cast<bool>(erased), !duplicate);
         const auto result = guard.commit();
         ASSERT_FALSE(result);
-        EXPECT_EQ(*result.error(), duplicate ? StoreError::Aborted : StoreError::NotFound);
+        EXPECT_EQ(*result.error(), expected);
         EXPECT_FALSE(present("other"));
     }
 }
@@ -555,7 +588,7 @@ TEST_F(StorageFs, ReportsNestedReservationsWithoutChoosingWhichVersionToRestore)
 TEST_F(StorageFs, ReadsOnlyTheOwningOpenBatchAndHonorsPendingErases)
 {
     AtomicFileStore store(root, *this);
-    AtomicFileStore separate(root, *this);
+    const AtomicFileStore separate(root, *this);
     ASSERT_TRUE(store.replace("current", "old"));
     const auto guard = store.begin_write();
     ASSERT_TRUE(guard);
@@ -631,12 +664,16 @@ TEST_F(StorageFs, PreservesExistingModesOnlyWhenRequestedAndSupportsGroupAccess)
     }
 }
 
-// Fail selected operations while retaining real filesystem semantics on all others.
+// Real file operations, except that publishing "third" always fails. Each flag adds one more
+// failure.
 class FailingFiles final : public rots::storage_fs::detail::FileOperations {
 public:
-    std::error_code rename(const disk::path& from, const disk::path& destination) const noexcept override
+    std::error_code rename(
+        const disk::path& from, const disk::path& destination) const noexcept override
     {
-        if (destination.filename() == "third" || (fail_erase && destination.filename() == "old") || (fail_restore && from.filename() == "old")) {
+        if (destination.filename() == "third"
+            || (fail_erase && destination.filename() == "old")
+            || (fail_restore && from.filename() == "old")) {
             return std::make_error_code(std::errc::io_error);
         }
         return FileOperations::rename(from, destination);
@@ -655,9 +692,9 @@ public:
     }
 
     bool fail_erase = false; // Refuse the move from an original into its reservation.
-    bool fail_restore = false; // Refuse to restore a backup after the third publication fails.
-    bool fail_remove = false; // Refuse to remove a newly published file.
-    bool fail_cleanup = false; // Retain the backup after a complete commit.
+    bool fail_restore = false; // Refuse to move a backup, the entry named "old", to its target.
+    bool fail_remove = false; // Refuse to remove the entry "second", a file or a created parent.
+    bool fail_cleanup = false; // Refuse to remove a backup, the entry named "old".
 };
 
 TEST_F(StorageFs, KeepsInheritedGroupSelectionOnPrivateDirectoriesWhereSupported)
@@ -680,10 +717,12 @@ TEST_F(StorageFs, KeepsInheritedGroupSelectionOnPrivateDirectoriesWhereSupported
         ASSERT_TRUE(store.replace("bucket/world", "first", options));
         FailingFiles operations;
         operations.fail_cleanup = true;
-        const auto result = rots::storage_fs::detail::commit_files(root, { { "bucket/world", "second" } }, operations);
+        const auto result = rots::storage_fs::detail::commit_files(root,
+            { { "bucket/world", "second" } }, operations);
         ASSERT_FALSE(result);
         EXPECT_EQ(*result.error(), StoreError::CommittedCleanupFailed);
         for (const auto* name : { "bucket", "bucket/.rots-txn-world" }) {
+            SCOPED_TRACE(name);
             const auto mode = disk::status(root / name, error).permissions();
             ASSERT_FALSE(error);
             EXPECT_EQ(mode & Mode::set_gid, Mode::set_gid);
@@ -708,7 +747,7 @@ TEST_F(StorageFs, RestoresErasedFileAndRemovesOnlyNewParentsWhenLaterPublication
         { "existing/archives/bucket/saved", "source", archive },
         { "original", std::nullopt }, { "third", "blocked" }
     };
-    FailingFiles operations;
+    const FailingFiles operations;
     const auto result = commit_files(root, changes, operations, this);
     ASSERT_FALSE(result);
     EXPECT_EQ(*result.error(), StoreError::IoFailure);
@@ -718,7 +757,8 @@ TEST_F(StorageFs, RestoresErasedFileAndRemovesOnlyNewParentsWhenLaterPublication
     EXPECT_FALSE(present("existing/archives"));
     EXPECT_EQ(bytes("existing/other"), "unrelated");
     EXPECT_NE(diagnostic.find("publish item=3"), std::string::npos);
-    EXPECT_NE(diagnostic.find("code=" + std::to_string(std::make_error_code(std::errc::io_error).value())), std::string::npos);
+    const auto code = std::to_string(std::make_error_code(std::errc::io_error).value());
+    EXPECT_NE(diagnostic.find("code=" + code), std::string::npos);
     EXPECT_EQ(diagnostic.find("original"), std::string::npos);
 }
 
@@ -728,7 +768,9 @@ TEST_F(StorageFs, RemovesAnAlreadyPublishedArchiveWhenEraseFailsAndAllowsRetry)
     std::ofstream(root / "player") << "source";
     WriteOptions archive;
     archive.create_only = true;
-    const std::vector<Replacement> changes { { "archive", "source", archive }, { "player", std::nullopt } };
+    const std::vector<Replacement> changes {
+        { "archive", "source", archive }, { "player", std::nullopt }
+    };
     FailingFiles operations;
     operations.fail_erase = true;
     const auto result = commit_files(root, changes, operations, this);
@@ -782,7 +824,8 @@ TEST_F(StorageFs, ReportsTheWriteThatLeftAnEmptyParentAfterRollback)
     EXPECT_TRUE(disk::is_empty(root / "second", error));
     ASSERT_FALSE(error);
     const auto code = std::to_string(std::make_error_code(std::errc::io_error).value());
-    EXPECT_NE(diagnostic.find("remove_parent item=1 cause=cleanup_failed code=" + code), std::string::npos);
+    EXPECT_NE(diagnostic.find("remove_parent item=1 cause=cleanup_failed code=" + code),
+        std::string::npos);
 }
 
 TEST_F(StorageFs, RemovesCreatedParentsAfterAReservationConflict)
@@ -804,7 +847,7 @@ TEST_F(StorageFs, RemovesCreatedParentsAfterAReservationConflict)
     EXPECT_TRUE(present(".rots-txn-blocked"));
 }
 
-TEST_F(StorageFs, ThirdPublicationFailureRestoresOriginalsRemovesCreatesAndAllowsRetry)
+TEST_F(StorageFs, ThirdPublicationFailureRestoresOriginalsRemovesCreatedFilesAndAllowsRetry)
 {
     AtomicFileStore store(root, *this);
     ASSERT_TRUE(store.replace("first", "one"));
@@ -831,7 +874,8 @@ TEST_F(StorageFs, IncompleteRollbackPreservesARecoverableBackup)
     std::ofstream(root / "first") << "original";
     FailingFiles operations;
     operations.fail_restore = true;
-    const auto result = rots::storage_fs::detail::commit_files(root, { { "first", "new" }, { "third", "fail" } }, operations);
+    const auto result = rots::storage_fs::detail::commit_files(root,
+        { { "first", "new" }, { "third", "fail" } }, operations);
     ASSERT_FALSE(result);
     EXPECT_EQ(*result.error(), StoreError::RecoveryRequired);
     EXPECT_EQ(bytes("first"), "new");
@@ -893,12 +937,13 @@ TEST_F(StorageFs, ReportsUnpublishedCleanupFailureSeparately)
     EXPECT_FALSE(present("second"));
 }
 
-TEST_F(StorageFs, ReportsCleanupSeparatelyAfterSuccessfulPublication)
+TEST_F(StorageFs, ReportsCleanupFailureSeparatelyAfterSuccessfulPublication)
 {
     std::ofstream(root / "first") << "original";
     FailingFiles operations;
     operations.fail_cleanup = true;
-    const auto result = rots::storage_fs::detail::commit_files(root, { { "first", "new" } }, operations);
+    const auto result = rots::storage_fs::detail::commit_files(root,
+        { { "first", "new" } }, operations);
     ASSERT_FALSE(result);
     EXPECT_TRUE(published(result));
     EXPECT_EQ(*result.error(), StoreError::CommittedCleanupFailed);
