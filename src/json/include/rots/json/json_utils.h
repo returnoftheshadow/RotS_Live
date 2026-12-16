@@ -53,6 +53,10 @@ public:
     // Parses a base-10 signed integer fitting in int64_t into *out_value (fails if out_value is
     // null; leaves cursor and *out_value unchanged on failure).
     bool parse_int64(std::int64_t* out_value, std::string* out_error_message);
+    // Parse an unsigned decimal token. Overflow or a sign leaves the cursor and output unchanged.
+    bool parse_uint64(std::uint64_t* out_value, std::string* out_error_message);
+    // Borrow the unconsumed bytes for token dispatch and source span measurement.
+    [[nodiscard]] std::string_view remaining() const { return m_input.substr(m_position); }
     // Clears *values and parses a JSON array of strings into it (fails if values is null).
     bool parse_string_array(std::vector<std::string>* values, std::string* error_message);
     // Skips whitespace and discards one supported JSON value; fails on null, unknown tokens, or

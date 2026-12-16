@@ -54,11 +54,15 @@ public:
     [[nodiscard]] storage_ports::StoreResult<std::string> read(const std::filesystem::path& key) const;
     // Atomically replace one file or create it. See published() for cleanup errors.
     [[nodiscard]] storage_ports::StoreStatus replace(const std::filesystem::path& key, std::string bytes, WriteOptions options = { });
-    // Stage owned bytes for a guard from this instance. Invalid or duplicate keys abort the batch.
+    // Stage owned bytes for a guard from this instance. Invalid keys, ASCII case
+    // aliases and ancestor or descendant conflicts abort the whole batch.
     [[nodiscard]] storage_ports::StoreStatus stage(storage_ports::TransactionGuard& batch,
         const std::filesystem::path& key, std::string bytes, WriteOptions options = { });
     // Remove an existing file at publication. Use a create-only write in the same batch to archive it.
     [[nodiscard]] storage_ports::StoreStatus stage_erase(storage_ports::TransactionGuard& batch, const std::filesystem::path& key);
+    // Reserve a key already observed absent under exclusive access. Reject any other
+    // stage of that target in this batch, without creating or deleting a file.
+    [[nodiscard]] storage_ports::StoreStatus reserve_absent(storage_ports::TransactionGuard& batch, const std::filesystem::path& key);
     // List sorted immediate children, excluding reservations. An empty path selects the root.
     [[nodiscard]] storage_ports::StoreResult<std::vector<DirectoryEntry>> list(const std::filesystem::path& directory = { }) const;
     // Inspect sibling reservations without following links or changing files. Call under exclusive access.

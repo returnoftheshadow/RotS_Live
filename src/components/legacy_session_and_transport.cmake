@@ -99,6 +99,7 @@ rots_component(
         tests/account_management_storage_header_compile.cpp
         tests/account_management_types_header_compile.cpp
         tests/character_json_tests.cpp
+        tests/player_persistence_parity_tests.cpp
         tests/color_tests.cpp
         tests/current_time_phase_tests.cpp
         tests/exploit_record_tests.cpp
