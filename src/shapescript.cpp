@@ -93,9 +93,6 @@ void free_script_list(script_data* root)
     }
 }
 
-// Copies script `number` from in-memory script_table into SHAPE_SCRIPT(ch) (after checking that
-// its zone file exists), or creates an empty placeholder command if the script is new.
-// Returns the script vnum or -1 on error.
 void new_script(struct char_data* ch, int number)
 {
     SHAPE_SCRIPT(ch)->name = 0;
@@ -116,6 +113,9 @@ void new_script(struct char_data* ch, int number)
     SHAPE_SCRIPT(ch)->script = newscript;
 }
 
+// Copies script `number` from in-memory script_table into SHAPE_SCRIPT(ch) (after checking that
+// its zone file exists), or creates an empty placeholder command if the script is new.
+// Returns the script vnum or -1 on error.
 int load_script(struct char_data* ch, const char* arg)
 {
     int number, index, i, tmp;
@@ -489,8 +489,9 @@ int replace_script(struct char_data* ch, char* arg)
 }
 
 // Replaces the live script_table entry with ch's shaped copy, clears paused DO_WAIT cursors on
-// mobs running the old rows, and checks vnum references via check_script_vnums().
-void implement_script(struct char_data* ch)
+// mobs running the old rows, and checks vnum references via check_script_vnums(). False when the
+// game does not run the script yet (the builder is told).
+bool implement_script(struct char_data* ch)
 {
     script_data* tmpscript;
     script_data* newscript;
@@ -503,7 +504,7 @@ void implement_script(struct char_data* ch)
 
     if (SHAPE_SCRIPT(ch)->index_pos == -1) {
         send_to_char("Cannot implement yet - maybe reboot will help... (imp script)\n\r", ch);
-        return;
+        return false;
     }
 
     if (SHAPE_SCRIPT(ch)->name) {
@@ -555,6 +556,7 @@ void implement_script(struct char_data* ch)
 
     /* Tell the builder about any vnum in the script that names nothing. */
     check_script_vnums(SHAPE_SCRIPT(ch)->index_pos, ch);
+    return true;
 }
 
 /* Writes one command's listing line into the global buf. */

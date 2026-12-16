@@ -141,8 +141,9 @@ void write_room(FILE* f, const struct room_data* m, int num)
     strcpy(real->x, curr->x);
 
 // Applies ch's shaped room changes live to world[rnum], replacing descriptions, flags, affects,
-// and exits (resolving exit destination vnums to real room numbers).
-void implement_room(const struct char_data* ch)
+// and exits (resolving exit destination vnums to real room numbers). False when it refuses (the
+// builder is told why) and the game keeps the old room.
+bool implement_room(const struct char_data* ch)
 {
     struct room_data *real, *curr;
     int rnum, i, tmp;
@@ -151,21 +152,21 @@ void implement_room(const struct char_data* ch)
 
     if (!SHAPE_ROOM(ch)->room) {
         send_to_char("You have nothing to implement\n\r", ch);
-        return;
+        return false;
     }
     if (!IS_SET(SHAPE_ROOM(ch)->flags, SHAPE_ROOM_LOADED)) {
         send_to_char("You have nothing to implement\n\r", ch);
-        return;
+        return false;
     }
     if (SHAPE_ROOM(ch)->permission == 0) {
         send_to_char("You may not do that in this zone.\n\r", ch);
-        return;
+        return false;
     }
 
     rnum = real_room(SHAPE_ROOM(ch)->room->number);
     if (rnum < 0) {
         send_to_char("This room does not exist (yet). Maybe reboot will help.\n\r", ch);
-        return;
+        return false;
     }
     real = &(world[rnum]);
     curr = SHAPE_ROOM(ch)->room;
@@ -253,6 +254,7 @@ void implement_room(const struct char_data* ch)
         }
     }
     send_to_char("Room implemented.\n\r", ch);
+    return true;
 }
 #undef SUBST
 /****************************************************************/

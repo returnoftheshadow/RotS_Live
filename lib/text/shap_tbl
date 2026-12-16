@@ -102,10 +102,12 @@ record back to the blank one the editor starts with (a gizmo, a golem, an
 empty room or script). You need rights on the zone being written only.
 Short forms work: 'shape c o 1350 1360', 'shape re mob 2210' ('r' is
 still room). Zones and programs cannot be copied or reset.
-Objects: a copy to a new number starts at version 0. A copy over an
-existing object, or a reset, bumps its version, so every copy players own
-becomes the new record at its owner's next login - on live too, once the
-files are copied there. A new number appears in game after the next reboot.
+Objects: copy and reset set the version from live's copy of the object,
+so players' copies refresh at their next login once the files go to live:
+not on live, version 0; already past live's version, it stays; otherwise
+one past live's. The prompt shows which. If live's files can't be read,
+the version is bumped as /22 'b' does. A new number appears in game after
+the next reboot.
 
 See also: SHAPE OBJECT, SHAPE MOB, SHAPE ZONE
 #

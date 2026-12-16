@@ -41,12 +41,12 @@ int shape_help_asked(const char* arg);
 void shape_prompt_help(struct char_data* ch, const char* chapter, const char* keyword, int position);
 void shape_prompt_hint(const struct char_data* ch);
 
-// Allocates and initializes a default "gizmo" object prototype in SHAPE_OBJECT(ch)->object.
 int bumped_object_version(int current)
 {
     return (current < 0 ? -current : current) + 1;
 }
 
+// Allocates and initializes a default "gizmo" object prototype in SHAPE_OBJECT(ch)->object.
 void new_obj(const struct char_data* ch)
 {
     int i;
@@ -204,29 +204,30 @@ void write_object(FILE* f, const struct obj_data* obj, int num)
 static void send_has_skins(const struct char_data* ch, int vnum, int rnum, const char* what);
 
 // Applies ch's shaped object to obj_proto[rnum] (and, for a skin base, to its skins' prototypes).
-// Copies already in the game keep their old text and stats.
-void implement_object(const struct char_data* ch)
+// Copies already in the game keep their old text and stats. False when it refuses (the builder is
+// told why) and the game keeps the old prototype.
+bool implement_object(const struct char_data* ch)
 {
     struct obj_data *real, *curr;
     int rnum, i;
     // int tmp;
     if (!SHAPE_OBJECT(ch)->object) {
         send_to_char("You have nothing to implement\n\r", ch);
-        return;
+        return false;
     }
     if (!IS_SET(SHAPE_OBJECT(ch)->flags, SHAPE_OBJECT_LOADED)) {
         send_to_char("You have nothing to implement\n\r", ch);
-        return;
+        return false;
     }
     if (SHAPE_OBJECT(ch)->permission == 0) {
         send_to_char("You're not authorized to do this.\n\r", ch);
-        return;
+        return false;
     }
     rnum = real_object(SHAPE_OBJECT(ch)->basenum);
     if (rnum < 0) {
         send_to_char("This object does not exist (yet). Maybe reboot will help.\n\r",
             ch);
-        return;
+        return false;
     }
     real = &(obj_proto[rnum]);
     curr = SHAPE_OBJECT(ch)->object;
@@ -235,7 +236,7 @@ void implement_object(const struct char_data* ch)
     if ((type == ITEM_KEY || type == ITEM_NOTE) && !skin_rnums_of(rnum).empty()) {
         send_has_skins(ch, SHAPE_OBJECT(ch)->basenum, rnum, type == ITEM_KEY ? "a key" : "a note");
         send_to_char("Not implemented.\n\r", ch);
-        return;
+        return false;
     }
     /* Copies already in the game keep showing the text they were made with. Removed or renamed
      * extra descriptions go away for copies loaded from now on; the working copy keeps them in
@@ -283,6 +284,7 @@ void implement_object(const struct char_data* ch)
     if (!obj_is_skin(*real))
         refresh_skins_of_base(rnum);
     send_to_char("Object implemented\n\r", ch);
+    return true;
 }
 
 #undef SUBST

@@ -2607,29 +2607,30 @@ int append_proto(struct char_data* ch, char* arg)
 */
 
 /* report_vendor false: the caller already reported the vendor's problems
- * (the /save half of /done), so the registry is rebuilt silently. */
-void implement_proto(const struct char_data* ch, bool report_vendor = true, bool report_walker = true)
+ * (the /save half of /done), so the registry is rebuilt silently.
+ * False when it refuses (the builder is told why) and the game keeps the old prototype. */
+bool implement_proto(const struct char_data* ch, bool report_vendor = true, bool report_walker = true)
 {
     int number;
     struct char_data* proto;
     char *t1, *t2, *t3, *t4;
     if (!IS_SET(SHAPE_PROTO(ch)->flags, SHAPE_PROTO_LOADED)) {
         send_to_char("You have no mob to implement.\n\r", ch);
-        return;
+        return false;
     }
     if (SHAPE_PROTO(ch)->proto->nr == -1) {
         send_to_char("You can't implement fresh created mob. Wait for reboot.\n\r",
             ch);
-        return;
+        return false;
     }
     number = SHAPE_PROTO(ch)->proto->nr;
     if (number == -1) {
         send_to_char("Weird mobile number... Aborted.\n\r", ch);
-        return;
+        return false;
     }
     if (SHAPE_PROTO(ch)->permission == 0) {
         send_to_char("You're not authorized to do this.\n\r", ch);
-        return;
+        return false;
     }
 
     proto = mob_proto + number;
@@ -2694,6 +2695,7 @@ void implement_proto(const struct char_data* ch, bool report_vendor = true, bool
         const bool blocked = report_blocked_program(ch, SHAPE_PROTO(ch)->proto, number, mob_index[number].virt);
         walker_config_check(mob_proto + number, mob_index[number].virt, has_options_program(mob_proto + number, number) || blocked, ch);
     }
+    return true;
 }
 // Entry point for the `shape` OLC command (mobile, object, room, zone, program, script, and
 // master_* admin subcommands).

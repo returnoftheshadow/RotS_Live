@@ -6,6 +6,7 @@
 #include "comm.h"
 #include "db.h"
 #include "interpre.h"
+#include "object_skins.h"
 #include "protos.h"
 #include "script.h"
 #include "structs.h"
@@ -15,6 +16,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <sys/stat.h>
 
 extern int mobile_master_idnum;
 extern int object_master_idnum;
@@ -22,8 +24,29 @@ extern int object_master2_idnum;
 
 int find_obj(FILE* f, int n);
 int find_mob(FILE* f, int n);
+int get_text(FILE* f, char** line);
 
 namespace {
+
+/* The builder hears nothing while it lives: the loaders' running notes ("loading object
+ * #1350") are not for a copy, whose own checks have already run, and get_permission's
+ * "Limited permission only" is not either, as copy and reset have no limited mode. */
+class shape_copy_quiet {
+public:
+    explicit shape_copy_quiet(char_data* ch)
+        : m_ch(ch)
+        , m_desc(ch->desc)
+    {
+        ch->desc = nullptr;
+    }
+    ~shape_copy_quiet() { m_ch->desc = m_desc; }
+    shape_copy_quiet(const shape_copy_quiet&) = delete;
+    shape_copy_quiet& operator=(const shape_copy_quiet&) = delete;
+
+private:
+    char_data* m_ch;
+    descriptor_data* m_desc;
+};
 
 /* Writes the world file path of kind act for vnum's zone; false for any other kind. */
 bool shape_record_path(int act, int vnum, char* path, size_t size)
@@ -144,7 +167,12 @@ bool shape_copy_allowed(char_data* ch, int act, int source, int target)
         send_to_char(line, ch);
         return false;
     }
-    if (!shape_target_permission(ch, act, target)) {
+    bool permitted;
+    {
+        shape_copy_quiet quiet(ch);
+        permitted = shape_target_permission(ch, act, target);
+    }
+    if (!permitted) {
         send_to_char("You're not authorized to do this.\n\r", ch);
         return false;
     }
@@ -206,10 +234,10 @@ int replace_object(struct char_data* ch, char* arg);
 int replace_proto(struct char_data* ch, char* arg);
 int replace_room(const struct char_data* ch, const char* arg);
 int replace_script(struct char_data* ch, char* arg);
-void implement_object(const struct char_data* ch);
-void implement_proto(const struct char_data* ch, bool report_vendor, bool report_walker);
-void implement_room(const struct char_data* ch);
-void implement_script(struct char_data* ch);
+bool implement_object(const struct char_data* ch);
+bool implement_proto(const struct char_data* ch, bool report_vendor, bool report_walker);
+bool implement_room(const struct char_data* ch);
+bool implement_script(struct char_data* ch);
 void free_object(struct char_data* ch);
 void free_proto(struct char_data* ch);
 void free_room(struct char_data* ch);
@@ -328,25 +356,6 @@ void shape_copy_free(char_data* ch)
     }
 }
 
-/* The builder hears nothing while it lives: the loaders' running notes ("loading object
- * #1350") are not for a copy, whose own checks have already run. */
-class shape_copy_quiet {
-public:
-    explicit shape_copy_quiet(char_data* ch)
-        : m_ch(ch)
-        , m_desc(ch->desc)
-    {
-        ch->desc = nullptr;
-    }
-    ~shape_copy_quiet() { m_ch->desc = m_desc; }
-    shape_copy_quiet(const shape_copy_quiet&) = delete;
-    shape_copy_quiet& operator=(const shape_copy_quiet&) = delete;
-
-private:
-    char_data* m_ch;
-    descriptor_data* m_desc;
-};
-
 /* Loads record vnum into ch's open session with its editor's loader; < 0 on failure. */
 int shape_copy_load(char_data* ch, int act, int vnum)
 {
@@ -453,6 +462,105 @@ bool shape_copy_in_game(char_data* ch, int act, int vnum)
     return SHAPE_SCRIPT(ch)->index_pos != -1;
 }
 
+/* The setting naming live's lib directory, one line, as the builder port sees it
+ * (on the server: /rots/live-default3791/lib).  No file: live's versions are unknown. */
+constexpr char LIVE_LIB_SETTING[] = "misc/live_lib";
+
+enum class live_lookup { unreadable,
+    absent,
+    found };
+
+/* Reads object vnum's version from live's world file. */
+live_lookup live_object_version(int vnum, int* version)
+{
+    char dir[512] = "";
+    FILE* setting = fopen(LIVE_LIB_SETTING, "r");
+    if (!setting)
+        return live_lookup::unreadable;
+    const bool named = fgets(dir, sizeof(dir), setting) != nullptr;
+    fclose(setting);
+    size_t length = named ? strlen(dir) : 0;
+    while (length > 0 && isspace(static_cast<unsigned char>(dir[length - 1])))
+        dir[--length] = '\0';
+    if (length == 0)
+        return live_lookup::unreadable;
+    const std::string objects = std::string(dir) + "/world/obj";
+    struct stat info;
+    if (stat(objects.c_str(), &info) != 0 || !S_ISDIR(info.st_mode))
+        return live_lookup::unreadable;
+    char path[sizeof(dir) + 80];
+    snprintf(path, sizeof(path), "%s/%s", dir, SHAPE_OBJ_DIR);
+    char file_name[sizeof(path)];
+    char zone[16];
+    snprintf(zone, sizeof(zone), "%d", vnum / 100);
+    snprintf(file_name, sizeof(file_name), path, zone);
+    FILE* file = fopen(file_name, "r");
+    if (!file)
+        return live_lookup::absent; /* a zone live does not have yet */
+    if (find_obj(file, vnum) != vnum) {
+        fclose(file);
+        return live_lookup::absent;
+    }
+    /* The record as load_object reads it: four texts, eleven numbers, then the level line,
+     * whose fifth number is the version (none on an older line, as boot reads it too). */
+    bool read = true;
+    for (int text = 0; text < 4; text++) {
+        char* line = nullptr;
+        get_text(file, &line);
+        RELEASE(line);
+    }
+    for (int number = 0; number < 11 && read; number++) {
+        int ignored;
+        read = fscanf(file, "%d ", &ignored) == 1;
+    }
+    int level_nums[7];
+    if (read)
+        read_object_level_line(file, level_nums);
+    fclose(file);
+    if (!read)
+        return live_lookup::unreadable;
+    *version = level_nums[4];
+    return live_lookup::found;
+}
+
+std::string shape_version_words(int version)
+{
+    return std::to_string(version < 0 ? -version : version) + (version < 0 ? " (off)" : "");
+}
+
+/* The version a copy or reset writes to object vnum, and the prompt line saying why.
+ * `existed`/`current`: the target's record on this port, if any.  A bump is needed only
+ * when this port's number is not already past live's: players hold live's numbers. */
+int shape_copy_version(int vnum, bool existed, int current, std::string* note)
+{
+    char line[MAX_STRING_LENGTH];
+    int live = 0;
+    const live_lookup lookup = live_object_version(vnum, &live);
+    int version;
+    if (lookup == live_lookup::unreadable) {
+        version = existed ? bumped_object_version(current) : 0;
+        snprintf(line, sizeof(line), "Live's files could not be read; version becomes %d.\n\r", version);
+    } else if (lookup == live_lookup::absent) {
+        version = 0;
+        snprintf(line, sizeof(line), "Not on live yet; version 0.\n\r");
+    } else {
+        const int here = existed ? (current < 0 ? -current : current) : 0;
+        const int there = live < 0 ? -live : live;
+        if (here > there) {
+            version = here;
+            snprintf(line, sizeof(line), "Live has version %s, this has %s; it %s %d.\n\r",
+                shape_version_words(live).c_str(), shape_version_words(current).c_str(),
+                current > 0 ? "stays" : "becomes", version);
+        } else {
+            version = bumped_object_version(live);
+            snprintf(line, sizeof(line), "Live has version %s; this becomes %d.\n\r",
+                shape_version_words(live).c_str(), version);
+        }
+    }
+    *note = line;
+    return version;
+}
+
 const char* shape_copy_long_word(int act)
 {
     if (act == SHAPE_OBJECTS)
@@ -460,9 +568,12 @@ const char* shape_copy_long_word(int act)
     return shape_copy_kind_word(act);
 }
 
-/* What happens to things already in the game, for kinds players keep no saved copies of. */
-const char* shape_copy_short_warning(int act)
+/* What happens to things already in the game, for kinds players keep no saved copies of;
+ * a record only in the file reaches the game at the next reboot. */
+const char* shape_copy_short_warning(char_data* ch, int act, int vnum)
 {
+    if (!shape_copy_in_game(ch, act, vnum))
+        return "It appears in game after the next reboot.\n\r";
     if (act == SHAPE_PROTOS)
         return "Mobs already in the world keep the old version until they load again.\n\r";
     if (act == SHAPE_ROOMS)
@@ -479,7 +590,7 @@ std::string shape_copy_join(const std::string& first, const std::string& second)
 }
 
 void shape_copy_prompt(char_data* ch, int act, int from, const std::string& from_name, int to,
-    const std::string& to_name, bool existed)
+    const std::string& to_name, bool existed, const std::string& version_note)
 {
     const char* word = shape_copy_long_word(act);
     char first[MAX_STRING_LENGTH], second[MAX_STRING_LENGTH];
@@ -493,12 +604,13 @@ void shape_copy_prompt(char_data* ch, int act, int from, const std::string& from
                     "here or on live once these files are copied there - becomes the copied\n\r"
                     "record at its owner's next login. This cannot be undone in game.\n\r";
         else
-            text += shape_copy_short_warning(act);
+            text += shape_copy_short_warning(ch, act, to);
     } else {
         snprintf(second, sizeof(second), "to new %s %d?", word, to);
         text = shape_copy_join(first, second);
         text += "It appears in game after the next reboot.\n\r";
     }
+    text += version_note;
     text += "Type 'yes' to confirm:\n\r";
     send_to_char(text.c_str(), ch);
 }
@@ -512,7 +624,7 @@ const char* shape_copy_blank_word(int act)
     return shape_copy_kind_word(act);
 }
 
-void shape_reset_prompt(char_data* ch, int act, int vnum, const std::string& name)
+void shape_reset_prompt(char_data* ch, int act, int vnum, const std::string& name, const std::string& version_note)
 {
     char first[MAX_STRING_LENGTH], second[MAX_STRING_LENGTH];
     snprintf(first, sizeof(first), "Reset %s %d (%s)", shape_copy_long_word(act), vnum, name.c_str());
@@ -523,7 +635,8 @@ void shape_reset_prompt(char_data* ch, int act, int vnum, const std::string& nam
                 "here or on live once these files are copied there - becomes this blank\n\r"
                 "record at its owner's next login. This cannot be undone in game.\n\r";
     else
-        text += shape_copy_short_warning(act);
+        text += shape_copy_short_warning(ch, act, vnum);
+    text += version_note;
     text += "Type 'yes' to confirm:\n\r";
     send_to_char(text.c_str(), ch);
 }
@@ -617,11 +730,12 @@ void shape_copy_start(char_data* ch, int act, int from, int to)
     }
     const std::string from_name = shape_copy_name(ch, act);
     shape_copy_retarget(ch, act, to);
+    std::string version_note;
     if (act == SHAPE_OBJECTS)
-        SHAPE_OBJECT(ch)->object->obj_flags.version = existed ? bumped_object_version(to_version) : 0;
+        SHAPE_OBJECT(ch)->object->obj_flags.version = shape_copy_version(to, existed, to_version, &version_note);
     shape_copy_state_of(ch) = shape_copy_state { from, to, existed };
     *shape_copy_procedure(ch) = SHAPE_COPY_CONFIRM;
-    shape_copy_prompt(ch, act, from, from_name, to, to_name, existed);
+    shape_copy_prompt(ch, act, from, from_name, to, to_name, existed, version_note);
     shape_copy_wait(ch);
 }
 
@@ -661,20 +775,22 @@ void shape_copy_answer(char_data* ch, char* argument)
         shape_copy_finish(ch);
         return;
     }
-    const bool in_game = shape_copy_in_game(ch, act, target);
+    /* The game takes the record now if it has the number and the editor's implement
+     * accepts it; otherwise the file waits for the next reboot. */
+    bool in_game = shape_copy_in_game(ch, act, target);
     if (in_game) {
         switch (act) {
         case SHAPE_OBJECTS:
-            implement_object(ch);
+            in_game = implement_object(ch);
             break;
         case SHAPE_PROTOS:
-            implement_proto(ch, true, true);
+            in_game = implement_proto(ch, true, true);
             break;
         case SHAPE_ROOMS:
-            implement_room(ch);
+            in_game = implement_room(ch);
             break;
         default:
-            implement_script(ch);
+            in_game = implement_script(ch);
         }
     }
     char line[MAX_STRING_LENGTH];
@@ -705,10 +821,11 @@ void shape_reset_start(char_data* ch, int act, int vnum)
     shape_copy_open(ch, act);
     shape_reset_blank(ch, act, vnum);
     shape_copy_retarget(ch, act, vnum);
+    std::string version_note;
     if (act == SHAPE_OBJECTS)
-        SHAPE_OBJECT(ch)->object->obj_flags.version = bumped_object_version(version);
+        SHAPE_OBJECT(ch)->object->obj_flags.version = shape_copy_version(vnum, true, version, &version_note);
     shape_copy_state_of(ch) = shape_copy_state { -1, vnum, true };
     *shape_copy_procedure(ch) = SHAPE_RESET_CONFIRM;
-    shape_reset_prompt(ch, act, vnum, name);
+    shape_reset_prompt(ch, act, vnum, name, version_note);
     shape_copy_wait(ch);
 }
