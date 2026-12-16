@@ -119,6 +119,25 @@ TEST(PersistenceDto, RetainsMailNamesWithoutResolvableCharacters)
     EXPECT_EQ(saved.body, "first\r\nsecond");
 }
 
+// The server works out when a kill expires from both levels, and rebuilds the rankings from both
+// warpoint changes.
+TEST(PersistenceDto, KeepsTheLevelsAndWarpointsThatRankingsAreRebuiltFrom)
+{
+    PkillRecord kill;
+    kill.killer_level = 40;
+    kill.victim_level = 30;
+    kill.killer_points = 1250;
+    kill.victim_points = -1250;
+    const auto saved = kill;
+    kill = { };
+    EXPECT_EQ(saved.killer_level, 40);
+    EXPECT_EQ(saved.victim_level, 30);
+    EXPECT_EQ(saved.killer_points, 1250);
+    EXPECT_EQ(saved.victim_points, -1250);
+    EXPECT_EQ(kill.killer_points, 0);
+    EXPECT_EQ(kill.victim_points, 0);
+}
+
 TEST(PersistenceDto, PreservesWideOperationalReferencesAndTimestamps)
 {
     MailMessage letter;
