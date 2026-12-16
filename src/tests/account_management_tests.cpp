@@ -678,6 +678,221 @@ TEST_F(AccountManagement, UsesConfiguredSendmailCommandForVerificationEmailDeliv
         << "Expected the verification email body to include the generated code.";
 }
 
+namespace {
+
+// The mail tests below name a mail script in ROTS_SENDMAIL_COMMAND and make it executable.
+// Standard C++ cannot set an environment variable, and nothing else selects the mail command.
+struct MailedCodeTest {
+    // The storage root; also holds the mail script and the mail it captured.
+    TemporaryDirectory directory;
+    // Where the script writes the last message it was given.
+    std::string capture_path = directory.path() + "/captured-mail.txt";
+    // The script that stands in for the mail program.
+    std::string script_path = directory.path() + "/mail.sh";
+    // Makes the server use the script.
+    ScopedEnvironmentVariable mail_command { "ROTS_SENDMAIL_COMMAND", script_path };
+
+    // Creates the account, with the script set to end with exit_status.
+    explicit MailedCodeTest(int exit_status)
+    {
+        write_text_file(script_path,
+            "#!/bin/sh\ncat > \"" + capture_path + "\"\nexit " + std::to_string(exit_status) + "\n");
+        make_file_executable(script_path);
+        std::string error_message;
+        EXPECT_TRUE(account::create_account(directory.path(), "alpha-admin", "player@example.com",
+            "ValidPass1", 1700001000, nullptr, &error_message))
+            << error_message;
+    }
+
+    account::AccountData stored() const
+    {
+        account::AccountData record;
+        std::string error_message;
+        EXPECT_TRUE(account::read_account_file(
+            directory.path(), "alpha-admin", &record, &error_message))
+            << error_message;
+        return record;
+    }
+
+    // Returns the six characters after label in the last message.
+    std::string mailed_code(const std::string& label) const
+    {
+        const std::string mail = read_file_contents(capture_path);
+        const size_t label_position = mail.find(label);
+        if (label_position == std::string::npos) {
+            ADD_FAILURE() << "No '" << label << "' in the mail: " << mail;
+            return "";
+        }
+        return mail.substr(label_position + label.size(), 6);
+    }
+};
+
+std::string expected_verification_mail(const std::string& code)
+{
+    return "To: player@example.com\n"
+           "From: RotS Account Verification <noreply@rotsmud.org>\n"
+           "Subject: RotS account verification code\n"
+           "\n"
+           "A verification code was requested for your RotS account.\n"
+           "\n"
+           "Email: player@example.com\n"
+           "Verification code: "
+        + code
+        + "\n"
+          "This code is valid for 15 minutes.\n"
+          "\n"
+          "If you did not request this code, you can ignore this email.\n";
+}
+
+std::string expected_reset_mail(const std::string& code)
+{
+    return "To: player@example.com\n"
+           "From: RotS Account Verification <noreply@rotsmud.org>\n"
+           "Subject: RotS account password reset code\n"
+           "\n"
+           "A password reset was requested for your RotS account.\n"
+           "\n"
+           "Email: player@example.com\n"
+           "Password reset code: "
+        + code
+        + "\n"
+          "This code is valid for 15 minutes.\n"
+          "\n"
+          "If you did not request this reset, you can ignore this email. Your password has\n"
+          "not been changed.\n";
+}
+
+void expect_fresh_verification_code(const account::AccountData& record, const std::string& code, long sent_at)
+{
+    EXPECT_TRUE(account::verify_password(code, record.verification_code_hash));
+    EXPECT_EQ(record.verification_code_sent_at, sent_at);
+    EXPECT_EQ(record.verification_code_expires_at, sent_at + 900);
+    EXPECT_EQ(record.verification_attempt_count, 0);
+    EXPECT_EQ(record.verification_last_attempt_at, 0);
+    EXPECT_EQ(record.updated_at, sent_at);
+    EXPECT_FALSE(record.email_verified);
+}
+
+void expect_fresh_reset_code(const account::AccountData& record, const std::string& code, long sent_at)
+{
+    EXPECT_TRUE(account::verify_password(code, record.password_reset_code_hash));
+    EXPECT_EQ(record.password_reset_code_sent_at, sent_at);
+    EXPECT_EQ(record.password_reset_code_expires_at, sent_at + 900);
+    EXPECT_EQ(record.password_reset_attempt_count, 0);
+    EXPECT_EQ(record.updated_at, sent_at);
+    EXPECT_TRUE(account::verify_password("ValidPass1", record.password_hash));
+}
+
+} // namespace
+
+TEST_F(AccountManagement, StartingEmailVerificationStoresTheMailedCodeAndReturnsTheRecord)
+{
+    const MailedCodeTest mail(0);
+    // Attempts left from an earlier code do not count against the new one.
+    account::AccountData record = mail.stored();
+    record.verification_attempt_count = 3;
+    record.verification_last_attempt_at = 1700001500;
+    ASSERT_TRUE(account::write_account_file(mail.directory.path(), record));
+
+    account::AccountData returned_record;
+    std::string error_message = "left over";
+    ASSERT_TRUE(account::start_email_verification(
+        mail.directory.path(), "alpha-admin", 1700002000, &returned_record, &error_message))
+        << error_message;
+    EXPECT_EQ(error_message, "");
+
+    const std::string code = mail.mailed_code("Verification code: ");
+    EXPECT_EQ(read_file_contents(mail.capture_path), expected_verification_mail(code));
+    expect_fresh_verification_code(mail.stored(), code, 1700002000);
+    EXPECT_EQ(account::serialize_account_to_json(returned_record),
+        account::serialize_account_to_json(mail.stored()));
+}
+
+TEST_F(AccountManagement, AVerificationCodeRequestedSixtySecondsLaterReplacesTheOldOne)
+{
+    const MailedCodeTest mail(0);
+    const std::string& root = mail.directory.path();
+    std::string error_message;
+    ASSERT_TRUE(account::start_email_verification(root, "alpha-admin", 1700002000, nullptr, &error_message))
+        << error_message;
+    const std::string first_code = mail.mailed_code("Verification code: ");
+
+    // Two random codes can be equal; ask again, a minute later each time, until they differ.
+    long sent_at = 1700002000;
+    std::string second_code = first_code;
+    for (int request = 0; request < 3 && second_code == first_code; ++request) {
+        sent_at += 60;
+        ASSERT_TRUE(account::start_email_verification(root, "alpha-admin", sent_at, nullptr, &error_message))
+            << error_message;
+        second_code = mail.mailed_code("Verification code: ");
+    }
+    ASSERT_NE(second_code, first_code);
+    expect_fresh_verification_code(mail.stored(), second_code, sent_at);
+
+    EXPECT_FALSE(account::complete_email_verification(
+        root, "alpha-admin", first_code, "email-code", sent_at, nullptr, &error_message));
+    EXPECT_EQ(error_message, "That verification code is invalid.");
+    EXPECT_TRUE(account::complete_email_verification(
+        root, "alpha-admin", second_code, "email-code", sent_at, nullptr, &error_message))
+        << error_message;
+    EXPECT_TRUE(mail.stored().email_verified);
+}
+
+TEST_F(AccountManagement, AFailedVerificationMailLeavesTheNewCodeStored)
+{
+    const MailedCodeTest mail(7);
+    account::AccountData returned_record;
+    returned_record.account_name = "untouched";
+    std::string error_message;
+    EXPECT_FALSE(account::start_email_verification(
+        mail.directory.path(), "alpha-admin", 1700002000, &returned_record, &error_message));
+    EXPECT_EQ(error_message, "sendmail reported a delivery failure with exit code 7.");
+    EXPECT_EQ(returned_record.account_name, "untouched");
+
+    expect_fresh_verification_code(mail.stored(), mail.mailed_code("Verification code: "), 1700002000);
+    // The undelivered code still holds the cooldown.
+    EXPECT_FALSE(account::start_email_verification(
+        mail.directory.path(), "alpha-admin", 1700002059, nullptr, &error_message));
+    EXPECT_EQ(error_message, "Please wait 1 seconds before requesting another verification code.");
+}
+
+TEST_F(AccountManagement, StartingAPasswordResetStoresTheMailedCode)
+{
+    const MailedCodeTest mail(0);
+    account::AccountData record = mail.stored();
+    record.password_reset_attempt_count = 3;
+    ASSERT_TRUE(account::write_account_file(mail.directory.path(), record));
+
+    long code_expires_at = 0;
+    std::string error_message = "left over";
+    ASSERT_TRUE(account::start_password_reset(
+        mail.directory.path(), " PLAYER@example.com", 1700002000, &code_expires_at, &error_message))
+        << error_message;
+    EXPECT_EQ(error_message, "");
+    EXPECT_EQ(code_expires_at, 1700002900);
+
+    const std::string code = mail.mailed_code("Password reset code: ");
+    EXPECT_EQ(read_file_contents(mail.capture_path), expected_reset_mail(code));
+    expect_fresh_reset_code(mail.stored(), code, 1700002000);
+}
+
+TEST_F(AccountManagement, AFailedPasswordResetMailLeavesTheNewCodeStored)
+{
+    const MailedCodeTest mail(7);
+    long code_expires_at = 0;
+    std::string error_message;
+    EXPECT_FALSE(account::start_password_reset(
+        mail.directory.path(), "player@example.com", 1700002000, &code_expires_at, &error_message));
+    EXPECT_EQ(error_message, "sendmail reported a delivery failure with exit code 7.");
+    EXPECT_EQ(code_expires_at, 1700002900);
+
+    const std::string code = mail.mailed_code("Password reset code: ");
+    expect_fresh_reset_code(mail.stored(), code, 1700002000);
+    EXPECT_TRUE(account::verify_password_reset_code(
+        mail.directory.path(), "player@example.com", code, 1700002000, &error_message))
+        << error_message;
+}
+
 TEST_F(AccountManagement, StartingEmailVerificationLeavesVerifiedAccountsVerified)
 {
     TemporaryDirectory temp_directory;

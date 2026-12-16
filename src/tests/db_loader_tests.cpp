@@ -2108,6 +2108,36 @@ TEST_F(DbLoader, RecordsOldEnchantsOnlyOnWeaponsThatWereCastOn)
     EXPECT_EQ(both.objects[0].enchants[0].align, ENCHANT_ALIGN_GOOD);
 }
 
+// The three weapons built +6 OB and magic look cast on in a save, so each is left alone by number.
+TEST_F(DbLoader, NeverRecordsAnOldEnchantOnAWeaponBuiltWithSixOb)
+{
+    for (const int built_vnum : { 5039, 5410, 5614 }) {
+        ScopedObjectPrototypeTable object_prototypes;
+        obj_index[1].virt = built_vnum;
+        obj_proto[1].obj_flags.type_flag = ITEM_WEAPON;
+
+        objects_json::ObjectSaveData data;
+        data.objects.push_back(cast_on_before_records(built_vnum, ITEM_ANTI_EVIL));
+
+        EXPECT_EQ(record_old_object_enchants(&data), 0) << built_vnum;
+        EXPECT_TRUE(data.objects[0].enchants.empty()) << built_vnum;
+    }
+}
+
+// When the prototype holds both alignment flags, neither can be the caster's.
+TEST_F(DbLoader, RecordsANeutralOldEnchantWhenThePrototypeHoldsBothAlignmentFlags)
+{
+    ScopedObjectPrototypeTable object_prototypes;
+    obj_proto[0].obj_flags.type_flag = ITEM_WEAPON;
+    obj_proto[0].obj_flags.extra_flags = ITEM_ANTI_GOOD | ITEM_ANTI_EVIL;
+
+    objects_json::ObjectSaveData data;
+    data.objects.push_back(cast_on_before_records(1001, ITEM_ANTI_GOOD | ITEM_ANTI_EVIL));
+
+    ASSERT_EQ(record_old_object_enchants(&data), 1);
+    EXPECT_EQ(data.objects[0].enchants[0].align, ENCHANT_ALIGN_NEUTRAL);
+}
+
 TEST_F(DbLoader, LoginRecordsOldEnchantsFromAFileOfTheOlderSchemaAndNeverFromACurrentOne)
 {
     ScopedObjectPrototypeTable object_prototypes;

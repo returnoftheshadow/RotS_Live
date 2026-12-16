@@ -88,6 +88,8 @@ rots_component(
     TEST_SOURCES
         tests/game_boot_options_tests.cpp
         tests/account_management_tests.cpp
+        tests/account_rules_tests.cpp
+        tests/creation_race_prompt_tests.cpp
         tests/account_cache_tests.cpp
         tests/account_index_tests.cpp
         tests/account_errors_tests.cpp

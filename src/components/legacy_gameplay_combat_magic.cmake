@@ -40,6 +40,7 @@ rots_component(
         tests/expose_elements_tests.cpp
         tests/kill_experience_tests.cpp
         tests/limits_tests.cpp
+        tests/new_character_start_tests.cpp
         tests/affect_join_tests.cpp
         tests/affect_tick_tests.cpp
         tests/raw_kill_kit_flag_tests.cpp
