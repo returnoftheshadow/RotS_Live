@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_PERSISTENCE_CODEC_IDENTITY_H
+#define ROTS_PERSISTENCE_CODEC_IDENTITY_H
 #include <string>
 #include <string_view>
 namespace rots::persistence_codec {
@@ -12,3 +13,5 @@ namespace rots::persistence_codec {
 // dotted domain.
 [[nodiscard]] bool valid_email(std::string_view email);
 } // namespace rots::persistence_codec
+
+#endif

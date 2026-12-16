@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_PERSISTENCE_DTO_OPERATIONAL_RECORDS_H
+#define ROTS_PERSISTENCE_DTO_OPERATIONAL_RECORDS_H
 
 #include "rots/domain_ids/domain_ids.h"
 #include <cstdint>
@@ -73,3 +74,5 @@ struct OperationalRecords {
 };
 
 } // namespace rots::persistence_dto
+
+#endif

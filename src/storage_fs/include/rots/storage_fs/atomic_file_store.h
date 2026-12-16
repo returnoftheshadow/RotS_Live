@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_STORAGE_FS_ATOMIC_FILE_STORE_H
+#define ROTS_STORAGE_FS_ATOMIC_FILE_STORE_H
 
 #include "rots/diagnostic_log/diagnostic_logger.h"
 #include "rots/storage_ports/transaction_coordinator.h"
@@ -10,17 +11,17 @@ namespace rots::storage_fs {
 
 // Mode bits for published files. The host must provision group ownership and ACLs.
 enum class FileAccess {
-    Private, // Owner read and write (0600).
-    Preserve, // Preserve existing access bits, private for a new file.
-    GroupReadWrite // Owner and group read and write (0660).
+    PRIVATE, // Owner read and write (0600).
+    PRESERVE, // Preserve existing access bits, private for a new file.
+    GROUP_READ_WRITE // Owner and group read and write (0660).
 };
 
 // How one write is published: permissions, parent creation and overwrite policy.
 struct WriteOptions {
-    FileAccess access = FileAccess::Private; // Applied before publication.
+    FileAccess access = FileAccess::PRIVATE; // Applied before publication.
     // Create missing owner-only parents at commit; otherwise a missing parent fails.
     bool create_parents = false;
-    bool create_only = false; // Fail with AlreadyExists if the target exists at commit.
+    bool create_only = false; // Fail with ALREADY_EXISTS if the target exists at commit.
 };
 
 // An immediate child of the requested directory.
@@ -44,7 +45,7 @@ struct Reservation {
 // Use a physical root with trusted parents and private inherited permissions (including
 // Windows ACLs). Keys use printable ASCII components without reserved device names,
 // wildcards, ~, trailing dots or spaces, or the .rots-txn- prefix. Any other key, and any
-// symbolic link in a key's path, fails with InvalidArgument. Replacing a regular file leaves
+// symbolic link in a key's path, fails with INVALID_ARGUMENT. Replacing a regular file leaves
 // other hard links intact.
 class AtomicFileStore final : public storage_ports::TransactionCoordinator {
 public:
@@ -53,12 +54,12 @@ public:
     AtomicFileStore(const AtomicFileStore&) = delete;
     AtomicFileStore& operator=(const AtomicFileStore&) = delete;
 
-    // Return all bytes, including embedded zeros, or NotFound for a missing file.
+    // Return all bytes, including embedded zeros, or NOT_FOUND for a missing file.
     [[nodiscard]] storage_ports::StoreResult<std::string> read(
         const std::filesystem::path& key) const;
     // Return the bytes staged for this exact key in this store's open batch, or the committed
-    // bytes when none are staged. A staged erase is NotFound. Another store's guard is
-    // InvalidArgument; a finished or aborted batch is TransactionClosed or Aborted.
+    // bytes when none are staged. A staged erase is NOT_FOUND. Another store's guard is
+    // INVALID_ARGUMENT; a finished or aborted batch is TRANSACTION_CLOSED or ABORTED.
     // read() never sees staged bytes.
     [[nodiscard]] storage_ports::StoreResult<std::string> read_for_update(
         const storage_ports::TransactionGuard& batch, const std::filesystem::path& key) const;
@@ -69,7 +70,7 @@ public:
     // aliases and ancestor or descendant conflicts abort the whole batch.
     [[nodiscard]] storage_ports::StoreStatus stage(storage_ports::TransactionGuard& batch,
         const std::filesystem::path& key, std::string bytes, WriteOptions options = { });
-    // Stage removal of an existing file. A missing file fails the commit with NotFound.
+    // Stage removal of an existing file. A missing file fails the commit with NOT_FOUND.
     // Use a create-only write in the same batch to archive it.
     [[nodiscard]] storage_ports::StoreStatus stage_erase(
         storage_ports::TransactionGuard& batch, const std::filesystem::path& key);
@@ -78,17 +79,17 @@ public:
     [[nodiscard]] storage_ports::StoreStatus reserve_absent(
         storage_ports::TransactionGuard& batch, const std::filesystem::path& key);
     // List sorted immediate children, excluding reservations. An empty path selects the root.
-    // A missing directory is NotFound. One entry with an invalid name or type fails the whole
+    // A missing directory is NOT_FOUND. One entry with an invalid name or type fails the whole
     // listing.
     [[nodiscard]] storage_ports::StoreResult<std::vector<DirectoryEntry>> list(
         const std::filesystem::path& directory = { }) const;
     // Return the reservations unfinished commits left in this directory, sorted by target.
-    // One holding anything but its own files fails the call with RecoveryRequired. Changes
+    // One holding anything but its own files fails the call with RECOVERY_REQUIRED. Changes
     // nothing. Call under exclusive access.
     [[nodiscard]] storage_ports::StoreResult<std::vector<Reservation>> inspect_recovery(
         const std::filesystem::path& directory = { }) const;
     // Remove this target's empty reservation after operator inspection. One that holds files
-    // is RecoveryRequired; a missing one is NotFound.
+    // is RECOVERY_REQUIRED; a missing one is NOT_FOUND.
     [[nodiscard]] storage_ports::StoreStatus release_empty_reservation(
         const std::filesystem::path& key);
     // Readers can observe intermediate states between atomic renames. Publication failures
@@ -103,3 +104,5 @@ private:
 };
 
 } // namespace rots::storage_fs
+
+#endif

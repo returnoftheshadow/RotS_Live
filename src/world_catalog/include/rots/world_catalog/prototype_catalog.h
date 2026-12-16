@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_WORLD_CATALOG_PROTOTYPE_CATALOG_H
+#define ROTS_WORLD_CATALOG_PROTOTYPE_CATALOG_H
 
 #include "rots/persistence_dto/world_document.h"
 
@@ -22,3 +23,5 @@ public:
 };
 
 } // namespace rots::world_catalog
+
+#endif

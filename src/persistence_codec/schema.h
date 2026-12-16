@@ -1,12 +1,13 @@
-#pragma once
+#ifndef ROTS_PERSISTENCE_CODEC_SCHEMA_H
+#define ROTS_PERSISTENCE_CODEC_SCHEMA_H
 #include "document.h"
 
 namespace rots::persistence_codec::detail {
 // Whose colors are mapped. Account reads accept unknown slots and modes; character reads reject
 // them.
 enum class ColorOwner {
-    Character, // One character's saved colors.
-    Account // The colors shared by an account's characters.
+    CHARACTER, // One character's saved colors.
+    ACCOUNT // The colors shared by an account's characters.
 };
 
 // Maps the optional "colors" object. Returns false on an unsupported slot, mode or channel value.
@@ -21,3 +22,5 @@ enum class ColorOwner {
 [[nodiscard]] bool schema(Fields fields, persistence_dto::BankVaultRecord& in_out_record);
 [[nodiscard]] bool schema(Fields fields, persistence_dto::ExploitHistory& in_out_record);
 } // namespace rots::persistence_codec::detail
+
+#endif

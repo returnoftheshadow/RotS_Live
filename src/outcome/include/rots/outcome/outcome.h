@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_OUTCOME_OUTCOME_H
+#define ROTS_OUTCOME_OUTCOME_H
 
 #include <cstddef>
 #include <utility>
@@ -8,9 +9,9 @@ namespace rots::outcome {
 
 // Why an operation failed, grouped by what the caller can do about it.
 enum class ErrorCategory {
-    Rejected, // A caller can correct the request.
-    Io, // An external operation failed.
-    Contract // A programming invariant was violated.
+    REJECTED, // A caller can correct the request.
+    IO, // An external operation failed.
+    CONTRACT // A programming invariant was violated.
 };
 
 // Holds either a successful value or the reason for failure. Reading the absent one gives null and
@@ -54,3 +55,5 @@ private:
 using Status = Outcome<std::monostate, ErrorCategory>;
 
 } // namespace rots::outcome
+
+#endif

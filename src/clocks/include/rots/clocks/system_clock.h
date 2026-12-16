@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_CLOCKS_SYSTEM_CLOCK_H
+#define ROTS_CLOCKS_SYSTEM_CLOCK_H
 
 #include "rots/clocks/clock.h"
 
@@ -12,3 +13,5 @@ public:
 };
 
 } // namespace rots::clocks
+
+#endif

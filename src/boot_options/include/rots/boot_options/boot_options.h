@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_BOOT_OPTIONS_BOOT_OPTIONS_H
+#define ROTS_BOOT_OPTIONS_BOOT_OPTIONS_H
 
 #include <array>
 #include <cstddef>
@@ -12,10 +13,10 @@ namespace rots::boot_options {
 
 // Stable schema order for values and serialized output.
 enum class OptionId : std::size_t {
-    BankSlots, // Item capacity per vault.
-    BankCoinLimitGold, // Gold capacity per vault.
-    DailyRebootHourUtc, // Reboot and bank fee boundary.
-    Count // Extent only, never a valid option.
+    BANK_SLOTS, // Item capacity per vault.
+    BANK_COIN_LIMIT_GOLD, // Gold capacity per vault.
+    DAILY_REBOOT_HOUR_UTC, // Reboot and bank fee boundary.
+    COUNT // Extent only, never a valid option.
 };
 
 // Metadata for one staff-editable option.
@@ -30,9 +31,9 @@ struct OptionSpec {
 // One value for every boot option.
 struct Values {
     // Indexed by valid OptionId.
-    std::array<int, static_cast<std::size_t>(OptionId::Count)> entries { };
+    std::array<int, static_cast<std::size_t>(OptionId::COUNT)> entries { };
 
-    // The value of option, which must not be Count.
+    // The value of option, which must not be COUNT.
     int operator[](OptionId option) const { return entries[static_cast<std::size_t>(option)]; }
     // The value of option for writing. The caller checks is_in_range() first.
     int& operator[](OptionId option) { return entries[static_cast<std::size_t>(option)]; }
@@ -63,3 +64,5 @@ struct ParseResult {
 [[nodiscard]] int daily_reboot_minutes_left(std::int64_t epoch_seconds_utc, int reboot_hour_utc);
 
 } // namespace rots::boot_options
+
+#endif

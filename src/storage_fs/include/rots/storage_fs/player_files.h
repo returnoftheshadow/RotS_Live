@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_STORAGE_FS_PLAYER_FILES_H
+#define ROTS_STORAGE_FS_PLAYER_FILES_H
 #include "rots/storage_fs/atomic_file_store.h"
 #include "rots/storage_ports/account_store.h"
 #include "rots/storage_ports/character_store.h"
@@ -26,14 +27,14 @@ public:
     [[nodiscard]] storage_ports::StoreResult<persistence_dto::AccountRecord> load_by_email(
         std::string_view normalized_email) const override;
     // Stage the account under its normalized email. An email already held by another account
-    // name is a Conflict. Any failure aborts the batch.
+    // name is a CONFLICT. Any failure aborts the batch.
     [[nodiscard]] storage_ports::StoreStatus save(storage_ports::TransactionGuard& batch,
         const persistence_dto::AccountRecord& account) override;
     // Return every account, or none before the first save. A damaged entry fails the whole
-    // read; a repeated account name is a Conflict.
+    // read; a repeated account name is a CONFLICT.
     [[nodiscard]] storage_ports::StoreResult<std::vector<persistence_dto::AccountRecord>>
     list_all() const override;
-    // Load a character. A record with another name or no ID is CorruptData.
+    // Load a character. A record with another name or no ID is CORRUPT_DATA.
     [[nodiscard]] storage_ports::StoreResult<persistence_dto::CharacterRecord> load_character(
         storage_ports::CharacterKey key) const override;
     [[nodiscard]] storage_ports::StoreResult<persistence_dto::InventoryBundleRecord>
@@ -73,3 +74,5 @@ private:
     AtomicFileStore& files; // Borrowed store that every read and staged write goes through.
 };
 } // namespace rots::storage_fs
+
+#endif

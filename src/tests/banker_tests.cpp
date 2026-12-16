@@ -634,9 +634,9 @@ protected:
             (void)ch;
             return m_save_ok;
         });
-        game_boot_options.set_running_for_tests(rots::boot_options::OptionId::BankSlots, 10);
-        game_boot_options.set_running_for_tests(rots::boot_options::OptionId::BankCoinLimitGold, 1000);
-        game_boot_options.set_running_for_tests(rots::boot_options::OptionId::DailyRebootHourUtc, 10);
+        game_boot_options.set_running_for_tests(rots::boot_options::OptionId::BANK_SLOTS, 10);
+        game_boot_options.set_running_for_tests(rots::boot_options::OptionId::BANK_COIN_LIMIT_GOLD, 1000);
+        game_boot_options.set_running_for_tests(rots::boot_options::OptionId::DAILY_REBOOT_HOUR_UTC, 10);
     }
 
     void TearDown() override
@@ -1503,7 +1503,7 @@ TEST_F(BankerTest, WornItemsCannotBeDeposited)
 
 TEST_F(BankerTest, FullVaultRefusesAndALoweredLimitRemovesNothing)
 {
-    game_boot_options.set_running_for_tests(rots::boot_options::OptionId::BankSlots, 2);
+    game_boot_options.set_running_for_tests(rots::boot_options::OptionId::BANK_SLOTS, 2);
     for (int i = 0; i < 3; ++i)
         give(0);
     call(CMD_DEPOSIT, "sword");
@@ -1513,7 +1513,7 @@ TEST_F(BankerTest, FullVaultRefusesAndALoweredLimitRemovesNothing)
     EXPECT_EQ(vault()->slots.size(), 2u);
     EXPECT_EQ(carried(0), 1);
 
-    game_boot_options.set_running_for_tests(rots::boot_options::OptionId::BankSlots, 1); /* lowered below contents */
+    game_boot_options.set_running_for_tests(rots::boot_options::OptionId::BANK_SLOTS, 1); /* lowered below contents */
     call(CMD_DEPOSIT, "sword");
     EXPECT_EQ(vault()->slots.size(), 2u);
     call(CMD_BALANCE, "");
@@ -1536,7 +1536,7 @@ TEST_F(BankerTest, DepositCoinsAndThePartialCase)
     call(CMD_DEPOSIT, "7 coins");
     EXPECT_EQ(vault()->coins, 2507);
 
-    game_boot_options.set_running_for_tests(rots::boot_options::OptionId::BankCoinLimitGold, 3);
+    game_boot_options.set_running_for_tests(rots::boot_options::OptionId::BANK_COIN_LIMIT_GOLD, 3);
     call(CMD_DEPOSIT, "2 gold"); /* only 493 copper fit */
     EXPECT_EQ(vault()->coins, 3000);
     EXPECT_EQ(GET_GOLD(&m_player), 3000 - 500 - 7 - 493);
@@ -2081,7 +2081,7 @@ TEST_F(VaultCommandTest, TakeAndPutCoins)
     EXPECT_EQ(vault()->coins, 3500);
     EXPECT_NE(run("take tester 1 coins 9 gold").find("The vault doesn't hold that much."), std::string::npos);
     EXPECT_NE(run("put tester 1 coins 9 gold").find("You don't have that much."), std::string::npos);
-    game_boot_options.set_running_for_tests(rots::boot_options::OptionId::BankCoinLimitGold, 3);
+    game_boot_options.set_running_for_tests(rots::boot_options::OptionId::BANK_COIN_LIMIT_GOLD, 3);
     GET_GOLD(&m_imm) = 9000;
     EXPECT_NE(run("put tester 1 coins 1 gold").find("That would pass the vault's coin limit."), std::string::npos);
     EXPECT_EQ(vault()->coins, 3500);
@@ -2105,7 +2105,7 @@ TEST_F(VaultCommandTest, PutRefusals)
     obj_to_char(read_object(2, REAL), &m_imm);
     EXPECT_NE(run("put tester 1 key").find("The bank can't hold that."), std::string::npos);
     EXPECT_NE(run("put tester 1 sword").find("You don't have that."), std::string::npos);
-    game_boot_options.set_running_for_tests(rots::boot_options::OptionId::BankSlots, 0 + 1);
+    game_boot_options.set_running_for_tests(rots::boot_options::OptionId::BANK_SLOTS, 0 + 1);
     vault()->slots.push_back({ 5, { record(kSwordVnum, 0) } });
     obj_to_char(read_object(0, REAL), &m_imm);
     EXPECT_NE(run("put tester 1 sword").find("That vault is full."), std::string::npos);

@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_STORAGE_FS_TESTS_STORAGE_FIXTURE_H
+#define ROTS_STORAGE_FS_TESTS_STORAGE_FIXTURE_H
 #include "rots/storage_fs/atomic_file_store.h"
 #include <chrono>
 #include <fstream>
@@ -8,9 +9,9 @@ namespace rots::storage_fs::testing_support {
 namespace disk = std::filesystem;
 
 // Creates missing parent directories and may replace an existing file.
-inline constexpr WriteOptions WITH_PARENTS { FileAccess::Private, true, false };
+inline constexpr WriteOptions WITH_PARENTS { FileAccess::PRIVATE, true, false };
 // Creates missing parent directories and refuses to replace an existing file.
-inline constexpr WriteOptions NEW_WITH_PARENTS { FileAccess::Private, true, true };
+inline constexpr WriteOptions NEW_WITH_PARENTS { FileAccess::PRIVATE, true, true };
 
 // Gives each test its own scratch directory, removed afterwards, and records every diagnostic the
 // code under test logs.
@@ -75,3 +76,5 @@ protected:
 };
 
 } // namespace rots::storage_fs::testing_support
+
+#endif

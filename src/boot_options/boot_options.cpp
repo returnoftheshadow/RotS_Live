@@ -10,7 +10,7 @@ namespace {
         { "daily_reboot_hour_utc", 10, 0, 23,
             "hour (UTC) of the daily reboot and of the bank's new fee day" },
     };
-    static_assert(std::size(SCHEMA) == static_cast<std::size_t>(OptionId::Count));
+    static_assert(std::size(SCHEMA) == static_cast<std::size_t>(OptionId::COUNT));
 }
 
 const OptionSpec& spec_for(OptionId option)

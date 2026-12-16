@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_INTRUSIVE_LISTS_INTRUSIVE_LIST_H
+#define ROTS_INTRUSIVE_LISTS_INTRUSIVE_LIST_H
 
 namespace rots::intrusive_lists {
 
@@ -95,3 +96,5 @@ private:
 };
 
 } // namespace rots::intrusive_lists
+
+#endif

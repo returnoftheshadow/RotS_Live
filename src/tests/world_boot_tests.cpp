@@ -525,19 +525,19 @@ void check_edited_world()
     const auto batch = storage.begin_write();
     ASSERT_TRUE(batch);
     auto& transaction = **batch.value();
-    ASSERT_NO_FATAL_FAILURE(stage_edit<WorldRoomDef>(files, transaction, WorldFormat::Rooms,
+    ASSERT_NO_FATAL_FAILURE(stage_edit<WorldRoomDef>(files, transaction, WorldFormat::ROOMS,
         [](auto& room) -> void { room.name = "Dock"; }));
-    ASSERT_NO_FATAL_FAILURE(stage_edit<WorldMobDef>(files, transaction, WorldFormat::Mobiles,
+    ASSERT_NO_FATAL_FAILURE(stage_edit<WorldMobDef>(files, transaction, WorldFormat::MOBILES,
         [](auto& mobile) -> void { mobile.level = 15; }));
-    ASSERT_NO_FATAL_FAILURE(stage_edit<WorldObjDef>(files, transaction, WorldFormat::Objects,
+    ASSERT_NO_FATAL_FAILURE(stage_edit<WorldObjDef>(files, transaction, WorldFormat::OBJECTS,
         [](auto& item) -> void { item.cost = 258; }));
-    ASSERT_NO_FATAL_FAILURE(stage_edit<WorldZoneDef>(files, transaction, WorldFormat::Zones,
+    ASSERT_NO_FATAL_FAILURE(stage_edit<WorldZoneDef>(files, transaction, WorldFormat::ZONES,
         [](auto& zone) -> void { zone.lifespan = 21; }));
-    ASSERT_NO_FATAL_FAILURE(stage_edit<WorldShopDef>(files, transaction, WorldFormat::Shops,
+    ASSERT_NO_FATAL_FAILURE(stage_edit<WorldShopDef>(files, transaction, WorldFormat::SHOPS,
         [](auto& shop) -> void { shop.sell = 75; }));
-    ASSERT_NO_FATAL_FAILURE(stage_edit<WorldScriptDef>(files, transaction, WorldFormat::Scripts,
+    ASSERT_NO_FATAL_FAILURE(stage_edit<WorldScriptDef>(files, transaction, WorldFormat::SCRIPTS,
         [](auto& script) -> void { script.name = "check"; }));
-    ASSERT_NO_FATAL_FAILURE(stage_edit<WorldMudlleDef>(files, transaction, WorldFormat::Mudlle,
+    ASSERT_NO_FATAL_FAILURE(stage_edit<WorldMudlleDef>(files, transaction, WorldFormat::MUDLLE,
         [](auto& program) -> void { program.source = "@abc Mabc\n"; }));
     ASSERT_TRUE(transaction.commit());
     ASSERT_NO_FATAL_FAILURE(load_definitions());

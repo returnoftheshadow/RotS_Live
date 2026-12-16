@@ -12,7 +12,7 @@ using diagnostic_log::Severity;
 
 namespace {
     // Passes every record of one family to append, in index order. Fails with the store's error, or
-    // CorruptData for a foreign document, a record append refuses, or an empty family other than
+    // CORRUPT_DATA for a foreign document, a record append refuses, or an empty family other than
     // shops.
     template <class Definition, class Append>
     StoreStatus collect(const WorldDefinitionStore& store, WorldFormat format, Append append)
@@ -26,7 +26,7 @@ namespace {
         int count = 0;
         for (const auto& key : keys) {
             if (key.format != format) {
-                return StoreStatus::failure(StoreError::CorruptData);
+                return StoreStatus::failure(StoreError::CORRUPT_DATA);
             }
 
             const auto loaded = store.load(key);
@@ -36,19 +36,19 @@ namespace {
 
             const auto* document = std::get_if<WorldFileDocument<Definition>>(loaded.value());
             if (!document) {
-                return StoreStatus::failure(StoreError::CorruptData);
+                return StoreStatus::failure(StoreError::CORRUPT_DATA);
             }
 
             for (const auto& record : document->records) {
                 if (count == std::numeric_limits<int>::max() || !append(record.record)) {
-                    return StoreStatus::failure(StoreError::CorruptData);
+                    return StoreStatus::failure(StoreError::CORRUPT_DATA);
                 }
                 ++count;
             }
         }
 
-        if (!count && format != WorldFormat::Shops) {
-            return StoreStatus::failure(StoreError::CorruptData);
+        if (!count && format != WorldFormat::SHOPS) {
+            return StoreStatus::failure(StoreError::CORRUPT_DATA);
         }
         return StoreStatus::success({ });
     }
@@ -74,7 +74,7 @@ namespace {
 
         const auto number = room.number.value();
         if (number <= previous_top) {
-            diagnostics.log(Severity::Error,
+            diagnostics.log(Severity::ERROR,
                 "Room nr " + std::to_string(number) + " is below zone top "
                     + std::to_string(previous_number) + ".");
             return false;
@@ -85,7 +85,7 @@ namespace {
         }
 
         if (zone == zones.size()) {
-            diagnostics.log(Severity::Error,
+            diagnostics.log(Severity::ERROR,
                 "Room " + std::to_string(number) + " is outside of any zone.");
             return false;
         }
@@ -94,7 +94,7 @@ namespace {
         constexpr int last_sector = 12; // SECT_SWAMP, the highest terrain code.
         const int sector = std::clamp(room.sector, 0, last_sector);
         if (sector != room.sector) {
-            diagnostics.log(Severity::Warning,
+            diagnostics.log(Severity::WARNING,
                 "SYSERR: checked_sector_type: room " + std::to_string(number) + " has sector type "
                     + std::to_string(room.sector) + "; using " + std::to_string(sector) + ".");
             room.sector = sector;
@@ -191,7 +191,7 @@ namespace {
 
         constexpr int last_race = 20; // RACE_TROLL, the highest race code.
         if (in_out_mobile.race < 0 || in_out_mobile.race > last_race) {
-            diagnostics.log(Severity::Warning,
+            diagnostics.log(Severity::WARNING,
                 "MOB ERROR: mobile #" + std::to_string(in_out_mobile.number.value()) + ": race "
                     + std::to_string(in_out_mobile.race) + " out of range 0-"
                     + std::to_string(last_race));
@@ -294,7 +294,7 @@ namespace {
             const auto* base = catalog.find_object(ObjVnum { item.skin_base });
             const auto problem = skin_problem(item, base);
             if (!problem.empty()) {
-                diagnostics.log(Severity::Warning,
+                diagnostics.log(Severity::WARNING,
                     "OBJ ERROR: object #" + std::to_string(item.number.value()) + ": " + problem
                         + " - loaded as plain object");
                 invalid.push_back(&item);
@@ -343,7 +343,7 @@ StoreResult<WorldCatalog> WorldCompiler::compile(
     WorldCatalog catalog;
     auto& tables = catalog.data;
     auto status = collect<WorldScriptDef>(
-        store, WorldFormat::Scripts, [&](const auto& script) -> bool {
+        store, WorldFormat::SCRIPTS, [&](const auto& script) -> bool {
             tables.scripts.push_back(script);
             return true;
         });
@@ -352,7 +352,7 @@ StoreResult<WorldCatalog> WorldCompiler::compile(
         return Result::failure(*status.error());
     }
 
-    status = collect<WorldZoneDef>(store, WorldFormat::Zones, [&](const auto& zone) -> bool {
+    status = collect<WorldZoneDef>(store, WorldFormat::ZONES, [&](const auto& zone) -> bool {
         tables.zones.push_back({ zone, { }, 0 });
         return true;
     });
@@ -361,7 +361,7 @@ StoreResult<WorldCatalog> WorldCompiler::compile(
         return Result::failure(*status.error());
     }
 
-    status = collect<WorldMudlleDef>(store, WorldFormat::Mudlle, [&](const auto& program) -> bool {
+    status = collect<WorldMudlleDef>(store, WorldFormat::MUDLLE, [&](const auto& program) -> bool {
         tables.programs.push_back(program);
         return true;
     });
@@ -371,10 +371,10 @@ StoreResult<WorldCatalog> WorldCompiler::compile(
     }
 
     if (!detail::convert_programs(tables.programs)) {
-        return Result::failure(StoreError::CorruptData);
+        return Result::failure(StoreError::CORRUPT_DATA);
     }
 
-    status = collect<WorldRoomDef>(store, WorldFormat::Rooms, [&](const auto& room) -> bool {
+    status = collect<WorldRoomDef>(store, WorldFormat::ROOMS, [&](const auto& room) -> bool {
         return add_room(tables, room, diagnostics);
     });
 
@@ -387,7 +387,7 @@ StoreResult<WorldCatalog> WorldCompiler::compile(
             const auto resolved = catalog.resolve_load_room(exit.destination);
             if (resolved.value() < 0 && exit.destination.value() != -1
                 && exit.destination.value() != 0) {
-                diagnostics.log(Severity::Warning,
+                diagnostics.log(Severity::WARNING,
                     "Room " + std::to_string(exit.destination.value())
                         + " does not exist in database");
             }
@@ -395,7 +395,7 @@ StoreResult<WorldCatalog> WorldCompiler::compile(
         }
     }
 
-    status = collect<WorldMobDef>(store, WorldFormat::Mobiles, [&](const auto& mobile) -> bool {
+    status = collect<WorldMobDef>(store, WorldFormat::MOBILES, [&](const auto& mobile) -> bool {
         tables.mobiles.push_back(mobile);
         bind_mobile(tables.mobiles.back(), tables, diagnostics);
         return true;
@@ -405,7 +405,7 @@ StoreResult<WorldCatalog> WorldCompiler::compile(
         return Result::failure(*status.error());
     }
 
-    status = collect<WorldObjDef>(store, WorldFormat::Objects, [&](const auto& item) -> bool {
+    status = collect<WorldObjDef>(store, WorldFormat::OBJECTS, [&](const auto& item) -> bool {
         tables.objects.push_back(item);
         normalize_object(tables.objects.back());
         return true;
@@ -420,13 +420,13 @@ StoreResult<WorldCatalog> WorldCompiler::compile(
         detail::resolve_commands(catalog, zone, diagnostics);
     }
     detail::validate_scripts(catalog, diagnostics);
-    status = collect<WorldShopDef>(store, WorldFormat::Shops, [&](const auto& shop) -> bool {
+    status = collect<WorldShopDef>(store, WorldFormat::SHOPS, [&](const auto& shop) -> bool {
         const int keeper = catalog.mobile_index(shop.keeper);
         const auto stock = catalog.resolve_load_room(RoomVnum { shop.stock });
         tables.shops.push_back({ shop, keeper, stock });
         auto& compiled = tables.shops.back();
         const auto warn = [&](const char* kind, int number) -> void {
-            diagnostics.log(Severity::Warning,
+            diagnostics.log(Severity::WARNING,
                 "SHOP ERROR: shop #" + std::to_string(shop.number) + ": " + kind + " "
                     + std::to_string(number) + " not found");
         };

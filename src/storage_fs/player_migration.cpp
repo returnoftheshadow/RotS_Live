@@ -119,7 +119,7 @@ namespace {
                 if (extension != ".character.json") {
                     return true;
                 }
-                return fail(issue.position, Reason::MissingCharacter);
+                return fail(issue.position, Reason::MISSING_CHARACTER);
             }
             const auto input = found->second;
             auto parse = convert;
@@ -128,27 +128,27 @@ namespace {
             }
             const auto parsed = parse(input.bytes);
             if (!parsed) {
-                return fail(input.position, Reason::InvalidRecord);
+                return fail(input.position, Reason::INVALID_RECORD);
             }
             const auto& record = *parsed.value();
             if (!observe(key, record)) {
-                return fail(input.position, Reason::IdentityConflict);
+                return fail(input.position, Reason::IDENTITY_CONFLICT);
             }
 
             if constexpr (std::is_same_v<Record, CharacterRecord>) {
                 if (indexed_id && record.persistent_id.value() != indexed_id) {
-                    return fail(input.position, Reason::IdentityConflict);
+                    return fail(input.position, Reason::IDENTITY_CONFLICT);
                 }
             }
             const auto encoded = encode(record);
             if (!encoded || (current && *encoded.value() != input.bytes)) {
-                return fail(input.position, Reason::InvalidRecord);
+                return fail(input.position, Reason::INVALID_RECORD);
             }
             sources.erase(found);
             const auto path = asset(key, extension);
             const bool added = outputs.emplace(path, *encoded.value()).second;
             if (!added) {
-                return fail(input.position, Reason::IdentityConflict);
+                return fail(input.position, Reason::IDENTITY_CONFLICT);
             }
             return true;
         }
@@ -196,7 +196,7 @@ namespace {
             }
             const auto basename = first->first.rfind('/') + 1;
             if (first->first.size() - basename > indexed_name_length) {
-                return fail(first->second.position, Reason::InvalidRecord);
+                return fail(first->second.position, Reason::INVALID_RECORD);
             }
             auto suffix = std::string_view(first->first).substr(prefix.size());
             for (int index = 0; index < field_count; ++index) {
@@ -205,7 +205,7 @@ namespace {
                 const bool last = index == field_count - 1;
                 if (value.empty() || value.find_first_not_of("0123456789") != value.npos
                     || (last != (dot == suffix.npos))) {
-                    return fail(first->second.position, Reason::InvalidRecord);
+                    return fail(first->second.position, Reason::INVALID_RECORD);
                 }
 
                 if (index == id_field) {
@@ -214,7 +214,7 @@ namespace {
                         value.data(), value.data() + value.size(), out_indexed_id);
                     if (parsed.ec != std::errc() || !out_indexed_id
                         || out_indexed_id > LEGACY_LIMIT) {
-                        return fail(first->second.position, Reason::InvalidRecord);
+                        return fail(first->second.position, Reason::INVALID_RECORD);
                     }
                 }
 
@@ -224,7 +224,7 @@ namespace {
             }
             const auto next = std::next(first);
             if (next != sources.end() && next->first.find(prefix) == 0) {
-                return fail(next->second.position, Reason::AmbiguousVersion);
+                return fail(next->second.position, Reason::AMBIGUOUS_VERSION);
             }
             sources[flat] = first->second;
             sources.erase(first);
@@ -238,7 +238,7 @@ namespace {
             if (link.character_path != name + ".character.json"
                 || link.exploits_path != name + ".exploits.json"
                 || !safe_object_key(link.object_path, name + ".objects.json")) {
-                return fail(issue.position, Reason::InvalidLink);
+                return fail(issue.position, Reason::INVALID_LINK);
             }
             const CharacterKey key { owner.normalized_email, name };
             const auto prefix = account_prefix(owner);
@@ -249,7 +249,7 @@ namespace {
             }
             const bool legacy = sources.count("players" + tail) != 0;
             if (!roster.insert(name).second) {
-                return fail(issue.position, Reason::IdentityConflict);
+                return fail(issue.position, Reason::IDENTITY_CONFLICT);
             }
 
             if (!asset_file(key, prefix + link.character_path, ".character.json",
@@ -273,7 +273,7 @@ namespace {
                 const auto inventory = encode_inventory(empty);
                 const auto history = encode_exploits({ });
                 if (!inventory || !history) {
-                    return fail(issue.position, Reason::InvalidRecord);
+                    return fail(issue.position, Reason::INVALID_RECORD);
                 }
                 const auto inventory_path = asset(key, ".objects.json");
                 const auto history_path = asset(key, ".exploits.json");
@@ -295,26 +295,26 @@ namespace {
             issue.position = position;
             const auto parsed = decode_account(file.bytes);
             if (!parsed) {
-                return fail(position, Reason::InvalidRecord);
+                return fail(position, Reason::INVALID_RECORD);
             }
             const auto& owner = *parsed.value();
             const auto encoded = encode_account(owner);
             if (!encoded || *encoded.value() != file.bytes) {
-                return fail(position, Reason::InvalidRecord);
+                return fail(position, Reason::INVALID_RECORD);
             }
 
             if (!valid_email(owner.normalized_email) || !account_key(file.key, owner)) {
-                return fail(position, Reason::InvalidLink);
+                return fail(position, Reason::INVALID_LINK);
             }
             const auto path = account_directory(owner.normalized_email) / "account.json";
             if (!accounts.insert(owner.account_name).second
                 || !outputs.emplace(path, file.bytes).second) {
-                return fail(position, Reason::IdentityConflict);
+                return fail(position, Reason::IDENTITY_CONFLICT);
             }
 
             // Decoding adds links for every roster entry. Remaining extras have no owner.
             if (owner.characters.size() != owner.character_links.size()) {
-                return fail(position, Reason::InvalidLink);
+                return fail(position, Reason::INVALID_LINK);
             }
             sources.erase(file.key);
             for (const auto& link : owner.character_links) {
@@ -329,13 +329,13 @@ namespace {
                 if (vault != sources.end()) {
                     const auto loaded = decode_vault(vault->second.bytes);
                     if (!loaded) {
-                        return fail(vault->second.position, Reason::InvalidRecord);
+                        return fail(vault->second.position, Reason::INVALID_RECORD);
                     }
                     const auto loader = largest_loader(*loaded.value());
                     highest = std::max(highest, loader);
                     const auto saved = encode_vault(*loaded.value());
                     if (!saved || *saved.value() != vault->second.bytes) {
-                        return fail(vault->second.position, Reason::InvalidRecord);
+                        return fail(vault->second.position, Reason::INVALID_RECORD);
                     }
                     const auto destination = vault_path(owner.account_name, side);
                     outputs.emplace(destination, vault->second.bytes);
@@ -358,7 +358,7 @@ namespace {
         }
 
         if (!state.value()->empty()) {
-            return StoreStatus::failure(StoreError::RecoveryRequired);
+            return StoreStatus::failure(StoreError::RECOVERY_REQUIRED);
         }
         const auto entries = scratch.list(directory);
         if (!entries) {
@@ -366,18 +366,18 @@ namespace {
         }
         const auto& children = *entries.value();
         if (!directory.empty() && children.empty()) {
-            return StoreStatus::failure(StoreError::Conflict);
+            return StoreStatus::failure(StoreError::CONFLICT);
         }
 
         for (const auto& child : children) {
             if (child.directory) {
                 const auto first = plan.lower_bound(child.key);
                 if (first == plan.end()) {
-                    return StoreStatus::failure(StoreError::Conflict);
+                    return StoreStatus::failure(StoreError::CONFLICT);
                 }
                 const auto parent = first->first.parent_path();
                 if (parent != child.key && parent.parent_path() != child.key) {
-                    return StoreStatus::failure(StoreError::Conflict);
+                    return StoreStatus::failure(StoreError::CONFLICT);
                 }
                 const auto result = verify(scratch, child.key, plan, in_out_matched);
                 if (!result) {
@@ -387,7 +387,7 @@ namespace {
                 const auto found = plan.find(child.key);
                 const auto bytes = scratch.read(child.key);
                 if (found == plan.end() || !bytes || *bytes.value() != found->second) {
-                    return StoreStatus::failure(StoreError::Conflict);
+                    return StoreStatus::failure(StoreError::CONFLICT);
                 }
                 ++in_out_matched;
             }
@@ -412,7 +412,7 @@ StoreStatus migrate_players(AtomicFileStore& scratch, const std::vector<Snapshot
     for (std::size_t index = 0; index < snapshot.size(); ++index) {
         const auto& file = snapshot[index];
         if (!importer.sources.emplace(file.key, Input { file.bytes, index + 1 }).second) {
-            return refuse(StoreError::Conflict, { index + 1, Reason::DuplicateKey });
+            return refuse(StoreError::CONFLICT, { index + 1, Reason::DUPLICATE_KEY });
         }
     }
 
@@ -427,17 +427,17 @@ StoreStatus migrate_players(AtomicFileStore& scratch, const std::vector<Snapshot
         // The flat layout, accounts/<bucket>/<name>.json, has two separators.
         const bool holds_account = separators == 2 || basename == "account.json";
         if (holds_account && !importer.account(file, index + 1)) {
-            return refuse(StoreError::CorruptData, importer.issue);
+            return refuse(StoreError::CORRUPT_DATA, importer.issue);
         }
     }
 
     if (!importer.sources.empty()) {
         const auto position = importer.sources.begin()->second.position;
-        return refuse(StoreError::Conflict, { position, Reason::Unclaimed });
+        return refuse(StoreError::CONFLICT, { position, Reason::UNCLAIMED });
     }
 
     if (importer.accounts.empty()) {
-        return refuse(StoreError::Conflict, { 0, Reason::MissingAccount });
+        return refuse(StoreError::CONFLICT, { 0, Reason::MISSING_ACCOUNT });
     }
     auto& plan = importer.outputs;
     const auto counter = checkpoint(importer.highest);
@@ -449,7 +449,7 @@ StoreStatus migrate_players(AtomicFileStore& scratch, const std::vector<Snapshot
     }
 
     if (matched) {
-        return StoreStatus::failure(StoreError::Conflict);
+        return StoreStatus::failure(StoreError::CONFLICT);
     }
     const auto guard = scratch.begin_write();
     if (!guard) {
@@ -475,7 +475,7 @@ StoreResult<std::uint64_t> detail::high_water(const AtomicFileStore& files)
     }
 
     if (!state.value()->empty()) {
-        return Response::failure(StoreError::RecoveryRequired);
+        return Response::failure(StoreError::RECOVERY_REQUIRED);
     }
     const auto bytes = files.read(COUNTER);
     if (!bytes) {
@@ -485,7 +485,7 @@ StoreResult<std::uint64_t> detail::high_water(const AtomicFileStore& files)
     std::uint64_t highest = 0;
     const auto parsed = std::from_chars(saved.data(), saved.data() + saved.size(), highest);
     if (parsed.ec != std::errc() || highest < LEGACY_LIMIT || saved != checkpoint(highest)) {
-        return Response::failure(StoreError::CorruptData);
+        return Response::failure(StoreError::CORRUPT_DATA);
     }
     return Response::success(highest);
 }
@@ -501,7 +501,7 @@ StoreResult<domain_ids::PersistentId> allocate_player_id(AtomicFileStore& scratc
     }
     const auto highest = *saved.value();
     if (highest == std::numeric_limits<std::uint64_t>::max()) {
-        return Response::failure(StoreError::Conflict);
+        return Response::failure(StoreError::CONFLICT);
     }
     const auto counter = checkpoint(highest + 1);
     const auto advanced = scratch.replace(COUNTER, counter);

@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_STORAGE_PORTS_ACCOUNT_STORE_H
+#define ROTS_STORAGE_PORTS_ACCOUNT_STORE_H
 
 #include "rots/persistence_dto/account_record.h"
 #include "rots/storage_ports/transaction_coordinator.h"
@@ -23,3 +24,5 @@ public:
 };
 
 } // namespace rots::storage_ports
+
+#endif

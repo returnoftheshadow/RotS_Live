@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_DICE_RANDOM_SOURCE_H
+#define ROTS_DICE_RANDOM_SOURCE_H
 
 namespace rots::dice {
 
@@ -15,3 +16,5 @@ public:
 };
 
 } // namespace rots::dice
+
+#endif

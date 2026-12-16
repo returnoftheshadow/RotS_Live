@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_DOMAIN_IDS_DOMAIN_IDS_H
+#define ROTS_DOMAIN_IDS_DOMAIN_IDS_H
 
 #include <cstdint>
 #include <limits>
@@ -82,3 +83,5 @@ using MobVnum = Id<struct MobileDefinition, std::int32_t>;
 using ZoneVnum = Id<struct ZoneDefinition, std::int32_t>;
 
 } // namespace rots::domain_ids
+
+#endif

@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_STORAGE_PORTS_VAULT_STORE_H
+#define ROTS_STORAGE_PORTS_VAULT_STORE_H
 
 #include "rots/persistence_dto/bank_vault_record.h"
 #include "rots/storage_ports/transaction_coordinator.h"
@@ -12,9 +13,9 @@ class VaultStore {
 public:
     // Which of an account's vaults to use; each side has its own.
     enum class Side {
-        Light,
-        Dark,
-        Third
+        LIGHT,
+        DARK,
+        THIRD
     };
     virtual ~VaultStore() = default;
     // Returns the saved vault for that account and side.
@@ -28,3 +29,5 @@ public:
 };
 
 } // namespace rots::storage_ports
+
+#endif

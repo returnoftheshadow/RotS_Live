@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_WORLD_CATALOG_PASSES_H
+#define ROTS_WORLD_CATALOG_PASSES_H
 #include "rots/world_catalog/world_compiler.h"
 
 namespace rots::world_catalog::detail {
@@ -13,3 +14,5 @@ void resolve_commands(const WorldCatalog& catalog, WorldCatalog::Zone& in_out_zo
 // Logs script operands that name a missing definition or an invalid direction or wear slot.
 void validate_scripts(const WorldCatalog& catalog, diagnostic_log::DiagnosticLogger& diagnostics);
 } // namespace rots::world_catalog::detail
+
+#endif

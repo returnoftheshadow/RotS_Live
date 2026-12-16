@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_CLOCKS_CLOCK_H
+#define ROTS_CLOCKS_CLOCK_H
 
 #include <chrono>
 #include <cstdint>
@@ -19,3 +20,5 @@ public:
 [[nodiscard]] unsigned int draw_clock_seed();
 
 } // namespace rots::clocks
+
+#endif

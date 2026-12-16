@@ -26,14 +26,14 @@ namespace {
         if (!fields.writing) {
             std::int32_t ignored = 0;
             if (in_out_color.mode != "truecolor"
-                && (!fields.field("r", ignored, Presence::Optional)
-                    || !fields.field("g", ignored, Presence::Optional)
-                    || !fields.field("b", ignored, Presence::Optional))) {
+                && (!fields.field("r", ignored, Presence::OPTIONAL)
+                    || !fields.field("g", ignored, Presence::OPTIONAL)
+                    || !fields.field("b", ignored, Presence::OPTIONAL))) {
                 return false;
             }
 
             if (in_out_color.mode != "ansi16" && in_out_color.mode != "truecolor"
-                && !fields.field("value", ignored, Presence::Optional)) {
+                && !fields.field("value", ignored, Presence::OPTIONAL)) {
                 return false;
             }
         }
@@ -59,7 +59,7 @@ namespace {
             }
 
             if (in_out_color.value < 0 || in_out_color.value > 14) {
-                if (owner == ColorOwner::Character || fields.writing) {
+                if (owner == ColorOwner::CHARACTER || fields.writing) {
                     return false;
                 }
 
@@ -71,7 +71,7 @@ namespace {
 
         if (in_out_color.mode != "truecolor") {
             in_out_color = { };
-            return owner == ColorOwner::Account && !fields.writing;
+            return owner == ColorOwner::ACCOUNT && !fields.writing;
         }
 
         if (!fields.field("r", in_out_color.red) || !fields.field("g", in_out_color.green)
@@ -86,7 +86,7 @@ namespace {
                 in_out_color.red, in_out_color.green, in_out_color.blue);
         }
 
-        if (!fields.writing && !fields.field("value", in_out_color.value, Presence::Optional)) {
+        if (!fields.writing && !fields.field("value", in_out_color.value, Presence::OPTIONAL)) {
             return false;
         }
 
@@ -108,16 +108,16 @@ namespace {
                 return false;
             }
 
-            if (owner == ColorOwner::Account) {
+            if (owner == ColorOwner::ACCOUNT) {
                 // Legacy numeric slots go directly into the server's byte array.
                 // Structured ANSI channels instead use the fallback in channel().
                 color.value = static_cast<std::uint8_t>(color.value);
             }
 
-            return color.value >= 0 && (owner == ColorOwner::Account || color.value <= 14);
+            return color.value >= 0 && (owner == ColorOwner::ACCOUNT || color.value <= 14);
         }
 
-        if (fields.writing && owner == ColorOwner::Account
+        if (fields.writing && owner == ColorOwner::ACCOUNT
             && in_out_slot.foreground.mode == "ansi16" && in_out_slot.foreground.value > 14) {
             return in_out_slot.foreground.value <= 255 && in_out_slot.background.mode == "default"
                 && fields.scalar(in_out_slot.foreground.value);
@@ -129,8 +129,8 @@ namespace {
         const auto background = [&](Fields value) -> bool {
             return channel(value, in_out_slot.background, owner);
         };
-        return fields.member("foreground", foreground, Presence::Optional)
-            && fields.member("background", background, Presence::Optional);
+        return fields.member("foreground", foreground, Presence::OPTIONAL)
+            && fields.member("background", background, Presence::OPTIONAL);
     }
 
     // The preference bits shared by all characters on the account. Only these can be inherited.
@@ -152,7 +152,7 @@ namespace {
 
         return fields.member("preferences", [&](Fields group) -> bool {
             auto flags = names(in_out_record.preference_flags, PREFERENCE_FLAGS);
-            if (!group.sequence("flags", flags, Presence::Optional)) {
+            if (!group.sequence("flags", flags, Presence::OPTIONAL)) {
                 return false;
             }
 
@@ -176,7 +176,7 @@ namespace {
             }
 
             in_out_record.preference_flags = bits;
-            return colors(group, in_out_record.colors, ColorOwner::Account);
+            return colors(group, in_out_record.colors, ColorOwner::ACCOUNT);
         });
     }
 
@@ -197,7 +197,7 @@ namespace {
 
         const auto path = [&](std::string_view key, std::string& in_out_value,
                               const char* suffix) -> bool {
-            if (!fields.field(key, in_out_value, Presence::Optional)) {
+            if (!fields.field(key, in_out_value, Presence::OPTIONAL)) {
                 return false;
             }
 
@@ -291,7 +291,7 @@ bool colors(Fields fields, ColorSettings& in_out_settings, ColorOwner owner)
             for (const auto& item : slots.node.fields) {
                 if (known(item.first)) {
                     in_out_settings.try_emplace(item.first);
-                } else if (owner == ColorOwner::Character) {
+                } else if (owner == ColorOwner::CHARACTER) {
                     return false;
                 }
             }
@@ -308,7 +308,7 @@ bool colors(Fields fields, ColorSettings& in_out_settings, ColorOwner owner)
 
         return true;
     };
-    return fields.member("colors", visit, Presence::Optional);
+    return fields.member("colors", visit, Presence::OPTIONAL);
 }
 
 bool schema(Fields fields, AccountRecord& in_out_record)
@@ -320,7 +320,7 @@ bool schema(Fields fields, AccountRecord& in_out_record)
     if (!fields.field("version", in_out_record.schema_version)
         || !fields.field("account_name", in_out_record.account_name)
         || !fields.field(
-            "normalized_email", in_out_record.normalized_email, Presence::Optional)
+            "normalized_email", in_out_record.normalized_email, Presence::OPTIONAL)
         || in_out_record.schema_version != 1) {
         return false;
     }
@@ -330,50 +330,50 @@ bool schema(Fields fields, AccountRecord& in_out_record)
     const bool omit_last_played = fields.writing && in_out_record.last_played_character.empty();
     return valid_name(in_out_record.account_name) && in_out_record.account_name.size() >= 3
         && (in_out_record.normalized_email.empty() || valid_email(in_out_record.normalized_email))
-        && fields.array("characters", in_out_record.characters, roster_name, Presence::Optional)
+        && fields.array("characters", in_out_record.characters, roster_name, Presence::OPTIONAL)
         && fields.array(
-            "character_links", in_out_record.character_links, link_fields, Presence::Optional)
+            "character_links", in_out_record.character_links, link_fields, Presence::OPTIONAL)
         && (fields.writing || roster(in_out_record))
-        && fields.field("password_hash", in_out_record.password_hash, Presence::Optional)
-        && fields.field("password_salt", in_out_record.password_salt, Presence::Optional)
-        && fields.field("email_verified", in_out_record.email_verified, Presence::Optional)
-        && fields.field("email_verified_by", in_out_record.email_verified_by, Presence::Optional)
-        && fields.field("email_verified_at", in_out_record.email_verified_at, Presence::Optional)
+        && fields.field("password_hash", in_out_record.password_hash, Presence::OPTIONAL)
+        && fields.field("password_salt", in_out_record.password_salt, Presence::OPTIONAL)
+        && fields.field("email_verified", in_out_record.email_verified, Presence::OPTIONAL)
+        && fields.field("email_verified_by", in_out_record.email_verified_by, Presence::OPTIONAL)
+        && fields.field("email_verified_at", in_out_record.email_verified_at, Presence::OPTIONAL)
         && fields.field(
-            "verification_code_hash", in_out_record.verification_code_hash, Presence::Optional)
+            "verification_code_hash", in_out_record.verification_code_hash, Presence::OPTIONAL)
         && fields.field("verification_code_sent_at",
-            in_out_record.verification_code_sent_at, Presence::Optional)
+            in_out_record.verification_code_sent_at, Presence::OPTIONAL)
         && fields.field("verification_code_expires_at",
-            in_out_record.verification_code_expires_at, Presence::Optional)
+            in_out_record.verification_code_expires_at, Presence::OPTIONAL)
         && fields.field("verification_attempt_count",
-            in_out_record.verification_attempt_count, Presence::Optional)
+            in_out_record.verification_attempt_count, Presence::OPTIONAL)
         && fields.field("verification_last_attempt_at",
-            in_out_record.verification_last_attempt_at, Presence::Optional)
-        && fields.field("blocked", in_out_record.blocked, Presence::Optional)
-        && fields.field("block_reason", in_out_record.block_reason, Presence::Optional)
-        && fields.field("blocked_by", in_out_record.blocked_by, Presence::Optional)
-        && fields.field("blocked_at", in_out_record.blocked_at, Presence::Optional)
-        && fields.field("created_at", in_out_record.created_at, Presence::Optional)
-        && fields.field("updated_at", in_out_record.updated_at, Presence::Optional)
-        && fields.field("password_reset_at", in_out_record.password_reset_at, Presence::Optional)
-        && fields.field("password_reset_by", in_out_record.password_reset_by, Presence::Optional)
-        && fields.field("failed_login_count", in_out_record.failed_login_count, Presence::Optional)
+            in_out_record.verification_last_attempt_at, Presence::OPTIONAL)
+        && fields.field("blocked", in_out_record.blocked, Presence::OPTIONAL)
+        && fields.field("block_reason", in_out_record.block_reason, Presence::OPTIONAL)
+        && fields.field("blocked_by", in_out_record.blocked_by, Presence::OPTIONAL)
+        && fields.field("blocked_at", in_out_record.blocked_at, Presence::OPTIONAL)
+        && fields.field("created_at", in_out_record.created_at, Presence::OPTIONAL)
+        && fields.field("updated_at", in_out_record.updated_at, Presence::OPTIONAL)
+        && fields.field("password_reset_at", in_out_record.password_reset_at, Presence::OPTIONAL)
+        && fields.field("password_reset_by", in_out_record.password_reset_by, Presence::OPTIONAL)
+        && fields.field("failed_login_count", in_out_record.failed_login_count, Presence::OPTIONAL)
         && fields.field(
-            "failed_login_last_at", in_out_record.failed_login_last_at, Presence::Optional)
+            "failed_login_last_at", in_out_record.failed_login_last_at, Presence::OPTIONAL)
         && fields.field(
-            "failed_login_last_host", in_out_record.failed_login_last_host, Presence::Optional)
+            "failed_login_last_host", in_out_record.failed_login_last_host, Presence::OPTIONAL)
         && fields.field(
-            "password_reset_code_hash", in_out_record.password_reset_code_hash, Presence::Optional)
+            "password_reset_code_hash", in_out_record.password_reset_code_hash, Presence::OPTIONAL)
         && fields.field("password_reset_code_sent_at",
-            in_out_record.password_reset_code_sent_at, Presence::Optional)
+            in_out_record.password_reset_code_sent_at, Presence::OPTIONAL)
         && fields.field("password_reset_code_expires_at",
-            in_out_record.password_reset_code_expires_at, Presence::Optional)
-        && fields.field("roster_sort", in_out_record.roster_sort, Presence::Optional)
+            in_out_record.password_reset_code_expires_at, Presence::OPTIONAL)
+        && fields.field("roster_sort", in_out_record.roster_sort, Presence::OPTIONAL)
         && fields.field("password_reset_attempt_count",
-            in_out_record.password_reset_attempt_count, Presence::Optional)
+            in_out_record.password_reset_attempt_count, Presence::OPTIONAL)
         && (omit_last_played
             || fields.field("last_played_character", in_out_record.last_played_character,
-                Presence::Optional))
+                Presence::OPTIONAL))
         && preferences(fields, in_out_record);
 }
 } // namespace rots::persistence_codec::detail

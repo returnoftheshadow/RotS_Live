@@ -96,10 +96,10 @@ namespace {
         for (std::size_t index = 0; index < in_out_record.professions.size(); ++index) {
             auto& profession = in_out_record.professions[index];
             const auto map_profession = [&](Fields fields) -> bool {
-                return fields.field("level", profession.level, Presence::Optional)
-                    && fields.field("points", profession.points, Presence::Optional)
-                    && fields.field("coeff", profession.coeff, Presence::Optional)
-                    && fields.field("experience", profession.experience, Presence::Optional)
+                return fields.field("level", profession.level, Presence::OPTIONAL)
+                    && fields.field("points", profession.points, Presence::OPTIONAL)
+                    && fields.field("coeff", profession.coeff, Presence::OPTIONAL)
+                    && fields.field("experience", profession.experience, Presence::OPTIONAL)
                     && (!profession.points || !profession.coeff
                         || profession.points == profession.coeff);
             };
@@ -138,7 +138,7 @@ namespace {
             && fields.field("modifier", in_out_entry.modifier)
             && fields.field("location", in_out_entry.location)
             && fields.field("counter", in_out_entry.counter)
-            && fields.field("effect_modifier", in_out_entry.effect_modifier, Presence::Optional)
+            && fields.field("effect_modifier", in_out_entry.effect_modifier, Presence::OPTIONAL)
             && flags(fields, "flags", in_out_entry.flags, AFFECTED_FLAGS)
             && byte_range(in_out_entry.time_phase)
             && byte_range(in_out_entry.type)
@@ -354,8 +354,8 @@ namespace {
 
     // The proficiency list that named_values maps.
     enum class NamedTable {
-        Skills, // All 256 skill slots.
-        Languages // The three languages, starting at FIRST_LANGUAGE_SLOT.
+        SKILLS, // All 256 skill slots.
+        LANGUAGES // The three languages, starting at FIRST_LANGUAGE_SLOT.
     };
 
     // Maps nonzero skill or language values by name. Returns false on an unknown name or a value
@@ -364,7 +364,7 @@ namespace {
         Fields fields, std::vector<std::int32_t>& in_out_values, NamedTable table)
     {
         std::size_t expected_size = 256;
-        if (table == NamedTable::Languages) {
+        if (table == NamedTable::LANGUAGES) {
             expected_size = 3;
         }
 
@@ -387,7 +387,7 @@ namespace {
             }
 
             std::size_t slot = index;
-            if (table == NamedTable::Languages) {
+            if (table == NamedTable::LANGUAGES) {
                 slot += FIRST_LANGUAGE_SLOT;
             }
 
@@ -486,12 +486,12 @@ bool schema(Fields fields, CharacterRecord& in_out_record)
             && group.field("leg_encumbrance", in_out_record.leg_encumbrance)
             && group.field("rp_flag", in_out_record.rp_flag)
             && group.field("will_teach", in_out_record.will_teach)
-            && group.field("tactics", in_out_record.tactics, Presence::Optional)
-            && group.field("shooting", in_out_record.shooting, Presence::Optional)
-            && group.field("casting", in_out_record.casting, Presence::Optional)
-            && group.field("two_handed", in_out_record.two_handed, Presence::Optional)
+            && group.field("tactics", in_out_record.tactics, Presence::OPTIONAL)
+            && group.field("shooting", in_out_record.shooting, Presence::OPTIONAL)
+            && group.field("casting", in_out_record.casting, Presence::OPTIONAL)
+            && group.field("two_handed", in_out_record.two_handed, Presence::OPTIONAL)
             && group.field(
-                "specialization", in_out_record.specialization, Presence::Optional);
+                "specialization", in_out_record.specialization, Presence::OPTIONAL);
     };
     const auto map_abilities = [&](Fields group) -> bool {
         const auto map_temporary = [&](Fields values) -> bool {
@@ -515,10 +515,10 @@ bool schema(Fields fields, CharacterRecord& in_out_record)
             && flags(group, "hide", in_out_record.hide_flags, HIDE_FLAGS);
     };
     const auto map_talks = [&](Fields group) -> bool {
-        return named_values(group, in_out_record.talks, NamedTable::Languages);
+        return named_values(group, in_out_record.talks, NamedTable::LANGUAGES);
     };
     const auto map_skills = [&](Fields group) -> bool {
-        return named_values(group, in_out_record.skills, NamedTable::Skills);
+        return named_values(group, in_out_record.skills, NamedTable::SKILLS);
     };
     return fields.field("schema_version", in_out_record.schema_version)
         && in_out_record.schema_version == 1
@@ -535,8 +535,8 @@ bool schema(Fields fields, CharacterRecord& in_out_record)
         && fields.member("points", map_points)
         && fields.member("professions", map_professions)
         && fields.member("flags", map_flags)
-        && fields.field("color_mask", in_out_record.color_mask, Presence::Optional)
-        && colors(fields, in_out_record.colors, ColorOwner::Character)
+        && fields.field("color_mask", in_out_record.color_mask, Presence::OPTIONAL)
+        && colors(fields, in_out_record.colors, ColorOwner::CHARACTER)
         && fields.member("talks", map_talks)
         && fields.member("skills", map_skills)
         && fields.array("affects", in_out_record.affects, affect)

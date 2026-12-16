@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_STORAGE_FS_PLAYER_PATHS_H
+#define ROTS_STORAGE_FS_PLAYER_PATHS_H
 #include "rots/persistence_codec/identity.h"
 #include "rots/persistence_dto/bank_vault_record.h"
 #include "rots/persistence_dto/inventory_bundle_record.h"
@@ -19,10 +20,10 @@ inline constexpr std::uint64_t LEGACY_LIMIT = std::numeric_limits<std::int32_t>:
 // Starts the directory of an account or vault and the file name of a character.
 inline constexpr std::string_view KEY_PREFIX = "u-";
 // Owner-only file that creates missing parents and fails the commit if the target exists.
-inline constexpr WriteOptions PRIVATE_CREATE { FileAccess::Private, true, true };
+inline constexpr WriteOptions PRIVATE_CREATE { FileAccess::PRIVATE, true, true };
 
-// Return the highest player ID issued or reserved, never below LEGACY_LIMIT. NotFound before
-// an import, CorruptData if the counter is damaged, RecoveryRequired while the root directory
+// Return the highest player ID issued or reserved, never below LEGACY_LIMIT. NOT_FOUND before
+// an import, CORRUPT_DATA if the counter is damaged, RECOVERY_REQUIRED while the root directory
 // holds a reservation.
 [[nodiscard]] storage_ports::StoreResult<std::uint64_t> high_water(const AtomicFileStore& files);
 
@@ -88,3 +89,5 @@ inline bool valid(storage_ports::CharacterKey key)
         && persistence_codec::valid_character_name(key.name);
 }
 } // namespace rots::storage_fs::detail
+
+#endif

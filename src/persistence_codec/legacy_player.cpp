@@ -495,7 +495,7 @@ Result<CharacterRecord> LegacyMigrationAdapter::player(std::string_view text)
     using Response = Result<CharacterRecord>;
     const auto header_end = text.find_first_of("\r\n");
     if (text.find('\0') != text.npos || text.substr(0, header_end) != PLAYER_HEADER) {
-        return Response::failure(CodecError::Malformed);
+        return Response::failure(CodecError::MALFORMED);
     }
 
     text.remove_prefix(PLAYER_HEADER.size());
@@ -509,14 +509,14 @@ Result<CharacterRecord> LegacyMigrationAdapter::player(std::string_view text)
         skip_breaks(text);
         if (line == "end" && text.empty()) {
             if (!player.finish()) {
-                return Response::failure(CodecError::InvalidRecord);
+                return Response::failure(CodecError::INVALID_RECORD);
             }
 
             return Response::success(std::move(player.record));
         }
 
         if (line.size() > MAX_LINE_LENGTH) {
-            return Response::failure(CodecError::Malformed);
+            return Response::failure(CodecError::MALFORMED);
         }
 
         const auto key_end = line.find_first_of(" \t\v\f");
@@ -527,7 +527,7 @@ Result<CharacterRecord> LegacyMigrationAdapter::player(std::string_view text)
         }
 
         if (line.size() < VALUE_COLUMN) {
-            return Response::failure(CodecError::Malformed);
+            return Response::failure(CodecError::MALFORMED);
         }
 
         player.host_continuation = key == "host";
@@ -536,7 +536,7 @@ Result<CharacterRecord> LegacyMigrationAdapter::player(std::string_view text)
             const auto end = text.find('~');
             if (end == text.npos || end >= DESCRIPTION_BUFFER_SIZE
                 || !player.seen.emplace(key, -1).second) {
-                return Response::failure(CodecError::Malformed);
+                return Response::failure(CodecError::MALFORMED);
             }
 
             const auto description = text.substr(0, end);
@@ -544,10 +544,10 @@ Result<CharacterRecord> LegacyMigrationAdapter::player(std::string_view text)
             text.remove_prefix(end + 1);
             skip_breaks(text);
         } else if (!player.field(key, value)) {
-            return Response::failure(CodecError::InvalidRecord);
+            return Response::failure(CodecError::INVALID_RECORD);
         }
     }
 
-    return Response::failure(CodecError::Malformed);
+    return Response::failure(CodecError::MALFORMED);
 }
 } // namespace rots::persistence_codec

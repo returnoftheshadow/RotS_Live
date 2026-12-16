@@ -16,12 +16,12 @@ namespace {
     using detail::valid;
     using detail::vault_path;
     // Owner-only file that creates missing parents and may replace an existing target.
-    constexpr WriteOptions PRIVATE_WRITE { FileAccess::Private, true, false };
+    constexpr WriteOptions PRIVATE_WRITE { FileAccess::PRIVATE, true, false };
     // Shortest account name the server accepts (MIN_ACCOUNT_NAME_LENGTH).
     constexpr std::size_t MIN_ACCOUNT_NAME = 3;
 
     // Abort the batch and return reason as the failure.
-    StoreStatus reject(TransactionGuard& batch, StoreError reason = StoreError::InvalidArgument)
+    StoreStatus reject(TransactionGuard& batch, StoreError reason = StoreError::INVALID_ARGUMENT)
     {
         batch.abort();
         return StoreStatus::failure(reason);
@@ -38,7 +38,7 @@ namespace {
     }
 
     // Read and decode key, seeing the batch's staged bytes when one is given.
-    // Bytes that do not decode are CorruptData.
+    // Bytes that do not decode are CORRUPT_DATA.
     template <class Record>
     StoreResult<Record> load(const AtomicFileStore& files, const disk::path& key,
         Result<Record> (*decode)(std::string_view), const TransactionGuard* batch = nullptr)
@@ -49,7 +49,7 @@ namespace {
         }
         const auto record = decode(*bytes.value());
         if (!record) {
-            return StoreResult<Record>::failure(StoreError::CorruptData);
+            return StoreResult<Record>::failure(StoreError::CORRUPT_DATA);
         }
         return StoreResult<Record>::success(*record.value());
     }
@@ -60,14 +60,14 @@ namespace {
     {
         using Response = StoreResult<CharacterRecord>;
         if (!valid(key)) {
-            return Response::failure(StoreError::InvalidArgument);
+            return Response::failure(StoreError::INVALID_ARGUMENT);
         }
         const auto path = asset(key, ".character.json");
         auto loaded = load(files, path, decode_character, batch);
         if (loaded
             && (normalize(loaded.value()->name) != normalize(key.name)
                 || !loaded.value()->persistent_id.value())) {
-            return Response::failure(StoreError::CorruptData);
+            return Response::failure(StoreError::CORRUPT_DATA);
         }
         return loaded;
     }
@@ -86,11 +86,11 @@ namespace {
     std::string_view partition(VaultStore::Side side)
     {
         switch (side) {
-        case VaultStore::Side::Light:
+        case VaultStore::Side::LIGHT:
             return "vault_light.json";
-        case VaultStore::Side::Dark:
+        case VaultStore::Side::DARK:
             return "vault_dark.json";
-        case VaultStore::Side::Third:
+        case VaultStore::Side::THIRD:
             return "vault_third.json";
         }
         return { };
@@ -107,7 +107,7 @@ namespace {
             }
 
             if (number > *limit.value()) {
-                return reject(batch, StoreError::Conflict);
+                return reject(batch, StoreError::CONFLICT);
             }
         }
         return StoreStatus::success({ });
@@ -123,12 +123,12 @@ namespace {
 StoreResult<AccountRecord> PlayerFiles::load_by_email(std::string_view normalized_email) const
 {
     if (!valid_email(normalized_email)) {
-        return StoreResult<AccountRecord>::failure(StoreError::InvalidArgument);
+        return StoreResult<AccountRecord>::failure(StoreError::INVALID_ARGUMENT);
     }
     const auto path = account_directory(normalized_email) / "account.json";
     auto loaded = load(files, path, decode_account);
     if (loaded && loaded.value()->normalized_email != normalized_email) {
-        return StoreResult<AccountRecord>::failure(StoreError::CorruptData);
+        return StoreResult<AccountRecord>::failure(StoreError::CORRUPT_DATA);
     }
     return loaded;
 }
@@ -139,12 +139,12 @@ StoreStatus PlayerFiles::save(TransactionGuard& batch, const AccountRecord& acco
         return reject(batch);
     }
     const auto previous = load_by_email(account.normalized_email);
-    if (!previous && *previous.error() != StoreError::NotFound) {
+    if (!previous && *previous.error() != StoreError::NOT_FOUND) {
         return reject(batch, *previous.error());
     }
 
     if (previous && previous.value()->account_name != account.account_name) {
-        return reject(batch, StoreError::Conflict);
+        return reject(batch, StoreError::CONFLICT);
     }
     const auto path = account_directory(account.normalized_email) / "account.json";
     const auto encoded = encode_account(account);
@@ -156,7 +156,7 @@ StoreResult<std::vector<AccountRecord>> PlayerFiles::list_all() const
     using Response = StoreResult<std::vector<AccountRecord>>;
     const auto entries = files.list("accounts");
     if (!entries) {
-        if (*entries.error() == StoreError::NotFound && files.list()) {
+        if (*entries.error() == StoreError::NOT_FOUND && files.list()) {
             return Response::success({ });
         }
         return Response::failure(*entries.error());
@@ -167,22 +167,22 @@ StoreResult<std::vector<AccountRecord>> PlayerFiles::list_all() const
     for (const auto& entry : directories) {
         const auto leaf = entry.key.filename().string();
         if (!entry.directory || leaf.find(KEY_PREFIX) != 0) {
-            return Response::failure(StoreError::CorruptData);
+            return Response::failure(StoreError::CORRUPT_DATA);
         }
         const auto email = leaf.substr(KEY_PREFIX.size());
         if (!valid_email(email)) {
-            return Response::failure(StoreError::CorruptData);
+            return Response::failure(StoreError::CORRUPT_DATA);
         }
         const auto account = load_by_email(email);
         if (!account) {
-            if (*account.error() == StoreError::NotFound) {
-                return Response::failure(StoreError::CorruptData);
+            if (*account.error() == StoreError::NOT_FOUND) {
+                return Response::failure(StoreError::CORRUPT_DATA);
             }
             return Response::failure(*account.error());
         }
 
         if (!names.insert(account.value()->account_name).second) {
-            return Response::failure(StoreError::Conflict);
+            return Response::failure(StoreError::CONFLICT);
         }
         accounts.push_back(*account.value());
     }
@@ -197,7 +197,7 @@ StoreResult<CharacterRecord> PlayerFiles::load_character(CharacterKey key) const
 StoreResult<InventoryBundleRecord> PlayerFiles::load_inventory(CharacterKey key) const
 {
     if (!valid(key)) {
-        return StoreResult<InventoryBundleRecord>::failure(StoreError::InvalidArgument);
+        return StoreResult<InventoryBundleRecord>::failure(StoreError::INVALID_ARGUMENT);
     }
     const auto path = asset(key, ".objects.json");
     return load(files, path, decode_inventory);
@@ -211,12 +211,12 @@ StoreStatus PlayerFiles::save_character(
         return reject(batch);
     }
     const auto previous = load_character(key);
-    if (!previous && *previous.error() != StoreError::NotFound) {
+    if (!previous && *previous.error() != StoreError::NOT_FOUND) {
         return reject(batch, *previous.error());
     }
 
     if (previous && previous.value()->persistent_id != character.persistent_id) {
-        return reject(batch, StoreError::Conflict);
+        return reject(batch, StoreError::CONFLICT);
     }
 
     if (!previous) {
@@ -225,10 +225,10 @@ StoreStatus PlayerFiles::save_character(
             const auto orphan_path = asset(key, suffix);
             const auto orphan = files.read_for_update(batch, orphan_path);
             if (orphan) {
-                return reject(batch, StoreError::Conflict);
+                return reject(batch, StoreError::CONFLICT);
             }
 
-            if (*orphan.error() != StoreError::NotFound) {
+            if (*orphan.error() != StoreError::NOT_FOUND) {
                 return reject(batch, *orphan.error());
             }
         }
@@ -264,11 +264,11 @@ StoreStatus PlayerFiles::save_inventory(
 StoreStatus PlayerFiles::delete_character(
     TransactionGuard& batch, CharacterKey key, Removal removal)
 {
-    if (!valid(key) || (removal != Removal::Archive && removal != Removal::Erase)) {
+    if (!valid(key) || (removal != Removal::ARCHIVE && removal != Removal::ERASE)) {
         return reject(batch);
     }
     disk::path archive;
-    if (removal == Removal::Archive) {
+    if (removal == Removal::ARCHIVE) {
         const auto character = load_character(key);
         if (!character) {
             return reject(batch, *character.error());
@@ -281,22 +281,22 @@ StoreStatus PlayerFiles::delete_character(
         const auto path = asset(key, suffix);
         const auto existing = files.read(path);
         if (!existing) {
-            if (*existing.error() == StoreError::NotFound && suffix != ".character.json") {
+            if (*existing.error() == StoreError::NOT_FOUND && suffix != ".character.json") {
                 const auto reserved = files.reserve_absent(batch, path);
                 if (!reserved) {
                     return reserved;
                 }
 
-                if (removal == Removal::Archive) {
+                if (removal == Removal::ARCHIVE) {
                     // An asset this character lacks must be absent from the archive too,
                     // or a leftover would look like part of this archive.
                     const auto destination = archive / path;
                     const auto archived = files.read(destination);
                     if (archived) {
-                        return reject(batch, StoreError::Conflict);
+                        return reject(batch, StoreError::CONFLICT);
                     }
 
-                    if (*archived.error() != StoreError::NotFound) {
+                    if (*archived.error() != StoreError::NOT_FOUND) {
                         return reject(batch, *archived.error());
                     }
                     const auto claimed = files.reserve_absent(batch, destination);
@@ -309,7 +309,7 @@ StoreStatus PlayerFiles::delete_character(
             return reject(batch, *existing.error());
         }
 
-        if (removal == Removal::Archive) {
+        if (removal == Removal::ARCHIVE) {
             const auto archived = files.stage(
                 batch, archive / path, *existing.value(), detail::PRIVATE_CREATE);
             if (!archived) {
@@ -355,12 +355,12 @@ StoreResult<std::vector<PlayerFiles::Summary>> PlayerFiles::scan_summaries() con
             }
             constexpr auto affixes = KEY_PREFIX.size() + suffix.size();
             if (leaf.size() <= affixes || leaf.find(KEY_PREFIX) != 0) {
-                return Response::failure(StoreError::CorruptData);
+                return Response::failure(StoreError::CORRUPT_DATA);
             }
             const auto name = leaf.substr(KEY_PREFIX.size(), leaf.size() - affixes);
             const CharacterKey key { email, name };
             if (entry.directory || !valid(key) || asset(key, suffix) != entry.key) {
-                return Response::failure(StoreError::CorruptData);
+                return Response::failure(StoreError::CORRUPT_DATA);
             }
             const auto character = load_character(key);
             if (!character) {
@@ -369,7 +369,7 @@ StoreResult<std::vector<PlayerFiles::Summary>> PlayerFiles::scan_summaries() con
             const auto& record = *character.value();
             if (!names.insert(name).second
                 || !identities.insert(record.persistent_id.value()).second) {
-                return Response::failure(StoreError::Conflict);
+                return Response::failure(StoreError::CONFLICT);
             }
             result.push_back({ record.persistent_id, record.name, record.level });
         }
@@ -382,7 +382,7 @@ StoreResult<BankVaultRecord> PlayerFiles::load_vault(
 {
     const auto leaf = partition(side);
     if (!canonical_name(normalized_account_name) || leaf.empty()) {
-        return StoreResult<BankVaultRecord>::failure(StoreError::InvalidArgument);
+        return StoreResult<BankVaultRecord>::failure(StoreError::INVALID_ARGUMENT);
     }
     const auto path = vault_path(normalized_account_name, leaf);
     return load(files, path, decode_vault);
@@ -408,7 +408,7 @@ StoreStatus PlayerFiles::save_vault(TransactionGuard& batch,
 StoreResult<ExploitHistory> PlayerFiles::load_history(CharacterKey key) const
 {
     if (!valid(key)) {
-        return StoreResult<ExploitHistory>::failure(StoreError::InvalidArgument);
+        return StoreResult<ExploitHistory>::failure(StoreError::INVALID_ARGUMENT);
     }
     const auto path = asset(key, ".exploits.json");
     return load(files, path, decode_exploits);
@@ -425,7 +425,7 @@ StoreStatus PlayerFiles::append(
         return reject(batch, *character.error());
     }
     const auto previous = load_history(key);
-    if (!previous && *previous.error() != StoreError::NotFound) {
+    if (!previous && *previous.error() != StoreError::NOT_FOUND) {
         return reject(batch, *previous.error());
     }
     ExploitHistory history;

@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_DICE_SEEDED_RANDOM_SOURCE_H
+#define ROTS_DICE_SEEDED_RANDOM_SOURCE_H
 
 #include "rots/dice/random_source.h"
 #include <random>
@@ -21,3 +22,5 @@ private:
 };
 
 } // namespace rots::dice
+
+#endif

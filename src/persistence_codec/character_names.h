@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_PERSISTENCE_CODEC_CHARACTER_NAMES_H
+#define ROTS_PERSISTENCE_CODEC_CHARACTER_NAMES_H
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -145,3 +146,5 @@ template <std::size_t Count>
     return result;
 }
 } // namespace rots::persistence_codec::detail
+
+#endif

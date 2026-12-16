@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_PERSISTENCE_DTO_WORLD_DOCUMENT_H
+#define ROTS_PERSISTENCE_DTO_WORLD_DOCUMENT_H
 
 #include "rots/domain_ids/domain_ids.h"
 #include <array>
@@ -12,13 +13,13 @@ namespace rots::persistence_dto {
 
 // World file families, each with its legacy file extension.
 enum class WorldFormat {
-    Rooms, // wld
-    Mobiles, // mob
-    Objects, // obj
-    Zones, // zon
-    Shops, // shp
-    Scripts, // scr
-    Mudlle // mdl
+    ROOMS, // wld
+    MOBILES, // mob
+    OBJECTS, // obj
+    ZONES, // zon
+    SHOPS, // shp
+    SCRIPTS, // scr
+    MUDLLE // mdl
 };
 
 // A keyword and its inspectable text, in file order.
@@ -295,3 +296,5 @@ using WorldDocument = std::variant<RoomFileDocument, WorldFileDocument<WorldMobD
     WorldFileDocument<WorldMudlleDef>>;
 
 } // namespace rots::persistence_dto
+
+#endif

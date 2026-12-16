@@ -19,9 +19,9 @@ struct Family {
 };
 
 // Every family in the public corpus and the optional operator snapshot.
-constexpr Family FAMILIES[] = { { WorldFormat::Rooms, "wld" }, { WorldFormat::Mobiles, "mob" },
-    { WorldFormat::Objects, "obj" }, { WorldFormat::Zones, "zon" }, { WorldFormat::Shops, "shp" },
-    { WorldFormat::Scripts, "scr" }, { WorldFormat::Mudlle, "mdl" } };
+constexpr Family FAMILIES[] = { { WorldFormat::ROOMS, "wld" }, { WorldFormat::MOBILES, "mob" },
+    { WorldFormat::OBJECTS, "obj" }, { WorldFormat::ZONES, "zon" }, { WorldFormat::SHOPS, "shp" },
+    { WorldFormat::SCRIPTS, "scr" }, { WorldFormat::MUDLLE, "mdl" } };
 
 // The repository's top folder, found from this file's location, not the current directory.
 filesystem::path repository_root()
@@ -107,7 +107,7 @@ TEST(WorldCodecs, RejectsCommentsOutsideTheZoneCommandList)
             EXPECT_EQ(0u, parsed.error()->offset);
         }
     }
-    EXPECT_FALSE(parse(WorldFormat::Rooms,
+    EXPECT_FALSE(parse(WorldFormat::ROOMS,
         "#1\nOne~\n~\n1 0 0\nS\n* stray\n#2\nTwo~\n~\n1 0 0\nS\n#99999\n$~\n"));
 }
 
@@ -116,34 +116,34 @@ TEST(WorldCodecs, RequiresRoomNumbersOnTheLineFollowingTheDescription)
     const std::string start = "#1\nOne~\n~\n";
     const std::string end = "\nS\n#99999\n$~\n";
     for (const auto* numbers : { "\n1 8 2 3", " \t\r\n1 8 2 3", "1 8\n2 3", "1\n8 2 3" }) {
-        EXPECT_FALSE(parse(WorldFormat::Rooms, start + numbers + end));
+        EXPECT_FALSE(parse(WorldFormat::ROOMS, start + numbers + end));
     }
-    EXPECT_TRUE(parse(WorldFormat::Rooms, start + "  1 8 2" + end));
-    EXPECT_TRUE(parse(WorldFormat::Rooms, start + "\r1 8 2 3" + end));
+    EXPECT_TRUE(parse(WorldFormat::ROOMS, start + "  1 8 2" + end));
+    EXPECT_TRUE(parse(WorldFormat::ROOMS, start + "\r1 8 2 3" + end));
 }
 
 TEST(WorldCodecs, RejectsRoomNumbersBeyondTheLegacyReadBufferOnParseAndOnEdit)
 {
     const auto start = "#1\nOne~\n~\n" + std::string(247, ' ');
     const std::string end = "\nS\n#99999\n$~\n";
-    const auto parsed = parse(WorldFormat::Rooms, start + "1 8 2 3" + end);
+    const auto parsed = parse(WorldFormat::ROOMS, start + "1 8 2 3" + end);
     ASSERT_TRUE(parsed);
     auto document = *parsed.value();
     std::get<RoomFileDocument>(document).records.front().record.level = 30;
     EXPECT_FALSE(serialize(document));
-    EXPECT_FALSE(parse(WorldFormat::Rooms, start + "1 8 2 30" + end));
+    EXPECT_FALSE(parse(WorldFormat::ROOMS, start + "1 8 2 30" + end));
 }
 
 TEST(WorldCodecs, RejectsRoomSectionsHiddenByAnOverlongHeaderAndSplitEffectRows)
 {
     const std::string header = "#1\nOne~\n~\n1 8 2 3";
     const std::string end = "\nS\n#99999\n$~\n";
-    EXPECT_FALSE(parse(WorldFormat::Rooms, header + std::string(247, ' ') + "F" + end));
-    EXPECT_TRUE(parse(WorldFormat::Rooms, header + std::string(247, ' ') + end));
-    EXPECT_FALSE(parse(WorldFormat::Rooms, header + "\nF\n1 2\n3 4" + end));
+    EXPECT_FALSE(parse(WorldFormat::ROOMS, header + std::string(247, ' ') + "F" + end));
+    EXPECT_TRUE(parse(WorldFormat::ROOMS, header + std::string(247, ' ') + end));
+    EXPECT_FALSE(parse(WorldFormat::ROOMS, header + "\nF\n1 2\n3 4" + end));
     EXPECT_FALSE(
-        parse(WorldFormat::Rooms, header + "\nF\n1 2 3" + std::string(249, ' ') + "4" + end));
-    EXPECT_TRUE(parse(WorldFormat::Rooms, header + "\nF\n  1 2 3 4" + end));
+        parse(WorldFormat::ROOMS, header + "\nF\n1 2 3" + std::string(249, ' ') + "4" + end));
+    EXPECT_TRUE(parse(WorldFormat::ROOMS, header + "\nF\n  1 2 3 4" + end));
 }
 
 TEST(WorldCodecs, RejectsResetRowsThatWouldConsumeTheNextCommandOrStop)
@@ -151,11 +151,11 @@ TEST(WorldCodecs, RejectsResetRowsThatWouldConsumeTheNextCommandOrStop)
     const std::string start = "#11 Dock~\n~\n~\n0\nx 0 0 0\n1199\n10\n2\n";
     for (const auto* row : { "M 0 1105 1101 1", "E 0 1 2 3 4 5 6", "P 0 1 2 3 4 5",
              "O 0 1 2 3 4", "* 0 1 2 3 4" }) {
-        EXPECT_FALSE(parse(WorldFormat::Zones, start + row + "\nS\n")) << row;
+        EXPECT_FALSE(parse(WorldFormat::ZONES, start + row + "\nS\n")) << row;
         EXPECT_FALSE(
-            parse(WorldFormat::Zones, start + row + " \t\r\nE 0 1 2 3 4 5 6 7\nS\n"))
+            parse(WorldFormat::ZONES, start + row + " \t\r\nE 0 1 2 3 4 5 6 7\nS\n"))
             << row;
-        EXPECT_TRUE(parse(WorldFormat::Zones, start + row + " comment\nS\n")) << row;
+        EXPECT_TRUE(parse(WorldFormat::ZONES, start + row + " comment\nS\n")) << row;
     }
 }
 
@@ -163,7 +163,7 @@ TEST(WorldCodecs, RejectsLoneSignsInResetsThatAreScannedTwice)
 {
     const std::string start = "#11 Dock~\n~\n~\n0\nx 0 0 0\n1199\n10\n2\n";
     for (const auto* row : { "M 0 1105 1101 -", "P 0 1 2 3 4 +", "E 0 - 5 6" }) {
-        EXPECT_FALSE(parse(WorldFormat::Zones, start + row + "\nE 0 1 2 3 4 5 6 7\nS\n")) << row;
+        EXPECT_FALSE(parse(WorldFormat::ZONES, start + row + "\nE 0 1 2 3 4 5 6 7\nS\n")) << row;
     }
 }
 
@@ -173,7 +173,7 @@ TEST(WorldCodecs, PreservesSignAndLongNumberCommentsWhenEditingALaterReset)
                                "* - old keeper\n* 999999999999999999999999 closed\n"
                                "= 1 new section\nM 0 ";
     const std::string suffix = " 1101 0 100 100 1 1\nS\n";
-    const auto parsed = parse(WorldFormat::Zones, prefix + "1105" + suffix);
+    const auto parsed = parse(WorldFormat::ZONES, prefix + "1105" + suffix);
     ASSERT_TRUE(parsed);
     auto document = *parsed.value();
     auto& zone = std::get<WorldFileDocument<WorldZoneDef>>(document).records.front().record;
@@ -194,7 +194,7 @@ TEST(WorldCodecs, EditsOneWordWithoutInsertingServerCarriageReturnsOnDisk)
     });
     const std::string start = "#1\nOne~\n";
     const std::string end = "~\n1 8 2 3\nS\n#99999\n$~\n";
-    const auto parsed = parse(WorldFormat::Rooms, start + "First\nSecond" + end);
+    const auto parsed = parse(WorldFormat::ROOMS, start + "First\nSecond" + end);
     ASSERT_TRUE(parsed);
     auto document = *parsed.value();
     auto& room = std::get<RoomFileDocument>(document).records.front().record;
@@ -203,7 +203,7 @@ TEST(WorldCodecs, EditsOneWordWithoutInsertingServerCarriageReturnsOnDisk)
         const auto written = serialize(document);
         ASSERT_TRUE(written);
         EXPECT_EQ(start + "First\nThird" + end, *written.value());
-        const auto reread = parse(WorldFormat::Rooms, *written.value());
+        const auto reread = parse(WorldFormat::ROOMS, *written.value());
         ASSERT_TRUE(reread);
         const auto& reread_room
             = std::get<RoomFileDocument>(*reread.value()).records.front().record;
@@ -216,7 +216,7 @@ TEST(WorldCodecs, RetainsBlankParagraphsWhenEditingDecodedOrPlainText)
     const std::string start = "#1\nOne~\n";
     const std::string end = "~\n1 8 2 3\nS\n#99999\n$~\n";
     for (const auto* separator : { "\n\n", "\r\n\r\n", "\n\t\n\n" }) {
-        const auto parsed = parse(WorldFormat::Rooms, start + "First" + separator + "Second" + end);
+        const auto parsed = parse(WorldFormat::ROOMS, start + "First" + separator + "Second" + end);
         ASSERT_TRUE(parsed);
         auto document = *parsed.value();
         auto& room = std::get<RoomFileDocument>(document).records.front().record;
@@ -227,7 +227,7 @@ TEST(WorldCodecs, RetainsBlankParagraphsWhenEditingDecodedOrPlainText)
         const auto written = serialize(document);
         ASSERT_TRUE(written);
         EXPECT_EQ(start + "First" + separator + "Third" + end, *written.value());
-        const auto reread = parse(WorldFormat::Rooms, *written.value());
+        const auto reread = parse(WorldFormat::ROOMS, *written.value());
         ASSERT_TRUE(reread);
         const auto& reread_room
             = std::get<RoomFileDocument>(*reread.value()).records.front().record;
@@ -237,7 +237,7 @@ TEST(WorldCodecs, RetainsBlankParagraphsWhenEditingDecodedOrPlainText)
             description = replacement;
             const auto plain = serialize(document);
             ASSERT_TRUE(plain);
-            const auto normalized = parse(WorldFormat::Rooms, *plain.value());
+            const auto normalized = parse(WorldFormat::ROOMS, *plain.value());
             ASSERT_TRUE(normalized);
             const auto& normalized_room
                 = std::get<RoomFileDocument>(*normalized.value()).records.front().record;
@@ -252,9 +252,9 @@ TEST(WorldCodecs, RejectsUnreadableInputAndUnrepresentableEdits)
         EXPECT_FALSE(parse(family.format, "#1\nunfinished\n"));
         EXPECT_FALSE(parse(family.format, std::string(2, '\0')));
     }
-    EXPECT_FALSE(parse(WorldFormat::Rooms, "#99999\n"));
-    EXPECT_FALSE(parse(WorldFormat::Mudlle, "#1\n" + std::string(8192, 'x') + "\n#99999\n"));
-    const auto parsed = parse(WorldFormat::Rooms, "#7\nQuay~\n~\n1 2 3 4\nS\n#99999\n$~\n");
+    EXPECT_FALSE(parse(WorldFormat::ROOMS, "#99999\n"));
+    EXPECT_FALSE(parse(WorldFormat::MUDLLE, "#1\n" + std::string(8192, 'x') + "\n#99999\n"));
+    const auto parsed = parse(WorldFormat::ROOMS, "#7\nQuay~\n~\n1 2 3 4\nS\n#99999\n$~\n");
     ASSERT_TRUE(parsed);
     auto document = *parsed.value();
     auto& room = std::get<RoomFileDocument>(document).records.front().record;
@@ -273,22 +273,22 @@ TEST(WorldCodecs, RejectsEditsThatWouldStopTheServerBeforeTheLastRecord)
         ASSERT_TRUE(parsed);
         auto document = *parsed.value();
         switch (family.format) {
-        case WorldFormat::Rooms: {
+        case WorldFormat::ROOMS: {
             auto& rooms = std::get<RoomFileDocument>(document);
             rooms.records.front().record.name = "$Quay";
             break;
         }
-        case WorldFormat::Scripts: {
+        case WorldFormat::SCRIPTS: {
             auto& scripts = std::get<WorldFileDocument<WorldScriptDef>>(document);
             scripts.records.front().record.name = "$stub";
             break;
         }
-        case WorldFormat::Mobiles: {
+        case WorldFormat::MOBILES: {
             auto& mobiles = std::get<WorldFileDocument<WorldMobDef>>(document);
             mobiles.records.front().record.number = rots::domain_ids::MobVnum { 100000 };
             break;
         }
-        case WorldFormat::Objects: {
+        case WorldFormat::OBJECTS: {
             auto& objects = std::get<WorldFileDocument<WorldObjDef>>(document);
             objects.records.front().record.number = rots::domain_ids::ObjVnum { 100000 };
             break;
@@ -303,7 +303,7 @@ TEST(WorldCodecs, RejectsEditsThatWouldStopTheServerBeforeTheLastRecord)
 
 TEST(WorldCodecs, RefusesIncompleteProgramOperandsAndExcessLabelsOnReplacement)
 {
-    const auto parsed = parse(WorldFormat::Mudlle, "#1\nstay\n#99999\n");
+    const auto parsed = parse(WorldFormat::MUDLLE, "#1\nstay\n#99999\n");
     ASSERT_TRUE(parsed);
     auto document = *parsed.value();
     auto& program = std::get<WorldFileDocument<WorldMudlleDef>>(document).records.front().record;
@@ -329,7 +329,7 @@ TEST(WorldCodecs, EnforcesEditorLimitsOnlyWhenChangingMobileOptions)
     const auto stop = bytes.find("#99999");
     ASSERT_NE(bytes.npos, stop);
     bytes.insert(stop, "store=1#old~\n");
-    const auto loaded = parse(WorldFormat::Mobiles, bytes);
+    const auto loaded = parse(WorldFormat::MOBILES, bytes);
     ASSERT_TRUE(loaded);
     auto document = *loaded.value();
     ASSERT_TRUE(serialize(document));
@@ -359,7 +359,7 @@ TEST(WorldCodecs, KeepsAnOmittedClosingHourDistinctFromMidnight)
 
         const auto line_end = bytes.find('\n', closing);
         bytes.replace(closing + 2, line_end - closing - 2, closing_text);
-        const auto loaded = parse(WorldFormat::Shops, bytes);
+        const auto loaded = parse(WorldFormat::SHOPS, bytes);
         ASSERT_TRUE(loaded);
         const auto& records = std::get<WorldFileDocument<WorldShopDef>>(*loaded.value()).records;
         ASSERT_EQ(1u, records.size());

@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_STORAGE_FS_STORAGE_PATHS_H
+#define ROTS_STORAGE_FS_STORAGE_PATHS_H
 
 #include "rots/storage_fs/atomic_file_store.h"
 #include <system_error>
@@ -41,12 +42,12 @@ struct CreatedParent {
 [[nodiscard]] bool valid_key(const std::filesystem::path& key);
 
 // Succeed when root is an absolute path made only of real directories. A missing part is
-// NotFound; a relative path, a link, '.' or '..' is InvalidArgument.
+// NOT_FOUND; a relative path, a link, '.' or '..' is INVALID_ARGUMENT.
 [[nodiscard]] storage_ports::StoreStatus check_root(const std::filesystem::path& root);
 
 // Return true if key names a regular file under a validated root, false if it is absent.
 // With out_created, creates missing owner-only parents and appends each to it for rollback;
-// without it a missing parent is NotFound.
+// without it a missing parent is NOT_FOUND.
 [[nodiscard]] storage_ports::StoreResult<bool> inspect(const std::filesystem::path& root,
     const std::filesystem::path& key, Operation operation,
     std::vector<CreatedParent>* out_created = nullptr);
@@ -55,3 +56,5 @@ struct CreatedParent {
 [[nodiscard]] std::filesystem::path reservation_path(const std::filesystem::path& target);
 
 } // namespace rots::storage_fs::detail
+
+#endif

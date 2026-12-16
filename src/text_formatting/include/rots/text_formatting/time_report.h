@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_TEXT_FORMATTING_TIME_REPORT_H
+#define ROTS_TEXT_FORMATTING_TIME_REPORT_H
 
 #include <string>
 #include <string_view>
@@ -24,3 +25,5 @@ void build_hour_text(int hours, std::string& out_text);
 void build_time_report(const TimeSnapshot& snapshot, std::string_view hour_text,
     std::string& out_report);
 }
+
+#endif

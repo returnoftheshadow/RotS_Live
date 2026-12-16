@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_PERSISTENCE_DTO_ACCOUNT_RECORD_H
+#define ROTS_PERSISTENCE_DTO_ACCOUNT_RECORD_H
 
 #include "rots/bit_flags/bit_flags.h"
 #include "rots/persistence_dto/color_settings.h"
@@ -78,3 +79,5 @@ struct AccountRecord {
 };
 
 } // namespace rots::persistence_dto
+
+#endif

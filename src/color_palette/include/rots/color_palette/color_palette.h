@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_COLOR_PALETTE_COLOR_PALETTE_H
+#define ROTS_COLOR_PALETTE_COLOR_PALETTE_H
 
 #include "rots/color_palette/color_slot.h"
 #include <string>
@@ -7,10 +8,10 @@
 namespace rots::color_palette {
 // Rendering mode chosen by the caller.
 enum class ColorCapability {
-    Plain, // Suppress color.
-    Ansi, // Sixteen-color approximation.
-    Xterm, // 256-color cube.
-    TrueColor // Full RGB channels.
+    PLAIN, // Suppress color.
+    ANSI, // Sixteen-color approximation.
+    XTERM, // 256-color cube.
+    TRUE_COLOR // Full RGB channels.
 };
 
 // Returns letter's four-byte code, or an empty view for unknown letters.
@@ -19,11 +20,11 @@ std::string_view letter_code(char letter);
 // after those four bytes is ignored.
 bool is_valid_colour(std::string_view code);
 // Returns the escape for a four-byte cube code, the reset escape for an invalid code, or an empty
-// view for Plain. The view is valid until out_scratch is changed or destroyed.
+// view for PLAIN. The view is valid until out_scratch is changed or destroyed.
 std::string_view color_escape(std::string_view code, ColorCapability capability,
     char (&out_scratch)[24]);
 // Replaces out_text with the escape for a shorthand letter or a four-byte cube code. out_text is
-// empty for an unknown letter and for Plain; an invalid code gives the reset escape.
+// empty for an unknown letter and for PLAIN; an invalid code gives the reset escape.
 void render_color(std::string_view code, ColorCapability capability, std::string& out_text);
 // Returns the index, CNRM to CBWHT, of the colour nearest to 8-bit channels; the lowest on a tie.
 int nearest_ansi_color(int red, int green, int blue);
@@ -34,3 +35,5 @@ int nearest_ansi_color(int red, int green, int blue);
 void render_slot(const color_slot_data& slot, int fallback, const char* const* color_sequence,
     char* out_buffer, std::size_t capacity);
 } // namespace rots::color_palette
+
+#endif

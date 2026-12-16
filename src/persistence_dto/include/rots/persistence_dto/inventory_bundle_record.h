@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_PERSISTENCE_DTO_INVENTORY_BUNDLE_RECORD_H
+#define ROTS_PERSISTENCE_DTO_INVENTORY_BUNDLE_RECORD_H
 
 #include "rots/persistence_dto/object_record.h"
 #include <array>
@@ -63,3 +64,5 @@ struct InventoryBundleRecord {
 };
 
 } // namespace rots::persistence_dto
+
+#endif

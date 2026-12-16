@@ -215,8 +215,8 @@ immediate children, excluding reservations. Empty input selects the root.
 An invalid entry or incomplete scan fails the whole listing.
 
 Published files default to owner read/write (0600) on mode-based filesystems.
-Use `FileAccess::Preserve` for existing world files (ordinary access bits only,
-0600 for new files) or `GroupReadWrite` for 0660. Provision shared parents
+Use `FileAccess::PRESERVE` for existing world files (ordinary access bits only,
+0600 for new files) or `GROUP_READ_WRITE` for 0660. Provision shared parents
 separately. Private staging directories retain inherited setgid where supported.
 Replacement and copy-based rollback cannot guarantee arbitrary ownership,
 group or ACL preservation. Configure and verify host access controls, including
@@ -249,9 +249,9 @@ journal or automatic replay.
 | Commit outcome | Caller action |
 | --- | --- |
 | Success | All writes and erases published. |
-| `CommittedCleanupFailed` | All writes and erases published. Inspect retained scratch files and avoid replay. |
-| `RecoveryRequired` | Stop writes. Inspect the targets and retained directories. An `old` file holds the original when restoration failed. A failed removal can leave a newly created target with no original. |
-| `CleanupFailed` | No file change remains published. Inspect retained scratch files and newly created parents before retrying. |
+| `COMMITTED_CLEANUP_FAILED` | All writes and erases published. Inspect retained scratch files and avoid replay. |
+| `RECOVERY_REQUIRED` | Stop writes. Inspect the targets and retained directories. An `old` file holds the original when restoration failed. A failed removal can leave a newly created target with no original. |
+| `CLEANUP_FAILED` | No file change remains published. Inspect retained scratch files and newly created parents before retrying. |
 | Other first-commit failure | No file change remains published. Correct the cause before starting a new batch. |
 
 The portable checks apply on every platform. Decide and test the required

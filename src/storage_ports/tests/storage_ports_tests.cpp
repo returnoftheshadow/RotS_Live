@@ -20,12 +20,12 @@ class MissingAccount final : public AccountStore {
 public:
     StoreResult<AccountRecord> load_by_email(std::string_view) const override
     {
-        return StoreResult<AccountRecord>::failure(StoreError::NotFound);
+        return StoreResult<AccountRecord>::failure(StoreError::NOT_FOUND);
     }
 
     StoreStatus save(TransactionGuard&, const AccountRecord&) override
     {
-        return StoreStatus::failure(StoreError::Conflict);
+        return StoreStatus::failure(StoreError::CONFLICT);
     }
 
     StoreResult<std::vector<AccountRecord>> list_all() const override
@@ -40,7 +40,7 @@ TEST(StoragePorts, DistinguishesMissingAccountFromAnEmptySuccessfulScan)
     const AccountStore& accounts = missing;
     const auto loaded = accounts.load_by_email("nobody@example.invalid");
     ASSERT_NE(loaded.error(), nullptr);
-    EXPECT_EQ(*loaded.error(), StoreError::NotFound);
+    EXPECT_EQ(*loaded.error(), StoreError::NOT_FOUND);
     EXPECT_EQ(loaded.value(), nullptr);
     const auto scanned = accounts.list_all();
     ASSERT_TRUE(scanned);
@@ -67,8 +67,8 @@ public:
         TransactionGuard&, const DocumentKey& key, const WorldDocument& document) override
     {
         const auto* mobiles = std::get_if<WorldFileDocument<WorldMobDef>>(&document);
-        if (!mobiles || key.format != Format::Mobiles || key.entry != mobiles->source) {
-            return StoreStatus::failure(StoreError::InvalidArgument);
+        if (!mobiles || key.format != Format::MOBILES || key.entry != mobiles->source) {
+            return StoreStatus::failure(StoreError::INVALID_ARGUMENT);
         }
         staged.push_back(key.entry);
         return StoreStatus::success({ });
@@ -84,7 +84,7 @@ public:
     StoreStatus commit() override
     {
         if (aborted) {
-            return StoreStatus::failure(StoreError::Aborted);
+            return StoreStatus::failure(StoreError::ABORTED);
         }
         return StoreStatus::success({ });
     }
@@ -100,12 +100,12 @@ public:
     {
         const auto* name = std::get_if<std::string_view>(&recipient);
         if (name == nullptr) {
-            return StoreResult<Records>::failure(StoreError::NotFound);
+            return StoreResult<Records>::failure(StoreError::NOT_FOUND);
         }
 
         const auto found = mailboxes.find(*name);
         if (found == mailboxes.end()) {
-            return StoreResult<Records>::failure(StoreError::NotFound);
+            return StoreResult<Records>::failure(StoreError::NOT_FOUND);
         }
         return StoreResult<Records>::success(found->second);
     }
@@ -115,7 +115,7 @@ public:
     {
         const auto* name = std::get_if<std::string_view>(&recipient);
         if (!name) {
-            return StoreStatus::failure(StoreError::InvalidArgument);
+            return StoreStatus::failure(StoreError::INVALID_ARGUMENT);
         }
         mailboxes[std::string(*name)] = records;
         return StoreStatus::success({ });
@@ -158,7 +158,7 @@ TEST(StoragePorts, KeepsNamedMobileFilesInIndexOrderThroughLoadAndSave)
     MobileFiles files;
     RecordingGuard batch;
     WorldDefinitionStore& store = files;
-    const auto keys = store.index(WorldDefinitionStore::Format::Mobiles);
+    const auto keys = store.index(WorldDefinitionStore::Format::MOBILES);
     ASSERT_TRUE(keys);
     const auto& entries = *keys.value();
     for (const auto& key : entries) {
@@ -175,8 +175,8 @@ TEST(StoragePorts, KeepsNamedMobileFilesInIndexOrderThroughLoadAndSave)
 TEST(StoragePorts, TreatsACleanupFailureAfterCommitAsPublished)
 {
     EXPECT_TRUE(published(StoreStatus::success({ })));
-    EXPECT_TRUE(published(StoreStatus::failure(StoreError::CommittedCleanupFailed)));
-    EXPECT_FALSE(published(StoreStatus::failure(StoreError::RecoveryRequired)));
-    EXPECT_FALSE(published(StoreStatus::failure(StoreError::IoFailure)));
+    EXPECT_TRUE(published(StoreStatus::failure(StoreError::COMMITTED_CLEANUP_FAILED)));
+    EXPECT_FALSE(published(StoreStatus::failure(StoreError::RECOVERY_REQUIRED)));
+    EXPECT_FALSE(published(StoreStatus::failure(StoreError::IO_FAILURE)));
 }
 } // namespace

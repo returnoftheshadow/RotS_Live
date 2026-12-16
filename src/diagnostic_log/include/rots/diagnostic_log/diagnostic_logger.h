@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_DIAGNOSTIC_LOG_DIAGNOSTIC_LOGGER_H
+#define ROTS_DIAGNOSTIC_LOG_DIAGNOSTIC_LOGGER_H
 
 #include <string_view>
 
@@ -6,10 +7,10 @@ namespace rots::diagnostic_log {
 
 // Importance of a synchronous diagnostic.
 enum class Severity {
-    Debug, // Development detail.
-    Info, // Normal operational event.
-    Warning, // Recoverable condition.
-    Error // Failed operation.
+    DEBUG, // Development detail.
+    INFO, // Normal operational event.
+    WARNING, // Recoverable condition.
+    ERROR // Failed operation.
 };
 
 // Receives diagnostic messages for a destination the host chooses.
@@ -22,3 +23,5 @@ public:
 };
 
 } // namespace rots::diagnostic_log
+
+#endif

@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_WORLD_CODECS_WORLD_CODEC_H
+#define ROTS_WORLD_CODECS_WORLD_CODEC_H
 
 #include "rots/outcome/outcome.h"
 #include "rots/persistence_dto/world_document.h"
@@ -32,3 +33,5 @@ using Result = outcome::Outcome<Value, Problem>;
 [[nodiscard]] Result<std::string> serialize(const persistence_dto::WorldDocument& document);
 
 } // namespace rots::world_codecs
+
+#endif

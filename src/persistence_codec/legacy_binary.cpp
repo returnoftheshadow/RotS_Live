@@ -195,7 +195,7 @@ Result<InventoryBundleRecord> LegacyMigrationAdapter::inventory(std::string_view
 {
     using Response = Result<InventoryBundleRecord>;
     if (bytes.size() < RENT_HEADER_SIZE) {
-        return Response::failure(CodecError::Malformed);
+        return Response::failure(CodecError::MALFORMED);
     }
 
     InventoryBundleRecord record;
@@ -217,7 +217,7 @@ Result<InventoryBundleRecord> LegacyMigrationAdapter::inventory(std::string_view
 
     bytes.remove_prefix(RENT_HEADER_SIZE);
     if (!objects(bytes, record.objects) || bytes.size() < record.board_points.size() * 2) {
-        return Response::failure(CodecError::Malformed);
+        return Response::failure(CodecError::MALFORMED);
     }
 
     for (auto& point : record.board_points) {
@@ -226,7 +226,7 @@ Result<InventoryBundleRecord> LegacyMigrationAdapter::inventory(std::string_view
     }
 
     if (!aliases(bytes, record) || (!bytes.empty() && !followers(bytes, record))) {
-        return Response::failure(CodecError::Malformed);
+        return Response::failure(CodecError::MALFORMED);
     }
 
     return Response::success(std::move(record));
@@ -235,7 +235,7 @@ Result<InventoryBundleRecord> LegacyMigrationAdapter::inventory(std::string_view
 Result<ExploitHistory> LegacyMigrationAdapter::exploits(std::string_view bytes)
 {
     if (bytes.size() % EXPLOIT_SIZE) {
-        return Result<ExploitHistory>::failure(CodecError::Malformed);
+        return Result<ExploitHistory>::failure(CodecError::MALFORMED);
     }
 
     ExploitHistory history;

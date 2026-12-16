@@ -13,19 +13,19 @@ namespace {
     std::string_view suffix(WorldFormat format)
     {
         switch (format) {
-        case WorldFormat::Rooms:
+        case WorldFormat::ROOMS:
             return "wld";
-        case WorldFormat::Mobiles:
+        case WorldFormat::MOBILES:
             return "mob";
-        case WorldFormat::Objects:
+        case WorldFormat::OBJECTS:
             return "obj";
-        case WorldFormat::Zones:
+        case WorldFormat::ZONES:
             return "zon";
-        case WorldFormat::Shops:
+        case WorldFormat::SHOPS:
             return "shp";
-        case WorldFormat::Scripts:
+        case WorldFormat::SCRIPTS:
             return "scr";
-        case WorldFormat::Mudlle:
+        case WorldFormat::MUDLLE:
             return "mdl";
         }
         return { };
@@ -34,19 +34,19 @@ namespace {
     bool matches(WorldFormat format, const WorldDocument& document)
     {
         switch (format) {
-        case WorldFormat::Rooms:
+        case WorldFormat::ROOMS:
             return std::holds_alternative<WorldFileDocument<WorldRoomDef>>(document);
-        case WorldFormat::Mobiles:
+        case WorldFormat::MOBILES:
             return std::holds_alternative<WorldFileDocument<WorldMobDef>>(document);
-        case WorldFormat::Objects:
+        case WorldFormat::OBJECTS:
             return std::holds_alternative<WorldFileDocument<WorldObjDef>>(document);
-        case WorldFormat::Zones:
+        case WorldFormat::ZONES:
             return std::holds_alternative<WorldFileDocument<WorldZoneDef>>(document);
-        case WorldFormat::Shops:
+        case WorldFormat::SHOPS:
             return std::holds_alternative<WorldFileDocument<WorldShopDef>>(document);
-        case WorldFormat::Scripts:
+        case WorldFormat::SCRIPTS:
             return std::holds_alternative<WorldFileDocument<WorldScriptDef>>(document);
-        case WorldFormat::Mudlle:
+        case WorldFormat::MUDLLE:
             return std::holds_alternative<WorldFileDocument<WorldMudlleDef>>(document);
         }
         return false;
@@ -77,16 +77,16 @@ namespace {
         const std::filesystem::path& path, StoreError error)
     {
         const char* reason = "read failed";
-        if (error == StoreError::NotFound) {
+        if (error == StoreError::NOT_FOUND) {
             reason = "file not found";
         }
-        diagnostics.log(diagnostic_log::Severity::Error, path.generic_string() + ": " + reason);
+        diagnostics.log(diagnostic_log::Severity::ERROR, path.generic_string() + ": " + reason);
     }
 
     void report_problem(diagnostic_log::DiagnosticLogger& diagnostics,
         const std::filesystem::path& path, std::size_t offset, std::string_view reason)
     {
-        diagnostics.log(diagnostic_log::Severity::Error,
+        diagnostics.log(diagnostic_log::Severity::ERROR,
             path.generic_string() + " at byte " + std::to_string(offset) + ": "
                 + std::string(reason));
     }
@@ -102,12 +102,12 @@ StoreResult<std::vector<Key>> WorldFiles::index(Format format) const
 {
     using Result = StoreResult<std::vector<Key>>;
     if (suffix(format).empty()) {
-        return Result::failure(StoreError::InvalidArgument);
+        return Result::failure(StoreError::INVALID_ARGUMENT);
     }
     std::string_view name = "index";
-    if (selected == Index::Mini) {
+    if (selected == Index::MINI) {
         name = "index.min";
-    } else if (selected == Index::New) {
+    } else if (selected == Index::NEW) {
         name = "index.new";
     }
     const auto path = folder(format) / name;
@@ -124,7 +124,7 @@ StoreResult<std::vector<Key>> WorldFiles::index(Format format) const
         const auto start = remaining.find_first_not_of(whitespace);
         if (start == remaining.npos) {
             report_problem(diagnostics, path, bytes.value()->size(), "missing index terminator");
-            return Result::failure(StoreError::CorruptData);
+            return Result::failure(StoreError::CORRUPT_DATA);
         }
         remaining.remove_prefix(start);
         const auto offset = bytes.value()->size() - remaining.size();
@@ -134,16 +134,16 @@ StoreResult<std::vector<Key>> WorldFiles::index(Format format) const
         // Both index_boot passes stop on the first dollar-prefixed token.
         if (token.front() == '$') {
             // The server refuses to boot on any empty index except the shops'.
-            if (keys.empty() && format != Format::Shops) {
+            if (keys.empty() && format != Format::SHOPS) {
                 report_problem(diagnostics, path, offset, "empty index");
-                return Result::failure(StoreError::CorruptData);
+                return Result::failure(StoreError::CORRUPT_DATA);
             }
             return Result::success(std::move(keys));
         }
         Key key { format, std::string(token) };
         if (!valid(key)) {
             report_problem(diagnostics, path, offset, "invalid index entry");
-            return Result::failure(StoreError::CorruptData);
+            return Result::failure(StoreError::CORRUPT_DATA);
         }
         auto folded = key.entry;
         for (auto& value : folded) {
@@ -154,7 +154,7 @@ StoreResult<std::vector<Key>> WorldFiles::index(Format format) const
 
         if (!names.insert(std::move(folded)).second) {
             report_problem(diagnostics, path, offset, "duplicate index entry");
-            return Result::failure(StoreError::CorruptData);
+            return Result::failure(StoreError::CORRUPT_DATA);
         }
         keys.push_back(std::move(key));
     }
@@ -164,7 +164,7 @@ StoreResult<WorldDocument> WorldFiles::load(const DocumentKey& key) const
 {
     using Result = StoreResult<WorldDocument>;
     if (!valid(key)) {
-        return Result::failure(StoreError::InvalidArgument);
+        return Result::failure(StoreError::INVALID_ARGUMENT);
     }
     const auto path = folder(key.format) / key.entry;
     const auto bytes = files.read(path);
@@ -175,7 +175,7 @@ StoreResult<WorldDocument> WorldFiles::load(const DocumentKey& key) const
     const auto parsed = world_codecs::parse(key.format, *bytes.value());
     if (!parsed) {
         report_problem(diagnostics, path, parsed.error()->offset, parsed.error()->reason);
-        return Result::failure(StoreError::CorruptData);
+        return Result::failure(StoreError::CORRUPT_DATA);
     }
     return Result::success(*parsed.value());
 }
@@ -184,7 +184,7 @@ StoreStatus WorldFiles::save(
     TransactionGuard& batch, const DocumentKey& key, const WorldDocument& document)
 {
     if (!valid(key) || !matches(key.format, document)) {
-        return abort_edit(batch, StoreError::InvalidArgument);
+        return abort_edit(batch, StoreError::INVALID_ARGUMENT);
     }
     const auto target = folder(key.format) / key.entry;
     const auto original = files.read_for_update(batch, target);
@@ -194,12 +194,12 @@ StoreStatus WorldFiles::save(
     const auto& source = std::visit(
         [](const auto& file) -> const std::string& { return file.source; }, document);
     if (source != *original.value()) {
-        return abort_edit(batch, StoreError::Conflict);
+        return abort_edit(batch, StoreError::CONFLICT);
     }
     const auto encoded = world_codecs::serialize(document);
     if (!encoded) {
-        return abort_edit(batch, StoreError::InvalidArgument);
+        return abort_edit(batch, StoreError::INVALID_ARGUMENT);
     }
-    return files.stage(batch, target, *encoded.value(), { FileAccess::Preserve });
+    return files.stage(batch, target, *encoded.value(), { FileAccess::PRESERVE });
 }
 } // namespace rots::storage_fs

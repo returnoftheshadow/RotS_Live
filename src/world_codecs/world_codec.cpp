@@ -66,15 +66,15 @@ namespace {
     public:
         // What a scan does with each field it meets.
         enum class Mode {
-            Decode, // Populate fields and source extents.
-            Splice, // Check extents and write replacements.
-            Verify // Reject changes that cannot be read back.
+            DECODE, // Populate fields and source extents.
+            SPLICE, // Check extents and write replacements.
+            VERIFY // Reject changes that cannot be read back.
         };
 
         // What integer() does with a number too large for 32 bits.
         enum class Overflow {
-            Reject, // Record a problem.
-            Clamp // Use the nearest limit.
+            REJECT, // Record a problem.
+            CLAMP // Use the nearest limit.
         };
 
         Reader(std::string_view input, Mode operation)
@@ -83,9 +83,9 @@ namespace {
         {
         }
 
-        bool reading() const { return mode == Mode::Decode; }
+        bool reading() const { return mode == Mode::DECODE; }
         // Only a splice has recorded spans for the bytes it reads, so only it can compare them.
-        bool checks_offsets() const { return mode == Mode::Splice; }
+        bool checks_offsets() const { return mode == Mode::SPLICE; }
         bool good() const { return problem.reason.empty(); }
         Problem error() const { return problem; }
         std::size_t position() const { return cursor; }
@@ -182,7 +182,7 @@ namespace {
         // recorded.
 
         // Skips leading whitespace, then reads a signed number.
-        bool integer(std::int32_t& in_out_field, Overflow overflow = Overflow::Reject)
+        bool integer(std::int32_t& in_out_field, Overflow overflow = Overflow::REJECT)
         {
             skip();
             const auto start = cursor;
@@ -193,7 +193,7 @@ namespace {
             std::int32_t value = 0;
             const auto result
                 = std::from_chars(source.data() + cursor, source.data() + source.size(), value);
-            if (overflow == Overflow::Clamp && result.ec == std::errc::result_out_of_range) {
+            if (overflow == Overflow::CLAMP && result.ec == std::errc::result_out_of_range) {
                 value = std::numeric_limits<std::int32_t>::max();
                 if (source[start] == '-') {
                     value = std::numeric_limits<std::int32_t>::min();
@@ -345,7 +345,7 @@ namespace {
                             return reject("unrepresentable editor text");
                         }
 
-                        if (mode == Mode::Verify) {
+                        if (mode == Mode::VERIFY) {
                             return reject("edit changes interpretation");
                         }
 
@@ -515,7 +515,7 @@ namespace {
         // replacement holds a zero byte.
         void replace(std::size_t start, std::size_t end, std::string_view replacement)
         {
-            if (mode == Mode::Verify) {
+            if (mode == Mode::VERIFY) {
                 reject("edit changes interpretation");
                 return;
             }
@@ -755,9 +755,9 @@ namespace {
 
         // A disabled row can start with a number in free text. The 32-bit
         // loader clamps it to long before writing the low half.
-        auto overflow = Reader::Overflow::Reject;
+        auto overflow = Reader::Overflow::REJECT;
         if (in_out_command.opcode == '*') {
-            overflow = Reader::Overflow::Clamp;
+            overflow = Reader::Overflow::CLAMP;
         }
 
         // fscanf skips newlines looking for missing numbers. Only a
@@ -981,7 +981,7 @@ namespace {
     Result<WorldDocument> decode(std::string_view bytes)
     {
         WorldFileDocument<Definition> document;
-        Reader input(bytes, Reader::Mode::Decode);
+        Reader input(bytes, Reader::Mode::DECODE);
         if (!scan(input, document)) {
             input.reject("invalid file terminator");
             return Result<WorldDocument>::failure(input.error());
@@ -1000,7 +1000,7 @@ namespace {
             return Result<std::string>::failure({ 0, "embedded zero" });
         }
 
-        Reader writer(document.source, Reader::Mode::Splice);
+        Reader writer(document.source, Reader::Mode::SPLICE);
         if (!scan(writer, document)) {
             writer.reject("record count changed");
             return Result<std::string>::failure(writer.error());
@@ -1008,7 +1008,7 @@ namespace {
 
         auto output = writer.finish();
         if (output != document.source) {
-            Reader check(output, Reader::Mode::Verify);
+            Reader check(output, Reader::Mode::VERIFY);
             if (!scan(check, document)) {
                 check.reject("invalid edited record");
                 return Result<std::string>::failure(check.error());
@@ -1027,19 +1027,19 @@ Result<WorldDocument> parse(WorldFormat format, std::string_view bytes)
     }
 
     switch (format) {
-    case WorldFormat::Rooms:
+    case WorldFormat::ROOMS:
         return decode<WorldRoomDef>(bytes);
-    case WorldFormat::Mobiles:
+    case WorldFormat::MOBILES:
         return decode<WorldMobDef>(bytes);
-    case WorldFormat::Objects:
+    case WorldFormat::OBJECTS:
         return decode<WorldObjDef>(bytes);
-    case WorldFormat::Zones:
+    case WorldFormat::ZONES:
         return decode<WorldZoneDef>(bytes);
-    case WorldFormat::Shops:
+    case WorldFormat::SHOPS:
         return decode<WorldShopDef>(bytes);
-    case WorldFormat::Scripts:
+    case WorldFormat::SCRIPTS:
         return decode<WorldScriptDef>(bytes);
-    case WorldFormat::Mudlle:
+    case WorldFormat::MUDLLE:
         return decode<WorldMudlleDef>(bytes);
     }
     return Result<WorldDocument>::failure({ 0, "unknown format" });

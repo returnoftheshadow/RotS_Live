@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_JSON_JSON_WRITER_H
+#define ROTS_JSON_JSON_WRITER_H
 
 #include <charconv>
 #include <cstddef>
@@ -67,3 +68,5 @@ private:
 };
 
 } // namespace rots::json
+
+#endif

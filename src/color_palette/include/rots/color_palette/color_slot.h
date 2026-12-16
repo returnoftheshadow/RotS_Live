@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_COLOR_PALETTE_COLOR_SLOT_H
+#define ROTS_COLOR_PALETTE_COLOR_SLOT_H
 
 // CNRM (0) is terminal default/reset; 1..7 are standard colors; 8..14 are bold/bright variants.
 inline constexpr int CNRM = 0;
@@ -48,3 +49,5 @@ struct color_slot_data {
     // Background color applied to text rendered in this slot.
     color_value_data background;
 };
+
+#endif

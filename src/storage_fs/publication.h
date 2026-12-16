@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_STORAGE_FS_PUBLICATION_H
+#define ROTS_STORAGE_FS_PUBLICATION_H
 
 #include "rots/storage_fs/atomic_file_store.h"
 #include <filesystem>
@@ -35,3 +36,5 @@ public:
     diagnostic_log::DiagnosticLogger* logger = nullptr);
 
 } // namespace rots::storage_fs::detail
+
+#endif

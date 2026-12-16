@@ -81,10 +81,10 @@ namespace {
             && fields.field("timer", in_out_item.timer)
             && fields.field("wear_pos", in_out_item.wear_position)
             && fields.field("loaded_by", in_out_item.loaded_by)
-            && fields.field("version", in_out_item.version, Presence::Optional)
+            && fields.field("version", in_out_item.version, Presence::OPTIONAL)
             && mask(fields, "extra_flags", in_out_item.extra_flags)
             && mask(fields, "bitvector", in_out_item.bitvector)
-            && fields.array("enchants", in_out_item.enchants, enchant, Presence::Optional)
+            && fields.array("enchants", in_out_item.enchants, enchant, Presence::OPTIONAL)
             && in_out_item.enchants.size() <= 4
             && fields.array("affects", in_out_item.affects, object_affect)
             && in_out_item.affects.size() == 2;
@@ -151,13 +151,13 @@ namespace {
     // Maps one event. Reading truncates victim_name to 29 bytes.
     [[nodiscard]] bool exploit(Fields fields, ExploitEntry& in_out_entry)
     {
-        if (!fields.field("type", in_out_entry.type, Presence::Optional)
-            || !fields.field("chtime", in_out_entry.time_text, Presence::Optional)
-            || !fields.field("victim_name", in_out_entry.victim_name, Presence::Optional)
-            || !fields.field("victim_level", in_out_entry.victim_level, Presence::Optional)
-            || !fields.field("killer_level", in_out_entry.killer_level, Presence::Optional)
-            || !fields.field("int_param", in_out_entry.detail, Presence::Optional)
-            || !fields.field("victim_id", in_out_entry.victim, Presence::Optional)) {
+        if (!fields.field("type", in_out_entry.type, Presence::OPTIONAL)
+            || !fields.field("chtime", in_out_entry.time_text, Presence::OPTIONAL)
+            || !fields.field("victim_name", in_out_entry.victim_name, Presence::OPTIONAL)
+            || !fields.field("victim_level", in_out_entry.victim_level, Presence::OPTIONAL)
+            || !fields.field("killer_level", in_out_entry.killer_level, Presence::OPTIONAL)
+            || !fields.field("int_param", in_out_entry.detail, Presence::OPTIONAL)
+            || !fields.field("victim_id", in_out_entry.victim, Presence::OPTIONAL)) {
             return false;
         }
 
@@ -174,19 +174,19 @@ bool schema(Fields fields, InventoryBundleRecord& in_out_record)
     const auto rent_fields = [&](Fields rent) -> bool {
         for (std::size_t index = 0; index < in_out_record.spare.size(); ++index) {
             const std::string key = "spare" + std::to_string(index);
-            if (!rent.field(key, in_out_record.spare[index], Presence::Optional)) {
+            if (!rent.field(key, in_out_record.spare[index], Presence::OPTIONAL)) {
                 return false;
             }
         }
 
-        return rent.field("time", in_out_record.saved_at, Presence::Optional)
-            && rent.field("rentcode", in_out_record.rent_code, Presence::Optional)
+        return rent.field("time", in_out_record.saved_at, Presence::OPTIONAL)
+            && rent.field("rentcode", in_out_record.rent_code, Presence::OPTIONAL)
             && rent.field(
-                "net_cost_per_hour", in_out_record.net_cost_per_hour, Presence::Optional)
-            && rent.field("gold", in_out_record.gold, Presence::Optional)
-            && rent.field("nitems", in_out_record.item_count, Presence::Optional);
+                "net_cost_per_hour", in_out_record.net_cost_per_hour, Presence::OPTIONAL)
+            && rent.field("gold", in_out_record.gold, Presence::OPTIONAL)
+            && rent.field("nitems", in_out_record.item_count, Presence::OPTIONAL);
     };
-    return fields.field("version", in_out_record.schema_version, Presence::Optional)
+    return fields.field("version", in_out_record.schema_version, Presence::OPTIONAL)
         && (in_out_record.schema_version == 1 || in_out_record.schema_version == 2)
         && fields.member("rent", rent_fields)
         && fields.array("objects", in_out_record.objects, inventory_object)
@@ -209,8 +209,8 @@ bool schema(Fields fields, BankVaultRecord& in_out_record)
 
 bool schema(Fields fields, ExploitHistory& in_out_record)
 {
-    return fields.field("version", in_out_record.schema_version, Presence::Optional)
+    return fields.field("version", in_out_record.schema_version, Presence::OPTIONAL)
         && in_out_record.schema_version == 1
-        && fields.array("records", in_out_record.entries, exploit, Presence::Optional);
+        && fields.array("records", in_out_record.entries, exploit, Presence::OPTIONAL);
 }
 } // namespace rots::persistence_codec::detail

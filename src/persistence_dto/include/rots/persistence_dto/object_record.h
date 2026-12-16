@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_PERSISTENCE_DTO_OBJECT_RECORD_H
+#define ROTS_PERSISTENCE_DTO_OBJECT_RECORD_H
 
 #include "rots/bit_flags/bit_flags.h"
 #include "rots/domain_ids/domain_ids.h"
@@ -47,3 +48,5 @@ struct ObjectRecord {
 };
 
 } // namespace rots::persistence_dto
+
+#endif

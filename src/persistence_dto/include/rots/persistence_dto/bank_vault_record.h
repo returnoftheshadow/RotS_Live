@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_PERSISTENCE_DTO_BANK_VAULT_RECORD_H
+#define ROTS_PERSISTENCE_DTO_BANK_VAULT_RECORD_H
 
 #include "rots/persistence_dto/object_record.h"
 #include <cstdint>
@@ -27,3 +28,5 @@ struct BankVaultRecord {
 };
 
 } // namespace rots::persistence_dto
+
+#endif

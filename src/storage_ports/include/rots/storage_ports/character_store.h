@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_STORAGE_PORTS_CHARACTER_STORE_H
+#define ROTS_STORAGE_PORTS_CHARACTER_STORE_H
 
 #include "rots/persistence_dto/character_record.h"
 #include "rots/persistence_dto/inventory_bundle_record.h"
@@ -23,8 +24,8 @@ public:
 
     // Disposition of the former character record on deletion.
     enum class Removal {
-        Archive, // Retain a restorable copy.
-        Erase // Discard the saved record.
+        ARCHIVE, // Retain a restorable copy.
+        ERASE // Discard the saved record.
     };
 
     virtual ~CharacterStore() = default;
@@ -49,3 +50,5 @@ public:
 };
 
 } // namespace rots::storage_ports
+
+#endif

@@ -454,7 +454,7 @@ Result<std::string> edit(
 
     output += editor.rewrite(original, before, after);
     if (editor.lost_structure) {
-        return Result<std::string>::failure(CodecError::InvalidRecord);
+        return Result<std::string>::failure(CodecError::INVALID_RECORD);
     }
 
     const auto trailing = source.substr(original.end);

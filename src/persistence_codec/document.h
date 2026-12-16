@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_PERSISTENCE_CODEC_DOCUMENT_H
+#define ROTS_PERSISTENCE_CODEC_DOCUMENT_H
 #include "rots/domain_ids/domain_ids.h"
 #include "rots/persistence_codec/player_codec.h"
 #include "rots/persistence_dto/player_reference.h"
@@ -38,8 +39,8 @@ struct Value {
 
 // Whether a wire field may be absent. An absent optional field keeps the record's value.
 enum class Presence {
-    Required, // Absence fails the read.
-    Optional // Absence is accepted.
+    REQUIRED, // Absence fails the read.
+    OPTIONAL // Absence is accepted.
 };
 
 // Parses source as one JSON object into an empty out_document, which borrows from source. Returns
@@ -50,7 +51,7 @@ enum class Presence {
 // Returns value as compact JSON, ignoring any source token.
 [[nodiscard]] std::string render(const Value& value);
 // Returns source with only the differences between before and after applied. original is source
-// parsed, and before is original's typed projection. Fails with InvalidRecord when an edit would
+// parsed, and before is original's typed projection. Fails with INVALID_RECORD when an edit would
 // replace an object, unknown fields included, with a scalar.
 [[nodiscard]] Result<std::string> edit(std::string_view source, const Value& original,
     const Value& before, const Value& after);
@@ -72,10 +73,10 @@ struct Fields {
     }
 
     // Visits the member named key, creating it when writing. Returns the visitor's result, or
-    // whether presence is Optional when the member is absent. Fails when node is not an object.
+    // whether presence is OPTIONAL when the member is absent. Fails when node is not an object.
     template <class Visitor>
     [[nodiscard]] bool member(
-        std::string_view key, Visitor visit, Presence presence = Presence::Required) const
+        std::string_view key, Visitor visit, Presence presence = Presence::REQUIRED) const
     {
         if (!shape('{')) {
             return false;
@@ -88,7 +89,7 @@ struct Fields {
 
         const auto found = node.fields.find(key);
         if (found == node.fields.end()) {
-            return presence == Presence::Optional;
+            return presence == Presence::OPTIONAL;
         }
 
         return visit(Fields { found->second, false });
@@ -193,7 +194,7 @@ struct Fields {
     // Maps the scalar member called name. A plain std::int64_t must fit 32 bits.
     template <class Data>
     [[nodiscard]] bool field(
-        std::string_view name, Data& in_out_data, Presence presence = Presence::Required) const
+        std::string_view name, Data& in_out_data, Presence presence = Presence::REQUIRED) const
     {
         const auto visit = [&](Fields child) -> bool { return child.scalar(in_out_data); };
         if (!member(name, visit, presence)) {
@@ -211,7 +212,7 @@ struct Fields {
     // Maps an array member, calling visit(entry, element) for each element in order.
     template <class Data, class Visitor>
     [[nodiscard]] bool array(std::string_view key, std::vector<Data>& in_out_values, Visitor visit,
-        Presence presence = Presence::Required) const
+        Presence presence = Presence::REQUIRED) const
     {
         const auto elements = [&](Fields list) -> bool {
             if (!list.shape('[')) {
@@ -248,7 +249,7 @@ struct Fields {
     // Maps an array of scalars.
     template <class Data>
     [[nodiscard]] bool sequence(std::string_view name, std::vector<Data>& in_out_values,
-        Presence presence = Presence::Required) const
+        Presence presence = Presence::REQUIRED) const
     {
         const auto visit = [](Fields entry, Data& in_out_value) -> bool {
             return entry.scalar(in_out_value);
@@ -258,3 +259,5 @@ struct Fields {
 };
 
 } // namespace rots::persistence_codec::detail
+
+#endif

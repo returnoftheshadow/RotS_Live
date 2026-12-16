@@ -57,7 +57,7 @@ std::string silence_printed_lines(std::string bytes)
 {
     const auto parsed = LegacyMigrationAdapter::player(bytes);
     if (!parsed) {
-        if (*parsed.error() == CodecError::Malformed) {
+        if (*parsed.error() == CodecError::MALFORMED) {
             return "syntax";
         }
 

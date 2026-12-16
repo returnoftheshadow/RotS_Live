@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_DIAGNOSTIC_LOG_NULL_LOGGER_H
+#define ROTS_DIAGNOSTIC_LOG_NULL_LOGGER_H
 
 #include "rots/diagnostic_log/diagnostic_logger.h"
 
@@ -11,3 +12,5 @@ public:
 };
 
 } // namespace rots::diagnostic_log
+
+#endif

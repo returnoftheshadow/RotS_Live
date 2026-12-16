@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_STORAGE_FS_WORLD_FILES_H
+#define ROTS_STORAGE_FS_WORLD_FILES_H
 #include "rots/storage_fs/atomic_file_store.h"
 #include "rots/storage_ports/world_definition_store.h"
 
@@ -9,23 +10,23 @@ class WorldFiles final : public storage_ports::WorldDefinitionStore {
 public:
     // Select the index set for every format in this instance.
     enum class Index {
-        Standard, // index
-        Mini, // index.min
-        New // index.new
+        STANDARD, // index
+        MINI, // index.min
+        NEW // index.new
     };
 
     // Keep storage and the sink alive for the adapter and its batches.
     // The sink receives validated relative file names and zero-based byte
     // offsets. Keep it private when reading an offline snapshot.
     WorldFiles(AtomicFileStore& storage, diagnostic_log::DiagnosticLogger& logger,
-        Index selection = Index::Standard)
+        Index selection = Index::STANDARD)
         : files(storage)
         , diagnostics(logger)
         , selected(selection)
     {
     }
     // Read validated file names in authored order, including nonnumeric names.
-    // A missing terminator, an invalid or repeated name, or an empty index is CorruptData.
+    // A missing terminator, an invalid or repeated name, or an empty index is CORRUPT_DATA.
     // Only the shop index may be empty.
     [[nodiscard]] storage_ports::StoreResult<std::vector<DocumentKey>> index(
         Format format) const override;
@@ -43,3 +44,5 @@ private:
 };
 
 } // namespace rots::storage_fs
+
+#endif

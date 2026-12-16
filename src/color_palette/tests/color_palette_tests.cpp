@@ -7,20 +7,20 @@ TEST(ColorPalette, KeepsCallerBuffersIndependentAcrossCapabilities)
 {
     std::string first;
     std::string second;
-    render_color("r", ColorCapability::Ansi, first);
-    render_color("B005", ColorCapability::Xterm, second);
+    render_color("r", ColorCapability::ANSI, first);
+    render_color("B005", ColorCapability::XTERM, second);
     EXPECT_EQ("\033[0;31m", first);
     EXPECT_EQ("\033[48;5;021m", second);
-    render_color("F555", ColorCapability::TrueColor, first);
+    render_color("F555", ColorCapability::TRUE_COLOR, first);
     EXPECT_EQ("\033[38;2;255;255;255m", first);
 }
 
 TEST(ColorPalette, PlainClearsTheTextAndAnInvalidCodeResetsColor)
 {
     std::string text = "earlier text";
-    render_color("F555", ColorCapability::Plain, text);
+    render_color("F555", ColorCapability::PLAIN, text);
     EXPECT_TRUE(text.empty());
-    render_color("f006", ColorCapability::Ansi, text);
+    render_color("f006", ColorCapability::ANSI, text);
     EXPECT_EQ("\033[0;00m", text);
 }
 

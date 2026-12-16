@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_BIT_FLAGS_BIT_FLAGS_H
+#define ROTS_BIT_FLAGS_BIT_FLAGS_H
 
 #include <cstdint>
 #include <string>
@@ -15,3 +16,5 @@ using BitFlags = std::uint32_t;
 [[nodiscard]] std::string format_bitflags(BitFlags bits, const char* const* names, int mode);
 
 } // namespace rots::bit_flags
+
+#endif

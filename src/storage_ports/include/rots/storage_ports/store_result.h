@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_STORAGE_PORTS_STORE_RESULT_H
+#define ROTS_STORAGE_PORTS_STORE_RESULT_H
 
 #include "rots/outcome/outcome.h"
 #include <variant>
@@ -6,19 +7,19 @@
 namespace rots::storage_ports {
 
 // Why a store operation failed, in terms of what the caller does next. A load by a valid key
-// returns NotFound when nothing is saved under that key.
+// returns NOT_FOUND when nothing is saved under that key.
 enum class StoreError {
-    NotFound, // No record exists.
-    AlreadyExists, // Creation would overwrite a record.
-    Conflict, // Competing change or duplicate target.
-    CorruptData, // Existing record could not be decoded.
-    InvalidArgument, // The store cannot accept this key, value or batch.
-    IoFailure, // Operation failed before publication or rolled back.
-    TransactionClosed, // The batch has already finished.
-    Aborted, // abort() or a failed staging call invalidated this batch.
-    CleanupFailed, // No changes remain published, but scratch data remains.
-    RecoveryRequired, // Rollback was incomplete. Preserve recovery files.
-    CommittedCleanupFailed // All changes published. Do not repeat the operation.
+    NOT_FOUND, // No record exists.
+    ALREADY_EXISTS, // Creation would overwrite a record.
+    CONFLICT, // Competing change or duplicate target.
+    CORRUPT_DATA, // Existing record could not be decoded.
+    INVALID_ARGUMENT, // The store cannot accept this key, value or batch.
+    IO_FAILURE, // Operation failed before publication or rolled back.
+    TRANSACTION_CLOSED, // The batch has already finished.
+    ABORTED, // abort() or a failed staging call invalidated this batch.
+    CLEANUP_FAILED, // No changes remain published, but scratch data remains.
+    RECOVERY_REQUIRED, // Rollback was incomplete. Preserve recovery files.
+    COMMITTED_CLEANUP_FAILED // All changes published. Do not repeat the operation.
 };
 
 // The value a store operation produced, or why it failed.
@@ -28,10 +29,12 @@ using StoreResult = outcome::Outcome<Value, StoreError>;
 using StoreStatus = StoreResult<std::monostate>;
 
 // True when the entire commit is visible, even if cleanup still needs attention.
-// RecoveryRequired can indicate partial visibility and requires inspection before retry.
+// RECOVERY_REQUIRED can indicate partial visibility and requires inspection before retry.
 [[nodiscard]] inline bool published(const StoreStatus& commit_result)
 {
-    return commit_result || *commit_result.error() == StoreError::CommittedCleanupFailed;
+    return commit_result || *commit_result.error() == StoreError::COMMITTED_CLEANUP_FAILED;
 }
 
 } // namespace rots::storage_ports
+
+#endif

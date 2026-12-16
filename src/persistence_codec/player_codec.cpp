@@ -19,12 +19,12 @@ namespace {
     {
         Value document;
         if (!parse_document(input, document)) {
-            return Result<Record>::failure(CodecError::Malformed);
+            return Result<Record>::failure(CodecError::MALFORMED);
         }
 
         Record record;
         if (!read_schema(document, record)) {
-            return Result<Record>::failure(CodecError::InvalidRecord);
+            return Result<Record>::failure(CodecError::INVALID_RECORD);
         }
 
         record.source_json.assign(input);
@@ -37,7 +37,7 @@ namespace {
     {
         Value after;
         if (!schema({ after, true }, record)) {
-            return Result<std::string>::failure(CodecError::InvalidRecord);
+            return Result<std::string>::failure(CodecError::INVALID_RECORD);
         }
 
         if (record.source_json.empty()) {
@@ -51,7 +51,7 @@ namespace {
         Record previous;
         if (!parse_document(record.source_json, original) || !read_schema(original, previous)
             || !schema({ before, true }, previous)) {
-            return Result<std::string>::failure(CodecError::InvalidRecord);
+            return Result<std::string>::failure(CodecError::INVALID_RECORD);
         }
 
         auto output = edit(record.source_json, original, before, after);
@@ -61,7 +61,7 @@ namespace {
             Value checked;
             Record reloaded;
             if (!parse_document(*output.value(), checked) || !read_schema(checked, reloaded)) {
-                return Result<std::string>::failure(CodecError::InvalidRecord);
+                return Result<std::string>::failure(CodecError::INVALID_RECORD);
             }
         }
 

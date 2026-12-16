@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_PERSISTENCE_CODEC_PLAYER_CODEC_H
+#define ROTS_PERSISTENCE_CODEC_PLAYER_CODEC_H
 
 #include "rots/outcome/outcome.h"
 #include "rots/persistence_dto/account_record.h"
@@ -13,8 +14,8 @@ namespace rots::persistence_codec {
 
 // Why a document or legacy save was refused.
 enum class CodecError {
-    Malformed, // Invalid syntax or truncated record.
-    InvalidRecord // Unsupported schema, field value or shape.
+    MALFORMED, // Invalid syntax or truncated record.
+    INVALID_RECORD // Unsupported schema, field value or shape.
 };
 
 // The requested value, or why it was refused.
@@ -22,12 +23,12 @@ template <class Value>
 using Result = outcome::Outcome<Value, CodecError>;
 
 // Each decode_ function reads one complete JSON document and keeps the input in the record's
-// source_json. Fails with Malformed when the input is not one supported JSON object, and with
-// InvalidRecord when a field is missing, out of range or of the wrong type.
+// source_json. Fails with MALFORMED when the input is not one supported JSON object, and with
+// INVALID_RECORD when a field is missing, out of range or of the wrong type.
 //
 // Each encode_ function returns the JSON for a record. A record with source_json keeps that
 // document's unknown fields, and an unchanged record returns its exact bytes. Fails with
-// InvalidRecord when a value is out of range or the edit cannot keep an unknown field.
+// INVALID_RECORD when a value is out of range or the edit cannot keep an unknown field.
 
 // Account identity, roster and shared preferences.
 [[nodiscard]] Result<persistence_dto::AccountRecord> decode_account(std::string_view input);
@@ -52,3 +53,5 @@ using Result = outcome::Outcome<Value, CodecError>;
 [[nodiscard]] Result<std::string> encode_exploits(const persistence_dto::ExploitHistory& record);
 
 } // namespace rots::persistence_codec
+
+#endif

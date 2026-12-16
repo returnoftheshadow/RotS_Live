@@ -134,14 +134,14 @@ namespace {
 
     // Which part of the text an escape colours.
     enum class ColorLayer {
-        Foreground, // The characters.
-        Background // The cells behind them.
+        FOREGROUND, // The characters.
+        BACKGROUND // The cells behind them.
     };
 
     // The SGR parameter that selects an extended colour for layer: 38 or 48.
     int extended_color_parameter(ColorLayer layer)
     {
-        if (layer == ColorLayer::Background) {
+        if (layer == ColorLayer::BACKGROUND) {
             return 48;
         }
         return 38;
@@ -229,7 +229,7 @@ namespace {
             is_bright = blue >= 3;
         }
 
-        if (layer == ColorLayer::Background) {
+        if (layer == ColorLayer::BACKGROUND) {
             return background_colour;
         }
 
@@ -332,7 +332,7 @@ void render_slot(const color_slot_data& slot, int fallback, const char* const* c
     std::size_t length = 0;
 
     if (foreground.mode == COLOR_VALUE_TRUECOLOR) {
-        append_truecolor_escape(out_buffer, capacity, &length, ColorLayer::Foreground, foreground);
+        append_truecolor_escape(out_buffer, capacity, &length, ColorLayer::FOREGROUND, foreground);
     } else {
         int ansi_index = fallback;
         if (foreground.mode == COLOR_VALUE_ANSI16) {
@@ -347,7 +347,7 @@ void render_slot(const color_slot_data& slot, int fallback, const char* const* c
     }
 
     if (background.mode == COLOR_VALUE_TRUECOLOR) {
-        append_truecolor_escape(out_buffer, capacity, &length, ColorLayer::Background, background);
+        append_truecolor_escape(out_buffer, capacity, &length, ColorLayer::BACKGROUND, background);
     } else if (background.mode == COLOR_VALUE_ANSI16) {
         const char* background_sequence = ansi_background_sequence(background.ansi);
         append_escape(out_buffer, capacity, &length, background_sequence);
@@ -367,7 +367,7 @@ std::string_view letter_code(char letter)
 std::string_view color_escape(std::string_view code, ColorCapability capability,
     char (&out_scratch)[24])
 {
-    if (capability == ColorCapability::Plain) {
+    if (capability == ColorCapability::PLAIN) {
         return { };
     }
 
@@ -375,19 +375,19 @@ std::string_view color_escape(std::string_view code, ColorCapability capability,
         return ANSI_CLEAR;
     }
 
-    ColorLayer layer = ColorLayer::Foreground;
+    ColorLayer layer = ColorLayer::FOREGROUND;
     if (ascii::to_lower(code[0]) == 'b') {
-        layer = ColorLayer::Background;
+        layer = ColorLayer::BACKGROUND;
     }
 
     const int red = code[1] - '0';
     const int green = code[2] - '0';
     const int blue = code[3] - '0';
-    if (capability == ColorCapability::Ansi) {
+    if (capability == ColorCapability::ANSI) {
         return get_ansi_colour(layer, red, green, blue);
     }
 
-    if (capability == ColorCapability::Xterm) {
+    if (capability == ColorCapability::XTERM) {
         return get_xterm_colour(layer, red, green, blue, out_scratch);
     }
 

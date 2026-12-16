@@ -24,7 +24,7 @@ TEST(Outcome, TransfersOwnershipAndPropagatesDistinctFailureReasons)
     ASSERT_TRUE(value);
     EXPECT_EQ(42, **value.value());
     const ErrorCategory reasons[]
-        = { ErrorCategory::Rejected, ErrorCategory::Io, ErrorCategory::Contract };
+        = { ErrorCategory::REJECTED, ErrorCategory::IO, ErrorCategory::CONTRACT };
     for (const auto reason : reasons) {
         const auto failure = Result::failure(reason);
         const auto status = Status::failure(*failure.error());

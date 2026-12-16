@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_DIAGNOSTIC_LOG_SCOPED_LOG_ONCE_H
+#define ROTS_DIAGNOSTIC_LOG_SCOPED_LOG_ONCE_H
 
 #include "rots/diagnostic_log/diagnostic_logger.h"
 #include <atomic>
@@ -24,7 +25,9 @@ public:
 
 private:
     DiagnosticLogger& sink; // Borrowed destination for the first line.
-    std::atomic_flag reported = ATOMIC_FLAG_INIT; // Set by the first call, before it enters the sink.
+    std::atomic_flag reported = ATOMIC_FLAG_INIT; // Set by the first call before it logs.
 };
 
 } // namespace rots::diagnostic_log
+
+#endif

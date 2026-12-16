@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_TEXT_FORMATTING_ARGUMENT_SPLIT_H
+#define ROTS_TEXT_FORMATTING_ARGUMENT_SPLIT_H
 
 // Results of classifying the all prefix.
 inline constexpr int FIND_INDIV = 0; // One named target.
@@ -28,3 +29,5 @@ void argument_interpreter(const char* argument, char* out_first, char* out_secon
 // and the rest, without leading space, into out_rest. An unterminated quote runs to the end.
 // out_rest may overlap text.
 void half_chop(const char* text, char* out_first, char* out_rest);
+
+#endif

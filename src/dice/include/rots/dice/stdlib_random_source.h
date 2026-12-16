@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_DICE_STDLIB_RANDOM_SOURCE_H
+#define ROTS_DICE_STDLIB_RANDOM_SOURCE_H
 
 #include "rots/dice/random_source.h"
 #include <optional>
@@ -23,3 +24,5 @@ public:
     std::optional<unsigned int> requested_seed, unsigned int (&draw_fresh_seed)());
 
 } // namespace rots::dice
+
+#endif

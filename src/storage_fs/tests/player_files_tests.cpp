@@ -64,7 +64,7 @@ TEST_F(PlayerStorage, ImportsDeviceNamesAndAcceptsAnIdenticalSecondImport)
     EXPECT_EQ(history.value()->entries.size(), 1u);
     EXPECT_FALSE(players.load_by_email("CON.smith@example.com"));
     EXPECT_FALSE(players.load_character({ HERO.owner_email, "../Aux" }));
-    EXPECT_FALSE(players.load_vault(HERO.owner_email, VaultStore::Side::Light));
+    EXPECT_FALSE(players.load_vault(HERO.owner_email, VaultStore::Side::LIGHT));
     EXPECT_EQ(diagnostic.find("con.smith"), std::string::npos);
 }
 
@@ -98,7 +98,7 @@ TEST_F(PlayerStorage, RejectsLateAssetsAfterDeletionAndAbortsOtherStagedWrites)
     PlayerFiles players(scratch);
     const auto erase = scratch.begin_write();
     ASSERT_TRUE(erase);
-    ASSERT_TRUE(players.delete_character(**erase.value(), HERO, CharacterStore::Removal::Erase));
+    ASSERT_TRUE(players.delete_character(**erase.value(), HERO, CharacterStore::Removal::ERASE));
     ASSERT_TRUE((*erase.value())->commit());
     for (const bool history : { true, false }) {
         SCOPED_TRACE(history);
@@ -114,7 +114,7 @@ TEST_F(PlayerStorage, RejectsLateAssetsAfterDeletionAndAbortsOtherStagedWrites)
         };
         const auto result = stage_asset();
         ASSERT_FALSE(result);
-        EXPECT_EQ(*result.error(), StoreError::NotFound);
+        EXPECT_EQ(*result.error(), StoreError::NOT_FOUND);
         EXPECT_FALSE(batch.commit());
         EXPECT_FALSE(present("marker"));
     }
@@ -161,7 +161,7 @@ TEST_F(PlayerStorage, BlocksNameReuseOverEachOrphanedAsset)
         ASSERT_TRUE(guard);
         const auto saved = players.save_character(**guard.value(), HERO.owner_email, character);
         ASSERT_FALSE(saved);
-        EXPECT_EQ(*saved.error(), StoreError::Conflict);
+        EXPECT_EQ(*saved.error(), StoreError::CONFLICT);
         EXPECT_FALSE((*guard.value())->commit());
         EXPECT_FALSE(present(PLAYER_PATH));
         EXPECT_EQ(bytes(orphan), "orphan");
@@ -179,7 +179,7 @@ TEST_F(PlayerStorage, ArchivesReusedNamesSeparatelyWithoutInheritingOldAssets)
         const auto guard = scratch.begin_write();
         ASSERT_TRUE(guard);
         ASSERT_TRUE(players.delete_character(
-            **guard.value(), HERO, CharacterStore::Removal::Archive));
+            **guard.value(), HERO, CharacterStore::Removal::ARCHIVE));
         ASSERT_TRUE((*guard.value())->commit());
     };
     const auto first = bytes(PLAYER_PATH);
@@ -209,10 +209,10 @@ TEST_F(PlayerStorage, ArchivesReusedNamesSeparatelyWithoutInheritingOldAssets)
     const auto duplicate = scratch.begin_write();
     ASSERT_TRUE(duplicate);
     ASSERT_TRUE(
-        players.delete_character(**duplicate.value(), HERO, CharacterStore::Removal::Archive));
+        players.delete_character(**duplicate.value(), HERO, CharacterStore::Removal::ARCHIVE));
     const auto rejected = (*duplicate.value())->commit();
     ASSERT_FALSE(rejected);
-    EXPECT_EQ(*rejected.error(), StoreError::AlreadyExists);
+    EXPECT_EQ(*rejected.error(), StoreError::ALREADY_EXISTS);
     EXPECT_EQ(bytes(PLAYER_PATH), updated);
     EXPECT_EQ(bytes(disk::path("archive/65433") / PLAYER_PATH), second);
 }
@@ -220,16 +220,16 @@ TEST_F(PlayerStorage, ArchivesReusedNamesSeparatelyWithoutInheritingOldAssets)
 TEST_F(PlayerStorage, DistinguishesMissingRootsFromRecoveryAndKeepsFirstSavesQuiet)
 {
     AtomicFileStore missing(root / "missing", *this);
-    MigrationIssue issue { 3, MigrationIssue::Reason::InvalidRecord };
+    MigrationIssue issue { 3, MigrationIssue::Reason::INVALID_RECORD };
     const auto source = fixture();
     const auto migration = migrate_players(missing, source, &issue);
     EXPECT_EQ(issue.position, 0u);
-    EXPECT_EQ(issue.reason, MigrationIssue::Reason::None);
+    EXPECT_EQ(issue.reason, MigrationIssue::Reason::NONE);
     ASSERT_FALSE(migration);
-    EXPECT_EQ(*migration.error(), StoreError::NotFound);
+    EXPECT_EQ(*migration.error(), StoreError::NOT_FOUND);
     const auto identity = allocate_player_id(missing);
     ASSERT_FALSE(identity);
-    EXPECT_EQ(*identity.error(), StoreError::NotFound);
+    EXPECT_EQ(*identity.error(), StoreError::NOT_FOUND);
     EXPECT_FALSE(present("missing"));
     diagnostic.clear();
     AtomicFileStore scratch(root, *this);
@@ -264,7 +264,7 @@ TEST_F(PlayerStorage, RefusesToAppendToAHistoryThatNamesAnUnissuedVictim)
     ASSERT_TRUE(guard);
     const auto appended = players.append(**guard.value(), HERO, { ExploitEntry { } });
     ASSERT_FALSE(appended);
-    EXPECT_EQ(*appended.error(), StoreError::Conflict);
+    EXPECT_EQ(*appended.error(), StoreError::CONFLICT);
     EXPECT_FALSE((*guard.value())->commit());
     EXPECT_EQ(bytes(EXPLOITS_PATH), original);
 }
@@ -277,37 +277,37 @@ TEST_F(PlayerStorage, ReportsTheInputPositionAndReasonWithoutLoggingNames)
     snapshot.push_back(snapshot.front());
     EXPECT_FALSE(migrate_players(scratch, snapshot, &issue));
     EXPECT_EQ(issue.position, 6u);
-    EXPECT_EQ(issue.reason, MigrationIssue::Reason::DuplicateKey);
+    EXPECT_EQ(issue.reason, MigrationIssue::Reason::DUPLICATE_KEY);
     snapshot.back() = { "players/ZZZ/private-marker", "deleted" };
     EXPECT_FALSE(migrate_players(scratch, snapshot, &issue));
     EXPECT_EQ(issue.position, 6u);
-    EXPECT_EQ(issue.reason, MigrationIssue::Reason::Unclaimed);
+    EXPECT_EQ(issue.reason, MigrationIssue::Reason::UNCLAIMED);
     snapshot.back() = { "players/A-E/aux.47.1.65432.1700010000.0", "invalid" };
     EXPECT_FALSE(migrate_players(scratch, snapshot, &issue));
     EXPECT_EQ(issue.position, 6u);
-    EXPECT_EQ(issue.reason, MigrationIssue::Reason::InvalidRecord);
+    EXPECT_EQ(issue.reason, MigrationIssue::Reason::INVALID_RECORD);
     snapshot.back().bytes = snapshot[2].bytes;
     snapshot.back().key = "players/A-E/aux.47.1.65433.1700010000.0";
     EXPECT_FALSE(migrate_players(scratch, snapshot, &issue));
     EXPECT_EQ(issue.position, 6u);
-    EXPECT_EQ(issue.reason, MigrationIssue::Reason::IdentityConflict);
+    EXPECT_EQ(issue.reason, MigrationIssue::Reason::IDENTITY_CONFLICT);
     snapshot.pop_back();
     snapshot[1].bytes = "bad vault";
     EXPECT_FALSE(migrate_players(scratch, snapshot, &issue));
     EXPECT_EQ(issue.position, 2u);
-    EXPECT_EQ(issue.reason, MigrationIssue::Reason::InvalidRecord);
+    EXPECT_EQ(issue.reason, MigrationIssue::Reason::INVALID_RECORD);
     snapshot = fixture();
     snapshot[2].key = "players/A-E/missing";
     EXPECT_FALSE(migrate_players(scratch, snapshot, &issue));
     EXPECT_EQ(issue.position, 1u);
-    EXPECT_EQ(issue.reason, MigrationIssue::Reason::MissingCharacter);
+    EXPECT_EQ(issue.reason, MigrationIssue::Reason::MISSING_CHARACTER);
     EXPECT_FALSE(present("accounts"));
     EXPECT_FALSE(present("player-id"));
     EXPECT_EQ(diagnostic.find("private-marker"), diagnostic.npos);
     EXPECT_EQ(diagnostic.find("con.smith"), diagnostic.npos);
     ASSERT_TRUE(migrate_players(scratch, fixture(), &issue));
     EXPECT_EQ(issue.position, 0u);
-    EXPECT_EQ(issue.reason, MigrationIssue::Reason::None);
+    EXPECT_EQ(issue.reason, MigrationIssue::Reason::NONE);
 }
 
 TEST_F(PlayerStorage, RejectsPaddedNamesBeforeImportAndResavesAcceptedCharacters)
@@ -362,7 +362,7 @@ TEST_F(PlayerStorage, RequiresManualRecoveryForInterruptedImportEvenIfRemainingF
     ASSERT_TRUE(disk::create_directory(root / ".rots-txn-player-id", error));
     const auto interrupted = migrate_players(scratch, source);
     ASSERT_FALSE(interrupted);
-    EXPECT_EQ(*interrupted.error(), StoreError::RecoveryRequired);
+    EXPECT_EQ(*interrupted.error(), StoreError::RECOVERY_REQUIRED);
     ASSERT_TRUE(scratch.release_empty_reservation("player-id"));
     EXPECT_FALSE(migrate_players(scratch, source));
     EXPECT_FALSE(present("player-id"));
@@ -452,7 +452,7 @@ TEST_F(PlayerStorage, StagesAllAssetsAndPrependsOneOrderedGroupWithoutOverwritin
     ASSERT_TRUE(players.save_inventory(batch, HERO, inventory));
     BankVaultRecord vault;
     vault.coins = 54;
-    ASSERT_TRUE(players.save_vault(batch, "login", VaultStore::Side::Dark, vault));
+    ASSERT_TRUE(players.save_vault(batch, "login", VaultStore::Side::DARK, vault));
     ExploitEntry first;
     first.type = 4;
     ExploitEntry second;
@@ -466,7 +466,7 @@ TEST_F(PlayerStorage, StagesAllAssetsAndPrependsOneOrderedGroupWithoutOverwritin
     const auto saved = players.load_inventory(HERO);
     ASSERT_TRUE(saved);
     EXPECT_EQ(saved.value()->gold, 92);
-    const auto loaded = players.load_vault("login", VaultStore::Side::Dark);
+    const auto loaded = players.load_vault("login", VaultStore::Side::DARK);
     ASSERT_TRUE(loaded);
     EXPECT_EQ(loaded.value()->coins, 54);
     const auto history = players.load_history(HERO);
@@ -480,7 +480,7 @@ TEST_F(PlayerStorage, StagesAllAssetsAndPrependsOneOrderedGroupWithoutOverwritin
     const auto archive = scratch.begin_write();
     ASSERT_TRUE(archive);
     ASSERT_TRUE(
-        players.delete_character(**archive.value(), HERO, CharacterStore::Removal::Archive));
+        players.delete_character(**archive.value(), HERO, CharacterStore::Removal::ARCHIVE));
     ASSERT_TRUE((*archive.value())->commit());
     EXPECT_FALSE(players.load_character(HERO));
     EXPECT_FALSE(players.load_inventory(HERO));
@@ -494,7 +494,7 @@ TEST_F(PlayerStorage, StagesAllAssetsAndPrependsOneOrderedGroupWithoutOverwritin
     const auto duplicate = scratch.begin_write();
     ASSERT_TRUE(duplicate);
     EXPECT_FALSE(
-        players.delete_character(**duplicate.value(), HERO, CharacterStore::Removal::Archive));
+        players.delete_character(**duplicate.value(), HERO, CharacterStore::Removal::ARCHIVE));
     EXPECT_FALSE((*duplicate.value())->commit());
     EXPECT_EQ(bytes(PLAYER_PATH), prior);
     EXPECT_EQ(bytes(disk::path("archive/65432") / PLAYER_PATH), prior);
@@ -514,7 +514,7 @@ TEST_F(PlayerStorage, RefusesOrphanedOrConcurrentlyStagedArchiveAssets)
     const auto write = scratch.begin_write();
     ASSERT_TRUE(write);
     auto& batch = **write.value();
-    ASSERT_TRUE(players.delete_character(batch, HERO, CharacterStore::Removal::Archive));
+    ASSERT_TRUE(players.delete_character(batch, HERO, CharacterStore::Removal::ARCHIVE));
     EXPECT_FALSE(scratch.stage(batch, ARCHIVED_INVENTORY_PATH, "stale", NEW_WITH_PARENTS));
     ASSERT_FALSE(batch.commit());
     ASSERT_TRUE(players.load_character(HERO));
@@ -526,7 +526,7 @@ TEST_F(PlayerStorage, RefusesOrphanedOrConcurrentlyStagedArchiveAssets)
     const auto archive = scratch.begin_write();
     ASSERT_TRUE(archive);
     EXPECT_FALSE(
-        players.delete_character(**archive.value(), HERO, CharacterStore::Removal::Archive));
+        players.delete_character(**archive.value(), HERO, CharacterStore::Removal::ARCHIVE));
     EXPECT_FALSE((*archive.value())->commit());
     EXPECT_TRUE(players.load_character(HERO));
     EXPECT_EQ(bytes(ARCHIVED_INVENTORY_PATH), "stale");
@@ -544,10 +544,10 @@ TEST_F(PlayerStorage, AbortsTheBatchOnPreflightErrorsAndRejectsCorruptScans)
     ASSERT_TRUE(players.save_inventory(batch, HERO, { }));
     BankVaultRecord invalid;
     invalid.coins = -1;
-    EXPECT_FALSE(players.save_vault(batch, "login", VaultStore::Side::Light, invalid));
+    EXPECT_FALSE(players.save_vault(batch, "login", VaultStore::Side::LIGHT, invalid));
     const auto refused = batch.commit();
     ASSERT_FALSE(refused);
-    EXPECT_EQ(*refused.error(), StoreError::Aborted);
+    EXPECT_EQ(*refused.error(), StoreError::ABORTED);
     const auto inventory = players.load_inventory(HERO);
     ASSERT_TRUE(inventory);
     EXPECT_EQ(inventory.value()->rent_code, 1);
@@ -575,11 +575,11 @@ TEST_F(PlayerStorage, RejectsDeletingAndStagingAssetsInOneBatchInEitherOrder)
         ASSERT_TRUE(write);
         auto& batch = **write.value();
         if (deleting_first) {
-            EXPECT_TRUE(players.delete_character(batch, HERO, CharacterStore::Removal::Archive));
+            EXPECT_TRUE(players.delete_character(batch, HERO, CharacterStore::Removal::ARCHIVE));
             EXPECT_FALSE(players.append(batch, HERO, { ExploitEntry { } }));
         } else {
             EXPECT_TRUE(players.save_inventory(batch, HERO, { }));
-            EXPECT_FALSE(players.delete_character(batch, HERO, CharacterStore::Removal::Erase));
+            EXPECT_FALSE(players.delete_character(batch, HERO, CharacterStore::Removal::ERASE));
         }
         EXPECT_FALSE(batch.commit());
         EXPECT_TRUE(players.load_character(HERO));

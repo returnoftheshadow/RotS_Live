@@ -35,31 +35,31 @@ public:
         zone.top = 100;
         zone.commands
             = { { 'M', 0, { 7, 10 } }, { 'P', 1, { 77, 0, 9 } }, { 'L', 0, { 4, 0, -1 } } };
-        put(Format::Zones, zone);
+        put(Format::ZONES, zone);
         WorldRoomDef room;
         room.number = RoomVnum { 10 };
         room.exits.push_back({ 0, "", "", 0, -1, room.number, 4 });
-        put(Format::Rooms, room);
+        put(Format::ROOMS, room);
         WorldMobDef vendor;
         vendor.number = MobVnum { 7 };
         vendor.program = 8;
         vendor.options = "shop";
-        put(Format::Mobiles, vendor);
+        put(Format::MOBILES, vendor);
         WorldObjDef item;
         item.number = ObjVnum { 8 };
         item.cost = 70;
         item.material = 4;
-        put(Format::Objects, item);
+        put(Format::OBJECTS, item);
         WorldScriptDef script;
         script.commands = { { 50, 1, { 0, 6, 88 }, "" }, { 79, 2, { 0, 402 }, "" } };
-        put(Format::Scripts, script);
-        put(Format::Mudlle, WorldMudlleDef { 8, "Mend $00008 @end \140a b\140" });
+        put(Format::SCRIPTS, script);
+        put(Format::MUDLLE, WorldMudlleDef { 8, "Mend $00008 @end \140a b\140" });
         WorldShopDef shop;
         shop.keeper = vendor.number;
         shop.room = 10;
         shop.stock = 10;
         shop.products = { 8, -1, -1, -1, -1 };
-        put(Format::Shops, shop);
+        put(Format::SHOPS, shop);
     }
 
     StoreResult<std::vector<DocumentKey>> index(Format format) const override
@@ -71,14 +71,14 @@ public:
     {
         const auto found = documents.find(key.format);
         if (found == documents.end()) {
-            return StoreResult<WorldDocument>::failure(StoreError::IoFailure);
+            return StoreResult<WorldDocument>::failure(StoreError::IO_FAILURE);
         }
         return StoreResult<WorldDocument>::success(found->second);
     }
     StoreStatus save(TransactionGuard&, const DocumentKey&, const WorldDocument&) override
     {
         ADD_FAILURE() << "Compilation must be read-only";
-        return StoreStatus::failure(StoreError::InvalidArgument);
+        return StoreStatus::failure(StoreError::INVALID_ARGUMENT);
     }
     void log(Severity level, std::string_view message) noexcept override
     {
@@ -93,8 +93,8 @@ TEST(WorldCompiler, BindsInBootOrderAndReportsEveryMissingReference)
     const auto result = WorldCompiler::compile(input, input);
     ASSERT_TRUE(result);
     using Format = WorldFormat;
-    const std::vector<Format> expected = { Format::Scripts, Format::Zones, Format::Mudlle,
-        Format::Rooms, Format::Mobiles, Format::Objects, Format::Shops };
+    const std::vector<Format> expected = { Format::SCRIPTS, Format::ZONES, Format::MUDLLE,
+        Format::ROOMS, Format::MOBILES, Format::OBJECTS, Format::SHOPS };
     EXPECT_EQ(expected, input.order);
     const auto& tables = result.value()->tables();
     ASSERT_EQ(1u, tables.rooms.size());
@@ -133,17 +133,17 @@ TEST(WorldCompiler, BindsInBootOrderAndReportsEveryMissingReference)
 TEST(WorldCompiler, WarnsForMissingShopReferencesAndKeepsNegativeProductMarkers)
 {
     Input input;
-    input.put(WorldFormat::Scripts, WorldScriptDef { });
+    input.put(WorldFormat::SCRIPTS, WorldScriptDef { });
     WorldZoneDef zone;
     zone.top = 100;
-    input.put(WorldFormat::Zones, zone);
+    input.put(WorldFormat::ZONES, zone);
     WorldShopDef shop;
     shop.number = 91;
     shop.keeper = MobVnum { 71 };
     shop.room = 72;
     shop.stock = 73;
     shop.products = { 8, -1, 74, 0, -2 };
-    input.put(WorldFormat::Shops, shop);
+    input.put(WorldFormat::SHOPS, shop);
     const auto result = WorldCompiler::compile(input, input);
     ASSERT_TRUE(result);
     const std::vector<std::string> expected = {
@@ -154,7 +154,7 @@ TEST(WorldCompiler, WarnsForMissingShopReferencesAndKeepsNegativeProductMarkers)
         "SHOP ERROR: shop #91: product object 0 not found"
     };
     EXPECT_EQ(expected, input.messages);
-    EXPECT_EQ(std::vector<Severity>(expected.size(), Severity::Warning), input.levels);
+    EXPECT_EQ(std::vector<Severity>(expected.size(), Severity::WARNING), input.levels);
     const auto& shops = result.value()->tables().shops;
     ASSERT_EQ(1u, shops.size());
     EXPECT_EQ(-1, shops.front().keeper);
@@ -165,7 +165,7 @@ TEST(WorldCompiler, WarnsForMissingShopReferencesAndKeepsNegativeProductMarkers)
 TEST(WorldCompiler, RejectsChainsBeforeDemotionAndKeepsOnlyOwnedOverrides)
 {
     Input input;
-    auto& document = input.documents[WorldFormat::Objects];
+    auto& document = input.documents[WorldFormat::OBJECTS];
     auto& objects = std::get<WorldFileDocument<WorldObjDef>>(document).records;
     for (int number = 9; number <= 11; ++number) {
         WorldObjDef skin;
@@ -189,25 +189,25 @@ TEST(WorldCompiler, RejectsChainsBeforeDemotionAndKeepsOnlyOwnedOverrides)
 TEST(WorldCompiler, NeverPublishesAnIncompleteOrMisclassifiedWorld)
 {
     Input input;
-    input.documents.erase(WorldFormat::Shops);
+    input.documents.erase(WorldFormat::SHOPS);
     auto result = WorldCompiler::compile(input, input);
     ASSERT_FALSE(result);
-    EXPECT_EQ(StoreError::IoFailure, *result.error());
-    input.put(WorldFormat::Zones, WorldRoomDef { });
+    EXPECT_EQ(StoreError::IO_FAILURE, *result.error());
+    input.put(WorldFormat::ZONES, WorldRoomDef { });
     result = WorldCompiler::compile(input, input);
     ASSERT_FALSE(result);
-    EXPECT_EQ(StoreError::CorruptData, *result.error());
+    EXPECT_EQ(StoreError::CORRUPT_DATA, *result.error());
     Input truncated;
-    truncated.put(WorldFormat::Mudlle, WorldMudlleDef { 1, "$7" });
+    truncated.put(WorldFormat::MUDLLE, WorldMudlleDef { 1, "$7" });
     EXPECT_FALSE(WorldCompiler::compile(truncated, truncated));
     std::string labels;
     for (int count = 0; count <= 1000; ++count) {
         labels += "@abc";
     }
-    truncated.put(WorldFormat::Mudlle, WorldMudlleDef { 1, labels });
+    truncated.put(WorldFormat::MUDLLE, WorldMudlleDef { 1, labels });
     EXPECT_FALSE(WorldCompiler::compile(truncated, truncated));
     Input outside;
-    outside.put(WorldFormat::Zones, WorldZoneDef { });
+    outside.put(WorldFormat::ZONES, WorldZoneDef { });
     EXPECT_FALSE(WorldCompiler::compile(outside, outside));
     EXPECT_EQ((std::vector<std::string> { "Room 10 is outside of any zone." }), outside.messages);
 }

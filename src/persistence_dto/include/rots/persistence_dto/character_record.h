@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_PERSISTENCE_DTO_CHARACTER_RECORD_H
+#define ROTS_PERSISTENCE_DTO_CHARACTER_RECORD_H
 
 #include "rots/domain_ids/domain_ids.h"
 #include "rots/persistence_dto/color_settings.h"
@@ -181,3 +182,5 @@ struct CharacterRecord {
 };
 
 } // namespace rots::persistence_dto
+
+#endif

@@ -104,7 +104,7 @@ void BootOptionsHostAdapter::load(const char* path)
     std::error_code error;
     unreadable = decoded.malformed || read_failed || (!opened && (std::filesystem::exists(path, error) || error));
     for (const auto& warning : decoded.warnings) {
-        logger.log(rots::diagnostic_log::Severity::Warning, warning);
+        logger.log(rots::diagnostic_log::Severity::WARNING, warning);
     }
 }
 
@@ -144,7 +144,7 @@ ACMD(do_gameoptions)
                 ch);
         }
         send_to_char("Setting                   Now  After reboot  Default  Range\n\r", ch);
-        for (std::size_t index = 0; index < static_cast<std::size_t>(OptionId::Count); ++index) {
+        for (std::size_t index = 0; index < static_cast<std::size_t>(OptionId::COUNT); ++index) {
             const auto option = static_cast<OptionId>(index);
             const auto& def = spec_for(option);
             char pending[16] = "";

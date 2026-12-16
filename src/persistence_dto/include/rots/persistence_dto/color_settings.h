@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_PERSISTENCE_DTO_COLOR_SETTINGS_H
+#define ROTS_PERSISTENCE_DTO_COLOR_SETTINGS_H
 #include <cstdint>
 #include <map>
 #include <string>
@@ -29,3 +30,5 @@ struct ColorSetting {
 using ColorSettings = std::map<std::string, ColorSetting>;
 
 } // namespace rots::persistence_dto
+
+#endif

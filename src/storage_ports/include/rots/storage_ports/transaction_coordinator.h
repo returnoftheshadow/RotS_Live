@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_STORAGE_PORTS_TRANSACTION_COORDINATOR_H
+#define ROTS_STORAGE_PORTS_TRANSACTION_COORDINATOR_H
 
 #include "rots/storage_ports/store_result.h"
 #include <memory>
@@ -10,9 +11,9 @@ namespace rots::storage_ports {
 class TransactionGuard {
 public:
     virtual ~TransactionGuard() = default;
-    // Invalidates an uncommitted batch: commit() then publishes nothing and returns Aborted.
+    // Invalidates an uncommitted batch: commit() then publishes nothing and returns ABORTED.
     virtual void abort() noexcept = 0;
-    // Publishes every staged change. A guard commits once; later calls return TransactionClosed.
+    // Publishes every staged change. A guard commits once; later calls return TRANSACTION_CLOSED.
     // Check published() before retrying a failure.
     [[nodiscard]] virtual StoreStatus commit() = 0;
 };
@@ -27,3 +28,5 @@ public:
 };
 
 } // namespace rots::storage_ports
+
+#endif

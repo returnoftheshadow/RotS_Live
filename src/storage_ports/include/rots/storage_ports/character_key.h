@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_STORAGE_PORTS_CHARACTER_KEY_H
+#define ROTS_STORAGE_PORTS_CHARACTER_KEY_H
 
 #include <string_view>
 
@@ -11,3 +12,5 @@ struct CharacterKey {
 };
 
 } // namespace rots::storage_ports
+
+#endif

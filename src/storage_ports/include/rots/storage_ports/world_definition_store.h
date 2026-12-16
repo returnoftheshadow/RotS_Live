@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_STORAGE_PORTS_WORLD_DEFINITION_STORE_H
+#define ROTS_STORAGE_PORTS_WORLD_DEFINITION_STORE_H
 
 #include "rots/persistence_dto/world_document.h"
 #include "rots/storage_ports/transaction_coordinator.h"
@@ -14,7 +15,7 @@ public:
     using Format = persistence_dto::WorldFormat;
     // Names one world file by its family and file name.
     struct DocumentKey {
-        Format format = Format::Rooms; // Selects the definition family.
+        Format format = Format::ROOMS; // Selects the definition family.
         std::string entry; // File name exactly as the index writes it, such as 20.mob.
     };
     virtual ~WorldDefinitionStore() = default;
@@ -23,10 +24,12 @@ public:
     // Returns the decoded file, with its original bytes kept in the document.
     [[nodiscard]] virtual StoreResult<persistence_dto::WorldDocument> load(
         const DocumentKey& key) const = 0;
-    // Stages document to replace the file. Returns InvalidArgument when document is not of
+    // Stages document to replace the file. Returns INVALID_ARGUMENT when document is not of
     // key.format's family.
     [[nodiscard]] virtual StoreStatus save(TransactionGuard& batch, const DocumentKey& key,
         const persistence_dto::WorldDocument& document) = 0;
 };
 
 } // namespace rots::storage_ports
+
+#endif

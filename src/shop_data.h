@@ -1,4 +1,5 @@
-#pragma once
+#ifndef SHOP_DATA_H
+#define SHOP_DATA_H
 
 // Number of product and accepted item slots in each shop file.
 inline constexpr int MAX_PROD = 5;
@@ -36,3 +37,5 @@ struct shop_data {
     int bankAccount; // Copper set aside when a purchase leaves the keeper with more than 15000.
     char is_open; // Nonzero while the shop is trading.
 };
+
+#endif

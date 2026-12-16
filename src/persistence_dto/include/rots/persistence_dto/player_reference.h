@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_PERSISTENCE_DTO_PLAYER_REFERENCE_H
+#define ROTS_PERSISTENCE_DTO_PLAYER_REFERENCE_H
 
 #include "rots/domain_ids/domain_ids.h"
 #include <cstdint>
@@ -31,3 +32,5 @@ inline std::uint64_t referenced_id(const PlayerReference& reference)
 }
 
 } // namespace rots::persistence_dto
+
+#endif

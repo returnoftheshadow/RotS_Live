@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_WORLD_CATALOG_WORLD_CATALOG_H
+#define ROTS_WORLD_CATALOG_WORLD_CATALOG_H
 
 #include "rots/world_catalog/prototype_catalog.h"
 
@@ -63,3 +64,5 @@ private:
 };
 
 } // namespace rots::world_catalog
+
+#endif
