@@ -11,6 +11,13 @@ namespace {
             "hour (UTC) of the daily reboot and of the bank's new fee day" },
     };
     static_assert(std::size(SCHEMA) == static_cast<std::size_t>(OptionId::COUNT));
+
+    // An out-of-range entry. Its warning names the value used instead, which another entry for the
+    // same key can set, so the warning is finished after the whole file is read.
+    struct RejectedEntry {
+        std::size_t warning; // Index in ParseResult::warnings.
+        OptionId option; // The option whose value was rejected.
+    };
 }
 
 const OptionSpec& spec_for(OptionId option)
@@ -50,8 +57,9 @@ ParseResult parse(std::string_view text)
         return result;
     }
 
+    std::vector<RejectedEntry> rejected;
     json::JsonReader reader(text);
-    const auto read_entry = [&result](const std::string& key, json::JsonReader* nested,
+    const auto read_entry = [&result, &rejected](const std::string& key, json::JsonReader* nested,
                                 std::string* out_error) -> bool {
         const auto option = find_option(key);
         if (!option) {
@@ -68,15 +76,25 @@ ParseResult parse(std::string_view text)
             result.values[*option] = static_cast<int>(value);
         } else {
             const auto& spec = spec_for(*option);
+            rejected.push_back({ result.warnings.size(), *option });
             result.warnings.push_back("BOOT OPTIONS: " + key + ": " + std::to_string(value)
                 + " out of range " + std::to_string(spec.min_value) + "-"
-                + std::to_string(spec.max_value) + " - default "
-                + std::to_string(spec.default_value) + " used");
+                + std::to_string(spec.max_value));
         }
         return true;
     };
     if (!reader.parse_root_object(read_entry, nullptr)) {
         return { defaults(), true, { "BOOT OPTIONS: file unreadable - defaults used" } };
+    }
+
+    for (const auto& entry : rejected) {
+        const int used = result.values[entry.option];
+        auto& warning = result.warnings[entry.warning];
+        warning += " - ";
+        if (used == spec_for(entry.option).default_value) {
+            warning += "default ";
+        }
+        warning += std::to_string(used) + " used";
     }
     return result;
 }

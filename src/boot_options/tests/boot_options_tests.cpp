@@ -222,8 +222,21 @@ TEST(BootOptionRules, KeepsLastAcceptedDuplicateAndSerializesCanonicalBytes)
     const auto& values = decoded.values;
     const auto& warnings = decoded.warnings;
     ASSERT_EQ(1u, warnings.size());
-    EXPECT_EQ("BOOT OPTIONS: bank_slots: 101 out of range 1-100 - default 10 used", warnings[0]);
+    EXPECT_EQ("BOOT OPTIONS: bank_slots: 101 out of range 1-100 - 21 used", warnings[0]);
     EXPECT_EQ("{\n  \"bank_slots\": 21,\n  \"bank_coin_limit_gold\": 1000,\n"
               "  \"daily_reboot_hour_utc\": 10\n}\n",
         serialize(values));
+}
+
+TEST(BootOptionRules, NamesTheValueUsedWhenALaterDuplicateIsAccepted)
+{
+    const auto decoded = parse(
+        R"({"bank_slots":101,"bogus":1,"daily_reboot_hour_utc":24,"bank_slots":21})");
+    const auto& warnings = decoded.warnings;
+    EXPECT_EQ(decoded.values[OptionId::BANK_SLOTS], 21);
+    ASSERT_EQ(3u, warnings.size());
+    EXPECT_EQ("BOOT OPTIONS: bank_slots: 101 out of range 1-100 - 21 used", warnings[0]);
+    EXPECT_EQ("BOOT OPTIONS: bogus: unknown setting - ignored", warnings[1]);
+    EXPECT_EQ("BOOT OPTIONS: daily_reboot_hour_utc: 24 out of range 0-23 - default 10 used",
+        warnings[2]);
 }
