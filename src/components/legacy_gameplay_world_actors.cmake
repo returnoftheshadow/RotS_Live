@@ -54,6 +54,7 @@ rots_component(
         tests/mob_walker_tests.cpp
         tests/script_flow_tests.cpp
         tests/script_command_tests.cpp
+        tests/shop_tests.cpp
         tests/object_trigger_extract_tests.cpp
         tests/character_trigger_extract_tests.cpp
         tests/spec_pro_tests.cpp

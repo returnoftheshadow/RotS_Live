@@ -2,7 +2,7 @@
 """Deploy RotS source and help files to one port on the game server.
 
     scripts/deploy.py deploy <env> <user>@<host> <ssh-port> [--ref <tag|sha>] [--dry-run] [--restart]
-                             [--password <password>]
+                             [--world-backup] [--password <password>]
     scripts/deploy.py revert <env> <user>@<host> <ssh-port> [--password <password>]
 
 For now only live, test, zzz-forge-test and zzz-forge-test-4k can be deployed or reverted, and only
@@ -11,6 +11,9 @@ The login and ssh port are arguments with no defaults, so this file never record
 --ref deploys a deploy tag (such as test-2026-10-21) or a full commit SHA instead of the checkout: from
 a temporary worktree, with no pull and no branch check, so live can get what test already runs. A tag
 must be one this script made, and for live the commit must be on the checkout's local release-frodo.
+--world-backup (with --restart) replaces the restart with: stop the service, tar the game data into
+<port>/backups/deploy/rots_world_YY_MM_DD[_N].tar.gz, start it again; then it removes that folder's
+backups older than its 10 newest backup days.
 Design: docs/superpowers/specs/2026-09-13-deploy-script-design.md
 """
 
@@ -36,6 +39,22 @@ TAG_REMOTE = "git@github.com:returnoftheshadow/RotS_Live.git"
 HELP_DIR = "lib/text"
 DEPLOY_MARKER = "DEPLOY_IN_PROGRESS"  # relative to the port's src/; only used for envs with backup=True
 PORT_DIR_PATTERN = re.compile(r"^/rots/[a-z0-9-]+$")
+# --world-backup tars these lib/ folders while the game is stopped, into WORLD_BACKUP_DIR (relative to
+# the port dir, so nothing outside the game dir is written). Only names matching WORLD_BACKUP_PATTERN
+# are ever pruned, and every file of the WORLD_BACKUP_KEEP_DAYS newest dates is kept.
+WORLD_DIRS = ("accounts", "players", "plrobjs", "exploits", "world")
+WORLD_BACKUP_DIR = "backups/deploy"
+WORLD_BACKUP_KEEP_DAYS = 10
+WORLD_BACKUP_PATTERN = re.compile(r"rots_world_([0-9]{2})_([0-9]{2})_([0-9]{2})(?:_([2-9]|[1-9][0-9]+))?\.tar\.gz")
+# How long the service must stay active after the start before the world backup step calls it started.
+WORLD_START_SETTLE_SECONDS = 5
+# Exit statuses of world_backup_command, so the report can say what state the game was left in.
+WORLD_BACKUP_NOT_STOPPED = 20
+WORLD_BACKUP_STOP_FAILED = 21
+WORLD_BACKUP_FAILED = 22
+WORLD_BACKUP_START_FAILED = 23
+# ssh's own status when it fails or the connection drops; the remote script never exits with it.
+SSH_CONNECTION_LOST = 255
 # The ssh control socket has to fit in a Unix socket path (about 108 bytes), so it lives under
 # /tmp rather than a possibly long $TMPDIR.
 SOCKET_PARENT = "/tmp"
@@ -52,6 +71,14 @@ CYAN = "36"
 
 class DeployError(Exception):
     """A deploy step failed; the message says why."""
+
+
+class CommandError(DeployError):
+    """A command exited non-zero; status is its exit status."""
+
+    def __init__(self, message: str, status: int):
+        super().__init__(message)
+        self.status = status
 
 
 # ---------------------------------------------------------------------------------------------
@@ -166,6 +193,9 @@ def build_parser() -> argparse.ArgumentParser:
     deploy_parser.add_argument("--restart", action="store_true",
         help="after a successful deploy, restart the port's service with sudo ("
              + ", ".join(name for name, env in ENVS.items() if env.restart_service) + " only)")
+    deploy_parser.add_argument("--world-backup", action="store_true",
+        help=f"with --restart: stop the service, back up lib/{{{','.join(WORLD_DIRS)}}} to "
+             f"<port>/{WORLD_BACKUP_DIR}, then start it; keeps the {WORLD_BACKUP_KEEP_DAYS} newest backup days")
     return parser
 
 
@@ -691,6 +721,223 @@ def revert_command(env: Env) -> str:
 
 
 # ---------------------------------------------------------------------------------------------
+# World backup (--world-backup)
+# ---------------------------------------------------------------------------------------------
+
+
+def world_backup_name(day: datetime.date, existing: Iterable[str]) -> str:
+    """rots_world_YY_MM_DD.tar.gz, or _2, _3... when that name (or its .partial) is taken."""
+    taken = set(existing)
+    stem = f"rots_world_{day:%y_%m_%d}"
+    name, count = f"{stem}.tar.gz", 1
+    while name in taken or f"{name}.partial" in taken:
+        count += 1
+        name = f"{stem}_{count}.tar.gz"
+    return name
+
+
+def _world_backup_day(name: str) -> Optional[datetime.date]:
+    match = WORLD_BACKUP_PATTERN.fullmatch(name)
+    if not match:
+        return None
+    try:
+        return datetime.date(2000 + int(match[1]), int(match[2]), int(match[3]))
+    except ValueError:
+        return None
+
+
+def world_backups_to_prune(names: Iterable[str], keep_days: int = WORLD_BACKUP_KEEP_DAYS,
+                           protect: Optional[str] = None) -> List[str]:
+    """The world backups dated before the keep_days newest backup dates.
+
+    A day counts once however many backups it has, so a day of several deploys never pushes an
+    earlier day out. Names that are not exactly a world backup's are never returned, nor is protect.
+    """
+    if keep_days < 1:
+        raise ValueError("keep_days must be at least 1")
+    dated = [(day, name) for name in names if (day := _world_backup_day(name)) is not None]
+    kept = set(sorted({day for day, _ in dated}, reverse=True)[:keep_days])
+    return sorted(name for day, name in dated if day not in kept and name != protect)
+
+
+def _check_world_backup_name(name: str) -> str:
+    if not WORLD_BACKUP_PATTERN.fullmatch(name):
+        raise DeployError(f"not a world backup name: {name!r}")
+    return name
+
+
+def world_backup_path(env: Env, name: str) -> str:
+    return f"{port_dir(env)}/{WORLD_BACKUP_DIR}/{_check_world_backup_name(name)}"
+
+
+def _world_free_space_check(env: Env) -> str:
+    """Shell that fails, saying so, unless the free space covers the data folders uncompressed.
+
+    The ssh user cannot read every folder (lib/accounts/* is root's, mode 2770), so du's exit 1 with a
+    total only warns that the size may be low; tar runs as root and compresses, so the margin is wide.
+    """
+    base = port_dir(env)
+    data = " ".join(q(f"{base}/lib/{sub}") for sub in WORLD_DIRS)
+    return (
+        f"sizes=$(du -sck {data} 2>/dev/null); s=$?; "
+        '[ "$s" -le 1 ] && [ -n "$sizes" ] || { echo "world backup: du could not measure the data folders"; exit 1; }; '
+        '[ "$s" = 0 ] || echo "world backup: warning: du could not read some data folders, so their size may be low"; '
+        """need=$(printf '%s\\n' "$sizes" | awk 'END {print $1}'); """
+        f"avail=$(df -Pk {q(base)} | awk 'NR == 2 {{print $4}}'); "
+        '[ "$avail" -gt "$need" ] 2>/dev/null || '
+        '{ echo "world backup: not enough free space: the data is ${need} KB, ${avail} KB free"; exit 1; }'
+    )
+
+
+def _world_backup_cd(env: Env, create: bool = False) -> str:
+    """Shell that enters the backup folder and fails unless it is the real one and owned by the ssh user.
+
+    Group members can rename folders in the port dir, so it goes one checked folder at a time (making
+    deploy/ inside the checked backups/ when create is set), and everything after it uses the current
+    folder and relative names, never the full path again.
+    """
+    parent, _, leaf = WORLD_BACKUP_DIR.rpartition("/")
+    make = f"{{ [ -L {leaf} ] || mkdir {leaf} 2>/dev/null || [ -d {leaf} ]; }} && " if create else ""
+    return (
+        f"cd {q(port_dir(env))} && real=$(pwd -P) && cd {parent} && "
+        f'[ "$(pwd -P)" = "$real/{parent}" ] && {make}cd {leaf} && '
+        f'[ "$(pwd -P)" = "$real/{WORLD_BACKUP_DIR}" ] && [ -O . ]'
+    )
+
+
+def world_backup_check_command(env: Env) -> str:
+    """Step 3 with --world-backup: refuses before anything changes when the backup could not be made.
+
+    The data folders must be real folders (tar would store a symlink, not the data), the backup folder
+    must not be reached through a symlink, and the free space must cover the data uncompressed.
+    backups/ must already exist; backups/deploy is made in step 9.
+    """
+    base = port_dir(env)
+    data = " ".join(q(f"{base}/lib/{sub}") for sub in WORLD_DIRS)
+    return (
+        f"b={q(base + '/backups')}; t={q(f'{base}/{WORLD_BACKUP_DIR}')}; "
+        f'for d in {data}; do [ -d "$d" ] && [ ! -L "$d" ] || '
+        '{ echo "world backup: $d is missing or a symlink"; exit 1; }; done; '
+        'for d in "$b" "$t"; do [ ! -L "$d" ] || { echo "world backup: $d is a symlink; refusing to write through it"; '
+        'exit 1; }; [ ! -e "$d" ] || [ -d "$d" ] || { echo "world backup: $d is not a directory"; exit 1; }; done; '
+        'if [ -d "$t" ]; then [ -O "$t" ] && [ -w "$t" ] || '
+        '{ echo "world backup: $t is not owned and writable by $(id -un)"; exit 1; }; '
+        'else [ -d "$b" ] && [ -w "$b" ] || { echo "world backup: cannot create $t"; exit 1; }; fi; '
+        + _world_free_space_check(env)
+    )
+
+
+def world_backup_list_command(env: Env) -> str:
+    """Prints the name of everything in the backup folder, one per line; nothing if it does not exist."""
+    folder = q(f"{port_dir(env)}/{WORLD_BACKUP_DIR}")
+    return f"[ ! -d {folder} ] || find {folder} -mindepth 1 -maxdepth 1 -printf '%f\\n'"
+
+
+def world_backup_command(env: Env, name: str, settle_seconds: int = WORLD_START_SETTLE_SECONDS) -> str:
+    """Stop the service, tar the game data, check the archive, start the service.
+
+    Runs on a tty so sudo asks for its password once, with sudo -v, before anything is stopped or
+    written; Ctrl-C there exits WORLD_BACKUP_NOT_STOPPED. As the ssh user it then enters the backup
+    folder (made private: mode 700, checked to be the real folder and its own) and from there uses
+    only relative names, so a group member renaming folders cannot redirect what root writes. It
+    creates the empty .partial under umask 077, so root's tar only refills a file the ssh user owns,
+    mode 600. Once sudo has its password, both shells ignore HUP, INT, TERM, PIPE and the stop signals, so a
+    lost connection or a stray key cannot leave the game down halfway. Root checks the folder again
+    before stopping. A failed backup leaves the game stopped; tar's exit 1 (a file changed while it was
+    read) only warns when the archive checks out. Exit statuses: 0, WORLD_BACKUP_NOT_STOPPED,
+    _STOP_FAILED, _FAILED, _START_FAILED; anything else is unknown.
+    """
+    if env.restart_service is None:
+        raise DeployError(f"{env.name} has no service to stop and start")
+    service = env.restart_service
+    path = world_backup_path(env, name)
+    final, part = q(f"./{name}"), q(f"./{name}.partial")
+    dirs = " ".join(q(sub) for sub in WORLD_DIRS)
+    not_stopped = WORLD_BACKUP_NOT_STOPPED
+    # PIPE too: without a pty (ssh -t with stdin not a terminal) a lost connection is a closed pipe.
+    ignore = "trap '' HUP INT TERM PIPE TSTP TTIN TTOU"
+
+    def say(text: str) -> str:
+        return f"say {q(text)}"
+
+    root = "; ".join([
+        ignore,
+        # Writing to a closed terminal must not end the script.
+        "say() { printf '%s\\n' \"$*\" 2>/dev/null || true; }",
+        f'[ "$(pwd -P)" = "$1" ] && [ "$(stat -c %u:%a .)" = "$SUDO_UID:700" ] && [ -f {part} ] && '
+        f"[ ! -L {part} ] && [ ! -s {part} ] && [ ! -e {final} ] && [ ! -L {final} ] || "
+        f"{{ {say('world backup: the backup folder changed before the stop; nothing was stopped.')}; "
+        f"exit {not_stopped}; }}",
+        say(f"Stopping {service}."),
+        f"systemctl stop {q(service)} || {{ rm -f {part}; {say('systemctl stop failed; no backup was made.')}; "
+        f"exit {WORLD_BACKUP_STOP_FAILED}; }}",
+        say(f"Backing up the world to {path}."),
+        f"tar -czf - -C {q(port_dir(env) + '/lib')} {dirs} > {part}; s=$?",
+        f'if [ "$s" -le 1 ] && tar -tzf {part} > /dev/null && mv {part} {final}; then '
+        f'[ "$s" = 0 ] || {say("warning: tar said a file changed while it was read; the archive checks out.")}; '
+        f"else rm -f {part}; {say(f'The world backup failed: {service} is left STOPPED.')}; "
+        f"exit {WORLD_BACKUP_FAILED}; fi",
+        say(f"Starting {service}."),
+        f"systemctl start {q(service)} && sleep {int(settle_seconds)} && systemctl is-active --quiet {q(service)} || "
+        f"{{ {say(f'{service} did not start.')}; exit {WORLD_BACKUP_START_FAILED}; }}",
+        say(f"World backup: {path}"),
+    ])
+    return "; ".join([
+        f"{_world_backup_cd(env, create=True)} && chmod 700 . && chmod g-s . || "
+        f"{{ echo {q('world backup: the backup folder is not a private folder of the ssh user')}; exit {not_stopped}; }}",
+        f"[ ! -e {final} ] && [ ! -L {final} ] && [ ! -e {part} ] && [ ! -L {part} ] || "
+        f"{{ echo {q(f'world backup: {name} or its .partial already exists')}; exit {not_stopped}; }}",
+        f"( {_world_free_space_check(env)} ) || exit {not_stopped}",
+        # Ctrl-C or a hangup at the password prompt: nothing was stopped or written.
+        f"trap 'exit {not_stopped}' HUP INT TERM",
+        f"sudo -v || exit {not_stopped}",
+        ignore,
+        f"( umask 077 && set -C && : > {part} ) || exit {not_stopped}",
+        f'sudo sh -c {q(root)} sh "$(pwd -P)"',
+    ])
+
+
+def world_backup_prune_command(env: Env, names: Sequence[str]) -> str:
+    """Removes the given world backups from the backup folder, and nothing else."""
+    for name in names:
+        _check_world_backup_name(name)
+    return (f"{_world_backup_cd(env)} || {{ echo {q('world backup: the backup folder is not the real one owned by the ssh user')}; "
+            "exit 1; }; rm -f -- " + " ".join(q(f"./{name}") for name in names))
+
+
+def world_backup_failure(env: Env, path: str, status: int) -> str:
+    """What a failed world_backup_command left behind, from its exit status."""
+    service = env.restart_service
+    if status == WORLD_BACKUP_NOT_STOPPED:
+        return (f"the world backup did not run (sudo was refused or interrupted, {path} or its .partial already "
+                "exists, the backup folder is not the ssh user's private folder, or there is not enough free space), "
+                f"so {service} was not stopped and still runs the old build. To run the new one without a "
+                f"backup: sudo systemctl restart {service}")
+    if status == WORLD_BACKUP_STOP_FAILED:
+        return (f"systemctl stop {service} failed and no backup was made; "
+                f"check whether the game is running: systemctl status {service}")
+    if status == WORLD_BACKUP_FAILED:
+        return (f"the world backup failed, so {service} is STOPPED and was not started again. Fix the backup "
+                f"and start it, or start it without one: sudo systemctl start {service}")
+    if status == WORLD_BACKUP_START_FAILED:
+        return (f"the world backup is at {path}, but {service} did not start (or stopped within "
+                f"{WORLD_START_SETTLE_SECONDS} seconds). Check: systemctl status {service}, and the game log")
+    if status == SSH_CONNECTION_LOST:
+        folder = f"{port_dir(env)}/{WORLD_BACKUP_DIR}"
+        return (f"ssh failed or lost the connection (status 255) during the stop, world backup and start. If the "
+                f"root part had already started on the server (sudo had its password), it carries on without the "
+                f"connection: it finishes the backup and starts {service}, or leaves {service} STOPPED if the "
+                f"backup fails. If not, nothing was stopped and the old build still runs. Do NOT start or restart "
+                f"{service} by hand while {path}.partial exists: root is still writing the backup. In a minute, "
+                f"check: ls -l {folder} (the finished backup is {path}), and systemctl status {service}. "
+                f"If the .partial stays and pgrep -a tar shows no tar: an empty one is a leftover from a run "
+                f"that never stopped the game, safe to delete; a non-empty one means the backup died and "
+                f"{service} may be STOPPED: check systemctl status {service}.")
+    return (f"the stop, world backup and start ended with status {status}, so the game's state is unknown. "
+            f"Check: systemctl status {service}, and {port_dir(env)}/{WORLD_BACKUP_DIR}")
+
+
+# ---------------------------------------------------------------------------------------------
 # Running commands
 # ---------------------------------------------------------------------------------------------
 
@@ -699,7 +946,8 @@ def run_command(args: Sequence[str], what: str, capture: bool = False, env: Opti
     result = subprocess.run(list(args), text=True, capture_output=capture, env=env)
     if result.returncode != 0:
         detail = (result.stdout + result.stderr).strip() if capture else ""
-        raise DeployError(f"{what} exited with status {result.returncode}" + (f": {detail}" if detail else ""))
+        raise CommandError(f"{what} exited with status {result.returncode}" + (f": {detail}" if detail else ""),
+                           result.returncode)
     return result.stdout if capture else ""
 
 
@@ -773,7 +1021,9 @@ STEP_TITLES = {
     7: "build",
     8: "tag",
     9: "restart",
+    10: "prune world backups",
 }
+WORLD_BACKUP_STEP_TITLE = "stop, world backup, start"
 
 
 def paint(text: str, color: str, enabled: bool) -> str:
@@ -793,15 +1043,29 @@ def banner(env: Env, server: Server, sha: str, subject: str, help_names: Sequenc
 
 
 def failure_report(env: Env, step: int, detail: str, color: bool, server: Optional[Server] = None,
-                   restart: bool = False) -> str:
-    lines = [paint(f"FAILED at step {step} ({STEP_TITLES[step]}): {detail}", BOLD_RED, color)]
+                   restart: bool = False, world_backup: Optional[str] = None) -> str:
+    """world_backup is the planned backup's path when --world-backup was given."""
+    title = WORLD_BACKUP_STEP_TITLE if step == 9 and world_backup else STEP_TITLES[step]
+    lines = [paint(f"FAILED at step {step} ({title}): {detail}", BOLD_RED, color)]
     if step <= 4:
         # Step 3's sudo chown may have changed ownership, so "unchanged" only promises contents.
         lines.append("Nothing was uploaded; the source and help file contents on the server are unchanged.")
     elif step == 8:
         lines.append("The upload and build finished; only the local tag failed.")
-        if restart:
+        if restart and world_backup:
+            lines.append("The port was not restarted and the world was not backed up. On the server, "
+                         f"{restart_command(env)} runs the new build WITHOUT a world backup; for one, stop "
+                         f"{env.restart_service}, back up lib/, then start it (docs: step 9 of the deploy design).")
+        elif restart:
             lines.append(f"The port was not restarted; on the server: {restart_command(env)}")
+    elif step == 9 and world_backup:
+        lines.append("The upload, build and tag finished.")
+        if detail == "interrupted":
+            lines.append(f"If sudo already had its password, the script on the server ignores the lost connection "
+                         f"and carries on; if not, nothing was stopped. In a minute, check: "
+                         f"systemctl status {env.restart_service}, and {world_backup}")
+    elif step == 10:
+        lines.append("The deploy, world backup and start finished; only removing old world backups did not.")
     elif step == 9:
         lines.append("The upload, build and tag finished; only the restart failed.")
         lines.append(f"Check the port, and restart it on the server: {restart_command(env)}")
@@ -824,7 +1088,9 @@ def failure_report(env: Env, step: int, detail: str, color: bool, server: Option
 
 
 def dry_run_plan(env: Env, server: Server, repo: Path, help_names: Sequence[str], restart: bool = False,
-                 tag_remote: str = TAG_REMOTE, password: bool = False, ref: Optional[str] = None) -> str:
+                 tag_remote: str = TAG_REMOTE, password: bool = False, ref: Optional[str] = None,
+                 world_backup: Optional[str] = None) -> str:
+    """world_backup is the backup's name when --world-backup was given."""
     # A placeholder, never the real password: the plan is printed.
     shell = SshRunner(server, Path(SOCKET_PARENT) / "rots-deploy-XXXXXX", password="" if password else None)
 
@@ -847,6 +1113,10 @@ def dry_run_plan(env: Env, server: Server, repo: Path, help_names: Sequence[str]
     step3 += [ssh(unwritable_command(env, help_names)),
               "  only if something is unwritable, then re-check:",
               ssh(chown_command(env, server.user, help_names), tty=True)]
+    if world_backup:
+        step3 += ["  with --world-backup:", ssh(world_backup_check_command(env)),
+                  ssh(world_backup_list_command(env)),
+                  f"  then picks the backup's name: {world_backup} unless that is taken (then _2, _3...)"]
     lines += step3
     lines += [f"== 4. {STEP_TITLES[4]}",
               ssh(backup_command(env, help_names)) if env.backup else "  skipped: this env keeps no backup"]
@@ -869,8 +1139,17 @@ def dry_run_plan(env: Env, server: Server, repo: Path, help_names: Sequence[str]
                   "  git " + " ".join(push_tag_args(tag_remote, name))]
     else:
         lines += ["  none: test target"]
-    lines += [f"== 9. {STEP_TITLES[9]}",
-              ssh(restart_command(env), tty=True) if restart else "  none: --restart not given"]
+    if world_backup:
+        lines += [f"== 9. {WORLD_BACKUP_STEP_TITLE}", ssh(world_backup_command(env, world_backup), tty=True),
+                  f"== 10. {STEP_TITLES[10]}", ssh(world_backup_list_command(env)),
+                  f"  then, over ssh: enter {port_dir(env)}/{WORLD_BACKUP_DIR} (checked to be the real folder and the "
+                  f"ssh user's, as in step 9) and rm -f -- ./<each backup dated before the {WORLD_BACKUP_KEEP_DAYS} "
+                  "newest backup dates>",
+                  f"  keeps the {WORLD_BACKUP_KEEP_DAYS} newest backup days whole, however many backups each has; "
+                  "touches no other file"]
+    else:
+        lines += [f"== 9. {STEP_TITLES[9]}",
+                  ssh(restart_command(env), tty=True) if restart else "  none: --restart not given"]
     lines += ["== close", "  " + shlex.join(shell.close_args())]
     return "\n".join(lines)
 
@@ -880,17 +1159,28 @@ def _lines(output: str) -> List[str]:
 
 
 def deploy(env: Env, server: Server, checkout, runner, *, dry_run: bool, restart: bool = False,
-           color: bool = False, out: Callable[[str], None] = lambda line: print(line, flush=True),
+           world_backup: bool = False, color: bool = False,
+           out: Callable[[str], None] = lambda line: print(line, flush=True),
            today: Optional[datetime.date] = None) -> int:
-    """Run the deploy steps in order and return the process exit status."""
+    """Run the deploy steps in order and return the process exit status.
+
+    world_backup (which needs restart) replaces the plain restart with world_backup_command, then
+    prunes old world backups.
+    """
+    if world_backup and not restart:
+        raise ValueError("world_backup needs restart")
     step = 1
     tag = None
     tag_pushed = False
+    day = today or datetime.date.today()
+    backup_name = world_backup_name(day, []) if world_backup else None
+    backup_path = world_backup_path(env, backup_name) if backup_name else None
 
     def begin(number: int) -> None:
         nonlocal step
         step = number
-        out(paint(f"== {number}. {STEP_TITLES[number]}", CYAN, color))
+        title = WORLD_BACKUP_STEP_TITLE if number == 9 and world_backup else STEP_TITLES[number]
+        out(paint(f"== {number}. {title}", CYAN, color))
 
     try:
         begin(1)
@@ -904,7 +1194,7 @@ def deploy(env: Env, server: Server, checkout, runner, *, dry_run: bool, restart
         out(banner(env, server, sha, subject, help_names, color, checkout.ref))
         if dry_run:
             out(dry_run_plan(env, server, checkout.repo, help_names, restart, checkout.tag_remote,
-                             password=runner.password is not None, ref=checkout.ref))
+                             password=runner.password is not None, ref=checkout.ref, world_backup=backup_name))
             return 0
 
         begin(2)
@@ -923,6 +1213,11 @@ def deploy(env: Env, server: Server, checkout, runner, *, dry_run: bool, restart
             unwritable = _lines(runner.remote(unwritable_command(env, help_names), capture=True))
             if unwritable:
                 raise DeployError("still not writable after chown:\n  " + "\n  ".join(unwritable))
+        if world_backup:
+            runner.remote(world_backup_check_command(env))
+            backup_name = world_backup_name(day, _lines(runner.remote(world_backup_list_command(env), capture=True)))
+            backup_path = world_backup_path(env, backup_name)
+            out(f"The world backup will be {backup_path}.")
 
         begin(4)
         if env.backup:
@@ -954,7 +1249,7 @@ def deploy(env: Env, server: Server, checkout, runner, *, dry_run: bool, restart
             except DeployError as error:
                 out(paint(f"warning: could not fetch {env.tag_prefix}* tags from the main repo, so this tag's name "
                           f"may already be taken there: {error}", YELLOW, color))
-            tag = checkout.create_tag(env, sha, help_names, today or datetime.date.today())
+            tag = checkout.create_tag(env, sha, help_names, day)
             out(f"Tagged {sha[:7]} as {tag}.")
             try:
                 checkout.push_tag(tag)
@@ -967,26 +1262,48 @@ def deploy(env: Env, server: Server, checkout, runner, *, dry_run: bool, restart
             out(f"{env.name} is a test target; no tag.")
 
         begin(9)
-        if restart:
+        if world_backup:
+            out(f"Stopping {env.restart_service}, backing up the world, then starting it; sudo may ask for a "
+                "password. Once sudo has its password, Ctrl-C or a lost connection no longer stops the script "
+                "on the server.")
+            try:
+                runner.remote(world_backup_command(env, backup_name), tty=True)
+            except CommandError as error:
+                raise DeployError(world_backup_failure(env, backup_path, error.status)) from error
+
+            begin(10)
+            try:
+                old = world_backups_to_prune(_lines(runner.remote(world_backup_list_command(env), capture=True)),
+                                             protect=backup_name)
+                if old:
+                    runner.remote(world_backup_prune_command(env, old))
+                    out(f"Removed {len(old)} world backup(s) from before the {WORLD_BACKUP_KEEP_DAYS} newest backup "
+                        "days: " + ", ".join(old))
+                else:
+                    out(f"none: no world backup is older than the {WORLD_BACKUP_KEEP_DAYS} newest backup days")
+            except DeployError as error:
+                out(paint(f"warning: old world backups were not removed: {error}", YELLOW, color))
+        elif restart:
             out("Restarting the port with sudo; sudo may ask for a password.")
             runner.remote(restart_command(env), tty=True)
         else:
             out("none: --restart not given")
     except DeployError as error:
-        out(failure_report(env, step, str(error), color, server, restart))
+        out(failure_report(env, step, str(error), color, server, restart, backup_path))
         return 1
     except KeyboardInterrupt:
-        out(failure_report(env, step, "interrupted", color, server, restart))
+        out(failure_report(env, step, "interrupted", color, server, restart, backup_path))
         return 130
     except Exception as error:
-        out(failure_report(env, step, f"unexpected error: {error!r}", color, server, restart))
+        out(failure_report(env, step, f"unexpected error: {error!r}", color, server, restart, backup_path))
         raise
     finally:
         runner.close()
 
     tag_note = "" if not tag else f" Tag: {tag}." if tag_pushed else f" Tag: {tag} (local only; the push failed)."
     out(paint(f"Deployed {sha[:7]} to {env.name}.", GREEN, color) + tag_note
-        + (f" Restarted {env.restart_service}." if restart else " Restart the port to run the new build."))
+        + (f" Restarted {env.restart_service} after a world backup to {backup_path}." if world_backup
+           else f" Restarted {env.restart_service}." if restart else " Restart the port to run the new build."))
     return 0
 
 
@@ -1029,6 +1346,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     restart = args.command == "deploy" and args.restart
     if restart and env.restart_service is None:
         parser.error(f"--restart is not available for {env.name}, which has no service to restart")
+    world_backup = args.command == "deploy" and args.world_backup
+    if world_backup and not restart:
+        parser.error("--world-backup needs --restart: it stops and starts the service around the backup")
     user, host = args.login
     server = Server(user, host, args.port)
     color = sys.stdout.isatty() and "NO_COLOR" not in os.environ
@@ -1039,7 +1359,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         try:
             if args.command == "revert":
                 return revert(env, server, runner, color=color)
-            return deploy(env, server, checkout, runner, dry_run=args.dry_run, restart=restart, color=color)
+            return deploy(env, server, checkout, runner, dry_run=args.dry_run, restart=restart,
+                          world_backup=world_backup, color=color)
         finally:
             for number, handler in previous.items():
                 signal.signal(number, handler)
