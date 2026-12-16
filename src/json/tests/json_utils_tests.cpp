@@ -5,11 +5,27 @@
 
 #include <cstdint>
 #include <limits>
-#include <type_traits>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace {
+
+TEST(JsonUtils, ParsesFullUnsignedTokensAndKeepsTheCursorOnFailure)
+{
+    const std::string input = "18446744073709551615,0";
+    rots::json::JsonReader reader(input);
+    std::uint64_t number = 0;
+    ASSERT_TRUE(reader.parse_uint64(&number, nullptr));
+    EXPECT_EQ(number, std::numeric_limits<std::uint64_t>::max());
+    EXPECT_EQ(reader.remaining(), ",0");
+    for (const std::string_view invalid : { "-1", "+1", "", "18446744073709551616" }) {
+        rots::json::JsonReader rejected(invalid);
+        EXPECT_FALSE(rejected.parse_uint64(&number, nullptr));
+        EXPECT_EQ(number, std::numeric_limits<std::uint64_t>::max());
+        EXPECT_EQ(rejected.remaining(), invalid);
+    }
+}
 
 TEST(JsonUtils, EscapesQuotesBackslashesAndControlCharacters)
 {

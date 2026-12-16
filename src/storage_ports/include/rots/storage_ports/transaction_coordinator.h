@@ -9,6 +9,8 @@ namespace rots::storage_ports {
 class TransactionGuard {
 public:
     virtual ~TransactionGuard() = default;
+    // Invalidate the entire batch when validation fails before staging.
+    virtual void abort() noexcept = 0;
     // Consume this batch once. Check for recovery or cleanup errors before retrying.
     [[nodiscard]] virtual StoreStatus commit() = 0;
 };

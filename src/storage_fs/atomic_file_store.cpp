@@ -5,6 +5,7 @@
 #include <cerrno>
 #include <fstream>
 #include <limits>
+#include <set>
 #include <string_view>
 #include <utility>
 
@@ -165,8 +166,25 @@ namespace {
         {
         }
 
+        // Consult only this guard. Reservations without a payload never supply bytes.
+        ReadResult read(const AtomicFileStore& store, const disk::path& key) const
+        {
+            if (&owner != &store) {
+                return ReadResult::failure(StoreError::InvalidArgument);
+            }
+            if (closed || aborted) {
+                return ReadResult::failure(closed ? StoreError::TransactionClosed : StoreError::Aborted);
+            }
+            for (const auto& change : changes) {
+                if (change.key == key) {
+                    return change.bytes ? ReadResult::success(*change.bytes) : ReadResult::failure(StoreError::NotFound);
+                }
+            }
+            return owner.read(key);
+        }
+
         // Mismatched stores and invalid or duplicate destinations abort all staged writes.
-        StoreStatus add(const AtomicFileStore& store, const disk::path& key, std::optional<std::string> bytes, WriteOptions options)
+        StoreStatus claim(const AtomicFileStore& store, const disk::path& key)
         {
             const Operation operation { &diagnostics, changes.size() + 1 };
             if (closed) {
@@ -182,15 +200,24 @@ namespace {
                 return StoreStatus::failure(operation.failure("stage", StoreError::InvalidArgument));
             }
 
-            for (const auto& change : changes) {
-                if (change.key == key) {
-                    aborted = true;
-                    return StoreStatus::failure(operation.failure("stage", StoreError::Conflict));
-                }
+            if (!claim_target(key)) {
+                aborted = true;
+                return StoreStatus::failure(operation.failure("stage", StoreError::Conflict));
+            }
+            return StoreStatus::success({ });
+        }
+
+        StoreStatus add(const AtomicFileStore& store, const disk::path& key, std::optional<std::string> bytes, WriteOptions options)
+        {
+            const auto reserved = claim(store, key);
+            if (!reserved) {
+                return reserved;
             }
             changes.push_back({ key, std::move(bytes), options });
             return StoreStatus::success({ });
         }
+
+        void abort() noexcept override { aborted = true; }
 
         StoreStatus commit() override
         {
@@ -223,9 +250,35 @@ namespace {
         }
 
     private:
+        // Every target denotes a file, including reserved absences. Compare
+        // validated ASCII components identically on case-sensitive and folding hosts.
+        bool claim_target(const disk::path& key)
+        {
+            std::string folded;
+            for (const auto& component : key) {
+                for (const auto unit : component.native()) {
+                    const auto lower = unit >= 'A' && unit <= 'Z' ? unit + ('a' - 'A') : unit;
+                    folded.push_back(static_cast<char>(lower));
+                }
+                folded.push_back('/');
+                if (targets.count(folded)) {
+                    return false;
+                }
+            }
+            // If an earlier claim is a descendant, the first possible match
+            // in lexicographic order must also be one.
+            const auto next = targets.lower_bound(folded);
+            if (next != targets.end() && next->compare(0, folded.size(), folded) == 0) {
+                return false;
+            }
+            targets.emplace_hint(next, std::move(folded));
+            return true;
+        }
+
         const AtomicFileStore& owner; // Reject writes from a different coordinator.
         const disk::path& root; // Borrowed for the guard lifetime.
         diagnostic_log::DiagnosticLogger& diagnostics; // Synchronous host sink.
+        std::set<std::string> targets; // Folded keys with a trailing slash to separate whole components.
         std::vector<detail::Replacement> changes; // Ordered payloads owned by this guard.
         bool aborted = false; // A staging error forbids partial commit.
         bool closed = false; // A commit attempt consumes the batch.
@@ -308,7 +361,7 @@ ReadResult AtomicFileStore::read(const disk::path& key) const
         diagnostics.log(Severity::Error, "read requires a valid storage root");
         return ReadResult::failure(*checked.error());
     }
-    const auto existing = inspect(root, key, { &diagnostics });
+    const auto existing = inspect(root, key, { &diagnostics, 1, true });
     if (!existing) {
         return ReadResult::failure(*existing.error());
     }
@@ -333,6 +386,12 @@ ReadResult AtomicFileStore::read(const disk::path& key) const
     return ReadResult::success(std::move(bytes));
 }
 
+ReadResult AtomicFileStore::read_for_update(const TransactionGuard& batch, const disk::path& key) const
+{
+    const auto* transaction = dynamic_cast<const FileTransaction*>(&batch);
+    return transaction ? transaction->read(*this, key) : ReadResult::failure(StoreError::InvalidArgument);
+}
+
 StoreStatus AtomicFileStore::replace(const disk::path& key, std::string bytes, WriteOptions options)
 {
     const auto started = begin_write();
@@ -351,6 +410,7 @@ static StoreStatus stage_change(const AtomicFileStore& store, diagnostic_log::Di
 {
     auto* transaction = dynamic_cast<FileTransaction*>(&batch);
     if (!transaction) {
+        batch.abort();
         diagnostics.log(Severity::Error, "stage received an incompatible backend");
         return StoreStatus::failure(StoreError::InvalidArgument);
     }
@@ -365,6 +425,16 @@ StoreStatus AtomicFileStore::stage(TransactionGuard& batch, const disk::path& ke
 StoreStatus AtomicFileStore::stage_erase(TransactionGuard& batch, const disk::path& key)
 {
     return stage_change(*this, diagnostics, batch, key, std::nullopt, { });
+}
+
+StoreStatus AtomicFileStore::reserve_absent(TransactionGuard& batch, const disk::path& key)
+{
+    auto* transaction = dynamic_cast<FileTransaction*>(&batch);
+    if (!transaction) {
+        batch.abort();
+        return StoreStatus::failure(StoreError::InvalidArgument);
+    }
+    return transaction->claim(*this, key);
 }
 
 GuardResult AtomicFileStore::begin_write()

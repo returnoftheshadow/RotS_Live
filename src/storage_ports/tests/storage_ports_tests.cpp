@@ -78,7 +78,11 @@ public:
 // Accept a synthetic batch without a filesystem backend.
 class RecordingGuard final : public TransactionGuard {
 public:
-    StoreStatus commit() override { return StoreStatus::success({ }); }
+    void abort() noexcept override { aborted = true; }
+    StoreStatus commit() override { return aborted ? StoreStatus::failure(StoreError::Aborted) : StoreStatus::success({ }); }
+
+private:
+    bool aborted = false; // Preserve a failed precondition until commit.
 };
 
 // Name-only import fixture. Do not silently deliver legacy mail to a newly assigned ID.

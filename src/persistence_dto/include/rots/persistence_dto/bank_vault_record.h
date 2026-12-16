@@ -2,6 +2,7 @@
 
 #include "rots/persistence_dto/object_record.h"
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace rots::persistence_dto {
@@ -13,9 +14,11 @@ struct BankVaultRecord {
     struct Slot {
         std::int64_t deposited = 0; // Unix seconds at deposit.
         std::vector<ObjectRecord> objects; // Item and contents in storage order.
+        std::string source_element { }; // Exact source token for matching edits within this document.
     };
     std::int64_t coins = 0; // Account balance in copper.
     std::vector<Slot> slots; // Deposits in withdrawal order.
+    std::string source_json; // Original bytes for lossless saves and localized edits.
 };
 
 } // namespace rots::persistence_dto

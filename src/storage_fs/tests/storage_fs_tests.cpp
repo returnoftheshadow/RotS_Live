@@ -2,6 +2,7 @@
 #include "rots/storage_fs/atomic_file_store.h"
 #include "rots/storage_ports/board_store.h"
 #include "rots/storage_ports/exploit_log_store.h"
+#include "storage_fixture.h"
 #include <chrono>
 #include <fstream>
 #include <gtest/gtest.h>
@@ -11,61 +12,7 @@ namespace disk = std::filesystem;
 using namespace rots::storage_fs;
 using namespace rots::storage_ports;
 
-// Own only the directory successfully reserved by this test.
-class StorageFs : public testing::Test, public rots::diagnostic_log::DiagnosticLogger {
-protected:
-    void SetUp() override
-    {
-        std::error_code error;
-        const auto system_temp = disk::temp_directory_path(error);
-        ASSERT_FALSE(error) << error.message();
-        const auto temporary = disk::canonical(system_temp, error);
-        ASSERT_FALSE(error) << error.message();
-        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-        for (int attempt = 0; attempt < 100; ++attempt) {
-            const auto candidate = temporary / ("rots-store-" + std::to_string(stamp) + "-" + std::to_string(attempt));
-            if (disk::create_directory(candidate, error)) {
-                root = candidate;
-                return;
-            }
-            ASSERT_FALSE(error) << error.message();
-        }
-        FAIL() << "Unable to reserve temporary root";
-    }
-
-    void TearDown() override
-    {
-        if (!root.empty()) {
-            std::error_code error;
-            disk::remove_all(root, error);
-            EXPECT_FALSE(error) << error.message();
-        }
-    }
-
-    void log(rots::diagnostic_log::Severity, std::string_view message) noexcept override
-    {
-        diagnostic.append(message);
-    }
-
-    // Read independently of the production read path.
-    std::string bytes(const disk::path& relative) const
-    {
-        std::ifstream input(root / relative, std::ios::binary);
-        EXPECT_TRUE(input) << relative;
-        return { std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>() };
-    }
-
-    bool present(const disk::path& relative) const
-    {
-        std::error_code error;
-        const bool found = disk::exists(root / relative, error);
-        EXPECT_FALSE(error) << error.message();
-        return found;
-    }
-
-    disk::path root; // Unique scratch tree.
-    std::string diagnostic; // Every diagnostic emitted during a test.
-};
+using StorageFs = testing_support::ScratchTree;
 
 TEST_F(StorageFs, ReplacesBinaryContentWithoutTouchingTheOtherRootOrWorkingDirectory)
 {
@@ -347,6 +294,33 @@ TEST_F(StorageFs, DiscardsAnAbandonedBatchAndConsumesACommitOnlyOnce)
     EXPECT_FALSE(present("later"));
 }
 
+TEST_F(StorageFs, RejectsCaseAliasesAndNestedTargetsInEitherReservationOrder)
+{
+    AtomicFileStore store(root, *this);
+    for (const auto* conflict : { "Archive/GEAR", "archive/gear/child", "ARCHIVE" }) {
+        for (const bool reserve_first : { false, true }) {
+            const auto batch = store.begin_write();
+            ASSERT_TRUE(batch);
+            auto& guard = **batch.value();
+            const auto reserve = [&]() { return store.reserve_absent(guard, "archive/gear"); };
+            const auto stage = [&]() { return store.stage(guard, conflict, "data", { FileAccess::Private, true, true }); };
+            ASSERT_TRUE(reserve_first ? reserve() : stage());
+            const auto rejected = reserve_first ? stage() : reserve();
+            ASSERT_FALSE(rejected) << conflict;
+            EXPECT_EQ(*rejected.error(), StoreError::Conflict);
+            EXPECT_FALSE(guard.commit());
+            EXPECT_FALSE(present(conflict));
+        }
+    }
+    const auto siblings = store.begin_write();
+    ASSERT_TRUE(siblings);
+    auto& guard = **siblings.value();
+    ASSERT_TRUE(store.reserve_absent(guard, "archive/gear"));
+    ASSERT_TRUE(store.stage(guard, "archive/gear.json", "data", { FileAccess::Private, true, true }));
+    ASSERT_TRUE(guard.commit());
+    EXPECT_EQ(bytes("archive/gear.json"), "data");
+}
+
 TEST_F(StorageFs, RejectsDuplicateTargetsAndCrossStoreTransactionsBeforePublishing)
 {
     AtomicFileStore store(root, *this);
@@ -576,6 +550,35 @@ TEST_F(StorageFs, ReportsNestedReservationsWithoutChoosingWhichVersionToRestore)
     EXPECT_EQ(bytes("bucket/record"), "current");
     EXPECT_EQ(bytes("bucket/.rots-txn-record/old"), "previous");
     EXPECT_EQ(bytes("bucket/.rots-txn-record/new"), "pending");
+}
+
+TEST_F(StorageFs, ReadsOnlyTheOwningOpenBatchAndHonorsPendingErases)
+{
+    AtomicFileStore store(root, *this);
+    AtomicFileStore separate(root, *this);
+    ASSERT_TRUE(store.replace("current", "old"));
+    const auto guard = store.begin_write();
+    ASSERT_TRUE(guard);
+    auto& batch = **guard.value();
+    ASSERT_TRUE(store.stage(batch, "pending", "new"));
+    const auto pending = store.read_for_update(batch, "pending");
+    ASSERT_TRUE(pending);
+    EXPECT_EQ(*pending.value(), "new");
+    EXPECT_FALSE(store.read("pending"));
+    EXPECT_FALSE(separate.read_for_update(batch, "pending"));
+    const auto current = store.read_for_update(batch, "current");
+    ASSERT_TRUE(current);
+    EXPECT_EQ(*current.value(), "old");
+    ASSERT_TRUE(store.stage_erase(batch, "current"));
+    const auto erased = store.read_for_update(batch, "current");
+    ASSERT_FALSE(erased);
+    EXPECT_EQ(*erased.error(), StoreError::NotFound);
+    batch.abort();
+    EXPECT_FALSE(store.read_for_update(batch, "pending"));
+    EXPECT_FALSE(batch.commit());
+    EXPECT_FALSE(store.read_for_update(batch, "current"));
+    EXPECT_EQ(bytes("current"), "old");
+    EXPECT_FALSE(present("pending"));
 }
 
 TEST_F(StorageFs, LogsOperationAndBatchPositionWithoutPathsOrPayloads)

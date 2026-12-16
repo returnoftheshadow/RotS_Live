@@ -2,7 +2,7 @@
 
 The server still has five transitional object libraries. Each owns complete translation
 units, any source fragments included as text, legacy headers and server-only tests.
-Fifteen portable libraries build independently. Within Layer 0 only boot options
+Sixteen portable libraries build independently. Within Layer 0 only boot options
 depend on JSON and only the color palette depends on text formatting.
 
 ## Phase 0 — build and deployment checks
@@ -22,6 +22,22 @@ legacy warnings and reject ignored results in shared objects as well as test sou
 * GNU Make includes named `component.mk` fragments explicitly. A wildcard could pick
   up obsolete fragments left on an incrementally updated host. Revert refreshes nested
   object timestamps while skipping both backup trees and symbolic links.
+
+## Before moving code in any migration phase
+
+1. List the behaviors touched by the move, including caller-visible results,
+   side effects, saved bytes, boundary cases, and failures. Map each behavior
+   to a test that exercises the current implementation.
+2. Add missing characterization tests **before the first production change**.
+   Use unit tests for isolated behavior and integration scenarios for behavior
+   that needs a running server. Run them against the original code and record
+   the base revision, test commands, and passing results in the phase PR.
+   If a behavior cannot be exercised yet, build the necessary fixture or test
+   harness before moving that code.
+3. Run the same assertions after extraction and through updated callers.
+   Keep coverage when moving tests to independent component suites. Resolve
+   differences before proceeding. Put intentional behavior changes in separate
+   work with explicit expectations for both versions.
 
 ## Independent component tests
 
@@ -279,3 +295,121 @@ the baseline diff. Use `python3 scripts/component_graph.py --base <full-commit-s
 on the host to check for growth, including renamed baseline files.
 A new source in an existing library needs its CMake declaration and Make fragment
 updated together. Keep its public headers under `include/rots/<component>/`.
+
+### Phase 3B — player saves on scratch storage
+
+The server still owns all live writes. `persistence_codec` reads account,
+character, equipment, vault and exploit JSON. `LegacyMigrationAdapter` reads
+version 1 player **text** and the little-endian 32-bit inventory and exploit
+formats. It never serializes a server struct. The server's text loader and
+current serializers are the comparison oracles.
+
+#### Snapshot and rollback
+
+Pass `migrate_players` a complete, trusted export of logical lib-relative keys
+and file contents, plus an `AtomicFileStore` rooted in an empty private scratch
+directory. Use a host that can read the original names. A Windows host can
+consume the exported entries without ever opening a device name. Keep the
+export, original saves, account credentials and diagnostic manifests private.
+The importer holds the export and staged outputs in memory.
+
+* Accept bucketed `accounts/<bucket>/<email>/account.json` or a legacy flat
+  account record. Resolve characters only through a unique roster. A link
+  cannot grant ownership. Native assets take their expected filenames, with
+  validated relative subdirectories allowed for inventory. Legacy inputs use
+  `players`, `plrobjs` and `exploits`. A single versioned player filename takes
+  precedence over a stale flat file. The filename's indexed player ID must
+  agree with the record. The original holds the stale copy.
+  Conflicting versions, unmatched files and ambiguous owners stop the import.
+  Pass a `MigrationIssue` pointer to `migrate_players` to get the rejection reason
+  and one-based position in the original export. A missing character points
+  to the referring account. Position zero means no specific input. A destination
+  failure returns a storage error and clears the input diagnostic. Reconcile all
+  unclaimed files, including archived deletions in `players/ZZZ`, before import.
+* Use `accounts/u-<email>/account.json` and sibling
+  `u-<character>.<asset>.json` files. Vaults live in
+  `vaults/u-<account>/vault_<side>.json`. Normalize using legacy ASCII case
+  rules and prefix **every** key, including `aux`, `con.smith@example.com` and
+  existing `u-` names. Strip one prefix to recover the normalized key.
+  Percent signs are literal. Email keys take at most 102 bytes with the prefix,
+  account and character keys at most 22 before suffixes. Allow room for the
+  root, suffixes and reservation directories in host path limits.
+* Validate all inputs and publish create-only in one batch. Migration sidecars
+  are opaque backups. Identical completed reruns are safe. Any incomplete or
+  mixed destination requires inspection. Keep the old writer and original
+  files for rollback. An operator can discard a verified isolated scratch copy
+  and repeat with an empty root. Never replay over a used tree.
+* The old player loader limits names to 12 bytes. Import requires the resulting
+  identity to agree with the supplied roster. Retired text fields such as
+  `bank_gold`, passwords and host strings stay in the original snapshot.
+  Unnamed player and preference bits stay in that original too, following the
+  server's conversion policy. Unmapped affect bits block import because the
+  server requires each affect to survive intact. Import also rejects colors
+  when JSON would reconstruct a different legacy palette. Unknown binary enchantments
+  follow the legacy reader's omission rule.
+  Converted binary inventory uses schema 1 so first login can infer enchants.
+  Vault item values retain 32 bits. Carried and follower gear still has to fit
+  the 16-bit inventory slots. Reject section markers, empty alias commands and
+  out-of-range balances, times, experience and signed masks before publication.
+  Plain signed fields use the original 32-bit server range on every host.
+  Player IDs and typed player references use the wider contract below.
+  Absent legacy equipment and history receive the old empty defaults.
+
+#### Identity and editing contracts
+
+Migration rejects duplicate and zero player IDs. It seeds `player-id` above
+the signed 32-bit namespace by reserving through the largest imported player,
+owner, loader or positive exploit reference. Negative historical codes remain
+signed. There is no way to recover missing high bits in a 16-bit exploit.
+`allocate_player_id` advances the checkpoint before returning an ID, including
+across restarts. It checks the number and its decimal complement and refuses
+missing or inconsistent state, pending root recovery or exhaustion. Do not
+restore an older checkpoint or allocate from multiple copies of a tree.
+Gaps are safe. The Phase 3A power-loss limits still apply.
+
+Use `PlayerFiles` under the coordinator's exclusive access contract from read
+through commit. The host owns the unique account and character indexes, roster
+changes and assignment of issued IDs. The adapter checks that wide references
+are already reserved. Never feed wide IDs to a narrow production caller.
+Save a new character before its inventory or history in the same batch.
+An ordinary read sees only committed data. A character cannot be created over
+leftover equipment, history or migration files. Appends check every victim
+reference in the merged history. Keys identify the account and character name.
+Before reusing a name, the host must cancel pending saves for the old character
+or verify the expected persistent ID under exclusive access before staging.
+Deletion includes all four files. Archives use
+`archive/<player-id>/accounts/u-<email>/u-<character>.<asset>.json`. Reusing a
+name with a new ID keeps both archives. Repeating the same archive key fails.
+
+An unchanged decoded JSON record returns its original bytes. For local edits,
+keep `source_json` and child source tokens intact. They retain unknown fields,
+spelling and separators within the original document. A change to account
+preferences preserves flags outside the shared mask. Editing a color can make
+its previously inferred ANSI fallback explicit. A move that pushes a retained
+extension beyond the depth limit fails before publication. Fresh records and items
+transferred to another document use the typed schema. Cross-document extension
+migration needs a separate policy before switching gameplay writers. The JSON
+grammar matches the project's integer, boolean, string, array and object subset.
+Unknown integers must fit signed 64 bits. Typed player IDs retain all 64 bits.
+The historical `reserved_15` color is exposed as `mob`. A retained document
+keeps its original spelling and a fresh document uses `mob`. Numeric account
+colors use the legacy byte representation. Converting a retained structured
+color to a number would discard extension fields, so that edit fails.
+Missing history fields take the server defaults. Duplicate keys, out-of-range
+values and excessive nesting fail validation.
+As in the server's character reader, one `trash` key means skill slot 125.
+The old JSON has no way to distinguish slot 126. A second key is rejected,
+and the portable writer rejects a nonzero slot 126 instead of moving it.
+
+#### Verification
+
+Run the independent `persistence_codec` and `storage_fs` suites plus the aggregate
+`PlayerPersistenceParity.*` tests. To compare a private offline snapshot, set
+`ROTS_PLAYER_SNAPSHOT` to its absolute lib directory and select
+`PlayerPersistenceParity.OfflineSnapshot`. It compares each available category
+through the old readers, including fresh serialization without source reuse.
+The test prints counts and failure categories. Review any rejected records.
+An optional private `ROTS_PLAYER_EXCEPTIONS` file contains one exact failure
+category, a tab and a lib-relative path per line. Unexpected failures and stale
+entries fail the run. Exceptions never authorize an import. Keep both the
+manifest and snapshot out of version control.

@@ -11,5 +11,6 @@ clocks
 dice
 color_palette
 persistence_dto
+persistence_codec
 storage_ports
 storage_fs
