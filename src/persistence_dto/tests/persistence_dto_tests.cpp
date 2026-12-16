@@ -58,7 +58,7 @@ TEST(PersistenceDto, OwnsRosterEquipmentAndVaultSnapshotsIndependently)
     BankVaultRecord vault;
     vault.coins = 700;
     vault.slots.push_back({ 4'294'967'299LL, inventory.objects });
-    auto snapshot = vault;
+    const auto snapshot = vault;
     vault.slots.front().deposited = 0;
     vault.coins = 0;
     EXPECT_EQ(snapshot.coins, 700);

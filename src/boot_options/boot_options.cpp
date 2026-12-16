@@ -3,12 +3,14 @@
 
 namespace rots::boot_options {
 namespace {
+    // One entry per OptionId, in enum order.
     constexpr OptionSpec SCHEMA[] = {
         { "bank_slots", 10, 1, 100, "item slots in each bank vault" },
         { "bank_coin_limit_gold", 1000, 0, 100000, "most gold a bank vault holds" },
-        { "daily_reboot_hour_utc", 10, 0, 23, "hour (UTC) of the daily reboot and of the bank's new fee day" },
+        { "daily_reboot_hour_utc", 10, 0, 23,
+            "hour (UTC) of the daily reboot and of the bank's new fee day" },
     };
-    static_assert(std::size(SCHEMA) == static_cast<std::size_t>(OptionId::Count));
+    static_assert(std::size(SCHEMA) == static_cast<std::size_t>(OptionId::COUNT));
 }
 
 const OptionSpec& spec_for(OptionId option)
@@ -49,22 +51,26 @@ ParseResult parse(std::string_view text)
     }
 
     json::JsonReader reader(text);
-    const auto read_entry = [&result](const std::string& key, json::JsonReader* nested, std::string* error) -> bool {
+    const auto read_entry = [&result](const std::string& key, json::JsonReader* nested,
+                                std::string* out_error) -> bool {
         const auto option = find_option(key);
         if (!option) {
             result.warnings.push_back("BOOT OPTIONS: " + key + ": unknown setting - ignored");
-            return nested->skip_value(error);
+            return nested->skip_value(out_error);
         }
+
         std::int64_t value = 0;
-        if (!nested->parse_int64(&value, error)) {
+        if (!nested->parse_int64(&value, out_error)) {
             return false;
         }
+
         if (is_in_range(*option, value)) {
             result.values[*option] = static_cast<int>(value);
         } else {
             const auto& spec = spec_for(*option);
-            result.warnings.push_back("BOOT OPTIONS: " + key + ": " + std::to_string(value) + " out of range "
-                + std::to_string(spec.min_value) + "-" + std::to_string(spec.max_value) + " - default "
+            result.warnings.push_back("BOOT OPTIONS: " + key + ": " + std::to_string(value)
+                + " out of range " + std::to_string(spec.min_value) + "-"
+                + std::to_string(spec.max_value) + " - default "
                 + std::to_string(spec.default_value) + " used");
         }
         return true;
@@ -97,6 +103,8 @@ int daily_reboot_minutes_left(std::int64_t epoch_seconds_utc, int reboot_hour_ut
     if (hour == reboot_hour_utc && minute <= 1) {
         return 0;
     }
+
+    // The notices go out in the hour before the reboot, which is hour 23 when the reboot is at 0.
     if (hour == (reboot_hour_utc + 23) % 24) {
         switch (minute) {
         case 30:

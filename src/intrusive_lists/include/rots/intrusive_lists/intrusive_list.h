@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_INTRUSIVE_LISTS_INTRUSIVE_LIST_H
+#define ROTS_INTRUSIVE_LISTS_INTRUSIVE_LIST_H
 
 namespace rots::intrusive_lists {
 
@@ -8,7 +9,7 @@ struct Hook {
     Hook() = default;
     Hook(const Hook&) = delete;
     Hook& operator=(const Hook&) = delete;
-    // Adjacent nodes, or null at the respective endpoints.
+    // The neighbouring nodes; null at the ends of the list and while detached.
     Node* predecessor() const { return previous; }
     Node* successor() const { return next; }
 
@@ -16,9 +17,12 @@ private:
     template <class Member, Hook<Member> Member::* Link>
     friend class IntrusiveList;
 
-    Node* previous = nullptr; // Predecessor, null at the head.
-    Node* next = nullptr; // Successor, null at the tail.
-    const void* owner = nullptr; // List identity, including for a singleton.
+    // Neighbours in the owning list, as predecessor() and successor() report them.
+    Node* previous = nullptr;
+    Node* next = nullptr;
+
+    // The list this hook is linked into; null while detached.
+    const void* owner = nullptr;
 };
 
 // Non-owning doubly linked sequence. Linked nodes must outlive membership.
@@ -42,7 +46,8 @@ public:
     // Last node, or null for an empty list.
     Node* back() const { return tail; }
 
-    // Append a detached hook. A linked hook remains untouched and returns false.
+    // Appends node. Returns false, changing nothing, when its hook is already in this or another
+    // list.
     [[nodiscard]] bool push_back(Node& node)
     {
         auto& hook = node.*Link;
@@ -67,11 +72,13 @@ public:
         if (hook.owner != this) {
             return false;
         }
+
         if (hook.previous) {
             (hook.previous->*Link).next = hook.next;
         } else {
             head = hook.next;
         }
+
         if (hook.next) {
             (hook.next->*Link).previous = hook.previous;
         } else {
@@ -89,3 +96,5 @@ private:
 };
 
 } // namespace rots::intrusive_lists
+
+#endif

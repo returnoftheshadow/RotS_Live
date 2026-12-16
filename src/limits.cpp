@@ -620,7 +620,7 @@ void point_update(void)
 
     /* The routine daily reboot: the hour is the daily_reboot_hour_utc game
      * option (it was written here as 10), shared with the bank's fee day. */
-    switch (rots::boot_options::daily_reboot_minutes_left(mytime, game_boot_options.running(rots::boot_options::OptionId::DailyRebootHourUtc))) {
+    switch (rots::boot_options::daily_reboot_minutes_left(mytime, game_boot_options.running(rots::boot_options::OptionId::DAILY_REBOOT_HOUR_UTC))) {
     case 30:
         send_to_all("ROUTINE REBOOT IN 30 MINUTES.\n\r");
         break;

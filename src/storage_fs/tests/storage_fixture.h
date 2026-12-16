@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_STORAGE_FS_TESTS_STORAGE_FIXTURE_H
+#define ROTS_STORAGE_FS_TESTS_STORAGE_FIXTURE_H
 #include "rots/storage_fs/atomic_file_store.h"
 #include <chrono>
 #include <fstream>
@@ -6,7 +7,14 @@
 
 namespace rots::storage_fs::testing_support {
 namespace disk = std::filesystem;
-// Own only the directory successfully reserved by this test.
+
+// Creates missing parent directories and may replace an existing file.
+inline constexpr WriteOptions WITH_PARENTS { FileAccess::PRIVATE, true, false };
+// Creates missing parent directories and refuses to replace an existing file.
+inline constexpr WriteOptions NEW_WITH_PARENTS { FileAccess::PRIVATE, true, true };
+
+// Gives each test its own scratch directory, removed afterwards, and records every diagnostic the
+// code under test logs.
 class ScratchTree : public testing::Test, public rots::diagnostic_log::DiagnosticLogger {
 protected:
     void SetUp() override
@@ -18,7 +26,8 @@ protected:
         ASSERT_FALSE(error) << error.message();
         const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
         for (int attempt = 0; attempt < 100; ++attempt) {
-            const auto candidate = temporary / ("rots-store-" + std::to_string(stamp) + "-" + std::to_string(attempt));
+            const auto candidate = temporary
+                / ("rots-store-" + std::to_string(stamp) + "-" + std::to_string(attempt));
             if (disk::create_directory(candidate, error)) {
                 root = candidate;
                 return;
@@ -42,7 +51,8 @@ protected:
         diagnostic.append(message);
     }
 
-    // Read independently of the production read path.
+    // Returns the file's raw bytes, read without the store under test. A file that cannot be opened
+    // fails the test and reads as empty.
     std::string bytes(const disk::path& relative) const
     {
         std::ifstream input(root / relative, std::ios::binary);
@@ -50,6 +60,8 @@ protected:
         return { std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>() };
     }
 
+    // True when a file or directory of this name exists under root. A filesystem error fails the
+    // test.
     bool present(const disk::path& relative) const
     {
         std::error_code error;
@@ -58,8 +70,11 @@ protected:
         return found;
     }
 
-    disk::path root; // Unique scratch tree.
-    std::string diagnostic; // Every diagnostic emitted during a test.
+    disk::path root; // Reserved by SetUp. Empty when that failed, so TearDown removes nothing.
+    // Messages logged since the test began or last cleared this, joined without separators.
+    std::string diagnostic;
 };
 
 } // namespace rots::storage_fs::testing_support
+
+#endif

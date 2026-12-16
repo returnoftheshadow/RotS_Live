@@ -3,9 +3,10 @@
 #include <gtest/gtest.h>
 
 namespace {
+// A node that can sit in a plain next chain and in a hooked list.
 struct Node {
-    Node* next = nullptr; // Existing singly linked traversal.
-    rots::intrusive_lists::Hook<Node> link; // Doubly linked membership.
+    Node* next = nullptr; // Following node for each() and each_removable().
+    rots::intrusive_lists::Hook<Node> link; // Membership in the IntrusiveList under test.
 };
 }
 

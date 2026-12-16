@@ -15,9 +15,16 @@ LapTimer::LapTimer(const rots::clocks::Clock& clock)
 {
 }
 
+//============================================================================
 float LapTimer::get_elapsed_seconds()
 {
-    const std::chrono::steady_clock::time_point now = source ? source->steady_now() : std::chrono::steady_clock::now();
+    std::chrono::steady_clock::time_point now;
+    if (source != nullptr) {
+        now = source->steady_now();
+    } else {
+        now = std::chrono::steady_clock::now();
+    }
+
     const std::chrono::duration<float> elapsed = now - last_reading;
     last_reading = now;
     return elapsed.count();

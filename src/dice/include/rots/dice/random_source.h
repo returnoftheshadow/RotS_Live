@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_DICE_RANDOM_SOURCE_H
+#define ROTS_DICE_RANDOM_SOURCE_H
 
 namespace rots::dice {
 
@@ -6,10 +7,14 @@ namespace rots::dice {
 class RandomSource {
 public:
     virtual ~RandomSource() = default;
-    // Reversed endpoints are accepted. A constant interval consumes no draws.
+    // Returns a value in the inclusive interval between from and to, given in either order. Equal
+    // endpoints consume no draw; any other interval consumes one.
     virtual int next_int(int from, int to) = 0;
-    // Sum independent one-based rolls. Nonpositive counts or sizes return zero.
+    // Returns the sum of count independent rolls of 1 to sides, consuming one draw per die,
+    // one-sided dice included. Returns 0 without drawing when count or sides is below one.
     virtual int roll_dice(int count, int sides) = 0;
 };
 
 } // namespace rots::dice
+
+#endif

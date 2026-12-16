@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_DOMAIN_IDS_DOMAIN_IDS_H
+#define ROTS_DOMAIN_IDS_DOMAIN_IDS_H
 
 #include <cstdint>
 #include <limits>
@@ -7,12 +8,20 @@
 
 namespace rots::domain_ids {
 
-// Identifies one kind of record. Conversion to a legacy field is always checked.
+// A record number whose type names the kind of record it identifies, so numbers of different kinds
+// cannot be mixed.
 template <class Kind, class Representation>
 class Id {
 public:
-    // Accept only source types whose entire range fits, even with parentheses.
-    template <class Integer, std::enable_if_t<std::is_integral_v<Integer> && !std::is_same_v<Integer, bool> && (std::is_signed_v<Representation> || !std::is_signed_v<Integer>) && (std::numeric_limits<Integer>::digits <= std::numeric_limits<Representation>::digits), int> = 0>
+    // Wraps number. Compiles only for integer types, bool excluded, whose whole range fits
+    // Representation.
+    template <class Integer,
+        std::enable_if_t<std::is_integral_v<Integer> && !std::is_same_v<Integer, bool>
+                && (std::is_signed_v<Representation> || !std::is_signed_v<Integer>)
+                && (std::numeric_limits<Integer>::digits
+                    <= std::numeric_limits<Representation>::digits),
+            int>
+        = 0>
     explicit constexpr Id(Integer number)
         : identifier(number)
     {
@@ -38,14 +47,19 @@ public:
                 }
             }
         }
-        if (static_cast<std::uintmax_t>(identifier) > static_cast<std::uintmax_t>(std::numeric_limits<Integer>::max())) {
+
+        constexpr auto maximum = static_cast<std::uintmax_t>(std::numeric_limits<Integer>::max());
+        if (static_cast<std::uintmax_t>(identifier) > maximum) {
             return std::nullopt;
         }
         return static_cast<Integer>(identifier);
     }
 
     // Only identifiers from the same domain are comparable.
-    friend constexpr bool operator==(Id left, Id right) { return left.identifier == right.identifier; }
+    friend constexpr bool operator==(Id left, Id right)
+    {
+        return left.identifier == right.identifier;
+    }
     // Report whether two identifiers refer to different records.
     friend constexpr bool operator!=(Id left, Id right) { return !(left == right); }
 
@@ -55,7 +69,7 @@ private:
 
 // A connection lifetime. Zero denotes no connection.
 using ConnectionId = Id<struct Connection, std::uint64_t>;
-// Durable identity independent of runtime table order.
+// A character's durable ID number, independent of runtime table order.
 using PersistentId = Id<struct Persistent, std::uint64_t>;
 // Authored room number.
 using RoomVnum = Id<struct RoomDefinition, std::int32_t>;
@@ -69,3 +83,5 @@ using MobVnum = Id<struct MobileDefinition, std::int32_t>;
 using ZoneVnum = Id<struct ZoneDefinition, std::int32_t>;
 
 } // namespace rots::domain_ids
+
+#endif

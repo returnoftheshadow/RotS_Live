@@ -2,11 +2,22 @@
 #include "rots/text_formatting/number_text.h"
 
 namespace game_time_text {
-// The longest hour text, "It is about 12:00 PM".
-constexpr std::size_t hour_text_capacity = 20;
-// The longest report, with the longest weekday, month name and moon phase and a five-digit year,
-// is 242 characters.
-constexpr std::size_t time_report_capacity = 256;
+namespace {
+    // The longest hour text, "It is about 12:00 PM".
+    constexpr std::size_t HOUR_TEXT_CAPACITY = 20;
+    // The longest report, with the longest weekday, month name and moon phase and a five-digit
+    // year, is 242 characters.
+    constexpr std::size_t TIME_REPORT_CAPACITY = 256;
+
+    void append_hour_count(std::string& out_report, int hours)
+    {
+        append_number(out_report, hours);
+        out_report += " hour";
+        if (hours != 1) {
+            out_report += "s";
+        }
+    }
+}
 
 void build_hour_text(int hours, std::string& out_text)
 {
@@ -20,29 +31,20 @@ void build_hour_text(int hours, std::string& out_text)
     }
 
     out_text.clear();
-    out_text.reserve(hour_text_capacity);
+    out_text.reserve(HOUR_TEXT_CAPACITY);
     out_text += "It is about ";
     append_number(out_text, clock_hour);
     out_text += ":00 ";
     out_text += meridiem;
 }
 
-static void append_hour_count(std::string& out_report, int hours)
-{
-    append_number(out_report, hours);
-    out_report += " hour";
-    if (hours != 1) {
-        out_report += "s";
-    }
-}
-
-// The line endings mix "\r\n" and "\n\r" because that is what the `time` command has always
-// sent; clients and triggers may match on the exact text.
-void build_time_report(const TimeSnapshot& snapshot, std::string_view hour, std::string& out_report)
+// The line endings mix "\r\n" and "\n\r"; clients and triggers may match on the exact text.
+void build_time_report(const TimeSnapshot& snapshot, std::string_view hour_text,
+    std::string& out_report)
 {
     out_report.clear();
-    out_report.reserve(time_report_capacity);
-    out_report += hour;
+    out_report.reserve(TIME_REPORT_CAPACITY);
+    out_report += hour_text;
 
     out_report += " on ";
     out_report += snapshot.weekday;

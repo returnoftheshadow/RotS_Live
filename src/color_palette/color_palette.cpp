@@ -10,10 +10,10 @@ namespace {
     constexpr int RGB_COLOUR_CODE_LENGTH = 4;
     constexpr char ANSI_CLEAR[] = "\033[0;00m";
 
-    // Maps a single-letter `\t<letter>` shorthand to its 4-character ColourRGB() code.
+    // One single-letter colour shorthand and the cube code it stands for.
     struct colour_letter {
         char letter; // Shorthand letter following `\t`.
-        std::string_view rgb_code; // Equivalent ColourRGB() code (e.g. "F200").
+        std::string_view rgb_code; // Four-byte code color_escape() accepts, such as "F200".
     };
 
     constexpr colour_letter COLOUR_LETTERS[] = {
@@ -48,40 +48,40 @@ namespace {
     };
 
     // Normal-intensity ANSI foreground colours.
-    static const char ANSI_DARK_BLACK[] = "\033[0;30m";
-    static const char ANSI_DARK_RED[] = "\033[0;31m";
-    static const char ANSI_DARK_GREEN[] = "\033[0;32m";
-    static const char ANSI_DARK_YELLOW[] = "\033[0;33m";
-    static const char ANSI_DARK_BLUE[] = "\033[0;34m";
-    static const char ANSI_DARK_MAGENTA[] = "\033[0;35m";
-    static const char ANSI_DARK_CYAN[] = "\033[0;36m";
-    static const char ANSI_DARK_WHITE[] = "\033[0;37m";
+    constexpr char ANSI_DARK_BLACK[] = "\033[0;30m";
+    constexpr char ANSI_DARK_RED[] = "\033[0;31m";
+    constexpr char ANSI_DARK_GREEN[] = "\033[0;32m";
+    constexpr char ANSI_DARK_YELLOW[] = "\033[0;33m";
+    constexpr char ANSI_DARK_BLUE[] = "\033[0;34m";
+    constexpr char ANSI_DARK_MAGENTA[] = "\033[0;35m";
+    constexpr char ANSI_DARK_CYAN[] = "\033[0;36m";
+    constexpr char ANSI_DARK_WHITE[] = "\033[0;37m";
 
     // Bold/bright ANSI foreground colours (bold black renders as dark grey).
-    static const char ANSI_BOLD_BLACK[] = "\033[1;30m";
-    static const char ANSI_BOLD_RED[] = "\033[1;31m";
-    static const char ANSI_BOLD_GREEN[] = "\033[1;32m";
-    static const char ANSI_BOLD_YELLOW[] = "\033[1;33m";
-    static const char ANSI_BOLD_BLUE[] = "\033[1;34m";
-    static const char ANSI_BOLD_MAGENTA[] = "\033[1;35m";
-    static const char ANSI_BOLD_CYAN[] = "\033[1;36m";
-    static const char ANSI_BOLD_WHITE[] = "\033[1;37m";
+    constexpr char ANSI_BOLD_BLACK[] = "\033[1;30m";
+    constexpr char ANSI_BOLD_RED[] = "\033[1;31m";
+    constexpr char ANSI_BOLD_GREEN[] = "\033[1;32m";
+    constexpr char ANSI_BOLD_YELLOW[] = "\033[1;33m";
+    constexpr char ANSI_BOLD_BLUE[] = "\033[1;34m";
+    constexpr char ANSI_BOLD_MAGENTA[] = "\033[1;35m";
+    constexpr char ANSI_BOLD_CYAN[] = "\033[1;36m";
+    constexpr char ANSI_BOLD_WHITE[] = "\033[1;37m";
 
     // ANSI background colours (also enable bold foreground).
-    static const char ANSI_BACKGROUND_BLACK[] = "\033[1;40m";
-    static const char ANSI_BACKGROUND_RED[] = "\033[1;41m";
-    static const char ANSI_BACKGROUND_GREEN[] = "\033[1;42m";
-    static const char ANSI_BACKGROUND_YELLOW[] = "\033[1;43m";
-    static const char ANSI_BACKGROUND_BLUE[] = "\033[1;44m";
-    static const char ANSI_BACKGROUND_MAGENTA[] = "\033[1;45m";
-    static const char ANSI_BACKGROUND_CYAN[] = "\033[1;46m";
-    static const char ANSI_BACKGROUND_WHITE[] = "\033[1;47m";
+    constexpr char ANSI_BACKGROUND_BLACK[] = "\033[1;40m";
+    constexpr char ANSI_BACKGROUND_RED[] = "\033[1;41m";
+    constexpr char ANSI_BACKGROUND_GREEN[] = "\033[1;42m";
+    constexpr char ANSI_BACKGROUND_YELLOW[] = "\033[1;43m";
+    constexpr char ANSI_BACKGROUND_BLUE[] = "\033[1;44m";
+    constexpr char ANSI_BACKGROUND_MAGENTA[] = "\033[1;45m";
+    constexpr char ANSI_BACKGROUND_CYAN[] = "\033[1;46m";
+    constexpr char ANSI_BACKGROUND_WHITE[] = "\033[1;47m";
 
     // Returns the ANSI SGR background escape sequence for `color_index` (CNRM..CBWHT),
     // or "\x1B[49m" (default background) if out of range.
     const char* ansi_background_sequence(int color_index)
     {
-        static const char* background_sequences[] = {
+        static constexpr const char* background_sequences[] = {
             "\x1B[49m",
             "\x1B[41m",
             "\x1B[42m",
@@ -99,58 +99,88 @@ namespace {
             "\x1B[01m\x1B[47m",
         };
 
-        if (color_index < 0 || color_index >= 15)
+        if (color_index < 0 || color_index >= static_cast<int>(std::size(background_sequences))) {
             return "\x1B[49m";
+        }
         return background_sequences[color_index];
     }
 
-    // Appends `escape_sequence` to `buffer` (capacity `buffer_size`), advancing `*length`
-    // without overflowing. No-op on null pointers or a full buffer.
-    void append_escape(char* buffer, size_t buffer_size, size_t* length, const char* escape_sequence)
+    // Appends escape_sequence to out_buffer, which holds buffer_size bytes, and advances
+    // in_out_length. Cuts the text short to fit. Does nothing on a null pointer or a full buffer.
+    void append_escape(char* out_buffer, std::size_t buffer_size, std::size_t* in_out_length,
+        const char* escape_sequence)
     {
-        if (buffer == nullptr || buffer_size == 0 || length == nullptr || escape_sequence == nullptr)
+        if (out_buffer == nullptr || buffer_size == 0 || in_out_length == nullptr
+            || escape_sequence == nullptr) {
             return;
+        }
 
-        const size_t remaining = (*length < buffer_size) ? (buffer_size - *length) : 0;
-        if (remaining == 0)
+        if (*in_out_length >= buffer_size) {
             return;
+        }
 
-        const int written = snprintf(buffer + *length, remaining, "%s", escape_sequence);
-        if (written <= 0)
+        const std::size_t remaining = buffer_size - *in_out_length;
+        const int written
+            = std::snprintf(out_buffer + *in_out_length, remaining, "%s", escape_sequence);
+        if (written <= 0) {
             return;
+        }
 
-        *length += static_cast<size_t>(written);
-        if (*length >= buffer_size)
-            *length = buffer_size - 1;
+        *in_out_length += static_cast<std::size_t>(written);
+        if (*in_out_length >= buffer_size) {
+            *in_out_length = buffer_size - 1;
+        }
     }
 
-    // Appends an SGR 24-bit color sequence (38;2;R;G;B foreground or 48;2;R;G;B background)
-    // to `buffer`, advancing `*length`. No-op on null pointers or a full buffer.
-    void append_truecolor_escape(char* buffer, size_t buffer_size, size_t* length, bool foreground, const color_value_data& value)
+    // Which part of the text an escape colours.
+    enum class ColorLayer {
+        FOREGROUND, // The characters.
+        BACKGROUND // The cells behind them.
+    };
+
+    // The SGR parameter that selects an extended colour for layer: 38 or 48.
+    int extended_color_parameter(ColorLayer layer)
     {
-        if (buffer == nullptr || buffer_size == 0 || length == nullptr)
-            return;
+        if (layer == ColorLayer::BACKGROUND) {
+            return 48;
+        }
+        return 38;
+    }
 
-        const size_t remaining = (*length < buffer_size) ? (buffer_size - *length) : 0;
-        if (remaining == 0)
+    // Appends the 24-bit colour escape for value to out_buffer, with the same bounds as
+    // append_escape().
+    void append_truecolor_escape(char* out_buffer, std::size_t buffer_size,
+        std::size_t* in_out_length, ColorLayer layer, const color_value_data& value)
+    {
+        if (out_buffer == nullptr || buffer_size == 0 || in_out_length == nullptr) {
             return;
+        }
 
-        const int written = snprintf(buffer + *length, remaining, "\x1B[%d;2;%u;%u;%um",
-            foreground ? 38 : 48,
+        if (*in_out_length >= buffer_size) {
+            return;
+        }
+
+        const std::size_t remaining = buffer_size - *in_out_length;
+        const int layer_parameter = extended_color_parameter(layer);
+        const int written = std::snprintf(out_buffer + *in_out_length, remaining,
+            "\x1B[%d;2;%u;%u;%um",
+            layer_parameter,
             static_cast<unsigned int>(value.red),
             static_cast<unsigned int>(value.green),
             static_cast<unsigned int>(value.blue));
-        if (written <= 0)
+        if (written <= 0) {
             return;
+        }
 
-        *length += static_cast<size_t>(written);
-        if (*length >= buffer_size)
-            *length = buffer_size - 1;
+        *in_out_length += static_cast<std::size_t>(written);
+        if (*in_out_length >= buffer_size) {
+            *in_out_length = buffer_size - 1;
+        }
     }
 
-    // Maps an RGB triple (each channel 0-5) to the nearest 16-colour ANSI escape code (background if
-    // `background` is true, else bold or normal foreground).
-    static const char* get_ansi_colour(bool background, int red, int green, int blue)
+    // Returns the 16-colour escape for the hue of an RGB triple with channels 0 to 5: the dominant
+    // channel or pair picks the colour, and a strong one picks the bold foreground.
+    const char* get_ansi_colour(ColorLayer layer, int red, int green, int blue)
     {
         const char* background_colour = nullptr;
         const char* bold_colour = nullptr;
@@ -199,9 +229,10 @@ namespace {
             is_bright = blue >= 3;
         }
 
-        if (background) {
+        if (layer == ColorLayer::BACKGROUND) {
             return background_colour;
         }
+
         if (is_bright) {
             return bold_colour;
         }
@@ -209,20 +240,21 @@ namespace {
     }
 
     // Formats an xterm-256 escape code for RGB channels in 0-5 into the supplied buffer.
-    static const char* get_xterm_colour(bool background, int red, int green, int blue, char (&escape_code)[24])
+    const char* get_xterm_colour(ColorLayer layer, int red, int green, int blue,
+        char (&out_escape_code)[24])
     {
-        int xterm_colour_index = 16 + (red * 36) + (green * 6) + blue;
-        std::snprintf(escape_code, sizeof(escape_code), "\033[%c8;5;%c%c%cm",
-            '3' + background, // 38 = foreground, 48 = background.
+        const int xterm_colour_index = 16 + (red * 36) + (green * 6) + blue;
+        const int layer_parameter = extended_color_parameter(layer);
+        std::snprintf(out_escape_code, sizeof(out_escape_code), "\033[%d;5;%c%c%cm",
+            layer_parameter,
             '0' + (xterm_colour_index / 100),
             '0' + ((xterm_colour_index % 100) / 10),
             '0' + (xterm_colour_index % 10));
-        return escape_code;
+        return out_escape_code;
     }
 
 } // namespace
 
-// Returns true if `rgb_code` matches the RGB colour format accepted by ColourRGB().
 bool is_valid_colour(std::string_view rgb_code)
 {
     if (rgb_code.size() < static_cast<std::size_t>(RGB_COLOUR_CODE_LENGTH)) {
@@ -244,13 +276,16 @@ bool is_valid_colour(std::string_view rgb_code)
 
 int nearest_ansi_color(int red, int green, int blue)
 {
+    // One colour of the 16-colour palette as terminals commonly show it.
     struct AnsiColor {
+        // Channel levels, 0 to 255.
         int red;
         int green;
         int blue;
     };
 
-    static const AnsiColor ansi_palette[] = {
+    // Indexed by CNRM to CBWHT.
+    static constexpr AnsiColor ansi_palette[] = {
         { 0, 0, 0 },
         { 170, 0, 0 },
         { 0, 170, 0 },
@@ -274,7 +309,8 @@ int nearest_ansi_color(int red, int green, int blue)
         const long red_distance = red - ansi_palette[index].red;
         const long green_distance = green - ansi_palette[index].green;
         const long blue_distance = blue - ansi_palette[index].blue;
-        const long distance = red_distance * red_distance + green_distance * green_distance + blue_distance * blue_distance;
+        const long distance = red_distance * red_distance + green_distance * green_distance
+            + blue_distance * blue_distance;
         if (distance < best_distance) {
             best_distance = distance;
             best_index = index;
@@ -284,32 +320,38 @@ int nearest_ansi_color(int red, int green, int blue)
     return best_index;
 }
 
-void render_slot(const color_slot_data& slot, int fallback, const char* const* color_sequence, char* buffer, std::size_t capacity)
+void render_slot(const color_slot_data& slot, int fallback, const char* const* color_sequence,
+    char* out_buffer, std::size_t capacity)
 {
-    if (!buffer || !capacity) {
+    if (!out_buffer || !capacity) {
         return;
     }
     const auto& foreground = slot.foreground;
     const auto& background = slot.background;
-    buffer[0] = '\0';
-    size_t length = 0;
+    out_buffer[0] = '\0';
+    std::size_t length = 0;
 
     if (foreground.mode == COLOR_VALUE_TRUECOLOR) {
-        append_truecolor_escape(buffer, capacity, &length, true, foreground);
+        append_truecolor_escape(out_buffer, capacity, &length, ColorLayer::FOREGROUND, foreground);
     } else {
-        const int ansi_index = (foreground.mode == COLOR_VALUE_ANSI16)
-            ? static_cast<int>(foreground.ansi)
-            : static_cast<int>(fallback);
+        int ansi_index = fallback;
+        if (foreground.mode == COLOR_VALUE_ANSI16) {
+            ansi_index = foreground.ansi;
+        }
+
         // Guard against corrupt or hand-edited character/account files; out-of-range ANSI
         // indices render as no color instead of indexing past color_sequence[].
-        if (ansi_index > CNRM && ansi_index <= CBWHT)
-            append_escape(buffer, capacity, &length, color_sequence[ansi_index]);
+        if (ansi_index > CNRM && ansi_index <= CBWHT) {
+            append_escape(out_buffer, capacity, &length, color_sequence[ansi_index]);
+        }
     }
 
-    if (background.mode == COLOR_VALUE_TRUECOLOR)
-        append_truecolor_escape(buffer, capacity, &length, false, background);
-    else if (background.mode == COLOR_VALUE_ANSI16)
-        append_escape(buffer, capacity, &length, ansi_background_sequence(background.ansi));
+    if (background.mode == COLOR_VALUE_TRUECOLOR) {
+        append_truecolor_escape(out_buffer, capacity, &length, ColorLayer::BACKGROUND, background);
+    } else if (background.mode == COLOR_VALUE_ANSI16) {
+        const char* background_sequence = ansi_background_sequence(background.ansi);
+        append_escape(out_buffer, capacity, &length, background_sequence);
+    }
 }
 
 std::string_view letter_code(char letter)
@@ -322,26 +364,38 @@ std::string_view letter_code(char letter)
     return { };
 }
 
-std::string_view color_escape(std::string_view code, ColorCapability capability, char (&scratch)[24])
+std::string_view color_escape(std::string_view code, ColorCapability capability,
+    char (&out_scratch)[24])
 {
-    if (capability == ColorCapability::Plain) {
+    if (capability == ColorCapability::PLAIN) {
         return { };
     }
+
     if (!is_valid_colour(code)) {
         return ANSI_CLEAR;
     }
-    const bool background = ascii::to_lower(code[0]) == 'b';
+
+    ColorLayer layer = ColorLayer::FOREGROUND;
+    if (ascii::to_lower(code[0]) == 'b') {
+        layer = ColorLayer::BACKGROUND;
+    }
+
     const int red = code[1] - '0';
     const int green = code[2] - '0';
     const int blue = code[3] - '0';
-    if (capability == ColorCapability::Ansi) {
-        return get_ansi_colour(background, red, green, blue);
+    if (capability == ColorCapability::ANSI) {
+        return get_ansi_colour(layer, red, green, blue);
     }
-    if (capability == ColorCapability::Xterm) {
-        return get_xterm_colour(background, red, green, blue, scratch);
+
+    if (capability == ColorCapability::XTERM) {
+        return get_xterm_colour(layer, red, green, blue, out_scratch);
     }
-    std::snprintf(scratch, sizeof(scratch), "\033[%d;2;%d;%d;%dm", background ? 48 : 38, red * 51, green * 51, blue * 51);
-    return scratch;
+
+    constexpr int channel_step = 51; // Scales a cube digit, 0 to 5, to a channel of 0 to 255.
+    const int layer_parameter = extended_color_parameter(layer);
+    std::snprintf(out_scratch, sizeof(out_scratch), "\033[%d;2;%d;%d;%dm", layer_parameter,
+        red * channel_step, green * channel_step, blue * channel_step);
+    return out_scratch;
 }
 
 void render_color(std::string_view code, ColorCapability capability, std::string& out_text)

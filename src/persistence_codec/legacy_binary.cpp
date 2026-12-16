@@ -1,105 +1,179 @@
 #include "rots/persistence_codec/legacy_migration_adapter.h"
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 namespace rots::persistence_codec {
 using namespace persistence_dto;
 namespace {
-    // Each read takes place inside a complete fixed-size record. Decode two's complement
-    // arithmetically so neither host alignment nor signed narrowing decides a field value.
-    std::int32_t integer(std::string_view record, std::size_t offset, unsigned width = 4)
+    // Byte sizes of the records in a .obj file.
+    constexpr std::size_t RENT_HEADER_SIZE = 48;
+    constexpr std::size_t OBJECT_SIZE = 56;
+    constexpr std::size_t ALIAS_KEYWORD_SIZE = 20;
+    constexpr std::size_t ALIAS_LENGTH_SIZE = 4;
+    constexpr std::size_t FOLLOWER_SIZE = 28;
+    // What follows a versioned object: its version. An enchanted one adds four 4-byte enchants.
+    constexpr std::size_t VERSION_SIZE = 4;
+    constexpr std::size_t ENCHANT_SIZE = 4;
+    constexpr std::size_t ENCHANTED_SIZE = VERSION_SIZE + 4 * ENCHANT_SIZE;
+
+    // Values of an object's leading short that are not item numbers. The item number is then the
+    // 32-bit field at OBJECT_NUMBER_OFFSET.
+    constexpr std::int32_t WIDE_NUMBER_MARKER = -255;
+    constexpr std::int32_t VERSIONED_MARKER = -254; // Followed by VERSION_SIZE bytes.
+    constexpr std::int32_t ENCHANTED_MARKER = -253; // Followed by ENCHANTED_SIZE bytes.
+    constexpr std::size_t OBJECT_NUMBER_OFFSET = 52;
+
+    // The item or mobile number that ends an object or follower section.
+    constexpr std::int32_t END_RECORD = -17;
+
+    // Byte size of one exploit record, and of each of its two text fields.
+    constexpr std::size_t EXPLOIT_SIZE = 80;
+    constexpr std::size_t EXPLOIT_TEXT_SIZE = 30;
+
+    // Returns the width-byte little-endian two's complement integer at offset. record must hold
+    // all of it. Decoded arithmetically, so host alignment and byte order do not matter.
+    [[nodiscard]] std::int32_t integer(
+        std::string_view record, std::size_t offset, unsigned width = 4)
     {
         std::int64_t result = 0;
         for (unsigned index = 0; index < width; ++index) {
-            result |= static_cast<std::int64_t>(static_cast<unsigned char>(record[offset + index])) << (index * 8);
+            const auto byte = static_cast<unsigned char>(record[offset + index]);
+            result |= static_cast<std::int64_t>(byte) << (index * 8);
         }
+
         const auto modulus = std::int64_t { 1 } << (8 * width);
-        return static_cast<std::int32_t>(result >= modulus / 2 ? result - modulus : result);
+        if (result >= modulus / 2) {
+            result -= modulus;
+        }
+
+        return static_cast<std::int32_t>(result);
     }
 
-    std::string fixed(std::string_view bytes)
+    // Returns the text of a NUL-terminated field. The last byte is never text. bytes must not be
+    // empty.
+    [[nodiscard]] std::string fixed(std::string_view bytes)
     {
-        return std::string(bytes.substr(0, std::min(bytes.size() - 1, bytes.find('\0'))));
+        const auto terminator = bytes.find('\0');
+        const auto length = std::min(bytes.size() - 1, terminator);
+        return std::string(bytes.substr(0, length));
     }
 
-    constexpr int END_RECORD = -17;
-    bool objects(std::string_view& bytes, std::vector<ObjectRecord>& output)
+    // Appends records to out_objects up to the end marker and advances past it. Returns false when
+    // the data ends first.
+    [[nodiscard]] bool objects(
+        std::string_view& in_out_bytes, std::vector<ObjectRecord>& out_objects)
     {
-        while (bytes.size() >= 56) {
-            const auto record = bytes.substr(0, 56);
-            bytes.remove_prefix(56);
+        while (in_out_bytes.size() >= OBJECT_SIZE) {
+            const auto record = in_out_bytes.substr(0, OBJECT_SIZE);
+            in_out_bytes.remove_prefix(OBJECT_SIZE);
             const auto marker = integer(record, 0, 2);
             ObjectRecord item;
-            if (marker == -254 || marker == -253) {
-                const std::size_t count = marker == -254 ? 4 : 20;
-                if (bytes.size() < count) {
+            if (marker == VERSIONED_MARKER || marker == ENCHANTED_MARKER) {
+                std::size_t count = ENCHANTED_SIZE;
+                if (marker == VERSIONED_MARKER) {
+                    count = VERSION_SIZE;
+                }
+
+                if (in_out_bytes.size() < count) {
                     return false;
                 }
-                item.version = integer(bytes, 0);
-                for (std::size_t offset = 4; offset < count; offset += 4) {
-                    const auto type = static_cast<unsigned char>(bytes[offset]);
-                    const auto alignment = static_cast<unsigned char>(bytes[offset + 1]);
+
+                item.version = integer(in_out_bytes, 0);
+                for (std::size_t offset = VERSION_SIZE; offset < count; offset += ENCHANT_SIZE) {
+                    const auto type = static_cast<unsigned char>(in_out_bytes[offset]);
+                    const auto alignment = static_cast<unsigned char>(in_out_bytes[offset + 1]);
                     if (type == 1 && alignment <= 2) {
-                        item.enchants.push_back({ type, alignment, integer(bytes, offset + 2, 2) });
+                        const auto amount = integer(in_out_bytes, offset + 2, 2);
+                        item.enchants.push_back({ type, alignment, amount });
                     }
                 }
-                bytes.remove_prefix(count);
+
+                in_out_bytes.remove_prefix(count);
             }
-            const auto prototype = (marker == -255 || marker == -254 || marker == -253) ? integer(record, 52) : marker;
+
+            auto prototype = marker;
+            if (marker == WIDE_NUMBER_MARKER || marker == VERSIONED_MARKER
+                || marker == ENCHANTED_MARKER) {
+                prototype = integer(record, OBJECT_NUMBER_OFFSET);
+            }
+
             if (prototype == END_RECORD) {
                 return true;
             }
+
             item.prototype = domain_ids::ObjVnum { prototype };
             for (std::size_t index = 0; index < item.values.size(); ++index) {
                 item.values[index] = integer(record, 2 + index * 2, 2);
             }
+
             item.extra_flags = static_cast<std::uint32_t>(integer(record, 12));
             item.weight = integer(record, 16);
             item.timer = integer(record, 20);
             item.bitvector = static_cast<std::uint32_t>(integer(record, 24));
             for (std::size_t index = 0; index < 2; ++index) {
-                item.affects[index] = { static_cast<unsigned char>(record[28 + index * 8]), integer(record, 32 + index * 8) };
+                const auto location = static_cast<unsigned char>(record[28 + index * 8]);
+                item.affects[index] = { location, integer(record, 32 + index * 8) };
             }
+
             item.wear_position = integer(record, 44, 2);
-            item.loaded_by = legacy_reference(integer(record, 48));
-            output.push_back(std::move(item));
+            const auto loader = integer(record, 48);
+            item.loaded_by = legacy_reference(loader);
+            out_objects.push_back(std::move(item));
         }
+
         return false;
     }
 
-    bool aliases(std::string_view& bytes, InventoryBundleRecord& record)
+    // Appends aliases up to the empty keyword and advances past it. Returns false on a bad length,
+    // an embedded NUL or data that ends first.
+    [[nodiscard]] bool aliases(std::string_view& in_out_bytes, InventoryBundleRecord& out_record)
     {
-        while (bytes.size() >= 20) {
-            const auto keyword = fixed(bytes.substr(0, 20));
-            bytes.remove_prefix(20);
+        while (in_out_bytes.size() >= ALIAS_KEYWORD_SIZE) {
+            const auto keyword_field = in_out_bytes.substr(0, ALIAS_KEYWORD_SIZE);
+            const auto keyword = fixed(keyword_field);
+            in_out_bytes.remove_prefix(ALIAS_KEYWORD_SIZE);
             if (keyword.empty()) {
                 return true;
             }
-            if (bytes.size() < 4) {
+
+            if (in_out_bytes.size() < ALIAS_LENGTH_SIZE) {
                 return false;
             }
-            const auto length = integer(bytes, 0);
-            bytes.remove_prefix(4);
-            if (length <= 0 || length == INT32_MAX || static_cast<std::size_t>(length) > bytes.size()) {
+
+            const auto length = integer(in_out_bytes, 0);
+            in_out_bytes.remove_prefix(ALIAS_LENGTH_SIZE);
+            if (length <= 0 || length == INT32_MAX
+                || static_cast<std::size_t>(length) > in_out_bytes.size()) {
                 return false;
             }
-            const auto command = bytes.substr(0, length);
+
+            const auto command = in_out_bytes.substr(0, length);
             if (command.find('\0') != command.npos) {
                 return false;
             }
-            record.aliases.push_back({ keyword, std::string(command) });
-            bytes.remove_prefix(length);
+
+            out_record.aliases.push_back({ keyword, std::string(command) });
+            in_out_bytes.remove_prefix(length);
         }
+
         return false;
     }
 
-    bool followers(std::string_view bytes, InventoryBundleRecord& record)
+    // Appends followers and their gear. Returns false unless the end marker is the last record.
+    [[nodiscard]] bool followers(std::string_view bytes, InventoryBundleRecord& out_record)
     {
-        while (bytes.size() >= 28) {
+        while (bytes.size() >= FOLLOWER_SIZE) {
             const auto prototype = integer(bytes, 0);
             if (prototype == END_RECORD) {
-                return bytes.size() == 28;
+                return bytes.size() == FOLLOWER_SIZE;
             }
-            auto& follower = record.followers.emplace_back();
+
+            auto& follower = out_record.followers.emplace_back();
             follower.prototype = domain_ids::MobVnum { prototype };
             follower.mount = domain_ids::MobVnum { integer(bytes, 4) };
             follower.wimpy = integer(bytes, 8);
@@ -107,11 +181,12 @@ namespace {
             follower.flag_config = integer(bytes, 16);
             follower.spare1 = integer(bytes, 20);
             follower.spare2 = integer(bytes, 24);
-            bytes.remove_prefix(28);
+            bytes.remove_prefix(FOLLOWER_SIZE);
             if (!objects(bytes, follower.objects)) {
                 return false;
             }
         }
+
         return false;
     }
 } // namespace
@@ -119,9 +194,10 @@ namespace {
 Result<InventoryBundleRecord> LegacyMigrationAdapter::inventory(std::string_view bytes)
 {
     using Response = Result<InventoryBundleRecord>;
-    if (bytes.size() < 48) {
-        return Response::failure(CodecError::Malformed);
+    if (bytes.size() < RENT_HEADER_SIZE) {
+        return Response::failure(CodecError::MALFORMED);
     }
+
     InventoryBundleRecord record;
     // First login infers enchantments only on converted schema 1 saves.
     record.schema_version = 1;
@@ -130,40 +206,54 @@ Result<InventoryBundleRecord> LegacyMigrationAdapter::inventory(std::string_view
     record.net_cost_per_hour = integer(bytes, 8);
     record.gold = integer(bytes, 12);
     record.item_count = integer(bytes, 16);
-    for (std::size_t index = 0; index < record.spare.size(); ++index) {
-        record.spare[index] = index < 3 ? integer(bytes, 20 + 2 * index, 2) : integer(bytes, 28 + 4 * (index - 3));
+    // The first three spare fields are 16 bits wide; the rest are 32.
+    for (std::size_t index = 0; index < 3; ++index) {
+        record.spare[index] = integer(bytes, 20 + 2 * index, 2);
     }
-    bytes.remove_prefix(48);
+
+    for (std::size_t index = 3; index < record.spare.size(); ++index) {
+        record.spare[index] = integer(bytes, 28 + 4 * (index - 3));
+    }
+
+    bytes.remove_prefix(RENT_HEADER_SIZE);
     if (!objects(bytes, record.objects) || bytes.size() < record.board_points.size() * 2) {
-        return Response::failure(CodecError::Malformed);
+        return Response::failure(CodecError::MALFORMED);
     }
+
     for (auto& point : record.board_points) {
         point = integer(bytes, 0, 2);
         bytes.remove_prefix(2);
     }
+
     if (!aliases(bytes, record) || (!bytes.empty() && !followers(bytes, record))) {
-        return Response::failure(CodecError::Malformed);
+        return Response::failure(CodecError::MALFORMED);
     }
+
     return Response::success(std::move(record));
 }
 
 Result<ExploitHistory> LegacyMigrationAdapter::exploits(std::string_view bytes)
 {
-    if (bytes.size() % 80) {
-        return Result<ExploitHistory>::failure(CodecError::Malformed);
+    if (bytes.size() % EXPLOIT_SIZE) {
+        return Result<ExploitHistory>::failure(CodecError::MALFORMED);
     }
+
     ExploitHistory history;
     while (!bytes.empty()) {
         auto& entry = history.entries.emplace_back();
         entry.type = integer(bytes, 0);
-        entry.time_text = fixed(bytes.substr(4, 30));
-        entry.victim = legacy_reference(integer(bytes, 34, 2));
-        entry.victim_name = fixed(bytes.substr(36, 30));
+        const auto time_field = bytes.substr(4, EXPLOIT_TEXT_SIZE);
+        entry.time_text = fixed(time_field);
+        const auto victim_id = integer(bytes, 34, 2);
+        entry.victim = legacy_reference(victim_id);
+        const auto name_field = bytes.substr(36, EXPLOIT_TEXT_SIZE);
+        entry.victim_name = fixed(name_field);
         entry.victim_level = integer(bytes, 68);
         entry.killer_level = integer(bytes, 72);
         entry.detail = integer(bytes, 76);
-        bytes.remove_prefix(80);
+        bytes.remove_prefix(EXPLOIT_SIZE);
     }
+
     return Result<ExploitHistory>::success(std::move(history));
 }
 } // namespace rots::persistence_codec

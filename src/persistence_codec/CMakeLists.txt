@@ -10,6 +10,14 @@ rots_leaf(persistence_codec
     LAYER 1
     PUBLIC_DEPENDS persistence_dto outcome
     PRIVATE_DEPENDS json color_palette
-    SOURCES account.cpp character.cpp document.cpp identity.cpp legacy_binary.cpp legacy_player.cpp objects.cpp player_codec.cpp
+    SOURCES
+        account.cpp
+        character.cpp
+        document.cpp
+        identity.cpp
+        legacy_binary.cpp
+        legacy_player.cpp
+        objects.cpp
+        player_codec.cpp
     TESTS tests/player_codec_tests.cpp
 )

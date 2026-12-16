@@ -11,7 +11,7 @@ static_assert(!std::is_constructible_v<ObjVnum, MobVnum>);
 static_assert(!std::is_convertible_v<ZoneVnum, int>);
 static_assert(!std::is_convertible_v<ConnectionId, PersistentId>);
 
-TEST(DomainIds, RejectsTruncationAcrossBothLegacyWidths)
+TEST(DomainIds, ConvertsOnlyWhenTheDestinationCanHoldTheIdentifier)
 {
     constexpr PersistentId persistent { 4294967303ULL };
     EXPECT_EQ(4294967303ULL, persistent.value());

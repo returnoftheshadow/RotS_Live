@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_PERSISTENCE_DTO_WORLD_DOCUMENT_H
+#define ROTS_PERSISTENCE_DTO_WORLD_DOCUMENT_H
 
 #include "rots/domain_ids/domain_ids.h"
 #include <array>
@@ -10,15 +11,15 @@
 
 namespace rots::persistence_dto {
 
-// The seven legacy file families.
+// World file families, each with its legacy file extension.
 enum class WorldFormat {
-    Rooms, // wld
-    Mobiles, // mob
-    Objects, // obj
-    Zones, // zon
-    Shops, // shp
-    Scripts, // scr
-    Mudlle // mdl
+    ROOMS, // wld
+    MOBILES, // mob
+    OBJECTS, // obj
+    ZONES, // zon
+    SHOPS, // shp
+    SCRIPTS, // scr
+    MUDLLE // mdl
 };
 
 // A keyword and its inspectable text, in file order.
@@ -33,184 +34,243 @@ struct WorldRoomDef {
     std::string name; // Display label.
     std::string description; // Room text.
     std::int32_t zone = 0; // Builder hint, superseded by zone tops at boot.
-    std::int32_t flags = 0; // Permanent room bits.
-    std::int32_t sector = 0; // Terrain code.
-    std::int32_t level = 0; // Suggested level.
+    std::int32_t flags = 0; // Permanent room flag bits.
+    std::int32_t sector = 0; // SECT_* terrain code, 0-12.
+    std::int32_t level = 0; // Builder-assigned level, 0-255; 0 when the column is absent.
 
     // One direction and its destination.
     struct Exit {
-        std::int32_t direction = 0; // Compass index.
+        std::int32_t direction = 0; // 0-5: north, east, south, west, up, down.
         std::string description; // Directional look text.
-        std::string keyword; // Door command keyword.
-        std::int32_t flags = 0; // Door properties.
-        std::int32_t key = -1; // Key object number.
-        domain_ids::RoomVnum destination { -1 }; // Unresolved target.
-        std::int32_t width = 0; // Passage width.
+        std::string keyword; // Words that name the door in commands; the first one is shown.
+        std::int32_t flags = 0; // EX_* door bits.
+        std::int32_t key = -1; // Vnum of the key; -1 for no keyhole.
+        domain_ids::RoomVnum destination { -1 }; // Destination room vnum; -1 leads nowhere.
+        std::int32_t width = 0; // 1-6, or 0 for the sector default.
     };
+
     // A permanent room effect.
     struct Effect {
-        std::int32_t type = 0; // Affect code.
-        std::int32_t location = 0; // Target or spell.
-        std::int32_t modifier = 0; // Applied magnitude.
-        std::int32_t flags = 0; // Effect bits.
+        std::int32_t type = 0; // ROOMAFF_* code.
+        std::int32_t location = 0; // Spell number for a spell effect.
+        std::int32_t modifier = 0; // Spell level.
+        std::int32_t flags = 0; // Room flags the effect sets.
     };
+
     std::vector<Exit> exits; // Direction records in source order.
     std::vector<WorldExtra> extras; // Inspectable room details.
     std::vector<Effect> effects; // Authored F rows.
 };
 
-// Mobile prototype before runtime allocation.
+// One mobile prototype.
 struct WorldMobDef {
     domain_ids::MobVnum number { -1 }; // Authored mobile key.
     std::string keywords; // Lookup text.
     std::string short_description; // Inline name.
     std::string long_description; // Presence in a room.
     std::string description; // Inspection text.
-    std::int32_t flags = 0; // Mobile behavior bits.
-    std::int32_t affected = 0; // Innate effects.
-    std::int32_t alignment = 0; // Moral alignment.
+    std::int32_t flags = 0; // MOB_* behavior bits.
+    std::int32_t affected = 0; // AFF_* bits always active.
+    std::int32_t alignment = 0; // -1000 to 1000; good from 100, evil from -100.
     char kind = 'M'; // N includes death cries.
     std::string cry; // Local death message.
     std::string distant_cry; // Adjacent death message.
-    std::int32_t level = 0; // Experience level.
-    std::int32_t offense = 0; // Offensive bonus.
-    std::int32_t parry = 0; // Parry bonus.
-    std::int32_t dodge = 0; // Dodge bonus.
-    std::int32_t hit = 0; // Starting health.
-    std::int32_t max_hit = 0; // Maximum health.
-    std::int32_t damage = 0; // Damage bonus.
-    std::int32_t energy_regen = 0; // Energy per pulse.
-    std::int32_t gold = 0; // Starting coins.
-    std::int32_t experience = 0; // Experience reward.
+
+    // Level, offensive bonus, parry and dodge.
+    std::int32_t level = 0;
+    std::int32_t offense = 0;
+    std::int32_t parry = 0;
+    std::int32_t dodge = 0;
+
+    // Lowest and highest hit points a loaded mobile can roll; it starts at full health.
+    std::int32_t hit = 0;
+    std::int32_t max_hit = 0;
+
+    std::int32_t damage = 0; // Bonus added to each hit before offense and strength scale it.
+    std::int32_t energy_regen = 0; // Rate attack energy returns; higher attacks faster.
+
+    // Copper carried, and experience for killing it.
+    std::int32_t gold = 0;
+    std::int32_t experience = 0;
+
     std::int32_t owner = 0; // Legacy owner column discarded at boot.
-    std::int32_t position = 0; // Initial posture.
-    std::int32_t default_position = 0; // Resting posture.
-    std::int32_t sex = 0; // Sex code.
-    std::int32_t race = 0; // Race code.
-    std::int32_t preferences = 0; // Preference bits.
-    std::int32_t weight = 0; // Body weight.
-    std::int32_t height = 0; // Body height.
-    std::int32_t program = 0; // Special procedure or mudlle reference.
-    std::int32_t butcher_item = 0; // Butcher product.
-    std::int32_t corpse = 0; // Corpse prototype for N records.
-    std::int32_t roleplay = 0; // Roleplay bits.
-    std::int32_t profession = 0; // Profession code.
-    std::int32_t mana = 0; // Maximum mana.
-    std::int32_t movement = 0; // Maximum movement.
-    std::int32_t body = 0; // Body plan.
-    std::int32_t saving_throw = 0; // Saving throw bonus.
-    std::int32_t strength = 0; // Strength score.
-    std::int32_t intelligence = 0; // Intelligence score.
-    std::int32_t will = 0; // Will score.
-    std::int32_t dexterity = 0; // Dexterity score.
-    std::int32_t constitution = 0; // Constitution score.
-    std::int32_t learning = 0; // Learning score.
-    std::int32_t language = 0; // Spoken language.
-    std::int32_t perception = 0; // Perception score.
-    std::int32_t resistance = 0; // Resistance bits.
-    std::int32_t vulnerability = 0; // Vulnerability bits.
-    std::int32_t script = 0; // Script reference.
-    std::int32_t spirit = 0; // Starting spirit.
-    std::int32_t teach = 0; // Guildmaster teaching mask.
-    std::string options; // Optional behavior settings.
+
+    // POSITION_* when loaded, and the posture it returns to.
+    std::int32_t position = 0;
+    std::int32_t default_position = 0;
+
+    // Sex (0 neutral, 1 male, 2 female) and RACE_* code.
+    std::int32_t sex = 0;
+    std::int32_t race = 0;
+
+    std::int32_t preferences = 0; // Races it attacks on sight, bit N for race N.
+
+    // Weight in hundredths of a pound and height in centimeters.
+    std::int32_t weight = 0;
+    std::int32_t height = 0;
+
+    // Special procedure number when MOB_SPEC is set, otherwise a mudlle vnum; 0 for none.
+    std::int32_t program = 0;
+
+    std::int32_t butcher_item = 0; // Vnum of the object butchering yields; 0 for none.
+    std::int32_t corpse = 0; // Vnum of a special corpse, read only from N records; 0 for none.
+    std::int32_t roleplay = 0; // Races it offers its services to, bit N for race N; 0 for all.
+    std::int32_t profession = 0; // PROF_* code.
+
+    // Maximum mana and movement points.
+    std::int32_t mana = 0;
+    std::int32_t movement = 0;
+
+    std::int32_t body = 0; // Index into the server's hit-location table.
+    std::int32_t saving_throw = 0; // Higher means less spell damage taken; may be negative.
+
+    // Ability scores; the server loads a score of 0 or less as 17.
+    std::int32_t strength = 0;
+    std::int32_t intelligence = 0;
+    std::int32_t will = 0;
+    std::int32_t dexterity = 0;
+    std::int32_t constitution = 0;
+    std::int32_t learning = 0;
+
+    // Authored 0 common, 1 animal, 2 human, 3 orc; a WorldCatalog holds the skill number.
+    std::int32_t language = 0;
+
+    std::int32_t perception = 0; // 0-100; -1 for the race default.
+
+    // Attack kinds it resists and is vulnerable to, bit N for RESIST_* kind N.
+    std::int32_t resistance = 0;
+    std::int32_t vulnerability = 0;
+
+    std::int32_t script = 0; // Script vnum; 0 for none.
+    std::int32_t spirit = 0; // Spirit points.
+    std::int32_t teach = 0; // Races a guildmaster teaches, bit N for race N.
+    std::string options; // Mob program settings, one per line.
 };
 
-// Object prototype before skin merging.
+// One object prototype.
 struct WorldObjDef {
     domain_ids::ObjVnum number { -1 }; // Authored item key.
     std::string keywords; // Lookup text.
     std::string short_description; // Inline label.
     std::string description; // Presence in a room.
-    std::string action; // Use message.
-    std::int32_t type = 0; // Item code.
-    std::int32_t flags = 0; // Property bits.
-    std::int32_t wear = 0; // Wear slots.
-    std::array<std::int32_t, 5> values { }; // Type-specific values.
-    std::int32_t weight = 0; // Raw weight.
-    std::int32_t cost = 0; // Sale price.
-    std::int32_t rent = 0; // Daily cost.
-    std::int32_t level = 0; // Item level.
-    std::int32_t rarity = 0; // Rarity tier.
-    std::int32_t material = 0; // Material code.
-    std::int32_t script = 0; // Script reference.
-    std::int32_t version = 0; // Refresh generation.
-    std::int32_t skin_base = 0; // Parent object number.
-    std::int32_t skin_own = 0; // Cost and material overrides.
+    std::string action; // Text shown on looking at it, such as the writing on a note.
+    std::int32_t type = 0; // ITEM_* type code.
+    std::int32_t flags = 0; // ITEM_* property bits.
+    std::int32_t wear = 0; // ITEM_TAKE and the bits for the slots it fits.
+    std::array<std::int32_t, 5> values { }; // Meaning depends on type.
+    std::int32_t weight = 0; // Hundredths of a pound.
+    std::int32_t cost = 0; // Base value in copper; shops refuse items below 1.
+
+    // Daily rent rate in copper; -1 for a hundredth of cost, lower for items that cannot be rented.
+    std::int32_t rent = 0;
+
+    std::int32_t level = 0; // Item power, 0-255.
+    std::int32_t rarity = 0; // Rarity tier; unused by the game.
+    std::int32_t material = 0; // Material index, such as 1 cloth or 3 chain.
+    std::int32_t script = 0; // Script vnum; 0 for none.
+    std::int32_t version = 0; // 0 never versioned, positive active, negative disabled.
+    std::int32_t skin_base = 0; // Vnum of the object this is a skin of; 0 for none.
+    std::int32_t skin_own = 0; // SKIN_OWN_* bits: 1 keeps its own cost, 2 its own material.
     std::vector<WorldExtra> extras; // Inspectable item details.
+
     // One applied stat modifier.
     struct Affect {
-        std::int32_t location = 0; // Stat code.
-        std::int32_t modifier = 0; // Applied amount.
+        std::int32_t location = 0; // APPLY_* code of the changed attribute.
+        std::int32_t modifier = 0; // Amount applied to location; for APPLY_RESIST, a RESIST_* kind.
     };
+
     std::array<Affect, 2> affects { }; // Unused slots remain zero.
 };
 
-// An authored zone before reset compilation.
+// One zone and its reset rows.
 struct WorldZoneDef {
-    domain_ids::ZoneVnum number { -1 }; // Zone key.
+    domain_ids::ZoneVnum number { -1 }; // From the file's opening # line.
     std::string name; // Builder label.
     std::string description; // Area summary.
     std::string map; // Builder map.
     std::vector<std::int32_t> owners; // Ordered builder IDs without sentinel.
     char symbol = '?'; // Map glyph.
-    std::int32_t map_x = 0; // Map column.
-    std::int32_t map_y = 0; // Map row.
+
+    // World map column and row.
+    std::int32_t map_x = 0;
+    std::int32_t map_y = 0;
+
     std::int32_t level = 0; // Suggested level.
-    std::int32_t top = 0; // Inclusive room limit.
+    std::int32_t top = 0; // Highest room vnum in the zone.
     std::int32_t lifespan = 0; // Minutes between resets.
-    std::int32_t mode = 0; // Reset policy.
+
+    // Reset policy: 0 never, 1 when empty, 2 always, 3 when empty or after three lifespans.
+    std::int32_t mode = 0;
+
     // One reset, section or disabled row.
     struct Command {
-        char opcode = '.'; // Reset operation.
-        std::int32_t condition = 0; // Prior command dependency.
+        // Reset opcode, such as M for mobile; '=' is a section title and '*' a disabled row.
+        char opcode = '.';
+
+        // Bits for what must hold first, such as the previous command having run.
+        std::int32_t condition = 0;
+
         std::array<std::int32_t, 7> args { }; // Arguments in wire order.
     };
+
     std::vector<Command> commands; // All rows before S.
 };
 
-// Shop binding before mobile resolution.
+// One shop and its trading rules.
 struct WorldShopDef {
-    std::int32_t number = -1; // Shop key.
-    domain_ids::MobVnum keeper { -1 }; // Authored keeper.
+    std::int32_t number = -1; // From the shop's opening # line.
+    domain_ids::MobVnum keeper { -1 }; // Vnum of the shopkeeper.
     std::array<std::int32_t, 5> products { }; // Object numbers or negative sentinels.
-    std::int32_t buy = 0; // Purchase markup.
-    std::int32_t sell = 0; // Sale markdown.
-    std::array<std::int32_t, 5> trades { }; // Accepted item types.
-    std::array<std::string, 7> messages; // Transaction responses in file order.
-    std::int32_t temper = 0; // Response to lack of money.
-    std::int32_t attack = 0; // Response to attack.
-    std::int32_t material = 0; // Accepted materials.
-    std::int32_t room = 0; // Trading room number.
-    std::int32_t stock = 0; // Storeroom number.
-    std::array<std::int32_t, 3> hours { }; // First interval and second opening time.
+    std::int32_t buy = 0; // Percent of an item's cost the player pays.
+    std::int32_t sell = 0; // Percent of an item's cost the keeper pays.
+    std::array<std::int32_t, 5> trades { }; // ITEM_* types the keeper buys.
+
+    // Keeper's replies: item not stocked, player lacks the item, will not buy it, keeper cannot
+    // pay, player cannot pay, item bought from the shop, item sold to it.
+    std::array<std::string, 7> messages;
+
+    std::int32_t temper = 0; // Reaction code when the player cannot pay.
+
+    // Authored reaction code for an attack on the keeper; the server loads it but never uses it.
+    std::int32_t attack = 0;
+
+    std::int32_t material = 0; // Bits of the materials the keeper buys; 0 for all.
+
+    // Vnums of the trading room and the stock room.
+    std::int32_t room = 0;
+    std::int32_t stock = 0;
+
+    std::array<std::int32_t, 3> hours { }; // Game hours: first opening and closing, second opening.
     std::optional<std::int32_t> second_close; // Absent in some authored shops.
 };
 
-// An uncompiled script.
+// One script and its instructions.
 struct WorldScriptDef {
-    std::int32_t number = -1; // Script key.
+    std::int32_t number = -1; // Script vnum.
     std::string source; // Authored script description.
     std::string name; // Builder label.
+
     // A script instruction and its operands.
     struct Instruction {
-        std::int32_t opcode = 0; // Command code.
+        std::int32_t opcode = 0; // SCRIPT_* command number.
         std::int32_t line = 0; // Builder line number.
-        std::array<std::int32_t, 6> parameters { }; // Script operands.
-        std::string text; // Command string.
+        std::array<std::int32_t, 6> parameters { }; // Arguments whose meaning depends on opcode.
+        std::string text; // Text argument, such as a line to say.
     };
+
     std::vector<Instruction> commands; // Execution order.
 };
 
-// An uncompiled mudlle program.
+// One mudlle program.
 struct WorldMudlleDef {
-    std::int32_t number = -1; // Program key.
-    std::string source; // Authored program body.
+    std::int32_t number = -1; // Program vnum.
+    std::string source; // Authored text; bytecode in a WorldCatalog.
 };
 
-// Own all original bytes, including trivia between records. Offsets survive copies and moves.
+// A world file's bytes and the records decoded from them.
 template <class Definition>
 struct WorldFileDocument {
-    // Range in the original source, measured in bytes.
+    // A byte range within source.
     struct SourceSpan {
         std::uint64_t offset = 0; // First byte.
         std::uint64_t length = 0; // Number of bytes.
@@ -228,9 +288,13 @@ struct WorldFileDocument {
 
 // Room definitions from one authored file.
 using RoomFileDocument = WorldFileDocument<WorldRoomDef>;
-// Every supported world document keeps its format-specific record type.
+
+// A decoded world file of any family.
 using WorldDocument = std::variant<RoomFileDocument, WorldFileDocument<WorldMobDef>,
-    WorldFileDocument<WorldObjDef>, WorldFileDocument<WorldZoneDef>, WorldFileDocument<WorldShopDef>,
-    WorldFileDocument<WorldScriptDef>, WorldFileDocument<WorldMudlleDef>>;
+    WorldFileDocument<WorldObjDef>, WorldFileDocument<WorldZoneDef>,
+    WorldFileDocument<WorldShopDef>, WorldFileDocument<WorldScriptDef>,
+    WorldFileDocument<WorldMudlleDef>>;
 
 } // namespace rots::persistence_dto
+
+#endif

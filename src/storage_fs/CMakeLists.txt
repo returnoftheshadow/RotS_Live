@@ -10,6 +10,11 @@ rots_leaf(storage_fs
     LAYER 2
     PUBLIC_DEPENDS storage_ports diagnostic_log
     PRIVATE_DEPENDS persistence_codec world_codecs
-    SOURCES world_files.cpp player_files.cpp player_migration.cpp atomic_file_store.cpp storage_paths.cpp
+    SOURCES
+        world_files.cpp
+        player_files.cpp
+        player_migration.cpp
+        atomic_file_store.cpp
+        storage_paths.cpp
     TESTS tests/world_files_tests.cpp tests/storage_fs_tests.cpp tests/player_files_tests.cpp
 )

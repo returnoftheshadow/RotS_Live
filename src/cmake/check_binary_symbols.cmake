@@ -1,4 +1,5 @@
-# Check literal substrings so C++ punctuation cannot change the match.
+# Run with cmake -P. Fails when BINARY, as listed by NM, lacks one of REQUIRED_SYMBOLS or
+# contains one of FORBIDDEN_PATTERNS. Both are comma-separated and matched as literal text.
 if(NOT NM OR NOT BINARY OR NOT REQUIRED_SYMBOLS OR NOT FORBIDDEN_PATTERNS)
     message(FATAL_ERROR "Expected NM, BINARY, REQUIRED_SYMBOLS and FORBIDDEN_PATTERNS")
 endif()

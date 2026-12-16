@@ -2333,9 +2333,9 @@ std::string_view ColourRGB(const descriptor_t* descriptor, std::string_view rgb_
     if (!protocol || !protocol->variables.number(eMSDP_ANSI_COLORS)) {
         return "";
     }
-    auto capability = ColorCapability::Ansi;
+    auto capability = ColorCapability::ANSI;
     if (protocol->variables.number(eMSDP_XTERM_256_COLORS)) {
-        capability = ColorCapability::Xterm;
+        capability = ColorCapability::XTERM;
     }
     // Protocol callers borrow this storage until the next 256-color expansion.
     static char scratch[24];

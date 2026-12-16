@@ -1,45 +1,59 @@
 #include "schema.h"
+#include <utility>
 
 namespace rots::persistence_codec {
 namespace {
     using namespace detail;
+
+    // Fills the record from the document. Returns false on an invalid field or an unread integer
+    // above INT64_MAX.
     template <class Record>
-    bool read_schema(Value& document, Record& record)
+    [[nodiscard]] bool read_schema(Value& in_out_document, Record& in_out_record)
     {
-        return schema({ document, false }, record) && !has_unclaimed_unsigned(document);
+        return schema({ in_out_document, false }, in_out_record)
+            && !has_unclaimed_unsigned(in_out_document);
     }
 
     template <class Record>
-    Result<Record> decode(std::string_view input)
+    [[nodiscard]] Result<Record> decode(std::string_view input)
     {
         Value document;
         if (!parse_document(input, document)) {
-            return Result<Record>::failure(CodecError::Malformed);
+            return Result<Record>::failure(CodecError::MALFORMED);
         }
+
         Record record;
         if (!read_schema(document, record)) {
-            return Result<Record>::failure(CodecError::InvalidRecord);
+            return Result<Record>::failure(CodecError::INVALID_RECORD);
         }
+
         record.source_json.assign(input);
         return Result<Record>::success(std::move(record));
     }
 
+    // Takes a copy because writing a schema normalizes the record.
     template <class Record>
-    Result<std::string> encode(Record record)
+    [[nodiscard]] Result<std::string> encode(Record record)
     {
         Value after;
         if (!schema({ after, true }, record)) {
-            return Result<std::string>::failure(CodecError::InvalidRecord);
+            return Result<std::string>::failure(CodecError::INVALID_RECORD);
         }
+
         if (record.source_json.empty()) {
-            return Result<std::string>::success(render(after) + "\n");
+            std::string fresh = render(after);
+            fresh += "\n";
+            return Result<std::string>::success(std::move(fresh));
         }
+
         Value original;
         Value before;
         Record previous;
-        if (!parse_document(record.source_json, original) || !read_schema(original, previous) || !schema({ before, true }, previous)) {
-            return Result<std::string>::failure(CodecError::InvalidRecord);
+        if (!parse_document(record.source_json, original) || !read_schema(original, previous)
+            || !schema({ before, true }, previous)) {
+            return Result<std::string>::failure(CodecError::INVALID_RECORD);
         }
+
         auto output = edit(record.source_json, original, before, after);
         // A moved extension may exceed the depth limit at its new location.
         // Revalidate the complete edited record before a store can publish it.
@@ -47,9 +61,10 @@ namespace {
             Value checked;
             Record reloaded;
             if (!parse_document(*output.value(), checked) || !read_schema(checked, reloaded)) {
-                return Result<std::string>::failure(CodecError::InvalidRecord);
+                return Result<std::string>::failure(CodecError::INVALID_RECORD);
             }
         }
+
         return output;
     }
 } // namespace

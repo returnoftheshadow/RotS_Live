@@ -1,23 +1,36 @@
-#pragma once
+#ifndef ROTS_PERSISTENCE_DTO_PLAYER_REFERENCE_H
+#define ROTS_PERSISTENCE_DTO_PLAYER_REFERENCE_H
+
 #include "rots/domain_ids/domain_ids.h"
+#include <cstdint>
 #include <variant>
+
 namespace rots::persistence_dto {
-// Negative historical codes cannot be reconstructed as positive persistent identities.
+
+// A saved player number: a persistent ID, or the negative code an old file held in its place.
 using PlayerReference = std::variant<domain_ids::PersistentId, std::int64_t>;
 
-// Preserve a negative legacy field and widen every nonnegative value without sign extension.
+// Converts a 32-bit player field: negative values stay codes, all others become persistent IDs.
 inline PlayerReference legacy_reference(std::int32_t value)
 {
     if (value < 0) {
         return static_cast<std::int64_t>(value);
     }
+
     return domain_ids::PersistentId { static_cast<std::uint32_t>(value) };
 }
 
-// Return zero for historical codes that do not participate in allocation.
+// Returns the persistent ID in reference, or 0 when it holds a negative code.
 inline std::uint64_t referenced_id(const PlayerReference& reference)
 {
     const auto* identity = std::get_if<domain_ids::PersistentId>(&reference);
-    return identity ? identity->value() : 0;
+    if (identity == nullptr) {
+        return 0;
+    }
+
+    return identity->value();
 }
+
 } // namespace rots::persistence_dto
+
+#endif

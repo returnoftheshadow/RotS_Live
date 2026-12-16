@@ -2,7 +2,6 @@
 
 The `world/` directory holds one synthetic file and one index for each of the
 seven legacy formats. These files are inputs for loader and codec tests.
-Editing a scenario or its integration world requires no change here.
 
 - `wld/11.wld` mixes LF and CRLF, has two trailing spaces on a description
   line and spells café with a single legacy byte (`0xe9`). Keep the raw bytes.
@@ -34,8 +33,8 @@ with the manifest in an ignored local build directory. Generate the manifest onc
 before changing any loader or writer. Reuse that same manifest for subsequent runs.
 
 ```sh
-python3 scripts/world_corpus.py --world "$WORLD_ROOT" > build/before-codecs.json
-python3 scripts/world_corpus.py --world "$WORLD_ROOT" --verify build/before-codecs.json
+python3 scripts/world_corpus.py --world "$WORLD_ROOT" > build/private-world.json
+python3 scripts/world_corpus.py --world "$WORLD_ROOT" --verify build/private-world.json
 ```
 
 The script reads each format's index and all sibling records with that extension,
@@ -47,8 +46,8 @@ index entries fail the check. Keep private manifests and world contents out of G
 
 Run the standalone `world_codecs`, `world_catalog` and `storage_fs` tests.
 The public tests compare exact output before and after one edit per format.
-The aggregate `WorldBootDeathTest.*` suite runs the original definition
-passes in isolated children. It also checks the committed edits through
+The aggregate `WorldBootDeathTest.*` suite runs the server's own world
+loaders in child processes. It also checks the committed edits through
 both readers. A successful child must reach the final assertion because
 some legacy loader failures exit with status zero.
 
@@ -58,7 +57,9 @@ in the 32-bit test environment. Keep stdout and stderr, including verifier
 diagnostics, in a restricted directory outside version control.
 
 ```sh
-timeout 1500 build-3c/bin/tests --gtest_filter='WorldCodecs.OfflineFiles:WorldBootDeathTest.OfflineSnapshot'
+filter=WorldCodecs.RoundTripsEveryFileInTheOperatorSnapshot
+filter=${filter}:WorldBootDeathTest.LoadsTheOperatorSnapshotLikeTheCompiledCatalog
+timeout 1500 bin/tests --gtest_filter="$filter"
 ```
 
 The codec check includes unindexed definitions. Only explicitly reviewed
@@ -68,7 +69,8 @@ against the reviewed snapshot before the run. Never create archive entries
 automatically when parsing fails. Each archived input must still fail
 definition parsing and match its original bytes. An indexed file cannot
 use this path. The server and compiler read only indexed definitions.
-The byte departure list in `src/world_codecs/tests` remains empty.
+`src/world_codecs/tests/roundtrip_departures.txt`, the list of accepted
+byte differences, must stay empty.
 
 The legacy comparison checks every table position as well as lookup
 results. It compares the fields the server actually stores. The server

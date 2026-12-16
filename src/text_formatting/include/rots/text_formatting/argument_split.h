@@ -1,22 +1,33 @@
-#pragma once
+#ifndef ROTS_TEXT_FORMATTING_ARGUMENT_SPLIT_H
+#define ROTS_TEXT_FORMATTING_ARGUMENT_SPLIT_H
 
 // Results of classifying the all prefix.
 inline constexpr int FIND_INDIV = 0; // One named target.
 inline constexpr int FIND_ALL = 1; // All targets.
 inline constexpr int FIND_ALLDOT = 2; // Every target matching a keyword.
 
-// Strip the first ordinal prefix in place. Return one if absent, zero if invalid.
-int get_number(char** name);
+// Removes the ordinal and dot of an "N.keyword" argument in place and returns N. Returns 1 when
+// there is no dot, 0 when the text before the first dot is empty or not a number, and the
+// largest int when the number is too large.
+int get_number(char** in_out_name);
 // Strip a lowercase "all." prefix in place and return the matching FIND_* value.
-int find_all_dots(char* argument);
+int find_all_dots(char* in_out_argument);
 // Lowercase a writable word and return nonzero for an ignored preposition or article.
-int fill_word(char* argument);
-// Copy the next non-fill word in lowercase, returning the original delimiter.
-// Output buffers for splitting must hold the input including its terminator.
+int fill_word(char* in_out_word);
+
+// Every output buffer below must hold the whole input and its terminator.
+
+// Copies the next word that is not a fill_word() into out_word in lower case and returns the text
+// after it, starting at its delimiter. A word that opens with ' gives an empty out_word and
+// returns the text after that quote.
 char* one_argument(char* argument, char* out_word);
 // Copy two lowercase words including fill words, skipping spaces only.
 void argument_split_2(const char* argument, char* out_first, char* out_second);
 // Copy two lowercase non-fill words, skipping spaces only.
 void argument_interpreter(const char* argument, char* out_first, char* out_second);
-// Split off a case-preserving word or single-quoted phrase and skip leading space on the remainder.
+// Copies the first word, or the text of a single-quoted phrase, into out_first with its case kept,
+// and the rest, without leading space, into out_rest. An unterminated quote runs to the end.
+// out_rest may overlap text.
 void half_chop(const char* text, char* out_first, char* out_rest);
+
+#endif

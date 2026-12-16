@@ -7,6 +7,7 @@ import os
 import subprocess
 import tempfile
 import unittest
+from collections.abc import Iterable
 from pathlib import Path
 from unittest import mock
 
@@ -14,30 +15,49 @@ import component_graph as graph
 import makefile_parity as parity
 
 
+def write_lines(path: Path, lines: Iterable[str]) -> None:
+    """Write each line to path with a final newline."""
+    content = "".join(f"{line}\n" for line in lines)
+    path.write_text(content, encoding="utf-8")
+
+
 class ComponentBuildTest(unittest.TestCase):
     """Test the same failure paths CI uses without compiling a server."""
 
-    def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temporary.cleanup)
-        self.root = Path(self.temporary.name).resolve()
+    def setUp(self) -> None:
+        """Create an empty source tree and build tree in a temporary folder."""
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        # Repository root of the throwaway project.
+        self.root = Path(temporary.name).resolve()
+        # Its CMake build tree.
         self.build = self.root / "build"
         self.build.mkdir()
+        # Its src folder.
         self.source = self.root / "src"
         self.source.mkdir()
 
-    def manifest(self, text):
-        """Read one generated component map."""
+    def manifest(
+        self, text: str
+    ) -> tuple[dict[str, graph.Component], dict[str, str], set[str]]:
+        """Write text as components.txt and return what read_manifest makes of it."""
         (self.build / "components.txt").write_text(text, encoding="utf-8")
         return graph.read_manifest(self.build)
 
-    def configure_components(self, child_layer: int, parent_layer: int, *, cycle: bool = False):
-        """Configure two tiny components using the production CMake helpers."""
+    def configure_components(
+        self, child_layer: int, parent_layer: int, *, cycle: bool = False
+    ) -> subprocess.CompletedProcess[str]:
+        """Configure a small project of three components and return CMake's result."""
         helpers = Path(__file__).resolve().parents[1] / "src/cmake"
-        extra = "PUBLIC_DEPENDS caller" if cycle else ""
-        for name, layer, options in (("provider", child_layer, extra),
-                                     ("caller", parent_layer, "PUBLIC_DEPENDS provider PRIVATE_DEPENDS internal"),
-                                     ("internal", 0, "")):
+        extra = ""
+        if cycle:
+            extra = "PUBLIC_DEPENDS caller"
+
+        for name, layer, options in (
+            ("provider", child_layer, extra),
+            ("caller", parent_layer, "PUBLIC_DEPENDS provider PRIVATE_DEPENDS internal"),
+            ("internal", 0, ""),
+        ):
             folder = self.source / name
             (folder / "include").mkdir(parents=True)
             (folder / "include" / f"{name}.h").write_text("#pragma once\n", encoding="utf-8")
@@ -46,6 +66,7 @@ class ComponentBuildTest(unittest.TestCase):
                 f'include("{helpers}/RotsLeaf.cmake")\n'
                 f'rots_leaf({name} LAYER {layer} SOURCES source.cpp TESTS test.cpp {options})\n',
                 encoding="utf-8")
+
         (self.source / "CMakeLists.txt").write_text(
             "cmake_minimum_required(VERSION 3.18)\nproject(Probe LANGUAGES CXX)\n"
             f'include("{helpers}/RotsComponent.cmake")\n'
@@ -60,7 +81,7 @@ class ComponentBuildTest(unittest.TestCase):
         return subprocess.run(["cmake", "-S", self.source, "-B", self.build],
                               text=True, capture_output=True, timeout=60)
 
-    def test_layer_and_visibility_reach_the_manifest_and_consumer(self):
+    def test_layer_and_visibility_reach_the_manifest_and_consumer(self) -> None:
         result = self.configure_components(1, 2)
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertIn("caller|2|A|caller/source.cpp|provider,internal||provider",
@@ -68,17 +89,17 @@ class ComponentBuildTest(unittest.TestCase):
         subprocess.run(["cmake", "--build", self.build, "--target", "consumer"], check=True,
                        stdout=subprocess.PIPE, timeout=60)
 
-    def test_cmake_rejects_upward_standalone_edges(self):
+    def test_cmake_rejects_upward_standalone_edges(self) -> None:
         result = self.configure_components(2, 1)
         self.assertNotEqual(0, result.returncode)
         self.assertIn("Upward dependency", result.stderr)
 
-    def test_cmake_rejects_recursive_component_imports(self):
+    def test_cmake_rejects_recursive_component_imports(self) -> None:
         result = self.configure_components(1, 1, cycle=True)
         self.assertNotEqual(0, result.returncode)
         self.assertIn("Cyclic dependency", result.stderr)
 
-    def test_rejects_invalid_ownership_or_edges(self):
+    def test_rejects_invalid_ownership_or_edges(self) -> None:
         for text in (
             "",
             "../bad|0|A|file.cpp||",
@@ -94,35 +115,42 @@ class ComponentBuildTest(unittest.TestCase):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 self.manifest(text)
 
-    def test_selects_only_production_objects_and_tracks_header_probes(self):
+    def test_selects_only_production_objects_and_tracks_header_probes(self) -> None:
+        directory = str(self.build)
         entries = [
-            {"directory": str(self.build), "file": "../src/unit.cpp", "command": "c++ -o unit.o"},
-            {"directory": str(self.build), "file": "../src/unit.cpp", "command": "c++ -DTESTING -o test.o"},
-            {"directory": str(self.build), "file": "header_checks/first-public.cpp", "command": "c++ -o probe.o"},
+            {"directory": directory, "file": "../src/unit.cpp", "command": "c++ -o unit.o"},
+            {"directory": directory, "file": "../src/unit.cpp",
+             "command": "c++ -DTESTING -o test.o"},
+            {"directory": directory, "file": "header_checks/first-public.cpp",
+             "command": "c++ -o probe.o"},
         ]
         database = self.build / "compile_commands.json"
-        database.write_text(json.dumps(entries), encoding="utf-8")
+        content = json.dumps(entries)
+        database.write_text(content, encoding="utf-8")
         objects, _, probes = graph.read_objects(self.build, self.source, {"unit.cpp"})
         self.assertEqual(objects, {self.build / "unit.o": "unit.cpp"})
         self.assertEqual(probes, {self.build / "probe.o": "first"})
         with self.assertRaises(ValueError):
             graph.read_objects(self.build, self.source, {"absent.cpp"})
 
-    def test_compiler_paths_are_relative_to_the_compile_directory(self):
+    def test_compiler_paths_are_relative_to_the_compile_directory(self) -> None:
         (self.build / "unit.o.d").write_text(
-            "unit.o: ../src/unit.cpp \\\n ../src/with\\ spaces.h /usr/include/file.h\n", encoding="utf-8")
+            "unit.o: ../src/unit.cpp \\\n ../src/with\\ spaces.h /usr/include/file.h\n",
+            encoding="utf-8")
         self.assertEqual({"unit.cpp", "with spaces.h"},
                          graph.includes(self.build / "unit.o", self.source, self.build))
 
     @mock.patch.object(graph.subprocess, "check_output")
-    def test_joins_symbol_references_and_only_baselines_legacy_edges(self, listing):
+    def test_joins_symbol_references_and_only_baselines_legacy_edges(
+            self, listing: mock.Mock) -> None:
         listing.return_value = "first.o: call U\nsecond.o: call T 0 1\nsecond.o: unused B 0 8\n"
         objects = {Path("first.o"): "first.cpp", Path("second.o"): "second.cpp"}
         with mock.patch.object(graph, "includes", return_value=set()):
             for tier in ("A", "B"):
                 components, owners, _ = self.manifest(
                     f"first|0|{tier}|first.cpp||\nsecond|0|B|second.cpp||")
-                arguments = (self.source, components, owners, objects, dict.fromkeys(objects, self.build), {})
+                directories = dict.fromkeys(objects, self.build)
+                arguments = (self.source, components, owners, objects, directories, {})
                 if tier == "A":
                     with self.assertRaisesRegex(ValueError, "Undeclared dependency"):
                         graph.observe_dependencies(*arguments)
@@ -130,56 +158,71 @@ class ComponentBuildTest(unittest.TestCase):
                     self.assertEqual({"first": {"first.cpp -> second symbol call"}},
                                      graph.observe_dependencies(*arguments))
 
-    def test_only_public_headers_flow_through_a_dependency(self):
+    def test_only_public_headers_flow_through_a_dependency(self) -> None:
         components, owners, _ = self.manifest(
             "consumer|2|A|consumer.cpp|api||\napi|1|A|api.cpp|values,internal||values\n"
             "values|0|A|values.cpp|||\ninternal|0|A||||")
         output = self.build / "consumer.o"
-        arguments = (self.source, components, owners, {output: "consumer.cpp"}, {output: self.build}, {})
+        objects = {output: "consumer.cpp"}
+        arguments = (self.source, components, owners, objects, {output: self.build}, {})
+        public_header = "values/include/rots/values/values.h"
+        private_headers = (
+            "internal/include/rots/internal/internal.h", "values/private.h", "api/private.h")
         with mock.patch.object(graph, "symbol_edges", return_value=set()) as symbols:
-            with mock.patch.object(graph, "includes", return_value={"values/include/rots/values/values.h"}):
+            with mock.patch.object(graph, "includes", return_value={public_header}):
                 self.assertFalse(graph.observe_dependencies(*arguments))
                 symbols.return_value = {("consumer.cpp", "values.cpp", "implementation")}
                 with self.assertRaisesRegex(ValueError, "symbol implementation"):
                     graph.observe_dependencies(*arguments)
+
             symbols.return_value = set()
-            for header in ("internal/include/rots/internal/internal.h", "values/private.h", "api/private.h"):
-                with self.subTest(header=header), mock.patch.object(graph, "includes", return_value={header}):
+            for header in private_headers:
+                includes = mock.patch.object(graph, "includes", return_value={header})
+                with self.subTest(header=header), includes:
                     with self.assertRaisesRegex(ValueError, "include " + header):
                         graph.observe_dependencies(*arguments)
 
     @mock.patch.object(graph, "symbol_edges", return_value=set())
-    def test_header_probe_requires_public_edges_but_implementation_can_use_private_ones(self, _symbols):
+    def test_header_probe_requires_public_edges_but_implementation_can_use_private_ones(
+            self, _symbols: mock.Mock) -> None:
         components, owners, _ = self.manifest(
             "api|1|A|api.cpp|values,internal||values\nvalues|0|A||||\ninternal|0|A||||")
         output = self.build / "api-public.o"
         arguments = (self.source, components, owners)
         directories = {output: self.build}
-        with mock.patch.object(graph, "includes", return_value={"values/include/rots/values/values.h"}):
-            self.assertFalse(graph.observe_dependencies(*arguments, {}, directories, {output: "api"}))
-        with mock.patch.object(graph, "includes", return_value={"internal/include/rots/internal/internal.h"}):
-            self.assertFalse(graph.observe_dependencies(*arguments, {output: "api.cpp"}, directories, {}))
+        public_header = "values/include/rots/values/values.h"
+        with mock.patch.object(graph, "includes", return_value={public_header}):
+            self.assertFalse(
+                graph.observe_dependencies(*arguments, {}, directories, {output: "api"}))
+
+        private_header = "internal/include/rots/internal/internal.h"
+        with mock.patch.object(graph, "includes", return_value={private_header}):
+            self.assertFalse(
+                graph.observe_dependencies(*arguments, {output: "api.cpp"}, directories, {}))
             with self.assertRaisesRegex(ValueError, "internal.h"):
                 graph.observe_dependencies(*arguments, {}, directories, {output: "api"})
 
-    def test_native_inventory_covers_each_component_once(self):
+    def test_native_inventory_covers_each_component_once(self) -> None:
         source = Path(__file__).resolve().parents[1] / "src"
         names = (source / "components/standalone.txt").read_text(encoding="utf-8").splitlines()
         self.assertTrue(names)
-        self.assertCountEqual(names, [fragment.parent.name for fragment in source.glob("*/component.mk")])
+        fragments = source.glob("*/component.mk")
+        self.assertCountEqual(names, [fragment.parent.name for fragment in fragments])
 
-    def test_header_only_dependencies_cannot_escape_standalone_checks(self):
+    def test_header_only_dependencies_cannot_escape_standalone_checks(self) -> None:
         components, owners, _ = self.manifest("first|0|A|||\nsecond|2|B|||private.h")
         probe = self.build / "probe.o"
         (self.build / "probe.o.d").write_text("probe.o: ../src/private.h\n", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "private.h"):
-            graph.observe_dependencies(self.source, components, owners, {}, {probe: self.build}, {probe: "first"})
+            graph.observe_dependencies(
+                self.source, components, owners, {}, {probe: self.build}, {probe: "first"})
 
-    def test_detects_both_growth_and_stale_allowances_and_rejects_redirection(self):
+    def test_detects_both_growth_and_stale_allowances_and_rejects_redirection(self) -> None:
         baseline = self.root / "baselines" / "first.txt"
         self.assertEqual(0, graph.check_baseline(baseline, {"old"}, update=True))
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(2, graph.check_baseline(baseline, {"new"}, update=False))
+
         link = baseline.with_name("second.txt")
         link.symlink_to(baseline)
         with self.assertRaises(ValueError):
@@ -187,7 +230,8 @@ class ComponentBuildTest(unittest.TestCase):
         self.assertEqual("old\n", baseline.read_text(encoding="utf-8"))
 
     @mock.patch.object(graph.subprocess, "check_output")
-    def test_regenerating_or_renaming_a_baseline_does_not_allow_growth(self, listing):
+    def test_regenerating_or_renaming_a_baseline_does_not_allow_growth(
+            self, listing: mock.Mock) -> None:
         directory = self.source / "components" / "baselines"
         directory.mkdir(parents=True)
         original = directory / "first.txt"
@@ -201,32 +245,39 @@ class ComponentBuildTest(unittest.TestCase):
             graph.compare_revision(self.root, "a" * 40)
 
     def prepare_revision(self, entries: dict[str, list[str]]) -> str:
-        """Commit a tiny base so comparisons exercise real Git paths and rename detection."""
-        environment = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        """Commit entries as baselines in a real Git repository and return the commit ID."""
+        environment = {
+            key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
         environment.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
         isolated = mock.patch.dict(os.environ, environment, clear=True)
         isolated.start()
         self.addCleanup(isolated.stop)
-        subprocess.run(["git", "init", "--template=", "--object-format=sha1", "-q", self.root], check=True)
+        subprocess.run(
+            ["git", "init", "--template=", "--object-format=sha1", "-q", self.root], check=True)
+        # Committed baselines, created by prepare_revision.
         self.baselines = self.source / "components" / "baselines"
         self.baselines.mkdir(parents=True)
         for owner, edges in entries.items():
-            (self.baselines / f"{owner}.txt").write_text("\n".join(edges) + "\n", encoding="utf-8")
+            write_lines(self.baselines / f"{owner}.txt", edges)
+
         (self.source / "old.cpp").write_text("int main() {}\n", encoding="utf-8")
         (self.source / "old.h").write_text("int calculate();\n", encoding="utf-8")
         subprocess.run(["git", "-C", self.root, "add", "src"], check=True)
-        subprocess.run(["git", "-C", self.root, "-c", "user.name=Test", "-c", "user.email=test@example.org",
-                        "-c", "commit.gpgSign=false", "-c", "core.hooksPath=/dev/null", "commit", "-qm", "Base"],
-                       check=True)
-        return subprocess.check_output(["git", "-C", self.root, "rev-parse", "HEAD"], text=True).strip()
+        subprocess.run(
+            ["git", "-C", self.root, "-c", "user.name=Test", "-c", "user.email=test@example.org",
+             "-c", "commit.gpgSign=false", "-c", "core.hooksPath=/dev/null",
+             "commit", "-qm", "Base"],
+            check=True)
+        head = subprocess.check_output(["git", "-C", self.root, "rev-parse", "HEAD"], text=True)
+        return head.strip()
 
     def write_migrations(self, revision: str, *pairs: str) -> None:
-        """Supply explicit old and new identities only for the requested base."""
+        """Write pairs as the migration file for revision."""
         folder = self.baselines.parent / "migrations"
         folder.mkdir(exist_ok=True)
-        (folder / f"{revision}.txt").write_text("\n".join(pairs) + "\n", encoding="utf-8")
+        write_lines(folder / f"{revision}.txt", pairs)
 
-    def test_only_reviewed_relocations_can_replace_removed_edges(self):
+    def test_only_reviewed_relocations_can_replace_removed_edges(self) -> None:
         original = "old.cpp -> storage include disk.h"
         changed = "new.cpp -> storage include disk.h"
         before = "reader.cpp -> storage symbol _Z4readi"
@@ -234,7 +285,8 @@ class ComponentBuildTest(unittest.TestCase):
         moved = "writer.cpp -> storage include disk.h"
         incoming = "other.cpp -> session include writer.h"
         split = "other.cpp -> output include writer.h"
-        revision = self.prepare_revision({"session": [original, before, moved], "storage": [incoming]})
+        revision = self.prepare_revision(
+            {"session": [original, before, moved], "storage": [incoming]})
         (self.source / "old.cpp").rename(self.source / "new.cpp")
         subprocess.run(["git", "-C", self.root, "add", "src"], check=True)
         (self.baselines / "session.txt").write_text(f"{changed}\n{after}\n", encoding="utf-8")
@@ -243,15 +295,19 @@ class ComponentBuildTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "new exceptions"):
             graph.compare_revision(self.root, revision)
 
-        pairs = [f"session {original} => session {changed}", f"session {before} => session {after}",
-                 f"session {moved} => output {moved}", f"storage {incoming} => storage {split}"]
+        pairs = [
+            f"session {original} => session {changed}",
+            f"session {before} => session {after}",
+            f"session {moved} => output {moved}",
+            f"storage {incoming} => storage {split}",
+        ]
         self.write_migrations(revision, *pairs)
         graph.compare_revision(self.root, revision)
         self.write_migrations(revision, *pairs, pairs[0])
         with self.assertRaises(ValueError):
             graph.compare_revision(self.root, revision)
 
-    def test_source_and_header_migrations_require_git_rename_evidence(self):
+    def test_source_and_header_migrations_require_git_rename_evidence(self) -> None:
         original = "old.cpp -> storage include old.h"
         revision = self.prepare_revision({"session": [original]})
         for source, header, reason in (("new.cpp", "old.h", "Missing source rename"),
@@ -261,11 +317,12 @@ class ComponentBuildTest(unittest.TestCase):
             self.write_migrations(revision, f"session {original} => session {changed}")
             with self.assertRaisesRegex(ValueError, reason):
                 graph.compare_revision(self.root, revision)
+
         (self.source / "old.h").rename(self.source / "new.h")
         subprocess.run(["git", "-C", self.root, "add", "src"], check=True)
         graph.compare_revision(self.root, revision)
 
-    def test_split_cannot_feed_an_existing_group_or_combine_two_owners(self):
+    def test_split_cannot_feed_an_existing_group_or_combine_two_owners(self) -> None:
         first = "caller.cpp -> storage include old.h"
         second = "other.cpp -> storage include old.h"
         revision = self.prepare_revision({"session": [first], "world": [second]})
@@ -276,12 +333,13 @@ class ComponentBuildTest(unittest.TestCase):
             graph.compare_revision(self.root, revision)
         (self.baselines / "world.txt").write_text("", encoding="utf-8")
         (self.baselines / "new.txt").write_text(f"{first}\n{second}\n", encoding="utf-8")
-        self.write_migrations(revision, f"session {first} => new {first}", f"world {second} => new {second}")
+        self.write_migrations(
+            revision, f"session {first} => new {first}", f"world {second} => new {second}")
         with self.assertRaisesRegex(ValueError, "Expected a split"):
             graph.compare_revision(self.root, revision)
 
     @mock.patch.object(graph.subprocess, "check_output")
-    def test_nested_backups_never_authorize_active_exceptions(self, listing):
+    def test_nested_backups_never_authorize_active_exceptions(self, listing: mock.Mock) -> None:
         directory = self.source / "components" / "baselines"
         directory.mkdir(parents=True)
         (directory / "session.txt").write_text("unapproved\n", encoding="utf-8")
@@ -290,23 +348,26 @@ class ComponentBuildTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "new exceptions"):
             graph.compare_revision(self.root, "a" * 40)
 
-    def test_data_members_cannot_replace_method_dependencies(self):
+    def test_data_members_cannot_replace_method_dependencies(self) -> None:
         self.assertFalse(graph.same_function("_ZN3Foo4readEi", "_ZN3Foo4readE"))
 
-    def test_inactive_components_cannot_keep_old_allowances(self):
+    def test_inactive_components_cannot_keep_old_allowances(self) -> None:
         directory = self.source / "components" / "baselines"
         directory.mkdir(parents=True)
         (directory / "retired.txt").write_text("stale\n", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "Inactive"):
             graph.check_baseline_owners(directory, {"live": graph.Component(1, "B", frozenset())})
 
-    def test_migrations_cannot_trade_deletions_for_unrelated_debt_or_growth(self):
+    def test_migrations_cannot_trade_deletions_for_unrelated_debt_or_growth(self) -> None:
         original = "caller.cpp -> storage symbol _Z4readi"
         changed = "caller.cpp -> storage symbol _Z4readl"
         another = "caller.cpp -> storage symbol _Z4readc"
         unrelated = "caller.cpp -> storage symbol _Z5writei"
-        revision = self.prepare_revision({"session": [original, "retired.cpp -> storage include disk.h",
-                                                      "removed.cpp -> storage include disk.h"]})
+        revision = self.prepare_revision({"session": [
+            original,
+            "retired.cpp -> storage include disk.h",
+            "removed.cpp -> storage include disk.h",
+        ]})
         pair = f"session {original} => session {changed}"
         for entries, pairs in (
             ([original, changed], [pair]),
@@ -318,13 +379,12 @@ class ComponentBuildTest(unittest.TestCase):
             ([], [pair]),
         ):
             with self.subTest(entries=entries, pairs=pairs):
-                (self.baselines / "session.txt").write_text("".join(f"{item}\n" for item in entries),
-                                                          encoding="utf-8")
+                write_lines(self.baselines / "session.txt", entries)
                 self.write_migrations(revision, *pairs)
                 with self.assertRaises(ValueError):
                     graph.compare_revision(self.root, revision)
 
-    def test_cmake_rejects_a_forbidden_source_in_a_nested_object_library(self):
+    def test_cmake_rejects_a_forbidden_source_in_a_nested_object_library(self) -> None:
         guards = Path(__file__).resolve().parents[1] / "src/cmake/RotsGuards.cmake"
         (self.source / "harness").mkdir()
         (self.source / "harness/CMakeLists.txt").write_text(
@@ -341,7 +401,7 @@ class ComponentBuildTest(unittest.TestCase):
         self.assertNotEqual(0, result.returncode)
         self.assertIn("server reaches forbidden.cpp through nested", result.stderr)
 
-    def test_symbol_check_rejects_missing_and_forbidden_names(self):
+    def test_symbol_check_rejects_missing_and_forbidden_names(self) -> None:
         script = Path(__file__).resolve().parents[1] / "src/cmake/check_binary_symbols.cmake"
         fake_nm = self.build / "nm"
         fake_nm.write_text("#!/bin/sh\necho 'run_the_game() harness::entry()'\n", encoding="utf-8")
@@ -359,14 +419,18 @@ class ComponentBuildTest(unittest.TestCase):
                 self.assertEqual(result.returncode == 0, not expected, result.stderr)
                 self.assertIn(expected, result.stderr)
 
-    def test_make_inventory_retains_duplicates_and_detects_flag_or_source_drift(self):
+    def test_make_inventory_retains_duplicates_and_detects_flag_or_source_drift(self) -> None:
         manifest = "SOURCES := one.cpp two.cpp\nROTS_CPPFLAGS := -Ione\nROTS_CXXFLAGS := -m32\n"
         expected = parity.inventory(manifest)
-        self.assertEqual(expected, parity.inventory(manifest.replace("one.cpp two.cpp", "two.cpp one.cpp")))
+        reordered = manifest.replace("one.cpp two.cpp", "two.cpp one.cpp")
+        self.assertEqual(expected, parity.inventory(reordered))
         for token in ("one.cpp", "-Ione", "-m32"):
             with self.subTest(token=token):
-                self.assertNotEqual(expected, parity.inventory(manifest.replace(token, f"{token} {token}")))
-                self.assertNotEqual(expected, parity.inventory(manifest.replace(token, "")))
+                duplicated = manifest.replace(token, f"{token} {token}")
+                self.assertNotEqual(expected, parity.inventory(duplicated))
+                removed = manifest.replace(token, "")
+                self.assertNotEqual(expected, parity.inventory(removed))
+
         with self.assertRaises(ValueError):
             parity.inventory("SOURCES = $(NOT_EXPANDED)")
 

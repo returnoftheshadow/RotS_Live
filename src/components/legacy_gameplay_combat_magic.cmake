@@ -51,5 +51,13 @@ rots_component(
         tests/spell_pa_tests.cpp
         tests/olog_hai_tests.cpp
         tests/weapon_master_handler_tests.cpp
-    DEPENDS color_palette clocks intrusive_lists bit_flags text_formatting boot_options net legacy_entities_and_world
+    DEPENDS
+        color_palette
+        clocks
+        intrusive_lists
+        bit_flags
+        text_formatting
+        boot_options
+        net
+        legacy_entities_and_world
 )

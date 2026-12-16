@@ -18,7 +18,8 @@ namespace {
     using ReadResult = StoreResult<std::string>;
     using namespace detail;
 
-    // A successful directory reservation grants ownership of just its two named files.
+    // One target's paths and progress through prepare, publish, rollback and cleanup.
+    // Once reserved is set, this batch owns the scratch directory and its two files.
     struct PreparedFile {
         disk::path target; // Final directory entry.
         disk::path scratch; // Private sibling directory, also a per-target reservation.
@@ -31,34 +32,40 @@ namespace {
         bool retained = false; // Keep the backup for operator recovery after a failed restore.
     };
 
+    // Write the prepared replacement file and set its mode from access.
     StoreStatus write_bytes(const PreparedFile& file, std::string_view bytes, FileAccess access)
     {
-        if (bytes.size() > static_cast<std::uintmax_t>(std::numeric_limits<std::streamsize>::max())) {
-            return StoreStatus::failure(file.operation.failure("size", StoreError::InvalidArgument));
+        constexpr auto stream_limit = std::numeric_limits<std::streamsize>::max();
+        if (bytes.size() > static_cast<std::uintmax_t>(stream_limit)) {
+            return report_failure<StoreStatus>(
+                file.operation, "size", StoreError::INVALID_ARGUMENT);
         }
         errno = 0;
         std::ofstream output(file.replacement, std::ios::binary | std::ios::trunc);
         output.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
         output.close();
         if (!output) {
-            return StoreStatus::failure(file.operation.failure("write", StoreError::IoFailure, { errno, std::generic_category() }));
+            return report_failure<StoreStatus>(file.operation, "write", StoreError::IO_FAILURE,
+                { errno, std::generic_category() });
         }
         using Mode = disk::perms;
         auto permissions = Mode::owner_read | Mode::owner_write;
         std::error_code error;
-        if (access == FileAccess::GroupReadWrite) {
+        if (access == FileAccess::GROUP_READ_WRITE) {
             permissions |= Mode::group_read | Mode::group_write;
-        } else if (access == FileAccess::Preserve && file.existed) {
+        } else if (access == FileAccess::PRESERVE && file.existed) {
             const auto previous = disk::symlink_status(file.target, error).permissions();
             if (error || previous == Mode::unknown) {
-                return StoreStatus::failure(file.operation.failure("read_permissions", StoreError::IoFailure, error));
+                return report_failure<StoreStatus>(
+                    file.operation, "read_permissions", StoreError::IO_FAILURE, error);
             }
             // Never copy set-id or sticky bits onto newly written data.
             permissions = previous & Mode::all;
         }
         disk::permissions(file.replacement, permissions, error);
         if (error) {
-            return StoreStatus::failure(file.operation.failure("permissions", StoreError::IoFailure, error));
+            return report_failure<StoreStatus>(
+                file.operation, "permissions", StoreError::IO_FAILURE, error);
         }
         return StoreStatus::success({ });
     }
@@ -70,26 +77,37 @@ namespace {
         std::error_code error;
         if (!disk::create_directory(in_out_file.scratch, error)) {
             const bool conflict = !error || error == std::errc::file_exists;
-            return StoreStatus::failure(operation.failure("reserve", conflict ? StoreError::Conflict : StoreError::IoFailure, error));
+            auto reason = StoreError::IO_FAILURE;
+            if (conflict) {
+                reason = StoreError::CONFLICT;
+            }
+            return report_failure<StoreStatus>(operation, "reserve", reason, error);
         }
         in_out_file.reserved = true;
         error = restrict_directory(in_out_file.scratch);
         if (error) {
-            return StoreStatus::failure(operation.failure("reserve_permissions", StoreError::IoFailure, error));
+            return report_failure<StoreStatus>(
+                operation, "reserve_permissions", StoreError::IO_FAILURE, error);
         }
+
         if (in_out_file.erase) {
             return StoreStatus::success({ });
         }
+
         if (in_out_file.existed) {
             // Keep the old destination readable until the replacement rename.
-            if (!disk::copy_file(in_out_file.target, in_out_file.backup, disk::copy_options::none, error)) {
-                return StoreStatus::failure(operation.failure("backup", StoreError::IoFailure, error));
+            const bool copied = disk::copy_file(
+                in_out_file.target, in_out_file.backup, disk::copy_options::none, error);
+            if (!copied) {
+                return report_failure<StoreStatus>(
+                    operation, "backup", StoreError::IO_FAILURE, error);
             }
         }
         return write_bytes(in_out_file, *change.bytes, change.options.access);
     }
 
-    // Try every owned entry. Failed rollback keeps the entire affected reservation.
+    // Remove every reservation this batch owns, except retained ones, continuing past errors.
+    // Returns false if any entry remains.
     bool cleanup(const std::vector<PreparedFile>& files, const FileOperations& operations)
     {
         bool clean = true;
@@ -97,9 +115,10 @@ namespace {
             if (!file.reserved || file.retained) {
                 continue;
             }
+
             for (const auto* entry : { &file.replacement, &file.backup, &file.scratch }) {
                 if (const auto error = operations.remove(*entry)) {
-                    file.operation.failure("cleanup", StoreError::CleanupFailed, error);
+                    file.operation.failure("cleanup", StoreError::CLEANUP_FAILED, error);
                     clean = false;
                 }
             }
@@ -107,20 +126,22 @@ namespace {
         return clean;
     }
 
-    // Never recurse into a new parent. Unrelated or retained contents must survive.
+    // Undoes an unpublished batch's reservations and new parents when it leaves scope.
     struct PreparationGuard {
         std::vector<PreparedFile> files; // Reservations owned by this commit.
         std::vector<CreatedParent> created; // Parents in creation order.
         const FileOperations& operations; // Single-entry filesystem mutations.
-        bool active = true; // Also compensate when preparation unwinds.
+        bool active = true; // The destructor still has to undo the preparation.
 
+        // Undo now, newest parent first. Parents are removed only if empty, so foreign contents
+        // survive. Returns false if anything could not be removed.
         bool discard()
         {
             active = false;
             bool clean = cleanup(files, operations);
             for (auto parent = created.rbegin(); parent != created.rend(); ++parent) {
                 if (const auto error = operations.remove(parent->path)) {
-                    parent->operation.failure("remove_parent", StoreError::CleanupFailed, error);
+                    parent->operation.failure("remove_parent", StoreError::CLEANUP_FAILED, error);
                     clean = false;
                 }
             }
@@ -135,79 +156,117 @@ namespace {
         }
     };
 
-    // Attempt every restoration even when another file needs manual recovery.
-    StoreStatus rollback(PreparationGuard& guard, std::size_t count)
+    // Discard the batch's reservations and new parents. Returns reason, or CLEANUP_FAILED if
+    // anything could not be removed.
+    StoreStatus abandon(PreparationGuard& in_out_guard, StoreError reason)
     {
+        const bool clean = in_out_guard.discard();
+        if (!clean) {
+            return StoreStatus::failure(StoreError::CLEANUP_FAILED);
+        }
+        return StoreStatus::failure(reason);
+    }
+
+    // Undo the first published_count publications, newest first, then discard the batch.
+    // Always returns a failure: RECOVERY_REQUIRED if any restore failed.
+    StoreStatus rollback(PreparationGuard& in_out_guard, std::size_t published_count)
+    {
+        const auto& operations = in_out_guard.operations;
         bool restored = true;
-        while (count > 0) {
-            auto& file = guard.files[--count];
-            const auto error = file.existed ? guard.operations.rename(file.backup, file.target) : guard.operations.remove(file.target);
+        while (published_count > 0) {
+            --published_count;
+            auto& file = in_out_guard.files[published_count];
+            std::error_code error;
+            if (file.existed) {
+                error = operations.rename(file.backup, file.target);
+            } else {
+                error = operations.remove(file.target);
+            }
+
             if (error) {
-                file.operation.failure("rollback", StoreError::RecoveryRequired, error);
+                file.operation.failure("rollback", StoreError::RECOVERY_REQUIRED, error);
                 restored = false;
                 file.retained = true;
             }
         }
-        const bool clean = guard.discard();
+
+        const auto discarded = abandon(in_out_guard, StoreError::IO_FAILURE);
         if (!restored) {
-            return StoreStatus::failure(StoreError::RecoveryRequired);
+            return StoreStatus::failure(StoreError::RECOVERY_REQUIRED);
         }
-        return StoreStatus::failure(clean ? StoreError::IoFailure : StoreError::CleanupFailed);
+        return discarded;
     }
 
-    // Staging is memory-only, so abandoning a guard has no filesystem side effects.
+    // One batch of staged writes, erases and reservations. Nothing reaches the disk before
+    // commit.
     class FileTransaction final : public TransactionGuard {
     public:
         // The coordinator, its root and its sink must outlive this guard.
-        FileTransaction(const AtomicFileStore& store, const disk::path& directory, diagnostic_log::DiagnosticLogger& logger)
+        FileTransaction(const AtomicFileStore& store, const disk::path& directory,
+            diagnostic_log::DiagnosticLogger& logger)
             : owner(store)
             , root(directory)
             , diagnostics(logger)
         {
         }
 
-        // Consult only this guard. Reservations without a payload never supply bytes.
+        // Return key's staged bytes, NOT_FOUND for a staged erase, or the committed bytes when
+        // no payload is staged.
         ReadResult read(const AtomicFileStore& store, const disk::path& key) const
         {
             if (&owner != &store) {
-                return ReadResult::failure(StoreError::InvalidArgument);
+                return ReadResult::failure(StoreError::INVALID_ARGUMENT);
             }
-            if (closed || aborted) {
-                return ReadResult::failure(closed ? StoreError::TransactionClosed : StoreError::Aborted);
+
+            if (closed) {
+                return ReadResult::failure(StoreError::TRANSACTION_CLOSED);
             }
+
+            if (aborted) {
+                return ReadResult::failure(StoreError::ABORTED);
+            }
+
             for (const auto& change : changes) {
                 if (change.key == key) {
-                    return change.bytes ? ReadResult::success(*change.bytes) : ReadResult::failure(StoreError::NotFound);
+                    if (!change.bytes) {
+                        return ReadResult::failure(StoreError::NOT_FOUND);
+                    }
+                    return ReadResult::success(*change.bytes);
                 }
             }
             return owner.read(key);
         }
 
-        // Mismatched stores and invalid or duplicate destinations abort all staged writes.
+        // Reserve key for this batch. A foreign store, an invalid key or a conflicting key
+        // aborts it.
         StoreStatus claim(const AtomicFileStore& store, const disk::path& key)
         {
             const Operation operation { &diagnostics, changes.size() + 1 };
             if (closed) {
-                return StoreStatus::failure(operation.failure("stage", StoreError::TransactionClosed));
+                return report_failure<StoreStatus>(
+                    operation, "stage", StoreError::TRANSACTION_CLOSED);
             }
 
             if (aborted) {
-                return StoreStatus::failure(operation.failure("stage", StoreError::Aborted));
+                return report_failure<StoreStatus>(operation, "stage", StoreError::ABORTED);
             }
 
             if (&owner != &store || !valid_key(key)) {
                 aborted = true;
-                return StoreStatus::failure(operation.failure("stage", StoreError::InvalidArgument));
+                return report_failure<StoreStatus>(
+                    operation, "stage", StoreError::INVALID_ARGUMENT);
             }
 
             if (!claim_target(key)) {
                 aborted = true;
-                return StoreStatus::failure(operation.failure("stage", StoreError::Conflict));
+                return report_failure<StoreStatus>(operation, "stage", StoreError::CONFLICT);
             }
             return StoreStatus::success({ });
         }
 
-        StoreStatus add(const AtomicFileStore& store, const disk::path& key, std::optional<std::string> bytes, WriteOptions options)
+        // Claim key and stage its new bytes, or its removal when bytes is nullopt.
+        StoreStatus add(const AtomicFileStore& store, const disk::path& key,
+            std::optional<std::string> bytes, WriteOptions options)
         {
             const auto reserved = claim(store, key);
             if (!reserved) {
@@ -222,26 +281,29 @@ namespace {
         StoreStatus commit() override
         {
             if (closed) {
-                diagnostics.log(Severity::Error, "commit called on a closed storage transaction");
-                return StoreStatus::failure(StoreError::TransactionClosed);
+                diagnostics.log(Severity::ERROR, "commit called on a closed storage transaction");
+                return StoreStatus::failure(StoreError::TRANSACTION_CLOSED);
             }
             closed = true;
             if (aborted) {
-                return StoreStatus::failure(StoreError::Aborted);
+                return StoreStatus::failure(StoreError::ABORTED);
             }
             const auto result = detail::commit_files(root, changes, { }, &diagnostics);
             if (!result) {
                 switch (*result.error()) {
-                case StoreError::RecoveryRequired: {
-                    diagnostics.log(Severity::Error, "commit rollback incomplete, retain recovery directories");
+                case StoreError::RECOVERY_REQUIRED: {
+                    diagnostics.log(Severity::ERROR,
+                        "commit rollback incomplete, retain recovery directories");
                     break;
                 }
-                case StoreError::CommittedCleanupFailed: {
-                    diagnostics.log(Severity::Warning, "commit published all files, cleanup incomplete");
+                case StoreError::COMMITTED_CLEANUP_FAILED: {
+                    diagnostics.log(
+                        Severity::WARNING, "commit published all files, cleanup incomplete");
                     break;
                 }
                 default: {
-                    diagnostics.log(Severity::Error, "commit failed, no replacements remain published");
+                    diagnostics.log(
+                        Severity::ERROR, "commit failed, no replacements remain published");
                     break;
                 }
                 }
@@ -250,15 +312,19 @@ namespace {
         }
 
     private:
-        // Every target denotes a file, including reserved absences. Compare
-        // validated ASCII components identically on case-sensitive and folding hosts.
+        // Record key as a target. Returns false if it equals, contains or lies inside an earlier
+        // one. ASCII case is ignored, so every host gives the same answer.
         bool claim_target(const disk::path& key)
         {
             std::string folded;
             for (const auto& component : key) {
-                for (const auto unit : component.native()) {
-                    const auto lower = unit >= 'A' && unit <= 'Z' ? unit + ('a' - 'A') : unit;
-                    folded.push_back(static_cast<char>(lower));
+                const auto& native = component.native();
+                for (const auto unit : native) {
+                    auto lower = static_cast<char>(unit);
+                    if (lower >= 'A' && lower <= 'Z') {
+                        lower = static_cast<char>(lower + ('a' - 'A'));
+                    }
+                    folded.push_back(lower);
                 }
                 folded.push_back('/');
                 if (targets.count(folded)) {
@@ -278,14 +344,29 @@ namespace {
         const AtomicFileStore& owner; // Reject writes from a different coordinator.
         const disk::path& root; // Borrowed for the guard lifetime.
         diagnostic_log::DiagnosticLogger& diagnostics; // Synchronous host sink.
-        std::set<std::string> targets; // Folded keys with a trailing slash to separate whole components.
+        std::set<std::string> targets; // Folded keys, each component ending in '/'.
         std::vector<detail::Replacement> changes; // Ordered payloads owned by this guard.
         bool aborted = false; // A staging error forbids partial commit.
         bool closed = false; // A commit attempt consumes the batch.
     };
+
+    // Stage one change. A guard from another backend is aborted and rejected.
+    StoreStatus stage_change(const AtomicFileStore& store,
+        diagnostic_log::DiagnosticLogger& diagnostics, TransactionGuard& batch,
+        const disk::path& key, std::optional<std::string> bytes, WriteOptions options)
+    {
+        auto* transaction = dynamic_cast<FileTransaction*>(&batch);
+        if (!transaction) {
+            batch.abort();
+            diagnostics.log(Severity::ERROR, "stage received an incompatible backend");
+            return StoreStatus::failure(StoreError::INVALID_ARGUMENT);
+        }
+        return transaction->add(store, key, std::move(bytes), options);
+    }
 } // namespace
 
-std::error_code detail::FileOperations::rename(const disk::path& from, const disk::path& destination) const noexcept
+std::error_code detail::FileOperations::rename(
+    const disk::path& from, const disk::path& destination) const noexcept
 {
     std::error_code error;
     disk::rename(from, destination, error);
@@ -299,24 +380,34 @@ std::error_code detail::FileOperations::remove(const disk::path& file) const noe
     return error;
 }
 
-StoreStatus detail::commit_files(const disk::path& root, const std::vector<Replacement>& changes, const FileOperations& operations, diagnostic_log::DiagnosticLogger* logger)
+// Prepare the entire batch before changing the first destination.
+StoreStatus detail::commit_files(const disk::path& root, const std::vector<Replacement>& changes,
+    const FileOperations& operations, diagnostic_log::DiagnosticLogger* logger)
 {
     const auto checked = check_root(root);
     if (!checked) {
-        return StoreStatus::failure(Operation { logger }.failure("root", *checked.error()));
+        return report_failure<StoreStatus>(Operation { logger }, "root", *checked.error());
     }
     PreparationGuard guard { { }, { }, operations };
     guard.files.reserve(changes.size());
     for (const auto& change : changes) {
         const Operation operation { logger, guard.files.size() + 1 };
-        const auto existing = inspect(root, change.key, operation, change.options.create_parents ? &guard.created : nullptr);
+        std::vector<CreatedParent>* created_parents = nullptr;
+        if (change.options.create_parents) {
+            created_parents = &guard.created;
+        }
+        const auto existing = inspect(root, change.key, operation, created_parents);
         if (!existing) {
-            return StoreStatus::failure(guard.discard() ? *existing.error() : StoreError::CleanupFailed);
+            return abandon(guard, *existing.error());
         }
         const bool exists = *existing.value();
         if ((!change.bytes && !exists) || (change.options.create_only && exists)) {
-            const auto reason = operation.failure("target", exists ? StoreError::AlreadyExists : StoreError::NotFound);
-            return StoreStatus::failure(guard.discard() ? reason : StoreError::CleanupFailed);
+            auto cause = StoreError::NOT_FOUND;
+            if (exists) {
+                cause = StoreError::ALREADY_EXISTS;
+            }
+            const auto reason = operation.failure("target", cause);
+            return abandon(guard, reason);
         }
         auto& file = guard.files.emplace_back();
         file.operation = operation;
@@ -328,22 +419,32 @@ StoreStatus detail::commit_files(const disk::path& root, const std::vector<Repla
         file.erase = !change.bytes;
         const auto prepared = prepare(file, change);
         if (!prepared) {
-            return StoreStatus::failure(guard.discard() ? *prepared.error() : StoreError::CleanupFailed);
+            return abandon(guard, *prepared.error());
         }
     }
-    // No path construction or container growth between publication and compensation.
+
+    // rollback() owns recovery from here. Allocate nothing between publication and rollback.
     guard.active = false;
-    std::size_t count = 0;
+    std::size_t published_count = 0;
     for (const auto& file : guard.files) {
-        const auto error = file.erase ? operations.rename(file.target, file.backup) : operations.rename(file.replacement, file.target);
-        if (error) {
-            file.operation.failure(file.erase ? "erase" : "publish", StoreError::IoFailure, error);
-            return rollback(guard, count);
+        std::error_code error;
+        const char* action = "publish";
+        if (file.erase) {
+            action = "erase";
+            error = operations.rename(file.target, file.backup);
+        } else {
+            error = operations.rename(file.replacement, file.target);
         }
-        ++count;
+
+        if (error) {
+            file.operation.failure(action, StoreError::IO_FAILURE, error);
+            return rollback(guard, published_count);
+        }
+        ++published_count;
     }
+
     if (!cleanup(guard.files, operations)) {
-        return StoreStatus::failure(StoreError::CommittedCleanupFailed);
+        return StoreStatus::failure(StoreError::COMMITTED_CLEANUP_FAILED);
     }
     return StoreStatus::success({ });
 }
@@ -358,7 +459,7 @@ ReadResult AtomicFileStore::read(const disk::path& key) const
 {
     const auto checked = check_root(root);
     if (!checked) {
-        diagnostics.log(Severity::Error, "read requires a valid storage root");
+        diagnostics.log(Severity::ERROR, "read requires a valid storage root");
         return ReadResult::failure(*checked.error());
     }
     const auto existing = inspect(root, key, { &diagnostics, 1, true });
@@ -367,7 +468,7 @@ ReadResult AtomicFileStore::read(const disk::path& key) const
     }
 
     if (!*existing.value()) {
-        return ReadResult::failure(StoreError::NotFound);
+        return ReadResult::failure(StoreError::NOT_FOUND);
     }
 
     errno = 0;
@@ -379,20 +480,26 @@ ReadResult AtomicFileStore::read(const disk::path& key) const
     }
 
     if (input.bad() || !input.eof()) {
-        Operation { &diagnostics }.failure("read", StoreError::IoFailure, { errno, std::generic_category() });
-        return ReadResult::failure(StoreError::IoFailure);
+        return report_failure<ReadResult>(Operation { &diagnostics }, "read",
+            StoreError::IO_FAILURE,
+            { errno, std::generic_category() });
     }
     bytes.append(buffer.data(), static_cast<std::size_t>(input.gcount()));
     return ReadResult::success(std::move(bytes));
 }
 
-ReadResult AtomicFileStore::read_for_update(const TransactionGuard& batch, const disk::path& key) const
+ReadResult AtomicFileStore::read_for_update(
+    const TransactionGuard& batch, const disk::path& key) const
 {
     const auto* transaction = dynamic_cast<const FileTransaction*>(&batch);
-    return transaction ? transaction->read(*this, key) : ReadResult::failure(StoreError::InvalidArgument);
+    if (!transaction) {
+        return ReadResult::failure(StoreError::INVALID_ARGUMENT);
+    }
+    return transaction->read(*this, key);
 }
 
-StoreStatus AtomicFileStore::replace(const disk::path& key, std::string bytes, WriteOptions options)
+StoreStatus AtomicFileStore::replace(
+    const disk::path& key, std::string bytes, WriteOptions options)
 {
     const auto started = begin_write();
     if (!started) {
@@ -406,18 +513,8 @@ StoreStatus AtomicFileStore::replace(const disk::path& key, std::string bytes, W
     return batch.commit();
 }
 
-static StoreStatus stage_change(const AtomicFileStore& store, diagnostic_log::DiagnosticLogger& diagnostics, TransactionGuard& batch, const disk::path& key, std::optional<std::string> bytes, WriteOptions options)
-{
-    auto* transaction = dynamic_cast<FileTransaction*>(&batch);
-    if (!transaction) {
-        batch.abort();
-        diagnostics.log(Severity::Error, "stage received an incompatible backend");
-        return StoreStatus::failure(StoreError::InvalidArgument);
-    }
-    return transaction->add(store, key, std::move(bytes), options);
-}
-
-StoreStatus AtomicFileStore::stage(TransactionGuard& batch, const disk::path& key, std::string bytes, WriteOptions options)
+StoreStatus AtomicFileStore::stage(
+    TransactionGuard& batch, const disk::path& key, std::string bytes, WriteOptions options)
 {
     return stage_change(*this, diagnostics, batch, key, std::move(bytes), options);
 }
@@ -432,7 +529,7 @@ StoreStatus AtomicFileStore::reserve_absent(TransactionGuard& batch, const disk:
     auto* transaction = dynamic_cast<FileTransaction*>(&batch);
     if (!transaction) {
         batch.abort();
-        return StoreStatus::failure(StoreError::InvalidArgument);
+        return StoreStatus::failure(StoreError::INVALID_ARGUMENT);
     }
     return transaction->claim(*this, key);
 }
@@ -441,7 +538,7 @@ GuardResult AtomicFileStore::begin_write()
 {
     const auto checked = check_root(root);
     if (!checked) {
-        diagnostics.log(Severity::Error, "begin_write requires a valid storage root");
+        diagnostics.log(Severity::ERROR, "begin_write requires a valid storage root");
         return GuardResult::failure(*checked.error());
     }
     auto guard = std::make_unique<FileTransaction>(*this, root, diagnostics);

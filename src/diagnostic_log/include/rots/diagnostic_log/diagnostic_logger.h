@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_DIAGNOSTIC_LOG_DIAGNOSTIC_LOGGER_H
+#define ROTS_DIAGNOSTIC_LOG_DIAGNOSTIC_LOGGER_H
 
 #include <string_view>
 
@@ -6,18 +7,21 @@ namespace rots::diagnostic_log {
 
 // Importance of a synchronous diagnostic.
 enum class Severity {
-    Debug, // Development detail.
-    Info, // Normal operational event.
-    Warning, // Recoverable condition.
-    Error // Failed operation.
+    DEBUG, // Development detail.
+    INFO, // Normal operational event.
+    WARNING, // Recoverable condition.
+    ERROR // Failed operation.
 };
 
-// Consumes borrowed messages before returning. Implementations absorb sink failures.
+// Receives diagnostic messages for a destination the host chooses.
 class DiagnosticLogger {
 public:
     virtual ~DiagnosticLogger() = default;
-    // Deliver the exact message synchronously without retaining the view.
+    // Finishes with message before returning, keeping no view of it. A delivered message is
+    // unchanged. Implementations absorb sink failures.
     virtual void log(Severity severity, std::string_view message) noexcept = 0;
 };
 
 } // namespace rots::diagnostic_log
+
+#endif

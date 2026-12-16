@@ -125,6 +125,10 @@ TEST(OneArgument, SkipsAllFillWordsAndReturnsTheOriginalDelimiter)
     char word[64];
     EXPECT_EQ(input + sizeof(input) - sizeof(" rest"), one_argument(input, word));
     EXPECT_STREQ("mix", word);
+}
+
+TEST(FillWord, MatchesInAnyCaseAndLowersTheWordInPlace)
+{
     char filler[] = "FrOm";
     EXPECT_TRUE(fill_word(filler));
     EXPECT_STREQ("from", filler);
@@ -140,6 +144,10 @@ TEST(GetNumber, SplitsOnlyTheFirstDotEvenWithAnEmptyOrdinal)
     name = nested;
     EXPECT_EQ(2, get_number(&name));
     EXPECT_STREQ("a.b", name);
+}
+
+TEST(FindAllDots, MatchesOnlyTheLowerCasePrefixAndAllowsAnEmptyKeyword)
+{
     char upper[] = "ALL.sword";
     EXPECT_EQ(FIND_INDIV, find_all_dots(upper));
     EXPECT_STREQ("ALL.sword", upper);
@@ -160,7 +168,7 @@ TEST(ArgumentInterpreter, SplitsTwoWordsOnSpacesOnlyAndSkipsFillers)
     EXPECT_STREQ("", second);
 }
 
-TEST(GetNumber, RejectsJunkAndSaturatesLargeValidOrdinalsLikeTheServer)
+TEST(GetNumber, RejectsJunkAndSaturatesOrdinalsTooLargeForInt)
 {
     char malformed[] = "999999999999999999999x.sword";
     char* name = malformed;

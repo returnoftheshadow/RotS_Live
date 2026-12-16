@@ -1,4 +1,5 @@
-#pragma once
+#ifndef ROTS_DICE_STDLIB_RANDOM_SOURCE_H
+#define ROTS_DICE_STDLIB_RANDOM_SOURCE_H
 
 #include "rots/dice/random_source.h"
 #include <optional>
@@ -8,17 +9,20 @@ namespace rots::dice {
 // Preserves the process-wide std::rand stream used by existing game code.
 class StdlibRandomSource final : public RandomSource {
 public:
-    // Consume one draw unless both endpoints are equal.
     int next_int(int from, int to) override;
-    // Consume a draw even for a one-sided die.
     int roll_dice(int count, int sides) override;
-    // Return one draw divided by RAND_MAX, including both endpoints.
+    // Returns one draw divided by RAND_MAX, from 0 to 1 inclusive.
     double unit();
-    // Preserve the historical lower endpoint plus a draw scaled by the upper endpoint.
+    // Returns the smaller endpoint plus unit() times the larger one, so results lie between the
+    // smaller endpoint and the sum of both. Consumes one draw.
     double offset(double from, double to);
 };
 
-// Seed the shared stream, consulting draw_fresh_seed only when requested_seed is absent.
-[[nodiscard]] unsigned int seed_random_numbers(std::optional<unsigned int> requested_seed, unsigned int (&draw_fresh_seed)());
+// Seeds the shared std::rand stream and returns the seed used: requested_seed when present,
+// otherwise the result of draw_fresh_seed.
+[[nodiscard]] unsigned int seed_random_numbers(
+    std::optional<unsigned int> requested_seed, unsigned int (&draw_fresh_seed)());
 
 } // namespace rots::dice
+
+#endif

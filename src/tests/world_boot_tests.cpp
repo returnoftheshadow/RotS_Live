@@ -8,16 +8,19 @@
 #include "rots/world_catalog/world_compiler.h"
 #include "world_fixture.h"
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <iterator>
 #include <memory>
 #include <random>
 #include <string>
+#include <string_view>
 
 extern shop_data* shop_index;
 extern room_data world;
-extern int top_of_world, top_of_mobt, top_of_objt, top_of_script_table, num_of_programs, number_of_shops;
+extern int top_of_world, top_of_mobt, top_of_objt, top_of_script_table;
+extern int num_of_programs, number_of_shops;
 extern int mini_mud, new_mud;
 extern script_head* script_table;
 extern int* mobile_program_zone;
@@ -42,7 +45,7 @@ int save_mudlle(const char_data*);
 namespace {
 namespace filesystem = std::filesystem;
 
-// Re-exec keeps the loaders' static indices independent of suite order and repeats.
+// Runs each check in a newly started process, so the loaders' static indices never carry over.
 class WorldBootDeathTest : public testing::Test {
 protected:
     void SetUp() override
@@ -51,9 +54,11 @@ protected:
     }
 };
 
-// Only the legacy loader child changes directory. Editors see fixed names in a fresh tree.
+// A temporary copy of the fixture world that is the current directory from prepare() until
+// destruction. Use it only in a death test's child process.
 class ScratchWorld {
 public:
+    // Creates and enters the copy. Records a fatal test failure when any step fails.
     void prepare()
     {
         std::error_code error;
@@ -62,7 +67,8 @@ public:
         const auto temporary = filesystem::temp_directory_path(error);
         ASSERT_FALSE(error);
         std::random_device random;
-        const auto candidate = temporary / ("rots-boot-" + std::to_string(random()));
+        const auto suffix = random();
+        const auto candidate = temporary / ("rots-boot-" + std::to_string(suffix));
         ASSERT_TRUE(filesystem::create_directory(candidate, error));
         root = candidate;
         const auto fixture = rots_tests::world_fixture("");
@@ -88,14 +94,16 @@ private:
     filesystem::path root; // Set only after exclusive creation.
 };
 
-std::string bytes(const char* path)
+// The whole file at path. Records a test failure when it cannot be opened.
+std::string read_bytes(const char* path)
 {
     std::ifstream input(path, std::ios::binary);
     EXPECT_TRUE(input);
     return { std::istreambuf_iterator<char>(input), { } };
 }
 
-void put(const char* path, const std::string& contents)
+// Replaces the file at path with contents. Records a fatal test failure when the write fails.
+void write_bytes(const char* path, std::string_view contents)
 {
     std::ofstream stream(path, std::ios::binary);
     stream << contents;
@@ -103,41 +111,58 @@ void put(const char* path, const std::string& contents)
     ASSERT_TRUE(stream);
 }
 
-// Extend the pinned corpus without changing any original fixture or its manifest.
+// Rewrites the scratch world so its records refer to one another. Some references are broken: room
+// 1999, mobile 1998, object 1997 and program 99998 do not exist, and object 1108 is a skin of a
+// skin.
 void add_references()
 {
-    put("world/mdl/11.mdl", "#1101 one\n@abc Mabc $01101$01102$99998 \140a b\140 \\discard\n#1102 two\nMbad!\n#99999\n");
-    put("world/scr/11.scr", "#1100 quay~\nNotes~\n39 7 1105 1 2 3 4 5\nload~\n"
-                            "50 8 1 6 1999 0 0 0\nbroken~\n999 0 0 0 0 0 0\n#99999\n");
-    put("world/wld/11.wld", "#1101\nDock~\nText~\n99 4 2 7\nD0\nGate~\ndoor~\n1 1106 1102 3\n"
-                            "D1\n~\n~\n0 -1 1999 0\nE\nfirst~\none~\nE\nlast~\ntwo~\nF\n8 9 10 11\nS\n"
-                            "#1102\nStore~\n~\n0 0 0 0\nS\n#99999\n$~\n");
-    put("world/mob/index", "11.mob\nguildmasters.mob\n$\n");
-    put("world/mob/guildmasters.mob", "#1107\nvendor~\nThe vendor~\nLong~\nFull~\n2 4 -5 N\ncry~\necho~\n"
-                                      "6 7 8 9 10 11 12 13\n14 15 16\n8 7 1 2 3\n70 90 1102 87 88 89\n"
-                                      "1 3 4 5\n-6 7 8 9 10 11 12\n2 13 14 15 1100 16 17\nstore=1\nprice 1 2x3~\n#99999\n");
-    put("world/obj/11.obj", "#1106\nbase~\nThe base~\na base~\n~\n5 8 1\n1 2 3 4 5\n6 7 -1\n"
-                            "2 3 4 1100 -7\nE\nfirst~\none~\nE\nlast~\ntwo~\nA 4 -2\n"
-                            "#1107\nskin~\na skin~\nskin~\n~\n0 0 0\n0 0 0 0 0\n0 55 0\n0 0 0 0 0 1106 1\n"
-                            "#1108\nbad~\na bad skin~\nbad~\n~\n0 0 0\n0 0 0 0 0\n0 0 0\n0 0 0 0 0 1107 2\n#99999\n");
-    auto zone = bytes("world/zon/11.zon");
+    write_bytes("world/mdl/11.mdl",
+        "#1101 one\n@abc Mabc $01101$01102$99998 \140a b\140 \\discard\n"
+        "#1102 two\nMbad!\n#99999\n");
+    write_bytes("world/scr/11.scr",
+        "#1100 quay~\nNotes~\n39 7 1105 1 2 3 4 5\nload~\n"
+        "50 8 1 6 1999 0 0 0\nbroken~\n999 0 0 0 0 0 0\n#99999\n");
+    write_bytes("world/wld/11.wld",
+        "#1101\nDock~\nText~\n99 4 2 7\nD0\nGate~\ndoor~\n1 1106 1102 3\n"
+        "D1\n~\n~\n0 -1 1999 0\nE\nfirst~\none~\nE\nlast~\ntwo~\nF\n8 9 10 11\nS\n"
+        "#1102\nStore~\n~\n0 0 0 0\nS\n#99999\n$~\n");
+    write_bytes("world/mob/index", "11.mob\nguildmasters.mob\n$\n");
+    write_bytes("world/mob/guildmasters.mob",
+        "#1107\nvendor~\nThe vendor~\nLong~\nFull~\n2 4 -5 N\ncry~\necho~\n"
+        "6 7 8 9 10 11 12 13\n14 15 16\n8 7 1 2 3\n70 90 1102 87 88 89\n"
+        "1 3 4 5\n-6 7 8 9 10 11 12\n2 13 14 15 1100 16 17\nstore=1\nprice 1 2x3~\n#99999\n");
+    write_bytes("world/obj/11.obj",
+        "#1106\nbase~\nThe base~\na base~\n~\n5 8 1\n1 2 3 4 5\n6 7 -1\n"
+        "2 3 4 1100 -7\nE\nfirst~\none~\nE\nlast~\ntwo~\nA 4 -2\n"
+        "#1107\nskin~\na skin~\nskin~\n~\n0 0 0\n0 0 0 0 0\n0 55 0\n0 0 0 0 0 1106 1\n"
+        "#1108\nbad~\na bad skin~\nbad~\n~\n0 0 0\n0 0 0 0 0\n0 0 0\n0 0 0 0 0 1107 2\n#99999\n");
+    auto zone = read_bytes("world/zon/11.zon");
     const auto stop = zone.find("\nS\n");
     ASSERT_NE(std::string::npos, stop);
-    zone.insert(stop, "\nP 0 1999 1107 0 0 0 0\nM 1 1998 1999 0 0 0 1 1\nL 0 4 0 -1 0 0\n"
-                      "K 0 0 1107 1997 0 0 0 0\nA 0 5 0 1105 0 0\nO 0 1106 -1 0 0 0\nD 0 1102 1 2 0 0");
-    put("world/zon/11.zon", zone);
-    auto shop = bytes("world/shp/11.shp");
-    shop.replace(shop.find("-1"), 2, "1107");
-    put("world/shp/11.shp", shop);
+    zone.insert(stop,
+        "\nP 0 1999 1107 0 0 0 0\nM 1 1998 1999 0 0 0 1 1\nL 0 4 0 -1 0 0\n"
+        "K 0 0 1107 1997 0 0 0 0\nA 0 5 0 1105 0 0\nO 0 1106 -1 0 0 0\nD 0 1102 1 2 0 0");
+    write_bytes("world/zon/11.zon", zone);
+    auto shop = read_bytes("world/shp/11.shp");
+    const auto product = shop.find("-1");
+    ASSERT_NE(std::string::npos, product);
+    shop.replace(product, 2, "1107");
+    write_bytes("world/shp/11.shp", shop);
 }
 
 using rots::world_catalog::WorldCatalog;
 using namespace rots::persistence_dto;
 
-// Boolean comparisons keep private text and numbers out of failure reports.
-bool same_text(const std::string& actual, const char* expected)
+// The compare functions below check field values with EXPECT_TRUE, so a failure never prints
+// private text or numbers.
+
+// Whether actual equals expected. A null expected matches empty text.
+bool same_text(std::string_view actual, const char* expected)
 {
-    return expected ? actual == expected : actual.empty();
+    if (expected == nullptr) {
+        return actual.empty();
+    }
+    return actual == expected;
 }
 
 void compare_extras(const std::vector<WorldExtra>& extras, const extra_descr_data* expected)
@@ -189,6 +214,7 @@ void compare_room(const WorldCatalog::Room& compiled, const room_data& expected)
         EXPECT_TRUE(exit.key == direction->key);
         EXPECT_TRUE(compiled.destinations[index].value() == direction->to_room);
     }
+
     for (int direction = 0; direction < NUM_OF_DIRS; ++direction) {
         EXPECT_TRUE(present[direction] == (expected.dir_option[direction] != nullptr));
     }
@@ -271,6 +297,7 @@ void compare_object(const WorldObjDef& item, const obj_data& expected)
     for (std::size_t index = 0; index < item.values.size(); ++index) {
         EXPECT_TRUE(item.values[index] == stats.value[index]);
     }
+
     for (std::size_t index = 0; index < item.affects.size(); ++index) {
         EXPECT_TRUE(item.affects[index].location == expected.affected[index].location);
         EXPECT_TRUE(item.affects[index].modifier == expected.affected[index].modifier);
@@ -308,7 +335,8 @@ void compare_zone(const WorldCatalog::Zone& compiled, const zone_data& expected)
         EXPECT_TRUE(command.opcode == row.command);
         EXPECT_TRUE(command.condition == row.if_flag);
         EXPECT_TRUE(compiled.bad_arguments[index] == row.bad_arg);
-        const std::array<int, 7> arguments { row.arg1, row.arg2, row.arg3, row.arg4, row.arg5, row.arg6, row.arg7 };
+        const std::array<int, 7> arguments { row.arg1, row.arg2, row.arg3, row.arg4, row.arg5,
+            row.arg6, row.arg7 };
         EXPECT_TRUE(command.args == arguments);
     }
 }
@@ -350,29 +378,35 @@ void compare_shop(const WorldCatalog::Shop& compiled, const shop_data& expected)
     EXPECT_TRUE(shop.hours[0] == expected.open1);
     EXPECT_TRUE(shop.hours[1] == expected.close1);
     EXPECT_TRUE(shop.hours[2] == expected.open2);
-    // The legacy realloc path never initializes this field if the column is absent.
+    // boot_the_shops leaves close2 unset for any shop after the first when the column is absent.
     if (shop.second_close) {
         EXPECT_TRUE(*shop.second_close == expected.close2);
     }
+
     for (std::size_t index = 0; index < shop.products.size(); ++index) {
         EXPECT_TRUE(shop.products[index] == expected.producing[index]);
         EXPECT_TRUE(shop.trades[index] == expected.type[index]);
     }
-    const char* messages[] = { expected.no_such_item1, expected.no_such_item2, expected.do_not_buy, expected.missing_cash1, expected.missing_cash2, expected.message_buy, expected.message_sell };
+    const char* messages[] = { expected.no_such_item1, expected.no_such_item2,
+        expected.do_not_buy, expected.missing_cash1, expected.missing_cash2, expected.message_buy,
+        expected.message_sell };
     for (std::size_t index = 0; index < shop.messages.size(); ++index) {
         EXPECT_TRUE(same_text(shop.messages[index], messages[index]));
     }
 }
 
+// Records what the world compiler logs, so a test can compare it with the legacy boot log.
 class BootDiagnostics final : public rots::diagnostic_log::DiagnosticLogger {
 public:
-    std::vector<std::string> messages; // Used only in the synthetic diagnostic assertions.
+    std::vector<std::string> messages; // Every message, in the order logged.
     void log(rots::diagnostic_log::Severity, std::string_view message) noexcept override
     {
         messages.emplace_back(message);
     }
 };
 
+// Compiles the current directory's world and checks it, entry by entry, against the tables the
+// legacy loaders filled. The compiler logs to diagnostics.
 void compare_catalog(BootDiagnostics& diagnostics)
 {
     std::error_code error;
@@ -393,37 +427,45 @@ void compare_catalog(BootDiagnostics& diagnostics)
     ASSERT_EQ(number_of_shops, static_cast<int>(tables.shops.size()));
     for (int index = 0; index < top_of_world; ++index) {
         const auto& room = tables.rooms[index];
-        EXPECT_TRUE(catalog.resolve_load_room(room.definition.number).value() == real_room(world[index].number));
+        const auto resolved = catalog.resolve_load_room(room.definition.number);
+        EXPECT_TRUE(resolved.value() == real_room(world[index].number));
         compare_room(room, world[index]);
     }
+
     for (int index = 0; index <= top_of_mobt; ++index) {
         const auto& mobile = tables.mobiles[index];
         EXPECT_TRUE(mobile.number.value() == mob_index[index].virt);
         EXPECT_TRUE(catalog.mobile_index(mobile.number) == real_mobile(mob_index[index].virt));
         compare_mobile(mobile, mob_proto[index]);
     }
+
     for (int index = 0; index <= top_of_objt; ++index) {
         const auto& item = tables.objects[index];
         EXPECT_TRUE(item.number.value() == obj_index[index].virt);
         EXPECT_TRUE(catalog.object_index(item.number) == real_object(obj_index[index].virt));
         compare_object(item, obj_proto[index]);
     }
+
     for (int index = 0; index <= top_of_zone_table; ++index) {
         compare_zone(tables.zones[index], zone_table[index]);
     }
+
     for (int index = 0; index <= top_of_script_table; ++index) {
         compare_script(tables.scripts[index], script_table[index]);
     }
+
     for (int index = 0; index < num_of_programs; ++index) {
         EXPECT_TRUE(tables.programs[index].number == mobile_program_zone[index + 1]);
         EXPECT_TRUE(same_text(tables.programs[index].source, mobile_program[index + 1]));
     }
+
     for (int index = 0; index < number_of_shops; ++index) {
         compare_shop(tables.shops[index], shop_index[index]);
     }
 }
 
-// Run only definition passes from boot_db, before players, resets and special procedures.
+// Runs boot_db's definition passes on the current directory, then compares the result with the
+// compiled catalog. The compiler logs to captured when it is not null.
 void load_definitions(BootDiagnostics* captured = nullptr)
 {
     index_boot(DB_BOOT_SCR);
@@ -442,11 +484,17 @@ void load_definitions(BootDiagnostics* captured = nullptr)
     check_script_table();
     index_boot(DB_BOOT_SHP);
     BootDiagnostics local;
-    compare_catalog(captured ? *captured : local);
+    if (captured == nullptr) {
+        captured = &local;
+    }
+
+    compare_catalog(*captured);
 }
 
+// Applies edit to the first record of the family's only indexed file and stages the save.
 template <class Definition, class Edit>
-void stage_edit(rots::storage_fs::WorldFiles& files, rots::storage_ports::TransactionGuard& transaction, WorldFormat family, Edit edit)
+void stage_edit(rots::storage_fs::WorldFiles& files,
+    rots::storage_ports::TransactionGuard& transaction, WorldFormat family, Edit edit)
 {
     const auto keys = files.index(family);
     ASSERT_TRUE(keys);
@@ -462,7 +510,8 @@ void stage_edit(rots::storage_fs::WorldFiles& files, rots::storage_ports::Transa
     ASSERT_TRUE(files.save(transaction, key, document));
 }
 
-// A codec that reads back its own mistaken spelling can still break the server.
+// Commits one edit in every family, then boots the result with the legacy loaders. A codec can
+// read back its own mistaken spelling, which those loaders would misread.
 void check_edited_world()
 {
     ScratchWorld scratch;
@@ -476,13 +525,20 @@ void check_edited_world()
     const auto batch = storage.begin_write();
     ASSERT_TRUE(batch);
     auto& transaction = **batch.value();
-    ASSERT_NO_FATAL_FAILURE(stage_edit<WorldRoomDef>(files, transaction, WorldFormat::Rooms, [](auto& room) -> void { room.name = "Dock"; }));
-    ASSERT_NO_FATAL_FAILURE(stage_edit<WorldMobDef>(files, transaction, WorldFormat::Mobiles, [](auto& mobile) -> void { mobile.level = 15; }));
-    ASSERT_NO_FATAL_FAILURE(stage_edit<WorldObjDef>(files, transaction, WorldFormat::Objects, [](auto& item) -> void { item.cost = 258; }));
-    ASSERT_NO_FATAL_FAILURE(stage_edit<WorldZoneDef>(files, transaction, WorldFormat::Zones, [](auto& zone) -> void { zone.lifespan = 21; }));
-    ASSERT_NO_FATAL_FAILURE(stage_edit<WorldShopDef>(files, transaction, WorldFormat::Shops, [](auto& shop) -> void { shop.sell = 75; }));
-    ASSERT_NO_FATAL_FAILURE(stage_edit<WorldScriptDef>(files, transaction, WorldFormat::Scripts, [](auto& script) -> void { script.name = "check"; }));
-    ASSERT_NO_FATAL_FAILURE(stage_edit<WorldMudlleDef>(files, transaction, WorldFormat::Mudlle, [](auto& program) -> void { program.source = "@abc Mabc\n"; }));
+    ASSERT_NO_FATAL_FAILURE(stage_edit<WorldRoomDef>(files, transaction, WorldFormat::ROOMS,
+        [](auto& room) -> void { room.name = "Dock"; }));
+    ASSERT_NO_FATAL_FAILURE(stage_edit<WorldMobDef>(files, transaction, WorldFormat::MOBILES,
+        [](auto& mobile) -> void { mobile.level = 15; }));
+    ASSERT_NO_FATAL_FAILURE(stage_edit<WorldObjDef>(files, transaction, WorldFormat::OBJECTS,
+        [](auto& item) -> void { item.cost = 258; }));
+    ASSERT_NO_FATAL_FAILURE(stage_edit<WorldZoneDef>(files, transaction, WorldFormat::ZONES,
+        [](auto& zone) -> void { zone.lifespan = 21; }));
+    ASSERT_NO_FATAL_FAILURE(stage_edit<WorldShopDef>(files, transaction, WorldFormat::SHOPS,
+        [](auto& shop) -> void { shop.sell = 75; }));
+    ASSERT_NO_FATAL_FAILURE(stage_edit<WorldScriptDef>(files, transaction, WorldFormat::SCRIPTS,
+        [](auto& script) -> void { script.name = "check"; }));
+    ASSERT_NO_FATAL_FAILURE(stage_edit<WorldMudlleDef>(files, transaction, WorldFormat::MUDLLE,
+        [](auto& program) -> void { program.source = "@abc Mabc\n"; }));
     ASSERT_TRUE(transaction.commit());
     ASSERT_NO_FATAL_FAILURE(load_definitions());
     ASSERT_EQ(2, top_of_world);
@@ -500,6 +556,7 @@ TEST_F(WorldBootDeathTest, LoadsOneCommittedEditInEveryFamilyThroughBothReaders)
     rots_tests::expect_world_fixture(check_edited_world);
 }
 
+// Boots the fixture world unchanged and checks a few records of each family.
 void check_public_world()
 {
     ScratchWorld scratch;
@@ -508,7 +565,8 @@ void check_public_world()
     ASSERT_EQ(2, top_of_world);
     EXPECT_EQ(EXTENSION_ROOM_HEAD, world[2].number);
     EXPECT_STREQ("The quay cafe", world[0].name);
-    EXPECT_STREQ("A caf\xe9 overlooks the quay.  \r\n\rTwo chairs face the water.\n\r", world[0].description);
+    EXPECT_STREQ("A caf\xe9 overlooks the quay.  \r\n\rTwo chairs face the water.\n\r",
+        world[0].description);
     EXPECT_STREQ("Storeroom", world[1].name);
     ASSERT_EQ(0, top_of_script_table);
     EXPECT_STREQ("quay stub", script_table[0].name);
@@ -528,10 +586,13 @@ void check_public_world()
     ASSERT_EQ(1, number_of_shops);
 }
 
-TEST_F(WorldBootDeathTest, LoadsEveryPublicIndexInDefinitionOrder)
+TEST_F(WorldBootDeathTest, LoadsEveryPublicFixtureFamily)
 {
     rots_tests::expect_world_fixture(check_public_world);
 }
+
+// Checks how the loaders resolve add_references' records, and that the compiler reports the same
+// problems in the same order.
 void check_references()
 {
     ScratchWorld scratch;
@@ -552,7 +613,8 @@ void check_references()
         "SCRIPT ERROR: script #1100, line 8 (change exit to): direction 6 is not 0-5",
         "SCRIPT ERROR: script #1100, line 8 (change exit to): room vnum 1999 not found"
     };
-    auto diagnostic = std::find(compiled.messages.begin(), compiled.messages.end(), "Room 1999 does not exist in database");
+    auto diagnostic = std::find(compiled.messages.begin(), compiled.messages.end(),
+        "Room 1999 does not exist in database");
     ASSERT_NE(compiled.messages.end(), diagnostic);
     std::size_t cursor = 0;
     for (const auto* message : diagnostics) {
@@ -648,16 +710,19 @@ TEST_F(WorldBootDeathTest, ResolvesNamedFilesProgramsExitsSkinsResetsScriptsAndS
     rots_tests::expect_world_fixture(check_references);
 }
 
-// Keep the terminating S out of reach of the short row's extra fscanf.
+// Shows what the legacy readers do with short reset rows and with a blank line before the room
+// numbers.
 void check_record_boundaries()
 {
     ScratchWorld scratch;
     ASSERT_NO_FATAL_FAILURE(scratch.prepare());
-    put("world/zon/index", "11.zon\n$ignored\nmissing.zon\n");
-    put("world/zon/11.zon", "#11 Dock~\n~\n~\n0\nx 0 0 0\n1199\n10\n2\n"
-                            "M 0 1105 1101 1\nE 0 1106 0 0 0 0 1 1\n"
-                            "M 0 1105 1101 -\nE 0 1106 0 0 0 0 1 1\n"
-                            "* - old keeper\n* 999999999999999999999999 closed\n= 1 new section\nS\n");
+    write_bytes("world/zon/index", "11.zon\n$ignored\nmissing.zon\n");
+    // Each short row swallows the row after it, so the last row before S is complete.
+    write_bytes("world/zon/11.zon",
+        "#11 Dock~\n~\n~\n0\nx 0 0 0\n1199\n10\n2\n"
+        "M 0 1105 1101 1\nE 0 1106 0 0 0 0 1 1\n"
+        "M 0 1105 1101 -\nE 0 1106 0 0 0 0 1 1\n"
+        "* - old keeper\n* 999999999999999999999999 closed\n= 1 new section\nS\n");
     index_boot(DB_BOOT_ZON);
     ASSERT_EQ(0, top_of_zone_table);
     const auto& zone = zone_table[0];
@@ -669,7 +734,7 @@ void check_record_boundaries()
     EXPECT_EQ('*', zone.cmd[3].command);
     EXPECT_EQ(65535, zone.cmd[3].if_flag);
     EXPECT_EQ('=', zone.cmd[4].command);
-    put("world/wld/11.wld", "#1101\nDock~\n~\n\n11 8 2 3\nS\n#99999\n$~\n");
+    write_bytes("world/wld/11.wld", "#1101\nDock~\n~\n\n11 8 2 3\nS\n#99999\n$~\n");
     delete[] room_data::BASE_WORLD;
     room_data::BASE_WORLD = nullptr;
     index_boot(DB_BOOT_WLD);
@@ -684,14 +749,18 @@ TEST_F(WorldBootDeathTest, LegacyReadersConsumeTheNextResetAndIgnoreNumbersAfter
     rots_tests::expect_world_fixture(check_record_boundaries);
 }
 
+// Boots layouts the codec accepts: commented reset rows and a CR before the room numbers.
 void check_safe_layouts()
 {
     ScratchWorld scratch;
     ASSERT_NO_FATAL_FAILURE(scratch.prepare());
-    put("world/zon/index", "11.zon\n$ignored\nmissing.zon\n");
-    put("world/zon/11.zon", "#11 Dock~\n~\n~\n0\nx 0 0 0\n1199\n10\n2\n"
-                            "* - old keeper\n* 999999999999999999999999 closed\n= 1 new section\nM 0 1105 1101 1 note\nS\n");
-    put("world/wld/11.wld", "#1101\nDock~\n~\n\r11 8 2 3\nS\n#1102\nB~\n~\n11 0 0 0\nS\n#99999\n$~\n");
+    write_bytes("world/zon/index", "11.zon\n$ignored\nmissing.zon\n");
+    write_bytes("world/zon/11.zon",
+        "#11 Dock~\n~\n~\n0\nx 0 0 0\n1199\n10\n2\n"
+        "* - old keeper\n* 999999999999999999999999 closed\n= 1 new section\n"
+        "M 0 1105 1101 1 note\nS\n");
+    write_bytes("world/wld/11.wld",
+        "#1101\nDock~\n~\n\r11 8 2 3\nS\n#1102\nB~\n~\n11 0 0 0\nS\n#99999\n$~\n");
     ASSERT_NO_FATAL_FAILURE(load_definitions());
     EXPECT_EQ(8, world[0].room_flags);
     EXPECT_EQ(3, world[0].level);
@@ -704,14 +773,15 @@ TEST_F(WorldBootDeathTest, ReadsCommentedResetsAndCarriageReturnsLikeTheLegacyRe
     rots_tests::expect_world_fixture(check_safe_layouts);
 }
 
+// Boots the program family with index.new, then with index.min, which takes priority.
 void check_alternate_indexes()
 {
     ScratchWorld scratch;
     ASSERT_NO_FATAL_FAILURE(scratch.prepare());
-    put("world/mdl/index.min", "tiny.mdl\n$\n");
-    put("world/mdl/index.new", "new.mdl\n$\n");
-    put("world/mdl/tiny.mdl", "#2\n#99999\n");
-    put("world/mdl/new.mdl", "#3\n#99999\n");
+    write_bytes("world/mdl/index.min", "tiny.mdl\n$\n");
+    write_bytes("world/mdl/index.new", "new.mdl\n$\n");
+    write_bytes("world/mdl/tiny.mdl", "#2\n#99999\n");
+    write_bytes("world/mdl/new.mdl", "#3\n#99999\n");
     new_mud = 1;
     index_boot(DB_BOOT_MDL);
     EXPECT_EQ(3, mobile_program_zone[1]);
@@ -725,16 +795,19 @@ TEST_F(WorldBootDeathTest, PrefersMiniOverNewOverStandardIndex)
     rots_tests::expect_world_fixture(check_alternate_indexes);
 }
 
-TEST_F(WorldBootDeathTest, MissingAlternateIndexNamesTheFailedOperation)
+TEST_F(WorldBootDeathTest, MissingAlternateIndexReportsItsPathAndExitsWithFailure)
 {
+    const char* const message = "Error opening index file 'world/wld/index.new'";
     EXPECT_EXIT({
         std::error_code error;
-        filesystem::current_path(rots_tests::world_fixture(".."), error);
+        const auto fixture_root = rots_tests::world_fixture("..");
+        filesystem::current_path(fixture_root, error);
         if (error) {
             std::_Exit(2);
         }
+
         new_mud = 1;
-        index_boot(DB_BOOT_WLD); }, testing::ExitedWithCode(1), "Error opening index file 'world/wld/index.new'");
+        index_boot(DB_BOOT_WLD); }, testing::ExitedWithCode(1), message);
 }
 
 TEST_F(WorldBootDeathTest, OutOfZoneRoomReportsItsNumberDespiteSuccessExit)
@@ -760,7 +833,8 @@ void check_writers()
     ASSERT_NO_FATAL_FAILURE(scratch.prepare());
     ASSERT_NO_FATAL_FAILURE(add_references());
     load_definitions();
-    std::unique_ptr<FILE, decltype(&std::fclose)> output(std::fopen("records", "wb"), &std::fclose);
+    std::unique_ptr<FILE, decltype(&std::fclose)> output(
+        std::fopen("records", "wb"), &std::fclose);
     ASSERT_NE(nullptr, output);
     write_room(output.get(), &world[1], 1102);
     write_object(output.get(), &obj_proto[1], 1107);
@@ -795,33 +869,37 @@ void check_writers()
     write_script(output.get(), &editor);
     ASSERT_EQ(0, std::fclose(output.release()));
     EXPECT_STREQ("Quay+-", name);
-    EXPECT_EQ("#1102  \n\rStore~\n\r~\n\r0 0 0 0\n\rS\n\r"
-              "#1107\n\rskin~\n\ra skin~\n\rSkin~\n\r~\n\r5 8 1\n\r1 2 3 4 5\n\r6 55 -1\n\r2 3 4 1100 -7 1106 1\n\rA 4 -2\n\r"
-              "#1107\nvendor~\nthe vendor~\nLong~\nFull~\n10 4 -5 N\ncry~\necho~\n"
-              "6 7 8 9 10 11 12 13\n14 15 17\n8 7 1 2 3\n70 90 2 87 88 89\n"
-              "1 3 4 5 \n-6 7 8 9 10 11 12\n122 13 14 15 1100 16 17\nstore=1\n\rprice 1 2x3~\n"
-              "#11 Quayside~\n~\n~\n41 27 0\n? 0 0 0 \n1199 \n0 \n0\n= 2 rooms | more\n*  0 old keeper\nS\n"
-              "#1100 Quay+-~\n~\n39 7 1105 1 2 3 4 5\n load~\n50 8 1 6 1999 0 0 0\n broken~\n999 0 0 0 0 0 0\n",
-        bytes("records"));
+    EXPECT_EQ(
+        "#1102  \n\rStore~\n\r~\n\r0 0 0 0\n\rS\n\r"
+        "#1107\n\rskin~\n\ra skin~\n\rSkin~\n\r~\n\r5 8 1\n\r1 2 3 4 5\n\r6 55 -1\n\r"
+        "2 3 4 1100 -7 1106 1\n\rA 4 -2\n\r"
+        "#1107\nvendor~\nthe vendor~\nLong~\nFull~\n10 4 -5 N\ncry~\necho~\n"
+        "6 7 8 9 10 11 12 13\n14 15 17\n8 7 1 2 3\n70 90 2 87 88 89\n"
+        "1 3 4 5 \n-6 7 8 9 10 11 12\n122 13 14 15 1100 16 17\nstore=1\n\rprice 1 2x3~\n"
+        "#11 Quayside~\n~\n~\n41 27 0\n? 0 0 0 \n1199 \n0 \n0\n"
+        "= 2 rooms | more\n*  0 old keeper\nS\n"
+        "#1100 Quay+-~\n~\n39 7 1105 1 2 3 4 5\n load~\n50 8 1 6 1999 0 0 0\n broken~\n"
+        "999 0 0 0 0 0 0\n",
+        read_bytes("records"));
 
     struct shape_mudlle program { };
     editor.temp = &program;
     program.prog_num = 1101;
     char source[] = "#start~\n";
     program.txt = source;
-    std::strcpy(program.f_from, "program.mdl");
-    std::strcpy(program.f_old, "backup.mdl");
+    std::snprintf(program.f_from, sizeof(program.f_from), "%s", "program.mdl");
+    std::snprintf(program.f_old, sizeof(program.f_old), "%s", "backup.mdl");
     const std::string before = "#1101 old\nabc\n#1102 next\nxyz\n#99999\n";
-    put("program.mdl", before);
+    write_bytes("program.mdl", before);
     EXPECT_EQ(-1, save_mudlle(&editor));
-    EXPECT_EQ(before, bytes("program.mdl"));
+    EXPECT_EQ(before, read_bytes("program.mdl"));
     std::error_code error;
     EXPECT_FALSE(filesystem::exists("backup.mdl", error));
     ASSERT_FALSE(error);
     program.permission = 1;
     EXPECT_EQ(1101, save_mudlle(&editor));
-    EXPECT_EQ(before, bytes("backup.mdl"));
-    EXPECT_EQ("#1101\n+start-\n#1102 next\nxyz\n#99999\n", bytes("program.mdl"));
+    EXPECT_EQ(before, read_bytes("backup.mdl"));
+    EXPECT_EQ("#1101\n+start-\n#1102 next\nxyz\n#99999\n", read_bytes("program.mdl"));
 }
 
 TEST_F(WorldBootDeathTest, WritesExactEditorBytesAndBacksUpAnAuthorizedProgram)
@@ -829,7 +907,9 @@ TEST_F(WorldBootDeathTest, WritesExactEditorBytesAndBacksUpAnAuthorizedProgram)
     rots_tests::expect_world_fixture(check_writers);
 }
 
-// File order, including duplicate and misplaced numbers, determines the legacy binary search.
+// Checks that lookup finds what a binary search over entries 0 to last finds, for the number of
+// each of the first count entries. The table keeps file order, so duplicate or misplaced
+// numbers can be missing or resolve to another entry.
 template <class Lookup, class Number>
 void verify_lookups(int count, int last, Lookup lookup, Number number)
 {
@@ -843,19 +923,22 @@ void verify_lookups(int count, int last, Lookup lookup, Number number)
         while (lower < upper) {
             const int middle = (lower + upper) / 2;
             if (number(middle) == key) {
-                upper = lower = middle;
+                lower = middle;
+                upper = middle;
             } else if (number(middle) < key) {
                 lower = middle + 1;
             } else {
                 upper = middle - 1;
             }
         }
+
         const int candidate = (lower + upper) / 2;
         if (number(candidate) == key) {
             ASSERT_EQ(candidate, resolved);
         } else {
             ASSERT_EQ(-1, resolved);
         }
+
         if (resolved < 0) {
             ++missing;
         } else if (resolved != index) {
@@ -865,36 +948,40 @@ void verify_lookups(int count, int last, Lookup lookup, Number number)
     std::fprintf(stderr, "Lookup counts %d %d %d\n", count, missing, aliases);
 }
 
+// Boots a shop whose last closing hour is missing.
 void check_short_hours()
 {
     ScratchWorld scratch;
     ASSERT_NO_FATAL_FAILURE(scratch.prepare());
-    auto shop = bytes("world/shp/11.shp");
+    auto shop = read_bytes("world/shp/11.shp");
     const auto last = shop.find("13 18");
     ASSERT_NE(shop.npos, last);
     shop.erase(last + 2, 3);
-    put("world/shp/11.shp", shop);
+    write_bytes("world/shp/11.shp", shop);
     load_definitions();
     ASSERT_EQ(1, number_of_shops);
-    // Only the first shop is zero-allocated. A later realloc leaves the
-    // missing close time unspecified, so never rely on that field.
     assign_the_shopkeepers();
     EXPECT_NE(nullptr, mob_index[0].func);
 }
 
-TEST_F(WorldBootDeathTest, StillBindsTheKeeperWithAnAbsentFinalClosingHour)
+TEST_F(WorldBootDeathTest, BindsTheKeeperWhenTheFinalClosingHourIsAbsent)
 {
     rots_tests::expect_world_fixture(check_short_hours);
 }
 
+// Boots a mobile flagged as a special procedure with program 1101.
 void check_special()
 {
     ScratchWorld scratch;
     ASSERT_NO_FATAL_FAILURE(scratch.prepare());
-    auto mobile = bytes("world/mob/11.mob");
-    mobile.replace(mobile.find("2\n0 0 M"), 1, "1");
-    mobile.replace(mobile.find("150 70 0"), 8, "150 70 1101");
-    put("world/mob/11.mob", mobile);
+    auto mobile = read_bytes("world/mob/11.mob");
+    const auto flags = mobile.find("2\n0 0 M");
+    ASSERT_NE(std::string::npos, flags);
+    mobile.replace(flags, 1, "1");
+    const auto program = mobile.find("150 70 0");
+    ASSERT_NE(std::string::npos, program);
+    mobile.replace(program, 8, "150 70 1101");
+    write_bytes("world/mob/11.mob", mobile);
     load_definitions();
     ASSERT_EQ(0, top_of_mobt);
     EXPECT_EQ(1101, mob_proto[0].specials.store_prog_number);
@@ -906,11 +993,13 @@ TEST_F(WorldBootDeathTest, SpecialProceduresKeepTheirProgramNumber)
     rots_tests::expect_world_fixture(check_special);
 }
 
+// Loads an object whose last line is not a section or an end marker.
 void load_broken_object()
 {
     auto* file = std::tmpfile();
     ASSERT_NE(nullptr, file);
-    std::fputs("#1106\nkey~\na key~\nKey~\n~\n18 8 1\n1 2 3 4 5\n1 2 3\n1 2 3 4\nbroken\n", file);
+    std::fputs(
+        "#1106\nkey~\na key~\nKey~\n~\n18 8 1\n1 2 3 4 5\n1 2 3\n1 2 3 4\nbroken\n", file);
     std::rewind(file);
     obj_data objects[2] { };
     index_data indices[2] { };
@@ -922,16 +1011,19 @@ void load_broken_object()
 
 TEST_F(WorldBootDeathTest, InvalidObjectTailReportsItsRecordAndExitsWithFailure)
 {
-    EXPECT_EXIT(load_broken_object(), testing::ExitedWithCode(1), "Format error in obj file at or near obj #1106");
+    EXPECT_EXIT(load_broken_object(), testing::ExitedWithCode(1),
+        "Format error in obj file at or near obj #1106");
 }
 
+// Boots rooms at and just past a zone's top, each authored with the other zone's number.
 void check_boundaries()
 {
     ScratchWorld scratch;
     ASSERT_NO_FATAL_FAILURE(scratch.prepare());
-    put("world/zon/index", "11.zon\n12.zon\n$\n");
-    put("world/zon/12.zon", "#12 Edge~\n~\n~\n0\n? 0 0 0\n1299\n20\n1\nS\n");
-    put("world/wld/11.wld", "#1199\nA~\n~\n12 0 0 0\nS\n#1200\nB~\n~\n11 0 0 0\nS\n#99999\n$~\n");
+    write_bytes("world/zon/index", "11.zon\n12.zon\n$\n");
+    write_bytes("world/zon/12.zon", "#12 Edge~\n~\n~\n0\n? 0 0 0\n1299\n20\n1\nS\n");
+    write_bytes("world/wld/11.wld",
+        "#1199\nA~\n~\n12 0 0 0\nS\n#1200\nB~\n~\n11 0 0 0\nS\n#99999\n$~\n");
     load_definitions();
     ASSERT_EQ(1, top_of_zone_table);
     ASSERT_EQ(2, top_of_world);
@@ -939,11 +1031,19 @@ void check_boundaries()
     EXPECT_EQ(1, world[1].zone);
 }
 
+TEST_F(WorldBootDeathTest, AssignsZonesByInclusiveTopInsteadOfAuthoredZone)
+{
+    rots_tests::expect_world_fixture(check_boundaries);
+}
+
+// Boots a room with two north exits and an effect whose fields exceed 16 bits.
 void check_duplicate_exit()
 {
     ScratchWorld scratch;
     ASSERT_NO_FATAL_FAILURE(scratch.prepare());
-    put("world/wld/11.wld", "#1101\nDock~\n~\n0 0 0 0\nD0\nOld~\n~\n1 -1 1102 3\nD0\nFinal~\n~\n2 -1 1101 4\nF\n65537 65538 65539 11\nS\n#1102\nB~\n~\n0 0 0 0\nS\n#99999\n$~\n");
+    write_bytes("world/wld/11.wld",
+        "#1101\nDock~\n~\n0 0 0 0\nD0\nOld~\n~\n1 -1 1102 3\nD0\nFinal~\n~\n2 -1 1101 4\n"
+        "F\n65537 65538 65539 11\nS\n#1102\nB~\n~\n0 0 0 0\nS\n#99999\n$~\n");
     load_definitions();
     ASSERT_NE(nullptr, world[0].dir_option[0]);
     EXPECT_STREQ("Final", world[0].dir_option[0]->general_description);
@@ -956,11 +1056,6 @@ void check_duplicate_exit()
 TEST_F(WorldBootDeathTest, KeepsTheLastExitAndNarrowsAllThreeEffectFields)
 {
     rots_tests::expect_world_fixture(check_duplicate_exit);
-}
-
-TEST_F(WorldBootDeathTest, AssignsZonesByInclusiveTopInsteadOfAuthoredZone)
-{
-    rots_tests::expect_world_fixture(check_boundaries);
 }
 
 TEST_F(WorldBootDeathTest, ReturningToAPreviousZoneReportsBothNumbers)
@@ -981,11 +1076,14 @@ TEST_F(WorldBootDeathTest, ReturningToAPreviousZoneReportsBothNumbers)
         load_rooms(file); }, testing::ExitedWithCode(0), "Room nr 1199 is below zone top 11");
 }
 
+// Boots rooms numbered 1102, 1101, 1101, in that file order.
 void check_unordered()
 {
     ScratchWorld scratch;
     ASSERT_NO_FATAL_FAILURE(scratch.prepare());
-    put("world/wld/11.wld", "#1102\nA~\n~\n0 0 0 0\nS\n#1101\nB~\n~\n0 0 0 0\nS\n#1101\nC~\n~\n0 0 0 0\nS\n#99999\n$~\n");
+    write_bytes("world/wld/11.wld",
+        "#1102\nA~\n~\n0 0 0 0\nS\n#1101\nB~\n~\n0 0 0 0\nS\n"
+        "#1101\nC~\n~\n0 0 0 0\nS\n#99999\n$~\n");
     load_definitions();
     EXPECT_EQ(3, top_of_world);
     EXPECT_EQ(1102, world[0].number);
@@ -999,10 +1097,13 @@ TEST_F(WorldBootDeathTest, LookupRetainsSourceOrderEvenWhenARoomIsUnreachable)
     rots_tests::expect_world_fixture(check_unordered);
 }
 
+// Boots the operator's snapshot and checks every room, mobile and object lookup.
 void check_offline_world()
 {
+    const char* snapshot = std::getenv("ROTS_WORLD_SNAPSHOT");
+    ASSERT_NE(nullptr, snapshot);
     std::error_code error;
-    filesystem::current_path(std::getenv("ROTS_WORLD_SNAPSHOT"), error);
+    filesystem::current_path(snapshot, error);
     ASSERT_FALSE(error);
     // A failing death assertion echoes child stderr. Suppress private filenames even on early exit.
     struct SuppressDiagnostics {
@@ -1017,16 +1118,20 @@ void check_offline_world()
     ASSERT_GE(top_of_zone_table, 0);
     ASSERT_GT(num_of_programs, 0);
     ASSERT_GT(number_of_shops, 0);
-    verify_lookups(top_of_world, top_of_world, real_room, [](int index) -> int { return world[index].number; });
-    verify_lookups(top_of_mobt + 1, top_of_mobt, real_mobile, [](int index) -> int { return mob_index[index].virt; });
-    verify_lookups(top_of_objt + 1, top_of_objt, real_object, [](int index) -> int { return obj_index[index].virt; });
+    verify_lookups(top_of_world, top_of_world, real_room,
+        [](int index) -> int { return world[index].number; });
+    verify_lookups(top_of_mobt + 1, top_of_mobt, real_mobile,
+        [](int index) -> int { return mob_index[index].virt; });
+    verify_lookups(top_of_objt + 1, top_of_objt, real_object,
+        [](int index) -> int { return obj_index[index].virt; });
 }
 
-TEST_F(WorldBootDeathTest, OfflineSnapshot)
+TEST_F(WorldBootDeathTest, LoadsTheOperatorSnapshotLikeTheCompiledCatalog)
 {
     if (!std::getenv("ROTS_WORLD_SNAPSHOT")) {
         GTEST_SKIP() << "Requires a verified read-only lib root";
     }
+
     rots_tests::expect_world_fixture(check_offline_world);
 }
 

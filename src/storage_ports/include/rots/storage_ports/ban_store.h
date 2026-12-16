@@ -1,20 +1,24 @@
-#pragma once
+#ifndef ROTS_STORAGE_PORTS_BAN_STORE_H
+#define ROTS_STORAGE_PORTS_BAN_STORE_H
 
 #include "rots/persistence_dto/operational_records.h"
 #include "rots/storage_ports/transaction_coordinator.h"
 
 namespace rots::storage_ports {
 
-// Own the persisted site restrictions.
+// Reads and replaces the saved list of site bans.
 class BanStore {
 public:
-    // One complete versioned collection.
+    // Every recorded site ban.
     using Records = persistence_dto::OperationalRecords<persistence_dto::BanRecord>;
     virtual ~BanStore() = default;
-    // Read the site restrictions.
+    // Returns the whole list, in saved order.
     [[nodiscard]] virtual StoreResult<Records> load_bans() const = 0;
-    // Stage the replacement collection in source order.
-    [[nodiscard]] virtual StoreStatus save_bans(TransactionGuard& batch, const Records& records) = 0;
+    // Stages records as the whole list, keeping their order.
+    [[nodiscard]] virtual StoreStatus save_bans(
+        TransactionGuard& batch, const Records& records) = 0;
 };
 
 } // namespace rots::storage_ports
+
+#endif

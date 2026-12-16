@@ -8,9 +8,9 @@ TEST(BootOptionRules, DefaultsWhenTextIsEmpty)
     const auto decoded = parse("");
     const auto& values = decoded.values;
     const auto& warnings = decoded.warnings;
-    EXPECT_EQ(values[OptionId::BankSlots], 10);
-    EXPECT_EQ(values[OptionId::BankCoinLimitGold], 1000);
-    EXPECT_EQ(values[OptionId::DailyRebootHourUtc], 10);
+    EXPECT_EQ(values[OptionId::BANK_SLOTS], 10);
+    EXPECT_EQ(values[OptionId::BANK_COIN_LIMIT_GOLD], 1000);
+    EXPECT_EQ(values[OptionId::DAILY_REBOOT_HOUR_UTC], 10);
     EXPECT_TRUE(warnings.empty());
 }
 
@@ -19,8 +19,8 @@ TEST(BootOptionRules, MissingKeyKeepsItsDefault)
     const auto decoded = parse("{\"bank_slots\": 20}");
     const auto& values = decoded.values;
     const auto& warnings = decoded.warnings;
-    EXPECT_EQ(values[OptionId::BankSlots], 20);
-    EXPECT_EQ(values[OptionId::BankCoinLimitGold], 1000);
+    EXPECT_EQ(values[OptionId::BANK_SLOTS], 20);
+    EXPECT_EQ(values[OptionId::BANK_COIN_LIMIT_GOLD], 1000);
     EXPECT_TRUE(warnings.empty());
 }
 
@@ -30,9 +30,9 @@ TEST(BootOptionRules, OutOfRangeValueUsesDefaultAndWarns)
         "{\"bank_slots\": 0, \"daily_reboot_hour_utc\": 24, \"bank_coin_limit_gold\": 500}");
     const auto& values = decoded.values;
     const auto& warnings = decoded.warnings;
-    EXPECT_EQ(values[OptionId::BankSlots], 10);
-    EXPECT_EQ(values[OptionId::DailyRebootHourUtc], 10);
-    EXPECT_EQ(values[OptionId::BankCoinLimitGold], 500);
+    EXPECT_EQ(values[OptionId::BANK_SLOTS], 10);
+    EXPECT_EQ(values[OptionId::DAILY_REBOOT_HOUR_UTC], 10);
+    EXPECT_EQ(values[OptionId::BANK_COIN_LIMIT_GOLD], 500);
     ASSERT_EQ(warnings.size(), 2u);
     EXPECT_EQ(warnings[0], "BOOT OPTIONS: bank_slots: 0 out of range 1-100 - default 10 used");
 }
@@ -42,7 +42,7 @@ TEST(BootOptionRules, UnknownKeyWarnsAndIsSkipped)
     const auto decoded = parse("{\"bogus\": 3, \"bank_slots\": 12}");
     const auto& values = decoded.values;
     const auto& warnings = decoded.warnings;
-    EXPECT_EQ(values[OptionId::BankSlots], 12);
+    EXPECT_EQ(values[OptionId::BANK_SLOTS], 12);
     ASSERT_EQ(warnings.size(), 1u);
     EXPECT_EQ(warnings[0], "BOOT OPTIONS: bogus: unknown setting - ignored");
 }
@@ -54,37 +54,38 @@ TEST(BootOptionRules, BrokenFileUsesAllDefaultsAndWarnsOnce)
         const auto decoded = parse(text);
         const auto& values = decoded.values;
         const auto& warnings = decoded.warnings;
-        EXPECT_EQ(values[OptionId::BankSlots], 10) << text;
-        EXPECT_EQ(values[OptionId::BankCoinLimitGold], 1000) << text;
+        EXPECT_EQ(values[OptionId::BANK_SLOTS], 10) << text;
+        EXPECT_EQ(values[OptionId::BANK_COIN_LIMIT_GOLD], 1000) << text;
         ASSERT_EQ(warnings.size(), 1u) << text;
-        EXPECT_EQ(warnings[0].compare(0, 37, "BOOT OPTIONS: file unreadable - defau"), 0) << warnings[0];
+        EXPECT_EQ(warnings[0], "BOOT OPTIONS: file unreadable - defaults used") << text;
     }
 }
 
 TEST(BootOptionRules, SerializeRoundTrips)
 {
     Values values = defaults();
-    values[OptionId::BankSlots] = 25;
-    const auto decoded = parse(serialize(values));
+    values[OptionId::BANK_SLOTS] = 25;
+    const std::string text = serialize(values);
+    const auto decoded = parse(text);
     const auto& back = decoded.values;
     const auto& warnings = decoded.warnings;
     EXPECT_TRUE(warnings.empty());
-    EXPECT_EQ(back[OptionId::BankSlots], 25);
+    EXPECT_EQ(back[OptionId::BANK_SLOTS], 25);
 }
 
-TEST(BootOptionRules, IndexByName)
+TEST(BootOptionRules, FindsOptionsOnlyByTheirExactLowerCaseKey)
 {
-    EXPECT_EQ(find_option("bank_slots"), OptionId::BankSlots);
+    EXPECT_EQ(find_option("bank_slots"), OptionId::BANK_SLOTS);
     EXPECT_EQ(find_option("BANK_SLOTS"), std::nullopt);
     EXPECT_EQ(find_option(""), std::nullopt);
 }
 
-/* The reboot hour used to be written into limits.cpp as 10. */
 TEST(DailyReboot, NoticesAndTheRebootFollowTheSetHourInUtc)
 {
     const auto utc_time = [](int hour, int minute) -> std::int64_t {
         constexpr std::int64_t midnight = 1790812800; // 2026-10-01 00:00:00 UTC
-        return midnight + hour * 3600 + minute * 60 + 7;
+        constexpr std::int64_t seconds_into_minute = 7; // Must not affect the result.
+        return midnight + hour * 3600 + minute * 60 + seconds_into_minute;
     };
     EXPECT_EQ(daily_reboot_minutes_left(utc_time(9, 30), 10), 30);
     EXPECT_EQ(daily_reboot_minutes_left(utc_time(9, 55), 10), 5);
@@ -97,16 +98,15 @@ TEST(DailyReboot, NoticesAndTheRebootFollowTheSetHourInUtc)
     EXPECT_EQ(daily_reboot_minutes_left(utc_time(8, 30), 10), -1);
     EXPECT_EQ(daily_reboot_minutes_left(utc_time(22, 0), 10), -1) << "not twice a day";
 
-    EXPECT_EQ(daily_reboot_minutes_left(utc_time(23, 30), 0), 30) << "an hour of 0 warns the evening before";
+    EXPECT_EQ(daily_reboot_minutes_left(utc_time(23, 30), 0), 30)
+        << "an hour of 0 warns the evening before";
     EXPECT_EQ(daily_reboot_minutes_left(utc_time(0, 0), 0), 0);
     EXPECT_EQ(daily_reboot_minutes_left(utc_time(14, 59), 15), 1);
     EXPECT_EQ(daily_reboot_minutes_left(utc_time(15, 1), 15), 0);
 }
 
-// New-behaviour pin: values outside 32-bit int range that fit in int64_t — including values whose
-// low 32 bits fall inside a valid option range (catching any narrowing regression in in_range()) —
-// produce the same recoverable per-key out-of-range warning and preserve sibling keys on both
-// 32-bit and 64-bit builds.
+// The values sit at and past the 32-bit limits; two of them have low 32 bits that would be a valid
+// slot count if the value were narrowed before the range check.
 TEST(BootOptionRules, Int32OverflowValuesUseDefaultWarnAndPreserveOtherKeys)
 {
     const char* bank_slots_values[] = {
@@ -126,8 +126,8 @@ TEST(BootOptionRules, Int32OverflowValuesUseDefaultWarnAndPreserveOtherKeys)
         const auto decoded = parse(input);
         const auto& parsed = decoded.values;
         const auto& warnings = decoded.warnings;
-        EXPECT_EQ(parsed[OptionId::BankSlots], 10) << input;
-        EXPECT_EQ(parsed[OptionId::DailyRebootHourUtc], 7) << input;
+        EXPECT_EQ(parsed[OptionId::BANK_SLOTS], 10) << input;
+        EXPECT_EQ(parsed[OptionId::DAILY_REBOOT_HOUR_UTC], 7) << input;
         ASSERT_EQ(warnings.size(), 1u) << input;
         EXPECT_EQ(warnings[0],
             std::string("BOOT OPTIONS: bank_slots: ") + value_text
@@ -147,8 +147,8 @@ TEST(BootOptionRules, Int32OverflowValuesUseDefaultWarnAndPreserveOtherKeys)
         const auto decoded = parse(input);
         const auto& parsed = decoded.values;
         const auto& warnings = decoded.warnings;
-        EXPECT_EQ(parsed[OptionId::DailyRebootHourUtc], 10) << input;
-        EXPECT_EQ(parsed[OptionId::BankSlots], 25) << input;
+        EXPECT_EQ(parsed[OptionId::DAILY_REBOOT_HOUR_UTC], 10) << input;
+        EXPECT_EQ(parsed[OptionId::BANK_SLOTS], 25) << input;
         ASSERT_EQ(warnings.size(), 1u) << input;
         EXPECT_EQ(warnings[0],
             std::string("BOOT OPTIONS: daily_reboot_hour_utc: ") + value_text
@@ -157,7 +157,7 @@ TEST(BootOptionRules, Int32OverflowValuesUseDefaultWarnAndPreserveOtherKeys)
     }
 }
 
-TEST(BootOptionRules, UnknownKeyWithInt64ValuesAndOverflow)
+TEST(BootOptionRules, SkipsUnknownKeysWithInt64ValuesButRejectsInt64Overflow)
 {
     const char* skippable_values[] = {
         "2147483648",
@@ -171,7 +171,7 @@ TEST(BootOptionRules, UnknownKeyWithInt64ValuesAndOverflow)
         const auto decoded = parse(input);
         const auto& parsed = decoded.values;
         const auto& warnings = decoded.warnings;
-        EXPECT_EQ(parsed[OptionId::DailyRebootHourUtc], 7) << input;
+        EXPECT_EQ(parsed[OptionId::DAILY_REBOOT_HOUR_UTC], 7) << input;
         ASSERT_EQ(warnings.size(), 1u) << input;
         EXPECT_EQ(warnings[0], "BOOT OPTIONS: bogus: unknown setting - ignored") << input;
     }
@@ -184,14 +184,12 @@ TEST(BootOptionRules, UnknownKeyWithInt64ValuesAndOverflow)
         const auto decoded = parse(input);
         const auto& parsed = decoded.values;
         const auto& warnings = decoded.warnings;
-        EXPECT_EQ(parsed[OptionId::DailyRebootHourUtc], 10) << input;
+        EXPECT_EQ(parsed[OptionId::DAILY_REBOOT_HOUR_UTC], 10) << input;
         ASSERT_EQ(warnings.size(), 1u) << input;
         EXPECT_EQ(warnings[0], "BOOT OPTIONS: file unreadable - defaults used") << input;
     }
 }
 
-// Fatal errors later in the document (int64 overflow or non-integer tokens like floats) roll back
-// earlier recoverable out-of-range warnings.
 TEST(BootOptionRules, FatalErrorRollsBackEarlierWarningsAndReportsMalformedText)
 {
     const char* fatal_after_recoverable[] = {
@@ -202,19 +200,19 @@ TEST(BootOptionRules, FatalErrorRollsBackEarlierWarningsAndReportsMalformedText)
         const auto decoded = parse(input);
         const auto& parsed = decoded.values;
         const auto& warnings = decoded.warnings;
-        EXPECT_EQ(parsed[OptionId::BankSlots], 10) << input;
-        EXPECT_EQ(parsed[OptionId::DailyRebootHourUtc], 10) << input;
+        EXPECT_EQ(parsed[OptionId::BANK_SLOTS], 10) << input;
+        EXPECT_EQ(parsed[OptionId::DAILY_REBOOT_HOUR_UTC], 10) << input;
         ASSERT_EQ(warnings.size(), 1u) << input;
         EXPECT_EQ(warnings[0], "BOOT OPTIONS: file unreadable - defaults used") << input;
 
         EXPECT_TRUE(decoded.malformed);
     }
 
-    const Values recoverable = parse(
-        "{\"bank_slots\": 2147483648, \"daily_reboot_hour_utc\": 7}")
-                                   .values;
-    EXPECT_EQ(recoverable[OptionId::BankSlots], 10);
-    EXPECT_EQ(recoverable[OptionId::DailyRebootHourUtc], 7);
+    const auto recoverable_document = parse(
+        "{\"bank_slots\": 2147483648, \"daily_reboot_hour_utc\": 7}");
+    const auto& recoverable = recoverable_document.values;
+    EXPECT_EQ(recoverable[OptionId::BANK_SLOTS], 10);
+    EXPECT_EQ(recoverable[OptionId::DAILY_REBOOT_HOUR_UTC], 7);
 }
 
 TEST(BootOptionRules, KeepsLastAcceptedDuplicateAndSerializesCanonicalBytes)

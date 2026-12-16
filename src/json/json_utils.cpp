@@ -42,25 +42,25 @@ namespace {
             *error_message = message;
     }
 
-    // Both legacy readers consume the scanned token even on overflow. Convert
-    // its exact range without allocating a NUL-terminated copy.
-    bool convert_long(std::string_view token, long* value, std::string* error_message)
+    // Converts token, the number a reader has already consumed, without copying it. Returns false
+    // and sets the error, leaving out_value alone, when token is not a number that fits in long.
+    bool convert_long(std::string_view token, long* out_value, std::string* out_error_message)
     {
         const char* const first = token.data();
         const char* const last = first + token.size();
         long parsed = 0;
         const std::from_chars_result result = std::from_chars(first, last, parsed, 10);
         if (result.ec == std::errc::result_out_of_range) {
-            set_error(error_message, "Integer value is out of range.");
+            set_error(out_error_message, "Integer value is out of range.");
             return false;
         }
 
         if (result.ec != std::errc() || result.ptr != last) {
-            set_error(error_message, "Invalid integer value.");
+            set_error(out_error_message, "Invalid integer value.");
             return false;
         }
 
-        *value = parsed;
+        *out_value = parsed;
         return true;
     }
 
@@ -431,7 +431,8 @@ bool JsonReader::parse_long(long* value, std::string* error_message)
     while (m_position < m_input.size() && std::isdigit(static_cast<unsigned char>(m_input[m_position])))
         ++m_position;
 
-    return convert_long(m_input.substr(start, m_position - start), value, error_message);
+    const auto token = m_input.substr(start, m_position - start);
+    return convert_long(token, value, error_message);
 }
 
 bool JsonReader::parse_int64(std::int64_t* out_value, std::string* out_error_message)
@@ -834,7 +835,8 @@ bool JsonReaderV2::parse_long(long* value, std::string* error_message)
     while (m_position < m_input.size() && is_json_digit(m_input[m_position]))
         ++m_position;
 
-    return convert_long(m_input.substr(start, m_position - start), value, error_message);
+    const auto token = m_input.substr(start, m_position - start);
+    return convert_long(token, value, error_message);
 }
 
 bool JsonReaderV2::parse_int64(std::int64_t* out_value, std::string* out_error_message)

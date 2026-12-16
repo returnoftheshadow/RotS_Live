@@ -1,4 +1,6 @@
-# Keep records scalar even when a component has several files and dependencies.
+# Append one component's record to ROTS_COMPONENT_DECLARATIONS, which becomes components.txt.
+# tier is A for a standalone library and B for a legacy object group. Lists are joined with
+# commas because the property separates records with semicolons.
 function(rots_record name layer tier files dependencies headers exports)
     string(REPLACE ";" "," exports "${exports}")
     string(REPLACE ";" "," headers "${headers}")
@@ -8,6 +10,9 @@ function(rots_record name layer tier files dependencies headers exports)
         "${name}|${layer}|${tier}|${files}|${dependencies}|${headers}|${exports}")
 endfunction()
 
+# Record the standalone library rots_<name> in the server build. With tests enabled, also
+# compile each of its public headers alone. Fails without a valid layer or, with tests enabled,
+# a test suite.
 function(rots_register_leaf name)
     set(target rots_${name})
     set(files "")
@@ -27,7 +32,8 @@ function(rots_register_leaf name)
     if(BUILD_TESTING)
         # Check each public header by itself, including template-only modules.
         get_target_property(include_root ${target} INTERFACE_INCLUDE_DIRECTORIES)
-        file(GLOB_RECURSE headers CONFIGURE_DEPENDS RELATIVE "${include_root}" "${include_root}/rots/*.h")
+        file(GLOB_RECURSE headers CONFIGURE_DEPENDS
+            RELATIVE "${include_root}" "${include_root}/rots/*.h")
         set(probes "")
         foreach(header IN LISTS headers)
             string(REPLACE "/" "-" filename "${header}")
@@ -56,14 +62,17 @@ function(rots_register_leaf name)
     set_property(GLOBAL APPEND PROPERTY ROTS_LEAF_TARGETS ${target})
 endfunction()
 
+# Declare the legacy object group rots_obj_<NAME>. HEADERS lists owned files that produce no
+# object of their own. TESTING_VARIANT_SOURCES are compiled again with TESTING for the unit
+# tests. TEST_SOURCES join the server's test binary.
 function(rots_component)
     cmake_parse_arguments(ARG "" "NAME;LAYER"
         "SOURCES;HEADERS;TESTING_VARIANT_SOURCES;TEST_SOURCES;DEPENDS" ${ARGN})
     if(ARG_UNPARSED_ARGUMENTS OR NOT ARG_NAME OR NOT ARG_LAYER OR NOT ARG_SOURCES)
         message(FATAL_ERROR "Invalid legacy component: ${ARGN}")
     endif()
-    # Tier B cycles are measured at the object level. Only standalone libraries
-    # supply usage requirements. In particular, never add src/ (shadows <limits.h>).
+    # component_graph.py checks dependencies between legacy groups, so only standalone libraries
+    # are linked here. Never add src/ as an include path: its limits.h shadows <limits.h>.
     set(libraries rots_legacy_options)
     foreach(dependency IN LISTS ARG_DEPENDS)
         if(TARGET RotS::${dependency})

@@ -8,7 +8,7 @@ endif()
 include(../cmake/RotsLeaf.cmake)
 rots_leaf(color_palette
     LAYER 0
-    SOURCES color_palette.cpp
     PRIVATE_DEPENDS text_formatting
+    SOURCES color_palette.cpp
     TESTS tests/color_palette_tests.cpp
 )

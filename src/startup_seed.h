@@ -1,4 +1,5 @@
-#pragma once
+#ifndef STARTUP_SEED_H
+#define STARTUP_SEED_H
 
 #include <optional>
 
@@ -10,3 +11,5 @@ using RandomSeedSource = unsigned int();
 // can be repeated by passing it to --random-seed.
 void seed_and_log_random_numbers(
     std::optional<unsigned int> requested_seed, RandomSeedSource& draw_fresh_seed);
+
+#endif

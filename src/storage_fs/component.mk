@@ -1,2 +1,7 @@
 ROTS_CPPFLAGS += -Istorage_fs/include
-SOURCES += storage_fs/world_files.cpp storage_fs/player_migration.cpp storage_fs/player_files.cpp storage_fs/atomic_file_store.cpp storage_fs/storage_paths.cpp
+SOURCES += \
+    storage_fs/world_files.cpp \
+    storage_fs/player_files.cpp \
+    storage_fs/player_migration.cpp \
+    storage_fs/atomic_file_store.cpp \
+    storage_fs/storage_paths.cpp

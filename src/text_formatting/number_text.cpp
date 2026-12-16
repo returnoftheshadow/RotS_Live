@@ -39,44 +39,53 @@ void append_ordinal(std::string& out_text, int number)
 }
 
 namespace {
-// Write nonzero groups from the most significant thousands down.
-void append_groups(std::string& text, unsigned int magnitude, unsigned int group)
+// Appends magnitude in words to out_text. group is the power of a thousand magnitude counts: 0 for
+// units, 1 for thousands. Groups of zero are left out.
+void append_groups(std::string& out_text, unsigned int magnitude, unsigned int group)
 {
     constexpr std::string_view small[] = {
         "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
-        "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"
+        "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen",
+        "eighteen", "nineteen"
     };
-    constexpr std::string_view tens[] = { "", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety" };
+    constexpr std::string_view tens[] = {
+        "", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"
+    };
     constexpr std::string_view scale[] = { "", " thousand", " million", " billion" };
-    static_assert(std::numeric_limits<unsigned int>::digits <= 32);
+    static_assert(std::numeric_limits<unsigned int>::digits <= 32,
+        "scale must name every group of unsigned int");
 
     unsigned int remainder = magnitude % 1000;
     if (magnitude >= 1000) {
-        append_groups(text, magnitude / 1000, group + 1);
+        append_groups(out_text, magnitude / 1000, group + 1);
         if (!remainder) {
             return;
         }
-        text += ' ';
+
+        out_text += ' ';
     }
+
     if (remainder >= 100) {
-        text += small[remainder / 100];
-        text += " hundred";
+        out_text += small[remainder / 100];
+        out_text += " hundred";
         remainder %= 100;
         if (remainder) {
-            text += ' ';
+            out_text += ' ';
         }
     }
+
     if (remainder >= 20) {
-        text += tens[remainder / 10];
+        out_text += tens[remainder / 10];
         remainder %= 10;
         if (remainder) {
-            text += '-';
+            out_text += '-';
         }
     }
+
     if (remainder || !magnitude) {
-        text += small[remainder];
+        out_text += small[remainder];
     }
-    text += scale[group];
+    out_text += scale[group];
 }
 }
 
