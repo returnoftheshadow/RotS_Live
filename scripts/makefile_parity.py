@@ -9,12 +9,16 @@ from pathlib import Path
 
 
 def inventory(text: str) -> dict[str, Counter[str]]:
-    """Read expanded variables, retaining duplicate entries."""
+    """Return how often each entry occurs in the server's source and flag variables in text.
+
+    Raise ValueError when one of the variables is missing.
+    """
     result = {}
     for name in ("SOURCES", "ROTS_CPPFLAGS", "ROTS_CXXFLAGS"):
         match = re.search(rf"^{name}[ \t]*:=[ \t]*(.*)$", text, re.MULTILINE)
         if not match:
             raise ValueError(f"Missing expanded {name}")
+
         values = shlex.split(match[1])
         result[name] = Counter(values)
     return result
@@ -26,17 +30,21 @@ def main() -> None:
     parser.add_argument("build", type=Path)
     arguments = parser.parse_args()
     manifest = arguments.build / "make-manifest.txt"
-    expected = inventory(manifest.read_text(encoding="utf-8"))
+    manifest_text = manifest.read_text(encoding="utf-8")
+    expected = inventory(manifest_text)
     source = Path(__file__).resolve().parents[1] / "src"
     database = subprocess.check_output(["make", "-C", source, "-pn", "all"], text=True)
     actual = inventory(database)
     differences = []
     for name, values in expected.items():
         if values != actual[name]:
-            differences.append(f"{name}: missing {values - actual[name]}, extra {actual[name] - values}")
+            missing = values - actual[name]
+            extra = actual[name] - values
+            differences.append(f"{name}: missing {missing}, extra {extra}")
 
     if differences:
         raise SystemExit("\n".join(differences))
+
     print(f"Make matches CMake for {len(expected['SOURCES'])} server sources and compile flags")
 
 

@@ -2,8 +2,8 @@
 
 The server still has five transitional object libraries. Each owns complete translation
 units, any source fragments included as text, legacy headers and server-only tests.
-Eighteen portable libraries build independently. Within Layer 0 only boot options
-depend on JSON and only the color palette depends on text formatting.
+The portable libraries listed in `standalone.txt` build independently. Within Layer 0
+only boot options depend on JSON and only the color palette depends on text formatting.
 
 ## Phase 0 — build and deployment checks
 
@@ -93,7 +93,7 @@ dependencies. The server and native CI jobs read the same list. Add the componen
 for dependencies required by public headers and `PRIVATE_DEPENDS` for implementation
 details. Header-only components can only export public requirements.
 
-CMake checks the direction of each dependency during native configuration.
+CMake checks the direction of each dependency whenever it configures a build.
 The server graph checks headers inherited through public requirements and still
 requires direct declarations for symbol references. Registering a library gives
 it an independent test target. Put tests that need the live server's types or
@@ -115,9 +115,10 @@ session writer.cpp -> storage include disk.h => output writer.cpp -> storage inc
 
 Each mapping consumes a distinct deletion and addition. Git must detect source
 and header renames. Parameter changes must keep the qualified C++ function name
-as reported by `c++filt`. A split may move callers or providers to a new legacy
-group with a single parent. Remove retired baseline files. Previously internal
-edges exposed by a split need a declared dependency or further extraction.
+as reported by `c++filt`. When a legacy group is split, each new group must take
+its callers and providers from one existing group. Remove retired baseline files.
+Previously internal edges exposed by a split need a declared dependency or
+further extraction.
 
 Review each pair for semantic equivalence, especially overloads. Check the
 migration with `python3 scripts/component_graph.py --base <base-sha>`. If the
@@ -132,10 +133,10 @@ checks actual dependencies against the complete current inventory.
 | Build | Concrete implementations are static libraries. The value types, logger contracts and intrusive lists use interface targets to avoid empty archives. Each leaf declares its tests once for native and server builds. |
 | JSON and options | Readers borrow bounded input and reject temporary strings. Signed 64-bit parsing handles options and skipped values. Existing `parse_long` consumers retain platform width and cursor behavior. Integer conversion avoids a temporary string. Decoded strings, callbacks, warning lists and growing output can still allocate. The host owns disk replacement, running and pending snapshots, diagnostics and the staff command. As a safety exception, a read failure or unknown file status now blocks replacement. A missing file and clean EOF on an empty file still permit edits. |
 | Outcomes, diagnostics and IDs | The options host uses a typed write result and a synchronous diagnostic sink. Immortal notices stay in the game. Fixture room numbers are typed through parsing and unwrapped when stored. Allocation of connection and persistent IDs, changes to saved fields and migration of entity layouts belong to the transport and repository work. |
-| Text, flags and lists | Existing decimal and ordinal wording, quote handling, fill words and flag punctuation are preserved. The new English cardinal formatter is opt-in because existing callers expect digits. The deployed 32-bit ordinal overflow behavior is explicit. The game owns its cached time strings. The pointer-bearing object flags and existing singly linked entity layout stay in the host. Separate hooks support doubly linked membership without changing saved layouts. |
-| Clocks and dice | The entry points supply the clock and seed source. The heartbeat samples steady time every pass and wall time every fourth pass. Both server variants use real time by default. The legacy random adapter preserves the process stream, draw counts, double scaling and linker interception. The seeded generator owns its own state. As a safety exception, wide interval arithmetic avoids signed overflow and a possible zero divisor. The production adapter still consumes a single draw and retains the range limits of `rand()`. |
+| Text, flags and lists | Existing decimal and ordinal wording, quote handling, fill words and flag punctuation are preserved. The English cardinal formatter is opt-in because existing callers expect digits. The deployed 32-bit ordinal overflow behavior is explicit. The game owns its cached time strings. The pointer-bearing object flags and existing singly linked entity layout stay in the host. Separate hooks support doubly linked membership without changing saved layouts. |
+| Clocks and dice | The entry points supply the clock and seed source. The heartbeat samples steady time every pass and wall time every fourth pass. Both server variants use real time by default. The legacy random adapter preserves the process stream, draw counts, double scaling and linker interception. The seeded generator owns its own state. Wide interval arithmetic avoids signed overflow and a possible zero divisor. The production adapter still consumes a single draw and retains the range limits of `rand()`. |
 | Color | Rendering uses caller-provided storage. Protocol capability negotiation, player choices and the legacy return-buffer lifetime stay with the host. |
-| Network | The original portable library lacked listener setup and accept. The host writes its marker only for a bind failure. The separate startup fix closes a socket that fails `listen`, reports the original error and exits with status 1. A linker-injected failure covers both the adapter and the host exit. POSIX retains address reuse. Winsock requests exclusive binding to prevent a second listener on the same port. |
+| Network | The host writes its marker only for a bind failure. Listener setup closes a socket that fails `listen`, and the host reports the original error and exits with status 1. A linker-injected failure covers both the adapter and the host exit. POSIX retains address reuse. Winsock requests exclusive binding to prevent a second listener on the same port. |
 
 The host's shared `game_boot_options` adapter is transitional. When the server
 and harness acquire a session owner, move the mutable snapshots there and pass
@@ -143,9 +144,9 @@ the adapter to the bank, staff command and reboot scheduler. The portable rules
 remain stateless. The heartbeat accepts a clock early so its wall and steady
 read cadence can be tested. Both entry points still supply real time.
 
-## Persistence preparation
+## Persistence regression tests
 
-Before extracting codecs, run the aggregate suite with
+Before changing a persistence format, run the aggregate suite with
 `--gtest_filter=ObjectsJson.*:CharacterJson.*:ExploitsJson.*:PlayerFinalize.*:LoadZones.*:DbLoader.ShopFixture*:DbLoader.FreadString*`.
 In particular, a failed save result can mean that publication already succeeded and
 cleanup failed. The legacy world string reader can exit with status zero on malformed
@@ -253,10 +254,8 @@ journal or automatic replay.
 | `CleanupFailed` | No file change remains published. Inspect retained scratch files and newly created parents before retrying. |
 | Other first-commit failure | No file change remains published. Correct the cause before starting a new batch. |
 
-Before switching player callers, 3B must migrate existing names such as
-`con.smith@example.com` and `Aux` to reversible, collision-safe portable keys.
-The portable checks apply on every platform. Before production adoption,
-decide and test the required durability and restart guarantees.
+The portable checks apply on every platform. Decide and test the required
+durability and restart guarantees before using the store in production.
 
 The records define the shared fields for this stage. Format-specific fields,
 codecs and concrete aggregate adapters must land together with parity tests
@@ -301,8 +300,8 @@ updated together. Keep its public headers under `include/rots/<component>/`.
 The server still owns all live writes. `persistence_codec` reads account,
 character, equipment, vault and exploit JSON. `LegacyMigrationAdapter` reads
 version 1 player **text** and the little-endian 32-bit inventory and exploit
-formats. It never serializes a server struct. The server's text loader and
-current serializers are the comparison oracles.
+formats. It never serializes a server struct. The parity tests compare results
+with the server's text loader and current serializers.
 
 #### Snapshot and rollback
 
@@ -319,7 +318,7 @@ The importer holds the export and staged outputs in memory.
   validated relative subdirectories allowed for inventory. Legacy inputs use
   `players`, `plrobjs` and `exploits`. A single versioned player filename takes
   precedence over a stale flat file. The filename's indexed player ID must
-  agree with the record. The original holds the stale copy.
+  agree with the record. The original snapshot keeps the stale copy.
   Conflicting versions, unmatched files and ambiguous owners stop the import.
   Pass a `MigrationIssue` pointer to `migrate_players` to get the rejection reason
   and one-based position in the original export. A missing character points
@@ -406,7 +405,8 @@ and the portable writer rejects a nonzero slot 126 instead of moving it.
 Run the independent `persistence_codec` and `storage_fs` suites plus the aggregate
 `PlayerPersistenceParity.*` tests. To compare a private offline snapshot, set
 `ROTS_PLAYER_SNAPSHOT` to its absolute lib directory and select
-`PlayerPersistenceParity.OfflineSnapshot`. It compares each available category
+`PlayerPersistenceParity.AgreesWithTheServerOnEveryOfflineSnapshotFile`.
+It compares each available category
 through the old readers, including fresh serialization without source reuse.
 The test prints counts and failure categories. Review any rejected records.
 An optional private `ROTS_PLAYER_EXCEPTIONS` file contains one exact failure

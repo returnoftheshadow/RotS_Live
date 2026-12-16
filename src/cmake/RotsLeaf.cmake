@@ -1,5 +1,6 @@
-# Compile each suite once per ABI. Object libraries keep every GoogleTest registration
-# when a runner has no explicit reference to its test translation units.
+# Build TESTS once as rots_<name>_test_objects, and a runner rots_<name>_tests from them. MAIN
+# replaces GoogleTest's main and SUPPORT adds libraries. An object library keeps test
+# registrations that no symbol refers to.
 function(rots_component_tests name)
     cmake_parse_arguments(ARG "" "MAIN" "TESTS;SUPPORT" ${ARGN})
     set(objects rots_${name}_test_objects)
@@ -13,7 +14,11 @@ function(rots_component_tests name)
         target_link_libraries(${objects} PUBLIC rots_codegen)
         set_property(GLOBAL APPEND PROPERTY ROTS_COMPONENT_TEST_OBJECTS ${objects})
         add_executable(${runner} EXCLUDE_FROM_ALL ${ARG_MAIN})
-        add_custom_target(check_${name} COMMAND ${runner} --gtest_fail_if_no_test_linked DEPENDS ${runner} VERBATIM)
+        add_custom_target(check_${name}
+            COMMAND ${runner} --gtest_fail_if_no_test_linked
+            DEPENDS ${runner}
+            VERBATIM
+        )
         add_dependencies(check_components check_${name})
     else()
         add_executable(${runner} ${ARG_MAIN})
@@ -26,11 +31,13 @@ function(rots_component_tests name)
     rots_strict(${runner})
 endfunction()
 
-# A native build imports only its dependency closure. The server preloads the
-# same targets from the CI inventory so missing entries fail configuration.
+# Declare the standalone library rots_<name>, header-only when it has no SOURCES. Fails on an
+# upward or cyclic dependency. A native build adds missing dependencies itself. The server
+# build needs them listed earlier in components/standalone.txt.
 function(rots_leaf name)
     cmake_parse_arguments(ARG "" "LAYER" "SOURCES;PUBLIC_DEPENDS;PRIVATE_DEPENDS;TESTS" ${ARGN})
-    if(ARG_UNPARSED_ARGUMENTS OR ARG_KEYWORDS_MISSING_VALUES OR NOT ARG_LAYER MATCHES "^[0-5]$" OR NOT ARG_TESTS)
+    if(ARG_UNPARSED_ARGUMENTS OR ARG_KEYWORDS_MISSING_VALUES
+        OR NOT ARG_LAYER MATCHES "^[0-5]$" OR NOT ARG_TESTS)
         message(FATAL_ERROR "Invalid standalone component: ${name} ${ARGN}")
     endif()
     set(target rots_${name})
@@ -68,7 +75,8 @@ function(rots_leaf name)
         endif()
         if(NOT TARGET RotS::${dependency})
             if(TARGET rots_codegen)
-                message(FATAL_ERROR "Register ${dependency} before ${name} in components/standalone.txt")
+                message(FATAL_ERROR
+                    "Register ${dependency} before ${name} in components/standalone.txt")
             endif()
             add_subdirectory("../${dependency}" "${CMAKE_CURRENT_BINARY_DIR}/${dependency}")
         endif()
@@ -93,6 +101,7 @@ function(rots_leaf name)
     endif()
 endfunction()
 
+# Turn on this project's compiler warnings for target. Outside MSVC an ignored result is an error.
 function(rots_strict target)
     if(MSVC)
         target_compile_options(${target} PRIVATE /W4)

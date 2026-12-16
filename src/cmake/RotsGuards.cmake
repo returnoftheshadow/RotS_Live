@@ -1,4 +1,5 @@
-# Check linked targets, including object libraries, before building a composition root.
+# Fail the configure step when binary, or anything it links, compiles a source from a folder
+# matching the regular expression forbidden.
 function(rots_guard_binary binary forbidden)
     set(queue ${binary})
     set(seen "")
@@ -41,6 +42,7 @@ function(rots_guard_binary binary forbidden)
     endwhile()
 endfunction()
 
+# Add the test <binary>_symbol_isolation. required and forbidden are comma-separated symbol text.
 function(rots_check_symbols binary required forbidden)
     if(NOT CMAKE_NM)
         message(FATAL_ERROR "The binary isolation tests require nm")
@@ -51,7 +53,8 @@ function(rots_check_symbols binary required forbidden)
         -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/check_binary_symbols.cmake")
 endfunction()
 
-# Export the evaluated POSIX source inventory and target usage requirements.
+# Write make-manifest.txt: the server sources, include paths and compile flags that
+# scripts/makefile_parity.py compares with src/Makefile.
 function(rots_make_manifest)
     get_target_property(flags rots_codegen INTERFACE_COMPILE_OPTIONS)
     get_target_property(net_sources rots_net SOURCES)

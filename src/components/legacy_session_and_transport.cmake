@@ -34,6 +34,7 @@ rots_component(
         signals.cpp
         standard_classes.cpp
     HEADERS
+        # account_management.cpp includes these .cpp files as text.
         account_management_assets.cpp
         account_management_identity.cpp
         account_management_internal.cpp
@@ -152,5 +153,17 @@ rots_component(
         tests/rotstool_fixture_maker_tests.cpp
         tests/rotstool_fixture_lib_writer_tests.cpp
         tests/rotstool_fixtures_write_tests.cpp
-    DEPENDS color_palette dice clocks intrusive_lists bit_flags text_formatting diagnostic_log outcome boot_options json net legacy_entities_and_world
+    DEPENDS
+        color_palette
+        dice
+        clocks
+        intrusive_lists
+        bit_flags
+        text_formatting
+        diagnostic_log
+        outcome
+        boot_options
+        json
+        net
+        legacy_entities_and_world
 )

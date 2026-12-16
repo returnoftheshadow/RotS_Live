@@ -72,5 +72,14 @@ rots_component(
         tests/object_text_tests.cpp
         tests/object_utils_tests.cpp
         tests/load_scalp_tests.cpp
-    DEPENDS color_palette dice clocks intrusive_lists bit_flags text_formatting boot_options json net
+    DEPENDS
+        color_palette
+        dice
+        clocks
+        intrusive_lists
+        bit_flags
+        text_formatting
+        boot_options
+        json
+        net
 )

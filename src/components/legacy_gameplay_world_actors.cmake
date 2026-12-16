@@ -63,5 +63,14 @@ rots_component(
         tests/mudlle_stack_tests.cpp
         tests/note_writing_tests.cpp
     TESTING_VARIANT_SOURCES mob_progs/banker.cpp
-    DEPENDS color_palette clocks intrusive_lists bit_flags text_formatting boot_options json net legacy_entities_and_world
+    DEPENDS
+        color_palette
+        clocks
+        intrusive_lists
+        bit_flags
+        text_formatting
+        boot_options
+        json
+        net
+        legacy_entities_and_world
 )
