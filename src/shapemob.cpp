@@ -2000,15 +2000,7 @@ int load_proto(struct char_data* ch, const char* arg)
     SET_BIT(SHAPE_PROTO(ch)->flags, SHAPE_FILENAME);
     sprintf(SHAPE_PROTO(ch)->f_old, SHAPE_MOB_BACKDIR, fname);
 
-    if (GET_IDNUM(ch) == mobile_master_idnum) {
-        SHAPE_PROTO(ch)
-            ->permission
-            = 1;
-    } else {
-        SHAPE_PROTO(ch)
-            ->permission
-            = get_permission(number / 100, ch);
-    }
+    SHAPE_PROTO(ch)->permission = shape_target_permission(ch, SHAPE_PROTOS, number);
     tmp = find_mob(file, number);
     if (tmp == -1) {
         send_to_char("No such mob or file corrupted.\n\r", ch);

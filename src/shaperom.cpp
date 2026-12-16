@@ -1148,9 +1148,7 @@ int load_room(struct char_data* ch, const char* arg)
     SET_BIT(SHAPE_ROOM(ch)->flags, SHAPE_FILENAME);
     sprintf(SHAPE_ROOM(ch)->f_old, SHAPE_ROM_BACKDIR, fname);
 
-    SHAPE_ROOM(ch)
-        ->permission
-        = get_permission(number / 100, ch);
+    SHAPE_ROOM(ch)->permission = shape_target_permission(ch, SHAPE_ROOMS, number);
 
     tmp = find_mob(f, number);
     /* fseek(f,tmp,SEEK_SET);

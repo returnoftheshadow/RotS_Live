@@ -231,9 +231,7 @@ int load_script(struct char_data* ch, const char* arg)
     }
     ch->specials.prompt_value = number;
     SET_BIT(SHAPE_SCRIPT(ch)->flags, SHAPE_SCRIPT_LOADED);
-    SHAPE_SCRIPT(ch)
-        ->permission
-        = get_permission(number / 100, ch);
+    SHAPE_SCRIPT(ch)->permission = shape_target_permission(ch, SHAPE_SCRIPTS, number);
     return number;
 }
 

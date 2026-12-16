@@ -308,4 +308,16 @@ void shape_section_prompt(char* out, size_t outsz, const char* text, int part);
 // Formats a section banner and optional wrapped comment into out (outsz bytes), truncating to fit.
 void shape_section_show(char* out, size_t outsz, const char* label, const char* text, int lead, int comment_indent);
 
+// shape copy / shape reset (shape_copy.cpp; design: docs/superpowers/specs/2026-12-15-shape-copy-reset-design.md).
+// One past an object version's number, on or off: 3 -> 4, -3 -> 4, 0 -> 1 (field 22's bump, shapeobj.cpp).
+int bumped_object_version(int current);
+// Whether ch may write vnum's record of kind act (SHAPE_OBJECTS/PROTOS/ROOMS/SCRIPTS): the masters
+// of objects and mobiles always; otherwise get_permission() on the vnum's zone, which warns ch.
+int shape_target_permission(const struct char_data* ch, int act, int vnum);
+// Whether vnum has a record: in its zone's world file for objects, mobiles and rooms; in the
+// running game (script_table) for scripts, as the script editor loads them from there.
+bool shape_record_exists(int act, int vnum);
+// Whether the world file of kind act for vnum's zone exists (shaping never creates one).
+bool shape_record_file_exists(int act, int vnum);
+
 #endif /* PROTOS_H */

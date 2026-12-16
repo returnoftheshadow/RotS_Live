@@ -42,6 +42,11 @@ void shape_prompt_help(struct char_data* ch, const char* chapter, const char* ke
 void shape_prompt_hint(const struct char_data* ch);
 
 // Allocates and initializes a default "gizmo" object prototype in SHAPE_OBJECT(ch)->object.
+int bumped_object_version(int current)
+{
+    return (current < 0 ? -current : current) + 1;
+}
+
 void new_obj(const struct char_data* ch)
 {
     int i;
@@ -1246,7 +1251,7 @@ void shape_center_obj(struct char_data* ch, char* arg)
             const int current = obj->obj_flags.version;
             const int last = current < 0 ? -current : current;
             if (!IS_SET(SHAPE_OBJECT(ch)->flags, SHAPE_DIGIT_ACTIVE)) {
-                sprintf(tmpstr, "   b   bump to %d (players' copies refresh at their next login)\n\r", last + 1);
+                sprintf(tmpstr, "   b   bump to %d (players' copies refresh at their next login)\n\r", bumped_object_version(current));
                 send_to_char(tmpstr, ch);
                 if (current > 0) {
                     sprintf(tmpstr, "   o   turn off (keeps %d for the next bump)\n\r", last);
@@ -1270,7 +1275,7 @@ void shape_center_obj(struct char_data* ch, char* arg)
                 answer_end--;
             const char choice = answer_end - answer == 1 ? LOWER(*answer) : '\0';
             if (choice == 'b') {
-                obj->obj_flags.version = last + 1;
+                obj->obj_flags.version = bumped_object_version(current);
                 sprintf(tmpstr, "Version is now %s.\n\r", object_version_text(obj->obj_flags.version).c_str());
                 send_to_char(tmpstr, ch);
             } else if (choice == 'o' && current > 0) {
@@ -1589,14 +1594,7 @@ int load_object(struct char_data* ch, const char* arg)
     SET_BIT(SHAPE_OBJECT(ch)->flags, SHAPE_FILENAME);
 
     sprintf(SHAPE_OBJECT(ch)->f_old, SHAPE_OBJ_BACKDIR, fname);
-    if (GET_IDNUM(ch) == object_master_idnum || GET_IDNUM(ch) == object_master2_idnum)
-        SHAPE_OBJECT(ch)
-            ->permission
-            = 1;
-    else
-        SHAPE_OBJECT(ch)
-            ->permission
-            = get_permission(number / 100, ch);
+    SHAPE_OBJECT(ch)->permission = shape_target_permission(ch, SHAPE_OBJECTS, number);
 
     tmp = find_obj(f, number);
     if (tmp == -1) {
