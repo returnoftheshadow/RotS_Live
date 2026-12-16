@@ -26,7 +26,6 @@
 //  activity period, currently 4/tick.
 
 ACMD(do_tell);
-ACMD(do_action);
 ACMD(do_emote);
 ACMD(do_say);
 ACMD(do_look);
@@ -276,9 +275,6 @@ void shopping_buy(char* arg, struct char_data* ch,
         do_tell(keeper, buf, 0, 19, 0);
 
         switch (shop_index[shop_nr].temper1) {
-        case 0:
-            do_action(keeper, GET_NAME(ch), 0, 30, 0);
-            return;
         case 1:
             do_emote(keeper, "smokes on his joint.", 0, 36, 0);
             return;
