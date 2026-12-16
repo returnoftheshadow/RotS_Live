@@ -6,42 +6,49 @@
 #include "rots/persistence_dto/character_record.h"
 #include "rots/persistence_dto/exploit_history.h"
 #include "rots/persistence_dto/inventory_bundle_record.h"
+#include <string>
 #include <string_view>
 
 namespace rots::persistence_codec {
 
-// No input bytes, credentials or filenames are included in a failure.
+// Why a document or legacy save was refused.
 enum class CodecError {
     Malformed, // Invalid syntax or truncated record.
     InvalidRecord // Unsupported schema, field value or shape.
 };
 
+// The requested value, or why it was refused.
 template <class Value>
 using Result = outcome::Outcome<Value, CodecError>;
 
-// Decode a complete account document and retain its source for localized edits.
+// Each decode_ function reads one complete JSON document and keeps the input in the record's
+// source_json. Fails with Malformed when the input is not one supported JSON object, and with
+// InvalidRecord when a field is missing, out of range or of the wrong type.
+//
+// Each encode_ function returns the JSON for a record. A record with source_json keeps that
+// document's unknown fields, and an unchanged record returns its exact bytes. Fails with
+// InvalidRecord when a value is out of range or the edit cannot keep an unknown field.
+
+// Account identity, roster and shared preferences.
 [[nodiscard]] Result<persistence_dto::AccountRecord> decode_account(std::string_view input);
-// Validate and encode account data, preserving original bytes on an unchanged record.
 [[nodiscard]] Result<std::string> encode_account(const persistence_dto::AccountRecord& record);
 
-// Decode a complete character document and retain its source for localized edits.
+// One character.
 [[nodiscard]] Result<persistence_dto::CharacterRecord> decode_character(std::string_view input);
-// Validate and encode character data, preserving original bytes on an unchanged record.
 [[nodiscard]] Result<std::string> encode_character(const persistence_dto::CharacterRecord& record);
 
-// Decode a complete inventory document and retain its source for localized edits.
-[[nodiscard]] Result<persistence_dto::InventoryBundleRecord> decode_inventory(std::string_view input);
-// Validate and encode inventory data, preserving original bytes on an unchanged record.
-[[nodiscard]] Result<std::string> encode_inventory(const persistence_dto::InventoryBundleRecord& record);
+// One character's object save.
+[[nodiscard]] Result<persistence_dto::InventoryBundleRecord> decode_inventory(
+    std::string_view input);
+[[nodiscard]] Result<std::string> encode_inventory(
+    const persistence_dto::InventoryBundleRecord& record);
 
-// Decode a complete vault document and retain its source for localized edits.
+// One account vault.
 [[nodiscard]] Result<persistence_dto::BankVaultRecord> decode_vault(std::string_view input);
-// Validate and encode vault data, preserving original bytes on an unchanged record.
 [[nodiscard]] Result<std::string> encode_vault(const persistence_dto::BankVaultRecord& record);
 
-// Decode a complete exploits document and retain its source for localized edits.
+// One character's exploit log.
 [[nodiscard]] Result<persistence_dto::ExploitHistory> decode_exploits(std::string_view input);
-// Validate and encode exploits data, preserving original bytes on an unchanged record.
 [[nodiscard]] Result<std::string> encode_exploits(const persistence_dto::ExploitHistory& record);
 
 } // namespace rots::persistence_codec

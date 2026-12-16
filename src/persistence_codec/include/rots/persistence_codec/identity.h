@@ -2,12 +2,13 @@
 #include <string>
 #include <string_view>
 namespace rots::persistence_codec {
-// Trim ASCII whitespace and fold legacy login keys without locale-dependent conversions.
+// Returns input without surrounding ASCII whitespace and with A-Z folded to lower case.
 [[nodiscard]] std::string normalize(std::string_view input);
-// Validate a normalized legacy character key (1 to 20 bytes).
+// True when name is a normalized account or character key: 1 to 20 of a-z, 0-9, '_' and '-'.
 [[nodiscard]] bool valid_name(std::string_view name);
-// Accept mixed case in a character key without stripping whitespace.
+// True when name has no whitespace and normalizes to a valid_name key. Mixed case is accepted.
 [[nodiscard]] bool valid_character_name(std::string_view name);
-// Validate a normalized account email using the legacy storage alphabet.
+// True when email, already normalized, is a storable address of at most 100 bytes: one '@' and a
+// dotted domain.
 [[nodiscard]] bool valid_email(std::string_view email);
 } // namespace rots::persistence_codec

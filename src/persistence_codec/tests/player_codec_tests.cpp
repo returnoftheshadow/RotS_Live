@@ -1,11 +1,58 @@
 #include "rots/persistence_codec/legacy_migration_adapter.h"
 #include "rots/persistence_codec/player_codec.h"
+#include <cstddef>
+#include <cstdint>
 #include <gtest/gtest.h>
+#include <string>
+#include <string_view>
+#include <variant>
+#include <vector>
+
 namespace rots::persistence_codec {
 using namespace persistence_dto;
+namespace {
+    // Byte sizes in the 32-bit server's .obj file.
+    constexpr std::size_t RENT_HEADER_SIZE = 48;
+    constexpr std::size_t OBJECT_SIZE = 56;
+    constexpr std::size_t BOARD_POINTS_SIZE = 44;
+    constexpr std::size_t ALIAS_KEYWORD_SIZE = 20;
+    constexpr std::size_t COMMAND_LENGTH_SIZE = 4;
+    constexpr std::size_t FOLLOWER_SIZE = 28;
+    // Data that follows a versioned object, and an enchanted one (version plus four enchantments).
+    constexpr std::size_t VERSION_SIZE = 4;
+    constexpr std::size_t ENCHANTED_DATA_SIZE = 20;
+    // Where an object keeps its wide item number.
+    constexpr std::size_t WIDE_NUMBER_OFFSET = 52;
+    // Values of an object's leading short that are not item numbers.
+    constexpr std::int32_t WIDE_NUMBER_MARKER = -255;
+    constexpr std::int32_t VERSIONED_MARKER = -254;
+    constexpr std::int32_t ENCHANTED_MARKER = -253;
+    // Ends an object list or the follower list.
+    constexpr std::int32_t END_RECORD = -17;
+    // Byte size of one exploit record, and the offsets the tests fill.
+    constexpr std::size_t EXPLOIT_SIZE = 80;
+    constexpr std::size_t EXPLOIT_VICTIM_OFFSET = 34;
+    constexpr std::size_t EXPLOIT_NAME_OFFSET = 36;
+    constexpr std::size_t EXPLOIT_LEVEL_OFFSET = 68;
+    constexpr std::size_t EXPLOIT_DETAIL_OFFSET = 76;
+
+    // Overwrites width bytes at offset with the little-endian two's complement form of number.
+    // in_out_bytes must already reach offset + width.
+    void write_little_endian(std::string& in_out_bytes, std::size_t offset, std::int32_t number,
+        unsigned width = 4)
+    {
+        const auto pattern = static_cast<std::uint32_t>(number);
+        for (unsigned index = 0; index < width; ++index) {
+            in_out_bytes[offset + index] = static_cast<char>((pattern >> (index * 8)) & 255);
+        }
+    }
+} // namespace
+
 TEST(PlayerCodec, RetainsAllBitsOfPlayerIdentity)
 {
-    for (const std::uint64_t number : { 32768ULL, 2147483648ULL, 9223372036854775808ULL, 18446744073709551615ULL }) {
+    for (const std::uint64_t number :
+        { 32768ULL, 2147483648ULL, 9223372036854775808ULL, 18446744073709551615ULL }) {
+        SCOPED_TRACE(number);
         CharacterRecord character;
         character.name = "Aux";
         character.persistent_id = domain_ids::PersistentId { number };
@@ -27,7 +74,7 @@ TEST(PlayerCodec, PreservesAccountExtensionsWhitespaceAndUntouchedCredentials)
   "password_hash":"\u0061", "characters":["Aux"], "blocked" : false,
   "unknown":{"a":[1,"comma,quote\"",true]},"preferences":{"flags":["brief","holylight"],"colors":{"reserved_15":4}}
 } )";
-    auto parsed = decode_account(source);
+    const auto parsed = decode_account(source);
     ASSERT_TRUE(parsed);
     auto account = *parsed.value();
     EXPECT_EQ(account.normalized_email, "a+b@example.org");
@@ -41,7 +88,8 @@ TEST(PlayerCodec, PreservesAccountExtensionsWhitespaceAndUntouchedCredentials)
     EXPECT_EQ(*unchanged.value(), source);
     account.blocked = true;
     auto expected = source;
-    expected.replace(expected.find("false"), 5, "true");
+    const auto blocked_position = expected.find("false");
+    expected.replace(blocked_position, 5, "true");
     const auto changed = encode_account(account);
     ASSERT_TRUE(changed);
     EXPECT_EQ(*changed.value(), expected);
@@ -56,10 +104,11 @@ TEST(PlayerCodec, KeepsOriginalShortLinksWhenCompletingAnIncompleteRoster)
     edited.blocked = true;
     const auto saved = encode_account(edited);
     ASSERT_TRUE(saved);
-    EXPECT_NE(saved.value()->find(R"("character_links":[{"character_name":"a"}])"), std::string::npos);
+    EXPECT_NE(saved.value()->find(R"("character_links":[{"character_name":"a"}])"),
+        std::string::npos);
 }
 
-TEST(PlayerCodec, RetainsExplicitPathValuesWhenOnlyTheLinkedNameChanges)
+TEST(PlayerCodec, KeepsInferredPathsWhenALinkedCharacterIsRenamed)
 {
     const auto source = decode_account(R"({"version":1,"account_name":"abc","characters":["aux"],"character_links":[{"character_name":"aux"}]})");
     ASSERT_TRUE(source);
@@ -80,8 +129,12 @@ TEST(PlayerCodec, RetainsExplicitPathValuesWhenOnlyTheLinkedNameChanges)
 
 TEST(PlayerCodec, EditsPreferenceBitsByNameRegardlessOfOrderAndUnrecognizedFlags)
 {
-    for (const auto* flags : { R"(["compact","brief"])", R"(["f\u0075ture","compact","holylight","brief","compact"])" }) {
-        const auto input = decode_account(std::string(R"({"version":1,"account_name":"abc","preferences":{"flags":)") + flags + "}}");
+    for (const auto* flags : { R"(["compact","brief"])",
+             R"(["f\u0075ture","compact","holylight","brief","compact"])" }) {
+        SCOPED_TRACE(flags);
+        const auto input = decode_account(
+            std::string(R"({"version":1,"account_name":"abc","preferences":{"flags":)") + flags
+            + "}}");
         ASSERT_TRUE(input);
         auto account = *input.value();
         ASSERT_EQ(account.preference_flags, 3u);
@@ -92,7 +145,8 @@ TEST(PlayerCodec, EditsPreferenceBitsByNameRegardlessOfOrderAndUnrecognizedFlags
         ASSERT_TRUE(reread);
         EXPECT_EQ(reread.value()->preference_flags, 1u);
         if (std::string_view(flags).find("holylight") != std::string_view::npos) {
-            EXPECT_NE(saved.value()->find(R"(["f\u0075ture","holylight","brief"])"), std::string::npos);
+            EXPECT_NE(saved.value()->find(R"(["f\u0075ture","holylight","brief"])"),
+                std::string::npos);
         }
     }
 }
@@ -104,13 +158,16 @@ TEST(PlayerCodec, KeepsExtensionsOnIdenticalTokensWithDifferentRecordTypes)
     const auto encoded = encode_inventory(bundle);
     ASSERT_TRUE(encoded);
     auto source = *encoded.value();
+    // Valid both as an affect and as an enchantment.
     const std::string shared = R"({"location":1,"modifier":2,"type":"ob","align":"good","amount":3})";
     for (const auto* key : { R"("affects":[)", R"("enchants":[)" }) {
+        SCOPED_TRACE(key);
         const auto array = source.find(key);
         ASSERT_NE(array, source.npos);
         const auto start = source.find('{', array);
         ASSERT_NE(start, source.npos);
-        source.replace(start, source.find('}', start) + 1 - start, shared);
+        const auto finish = source.find('}', start);
+        source.replace(start, finish + 1 - start, shared);
     }
     const auto decoded = decode_inventory(source);
     ASSERT_TRUE(decoded);
@@ -118,13 +175,15 @@ TEST(PlayerCodec, KeepsExtensionsOnIdenticalTokensWithDifferentRecordTypes)
     edited.objects.front().enchants.front().amount = 4;
     const auto saved = encode_inventory(edited);
     ASSERT_TRUE(saved);
-    source.replace(source.rfind(R"("amount":3)"), 10, R"("amount":4)");
+    const auto amount_position = source.rfind(R"("amount":3)");
+    source.replace(amount_position, 10, R"("amount":4)");
     EXPECT_EQ(*saved.value(), source);
 }
 
 TEST(PlayerCodec, KeepsItemExtensionsWhenMovingToAnExistingOrNewFollowerAndEditing)
 {
     for (const bool existing : { true, false }) {
+        SCOPED_TRACE(existing);
         InventoryBundleRecord bundle;
         bundle.objects.emplace_back();
         if (existing) {
@@ -259,7 +318,7 @@ TEST(PlayerCodec, LimitsUnknownIntegersEvenWhenTheirNamesMatchTypedIds)
     EXPECT_FALSE(decode_account(R"({"version":1,"account_name":"abc","extension":-9223372036854775809})"));
 }
 
-TEST(PlayerCodec, DefaultsAbsentHistoryFieldsAndPreservesSparseRecordsAcrossAppends)
+TEST(PlayerCodec, DefaultsAbsentHistoryFieldsAndKeepsSparseRecordsWhenANewerEntryIsAdded)
 {
     const std::string source = R"({"records":[{"type":7,"future":42},{}]})";
     const auto parsed = decode_exploits(source);
@@ -295,14 +354,18 @@ TEST(PlayerCodec, DefaultsAbsentHistoryFieldsAndPreservesSparseRecordsAcrossAppe
     ASSERT_TRUE(created);
     ASSERT_EQ(created.value()->entries.size(), 1u);
     EXPECT_EQ(created.value()->entries.front().type, 23);
+}
+
+TEST(PlayerCodec, RejectsExploitDocumentsWithWrongTypesOrVersion)
+{
     EXPECT_FALSE(decode_exploits(R"({"records":[false]})"));
     EXPECT_FALSE(decode_exploits(R"({"records":[{"type":false}]})"));
     EXPECT_FALSE(decode_exploits(R"({"version":2})"));
 }
 
-TEST(PlayerCodec, RejectsDuplicateKeysMalformedTreesAndConflictingRosterNames)
+TEST(PlayerCodec, RejectsMalformedAndInconsistentAccountDocuments)
 {
-    for (const std::string input : {
+    for (const std::string_view input : {
              R"({"version":1,"account_name":"abc","\u0061ccount_name":"def"})",
              R"({"version":2,"account_name":"abc"})",
              R"({"version":01,"account_name":"abc"})",
@@ -313,10 +376,13 @@ TEST(PlayerCodec, RejectsDuplicateKeysMalformedTreesAndConflictingRosterNames)
              R"({"version":1,"account_name":"abc"}{})" }) {
         EXPECT_FALSE(decode_account(input)) << input;
     }
-    EXPECT_FALSE(decode_account(R"({"version":1,"account_name":"abc","other":)" + std::string(60, '[') + "0" + std::string(60, ']') + "}"));
+
+    const std::string deeply_nested = R"({"version":1,"account_name":"abc","other":)"
+        + std::string(60, '[') + "0" + std::string(60, ']') + "}";
+    EXPECT_FALSE(decode_account(deeply_nested));
 }
 
-TEST(PlayerCodec, ValidatesIndexedCharacterCollectionsAndModifiesOneScalar)
+TEST(PlayerCodec, EditsOneCharacterScalarInPlaceAndRefusesInvalidRecords)
 {
     CharacterRecord character;
     character.name = "Test";
@@ -331,17 +397,19 @@ TEST(PlayerCodec, ValidatesIndexedCharacterCollectionsAndModifiesOneScalar)
     const auto canonical = encode_character(character);
     ASSERT_TRUE(canonical);
     auto input = *canonical.value();
-    input.insert(input.find("\"level\":0"), "\"unrecognized\":[7, 8],  ");
-    auto parsed = decode_character(input);
+    const auto level_position = input.find(R"("level":0)");
+    input.insert(level_position, R"("unrecognized":[7, 8],  )");
+    const auto parsed = decode_character(input);
     ASSERT_TRUE(parsed);
     auto copy = *parsed.value();
     EXPECT_EQ(copy.skills[255], 220);
     EXPECT_EQ(copy.talks[0], 7);
-    EXPECT_EQ(copy.colors["say"].foreground.blue, 255);
+    EXPECT_EQ(copy.colors.at("say").foreground.blue, 255);
     copy.points.gold = 714;
     const auto changed = encode_character(copy);
     ASSERT_TRUE(changed);
-    input.replace(input.find("\"gold\":0"), 8, "\"gold\":714");
+    const auto gold_position = input.find(R"("gold":0)");
+    input.replace(gold_position, 8, R"("gold":714)");
     EXPECT_EQ(*changed.value(), input);
     copy.skills[126] = 22;
     EXPECT_FALSE(encode_character(copy));
@@ -387,7 +455,7 @@ TEST(PlayerCodec, ResolvesOneSharedSkillKeyToTheLowestSlotAndRefusesLossyWrites)
     EXPECT_FALSE(encode_character(character));
 }
 
-TEST(PlayerCodec, ChecksLegacyLongFieldsAtTheSameLimitsOnBothHostWidths)
+TEST(PlayerCodec, LimitsLegacyLongFieldsToSigned32BitValues)
 {
     CharacterRecord player;
     player.name = "Aux";
@@ -397,9 +465,11 @@ TEST(PlayerCodec, ChecksLegacyLongFieldsAtTheSameLimitsOnBothHostWidths)
     ASSERT_TRUE(saved);
     ASSERT_TRUE(decode_character(*saved.value()));
     for (const auto* number : { "2147483647", "-2147483648" }) {
+        SCOPED_TRACE(number);
         auto source = *saved.value();
         const auto position = source.find(number);
         ASSERT_NE(position, source.npos);
+        // Raises the last digit, one past the limit.
         ++source[position + std::string_view(number).size() - 1];
         EXPECT_FALSE(decode_character(source));
     }
@@ -447,9 +517,11 @@ TEST(PlayerCodec, EnforcesIntegerWireLimitsForBalancesRentAndSignedFlags)
     inventory.saved_at = static_cast<std::int64_t>(INT32_MAX) + 1;
     EXPECT_FALSE(encode_inventory(inventory));
     for (const auto* field : { R"("extra_flags":)", R"("time":)" }) {
+        SCOPED_TRACE(field);
         auto source = *saved.value();
         const auto position = source.find(field);
         ASSERT_NE(position, source.npos);
+        // Drops the minus sign, so INT32_MIN becomes out of range.
         source.erase(position + std::string_view(field).size(), 1);
         EXPECT_FALSE(decode_inventory(source));
     }
@@ -465,11 +537,16 @@ TEST(PlayerCodec, RefusesBinaryTerminatorsInNativeInventoryRecords)
     follower.objects.emplace_back().prototype = domain_ids::ObjVnum { 53 };
     const auto saved = encode_inventory(inventory);
     ASSERT_TRUE(saved);
-    for (const std::string token : { R"("look")", R"("say hi")", "51", "52", "53" }) {
+    for (const std::string_view token : { R"("look")", R"("say hi")", "51", "52", "53" }) {
         auto source = *saved.value();
         const auto position = source.find(token);
         ASSERT_NE(position, source.npos);
-        source.replace(position, token.size(), token.front() == '"' ? R"("")" : "-17");
+        std::string_view unstorable = "-17";
+        if (token.front() == '"') {
+            unstorable = R"("")";
+        }
+
+        source.replace(position, token.size(), unstorable);
         EXPECT_FALSE(decode_inventory(source)) << token;
     }
     inventory.aliases.front().command.clear();
@@ -478,10 +555,10 @@ TEST(PlayerCodec, RefusesBinaryTerminatorsInNativeInventoryRecords)
     inventory.aliases.front().keyword.clear();
     EXPECT_FALSE(encode_inventory(inventory));
     inventory.aliases.clear();
-    follower.prototype = domain_ids::MobVnum { -17 };
+    follower.prototype = domain_ids::MobVnum { END_RECORD };
     EXPECT_FALSE(encode_inventory(inventory));
     inventory.followers.clear();
-    inventory.objects.front().prototype = domain_ids::ObjVnum { -17 };
+    inventory.objects.front().prototype = domain_ids::ObjVnum { END_RECORD };
     EXPECT_FALSE(encode_inventory(inventory));
 }
 
@@ -513,7 +590,7 @@ TEST(PlayerCodec, ReadsVersionOneEquipmentAndValidatesFollowerAndVaultContents)
     item.values[4] = -999;
     inventory.followers.emplace_back().objects.push_back(item);
     inventory.board_points[21] = -17;
-    auto text = encode_inventory(inventory);
+    const auto text = encode_inventory(inventory);
     ASSERT_TRUE(text);
     EXPECT_NE(text.value()->find("-2147483648"), std::string::npos);
     const auto parsed = decode_inventory(*text.value());
@@ -559,9 +636,11 @@ TEST(PlayerCodec, KeepsSignedHistoricalReferencesDistinctFromWidePositiveIds)
     const auto parsed = decode_exploits(*changed.value());
     ASSERT_TRUE(parsed);
     ASSERT_EQ(parsed.value()->entries.size(), 2u);
-    EXPECT_EQ(std::get<domain_ids::PersistentId>(parsed.value()->entries.front().victim).value(), UINT64_MAX);
+    const auto& newest = parsed.value()->entries.front();
+    EXPECT_EQ(std::get<domain_ids::PersistentId>(newest.victim).value(), UINT64_MAX);
     auto overflow = *changed.value();
-    overflow.replace(overflow.find("18446744073709551615"), 20, "18446744073709551616");
+    const auto identifier_position = overflow.find("18446744073709551615");
+    overflow.replace(identifier_position, 20, "18446744073709551616");
     EXPECT_FALSE(decode_exploits(overflow));
 }
 
@@ -570,18 +649,24 @@ TEST(PlayerCodec, ReadsSplitLegacyHostsAcrossTheFieldWidthBoundaryOnlyAfterHost)
     const std::string header = "#player\nversion     1\nname        Aux\nidnum       65000\n";
     for (const auto length : { 11, 12, 13 }) {
         const auto suffix = std::string(length, 'a') + "\nlevel       34\nend";
-        EXPECT_FALSE(LegacyMigrationAdapter::player(header + suffix));
-        const auto player = LegacyMigrationAdapter::player(header + "host        example\n" + suffix);
+        EXPECT_FALSE(LegacyMigrationAdapter::player(header + suffix)) << length;
+        const auto player
+            = LegacyMigrationAdapter::player(header + "host        example\n" + suffix);
         ASSERT_TRUE(player) << length;
         EXPECT_EQ(player.value()->level, 34);
     }
-    EXPECT_FALSE(LegacyMigrationAdapter::player(header + "host        example\nend\nlevel       34\nend"));
+
+    EXPECT_FALSE(LegacyMigrationAdapter::player(
+        header + "host        example\nend\nlevel       34\nend"));
 }
 
 TEST(PlayerCodec, RequiresCompleteLegacyTextAndAppliesOldCombatDefaults)
 {
-    const std::string header = "#player\r\nversion     1\r\nname        Aux\r\nidnum       65000\r\n";
-    const std::string input = header + "description \r\none\r\ntwo~\r\ntactics     0\r\ncasting     -2\r\npref        -2147483648\r\naffect      4 3 1 0 0 8\r\nend";
+    const std::string header = "#player\r\nversion     1\r\nname        Aux\r\n"
+                               "idnum       65000\r\n";
+    const std::string input = header
+        + "description \r\none\r\ntwo~\r\ntactics     0\r\ncasting     -2\r\n"
+          "pref        -2147483648\r\naffect      4 3 1 0 0 8\r\nend";
     const auto parsed = LegacyMigrationAdapter::player(input);
     ASSERT_TRUE(parsed);
     EXPECT_EQ(parsed.value()->description, "one\r\ntwo");
@@ -590,47 +675,59 @@ TEST(PlayerCodec, RequiresCompleteLegacyTextAndAppliesOldCombatDefaults)
     EXPECT_EQ(parsed.value()->preference_flags, std::vector<std::string> { "advanced_prompt" });
     EXPECT_EQ(parsed.value()->affected_flags, std::vector<std::string> { "hide" });
     for (std::size_t length = 0; length < input.size(); ++length) {
-        EXPECT_FALSE(LegacyMigrationAdapter::player(std::string_view(input).substr(0, length))) << length;
+        EXPECT_FALSE(LegacyMigrationAdapter::player(std::string_view(input).substr(0, length)))
+            << length;
     }
-    for (const std::string suffix : { "skills      256 1\nend", "description \nbroken\nend", "idnum       1\nend", "end\ntrailing" }) {
+
+    for (const std::string suffix : { "skills      256 1\nend", "description \nbroken\nend",
+             "idnum       1\nend", "end\ntrailing" }) {
+        SCOPED_TRACE(suffix);
         EXPECT_FALSE(LegacyMigrationAdapter::player(header + suffix));
     }
 }
 
-namespace {
-    void put(std::string& bytes, std::size_t offset, std::uint32_t number, unsigned width = 4)
-    {
-        for (unsigned index = 0; index < width; ++index) {
-            bytes[offset + index] = static_cast<char>((number >> (index * 8)) & 255);
-        }
-    }
-} // namespace
-
-TEST(PlayerCodec, ChecksEveryTruncationOfAnEnchantedObjectAliasAndFollower)
+TEST(PlayerCodec, RefusesTruncatedLegacyInventoriesExceptAtTheAliasSentinel)
 {
-    std::string bytes(48 + 56 + 20 + 56 + 44, '\0');
-    put(bytes, 48, -253, 2);
-    put(bytes, 48 + 52, 87009);
-    put(bytes, 104, 8);
-    bytes[108] = 1;
-    bytes[109] = 2;
-    put(bytes, 110, -25, 2);
-    put(bytes, 124, -17, 2);
-    put(bytes, 180, -6, 2);
-    const auto start = bytes.size();
-    bytes += std::string(20, 'x') + std::string(4, '\0') + "say" + std::string(20, '\0');
-    put(bytes, start + 20, 3);
-    const auto boundary = bytes.size();
-    bytes += std::string(28 + 56 + 4 + 56 + 28, '\0');
-    put(bytes, boundary, 222);
-    put(bytes, boundary + 28, -254, 2);
-    put(bytes, boundary + 28 + 52, 777);
-    put(bytes, boundary + 84, 42);
-    put(bytes, boundary + 88, -17, 2);
-    put(bytes, boundary + 144, -17);
+    const std::size_t enchanted_object = RENT_HEADER_SIZE;
+    const std::size_t enchanted_data = enchanted_object + OBJECT_SIZE;
+    const std::size_t enchantment = enchanted_data + VERSION_SIZE;
+    const std::size_t objects_end = enchanted_data + ENCHANTED_DATA_SIZE;
+    const std::size_t board_points = objects_end + OBJECT_SIZE;
+    std::string bytes(board_points + BOARD_POINTS_SIZE, '\0');
+    write_little_endian(bytes, enchanted_object, ENCHANTED_MARKER, 2);
+    write_little_endian(bytes, enchanted_object + WIDE_NUMBER_OFFSET, 87009);
+    write_little_endian(bytes, enchanted_data, 8);
+    bytes[enchantment] = 1;
+    bytes[enchantment + 1] = 2;
+    write_little_endian(bytes, enchantment + 2, -25, 2);
+    write_little_endian(bytes, objects_end, END_RECORD, 2);
+    write_little_endian(bytes, board_points, -6, 2);
+
+    const std::size_t command_length = bytes.size() + ALIAS_KEYWORD_SIZE;
+    const std::size_t command = command_length + COMMAND_LENGTH_SIZE;
+    bytes += std::string(ALIAS_KEYWORD_SIZE, 'x') + std::string(COMMAND_LENGTH_SIZE, '\0') + "say"
+        + std::string(ALIAS_KEYWORD_SIZE, '\0');
+    write_little_endian(bytes, command_length, 3);
+
+    const std::size_t follower = bytes.size();
+    const std::size_t follower_object = follower + FOLLOWER_SIZE;
+    const std::size_t follower_object_version = follower_object + OBJECT_SIZE;
+    const std::size_t follower_objects_end = follower_object_version + VERSION_SIZE;
+    const std::size_t followers_end = follower_objects_end + OBJECT_SIZE;
+    bytes.resize(followers_end + FOLLOWER_SIZE, '\0');
+    write_little_endian(bytes, follower, 222);
+    write_little_endian(bytes, follower_object, VERSIONED_MARKER, 2);
+    write_little_endian(bytes, follower_object + WIDE_NUMBER_OFFSET, 777);
+    write_little_endian(bytes, follower_object_version, 42);
+    write_little_endian(bytes, follower_objects_end, END_RECORD, 2);
+    write_little_endian(bytes, followers_end, END_RECORD);
     for (std::size_t length = 0; length < bytes.size(); ++length) {
-        EXPECT_EQ(static_cast<bool>(LegacyMigrationAdapter::inventory(std::string_view(bytes).substr(0, length))), length == boundary) << length;
+        const auto truncated = std::string_view(bytes).substr(0, length);
+        const bool is_accepted = static_cast<bool>(LegacyMigrationAdapter::inventory(truncated));
+        // A save may end right after the empty keyword that closes the aliases.
+        EXPECT_EQ(is_accepted, length == follower) << length;
     }
+
     const auto parsed = LegacyMigrationAdapter::inventory(bytes);
     ASSERT_TRUE(parsed);
     const auto& record = *parsed.value();
@@ -646,24 +743,26 @@ TEST(PlayerCodec, ChecksEveryTruncationOfAnEnchantedObjectAliasAndFollower)
     EXPECT_EQ(record.followers.front().objects.front().version, 42);
     EXPECT_FALSE(LegacyMigrationAdapter::inventory(bytes + "x"));
     auto empty_command = bytes;
-    empty_command.erase(start + 24, 3);
-    put(empty_command, start + 20, 0);
+    empty_command.erase(command, 3);
+    write_little_endian(empty_command, command_length, 0);
     EXPECT_FALSE(LegacyMigrationAdapter::inventory(empty_command));
-    put(bytes, start + 20, INT32_MAX);
+    write_little_endian(bytes, command_length, INT32_MAX);
     EXPECT_FALSE(LegacyMigrationAdapter::inventory(bytes));
 }
 
-TEST(PlayerCodec, DecodesPaddedLittleEndianExploitRecordsWithoutHostStructs)
+TEST(PlayerCodec, DecodesPaddedLittleEndianExploitRecordsAndRefusesPartialOnes)
 {
-    std::string bytes(80, '\0');
-    put(bytes, 34, -32768, 2);
-    bytes.replace(36, 30, 30, 'x');
-    put(bytes, 68, 8000);
-    put(bytes, 76, -99);
+    std::string bytes(EXPLOIT_SIZE, '\0');
+    write_little_endian(bytes, EXPLOIT_VICTIM_OFFSET, -32768, 2);
+    bytes.replace(EXPLOIT_NAME_OFFSET, 30, 30, 'x');
+    write_little_endian(bytes, EXPLOIT_LEVEL_OFFSET, 8000);
+    write_little_endian(bytes, EXPLOIT_DETAIL_OFFSET, -99);
     for (std::size_t length = 1; length < bytes.size(); ++length) {
-        EXPECT_FALSE(LegacyMigrationAdapter::exploits(std::string_view(bytes).substr(0, length)));
+        EXPECT_FALSE(LegacyMigrationAdapter::exploits(std::string_view(bytes).substr(0, length)))
+            << length;
     }
-    auto result = LegacyMigrationAdapter::exploits(bytes);
+
+    const auto result = LegacyMigrationAdapter::exploits(bytes);
     ASSERT_TRUE(result);
     ASSERT_EQ(result.value()->entries.size(), 1u);
     const auto& entry = result.value()->entries.front();
@@ -684,7 +783,8 @@ TEST(PlayerCodec, KeepsLegacyPathSpellingAndUnknownSiblingsAcrossRosterEdits)
     const auto changed = encode_account(account);
     ASSERT_TRUE(changed);
     auto expected = source;
-    expected.replace(expected.find("old"), 3, "new");
+    const auto path_position = expected.find("old");
+    expected.replace(path_position, 3, "new");
     EXPECT_EQ(*changed.value(), expected);
     EXPECT_TRUE(decode_account(*changed.value()));
     account.last_played_character.clear();
@@ -698,14 +798,17 @@ TEST(PlayerCodec, KeepsLegacyPathSpellingAndUnknownSiblingsAcrossRosterEdits)
     EXPECT_TRUE(decode_account(*resized.value()));
 }
 
-TEST(PlayerCodec, LegacyObjectMarkersSelectTheRightPrototype)
+TEST(PlayerCodec, ReadsTheWideItemNumberOnlyBehindALegacyMarker)
 {
-    std::string bytes(48 + 56 * 3 + 44 + 20, '\0');
-    put(bytes, 48, 31, 2);
-    put(bytes, 48 + 52, 76);
-    put(bytes, 104, -255, 2);
-    put(bytes, 104 + 52, 76543);
-    put(bytes, 160, -17, 2);
+    const std::size_t plain_object = RENT_HEADER_SIZE;
+    const std::size_t marked_object = plain_object + OBJECT_SIZE;
+    const std::size_t objects_end = marked_object + OBJECT_SIZE;
+    std::string bytes(objects_end + OBJECT_SIZE + BOARD_POINTS_SIZE + ALIAS_KEYWORD_SIZE, '\0');
+    write_little_endian(bytes, plain_object, 31, 2);
+    write_little_endian(bytes, plain_object + WIDE_NUMBER_OFFSET, 76);
+    write_little_endian(bytes, marked_object, WIDE_NUMBER_MARKER, 2);
+    write_little_endian(bytes, marked_object + WIDE_NUMBER_OFFSET, 76543);
+    write_little_endian(bytes, objects_end, END_RECORD, 2);
     const auto parsed = LegacyMigrationAdapter::inventory(bytes);
     ASSERT_TRUE(parsed);
     EXPECT_EQ(parsed.value()->schema_version, 1u);
@@ -717,22 +820,27 @@ TEST(PlayerCodec, LegacyObjectMarkersSelectTheRightPrototype)
 TEST(PlayerCodec, RejectsLegacyColorsWhoseSavedPaletteWouldChangeOnReload)
 {
     const std::string header = "#player\nversion     1\nname        Aux\nidnum       65533\n";
-    for (const auto* conflict : { "colorfg     1 2 4 255 255 255\n", "color_mask  27\ncolorfg     1 2 4 11 22 33\n", "color_mask  27\ncolorfg     1 1 4 0 0 0\n" }) {
+    for (const auto* conflict : { "colorfg     1 2 4 255 255 255\n",
+             "color_mask  27\ncolorfg     1 2 4 11 22 33\n",
+             "color_mask  27\ncolorfg     1 1 4 0 0 0\n" }) {
+        SCOPED_TRACE(conflict);
         EXPECT_FALSE(LegacyMigrationAdapter::player(header + conflict + "end\n"));
     }
     EXPECT_TRUE(LegacyMigrationAdapter::player(header + "colorfg     1 2 14 255 255 255\nend\n"));
 }
 
-TEST(PlayerCodec, LegacyResetColorsAndRetiredFieldsMatchTheServerProjection)
+TEST(PlayerCodec, ReadsLegacyResetColorsAsAnsiAndIgnoresRetiredBankGold)
 {
-    const auto parsed = LegacyMigrationAdapter::player("#player\nversion     1\nname        Aux\nidnum       65533\nbank_gold   500\ncolor_mask  3\ncolorfg     1 2 4 11 22 33\nend\n");
+    const auto parsed = LegacyMigrationAdapter::player(
+        "#player\nversion     1\nname        Aux\nidnum       65533\n"
+        "bank_gold   500\ncolor_mask  3\ncolorfg     1 2 4 11 22 33\nend\n");
     ASSERT_TRUE(parsed);
-    auto colors = parsed.value()->colors;
+    const auto& colors = parsed.value()->colors;
     EXPECT_EQ(colors.size(), 16u);
-    EXPECT_EQ(colors["narrate"].foreground.value, 3);
-    EXPECT_EQ(colors["chat"].foreground.green, 22);
-    EXPECT_EQ(colors["mob"].foreground.mode, "ansi16");
-    EXPECT_EQ(colors["mob"].foreground.value, 0);
+    EXPECT_EQ(colors.at("narrate").foreground.value, 3);
+    EXPECT_EQ(colors.at("chat").foreground.green, 22);
+    EXPECT_EQ(colors.at("mob").foreground.mode, "ansi16");
+    EXPECT_EQ(colors.at("mob").foreground.value, 0);
     EXPECT_EQ(parsed.value()->points.gold, 0);
 }
 
@@ -754,8 +862,10 @@ TEST(PlayerCodec, CarriesOnlySurvivingExtensionsAcrossRemovalAndEdits)
 
 TEST(PlayerCodec, ValidatesKnownChannelFieldsEvenWhenTheModeDoesNotUseThem)
 {
-    for (const auto* channel : { R"({"mode":"default","value":"oops"})", R"({"mode":"ansi16","value":4,"g":true})", R"({"mode":"future","r":[]})" }) {
-        const auto source = std::string(R"({"version":1,"account_name":"abc","preferences":{"colors":{"chat":{"foreground":)") + channel + "}}}}";
+    for (const auto* channel : { R"({"mode":"default","value":"oops"})",
+             R"({"mode":"ansi16","value":4,"g":true})", R"({"mode":"future","r":[]})" }) {
+        const auto source = std::string(R"({"version":1,"account_name":"abc",)")
+            + R"("preferences":{"colors":{"chat":{"foreground":)" + channel + "}}}}";
         EXPECT_FALSE(decode_account(source)) << channel;
     }
     CharacterRecord character;
@@ -770,24 +880,26 @@ TEST(PlayerCodec, ValidatesKnownChannelFieldsEvenWhenTheModeDoesNotUseThem)
     EXPECT_FALSE(decode_character(source));
 }
 
-TEST(PlayerCodec, MirrorsLegacyConversionOfUnnamedPlayerAndPreferenceBits)
+TEST(PlayerCodec, DropsUnnamedLegacyPlayerAndPreferenceBits)
 {
-    const auto player = LegacyMigrationAdapter::player("#player\nversion     1\nname        Aux\nidnum       65000\nact         4194308\npref        65\nend");
+    const auto player = LegacyMigrationAdapter::player(
+        "#player\nversion     1\nname        Aux\nidnum       65000\n"
+        "act         4194308\npref        65\nend");
     ASSERT_TRUE(player);
     EXPECT_EQ(player.value()->player_flags, std::vector<std::string> { "frozen" });
     EXPECT_EQ(player.value()->preference_flags, std::vector<std::string> { "brief" });
 }
 
-TEST(PlayerCodec, PreservesHistoricalResetAndTruecolorFallbackSemantics)
+TEST(PlayerCodec, ReadsNumericResetsImplicitFallbacksAndUnknownColorModes)
 {
     const auto input = decode_account(R"({"version":1,"account_name":"abc","preferences":{"colors":{"future":9,"say":0,"chat":{"background":{"mode":"truecolor","r":255,"g":0,"b":0}},"magic":{"foreground":{"mode":"future"}}}}})");
     ASSERT_TRUE(input);
-    auto colors = input.value()->colors;
+    const auto& colors = input.value()->colors;
     EXPECT_EQ(colors.size(), 3u);
-    EXPECT_EQ(colors["say"].foreground.mode, "ansi16");
-    EXPECT_EQ(colors["chat"].background.mode, "truecolor");
-    EXPECT_GT(colors["chat"].background.value, 0);
-    EXPECT_EQ(colors["magic"].foreground.mode, "default");
+    EXPECT_EQ(colors.at("say").foreground.mode, "ansi16");
+    EXPECT_EQ(colors.at("chat").background.mode, "truecolor");
+    EXPECT_GT(colors.at("chat").background.value, 0);
+    EXPECT_EQ(colors.at("magic").foreground.mode, "default");
 }
 
 TEST(PlayerCodec, KeepsOriginalSpellingsWhenAddingTheFirstSharedFlagOrEditingRepeatedNumbers)
@@ -805,12 +917,14 @@ TEST(PlayerCodec, KeepsOriginalSpellingsWhenAddingTheFirstSharedFlagOrEditingRep
     auto bytes = *initial.value();
     const auto position = bytes.find(R"("board_points":[0,0,)");
     ASSERT_NE(position, bytes.npos);
-    bytes.insert(bytes.find('[', position) + 1, "-");
+    const auto array_start = bytes.find('[', position);
+    bytes.insert(array_start + 1, "-");
     const auto inventory = decode_inventory(bytes);
     ASSERT_TRUE(inventory);
     auto edited = *inventory.value();
     edited.board_points.front() = 1;
-    bytes.replace(bytes.find("-0", position), 2, "1");
+    const auto negative_zero = bytes.find("-0", position);
+    bytes.replace(negative_zero, 2, "1");
     const auto written = encode_inventory(edited);
     ASSERT_TRUE(written);
     EXPECT_EQ(*written.value(), bytes);
@@ -818,7 +932,9 @@ TEST(PlayerCodec, KeepsOriginalSpellingsWhenAddingTheFirstSharedFlagOrEditingRep
 
 TEST(PlayerCodec, KeepsInferredFallbackWhenEditingRgbOrSwitchingToAnsi)
 {
-    const auto verify = [](auto record, auto encode, auto decode) {
+    // Expects an edit saved over the source to decode to the same record as a fresh save of it.
+    const auto expect_edits_match_fresh_saves
+        = [](auto record, auto encode, auto decode) -> void {
         auto& foreground = record.colors["chat"].foreground;
         foreground.mode = "truecolor";
         foreground.red = 255;
@@ -831,8 +947,9 @@ TEST(PlayerCodec, KeepsInferredFallbackWhenEditingRgbOrSwitchingToAnsi)
         const auto decoded = decode(source);
         ASSERT_TRUE(decoded);
         for (const bool ansi : { true, false }) {
+            SCOPED_TRACE(ansi);
             auto edited = *decoded.value();
-            auto& color = edited.colors["chat"].foreground;
+            auto& color = edited.colors.at("chat").foreground;
             ASSERT_GT(color.value, 0);
             if (ansi) {
                 color.mode = "ansi16";
@@ -857,10 +974,10 @@ TEST(PlayerCodec, KeepsInferredFallbackWhenEditingRgbOrSwitchingToAnsi)
     AccountRecord account;
     account.account_name = "abc";
     account.preferences_present = true;
-    verify(account, encode_account, decode_account);
+    expect_edits_match_fresh_saves(account, encode_account, decode_account);
     CharacterRecord character;
     character.name = "Aux";
-    verify(character, encode_character, decode_character);
+    expect_edits_match_fresh_saves(character, encode_character, decode_character);
 }
 
 TEST(PlayerCodec, PreservesWideOwnerAndLoaderReferencesAndRejectsNarrowing)

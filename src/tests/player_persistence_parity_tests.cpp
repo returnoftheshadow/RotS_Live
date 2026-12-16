@@ -10,8 +10,13 @@
 #include <filesystem>
 #include <fstream>
 #include <gtest/gtest.h>
+#include <iostream>
+#include <iterator>
 #include <map>
 #include <set>
+#include <string>
+#include <string_view>
+#include <system_error>
 #include <type_traits>
 
 extern struct player_index_element* player_table;
@@ -21,19 +26,21 @@ namespace {
 using namespace rots::persistence_codec;
 namespace disk = std::filesystem;
 
-// The old loader prints the value of any line beginning with K. No player
-// field uses that prefix, but split host text can. Leave descriptions intact.
-std::string private_oracle_input(std::string bytes)
+// Returns a player save with the leading K of each line outside the description changed to J. The
+// old loader prints the value of a K line, and split host text can start with one.
+std::string silence_printed_lines(std::string bytes)
 {
     std::size_t position = 0;
     while (position < bytes.size()) {
         auto end = bytes.find_first_of("\r\n", position);
-        if (end != bytes.npos && end - position >= 12 && bytes.compare(position, 11, "description") == 0
+        if (end != bytes.npos && end - position >= 12
+            && bytes.compare(position, 11, "description") == 0
             && std::string_view(" \t\v\f").find(bytes[position + 11]) != std::string_view::npos) {
             end = bytes.find('~', end);
         } else if (bytes[position] == 'K' || bytes[position] == 'k') {
-            bytes[position] = 'J'; // Explicitly ignored by the legacy switch.
+            bytes[position] = 'J'; // The old loader skips J lines.
         }
+
         if (end == bytes.npos) {
             break;
         }
@@ -42,38 +49,51 @@ std::string private_oracle_input(std::string bytes)
     return bytes;
 }
 
-// Supply only the index lookup required by the old text loader. Restore the server globals
-// before doing any assertions. Never print file contents or real player names.
-std::string compare_player(const std::string& bytes)
+// Checks that the codec and the server's loader read the same character from one text save, and
+// that the codec rewrites the server's JSON without loss. Returns an empty string on agreement,
+// else a short label for the first failing step that holds no saved text.
+// ROTS_PLAYER_EXCEPTIONS files match these labels, so their wording is fixed.
+[[nodiscard]] std::string compare_player(const std::string& bytes)
 {
     const auto parsed = LegacyMigrationAdapter::player(bytes);
     if (!parsed) {
-        return *parsed.error() == CodecError::Malformed ? "syntax" : "invalid";
+        if (*parsed.error() == CodecError::Malformed) {
+            return "syntax";
+        }
+
+        return "invalid";
     }
+
+    // The loader looks the name up in the player index, so lend it a one-entry table.
     char lookup[] = "fixture";
     player_index_element fixture { };
     fixture.name = lookup;
-    auto* saved = player_table;
+    auto* const saved = player_table;
     const auto previous = top_of_p_table;
     player_table = &fixture;
     top_of_p_table = 0;
     char_file_u stored { };
-    const auto loaded = load_char_from_text(lookup, private_oracle_input(bytes).c_str(), &stored);
+    const std::string loader_text = silence_printed_lines(bytes);
+    const auto loaded = load_char_from_text(lookup, loader_text.c_str(), &stored);
     player_table = saved;
     top_of_p_table = previous;
     if (loaded < 0) {
         return "legacy";
     }
-    const auto expected = character_json::serialize_character_to_json(character_json::character_data_from_store(stored));
+
+    const auto stored_data = character_json::character_data_from_store(stored);
+    const auto expected = character_json::serialize_character_to_json(stored_data);
     const auto encoded = encode_character(*parsed.value());
     character_json::CharacterData actual;
-    if (!encoded || !character_json::deserialize_character_from_json(*encoded.value(), &actual)) {
+    if (!encoded
+        || !character_json::deserialize_character_from_json(*encoded.value(), &actual)) {
         return "write";
     }
     char_file_u applied { };
     if (!character_json::apply_character_data_to_store(actual, &applied)) {
         return "application";
     }
+
     for (int index = 0; index < MAX_COLOR_FIELDS; ++index) {
         if (stored.profs.colors[index] != applied.profs.colors[index]) {
             return "palette";
@@ -82,14 +102,22 @@ std::string compare_player(const std::string& bytes)
     // The JSON projections alone cannot expose an unnamed bit lost by both writers.
     std::size_t packed = 0;
     for (const auto& effect : stored.affected) {
-        if (effect.type && effect.bitvector != applied.affected[packed++].bitvector) {
+        if (!effect.type) {
+            continue;
+        }
+
+        if (effect.bitvector != applied.affected[packed].bitvector) {
             return "affect bits";
         }
+
+        ++packed;
     }
     const auto written = character_json::serialize_character_to_json(actual);
     if (expected != written) {
-        const auto difference = std::mismatch(expected.begin(), expected.end(), written.begin(), written.end());
-        return "fields line " + std::to_string(1 + std::count(expected.begin(), difference.first, '\n'));
+        const auto difference
+            = std::mismatch(expected.begin(), expected.end(), written.begin(), written.end());
+        const auto line_number = 1 + std::count(expected.begin(), difference.first, '\n');
+        return "fields line " + std::to_string(line_number);
     }
     const auto decoded = decode_character(expected);
     if (!decoded) {
@@ -103,19 +131,24 @@ std::string compare_player(const std::string& bytes)
     clean.source_json.clear();
     const auto rebuilt = encode_character(clean);
     character_json::CharacterData checked;
-    return rebuilt && character_json::deserialize_character_from_json(*rebuilt.value(), &checked)
-            && character_json::serialize_character_to_json(checked) == expected
-        ? ""
-        : "projection";
+    if (!rebuilt || !character_json::deserialize_character_from_json(*rebuilt.value(), &checked)
+        || character_json::serialize_character_to_json(checked) != expected) {
+        return "projection";
+    }
+
+    return { };
 }
 
-// A successful binary write can still encode an early section delimiter.
-std::string check_binary_round_trip(const objects_json::ObjectSaveData& data)
+// Returns the first field that changes when data passes through the binary .obj format, "narrowing"
+// when it cannot be written, "binary read" when it cannot be read back, or an empty string.
+[[nodiscard]] std::string check_binary_round_trip(const objects_json::ObjectSaveData& data)
 {
     std::string bytes;
     if (!objects_json::object_save_data_to_binary(data, &bytes)) {
         return "narrowing";
     }
+
+    // A successful write can still contain an early section delimiter.
     objects_json::ObjectSaveData restored;
     if (!objects_json::object_save_data_from_binary(bytes, &restored)) {
         return "binary read";
@@ -125,27 +158,35 @@ std::string check_binary_round_trip(const objects_json::ObjectSaveData& data)
     return objects_json::first_differing_field(data, restored);
 }
 
-std::string compare_inventory(const std::string& bytes)
+// compare_player for a binary .obj save, also checking that it survives a binary rewrite. Returns
+// "malformed" when both readers refuse the bytes, or a field path when the results differ.
+[[nodiscard]] std::string compare_inventory(const std::string& bytes)
 {
     const auto parsed = LegacyMigrationAdapter::inventory(bytes);
     objects_json::ObjectSaveData original;
     if (!objects_json::legacy_object_save_data_from_binary(bytes, &original)) {
-        return parsed ? "unexpected acceptance" : "malformed";
+        if (parsed) {
+            return "unexpected acceptance";
+        }
+
+        return "malformed";
     }
+
     if (!parsed) {
         return "invalid";
     }
     const auto encoded = encode_inventory(*parsed.value());
     objects_json::ObjectSaveData actual;
-    if (!encoded || !objects_json::deserialize_objects_from_json(*encoded.value(), &actual)) {
+    if (!encoded
+        || !objects_json::deserialize_objects_from_json(*encoded.value(), &actual)) {
         return "write";
     }
     const auto difference = check_binary_round_trip(actual);
     if (!difference.empty()) {
         return difference;
     }
-    // The server's binary reader defaults to the current version. Its migration
-    // writer explicitly labels converted equipment for first-login inference.
+
+    // Migration labels converted saves this way; the binary reader does not.
     original.version = objects_json::OBJECTS_SCHEMA_VERSION_UNRECORDED_ENCHANTS;
     const auto expected = objects_json::serialize_objects_to_json(original);
     const auto decoded = decode_inventory(expected);
@@ -160,19 +201,26 @@ std::string compare_inventory(const std::string& bytes)
     clean.source_json.clear();
     const auto rebuilt = encode_inventory(clean);
     objects_json::ObjectSaveData checked;
-    if (!rebuilt || !objects_json::deserialize_objects_from_json(*rebuilt.value(), &checked) || !objects_json::first_differing_field(original, checked).empty()) {
+    if (!rebuilt || !objects_json::deserialize_objects_from_json(*rebuilt.value(), &checked)
+        || !objects_json::first_differing_field(original, checked).empty()) {
         return "projection";
     }
     return objects_json::first_differing_field(original, actual);
 }
 
-std::string compare_history(const std::string& bytes)
+// compare_inventory for a binary exploits save, without the binary rewrite.
+[[nodiscard]] std::string compare_history(const std::string& bytes)
 {
     const auto parsed = LegacyMigrationAdapter::exploits(bytes);
     exploits_json::ExploitHistoryData original;
     if (!exploits_json::exploit_records_from_binary(bytes, &original.records)) {
-        return parsed ? "unexpected acceptance" : "malformed";
+        if (parsed) {
+            return "unexpected acceptance";
+        }
+
+        return "malformed";
     }
+
     if (!parsed) {
         return "invalid";
     }
@@ -194,7 +242,8 @@ std::string compare_history(const std::string& bytes)
     clean.source_json.clear();
     const auto rebuilt = encode_exploits(clean);
     exploits_json::ExploitHistoryData checked;
-    if (!rebuilt || !exploits_json::deserialize_exploits_from_json(*rebuilt.value(), &checked) || !exploits_json::first_differing_field(original.records, checked.records).empty()) {
+    if (!rebuilt || !exploits_json::deserialize_exploits_from_json(*rebuilt.value(), &checked)
+        || !exploits_json::first_differing_field(original.records, checked.records).empty()) {
         return "projection";
     }
     return exploits_json::first_differing_field(original.records, actual.records);
@@ -203,7 +252,8 @@ std::string compare_history(const std::string& bytes)
 TEST(PlayerPersistenceParity, KeepsHostContinuationsOutOfComparisonOutput)
 {
     const std::string input = "#player\nversion     1\nname        Aux\nidnum       91000\n"
-                              "host        example\nK12345678901PRIVATE_MARKER\nk12345678901PRIVATE_MARKER\n"
+                              "host        example\nK12345678901PRIVATE_MARKER\n"
+                              "k12345678901PRIVATE_MARKER\n"
                               "description \nKeep this description~\nend\n";
     testing::internal::CaptureStdout();
     const auto result = compare_player(input);
@@ -212,14 +262,16 @@ TEST(PlayerPersistenceParity, KeepsHostContinuationsOutOfComparisonOutput)
     EXPECT_TRUE(output.empty());
 }
 
-TEST(PlayerPersistenceParity, ReadsLegacySavesAndReturnsEverySerializedField)
+TEST(PlayerPersistenceParity, AgreesWithTheServerOnLegacyPlayerInventoryAndExploitSaves)
 {
-    EXPECT_EQ(compare_player("#player\nversion     1\nname        Aux\nlevel       19\nidnum       75000\n"
-                             "host        example\ncontinuation\n"
-                             "description \nline one\nline two~\npref        -2147483648\ntactics     99\n"
-                             "color_mask  3\ncolorfg     1 2 4 11 22 33\ncolorbg     3 1 2 0 0 0\ntmpstats    1 2 3 4 5 6\npermabil     93 4 5 0\nprof_coef   1 28\n"
-                             "talks       2 63\nskills      9 87\naffect      3 5 9 7 3 1\nend\n"),
-        "");
+    const std::string player = "#player\nversion     1\nname        Aux\nlevel       19\n"
+                               "idnum       75000\nhost        example\ncontinuation\n"
+                               "description \nline one\nline two~\npref        -2147483648\n"
+                               "tactics     99\ncolor_mask  3\ncolorfg     1 2 4 11 22 33\n"
+                               "colorbg     3 1 2 0 0 0\ntmpstats    1 2 3 4 5 6\n"
+                               "permabil     93 4 5 0\nprof_coef   1 28\ntalks       2 63\n"
+                               "skills      9 87\naffect      3 5 9 7 3 1\nend\n";
+    EXPECT_EQ(compare_player(player), "");
     objects_json::ObjectSaveData objects;
     objects.rent.spare0 = -2;
     objects.rent.spare3 = 81;
@@ -252,23 +304,30 @@ TEST(PlayerPersistenceParity, ReadsLegacySavesAndReturnsEverySerializedField)
 TEST(PlayerPersistenceParity, ServerReadsLegacyAccountColorsAndLimitsSkippedIntegers)
 {
     account::AccountData restored;
-    ASSERT_TRUE(account::deserialize_account_from_json(R"({"version":1,"account_name":"fixture","preferences":{"colors":{"reserved_15":4,"chat":15,"say":-1}},"extension":[9223372036854775807]})", &restored, nullptr));
+    const std::string accepted = R"({"version":1,"account_name":"fixture",)"
+                                 R"("preferences":{"colors":{"reserved_15":4,"chat":15,"say":-1}},)"
+                                 R"("extension":[9223372036854775807]})";
+    ASSERT_TRUE(account::deserialize_account_from_json(accepted, &restored, nullptr));
     EXPECT_EQ(restored.preferences.colors[COLOR_MOB], 4);
     EXPECT_EQ(restored.preferences.color_settings[COLOR_CHAT].foreground.ansi, 15);
     EXPECT_EQ(restored.preferences.color_settings[COLOR_SAY].foreground.ansi, 255);
-    EXPECT_FALSE(account::deserialize_account_from_json(R"({"version":1,"account_name":"fixture","extension":[9223372036854775808]})", &restored, nullptr));
+    const std::string refused = R"({"version":1,"account_name":"fixture",)"
+                                R"("extension":[9223372036854775808]})";
+    EXPECT_FALSE(account::deserialize_account_from_json(refused, &restored, nullptr));
 }
 
 TEST(PlayerPersistenceParity, ServerDefaultsOmittedHistoryFieldsAndRejectsWrongTypes)
 {
     exploits_json::ExploitHistoryData history;
-    ASSERT_TRUE(exploits_json::deserialize_exploits_from_json(R"({"records":[{"type":7},{}]})", &history));
+    ASSERT_TRUE(exploits_json::deserialize_exploits_from_json(
+        R"({"records":[{"type":7},{}]})", &history));
     ASSERT_EQ(history.records.size(), 2u);
     EXPECT_EQ(history.records.front().type, 7);
     EXPECT_EQ(history.records.front().lVictimID, 0);
     EXPECT_EQ(history.records.back().type, 0);
     EXPECT_STREQ(history.records.back().chtime, "");
-    EXPECT_FALSE(exploits_json::deserialize_exploits_from_json(R"({"records":[{"type":false}]})", &history));
+    EXPECT_FALSE(exploits_json::deserialize_exploits_from_json(
+        R"({"records":[{"type":false}]})", &history));
     ASSERT_TRUE(exploits_json::deserialize_exploits_from_json("{}", &history));
     EXPECT_TRUE(history.records.empty());
 }
@@ -313,22 +372,30 @@ TEST(PlayerPersistenceParity, FreshAccountAndVaultFilesLoadThroughCurrentServer)
     EXPECT_EQ(serialize_bank_vault(reopened), saved);
 }
 
-// Decode the old and regenerated records through the server. Compare every field
-// via the existing serializers as well as checking the independent lossless path.
+// Checks one JSON save against its server type Legacy: an unedited codec copy keeps its bytes, and
+// a copy rebuilt from the typed record loads in the server as the same value. Inventories must also
+// survive the binary format, and characters must apply to the store. Returns labels as
+// compare_inventory does.
 template <class Legacy, class Decode, class Encode, class Load, class Save>
-std::string compare_native(const std::string& bytes, Decode decode, Encode encode, Load load, Save save)
+[[nodiscard]] std::string compare_native(
+    const std::string& bytes, Decode decode, Encode encode, Load load, Save save)
 {
     Legacy original { };
     std::string error;
-    auto parsed = decode(bytes);
+    const auto parsed = decode(bytes);
     if (!load(bytes, &original, &error)) {
-        return parsed ? "unexpected acceptance" : "malformed";
+        if (parsed) {
+            return "unexpected acceptance";
+        }
+
+        return "malformed";
     }
+
     if (!parsed) {
         return "read";
     }
     auto record = *parsed.value();
-    auto unchanged = encode(record);
+    const auto unchanged = encode(record);
     if (!unchanged || *unchanged.value() != bytes) {
         return "source";
     }
@@ -338,9 +405,11 @@ std::string compare_native(const std::string& bytes, Decode decode, Encode encod
     if (!rebuilt || !load(*rebuilt.value(), &actual, &error) || save(original) != save(actual)) {
         return "projection";
     }
+
     if constexpr (std::is_same_v<Legacy, objects_json::ObjectSaveData>) {
         return check_binary_round_trip(actual);
     }
+
     if constexpr (std::is_same_v<Legacy, character_json::CharacterData>) {
         char_file_u stored { };
         if (!character_json::apply_character_data_to_store(actual, &stored)) {
@@ -350,29 +419,49 @@ std::string compare_native(const std::string& bytes, Decode decode, Encode encod
     return { };
 }
 
-std::string native_file(const disk::path& file, int depth, const std::string& bytes)
+// Runs compare_native with the codec and server functions that the file's name calls for. depth is
+// the number of directories below accounts/; a file at depth 1 is a flat account file. Returns
+// "unknown file" for any other name.
+[[nodiscard]] std::string compare_native_file(
+    const disk::path& file, int depth, const std::string& bytes)
 {
     if (file.filename() == "account.json" || depth == 1) {
-        return compare_native<account::AccountData>(bytes, decode_account, encode_account, account::deserialize_account_from_json, account::serialize_account_to_json);
+        return compare_native<account::AccountData>(bytes, decode_account, encode_account,
+            account::deserialize_account_from_json, account::serialize_account_to_json);
     }
+
     const auto extension = file.stem().extension();
     if (extension == ".character") {
-        return compare_native<character_json::CharacterData>(bytes, decode_character, encode_character, character_json::deserialize_character_from_json, character_json::serialize_character_to_json);
+        return compare_native<character_json::CharacterData>(bytes, decode_character,
+            encode_character, character_json::deserialize_character_from_json,
+            character_json::serialize_character_to_json);
     }
+
     if (extension == ".objects") {
-        return compare_native<objects_json::ObjectSaveData>(bytes, decode_inventory, encode_inventory, objects_json::deserialize_objects_from_json, objects_json::serialize_objects_to_json);
+        return compare_native<objects_json::ObjectSaveData>(bytes, decode_inventory,
+            encode_inventory, objects_json::deserialize_objects_from_json,
+            objects_json::serialize_objects_to_json);
     }
+
     if (extension == ".exploits") {
-        return compare_native<exploits_json::ExploitHistoryData>(bytes, decode_exploits, encode_exploits, exploits_json::deserialize_exploits_from_json, exploits_json::serialize_exploits_to_json);
+        return compare_native<exploits_json::ExploitHistoryData>(bytes, decode_exploits,
+            encode_exploits, exploits_json::deserialize_exploits_from_json,
+            exploits_json::serialize_exploits_to_json);
     }
-    if (file.filename() == "vault_light.json" || file.filename() == "vault_dark.json" || file.filename() == "vault_third.json") {
-        return compare_native<bank_vault>(bytes, decode_vault, encode_vault, deserialize_bank_vault, serialize_bank_vault);
+
+    if (file.filename() == "vault_light.json" || file.filename() == "vault_dark.json"
+        || file.filename() == "vault_third.json") {
+        return compare_native<bank_vault>(
+            bytes, decode_vault, encode_vault, deserialize_bank_vault, serialize_bank_vault);
     }
+
     return "unknown file";
 }
 
-// Opt-in comparison against a trusted read-only snapshot. Diagnostics are counts only.
-TEST(PlayerPersistenceParity, OfflineSnapshot)
+// Runs only when ROTS_PLAYER_SNAPSHOT names an absolute copy of lib. ROTS_PLAYER_EXCEPTIONS may
+// name a file of accepted differences, one "<label><tab><path below lib>" per line. Output is
+// labels and counts only, because the files hold real players' data.
+TEST(PlayerPersistenceParity, AgreesWithTheServerOnEveryOfflineSnapshotFile)
 {
     const auto* directory = std::getenv("ROTS_PLAYER_SNAPSHOT");
     if (!directory) {
@@ -391,7 +480,7 @@ TEST(PlayerPersistenceParity, OfflineSnapshot)
         ASSERT_TRUE(lines.eof());
     }
     std::size_t compared = 0;
-    for (const std::string format : { "players", "plrobjs", "exploits", "accounts" }) {
+    for (const std::string_view format : { "players", "plrobjs", "exploits", "accounts" }) {
         std::map<std::string, std::size_t> failures;
         std::size_t total = 0;
         std::error_code error;
@@ -412,22 +501,39 @@ TEST(PlayerPersistenceParity, OfflineSnapshot)
                 continue;
             }
             const auto& file = cursor->path();
-            if ((format == "plrobjs" && file.extension() != ".obj") || (format == "exploits" && file.extension() != ".exploits")) {
+            if ((format == "plrobjs" && file.extension() != ".obj")
+                || (format == "exploits" && file.extension() != ".exploits")) {
                 continue;
             }
-            if (format == "accounts" && (file.extension() != ".json" || file.stem().extension() == ".migration")) {
+
+            if (format == "accounts"
+                && (file.extension() != ".json" || file.stem().extension() == ".migration")) {
                 continue;
             }
+
             std::ifstream input(file, std::ios::binary);
             ASSERT_TRUE(input);
-            const std::string bytes((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+            const std::string bytes(
+                (std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
             ASSERT_FALSE(input.bad());
             ++total;
-            const auto difference = format == "accounts" ? native_file(file, cursor.depth(), bytes) : format == "players" ? compare_player(bytes)
-                : format == "plrobjs"                                                                                     ? compare_inventory(bytes)
-                                                                                                                          : compare_history(bytes);
-            if (!difference.empty() && !exceptions.erase(difference + "\t" + file.lexically_relative(root).generic_string())) {
-                ++failures[difference];
+            std::string difference;
+            if (format == "accounts") {
+                difference = compare_native_file(file, cursor.depth(), bytes);
+            } else if (format == "players") {
+                difference = compare_player(bytes);
+            } else if (format == "plrobjs") {
+                difference = compare_inventory(bytes);
+            } else {
+                difference = compare_history(bytes);
+            }
+
+            if (!difference.empty()) {
+                const std::string relative_path = file.lexically_relative(root).generic_string();
+                const bool is_accepted = exceptions.erase(difference + "\t" + relative_path) != 0;
+                if (!is_accepted) {
+                    ++failures[difference];
+                }
             }
         }
         ASSERT_FALSE(error);

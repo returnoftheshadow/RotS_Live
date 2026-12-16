@@ -1,15 +1,14 @@
-#include "rots/text_formatting/number_text.h"
 #include "../utils.h"
+#include "rots/text_formatting/number_text.h"
 
 #include <gtest/gtest.h>
 
 #include <cstdlib>
-#include <limits>
 #include <string>
 
-TEST(AppendOrdinal, MatchesNthForEveryNumberTheGameShows)
+TEST(AppendOrdinal, MatchesNthForDaysRanksAndYearsUpToThreeThousand)
 {
-    // Days run 1 to 30 and years into the thousands; a few negatives cover a corrupt value.
+    // Covers days, player-kill ranks and years; the negatives stand for a corrupt saved value.
     std::string ordinal;
     for (int number = -30; number <= 3000; ++number) {
         char* legacy_ordinal = nth(number);

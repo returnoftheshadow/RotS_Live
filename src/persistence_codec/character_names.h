@@ -1,16 +1,18 @@
 #pragma once
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace rots::persistence_codec::detail {
-// The file vocabulary is stable even when runtime tables change.
+// The saved name of one bit in a flag field.
 struct Flag {
     std::string_view name; // Serialized name.
     std::uint32_t mask; // Legacy file bit.
 };
 
+// Bits of CharacterRecord::player_flags.
 inline constexpr Flag PLAYER_FLAGS[] = {
     { "is_nchanged", (1u << 1) },
     { "frozen", (1u << 2) },
@@ -35,6 +37,7 @@ inline constexpr Flag PLAYER_FLAGS[] = {
     { "was_kitted", (1u << 21) },
 };
 
+// Bits of the character and account preference_flags.
 inline constexpr Flag PREFERENCE_FLAGS[] = {
     { "brief", (1u << 0) },
     { "compact", (1u << 1) },
@@ -69,6 +72,7 @@ inline constexpr Flag PREFERENCE_FLAGS[] = {
     { "advanced_prompt", (1u << 31) },
 };
 
+// Bits of CharacterRecord::affected_flags and of each affect.
 inline constexpr Flag AFFECTED_FLAGS[] = {
     { "detect_hidden", (1u << 0) },
     { "infrared", (1u << 1) },
@@ -102,15 +106,35 @@ inline constexpr Flag AFFECTED_FLAGS[] = {
     { "hallucinate", (1u << 31) },
 };
 
+// Bits of CharacterRecord::hide_flags.
 inline constexpr Flag HIDE_FLAGS[] = {
     { "hiding_well", 0x01 },
     { "snuck_in", 0x04 },
 };
-inline constexpr std::string_view COLOR_KEYS[] = { "narrate", "chat", "yell", "tell", "say", "roomname", "hit", "damage", "character", "object", "enemy", "description", "group", "magic", "weather", "mob" };
 
-// Project known bits in the original writer's order.
+// Saved color slot names, indexed by the legacy color slot number.
+inline constexpr std::string_view COLOR_KEYS[] = {
+    "narrate",
+    "chat",
+    "yell",
+    "tell",
+    "say",
+    "roomname",
+    "hit",
+    "damage",
+    "character",
+    "object",
+    "enemy",
+    "description",
+    "group",
+    "magic",
+    "weather",
+    "mob",
+};
+
+// Returns the names of the bits set in bits, in table order. Bits missing from table are dropped.
 template <std::size_t Count>
-std::vector<std::string> names(std::uint32_t bits, const Flag (&table)[Count])
+[[nodiscard]] std::vector<std::string> names(std::uint32_t bits, const Flag (&table)[Count])
 {
     std::vector<std::string> result;
     for (const auto& entry : table) {

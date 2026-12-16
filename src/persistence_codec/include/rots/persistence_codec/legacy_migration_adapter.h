@@ -1,16 +1,21 @@
 #pragma once
 #include "rots/persistence_codec/player_codec.h"
+#include <string_view>
 
 namespace rots::persistence_codec {
-// Import only. The caller retains original bytes for rollback and audit.
+// Converts the server's legacy player, object and exploit saves to portable records.
 class LegacyMigrationAdapter {
 public:
-    // Parse one version 1 text save. Authentication stays with the original account.
+    // Parses a version 1 text save. Host and password lines are skipped. Fails with Malformed on
+    // bad framing or a bad description, and with InvalidRecord on any other unsupported, repeated
+    // or out-of-range field.
     [[nodiscard]] static Result<persistence_dto::CharacterRecord> player(std::string_view text);
-    // Convert little-endian ILP32 .obj bytes to schema 1 for first-login enchant
-    // inference. Accept EOF after the alias sentinel.
-    [[nodiscard]] static Result<persistence_dto::InventoryBundleRecord> inventory(std::string_view bytes);
-    // Import signed historical references without reconstructing lost high bits.
+    // Converts a little-endian ILP32 .obj save to a schema 1 record. The follower section may be
+    // absent. Fails with Malformed on truncated or inconsistent data.
+    [[nodiscard]] static Result<persistence_dto::InventoryBundleRecord> inventory(
+        std::string_view bytes);
+    // Converts a file of 80-byte exploit records. A negative victim ID is kept as a historical
+    // code. Fails with Malformed on a partial record.
     [[nodiscard]] static Result<persistence_dto::ExploitHistory> exploits(std::string_view bytes);
 };
 } // namespace rots::persistence_codec
