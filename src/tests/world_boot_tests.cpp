@@ -1058,6 +1058,49 @@ TEST_F(WorldBootDeathTest, KeepsTheLastExitAndNarrowsAllThreeEffectFields)
     rots_tests::expect_world_fixture(check_duplicate_exit);
 }
 
+// Boots rooms and objects whose markers are split from their number or joined to text, using only
+// the server's loaders because the codec refuses these files.
+void check_marker_words()
+{
+    ScratchWorld scratch;
+    ASSERT_NO_FATAL_FAILURE(scratch.prepare());
+    write_bytes("world/wld/11.wld",
+        "#1101\nDock~\n~\n0 0 0 0\nD 3\nEast~\ndoor~\n1 -1 1102 3\nElost~\nfound~\ntext~\nS\n"
+        "#1102\nB~\n~\n0 0 0 0\nD2lost~\nSouth~\ngate~\n0 -1 1101 0\nS#1103\n"
+        "C~\n~\n0 0 0 0\nS\n#99999\n$~\n");
+    write_bytes("world/obj/11.obj",
+        "#1106lost~\nbase~\nThe base~\na base~\n~\n5 8 1\n1 2 3 4 5\n6 7 -1\n2 3 4 0 0\n"
+        "Elost~\nfound~\ntext~\nA9 4 -2\n#99999\n");
+    index_boot(DB_BOOT_ZON);
+    delete[] room_data::BASE_WORLD;
+    room_data::BASE_WORLD = nullptr;
+    index_boot(DB_BOOT_WLD);
+    index_boot(DB_BOOT_OBJ);
+
+    EXPECT_EQ(nullptr, world[0].dir_option[3]);
+    ASSERT_NE(nullptr, world[0].dir_option[0]);
+    EXPECT_STREQ("3\n\rEast", world[0].dir_option[0]->general_description);
+    ASSERT_NE(nullptr, world[0].ex_description);
+    EXPECT_STREQ("found", world[0].ex_description->keyword);
+    ASSERT_NE(nullptr, world[1].dir_option[2]);
+    EXPECT_STREQ("South", world[1].dir_option[2]->general_description);
+    EXPECT_STREQ("C", world[2].name);
+    EXPECT_EQ(1102, world[2].number);
+
+    ASSERT_EQ(0, top_of_objt);
+    EXPECT_EQ(1106, obj_index[0].virt);
+    EXPECT_STREQ("base", obj_proto[0].name);
+    ASSERT_NE(nullptr, obj_proto[0].ex_description);
+    EXPECT_STREQ("found", obj_proto[0].ex_description->keyword);
+    EXPECT_EQ(4, obj_proto[0].affected[0].location);
+    EXPECT_EQ(-2, obj_proto[0].affected[0].modifier);
+}
+
+TEST_F(WorldBootDeathTest, LegacyReadersTakeEachMarkerAsOneWholeWord)
+{
+    rots_tests::expect_world_fixture(check_marker_words);
+}
+
 TEST_F(WorldBootDeathTest, ReturningToAPreviousZoneReportsBothNumbers)
 {
     EXPECT_EXIT({

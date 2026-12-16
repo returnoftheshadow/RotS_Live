@@ -146,6 +146,46 @@ TEST(WorldCodecs, RejectsRoomSectionsHiddenByAnOverlongHeaderAndSplitEffectRows)
     EXPECT_TRUE(parse(WorldFormat::ROOMS, header + "\nF\n  1 2 3 4" + end));
 }
 
+// The server reads a marker as one whole word: it finds no direction after "D " and drops text
+// joined to a marker. WorldBootDeathTest.LegacyReadersTakeEachMarkerAsOneWholeWord shows both.
+TEST(WorldCodecs, RejectsRoomMarkersTheServerWouldReadDifferently)
+{
+    const std::string start = "#1\nOne~\n~\n1 8 2 3\n";
+    const std::string end = "\nS\n#99999\n$~\n";
+    const std::string exit_body = "~\ndoor~\n0 -1 1 0";
+    for (const auto* marker : { "D 3\n", "D\n3\n", "D3East" }) {
+        EXPECT_FALSE(parse(WorldFormat::ROOMS, start + marker + exit_body + end)) << marker;
+    }
+    for (const auto* marker : { "D0\n", "D3\r\n", "D3\t", "D3 East", "D03\n", "D+3\n" }) {
+        EXPECT_TRUE(parse(WorldFormat::ROOMS, start + marker + exit_body + end)) << marker;
+    }
+    EXPECT_FALSE(parse(WorldFormat::ROOMS, start + "Ekeyword~\nText~" + end));
+    EXPECT_TRUE(parse(WorldFormat::ROOMS, start + "E keyword~\nText~" + end));
+    EXPECT_TRUE(parse(WorldFormat::ROOMS, start + "E\nkeyword~\nText~" + end));
+    EXPECT_FALSE(parse(WorldFormat::ROOMS, start + "S#2\nTwo~\n~\n1 0 0" + end));
+}
+
+TEST(WorldCodecs, RejectsObjectAndMobileMarkersTheServerWouldReadDifferently)
+{
+    const std::string body = "base~\nThe base~\na base~\n~\n5 8 1\n1 2 3 4 5\n6 7 -1\n2 3 4 0 0\n";
+    const std::string end = "\n#99999\n";
+    EXPECT_TRUE(parse(WorldFormat::OBJECTS, "#1106\n" + body + "E\nkey~\ntext~\nA 4 -2" + end));
+    EXPECT_FALSE(parse(WorldFormat::OBJECTS, "#1106\n" + body + "Ekey~\ntext~\nA 4 -2" + end));
+    EXPECT_FALSE(parse(WorldFormat::OBJECTS, "#1106\n" + body + "A4 -2" + end));
+    EXPECT_FALSE(parse(WorldFormat::OBJECTS, "#1106" + body + "A 4 -2" + end));
+    EXPECT_FALSE(parse(WorldFormat::OBJECTS, "# 1106\n" + body + "A 4 -2" + end));
+    EXPECT_TRUE(parse(WorldFormat::OBJECTS, "#+01106\t\n" + body + "A\r\n4 -2" + end));
+
+    const auto mobile = read_bytes(fixture_path("mob"));
+    const auto header_end = mobile.find('\n');
+    ASSERT_NE(mobile.npos, header_end);
+    ASSERT_TRUE(parse(WorldFormat::MOBILES, mobile));
+    const auto header = mobile.substr(0, header_end);
+    const auto rest = mobile.substr(header_end + 1);
+    EXPECT_FALSE(parse(WorldFormat::MOBILES, header + rest));
+    EXPECT_FALSE(parse(WorldFormat::MOBILES, "# " + mobile.substr(1)));
+}
+
 TEST(WorldCodecs, RejectsResetRowsThatWouldConsumeTheNextCommandOrStop)
 {
     const std::string start = "#11 Dock~\n~\n~\n0\nx 0 0 0\n1199\n10\n2\n";
