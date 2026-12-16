@@ -19,8 +19,11 @@ using Result = outcome::Outcome<Value, Problem>;
 // Decode authored values, retaining original bytes and record boundaries.
 [[nodiscard]] Result<persistence_dto::WorldDocument> parse(persistence_dto::WorldFormat format, std::string_view bytes);
 
-// Replace changed fields in an existing document. Reject structural edits,
-// stale offsets and changes that do not decode back to the requested values.
+// Replace changed fields in an existing document. For tilde-terminated text,
+// accept LF or the server's LF-CR spelling. A CR before LF remains part of
+// the authored text. Re-reading adds a CR after each retained LF and one
+// more CR for each following empty line.
+// Reject structural edits, stale offsets and changes that fail verification.
 [[nodiscard]] Result<std::string> serialize(const persistence_dto::WorldDocument& document);
 
 } // namespace rots::world_codecs

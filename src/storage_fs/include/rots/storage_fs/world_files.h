@@ -14,9 +14,12 @@ public:
         New // index.new
     };
 
-    // The caller keeps storage alive for this adapter and its batches.
-    explicit WorldFiles(AtomicFileStore& storage, Index selection = Index::Standard)
+    // Keep storage and the sink alive for the adapter and its batches.
+    // The sink receives validated relative file names and zero-based byte
+    // offsets. Keep it private when reading an offline snapshot.
+    WorldFiles(AtomicFileStore& storage, diagnostic_log::DiagnosticLogger& logger, Index selection = Index::Standard)
         : files(storage)
+        , diagnostics(logger)
         , selected(selection)
     {
     }
@@ -29,6 +32,7 @@ public:
 
 private:
     AtomicFileStore& files; // Borrowed root and transaction owner.
+    diagnostic_log::DiagnosticLogger& diagnostics; // Borrowed sink for read failures.
     Index selected; // Index set shared by all reads.
 };
 

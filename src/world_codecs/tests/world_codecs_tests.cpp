@@ -71,6 +71,142 @@ TEST(WorldCodecs, ChangesOnlyTheSelectedFieldAcrossAllSevenFiles)
     verify_edit<WorldMudlleDef>(families[6], "stub\n#99999", "stub\n@abc Mabc\n#99999", [](auto& program) -> void { program.source = "@abc Mabc\n"; });
 }
 
+TEST(WorldCodecs, RejectsCommentsOutsideTheZoneCommandList)
+{
+    const auto root = filesystem::path(__FILE__).parent_path().parent_path().parent_path().parent_path();
+    for (const auto& family : families) {
+        const auto path = root / "tests/fixtures/persistence/world" / family.extension / (std::string("11.") + family.extension);
+        const auto bytes = read_bytes(path);
+        for (const auto* comment : { "* comment\n", "= heading\r\n" }) {
+            const auto parsed = parse(family.format, comment + bytes);
+            ASSERT_FALSE(parsed) << family.extension;
+            EXPECT_EQ(0u, parsed.error()->offset);
+        }
+    }
+    EXPECT_FALSE(parse(WorldFormat::Rooms, "#1\nOne~\n~\n1 0 0\nS\n* stray\n#2\nTwo~\n~\n1 0 0\nS\n#99999\n$~\n"));
+}
+
+TEST(WorldCodecs, RequiresRoomNumbersOnTheLineFollowingTheDescription)
+{
+    const std::string start = "#1\nOne~\n~\n";
+    const std::string end = "\nS\n#99999\n$~\n";
+    for (const auto* numbers : { "\n1 8 2 3", " \t\r\n1 8 2 3", "1 8\n2 3", "1\n8 2 3" }) {
+        EXPECT_FALSE(parse(WorldFormat::Rooms, start + numbers + end));
+    }
+    EXPECT_TRUE(parse(WorldFormat::Rooms, start + "  1 8 2" + end));
+    EXPECT_TRUE(parse(WorldFormat::Rooms, start + "\r1 8 2 3" + end));
+}
+
+TEST(WorldCodecs, KeepsRoomNumbersInsideTheLegacyReadBufferEvenAfterAnEdit)
+{
+    const auto start = "#1\nOne~\n~\n" + std::string(247, ' ');
+    const std::string end = "\nS\n#99999\n$~\n";
+    const auto parsed = parse(WorldFormat::Rooms, start + "1 8 2 3" + end);
+    ASSERT_TRUE(parsed);
+    auto document = *parsed.value();
+    std::get<RoomFileDocument>(document).records.front().record.level = 30;
+    EXPECT_FALSE(serialize(document));
+    EXPECT_FALSE(parse(WorldFormat::Rooms, start + "1 8 2 30" + end));
+}
+
+TEST(WorldCodecs, RejectsRoomSectionsHiddenByAnOverlongHeaderAndSplitEffectRows)
+{
+    const std::string header = "#1\nOne~\n~\n1 8 2 3";
+    const std::string end = "\nS\n#99999\n$~\n";
+    EXPECT_FALSE(parse(WorldFormat::Rooms, header + std::string(247, ' ') + "F" + end));
+    EXPECT_TRUE(parse(WorldFormat::Rooms, header + std::string(247, ' ') + end));
+    EXPECT_FALSE(parse(WorldFormat::Rooms, header + "\nF\n1 2\n3 4" + end));
+    EXPECT_FALSE(parse(WorldFormat::Rooms, header + "\nF\n1 2 3" + std::string(249, ' ') + "4" + end));
+    EXPECT_TRUE(parse(WorldFormat::Rooms, header + "\nF\n  1 2 3 4" + end));
+}
+
+TEST(WorldCodecs, RejectsResetRowsThatWouldConsumeTheNextCommandOrStop)
+{
+    const std::string start = "#11 Dock~\n~\n~\n0\nx 0 0 0\n1199\n10\n2\n";
+    for (const auto* row : { "M 0 1105 1101 1", "E 0 1 2 3 4 5 6", "P 0 1 2 3 4 5", "O 0 1 2 3 4", "* 0 1 2 3 4" }) {
+        EXPECT_FALSE(parse(WorldFormat::Zones, start + row + "\nS\n")) << row;
+        EXPECT_FALSE(parse(WorldFormat::Zones, start + row + " \t\r\nE 0 1 2 3 4 5 6 7\nS\n")) << row;
+        EXPECT_TRUE(parse(WorldFormat::Zones, start + row + " comment\nS\n")) << row;
+    }
+}
+
+TEST(WorldCodecs, RejectsSignsThatLetTheSecondResetScanReadPastAComment)
+{
+    const std::string start = "#11 Dock~\n~\n~\n0\nx 0 0 0\n1199\n10\n2\n";
+    for (const auto* row : { "M 0 1105 1101 -", "P 0 1 2 3 4 +", "E 0 - 5 6" }) {
+        EXPECT_FALSE(parse(WorldFormat::Zones, start + row + "\nE 0 1 2 3 4 5 6 7\nS\n")) << row;
+    }
+}
+
+TEST(WorldCodecs, PreservesSignAndLongNumberCommentsWhenEditingALaterReset)
+{
+    const std::string prefix = "#11 Dock~\n~\n~\n0\nx 0 0 0\n1199\n10\n2\n"
+                               "* - old keeper\n* 999999999999999999999999 closed\n= 1 new section\nM 0 ";
+    const std::string suffix = " 1101 0 100 100 1 1\nS\n";
+    const auto parsed = parse(WorldFormat::Zones, prefix + "1105" + suffix);
+    ASSERT_TRUE(parsed);
+    auto document = *parsed.value();
+    auto& commands = std::get<WorldFileDocument<WorldZoneDef>>(document).records.front().record.commands;
+    ASSERT_EQ(4u, commands.size());
+    commands.back().args[0] = 1111;
+    const auto written = serialize(document);
+    ASSERT_TRUE(written);
+    EXPECT_EQ(prefix + "1111" + suffix, *written.value());
+}
+
+TEST(WorldCodecs, EditsOneWordWithoutInsertingServerCarriageReturnsOnDisk)
+{
+    verify_edit<WorldRoomDef>(families[0], "Two chairs", "Three chairs", [](auto& room) -> void {
+        const auto position = room.description.find("Two chairs");
+        ASSERT_NE(room.description.npos, position);
+        room.description.replace(position, 3, "Three");
+    });
+    const std::string start = "#1\nOne~\n";
+    const std::string end = "~\n1 8 2 3\nS\n#99999\n$~\n";
+    const auto parsed = parse(WorldFormat::Rooms, start + "First\nSecond" + end);
+    ASSERT_TRUE(parsed);
+    auto document = *parsed.value();
+    auto& room = std::get<RoomFileDocument>(document).records.front().record;
+    for (const auto* description : { "First\nThird", "First\n\rThird" }) {
+        room.description = description;
+        const auto written = serialize(document);
+        ASSERT_TRUE(written);
+        EXPECT_EQ(start + "First\nThird" + end, *written.value());
+        const auto reread = parse(WorldFormat::Rooms, *written.value());
+        ASSERT_TRUE(reread);
+        EXPECT_EQ("First\n\rThird", std::get<RoomFileDocument>(*reread.value()).records.front().record.description);
+    }
+}
+
+TEST(WorldCodecs, RetainsBlankParagraphsWhenEditingDecodedOrPlainText)
+{
+    const std::string start = "#1\nOne~\n";
+    const std::string end = "~\n1 8 2 3\nS\n#99999\n$~\n";
+    for (const std::string separator : { "\n\n", "\r\n\r\n", "\n\t\n\n" }) {
+        const auto parsed = parse(WorldFormat::Rooms, start + "First" + separator + "Second" + end);
+        ASSERT_TRUE(parsed);
+        auto document = *parsed.value();
+        auto& description = std::get<RoomFileDocument>(document).records.front().record.description;
+        const auto position = description.find("Second");
+        ASSERT_NE(description.npos, position);
+        description.replace(position, 6, "Third");
+        const auto written = serialize(document);
+        ASSERT_TRUE(written);
+        EXPECT_EQ(start + "First" + separator + "Third" + end, *written.value());
+        const auto reread = parse(WorldFormat::Rooms, *written.value());
+        ASSERT_TRUE(reread);
+        EXPECT_EQ(description, std::get<RoomFileDocument>(*reread.value()).records.front().record.description);
+        for (const auto* replacement : { "New\n\nParagraph", "New\n\r\n\rParagraph", "New\n\r\rParagraph" }) {
+            description = replacement;
+            const auto plain = serialize(document);
+            ASSERT_TRUE(plain);
+            const auto normalized = parse(WorldFormat::Rooms, *plain.value());
+            ASSERT_TRUE(normalized);
+            EXPECT_EQ("New\n\r\rParagraph", std::get<RoomFileDocument>(*normalized.value()).records.front().record.description);
+        }
+    }
+}
+
 TEST(WorldCodecs, RejectsTruncatedRecordsAndUnrepresentableEdits)
 {
     for (const auto& family : families) {
@@ -178,20 +314,10 @@ TEST(WorldCodecs, KeepsAnOmittedClosingHourDistinctFromMidnight)
     }
 }
 
-TEST(WorldCodecs, AllowsNoUnapprovedRoundTripDepartures)
+// Check every file, including unindexed definitions. Keep private paths
+// and record bytes out of assertion output.
+void check_corpus(const filesystem::path& root, int archive_limit)
 {
-    const auto directory = filesystem::path(__FILE__).parent_path();
-    EXPECT_TRUE(read_bytes(directory / "roundtrip_departures.txt").empty());
-}
-
-// The operator first verifies the manifest. Include unindexed records and
-// report only counts and fixed categories, never paths or document bytes.
-TEST(WorldCodecs, OfflineFiles)
-{
-    const auto* root = std::getenv("ROTS_WORLD_SNAPSHOT");
-    if (!root) {
-        GTEST_SKIP() << "Requires a verified read-only lib root";
-    }
     int archive_count = 0;
     for (const auto& family : families) {
         std::error_code error;
@@ -201,10 +327,10 @@ TEST(WorldCodecs, OfflineFiles)
         ASSERT_TRUE(index);
         std::set<std::string> indexed;
         std::string token;
-        while (index >> token && token != "$") {
+        while (index >> token && token.front() != '$') {
             indexed.insert(token);
         }
-        ASSERT_TRUE(token == "$");
+        ASSERT_TRUE(!token.empty() && token.front() == '$');
         int checked = 0;
         int archived = 0;
         for (; !error && entry != filesystem::directory_iterator(); entry.increment(error)) {
@@ -219,13 +345,14 @@ TEST(WorldCodecs, OfflineFiles)
             // Only a separately reviewed, byte-identical archive entry may
             // represent a non-definition. Never downgrade an indexed failure.
             const auto archive = filesystem::path(root) / "archive" / family.extension / path.filename();
-            if (filesystem::exists(archive, error)) {
+            if (archive_limit && filesystem::exists(archive, error)) {
                 ASSERT_FALSE(filesystem::is_symlink(archive, error));
                 ASSERT_TRUE(filesystem::is_regular_file(archive, error));
                 ASSERT_TRUE(indexed.count(path.filename().string()) == 0);
                 ASSERT_TRUE(bytes == read_bytes(archive));
                 ASSERT_FALSE(parsed);
-                ASSERT_LE(++archive_count, 4);
+                ++archive_count;
+                ASSERT_LE(archive_count, archive_limit);
                 ++archived;
                 continue;
             }
@@ -247,5 +374,21 @@ TEST(WorldCodecs, OfflineFiles)
         EXPECT_GT(checked, 0);
         std::printf("%s verified %d archived %d\n", family.extension, checked, archived);
     }
+}
+
+TEST(WorldCodecs, RoundTripsEveryPublicFileWithoutDepartures)
+{
+    const auto directory = filesystem::path(__FILE__).parent_path();
+    ASSERT_TRUE(read_bytes(directory / "roundtrip_departures.txt").empty());
+    check_corpus(directory.parent_path().parent_path().parent_path() / "tests/fixtures/persistence", 0);
+}
+
+TEST(WorldCodecs, OfflineFiles)
+{
+    const auto* root = std::getenv("ROTS_WORLD_SNAPSHOT");
+    if (!root) {
+        GTEST_SKIP() << "Requires a verified read-only lib root";
+    }
+    check_corpus(root, 4);
 }
 } // namespace

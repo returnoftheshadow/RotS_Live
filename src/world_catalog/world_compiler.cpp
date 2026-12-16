@@ -302,10 +302,27 @@ StoreResult<WorldCatalog> WorldCompiler::compile(const WorldDefinitionStore& sto
     detail::validate_scripts(catalog, diagnostics);
     status = collect<WorldShopDef>(store, WorldFormat::Shops, [&](const auto& shop) -> bool {
         tables.shops.push_back({ shop, catalog.mobile_index(shop.keeper), catalog.resolve_load_room(RoomVnum { shop.stock }) });
-        auto& definition = tables.shops.back().definition;
+        auto& compiled = tables.shops.back();
+        const auto warn = [&](const char* kind, int number) -> void {
+            diagnostics.log(Severity::Warning, "SHOP ERROR: shop #" + std::to_string(shop.number) + ": " + kind + " " + std::to_string(number) + " not found");
+        };
+        if (compiled.keeper < 0) {
+            warn("keeper mobile", shop.keeper.value());
+        }
+        if (catalog.resolve_load_room(RoomVnum { shop.room }).value() < 0) {
+            warn("trading room", shop.room);
+        }
+        if (compiled.stock.value() < 0) {
+            warn("stock room", shop.stock);
+        }
+        auto& definition = compiled.definition;
         for (auto& product : definition.products) {
             if (product >= 0) {
-                product = catalog.object_index(ObjVnum { product });
+                const int resolved = catalog.object_index(ObjVnum { product });
+                if (resolved < 0) {
+                    warn("product object", product);
+                }
+                product = resolved;
             }
         }
         for (auto& trade : definition.trades) {

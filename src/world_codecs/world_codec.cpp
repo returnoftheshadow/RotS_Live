@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <initializer_list>
 #include <limits>
 #include <type_traits>
 
@@ -95,9 +96,9 @@ namespace {
             }
         }
 
-        void horizontal()
+        void skip_inline_space()
         {
-            while (peek() == ' ' || peek() == '\t') {
+            while (blank(peek()) && peek() != '\n') {
                 ++cursor;
             }
         }
@@ -126,6 +127,15 @@ namespace {
             return value == '-' || value == '+' || (value >= '0' && value <= '9');
         }
 
+        bool reset_number() const
+        {
+            auto position = cursor;
+            if (peek() == '+' || peek() == '-') {
+                ++position;
+            }
+            return position < source.size() && source[position] >= '0' && source[position] <= '9';
+        }
+
         // Non-consuming lookahead distinguishes numeric terminators from editable identifiers.
         bool at_number(int expected) const
         {
@@ -134,7 +144,7 @@ namespace {
             return result.ec == std::errc { } && value == expected;
         }
 
-        bool integer(std::int32_t& field)
+        bool integer(std::int32_t& field, bool disabled_reset = false)
         {
             skip();
             const auto start = cursor;
@@ -143,7 +153,11 @@ namespace {
             }
             std::int32_t value = 0;
             const auto result = std::from_chars(source.data() + cursor, source.data() + source.size(), value);
-            if (result.ec != std::errc { }) {
+            if (disabled_reset && result.ec == std::errc::result_out_of_range) {
+                // A disabled row can start with a number in free text. The
+                // 32-bit loader clamps it to long before writing the low half.
+                value = source[start] == '-' ? std::numeric_limits<std::int32_t>::min() : std::numeric_limits<std::int32_t>::max();
+            } else if (result.ec != std::errc { }) {
                 return reject("expected integer");
             }
             cursor = result.ptr - source.data();
@@ -170,6 +184,35 @@ namespace {
         bool numbers(Fields&... fields)
         {
             return (integer(fields) && ...);
+        }
+
+        // load_rooms uses fgets(buf, 255, fl) and one sscanf for both
+        // headers and effects. Any spill is read as a new section token.
+        bool room_numbers(std::initializer_list<std::int32_t*> required, std::int32_t* level = nullptr)
+        {
+            constexpr std::size_t line_limit = 254;
+            const auto line = source.substr(cursor, source.find('\n', cursor) - cursor);
+            if (line.size() > line_limit && !std::all_of(line.begin() + line_limit, line.end(), blank)) {
+                return reject("room numbers exceed line buffer");
+            }
+            for (auto* field : required) {
+                skip_inline_space();
+                if (!numeric() || !integer(*field)) {
+                    return reject("missing room number on the same line");
+                }
+            }
+            if (level) {
+                skip_inline_space();
+                if (numeric()) {
+                    if (!integer(*level)) {
+                        return false;
+                    }
+                } else if (*level) {
+                    return reject("absent room level");
+                }
+            }
+            next_line();
+            return true;
         }
 
         template <class Values>
@@ -239,7 +282,15 @@ namespace {
                         if (field.size() > edit_limit || field.find_first_of("#~") != field.npos) {
                             return reject("unrepresentable editor text");
                         }
-                        replace(start, cursor - line.size() + last - 1, field);
+                        if (mode == Mode::Verify) {
+                            return reject("edit changes interpretation");
+                        }
+                        const auto end = cursor - line.size() + last - 1;
+                        const auto encoded = encode_text(field, source.substr(start, end - start));
+                        if (field.size() > edit_limit) {
+                            return reject("unrepresentable editor text");
+                        }
+                        replace(start, end, encoded);
                     }
                     return good();
                 }
@@ -296,6 +347,70 @@ namespace {
         }
 
     private:
+        // A control-only continuation line contributes a CR without an LF
+        // to the decoded value. Keep its original spelling when possible.
+        static void write_continuation(std::string& wire, std::string_view& original, std::size_t empty_lines)
+        {
+            const auto newline = original.find('\n');
+            original = newline == original.npos ? std::string_view { } : original.substr(newline + 1);
+            while (!original.empty()) {
+                std::size_t prefix = 0;
+                while (prefix < original.size() && original[prefix] != '\n' && static_cast<unsigned char>(original[prefix]) < ' ') {
+                    ++prefix;
+                }
+                if (prefix == original.size() || original[prefix] != '\n') {
+                    wire.append(empty_lines, '\n');
+                    wire.append(original.substr(0, prefix));
+                    return;
+                }
+                if (empty_lines) {
+                    wire.append(original.substr(0, prefix + 1));
+                    --empty_lines;
+                }
+                original.remove_prefix(prefix + 1);
+            }
+            wire.append(empty_lines, '\n');
+        }
+
+        // Convert caller LF or server LF-CR to one wire LF. Reuse control
+        // bytes stripped from the start of each original continuation line.
+        // The verification pass compares against the server spelling.
+        static std::string encode_text(std::string& field, std::string_view original)
+        {
+            std::string wire;
+            std::string decoded;
+            std::string_view remaining = field;
+            while (!remaining.empty()) {
+                const auto newline = remaining.find('\n');
+                if (newline == remaining.npos) {
+                    wire.append(remaining);
+                    decoded.append(remaining);
+                    break;
+                }
+                const auto line = remaining.substr(0, newline + 1);
+                wire.append(line);
+                decoded.append(line);
+                decoded += '\r';
+                remaining.remove_prefix(line.size());
+                if (!remaining.empty() && remaining.front() == '\r') {
+                    remaining.remove_prefix(1);
+                }
+                std::size_t empty_lines = 0;
+                while (!remaining.empty() && (remaining.front() == '\r' || remaining.front() == '\n')) {
+                    ++empty_lines;
+                    const bool plain_newline = remaining.front() == '\n';
+                    remaining.remove_prefix(1);
+                    if (plain_newline && !remaining.empty() && remaining.front() == '\r') {
+                        remaining.remove_prefix(1);
+                    }
+                }
+                decoded.append(empty_lines, '\r');
+                write_continuation(wire, original, empty_lines);
+            }
+            field = std::move(decoded);
+            return wire;
+        }
+
         void replace(std::size_t start, std::size_t end, std::string_view replacement)
         {
             if (mode == Mode::Verify) {
@@ -327,18 +442,12 @@ namespace {
 
     bool body(Reader& input, WorldRoomDef& room)
     {
-        if (!input.text(room.name) || room.name.find('$') == 0 || !input.text(room.description) || !input.numbers(room.zone, room.flags, room.sector)) {
+        if (!input.text(room.name) || room.name.find('$') == 0 || !input.text(room.description)) {
             return false;
         }
-        input.horizontal();
-        if (input.numeric()) {
-            if (!input.integer(room.level)) {
-                return false;
-            }
-        } else if (room.level) {
-            return input.reject("absent room level");
+        if (!input.room_numbers({ &room.zone, &room.flags, &room.sector }, &room.level)) {
+            return false;
         }
-        input.next_line();
         std::size_t exits = 0, extras = 0, effects = 0;
         while (input.good()) {
             input.skip();
@@ -362,7 +471,12 @@ namespace {
                 }
             } else if (input.take('F')) {
                 if (!input.element(room.effects, effects++, [&](auto& effect) -> bool {
-                        return input.numbers(effect.type, effect.location, effect.modifier, effect.flags);
+                        // The section scanner consumes the F token and following whitespace.
+                        if (!blank(input.peek())) {
+                            return input.reject("missing room effect separator");
+                        }
+                        input.skip();
+                        return input.room_numbers({ &effect.type, &effect.location, &effect.modifier, &effect.flags });
                     })) {
                     return false;
                 }
@@ -422,7 +536,7 @@ namespace {
         std::int32_t* columns[] = { &object.level, &object.rarity, &object.material, &object.script, &object.version, &object.skin_base, &object.skin_own };
         const bool level_line = input.numeric();
         for (auto* column : columns) {
-            input.horizontal();
+            input.skip_inline_space();
             if (input.numeric()) {
                 if (!input.integer(*column)) {
                     return false;
@@ -478,24 +592,31 @@ namespace {
             count = 6;
             break;
         }
-        // The legacy reader stops converting numbers at the first comment token.
-        input.horizontal();
-        if (count && input.numeric()) {
-            if (!input.integer(command.condition)) {
-                return false;
-            }
-        } else if (command.condition) {
-            return false;
-        }
-        std::size_t slot = 0;
-        for (auto& argument : command.args) {
-            input.horizontal();
-            if (slot++ < count && input.numeric()) {
-                if (!input.integer(argument)) {
-                    return false;
+        // fscanf skips newlines looking for missing numbers. Only a
+        // nonnumeric token on this line prevents it consuming the next row.
+        const bool disabled = command.opcode == '*';
+        for (std::size_t column = 0; column <= command.args.size(); ++column) {
+            auto& field = column == 0 ? command.condition : command.args[column - 1];
+            if (count && column <= count) {
+                input.skip_inline_space();
+                if (input.reset_number()) {
+                    if (!input.integer(field, disabled)) {
+                        return false;
+                    }
+                    continue;
                 }
-            } else if (argument) {
-                return false;
+                if (!input.peek() || blank(input.peek())) {
+                    return input.reject("short zone command");
+                }
+                // A failed %hd can consume a sign. Extended commands then
+                // start a second scan for arguments six and seven.
+                if (count > 5 && column <= 5 && (input.peek() == '-' || input.peek() == '+')) {
+                    return input.reject("ambiguous sign in zone command");
+                }
+                count = 0;
+            }
+            if (field) {
+                return input.reject("absent zone argument");
             }
         }
         input.next_line();
@@ -590,10 +711,6 @@ namespace {
         std::size_t count = 0;
         while (input.good()) {
             input.skip();
-            while (input.peek() == '*' || input.peek() == '=') {
-                input.next_line();
-                input.skip();
-            }
             if constexpr (std::is_same_v<Definition, WorldShopDef>) {
                 if (input.take('$')) {
                     return input.take('~') && count == document.records.size();

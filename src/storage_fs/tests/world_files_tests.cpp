@@ -10,7 +10,7 @@ using WorldStorage = testing_support::ScratchTree;
 TEST_F(WorldStorage, KeepsIndexOrderAndPublishesOnlyTheCommittedEdit)
 {
     AtomicFileStore storage(root, *this);
-    WorldFiles files(storage);
+    WorldFiles files(storage, *this);
     const WriteOptions create { FileAccess::Private, true, true };
     ASSERT_TRUE(storage.replace("world/wld/index", "dock.wld\r\n11.wld\n$\n", create));
     ASSERT_TRUE(storage.replace("world/wld/index.min", "11.wld\n$\n", create));
@@ -23,8 +23,8 @@ TEST_F(WorldStorage, KeepsIndexOrderAndPublishesOnlyTheCommittedEdit)
     const auto& key = keys.value()->front();
     EXPECT_EQ("dock.wld", key.entry);
     EXPECT_EQ("11.wld", keys.value()->back().entry);
-    const auto mini = WorldFiles(storage, WorldFiles::Index::Mini).index(WorldFormat::Rooms);
-    const auto newer = WorldFiles(storage, WorldFiles::Index::New).index(WorldFormat::Rooms);
+    const auto mini = WorldFiles(storage, *this, WorldFiles::Index::Mini).index(WorldFormat::Rooms);
+    const auto newer = WorldFiles(storage, *this, WorldFiles::Index::New).index(WorldFormat::Rooms);
     ASSERT_TRUE(mini);
     ASSERT_TRUE(newer);
     ASSERT_EQ(1u, mini.value()->size());
@@ -60,10 +60,45 @@ TEST_F(WorldStorage, KeepsIndexOrderAndPublishesOnlyTheCommittedEdit)
     EXPECT_FALSE((*stale.value())->commit());
 }
 
+TEST_F(WorldStorage, StopsAtTheFirstDollarTokenAndKeepsTheIndexUntouched)
+{
+    AtomicFileStore storage(root, *this);
+    WorldFiles files(storage, *this);
+    for (const auto* tail : { "$\n../up.obj other.obj", "$ignored 11.obj" }) {
+        const auto index = std::string("11.obj\r\n") + tail;
+        ASSERT_TRUE(storage.replace("world/obj/index", index, { FileAccess::Private, true, false }));
+        const auto keys = files.index(WorldFormat::Objects);
+        ASSERT_TRUE(keys);
+        ASSERT_EQ(1u, keys.value()->size());
+        EXPECT_EQ("11.obj", keys.value()->front().entry);
+        EXPECT_EQ(index, bytes("world/obj/index"));
+    }
+}
+
+TEST_F(WorldStorage, LocatesReadFailuresWithoutQuotingInputOrAbsolutePaths)
+{
+    AtomicFileStore storage(root, *this);
+    WorldFiles files(storage, *this);
+    ASSERT_TRUE(storage.replace("world/obj/index", "11.obj\r\n../private.obj\n$\n", { FileAccess::Private, true, false }));
+    EXPECT_FALSE(files.index(WorldFormat::Objects));
+    EXPECT_EQ("world/obj/index at byte 8: invalid index entry", diagnostic);
+    diagnostic.clear();
+    const auto missing = files.load({ WorldFormat::Objects, "11.obj" });
+    ASSERT_FALSE(missing);
+    EXPECT_EQ(StoreError::NotFound, *missing.error());
+    EXPECT_EQ("world/obj/11.obj: file not found", diagnostic);
+    diagnostic.clear();
+    ASSERT_TRUE(storage.replace("world/wld/harbor.wld", "#1\nDock~\n~\n1 2 3\nS\n#private\n", { FileAccess::Private, true, false }));
+    const auto broken = files.load({ WorldFormat::Rooms, "harbor.wld" });
+    ASSERT_FALSE(broken);
+    EXPECT_EQ(StoreError::CorruptData, *broken.error());
+    EXPECT_EQ("world/wld/harbor.wld at byte 20: expected integer", diagnostic);
+}
+
 TEST_F(WorldStorage, RejectsInvalidIndexesPathsAndWrongFamilyWithoutPublishingABatch)
 {
     AtomicFileStore storage(root, *this);
-    WorldFiles files(storage);
+    WorldFiles files(storage, *this);
     const char* invalid[] = { "../up.obj\n$", "item.mob\n$", "same.obj SAME.obj $", "item.obj", "$\nextra.obj", "$" };
     for (const auto* text : invalid) {
         ASSERT_TRUE(storage.replace("world/obj/index", text, { FileAccess::Private, true, false }));

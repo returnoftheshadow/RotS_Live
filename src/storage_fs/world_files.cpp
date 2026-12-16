@@ -70,6 +70,17 @@ namespace {
         return std::filesystem::path("world") / suffix(format);
     }
 
+    void report_read_failure(diagnostic_log::DiagnosticLogger& diagnostics, const std::filesystem::path& path, StoreError error)
+    {
+        const auto reason = error == StoreError::NotFound ? "file not found" : "read failed";
+        diagnostics.log(diagnostic_log::Severity::Error, path.generic_string() + ": " + reason);
+    }
+
+    void report_problem(diagnostic_log::DiagnosticLogger& diagnostics, const std::filesystem::path& path, std::size_t offset, std::string_view reason)
+    {
+        diagnostics.log(diagnostic_log::Severity::Error, path.generic_string() + " at byte " + std::to_string(offset) + ": " + std::string(reason));
+    }
+
     StoreStatus abort_edit(TransactionGuard& batch, StoreError failure)
     {
         batch.abort();
@@ -89,8 +100,10 @@ StoreResult<std::vector<Key>> WorldFiles::index(Format format) const
     } else if (selected == Index::New) {
         name = "index.new";
     }
-    const auto bytes = files.read(folder(format) / name);
+    const auto path = folder(format) / name;
+    const auto bytes = files.read(path);
     if (!bytes) {
+        report_read_failure(diagnostics, path, *bytes.error());
         return Result::failure(*bytes.error());
     }
     std::string_view remaining = *bytes.value();
@@ -100,19 +113,24 @@ StoreResult<std::vector<Key>> WorldFiles::index(Format format) const
     while (true) {
         const auto start = remaining.find_first_not_of(whitespace);
         if (start == remaining.npos) {
+            report_problem(diagnostics, path, bytes.value()->size(), "missing index terminator");
             return Result::failure(StoreError::CorruptData);
         }
         remaining.remove_prefix(start);
+        const auto offset = bytes.value()->size() - remaining.size();
         const auto token = remaining.substr(0, remaining.find_first_of(whitespace));
         remaining.remove_prefix(token.size());
-        if (token == "$") {
-            if (remaining.find_first_not_of(whitespace) != remaining.npos || (keys.empty() && format != Format::Shops)) {
+        // Both index_boot passes stop on the first dollar-prefixed token.
+        if (token.front() == '$') {
+            if (keys.empty() && format != Format::Shops) {
+                report_problem(diagnostics, path, offset, "empty index");
                 return Result::failure(StoreError::CorruptData);
             }
             return Result::success(std::move(keys));
         }
         Key key { format, std::string(token) };
         if (!valid(key)) {
+            report_problem(diagnostics, path, offset, "invalid index entry");
             return Result::failure(StoreError::CorruptData);
         }
         auto folded = key.entry;
@@ -122,6 +140,7 @@ StoreResult<std::vector<Key>> WorldFiles::index(Format format) const
             }
         }
         if (!names.insert(std::move(folded)).second) {
+            report_problem(diagnostics, path, offset, "duplicate index entry");
             return Result::failure(StoreError::CorruptData);
         }
         keys.push_back(std::move(key));
@@ -134,12 +153,15 @@ StoreResult<WorldDocument> WorldFiles::load(const DocumentKey& key) const
     if (!valid(key)) {
         return Result::failure(StoreError::InvalidArgument);
     }
-    const auto bytes = files.read(folder(key.format) / key.entry);
+    const auto path = folder(key.format) / key.entry;
+    const auto bytes = files.read(path);
     if (!bytes) {
+        report_read_failure(diagnostics, path, *bytes.error());
         return Result::failure(*bytes.error());
     }
     const auto parsed = world_codecs::parse(key.format, *bytes.value());
     if (!parsed) {
+        report_problem(diagnostics, path, parsed.error()->offset, parsed.error()->reason);
         return Result::failure(StoreError::CorruptData);
     }
     return Result::success(*parsed.value());

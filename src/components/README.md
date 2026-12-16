@@ -424,10 +424,16 @@ on an offline input tree and direct writes to a disposable copy.
   `serialize` scans the original fields, replaces changed values and checks
   the result against the requested document. Keep original bytes and
   record spans intact. Structural changes such as inserting a record need
-  a separate editor policy. Reserved record markers and invalid edits fail.
+  a separate editor policy. Tilde-terminated text accepts LF or decoded
+  server line endings. The reader rejects comments outside zone commands,
+  short reset rows that can consume the next line and room numbers that
+  would fall outside the server's single read.
 * `storage_fs::WorldFiles` reads indexes relative to the absolute lib root
-  of an `AtomicFileStore`. Pass the selected index explicitly for mini or
-  new worlds. The host decides which one to use. Save an edited document
+  of an `AtomicFileStore`. Construct it with the store and a diagnostic
+  logger. Keep the log private because failures identify relative files
+  and give zero-based byte offsets for malformed input. Pass the selected
+  index explicitly for mini or new worlds. The reader stops at the first
+  dollar-prefixed token. Save an edited document
   under its original format and index token in a transaction on that store.
   A stale source or invalid document aborts the batch. Commit before reading
   the new files. The same exclusive access and recovery rules apply as in 3A.
@@ -435,8 +441,9 @@ on an offline input tree and direct writes to a disposable copy.
   `WorldDefinitionStore` and a synchronous logger. It reads the indexed
   scripts, zones and programs, then binds rooms, mobiles, objects and shops.
   It preserves source order for duplicate lookups, the distinct program
-  search bounds, zone reset diagnostics and post-skin item stats. A failed
-  load returns a storage error without a partial catalog.
+  search bounds, zone reset diagnostics and post-skin item stats. Missing
+  shop keepers, trading rooms, stock rooms and product objects produce
+  warnings. A failed load returns a storage error without a partial catalog.
 * Keep the returned `WorldCatalog` alive for its borrowed views. Use
   `PrototypeCatalog` for read-only mobile, object and saved room lookups.
   Room indices exclude the extension head from dereferenceable storage.

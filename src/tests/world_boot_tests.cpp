@@ -379,7 +379,7 @@ void compare_catalog(BootDiagnostics& diagnostics)
     const auto root = filesystem::current_path(error);
     ASSERT_FALSE(error);
     rots::storage_fs::AtomicFileStore storage(root, diagnostics);
-    rots::storage_fs::WorldFiles files(storage);
+    rots::storage_fs::WorldFiles files(storage, diagnostics);
     const auto result = rots::world_catalog::WorldCompiler::compile(files, diagnostics);
     ASSERT_TRUE(result);
     const auto& catalog = *result.value();
@@ -472,7 +472,7 @@ void check_edited_world()
     ASSERT_FALSE(error);
     BootDiagnostics diagnostics;
     rots::storage_fs::AtomicFileStore storage(root, diagnostics);
-    rots::storage_fs::WorldFiles files(storage);
+    rots::storage_fs::WorldFiles files(storage, diagnostics);
     const auto batch = storage.begin_write();
     ASSERT_TRUE(batch);
     auto& transaction = **batch.value();
@@ -646,6 +646,62 @@ void check_references()
 TEST_F(WorldBootDeathTest, ResolvesNamedFilesProgramsExitsSkinsResetsScriptsAndStock)
 {
     rots_tests::expect_world_fixture(check_references);
+}
+
+// Keep the terminating S out of reach of the short row's extra fscanf.
+void check_record_boundaries()
+{
+    ScratchWorld scratch;
+    ASSERT_NO_FATAL_FAILURE(scratch.prepare());
+    put("world/zon/index", "11.zon\n$ignored\nmissing.zon\n");
+    put("world/zon/11.zon", "#11 Dock~\n~\n~\n0\nx 0 0 0\n1199\n10\n2\n"
+                            "M 0 1105 1101 1\nE 0 1106 0 0 0 0 1 1\n"
+                            "M 0 1105 1101 -\nE 0 1106 0 0 0 0 1 1\n"
+                            "* - old keeper\n* 999999999999999999999999 closed\n= 1 new section\nS\n");
+    index_boot(DB_BOOT_ZON);
+    ASSERT_EQ(0, top_of_zone_table);
+    const auto& zone = zone_table[0];
+    ASSERT_EQ(5, zone.cmdno);
+    EXPECT_EQ('M', zone.cmd[0].command);
+    EXPECT_EQ('M', zone.cmd[1].command);
+    EXPECT_EQ('*', zone.cmd[2].command);
+    EXPECT_EQ(0, zone.cmd[2].if_flag);
+    EXPECT_EQ('*', zone.cmd[3].command);
+    EXPECT_EQ(65535, zone.cmd[3].if_flag);
+    EXPECT_EQ('=', zone.cmd[4].command);
+    put("world/wld/11.wld", "#1101\nDock~\n~\n\n11 8 2 3\nS\n#99999\n$~\n");
+    delete[] room_data::BASE_WORLD;
+    room_data::BASE_WORLD = nullptr;
+    index_boot(DB_BOOT_WLD);
+    ASSERT_EQ(1, top_of_world);
+    EXPECT_EQ(0, world[0].room_flags);
+    EXPECT_EQ(0, world[0].sector_type);
+    EXPECT_EQ(0, world[0].level);
+}
+
+TEST_F(WorldBootDeathTest, LegacyReadersConsumeTheNextResetAndIgnoreNumbersAfterABlankLine)
+{
+    rots_tests::expect_world_fixture(check_record_boundaries);
+}
+
+void check_safe_layouts()
+{
+    ScratchWorld scratch;
+    ASSERT_NO_FATAL_FAILURE(scratch.prepare());
+    put("world/zon/index", "11.zon\n$ignored\nmissing.zon\n");
+    put("world/zon/11.zon", "#11 Dock~\n~\n~\n0\nx 0 0 0\n1199\n10\n2\n"
+                            "* - old keeper\n* 999999999999999999999999 closed\n= 1 new section\nM 0 1105 1101 1 note\nS\n");
+    put("world/wld/11.wld", "#1101\nDock~\n~\n\r11 8 2 3\nS\n#1102\nB~\n~\n11 0 0 0\nS\n#99999\n$~\n");
+    ASSERT_NO_FATAL_FAILURE(load_definitions());
+    EXPECT_EQ(8, world[0].room_flags);
+    EXPECT_EQ(3, world[0].level);
+    ASSERT_EQ(4, zone_table[0].cmdno);
+    EXPECT_EQ('M', zone_table[0].cmd[3].command);
+}
+
+TEST_F(WorldBootDeathTest, ReadsCommentedResetsAndCarriageReturnsLikeTheLegacyReaders)
+{
+    rots_tests::expect_world_fixture(check_safe_layouts);
 }
 
 void check_alternate_indexes()

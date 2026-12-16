@@ -13,6 +13,7 @@ class Input final : public WorldDefinitionStore, public DiagnosticLogger {
 public:
     std::map<Format, WorldDocument> documents; // Indexed files returned by load.
     mutable std::vector<Format> order; // Requested indexes in pass order.
+    std::vector<Severity> levels; // Severity for each diagnostic in delivery order.
     std::vector<std::string> messages; // Synchronous diagnostics.
 
     template <class Definition>
@@ -49,6 +50,7 @@ public:
         put(Format::Mudlle, WorldMudlleDef { 8, "Mend $00008 @end \140a b\140" });
         WorldShopDef shop;
         shop.keeper = vendor.number;
+        shop.room = 10;
         shop.stock = 10;
         shop.products = { 8, -1, -1, -1, -1 };
         put(Format::Shops, shop);
@@ -72,8 +74,9 @@ public:
         ADD_FAILURE() << "Compilation must be read-only";
         return StoreStatus::failure(StoreError::InvalidArgument);
     }
-    void log(Severity, std::string_view message) noexcept override
+    void log(Severity level, std::string_view message) noexcept override
     {
+        levels.push_back(level);
         messages.emplace_back(message);
     }
 };
@@ -118,6 +121,38 @@ TEST(WorldCompiler, BindsInBootOrderAndReportsEveryMissingReference)
         "SCRIPT ERROR: script #-1, line 1 (change exit to): room vnum 88 not found"
     };
     EXPECT_EQ(reports, input.messages);
+}
+
+TEST(WorldCompiler, WarnsForMissingShopReferencesAndKeepsNegativeProductMarkers)
+{
+    Input input;
+    input.put(WorldFormat::Scripts, WorldScriptDef { });
+    WorldZoneDef zone;
+    zone.top = 100;
+    input.put(WorldFormat::Zones, zone);
+    WorldShopDef shop;
+    shop.number = 91;
+    shop.keeper = MobVnum { 71 };
+    shop.room = 72;
+    shop.stock = 73;
+    shop.products = { 8, -1, 74, 0, -2 };
+    input.put(WorldFormat::Shops, shop);
+    const auto result = WorldCompiler::compile(input, input);
+    ASSERT_TRUE(result);
+    const std::vector<std::string> expected = {
+        "SHOP ERROR: shop #91: keeper mobile 71 not found",
+        "SHOP ERROR: shop #91: trading room 72 not found",
+        "SHOP ERROR: shop #91: stock room 73 not found",
+        "SHOP ERROR: shop #91: product object 74 not found",
+        "SHOP ERROR: shop #91: product object 0 not found"
+    };
+    EXPECT_EQ(expected, input.messages);
+    EXPECT_EQ(std::vector<Severity>(expected.size(), Severity::Warning), input.levels);
+    const auto& shops = result.value()->tables().shops;
+    ASSERT_EQ(1u, shops.size());
+    EXPECT_EQ(-1, shops.front().keeper);
+    EXPECT_EQ(RoomRnum { -1 }, shops.front().stock);
+    EXPECT_EQ((std::array<int, 5> { 0, -1, -1, -1, -2 }), shops.front().definition.products);
 }
 
 TEST(WorldCompiler, RejectsChainsBeforeDemotionAndKeepsOnlyOwnedOverrides)
