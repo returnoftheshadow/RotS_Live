@@ -20,6 +20,7 @@ TEST(JsonUtils, ParsesFullUnsignedTokensAndKeepsTheCursorOnFailure)
     EXPECT_EQ(number, std::numeric_limits<std::uint64_t>::max());
     EXPECT_EQ(reader.remaining(), ",0");
     for (const std::string_view invalid : { "-1", "+1", "", "18446744073709551616" }) {
+        SCOPED_TRACE(invalid);
         rots::json::JsonReader rejected(invalid);
         EXPECT_FALSE(rejected.parse_uint64(&number, nullptr));
         EXPECT_EQ(number, std::numeric_limits<std::uint64_t>::max());

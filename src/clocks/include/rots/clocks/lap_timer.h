@@ -12,7 +12,7 @@ public:
     // Starts timing from the moment of construction.
     LapTimer();
     // Measure against a borrowed monotonic source that outlives the timer.
-    explicit LapTimer(const rots::clocks::Clock& source);
+    explicit LapTimer(const rots::clocks::Clock& clock);
 
     LapTimer(const rots::clocks::Clock&&) = delete;
 
