@@ -118,9 +118,19 @@ file on the box, and live to imms with syslog on. E.g.
 
 ### Object version (field 22)
 
-The copy's target starts at version 0 (off), like a brand-new object: versioning lets players keep
-a same-vnum item without a trade-in, and nobody can own an older version of a copy's target, so
-carrying the source's number over is meaningless (user decision). Reset also sets 0 (blank record).
+(User decisions.) The version count must never be reused, and players holding a replaced or
+reset item must be told.
+
+- **Copy to a number that does not exist yet:** version 0 (off), like a brand-new object. Nobody
+  can own an older version of it, so the source's number means nothing there.
+- **Copy over an existing object, and reset:** one past the target's current number, the same
+  rule as the editor's bump (`b` on field 22): 3 -> 4, off (-3) -> 4, 0 -> 1. The count survives,
+  and at each owner's next login the refresh (`refresh_object_to_prototype_version`) rewrites
+  their copy's flags and affects from the new record and tells them "Your item, <name>, has been
+  updated." Without the bump their copy would take the new name, type and values from the
+  prototype but keep the old affects and flags, with no message.
+
+The editor never lowers the number (only bump or off, no typed numbers); copy and reset keep that.
 
 ## Approaches considered
 
