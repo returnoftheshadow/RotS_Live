@@ -3262,6 +3262,10 @@ void extra_coms_proto(struct char_data* ch, char* argument)
 void shape_center(struct char_data* ch, char* argument)
 {
 
+    if (shape_copy_pending(ch)) {
+        shape_copy_answer(ch, argument);
+        return;
+    }
     if (ch->temp)
         switch (*(sh_int*)ch->temp) {
         case SHAPE_PROTOS:

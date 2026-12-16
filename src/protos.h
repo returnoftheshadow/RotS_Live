@@ -39,6 +39,8 @@ inline constexpr int SHAPE_MODE = 11;
 inline constexpr int SHAPE_RECALCULATE = 12;
 inline constexpr int SHAPE_DONE = 13;
 inline constexpr int SHAPE_CURRENT = 14;
+inline constexpr int SHAPE_COPY_CONFIRM = 15; // shape copy waiting for its yes (shape_copy.cpp)
+inline constexpr int SHAPE_RESET_CONFIRM = 16; // shape reset waiting for its yes
 
 inline constexpr int SHAPE_PROTO_LOADED = 1;
 inline constexpr int SHAPE_OBJECT_LOADED = 1;
@@ -328,5 +330,9 @@ void shape_reset_command(struct char_data* ch, char* argument);
 // Start a checked copy or reset: load, retarget, and wait for the builder's yes.
 void shape_copy_start(struct char_data* ch, int act, int from, int to);
 void shape_reset_start(struct char_data* ch, int act, int vnum);
+// Whether ch's session is a copy or reset waiting for its yes; shape_center hands the next line
+// to shape_copy_answer, which writes on "yes", cancels on anything else, and frees either way.
+bool shape_copy_pending(const struct char_data* ch);
+void shape_copy_answer(struct char_data* ch, char* argument);
 
 #endif /* PROTOS_H */

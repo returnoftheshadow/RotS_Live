@@ -254,6 +254,9 @@ public:
         return m_descriptor.take();
     }
 
+    /* What the builder was sent since the last command. */
+    std::string shape_output() { return m_descriptor.take(); }
+
     char_data ch {};
 
 private:
@@ -376,6 +379,534 @@ TEST(ShapeCopyRefuse, RoomShorthandStillMeansRoom)
         free_room(&builder.ch);
     }
     EXPECT_TRUE(has(builder.shape("re obj 1351"), "There is no obj 1351 to reset.\n\r"));
+}
+
+} // namespace
+
+/* ================================================================ copy */
+
+#include "../object_text.h"
+
+int replace_object(struct char_data* ch, char* arg);
+void free_object(struct char_data* ch);
+int replace_proto(struct char_data* ch, char* arg);
+void free_proto(struct char_data* ch);
+int replace_room(const struct char_data* ch, const char* arg);
+extern struct index_data* obj_index;
+extern struct obj_data* obj_proto;
+extern int top_of_objt;
+extern int top_of_world;
+extern struct index_data* mob_index;
+extern int top_of_mobt;
+extern struct char_data* mob_proto;
+extern int* mobile_program_zone;
+extern int num_of_programs;
+
+namespace {
+
+/* Every kind's files for zones 13 and 14, holding no records yet. */
+void write_empty_zones()
+{
+    for (const char* path : { "world/obj/13.obj", "world/obj/14.obj", "world/mob/13.mob", "world/mob/14.mob",
+             "world/wld/13.wld", "world/wld/14.wld", "world/scr/13.scr", "world/scr/14.scr" })
+        ScratchWorld::write(path, "#99999\n$~\n");
+}
+
+/* Saves a record through the editor itself, so the files hold what the game writes. */
+void save_object(Builder& builder, int vnum, const char* short_description, int version)
+{
+    builder.shape(("obj " + std::to_string(vnum)).c_str());
+    ASSERT_NE(builder.ch.temp, nullptr);
+    obj_data* object = SHAPE_OBJECT(&builder.ch)->object;
+    RELEASE(object->short_description);
+    object->short_description = str_dup(short_description);
+    object->obj_flags.version = version;
+    char nothing[] = "";
+    ASSERT_GE(replace_object(&builder.ch, nothing), 0);
+    free_object(&builder.ch);
+}
+
+void save_mob(Builder& builder, int vnum, const char* short_description)
+{
+    builder.shape(("mob " + std::to_string(vnum)).c_str());
+    ASSERT_NE(builder.ch.temp, nullptr);
+    char_data* mob = SHAPE_PROTO(&builder.ch)->proto;
+    RELEASE(mob->player.short_descr);
+    mob->player.short_descr = str_dup(short_description);
+    char nothing[] = "";
+    ASSERT_GE(replace_proto(&builder.ch, nothing), 0);
+    free_proto(&builder.ch);
+}
+
+void save_room(Builder& builder, int vnum, const char* name)
+{
+    builder.shape(("room " + std::to_string(vnum)).c_str());
+    ASSERT_NE(builder.ch.temp, nullptr);
+    room_data* room = SHAPE_ROOM(&builder.ch)->room;
+    RELEASE(room->name);
+    room->name = str_dup(name);
+    ASSERT_GE(replace_room(&builder.ch, ""), 0);
+    free_room(&builder.ch);
+}
+
+/* What the object editor reads back for `vnum`: its short description and version. */
+std::pair<std::string, int> read_object(Builder& builder, int vnum)
+{
+    builder.shape(("obj " + std::to_string(vnum)).c_str());
+    if (!builder.ch.temp)
+        return { "", 0 };
+    const obj_data* object = SHAPE_OBJECT(&builder.ch)->object;
+    std::pair<std::string, int> found { object->short_description, object->obj_flags.version };
+    free_object(&builder.ch);
+    return found;
+}
+
+std::string read_mob(Builder& builder, int vnum)
+{
+    builder.shape(("mob " + std::to_string(vnum)).c_str());
+    if (!builder.ch.temp)
+        return "";
+    std::string found = SHAPE_PROTO(&builder.ch)->proto->player.short_descr;
+    free_proto(&builder.ch);
+    return found;
+}
+
+std::string read_room(Builder& builder, int vnum)
+{
+    builder.shape(("room " + std::to_string(vnum)).c_str());
+    if (!builder.ch.temp)
+        return "";
+    std::string found = SHAPE_ROOM(&builder.ch)->room->name;
+    free_room(&builder.ch);
+    return found;
+}
+
+/* Types the builder's answer to a confirm prompt, the way the interpreter hands it over. */
+std::string answer(Builder& builder, const char* typed)
+{
+    std::string line = typed;
+    shape_center(&builder.ch, &line[0]);
+    return builder.shape_output();
+}
+
+/* Every line of `text` fits a 79-column screen. */
+void expect_lines_fit(const std::string& text)
+{
+    size_t start = 0;
+    while (start < text.size()) {
+        size_t end = text.find('\n', start);
+        if (end == std::string::npos)
+            end = text.size();
+        std::string line = text.substr(start, end - start);
+        if (!line.empty() && line.back() == '\r')
+            line.pop_back();
+        if (!line.empty() && line.front() == '\r')
+            line.erase(0, 1);
+        EXPECT_LE(line.size(), 78u) << line;
+        start = end + 1;
+    }
+}
+
+/* Captures what the game writes to its log (stderr) while it lives. */
+class CapturedLog {
+public:
+    CapturedLog()
+    {
+        fflush(stderr);
+        m_saved = dup(fileno(stderr));
+        m_file = tmpfile();
+        dup2(fileno(m_file), fileno(stderr));
+    }
+    ~CapturedLog()
+    {
+        fflush(stderr);
+        dup2(m_saved, fileno(stderr));
+        close(m_saved);
+        fclose(m_file);
+    }
+    CapturedLog(const CapturedLog&) = delete;
+    CapturedLog& operator=(const CapturedLog&) = delete;
+    std::string text()
+    {
+        fflush(stderr);
+        std::string all;
+        rewind(m_file);
+        char chunk[512];
+        size_t got;
+        while ((got = fread(chunk, 1, sizeof(chunk), m_file)) > 0)
+            all.append(chunk, got);
+        return all;
+    }
+
+private:
+    int m_saved;
+    FILE* m_file;
+};
+
+/* A running game with nothing numbered in it: the game's lookups read the first entry of each
+ * table, so each holds one entry numbered 0. */
+class ScopedEmptyGame {
+public:
+    ScopedEmptyGame()
+        : m_obj_index(obj_index)
+        , m_top_objt(top_of_objt)
+        , m_mob_index(mob_index)
+        , m_top_mobt(top_of_mobt)
+        , m_top_world(top_of_world)
+        , m_room_number(::world[0].number)
+        , m_programs(mobile_program_zone)
+        , m_num_programs(num_of_programs)
+    {
+        obj_index = &m_obj_entry;
+        top_of_objt = 0;
+        mob_index = &m_mob_entry;
+        top_of_mobt = 0;
+        top_of_world = 0;
+        ::world[0].number = 0;
+        mobile_program_zone = &m_program_zone;
+        num_of_programs = 0;
+    }
+    ~ScopedEmptyGame()
+    {
+        obj_index = m_obj_index;
+        top_of_objt = m_top_objt;
+        mob_index = m_mob_index;
+        top_of_mobt = m_top_mobt;
+        top_of_world = m_top_world;
+        ::world[0].number = m_room_number;
+        mobile_program_zone = m_programs;
+        num_of_programs = m_num_programs;
+    }
+    ScopedEmptyGame(const ScopedEmptyGame&) = delete;
+    ScopedEmptyGame& operator=(const ScopedEmptyGame&) = delete;
+
+private:
+    index_data m_obj_entry {};
+    index_data m_mob_entry {};
+    index_data* m_obj_index;
+    int m_top_objt;
+    index_data* m_mob_index;
+    int m_top_mobt;
+    int m_top_world;
+    int m_room_number;
+    int m_program_zone = -1; /* no mudlle program numbered anything */
+    int* m_programs;
+    int m_num_programs;
+};
+
+/* A world with empty zone 13 and 14 files, a builder allowed everywhere, and no scripts. */
+struct CopyWorld {
+    ScratchWorld files;
+    ScopedEmptyGame game;
+    ScopedZones zones;
+    ScopedScriptTable scripts { {} };
+    Builder builder { LEVEL_GRGOD };
+    CopyWorld() { write_empty_zones(); }
+};
+
+/* ---- objects ---- */
+
+TEST(ShapeCopyObject, ToNewNumberWritesTheTargetAtVersionZero)
+{
+    CopyWorld world;
+    save_object(world.builder, 1350, "a long sword", 3);
+
+    const std::string prompt = world.builder.shape("copy obj 1350 1452");
+    EXPECT_TRUE(has(prompt, "Copy object 1350 (a long sword) to new object 1452?")) << prompt;
+    EXPECT_TRUE(has(prompt, "after the next reboot")) << prompt;
+    EXPECT_FALSE(has(prompt, "WARNING")) << prompt;
+    expect_lines_fit(prompt);
+    ASSERT_TRUE(shape_copy_pending(&world.builder.ch));
+
+    const std::string done = answer(world.builder, "yes");
+    EXPECT_TRUE(has(done, "Copied obj 1350 to 1452.")) << done;
+    EXPECT_EQ(world.builder.ch.temp, nullptr);
+    EXPECT_EQ(read_object(world.builder, 1452), std::make_pair(std::string("a long sword"), 0));
+    EXPECT_EQ(read_object(world.builder, 1350), std::make_pair(std::string("a long sword"), 3)) << "source untouched";
+}
+
+TEST(ShapeCopyObject, OverAnExistingObjectBumpsTheTargetsVersion)
+{
+    CopyWorld world;
+    save_object(world.builder, 1350, "a long sword", 7);
+    save_object(world.builder, 1360, "a rusty dagger", 3);
+    save_object(world.builder, 1361, "a bent nail", -3);
+
+    const std::string prompt = world.builder.shape("copy obj 1350 1360");
+    EXPECT_TRUE(has(prompt, "Copy object 1350 (a long sword) over object 1360 (a rusty dagger)?")) << prompt;
+    EXPECT_TRUE(has(prompt, "WARNING: every copy players own")) << prompt;
+    EXPECT_TRUE(has(prompt, "becomes the copied")) << prompt;
+    expect_lines_fit(prompt);
+    answer(world.builder, "yes");
+    EXPECT_EQ(read_object(world.builder, 1360), std::make_pair(std::string("a long sword"), 4));
+
+    world.builder.shape("copy obj 1350 1361");
+    answer(world.builder, "yes");
+    EXPECT_EQ(read_object(world.builder, 1361), std::make_pair(std::string("a long sword"), 4)) << "off -3 bumps to 4";
+}
+
+TEST(ShapeCopyObject, AcrossZonesWritesTheTargetFileOnly)
+{
+    CopyWorld world;
+    save_object(world.builder, 1350, "a long sword", 0);
+    const std::string source_before = ScratchWorld::read("world/obj/13.obj");
+
+    world.builder.shape("copy obj 1350 1452");
+    answer(world.builder, "yes");
+
+    EXPECT_EQ(ScratchWorld::read("world/obj/13.obj"), source_before);
+    EXPECT_TRUE(has(ScratchWorld::read("world/obj/14.obj"), "#1452"));
+    EXPECT_TRUE(has(ScratchWorld::read("world/obj/oldobjs/14.obj"), "#99999")) << "the backup of the target file";
+}
+
+TEST(ShapeCopyObject, AnyAnswerButYesCancelsAndFrees)
+{
+    CopyWorld world;
+    save_object(world.builder, 1350, "a long sword", 0);
+    const std::string before = ScratchWorld::read("world/obj/14.obj");
+    const sh_int position = world.builder.ch.specials.position;
+    CapturedLog log;
+
+    for (const char* typed : { "no", "y", "", "yes please", "look" }) {
+        world.builder.shape("copy obj 1350 1452");
+        const std::string out = answer(world.builder, typed);
+        EXPECT_TRUE(has(out, "Copy cancelled.")) << typed << ": " << out;
+        EXPECT_EQ(world.builder.ch.temp, nullptr) << typed;
+        EXPECT_EQ(world.builder.ch.specials.position, position) << typed;
+    }
+    EXPECT_EQ(ScratchWorld::read("world/obj/14.obj"), before);
+    EXPECT_FALSE(has(log.text(), "(GC)"));
+
+    for (const char* typed : { "YES", " yes " }) {
+        world.builder.shape("copy obj 1350 1452");
+        EXPECT_TRUE(has(answer(world.builder, typed), "Copied obj 1350 to 1452.")) << typed;
+    }
+}
+
+TEST(ShapeCopyObject, AFailedSaveStillFrees)
+{
+    CopyWorld world;
+    save_object(world.builder, 1350, "a long sword", 0);
+    CapturedLog log;
+
+    world.builder.shape("copy obj 1350 1452");
+    ASSERT_EQ(rename("world/obj/oldobjs", "world/obj/gone"), 0); /* the backup cannot be written */
+    const std::string out = answer(world.builder, "yes");
+
+    EXPECT_TRUE(has(out, "Not copied.")) << out;
+    EXPECT_EQ(world.builder.ch.temp, nullptr);
+    EXPECT_FALSE(has(log.text(), "(GC)"));
+}
+
+TEST(ShapeCopyObject, LogsAGCLineOnYesOnly)
+{
+    CopyWorld world;
+    save_object(world.builder, 1350, "a long sword", 0);
+    CapturedLog log;
+
+    world.builder.shape("copy obj 1350 1452");
+    answer(world.builder, "no");
+    EXPECT_FALSE(has(log.text(), "(GC)"));
+    world.builder.shape("copy obj 1350 1452");
+    answer(world.builder, "yes");
+    EXPECT_TRUE(has(log.text(), "(GC) shape copy: obj 1350 -> 1452 by Builder")) << log.text();
+}
+
+/* ---- mobs, rooms, scripts: the file ---- */
+
+TEST(ShapeCopyMob, CopiesIntoTheTargetFileWithTheShortWarning)
+{
+    CopyWorld world;
+    save_mob(world.builder, 1350, "a cave troll");
+    save_mob(world.builder, 1460, "a goblin");
+
+    const std::string prompt = world.builder.shape("copy mob 1350 1460");
+    EXPECT_TRUE(has(prompt, "Copy mob 1350 (a cave troll) over mob 1460 (a goblin)?")) << prompt;
+    EXPECT_FALSE(has(prompt, "WARNING")) << prompt;
+    expect_lines_fit(prompt);
+    answer(world.builder, "yes");
+
+    EXPECT_EQ(read_mob(world.builder, 1460), "a cave troll");
+    EXPECT_EQ(read_mob(world.builder, 1350), "a cave troll");
+}
+
+TEST(ShapeCopyRoom, CopiesIntoTheTargetFile)
+{
+    CopyWorld world;
+    save_room(world.builder, 1350, "A dark cave");
+
+    world.builder.shape("copy room 1350 1452");
+    answer(world.builder, "yes");
+
+    EXPECT_EQ(read_room(world.builder, 1452), "A dark cave");
+}
+
+/* A running script of one say command. */
+script_head running_script(int number, const char* name, const char* said)
+{
+    script_data* command = nullptr;
+    CREATE1(command, script_data);
+    command->number = 1;
+    command->command_type = SCRIPT_DO_SAY;
+    command->text = str_dup(said);
+    script_head head {};
+    head.number = number;
+    head.name = str_dup(name);
+    head.description = str_dup("");
+    head.script = command;
+    return head;
+}
+
+TEST(ShapeCopyScript, CopiesTheRunningScriptIntoTheGameAndTheFile)
+{
+    CopyWorld world;
+    ScopedScriptTable scripts({ running_script(1350, "greeter", "Hello."), running_script(1360, "broken", "Oops.") });
+
+    const std::string prompt = world.builder.shape("copy script 1350 1360");
+    EXPECT_TRUE(has(prompt, "Copy script 1350 (greeter) over script 1360 (broken)?")) << prompt;
+    answer(world.builder, "yes");
+
+    ASSERT_NE(script_table[1].script, nullptr);
+    EXPECT_STREQ(script_table[1].script->text, "Hello.") << "the running target now runs the copy";
+    EXPECT_STREQ(script_table[0].script->text, "Hello.") << "source untouched";
+    EXPECT_TRUE(has(ScratchWorld::read("world/scr/13.scr"), "Hello.")) << ScratchWorld::read("world/scr/13.scr");
+}
+
+/* ---- the running game ---- */
+
+/* Objects 1350 and 1360 in the game, as boot leaves them. */
+class ScopedObjects {
+public:
+    ScopedObjects()
+        : m_index(obj_index)
+        , m_proto(obj_proto)
+        , m_top(top_of_objt)
+    {
+        obj_index = new index_data[2] {};
+        obj_proto = new obj_data[2] {};
+        top_of_objt = 1;
+        init(0, 1350, "a long sword");
+        init(1, 1360, "a rusty dagger");
+    }
+    ~ScopedObjects()
+    {
+        delete[] obj_proto;
+        delete[] obj_index;
+        obj_index = m_index;
+        obj_proto = m_proto;
+        top_of_objt = m_top;
+    }
+    ScopedObjects(const ScopedObjects&) = delete;
+    ScopedObjects& operator=(const ScopedObjects&) = delete;
+
+private:
+    static void init(int index, int virt, const char* short_description)
+    {
+        obj_index[index].virt = virt;
+        clear_object(&obj_proto[index]);
+        object_text::fields text;
+        text.name = "thing";
+        text.short_description = short_description;
+        text.description = short_description;
+        text.action_description = "";
+        obj_proto[index].set_text(create_object_text(std::move(text)));
+        obj_proto[index].item_number = index;
+    }
+    index_data* m_index;
+    obj_data* m_proto;
+    int m_top;
+};
+
+TEST(ShapeCopyObject, OverAnObjectInTheGameUpdatesThatPrototypeOnly)
+{
+    CopyWorld world;
+    save_object(world.builder, 1350, "a long sword", 0);
+    save_object(world.builder, 1360, "a rusty dagger", 2);
+    ScopedObjects objects;
+
+    world.builder.shape("copy obj 1350 1360");
+    answer(world.builder, "yes");
+
+    EXPECT_STREQ(obj_proto[1].short_description, "a long sword");
+    EXPECT_EQ(obj_proto[1].obj_flags.version, 3);
+    EXPECT_STREQ(obj_proto[0].short_description, "a long sword") << "source prototype untouched";
+}
+
+TEST(ShapeCopyRoom, OverARoomInTheGameUpdatesThatRoom)
+{
+    CopyWorld world;
+    save_room(world.builder, 1350, "A dark cave");
+    save_room(world.builder, 1360, "A meadow");
+    const room_data saved_room = ::world[0];
+    const int saved_top = top_of_world;
+    top_of_world = 0;
+    room_data& live = ::world[0];
+    live.number = 1360;
+    live.name = str_dup("A meadow");
+    live.description = str_dup("Grass.\n\r");
+    live.ex_description = nullptr;
+    live.affected = nullptr;
+    for (int direction = 0; direction < NUM_OF_DIRS; direction++)
+        live.dir_option[direction] = nullptr;
+
+    world.builder.shape("copy room 1350 1360");
+    answer(world.builder, "yes");
+
+    EXPECT_STREQ(live.name, "A dark cave");
+    top_of_world = saved_top;
+    ::world[0] = saved_room;
+}
+
+/* Mobs 1350 and 1460 in the game, as boot leaves them. */
+class ScopedMobs {
+public:
+    ScopedMobs()
+        : m_index(mob_index)
+        , m_proto(mob_proto)
+        , m_top(top_of_mobt)
+    {
+        mob_index = new index_data[2] {};
+        mob_proto = new char_data[2] {};
+        top_of_mobt = 1;
+        init(0, 1350, "a cave troll");
+        init(1, 1460, "a goblin");
+    }
+    ~ScopedMobs()
+    {
+        delete[] mob_proto;
+        delete[] mob_index;
+        mob_index = m_index;
+        mob_proto = m_proto;
+        top_of_mobt = m_top;
+    }
+    ScopedMobs(const ScopedMobs&) = delete;
+    ScopedMobs& operator=(const ScopedMobs&) = delete;
+
+private:
+    static void init(int index, int virt, const char* short_description)
+    {
+        mob_index[index].virt = virt;
+        mob_proto[index].nr = index;
+        mob_proto[index].player.short_descr = str_dup(short_description);
+    }
+    index_data* m_index;
+    char_data* m_proto;
+    int m_top;
+};
+
+TEST(ShapeCopyMob, OverAMobInTheGameUpdatesThatPrototypeOnly)
+{
+    CopyWorld world;
+    save_mob(world.builder, 1350, "a cave troll");
+    save_mob(world.builder, 1460, "a goblin");
+    ScopedMobs mobs;
+
+    world.builder.shape("copy mob 1350 1460");
+    answer(world.builder, "yes");
+
+    EXPECT_STREQ(mob_proto[1].player.short_descr, "a cave troll");
+    EXPECT_STREQ(mob_proto[0].player.short_descr, "a cave troll") << "source prototype untouched";
+    EXPECT_EQ(mob_proto[1].nr, 1);
 }
 
 } // namespace

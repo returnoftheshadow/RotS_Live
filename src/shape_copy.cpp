@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 
 extern int mobile_master_idnum;
 extern int object_master_idnum;
@@ -197,6 +198,422 @@ void shape_reset_command(char_data* ch, char* argument)
         shape_reset_start(ch, act, target);
 }
 
-/* Filled in by the copy and reset tasks. */
-void shape_copy_start(char_data*, int, int, int) { }
+int load_object(struct char_data* ch, const char* arg);
+int load_proto(struct char_data* ch, const char* arg);
+int load_room(struct char_data* ch, const char* arg);
+int load_script(struct char_data* ch, const char* arg);
+int replace_object(struct char_data* ch, char* arg);
+int replace_proto(struct char_data* ch, char* arg);
+int replace_room(const struct char_data* ch, const char* arg);
+int replace_script(struct char_data* ch, char* arg);
+void implement_object(const struct char_data* ch);
+void implement_proto(const struct char_data* ch, bool report_vendor, bool report_walker);
+void implement_room(const struct char_data* ch);
+void implement_script(struct char_data* ch);
+void free_object(struct char_data* ch);
+void free_proto(struct char_data* ch);
+void free_room(struct char_data* ch);
+void free_script(struct char_data* ch);
+int shape_standup(struct char_data* ch, int pos);
+
+namespace {
+
+/* What a waiting copy or reset remembers until the builder answers. */
+struct shape_copy_state {
+    int from; // the copy's source number; -1 for a reset
+    int target; // the number the record is written to
+    bool existed; // the target had a record before
+};
+
+/* An editor session followed by its copy state.  The session is the first member, so
+ * SHAPE_OBJECT(ch) and the rest read it as usual, and the editors' own free releases the whole
+ * block through ch->temp. */
+template <class Session>
+struct shape_copy_session {
+    Session session;
+    shape_copy_state state;
+};
+
+/* Opens kind act's session in ch->temp, set up as `shape <type>` sets it up. */
+void shape_copy_open(char_data* ch, int act)
+{
+    if (act == SHAPE_OBJECTS) {
+        shape_copy_session<shape_object>* block = nullptr;
+        CREATE1(block, shape_copy_session<shape_object>);
+        ch->temp = block;
+        SHAPE_OBJECT(ch)->act = SHAPE_OBJECTS;
+        CREATE(SHAPE_OBJECT(ch)->tmpstr, char, 1);
+        SHAPE_OBJECT(ch)->procedure = SHAPE_EDIT;
+        SHAPE_OBJECT(ch)->position = ch->specials.position;
+        SHAPE_OBJECT(ch)->number = -1;
+    } else if (act == SHAPE_PROTOS) {
+        shape_copy_session<shape_proto>* block = nullptr;
+        CREATE1(block, shape_copy_session<shape_proto>);
+        ch->temp = block;
+        SHAPE_PROTO(ch)->act = SHAPE_PROTOS;
+        CREATE(SHAPE_PROTO(ch)->tmpstr, char, 1);
+        SHAPE_PROTO(ch)->procedure = SHAPE_EDIT;
+        SHAPE_PROTO(ch)->position = ch->specials.position;
+        SHAPE_PROTO(ch)->number = -1;
+        SET_BIT(SHAPE_PROTO(ch)->flags, SHAPE_SIMPLEMODE);
+    } else if (act == SHAPE_ROOMS) {
+        shape_copy_session<shape_room>* block = nullptr;
+        CREATE1(block, shape_copy_session<shape_room>);
+        ch->temp = block;
+        SHAPE_ROOM(ch)->act = SHAPE_ROOMS;
+        CREATE(SHAPE_ROOM(ch)->tmpstr, char, 1);
+        SHAPE_ROOM(ch)->procedure = SHAPE_EDIT;
+        SHAPE_ROOM(ch)->position = ch->specials.position;
+    } else {
+        shape_copy_session<shape_script>* block = nullptr;
+        CREATE1(block, shape_copy_session<shape_script>);
+        ch->temp = block;
+        SHAPE_SCRIPT(ch)->act = SHAPE_SCRIPTS;
+        SHAPE_SCRIPT(ch)->procedure = SHAPE_EDIT;
+        SHAPE_SCRIPT(ch)->position = ch->specials.position;
+    }
+}
+
+int shape_copy_act(const char_data* ch) { return ch->temp ? *static_cast<const sh_int*>(ch->temp) : 0; }
+
+shape_copy_state& shape_copy_state_of(char_data* ch)
+{
+    switch (shape_copy_act(ch)) {
+    case SHAPE_OBJECTS:
+        return static_cast<shape_copy_session<shape_object>*>(ch->temp)->state;
+    case SHAPE_PROTOS:
+        return static_cast<shape_copy_session<shape_proto>*>(ch->temp)->state;
+    case SHAPE_ROOMS:
+        return static_cast<shape_copy_session<shape_room>*>(ch->temp)->state;
+    default:
+        return static_cast<shape_copy_session<shape_script>*>(ch->temp)->state;
+    }
+}
+
+sh_int* shape_copy_procedure(char_data* ch)
+{
+    switch (shape_copy_act(ch)) {
+    case SHAPE_OBJECTS:
+        return &SHAPE_OBJECT(ch)->procedure;
+    case SHAPE_PROTOS:
+        return &SHAPE_PROTO(ch)->procedure;
+    case SHAPE_ROOMS:
+        return &SHAPE_ROOM(ch)->procedure;
+    case SHAPE_SCRIPTS:
+        return &SHAPE_SCRIPT(ch)->procedure;
+    default:
+        return nullptr;
+    }
+}
+
+/* Frees ch's session with its editor's own free. */
+void shape_copy_free(char_data* ch)
+{
+    switch (shape_copy_act(ch)) {
+    case SHAPE_OBJECTS:
+        free_object(ch);
+        break;
+    case SHAPE_PROTOS:
+        free_proto(ch);
+        break;
+    case SHAPE_ROOMS:
+        free_room(ch);
+        break;
+    case SHAPE_SCRIPTS:
+        free_script(ch);
+        break;
+    }
+}
+
+/* The builder hears nothing while it lives: the loaders' running notes ("loading object
+ * #1350") are not for a copy, whose own checks have already run. */
+class shape_copy_quiet {
+public:
+    explicit shape_copy_quiet(char_data* ch)
+        : m_ch(ch)
+        , m_desc(ch->desc)
+    {
+        ch->desc = nullptr;
+    }
+    ~shape_copy_quiet() { m_ch->desc = m_desc; }
+    shape_copy_quiet(const shape_copy_quiet&) = delete;
+    shape_copy_quiet& operator=(const shape_copy_quiet&) = delete;
+
+private:
+    char_data* m_ch;
+    descriptor_data* m_desc;
+};
+
+/* Loads record vnum into ch's open session with its editor's loader; < 0 on failure. */
+int shape_copy_load(char_data* ch, int act, int vnum)
+{
+    char line[32];
+    snprintf(line, sizeof(line), "load %d", vnum);
+    shape_copy_quiet quiet(ch);
+    switch (act) {
+    case SHAPE_OBJECTS:
+        return load_object(ch, line);
+    case SHAPE_PROTOS:
+        return load_proto(ch, line);
+    case SHAPE_ROOMS:
+        return load_room(ch, line);
+    default:
+        return load_script(ch, line);
+    }
+}
+
+/* The name a prompt shows for the record loaded in ch's session. */
+std::string shape_copy_name(char_data* ch, int act)
+{
+    const char* name = nullptr;
+    if (act == SHAPE_OBJECTS)
+        name = SHAPE_OBJECT(ch)->object ? SHAPE_OBJECT(ch)->object->short_description : nullptr;
+    else if (act == SHAPE_PROTOS)
+        name = SHAPE_PROTO(ch)->proto ? SHAPE_PROTO(ch)->proto->player.short_descr : nullptr;
+    else if (act == SHAPE_ROOMS)
+        name = SHAPE_ROOM(ch)->room ? SHAPE_ROOM(ch)->room->name : nullptr;
+    else
+        name = SHAPE_SCRIPT(ch)->name;
+    return name && *name ? name : "no name";
+}
+
+/* Reads record vnum's prompt name and, for an object, its version, without keeping it. */
+bool shape_copy_peek(char_data* ch, int act, int vnum, std::string* name, int* version)
+{
+    shape_copy_open(ch, act);
+    const bool loaded = shape_copy_load(ch, act, vnum) >= 0;
+    if (loaded) {
+        *name = shape_copy_name(ch, act);
+        if (act == SHAPE_OBJECTS)
+            *version = SHAPE_OBJECT(ch)->object->obj_flags.version;
+    }
+    shape_copy_free(ch);
+    return loaded;
+}
+
+/* Points ch's loaded session at record `to`: its file, its backup, its zone's rights, and the
+ * number the save writes and the in-game update finds. */
+void shape_copy_retarget(char_data* ch, int act, int to)
+{
+    char zone[16];
+    snprintf(zone, sizeof(zone), "%d", to / 100);
+    char* f_from;
+    char* f_old;
+    const char* dir;
+    const char* backdir;
+    shape_copy_quiet quiet(ch); /* the rights were checked, with their warning, before */
+    const int permission = shape_target_permission(ch, act, to);
+    if (act == SHAPE_OBJECTS) {
+        f_from = SHAPE_OBJECT(ch)->f_from;
+        f_old = SHAPE_OBJECT(ch)->f_old;
+        dir = SHAPE_OBJ_DIR;
+        backdir = SHAPE_OBJ_BACKDIR;
+        SHAPE_OBJECT(ch)->permission = permission;
+        SHAPE_OBJECT(ch)->number = SHAPE_OBJECT(ch)->basenum = to;
+    } else if (act == SHAPE_PROTOS) {
+        f_from = SHAPE_PROTO(ch)->f_from;
+        f_old = SHAPE_PROTO(ch)->f_old;
+        dir = SHAPE_MOB_DIR;
+        backdir = SHAPE_MOB_BACKDIR;
+        SHAPE_PROTO(ch)->permission = permission;
+        SHAPE_PROTO(ch)->number = to;
+        SHAPE_PROTO(ch)->proto->nr = real_mobile(to);
+    } else if (act == SHAPE_ROOMS) {
+        f_from = SHAPE_ROOM(ch)->f_from;
+        f_old = SHAPE_ROOM(ch)->f_old;
+        dir = SHAPE_ROM_DIR;
+        backdir = SHAPE_ROM_BACKDIR;
+        SHAPE_ROOM(ch)->permission = permission;
+        SHAPE_ROOM(ch)->room->number = to;
+    } else {
+        f_from = SHAPE_SCRIPT(ch)->f_from;
+        f_old = SHAPE_SCRIPT(ch)->f_old;
+        dir = SHAPE_SCRIPT_DIR;
+        backdir = SHAPE_SCRIPT_BACKDIR;
+        SHAPE_SCRIPT(ch)->permission = permission;
+        SHAPE_SCRIPT(ch)->number = to;
+        SHAPE_SCRIPT(ch)->index_pos = find_script_by_number(to);
+    }
+    snprintf(f_from, 80, dir, zone);
+    snprintf(f_old, 80, backdir, zone);
+}
+
+/* Whether record vnum is in the running game, so the in-game update has something to change. */
+bool shape_copy_in_game(char_data* ch, int act, int vnum)
+{
+    if (act == SHAPE_OBJECTS)
+        return real_object(vnum) >= 0;
+    if (act == SHAPE_PROTOS)
+        return real_mobile(vnum) >= 0;
+    if (act == SHAPE_ROOMS)
+        return real_room(vnum) >= 0;
+    return SHAPE_SCRIPT(ch)->index_pos != -1;
+}
+
+const char* shape_copy_long_word(int act)
+{
+    if (act == SHAPE_OBJECTS)
+        return "object";
+    return shape_copy_kind_word(act);
+}
+
+/* What happens to things already in the game, for kinds players keep no saved copies of. */
+const char* shape_copy_short_warning(int act)
+{
+    if (act == SHAPE_PROTOS)
+        return "Mobs already in the world keep the old version until they load again.\n\r";
+    if (act == SHAPE_ROOMS)
+        return "The room in the game changes at once.\n\r";
+    return "Mobs and objects running it use the new version from their next run.\n\r";
+}
+
+/* `first second`, or the two on lines of their own when together they pass 78 columns. */
+std::string shape_copy_join(const std::string& first, const std::string& second)
+{
+    if (first.size() + 1 + second.size() <= 78)
+        return first + " " + second + "\n\r";
+    return first + "\n\r" + second + "\n\r";
+}
+
+void shape_copy_prompt(char_data* ch, int act, int from, const std::string& from_name, int to,
+    const std::string& to_name, bool existed)
+{
+    const char* word = shape_copy_long_word(act);
+    char first[MAX_STRING_LENGTH], second[MAX_STRING_LENGTH];
+    snprintf(first, sizeof(first), "Copy %s %d (%s)", word, from, from_name.c_str());
+    std::string text;
+    if (existed) {
+        snprintf(second, sizeof(second), "over %s %d (%s)?", word, to, to_name.c_str());
+        text = shape_copy_join(first, second);
+        if (act == SHAPE_OBJECTS)
+            text += "WARNING: every copy players own - worn, carried, rented or in a vault,\n\r"
+                    "here or on live once these files are copied there - becomes the copied\n\r"
+                    "record at its owner's next login. This cannot be undone in game.\n\r";
+        else
+            text += shape_copy_short_warning(act);
+    } else {
+        snprintf(second, sizeof(second), "to new %s %d?", word, to);
+        text = shape_copy_join(first, second);
+        text += "It appears in game after the next reboot.\n\r";
+    }
+    text += "Type 'yes' to confirm:\n\r";
+    send_to_char(text.c_str(), ch);
+}
+
+} // namespace
+
+bool shape_copy_pending(const char_data* ch)
+{
+    sh_int* procedure = shape_copy_procedure(const_cast<char_data*>(ch));
+    return procedure && (*procedure == SHAPE_COPY_CONFIRM || *procedure == SHAPE_RESET_CONFIRM);
+}
+
+void shape_copy_start(char_data* ch, int act, int from, int to)
+{
+    const bool existed = shape_record_exists(act, to);
+    std::string to_name;
+    int to_version = 0;
+    if (existed && !shape_copy_peek(ch, act, to, &to_name, &to_version)) {
+        send_to_char("Could not read the target record.\n\r", ch);
+        return;
+    }
+    shape_copy_open(ch, act);
+    if (shape_copy_load(ch, act, from) < 0) {
+        shape_copy_free(ch);
+        send_to_char("Could not read the source record.\n\r", ch);
+        return;
+    }
+    const std::string from_name = shape_copy_name(ch, act);
+    shape_copy_retarget(ch, act, to);
+    if (act == SHAPE_OBJECTS)
+        SHAPE_OBJECT(ch)->object->obj_flags.version = existed ? bumped_object_version(to_version) : 0;
+    shape_copy_state_of(ch) = shape_copy_state { from, to, existed };
+    *shape_copy_procedure(ch) = SHAPE_COPY_CONFIRM;
+    shape_copy_prompt(ch, act, from, from_name, to, to_name, existed);
+    const int position = shape_standup(ch, POSITION_SHAPING);
+    switch (act) {
+    case SHAPE_OBJECTS:
+        SHAPE_OBJECT(ch)->position = position;
+        break;
+    case SHAPE_PROTOS:
+        SHAPE_PROTO(ch)->position = position;
+        break;
+    case SHAPE_ROOMS:
+        SHAPE_ROOM(ch)->position = position;
+        break;
+    default:
+        SHAPE_SCRIPT(ch)->position = position;
+    }
+}
+
+void shape_copy_answer(char_data* ch, char* argument)
+{
+    const int act = shape_copy_act(ch);
+    const bool copy = *shape_copy_procedure(ch) == SHAPE_COPY_CONFIRM;
+    const int from = shape_copy_state_of(ch).from;
+    const int target = shape_copy_state_of(ch).target;
+    char answer[MAX_INPUT_LENGTH];
+    answer[0] = '\0';
+    sscanf(argument, " %s", answer);
+    char rest[MAX_INPUT_LENGTH];
+    const bool yes = !str_cmp(answer, "yes") && sscanf(argument, " %*s %s", rest) != 1;
+    if (!yes) {
+        send_to_char(copy ? "Copy cancelled.\n\r" : "Reset cancelled.\n\r", ch);
+        shape_copy_free(ch);
+        return;
+    }
+    char nothing[] = "";
+    int saved;
+    switch (act) {
+    case SHAPE_OBJECTS:
+        saved = replace_object(ch, nothing);
+        break;
+    case SHAPE_PROTOS:
+        saved = replace_proto(ch, nothing);
+        break;
+    case SHAPE_ROOMS:
+        saved = replace_room(ch, nothing);
+        break;
+    default:
+        saved = replace_script(ch, nothing);
+    }
+    if (saved < 0) {
+        send_to_char(copy ? "Not copied.\n\r" : "Not reset.\n\r", ch);
+        shape_copy_free(ch);
+        return;
+    }
+    const bool in_game = shape_copy_in_game(ch, act, target);
+    if (in_game) {
+        switch (act) {
+        case SHAPE_OBJECTS:
+            implement_object(ch);
+            break;
+        case SHAPE_PROTOS:
+            implement_proto(ch, true, true);
+            break;
+        case SHAPE_ROOMS:
+            implement_room(ch);
+            break;
+        default:
+            implement_script(ch);
+        }
+    }
+    char line[MAX_STRING_LENGTH];
+    if (copy)
+        snprintf(line, sizeof(line), "(GC) shape copy: %s %d -> %d by %s", shape_copy_kind_word(act), from, target,
+            GET_NAME(ch));
+    else
+        snprintf(line, sizeof(line), "(GC) shape reset: %s %d by %s", shape_copy_kind_word(act), target, GET_NAME(ch));
+    mudlog(line, BRF, MAX(LEVEL_GOD, GET_INVIS_LEV(ch)), TRUE);
+    if (copy)
+        snprintf(line, sizeof(line), "Copied %s %d to %d.%s\n\r", shape_copy_kind_word(act), from, target,
+            in_game ? "" : " It appears in game after the next reboot.");
+    else
+        snprintf(line, sizeof(line), "Reset %s %d.%s\n\r", shape_copy_kind_word(act), target,
+            in_game ? "" : " It appears in game after the next reboot.");
+    send_to_char(line, ch);
+    shape_copy_free(ch);
+}
+
+/* Filled in by the reset task. */
 void shape_reset_start(char_data*, int, int) { }
