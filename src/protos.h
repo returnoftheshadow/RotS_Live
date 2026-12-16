@@ -319,5 +319,14 @@ int shape_target_permission(const struct char_data* ch, int act, int vnum);
 bool shape_record_exists(int act, int vnum);
 // Whether the world file of kind act for vnum's zone exists (shaping never creates one).
 bool shape_record_file_exists(int act, int vnum);
+// "obj", "mob", "room" or "script": the word copy and reset messages and logs name a kind by.
+const char* shape_copy_kind_word(int act);
+// `shape copy <type> <from> <to>` and `shape reset <type> <number>`; argument is the text after
+// the copy/reset word. Each refuses a bad request or asks the builder to confirm.
+void shape_copy_command(struct char_data* ch, char* argument);
+void shape_reset_command(struct char_data* ch, char* argument);
+// Start a checked copy or reset: load, retarget, and wait for the builder's yes.
+void shape_copy_start(struct char_data* ch, int act, int from, int to);
+void shape_reset_start(struct char_data* ch, int act, int vnum);
 
 #endif /* PROTOS_H */

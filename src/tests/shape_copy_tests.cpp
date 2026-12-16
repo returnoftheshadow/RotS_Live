@@ -144,3 +144,238 @@ TEST(ShapeCopyExists, ScriptsAreLookedUpInTheRunningGame)
 }
 
 } // namespace
+
+/* ================================================================ the commands */
+
+#include "../comm.h"
+#include "../interpre.h"
+#include "../zone.h"
+#include "test_cleanup.h"
+
+extern struct zone_data* zone_table;
+extern int top_of_zone_table;
+void free_room(struct char_data* ch);
+extern struct room_data world;
+
+namespace {
+
+/* A character's output, captured in its descriptor's small buffer. */
+class CapturedDescriptor {
+public:
+    CapturedDescriptor()
+    {
+        m_descriptor.output = m_descriptor.small_outbuf;
+        m_descriptor.small_outbuf[0] = '\0';
+        m_descriptor.bufptr = 0;
+        m_descriptor.bufspace = SMALL_BUFSIZE - 1;
+        m_descriptor.connected = CON_PLYNG;
+    }
+    ~CapturedDescriptor() { release_test_descriptor(&m_descriptor); }
+    CapturedDescriptor(const CapturedDescriptor&) = delete;
+    CapturedDescriptor& operator=(const CapturedDescriptor&) = delete;
+
+    descriptor_data* get() { return &m_descriptor; }
+    std::string take()
+    {
+        std::string text(m_descriptor.output);
+        m_descriptor.output[0] = '\0';
+        m_descriptor.bufptr = 0;
+        return text;
+    }
+
+private:
+    descriptor_data m_descriptor {};
+};
+
+/* Zone 13 has no owners; zone 14 is owned by idnum 999 only. */
+class ScopedZones {
+public:
+    ScopedZones()
+        : m_saved_table(zone_table)
+        , m_saved_top(top_of_zone_table)
+    {
+        m_end13 = owner_list { 0, nullptr };
+        m_end14 = owner_list { 0, nullptr };
+        m_owner14 = owner_list { 999, &m_end14 };
+        m_zones[0] = zone_data {};
+        m_zones[0].number = 13;
+        m_zones[0].owners = &m_end13;
+        m_zones[1] = zone_data {};
+        m_zones[1].number = 14;
+        m_zones[1].owners = &m_owner14;
+        zone_table = m_zones;
+        top_of_zone_table = 1;
+    }
+    ~ScopedZones()
+    {
+        zone_table = m_saved_table;
+        top_of_zone_table = m_saved_top;
+    }
+    ScopedZones(const ScopedZones&) = delete;
+    ScopedZones& operator=(const ScopedZones&) = delete;
+
+private:
+    zone_data m_zones[2];
+    owner_list m_end13, m_end14, m_owner14;
+    zone_data* m_saved_table;
+    int m_saved_top;
+};
+
+/* A builder in room 0, at `level`, typing shape commands. */
+class Builder {
+public:
+    explicit Builder(int level, int idnum = 42)
+        : m_release(&ch)
+    {
+        if (room_data::BASE_WORLD == nullptr)
+            world.create_bulk(1);
+        clear_char(&ch, MOB_VOID);
+        ch.player.name = m_name;
+        ch.player.level = level;
+        ch.specials2.idnum = idnum;
+        ch.specials.position = POSITION_STANDING;
+        ch.in_room = 0;
+        ch.desc = m_descriptor.get();
+        m_descriptor.get()->character = &ch;
+    }
+    ~Builder()
+    {
+        if (ch.temp)
+            ADD_FAILURE() << "the builder was left shaping";
+    }
+    Builder(const Builder&) = delete;
+    Builder& operator=(const Builder&) = delete;
+
+    /* Types `shape <text>` and returns what the builder was sent. */
+    std::string shape(const char* text)
+    {
+        std::string argument = std::string(" ") + text;
+        do_shape(&ch, &argument[0], nullptr, 0, 0);
+        return m_descriptor.take();
+    }
+
+    char_data ch {};
+
+private:
+    char m_name[16] = "Builder";
+    CapturedDescriptor m_descriptor;
+    ClearedCharacterRelease m_release;
+};
+
+bool has(const std::string& text, const char* line) { return text.find(line) != std::string::npos; }
+
+/* One record of each kind in zone 13's files, numbered 1350. */
+void write_zone_13_records()
+{
+    const std::string records = "#1350\nfirst~\n#99999\n$~\n";
+    ScratchWorld::write("world/obj/13.obj", records);
+    ScratchWorld::write("world/mob/13.mob", records);
+    /* a whole room, as write_room writes one: the room editor loads it */
+    ScratchWorld::write("world/wld/13.wld", "#1350\nA test room~\nIt is empty.\n~\n0 0 0 0\nS\n#99999\n$~\n");
+    ScratchWorld::write("world/scr/13.scr", "#99999\n");
+}
+
+/* ---- refusals: each leaves the builder not shaping ---- */
+
+TEST(ShapeCopyRefuse, RefusesWhileShaping)
+{
+    Builder builder(LEVEL_GOD);
+    shape_object busy {};
+    busy.act = SHAPE_OBJECTS;
+    builder.ch.temp = &busy;
+    EXPECT_TRUE(has(builder.shape("copy obj 1350 1351"), "You are already shaping something. Free it first.\n\r"));
+    EXPECT_TRUE(has(builder.shape("reset obj 1350"), "You are already shaping something. Free it first.\n\r"));
+    builder.ch.temp = nullptr;
+}
+
+TEST(ShapeCopyRefuse, RefusesBadUsage)
+{
+    Builder builder(LEVEL_GOD);
+    for (const char* text : { "copy", "copy obj", "copy obj 1350", "copy obj 1350 x", "copy obj a 1351" })
+        EXPECT_TRUE(has(builder.shape(text), "Usage: shape copy <obj|mob|room|script> <from> <to>\n\r")) << text;
+    for (const char* text : { "reset", "reset obj", "reset obj x" })
+        EXPECT_TRUE(has(builder.shape(text), "Usage: shape reset <obj|mob|room|script> <number>\n\r")) << text;
+}
+
+TEST(ShapeCopyRefuse, RefusesZoneAndProgram)
+{
+    Builder builder(LEVEL_GRGOD);
+    for (const char* text : { "copy zone 13 14", "copy program 1 2", "c z 13 14", "reset zone 13", "re prog 1" })
+        EXPECT_TRUE(has(builder.shape(text), "Copy and reset work on obj, mob, room or script.\n\r")) << text;
+}
+
+TEST(ShapeCopyRefuse, MortalBuilderRoomsOnly)
+{
+    Builder builder(LEVEL_IMMORT);
+    EXPECT_TRUE(has(builder.shape("copy obj 1350 1351"), "You are permitted to shape rooms only.\n\r"));
+    EXPECT_TRUE(has(builder.shape("reset mob 1350"), "You are permitted to shape rooms only.\n\r"));
+}
+
+TEST(ShapeCopyRefuse, RefusesSameNumber)
+{
+    Builder builder(LEVEL_GOD);
+    EXPECT_TRUE(has(builder.shape("copy obj 1350 1350"), "Source and target are the same.\n\r"));
+}
+
+TEST(ShapeCopyRefuse, RefusesMissingSource)
+{
+    ScratchWorld world;
+    write_zone_13_records();
+    ScopedZones zones;
+    ScopedScriptTable no_scripts({});
+    Builder builder(LEVEL_GOD);
+    EXPECT_TRUE(has(builder.shape("copy obj 1351 1352"), "There is no obj 1351.\n\r"));
+    EXPECT_TRUE(has(builder.shape("copy mob 1351 1352"), "There is no mob 1351.\n\r"));
+    EXPECT_TRUE(has(builder.shape("copy room 1351 1352"), "There is no room 1351.\n\r"));
+    EXPECT_TRUE(has(builder.shape("copy script 1351 1352"), "There is no script 1351.\n\r"));
+    EXPECT_TRUE(has(builder.shape("copy obj 1451 1352"), "There is no obj 1451.\n\r")) << "no file";
+}
+
+TEST(ShapeCopyRefuse, ResetRefusesMissingNumber)
+{
+    ScratchWorld world;
+    write_zone_13_records();
+    ScopedZones zones;
+    ScopedScriptTable no_scripts({});
+    Builder builder(LEVEL_GOD);
+    EXPECT_TRUE(has(builder.shape("reset obj 1351"), "There is no obj 1351 to reset.\n\r"));
+    EXPECT_TRUE(has(builder.shape("reset script 1350"), "There is no script 1350 to reset.\n\r"));
+}
+
+TEST(ShapeCopyRefuse, RefusesMissingTargetFile)
+{
+    ScratchWorld world;
+    write_zone_13_records();
+    ScopedZones zones;
+    Builder builder(LEVEL_GOD);
+    EXPECT_TRUE(has(builder.shape("copy obj 1350 1550"), "There is no file for obj 1550.\n\r"));
+}
+
+TEST(ShapeCopyRefuse, RefusesTargetWithoutRights)
+{
+    ScratchWorld world;
+    write_zone_13_records();
+    ScratchWorld::write("world/obj/14.obj", "#1450\nsecond~\n#99999\n$~\n");
+    ScopedZones zones;
+    Builder builder(LEVEL_GOD);
+    const std::string out = builder.shape("copy obj 1350 1450");
+    EXPECT_TRUE(has(out, "You're not authorized to do this.\n\r")) << out;
+    EXPECT_TRUE(has(builder.shape("reset obj 1450"), "You're not authorized to do this.\n\r"));
+}
+
+TEST(ShapeCopyRefuse, RoomShorthandStillMeansRoom)
+{
+    ScratchWorld world;
+    write_zone_13_records();
+    ScopedZones zones;
+    Builder builder(LEVEL_GOD);
+    for (const char* text : { "r 1350", "ro 1350" }) {
+        builder.shape(text);
+        ASSERT_NE(builder.ch.temp, nullptr) << text;
+        EXPECT_EQ(*static_cast<sh_int*>(builder.ch.temp), SHAPE_ROOMS) << text;
+        free_room(&builder.ch);
+    }
+    EXPECT_TRUE(has(builder.shape("re obj 1351"), "There is no obj 1351 to reset.\n\r"));
+}
+
+} // namespace

@@ -2712,6 +2712,15 @@ ACMD(do_shape)
         key = 0;
     else {
         stlen += i = strlen(str);
+        /* `copy` from its first letter; `reset` from "re", as "r" and "ro" mean room. */
+        if (!strncmp("copy", str, i)) {
+            shape_copy_command(ch, argument + stlen);
+            return;
+        }
+        if (i >= 2 && !strncmp("reset", str, i)) {
+            shape_reset_command(ch, argument + stlen);
+            return;
+        }
         if (!strncmp("mobile", str, i))
             key = SHAPE_PROTOS;
         else if (!strncmp("object", str, i))
