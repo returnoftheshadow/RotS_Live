@@ -2,9 +2,9 @@
 
 Every test gives one orc warrior a value away from its default in each saved field it can reach,
 then takes it through one save path twice, logging in between. The first save must hold each value
-the test set. The second must match the first field for field, except for the clock stamps and
-the rent fields the saves leave unset. What the player sees after the login must match what it saw
-before the first save. See test_character_round_trip_known_bugs.py for fields a known bug loses.
+the test set. The second must match the first field for field, except for the clock stamps. What the
+player sees after the login must match what it saw before the first save. See
+test_character_round_trip_known_bugs.py for fields a known bug loses.
 """
 
 from __future__ import annotations
@@ -218,22 +218,6 @@ ALLOWED_ON_EVERY_PATH = (
     AllowedDifference(("character", "timers", "played_seconds"), "char_to_store adds the time since login"),
     AllowedDifference(("objects", "rent", "time"), "Crash_crashsave and Crash_rentsave (objsave.cpp) stamp it"),
 )
-# Bug: every object save writes these rent fields without setting them (Crash_rentsave and
-# Crash_crashsave, objsave.cpp), so they hold whatever was on the stack. Nothing reads them.
-UNSET_ON_EVERY_SAVE = tuple(
-    AllowedDifference(("objects", "rent", field), "Bug: written unset by every object save")
-    for field in ("nitems", "spare0", "spare1", "spare2", "spare3", "spare4", "spare5", "spare6", "spare7")
-)
-# Bug: Crash_crashsave (a service stop, a mortal's quit) also leaves these unset. A login charges
-# no rent for its saves, so the garbage cost is never read.
-UNSET_ON_A_CRASH_SAVE = tuple(
-    AllowedDifference(("objects", "rent", field), "Bug: written unset by Crash_crashsave")
-    for field in ("net_cost_per_hour", "gold")
-)
-# What may differ between two rent saves.
-ALLOWED_ACROSS_RENTS = ALLOWED_ON_EVERY_PATH + UNSET_ON_EVERY_SAVE
-# What may differ between two Crash_crashsave saves.
-ALLOWED_ACROSS_CRASH_SAVES = ALLOWED_ACROSS_RENTS + UNSET_ON_A_CRASH_SAVE
 
 
 def read_saved_character(lib_dir: Path, name: str) -> SavedCharacter:
@@ -531,7 +515,7 @@ def test_a_rent_and_return_brings_back_everything_the_character_saved(server) ->
     assert views_that_differ(seen_before, seen_after) == {}
     rent(traveller)
     second = read_saved_character(server.lib_dir, TRAVELLER.name)
-    assert unexplained_differences(first, second, ALLOWED_ACROSS_RENTS) == []
+    assert unexplained_differences(first, second, ALLOWED_ON_EVERY_PATH) == []
 
 
 # What the gear views show after a mortal's quit and login: it dropped everything it carried, so
@@ -572,7 +556,7 @@ def test_a_service_stop_brings_back_everything_the_character_saved(server) -> No
     assert views_that_differ(seen_before, seen_after) == {}
     server.restart()
     second = read_saved_character(server.lib_dir, TRAVELLER.name)
-    assert unexplained_differences(first, second, ALLOWED_ACROSS_CRASH_SAVES) == []
+    assert unexplained_differences(first, second, ALLOWED_ON_EVERY_PATH) == []
 
 
 @pytest.mark.schedule("affect-hours")
@@ -613,7 +597,7 @@ def test_a_mortals_quit_and_login_bring_back_everything_but_what_it_carried(serv
     assert QUIT_DROP_REPLY in quitting, quitting
     traveller.close()
     second = read_saved_character(server.lib_dir, TRAVELLER.name)
-    assert unexplained_differences(first, second, ALLOWED_ACROSS_CRASH_SAVES) == []
+    assert unexplained_differences(first, second, ALLOWED_ON_EVERY_PATH) == []
 
 
 @pytest.mark.schedule("affect-hours")
@@ -650,4 +634,4 @@ def test_a_renamed_character_keeps_everything_it_saved_through_a_rent_and_return
         rent(returned)
 
     second = read_saved_character(server.lib_dir, RENAMED_NAME)
-    assert unexplained_differences(first, second, ALLOWED_ACROSS_RENTS) == []
+    assert unexplained_differences(first, second, ALLOWED_ON_EVERY_PATH) == []
