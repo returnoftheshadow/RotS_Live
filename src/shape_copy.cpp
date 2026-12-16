@@ -543,6 +543,10 @@ void shape_reset_blank(char_data* ch, int act, int vnum)
         SET_BIT(SHAPE_ROOM(ch)->flags, SHAPE_ROOM_LOADED | SHAPE_FILENAME);
     } else {
         new_script(ch, vnum);
+        /* implement_script keeps the game's name and description when the editor's are null,
+         * so the blank sends empty ones. */
+        SHAPE_SCRIPT(ch)->name = str_dup("");
+        SHAPE_SCRIPT(ch)->description = str_dup("");
         SET_BIT(SHAPE_SCRIPT(ch)->flags, SHAPE_SCRIPT_LOADED | SHAPE_FILENAME);
     }
 }
@@ -564,6 +568,28 @@ void shape_copy_wait(char_data* ch)
     default:
         SHAPE_SCRIPT(ch)->position = position;
     }
+}
+
+/* Ends a waiting copy or reset: the builder stops shaping (back to the position kept by
+ * shape_copy_wait, with the room told) and the session is freed. */
+void shape_copy_finish(char_data* ch)
+{
+    sh_int* kept = nullptr;
+    switch (shape_copy_act(ch)) {
+    case SHAPE_OBJECTS:
+        kept = &SHAPE_OBJECT(ch)->position;
+        break;
+    case SHAPE_PROTOS:
+        kept = &SHAPE_PROTO(ch)->position;
+        break;
+    case SHAPE_ROOMS:
+        kept = &SHAPE_ROOM(ch)->position;
+        break;
+    default:
+        kept = &SHAPE_SCRIPT(ch)->position;
+    }
+    shape_standup(ch, *kept);
+    shape_copy_free(ch);
 }
 
 } // namespace
@@ -612,7 +638,7 @@ void shape_copy_answer(char_data* ch, char* argument)
     const bool yes = !str_cmp(answer, "yes") && sscanf(argument, " %*s %s", rest) != 1;
     if (!yes) {
         send_to_char(copy ? "Copy cancelled.\n\r" : "Reset cancelled.\n\r", ch);
-        shape_copy_free(ch);
+        shape_copy_finish(ch);
         return;
     }
     char nothing[] = "";
@@ -632,7 +658,7 @@ void shape_copy_answer(char_data* ch, char* argument)
     }
     if (saved < 0) {
         send_to_char(copy ? "Not copied.\n\r" : "Not reset.\n\r", ch);
-        shape_copy_free(ch);
+        shape_copy_finish(ch);
         return;
     }
     const bool in_game = shape_copy_in_game(ch, act, target);
@@ -665,7 +691,7 @@ void shape_copy_answer(char_data* ch, char* argument)
         snprintf(line, sizeof(line), "Reset %s %d.%s\n\r", shape_copy_kind_word(act), target,
             in_game ? "" : " It appears in game after the next reboot.");
     send_to_char(line, ch);
-    shape_copy_free(ch);
+    shape_copy_finish(ch);
 }
 
 void shape_reset_start(char_data* ch, int act, int vnum)

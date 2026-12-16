@@ -1028,4 +1028,39 @@ TEST(ShapeReset, LoadingAScriptTheGameDoesNotRunStillBuildsABlankOne)
     free_script(&world.builder.ch);
 }
 
+/* ================================================================ review fixes */
+
+/* The game drops a script's name and description only when the editor sends new ones. */
+TEST(ShapeReset, AScriptsNameAndDescriptionGoInTheGameToo)
+{
+    CopyWorld world;
+    ScopedScriptTable scripts({ running_script(1350, "greeter", "Hello.") });
+
+    world.builder.shape("reset script 1350");
+    answer(world.builder, "yes");
+
+    ASSERT_NE(script_table[0].name, nullptr);
+    EXPECT_STREQ(script_table[0].name, "");
+    ASSERT_NE(script_table[0].description, nullptr);
+    EXPECT_STREQ(script_table[0].description, "");
+}
+
+/* A builder who was resting is resting again after answering, whatever the answer. */
+TEST(ShapeCopyObject, TheBuildersPositionComesBackAfterTheAnswer)
+{
+    CopyWorld world;
+    save_object(world.builder, 1350, "a long sword", 0);
+    save_room(world.builder, 1350, "A dark cave");
+
+    for (const char* command : { "copy obj 1350 1452", "reset obj 1350", "copy room 1350 1452", "reset room 1350" })
+        for (const char* typed : { "yes", "no" }) {
+            world.builder.ch.specials.position = POSITION_RESTING;
+            world.builder.shape(command);
+            EXPECT_EQ(world.builder.ch.specials.position, POSITION_SHAPING) << command;
+            answer(world.builder, typed);
+            EXPECT_EQ(world.builder.ch.specials.position, POSITION_RESTING) << command << " / " << typed;
+        }
+    world.builder.ch.specials.position = POSITION_STANDING;
+}
+
 } // namespace
