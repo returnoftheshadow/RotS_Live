@@ -11,6 +11,9 @@ using diagnostic_log::DiagnosticLogger;
 using diagnostic_log::Severity;
 
 namespace {
+    // Passes every record of one family to append, in index order. Fails with the store's error, or
+    // CorruptData for a foreign document, a record append refuses, or an empty family other than
+    // shops.
     template <class Definition, class Append>
     StoreStatus collect(const WorldDefinitionStore& store, WorldFormat format, Append append)
     {
@@ -18,19 +21,24 @@ namespace {
         if (!index) {
             return StoreStatus::failure(*index.error());
         }
+
+        const auto& keys = *index.value();
         int count = 0;
-        for (const auto& key : *index.value()) {
+        for (const auto& key : keys) {
             if (key.format != format) {
                 return StoreStatus::failure(StoreError::CorruptData);
             }
+
             const auto loaded = store.load(key);
             if (!loaded) {
                 return StoreStatus::failure(*loaded.error());
             }
+
             const auto* document = std::get_if<WorldFileDocument<Definition>>(loaded.value());
             if (!document) {
                 return StoreStatus::failure(StoreError::CorruptData);
             }
+
             for (const auto& record : document->records) {
                 if (count == std::numeric_limits<int>::max() || !append(record.record)) {
                     return StoreStatus::failure(StoreError::CorruptData);
@@ -38,76 +46,113 @@ namespace {
                 ++count;
             }
         }
+
         if (!count && format != WorldFormat::Shops) {
             return StoreStatus::failure(StoreError::CorruptData);
         }
         return StoreStatus::success({ });
     }
 
-    bool add_room(WorldCatalog::Tables& tables, WorldRoomDef room, DiagnosticLogger& diagnostics)
+    // Appends room in its boot-time form. Returns false, adding nothing, when no zone from the last
+    // room's on holds it or it has an invalid exit.
+    bool add_room(
+        WorldCatalog::Tables& in_out_tables, WorldRoomDef room, DiagnosticLogger& diagnostics)
     {
-        std::size_t zone = tables.rooms.empty() ? 0 : tables.rooms.back().definition.zone;
+        const auto& zones = in_out_tables.zones;
+        std::size_t zone = 0;
+        if (!in_out_tables.rooms.empty()) {
+            zone = in_out_tables.rooms.back().definition.zone;
+        }
+
+        int previous_top = -1;
+        int previous_number = -1;
+        if (zone > 0) {
+            const auto& previous = zones[zone - 1].definition;
+            previous_top = previous.top;
+            previous_number = previous.number.value();
+        }
+
         const auto number = room.number.value();
-        if (number <= (zone ? tables.zones[zone - 1].definition.top : -1)) {
-            const int previous = zone ? tables.zones[zone - 1].definition.number.value() : -1;
-            diagnostics.log(Severity::Error, "Room nr " + std::to_string(number) + " is below zone top " + std::to_string(previous) + ".");
+        if (number <= previous_top) {
+            diagnostics.log(Severity::Error,
+                "Room nr " + std::to_string(number) + " is below zone top "
+                    + std::to_string(previous_number) + ".");
             return false;
         }
-        while (zone < tables.zones.size() && number > tables.zones[zone].definition.top) {
+
+        while (zone < zones.size() && number > zones[zone].definition.top) {
             ++zone;
         }
-        if (zone == tables.zones.size()) {
-            diagnostics.log(Severity::Error, "Room " + std::to_string(number) + " is outside of any zone.");
+
+        if (zone == zones.size()) {
+            diagnostics.log(Severity::Error,
+                "Room " + std::to_string(number) + " is outside of any zone.");
             return false;
         }
+
         room.zone = static_cast<int>(zone);
-        const int sector = std::clamp(room.sector, 0, 12);
+        constexpr int last_sector = 12; // SECT_SWAMP, the highest terrain code.
+        const int sector = std::clamp(room.sector, 0, last_sector);
         if (sector != room.sector) {
-            diagnostics.log(Severity::Warning, "SYSERR: checked_sector_type: room " + std::to_string(number) + " has sector type " + std::to_string(room.sector) + "; using " + std::to_string(sector) + ".");
+            diagnostics.log(Severity::Warning,
+                "SYSERR: checked_sector_type: room " + std::to_string(number) + " has sector type "
+                    + std::to_string(room.sector) + "; using " + std::to_string(sector) + ".");
             room.sector = sector;
         }
+
         room.level = static_cast<std::uint8_t>(room.level);
         // Repeated directions replace a slot in setup_dir. Keep the final
         // occurrence only, leaving every row in the editable document.
-        std::array<bool, 6> seen { };
-        auto unique_start = std::remove_if(room.exits.rbegin(), room.exits.rend(), [&](const auto& exit) -> bool {
-            if (exit.direction < 0 || exit.direction >= 6) {
+        constexpr int direction_count = 6; // NUM_OF_DIRS: exits 0-5.
+        std::array<bool, direction_count> seen { };
+        const auto is_replaced = [&](const auto& exit) -> bool {
+            if (exit.direction < 0 || exit.direction >= direction_count) {
                 return false;
             }
             return std::exchange(seen[exit.direction], true);
-        });
+        };
+        const auto unique_start
+            = std::remove_if(room.exits.rbegin(), room.exits.rend(), is_replaced);
         room.exits.erase(room.exits.begin(), unique_start.base());
         for (auto& exit : room.exits) {
-            if (exit.direction < 0 || exit.direction >= 6) {
+            if (exit.direction < 0 || exit.direction >= direction_count) {
                 return false;
             }
             exit.width = static_cast<std::uint8_t>(exit.width);
         }
+
         std::reverse(room.extras.begin(), room.extras.end());
         std::reverse(room.effects.begin(), room.effects.end());
-        constexpr int permanent = 32;
+        constexpr int permanent = 32; // PERMAFFECT.
+        constexpr int spell_effect = 1; // ROOMAFF_SPELL.
+        constexpr int no_spell = 127; // SPELL_NONE.
         for (auto& effect : room.effects) {
             effect.type = static_cast<std::int16_t>(effect.type);
             effect.location = static_cast<std::int16_t>(effect.location);
             effect.modifier = static_cast<std::int16_t>(effect.modifier);
             effect.flags |= permanent;
         }
+
         if (room.flags) {
-            room.effects.push_back({ 1, 127, 0, room.flags | permanent });
+            room.effects.push_back({ spell_effect, no_spell, 0, room.flags | permanent });
         }
-        tables.rooms.push_back({ std::move(room), { } });
+        in_out_tables.rooms.push_back({ std::move(room), { } });
         return true;
     }
 
     char lowercase(char letter)
     {
-        return letter >= 'A' && letter <= 'Z' ? letter + 'a' - 'A' : letter;
+        if (letter >= 'A' && letter <= 'Z') {
+            return static_cast<char>(letter - 'A' + 'a');
+        }
+        return letter;
     }
 
-    void normalize_article(std::string& text)
+    // Lowercases the first letter when the first word is a, an or the.
+    void normalize_article(std::string& in_out_text)
     {
         std::string word;
-        for (const auto letter : text) {
+        for (const auto letter : in_out_text) {
             const char folded = lowercase(letter);
             if (folded < 'a' || folded > 'z') {
                 break;
@@ -117,102 +162,157 @@ namespace {
                 return;
             }
         }
+
         if (word == "a" || word == "an" || word == "the") {
-            text.front() = lowercase(text.front());
+            in_out_text.front() = lowercase(in_out_text.front());
         }
     }
 
-    void bind_mobile(WorldMobDef& mobile, const WorldCatalog::Tables& tables, DiagnosticLogger& diagnostics)
+    // Puts one authored mobile into its boot-time form: program index, language skill, field
+    // widths.
+    void bind_mobile(WorldMobDef& in_out_mobile, const WorldCatalog::Tables& tables,
+        DiagnosticLogger& diagnostics)
     {
-        normalize_article(mobile.short_description);
-        constexpr int npc = 8;
-        constexpr int special = 1;
-        mobile.flags |= npc;
-        if (!(mobile.flags & special) && mobile.program) {
-            const auto found = std::find_if(tables.programs.begin(), tables.programs.end(), [&](const auto& program) -> bool { return program.number == mobile.program; });
-            mobile.program = found == tables.programs.end() ? 0 : static_cast<int>(found - tables.programs.begin() + 1);
+        normalize_article(in_out_mobile.short_description);
+        constexpr int npc = 8; // MOB_ISNPC.
+        constexpr int special = 1; // MOB_SPEC: program is a special procedure, not a mudlle vnum.
+        in_out_mobile.flags |= npc;
+        if (!(in_out_mobile.flags & special) && in_out_mobile.program) {
+            const auto& programs = tables.programs;
+            const auto is_named = [&](const auto& program) -> bool {
+                return program.number == in_out_mobile.program;
+            };
+            const auto found = std::find_if(programs.begin(), programs.end(), is_named);
+            in_out_mobile.program = 0;
+            if (found != programs.end()) {
+                in_out_mobile.program = static_cast<int>(found - programs.begin() + 1);
+            }
         }
-        if (mobile.race < 0 || mobile.race > 20) {
-            diagnostics.log(Severity::Warning, "MOB ERROR: mobile #" + std::to_string(mobile.number.value()) + ": race " + std::to_string(mobile.race) + " out of range 0-20");
+
+        constexpr int last_race = 20; // RACE_TROLL, the highest race code.
+        if (in_out_mobile.race < 0 || in_out_mobile.race > last_race) {
+            diagnostics.log(Severity::Warning,
+                "MOB ERROR: mobile #" + std::to_string(in_out_mobile.number.value()) + ": race "
+                    + std::to_string(in_out_mobile.race) + " out of range 0-"
+                    + std::to_string(last_race));
         }
-        if (mobile.kind == 'M') {
-            mobile.corpse = 0;
+
+        if (in_out_mobile.kind == 'M') {
+            in_out_mobile.corpse = 0;
         }
-        mobile.language = mobile.language >= 1 && mobile.language <= 3 ? 120 + mobile.language : 0;
+
+        constexpr int language_count = 3; // Authored codes 1-3: animal, human and orc.
+        constexpr int language_base = 120; // LANG_ANIMAL - 1, so code 1 becomes LANG_ANIMAL.
+        if (in_out_mobile.language >= 1 && in_out_mobile.language <= language_count) {
+            in_out_mobile.language += language_base;
+        } else {
+            in_out_mobile.language = 0;
+        }
+
         // Preserve the prototype field widths independently of host char signedness.
-        for (auto* field : { &mobile.sex, &mobile.profession, &mobile.body }) {
+        for (auto* field : { &in_out_mobile.sex, &in_out_mobile.profession, &in_out_mobile.body }) {
             *field = static_cast<std::uint8_t>(*field);
         }
-        for (auto* field : { &mobile.position, &mobile.default_position, &mobile.offense, &mobile.parry, &mobile.dodge, &mobile.damage, &mobile.energy_regen, &mobile.mana, &mobile.movement, &mobile.resistance, &mobile.vulnerability }) {
+
+        for (auto* field : { &in_out_mobile.position, &in_out_mobile.default_position,
+                 &in_out_mobile.offense, &in_out_mobile.parry, &in_out_mobile.dodge,
+                 &in_out_mobile.damage, &in_out_mobile.energy_regen, &in_out_mobile.mana,
+                 &in_out_mobile.movement, &in_out_mobile.resistance,
+                 &in_out_mobile.vulnerability }) {
             *field = static_cast<std::int16_t>(*field);
         }
-        for (auto* field : { &mobile.strength, &mobile.intelligence, &mobile.will, &mobile.dexterity, &mobile.constitution, &mobile.learning }) {
+
+        for (auto* field : { &in_out_mobile.strength, &in_out_mobile.intelligence,
+                 &in_out_mobile.will, &in_out_mobile.dexterity, &in_out_mobile.constitution,
+                 &in_out_mobile.learning }) {
             *field = static_cast<std::int8_t>(*field);
         }
     }
 
-    void normalize_object(WorldObjDef& item)
+    // Puts one authored object into its boot-time form: text case, extra order, field widths.
+    void normalize_object(WorldObjDef& in_out_item)
     {
-        normalize_article(item.short_description);
-        if (!item.description.empty() && item.description.front() >= 'a' && item.description.front() <= 'z') {
-            item.description.front() -= 'a' - 'A';
+        normalize_article(in_out_item.short_description);
+        auto& description = in_out_item.description;
+        if (!description.empty() && description.front() >= 'a' && description.front() <= 'z') {
+            description.front() -= 'a' - 'A';
         }
-        std::reverse(item.extras.begin(), item.extras.end());
-        for (auto* field : { &item.type, &item.level, &item.rarity, &item.skin_own }) {
+
+        std::reverse(in_out_item.extras.begin(), in_out_item.extras.end());
+        for (auto* field : { &in_out_item.type, &in_out_item.level, &in_out_item.rarity,
+                 &in_out_item.skin_own }) {
             *field = static_cast<std::uint8_t>(*field);
         }
-        for (auto& affect : item.affects) {
+
+        for (auto& affect : in_out_item.affects) {
             affect.location = static_cast<std::uint8_t>(affect.location);
         }
-        item.material = static_cast<std::int8_t>(item.material);
-        item.rent = static_cast<std::int16_t>(item.rent);
+        in_out_item.material = static_cast<std::int8_t>(in_out_item.material);
+        in_out_item.rent = static_cast<std::int16_t>(in_out_item.rent);
     }
 
+    // Returns why item cannot be a skin of base (null when its vnum is unknown); empty when it can.
     std::string skin_problem(const WorldObjDef& item, const WorldObjDef* base)
     {
         if (item.number.value() == item.skin_base) {
             return "an object can't be its own base";
         }
+
         const auto label = "base obj " + std::to_string(item.skin_base);
         if (!base) {
             return label + " not found";
         }
-        constexpr int key = 18;
-        constexpr int note = 16;
+
+        constexpr int key = 18; // ITEM_KEY.
+        constexpr int note = 16; // ITEM_NOTE.
         if (base->type == key) {
             return label + " is a key";
         }
+
         if (base->type == note) {
             return label + " is a note";
         }
+
         if (base->skin_base) {
             return label + " is a skin of obj " + std::to_string(base->skin_base);
         }
         return { };
     }
 
-    void apply_skins(const WorldCatalog& catalog, std::vector<WorldObjDef>& objects, DiagnosticLogger& diagnostics)
+    // Copies each valid skin's base stats into it and turns invalid skins into plain objects,
+    // logging each of those.
+    void apply_skins(const WorldCatalog& catalog, std::vector<WorldObjDef>& in_out_objects,
+        DiagnosticLogger& diagnostics)
     {
         // Judge every chain before demoting any base, even a forward reference.
         std::vector<WorldObjDef*> invalid;
-        for (auto& item : objects) {
+        for (auto& item : in_out_objects) {
             if (!item.skin_base) {
                 continue;
             }
-            const auto problem = skin_problem(item, catalog.find_object(ObjVnum { item.skin_base }));
+
+            const auto* base = catalog.find_object(ObjVnum { item.skin_base });
+            const auto problem = skin_problem(item, base);
             if (!problem.empty()) {
-                diagnostics.log(Severity::Warning, "OBJ ERROR: object #" + std::to_string(item.number.value()) + ": " + problem + " - loaded as plain object");
+                diagnostics.log(Severity::Warning,
+                    "OBJ ERROR: object #" + std::to_string(item.number.value()) + ": " + problem
+                        + " - loaded as plain object");
                 invalid.push_back(&item);
             }
         }
+
         for (auto* item : invalid) {
             item->skin_base = 0;
             item->skin_own = 0;
         }
-        for (auto& item : objects) {
+
+        constexpr int own_cost = 1; // SKIN_OWN_COST.
+        constexpr int own_material = 2; // SKIN_OWN_MATERIAL.
+        for (auto& item : in_out_objects) {
             if (!item.skin_base) {
                 continue;
             }
+
             const auto& base = *catalog.find_object(ObjVnum { item.skin_base });
             item.type = base.type;
             item.flags = base.flags;
@@ -225,96 +325,124 @@ namespace {
             item.script = base.script;
             item.version = base.version;
             item.affects = base.affects;
-            if (!(item.skin_own & 1)) {
+            if (!(item.skin_own & own_cost)) {
                 item.cost = base.cost;
             }
-            if (!(item.skin_own & 2)) {
+
+            if (!(item.skin_own & own_material)) {
                 item.material = base.material;
             }
         }
     }
 } // namespace
 
-StoreResult<WorldCatalog> WorldCompiler::compile(const WorldDefinitionStore& store, DiagnosticLogger& diagnostics)
+StoreResult<WorldCatalog> WorldCompiler::compile(
+    const WorldDefinitionStore& store, DiagnosticLogger& diagnostics)
 {
     using Result = StoreResult<WorldCatalog>;
     WorldCatalog catalog;
     auto& tables = catalog.data;
-    auto status = collect<WorldScriptDef>(store, WorldFormat::Scripts, [&](const auto& script) -> bool {
-        tables.scripts.push_back(script);
-        return true;
-    });
+    auto status = collect<WorldScriptDef>(
+        store, WorldFormat::Scripts, [&](const auto& script) -> bool {
+            tables.scripts.push_back(script);
+            return true;
+        });
+
     if (!status) {
         return Result::failure(*status.error());
     }
+
     status = collect<WorldZoneDef>(store, WorldFormat::Zones, [&](const auto& zone) -> bool {
         tables.zones.push_back({ zone, { }, 0 });
         return true;
     });
+
     if (!status) {
         return Result::failure(*status.error());
     }
+
     status = collect<WorldMudlleDef>(store, WorldFormat::Mudlle, [&](const auto& program) -> bool {
         tables.programs.push_back(program);
         return true;
     });
+
     if (!status) {
         return Result::failure(*status.error());
     }
+
     if (!detail::convert_programs(tables.programs)) {
         return Result::failure(StoreError::CorruptData);
     }
+
     status = collect<WorldRoomDef>(store, WorldFormat::Rooms, [&](const auto& room) -> bool {
         return add_room(tables, room, diagnostics);
     });
+
     if (!status) {
         return Result::failure(*status.error());
     }
+
     for (auto& room : tables.rooms) {
         for (const auto& exit : room.definition.exits) {
             const auto resolved = catalog.resolve_load_room(exit.destination);
-            if (resolved.value() < 0 && exit.destination.value() != -1 && exit.destination.value() != 0) {
-                diagnostics.log(Severity::Warning, "Room " + std::to_string(exit.destination.value()) + " does not exist in database");
+            if (resolved.value() < 0 && exit.destination.value() != -1
+                && exit.destination.value() != 0) {
+                diagnostics.log(Severity::Warning,
+                    "Room " + std::to_string(exit.destination.value())
+                        + " does not exist in database");
             }
             room.destinations.push_back(resolved);
         }
     }
+
     status = collect<WorldMobDef>(store, WorldFormat::Mobiles, [&](const auto& mobile) -> bool {
         tables.mobiles.push_back(mobile);
         bind_mobile(tables.mobiles.back(), tables, diagnostics);
         return true;
     });
+
     if (!status) {
         return Result::failure(*status.error());
     }
+
     status = collect<WorldObjDef>(store, WorldFormat::Objects, [&](const auto& item) -> bool {
         tables.objects.push_back(item);
         normalize_object(tables.objects.back());
         return true;
     });
+
     if (!status) {
         return Result::failure(*status.error());
     }
+
     apply_skins(catalog, tables.objects, diagnostics);
     for (auto& zone : tables.zones) {
         detail::resolve_commands(catalog, zone, diagnostics);
     }
     detail::validate_scripts(catalog, diagnostics);
     status = collect<WorldShopDef>(store, WorldFormat::Shops, [&](const auto& shop) -> bool {
-        tables.shops.push_back({ shop, catalog.mobile_index(shop.keeper), catalog.resolve_load_room(RoomVnum { shop.stock }) });
+        const int keeper = catalog.mobile_index(shop.keeper);
+        const auto stock = catalog.resolve_load_room(RoomVnum { shop.stock });
+        tables.shops.push_back({ shop, keeper, stock });
         auto& compiled = tables.shops.back();
         const auto warn = [&](const char* kind, int number) -> void {
-            diagnostics.log(Severity::Warning, "SHOP ERROR: shop #" + std::to_string(shop.number) + ": " + kind + " " + std::to_string(number) + " not found");
+            diagnostics.log(Severity::Warning,
+                "SHOP ERROR: shop #" + std::to_string(shop.number) + ": " + kind + " "
+                    + std::to_string(number) + " not found");
         };
+
         if (compiled.keeper < 0) {
             warn("keeper mobile", shop.keeper.value());
         }
+
         if (catalog.resolve_load_room(RoomVnum { shop.room }).value() < 0) {
             warn("trading room", shop.room);
         }
+
         if (compiled.stock.value() < 0) {
             warn("stock room", shop.stock);
         }
+
         auto& definition = compiled.definition;
         for (auto& product : definition.products) {
             if (product >= 0) {
@@ -325,11 +453,13 @@ StoreResult<WorldCatalog> WorldCompiler::compile(const WorldDefinitionStore& sto
                 product = resolved;
             }
         }
+
         for (auto& trade : definition.trades) {
             trade = static_cast<std::uint8_t>(trade);
         }
         return true;
     });
+
     if (!status) {
         return Result::failure(*status.error());
     }

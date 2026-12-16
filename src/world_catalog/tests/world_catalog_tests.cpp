@@ -9,13 +9,18 @@ using namespace rots::persistence_dto;
 using namespace rots::storage_ports;
 using namespace rots::diagnostic_log;
 
+// An in-memory world store that also records the diagnostics it is sent. Starts with one small
+// document per family; the reset and script rows hold the bad references the tests expect.
 class Input final : public WorldDefinitionStore, public DiagnosticLogger {
 public:
-    std::map<Format, WorldDocument> documents; // Indexed files returned by load.
+    std::map<Format, WorldDocument> documents; // The one document load returns for each family.
     mutable std::vector<Format> order; // Requested indexes in pass order.
-    std::vector<Severity> levels; // Severity for each diagnostic in delivery order.
-    std::vector<std::string> messages; // Synchronous diagnostics.
 
+    // Severity and text of each diagnostic, in delivery order.
+    std::vector<Severity> levels;
+    std::vector<std::string> messages;
+
+    // Replaces a family's document with one holding only definition.
     template <class Definition>
     void put(Format format, Definition definition)
     {
@@ -28,7 +33,8 @@ public:
     {
         WorldZoneDef zone;
         zone.top = 100;
-        zone.commands = { { 'M', 0, { 7, 10 } }, { 'P', 1, { 77, 0, 9 } }, { 'L', 0, { 4, 0, -1 } } };
+        zone.commands
+            = { { 'M', 0, { 7, 10 } }, { 'P', 1, { 77, 0, 9 } }, { 'L', 0, { 4, 0, -1 } } };
         put(Format::Zones, zone);
         WorldRoomDef room;
         room.number = RoomVnum { 10 };
@@ -87,7 +93,8 @@ TEST(WorldCompiler, BindsInBootOrderAndReportsEveryMissingReference)
     const auto result = WorldCompiler::compile(input, input);
     ASSERT_TRUE(result);
     using Format = WorldFormat;
-    const std::vector<Format> expected = { Format::Scripts, Format::Zones, Format::Mudlle, Format::Rooms, Format::Mobiles, Format::Objects, Format::Shops };
+    const std::vector<Format> expected = { Format::Scripts, Format::Zones, Format::Mudlle,
+        Format::Rooms, Format::Mobiles, Format::Objects, Format::Shops };
     EXPECT_EQ(expected, input.order);
     const auto& tables = result.value()->tables();
     ASSERT_EQ(1u, tables.rooms.size());
@@ -158,11 +165,12 @@ TEST(WorldCompiler, WarnsForMissingShopReferencesAndKeepsNegativeProductMarkers)
 TEST(WorldCompiler, RejectsChainsBeforeDemotionAndKeepsOnlyOwnedOverrides)
 {
     Input input;
-    auto& objects = std::get<WorldFileDocument<WorldObjDef>>(input.documents[WorldFormat::Objects]).records;
+    auto& document = input.documents[WorldFormat::Objects];
+    auto& objects = std::get<WorldFileDocument<WorldObjDef>>(document).records;
     for (int number = 9; number <= 11; ++number) {
         WorldObjDef skin;
         skin.number = ObjVnum { number };
-        skin.skin_base = number == 9 ? 8 : number - 1;
+        skin.skin_base = number - 1;
         skin.skin_own = 1;
         skin.cost = 3;
         objects.push_back({ { }, skin });
