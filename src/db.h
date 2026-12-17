@@ -77,7 +77,6 @@ inline constexpr char XNAME_FILE[] = "misc/xnames"; /* invalid name substrings	*
 inline constexpr char MUDLLE_FILE[] = "misc/mudlle"; /* mudlle programs              */
 inline constexpr char MUDLLE_OLDFILE[] = "misc/mudlle.old"; /* backup from shaping        */
 inline constexpr char PKILL_FILE[] = "misc/pklist"; /*the list of player killings   */
-inline constexpr char CRIME_FILE[] = "misc/crimelist"; /*the list of player crimes	*/
 
 // Exploit/trophy history record types (stored in exploit_record::type).
 inline constexpr int EXPLOIT_PK = 1; // PK trophy credited to killers
@@ -214,17 +213,6 @@ struct obj_data* read_object(int, int);
 // Instantiates a new char_data from prototype nr (REAL index or VIRT vnum) onto character_list;
 // returns nullptr if invalid.
 struct char_data* read_mobile(int, int);
-
-// One witnessed player crime entry (stored in crime_record[] and CRIME_FILE).
-// On disk criminal/victim/witness hold player idnums; in memory they hold player_table indices.
-struct crime_record_type {
-    int crime_time; // Unix timestamp when the crime was recorded
-    sh_int criminal; // criminal idnum (on disk) or player_table index (in memory; -1 if absent)
-    sh_int victim; // victim idnum (on disk) or player_table index (in memory; -1 if absent)
-    int crime; // crime type code
-    sh_int witness; // witness idnum (on disk) or player_table index (in memory; -1 if absent)
-    sh_int witness_type; // witness classification code
-};
 
 // One zone reset instruction parsed from a .zon file; arg1..arg7 meanings depend on command.
 struct reset_com {

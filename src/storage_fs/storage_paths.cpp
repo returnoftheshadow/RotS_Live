@@ -1,7 +1,10 @@
 #include "storage_paths.h"
 #include <algorithm>
 #include <cstdio>
+#include <optional>
+#include <set>
 #include <string_view>
+#include <utility>
 
 namespace rots::storage_fs {
 namespace disk = std::filesystem;
@@ -70,6 +73,29 @@ namespace detail {
             return StoreStatus::success({ });
         }
 
+        // Check each directory before walking through it, including the last directory
+        // before any trailing separator that could make symlink_status follow a link.
+        StoreStatus check_components(disk::path directory, const disk::path& components,
+            const Operation& operation, const char* action)
+        {
+            for (const auto& component : components) {
+                if (component.empty()) {
+                    continue;
+                }
+
+                if (component == "." || component == "..") {
+                    return report_failure<StoreStatus>(operation, action, StoreError::INVALID_ARGUMENT);
+                }
+                directory /= component;
+                std::error_code error;
+                const auto checked = check_directory(directory, error);
+                if (!checked) {
+                    return report_failure<StoreStatus>(operation, action, *checked.error(), error);
+                }
+            }
+            return StoreStatus::success({ });
+        }
+
     } // namespace
 
     bool valid_key(const disk::path& key)
@@ -78,36 +104,19 @@ namespace detail {
             && std::all_of(key.begin(), key.end(), valid_component);
     }
 
-    StoreStatus check_root(const disk::path& root)
+    StoreStatus check_root(const disk::path& root, const Operation& operation)
     {
         const auto& native = root.native();
         const bool embedded_nul
             = native.find(disk::path::value_type { }) != disk::path::string_type::npos;
         // A relative root would silently resolve against the process directory.
         if (!root.is_absolute() || embedded_nul) {
-            return StoreStatus::failure(StoreError::INVALID_ARGUMENT);
+            return report_failure<StoreStatus>(operation, "root", StoreError::INVALID_ARGUMENT);
         }
 
-        // A trailing separator or a later child can otherwise cause symlink_status
-        // to follow a directory link before examining the final component.
-        auto directory = root.root_path();
+        const auto directory = root.root_path();
         const auto components = root.relative_path();
-        for (const auto& component : components) {
-            if (component.empty()) {
-                continue;
-            }
-
-            if (component == "." || component == "..") {
-                return StoreStatus::failure(StoreError::INVALID_ARGUMENT);
-            }
-            directory /= component;
-            std::error_code error;
-            const auto checked = check_directory(directory, error);
-            if (!checked) {
-                return checked;
-            }
-        }
-        return StoreStatus::success({ });
+        return check_components(directory, components, operation, "root");
     }
 
     std::error_code restrict_directory(const disk::path& directory)
@@ -173,6 +182,10 @@ namespace detail {
         const auto status = disk::symlink_status(root / key, error);
         if (error == std::errc::no_such_file_or_directory
             || status.type() == disk::file_type::not_found) {
+            if (operation.lookup) {
+                return report_failure<StoreResult<bool>>(
+                    operation, "target", StoreError::NOT_FOUND, error);
+            }
             return StoreResult<bool>::success(false);
         }
 
@@ -196,7 +209,11 @@ namespace detail {
     StoreError Operation::failure(
         const char* action, StoreError reason, std::error_code error) const noexcept
     {
-        if (!logger || (allow_missing && reason == StoreError::NOT_FOUND)) {
+        if (issues) {
+            issues->record({ scope, item, action, reason, error.value() });
+        }
+
+        if (!logger || (lookup && reason == StoreError::NOT_FOUND)) {
             return reason;
         }
         const char* cause = "io_failure";
@@ -212,6 +229,9 @@ namespace detail {
             break;
         case StoreError::CONFLICT:
             cause = "conflict";
+            break;
+        case StoreError::CORRUPT_DATA:
+            cause = "corrupt_data";
             break;
         case StoreError::RECOVERY_REQUIRED:
             cause = "recovery_required";
@@ -245,26 +265,57 @@ namespace {
     // Which entries scan() returns.
     enum class ScanKind {
         CONTENTS, // Files and directories.
+        PUBLISHED, // Visible entries after publication with pending cleanup.
         RESERVATIONS // Recovery directories, reported under their target's key.
     };
 
-    // List directory's entries or its reservations, sorted by key. Any invalid entry fails the
-    // whole scan.
+    // Validate an inventory under portable filename rules. Record the first reservation
+    // without returning early so the size limit counts all children in any enumeration order.
+    struct Inventory {
+        std::set<std::string> names; // Folded names seen during this scan.
+        std::size_t reservation = 0; // First scratch position, zero if none.
+
+        // Take ownership of an already validated ASCII component.
+        [[nodiscard]] bool insert(std::string name)
+        {
+            for (auto& letter : name) {
+                if (letter >= 'A' && letter <= 'Z') {
+                    letter = static_cast<char>(letter + ('a' - 'A'));
+                }
+            }
+            return names.insert(std::move(name)).second;
+        }
+    };
+
+    // List directory's entries or its reservations, sorted by key. A limit selects strict
+    // offline inventory. Any invalid entry fails the whole scan.
     Listing scan(const disk::path& root, const disk::path& directory, ScanKind kind,
-        Operation operation)
+        Operation operation, std::optional<std::size_t> max_children = std::nullopt)
     {
         if (!directory.empty() && !valid_key(directory)) {
             return report_failure<Listing>(operation, "list", StoreError::INVALID_ARGUMENT);
         }
-        const auto checked = check_root(root / directory);
+        const auto checked = check_root(root, { operation.logger, operation.issues, FileScope::ROOT, 0 });
         if (!checked) {
-            return report_failure<Listing>(operation, "list", *checked.error());
+            return Listing::failure(*checked.error());
         }
+
+        if (!directory.empty()) {
+            const auto child = check_components(root, directory, operation, "list");
+            if (!child) {
+                return Listing::failure(*child.error());
+            }
+        }
+        Inventory inventory;
         std::vector<DirectoryEntry> entries;
         std::error_code error;
         disk::directory_iterator cursor(root / directory, error);
         const disk::directory_iterator end;
         for (; !error && cursor != end; cursor.increment(error)) {
+            ++operation.item;
+            if (max_children && operation.item > *max_children) {
+                return report_failure<Listing>(operation, "list_limit", StoreError::CORRUPT_DATA);
+            }
             const auto name = cursor->path().filename();
             const auto& native = name.native();
             const bool non_ascii = std::any_of(native.begin(), native.end(),
@@ -285,12 +336,25 @@ namespace {
             }
             const auto status = cursor->symlink_status(error);
             if (error) {
-                break;
+                return report_failure<Listing>(operation, "list_type", StoreError::IO_FAILURE, error);
             }
             const bool folder = disk::is_directory(status);
             if (!folder && (scratch || !disk::is_regular_file(status))) {
                 return report_failure<Listing>(
                     operation, "list_type", StoreError::INVALID_ARGUMENT);
+            }
+
+            if (max_children) {
+                if (scratch) {
+                    if (kind != ScanKind::PUBLISHED && inventory.reservation == 0) {
+                        inventory.reservation = operation.item;
+                    }
+                    continue;
+                }
+
+                if (!inventory.insert(std::move(target_name))) {
+                    return report_failure<Listing>(operation, "list_alias", StoreError::CONFLICT);
+                }
             }
 
             if (scratch == (kind == ScanKind::RESERVATIONS)) {
@@ -299,7 +363,14 @@ namespace {
         }
 
         if (error) {
+            // Opening or advancing the iterator failed outside an identified child.
+            operation.item = 0;
             return report_failure<Listing>(operation, "list", StoreError::IO_FAILURE, error);
+        }
+
+        if (inventory.reservation != 0) {
+            operation.item = inventory.reservation;
+            return report_failure<Listing>(operation, "list_reservation", StoreError::CONFLICT);
         }
         std::sort(entries.begin(), entries.end(),
             [](const auto& left, const auto& right) -> bool { return left.key < right.key; });
@@ -309,19 +380,32 @@ namespace {
 
 Listing AtomicFileStore::list(const disk::path& directory) const
 {
-    return scan(root, directory, ScanKind::CONTENTS, { &diagnostics, 1, !directory.empty() });
+    return scan(root, directory, ScanKind::CONTENTS,
+        { &diagnostics, issues, FileScope::LISTING, 0, !directory.empty() });
+}
+
+Listing AtomicFileStore::list_bounded(
+    const disk::path& directory, std::size_t max_children, ReservationPolicy policy) const
+{
+    auto kind = ScanKind::CONTENTS;
+    if (policy == ReservationPolicy::IGNORE) {
+        kind = ScanKind::PUBLISHED;
+    }
+    return scan(root, directory, kind,
+        { &diagnostics, issues, FileScope::LISTING, 0, !directory.empty() }, max_children);
 }
 
 Report AtomicFileStore::inspect_recovery(const disk::path& directory) const
 {
-    const auto reservations = scan(root, directory, ScanKind::RESERVATIONS, { &diagnostics });
+    const auto reservations = scan(root, directory, ScanKind::RESERVATIONS,
+        { &diagnostics, issues, FileScope::LISTING, 0 });
     if (!reservations) {
         return Report::failure(*reservations.error());
     }
     std::vector<Reservation> report;
     const auto& entries = *reservations.value();
     for (const auto& entry : entries) {
-        const Operation operation { &diagnostics, report.size() + 1 };
+        const Operation operation { &diagnostics, issues, FileScope::LISTING, report.size() + 1 };
         const auto target = inspect(root, entry.key, operation);
         if (!target) {
             return Report::failure(*target.error());
@@ -361,8 +445,8 @@ Report AtomicFileStore::inspect_recovery(const disk::path& directory) const
 
 StoreStatus AtomicFileStore::release_empty_reservation(const disk::path& key)
 {
-    const Operation operation { &diagnostics };
-    const auto checked = check_root(root);
+    const Operation operation { &diagnostics, issues };
+    const auto checked = check_root(root, { &diagnostics, issues, FileScope::ROOT, 0 });
     if (!checked) {
         return checked;
     }

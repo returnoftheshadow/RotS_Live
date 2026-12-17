@@ -365,6 +365,12 @@ Each start logs the seed its random numbers began from, such as `Random numbers 
 
 The same seed repeats the dice only when everything else matches too: the server starts from the same `lib/` files, at the same in-game time, and gets the same commands at the same moments. The game's calendar follows the real clock, and some random draws at boot and in the weather depend on it, so a rerun on another day can still differ. This mostly helps automated tests and reproducing a bug on a copy of the game's files.
 
+## Offline data conversion
+
+See the [rotstool operator guide](docs/rotstool.md) to convert an offline snapshot
+of boards, mail, player kills and bans, verify the private result and investigate
+failed imports.
+
 ## Contributing
 
 Please read [CONTRIBUTING.md](CONTRIBUTING.MD) for details on our code of

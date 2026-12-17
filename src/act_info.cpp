@@ -67,8 +67,6 @@ extern struct index_data* mob_index;
 extern struct index_data* obj_index;
 extern int social_list_top;
 extern struct social_messg* soc_mess_list;
-extern struct crime_record_type* crime_record;
-extern int num_of_crimes;
 extern long beginning_of_time;
 extern char* credits;
 extern char* news;

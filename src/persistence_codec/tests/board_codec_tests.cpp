@@ -1,0 +1,245 @@
+#include "rots/persistence_codec/board_codec.h"
+#include "rots/persistence_codec/operational_limits.h"
+#include <gtest/gtest.h>
+#include <limits>
+#include <string>
+#include <string_view>
+
+namespace rots::persistence_codec {
+namespace {
+    using namespace std::string_view_literals;
+
+    // Two posts with gaps, decreasing times and unrelated slot and pointer bytes.
+    constexpr auto GENERAL = "\x02\0\0\0\x08\0\0\0"
+                             "\xa1\x01\0\0\x02\0\0\0\xcd\xab\x34\x12\x11\0\0\0"
+                             "\x64\0\0\0\x04\0\0\0\x0c\0\0\0"
+                             "Two\0<raw>\n\r\xe9\r!\n\0"
+                             "\x56\0\0\0\x05\0\0\0\x98\xba\xdc\xfe\x1f\0\0\0"
+                             "\xff\xff\xff\xff\x0e\0\0\0\x01\0\0\0"
+                             "Five & <more>\0\0"sv;
+    constexpr auto DOCUMENT = R"({"schema_version":1,"last_message":8,"entries":[)"
+                              R"({"message_number":2,"posted_at":100,"heading_hex":"54776f","body_hex":"3c7261773e0a0de90d210a","level":17},)"
+                              R"({"message_number":5,"posted_at":-1,"heading_hex":"466976652026203c6d6f72653e","body_hex":"","level":31}]})"sv;
+
+    void expect_bad_byte(std::size_t offset, char replacement, DecodeField field,
+        std::size_t item, std::size_t field_offset)
+    {
+        SCOPED_TRACE(offset);
+        std::string bytes(GENERAL);
+        bytes.at(offset) = replacement;
+        DecodeIssues issues;
+        const auto decoded = decode_legacy_board(bytes, 500, &issues);
+        ASSERT_FALSE(decoded);
+        EXPECT_EQ(*decoded.error(), CodecError::INVALID_RECORD);
+        EXPECT_TRUE(issues.positions.empty());
+        ASSERT_FALSE(issues.details.empty());
+        const auto& first = issues.details.front();
+        EXPECT_EQ(first.source.item, item);
+        EXPECT_EQ(first.source.offset, field_offset);
+        EXPECT_EQ(first.field, field);
+        EXPECT_FALSE(decode_legacy_board(bytes, 500));
+    }
+} // namespace
+
+TEST(BoardCodec, MatchesAllLegacyBoardIdentitiesAndCapacities)
+{
+    constexpr BoardDefinition EXPECTED[] = {
+        { 1112, "boa12", "Mobile board", 100 },
+        { 1111, "boa11", "Object board", 100 },
+        { 1110, "objects", "Zone assignment Board", 100 },
+        { 1109, "zones", "Whitie mortal Board", 100 },
+        { 1108, "mob", "Zone planning Board", 100 },
+        { 1107, "shaping", "Creepy Bug Board", 100 },
+        { 1106, "immort", "Immortal Board", 500 },
+        { 1105, "dim", "Dim's Board", 100 },
+        { 1104, "general", "News Board", 500 },
+        { 1119, "boa13", "Uruk Board", 100 },
+        { 1118, "boa14", "Flame Board", 100 },
+        { 1117, "boa15", "New World board", 100 },
+        { 1116, "boa16", "East board", 100 },
+        { 1114, "boa17", "Bright ideas Board", 100 },
+        { 1113, "boa18", "Prami Help Board", 100 },
+        { 1127, "lightic", "Light Races IC Board", 100 },
+        { 1128, "darkic", "Evil Races IC Board", 100 },
+        { 1129, "seether", "Seether's Board", 100 },
+        { 1130, "orcboard", "Orcish bulletin board", 100 },
+        { 1131, "cheaters", "Cheater board", 100 },
+        { 1132, "magiboard", "Magus bulletin board", 100 },
+        { 1133, "magiic", "Magus IC bulletin board", 100 },
+        { 1134, "coders", "Loman/Fingolfin Code Board", 100 },
+        { 1135, "Alkar", "Alkar's board", 100 },
+    };
+    const auto& catalog = board_catalog();
+    ASSERT_EQ(catalog.size(), std::size(EXPECTED));
+    for (std::size_t index = 0; index < catalog.size(); ++index) {
+        SCOPED_TRACE(index);
+        EXPECT_EQ(find_board(EXPECTED[index].vnum), &catalog[index]);
+        EXPECT_EQ(catalog[index].vnum, EXPECTED[index].vnum);
+        EXPECT_EQ(catalog[index].short_name, EXPECTED[index].short_name);
+        EXPECT_EQ(catalog[index].title, EXPECTED[index].title);
+        EXPECT_EQ(catalog[index].capacity, EXPECTED[index].capacity);
+    }
+    EXPECT_EQ(find_board(1115), nullptr);
+    EXPECT_EQ(find_board(0), nullptr);
+}
+
+TEST(BoardCodec, PreservesDisplayOrderGapsAndCounter)
+{
+    for (const auto ignored : { 8u, 16u, 52u, 60u }) {
+        std::string bytes(GENERAL);
+        bytes.replace(ignored, 4, 4, '\xff');
+        DecodeIssues issues;
+        const auto decoded = decode_legacy_board(bytes, 500, &issues);
+        ASSERT_TRUE(decoded);
+        ASSERT_EQ(issues.positions.size(), 2u);
+        EXPECT_EQ(issues.positions[0].item, 1u);
+        EXPECT_EQ(issues.positions[0].offset, 8u);
+        EXPECT_EQ(issues.positions[1].item, 2u);
+        EXPECT_EQ(issues.positions[1].offset, 52u);
+        const auto& board = *decoded.value();
+        ASSERT_EQ(board.entries.size(), 2u);
+        EXPECT_EQ(board.last_message, 8);
+        EXPECT_EQ(board.entries[0].message_number, 2);
+        EXPECT_EQ(board.entries[0].posted_at, 100);
+        EXPECT_EQ(board.entries[0].level, 17);
+        EXPECT_EQ(board.entries[0].body, "<raw>\n\r\xe9\r!\n");
+        EXPECT_EQ(board.entries[1].message_number, 5);
+        EXPECT_EQ(board.entries[1].level, 31);
+        EXPECT_EQ(board.entries[1].posted_at, -1);
+        EXPECT_EQ(board.entries[1].heading, "Five & <more>");
+        EXPECT_TRUE(board.entries[1].body.empty());
+        const auto encoded = encode_board(board, DOCUMENT.size(), 500);
+        ASSERT_TRUE(encoded);
+        EXPECT_EQ(*encoded.value(), DOCUMENT);
+        const auto measured = measure_board(board, DOCUMENT.size(), 500);
+        ASSERT_TRUE(measured);
+        EXPECT_EQ(*measured.value(), DOCUMENT.size());
+        EXPECT_FALSE(encode_board(board, DOCUMENT.size() - 1, 500));
+        EXPECT_FALSE(measure_board(board, DOCUMENT.size() - 1, 500));
+    }
+}
+
+TEST(BoardCodec, RefusesEveryTruncationAndTrailingBytes)
+{
+    for (std::size_t length = 0; length < GENERAL.size(); ++length) {
+        SCOPED_TRACE(length);
+        DecodeIssues issues;
+        const auto decoded = decode_legacy_board(GENERAL.substr(0, length), 500, &issues);
+        ASSERT_FALSE(decoded);
+        EXPECT_EQ(*decoded.error(), CodecError::MALFORMED);
+        EXPECT_FALSE(issues.complete);
+        EXPECT_TRUE(issues.positions.empty());
+        ASSERT_EQ(issues.details.size(), 1u);
+        EXPECT_EQ(issues.details.front().reason, DecodeReason::TRUNCATED);
+    }
+
+    const auto extra = decode_legacy_board(std::string(GENERAL) + "x", 500);
+    ASSERT_FALSE(extra);
+    EXPECT_EQ(*extra.error(), CodecError::MALFORMED);
+}
+
+TEST(BoardCodec, RejectsInvalidNumbersAndUnrepresentableTexts)
+{
+    expect_bad_byte(12, 0, DecodeField::BOARD_NUMBER, 1, 12);
+    expect_bad_byte(56, 2, DecodeField::BOARD_NUMBER, 2, 56);
+    expect_bad_byte(4, 4, DecodeField::BOARD_NUMBER, 2, 56);
+    expect_bad_byte(28, 0, DecodeField::BOARD_HEADING, 1, 28);
+    expect_bad_byte(35, '\x7f', DecodeField::BOARD_BODY, 1, 32);
+    expect_bad_byte(31, '\xff', DecodeField::BOARD_HEADING, 1, 28);
+    expect_bad_byte(76, 0, DecodeField::BOARD_BODY, 2, 76);
+    expect_bad_byte(37, 0, DecodeField::BOARD_HEADING, 1, 36);
+    expect_bad_byte(39, '!', DecodeField::BOARD_HEADING, 1, 36);
+    expect_bad_byte(47, 0, DecodeField::BOARD_BODY, 1, 40);
+    expect_bad_byte(94, '!', DecodeField::BOARD_BODY, 2, 94);
+    EXPECT_FALSE(decode_legacy_board("\0\0\0\0\xff\xff\xff\xff"sv, 500));
+    EXPECT_FALSE(decode_legacy_board("\xff\xff\xff\xff\0\0\0\0"sv, 500));
+    EXPECT_FALSE(decode_legacy_board("\xf5\x01\0\0\0\0\0\0"sv, 500));
+    std::string duplicate(DOCUMENT);
+    duplicate.replace(duplicate.find("number\":5"), 9, "number\":2");
+    EXPECT_FALSE(decode_board(duplicate, 500));
+}
+
+TEST(BoardCodec, BoundsPostCountsAndFieldBytesInBothDirections)
+{
+    for (const std::size_t capacity : { 100u, 500u }) {
+        BoardRecord board;
+        board.last_message = std::numeric_limits<std::int32_t>::max();
+        for (std::size_t index = 0; index < capacity; ++index) {
+            const auto number = static_cast<std::int32_t>(capacity - index);
+            board.entries.push_back({ number, 0, "", "", 0 });
+        }
+
+        auto& first = board.entries.front();
+        first.heading.assign(512, 'h');
+        first.body.assign(4096, '\n');
+        const auto encoded = encode_board(board, MAX_JSON_BYTES, capacity);
+        ASSERT_TRUE(encoded);
+        const auto loaded = decode_board(*encoded.value(), capacity);
+        ASSERT_TRUE(loaded);
+        ASSERT_EQ(loaded.value()->entries.size(), capacity);
+        EXPECT_EQ(loaded.value()->last_message, board.last_message);
+        EXPECT_EQ(loaded.value()->entries.front().message_number, static_cast<std::int32_t>(capacity));
+        first.heading += 'x';
+        EXPECT_FALSE(encode_board(board, MAX_JSON_BYTES, capacity));
+        first.heading.pop_back();
+        first.body += 'x';
+        EXPECT_FALSE(measure_board(board, MAX_JSON_BYTES, capacity));
+        first.body.pop_back();
+        board.entries.push_back({ board.last_message, 0, "", "", 0 });
+        EXPECT_FALSE(encode_board(board, MAX_JSON_BYTES, capacity));
+        EXPECT_FALSE(measure_board(board, MAX_JSON_BYTES, capacity));
+    }
+}
+
+TEST(BoardExport, ReplacesBothDocumentsWhenLastPostIsRemoved)
+{
+    const auto* general = find_board(1104);
+    ASSERT_NE(general, nullptr);
+    const auto decoded = decode_board(DOCUMENT, general->capacity);
+    ASSERT_TRUE(decoded);
+    const auto rendered = render_board(*general, *decoded.value(), MAX_JSON_BYTES);
+    ASSERT_TRUE(rendered);
+    const auto& files = *rendered.value();
+    EXPECT_EQ(files.index, "<HTML>\n\r<BODY>\n\r<head>\n\r<title>News Board</title></head><br>\n\r"
+                           "<A HREF=\"general.html#Message2\">Message   2, Two</a><br>\n\r"
+                           "<A HREF=\"general.html#Message5\">Message   5, Five & <more></a><br>\n\r");
+    EXPECT_EQ(files.html, "<HTML>\n\r<BODY>\n\r<head>\n\r<title>News Board</title></head><br>\n\r"
+                          "<dt>News Board</dt><br><hr><br>"
+                          "<b><u><A NAME=\"Message2\">Message   2, Two</A></u></b><BR>"
+                          "<raw><br>\xe9!<br><br><br>"
+                          "<b><u><A NAME=\"Message5\">Message   5, Five & <more></A></u></b><BR><br><br>");
+    const auto sizes = measure_board_exports(*general, *decoded.value(), files.html.size());
+    ASSERT_TRUE(sizes);
+    EXPECT_EQ(sizes.value()->index, files.index.size());
+    EXPECT_EQ(sizes.value()->html, files.html.size());
+    EXPECT_FALSE(render_board(*general, *decoded.value(), files.html.size() - 1));
+    EXPECT_FALSE(measure_board_exports(*general, *decoded.value(), files.html.size() - 1));
+
+    const auto cleared = decode_legacy_board("\0\0\0\0\x08\0\0\0"sv, general->capacity);
+    ASSERT_TRUE(cleared);
+    const auto canonical = encode_board(*cleared.value(), MAX_JSON_BYTES, general->capacity);
+    ASSERT_TRUE(canonical);
+    EXPECT_EQ(*canonical.value(), R"({"schema_version":1,"last_message":8,"entries":[]})");
+    const auto empty = render_board(*general, *cleared.value(), MAX_JSON_BYTES);
+    ASSERT_TRUE(empty);
+    EXPECT_EQ(empty.value()->index, "<HTML>\n\r<BODY>\n\r<head>\n\r<title>News Board</title></head><br>\n\r");
+    EXPECT_EQ(empty.value()->html, "<HTML>\n\r<BODY>\n\r<head>\n\r<title>News Board</title></head><br>\n\r<dt>News Board</dt><br><hr><br>");
+}
+
+TEST(BoardExport, RequiresCaseSensitiveCatalogMetadataAndCompletePosts)
+{
+    const auto* alkar = find_board(1135);
+    ASSERT_NE(alkar, nullptr);
+    BoardRecord board;
+    board.last_message = 1234;
+    board.entries.push_back({ 1234, 5, "", "", 0 });
+    const auto files = render_board(*alkar, board, MAX_JSON_BYTES);
+    ASSERT_TRUE(files);
+    EXPECT_NE(files.value()->index.find("Alkar.html#Message1234\">Message 1234, "), std::string::npos);
+    auto mismatched = *alkar;
+    mismatched.short_name = "alkar";
+    EXPECT_FALSE(render_board(mismatched, board, MAX_JSON_BYTES));
+    board.entries.front().body.assign("a\0b", 3);
+    EXPECT_FALSE(render_board(*alkar, board, MAX_JSON_BYTES));
+}
+} // namespace rots::persistence_codec

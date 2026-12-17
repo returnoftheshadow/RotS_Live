@@ -203,33 +203,35 @@ namespace {
     public:
         // The coordinator, its root and its sink must outlive this guard.
         FileTransaction(const AtomicFileStore& store, const disk::path& directory,
-            diagnostic_log::DiagnosticLogger& logger)
+            diagnostic_log::DiagnosticLogger& logger, FileIssueSink* sink)
             : owner(store)
             , root(directory)
             , diagnostics(logger)
+            , issues(sink)
         {
         }
 
         // Return key's staged bytes, NOT_FOUND for a staged erase, or the committed bytes when
         // no payload is staged.
-        ReadResult read(const AtomicFileStore& store, const disk::path& key) const
+        ReadResult read(const AtomicFileStore& store, const disk::path& key,
+            const Operation& operation) const
         {
             if (&owner != &store) {
-                return ReadResult::failure(StoreError::INVALID_ARGUMENT);
+                return report_failure<ReadResult>(operation, "read", StoreError::INVALID_ARGUMENT);
             }
 
             if (closed) {
-                return ReadResult::failure(StoreError::TRANSACTION_CLOSED);
+                return report_failure<ReadResult>(operation, "read", StoreError::TRANSACTION_CLOSED);
             }
 
             if (aborted) {
-                return ReadResult::failure(StoreError::ABORTED);
+                return report_failure<ReadResult>(operation, "read", StoreError::ABORTED);
             }
 
             for (const auto& change : changes) {
                 if (change.key == key) {
                     if (!change.bytes) {
-                        return ReadResult::failure(StoreError::NOT_FOUND);
+                        return report_failure<ReadResult>(operation, "read", StoreError::NOT_FOUND);
                     }
                     return ReadResult::success(*change.bytes);
                 }
@@ -241,7 +243,7 @@ namespace {
         // aborts it.
         StoreStatus claim(const AtomicFileStore& store, const disk::path& key)
         {
-            const Operation operation { &diagnostics, changes.size() + 1 };
+            const Operation operation { &diagnostics, issues, FileScope::BATCH, changes.size() + 1 };
             if (closed) {
                 return report_failure<StoreStatus>(
                     operation, "stage", StoreError::TRANSACTION_CLOSED);
@@ -280,15 +282,16 @@ namespace {
 
         StoreStatus commit() override
         {
+            const Operation operation { &diagnostics, issues, FileScope::BATCH, 0 };
             if (closed) {
-                diagnostics.log(Severity::ERROR, "commit called on a closed storage transaction");
-                return StoreStatus::failure(StoreError::TRANSACTION_CLOSED);
+                return report_failure<StoreStatus>(
+                    operation, "commit", StoreError::TRANSACTION_CLOSED);
             }
             closed = true;
             if (aborted) {
-                return StoreStatus::failure(StoreError::ABORTED);
+                return report_failure<StoreStatus>(operation, "commit", StoreError::ABORTED);
             }
-            const auto result = detail::commit_files(root, changes, { }, &diagnostics);
+            const auto result = detail::commit_files(root, changes, { }, &diagnostics, issues);
             if (!result) {
                 switch (*result.error()) {
                 case StoreError::RECOVERY_REQUIRED: {
@@ -344,6 +347,7 @@ namespace {
         const AtomicFileStore& owner; // Reject writes from a different coordinator.
         const disk::path& root; // Borrowed for the guard lifetime.
         diagnostic_log::DiagnosticLogger& diagnostics; // Synchronous host sink.
+        FileIssueSink* issues; // Same optional observer as the owning coordinator.
         std::set<std::string> targets; // Folded keys, each component ending in '/'.
         std::vector<detail::Replacement> changes; // Ordered payloads owned by this guard.
         bool aborted = false; // A staging error forbids partial commit.
@@ -352,14 +356,13 @@ namespace {
 
     // Stage one change. A guard from another backend is aborted and rejected.
     StoreStatus stage_change(const AtomicFileStore& store,
-        diagnostic_log::DiagnosticLogger& diagnostics, TransactionGuard& batch,
+        const Operation& operation, TransactionGuard& batch,
         const disk::path& key, std::optional<std::string> bytes, WriteOptions options)
     {
         auto* transaction = dynamic_cast<FileTransaction*>(&batch);
         if (!transaction) {
             batch.abort();
-            diagnostics.log(Severity::ERROR, "stage received an incompatible backend");
-            return StoreStatus::failure(StoreError::INVALID_ARGUMENT);
+            return report_failure<StoreStatus>(operation, "stage", StoreError::INVALID_ARGUMENT);
         }
         return transaction->add(store, key, std::move(bytes), options);
     }
@@ -382,16 +385,16 @@ std::error_code detail::FileOperations::remove(const disk::path& file) const noe
 
 // Prepare the entire batch before changing the first destination.
 StoreStatus detail::commit_files(const disk::path& root, const std::vector<Replacement>& changes,
-    const FileOperations& operations, diagnostic_log::DiagnosticLogger* logger)
+    const FileOperations& operations, diagnostic_log::DiagnosticLogger* logger, FileIssueSink* issues)
 {
-    const auto checked = check_root(root);
+    const auto checked = check_root(root, { logger, issues, FileScope::ROOT, 0 });
     if (!checked) {
-        return report_failure<StoreStatus>(Operation { logger }, "root", *checked.error());
+        return checked;
     }
     PreparationGuard guard { { }, { }, operations };
     guard.files.reserve(changes.size());
     for (const auto& change : changes) {
-        const Operation operation { logger, guard.files.size() + 1 };
+        const Operation operation { logger, issues, FileScope::BATCH, guard.files.size() + 1 };
         std::vector<CreatedParent>* created_parents = nullptr;
         if (change.options.create_parents) {
             created_parents = &guard.created;
@@ -449,42 +452,61 @@ StoreStatus detail::commit_files(const disk::path& root, const std::vector<Repla
     return StoreStatus::success({ });
 }
 
-AtomicFileStore::AtomicFileStore(disk::path lib_root, diagnostic_log::DiagnosticLogger& logger)
+AtomicFileStore::AtomicFileStore(
+    disk::path lib_root, diagnostic_log::DiagnosticLogger& logger, FileIssueSink* sink)
     : root(std::move(lib_root))
     , diagnostics(logger)
+    , issues(sink)
 {
 }
 
 ReadResult AtomicFileStore::read(const disk::path& key) const
 {
-    const auto checked = check_root(root);
+    constexpr auto UNBOUNDED = std::numeric_limits<std::size_t>::max();
+    return read_bounded(key, UNBOUNDED);
+}
+
+ReadResult AtomicFileStore::read_bounded(const disk::path& key, std::size_t max_bytes) const
+{
+    const auto checked = check_root(root, { &diagnostics, issues, FileScope::ROOT, 0 });
     if (!checked) {
-        diagnostics.log(Severity::ERROR, "read requires a valid storage root");
         return ReadResult::failure(*checked.error());
     }
-    const auto existing = inspect(root, key, { &diagnostics, 1, true });
+    const Operation operation { &diagnostics, issues, FileScope::SINGLE, 1, true };
+    const auto existing = inspect(root, key, operation);
     if (!existing) {
         return ReadResult::failure(*existing.error());
     }
 
-    if (!*existing.value()) {
-        return ReadResult::failure(StoreError::NOT_FOUND);
+    const auto path = root / key;
+    if (max_bytes != std::numeric_limits<std::size_t>::max()) {
+        std::error_code error;
+        const auto size = disk::file_size(path, error);
+        if (error) {
+            return report_failure<ReadResult>(operation, "read_size", StoreError::IO_FAILURE, error);
+        }
+
+        if (size > max_bytes) {
+            return report_failure<ReadResult>(operation, "read_limit", StoreError::CORRUPT_DATA);
+        }
     }
 
     errno = 0;
-    std::ifstream input(root / key, std::ios::binary);
+    std::ifstream input(path, std::ios::binary);
     std::array<char, 8192> buffer;
     std::string bytes;
-    while (input.read(buffer.data(), buffer.size())) {
-        bytes.append(buffer.data(), buffer.size());
-    }
-
-    if (input.bad() || !input.eof()) {
-        return report_failure<ReadResult>(Operation { &diagnostics }, "read",
-            StoreError::IO_FAILURE,
-            { errno, std::generic_category() });
-    }
-    bytes.append(buffer.data(), static_cast<std::size_t>(input.gcount()));
+    do {
+        input.read(buffer.data(), buffer.size());
+        if (input.bad() || (input.fail() && !input.eof())) {
+            return report_failure<ReadResult>(operation, "read", StoreError::IO_FAILURE,
+                { errno, std::generic_category() });
+        }
+        const auto count = static_cast<std::size_t>(input.gcount());
+        if (count > max_bytes - bytes.size()) {
+            return report_failure<ReadResult>(operation, "read_limit", StoreError::CORRUPT_DATA);
+        }
+        bytes.append(buffer.data(), count);
+    } while (!input.eof());
     return ReadResult::success(std::move(bytes));
 }
 
@@ -492,10 +514,11 @@ ReadResult AtomicFileStore::read_for_update(
     const TransactionGuard& batch, const disk::path& key) const
 {
     const auto* transaction = dynamic_cast<const FileTransaction*>(&batch);
+    const Operation operation { &diagnostics, issues, FileScope::SINGLE, 1, true };
     if (!transaction) {
-        return ReadResult::failure(StoreError::INVALID_ARGUMENT);
+        return report_failure<ReadResult>(operation, "read", StoreError::INVALID_ARGUMENT);
     }
-    return transaction->read(*this, key);
+    return transaction->read(*this, key, operation);
 }
 
 StoreStatus AtomicFileStore::replace(
@@ -516,12 +539,14 @@ StoreStatus AtomicFileStore::replace(
 StoreStatus AtomicFileStore::stage(
     TransactionGuard& batch, const disk::path& key, std::string bytes, WriteOptions options)
 {
-    return stage_change(*this, diagnostics, batch, key, std::move(bytes), options);
+    return stage_change(*this, { &diagnostics, issues, FileScope::BATCH, 0 }, batch, key,
+        std::move(bytes), options);
 }
 
 StoreStatus AtomicFileStore::stage_erase(TransactionGuard& batch, const disk::path& key)
 {
-    return stage_change(*this, diagnostics, batch, key, std::nullopt, { });
+    return stage_change(*this, { &diagnostics, issues, FileScope::BATCH, 0 }, batch, key,
+        std::nullopt, { });
 }
 
 StoreStatus AtomicFileStore::reserve_absent(TransactionGuard& batch, const disk::path& key)
@@ -529,19 +554,19 @@ StoreStatus AtomicFileStore::reserve_absent(TransactionGuard& batch, const disk:
     auto* transaction = dynamic_cast<FileTransaction*>(&batch);
     if (!transaction) {
         batch.abort();
-        return StoreStatus::failure(StoreError::INVALID_ARGUMENT);
+        const Operation operation { &diagnostics, issues, FileScope::BATCH, 0 };
+        return report_failure<StoreStatus>(operation, "stage", StoreError::INVALID_ARGUMENT);
     }
     return transaction->claim(*this, key);
 }
 
 GuardResult AtomicFileStore::begin_write()
 {
-    const auto checked = check_root(root);
+    const auto checked = check_root(root, { &diagnostics, issues, FileScope::ROOT, 0 });
     if (!checked) {
-        diagnostics.log(Severity::ERROR, "begin_write requires a valid storage root");
         return GuardResult::failure(*checked.error());
     }
-    auto guard = std::make_unique<FileTransaction>(*this, root, diagnostics);
+    auto guard = std::make_unique<FileTransaction>(*this, root, diagnostics, issues);
     return GuardResult::success(std::move(guard));
 }
 } // namespace rots::storage_fs

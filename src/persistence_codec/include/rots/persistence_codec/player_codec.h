@@ -1,7 +1,7 @@
 #ifndef ROTS_PERSISTENCE_CODEC_PLAYER_CODEC_H
 #define ROTS_PERSISTENCE_CODEC_PLAYER_CODEC_H
 
-#include "rots/outcome/outcome.h"
+#include "rots/persistence_codec/codec_result.h"
 #include "rots/persistence_dto/account_record.h"
 #include "rots/persistence_dto/bank_vault_record.h"
 #include "rots/persistence_dto/character_record.h"
@@ -11,16 +11,6 @@
 #include <string_view>
 
 namespace rots::persistence_codec {
-
-// Why a document or legacy save was refused.
-enum class CodecError {
-    MALFORMED, // Invalid syntax or truncated record.
-    INVALID_RECORD // Unsupported schema, field value or shape.
-};
-
-// The requested value, or why it was refused.
-template <class Value>
-using Result = outcome::Outcome<Value, CodecError>;
 
 // Each decode_ function reads one complete JSON document and keeps the input in the record's
 // source_json. Fails with MALFORMED when the input is not one supported JSON object, and with

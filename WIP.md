@@ -1,5 +1,18 @@
 # Work In Progress
 
+## Phase 3E (TASK-517 and TASK-522, 2026-12-17)
+
+The local implementation builds on characterization checkpoint cf8f4392.
+The four codecs, file stores and [offline import](docs/rotstool.md) now work
+together. Crime retirement is the only change to the active store set.
+The Jammy run passed 4,101 tests with three optional snapshot skips. Synthetic
+imports exercised the size limits and fresh readback. The harness passed
+1,588 unit tests and 14 boot, board and editor scenarios.
+
+Before operational use, confirm the producer attestation and capacity limits
+against an authorized offline copy. Windows validation remains open. See the
+Backlog tasks for verification details and remaining work.
+
 ## Layer 0 review (TASK-535, 2026-12-15)
 
 Review of #652 identified missing workflow triggers and overly strict dependency identity checks.

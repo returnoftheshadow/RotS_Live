@@ -1,6 +1,11 @@
 ROTS_CPPFLAGS += -Ipersistence_codec/include
 SOURCES += \
     persistence_codec/account.cpp \
+    persistence_codec/ban_codec.cpp \
+    persistence_codec/board_codec.cpp \
+    persistence_codec/mail_codec.cpp \
+    persistence_codec/kill_codec.cpp \
+    persistence_codec/operational_json.cpp \
     persistence_codec/character.cpp \
     persistence_codec/document.cpp \
     persistence_codec/identity.cpp \

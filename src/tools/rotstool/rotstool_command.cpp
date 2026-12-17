@@ -1,6 +1,7 @@
 #include "rotstool_command.h"
 
 #include "fixtures_write_command.h"
+#include "operational_import_command.h"
 
 #include <cstddef>
 #include <ostream>
@@ -87,6 +88,8 @@ const std::vector<RotstoolCommand>& rotstool_commands()
         { "help", "Lists the commands, or prints one command's usage.", "usage: rotstool help [command]", run_help },
         { "fixtures write", "Writes a test account and characters into a lib from a fixture spec.",
             FIXTURES_WRITE_USAGE, run_fixtures_write },
+        { "operational import", "Converts an offline snapshot into a verified private copy.",
+            OPERATIONAL_IMPORT_USAGE, run_operational_import },
     };
     return commands;
 }

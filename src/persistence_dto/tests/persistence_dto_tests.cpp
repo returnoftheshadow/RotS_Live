@@ -143,10 +143,8 @@ TEST(PersistenceDto, PreservesWideOperationalReferencesAndTimestamps)
     MailMessage letter;
     letter.recipient = PersistentId { 4'294'967'297ULL };
     letter.sent_at = 4'294'967'298LL;
-    CrimeRecord crime;
     ASSERT_TRUE(letter.recipient);
-    crime.offender = *letter.recipient;
-    EXPECT_EQ(crime.offender.value(), 4'294'967'297ULL);
+    EXPECT_EQ(letter.recipient->value(), 4'294'967'297ULL);
     EXPECT_EQ(letter.sent_at, 4'294'967'298LL);
 }
 } // namespace

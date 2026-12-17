@@ -52,16 +52,6 @@ struct PkillRecord {
     std::int32_t victim_points = 0; // Warpoint change for the victim, negative for a loss.
 };
 
-// One recorded crime and the players involved.
-struct CrimeRecord {
-    domain_ids::PersistentId offender { 0u }; // Accused character.
-    std::optional<domain_ids::PersistentId> victim; // Absent for unresolved references.
-    std::optional<domain_ids::PersistentId> witness; // Recorded witness when known.
-    std::int32_t witness_type = 0; // Legacy code for the kind of witness.
-    std::int32_t crime = 0; // Offence code.
-    std::int64_t occurred_at = 0; // Unix seconds.
-};
-
 // A single site restriction.
 struct BanRecord {
     std::string site; // Text matched anywhere in the connecting host name.
@@ -77,7 +67,7 @@ struct BanRecord {
 template <class Entry>
 struct OperationalRecords {
     std::uint32_t schema_version = 1; // Portable collection revision.
-    std::vector<Entry> entries; // In source order.
+    std::vector<Entry> entries; // Oldest first on disk, with input order preserved for ties.
 };
 
 } // namespace rots::persistence_dto

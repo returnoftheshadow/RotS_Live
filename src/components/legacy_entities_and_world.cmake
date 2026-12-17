@@ -47,7 +47,6 @@ rots_component(
         weather.h
         zone.h
     TEST_SOURCES
-        tests/legacy_crime_tests.cpp
         tests/legacy_ordinal_tests.cpp
         tests/big_brother_tests.cpp
         tests/CharPlayerDataBuilder.cpp

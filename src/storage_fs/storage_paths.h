@@ -6,15 +6,17 @@
 
 namespace rots::storage_fs::detail {
 
-// Identifies a batch step in failure diagnostics by position, so no user name, path or
+// Identifies a filesystem step in failure diagnostics by position, so no user name, path or
 // content is logged.
 struct Operation {
     diagnostic_log::DiagnosticLogger* logger = nullptr; // Optional synchronous failure sink.
-    std::size_t item = 1; // One-based position in the batch or listing, 1 for a single resource.
-    bool allow_missing = false; // An ordinary lookup can miss without reporting an error.
+    FileIssueSink* issues = nullptr; // Optional typed observer with the same lifetime.
+    FileScope scope = FileScope::SINGLE; // Which operation owns this position.
+    std::size_t item = 1; // One-based position or zero for a failure before any item.
+    bool lookup = false; // Report NOT_FOUND to callers and the observer, without text logging.
 
     // Log action, reason and the platform code, then return reason. Logs nothing without a
-    // logger or for an allowed miss. action must be a fixed label holding no user data.
+    // logger or for an allowed miss. action must be a string literal holding no user data.
     storage_ports::StoreError failure(const char* action, storage_ports::StoreError reason,
         std::error_code error = { }) const noexcept;
 };
@@ -43,9 +45,11 @@ struct CreatedParent {
 
 // Succeed when root is an absolute path made only of real directories. A missing part is
 // NOT_FOUND; a relative path, a link, '.' or '..' is INVALID_ARGUMENT.
-[[nodiscard]] storage_ports::StoreStatus check_root(const std::filesystem::path& root);
+[[nodiscard]] storage_ports::StoreStatus check_root(
+    const std::filesystem::path& root, const Operation& operation);
 
-// Return true if key names a regular file under a validated root, false if it is absent.
+// Return true if key names a regular file under a validated root. Absence returns false
+// for write and recovery checks, NOT_FOUND for a lookup.
 // With out_created, creates missing owner-only parents and appends each to it for rollback;
 // without it a missing parent is NOT_FOUND.
 [[nodiscard]] storage_ports::StoreResult<bool> inspect(const std::filesystem::path& root,

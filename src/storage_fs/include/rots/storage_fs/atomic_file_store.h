@@ -2,6 +2,7 @@
 #define ROTS_STORAGE_FS_ATOMIC_FILE_STORE_H
 
 #include "rots/diagnostic_log/diagnostic_logger.h"
+#include "rots/storage_fs/file_issue_sink.h"
 #include "rots/storage_ports/transaction_coordinator.h"
 #include <filesystem>
 #include <string>
@@ -30,6 +31,12 @@ struct DirectoryEntry {
     bool directory = false; // False for a regular file.
 };
 
+// How to treat scratch directories while listing a bounded inventory.
+enum class ReservationPolicy {
+    REJECT, // Refuse an unfinished transaction during preflight or normal verification.
+    IGNORE // Verify published files while cleanup is known to be pending.
+};
+
 // What an unfinished commit left beside one target. A file reported here may hold
 // only part of its bytes.
 struct Reservation {
@@ -50,13 +57,18 @@ struct Reservation {
 class AtomicFileStore final : public storage_ports::TransactionCoordinator {
 public:
     // Store the root unchecked. Every operation that uses the disk checks it and can fail.
-    AtomicFileStore(std::filesystem::path lib_root, diagnostic_log::DiagnosticLogger& logger);
+    // Keep the optional synchronous issue sink alive as long as the store and its guards.
+    AtomicFileStore(std::filesystem::path lib_root, diagnostic_log::DiagnosticLogger& logger,
+        FileIssueSink* sink = nullptr);
     AtomicFileStore(const AtomicFileStore&) = delete;
     AtomicFileStore& operator=(const AtomicFileStore&) = delete;
 
     // Return all bytes, including embedded zeros, or NOT_FOUND for a missing file.
     [[nodiscard]] storage_ports::StoreResult<std::string> read(
         const std::filesystem::path& key) const;
+    // Like read, but reject oversized input with CORRUPT_DATA without returning any prefix.
+    [[nodiscard]] storage_ports::StoreResult<std::string> read_bounded(
+        const std::filesystem::path& key, std::size_t max_bytes) const;
     // Return the bytes staged for this exact key in this store's open batch, or the committed
     // bytes when none are staged. A staged erase is NOT_FOUND. Another store's guard is
     // INVALID_ARGUMENT; a finished or aborted batch is TRANSACTION_CLOSED or ABORTED.
@@ -83,6 +95,12 @@ public:
     // listing.
     [[nodiscard]] storage_ports::StoreResult<std::vector<DirectoryEntry>> list(
         const std::filesystem::path& directory = { }) const;
+    // Strict inventory for offline snapshots. Reject more than max_children immediate entries
+    // with CORRUPT_DATA. Reservations always count toward the limit and normally fail with
+    // CONFLICT. ASCII case collisions always fail. Otherwise return the same entries as list.
+    [[nodiscard]] storage_ports::StoreResult<std::vector<DirectoryEntry>> list_bounded(
+        const std::filesystem::path& directory, std::size_t max_children,
+        ReservationPolicy policy = ReservationPolicy::REJECT) const;
     // Return the reservations unfinished commits left in this directory, sorted by target.
     // One holding anything but its own files fails the call with RECOVERY_REQUIRED. Changes
     // nothing. Call under exclusive access.
@@ -101,6 +119,7 @@ public:
 private:
     std::filesystem::path root; // Absolute caller-selected data directory.
     diagnostic_log::DiagnosticLogger& diagnostics; // Borrowed synchronous failure sink.
+    FileIssueSink* issues; // Optional borrowed receiver for typed failures.
 };
 
 } // namespace rots::storage_fs

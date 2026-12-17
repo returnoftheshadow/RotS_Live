@@ -154,6 +154,8 @@ rots_component(
         tests/profession_points_tests.cpp
         tests/standard_classes_tests.cpp
         tests/rotstool_command_tests.cpp
+        tests/rotstool_operational_import_tests.cpp
+        tests/rotstool_operational_publish_tests.cpp
         tests/rotstool_fixture_spec_tests.cpp
         tests/rotstool_fixture_maker_tests.cpp
         tests/rotstool_fixture_lib_writer_tests.cpp

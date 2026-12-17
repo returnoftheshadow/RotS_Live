@@ -114,10 +114,6 @@ int top_of_p_table = 0; /* ref to top of table		*/
 int top_of_p_file = 0; /* ref of size of p file	*/
 long top_idnum = 0; /* highest idnum in use		*/
 
-struct crime_record_type* crime_record = 0;
-FILE* crime_file = 0;
-int num_of_crimes = 0;
-
 int no_mail = 0; /* mail disabled?		*/
 int mini_mud = 0; /* mini-mud mode?		*/
 int new_mud = 0;
@@ -182,7 +178,6 @@ void assign_rooms(void);
 void assign_the_shopkeepers(void);
 void build_player_index(void);
 void boot_mudlle();
-void boot_crimes();
 int file_to_string_alloc(const char* name, char** buf);
 void check_start_rooms(void);
 void renum_world(void);
@@ -438,9 +433,6 @@ void boot_db(void)
 
     log("Loading pkill list.");
     boot_pkills();
-
-    log("Loading crime list.");
-    boot_crimes();
 
     log("Loading fight messages.");
     load_messages();
@@ -4174,49 +4166,6 @@ void boot_mudlle()
         mobile_program[i] = mudlle_converter(mobile_program[i]);
         //    printf("mobile_program[%d]=%s.\n",i,mobile_program[i]);
         RELEASE(tmpstr);
-    }
-}
-
-//*************************************************************************
-//*************************** Crime functions *****************************
-//*************************************************************************
-
-// void forget_crimes(char_data *ch, int criminal);
-void read_crime_file();
-
-void boot_crimes() { read_crime_file(); }
-
-void read_crime_file()
-{
-    crime_record_type tmprecord;
-    int tmp, count;
-
-    num_of_crimes = 0;
-    if (!(crime_file = fopen(CRIME_FILE, "rb"))) {
-        log("Crime file does not exist, creating it.");
-        num_of_crimes = 0;
-        crime_file = 0;
-        CREATE1(crime_record, crime_record_type);
-    } else {
-        while (!feof(crime_file)) {
-            if (fread(&tmprecord, sizeof(crime_record_type), 1, crime_file))
-                num_of_crimes++;
-        }
-        CREATE(crime_record, crime_record_type, num_of_crimes);
-        fseek(crime_file, 0, SEEK_SET);
-        tmp = 0;
-        while (!feof(crime_file) && (tmp < num_of_crimes)) {
-            fread(crime_record + tmp, sizeof(crime_record_type), 1, crime_file);
-            tmp++;
-        }
-        fclose(crime_file);
-        crime_file = 0;
-    }
-    // Convert stored player IDs to table indices. Missing players resolve to -1.
-    for (tmp = 0, count = 0; tmp < num_of_crimes; tmp++) {
-        crime_record[tmp].criminal = find_player_in_table("", crime_record[tmp].criminal);
-        crime_record[tmp].victim = find_player_in_table("", crime_record[tmp].victim);
-        crime_record[tmp].witness = find_player_in_table("", crime_record[tmp].witness);
     }
 }
 
