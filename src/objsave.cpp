@@ -1663,9 +1663,7 @@ void Crash_extract_norents(struct obj_data* obj)
 // the account-backed object copy when completely written, and clears PLR_CRASH.
 void Crash_crashsave(struct char_data* ch, int rent_code)
 {
-    // Bug: local rent is uninitialized; nitems, net_cost_per_hour, gold, and spare0..spare7
-    // are written with indeterminate stack bytes.
-    struct rent_info rent;
+    struct rent_info rent {};
     int j;
     FILE* fp;
 
@@ -1739,8 +1737,7 @@ static bool extract_worn_norents_and_stay(struct char_data* wearer)
 void Crash_idlesave(struct char_data* ch)
 {
     char buf[MAX_INPUT_LENGTH];
-    // Bug: local rent is uninitialized; nitems and spare0..spare7 are written uninitialized.
-    struct rent_info rent;
+    struct rent_info rent {};
     int j;
     int cost;
     FILE* fp;
@@ -1799,8 +1796,7 @@ void Crash_idlesave(struct char_data* ch)
 [[nodiscard]] bool Crash_rentsave(struct char_data* ch, int cost)
 {
     char buf[MAX_INPUT_LENGTH];
-    // Bug: local rent is uninitialized; nitems and spare0..spare7 are written uninitialized.
-    struct rent_info rent;
+    struct rent_info rent {};
     struct obj_data* tmpobj;
     int j;
     FILE* fp;

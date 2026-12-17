@@ -13,7 +13,7 @@ from collections.abc import Sequence
 import pytest
 
 from rots_harness.characters import IMPLEMENTOR, Character, StoredValues
-from rots_harness.game_text import TEXT_EDITOR_CURSOR, TEXT_EDITOR_PROMPT, TEXT_SO_FAR
+from rots_harness.game_text import EDITOR_OPENED, TEXT_EDITOR_CURSOR, TEXT_EDITOR_PROMPT, TEXT_SO_FAR
 from rots_harness.replies import reply_to
 from rots_harness.session import GameSession
 from rots_harness.shaping import EDITOR_SETTLE_SECONDS
@@ -64,8 +64,6 @@ READER = Character(
     stored=StoredValues(alignment=500),
 )
 
-# The first line of the editor's command list (string_add_commands, modify.cpp).
-EDITOR_OPENED = "Edit the text now. Commands, each at the start of a line:"
 # What %s prints first: the count, with "occurence" given an "s" for any count but 0.
 REPLACED_FORMAT = "Replaced {} occurence{}."
 # What %s prints before the text.

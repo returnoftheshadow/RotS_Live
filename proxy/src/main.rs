@@ -155,8 +155,7 @@ async fn handle_ws(
                     _ => continue,
                 }
             },
-            // Bug: when game.read returns Ok(0) on EOF, this branch does not break out of
-            // the loop, so select! keeps polling EOF until the WebSocket side closes or errors.
+            // EOF leaves the loop running, so select! can repeatedly poll the closed game stream.
             read = game.read(&mut buf) => {
                 let read = read?;
 

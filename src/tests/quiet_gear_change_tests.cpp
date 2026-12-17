@@ -108,6 +108,14 @@ constexpr int TEST_OBJECT_WEIGHT = 1;
 constexpr int NO_TIMER = -1;
 /* The largest object file the tests read back. */
 constexpr std::uintmax_t OBJECT_FILE_SIZE_LIMIT = 1 << 20;
+// What a player saved by the rent record tests carries, and pays an hour.
+constexpr int SAVED_GOLD = 1234;
+constexpr int HOURLY_RENT = 75;
+
+// fill_unused_stack() covers the frames of a save and everything it calls before writing.
+constexpr int STACK_FILL_SIZE = 64 * 1024;
+constexpr char STACK_FILL_BYTE = 0x5A;
+
 /* The subfolders of plrobjs that Crash_get_filename files a character's objects under. */
 constexpr const char* OBJECT_FILE_FOLDERS[] = { "plrobjs/A-E", "plrobjs/F-J", "plrobjs/K-O",
     "plrobjs/P-T", "plrobjs/U-Z", "plrobjs/ZZZ" };
@@ -171,6 +179,33 @@ private:
     // The temporary folder the test runs in, removed when it ends.
     std::filesystem::path m_folder;
 };
+
+// Leaves a byte no save writes on the part of the stack the next call uses, so a saved field that
+// is never set shows it.
+void fill_unused_stack()
+{
+    volatile char filler[STACK_FILL_SIZE];
+    for (volatile char& byte : filler) {
+        byte = STACK_FILL_BYTE;
+    }
+}
+
+// Called through this so the compiler cannot merge the filled frame into the test's own.
+void (*volatile call_fill_unused_stack)() = fill_unused_stack;
+
+// Checks the fields of a saved rent record that no save sets.
+void expect_unset_rent_fields_are_zero(const rent_info& rent)
+{
+    EXPECT_EQ(0, rent.nitems);
+    EXPECT_EQ(0, rent.spare0);
+    EXPECT_EQ(0, rent.spare1);
+    EXPECT_EQ(0, rent.spare2);
+    EXPECT_EQ(0, rent.spare3);
+    EXPECT_EQ(0, rent.spare4);
+    EXPECT_EQ(0, rent.spare5);
+    EXPECT_EQ(0, rent.spare6);
+    EXPECT_EQ(0, rent.spare7);
+}
 
 class QuietGearChangeTest : public ScriptedRoomFixture {
 protected:
@@ -549,6 +584,16 @@ protected:
             return false;
         }
         return true;
+    }
+
+    // The rent record that starts the player's object file. Reports a failure when there is none.
+    rent_info read_player_rent_record() const
+    {
+        rent_info rent {};
+        std::ifstream file(player_object_file(), std::ios::binary);
+        file.read(reinterpret_cast<char*>(&rent), sizeof(rent));
+        EXPECT_TRUE(file) << "no rent record in " << player_object_file();
+        return rent;
     }
 
     /* Writes <data> as the player's object file; false, after reporting why, when it cannot. */
@@ -1202,6 +1247,48 @@ TEST_F(QuietGearChangeTest, AConnectedPlayerSlainInPoisonousGearDiesOnce)
 }
 
 /* ---- renting ---- */
+
+TEST_F(QuietGearChangeTest, ACrashSaveWritesZeroForTheRentFieldsItDoesNotSet)
+{
+    GET_GOLD(&m_player) = SAVED_GOLD;
+
+    call_fill_unused_stack();
+    Crash_crashsave(&m_player);
+
+    const rent_info rent = read_player_rent_record();
+    EXPECT_EQ(RENT_CRASH, rent.rentcode);
+    EXPECT_EQ(0, rent.net_cost_per_hour);
+    EXPECT_EQ(0, rent.gold);
+    expect_unset_rent_fields_are_zero(rent);
+}
+
+TEST_F(QuietGearChangeTest, ARentSaveWritesZeroForTheRentFieldsItDoesNotSet)
+{
+    GET_GOLD(&m_player) = SAVED_GOLD;
+
+    call_fill_unused_stack();
+    ASSERT_TRUE(Crash_rentsave(&m_player, HOURLY_RENT));
+
+    const rent_info rent = read_player_rent_record();
+    EXPECT_EQ(RENT_RENTED, rent.rentcode);
+    EXPECT_EQ(HOURLY_RENT, rent.net_cost_per_hour);
+    EXPECT_EQ(SAVED_GOLD, rent.gold);
+    expect_unset_rent_fields_are_zero(rent);
+}
+
+TEST_F(QuietGearChangeTest, AnIdleSaveWritesZeroForTheRentFieldsItDoesNotSet)
+{
+    GET_GOLD(&m_player) = SAVED_GOLD;
+
+    call_fill_unused_stack();
+    Crash_idlesave(&m_player);
+
+    const rent_info rent = read_player_rent_record();
+    EXPECT_EQ(RENT_TIMEDOUT, rent.rentcode);
+    EXPECT_EQ(0, rent.net_cost_per_hour);
+    EXPECT_EQ(SAVED_GOLD, rent.gold);
+    expect_unset_rent_fields_are_zero(rent);
+}
 
 /* A renter's follower too hurt to survive its poisonous ring dies of the ring's poison as it
  * comes off: it leaves its corpse and is not removed again, the ring goes, and the rent is
