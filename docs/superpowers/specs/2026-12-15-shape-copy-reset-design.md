@@ -70,6 +70,9 @@ commands on rooms only, the same as `shape` today.
 | Target file does not exist | refuse (shaping never creates files) | same |
 | No rights on the target zone | refuse, before the confirm prompt | same |
 | Target exists in file | confirm prompt says it will be overwritten | confirm prompt |
+| Target object has skins, and the source is a skin, a key or a note | refuse, before the confirm prompt, with the editor's message: those skins would load as plain objects at the next reboot | n/a (a gizmo can have skins) |
+| Source is a skin of the target | refuse, as above | n/a |
+| Target script is in the file but not in the game | confirm prompt says it will be overwritten: "over script 1360 (saved, but not in the game yet)?" | refuse, as missing |
 | Target not in file yet | confirm prompt says it will be added; it appears in game after the next reboot (as a new number shaped by hand today) | n/a |
 | Builder types `yes` | save into target file + in-game update, report, stop shaping | same |
 | Builder types anything else | "cancelled", nothing written, stop shaping | same |
@@ -90,6 +93,9 @@ here or on live once these files are copied there - becomes the copied
 record at its owner's next login. This cannot be undone in game.
 Type 'yes' to confirm:
 ```
+
+When the target has skins, a line after the warning names them: "Its skins change with it, players'
+copies too: 1355, 1356"
 
 (Reset: "Reset object 1350 (a long sword) to a blank gizmo?" and "becomes this blank record".)
 
@@ -165,8 +171,8 @@ file: it checks the file exists, then copies the script from `script_table` in m
 reset keep that, so a script copy takes exactly what `shape script` would load. For scripts every
 "has a record" check in the rules table looks in memory (`find_script_by_number`), not in the
 file: a script saved but not implemented copies as its running version, and one in the file but
-not in the game until a reboot counts as missing. (Using memory for the target-exists check too is
-my call, to keep scripts consistent with themselves.)
+not in the game until a reboot counts as missing. The one exception is a copy's target, which is
+looked up in the file too, so the prompt never calls a saved script new.
 
 `load_*` sets `permission` from the *loaded* zone; copy must recompute it for the target zone.
 `load_*` turns a missing number into a blank record; copy and reset must detect that and refuse

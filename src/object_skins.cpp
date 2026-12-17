@@ -52,13 +52,20 @@ skin_base_rule check_skin_base(int skin_vnum, int base_vnum)
     int rnum = real_object(base_vnum);
     if (rnum < 0)
         return skin_base_rule::no_base;
-    const obj_data& base = obj_proto[rnum];
-    if (base.obj_flags.type_flag == ITEM_KEY)
+    const obj_flag_data& base = obj_proto[rnum].obj_flags;
+    return check_skin_base_record(skin_vnum, base_vnum, base.type_flag, base.skin_base);
+}
+
+skin_base_rule check_skin_base_record(int skin_vnum, int base_vnum, int base_type, int base_skin_base)
+{
+    if (skin_vnum == base_vnum)
+        return skin_base_rule::own_base;
+    if (base_type == ITEM_KEY)
         return skin_base_rule::base_is_key;
     /* A note shows what a player wrote on it; a restyle would replace that with its target's. */
-    if (base.obj_flags.type_flag == ITEM_NOTE)
+    if (base_type == ITEM_NOTE)
         return skin_base_rule::base_is_note;
-    if (base.obj_flags.skin_base != 0)
+    if (base_skin_base != 0)
         return skin_base_rule::base_is_skin;
     return skin_base_rule::ok;
 }
@@ -170,8 +177,15 @@ int read_object_level_line(FILE* f, int nums[7])
     char line[256];
     if (!std::fgets(line, sizeof line, f))
         return 0;
+    return parse_object_level_line(line, nums);
+}
 
-    char* p = line;
+int parse_object_level_line(const char* line, int nums[7])
+{
+    for (int i = 0; i < 7; i++)
+        nums[i] = 0;
+
+    const char* p = line;
     int count = 0;
     while (count < 7) {
         char* end;

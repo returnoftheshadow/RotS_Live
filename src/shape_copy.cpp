@@ -5,6 +5,7 @@
 
 #include "comm.h"
 #include "db.h"
+#include "game_boot_options.h"
 #include "interpre.h"
 #include "object_skins.h"
 #include "protos.h"
@@ -12,6 +13,8 @@
 #include "structs.h"
 #include "utils.h"
 
+#include <cctype>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -21,10 +24,10 @@
 extern int mobile_master_idnum;
 extern int object_master_idnum;
 extern int object_master2_idnum;
+extern struct obj_data* obj_proto;
 
 int find_obj(FILE* f, int n);
 int find_mob(FILE* f, int n);
-int get_text(FILE* f, char** line);
 
 namespace {
 
@@ -91,10 +94,11 @@ bool shape_record_file_exists(int act, int vnum)
     return true;
 }
 
-bool shape_record_exists(int act, int vnum)
+namespace {
+
+/* Whether vnum's record is in its zone's world file. */
+bool shape_record_in_file(int act, int vnum)
 {
-    if (act == SHAPE_SCRIPTS)
-        return find_script_by_number(vnum) != -1;
     char path[80];
     if (!shape_record_path(act, vnum, path, sizeof(path)))
         return false;
@@ -105,6 +109,15 @@ bool shape_record_exists(int act, int vnum)
     const int found = act == SHAPE_OBJECTS ? find_obj(file, vnum) : find_mob(file, vnum);
     fclose(file);
     return found == vnum;
+}
+
+} // namespace
+
+bool shape_record_exists(int act, int vnum)
+{
+    if (act == SHAPE_SCRIPTS)
+        return find_script_by_number(vnum) != -1;
+    return shape_record_in_file(act, vnum);
 }
 
 namespace {
@@ -226,6 +239,8 @@ void shape_reset_command(char_data* ch, char* argument)
         shape_reset_start(ch, act, target);
 }
 
+void send_has_skins(const struct char_data* ch, int vnum, int rnum, const char* what);
+std::string skin_vnum_list(int base_rnum, size_t used);
 int load_object(struct char_data* ch, const char* arg);
 int load_proto(struct char_data* ch, const char* arg);
 int load_room(struct char_data* ch, const char* arg);
@@ -462,64 +477,128 @@ bool shape_copy_in_game(char_data* ch, int act, int vnum)
     return SHAPE_SCRIPT(ch)->index_pos != -1;
 }
 
-/* The setting naming live's lib directory, one line, as the builder port sees it
- * (on the server: /rots/live-default3791/lib).  No file: live's versions are unknown. */
-constexpr char LIVE_LIB_SETTING[] = "misc/live_lib";
-
-enum class live_lookup { unreadable,
+/* Live's lib directory comes from the game option live_lib, as the builder port sees it
+ * (on the server: /rots/live-default3791/lib).  Empty: live's versions are not checked. */
+enum class live_lookup { unset,
+    unreadable,
     absent,
     found };
 
-/* Reads object vnum's version from live's world file. */
+/* What a version check needs from one object record. */
+struct live_object {
+    int type = 0;
+    int version = 0;
+    int skin_base = 0;
+};
+
+/* The place in `text`, from `at` on, of the next '#' that starts a line, or npos.  Older
+ * files end their lines with "\n\r", so a line may start after either. */
+size_t next_record(const std::string& text, size_t at)
+{
+    while ((at = text.find('#', at)) != std::string::npos) {
+        if (at == 0 || text[at - 1] == '\n' || text[at - 1] == '\r')
+            return at;
+        at++;
+    }
+    return at;
+}
+
+/* Reads a whole record as load_object does: four texts, each up to a line ending in '~',
+ * eleven numbers, then the level line (none in an older record).  False if it does not fit. */
+bool parse_live_object(const std::string& record, live_object* object)
+{
+    size_t at = 0;
+    for (int texts = 0; texts < 4;) {
+        const size_t line_end = record.find('\n', at);
+        if (line_end == std::string::npos)
+            return false;
+        size_t last = line_end;
+        while (last > at && isspace(static_cast<unsigned char>(record[last - 1])))
+            last--;
+        if (last > at && record[last - 1] == '~')
+            texts++;
+        at = line_end + 1;
+    }
+    const char* here = record.c_str() + at;
+    for (int number = 0; number < 11; number++) {
+        char* end;
+        const long value = strtol(here, &end, 10);
+        if (end == here)
+            return false;
+        if (number == 0)
+            object->type = static_cast<int>(value);
+        here = end;
+    }
+    while (isspace(static_cast<unsigned char>(*here)))
+        here++;
+    int level_nums[7];
+    parse_object_level_line(std::string(here, strcspn(here, "\n")).c_str(), level_nums);
+    object->version = level_nums[4];
+    object->skin_base = level_nums[5];
+    return true;
+}
+
+/* Reads object vnum's record from live's files.  They can be caught half written by an
+ * upload, so this never goes through fread_string, which ends the game at a short file: a
+ * file that stops before the record after vnum's (the end marker, for the last) is unreadable. */
+live_lookup read_live_object(const std::string& objects_dir, int vnum, live_object* object)
+{
+    const std::string file_name = objects_dir + "/" + std::to_string(vnum / 100) + ".obj";
+    FILE* file = fopen(file_name.c_str(), "r");
+    if (!file)
+        return errno == ENOENT ? live_lookup::absent /* a zone live does not have yet */
+                               : live_lookup::unreadable;
+    std::string text;
+    char block[4096];
+    size_t got;
+    while ((got = fread(block, 1, sizeof(block), file)) > 0)
+        text.append(block, got);
+    const bool failed = ferror(file) != 0;
+    fclose(file);
+    if (failed)
+        return live_lookup::unreadable;
+
+    for (size_t at = next_record(text, 0); at != std::string::npos; at = next_record(text, at + 1)) {
+        const int number = atoi(text.c_str() + at + 1);
+        if (number > vnum)
+            return live_lookup::absent;
+        if (number < vnum)
+            continue;
+        const size_t after = next_record(text, at + 1);
+        const size_t start = text.find('\n', at);
+        if (after == std::string::npos || start == std::string::npos || start > after)
+            return live_lookup::unreadable;
+        return parse_live_object(text.substr(start + 1, after - start - 1), object) ? live_lookup::found
+                                                                                    : live_lookup::unreadable;
+    }
+    return live_lookup::unreadable;
+}
+
+/* The version players on live hold of object vnum: its own, or for a skin its base's, which
+ * boot gives it (the number on a skin's own line is only a fallback). */
 live_lookup live_object_version(int vnum, int* version)
 {
-    char dir[512] = "";
-    FILE* setting = fopen(LIVE_LIB_SETTING, "r");
-    if (!setting)
-        return live_lookup::unreadable;
-    const bool named = fgets(dir, sizeof(dir), setting) != nullptr;
-    fclose(setting);
-    size_t length = named ? strlen(dir) : 0;
-    while (length > 0 && isspace(static_cast<unsigned char>(dir[length - 1])))
-        dir[--length] = '\0';
-    if (length == 0)
-        return live_lookup::unreadable;
-    const std::string objects = std::string(dir) + "/world/obj";
+    const std::string& dir = boot_text_option(BOOT_TEXT_LIVE_LIB);
+    if (dir.empty())
+        return live_lookup::unset;
+    const std::string objects = dir + "/world/obj";
     struct stat info;
     if (stat(objects.c_str(), &info) != 0 || !S_ISDIR(info.st_mode))
         return live_lookup::unreadable;
-    char path[sizeof(dir) + 80];
-    snprintf(path, sizeof(path), "%s/%s", dir, SHAPE_OBJ_DIR);
-    char file_name[sizeof(path)];
-    char zone[16];
-    snprintf(zone, sizeof(zone), "%d", vnum / 100);
-    snprintf(file_name, sizeof(file_name), path, zone);
-    FILE* file = fopen(file_name, "r");
-    if (!file)
-        return live_lookup::absent; /* a zone live does not have yet */
-    if (find_obj(file, vnum) != vnum) {
-        fclose(file);
-        return live_lookup::absent;
-    }
-    /* The record as load_object reads it: four texts, eleven numbers, then the level line,
-     * whose fifth number is the version (none on an older line, as boot reads it too). */
-    bool read = true;
-    for (int text = 0; text < 4; text++) {
-        char* line = nullptr;
-        get_text(file, &line);
-        RELEASE(line);
-    }
-    for (int number = 0; number < 11 && read; number++) {
-        int ignored;
-        read = fscanf(file, "%d ", &ignored) == 1;
-    }
-    int level_nums[7];
-    if (read)
-        read_object_level_line(file, level_nums);
-    fclose(file);
-    if (!read)
+    live_object object;
+    const live_lookup lookup = read_live_object(objects, vnum, &object);
+    if (lookup != live_lookup::found)
+        return lookup;
+    *version = object.version;
+    if (object.skin_base == 0)
+        return live_lookup::found;
+    live_object base;
+    const live_lookup base_lookup = read_live_object(objects, object.skin_base, &base);
+    if (base_lookup == live_lookup::unreadable)
         return live_lookup::unreadable;
-    *version = level_nums[4];
+    if (base_lookup == live_lookup::found
+        && check_skin_base_record(vnum, object.skin_base, base.type, base.skin_base) == skin_base_rule::ok)
+        *version = base.version;
     return live_lookup::found;
 }
 
@@ -537,7 +616,11 @@ int shape_copy_version(int vnum, bool existed, int current, std::string* note)
     int live = 0;
     const live_lookup lookup = live_object_version(vnum, &live);
     int version;
-    if (lookup == live_lookup::unreadable) {
+    if (lookup == live_lookup::unset) {
+        version = existed ? bumped_object_version(current) : 0;
+        snprintf(line, sizeof(line), "Live was not checked (live_lib is not set); version becomes %d.\n\r",
+            version);
+    } else if (lookup == live_lookup::unreadable) {
         version = existed ? bumped_object_version(current) : 0;
         snprintf(line, sizeof(line), "Live's files could not be read; version becomes %d.\n\r", version);
     } else if (lookup == live_lookup::absent) {
@@ -561,6 +644,28 @@ int shape_copy_version(int vnum, bool existed, int current, std::string* note)
     return version;
 }
 
+/* The version object vnum gets as a skin of base_vnum, which a save takes from the base
+ * whatever the record says, and the prompt lines saying so. */
+int shape_copy_skin_version(int vnum, int base_vnum, bool existed, int current, std::string* note)
+{
+    const int version = obj_proto[real_object(base_vnum)].obj_flags.version;
+    char line[MAX_STRING_LENGTH];
+    snprintf(line, sizeof(line), "A skin of %d: its version is always %d's, now %s.\n\r", base_vnum, base_vnum,
+        shape_version_words(version).c_str());
+    *note = line;
+
+    int held = current;
+    const live_lookup lookup = live_object_version(vnum, &held);
+    const bool owned = lookup == live_lookup::found || (existed && lookup != live_lookup::absent);
+    /* as refresh_object_to_prototype_version decides it */
+    if (owned && (version <= 0 || version == held)) {
+        snprintf(line, sizeof(line),
+            "With that version, players' copies of %d keep their old flags and affects.\n\r", vnum);
+        *note += line;
+    }
+    return version;
+}
+
 const char* shape_copy_long_word(int act)
 {
     if (act == SHAPE_OBJECTS)
@@ -579,6 +684,16 @@ const char* shape_copy_short_warning(char_data* ch, int act, int vnum)
     if (act == SHAPE_ROOMS)
         return "The room in the game changes at once.\n\r";
     return "Mobs and objects running it use the new version from their next run.\n\r";
+}
+
+/* The prompt line naming object vnum's skins, which take its new stats; "" when it has none. */
+std::string shape_copy_skins_line(int vnum)
+{
+    const int rnum = real_object(vnum);
+    if (skin_rnums_of(rnum).empty())
+        return "";
+    const std::string head = "Its skins change with it, players' copies too: ";
+    return head + skin_vnum_list(rnum, head.size()) + "\n\r";
 }
 
 /* `first second`, or the two on lines of their own when together they pass 78 columns. */
@@ -602,7 +717,8 @@ void shape_copy_prompt(char_data* ch, int act, int from, const std::string& from
         if (act == SHAPE_OBJECTS)
             text += "WARNING: every copy players own - worn, carried, rented or in a vault,\n\r"
                     "here or on live once these files are copied there - becomes the copied\n\r"
-                    "record at its owner's next login. This cannot be undone in game.\n\r";
+                    "record at its owner's next login. This cannot be undone in game.\n\r"
+                + shape_copy_skins_line(to);
         else
             text += shape_copy_short_warning(ch, act, to);
     } else {
@@ -633,7 +749,8 @@ void shape_reset_prompt(char_data* ch, int act, int vnum, const std::string& nam
     if (act == SHAPE_OBJECTS)
         text += "WARNING: every copy players own - worn, carried, rented or in a vault,\n\r"
                 "here or on live once these files are copied there - becomes this blank\n\r"
-                "record at its owner's next login. This cannot be undone in game.\n\r";
+                "record at its owner's next login. This cannot be undone in game.\n\r"
+            + shape_copy_skins_line(vnum);
     else
         text += shape_copy_short_warning(ch, act, vnum);
     text += version_note;
@@ -705,6 +822,31 @@ void shape_copy_finish(char_data* ch)
     shape_copy_free(ch);
 }
 
+/* Refuses, as the editor does, the copy loaded in ch's session when it would make object `to`
+ * a base its skins can't have: they would all load as plain objects at the next reboot. */
+bool shape_copy_breaks_skins(const char_data* ch, int to)
+{
+    const obj_flag_data& flags = SHAPE_OBJECT(ch)->object->obj_flags;
+    const char* what = nullptr;
+    if (flags.skin_base != 0)
+        what = "a skin";
+    else if (flags.type_flag == ITEM_KEY)
+        what = "a key";
+    else if (flags.type_flag == ITEM_NOTE)
+        what = "a note";
+    const int rnum = real_object(to);
+    if (what && !skin_rnums_of(rnum).empty()) {
+        send_has_skins(ch, to, rnum, what);
+        return true;
+    }
+    /* a skin of `to` that is not in the game yet, so not among its skins above */
+    if (flags.skin_base == to) {
+        send_to_char("An object can't be its own base.\n\r", ch);
+        return true;
+    }
+    return false;
+}
+
 } // namespace
 
 bool shape_copy_pending(const char_data* ch)
@@ -715,10 +857,13 @@ bool shape_copy_pending(const char_data* ch)
 
 void shape_copy_start(char_data* ch, int act, int from, int to)
 {
-    const bool existed = shape_record_exists(act, to);
-    std::string to_name;
+    const bool loadable = shape_record_exists(act, to);
+    /* a script saved but not in the game, which the editor can't load */
+    const bool waiting = !loadable && act == SHAPE_SCRIPTS && shape_record_in_file(act, to);
+    const bool existed = loadable || waiting;
+    std::string to_name = waiting ? "saved, but not in the game yet" : "";
     int to_version = 0;
-    if (existed && !shape_copy_peek(ch, act, to, &to_name, &to_version)) {
+    if (loadable && !shape_copy_peek(ch, act, to, &to_name, &to_version)) {
         send_to_char("Could not read the target record.\n\r", ch);
         return;
     }
@@ -728,11 +873,19 @@ void shape_copy_start(char_data* ch, int act, int from, int to)
         send_to_char("Could not read the source record.\n\r", ch);
         return;
     }
+    if (act == SHAPE_OBJECTS && shape_copy_breaks_skins(ch, to)) {
+        shape_copy_free(ch);
+        return;
+    }
     const std::string from_name = shape_copy_name(ch, act);
     shape_copy_retarget(ch, act, to);
     std::string version_note;
-    if (act == SHAPE_OBJECTS)
-        SHAPE_OBJECT(ch)->object->obj_flags.version = shape_copy_version(to, existed, to_version, &version_note);
+    if (act == SHAPE_OBJECTS) {
+        obj_flag_data& flags = SHAPE_OBJECT(ch)->object->obj_flags;
+        const bool skin = flags.skin_base != 0 && skin_base_problem(to, flags.skin_base).empty();
+        flags.version = skin ? shape_copy_skin_version(to, flags.skin_base, existed, to_version, &version_note)
+                             : shape_copy_version(to, existed, to_version, &version_note);
+    }
     shape_copy_state_of(ch) = shape_copy_state { from, to, existed };
     *shape_copy_procedure(ch) = SHAPE_COPY_CONFIRM;
     shape_copy_prompt(ch, act, from, from_name, to, to_name, existed, version_note);

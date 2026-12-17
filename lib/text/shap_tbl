@@ -105,9 +105,14 @@ still room). Zones and programs cannot be copied or reset.
 Objects: copy and reset set the version from live's copy of the object,
 so players' copies refresh at their next login once the files go to live:
 not on live, version 0; already past live's version, it stays; otherwise
-one past live's. The prompt shows which. If live's files can't be read,
-the version is bumped as /22 'b' does. A new number appears in game after
-the next reboot.
+one past live's. The prompt shows which. Live's files are found through
+the game option live_lib (help gameoptions). If it is empty, or live's
+files can't be read, the version is bumped as /22 'b' does; a new object
+gets 0. A new number appears in game after the next reboot.
+A skin always has its base's version: a copied skin shows the base's, and
+the prompt says when players' copies will keep their old flags and affects.
+An object's skins change with it, and the prompt names them. An object
+that has skins can't be replaced by a skin, a key or a note.
 
 See also: SHAPE OBJECT, SHAPE MOB, SHAPE ZONE
 #

@@ -5,6 +5,7 @@
  * against small world files in a temporary directory.
  */
 #include "../db.h"
+#include "../game_boot_options.h"
 #include "../protos.h"
 #include "../script.h"
 #include "../structs.h"
@@ -180,6 +181,7 @@ public:
         std::string text(m_descriptor.output);
         m_descriptor.output[0] = '\0';
         m_descriptor.bufptr = 0;
+        m_descriptor.bufspace = SMALL_BUFSIZE - 1;
         return text;
     }
 
@@ -597,8 +599,15 @@ private:
     int m_num_programs;
 };
 
+/* The live_lib game option is one value for the whole test program: empty on both sides. */
+struct ScopedLiveLib {
+    ScopedLiveLib() { boot_text_options_set_running_for_tests(BOOT_TEXT_LIVE_LIB, ""); }
+    ~ScopedLiveLib() { boot_text_options_set_running_for_tests(BOOT_TEXT_LIVE_LIB, ""); }
+};
+
 /* A world with empty zone 13 and 14 files, a builder allowed everywhere, and no scripts. */
 struct CopyWorld {
+    ScopedLiveLib live_lib;
     ScratchWorld files;
     ScopedEmptyGame game;
     ScopedZones zones;
@@ -773,6 +782,25 @@ TEST(ShapeCopyScript, CopiesTheRunningScriptIntoTheGameAndTheFile)
     EXPECT_STREQ(script_table[1].script->text, "Hello.") << "the running target now runs the copy";
     EXPECT_STREQ(script_table[0].script->text, "Hello.") << "source untouched";
     EXPECT_TRUE(has(ScratchWorld::read("world/scr/13.scr"), "Hello.")) << ScratchWorld::read("world/scr/13.scr");
+}
+
+TEST(ShapeCopyScript, AScriptSavedButNotInTheGameIsNotCalledNew)
+{
+    CopyWorld world;
+    ScopedScriptTable scripts({ running_script(1350, "greeter", "Hello.") });
+    world.builder.shape("copy script 1350 1360");
+    answer(world.builder, "yes");
+
+    const std::string waiting = world.builder.shape("copy script 1350 1360");
+    EXPECT_TRUE(has(waiting, "over script 1360 (saved, but not in the game yet)?")) << waiting;
+    EXPECT_TRUE(has(waiting, "It appears in game after the next reboot.")) << waiting;
+    EXPECT_FALSE(has(waiting, "new script")) << waiting;
+    expect_lines_fit(waiting);
+    answer(world.builder, "no");
+
+    const std::string fresh = world.builder.shape("copy script 1350 1361");
+    EXPECT_TRUE(has(fresh, "to new script 1361?")) << fresh;
+    answer(world.builder, "no");
 }
 
 /* ---- the running game ---- */
@@ -1075,9 +1103,9 @@ TEST(ShapeCopyObject, ARefusedGameUpdateSaysItWaitsForTheReboot)
     save_object(world.builder, 1350, "a brass key", 0, ITEM_KEY);
     save_object(world.builder, 1360, "a rusty dagger", 2);
     ScopedObjects objects;
-    obj_proto[0].obj_flags.skin_base = 1360; /* 1350 is a skin of 1360 in the game */
 
     world.builder.shape("copy obj 1350 1360");
+    obj_proto[0].obj_flags.skin_base = 1360; /* 1360 gets a skin before the answer */
     const std::string done = answer(world.builder, "yes");
 
     EXPECT_TRUE(has(done, "Not implemented.")) << done;
@@ -1117,13 +1145,13 @@ TEST(ShapeCopyMob, AMobNotInTheGameWaitsForTheReboot)
 
 /* ---- versions against live's files ---- */
 
-/* Points the setting at a live tree inside the scratch world, holding a copy of the
- * scratch world's zone 13 object file as it is now. */
+/* Points the live_lib option at a live tree inside the scratch world, holding a copy of
+ * the scratch world's zone 13 and 14 object files as they are now. */
 void copy_objects_to_live()
 {
-    for (const char* dir : { "misc", "live", "live/world", "live/world/obj" })
+    for (const char* dir : { "live", "live/world", "live/world/obj" })
         mkdir(dir, 0755);
-    ScratchWorld::write("misc/live_lib", "live\n");
+    boot_text_options_set_running_for_tests(BOOT_TEXT_LIVE_LIB, "live");
     ScratchWorld::write("live/world/obj/13.obj", ScratchWorld::read("world/obj/13.obj"));
     ScratchWorld::write("live/world/obj/14.obj", ScratchWorld::read("world/obj/14.obj"));
 }
@@ -1225,19 +1253,34 @@ TEST(ShapeCopyLive, ResetComparesWithLiveToo)
     EXPECT_EQ(read_object(world.builder, 1350).second, 4);
 }
 
-TEST(ShapeCopyLive, UnreadableLiveFilesBumpAsBefore)
+/* The path is text, never a print format. */
+TEST(ShapeCopyLive, APercentSignInLivesPathIsPlainText)
+{
+    CopyWorld world;
+    save_object(world.builder, 1350, "a long sword", 0);
+    save_object(world.builder, 1360, "a rusty dagger", 3);
+    copy_objects_to_live();
+    ASSERT_EQ(rename("live", "live%d%%"), 0);
+    boot_text_options_set_running_for_tests(BOOT_TEXT_LIVE_LIB, "live%d%%");
+
+    const std::string prompt = world.builder.shape("copy obj 1350 1360");
+    EXPECT_TRUE(has(prompt, "Live has version 3; this becomes 4.")) << prompt;
+    answer(world.builder, "no");
+}
+
+TEST(ShapeCopyLive, UnsetOrUnreadableLiveBumpsAsBefore)
 {
     CopyWorld world;
     save_object(world.builder, 1350, "a long sword", 0);
     save_object(world.builder, 1360, "a rusty dagger", 3);
 
     const std::string no_setting = world.builder.shape("copy obj 1350 1360");
-    EXPECT_TRUE(has(no_setting, "Live's files could not be read; version becomes 4.")) << no_setting;
+    EXPECT_TRUE(has(no_setting, "Live was not checked (live_lib is not set); version becomes 4.")) << no_setting;
+    expect_lines_fit(no_setting);
     answer(world.builder, "yes");
     EXPECT_EQ(read_object(world.builder, 1360).second, 4);
 
-    mkdir("misc", 0755);
-    ScratchWorld::write("misc/live_lib", "no/such/dir\n");
+    boot_text_options_set_running_for_tests(BOOT_TEXT_LIVE_LIB, "no/such/dir");
     const std::string bad_path = world.builder.shape("copy obj 1350 1360");
     EXPECT_TRUE(has(bad_path, "Live's files could not be read; version becomes 5.")) << bad_path;
     answer(world.builder, "yes");
@@ -1245,6 +1288,191 @@ TEST(ShapeCopyLive, UnreadableLiveFilesBumpAsBefore)
 
     const std::string fresh = world.builder.shape("copy obj 1350 1453");
     EXPECT_TRUE(has(fresh, "Live's files could not be read; version becomes 0.")) << fresh;
+    answer(world.builder, "no");
+}
+
+/* An upload can leave live's file short for a moment.  Wherever it stops, the prompt either
+ * knows the version or says it could not read it: never "not on live", and the game stays up. */
+TEST(ShapeCopyLive, AFileCutOffAnywhereIsNeverTakenForNotOnLive)
+{
+    CopyWorld world;
+    save_object(world.builder, 1350, "a long sword", 0);
+    save_object(world.builder, 1360, "a rusty dagger", 3);
+    copy_objects_to_live();
+    const std::string whole = ScratchWorld::read("live/world/obj/13.obj");
+    ASSERT_GT(whole.size(), 50u);
+
+    int known = 0, unreadable = 0;
+    for (size_t length = 0; length <= whole.size(); length++) {
+        ScratchWorld::write("live/world/obj/13.obj", whole.substr(0, length));
+        const std::string prompt = world.builder.shape("copy obj 1350 1360");
+        known += has(prompt, "Live has version 3; this becomes 4.");
+        unreadable += has(prompt, "Live's files could not be read; version becomes 4.");
+        EXPECT_EQ(static_cast<size_t>(known + unreadable), length + 1) << length << ": " << prompt;
+        answer(world.builder, "no");
+    }
+    EXPECT_GT(known, 0);
+    EXPECT_GT(unreadable, 50);
+}
+
+TEST(ShapeCopyLive, AFileThatWillNotOpenOrReadIsUnreadable)
+{
+    CopyWorld world;
+    save_object(world.builder, 1350, "a long sword", 0);
+    save_object(world.builder, 1360, "a rusty dagger", 3);
+    copy_objects_to_live();
+
+    std::remove("live/world/obj/13.obj");
+    ASSERT_EQ(symlink("13.obj", "live/world/obj/13.obj"), 0); /* a link to itself: there, won't open */
+    const std::string closed = world.builder.shape("copy obj 1350 1360");
+    EXPECT_TRUE(has(closed, "Live's files could not be read; version becomes 4.")) << closed;
+    answer(world.builder, "no");
+
+    std::remove("live/world/obj/13.obj");
+    ASSERT_EQ(mkdir("live/world/obj/13.obj", 0755), 0); /* opens, won't read */
+    const std::string directory = world.builder.shape("copy obj 1350 1360");
+    EXPECT_TRUE(has(directory, "Live's files could not be read; version becomes 4.")) << directory;
+    answer(world.builder, "no");
+}
+
+/* ---- skins: the version is the base's ---- */
+
+/* Saves `vnum` as a skin of `base`, with `own` as the version on its own line. */
+void save_skin(Builder& builder, int vnum, int base, int own)
+{
+    save_object(builder, vnum, "a gilded sword", own);
+    const std::string path = "world/obj/" + std::to_string(vnum / 100) + ".obj";
+    std::string text = ScratchWorld::read(path);
+    const std::string level_end = " " + std::to_string(own) + "\n\r";
+    const size_t at = text.find(level_end, text.find("#" + std::to_string(vnum)));
+    ASSERT_NE(at, std::string::npos);
+    text.replace(at, level_end.size(), " " + std::to_string(own) + " " + std::to_string(base) + " 0\n\r");
+    ScratchWorld::write(path, text);
+}
+
+TEST(ShapeCopySkin, ACopiedSkinShowsAndSavesItsBasesVersion)
+{
+    CopyWorld world;
+    save_object(world.builder, 1350, "a long sword", 0);
+    save_skin(world.builder, 1355, 1350, 17);
+    save_object(world.builder, 1360, "a rusty dagger", 3);
+    copy_objects_to_live();
+    ScopedObjects objects; /* 1350, the base, and 1360 */
+    const char* const keeps = "With that version, players' copies of 1360 keep their old flags and affects.";
+
+    const std::string off = world.builder.shape("copy obj 1355 1360");
+    EXPECT_TRUE(has(off, "A skin of 1350: its version is always 1350's, now 0.")) << off;
+    EXPECT_TRUE(has(off, keeps)) << off;
+    EXPECT_FALSE(has(off, "this becomes")) << off;
+    expect_lines_fit(off);
+    answer(world.builder, "no");
+
+    obj_proto[0].obj_flags.version = 3; /* what live's players already hold */
+    const std::string same = world.builder.shape("copy obj 1355 1360");
+    EXPECT_TRUE(has(same, "now 3.")) << same;
+    EXPECT_TRUE(has(same, keeps)) << same;
+    answer(world.builder, "no");
+
+    const std::string fresh = world.builder.shape("copy obj 1355 1361");
+    EXPECT_FALSE(has(fresh, "players' copies")) << "nobody owns a new object: " << fresh;
+    answer(world.builder, "no");
+
+    obj_proto[0].obj_flags.version = 7;
+    const std::string refreshes = world.builder.shape("copy obj 1355 1360");
+    EXPECT_TRUE(has(refreshes, "now 7.")) << refreshes;
+    EXPECT_FALSE(has(refreshes, "players' copies of")) << refreshes;
+    answer(world.builder, "yes");
+    EXPECT_EQ(obj_proto[1].obj_flags.version, 7);
+    EXPECT_EQ(read_object(world.builder, 1360).second, 7);
+}
+
+/* A key, a note or a skin over an object with skins would make them all plain at the next boot. */
+TEST(ShapeCopySkin, NothingASkinCantHaveAsItsBaseIsCopiedOverOne)
+{
+    CopyWorld world;
+    save_object(world.builder, 1350, "a long sword", 0);
+    save_object(world.builder, 1352, "a brass key", 0, ITEM_KEY);
+    save_object(world.builder, 1353, "a short note", 0, ITEM_NOTE);
+    save_object(world.builder, 1354, "a plain axe", 0);
+    save_skin(world.builder, 1355, 1350, 17);
+    save_skin(world.builder, 1356, 1359, 18);
+    save_object(world.builder, 1360, "a gilded sword", 0);
+    ScopedObjects objects;
+    const std::string before = ScratchWorld::read("world/obj/13.obj");
+
+    EXPECT_TRUE(has(world.builder.shape("copy obj 1355 1350"), "An object can't be its own base.\n\r"))
+        << "1355 is only in the file";
+    EXPECT_EQ(world.builder.ch.temp, nullptr);
+
+    obj_proto[1].obj_flags.skin_base = 1350; /* 1360 is a skin of 1350 in the game */
+    const struct {
+        const char* command;
+        const char* refusal;
+    } cases[] = {
+        { "copy obj 1352 1350", "Obj 1350 has skins (1360); it can't become a key.\n\r" },
+        { "copy obj 1353 1350", "Obj 1350 has skins (1360); it can't become a note.\n\r" },
+        { "copy obj 1355 1350", "Obj 1350 has skins (1360); it can't become a skin.\n\r" },
+        { "copy obj 1356 1350", "Obj 1350 has skins (1360); it can't become a skin.\n\r" },
+    };
+    for (const auto& refused : cases) {
+        const std::string said = world.builder.shape(refused.command);
+        EXPECT_TRUE(has(said, refused.refusal)) << said;
+        EXPECT_FALSE(has(said, "Type 'yes'")) << said;
+        EXPECT_EQ(world.builder.ch.temp, nullptr) << refused.command;
+    }
+    EXPECT_EQ(ScratchWorld::read("world/obj/13.obj"), before);
+
+    for (const char* command : { "copy obj 1354 1350", "copy obj 1352 1360", "reset obj 1350" }) {
+        EXPECT_TRUE(has(world.builder.shape(command), "Type 'yes'")) << command;
+        answer(world.builder, "no");
+    }
+    obj_proto[1].obj_flags.skin_base = 0;
+}
+
+/* The skins of an object take its new stats, so the prompt names them. */
+TEST(ShapeCopySkin, ThePromptNamesTheSkinsThatChangeToo)
+{
+    CopyWorld world;
+    save_object(world.builder, 1350, "a long sword", 0);
+    save_object(world.builder, 1354, "a plain axe", 0);
+    ScopedObjects objects;
+    const char* const skins = "\rIts skins change with it, players' copies too: 1360\n\r";
+
+    for (const char* command : { "copy obj 1354 1350", "reset obj 1350" }) {
+        const std::string none = world.builder.shape(command);
+        EXPECT_FALSE(has(none, "Its skins")) << none;
+        answer(world.builder, "no");
+
+        obj_proto[1].obj_flags.skin_base = 1350;
+        const std::string named = world.builder.shape(command);
+        EXPECT_TRUE(has(named, skins)) << named;
+        expect_lines_fit(named);
+        answer(world.builder, "no");
+        obj_proto[1].obj_flags.skin_base = 0;
+    }
+}
+
+TEST(ShapeCopySkin, ASkinOnLiveCountsItsBasesVersion)
+{
+    CopyWorld world;
+    save_object(world.builder, 1350, "a long sword", 5);
+    save_object(world.builder, 1352, "a plain axe", 0);
+    save_skin(world.builder, 1360, 1350, 2);
+    copy_objects_to_live();
+    ScopedObjects objects;
+    obj_proto[0].obj_flags.version = 5;
+
+    for (const char* command : { "copy obj 1352 1360", "reset obj 1360" }) {
+        const std::string prompt = world.builder.shape(command);
+        EXPECT_TRUE(has(prompt, "Live has version 5; this becomes 6.")) << prompt;
+        answer(world.builder, "no");
+    }
+
+    /* A base boot would refuse leaves the skin its own number. */
+    save_object(world.builder, 1350, "a brass key", 5, ITEM_KEY);
+    copy_objects_to_live();
+    const std::string key = world.builder.shape("copy obj 1352 1360");
+    EXPECT_TRUE(has(key, "Live has version 2")) << key;
     answer(world.builder, "no");
 }
 

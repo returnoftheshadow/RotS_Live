@@ -201,7 +201,7 @@ void write_object(FILE* f, const struct obj_data* obj, int num)
     }
 }
 
-static void send_has_skins(const struct char_data* ch, int vnum, int rnum, const char* what);
+void send_has_skins(const struct char_data* ch, int vnum, int rnum, const char* what);
 
 // Applies ch's shaped object to obj_proto[rnum] (and, for a skin base, to its skins' prototypes).
 // Copies already in the game keep their old text and stats. False when it refuses (the builder is
@@ -412,7 +412,7 @@ static const char* obj_value_names(int type)
 
 /* The skins of base_rnum as "4513, 4514", cut short with ", ..." when the line it goes in, with
  * `used` other columns, would pass 78 columns. */
-static std::string skin_vnum_list(int base_rnum, size_t used)
+std::string skin_vnum_list(int base_rnum, size_t used)
 {
     std::vector<std::string> vnums;
     std::string all;
@@ -433,7 +433,7 @@ static std::string skin_vnum_list(int base_rnum, size_t used)
 }
 
 /* "Obj 4512 has skins (4513, 4514); it can't become <what>." */
-static void send_has_skins(const struct char_data* ch, int vnum, int rnum, const char* what)
+void send_has_skins(const struct char_data* ch, int vnum, int rnum, const char* what)
 {
     char head[40], tail[40];
     snprintf(head, sizeof(head), "Obj %d has skins (", vnum);
