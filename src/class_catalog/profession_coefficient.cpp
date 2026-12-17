@@ -211,7 +211,7 @@ int profession_coefficient(int points, int profession, int race)
 
 int hit_point_coefficient(const ProfessionPoints::Split& points, int race)
 {
-    double weighted_points = 3 * points[PROFESSION_WARRIOR] + 2 * points[PROFESSION_RANGER]
+    double weighted_points = 3.0 * points[PROFESSION_WARRIOR] + 2.0 * points[PROFESSION_RANGER]
         + points[PROFESSION_MYSTIC];
     if (race == RACE_ORC) {
         weighted_points = weighted_points * 4.0 / 7.0;

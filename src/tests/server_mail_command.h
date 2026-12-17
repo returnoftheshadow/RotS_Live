@@ -10,7 +10,7 @@
 namespace rots_tests {
 
 // A mail command that accepts every mail and sends none.
-inline const std::string DISCARDS_MAIL = "true";
+inline const std::string DISCARDS_MAIL = "dd of=/dev/null status=none";
 
 // Sets the command the server mails with, and restores the earlier one when the scope ends. Without
 // it a test could send real mail.
