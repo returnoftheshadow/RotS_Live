@@ -36,6 +36,7 @@ from rots_harness.accounts import (
     open_account_menu,
     playing_connection,
     register_account,
+    take_mailed_code,
     verify_account,
 )
 from rots_harness.characters import HARNESS_EMAIL, HARNESS_PASSWORD, Character
@@ -194,10 +195,23 @@ def sent_lines(connection: RecordingSession) -> list[str]:
     return [call[1] for call in connection.calls if call[0] == "send_line"]
 
 
-def test_register_account_returns_the_reply_of_a_server_that_cannot_mail_the_code() -> None:
+def test_mailed_codes_are_specific_to_one_run_recipient_and_purpose(tmp_path: Path) -> None:
+    message = f"To: {NEW_EMAIL}\nSubject: RotS account verification code\n\nVerification code: 012345\n"
+    for address, reset in [(NEW_EMAIL, True), ("other@example.com", False)]:
+        (tmp_path / "account-mail.txt").write_text(message, encoding="utf-8")
+        with pytest.raises(AssertionError):
+            take_mailed_code(tmp_path, address, reset=reset)
+    (tmp_path / "account-mail.txt").write_text(message, encoding="utf-8")
+    assert take_mailed_code(tmp_path, NEW_EMAIL) == "012345"
+    with pytest.raises(FileNotFoundError):
+        take_mailed_code(tmp_path, NEW_EMAIL)
+
+
+def test_register_account_fails_when_the_server_cannot_mail_the_code() -> None:
     refused = "sendmail reported a delivery failure with exit code 127.\n\rAccount email: "
     connection = RecordingSession([*REGISTRATION_PROMPTS, refused])
-    assert register_account(connection, NEW_EMAIL, NEW_ACCOUNT_PASSWORD) == refused
+    with pytest.raises(AssertionError):
+        register_account(connection, NEW_EMAIL, NEW_ACCOUNT_PASSWORD)
     assert sent_lines(connection) == REGISTRATION_LINES
 
 

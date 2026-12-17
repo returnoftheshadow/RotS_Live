@@ -12,11 +12,12 @@ server's handle and run directory (server.handle, server.run_dir), as GameSessio
 from __future__ import annotations
 
 import contextlib
+import re
 from collections.abc import Iterator
 from pathlib import Path
 
 from rots_harness.characters import HARNESS_EMAIL, HARNESS_PASSWORD, Character
-from rots_harness.launcher import LOGIN_EMAIL_PROMPT, ServerHandle
+from rots_harness.launcher import LOGIN_EMAIL_PROMPT, MAIL_CAPTURE, ServerHandle
 from rots_harness.session import ACCOUNT_MENU_PROMPT, LOGIN_PASSWORD_PROMPT, GameSession
 
 # The account menu's create-a-new-character choice (show_account_menu, interpre.cpp).
@@ -149,14 +150,26 @@ def account_show_characters(implementor: GameSession) -> str:
     return lines[0]
 
 
-def register_account(connection: GameSession, email: str, password: str) -> str:
-    """Register email at the email prompt and return the reply that ended the registration.
+def take_mailed_code(run_dir: Path, email: str, *, reset: bool = False) -> str:
+    """Consume this run's verification or reset message after the server prompts for the code."""
+    path = run_dir / MAIL_CAPTURE
+    message = path.read_text(encoding="utf-8")
+    path.unlink()
+    purpose = "password reset" if reset else "verification"
+    headers, _, body = message.partition("\n\n")
+    lines = headers.splitlines()
+    if f"To: {email}" not in lines or f"Subject: RotS account {purpose} code" not in lines:
+        raise AssertionError("Unexpected recipient or subject in the captured account mail")
 
-    The account is left unverified and the connection at the email prompt: a server without a mail
-    program returns there itself, and one with a mail program asks for the code, which is
-    cancelled. Nothing in the reply is asserted. Fails with SessionTimeout when a prompt does not
-    come, as for an address that has an account.
-    """
+    label = purpose.capitalize()
+    codes = re.findall(rf"^{label} code: ([0-9]{{6}})$", body, re.MULTILINE)
+    if len(codes) != 1:
+        raise AssertionError("Expected one six-digit code in the captured account mail")
+    return codes[0]
+
+
+def start_registration(connection: GameSession, email: str, password: str) -> str:
+    """Register email and stop at the verification prompt, failing if delivery failed."""
     connection.send_line(email)
     connection.expect([CREATE_ACCOUNT_QUESTION])
     connection.send_line("y")
@@ -165,10 +178,15 @@ def register_account(connection: GameSession, email: str, password: str) -> str:
     connection.expect([RETYPE_ACCOUNT_PASSWORD_PROMPT])
     connection.send_line(password)
     reply = connection.expect([VERIFICATION_CODE_PROMPT, LOGIN_EMAIL_PROMPT])
-    if VERIFICATION_CODE_PROMPT in reply:
-        connection.send_line(VERIFICATION_CANCEL)
-        connection.expect([LOGIN_EMAIL_PROMPT])
+    assert VERIFICATION_CODE_PROMPT in reply, reply
+    return reply
 
+
+def register_account(connection: GameSession, email: str, password: str) -> str:
+    """Register email, cancel verification and leave the account at the email prompt."""
+    reply = start_registration(connection, email, password)
+    connection.send_line(VERIFICATION_CANCEL)
+    connection.expect([LOGIN_EMAIL_PROMPT])
     return reply
 
 
