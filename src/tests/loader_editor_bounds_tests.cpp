@@ -37,6 +37,7 @@ int load_zone(struct char_data* character, const char* argument);
 void free_zone(struct char_data* character);
 void symbol_to_map(int column, int row, int symbol);
 int pkill_update_file(const char* file_name, PKILL pkills[], int pkill_count);
+long pkill_update_character_by_id(long idnum, int points);
 void list_zone(const struct char_data* character);
 ACMD(do_fame);
 ACMD(do_say);
@@ -708,7 +709,10 @@ public:
     {
         for (int index = 0; index <= top_of_p_table; ++index) {
             pkill_unref_character_by_index(index);
-            player_table[index].warpoints = 0;
+            // Undo both the character's points and the side fame accumulated at boot.
+            auto& player = player_table[index];
+            pkill_update_character_by_id(player.idnum, -player.warpoints);
+            EXPECT_EQ(player.warpoints, 0);
             player_table[index].rank = PKILL_UNRANKED;
             player_table[index].totalrank = PKILL_UNRANKED;
         }

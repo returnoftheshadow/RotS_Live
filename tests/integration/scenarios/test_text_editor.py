@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from dataclasses import replace
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -20,6 +22,9 @@ from rots_harness.shaping import EDITOR_SETTLE_SECONDS
 from rots_harness.stat_reading import read_stat
 from rots_harness.text_lines import first_number, raw_lines, stripped_lines
 from rots_harness.world_resets import MobReset
+
+if TYPE_CHECKING:
+    from conftest import HarnessServer
 
 pytestmark = [pytest.mark.scenario, pytest.mark.text_editor]
 
@@ -51,6 +56,12 @@ WRITER = Character(
     class_name="warrior",
     stored=StoredValues(gold=COINS_BEFORE_STAMP),
 )
+# Place the postmaster in the room where both mail recipients start.
+MAIL_COLLECTION_RESET = MobReset(POSTMASTER_VNUM, ROOM_POST_OFFICE)
+# This writer needs two stamps for the reader and one for her own letter.
+THREE_STAMPS = StoredValues(gold=3 * STAMP_PRICE_COPPER)
+# Keep the usual writer's identity while funding all three letters.
+COLLECTION_WRITER = replace(WRITER, stored=THREE_STAMPS)
 # A level-10 human warrior who looks at the writer and receives her letters. Good-aligned, so a
 # letter comes from the Postal Service of Gondor rather than the Subversive Messaging System
 # (read_delete, mail.cpp).
@@ -328,6 +339,53 @@ def test_a_letter_is_paid_for_kept_and_handed_to_its_reader(server) -> None:
     assert letter_lines[start + 6] == LETTER_LINES[1], letter
     checked_again = reader.command("check").text
     assert NO_MAIL_WAITING in stripped_lines(checked_again), checked_again
+
+
+@pytest.mark.schedule("affect-hours")
+@pytest.mark.world_resets(MAIL_COLLECTION_RESET)
+@pytest.mark.characters(IMPLEMENTOR, COLLECTION_WRITER, READER)
+def test_receive_drains_only_the_readers_mail_in_reverse_inventory_order(server: HarnessServer) -> None:
+    """Legacy pin: receive hands over all letters and puts the last one first in inventory.
+
+    The intervening letter to the sender stays queued. Mark this strict xfail if collection
+    starts handing over one letter at a time or changes inventory order. Nothing draws.
+    """
+    writer = server.login(COLLECTION_WRITER.name)
+    reader = server.login(READER.name)
+    first, second = LETTER_LINES
+    other = "A note to myself."
+    for recipient, body in ((READER, first), (COLLECTION_WRITER, other), (READER, second)):
+        recipient_name = recipient.name.lower()
+        opened = reply_to(
+            writer, f"mail {recipient_name}", [WRITE_NOW, NOT_REGISTERED], settle=EDITOR_SETTLE_SECONDS
+        )
+        assert WRITE_NOW in stripped_lines(opened), opened
+        type_lines(writer, [body])
+        sent = reply_to(writer, "%e", [MESSAGE_SENT], settle=EDITOR_SETTLE_SECONDS)
+        assert MESSAGE_SENT in stripped_lines(sent), sent
+
+    received = reader.command("receive").text
+    assert stripped_lines(received).count(LETTER_GIVEN) == 2, received
+    bodies = [first, second, other]
+    for ordinal, expected in enumerate((second, first), start=1):
+        letter = reply_to(reader, f"read {ordinal}.letter", bodies, settle=EDITOR_SETTLE_SECONDS)
+        lines = stripped_lines(letter)
+        assert WRITTEN_UPON in lines, letter
+        start = lines.index(WRITTEN_UPON) + 1
+        assert lines[start] == GONDOR_HEADER and lines[start + 1].startswith(DATE_LINE_START), letter
+        assert lines[start + 2:start + 5] == [TO_LINE, FROM_LINE, expected], letter
+        assert [line for line in lines if line in bodies] == [expected], letter
+
+    again = reader.command("receive").text
+    assert NO_MAIL_WAITING in stripped_lines(again) and LETTER_GIVEN not in again, again
+    remaining = writer.command("receive").text
+    assert stripped_lines(remaining).count(LETTER_GIVEN) == 1, remaining
+    note = reply_to(writer, "read letter", bodies, settle=EDITOR_SETTLE_SECONDS)
+    lines = stripped_lines(note)
+    assert WRITTEN_UPON in lines and FROM_LINE in lines, note
+    sender = lines.index(FROM_LINE)
+    assert lines[sender - 1:sender + 2] == [f"To: {COLLECTION_WRITER.name}", FROM_LINE, other], note
+    assert [line for line in lines if line in bodies] == [other], note
 
 
 @pytest.mark.parametrize("recipient", [UNKNOWN_NAME, NAME_WITH_DIGIT], ids=["unknown", "with-digit"])

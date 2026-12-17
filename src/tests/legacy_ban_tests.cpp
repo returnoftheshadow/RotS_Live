@@ -1,0 +1,174 @@
+#include "../db.h"
+#include "../utils.h"
+#include "operational_test_root.h"
+#include "scoped_global.h"
+
+#include <gtest/gtest.h>
+
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <string_view>
+
+// The server declares these at its call sites.
+extern ban_list_element* ban_list;
+extern void* create_pointer;
+void load_banned();
+void write_ban_list();
+int isbanned(char* hostname);
+
+namespace {
+
+// Release only the entries that load_banned allocated for this test.
+void clear_test_bans()
+{
+    while (ban_list) {
+        auto* entry = ban_list;
+        ban_list = entry->next;
+        free_function(entry);
+    }
+}
+
+// Each load prepends rows and discards the old head, so start every load with an empty list.
+class LegacyBan : public testing::Test {
+protected:
+    void SetUp() override
+    {
+        testing::Test::SetUp();
+        ASSERT_TRUE(sandbox.enter());
+    }
+
+    void TearDown() override
+    {
+        clear_test_bans();
+        testing::Test::TearDown();
+    }
+
+    // Supply exactly the bytes an administrator left on disk.
+    void load_text(std::string_view text)
+    {
+        ASSERT_EQ(ban_list, nullptr);
+        std::ofstream output(BAN_FILE, std::ios::binary);
+        output << text;
+        output.close();
+        ASSERT_TRUE(output.good());
+        load_banned();
+    }
+
+    // Verify every column, the reverse list order and the absence of any extra rows.
+    void check_loaded_rows()
+    {
+        const auto* newest = ban_list;
+        ASSERT_NE(newest, nullptr);
+        EXPECT_EQ(newest->type, 3);
+        EXPECT_STREQ(newest->site, "edge.example");
+        EXPECT_EQ(newest->date, 333);
+        EXPECT_STREQ(newest->name, "Arin");
+        const auto* middle = newest->next;
+        ASSERT_NE(middle, nullptr);
+        EXPECT_EQ(middle->type, 2);
+        EXPECT_STREQ(middle->site, "example");
+        EXPECT_EQ(middle->date, 222);
+        EXPECT_STREQ(middle->name, "Bele");
+        const auto* oldest = middle->next;
+        ASSERT_NE(oldest, nullptr);
+        EXPECT_EQ(oldest->type, 1);
+        EXPECT_STREQ(oldest->site, ".net");
+        EXPECT_EQ(oldest->date, 111);
+        EXPECT_STREQ(oldest->name, "Caro");
+        EXPECT_EQ(oldest->next, nullptr);
+    }
+
+private:
+    OperationalTestRoot sandbox; // Keeps every read and write away from the server files.
+    rots_tests::ScopedGlobal<void*> allocation { create_pointer, nullptr }; // Restore the allocator scratch pointer.
+    rots_tests::ScopedGlobal<ban_list_element*> previous { ban_list, nullptr }; // Restore the caller's list.
+};
+
+TEST_F(LegacyBan, MissingFileReportsAnOpenErrorWithoutCreatingIt)
+{
+    testing::internal::CaptureStderr();
+    load_banned();
+    const auto diagnostic = testing::internal::GetCapturedStderr();
+    EXPECT_NE(diagnostic.find("Unable to open banfile"), std::string::npos);
+    EXPECT_EQ(ban_list, nullptr);
+    std::error_code error;
+    EXPECT_FALSE(std::filesystem::exists(BAN_FILE, error));
+    EXPECT_FALSE(error) << error.message();
+}
+
+TEST_F(LegacyBan, EmptyFileLoadsAndSavesAnEmptyList)
+{
+    ASSERT_NO_FATAL_FAILURE(load_text(""));
+    EXPECT_EQ(ban_list, nullptr);
+    write_ban_list();
+    std::error_code error;
+    EXPECT_EQ(std::filesystem::file_size(BAN_FILE, error), 0u);
+    EXPECT_FALSE(error) << error.message();
+}
+
+TEST_F(LegacyBan, PrependsRowsAndWritesNormalizedTextInOriginalOrderAcrossReloads)
+{
+    ASSERT_NO_FATAL_FAILURE(load_text(" \tnew  .net 111 Caro\r\nselect\texample 222 Bele\n\n"
+                                      "all edge.example 333 Arin"));
+    ASSERT_NO_FATAL_FAILURE(check_loaded_rows());
+    write_ban_list();
+    std::ifstream input(BAN_FILE, std::ios::binary);
+    ASSERT_TRUE(input.good());
+    const std::string bytes(std::istreambuf_iterator<char> { input }, { });
+    ASSERT_EQ(bytes, "new .net 111 Caro\nselect example 222 Bele\nall edge.example 333 Arin\n");
+    clear_test_bans();
+    load_banned();
+    check_loaded_rows();
+}
+
+TEST_F(LegacyBan, MalformedDateStopsTheScanAtTheCompletePrefix)
+{
+    ASSERT_NO_FATAL_FAILURE(load_text("new first 17 Arin\nselect second bad Bele\nall third 21 Caro\n"));
+    ASSERT_NE(ban_list, nullptr);
+    EXPECT_EQ(ban_list->type, BAN_NEW);
+    EXPECT_STREQ(ban_list->site, "first");
+    EXPECT_EQ(ban_list->date, 17);
+    EXPECT_STREQ(ban_list->name, "Arin");
+    EXPECT_EQ(ban_list->next, nullptr);
+}
+
+TEST_F(LegacyBan, FailedSaveReportsTheErrorAndLeavesRestrictionsInMemory)
+{
+    ASSERT_NO_FATAL_FAILURE(load_text("new .net 111 Caro\nselect example 222 Bele\nall edge.example 333 Arin\n"));
+    std::error_code error;
+    std::filesystem::rename("misc", "saved", error);
+    ASSERT_FALSE(error) << error.message();
+    const std::ofstream blocker("misc");
+    ASSERT_TRUE(blocker.good());
+    testing::internal::CaptureStderr();
+    write_ban_list();
+    const auto diagnostic = testing::internal::GetCapturedStderr();
+    EXPECT_NE(diagnostic.find("write_ban_list"), std::string::npos);
+    check_loaded_rows();
+}
+
+TEST_F(LegacyBan, LowercasesHostsInPlaceAndUsesTheStrongestMatchingSubstring)
+{
+    ASSERT_NO_FATAL_FAILURE(load_text("select example 222 Bele\nall edge.example 333 Arin\n"
+                                      "new .net 111 Caro\nall UPPER 444 Dena\n"));
+    char empty[] = "";
+    char unmatched[] = "Other.COM";
+    char uppercase_site[] = "UPPER";
+    char weakest[] = "Other.NET";
+    char intermediate[] = "A.EXAMPLE.net";
+    char strongest[] = "outside-EDGE.Example.NET";
+    EXPECT_EQ(isbanned(nullptr), BAN_NOT);
+    EXPECT_EQ(isbanned(empty), BAN_NOT);
+    EXPECT_EQ(isbanned(unmatched), BAN_NOT);
+    EXPECT_STREQ(unmatched, "other.com");
+    EXPECT_EQ(isbanned(uppercase_site), BAN_NOT);
+    EXPECT_STREQ(uppercase_site, "upper");
+    EXPECT_EQ(isbanned(weakest), BAN_NEW);
+    EXPECT_EQ(isbanned(intermediate), BAN_SELECT);
+    EXPECT_EQ(isbanned(strongest), BAN_ALL);
+    EXPECT_STREQ(strongest, "outside-edge.example.net");
+}
+
+} // namespace

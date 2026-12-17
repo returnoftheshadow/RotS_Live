@@ -1,0 +1,79 @@
+"""Pin the shared board as its author and a second player see it."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+import pytest
+
+from rots_harness import world
+from rots_harness.characters import IMPLEMENTOR, Character
+from rots_harness.game_text import EDITOR_OPENED, TEXT_EDITOR_PROMPT
+from rots_harness.replies import reply_to
+from rots_harness.shaping import EDITOR_SETTLE_SECONDS
+from rots_harness.text_lines import stripped_lines
+from rots_harness.world_resets import ObjectReset
+
+if TYPE_CHECKING:
+    from conftest import HarnessServer
+
+# Exercise the command special assigned to the harness token's object number.
+pytestmark = [pytest.mark.scenario, pytest.mark.boards]
+
+# Place a board in the room shared by author and reader.
+BOARD_RESET = ObjectReset(world.OBJECT_HARNESS_TOKEN, world.ROOM_IMMORTAL_START)
+# A mortal author can remove her own post once she leaves the editor.
+AUTHOR = Character(
+    name="Testauthor",
+    race="human",
+    sex="female",
+    level=10,
+    load_room=world.ROOM_IMMORTAL_START,
+    class_name="warrior",
+)
+# The post body is visible to the second player even before the author saves.
+POST_BODY = "Meet by the north gate."
+# The subject appears in both the board listing and the numbered post.
+SUBJECT = "Gate watch"
+# What removal reports when the writer still has the editor open.
+STILL_EDITING = "At least wait until the author is finished before removING(it!"
+# What the board shows when it has no messages.
+EMPTY_BOARD = "The board is empty."
+
+
+@pytest.mark.schedule("affect-hours")
+@pytest.mark.characters(IMPLEMENTOR, AUTHOR)
+@pytest.mark.world_resets(BOARD_RESET)
+def test_a_post_can_be_seen_during_editing_and_removed_after_completion(server: HarnessServer) -> None:
+    """Legacy pin: the board shows unfinished posts and protects them against removal.
+
+    Mark this strict xfail if the board starts hiding drafts or changes its removal policy.
+    The reader is privileged to remove any completed post. Nothing draws.
+    """
+    reader = server.login(IMPLEMENTOR.name)
+    author = server.login(AUTHOR.name)
+    empty = reader.command("look board").text
+    assert EMPTY_BOARD in stripped_lines(empty), empty
+
+    opened = reply_to(author, f"write {SUBJECT}", [EDITOR_OPENED], settle=EDITOR_SETTLE_SECONDS)
+    assert EDITOR_OPENED in stripped_lines(opened), opened
+    reply_to(author, POST_BODY, [TEXT_EDITOR_PROMPT], settle=EDITOR_SETTLE_SECONDS)
+    listing = reader.command("look board").text
+    assert "There are 1 unread messages." in stripped_lines(listing), listing
+    assert f"({AUTHOR.name})" in listing and SUBJECT in listing, listing
+    draft = reader.command("read 1").text
+    assert POST_BODY in stripped_lines(draft), draft
+    refused = reader.command("remove 1").text
+    assert STILL_EDITING in stripped_lines(refused), refused
+
+    reader.drain(EDITOR_SETTLE_SECONDS)
+    author.send_line("%e")
+    finished = f"{AUTHOR.name} finished writing."
+    observed = reader.expect([finished])
+    assert finished in stripped_lines(observed), observed
+    saved = reader.command("read 1").text
+    assert SUBJECT in saved and POST_BODY in stripped_lines(saved), saved
+    removed = author.command("remove 1").text
+    assert "Message removed." in stripped_lines(removed), removed
+    final = reader.command("look board").text
+    assert EMPTY_BOARD in stripped_lines(final), final
