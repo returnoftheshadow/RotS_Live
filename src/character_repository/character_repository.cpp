@@ -350,7 +350,10 @@ StoreStatus CharacterRepository::save(
         return stage_character(batch, key.owner_email, character, inventory);
     };
     const auto update_directory = index_update(key, character);
-    return commit(stage, update_directory);
+    if (!update_directory) {
+        return StoreStatus::failure(*update_directory.error());
+    }
+    return commit(stage, *update_directory.value());
 }
 
 StoreStatus CharacterRepository::append_exploits(
@@ -390,7 +393,10 @@ StoreStatus CharacterRepository::commit_bank_transaction(CharacterKey key, Vault
         return stage_character(batch, key.owner_email, character, inventory);
     };
     const auto update_directory = index_update(key, character);
-    return commit(stage, update_directory);
+    if (!update_directory) {
+        return StoreStatus::failure(*update_directory.error());
+    }
+    return commit(stage, *update_directory.value());
 }
 
 StoreStatus CharacterRepository::record_last_played(CharacterKey key)
@@ -545,17 +551,28 @@ StoreStatus CharacterRepository::commit(
     return committed;
 }
 
-std::function<void()> CharacterRepository::index_update(
+StoreResult<std::function<void()>> CharacterRepository::index_update(
     CharacterKey key, const CharacterRecord& character)
 {
+    using Update = StoreResult<std::function<void()>>;
     const PlayerDirectory::Entry* const listed = directory.find(key.name);
     if (listed != nullptr && listed->persistent_id == character.persistent_id
         && listed->level == character.level) {
-        return nullptr;
+        // Another repository may have indexed the store while this character's file was missing or
+        // different, so this index alone cannot show that nothing changes.
+        const auto stored = stores.characters.load_character(key);
+        if (!stored && !absent(stored)) {
+            return Update::failure(*stored.error());
+        }
+
+        if (stored && stored.value()->persistent_id == character.persistent_id
+            && stored.value()->level == character.level) {
+            return Update::success(nullptr);
+        }
     }
-    return [this, key, &character]() -> void {
+    return Update::success([this, key, &character]() -> void {
         directory.update(key.name, character.persistent_id, character.level);
-    };
+    });
 }
 
 StoreResult<AccountRecord> CharacterRepository::load_owner(CharacterKey key) const

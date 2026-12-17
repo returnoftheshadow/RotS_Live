@@ -339,6 +339,42 @@ TEST_F(CharacterRepositoryTest, AWriteThatLeavesTheIndexAloneDoesNotBlockAnother
     EXPECT_FALSE(repository.index_current());
 }
 
+TEST(CharacterRepositoryRestoration, SavingACharacterWhoseFileVanishedExpiresOtherIndexes)
+{
+    const CharacterRecord legolas = make_character("Legolas", 2, 20);
+    const std::vector<Change> saves {
+        { "save",
+            [&legolas](CharacterRepository& repository) -> StoreStatus {
+                return repository.save(LEGOLAS, legolas, nullptr);
+            } },
+        { "commit_bank_transaction",
+            [&legolas](CharacterRepository& repository) -> StoreStatus {
+                return repository.commit_bank_transaction(
+                    LEGOLAS, VaultStore::Side::LIGHT, { }, legolas, nullptr);
+            } },
+    };
+    for (const Change& save : saves) {
+        SCOPED_TRACE(save.name);
+        World world;
+        auto& stores = world.stores;
+        CharacterRepository second(
+            { stores, stores, stores, stores, stores }, world.prototypes, world.messages);
+        stores.records.characters.erase(FIRST_EMAIL + "/legolas");
+        ASSERT_TRUE(second.rebuild_index());
+        ASSERT_EQ(second.find_player("legolas")->persistent_id, PersistentId { 0u });
+
+        // The first repository's own index still holds the ID and level it saves.
+        ASSERT_TRUE(save.run(world.repository));
+        EXPECT_TRUE(world.repository.index_current());
+        const InitialCharacterBundle same_id = make_bundle("Boromir", 2);
+        EXPECT_EQ(
+            error_of(second.create_character(SECOND_EMAIL, same_id, NOW)), StoreError::INDEX_STALE);
+        ASSERT_TRUE(second.rebuild_index());
+        EXPECT_EQ(
+            error_of(second.create_character(SECOND_EMAIL, same_id, NOW)), StoreError::CONFLICT);
+    }
+}
+
 TEST_F(CharacterRepositoryTest, AFailedRebuildKeepsTheSnapshotButBlocksChanges)
 {
     auto& stores = world.stores;

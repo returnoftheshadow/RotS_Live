@@ -213,6 +213,23 @@ def test_mailed_codes_are_specific_to_one_run_recipient_and_purpose(tmp_path: Pa
         take_mailed_code(tmp_path, NEW_EMAIL)
 
 
+@pytest.mark.parametrize(
+    "message",
+    [
+        f"To: {NEW_EMAIL}\nSubject: RotS account verification code\nVerification code: 012345\n",
+        "To: other@example.com\nVerification code: 012345\n\nVerification code: 012345\n",
+    ],
+    ids=["no blank line", "code among the headers"],
+)
+def test_a_malformed_mail_is_kept_and_its_code_is_not_printed(tmp_path: Path, message: str) -> None:
+    capture = tmp_path / "account-mail.txt"
+    capture.write_text(message, encoding="utf-8")
+    with pytest.raises(AssertionError) as failure:
+        take_mailed_code(tmp_path, NEW_EMAIL)
+    assert "012345" not in str(failure.value)
+    assert capture.read_text(encoding="utf-8") == message
+
+
 def test_register_account_fails_when_the_server_cannot_mail_the_code() -> None:
     refused = "sendmail reported a delivery failure with exit code 127.\n\rAccount email: "
     connection = RecordingSession([*REGISTRATION_PROMPTS, refused])

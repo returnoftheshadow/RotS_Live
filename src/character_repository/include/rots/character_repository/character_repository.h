@@ -153,9 +153,9 @@ private:
     // empty update_directory means that the change leaves the index, here and elsewhere, as it was.
     [[nodiscard]] storage_ports::StoreStatus commit(
         const StageChange& stage, const std::function<void()>& update_directory);
-    // Returns the index update that saving character needs, or nothing when its ID and level are the
-    // listed ones. character must outlive the update.
-    [[nodiscard]] std::function<void()> index_update(
+    // Returns the index update that saving character needs. It is empty when both the index and the
+    // store already hold its ID and level. character must outlive the update.
+    [[nodiscard]] storage_ports::StoreResult<std::function<void()>> index_update(
         storage_ports::CharacterKey key, const persistence_dto::CharacterRecord& character);
     // Returns the account key names, if it lists the character.
     [[nodiscard]] storage_ports::StoreResult<persistence_dto::AccountRecord> load_owner(

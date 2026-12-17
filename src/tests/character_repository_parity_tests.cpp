@@ -611,6 +611,7 @@ TEST_F(CharacterRepositoryParity, ACharacterWhoseFileDisappearedOrBrokeCanStillB
     EXPECT_EQ(repository.find_player("legolas"), nullptr);
 
     // A damaged character has no ID to archive it under, but it can be erased.
+    ASSERT_TRUE(std::filesystem::exists(folder + "/u-aragorn.exploits.json", error));
     write_file(folder + "/u-aragorn.character.json", "{");
     const auto before = read_tree(SCRATCH_ROOT);
     EXPECT_EQ(error_of(repository.delete_character(ARAGORN, CharacterStore::Removal::ARCHIVE, NOW)),
@@ -619,7 +620,10 @@ TEST_F(CharacterRepositoryParity, ACharacterWhoseFileDisappearedOrBrokeCanStillB
     ASSERT_TRUE(repository.delete_character(ARAGORN, CharacterStore::Removal::ERASE, NOW));
     EXPECT_FALSE(std::filesystem::exists(folder + "/u-aragorn.character.json", error));
     EXPECT_FALSE(std::filesystem::exists(folder + "/u-aragorn.objects.json", error));
-    EXPECT_TRUE(repository.rebuild_index());
+    EXPECT_FALSE(std::filesystem::exists(folder + "/u-aragorn.exploits.json", error));
+    ASSERT_TRUE(repository.rebuild_index());
+    EXPECT_EQ(repository.find_player("aragorn"), nullptr);
+    EXPECT_EQ(repository.find_player("legolas"), nullptr);
 }
 
 TEST_F(CharacterRepositoryParity, ADeletionRemovesTheSameRecords)

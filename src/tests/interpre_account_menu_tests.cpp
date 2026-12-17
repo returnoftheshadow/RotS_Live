@@ -3253,6 +3253,7 @@ TEST(InterpreAccountMenu, AccountCreationWhoseMailFailsSaysWhyAndReturnsToTheEma
 {
     const rots_tests::TemporaryWorkingDirectory working_directory;
     const rots_tests::ServerMailCommand mail_command(rots_tests::FAILS_TO_MAIL);
+    ASSERT_FALSE(HasFailure()) << "nanny would write outside the folder or send real mail";
     const std::string email = "player@example.com";
     const std::string password = "ValidPass1";
 
