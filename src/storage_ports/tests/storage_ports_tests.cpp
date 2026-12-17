@@ -10,6 +10,7 @@
 #include "rots/storage_ports/world_definition_store.h"
 #include <gtest/gtest.h>
 #include <map>
+#include <optional>
 
 namespace {
 using namespace rots::storage_ports;
@@ -178,5 +179,98 @@ TEST(StoragePorts, TreatsACleanupFailureAfterCommitAsPublished)
     EXPECT_TRUE(published(StoreStatus::failure(StoreError::COMMITTED_CLEANUP_FAILED)));
     EXPECT_FALSE(published(StoreStatus::failure(StoreError::RECOVERY_REQUIRED)));
     EXPECT_FALSE(published(StoreStatus::failure(StoreError::IO_FAILURE)));
+}
+
+// Whether a committed batch changes what character indexes hold.
+enum class IndexEffect {
+    NONE, // Every listed name, owner, ID and level stays.
+    CHANGES // At least one of them changes.
+};
+
+// Opens batches whose commits all report the same result.
+class ScriptedCoordinator final : public TransactionCoordinator {
+public:
+    StoreResult<std::unique_ptr<TransactionGuard>> begin_write() override
+    {
+        return StoreResult<std::unique_ptr<TransactionGuard>>::success(
+            std::make_unique<Batch>(result));
+    }
+
+    // Commits one batch that reports reported.
+    void commit(const StoreStatus& reported, IndexEffect effect)
+    {
+        result = reported;
+        const auto opened = begin_write();
+        TransactionGuard& batch = **opened.value();
+        const StoreStatus committed = effect == IndexEffect::CHANGES
+            ? commit_character_change(batch)
+            : commit_unindexed_change(batch);
+        EXPECT_EQ(static_cast<bool>(committed), static_cast<bool>(reported));
+    }
+
+private:
+    // A batch that holds nothing and reports result when it commits.
+    class Batch final : public TransactionGuard {
+    public:
+        explicit Batch(const StoreStatus& reported)
+            : result(reported)
+        {
+        }
+
+        void abort() noexcept override { }
+        StoreStatus commit() override { return result; }
+
+    private:
+        StoreStatus result; // What commit reports.
+    };
+
+    StoreStatus result = StoreStatus::success({ }); // What the next batch reports.
+};
+
+// Returns why a snapshot taken at revision cannot be used, or nothing when it can.
+std::optional<StoreError> refusal(
+    const TransactionCoordinator& coordinator, std::optional<std::uint64_t> revision)
+{
+    const auto checked = coordinator.check_character_index(revision);
+    if (checked) {
+        return std::nullopt;
+    }
+    return *checked.error();
+}
+
+TEST(StoragePorts, ACharacterIndexExpiresWhenItsCharactersChange)
+{
+    ScriptedCoordinator coordinator;
+    const auto indexed = coordinator.character_revision();
+    EXPECT_EQ(refusal(coordinator, std::nullopt), StoreError::INDEX_STALE);
+    EXPECT_EQ(refusal(coordinator, indexed), std::nullopt);
+    coordinator.commit(StoreStatus::success({ }), IndexEffect::NONE);
+    coordinator.commit(StoreStatus::failure(StoreError::COMMITTED_CLEANUP_FAILED), IndexEffect::NONE);
+    coordinator.commit(StoreStatus::failure(StoreError::IO_FAILURE), IndexEffect::CHANGES);
+    EXPECT_EQ(refusal(coordinator, indexed), std::nullopt);
+    coordinator.commit(StoreStatus::success({ }), IndexEffect::CHANGES);
+    EXPECT_EQ(refusal(coordinator, indexed), StoreError::INDEX_STALE);
+    const auto rebuilt = coordinator.character_revision();
+    coordinator.commit(StoreStatus::failure(StoreError::COMMITTED_CLEANUP_FAILED), IndexEffect::CHANGES);
+    EXPECT_EQ(refusal(coordinator, rebuilt), StoreError::INDEX_STALE);
+}
+
+TEST(StoragePorts, ACommitThatStopsHalfwayAsksForRecoveryUntilTheIndexIsRebuilt)
+{
+    for (const IndexEffect effect : { IndexEffect::NONE, IndexEffect::CHANGES }) {
+        ScriptedCoordinator coordinator;
+        const auto indexed = coordinator.character_revision();
+        coordinator.commit(StoreStatus::failure(StoreError::RECOVERY_REQUIRED), effect);
+        EXPECT_EQ(refusal(coordinator, indexed), StoreError::RECOVERY_REQUIRED);
+        EXPECT_EQ(refusal(coordinator, std::nullopt), StoreError::RECOVERY_REQUIRED);
+        const auto rebuilt = coordinator.character_revision();
+        EXPECT_EQ(refusal(coordinator, rebuilt), std::nullopt);
+
+        // A failed rebuild elsewhere makes a snapshot stale but does not hide the damage from
+        // one that is older than it.
+        coordinator.invalidate_character_indexes();
+        EXPECT_EQ(refusal(coordinator, rebuilt), StoreError::INDEX_STALE);
+        EXPECT_EQ(refusal(coordinator, indexed), StoreError::RECOVERY_REQUIRED);
+    }
 }
 } // namespace

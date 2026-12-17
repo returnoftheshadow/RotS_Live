@@ -33,6 +33,7 @@ struct MigrationIssue {
 // Import a complete set of accounts and owned assets into an exclusive empty scratch root.
 // A legacy character must be assigned to exactly one roster. Unowned, ambiguous or
 // malformed inputs abort the whole import. An identical completed import changes nothing.
+// A published or interrupted import invalidates existing character indexes.
 // Historical .migration.json sidecars are opaque backups, copied byte-for-byte without parsing.
 // Invalid input is CORRUPT_DATA or CONFLICT; a destination that differs from the import is
 // CONFLICT. Inspect interrupted batches before retrying.

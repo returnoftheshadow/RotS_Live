@@ -30,6 +30,12 @@ BUILD_COMMAND = "make configure && cmake --build build --target ageland ageland_
 # The test build of the server that a scenario with @pytest.mark.schedule(...) runs.
 HARNESS_BINARY_RELATIVE = "bin/ageland_harness"
 
+# The server changes into the run's lib directory before accepting connections. Keep the latest
+# message private in its parent, regardless of the host's mail configuration.
+MAIL_CAPTURE = "account-mail.txt"
+# Drain the server's input pipe into the capture file without interpolating a host path.
+CAPTURE_MAIL_COMMAND = f"/bin/sh -c 'umask 077 && exec /bin/cat >../{MAIL_CAPTURE}'"
+
 # Host variables the local launcher forwards to the server. Everything else is dropped so the
 # server sees a clean environment; sanitizer tuning (leak checks, signal handling, symbolizer
 # location) is the only legitimate host-to-server channel.
@@ -598,7 +604,8 @@ class LocalProcessLauncher(ServerLauncher):
         with log_path.open("wb") as log_file, _explaining_unexecutable(self._repo_root / program_relative):
             process = subprocess.Popen(
                 self.command(lib_dir, port, seed, schedule),
-                cwd=run_dir, env=self.environment(), stdin=subprocess.PIPE, **_output_streams(log_file, schedule),
+                cwd=run_dir, env={**self.environment(), "ROTS_SENDMAIL_COMMAND": CAPTURE_MAIL_COMMAND},
+                stdin=subprocess.PIPE, **_output_streams(log_file, schedule),
             )
         try:
             handle = ServerHandle(LOOPBACK, port, log_path, process, has_control_channel=schedule is not None)
@@ -721,7 +728,10 @@ class DockerComposeLauncher(ServerLauncher):
         else:
             program = shlex.quote(f"/rots/{self._binary_relative}")
         script = f"ulimit -c 0; cd {working_dir} && exec {program} --random-seed {seed} -d {lib} {port}"
-        return [*self._run_prefix(container_name), "-p", f"{LOOPBACK}::{port}", self._service, "bash", "-lc", script]
+        return [
+            *self._run_prefix(container_name), "-e", f"ROTS_SENDMAIL_COMMAND={CAPTURE_MAIL_COMMAND}",
+            "-p", f"{LOOPBACK}::{port}", self._service, "bash", "-lc", script,
+        ]
 
     def tool_command(
         self, program_relative: str, arguments: list[str], working_dir: Path, container_name: str

@@ -6,7 +6,6 @@ failed-login notice, new character names, and the roster's selection, sort and f
 
 from __future__ import annotations
 
-import json
 import re
 import time
 
@@ -41,11 +40,12 @@ from rots_harness.accounts import (
     closes_within,
     new_name_answer,
     playing_connection,
+    take_mailed_code,
 )
 from rots_harness.characters import HARNESS_EMAIL, HARNESS_PASSWORD, IMPLEMENTOR, Character, ProfessionPoints
 from rots_harness.game_log import log_lines_holding, read_game_log
 from rots_harness.game_text import QUIT_DROP_REPLY
-from rots_harness.launcher import LOGIN_EMAIL_PROMPT
+from rots_harness.launcher import LOGIN_EMAIL_PROMPT, MAIL_CAPTURE
 from rots_harness.saved_files import CHARACTER_FILE_KINDS, HARNESS_ACCOUNT_FILE, stored_account
 from rots_harness.session import (
     ACCOUNT_MENU_PLAY,
@@ -379,7 +379,7 @@ def test_five_wrong_reset_codes_end_the_reset_and_close_the_connection(server) -
     """Pins wrong reset codes: four prompt again and the fifth closes the connection.
 
     The codes follow a reset request. The request's reply is the same whether or not a code was
-    sent; the harness's server has no mail program, so none is.
+    sent. The harness captures that message in the run directory.
     """
     with account_connection(server.handle, server.run_dir, "resetcode") as connection:
         request_reset(connection)
@@ -457,12 +457,11 @@ def test_a_second_reset_request_within_a_minute_sends_no_new_code(server) -> Non
     """Pins the reset cooldown: a second request inside it reads like the first but sends no code.
 
     The second request, inside the 60-second cooldown, leaves the stored send time alone and logs a
-    request; the next login counts all ten wrong passwords. The first request logs `send failed`
-    when the server has no mail program and `requested` when it has one; the cooldown's request logs
-    `requested` either way.
+    request. Only the first request produces mail. The next login counts all ten wrong passwords.
     """
     first_request_started = time.monotonic()
     spend_reset_code(server, "cooldownfirst")
+    take_mailed_code(server.run_dir, HARNESS_EMAIL, reset=True)
     first_account = stored_account(server.lib_dir)
     first_sent_at = first_account["password_reset_code_sent_at"]
     with account_connection(server.handle, server.run_dir, "cooldownsecond") as connection:
@@ -475,12 +474,13 @@ def test_a_second_reset_request_within_a_minute_sends_no_new_code(server) -> Non
             )
 
     account = stored_account(server.lib_dir)
+    assert not (server.run_dir / MAIL_CAPTURE).exists()
     assert account["password_reset_code_sent_at"] == first_sent_at, account
     assert account["failed_login_count"] == 2 * ATTEMPTS_ALLOWED, account
     log_text = read_game_log(server.handle.log_path)
     log_lines = log_text.splitlines()
     request_lines = [line for line in log_lines if is_reset_request_line(line)]
-    assert len(request_lines) == 2 and RESET_REQUEST_LOG_LINES[0] in request_lines[1], request_lines
+    assert len(request_lines) == 2 and all(RESET_REQUEST_LOG_LINES[0] in line for line in request_lines), request_lines
 
     with account_connection(server.handle, server.run_dir, "cooldownlogin") as connection:
         login = sign_in(connection)
@@ -490,25 +490,6 @@ def test_a_second_reset_request_within_a_minute_sends_no_new_code(server) -> Non
 def is_reset_request_line(log_line: str) -> bool:
     """Return whether log_line holds one of RESET_REQUEST_LOG_LINES."""
     return any(marker in log_line for marker in RESET_REQUEST_LOG_LINES)
-
-
-def open_reset_with_known_code(server, connection: GameSession) -> None:
-    """Request a reset code, then store the account's own password hash as the code's hash.
-
-    The server mails the code and keeps only its hash, both made by the same crypt call
-    (generate_hash_for_secret, account_management.cpp), and re-reads the record for every code it
-    checks; the account's password is then the code.
-    """
-    request_reset(connection)
-    account_path = server.lib_dir / HARNESS_ACCOUNT_FILE
-    record = account_path.read_text(encoding="utf-8")
-    account = json.loads(record)
-    assert account["password_reset_code_hash"] and account["password_reset_code_expires_at"] > 0, account
-    stored_code = f'"password_reset_code_hash": "{account["password_reset_code_hash"]}"'
-    assert record.count(stored_code) == 1, record
-    known_code = f'"password_reset_code_hash": "{account["password_hash"]}"'
-    rewritten = record.replace(stored_code, known_code)
-    account_path.write_text(rewritten, encoding="utf-8")
 
 
 @pytest.mark.account_menu_passwords
@@ -522,8 +503,9 @@ def test_a_correct_reset_code_sets_a_new_password_and_the_old_one_stops_working(
     """
     verified_at = stored_account(server.lib_dir)["email_verified_at"]
     with account_connection(server.handle, server.run_dir, "resetdone") as connection:
-        open_reset_with_known_code(server, connection)
-        connection.send_line(HARNESS_PASSWORD)
+        request_reset(connection)
+        code = take_mailed_code(server.run_dir, HARNESS_EMAIL, reset=True)
+        connection.send_line(code)
         code_outcomes = [NEW_PASSWORD_PROMPT, RESET_CODE_PROMPT, TOO_MANY_RESET_CODES_LINES[1]]
         code_accepted = connection.expect(code_outcomes)
         assert NEW_PASSWORD_PROMPT in code_accepted and INVALID_RESET_CODE_REPLY not in code_accepted, code_accepted
@@ -562,8 +544,9 @@ def test_a_reset_refuses_a_short_new_password_and_a_mismatched_retype(server) ->
     say why and ask for the new password again.
     """
     with account_connection(server.handle, server.run_dir, "resetrefused") as connection:
-        open_reset_with_known_code(server, connection)
-        connection.send_line(HARNESS_PASSWORD)
+        request_reset(connection)
+        code = take_mailed_code(server.run_dir, HARNESS_EMAIL, reset=True)
+        connection.send_line(code)
         connection.expect([NEW_PASSWORD_PROMPT])
         connection.send_line(SHORT_PASSWORD)
         short = connection.expect([NEW_PASSWORD_PROMPT, RETYPE_PASSWORD_PROMPT])

@@ -19,6 +19,7 @@ enum class StoreError {
     ABORTED, // abort() or a failed staging call invalidated this batch.
     CLEANUP_FAILED, // No changes remain published, but scratch data remains.
     RECOVERY_REQUIRED, // Rollback was incomplete. Preserve recovery files.
+    INDEX_STALE, // The caller's character index is missing or out of date. Rebuild it and retry.
     COMMITTED_CLEANUP_FAILED // All changes published. Do not repeat the operation.
 };
 

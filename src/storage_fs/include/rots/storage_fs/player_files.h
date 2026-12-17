@@ -48,6 +48,9 @@ public:
     [[nodiscard]] storage_ports::StoreStatus save_inventory(storage_ports::TransactionGuard& batch,
         storage_ports::CharacterKey key,
         const persistence_dto::InventoryBundleRecord& inventory) override;
+    // Verify and reserve the absence of all character assets, including migration backups.
+    [[nodiscard]] storage_ports::StoreStatus reserve_unsaved(
+        storage_ports::TransactionGuard& batch, storage_ports::CharacterKey key) override;
     // Stage removal of all saved character assets. Archives are create-only by player ID and key.
     [[nodiscard]] storage_ports::StoreStatus delete_character(
         storage_ports::TransactionGuard& batch, storage_ports::CharacterKey key,

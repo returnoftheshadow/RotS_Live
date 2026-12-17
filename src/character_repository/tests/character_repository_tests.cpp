@@ -7,6 +7,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace {
@@ -22,6 +23,9 @@ using rots::domain_ids::ObjVnum;
 using rots::domain_ids::PersistentId;
 using rots::domain_ids::RoomRnum;
 using rots::domain_ids::RoomVnum;
+
+static_assert(!std::is_copy_constructible_v<CharacterRepository>);
+static_assert(!std::is_move_constructible_v<CharacterRepository>);
 
 const std::string FIRST_EMAIL = "one@example.com";
 const std::string SECOND_EMAIL = "two@example.com";
@@ -182,6 +186,10 @@ std::vector<Change> all_changes()
             [](CharacterRepository& repository) -> StoreStatus {
                 return repository.rename_character(ARAGORN, "Strider", NOW);
             } },
+        { "remove_unsaved",
+            [](CharacterRepository& repository) -> StoreStatus {
+                return repository.delete_character(SAM, CharacterStore::Removal::ARCHIVE, NOW);
+            } },
         { "delete_character",
             [](CharacterRepository& repository) -> StoreStatus {
                 return repository.delete_character(ARAGORN, CharacterStore::Removal::ARCHIVE, NOW);
@@ -269,7 +277,7 @@ TEST_F(CharacterRepositoryTest, NothingIsChangedOrReadBeforeTheFirstIndex)
         CharacterRepository unindexed(
             { world.stores, world.stores, world.stores, world.stores, world.stores },
             world.prototypes, world.messages);
-        EXPECT_EQ(error_of(change.run(unindexed)), StoreError::RECOVERY_REQUIRED);
+        EXPECT_EQ(error_of(change.run(unindexed)), StoreError::INDEX_STALE);
         EXPECT_EQ(unindexed.find_player("aragorn"), nullptr);
     }
     EXPECT_EQ(world.stores.calls, 0);
@@ -285,13 +293,140 @@ TEST_F(CharacterRepositoryTest, TheIndexFindsEveryListedCharacterInAnyCase)
     EXPECT_EQ(repository.find_player("boromir"), nullptr);
 }
 
-TEST_F(CharacterRepositoryTest, AFailedRebuildReportsWhyAndKeepsTheOldIndexInUse)
+TEST_F(CharacterRepositoryTest, ASecondWriterMustRebuildBeforeReusingANameOrId)
 {
-    for (const int failing_call : { 1, 2 }) {
-        world.stores.calls = 0;
-        world.stores.failing_call = failing_call;
-        EXPECT_EQ(error_of(repository.rebuild_index()), StoreError::IO_FAILURE);
+    auto& stores = world.stores;
+    CharacterRepository second(
+        { stores, stores, stores, stores, stores }, world.prototypes, world.messages);
+    ASSERT_TRUE(second.rebuild_index());
+    ASSERT_TRUE(repository.create_character(FIRST_EMAIL, make_bundle("Boromir", 9), NOW));
+    const auto after_create = to_text(records());
+    stores.calls = 0;
+    EXPECT_EQ(error_of(second.create_character(SECOND_EMAIL, make_bundle("Boromir", 8), NOW)),
+        StoreError::INDEX_STALE);
+    EXPECT_EQ(error_of(second.create_character(SECOND_EMAIL, make_bundle("Frodo", 9), NOW)),
+        StoreError::INDEX_STALE);
+    EXPECT_EQ(stores.calls, 0);
+    EXPECT_EQ(to_text(records()), after_create);
+    ASSERT_TRUE(second.rebuild_index());
+    EXPECT_EQ(error_of(second.create_character(SECOND_EMAIL, make_bundle("Boromir", 8), NOW)),
+        StoreError::ALREADY_EXISTS);
+    EXPECT_EQ(error_of(second.create_character(SECOND_EMAIL, make_bundle("Frodo", 9), NOW)),
+        StoreError::CONFLICT);
+}
+
+TEST_F(CharacterRepositoryTest, AWriteThatLeavesTheIndexAloneDoesNotBlockAnotherWriter)
+{
+    auto& stores = world.stores;
+    CharacterRepository second(
+        { stores, stores, stores, stores, stores }, world.prototypes, world.messages);
+    ASSERT_TRUE(second.rebuild_index());
+    const InventoryBundleRecord inventory = make_inventory(60);
+    ASSERT_TRUE(repository.append_exploits(ARAGORN, make_history({ "newest" }).entries));
+    ASSERT_TRUE(repository.record_last_played(LEGOLAS));
+    ASSERT_TRUE(repository.save(ARAGORN, make_character("Aragorn", 1, 10), &inventory));
+    ASSERT_TRUE(repository.commit_bank_transaction(ARAGORN, VaultStore::Side::LIGHT, { },
+        make_character("Aragorn", 1, 10), &inventory));
+    EXPECT_EQ(world.index_text(), index_before);
+    EXPECT_TRUE(repository.index_current());
+    ASSERT_TRUE(second.save(GIMLI, make_character("Gimli", 3, 30), nullptr));
+
+    // A new level, or the first save of a listed character, does change the index.
+    ASSERT_TRUE(repository.save(ARAGORN, make_character("Aragorn", 1, 11), nullptr));
+    EXPECT_FALSE(second.index_current());
+    ASSERT_TRUE(second.rebuild_index());
+    ASSERT_TRUE(second.save(SAM, make_character("Sam", 4, 0), nullptr));
+    EXPECT_FALSE(repository.index_current());
+}
+
+TEST(CharacterRepositoryRestoration, SavingACharacterWhoseFileVanishedExpiresOtherIndexes)
+{
+    const CharacterRecord legolas = make_character("Legolas", 2, 20);
+    const std::vector<Change> saves {
+        { "save",
+            [&legolas](CharacterRepository& repository) -> StoreStatus {
+                return repository.save(LEGOLAS, legolas, nullptr);
+            } },
+        { "commit_bank_transaction",
+            [&legolas](CharacterRepository& repository) -> StoreStatus {
+                return repository.commit_bank_transaction(
+                    LEGOLAS, VaultStore::Side::LIGHT, { }, legolas, nullptr);
+            } },
+    };
+    for (const Change& save : saves) {
+        SCOPED_TRACE(save.name);
+        World world;
+        auto& stores = world.stores;
+        CharacterRepository second(
+            { stores, stores, stores, stores, stores }, world.prototypes, world.messages);
+        stores.records.characters.erase(FIRST_EMAIL + "/legolas");
+        ASSERT_TRUE(second.rebuild_index());
+        ASSERT_EQ(second.find_player("legolas")->persistent_id, PersistentId { 0u });
+
+        // The first repository's own index still holds the ID and level it saves.
+        ASSERT_TRUE(save.run(world.repository));
+        EXPECT_TRUE(world.repository.index_current());
+        const InitialCharacterBundle same_id = make_bundle("Boromir", 2);
+        EXPECT_EQ(
+            error_of(second.create_character(SECOND_EMAIL, same_id, NOW)), StoreError::INDEX_STALE);
+        ASSERT_TRUE(second.rebuild_index());
+        EXPECT_EQ(
+            error_of(second.create_character(SECOND_EMAIL, same_id, NOW)), StoreError::CONFLICT);
     }
+}
+
+TEST_F(CharacterRepositoryTest, AFailedReadOfTheStoredCharacterStopsASaveThatKeepsItsIdAndLevel)
+{
+    const CharacterRecord unchanged = make_character("Aragorn", 1, 10);
+    const std::vector<Change> saves {
+        { "save",
+            [&unchanged](CharacterRepository& repository) -> StoreStatus {
+                return repository.save(ARAGORN, unchanged, nullptr);
+            } },
+        { "commit_bank_transaction",
+            [&unchanged](CharacterRepository& repository) -> StoreStatus {
+                return repository.commit_bank_transaction(
+                    ARAGORN, VaultStore::Side::LIGHT, { }, unchanged, nullptr);
+            } },
+    };
+    auto& stores = world.stores;
+    const auto revision = stores.character_revision();
+    stores.character_loads_fail = true;
+    for (const Change& save : saves) {
+        SCOPED_TRACE(save.name);
+        const int batches = stores.batches;
+        EXPECT_EQ(error_of(save.run(repository)), StoreError::IO_FAILURE);
+        EXPECT_EQ(stores.batches, batches) << "no batch may open";
+        EXPECT_EQ(stores.character_revision(), revision);
+        EXPECT_EQ(to_text(records()), records_before);
+        EXPECT_EQ(world.index_text(), index_before);
+    }
+    stores.character_loads_fail = false;
+    for (const Change& save : saves) {
+        EXPECT_TRUE(save.run(repository)) << save.name;
+    }
+}
+
+TEST_F(CharacterRepositoryTest, AFailedRebuildKeepsTheSnapshotButBlocksChanges)
+{
+    auto& stores = world.stores;
+    CharacterRepository second(
+        { stores, stores, stores, stores, stores }, world.prototypes, world.messages);
+    ASSERT_TRUE(second.rebuild_index());
+    for (const int failing_call : { 1, 2 }) {
+        ASSERT_TRUE(repository.index_current());
+        ASSERT_TRUE(second.index_current());
+        stores.calls = 0;
+        stores.failing_call = failing_call;
+        EXPECT_EQ(error_of(repository.rebuild_index()), StoreError::IO_FAILURE);
+        EXPECT_EQ(error_of(repository.record_last_played(LEGOLAS)), StoreError::INDEX_STALE);
+        EXPECT_EQ(error_of(second.record_last_played(LEGOLAS)), StoreError::INDEX_STALE);
+        stores.failing_call = 0;
+        ASSERT_TRUE(repository.rebuild_index());
+        ASSERT_TRUE(second.rebuild_index());
+    }
+    ASSERT_TRUE(repository.index_current());
+    ASSERT_TRUE(second.index_current());
     add_to_roster(records().accounts[SECOND_EMAIL], "aragorn");
     EXPECT_EQ(error_of(repository.rebuild_index()), StoreError::CONFLICT);
     EXPECT_EQ(world.messages.text,
@@ -300,7 +435,13 @@ TEST_F(CharacterRepositoryTest, AFailedRebuildReportsWhyAndKeepsTheOldIndexInUse
         "character index not rebuilt, rosters and characters disagree\n");
 
     EXPECT_EQ(world.index_text(), index_before);
-    EXPECT_TRUE(repository.append_exploits(ARAGORN, make_history({ "newest" }).entries));
+    stores.calls = 0;
+    const auto changes = all_changes();
+    for (const auto& change : changes) {
+        EXPECT_EQ(error_of(change.run(repository)), StoreError::INDEX_STALE);
+        EXPECT_EQ(error_of(change.run(second)), StoreError::INDEX_STALE);
+    }
+    EXPECT_EQ(stores.calls, 0);
 }
 
 TEST_F(CharacterRepositoryTest, ACharacterFiledUnderAnotherAccountThanItsOwnersStopsTheIndex)
@@ -729,6 +870,26 @@ TEST_F(CharacterRepositoryTest, ErasingKeepsNoCopyAndLeavesTheLastPlayedCharacte
     EXPECT_NE(repository.find_player("aragorn"), nullptr);
 }
 
+TEST_F(CharacterRepositoryTest, AFirstSaveAndARosterOnlyRemovalConflictInEitherOrder)
+{
+    auto& stores = world.stores;
+    const auto character = make_character("Sam", 4, 1);
+    for (const bool save_first : { false, true }) {
+        const auto opened = stores.begin_write();
+        ASSERT_TRUE(opened);
+        auto& batch = **opened.value();
+        if (save_first) {
+            ASSERT_TRUE(stores.save_character(batch, FIRST_EMAIL, character));
+            EXPECT_FALSE(stores.reserve_unsaved(batch, SAM));
+        } else {
+            ASSERT_TRUE(stores.reserve_unsaved(batch, SAM));
+            EXPECT_FALSE(stores.save_character(batch, FIRST_EMAIL, character));
+        }
+        EXPECT_EQ(error_of(batch.commit()), StoreError::ABORTED);
+        EXPECT_EQ(to_text(records()), records_before);
+    }
+}
+
 TEST_F(CharacterRepositoryTest, ACharacterWithNothingSavedCanStillBeTakenOffTheRoster)
 {
     ASSERT_TRUE(repository.delete_character(SAM, CharacterStore::Removal::ARCHIVE, NOW));
@@ -737,16 +898,31 @@ TEST_F(CharacterRepositoryTest, ACharacterWithNothingSavedCanStillBeTakenOffTheR
     EXPECT_EQ(repository.find_player("sam"), nullptr);
 }
 
+TEST_F(CharacterRepositoryTest, ACharacterWhoseRecordsDisappearedCanStillBeTakenOffTheRoster)
+{
+    records().characters.erase(FIRST_EMAIL + "/legolas");
+    ASSERT_TRUE(repository.delete_character(LEGOLAS, CharacterStore::Removal::ARCHIVE, NOW));
+    EXPECT_EQ(
+        records().accounts[FIRST_EMAIL].characters, (std::vector<std::string> { "aragorn", "sam" }));
+    EXPECT_EQ(repository.find_player("legolas"), nullptr);
+
+    // Aragorn's belongings and history are still there, so he stays listed.
+    records().characters.erase(FIRST_EMAIL + "/aragorn");
+    records_before = to_text(records());
+    index_before = world.index_text();
+    expect_refused(repository.delete_character(ARAGORN, CharacterStore::Removal::ERASE, NOW),
+        StoreError::CONFLICT);
+}
+
 TEST_F(CharacterRepositoryTest, BelongingsWithoutACharacterAreNotSilentlyLeftBehind)
 {
     records().inventories[FIRST_EMAIL + "/sam"] = make_inventory(1);
     records_before = to_text(records());
     expect_refused(repository.delete_character(SAM, CharacterStore::Removal::ERASE, NOW),
-        StoreError::NOT_FOUND);
+        StoreError::CONFLICT);
 }
 
-// Fails each store call in turn. delete_character only probes what is saved, so it may carry on
-// after a failed read, and must then finish.
+// Fails each store call in turn, including the check for an unsaved character.
 TEST(CharacterRepositoryFailures, AChangeThatFailsAtAnyStepChangesNothing)
 {
     const std::vector<Change> changes = all_changes();
@@ -755,7 +931,6 @@ TEST(CharacterRepositoryFailures, AChangeThatFailsAtAnyStepChangesNothing)
         World finished;
         ASSERT_TRUE(change.run(finished.repository));
         const int steps = finished.stores.calls;
-        int failures = 0;
         for (int step = 1; step <= steps; ++step) {
             SCOPED_TRACE(step);
             World world;
@@ -763,14 +938,7 @@ TEST(CharacterRepositoryFailures, AChangeThatFailsAtAnyStepChangesNothing)
             const std::string index_before = world.index_text();
             world.stores.failing_call = step;
             const StoreStatus result = change.run(world.repository);
-            if (result) {
-                EXPECT_EQ(change.name, "delete_character");
-                EXPECT_EQ(to_text(world.stores.records), to_text(finished.stores.records));
-                EXPECT_EQ(world.index_text(), finished.index_text());
-                continue;
-            }
-
-            ++failures;
+            ASSERT_FALSE(result);
             EXPECT_EQ(*result.error(), StoreError::IO_FAILURE);
             EXPECT_EQ(to_text(world.stores.records), records_before);
             EXPECT_EQ(world.index_text(), index_before);
@@ -779,8 +947,7 @@ TEST(CharacterRepositoryFailures, AChangeThatFailsAtAnyStepChangesNothing)
             EXPECT_TRUE(change.run(world.repository));
             EXPECT_EQ(to_text(world.stores.records), to_text(finished.stores.records));
         }
-        EXPECT_GE(failures, 3);
-        EXPECT_GE(failures, steps - 1);
+        EXPECT_GE(steps, 3);
     }
 }
 
@@ -792,8 +959,15 @@ TEST(CharacterRepositoryFailures, AChangeStoredWithoutCleanupIsIndexedAndReporte
         World finished;
         ASSERT_TRUE(change.run(finished.repository));
         World world;
-        world.stores.commit_failure = StoreError::COMMITTED_CLEANUP_FAILED;
+        const std::string index_before = world.index_text();
+        auto& stores = world.stores;
+        CharacterRepository second(
+            { stores, stores, stores, stores, stores }, world.prototypes, world.messages);
+        ASSERT_TRUE(second.rebuild_index());
+        stores.commit_failure = StoreError::COMMITTED_CLEANUP_FAILED;
         EXPECT_EQ(error_of(change.run(world.repository)), StoreError::COMMITTED_CLEANUP_FAILED);
+        EXPECT_EQ(second.index_current(), world.index_text() == index_before);
+        EXPECT_TRUE(world.repository.index_current());
         EXPECT_EQ(to_text(world.stores.records), to_text(finished.stores.records));
         EXPECT_EQ(world.index_text(), finished.index_text());
 
@@ -810,6 +984,10 @@ TEST(CharacterRepositoryFailures, ACommitThatStopsHalfwayBlocksEveryChangeUntilT
         SCOPED_TRACE(stopped.name);
         World world;
         const std::string index_before = world.index_text();
+        auto& stores = world.stores;
+        CharacterRepository second(
+            { stores, stores, stores, stores, stores }, world.prototypes, world.messages);
+        ASSERT_TRUE(second.rebuild_index());
         world.stores.commit_failure = StoreError::RECOVERY_REQUIRED;
         EXPECT_EQ(error_of(stopped.run(world.repository)), StoreError::RECOVERY_REQUIRED);
         EXPECT_EQ(world.index_text(), index_before);
@@ -820,6 +998,7 @@ TEST(CharacterRepositoryFailures, ACommitThatStopsHalfwayBlocksEveryChangeUntilT
         world.stores.calls = 0;
         for (const Change& change : changes) {
             EXPECT_EQ(error_of(change.run(world.repository)), StoreError::RECOVERY_REQUIRED);
+            EXPECT_EQ(error_of(change.run(second)), StoreError::RECOVERY_REQUIRED);
         }
         EXPECT_EQ(world.stores.calls, 0);
         EXPECT_TRUE(world.repository.load_for_login(ARAGORN)) << "reading still works";

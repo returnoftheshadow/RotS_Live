@@ -93,6 +93,8 @@ Each sends through `GameSession.command` and asserts only what its keyword argum
 | A connection at the email prompt | `with accounts.account_connection(server.handle, server.run_dir, label) as connection:` |
 | A logged-in connection the fixture does not quit | `with accounts.playing_connection(server.handle, server.run_dir, character) as connection:` |
 | Whether the server closes a connection | `accounts.closes_within(connection, seconds)` |
+| Register and stop at the code prompt | `accounts.start_registration(connection, email, password)` |
+| Consume the latest captured verification or reset message | `accounts.take_mailed_code(server.run_dir, email)`, with `reset=True` for a reset |
 | Register a new account, left unverified at the email prompt | `accounts.register_account(connection, email, password)` |
 | Mark an account's email verified | `accounts.verify_account(implementor, email)` |
 | Sign in to any account, up to its menu | `accounts.open_account_menu(connection, email, password)` |

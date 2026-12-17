@@ -42,6 +42,9 @@ public:
     // Stages inventory as the named character's whole saved inventory.
     [[nodiscard]] virtual StoreStatus save_inventory(TransactionGuard& batch, CharacterKey key,
         const persistence_dto::InventoryBundleRecord& inventory) = 0;
+    // Reserve a roster-only name for removal in this batch. Fail if any saved asset exists,
+    // including backend-specific backups, or its absence cannot be established.
+    [[nodiscard]] virtual StoreStatus reserve_unsaved(TransactionGuard& batch, CharacterKey key) = 0;
     // Stages removal of the character, its inventory and its exploit history. removal says whether
     // a copy is kept.
     [[nodiscard]] virtual StoreStatus delete_character(

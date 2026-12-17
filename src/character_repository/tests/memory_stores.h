@@ -9,6 +9,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -114,6 +115,10 @@ public:
     storage_ports::StoreResult<persistence_dto::CharacterRecord> load_character(
         CharacterKey key) const override
     {
+        if (character_loads_fail) {
+            return storage_ports::StoreResult<persistence_dto::CharacterRecord>::failure(
+                StoreError::IO_FAILURE);
+        }
         return load(records.characters, path(key));
     }
 
@@ -123,12 +128,15 @@ public:
         return load(records.inventories, path(key));
     }
 
-    StoreStatus save_character(TransactionGuard&, std::string_view owner_email,
+    StoreStatus save_character(TransactionGuard& batch, std::string_view owner_email,
         const persistence_dto::CharacterRecord& character) override
     {
-        return stage([&]() -> void {
-            staged.characters[path({ owner_email, character.name })] = character;
-        });
+        const auto name = path({ owner_email, character.name });
+        if (reserved_names.count(name)) {
+            batch.abort();
+            return StoreStatus::failure(StoreError::CONFLICT);
+        }
+        return stage([&]() -> void { staged.characters[name] = character; });
     }
 
     StoreStatus save_inventory(TransactionGuard&, CharacterKey key,
@@ -138,6 +146,17 @@ public:
             return StoreStatus::failure(StoreError::NOT_FOUND);
         }
         return stage([&]() -> void { staged.inventories[path(key)] = inventory; });
+    }
+
+    StoreStatus reserve_unsaved(TransactionGuard& batch, CharacterKey key) override
+    {
+        const auto name = path(key);
+        if (reserved_names.count(name) || staged.characters.count(name)
+            || staged.inventories.count(name) || staged.histories.count(name)) {
+            batch.abort();
+            return StoreStatus::failure(StoreError::CONFLICT);
+        }
+        return stage([&]() -> void { reserved_names.insert(name); });
     }
 
     StoreStatus delete_character(TransactionGuard&, CharacterKey key, Removal removal) override
@@ -213,12 +232,14 @@ public:
             return Opened::failure(StoreError::IO_FAILURE);
         }
         ++batches;
+        reserved_names.clear();
         staged = records;
         return Opened::success(std::make_unique<Batch>(*this));
     }
 
     Records records; // What is stored.
     int failing_call = 0; // Counts from 1 the call that fails with IO_FAILURE; 0 for none.
+    bool character_loads_fail = false; // Every load_character fails with IO_FAILURE while set.
     std::optional<StoreError> commit_failure; // What every commit reports instead of success.
     mutable int calls = 0; // Calls made so far.
     int batches = 0; // Batches opened so far.
@@ -232,10 +253,14 @@ private:
         {
         }
 
-        void abort() noexcept override { }
+        void abort() noexcept override { aborted = true; }
 
         StoreStatus commit() override
         {
+            if (aborted) {
+                return StoreStatus::failure(StoreError::ABORTED);
+            }
+
             if (stores.next_call_fails()) {
                 return StoreStatus::failure(StoreError::IO_FAILURE);
             }
@@ -252,6 +277,7 @@ private:
         }
 
     private:
+        bool aborted = false; // No staged changes may be published after a conflict.
         MemoryStores& stores; // Holds the staged and stored records.
     };
 
@@ -301,6 +327,7 @@ private:
         return StoreStatus::success({ });
     }
 
+    std::set<std::string> reserved_names; // Roster-only names claimed by this batch.
     Records staged; // The records as the open batch would leave them.
 };
 

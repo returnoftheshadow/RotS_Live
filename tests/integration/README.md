@@ -10,6 +10,12 @@ characters the scenario declares. Of a developer's `lib/`, only two parts are co
 `lib/text` exactly as it stands in the working tree, and those `lib/misc` files that git
 tracks. Only `lib/misc` is limited to tracked files.
 
+Both launchers direct account mail to `account-mail.txt` in that server's run
+directory. Each delivery replaces the previous message. After the prompt,
+`accounts.take_mailed_code(run_dir, email)` consumes the verification code.
+Pass `reset=True` for password resets. The server never uses the host's mail
+configuration.
+
 A scenario fails when the server shows trouble, even if its own checks pass:
 
 - a crash marker in the server log (a sanitizer report or the `Error: signal` line the

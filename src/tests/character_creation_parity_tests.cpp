@@ -236,16 +236,6 @@ InitialCharacterBundle create_in_library(
     return *created.value();
 }
 
-// The server's record for choice from seed, created within one second so that its times agree.
-char_file_u create_on_server_within_a_second(const CreationChoice& choice, unsigned int seed)
-{
-    char_file_u stored { };
-    do {
-        stored = create_on_server_from_seed(choice.race, choice.sex, choice.points, seed);
-    } while (stored.last_logon != stored.birth || stored.played != 0);
-    return stored;
-}
-
 // What creations_agree compares. Comparing the documents is slow.
 enum class Comparison {
     RECORDS, // The records both sides make.
@@ -255,8 +245,20 @@ enum class Comparison {
 // Compares both creations of one choice and seed, and returns whether they agree.
 bool creations_agree(const CreationChoice& choice, unsigned int seed, Comparison comparison)
 {
-    char_file_u stored = create_on_server_within_a_second(choice, seed);
+    const auto started_at = std::time(nullptr);
+    char_file_u stored = create_on_server_from_seed(choice.race, choice.sex, choice.points, seed);
     const int next_server_draw = std::rand();
+    const auto finished_at = std::time(nullptr);
+
+    // The server samples its clock separately for each field. Compare the same creation even
+    // when a second elapsed between samples, keeping the random stream from that one run.
+    EXPECT_GE(stored.birth, started_at);
+    EXPECT_GE(stored.last_logon, stored.birth);
+    EXPECT_LE(stored.last_logon, finished_at);
+    EXPECT_GE(stored.played, 0);
+    EXPECT_LE(stored.played, finished_at - stored.birth);
+    stored.last_logon = stored.birth;
+    stored.played = 0;
     stored.specials2.wimp_level = DIALOGUE_WIMP_LEVEL;
     const CharacterRecord library_character = create_in_library(choice, seed, stored.birth, "").character;
     const int next_library_draw = std::rand();
@@ -354,6 +356,7 @@ TEST_P(IntroducedCharacterParity, TheThreeFilesOfANewCharacterHoldTheLibrarysRec
     const unsigned int seed = 77u + GetParam();
     clear_test_random_values();
     std::srand(seed);
+    const auto started_at = std::time(nullptr);
     introduce(choice);
     const std::time_t finished_at = std::time(nullptr);
 
@@ -367,6 +370,9 @@ TEST_P(IntroducedCharacterParity, TheThreeFilesOfANewCharacterHoldTheLibrarysRec
 
     // The clock may tick while the server writes, so its later times are bounded rather than fixed.
     const std::int64_t birth = server_character.birth;
+    ASSERT_GE(birth, started_at);
+    ASSERT_LE(birth, finished_at);
+    EXPECT_GE(server_character.played_seconds, 0);
     EXPECT_GE(server_character.last_logon, birth);
     EXPECT_LE(server_character.last_logon, finished_at);
     EXPECT_LE(server_character.played_seconds, finished_at - birth);

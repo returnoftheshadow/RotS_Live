@@ -142,6 +142,21 @@ TEST(PlayerDirectory, ASavedCharacterReplacesItsIdAndLevel)
     EXPECT_TRUE(directory.used_by_another(PersistentId { 10u }, "gimli"));
 }
 
+TEST(PlayerDirectory, AConflictingUpdateLeavesBothCharactersAndIdsIntact)
+{
+    PlayerDirectory directory = make_directory();
+    directory.update("Aragorn", PersistentId { 7u }, 42);
+    EXPECT_EQ(describe(directory, "aragorn"), "one@example.com 5 20");
+    EXPECT_EQ(describe(directory, "gimli"), "two@example.com 7 30");
+    EXPECT_TRUE(directory.used_by_another(PersistentId { 5u }, "gimli"));
+    EXPECT_TRUE(directory.used_by_another(PersistentId { 7u }, "aragorn"));
+
+    directory.update("Aragorn", PersistentId { 0u }, 42);
+    EXPECT_EQ(describe(directory, "aragorn"), "one@example.com 5 20");
+    EXPECT_TRUE(directory.used_by_another(PersistentId { 5u }, "gimli"));
+    EXPECT_FALSE(directory.used_by_another(PersistentId { 0u }, "gimli"));
+}
+
 TEST(PlayerDirectory, AnAddedCharacterIsFoundAndHoldsItsId)
 {
     PlayerDirectory directory = make_directory();

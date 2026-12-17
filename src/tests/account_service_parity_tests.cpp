@@ -38,7 +38,8 @@ const std::string MAIL_FILE = "mail.txt";
 // Mail commands for ServerMailCommand: one keeps the mail in MAIL_FILE, one fails. Both are POSIX
 // programs, because the server runs its mail command as a process.
 const std::string ACCEPTS_MAIL = "dd of=" + MAIL_FILE + " status=none";
-const std::string REFUSES_MAIL = "false";
+// Drain the pipe before refusing delivery so the server always observes the exit status.
+const std::string REFUSES_MAIL = "sh -c 'cat >" + MAIL_FILE + " && exit 1'";
 constexpr long CREATED_AT = 1700001000;
 
 // Hashes "abc" to "hash:abc". The server's salted hashes cannot be reproduced, so hashes are
@@ -371,9 +372,11 @@ TEST_F(AccountServiceParity, ACodeWhoseMailIsRefusedStaysStored)
                        ROOT, server_account.account_name, CREATED_AT, nullptr, &server_error),
         refused, error_of(service.start_verification(EMAIL, CREATED_AT)),
         AccountError::DELIVERY_FAILED);
+    EXPECT_NE(read_file(MAIL_FILE).find("you can ignore this email."), std::string::npos);
     expect_refusal(account::start_password_reset(ROOT, EMAIL, CREATED_AT, nullptr, &server_error),
         refused, error_of(service.start_password_reset(EMAIL, CREATED_AT)),
         AccountError::DELIVERY_FAILED);
+    EXPECT_NE(read_file(MAIL_FILE).find("not been changed."), std::string::npos);
     expect_same_records();
 }
 

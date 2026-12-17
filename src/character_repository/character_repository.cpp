@@ -199,25 +199,34 @@ StoreStatus CharacterRepository::rebuild_index()
 {
     const auto accounts = stores.accounts.list_all();
     if (!accounts) {
+        stores.transactions.invalidate_character_indexes();
         diagnostics.log(Severity::ERROR, "character index not rebuilt, accounts unreadable");
         return StoreStatus::failure(*accounts.error());
     }
 
     const auto saved_characters = stores.characters.scan_summaries();
     if (!saved_characters) {
+        stores.transactions.invalidate_character_indexes();
         diagnostics.log(Severity::ERROR, "character index not rebuilt, characters unreadable");
         return StoreStatus::failure(*saved_characters.error());
     }
 
     const StoreStatus rebuilt = directory.rebuild(*accounts.value(), *saved_characters.value());
     if (!rebuilt) {
+        stores.transactions.invalidate_character_indexes();
         diagnostics.log(
             Severity::ERROR, "character index not rebuilt, rosters and characters disagree");
         return rebuilt;
     }
 
-    index_ready = true;
+    indexed_revision = stores.transactions.character_revision();
     return done();
+}
+
+bool CharacterRepository::index_current() const
+{
+    const StoreStatus current = stores.transactions.check_character_index(indexed_revision);
+    return static_cast<bool>(current);
 }
 
 const PlayerDirectory::Entry* CharacterRepository::find_player(std::string_view name) const
@@ -284,8 +293,9 @@ StoreResult<PlayerAggregate> CharacterRepository::load_for_login(CharacterKey ke
 StoreStatus CharacterRepository::create_character(std::string_view owner_email,
     const persistence_dto::InitialCharacterBundle& bundle, std::int64_t now)
 {
-    if (!index_ready) {
-        return StoreStatus::failure(StoreError::RECOVERY_REQUIRED);
+    const StoreStatus current = stores.transactions.check_character_index(indexed_revision);
+    if (!current) {
+        return current;
     }
 
     const CharacterRecord& character = bundle.character;
@@ -339,8 +349,11 @@ StoreStatus CharacterRepository::save(
     const auto stage = [&](TransactionGuard& batch) -> StoreStatus {
         return stage_character(batch, key.owner_email, character, inventory);
     };
-    return commit(stage,
-        [&]() -> void { directory.update(key.name, character.persistent_id, character.level); });
+    const auto update_directory = index_update(key, character);
+    if (!update_directory) {
+        return StoreStatus::failure(*update_directory.error());
+    }
+    return commit(stage, *update_directory.value());
 }
 
 StoreStatus CharacterRepository::append_exploits(
@@ -354,7 +367,7 @@ StoreStatus CharacterRepository::append_exploits(
     const auto stage = [&](TransactionGuard& batch) -> StoreStatus {
         return stores.exploits.append(batch, key, events);
     };
-    return commit(stage, []() -> void { });
+    return commit(stage, nullptr);
 }
 
 StoreStatus CharacterRepository::commit_bank_transaction(CharacterKey key, VaultStore::Side side,
@@ -379,8 +392,11 @@ StoreStatus CharacterRepository::commit_bank_transaction(CharacterKey key, Vault
         }
         return stage_character(batch, key.owner_email, character, inventory);
     };
-    return commit(stage,
-        [&]() -> void { directory.update(key.name, character.persistent_id, character.level); });
+    const auto update_directory = index_update(key, character);
+    if (!update_directory) {
+        return StoreStatus::failure(*update_directory.error());
+    }
+    return commit(stage, *update_directory.value());
 }
 
 StoreStatus CharacterRepository::record_last_played(CharacterKey key)
@@ -405,7 +421,7 @@ StoreStatus CharacterRepository::record_last_played(CharacterKey key)
     const auto stage = [&](TransactionGuard& batch) -> StoreStatus {
         return stores.accounts.save(batch, account);
     };
-    return commit(stage, []() -> void { });
+    return commit(stage, nullptr);
 }
 
 StoreStatus CharacterRepository::rename_character(
@@ -481,17 +497,24 @@ StoreStatus CharacterRepository::delete_character(
         return StoreStatus::failure(*owner.error());
     }
 
+    // Asked of the store, because files can disappear after they were indexed. A damaged character
+    // is still there to delete.
+    const auto saved = stores.characters.load_character(key);
+    const bool unsaved = absent(saved);
+    if (!saved && !unsaved && *saved.error() != StoreError::CORRUPT_DATA) {
+        return StoreStatus::failure(*saved.error());
+    }
+
     AccountRecord account = *owner.value();
     remove_from_roster(account, normalize(key.name));
     account.updated_at = now;
 
-    const bool only_listed = nothing_saved(key);
     const auto stage = [&](TransactionGuard& batch) -> StoreStatus {
-        if (!only_listed) {
-            const StoreStatus staged = stores.characters.delete_character(batch, key, removal);
-            if (!staged) {
-                return staged;
-            }
+        const StoreStatus staged = unsaved
+            ? stores.characters.reserve_unsaved(batch, key)
+            : stores.characters.delete_character(batch, key, removal);
+        if (!staged) {
+            return staged;
         }
         return stores.accounts.save(batch, account);
     };
@@ -512,15 +535,44 @@ StoreStatus CharacterRepository::commit(
         return staged;
     }
 
-    const StoreStatus committed = batch.commit();
+    const bool reindexes = static_cast<bool>(update_directory);
+    const StoreStatus committed = reindexes
+        ? stores.transactions.commit_character_change(batch)
+        : stores.transactions.commit_unindexed_change(batch);
     if (storage_ports::published(committed)) {
-        update_directory();
+        if (reindexes) {
+            update_directory();
+            indexed_revision = stores.transactions.character_revision();
+        }
     } else if (*committed.error() == StoreError::RECOVERY_REQUIRED) {
-        index_ready = false;
         diagnostics.log(Severity::ERROR,
             "character change stored halfway, refusing changes until the index is rebuilt");
     }
     return committed;
+}
+
+StoreResult<std::function<void()>> CharacterRepository::index_update(
+    CharacterKey key, const CharacterRecord& character)
+{
+    using Update = StoreResult<std::function<void()>>;
+    const PlayerDirectory::Entry* const listed = directory.find(key.name);
+    if (listed != nullptr && listed->persistent_id == character.persistent_id
+        && listed->level == character.level) {
+        // Another repository may have indexed the store while this character's file was missing or
+        // different, so this index alone cannot show that nothing changes.
+        const auto stored = stores.characters.load_character(key);
+        if (!stored && !absent(stored)) {
+            return Update::failure(*stored.error());
+        }
+
+        if (stored && stored.value()->persistent_id == character.persistent_id
+            && stored.value()->level == character.level) {
+            return Update::success(nullptr);
+        }
+    }
+    return Update::success([this, key, &character]() -> void {
+        directory.update(key.name, character.persistent_id, character.level);
+    });
 }
 
 StoreResult<AccountRecord> CharacterRepository::load_owner(CharacterKey key) const
@@ -534,8 +586,9 @@ StoreResult<AccountRecord> CharacterRepository::load_owner(CharacterKey key) con
 
 StoreStatus CharacterRepository::check_listed(CharacterKey key) const
 {
-    if (!index_ready) {
-        return StoreStatus::failure(StoreError::RECOVERY_REQUIRED);
+    const StoreStatus current = stores.transactions.check_character_index(indexed_revision);
+    if (!current) {
+        return current;
     }
 
     const PlayerDirectory::Entry* const listed = directory.find(key.name);
@@ -565,13 +618,6 @@ StoreStatus CharacterRepository::check_save(
         return StoreStatus::failure(StoreError::CONFLICT);
     }
     return done();
-}
-
-bool CharacterRepository::nothing_saved(CharacterKey key) const
-{
-    return absent(stores.characters.load_character(key))
-        && absent(stores.characters.load_inventory(key))
-        && absent(stores.exploits.load_history(key));
 }
 
 StoreStatus CharacterRepository::stage_character(TransactionGuard& batch,

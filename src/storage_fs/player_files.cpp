@@ -54,6 +54,13 @@ namespace {
         return StoreResult<Record>::success(*record.value());
     }
 
+    // The character record itself, without which its other files are orphans.
+    constexpr std::string_view CHARACTER_SUFFIX = ".character.json";
+    // Every file owned by a character, including the opaque migration backup.
+    constexpr std::string_view CHARACTER_ASSETS[] = {
+        CHARACTER_SUFFIX, ".objects.json", ".exploits.json", ".migration.json"
+    };
+
     // Load a character, requiring its stored name to match key and its ID to be nonzero.
     StoreResult<CharacterRecord> character_at(
         const AtomicFileStore& files, CharacterKey key, const TransactionGuard* batch = nullptr)
@@ -220,8 +227,10 @@ StoreStatus PlayerFiles::save_character(
     }
 
     if (!previous) {
-        for (const std::string_view suffix :
-            { ".objects.json", ".exploits.json", ".migration.json" }) {
+        for (const auto suffix : CHARACTER_ASSETS) {
+            if (suffix == CHARACTER_SUFFIX) {
+                continue;
+            }
             const auto orphan_path = asset(key, suffix);
             const auto orphan = files.read_for_update(batch, orphan_path);
             if (orphan) {
@@ -261,6 +270,28 @@ StoreStatus PlayerFiles::save_inventory(
     return stage(files, batch, path, encoded);
 }
 
+StoreStatus PlayerFiles::reserve_unsaved(TransactionGuard& batch, CharacterKey key)
+{
+    if (!valid(key)) {
+        return reject(batch);
+    }
+    for (const auto suffix : CHARACTER_ASSETS) {
+        const auto path = asset(key, suffix);
+        const auto existing = files.read(path);
+        if (existing) {
+            return reject(batch, StoreError::CONFLICT);
+        }
+        if (*existing.error() != StoreError::NOT_FOUND) {
+            return reject(batch, *existing.error());
+        }
+        const auto reserved = files.reserve_absent(batch, path);
+        if (!reserved) {
+            return reserved;
+        }
+    }
+    return StoreStatus::success({ });
+}
+
 StoreStatus PlayerFiles::delete_character(
     TransactionGuard& batch, CharacterKey key, Removal removal)
 {
@@ -276,12 +307,11 @@ StoreStatus PlayerFiles::delete_character(
         archive = disk::path("archive") / std::to_string(character.value()->persistent_id.value());
     }
 
-    for (const std::string_view suffix :
-        { ".character.json", ".objects.json", ".exploits.json", ".migration.json" }) {
+    for (const auto suffix : CHARACTER_ASSETS) {
         const auto path = asset(key, suffix);
         const auto existing = files.read(path);
         if (!existing) {
-            if (*existing.error() == StoreError::NOT_FOUND && suffix != ".character.json") {
+            if (*existing.error() == StoreError::NOT_FOUND && suffix != CHARACTER_SUFFIX) {
                 const auto reserved = files.reserve_absent(batch, path);
                 if (!reserved) {
                     return reserved;

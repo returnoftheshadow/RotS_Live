@@ -552,6 +552,80 @@ TEST_F(CharacterRepositoryParity, ARenameOntoAnotherAccountsNameIsRefusedOnlyByT
     EXPECT_EQ(repository_records(), before);
 }
 
+TEST_F(CharacterRepositoryParity, ImportInvalidatesAnIndexBuiltOverTheEmptyStore)
+{
+    storage::PlayerFiles other(store);
+    repo::CharacterRepository earlier({ other, other, other, other, store }, prototypes, log);
+    ASSERT_TRUE(earlier.rebuild_index());
+    ASSERT_TRUE(earlier.index_current());
+    import();
+    EXPECT_FALSE(earlier.index_current());
+    auto duplicate = server_character(FIRST_EMAIL, "aragorn");
+    duplicate.persistent_id = PersistentId { 9u };
+    const auto before = read_tree(SCRATCH_ROOT);
+    EXPECT_EQ(error_of(earlier.create_character(SECOND_EMAIL, { duplicate, { }, { } }, NOW)),
+        StoreError::INDEX_STALE);
+    EXPECT_EQ(read_tree(SCRATCH_ROOT), before);
+}
+
+TEST_F(CharacterRepositoryParity, AnotherAdapterCannotRestoreADeletedCharacterWithAStaleSave)
+{
+    import();
+    storage::PlayerFiles other(store);
+    repo::CharacterRepository second({ other, other, other, other, store }, prototypes, log);
+    ASSERT_TRUE(second.rebuild_index());
+    const auto original = server_character(FIRST_EMAIL, "aragorn");
+    ASSERT_TRUE(repository.delete_character(ARAGORN, CharacterStore::Removal::ERASE, NOW));
+    const auto after_delete = read_tree(SCRATCH_ROOT);
+    EXPECT_EQ(error_of(second.save(ARAGORN, original, nullptr)), StoreError::INDEX_STALE);
+    EXPECT_EQ(read_tree(SCRATCH_ROOT), after_delete);
+    ASSERT_TRUE(second.rebuild_index());
+    EXPECT_EQ(error_of(second.save(ARAGORN, original, nullptr)), StoreError::NOT_FOUND);
+}
+
+TEST_F(CharacterRepositoryParity, ABackupAlonePreventsRemovalFromTheRoster)
+{
+    import();
+    const std::string prefix = SCRATCH_ROOT + "/accounts/u-" + FIRST_EMAIL + "/u-legolas";
+    std::error_code error;
+    ASSERT_TRUE(std::filesystem::remove(prefix + ".character.json", error)) << error.message();
+    std::ofstream(prefix + ".migration.json") << "opaque backup";
+    ASSERT_EQ(read_file(prefix + ".migration.json"), "opaque backup");
+    ASSERT_TRUE(repository.rebuild_index());
+    const auto before = read_tree(SCRATCH_ROOT);
+    for (const auto removal : { CharacterStore::Removal::ARCHIVE, CharacterStore::Removal::ERASE }) {
+        EXPECT_FALSE(repository.delete_character(LEGOLAS, removal, NOW));
+        EXPECT_EQ(read_tree(SCRATCH_ROOT), before);
+        EXPECT_NE(repository.find_player("legolas"), nullptr);
+    }
+}
+
+TEST_F(CharacterRepositoryParity, ACharacterWhoseFileDisappearedOrBrokeCanStillBeRemoved)
+{
+    import();
+    const std::string folder = SCRATCH_ROOT + "/accounts/u-" + FIRST_EMAIL;
+    std::error_code error;
+    ASSERT_TRUE(std::filesystem::remove(folder + "/u-legolas.character.json", error))
+        << error.message();
+    ASSERT_TRUE(repository.delete_character(LEGOLAS, CharacterStore::Removal::ARCHIVE, NOW));
+    EXPECT_EQ(repository.find_player("legolas"), nullptr);
+
+    // A damaged character has no ID to archive it under, but it can be erased.
+    ASSERT_TRUE(std::filesystem::exists(folder + "/u-aragorn.exploits.json", error));
+    write_file(folder + "/u-aragorn.character.json", "{");
+    const auto before = read_tree(SCRATCH_ROOT);
+    EXPECT_EQ(error_of(repository.delete_character(ARAGORN, CharacterStore::Removal::ARCHIVE, NOW)),
+        StoreError::CORRUPT_DATA);
+    EXPECT_EQ(read_tree(SCRATCH_ROOT), before);
+    ASSERT_TRUE(repository.delete_character(ARAGORN, CharacterStore::Removal::ERASE, NOW));
+    EXPECT_FALSE(std::filesystem::exists(folder + "/u-aragorn.character.json", error));
+    EXPECT_FALSE(std::filesystem::exists(folder + "/u-aragorn.objects.json", error));
+    EXPECT_FALSE(std::filesystem::exists(folder + "/u-aragorn.exploits.json", error));
+    ASSERT_TRUE(repository.rebuild_index());
+    EXPECT_EQ(repository.find_player("aragorn"), nullptr);
+    EXPECT_EQ(repository.find_player("legolas"), nullptr);
+}
+
 TEST_F(CharacterRepositoryParity, ADeletionRemovesTheSameRecords)
 {
     import();

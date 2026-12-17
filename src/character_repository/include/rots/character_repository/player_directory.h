@@ -43,7 +43,7 @@ public:
 
     // Adds a character, replacing nothing. Call only when neither its name nor its ID is in use.
     void add(const Entry& entry);
-    // Records what was saved for a listed name.
+    // Records a saved ID and level. Unknown names, zero and another name's ID change nothing.
     void update(std::string_view name, domain_ids::PersistentId persistent_id, std::int32_t level);
     // Moves a listed character to a name that is not in use.
     void rename(std::string_view name, std::string_view new_name);

@@ -36,6 +36,7 @@ from rots_harness.accounts import (
     open_account_menu,
     playing_connection,
     register_account,
+    take_mailed_code,
     verify_account,
 )
 from rots_harness.characters import HARNESS_EMAIL, HARNESS_PASSWORD, Character
@@ -194,10 +195,48 @@ def sent_lines(connection: RecordingSession) -> list[str]:
     return [call[1] for call in connection.calls if call[0] == "send_line"]
 
 
-def test_register_account_returns_the_reply_of_a_server_that_cannot_mail_the_code() -> None:
+def test_mailed_codes_are_specific_to_one_run_recipient_and_purpose(tmp_path: Path) -> None:
+    message = f"To: {NEW_EMAIL}\nSubject: RotS account verification code\n\nVerification code: 012345\n"
+    for address, reset, mismatch in [(NEW_EMAIL, True, "subject"), ("other@example.com", False, "recipient")]:
+        (tmp_path / "account-mail.txt").write_text(message, encoding="utf-8")
+        with pytest.raises(AssertionError, match=mismatch):
+            take_mailed_code(tmp_path, address, reset=reset)
+        assert (tmp_path / "account-mail.txt").read_text(encoding="utf-8") == message
+    without_code = message.replace("012345", "none")
+    (tmp_path / "account-mail.txt").write_text(without_code, encoding="utf-8")
+    with pytest.raises(AssertionError, match="found 0"):
+        take_mailed_code(tmp_path, NEW_EMAIL)
+    assert (tmp_path / "account-mail.txt").exists()
+    (tmp_path / "account-mail.txt").write_text(message, encoding="utf-8")
+    assert take_mailed_code(tmp_path, NEW_EMAIL) == "012345"
+    with pytest.raises(FileNotFoundError):
+        take_mailed_code(tmp_path, NEW_EMAIL)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        f"To: {NEW_EMAIL}\nSubject: RotS account verification code\nVerification code: 012345\n",
+        "To: other@example.com\nVerification code: 012345\n\nVerification code: 012345\n",
+        f"To: {NEW_EMAIL}\nSubject: RotS account verification code: 012345\n\nVerification code: 012345\n",
+        "To: 012345@example.com\nSubject: RotS account verification code\n\nVerification code: 012345\n",
+    ],
+    ids=["no blank line", "code among the headers", "code in the subject", "code in the recipient"],
+)
+def test_a_malformed_mail_is_kept_and_its_code_is_not_printed(tmp_path: Path, message: str) -> None:
+    capture = tmp_path / "account-mail.txt"
+    capture.write_text(message, encoding="utf-8")
+    with pytest.raises(AssertionError) as failure:
+        take_mailed_code(tmp_path, NEW_EMAIL)
+    assert "012345" not in str(failure.value)
+    assert capture.read_text(encoding="utf-8") == message
+
+
+def test_register_account_fails_when_the_server_cannot_mail_the_code() -> None:
     refused = "sendmail reported a delivery failure with exit code 127.\n\rAccount email: "
     connection = RecordingSession([*REGISTRATION_PROMPTS, refused])
-    assert register_account(connection, NEW_EMAIL, NEW_ACCOUNT_PASSWORD) == refused
+    with pytest.raises(AssertionError):
+        register_account(connection, NEW_EMAIL, NEW_ACCOUNT_PASSWORD)
     assert sent_lines(connection) == REGISTRATION_LINES
 
 

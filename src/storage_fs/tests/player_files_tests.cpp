@@ -147,6 +147,27 @@ TEST_F(PlayerStorage, RejectsAssetsWithoutAMatchingReadableCharacter)
     EXPECT_FALSE((*damaged.value())->commit());
 }
 
+TEST_F(PlayerStorage, AnUnsavedNameAndAStagedBackupCannotShareABatch)
+{
+    AtomicFileStore scratch(root, *this);
+    PlayerFiles players(scratch);
+    const auto backup = "accounts/u-con.smith@example.com/u-aux.migration.json";
+    for (const bool backup_first : { false, true }) {
+        const auto guard = scratch.begin_write();
+        ASSERT_TRUE(guard);
+        auto& batch = **guard.value();
+        if (backup_first) {
+            ASSERT_TRUE(scratch.stage(batch, backup, "backup", NEW_WITH_PARENTS));
+            EXPECT_FALSE(players.reserve_unsaved(batch, HERO));
+        } else {
+            ASSERT_TRUE(players.reserve_unsaved(batch, HERO));
+            EXPECT_FALSE(scratch.stage(batch, backup, "backup", NEW_WITH_PARENTS));
+        }
+        EXPECT_FALSE(batch.commit());
+        EXPECT_FALSE(present(backup));
+    }
+}
+
 TEST_F(PlayerStorage, BlocksNameReuseOverEachOrphanedAsset)
 {
     AtomicFileStore scratch(root, *this);
@@ -158,6 +179,10 @@ TEST_F(PlayerStorage, BlocksNameReuseOverEachOrphanedAsset)
         SCOPED_TRACE(suffix);
         const auto orphan = "accounts/u-con.smith@example.com/u-aux" + suffix;
         ASSERT_TRUE(scratch.replace(orphan, "orphan", NEW_WITH_PARENTS));
+        const auto removal = scratch.begin_write();
+        ASSERT_TRUE(removal);
+        EXPECT_FALSE(players.reserve_unsaved(**removal.value(), HERO));
+        EXPECT_FALSE((*removal.value())->commit());
         const auto guard = scratch.begin_write();
         ASSERT_TRUE(guard);
         const auto saved = players.save_character(**guard.value(), HERO.owner_email, character);
