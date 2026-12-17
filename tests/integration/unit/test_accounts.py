@@ -197,9 +197,9 @@ def sent_lines(connection: RecordingSession) -> list[str]:
 
 def test_mailed_codes_are_specific_to_one_run_recipient_and_purpose(tmp_path: Path) -> None:
     message = f"To: {NEW_EMAIL}\nSubject: RotS account verification code\n\nVerification code: 012345\n"
-    for address, reset in [(NEW_EMAIL, True), ("other@example.com", False)]:
+    for address, reset, mismatch in [(NEW_EMAIL, True, "subject"), ("other@example.com", False, "recipient")]:
         (tmp_path / "account-mail.txt").write_text(message, encoding="utf-8")
-        with pytest.raises(AssertionError, match=f"To: {NEW_EMAIL}"):
+        with pytest.raises(AssertionError, match=mismatch):
             take_mailed_code(tmp_path, address, reset=reset)
         assert (tmp_path / "account-mail.txt").read_text(encoding="utf-8") == message
     without_code = message.replace("012345", "none")
@@ -218,8 +218,10 @@ def test_mailed_codes_are_specific_to_one_run_recipient_and_purpose(tmp_path: Pa
     [
         f"To: {NEW_EMAIL}\nSubject: RotS account verification code\nVerification code: 012345\n",
         "To: other@example.com\nVerification code: 012345\n\nVerification code: 012345\n",
+        f"To: {NEW_EMAIL}\nSubject: RotS account verification code: 012345\n\nVerification code: 012345\n",
+        "To: 012345@example.com\nSubject: RotS account verification code\n\nVerification code: 012345\n",
     ],
-    ids=["no blank line", "code among the headers"],
+    ids=["no blank line", "code among the headers", "code in the subject", "code in the recipient"],
 )
 def test_a_malformed_mail_is_kept_and_its_code_is_not_printed(tmp_path: Path, message: str) -> None:
     capture = tmp_path / "account-mail.txt"

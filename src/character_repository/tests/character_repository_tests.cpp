@@ -375,6 +375,38 @@ TEST(CharacterRepositoryRestoration, SavingACharacterWhoseFileVanishedExpiresOth
     }
 }
 
+TEST_F(CharacterRepositoryTest, AFailedReadOfTheStoredCharacterStopsASaveThatKeepsItsIdAndLevel)
+{
+    const CharacterRecord unchanged = make_character("Aragorn", 1, 10);
+    const std::vector<Change> saves {
+        { "save",
+            [&unchanged](CharacterRepository& repository) -> StoreStatus {
+                return repository.save(ARAGORN, unchanged, nullptr);
+            } },
+        { "commit_bank_transaction",
+            [&unchanged](CharacterRepository& repository) -> StoreStatus {
+                return repository.commit_bank_transaction(
+                    ARAGORN, VaultStore::Side::LIGHT, { }, unchanged, nullptr);
+            } },
+    };
+    auto& stores = world.stores;
+    const auto revision = stores.character_revision();
+    stores.character_loads_fail = true;
+    for (const Change& save : saves) {
+        SCOPED_TRACE(save.name);
+        const int batches = stores.batches;
+        EXPECT_EQ(error_of(save.run(repository)), StoreError::IO_FAILURE);
+        EXPECT_EQ(stores.batches, batches) << "no batch may open";
+        EXPECT_EQ(stores.character_revision(), revision);
+        EXPECT_EQ(to_text(records()), records_before);
+        EXPECT_EQ(world.index_text(), index_before);
+    }
+    stores.character_loads_fail = false;
+    for (const Change& save : saves) {
+        EXPECT_TRUE(save.run(repository)) << save.name;
+    }
+}
+
 TEST_F(CharacterRepositoryTest, AFailedRebuildKeepsTheSnapshotButBlocksChanges)
 {
     auto& stores = world.stores;

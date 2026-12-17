@@ -115,6 +115,10 @@ public:
     storage_ports::StoreResult<persistence_dto::CharacterRecord> load_character(
         CharacterKey key) const override
     {
+        if (character_loads_fail) {
+            return storage_ports::StoreResult<persistence_dto::CharacterRecord>::failure(
+                StoreError::IO_FAILURE);
+        }
         return load(records.characters, path(key));
     }
 
@@ -235,6 +239,7 @@ public:
 
     Records records; // What is stored.
     int failing_call = 0; // Counts from 1 the call that fails with IO_FAILURE; 0 for none.
+    bool character_loads_fail = false; // Every load_character fails with IO_FAILURE while set.
     std::optional<StoreError> commit_failure; // What every commit reports instead of success.
     mutable int calls = 0; // Calls made so far.
     int batches = 0; // Batches opened so far.
