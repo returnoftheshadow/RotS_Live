@@ -2,6 +2,7 @@
 #include "../pkill.h"
 #include "operational_test_root.h"
 #include "scoped_global.h"
+#include "world_fixture.h"
 
 #include <gtest/gtest.h>
 
@@ -87,24 +88,12 @@ void expect_log(std::string_view messages, int category, const std::string& mess
     EXPECT_EQ(messages.substr(start, 3), std::to_string(category) + ", ") << messages;
 }
 
-// Isolate kill history and reverse each award to the player and their side after boot.
-class LegacyPkill : public testing::Test {
-protected:
-    OperationalTestRoot sandbox; // Owns the temporary misc directory.
-    std::array<player_index_element, 2> players { }; // IDs deliberately out of table order.
-    std::array<std::string, 2> names { "reed", "ash" }; // Cleared IDs trigger name lookup.
-    ScopedGlobal<player_index_element*> table { player_table, players.data() }; // Borrow fixture entries.
-    ScopedGlobal<int> last_player { top_of_p_table, 1 }; // Limit lookup to the fixture.
-    ScopedGlobal<descriptor_data*> descriptors { descriptor_list, nullptr }; // Keep logs off game connections.
-    ScopedGlobal<PKILL*> records { pkill_tab, nullptr }; // Preserve pre-existing history.
-    ScopedGlobal<int> count { pkill_tab_len, 0 }; // Start with no records.
-    ScopedGlobal<void*> allocation { create_pointer, nullptr }; // Restore the CREATE scratch pointer.
-    const int good_fame = pkill_get_good_fame(); // Baseline before awarding points.
-    const int evil_fame = pkill_get_evil_fame(); // Baseline before awarding points.
-
-    void SetUp() override
+// Own the synthetic player index and kill history until the check returns, including in a child.
+class ScopedKillHistory {
+public:
+    // Enter the private directory before calling the file readers or writers.
+    void prepare()
     {
-        testing::Test::SetUp();
         players[0].idnum = 513;
         players[0].race = RACE_HUMAN;
         players[1].idnum = 42;
@@ -119,33 +108,46 @@ protected:
         ASSERT_TRUE(std::filesystem::is_empty("misc", error)) << error.message();
     }
 
-    // Unreferencing removes rank entries but leaves both the player and side points intact.
-    void reset_history()
+    // The first boot awards points to these two known IDs. Undo them before replaying survivors.
+    void reset_for_reboot()
     {
         for (int index = 0; index <= top_of_p_table; ++index) {
             auto& player = players[index];
             pkill_unref_character_by_index(index);
-            pkill_update_character_by_id(player.idnum, -player.warpoints);
+            const auto updated = pkill_update_character_by_id(player.idnum, -player.warpoints);
+            ASSERT_EQ(updated, index);
+            ASSERT_EQ(player.warpoints, 0);
             player.rank = PKILL_UNRANKED;
             player.totalrank = PKILL_UNRANKED;
-            EXPECT_EQ(player.warpoints, 0);
         }
         std::free(pkill_tab);
         pkill_tab = nullptr;
         pkill_tab_len = 0;
-        EXPECT_EQ(pkill_get_good_fame(), good_fame);
-        EXPECT_EQ(pkill_get_evil_fame(), evil_fame);
+        ASSERT_EQ(pkill_get_good_fame(), 0);
+        ASSERT_EQ(pkill_get_evil_fame(), 0);
     }
 
-    void TearDown() override
+    ~ScopedKillHistory()
     {
-        reset_history();
-        testing::Test::TearDown();
+        std::free(pkill_tab);
     }
+
+private:
+    OperationalTestRoot sandbox; // Owns the temporary misc directory.
+    std::array<player_index_element, 2> players { }; // IDs deliberately out of table order.
+    std::array<std::string, 2> names { "reed", "ash" }; // Cleared IDs trigger name lookup.
+    ScopedGlobal<player_index_element*> table { player_table, players.data() }; // Borrow fixture entries.
+    ScopedGlobal<int> last_player { top_of_p_table, 1 }; // Limit lookup to the fixture.
+    ScopedGlobal<descriptor_data*> descriptors { descriptor_list, nullptr }; // Keep logs off game connections.
+    ScopedGlobal<PKILL*> records { pkill_tab, nullptr }; // Preserve pre-existing history.
+    ScopedGlobal<int> count { pkill_tab_len, 0 }; // Start with no records.
+    ScopedGlobal<void*> allocation { create_pointer, nullptr }; // Restore the CREATE scratch pointer.
 };
 
-TEST_F(LegacyPkill, DistinguishesMissingHistoryFromAnEmptyFile)
+TEST(LegacyPkill, DistinguishesMissingHistoryFromAnEmptyFile)
 {
+    ScopedKillHistory history;
+    ASSERT_NO_FATAL_FAILURE(history.prepare());
     testing::internal::CaptureStderr();
     const int missing = pkill_read_file(HISTORY);
     const auto diagnostic = testing::internal::GetCapturedStderr();
@@ -164,8 +166,10 @@ TEST_F(LegacyPkill, DistinguishesMissingHistoryFromAnEmptyFile)
     check_history("");
 }
 
-TEST_F(LegacyPkill, ImportsExpiredHistoryWithUnsignedLevelsAndIgnoresAShortTail)
+TEST(LegacyPkill, ImportsExpiredHistoryWithUnsignedLevelsAndIgnoresAShortTail)
 {
+    ScopedKillHistory history;
+    ASSERT_NO_FATAL_FAILURE(history.prepare());
     const auto bytes = "\xfe\xff\xff\xff\x01\x02\x00\x00\x2a\x00\x00\x00"
                        "\xfe\x81\x35\xac\x04\x03\x02\x01\xf9\xff\xff\xff"
                        "\x00\x80\x90"s;
@@ -183,8 +187,10 @@ TEST_F(LegacyPkill, ImportsExpiredHistoryWithUnsignedLevelsAndIgnoresAShortTail)
     check_history(bytes);
 }
 
-TEST_F(LegacyPkill, ReportsFailedAppendAndTruncateWithoutChangingTheBlockingFile)
+TEST(LegacyPkill, ReportsFailedAppendAndTruncateWithoutChangingTheBlockingFile)
 {
+    ScopedKillHistory history;
+    ASSERT_NO_FATAL_FAILURE(history.prepare());
     ASSERT_NO_FATAL_FAILURE(seed_history("blocker"));
     constexpr char BLOCKED[] = "misc/pklist/child";
     PKILL record { static_cast<int>(std::time(nullptr)), 0, 1, 10, 20, 21, -7 };
@@ -202,8 +208,11 @@ TEST_F(LegacyPkill, ReportsFailedAppendAndTruncateWithoutChangingTheBlockingFile
     check_history("blocker");
 }
 
-TEST_F(LegacyPkill, AppendsRepresentableMissingIdsAndDropsClearedReferences)
+// Resolve missing IDs and check the references that survive the next append.
+void check_missing_references()
 {
+    ScopedKillHistory history;
+    ASSERT_NO_FATAL_FAILURE(history.prepare());
     const auto now = std::time(nullptr);
     const auto prefix = timestamp(now);
     const auto zero = prefix + "\x00\x00\x00\x00\x01\x02\x00\x00"
@@ -234,8 +243,8 @@ TEST_F(LegacyPkill, AppendsRepresentableMissingIdsAndDropsClearedReferences)
     EXPECT_EQ(pkill_tab[2].victim, 1);
     EXPECT_EQ(pkill_tab[3].killer, 1);
     EXPECT_EQ(pkill_tab[3].victim, -1);
-    EXPECT_EQ(players[0].warpoints, 61);
-    EXPECT_EQ(players[1].warpoints, 55);
+    EXPECT_EQ(player_table[0].warpoints, 61);
+    EXPECT_EQ(player_table[1].warpoints, 55);
     check_history(input);
 
     testing::internal::CaptureStderr();
@@ -250,8 +259,14 @@ TEST_F(LegacyPkill, AppendsRepresentableMissingIdsAndDropsClearedReferences)
     check_history("");
 }
 
-TEST_F(LegacyPkill, AppliesExpiredPointsBeforePruningThenRebuildsRanksFromSurvivors)
+// A fresh process starts with empty private leaderboards and zero raw side points.
+void check_rankings_across_boots()
 {
+    ScopedKillHistory history;
+    ASSERT_NO_FATAL_FAILURE(history.prepare());
+    ASSERT_EQ(pkill_get_good_fame(), 0);
+    ASSERT_EQ(pkill_get_evil_fame(), 0);
+
     // 30 * 1 / 7 truncates to four days. A level-zero killer gets just one day.
     // Sample the middle of each whole-day bucket so crossing midnight is harmless.
     const auto before = std::time(nullptr);
@@ -276,18 +291,18 @@ TEST_F(LegacyPkill, AppliesExpiredPointsBeforePruningThenRebuildsRanksFromSurviv
     expect_log(first, 4, "Check expiration: killer 1, victim 0, days elapsed 4.");
     expect_log(first, 4, "Check expiration: killer 1, victim 0, days elapsed 0.");
     expect_log(first, 4, "Check expiration: killer 0, victim 1, days elapsed 1.");
-    EXPECT_EQ(pkill_get_total(), 4);
-    EXPECT_EQ(players[0].warpoints, 500);
-    EXPECT_EQ(players[1].warpoints, 1000);
-    EXPECT_EQ(players[0].rank, 0);
-    EXPECT_EQ(players[1].rank, 0);
-    EXPECT_EQ(players[0].totalrank, 1);
-    EXPECT_EQ(players[1].totalrank, 0);
-    EXPECT_EQ(pkill_get_good_fame(), good_fame + 5);
-    EXPECT_EQ(pkill_get_evil_fame(), evil_fame + 10);
+    ASSERT_EQ(pkill_get_total(), 4);
+    ASSERT_EQ(player_table[0].warpoints, 500);
+    ASSERT_EQ(player_table[1].warpoints, 1000);
+    ASSERT_EQ(player_table[0].rank, 0);
+    ASSERT_EQ(player_table[1].rank, 0);
+    ASSERT_EQ(player_table[0].totalrank, 1);
+    ASSERT_EQ(player_table[1].totalrank, 0);
+    ASSERT_EQ(pkill_get_good_fame(), 5);
+    ASSERT_EQ(pkill_get_evil_fame(), 10);
     ASSERT_NO_FATAL_FAILURE(check_history(recent + zero_recent));
 
-    reset_history();
+    ASSERT_NO_FATAL_FAILURE(history.reset_for_reboot());
     testing::internal::CaptureStderr();
     boot_pkills();
     const auto second = testing::internal::GetCapturedStderr();
@@ -298,15 +313,28 @@ TEST_F(LegacyPkill, AppliesExpiredPointsBeforePruningThenRebuildsRanksFromSurviv
     expect_log(second, 1, "Updated player table with 2 pkills from file.");
     expect_log(second, 1, "Pkills file updated with 2 records.");
     EXPECT_EQ(pkill_get_total(), 2);
-    EXPECT_EQ(players[0].warpoints, 400);
-    EXPECT_EQ(players[1].warpoints, 200);
-    EXPECT_EQ(players[0].rank, 0);
-    EXPECT_EQ(players[1].rank, 0);
-    EXPECT_EQ(players[0].totalrank, 0);
-    EXPECT_EQ(players[1].totalrank, 1);
-    EXPECT_EQ(pkill_get_good_fame(), good_fame + 4);
-    EXPECT_EQ(pkill_get_evil_fame(), evil_fame + 2);
+    EXPECT_EQ(player_table[0].warpoints, 400);
+    EXPECT_EQ(player_table[1].warpoints, 200);
+    EXPECT_EQ(player_table[0].rank, 0);
+    EXPECT_EQ(player_table[1].rank, 0);
+    EXPECT_EQ(player_table[0].totalrank, 0);
+    EXPECT_EQ(player_table[1].totalrank, 1);
+    EXPECT_EQ(pkill_get_good_fame(), 4);
+    EXPECT_EQ(pkill_get_evil_fame(), 2);
     check_history(recent + zero_recent);
+}
+
+// Re-exec instead of forking with rankings and fractional side fame from earlier tests.
+TEST(LegacyPkill, AppendsRepresentableMissingIdsAndDropsClearedReferences)
+{
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    rots_tests::expect_world_fixture(check_missing_references);
+}
+
+TEST(LegacyPkill, AppliesExpiredPointsBeforePruningThenRebuildsRanksFromSurvivors)
+{
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    rots_tests::expect_world_fixture(check_rankings_across_boots);
 }
 
 } // namespace

@@ -18,6 +18,19 @@ public:
     // Enter once. Callers must assert success before invoking any legacy file operation.
     [[nodiscard]] testing::AssertionResult enter()
     {
+        std::error_code error;
+        const auto parent = std::filesystem::temp_directory_path(error);
+        if (error) {
+            return testing::AssertionFailure() << error.message();
+        }
+        std::random_device random;
+        const auto suffix = random();
+        return enter_under(parent, suffix);
+    }
+
+    // Try distinct names under parent even when concurrent tests draw the same suffix.
+    [[nodiscard]] testing::AssertionResult enter_under(const std::filesystem::path& parent, unsigned suffix)
+    {
         namespace disk = std::filesystem;
         std::error_code error;
         if (!owned.empty()) {
@@ -27,18 +40,28 @@ public:
         if (error) {
             return testing::AssertionFailure() << error.message();
         }
-        const auto parent = disk::temp_directory_path(error);
+        const auto absolute_parent = disk::absolute(parent, error);
         if (error) {
             return testing::AssertionFailure() << error.message();
         }
-        std::random_device random;
-        const auto suffix = random();
-        const auto folder = parent / ("rots-operational-" + std::to_string(suffix));
-        const auto candidate = disk::absolute(folder, error);
-        if (error || !disk::create_directory(candidate, error)) {
-            return testing::AssertionFailure() << "Cannot reserve " << folder << ": " << error.message();
+        const auto prefix = "rots-operational-" + std::to_string(suffix) + "-";
+        constexpr unsigned MAX_ATTEMPTS = 32;
+        for (unsigned attempt = 0; attempt < MAX_ATTEMPTS; ++attempt) {
+            const auto candidate = absolute_parent / (prefix + std::to_string(attempt));
+            if (disk::create_directory(candidate, error)) {
+                owned = candidate;
+                break;
+            }
+
+            if (error && error != std::errc::file_exists) {
+                return testing::AssertionFailure() << "Cannot reserve " << candidate << ": " << error.message();
+            }
         }
-        owned = candidate;
+
+        if (owned.empty()) {
+            return testing::AssertionFailure() << "Cannot reserve " << prefix << " under " << absolute_parent
+                                               << ": each of " << MAX_ATTEMPTS << " candidates already exists";
+        }
         // Legacy board files contain process addresses. Restrict access before writing any data.
         disk::permissions(owned, disk::perms::owner_all, disk::perm_options::replace, error);
         if (error) {

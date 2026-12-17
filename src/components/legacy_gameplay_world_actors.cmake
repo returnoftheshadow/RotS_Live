@@ -45,6 +45,7 @@ rots_component(
         tests/legacy_ban_tests.cpp
         tests/legacy_board_tests.cpp
         tests/legacy_mail_tests.cpp
+        tests/operational_test_root_tests.cpp
         tests/barter_vendor_tests.cpp
         tests/banker_tests.cpp
         tests/keyring_tests.cpp

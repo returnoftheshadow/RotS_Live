@@ -41,14 +41,17 @@ STILL_EDITING = "At least wait until the author is finished before removING(it!"
 EMPTY_BOARD = "The board is empty."
 
 
+@pytest.mark.parametrize("remover", ["author", "immortal"])
 @pytest.mark.schedule("affect-hours")
 @pytest.mark.characters(IMPLEMENTOR, AUTHOR)
 @pytest.mark.world_resets(BOARD_RESET)
-def test_a_post_can_be_seen_during_editing_and_removed_after_completion(server: HarnessServer) -> None:
+def test_a_post_can_be_seen_during_editing_and_removed_after_completion(
+    server: HarnessServer, remover: str
+) -> None:
     """Legacy pin: the board shows unfinished posts and protects them against removal.
 
     Mark this strict xfail if the board starts hiding drafts or changes its removal policy.
-    The reader is privileged to remove any completed post. Nothing draws.
+    After editing, both the author and the immortal reader can remove the post. Nothing draws.
     """
     reader = server.login(IMPLEMENTOR.name)
     author = server.login(AUTHOR.name)
@@ -73,7 +76,8 @@ def test_a_post_can_be_seen_during_editing_and_removed_after_completion(server: 
     assert finished in stripped_lines(observed), observed
     saved = reader.command("read 1").text
     assert SUBJECT in saved and POST_BODY in stripped_lines(saved), saved
-    removed = author.command("remove 1").text
+    removing_player = author if remover == "author" else reader
+    removed = removing_player.command("remove 1").text
     assert "Message removed." in stripped_lines(removed), removed
     final = reader.command("look board").text
     assert EMPTY_BOARD in stripped_lines(final), final
