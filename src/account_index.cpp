@@ -402,7 +402,7 @@ bool note_unreadable_at_runtime(const std::string& record_key, const std::string
     if (entry->second.quarantined)
         return false;
 
-    // Idempotent: return false once marked so callers log only on the first failure.
+    // Return false on repeat failures so callers log only the first.
     if (entry->second.unreadable_at_runtime)
         return false;
 
