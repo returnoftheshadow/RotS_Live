@@ -71,7 +71,8 @@ void PlayerDirectory::update(
     std::string_view name, domain_ids::PersistentId persistent_id, std::int32_t level)
 {
     const auto found = entries.find(normalize(name));
-    if (found == entries.end()) {
+    if (found == entries.end() || persistent_id.value() == 0
+        || used_by_another(persistent_id, name)) {
         return;
     }
 

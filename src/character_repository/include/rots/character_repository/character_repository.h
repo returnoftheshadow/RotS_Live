@@ -56,8 +56,9 @@ struct RosterEntry {
 //
 // Every change is one batch, and published() tells whether it is stored.
 //
-// Changes are RECOVERY_REQUIRED, with nothing tried, until rebuild_index has succeeded once, and
-// again after a commit that stopped halfway. Then inspect the store before rebuilding.
+// Changes return RECOVERY_REQUIRED before the first successful rebuild, after another repository
+// publishes a change, or after any failed rebuild or partial commit. Inspect damaged records
+// before rebuilding. All repositories for one backend must share a transaction coordinator.
 //
 // A key names the account by its normalized email and the character in any case. It is NOT_FOUND
 // when that account does not list the character, whoever else may. Names are checked only for
@@ -86,13 +87,19 @@ public:
     {
     }
 
+    CharacterRepository(const CharacterRepository&) = delete;
+    CharacterRepository& operator=(const CharacterRepository&) = delete;
+    CharacterRepository(CharacterRepository&&) = delete;
+    CharacterRepository& operator=(CharacterRepository&&) = delete;
+
     // Reads every account and character and replaces the index. Fails on any unreadable record, a
     // name or ID used twice, and a character its own account does not list, leaving the index as it
     // was.
     [[nodiscard]] storage_ports::StoreStatus rebuild_index();
-    // Returns who owns name, in any case, or null. Null means that the name is free only once
-    // rebuild_index has succeeded; before that every name is null. The entry stays valid until the
-    // next change.
+    // True when this snapshot can be used for changes.
+    [[nodiscard]] bool index_current() const;
+    // Returns the last local snapshot's entry for name in any case, or null. Check index_current
+    // before relying on it. The entry stays valid until the next local change or rebuild.
     [[nodiscard]] const PlayerDirectory::Entry* find_player(std::string_view name) const;
 
     // Returns the account's characters as order_roster orders them, reading each one.
@@ -150,8 +157,6 @@ private:
         storage_ports::CharacterKey key, const persistence_dto::CharacterRecord& character) const;
     // Succeeds when the index is current and lists the character for key's account.
     [[nodiscard]] storage_ports::StoreStatus check_listed(storage_ports::CharacterKey key) const;
-    // True when the store holds no part of the character.
-    [[nodiscard]] bool nothing_saved(storage_ports::CharacterKey key) const;
     // Stages the character and, unless null, its belongings.
     [[nodiscard]] storage_ports::StoreStatus stage_character(storage_ports::TransactionGuard& batch,
         std::string_view owner_email, const persistence_dto::CharacterRecord& character,
@@ -165,7 +170,7 @@ private:
     const world_catalog::PrototypeCatalog& prototypes; // Tells which saved objects are weapons.
     diagnostic_log::DiagnosticLogger& diagnostics; // Receives failures an operator must see.
     PlayerDirectory directory; // Every listed character, as of the last published change.
-    bool index_ready = false; // False until directory agrees with the store.
+    std::optional<std::uint64_t> indexed_revision; // Absent until the first successful rebuild.
 };
 
 } // namespace rots::character_repository

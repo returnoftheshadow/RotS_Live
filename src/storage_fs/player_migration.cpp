@@ -463,7 +463,7 @@ StoreStatus migrate_players(AtomicFileStore& scratch, const std::vector<Snapshot
             return staged;
         }
     }
-    return batch.commit();
+    return scratch.commit_character_change(batch);
 }
 
 StoreResult<std::uint64_t> detail::high_water(const AtomicFileStore& files)
