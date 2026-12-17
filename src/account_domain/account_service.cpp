@@ -100,7 +100,7 @@ AccountResult<AccountRecord> AccountService::save(const AccountRecord& account)
     }
 
     // A commit that only failed to clean up has stored the account, so it is a success here.
-    const auto committed = batch.commit();
+    const auto committed = services.transactions.commit_unindexed_change(batch);
     if (!storage_ports::published(committed)) {
         return AccountOutcome::failure(storage_failure(*committed.error()));
     }

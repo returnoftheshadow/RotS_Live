@@ -56,9 +56,11 @@ struct RosterEntry {
 //
 // Every change is one batch, and published() tells whether it is stored.
 //
-// Changes return RECOVERY_REQUIRED before the first successful rebuild, after another repository
-// publishes a change, or after any failed rebuild or partial commit. Inspect damaged records
-// before rebuilding. All repositories for one backend must share a transaction coordinator.
+// Changes need a current index and otherwise try nothing. They return INDEX_STALE before the first
+// successful rebuild, after another repository changes a listed name, owner, ID or level, and after
+// any failed rebuild: rebuild the index and retry. They return RECOVERY_REQUIRED after a commit
+// that stopped halfway: inspect the store before rebuilding. All repositories for one backend must
+// share a transaction coordinator.
 //
 // A key names the account by its normalized email and the character in any case. It is NOT_FOUND
 // when that account does not list the character, whoever else may. Names are checked only for
@@ -138,17 +140,23 @@ public:
     // also when the character was never saved.
     [[nodiscard]] storage_ports::StoreStatus rename_character(
         storage_ports::CharacterKey key, std::string_view new_name, std::int64_t now);
-    // Removes the character from the store and the roster. One with no saved records is only
-    // taken off the roster.
+    // Removes the character from the store and the roster. One with no saved records, even one that
+    // had some when it was indexed, is only taken off the roster. CONFLICT when the character is
+    // missing but its belongings, history or a backup remain.
     [[nodiscard]] storage_ports::StoreStatus delete_character(storage_ports::CharacterKey key,
         storage_ports::CharacterStore::Removal removal, std::int64_t now);
 
 private:
     using StageChange = std::function<storage_ports::StoreStatus(storage_ports::TransactionGuard&)>;
 
-    // Stages a change and commits it. Runs update_directory only once the change is published.
+    // Stages a change and commits it. Runs update_directory only once the change is published. An
+    // empty update_directory means that the change leaves the index, here and elsewhere, as it was.
     [[nodiscard]] storage_ports::StoreStatus commit(
         const StageChange& stage, const std::function<void()>& update_directory);
+    // Returns the index update that saving character needs, or nothing when its ID and level are the
+    // listed ones. character must outlive the update.
+    [[nodiscard]] std::function<void()> index_update(
+        storage_ports::CharacterKey key, const persistence_dto::CharacterRecord& character);
     // Returns the account key names, if it lists the character.
     [[nodiscard]] storage_ports::StoreResult<persistence_dto::AccountRecord> load_owner(
         storage_ports::CharacterKey key) const;

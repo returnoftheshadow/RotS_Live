@@ -151,20 +151,23 @@ def account_show_characters(implementor: GameSession) -> str:
 
 
 def take_mailed_code(run_dir: Path, email: str, *, reset: bool = False) -> str:
-    """Consume this run's verification or reset message after the server prompts for the code."""
+    """Consume this run's verification or reset message after the server prompts for the code.
+
+    An unexpected message fails with its headers and stays in the run directory.
+    """
     path = run_dir / MAIL_CAPTURE
     message = path.read_text(encoding="utf-8")
-    path.unlink()
     purpose = "password reset" if reset else "verification"
     headers, _, body = message.partition("\n\n")
     lines = headers.splitlines()
     if f"To: {email}" not in lines or f"Subject: RotS account {purpose} code" not in lines:
-        raise AssertionError("Unexpected recipient or subject in the captured account mail")
+        raise AssertionError(f"Expected the {purpose} mail for {email}, but captured:\n{headers}")
 
     label = purpose.capitalize()
     codes = re.findall(rf"^{label} code: ([0-9]{{6}})$", body, re.MULTILINE)
     if len(codes) != 1:
-        raise AssertionError("Expected one six-digit code in the captured account mail")
+        raise AssertionError(f"Expected one six-digit code but found {len(codes)} in the mail:\n{headers}")
+    path.unlink()
     return codes[0]
 
 

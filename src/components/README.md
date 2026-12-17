@@ -482,12 +482,16 @@ libraries. Two of them also offer services for saved records on a scratch tree.
   belongings, history and vault in one batch. Within these libraries it alone
   writes rosters and `last_played_character`. Call `rebuild_index` before the
   first change. Share one transaction coordinator per backend and serialize
-  all access. A published change invalidates other repositories' snapshots.
-  A failed rebuild or partial commit invalidates all of them. Lookups retain
-  the last local snapshot for inspection. Check `index_current()` before using
-  it and rebuild after resolving any storage errors. Writers outside the
-  repository use `commit_character_change` for those records. This includes
-  the initial player import.
+  all access. A change to a listed name, owner, ID or level invalidates other
+  repositories' snapshots. A failed rebuild or partial commit invalidates all
+  of them. Lookups retain the last local snapshot for inspection. Check
+  `index_current()` before using it. Changes refuse a stale snapshot with
+  `INDEX_STALE`, which a rebuild cures, and with `RECOVERY_REQUIRED` after a
+  partial commit, when the stored files need inspection first. Other writers of
+  accounts and characters commit through the same coordinator. The initial
+  player import uses `commit_character_change`. `AccountService` never changes a
+  roster, so it uses `commit_unindexed_change`, which invalidates snapshots only
+  when it stops halfway.
 
 #### Differences from the live functions
 
@@ -532,8 +536,7 @@ these first:
 * **One damaged record stops everyone.** `rebuild_index` fails on any unreadable,
   duplicate or unlisted character, and every change waits for it. Registration
   likewise reads every account to find a free name. The live server sets a bad
-  account aside and carries on. Choose a policy for damaged records, and give
-  "no index yet" and "stopped halfway" different errors.
+  account aside and carries on. Choose a policy for damaged records.
 * **Two kinds of field have no writer.** Neither service stores the roster sort
   or the account's shared preferences, which the live server writes with each
   save.

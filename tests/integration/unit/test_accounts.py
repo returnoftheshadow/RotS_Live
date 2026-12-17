@@ -199,8 +199,14 @@ def test_mailed_codes_are_specific_to_one_run_recipient_and_purpose(tmp_path: Pa
     message = f"To: {NEW_EMAIL}\nSubject: RotS account verification code\n\nVerification code: 012345\n"
     for address, reset in [(NEW_EMAIL, True), ("other@example.com", False)]:
         (tmp_path / "account-mail.txt").write_text(message, encoding="utf-8")
-        with pytest.raises(AssertionError):
+        with pytest.raises(AssertionError, match=f"To: {NEW_EMAIL}"):
             take_mailed_code(tmp_path, address, reset=reset)
+        assert (tmp_path / "account-mail.txt").read_text(encoding="utf-8") == message
+    without_code = message.replace("012345", "none")
+    (tmp_path / "account-mail.txt").write_text(without_code, encoding="utf-8")
+    with pytest.raises(AssertionError, match="found 0"):
+        take_mailed_code(tmp_path, NEW_EMAIL)
+    assert (tmp_path / "account-mail.txt").exists()
     (tmp_path / "account-mail.txt").write_text(message, encoding="utf-8")
     assert take_mailed_code(tmp_path, NEW_EMAIL) == "012345"
     with pytest.raises(FileNotFoundError):

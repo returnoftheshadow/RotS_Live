@@ -820,6 +820,21 @@ TEST_F(AccountServiceTest, AnIncompleteRollbackIsReportedAsSuch)
         Outcome::UNCHANGED);
 }
 
+TEST_F(AccountServiceTest, CharacterIndexesExpireOnlyWhenAWriteStopsHalfway)
+{
+    store.put(make_full_record());
+    const auto indexed = store.character_revision();
+    ASSERT_TRUE(service.block_account(EMAIL, "Warden", "spam", NOW));
+    EXPECT_TRUE(store.check_character_index(indexed)) << "the service never changes a roster";
+
+    store.failing_step = Step::COMMIT;
+    store.failure = StoreError::RECOVERY_REQUIRED;
+    EXPECT_EQ(error_of(service.unblock_account(EMAIL, NOW)), AccountError::RECOVERY_REQUIRED);
+    const auto checked = store.check_character_index(indexed);
+    ASSERT_FALSE(checked);
+    EXPECT_EQ(*checked.error(), StoreError::RECOVERY_REQUIRED);
+}
+
 TEST_F(AccountServiceTest, APublishedWriteSucceedsEvenWhenItsCleanupFails)
 {
     expect_failure(Step::COMMIT, StoreError::COMMITTED_CLEANUP_FAILED, std::nullopt,
