@@ -43,7 +43,7 @@ namespace {
         return block;
     }
 
-    // MAX_STRING_LENGTH - 1: the longest letter the editor kept before its 2026-10-27 4,000 cap.
+    // Pins MAX_EDITED_TEXT_BYTES as a literal, independently of the header.
     constexpr std::size_t LONGEST_EDITOR_TEXT = 8191;
 
     // Header points to the first continuation, with each subsequent block adjacent.
@@ -106,7 +106,9 @@ namespace {
         }
         expect_invalid(header(""), DecodeField::MAIL_BODY, DecodeReason::INVALID_VALUE, 0, 0);
         // The header holds 55 bytes and each continuation 95, so the 86th continuation overflows.
-        expect_invalid(chain(std::string(LONGEST_EDITOR_TEXT + 1, 'a')), DecodeField::MAIL_BODY, DecodeReason::LIMIT, 0, 8600);
+        const std::string over_limit_body(LONGEST_EDITOR_TEXT + 1, 'a');
+        const auto over_limit_letter = chain(over_limit_body);
+        expect_invalid(over_limit_letter, DecodeField::MAIL_BODY, DecodeReason::LIMIT, 0, 8600);
     }
 
     TEST(MailCodec, KeepsHeaderOrderOnlyOnTies)

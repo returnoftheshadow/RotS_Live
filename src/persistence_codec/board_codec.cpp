@@ -159,7 +159,7 @@ namespace {
             }
         }
 
-        // The two lengths include terminators and follow the process-local slot and pointer.
+        // Each nonzero length includes its terminator; both follow the process-local slot and pointer.
         bool read_post(std::size_t item, std::int32_t last_message, BoardPost& out_post)
         {
             constexpr std::size_t POST_BYTES = 28;

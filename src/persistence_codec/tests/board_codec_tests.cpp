@@ -41,9 +41,10 @@ namespace {
         EXPECT_FALSE(decode_legacy_board(bytes, 500));
     }
 
-    // MAX_STRING_LENGTH - 1: the longest text the editor kept before its 2026-09-27 headroom cap.
+    // Pins MAX_EDITED_TEXT_BYTES as a literal, independently of the header.
     constexpr std::size_t LONGEST_EDITOR_TEXT = 8191;
 
+    // Appends value to out_bytes as a little-endian 32-bit legacy word.
     void append_word(std::string& out_bytes, std::int32_t value)
     {
         auto bits = static_cast<std::uint32_t>(value);
@@ -54,9 +55,10 @@ namespace {
     }
 
     // A one-post legacy board whose body holds length bytes, independently of the decoder.
-    std::string single_post(std::size_t length)
+    std::string single_post_board(std::size_t length)
     {
         std::string bytes;
+        // Post count and last message number.
         append_word(bytes, 1);
         append_word(bytes, 1);
         // Slot, number, pointer, level, time, heading length and body length.
@@ -191,10 +193,11 @@ TEST(BoardCodec, RejectsInvalidNumbersAndUnrepresentableTexts)
 
 TEST(BoardCodec, DecodesAnAbandonedDraftAsAnEmptyBody)
 {
-    // save_board writes a zero body length and no body bytes for a post whose text is unfinished.
+    // Zero the second post's body length and drop its terminator.
     std::string last_draft(GENERAL);
     last_draft[76] = '\0';
     last_draft.pop_back();
+    // Zero the first post's body length and drop its 12 body bytes.
     std::string first_draft(GENERAL);
     first_draft[32] = '\0';
     first_draft.erase(40, 12);
@@ -215,7 +218,8 @@ TEST(BoardCodec, DecodesAnAbandonedDraftAsAnEmptyBody)
 
     const auto last = decode_legacy_board(last_draft, 500);
     ASSERT_TRUE(last);
-    const auto encoded = encode_board(*last.value(), MAX_JSON_BYTES, 500);
+    const auto& last_board = *last.value();
+    const auto encoded = encode_board(last_board, MAX_JSON_BYTES, 500);
     ASSERT_TRUE(encoded);
     EXPECT_EQ(*encoded.value(), DOCUMENT);
     const auto first = decode_legacy_board(first_draft, 500);
@@ -225,20 +229,22 @@ TEST(BoardCodec, DecodesAnAbandonedDraftAsAnEmptyBody)
 
 TEST(BoardCodec, AcceptsLegacyBodiesUpToTheEditorsLongestText)
 {
-    const auto accepted = decode_legacy_board(single_post(LONGEST_EDITOR_TEXT), 100);
+    const auto longest_board = single_post_board(LONGEST_EDITOR_TEXT);
+    const auto accepted = decode_legacy_board(longest_board, 100);
     ASSERT_TRUE(accepted);
     ASSERT_EQ(accepted.value()->entries.size(), 1u);
     EXPECT_EQ(accepted.value()->entries.front().body, std::string(LONGEST_EDITOR_TEXT, 'b'));
     EXPECT_TRUE(encode_board(*accepted.value(), MAX_JSON_BYTES, 100));
 
     DecodeIssues issues;
-    const auto refused = decode_legacy_board(single_post(LONGEST_EDITOR_TEXT + 1), 100, &issues);
+    const auto oversized_board = single_post_board(LONGEST_EDITOR_TEXT + 1);
+    const auto refused = decode_legacy_board(oversized_board, 100, &issues);
     ASSERT_FALSE(refused);
     EXPECT_EQ(*refused.error(), CodecError::INVALID_RECORD);
     ASSERT_EQ(issues.details.size(), 1u);
     EXPECT_EQ(issues.details.front().field, DecodeField::BOARD_BODY);
     EXPECT_EQ(issues.details.front().reason, DecodeReason::LIMIT);
-    EXPECT_EQ(issues.details.front().source.offset, 32u);
+    EXPECT_EQ(issues.details.front().source.offset, 32u) << "body length word of the only post";
 }
 
 TEST(BoardCodec, BoundsPostCountsAndFieldBytesInBothDirections)

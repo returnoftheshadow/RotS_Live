@@ -12,9 +12,9 @@ inline constexpr std::size_t MAX_JSON_BYTES = 16 * 1024 * 1024;
 // Maximum complete records in one file, subject to smaller format limits.
 inline constexpr std::size_t MAX_ENTRIES = 32'768;
 
-// Decoded legacy string lengths exclude the terminator.
+// Decoded legacy string lengths exclude the terminator. Post and letter bodies allow the
+// MAX_STRING_LENGTH - 1 bytes the game's text editor has kept.
 inline constexpr std::size_t MAX_BOARD_HEADING_BYTES = 512;
-// The game's text editor has kept up to MAX_STRING_LENGTH - 1 bytes in a post or letter.
 inline constexpr std::size_t MAX_EDITED_TEXT_BYTES = 8191;
 inline constexpr std::size_t MAX_BOARD_BODY_BYTES = MAX_EDITED_TEXT_BYTES;
 inline constexpr std::size_t MAX_MAIL_BODY_BYTES = MAX_EDITED_TEXT_BYTES;
