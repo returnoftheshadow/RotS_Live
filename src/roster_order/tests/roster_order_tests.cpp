@@ -150,12 +150,14 @@ TEST(RosterOrder, TwoHundredRowsAreShownAfterSortingAndFiltering)
 }
 
 // Random rosters with few distinct keys, so ties are common. Each pair of neighbours must be in
-// order, and each tie in roster order.
+// order, and each tie in roster order. The C++ standard fixes what std::mt19937 returns but not
+// what its distributions do, so a remainder keeps the rosters the same everywhere.
 TEST(RosterOrder, RandomRostersAreOrderedPairByPair)
 {
     std::mt19937 random(20261216);
     const auto pick = [&random](int lowest, int highest) -> int {
-        return std::uniform_int_distribution<int>(lowest, highest)(random);
+        const int count = highest - lowest + 1;
+        return lowest + static_cast<int>(random() % static_cast<std::mt19937::result_type>(count));
     };
     const auto key = [](const RosterRow& row, RosterSort sort) -> std::string {
         // The keys have fixed widths, so comparing text compares numbers.

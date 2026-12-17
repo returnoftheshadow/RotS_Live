@@ -1,6 +1,7 @@
 #include "char_utils.h"
 #include "limits.h"
 #include "owned_character.h"
+#include "profs.h"
 #include "rots/class_catalog/playable_races.h"
 #include "rots/class_catalog/profession_coefficient.h"
 #include "rots/class_catalog/race_traits.h"
@@ -8,6 +9,7 @@
 #include "server_new_character.h"
 #include "spells.h"
 #include "structs.h"
+#include "test_random_utils.h"
 #include "utils.h"
 
 #include <gtest/gtest.h>
@@ -19,12 +21,6 @@
 
 namespace class_catalog = rots::class_catalog;
 
-sh_int get_str_mod(int race);
-sh_int get_int_mod(int race);
-sh_int get_wil_mod(int race);
-sh_int get_dex_mod(int race);
-sh_int get_con_mod(int race);
-sh_int get_lea_mod(int race);
 void recalc_skills(struct char_data* character);
 
 namespace utils {
@@ -177,23 +173,65 @@ const ExpectedRaceFacts& expected_race_facts(int race)
     return EXPECTED_RACE_FACTS[race_index];
 }
 
+// The modifiers the server adds when it rolls the abilities of a character of race, in the order
+// of ExpectedRace::ability_modifiers.
+std::array<int, 6> rolled_ability_modifiers(int race)
+{
+    // A die that always shows four rolls twelve for every ability, and the server adds one.
+    constexpr double middle_of_four = 3.5 / 6;
+    constexpr int dice = 6 * 4;
+    constexpr int sum_of_rolls = 6 * 12;
+    constexpr int unmodified_ability = 12 + 1;
+    clear_test_random_values();
+    for (int die = 0; die < dice; ++die) {
+        push_test_random_value(middle_of_four);
+    }
+    // No two professions of a Wizard are equal, so only the dice are drawn.
+    const owned_character character = new_character_tests::make_chosen_character(
+        { race, SEX_MALE, new_character_tests::class_points("Wizard") });
+    roll_abilities(character, sum_of_rolls, sum_of_rolls);
+    clear_test_random_values();
+
+    const char_ability_data& abilities = character->constabilities;
+    std::array<int, 6> modifiers { abilities.str, abilities.intel, abilities.wil, abilities.dex, abilities.con,
+        abilities.lea };
+    for (int& modifier : modifiers) {
+        modifier -= unmodified_ability;
+    }
+    return modifiers;
+}
+
 } // namespace
 
 TEST(RaceTraitsOnTheServer, EveryRaceHasItsAbilityModifiers)
 {
     for (int race = 0; race < MAX_RACES; ++race) {
-        const std::array<int, 6> modifiers { get_str_mod(race), get_int_mod(race), get_wil_mod(race),
-            get_dex_mod(race), get_con_mod(race), get_lea_mod(race) };
-        EXPECT_EQ(modifiers, expected_race(race).ability_modifiers) << race;
+        EXPECT_EQ(rolled_ability_modifiers(race), expected_race(race).ability_modifiers) << race;
     }
 }
 
-TEST(RaceTraitsOnTheServer, ARacePastTheLastOneHasNoModifiers)
+TEST(RaceTraitsOnTheServer, ANumberOutsideTheRacesHasNoModifiers)
 {
-    constexpr int race = MAX_RACES + 1;
-    const std::array<int, 6> modifiers { get_str_mod(race), get_int_mod(race), get_wil_mod(race),
-        get_dex_mod(race), get_con_mod(race), get_lea_mod(race) };
-    EXPECT_EQ(modifiers, (std::array<int, 6> { }));
+    for (const int race : { std::numeric_limits<int>::min(), -1, MAX_RACES, MAX_RACES + 1 }) {
+        EXPECT_EQ(rolled_ability_modifiers(race), (std::array<int, 6> { })) << race;
+    }
+}
+
+TEST(RaceTraitsOnTheServer, ANumberOutsideTheRacesHasTheTraitsOfNoRace)
+{
+    owned_character character;
+    character->specials2.perception = -1;
+    for (const int race : { std::numeric_limits<int>::min(), -1, MAX_RACES, MAX_RACES + 1 }) {
+        GET_RACE(character) = race;
+        GET_SEX(character) = SEX_FEMALE;
+        EXPECT_EQ(get_race_weight(character), 15000) << race;
+        EXPECT_EQ(get_race_height(character), 200) << race;
+        EXPECT_EQ(get_race_perception(character), 0) << race;
+        EXPECT_EQ(utils::get_race_perception(*character), 0) << race;
+        character->player.language = UNSPOKEN_LANGUAGE;
+        recalc_skills(character);
+        EXPECT_EQ(character->player.language, LANG_BASIC) << race;
+    }
 }
 
 TEST(RaceTraitsOnTheServer, EveryRaceAndSexHasItsWeightAndHeight)

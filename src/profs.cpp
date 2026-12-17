@@ -61,42 +61,6 @@ bool should_defer_account_backed_birth_persistence(const char_data* character)
 
 }
 
-// Returns race's strength modifier (0 for a number no race uses).
-sh_int get_str_mod(int race)
-{
-    return static_cast<sh_int>(rots::class_catalog::ability_modifiers(race).strength);
-}
-
-// Returns race's intelligence modifier.
-sh_int get_int_mod(int race)
-{
-    return static_cast<sh_int>(rots::class_catalog::ability_modifiers(race).intelligence);
-}
-
-// Returns race's willpower modifier.
-sh_int get_wil_mod(int race)
-{
-    return static_cast<sh_int>(rots::class_catalog::ability_modifiers(race).will);
-}
-
-// Returns race's dexterity modifier.
-sh_int get_dex_mod(int race)
-{
-    return static_cast<sh_int>(rots::class_catalog::ability_modifiers(race).dexterity);
-}
-
-// Returns race's constitution modifier.
-sh_int get_con_mod(int race)
-{
-    return static_cast<sh_int>(rots::class_catalog::ability_modifiers(race).constitution);
-}
-
-// Returns race's learning modifier.
-sh_int get_lea_mod(int race)
-{
-    return static_cast<sh_int>(rots::class_catalog::ability_modifiers(race).learning);
-}
-
 /*
  * This function returns 200 * sqrt(i).
  */

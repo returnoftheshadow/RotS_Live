@@ -31,8 +31,9 @@ from rots_harness.accounts import (
     verify_account,
 )
 from rots_harness.characters import HARNESS_EMAIL, HARNESS_PASSWORD, IMPLEMENTOR, ProfessionPoints
+from rots_harness.game_log import log_lines_holding, wait_for_log_count
 from rots_harness.game_text import INVENTORY_HEADER
-from rots_harness.immortal_commands import set_holylight
+from rots_harness.immortal_commands import WIZSET_FORMAT, set_holylight
 from rots_harness.replies import reply_to
 from rots_harness.saved_files import CHARACTER_FILE_KINDS, account_file, folder_of_account, record_of_account
 from rots_harness.session import (
@@ -99,6 +100,23 @@ LATIN1_PREFERENCE = "latin1"
 BIRTH_EXPLOIT_TYPE = 4
 # The fewest and the most coins a new character gets, in copper (do_start, limits.cpp).
 STARTING_GOLD_RANGE = (200, 300)
+# The abilities, as a saved character file names them and in the order a reroll is logged.
+ABILITIES = ("str", "intel", "wil", "dex", "con", "lea")
+# The fewest and the most a new character's six ability rolls add up to (do_start, limits.cpp).
+CREATION_ROLL_SUMS = (80, 85)
+# The same for an implementor's reroll (do_wizutil, act_wiz.cpp).
+REROLL_SUMS = (80, 93)
+# How often a test rerolls a character. One reroll shows a modifier that is one too high or too low
+# about once in four, so this many seldom miss it.
+REROLL_COUNT = 20
+# Seconds the server is given for them.
+REROLL_TIMEOUT_SECONDS = 20.0
+# The game.log line that follows each reroll's abilities (do_wizutil); format with the implementor's
+# name and the character's.
+REROLL_DONE_LOG_FORMAT = "(GC) {} has rerolled {}."
+# What starts the game.log line with a rerolled character's abilities, which only a character above
+# level 1 gets (roll_abilities, profs.cpp); format with the name.
+REROLL_LOG_START_FORMAT = "STATS: {} rolled "
 # The room on a character's stat (do_stat_character, act_wiz.cpp).
 IN_ROOM_PATTERN = re.compile(r"In room \[\s*(\d+)\]")
 # The race number on a character's stat (do_stat_character, act_wiz.cpp).
@@ -118,6 +136,23 @@ ROOM_WOOD_ELF_START_NAME = "Wood-elf Start"
 ROOM_BEORNING_START = 1184
 # ROOM_BEORNING_START's name.
 ROOM_BEORNING_START_NAME = "Beorning Start"
+
+
+class RaceValues(NamedTuple):
+    """What the game gives a new character of one race and sex."""
+
+    # What the race adds to each ability, in ABILITIES order.
+    modifiers: tuple[int, int, int, int, int, int]
+    # The lightest and heaviest: 85 to 115 percent of the race's weight, in hundredths of a pound,
+    # four fifths of it for a female.
+    weight_range: tuple[int, int]
+    # The shortest and tallest: 85 to 115 percent of the race's height, in centimetres, nine tenths
+    # of it for a female.
+    height_range: tuple[int, int]
+    # The body armour and blows use: 1 humanoid, 15 bear.
+    body_type: int
+    # The language spoken: 121 animal, 122 human, 123 orkish (LANG_ constants, spells.h).
+    language: int
 
 
 class Recruit(NamedTuple):
@@ -143,35 +178,66 @@ class Recruit(NamedTuple):
     start_room: int
     # start_room's name.
     start_room_name: str
+    # What the race gives the character.
+    race_values: RaceValues
+    # Abilities the class gives ever higher rolls, or equal ones; an ability whose place a draw
+    # between equal professions decides is left out.
+    rising_abilities: tuple[str, ...]
+    # The levels in mage, mystic, ranger and warrior at level 1.
+    profession_levels: tuple[int, int, int, int]
 
 
 # The free peoples, each with another standard class.
 FREE_PEOPLES = (
     Recruit("Newhuman", "m", 1, "h", 1, "the Human", "t", ProfessionPoints(25, 100, 9, 16),
-            world.ROOM_HUMAN_START, world.ROOM_HUMAN_START_NAME),
+            world.ROOM_HUMAN_START, world.ROOM_HUMAN_START_NAME,
+            RaceValues((0, 0, 0, 0, 0, 0), (14450, 19550), (153, 207), 1, 122),
+            ("dex", "con", "str", "lea", "intel", "wil"), (0, 1, 0, 0)),
     Recruit("Newdwarf", "female", 2, "D", 2, "the Dwarf", "R", ProfessionPoints(16, 9, 100, 25),
-            world.ROOM_HUMAN_START, world.ROOM_HUMAN_START_NAME),
+            world.ROOM_HUMAN_START, world.ROOM_HUMAN_START_NAME,
+            RaceValues((2, 0, -2, -3, 4, -1), (13600, 18400), (99, 134), 1, 122),
+            ("wil", "lea", "intel", "con", "str", "dex"), (0, 0, 1, 0)),
     Recruit("Newelf", "f", 2, "w", 3, "the Elf", "w", ProfessionPoints(9, 16, 25, 100),
-            ROOM_WOOD_ELF_START, ROOM_WOOD_ELF_START_NAME),
+            ROOM_WOOD_ELF_START, ROOM_WOOD_ELF_START_NAME,
+            RaceValues((-1, 1, 0, 2, -2, 0), (8160, 11040), (153, 207), 1, 122),
+            ("intel", "lea", "wil", "con", "dex", "str"), (0, 0, 0, 1)),
     Recruit("Newhobbit", "male", 1, "b", 4, "the Hobbit", "m", ProfessionPoints(100, 25, 16, 9),
-            world.ROOM_HUMAN_START, world.ROOM_HUMAN_START_NAME),
-    Recruit("Newbear", "m", 1, "n", 6, "the Beorning", "n", ProfessionPoints(64, 64, 9, 13),
-            ROOM_BEORNING_START, ROOM_BEORNING_START_NAME),
+            world.ROOM_HUMAN_START, world.ROOM_HUMAN_START_NAME,
+            RaceValues((-3, -1, 0, 2, 2, 0), (5950, 8050), (93, 126), 1, 122),
+            ("str", "con", "dex", "lea", "wil", "intel"), (1, 0, 0, 0)),
+    Recruit("Newbear", "m", 1, "n", 6, "the Beorning", "i", ProfessionPoints(121, 16, 9, 4),
+            ROOM_BEORNING_START, ROOM_BEORNING_START_NAME,
+            RaceValues((4, -4, -2, 0, 4, -2), (68000, 92000), (191, 258), 15, 121),
+            ("str", "con", "dex", "lea", "wil", "intel"), (1, 0, 0, 0)),
 )
-# The evil races, each with another standard class. The test world lacks the start rooms of all but
-# the olog-hai, and boot_db (db.cpp) then uses the world's first room, Immortal Start.
+# The evil races, each with another standard class. An uruk-hai's 64 mage points count as fewer than
+# its 64 mystic points (get_prof_coof, char_utils.cpp), so as a conjurer it starts without a mage
+# level. The test world lacks the start rooms of all but the olog-hai, and boot_db (db.cpp) then uses
+# the world's first room, Immortal Start.
 EVIL_RACES = (
-    Recruit("Newuruk", "m", 1, "u", 11, "the Uruk-hai", "i", ProfessionPoints(121, 16, 9, 4),
-            world.ROOM_IMMORTAL_START, world.ROOM_IMMORTAL_START_NAME),
+    Recruit("Newuruk", "m", 1, "u", 11, "the Uruk-hai", "n", ProfessionPoints(64, 64, 9, 13),
+            world.ROOM_IMMORTAL_START, world.ROOM_IMMORTAL_START_NAME,
+            RaceValues((0, -4, -3, 0, 2, -3), (13600, 18400), (144, 195), 1, 123),
+            ("dex", "con", "str", "lea", "intel", "wil"), (0, 1, 0, 0)),
     Recruit("Neworc", "f", 2, "c", 13, "the Orc", "h", ProfessionPoints(25, 121, 0, 4),
-            world.ROOM_IMMORTAL_START, world.ROOM_IMMORTAL_START_NAME),
+            world.ROOM_IMMORTAL_START, world.ROOM_IMMORTAL_START_NAME,
+            RaceValues((-1, -3, -3, -1, -1, -5), (6120, 8280), (91, 124), 1, 123),
+            ("dex", "con", "str", "lea", "intel", "wil"), (0, 1, 0, 0)),
     Recruit("Newlhuth", "m", 1, "l", 15, "the Uruk-lhuth", "s", ProfessionPoints(9, 13, 64, 64),
-            world.ROOM_IMMORTAL_START, world.ROOM_IMMORTAL_START_NAME),
+            world.ROOM_IMMORTAL_START, world.ROOM_IMMORTAL_START_NAME,
+            RaceValues((-1, -1, -3, 0, 1, -2), (13600, 18400), (144, 195), 1, 123),
+            ("intel", "lea", "wil", "con"), (0, 0, 1, 1)),
     Recruit("Newolog", "m", 1, "o", 17, "the Olog-hai", "b", ProfessionPoints(0, 4, 25, 121),
-            ROOM_OLOG_START, ROOM_OLOG_START_NAME),
+            ROOM_OLOG_START, ROOM_OLOG_START_NAME,
+            RaceValues((4, -4, -4, -3, 4, -3), (34000, 46000), (170, 230), 1, 123),
+            ("intel", "lea", "wil", "con", "dex", "str"), (0, 0, 0, 1)),
     Recruit("Newharad", "f", 2, "r", 18, "the Haradrim", "a", ProfessionPoints(36, 36, 36, 42),
-            world.ROOM_IMMORTAL_START, world.ROOM_IMMORTAL_START_NAME),
+            world.ROOM_IMMORTAL_START, world.ROOM_IMMORTAL_START_NAME,
+            RaceValues((0, -2, -2, 2, 0, -3), (11560, 15640), (137, 186), 1, 123),
+            ("lea", "con", "str"), (0, 0, 0, 0)),
 )
+# The recruit a test rerolls: the race that changes every ability, by the most in all.
+REROLLED_RECRUIT = EVIL_RACES[3]
 # The human every test of the dialogue itself creates.
 HUMAN = FREE_PEOPLES[0]
 
@@ -240,6 +306,62 @@ def saved_points(character: dict) -> ProfessionPoints:
     )
 
 
+def assert_rolled(recruit: Recruit, abilities: Sequence[int], roll_sums: tuple[int, int]) -> None:
+    """Assert abilities, in ABILITIES order, are the race's modifiers on rolls the class orders.
+
+    roll_sums holds the fewest and the most the six rolls may add up to.
+    """
+    assert min(abilities) >= 1, abilities
+    modifiers = recruit.race_values.modifiers
+    # Each ability is its roll, one more and the modifier, but never less than 1.
+    rolls = {ability: value - 1 - modifier for ability, value, modifier in zip(ABILITIES, abilities, modifiers)}
+    # An ability of 1 may have been raised to it, which hides its roll: it is at most this.
+    known_rolls = {ability for ability, value in zip(ABILITIES, abilities) if value > 1}
+    lowest_sum, highest_sum = roll_sums
+    total = sum(rolls.values())
+    assert total >= lowest_sum, (recruit.name, abilities, rolls)
+    if len(known_rolls) == len(ABILITIES):
+        assert total <= highest_sum, (recruit.name, abilities, rolls)
+    rising_rolls = [rolls[ability] for ability in recruit.rising_abilities if ability in known_rolls]
+    assert rising_rolls == sorted(rising_rolls), (recruit.name, abilities, rolls)
+
+
+def assert_race_and_class_values(recruit: Recruit, character: dict) -> None:
+    """Assert the character file's body, language, abilities and profession levels are the recruit's."""
+    identity, race_values = character["identity"], recruit.race_values
+    assert (identity["bodytype"], identity["language"]) == (race_values.body_type, race_values.language), character
+    lightest, heaviest = race_values.weight_range
+    assert lightest <= identity["weight"] <= heaviest, character
+    shortest, tallest = race_values.height_range
+    assert shortest <= identity["height"] <= tallest, character
+    rolled = character["abilities"]["rolled"]
+    assert_rolled(recruit, [rolled[ability] for ability in ABILITIES], CREATION_ROLL_SUMS)
+    professions = character["professions"]
+    levels = tuple(professions[profession]["level"] for profession in ("mage", "mystic", "ranger", "warrior"))
+    assert levels == recruit.profession_levels, character
+
+
+def assert_rerolls_keep_the_modifiers(server, implementor: GameSession, recruit: Recruit) -> None:
+    """Reroll the playing recruit and assert every reroll is its race's and class's."""
+    name = recruit.name.lower()
+    # reply_to, unlike the wizset helper, is not misled by an hour's message arriving first.
+    level_set = f"{recruit.name}'s {WIZSET_FORMAT.format('level', 2)}"
+    reply_to(implementor, f"wizset player {name} level 2", [level_set], settle=0)
+    # The server runs one line in each of its four passes a second, so waiting for each reply before
+    # the next line would take twice as long.
+    for _reroll in range(REROLL_COUNT):
+        implementor.send_line(f"wizutil reroll {name}")
+    reroll_done = REROLL_DONE_LOG_FORMAT.format(IMPLEMENTOR.name, recruit.name)
+    wait_for_log_count(server.handle.log_path, reroll_done, REROLL_COUNT, timeout=REROLL_TIMEOUT_SECONDS)
+    log_start = REROLL_LOG_START_FORMAT.format(recruit.name)
+    log_lines = log_lines_holding(server.handle.log_path, log_start)
+    assert len(log_lines) == REROLL_COUNT, log_lines
+    for log_line in log_lines:
+        abilities = [int(value) for value in log_line.split(log_start)[1].split()]
+        assert len(abilities) == len(ABILITIES), log_line
+        assert_rolled(recruit, abilities, REROLL_SUMS)
+
+
 def assert_linked(lib_dir: Path, email: str, name: str) -> None:
     """Assert the account lists the character once, last, and links its three files beside it."""
     record = record_of_account(lib_dir, email)
@@ -274,6 +396,7 @@ def assert_new_character_saved(lib_dir: Path, recruit: Recruit) -> dict:
     assert character["state"]["load_room"] == recruit.start_room, character
     assert character["state"]["wimp_level"] == 10, character
     assert character["skills"] == {} and character["affects"] == [], character
+    assert_race_and_class_values(recruit, character)
 
     objects = saved_json(lib_dir, recruit.name, "objects")
     assert objects["objects"] == [] and objects["aliases"] == [] and objects["followers"] == [], objects
@@ -316,7 +439,7 @@ def test_each_offered_race_is_created_saved_and_enters_the_game(server, recruits
 
     The two cases use each offered race and each standard class once, the dwarf ranger's letters in
     capitals. The implementor's login has given the account its preferences, so no appearance
-    question is asked.
+    question is asked. A single roll rarely shows a wrong modifier, so one recruit is rerolled.
     """
     implementor = server.login(IMPLEMENTOR.name)
     set_holylight(implementor, "on")
@@ -327,6 +450,8 @@ def test_each_offered_race_is_created_saved_and_enters_the_game(server, recruits
             assert_linked(server.lib_dir, HARNESS_EMAIL, recruit.name)
             character = assert_new_character_saved(server.lib_dir, recruit)
             assert_plays(connection, implementor, recruit, character)
+            if recruit is REROLLED_RECRUIT:
+                assert_rerolls_keep_the_modifiers(server, implementor, recruit)
             leave_to_the_account_menu(connection)
 
 
@@ -370,7 +495,11 @@ def test_a_custom_class_is_refused_over_budget_and_saved_once_revised(server) ->
         reply_to(connection, "y", [CHARACTER_MENU_PROMPT], settle=0)
 
         assert_linked(server.lib_dir, HARNESS_EMAIL, HUMAN.name)
-        custom_recruit = HUMAN._replace(points=ProfessionPoints(mage=50, mystic=50, ranger=30, warrior=11))
+        custom_recruit = HUMAN._replace(
+            points=ProfessionPoints(mage=50, mystic=50, ranger=30, warrior=11),
+            rising_abilities=("str", "con", "dex", "lea"),
+            profession_levels=(0, 0, 0, 0),
+        )
         assert_new_character_saved(server.lib_dir, custom_recruit)
 
 

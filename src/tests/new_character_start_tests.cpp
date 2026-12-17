@@ -670,6 +670,49 @@ char_ability_data roll_on_server(int race, const ProfessionPoints::Split& points
     return character->constabilities;
 }
 
+// A level 7 character whose base abilities sum to ability_sum.
+owned_character make_levelled_character(int race, int ability_sum)
+{
+    owned_character character = make_chosen_character({ race, SEX_MALE, class_points("Mage") });
+    GET_LEVEL(character) = 7;
+    char_ability_data& abilities = character->constabilities;
+    abilities.str = 15;
+    abilities.intel = 15;
+    abilities.wil = 15;
+    abilities.dex = 15;
+    abilities.con = 15;
+    abilities.lea = static_cast<signed char>(ability_sum - 5 * 15);
+    return character;
+}
+
+// Levels up a character whose base abilities sum to ability_sum, with one losing draw queued.
+// Returns whether the level-up drew it; more draws, or a changed ability, fail the test.
+bool draws_for_an_ability_gain(int race, int ability_sum)
+{
+    constexpr int losing_draw = 99;
+    DrawScript script;
+    script.add_integer(losing_draw, 0, 99);
+    script.finish();
+    const owned_character character = make_levelled_character(race, ability_sum);
+    // Past mini-level 600 a level-up no longer rolls the abilities again.
+    character->specials2.max_mini_level = 699;
+    character->specials2.mini_level = 700;
+    const std::string before = describe_abilities(character->constabilities);
+    {
+        // Keeps the level-up from saving the character.
+        const ScopedCreationConnection connection(*character);
+        advance_level(character);
+    }
+    EXPECT_EQ(describe_abilities(character->constabilities), before);
+
+    const bool drew = static_cast<bool>(DrawScript::used_up());
+    if (!drew) {
+        // used_up() took the losing draw itself, so both leftovers follow.
+        EXPECT_TRUE(DrawScript::used_up());
+    }
+    return drew;
+}
+
 // The first player ever, created on an account that does not list the character yet, for whom the
 // server writes no exploits.
 class FirstPlayerTest : public ::testing::Test {
@@ -1065,6 +1108,37 @@ TEST(NewCharacterFinalize, KeepsTheLoadRoomWhenTheStartRoomIsNotInTheWorld)
         finalize_new_character_start_state(character);
         EXPECT_EQ(GET_LEVEL(character), 1) << start_room;
         EXPECT_EQ(character->specials2.load_room, 77) << start_room;
+    }
+}
+
+// A level-up may raise an ability while their sum, without the race's modifiers, is at most 99.
+TEST(AbilityGainOnLevelUp, CountsTheAbilitiesWithoutTheRacesModifiers)
+{
+    // One race's highest ability sum that may still gain.
+    struct GainLimit {
+        // The character's race.
+        int race;
+        // 99 plus the race's modifiers.
+        int highest_sum;
+    };
+    constexpr std::array<GainLimit, 4> limits = { {
+        { RACE_HUMAN, 99 },
+        { RACE_ORC, 85 },
+        { RACE_URUK, 91 },
+        { RACE_HIGH, 101 },
+    } };
+    for (const GainLimit& limit : limits) {
+        EXPECT_TRUE(draws_for_an_ability_gain(limit.race, limit.highest_sum)) << limit.race;
+        EXPECT_FALSE(draws_for_an_ability_gain(limit.race, limit.highest_sum + 1)) << limit.race;
+    }
+    EXPECT_TRUE(draws_for_an_ability_gain(RACE_HUMAN, 86));
+}
+
+TEST(AbilityGainOnLevelUp, ARaceNumberOutsideTheTableHasNoModifiers)
+{
+    for (const int race : { -1, MAX_RACES }) {
+        EXPECT_TRUE(draws_for_an_ability_gain(race, 99)) << race;
+        EXPECT_FALSE(draws_for_an_ability_gain(race, 100)) << race;
     }
 }
 

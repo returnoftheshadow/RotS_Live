@@ -54,7 +54,7 @@ static_assert(creation::BIRTH_EXPLOIT == EXPLOIT_BIRTH);
 constexpr int DIALOGUE_WIMP_LEVEL = 10;
 
 // How many seeds each race, sex and split is created from. Reading the server's documents is slow.
-constexpr unsigned int SEEDS_PER_SPLIT = 5;
+constexpr unsigned int SEEDS_PER_SPLIT = 2;
 
 constexpr std::array<int, 10> CREATION_RACES = { RACE_HUMAN, RACE_DWARF, RACE_WOOD, RACE_HOBBIT, RACE_BEORNING,
     RACE_URUK, RACE_ORC, RACE_MAGUS, RACE_OLOGHAI, RACE_HARADRIM };

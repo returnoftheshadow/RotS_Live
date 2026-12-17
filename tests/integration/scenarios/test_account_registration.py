@@ -274,6 +274,8 @@ def test_a_password_reset_verifies_an_account_that_never_entered_its_code(server
     record = record_of_account(server.lib_dir, NEW_EMAIL)
     assert record["email_verified"] is True and record["email_verified_by"] == "forgot-password", record
     assert record["verification_code_hash"] == "" and record["verification_code_expires_at"] == 0, record
+    assert record["password_reset_code_hash"] == "" and record["password_reset_code_sent_at"] == 0, record
+    assert record["failed_login_count"] == 0 and record["failed_login_last_at"] == 0, record
     with account_connection(server.handle, server.run_dir, "remembers") as connection:
         menu = open_account_menu(connection, NEW_EMAIL, RESET_PASSWORD)
         assert NO_CHARACTERS_LINE in menu, menu

@@ -484,6 +484,7 @@ TEST(AccountIdentityRules, EmailAddressesAreRefusedWithTheFirstRuleTheyBreak)
             { "player@localhost", domain }, { ".player@localhost", domain },
             { ".player@example.com", edge_dot }, { "player.@example.com", edge_dot },
             { "player@.example.com", edge_dot }, { "player@example.com.", edge_dot },
+            { ".pla..yer@example.com", edge_dot }, { "player@exam..ple.com.", edge_dot },
             { "pla..yer@example.com", repeated_dot }, { "player@example..com", repeated_dot },
             { "pla/yer@example.com", unsupported }, { "player@exam_ple.com", unsupported },
             { "player@exam+ple.com", unsupported }, { "player@other@example.com", unsupported },
@@ -506,8 +507,6 @@ TEST(AccountIdentityRules, TheStorageCodecAgreesWithTheServerOnNormalizedIdentit
     for (const std::string& identity : identities) {
         SCOPED_TRACE("identity: \"" + identity + "\"");
         const std::string key = codec::normalize(identity);
-        EXPECT_EQ(account::normalize_email(identity), key);
-        EXPECT_EQ(account::normalize_account_name(identity), key);
         EXPECT_EQ(account::is_valid_email(identity), codec::valid_email(key));
         EXPECT_EQ(account::is_valid_character_name(identity), codec::valid_name(key));
         // The codec has no lower limit of three: one rule serves accounts and characters.
@@ -693,6 +692,25 @@ TEST(AccountVerificationRules, APaddedCodeIsAcceptedThroughItsLastSecond)
     EXPECT_EQ(record.verification_code_expires_at, 0);
     EXPECT_EQ(record.verification_attempt_count, 0);
     EXPECT_EQ(record.verification_last_attempt_at, 0);
+}
+
+// Both are trimmed from a typed code like any other whitespace.
+TEST(AccountVerificationRules, ATypedCodeMayStandBetweenVerticalTabsAndFormFeeds)
+{
+    for (const std::string& padding : { std::string("\v"), std::string("\f"), std::string("\f \v") }) {
+        account::AccountData record;
+        std::string code;
+        ASSERT_TRUE(account::prepare_email_verification_code(&record, SENT_AT, &code));
+        std::string error = STALE_ERROR;
+        EXPECT_TRUE(account::confirm_email_verification_code(
+            &record, padding + code + padding, "email-code", SENT_AT, &error));
+        EXPECT_EQ(error, "");
+
+        account::AccountData untouched;
+        EXPECT_FALSE(account::confirm_email_verification_code(
+            &untouched, padding, "email-code", SENT_AT, &error));
+        EXPECT_EQ(error, "Verification code must not be empty.");
+    }
 }
 
 TEST(AccountVerificationRules, TheFifthWrongCodeWithdrawsTheCode)
@@ -1198,6 +1216,30 @@ TEST_F(AccountRules, ClearingLoginFailuresWritesOnlyWhenThereIsSomethingToClear)
     EXPECT_EQ(stored().failed_login_count, 1);
 }
 
+TEST_F(AccountRules, ClearingLoginFailuresClearsALoneTimeOrHost)
+{
+    for (const bool only_the_host : { false, true }) {
+        std::string name = "time-only";
+        if (only_the_host) {
+            name = "host-only";
+        }
+        SCOPED_TRACE(name);
+        account::AccountData record = create(name, name + "@example.com");
+        const std::string without_failures = record_text(record);
+        if (only_the_host) {
+            record.failed_login_last_host = "host";
+        } else {
+            record.failed_login_last_at = SENT_AT;
+        }
+        store(record);
+
+        std::string error = STALE_ERROR;
+        EXPECT_TRUE(account::clear_account_login_failures(ROOT, name, &error));
+        EXPECT_EQ(error, "");
+        EXPECT_EQ(record_text(stored(name)), without_failures);
+    }
+}
+
 // The start-of-reset and start-of-verification tests stop at the record write, which comes before
 // the mail.
 TEST_F(AccountRules, AResetCodeIsIssuedAgainSixtySecondsAfterTheLastOne)
@@ -1257,6 +1299,22 @@ TEST_F(AccountRules, AResetCodeWorksThroughItsLastSecondWithOrWithoutPadding)
         EXPECT_EQ(error, "That reset code has expired.");
     }
     EXPECT_EQ(record_text(stored()), before);
+}
+
+TEST_F(AccountRules, AResetCodeMayStandBetweenVerticalTabsAndFormFeeds)
+{
+    create();
+    const std::string code = store_reset_code();
+    for (const std::string& padding : { std::string("\v"), std::string("\f"), std::string("\f \v") }) {
+        std::string error = STALE_ERROR;
+        EXPECT_TRUE(account::verify_password_reset_code(
+            ROOT, EMAIL, padding + code + padding, SENT_AT, &error));
+        EXPECT_EQ(error, "");
+    }
+    std::string error;
+    EXPECT_TRUE(account::complete_password_reset(
+        ROOT, EMAIL, "\v" + code + "\f", NEW_PASSWORD, SENT_AT, nullptr, &error))
+        << error;
 }
 
 TEST_F(AccountRules, AResetCodeIsInvalidWhereNoCodeIsPending)

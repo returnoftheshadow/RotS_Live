@@ -112,6 +112,38 @@ TEST(ProfessionPoints, MatchingAStandardClassComparesTheFourProfessionsOnly)
     EXPECT_EQ(find_standard_class_matching(*character), nullptr);
 }
 
+TEST(ProfessionPoints, AStandardClassWithOnePointMovedOrRemovedIsCustom)
+{
+    const StandardClassList& classes = standard_classes();
+    for (const StandardClass& standard_class : classes) {
+        owned_character character;
+        for (int profession = PROF_MAGE; profession <= PROF_WARRIOR; ++profession) {
+            GET_PROF_POINTS(profession, character) = standard_class.points.points(profession);
+        }
+        EXPECT_EQ(find_standard_class_matching(*character), &standard_class) << standard_class.name;
+
+        for (int giver = PROF_MAGE; giver <= PROF_WARRIOR; ++giver) {
+            if (GET_PROF_POINTS(giver, character) == 0) {
+                continue;
+            }
+            GET_PROF_POINTS(giver, character) -= 1;
+            EXPECT_EQ(find_standard_class_matching(*character), nullptr)
+                << standard_class.name << " without a point of profession " << giver;
+            for (int taker = PROF_MAGE; taker <= PROF_WARRIOR; ++taker) {
+                if (taker == giver) {
+                    continue;
+                }
+                GET_PROF_POINTS(taker, character) += 1;
+                EXPECT_EQ(find_standard_class_matching(*character), nullptr)
+                    << standard_class.name << " with a point moved from profession " << giver
+                    << " to " << taker;
+                GET_PROF_POINTS(taker, character) -= 1;
+            }
+            GET_PROF_POINTS(giver, character) += 1;
+        }
+    }
+}
+
 TEST(ProfessionPoints, ASpreadOverTheBudgetMatchesNoStandardClass)
 {
     owned_character character;
