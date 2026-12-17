@@ -17,8 +17,8 @@ section for every finding.
 
 - **Code.** Review the scope you are given: a commit range, a list of files, or the staged
   changes. With no scope, review the branch's changes against
-  `$(git merge-base HEAD origin/release-frodo-next)`, plus uncommitted and untracked work.
-  When `origin/release-frodo-next` cannot be resolved, say so under "Checks run" and review
+  `$(git merge-base HEAD origin/release-frodo)`, plus uncommitted and untracked work.
+  When `origin/release-frodo` cannot be resolved, say so under "Checks run" and review
   `HEAD~1..HEAD` plus uncommitted work.
 - **A design document.** Review a design or plan only when it is named explicitly. Assess
   the proposal against the current code, and label proposed and implemented behaviour

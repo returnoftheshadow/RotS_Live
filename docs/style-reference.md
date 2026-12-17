@@ -109,11 +109,11 @@ for (int index = 0; index < count; ++index)
 **Format only the lines you changed.** Stage your work, then run:
 
 ```sh
-git clang-format $(git merge-base HEAD origin/release-frodo-next)
+git clang-format $(git merge-base HEAD origin/release-frodo)
 ```
 
 This formats only the lines your branch changed since it left the base. It never touches an
-untouched line. Use the merge-base, not `origin/release-frodo-next` itself: given a branch
+untouched line. Use the merge-base, not `origin/release-frodo` itself: given a branch
 tip, `git clang-format` also reformats every upstream change made after your branch began.
 `git clang-format` refuses a file with unstaged changes unless you add `-f`. Add `--diff` to
 see the changes without applying them. To format one range by hand, use
@@ -577,7 +577,7 @@ Do these once per clone:
 
 The linter checks only the C++ lines a change adds or edits. It compares the working tree,
 uncommitted and untracked files included, with the merge-base of `HEAD` and
-`origin/release-frodo-next`. For a branch made from another base, set `ROTS_LINT_BASE` to
+`origin/release-frodo`. For a branch made from another base, set `ROTS_LINT_BASE` to
 its merge-base, such as `ROTS_LINT_BASE=$(git merge-base HEAD origin/release-frodo)`. The
 linter diffs against that value as given, so a branch tip would also report upstream
 changes. Each finding names the file and line, the rule, and the section of this guide.

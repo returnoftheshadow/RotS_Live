@@ -28,7 +28,7 @@
 - Rust proxy: `cargo build -p proxy` | `cargo test -p proxy` | `cargo run -p proxy -- --help`.
 
 ## Coding Style & Naming Conventions
-- Formatter: `.clang-format` is the authority (WebKit layout, braces on every block). Format only your changes: `git clang-format $(git merge-base HEAD origin/release-frodo-next)`. Never format the whole tree; `make format` exists for deliberate whole-file passes.
+- Formatter: `.clang-format` is the authority (WebKit layout, braces on every block). Format only your changes: `git clang-format $(git merge-base HEAD origin/release-frodo)`. Never format the whole tree; `make format` exists for deliberate whole-file passes.
 - Full rules: `docs/style-reference.md`. Run `make lint` on your changes; agents run it automatically when they stop.
 - Filenames: lower_snake_case for `.cpp`/`.h` (e.g., `act_comm.cpp`, `protocol.h`).
 - C/C++: functions/variables lower_snake_case; constants UPPER_SNAKE_CASE; types TitleCase where applicable.

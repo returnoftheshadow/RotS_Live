@@ -19,7 +19,7 @@ finding.
 
 - Review the scope you are given: a commit range, a list of files, or the staged changes.
 - With no scope, review the branch's changes against
-  `$(git merge-base HEAD origin/release-frodo-next)`, plus uncommitted and untracked work.
+  `$(git merge-base HEAD origin/release-frodo)`, plus uncommitted and untracked work.
 - Review only the lines the scope adds or edits, unless asked for a full review. Read the
   surrounding code for context, but untouched legacy lines are never findings.
 - `src/protocol.cpp` and `src/protocol.h` are vendored and out of scope.

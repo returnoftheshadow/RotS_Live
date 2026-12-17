@@ -165,7 +165,7 @@ class DefaultBaseTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             repo_root = Path(folder)
             make_repository(repo_root, {"src/a.cpp": "int a;\n"})
-            run_git(repo_root, "update-ref", "refs/remotes/origin/release-frodo-next", "HEAD")
+            run_git(repo_root, "update-ref", "refs/remotes/origin/release-frodo", "HEAD")
             expected = subprocess.run(
                 ["git", "rev-parse", "HEAD"], cwd=repo_root, check=True, capture_output=True, text=True
             ).stdout.strip()

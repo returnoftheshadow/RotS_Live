@@ -71,8 +71,7 @@ help:
 	@printf "                         use git clang-format on your changes instead\n"
 	@printf "  make run               Build and start the server in the foreground\n"
 	@printf "  make clean             Clean the configured CMake build tree\n"
-	@printf "\nVariables: BUILD_DIR (%s), JOBS (%s), CMAKE_CONFIGURE_ARGS, CTEST_ARGS, PYTHON, GROUP, SKIP_GROUPS, CONFIRM, ZONE, CATEGORY, BASE, RESULTS\n" "$(BUILD_DIR)" "$(JOBS)"
-	@printf "\nVariables: BUILD_DIR (%s), JOBS (%s), CMAKE_CONFIGURE_ARGS, CTEST_ARGS, PYTHON, LINT_PYTHON, GROUP, ZONE, CATEGORY\n" "$(BUILD_DIR)" "$(JOBS)"
+	@printf "\nVariables: BUILD_DIR (%s), JOBS (%s), CMAKE_CONFIGURE_ARGS, CTEST_ARGS, PYTHON, LINT_PYTHON, GROUP, SKIP_GROUPS, CONFIRM, ZONE, CATEGORY, BASE, RESULTS\n" "$(BUILD_DIR)" "$(JOBS)"
 	@printf "Changing CMAKE_CONFIGURE_ARGS needs a fresh BUILD_DIR; an existing tree keeps its cache.\n"
 
 $(CMAKE_CACHE):
@@ -155,7 +154,7 @@ lint-test:
 # tree: thousands of lines nobody touched get rewritten, with braces added across the tree.
 # Include order is kept as written (.clang-format sets SortIncludes: Never). Format only your
 # changes:
-#     git clang-format $(git merge-base HEAD origin/release-frodo-next)
+#     git clang-format $(git merge-base HEAD origin/release-frodo)
 # The repo-root .clang-format is the authority for both.
 format: $(CMAKE_CACHE)
 	+$(CMAKE) --build $(BUILD_DIR) --target format

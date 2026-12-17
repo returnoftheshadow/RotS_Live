@@ -27,7 +27,7 @@ EXCLUDED_PATHS = ("src/protocol.cpp", "src/protocol.h")
 BASE_ENVIRONMENT_VARIABLE = "ROTS_LINT_BASE"
 
 # The integration branch whose merge-base with HEAD is the default base.
-INTEGRATION_BRANCH = "origin/release-frodo-next"
+INTEGRATION_BRANCH = "origin/release-frodo"
 
 # The diff options both change sets share. The prefixes are explicit so a user's
 # diff.noprefix or diff.mnemonicPrefix setting cannot change the `+++ b/` header.
