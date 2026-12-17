@@ -1,13 +1,7 @@
-"""Registering an account at the email prompt, and signing in to it before and after it is verified.
-
-The harness's server has no mail program, so a registration ends when the code cannot be mailed and
-no test reaches the prompt for the mailed code; an implementor's `account verify` or a password
-reset verifies the address instead. On a host with a mail program the same tests cancel that prompt.
-"""
+"""Registering an account at the email prompt, and signing in to it before and after it is verified."""
 
 from __future__ import annotations
 
-import json
 import re
 
 import pytest
@@ -35,11 +29,13 @@ from rots_harness.accounts import (
     closes_within,
     open_account_menu,
     register_account,
+    start_registration,
+    take_mailed_code,
     verify_account,
 )
 from rots_harness.characters import HARNESS_EMAIL, IMPLEMENTOR
-from rots_harness.launcher import LOGIN_EMAIL_PROMPT
-from rots_harness.saved_files import folder_of_account, record_of_account
+from rots_harness.launcher import LOGIN_EMAIL_PROMPT, MAIL_CAPTURE
+from rots_harness.saved_files import record_of_account
 from rots_harness.session import (
     ACCOUNT_MENU_PLAY,
     ACCOUNT_MENU_PROMPT,
@@ -78,9 +74,12 @@ YES_OR_NO_PROMPT = "Please type yes or no:"
 MALFORMED_EMAIL_REPLY = "Email addresses must contain text before and after '@'."
 # What a registration prints when the server could mail the code (CON_ACCTNEWPWDCNF in nanny).
 ACCOUNT_CREATED_REPLY = "Account created."
-# The starts of what it prints instead when it could not: the mail program's failure, or a pipe the
-# missing program had closed first (send_email_message, account_management.cpp).
-MAIL_FAILED_STARTS = ("sendmail reported a delivery failure", "Failed to write the verification email")
+# Verification replies from CON_ACCTVERIFY and confirm_email_verification_code.
+VERIFIED_REPLY = "Email address verified."
+# The first four wrong answers prompt the player to try again.
+INVALID_VERIFICATION_REPLY = "That verification code is invalid."
+# The last wrong answer closes the connection.
+EXHAUSTED_REPLY = "Too many invalid verification attempts... disconnecting."
 # What registering an address another connection has registered meanwhile prints
 # (create_account_for_email, account_management_identity.cpp).
 EMAIL_TAKEN_REPLY = "An account already exists for that email address."
@@ -145,11 +144,7 @@ def test_registering_refuses_each_weak_password_and_a_mismatch_then_saves_an_unv
         assert reply_lines(mismatch) == [NEW_PASSWORD_MISMATCH_REPLY, NEW_ACCOUNT_PASSWORD_PROMPT], mismatch
         registration_answer(connection, FIRST_PASSWORD)
         registered = registration_answer(connection, FIRST_PASSWORD)
-        if VERIFICATION_CODE_PROMPT in registered:
-            assert ACCOUNT_CREATED_REPLY in registered, registered
-        else:
-            assert any(start in registered for start in MAIL_FAILED_STARTS), registered
-            assert ACCOUNT_CREATED_REPLY not in registered and LOGIN_EMAIL_PROMPT in registered, registered
+        assert ACCOUNT_CREATED_REPLY in registered and VERIFICATION_CODE_PROMPT in registered, registered
 
     record = record_of_account(server.lib_dir, NEW_EMAIL)
     assert record["normalized_email"] == NEW_EMAIL and record["account_name"] == "newcomer", record
@@ -238,16 +233,43 @@ def test_an_unverified_account_cannot_sign_in_until_an_implementor_verifies_it(s
         assert NO_CHARACTERS_LINE in menu, menu
 
 
-def make_the_password_the_reset_code(server) -> None:
-    """Store the new account's password hash as its reset code's, so its password is the code."""
-    record_path = folder_of_account(server.lib_dir, NEW_EMAIL) / "account.json"
-    record_text = record_path.read_text(encoding="utf-8")
-    record = json.loads(record_text)
-    # The server keeps only the mailed code's hash, made by the password's own crypt call, and reads
-    # the record again for every code it checks.
-    code_hash = record["password_reset_code_hash"]
-    assert code_hash and record_text.count(code_hash) == 1, record
-    record_path.write_text(record_text.replace(code_hash, record["password_hash"]), encoding="utf-8")
+@pytest.mark.characters(IMPLEMENTOR)
+def test_resend_during_cooldown_keeps_the_original_code_valid(server) -> None:
+    """The first code still verifies the account and opens its menu after a refused resend."""
+    with account_connection(server.handle, server.run_dir, "verification") as connection:
+        start_registration(connection, NEW_EMAIL, FIRST_PASSWORD)
+        code = take_mailed_code(server.run_dir, NEW_EMAIL)
+        waiting = registration_answer(connection, "RESEND")
+        wait = RESEND_WAIT_PATTERN.search(waiting)
+        assert wait and 0 < int(wait.group(1)) <= LONGEST_RESEND_WAIT_SECONDS, waiting
+        assert VERIFICATION_CODE_PROMPT in waiting, waiting
+        assert not (server.run_dir / MAIL_CAPTURE).exists()
+        menu = registration_answer(connection, code)
+        assert VERIFIED_REPLY in menu and ACCOUNT_MENU_PROMPT in menu, menu
+
+    record = record_of_account(server.lib_dir, NEW_EMAIL)
+    assert record["email_verified"] is True and record["email_verified_by"] == "email-code"
+    assert record["verification_code_hash"] == "" and record["verification_code_expires_at"] == 0
+
+
+@pytest.mark.characters(IMPLEMENTOR)
+def test_five_wrong_verification_codes_disconnect_the_unverified_account(server) -> None:
+    """Four wrong answers reprompt, then the fifth exhausts the code and closes the connection."""
+    with account_connection(server.handle, server.run_dir, "wrongverification") as connection:
+        start_registration(connection, NEW_EMAIL, FIRST_PASSWORD)
+        code = take_mailed_code(server.run_dir, NEW_EMAIL)
+        wrong = "000000" if code != "000000" else "000001"
+        for _attempt in range(ATTEMPTS_ALLOWED - 1):
+            reply = registration_answer(connection, wrong)
+            assert INVALID_VERIFICATION_REPLY in reply and VERIFICATION_CODE_PROMPT in reply, reply
+        connection.send_line(wrong)
+        last = connection.expect([EXHAUSTED_REPLY, VERIFICATION_CODE_PROMPT])
+        assert EXHAUSTED_REPLY in last, last
+        assert closes_within(connection, CLOSE_TIMEOUT_SECONDS)
+
+    record = record_of_account(server.lib_dir, NEW_EMAIL)
+    assert record["email_verified"] is False and record["verification_code_hash"] == ""
+    assert record["verification_attempt_count"] == ATTEMPTS_ALLOWED
 
 
 @pytest.mark.characters(IMPLEMENTOR)
@@ -262,8 +284,8 @@ def test_a_password_reset_verifies_an_account_that_never_entered_its_code(server
             assert INVALID_CREDENTIALS_REPLY in refused, refused
         connection.send_line(RESET_MENU_RESET)
         connection.expect([RESET_CODE_PROMPT])
-        make_the_password_the_reset_code(server)
-        connection.send_line(FIRST_PASSWORD)
+        code = take_mailed_code(server.run_dir, NEW_EMAIL, reset=True)
+        connection.send_line(code)
         code_reply = connection.expect([NEW_PASSWORD_PROMPT, INVALID_RESET_CODE_REPLY])
         assert NEW_PASSWORD_PROMPT in code_reply, code_reply
         connection.send_line(RESET_PASSWORD)
