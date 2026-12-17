@@ -14,8 +14,10 @@ inline constexpr std::size_t MAX_ENTRIES = 32'768;
 
 // Decoded legacy string lengths exclude the terminator.
 inline constexpr std::size_t MAX_BOARD_HEADING_BYTES = 512;
-inline constexpr std::size_t MAX_BOARD_BODY_BYTES = 4096;
-inline constexpr std::size_t MAX_MAIL_BODY_BYTES = 4000;
+// The game's text editor has kept up to MAX_STRING_LENGTH - 1 bytes in a post or letter.
+inline constexpr std::size_t MAX_EDITED_TEXT_BYTES = 8191;
+inline constexpr std::size_t MAX_BOARD_BODY_BYTES = MAX_EDITED_TEXT_BYTES;
+inline constexpr std::size_t MAX_MAIL_BODY_BYTES = MAX_EDITED_TEXT_BYTES;
 // Bound the number of distinct folded recipient keys in one legacy import.
 inline constexpr std::size_t MAX_MAIL_GROUPS = 1024;
 // Site, issuer and signed creation time token lengths in legacy ban groups.

@@ -1,5 +1,6 @@
 #include "rots/persistence_codec/board_codec.h"
 #include "rots/persistence_codec/operational_limits.h"
+#include <cstdint>
 #include <gtest/gtest.h>
 #include <limits>
 #include <string>
@@ -38,6 +39,36 @@ namespace {
         EXPECT_EQ(first.source.offset, field_offset);
         EXPECT_EQ(first.field, field);
         EXPECT_FALSE(decode_legacy_board(bytes, 500));
+    }
+
+    // MAX_STRING_LENGTH - 1: the longest text the editor kept before its 2026-09-27 headroom cap.
+    constexpr std::size_t LONGEST_EDITOR_TEXT = 8191;
+
+    void append_word(std::string& out_bytes, std::int32_t value)
+    {
+        auto bits = static_cast<std::uint32_t>(value);
+        for (std::size_t index = 0; index < 4; ++index) {
+            out_bytes.push_back(static_cast<char>(bits & 0xff));
+            bits >>= 8;
+        }
+    }
+
+    // A one-post legacy board whose body holds length bytes, independently of the decoder.
+    std::string single_post(std::size_t length)
+    {
+        std::string bytes;
+        append_word(bytes, 1);
+        append_word(bytes, 1);
+        // Slot, number, pointer, level, time, heading length and body length.
+        const std::int32_t fields[] = { 0, 1, 0, 1, 0, 2, static_cast<std::int32_t>(length + 1) };
+        for (const auto field : fields) {
+            append_word(bytes, field);
+        }
+        bytes += "H"sv;
+        bytes += '\0';
+        bytes.append(length, 'b');
+        bytes += '\0';
+        return bytes;
     }
 } // namespace
 
@@ -146,7 +177,6 @@ TEST(BoardCodec, RejectsInvalidNumbersAndUnrepresentableTexts)
     expect_bad_byte(28, 0, DecodeField::BOARD_HEADING, 1, 28);
     expect_bad_byte(35, '\x7f', DecodeField::BOARD_BODY, 1, 32);
     expect_bad_byte(31, '\xff', DecodeField::BOARD_HEADING, 1, 28);
-    expect_bad_byte(76, 0, DecodeField::BOARD_BODY, 2, 76);
     expect_bad_byte(37, 0, DecodeField::BOARD_HEADING, 1, 36);
     expect_bad_byte(39, '!', DecodeField::BOARD_HEADING, 1, 36);
     expect_bad_byte(47, 0, DecodeField::BOARD_BODY, 1, 40);
@@ -157,6 +187,58 @@ TEST(BoardCodec, RejectsInvalidNumbersAndUnrepresentableTexts)
     std::string duplicate(DOCUMENT);
     duplicate.replace(duplicate.find("number\":5"), 9, "number\":2");
     EXPECT_FALSE(decode_board(duplicate, 500));
+}
+
+TEST(BoardCodec, DecodesAnAbandonedDraftAsAnEmptyBody)
+{
+    // save_board writes a zero body length and no body bytes for a post whose text is unfinished.
+    std::string last_draft(GENERAL);
+    last_draft[76] = '\0';
+    last_draft.pop_back();
+    std::string first_draft(GENERAL);
+    first_draft[32] = '\0';
+    first_draft.erase(40, 12);
+    for (const auto& bytes : { last_draft, first_draft }) {
+        SCOPED_TRACE(bytes.size());
+        DecodeIssues issues;
+        const auto decoded = decode_legacy_board(bytes, 500, &issues);
+        ASSERT_TRUE(decoded);
+        EXPECT_EQ(issues.observed, 0u);
+        ASSERT_EQ(issues.positions.size(), 2u);
+        const auto& board = *decoded.value();
+        ASSERT_EQ(board.entries.size(), 2u);
+        EXPECT_EQ(board.entries[0].heading, "Two");
+        EXPECT_EQ(board.entries[1].heading, "Five & <more>");
+        EXPECT_TRUE(board.entries[1].body.empty());
+        EXPECT_TRUE(encode_board(board, MAX_JSON_BYTES, 500));
+    }
+
+    const auto last = decode_legacy_board(last_draft, 500);
+    ASSERT_TRUE(last);
+    const auto encoded = encode_board(*last.value(), MAX_JSON_BYTES, 500);
+    ASSERT_TRUE(encoded);
+    EXPECT_EQ(*encoded.value(), DOCUMENT);
+    const auto first = decode_legacy_board(first_draft, 500);
+    ASSERT_TRUE(first);
+    EXPECT_TRUE(first.value()->entries[0].body.empty());
+}
+
+TEST(BoardCodec, AcceptsLegacyBodiesUpToTheEditorsLongestText)
+{
+    const auto accepted = decode_legacy_board(single_post(LONGEST_EDITOR_TEXT), 100);
+    ASSERT_TRUE(accepted);
+    ASSERT_EQ(accepted.value()->entries.size(), 1u);
+    EXPECT_EQ(accepted.value()->entries.front().body, std::string(LONGEST_EDITOR_TEXT, 'b'));
+    EXPECT_TRUE(encode_board(*accepted.value(), MAX_JSON_BYTES, 100));
+
+    DecodeIssues issues;
+    const auto refused = decode_legacy_board(single_post(LONGEST_EDITOR_TEXT + 1), 100, &issues);
+    ASSERT_FALSE(refused);
+    EXPECT_EQ(*refused.error(), CodecError::INVALID_RECORD);
+    ASSERT_EQ(issues.details.size(), 1u);
+    EXPECT_EQ(issues.details.front().field, DecodeField::BOARD_BODY);
+    EXPECT_EQ(issues.details.front().reason, DecodeReason::LIMIT);
+    EXPECT_EQ(issues.details.front().source.offset, 32u);
 }
 
 TEST(BoardCodec, BoundsPostCountsAndFieldBytesInBothDirections)
@@ -171,7 +253,7 @@ TEST(BoardCodec, BoundsPostCountsAndFieldBytesInBothDirections)
 
         auto& first = board.entries.front();
         first.heading.assign(512, 'h');
-        first.body.assign(4096, '\n');
+        first.body.assign(MAX_BOARD_BODY_BYTES, '\n');
         const auto encoded = encode_board(board, MAX_JSON_BYTES, capacity);
         ASSERT_TRUE(encoded);
         const auto loaded = decode_board(*encoded.value(), capacity);

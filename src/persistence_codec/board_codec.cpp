@@ -186,6 +186,11 @@ namespace {
             if (!read_text(item, header + HEADING_LENGTH, DecodeField::BOARD_HEADING, MAX_BOARD_HEADING_BYTES, out_post.heading)) {
                 return false;
             }
+
+            // save_board stores a zero length and no bytes for a post whose text is unfinished.
+            if (*legacy_word(input, header + BODY_LENGTH) == 0) {
+                return true;
+            }
             return read_text(item, header + BODY_LENGTH, DecodeField::BOARD_BODY, MAX_BOARD_BODY_BYTES, out_post.body);
         }
 

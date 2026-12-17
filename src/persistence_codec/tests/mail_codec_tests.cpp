@@ -43,6 +43,9 @@ namespace {
         return block;
     }
 
+    // MAX_STRING_LENGTH - 1: the longest letter the editor kept before its 2026-10-27 4,000 cap.
+    constexpr std::size_t LONGEST_EDITOR_TEXT = 8191;
+
     // Header points to the first continuation, with each subsequent block adjacent.
     std::string chain(std::string_view body)
     {
@@ -82,7 +85,8 @@ namespace {
 
     TEST(MailCodec, ReassemblesEachOwnedBlockExactlyOnce)
     {
-        for (const std::size_t length : { 1, 55, 56, 150, 151, 4000 }) {
+        const std::size_t lengths[] = { 1, 55, 56, 150, 151, 4000, LONGEST_EDITOR_TEXT };
+        for (const auto length : lengths) {
             SCOPED_TRACE(length);
             std::string body(length, 'A');
             for (std::size_t index = 0; index < length; ++index) {
@@ -101,7 +105,8 @@ namespace {
             EXPECT_FALSE(entries.front().recipient);
         }
         expect_invalid(header(""), DecodeField::MAIL_BODY, DecodeReason::INVALID_VALUE, 0, 0);
-        expect_invalid(chain(std::string(4001, 'a')), DecodeField::MAIL_BODY, DecodeReason::LIMIT, 0, 4200);
+        // The header holds 55 bytes and each continuation 95, so the 86th continuation overflows.
+        expect_invalid(chain(std::string(LONGEST_EDITOR_TEXT + 1, 'a')), DecodeField::MAIL_BODY, DecodeReason::LIMIT, 0, 8600);
     }
 
     TEST(MailCodec, KeepsHeaderOrderOnlyOnTies)
