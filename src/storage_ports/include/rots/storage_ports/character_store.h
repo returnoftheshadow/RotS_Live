@@ -20,6 +20,7 @@ public:
         domain_ids::PersistentId persistent_id { 0u }; // Durable identity.
         std::string name; // Name at last save.
         std::int32_t level = 0; // Saved roster level.
+        std::string owner_email; // Normalized email of the account it is filed under.
     };
 
     // Disposition of the former character record on deletion.

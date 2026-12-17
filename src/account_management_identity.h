@@ -106,7 +106,7 @@ bool clear_account_login_failures(const std::string& root_directory, const std::
 // Begin a forgot-password reset for the account at this address. Malformed addresses, addresses
 // with no account, and repeat requests inside the resend cooldown all return true having written
 // and mailed nothing -- a failed request must never reveal whether an account exists.
-// *code_expires_at is always sent_at + PASSWORD_RESET_WINDOW_SECONDS: a synthetic value derived
+// *code_expires_at is always sent_at + CODE_LIFETIME_SECONDS: a synthetic value derived
 // only from the caller's clock, never from stored state. The caller stamps a visible connection
 // deadline from it, so anything account-dependent here would leak through how long the connection
 // lived. Inside the cooldown the pending code may therefore expire slightly before the deadline.

@@ -13,6 +13,11 @@ color_palette
 persistence_dto
 persistence_codec
 storage_ports
+account_domain
 world_codecs
 world_catalog
+class_catalog
+roster_order
+character_creation
+character_repository
 storage_fs

@@ -16,6 +16,8 @@ from rots_harness.saved_files import (
     HARNESS_ACCOUNT_FOLDER,
     HEAD_WEAR_POSITION,
     account_file,
+    folder_of_account,
+    record_of_account,
     saved_wear_positions,
     stored_account,
 )
@@ -43,6 +45,19 @@ def test_the_harness_account_folder_is_the_harness_emails() -> None:
 def test_stored_account_reads_the_harness_account_record(tmp_path: Path) -> None:
     write_json(tmp_path / HARNESS_ACCOUNT_FILE, {"roster_sort": "level"})
     assert stored_account(tmp_path) == {"roster_sort": "level"}
+
+
+def test_account_record_reads_the_record_of_the_account_in_any_letter_range(tmp_path: Path) -> None:
+    folder = tmp_path / "accounts" / "K-O" / "other@example.com"
+    write_json(folder / "account.json", {"account_name": "other"})
+    write_json(tmp_path / HARNESS_ACCOUNT_FILE, {"account_name": "harness"})
+    assert folder_of_account(tmp_path, "other@example.com") == folder
+    assert record_of_account(tmp_path, "other@example.com") == {"account_name": "other"}
+
+
+def test_account_folder_fails_naming_the_email_when_there_is_none(tmp_path: Path) -> None:
+    with pytest.raises(AssertionError, match="expected one folder for other@example.com"):
+        folder_of_account(tmp_path, "other@example.com")
 
 
 def test_account_file_finds_the_one_file_in_any_account_folder(tmp_path: Path) -> None:

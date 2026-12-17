@@ -195,7 +195,7 @@ bool make_fixture_character(const FixtureSpec::Character& spec, const std::strin
     stand_in.character = character.get();
     character->desc = &stand_in;
 
-    spec.profession_points->apply_to(*character);
+    set_profession_points(*character, *spec.profession_points);
     init_char(character.get());
     character->specials2.idnum = idnum;
     // The two start-of-life steps of finalize_new_character_start_state(), without its load-room

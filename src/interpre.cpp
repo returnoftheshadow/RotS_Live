@@ -39,6 +39,7 @@
 #include "profession_points.h"
 #include "profs.h"
 #include "protos.h"
+#include "rots/class_catalog/playable_races.h"
 #include "savebench.h"
 #include "script.h"
 #include "spells.h"
@@ -4337,47 +4338,23 @@ void nanny(struct descriptor_data* d, char* arg)
 
         *arg = LOWER(*arg);
 
-        switch (*arg) {
-        case 'h':
-            GET_RACE(d->character) = RACE_HUMAN;
-            break;
-        case 'd':
-            GET_RACE(d->character) = RACE_DWARF;
-            break;
-        case 'w':
-            GET_RACE(d->character) = RACE_WOOD;
-            break;
-        case 'b':
-            GET_RACE(d->character) = RACE_HOBBIT;
-            break;
-        case 'u':
-            GET_RACE(d->character) = RACE_URUK;
-            break;
-        case 'c':
-            GET_RACE(d->character) = RACE_ORC;
-            break;
-        case 'l':
-            GET_RACE(d->character) = RACE_MAGUS;
-            break;
-        case 'n':
-            GET_RACE(d->character) = RACE_BEORNING;
-            break;
-        case 'o':
-            GET_RACE(d->character) = RACE_OLOGHAI;
-            break;
-        case 'r':
-            GET_RACE(d->character) = RACE_HARADRIM;
-            break;
-        case '?':
-            do_help(d->character, arg + 1, 0, 0, 0);
-            SEND_TO_Q("\n\rRace: ", d);
-            STATE(d) = CON_QRACE;
-            return;
-        default:
-            SEND_TO_Q("\r\nThat's not a race.\r\n"
-                      "Race: ",
-                d);
-            return;
+        {
+            if (*arg == '?') {
+                do_help(d->character, arg + 1, 0, 0, 0);
+                SEND_TO_Q("\n\rRace: ", d);
+                STATE(d) = CON_QRACE;
+                return;
+            }
+
+            const rots::class_catalog::PlayableRace* const chosen_race
+                = rots::class_catalog::find_playable_race(*arg);
+            if (chosen_race == nullptr) {
+                SEND_TO_Q("\r\nThat's not a race.\r\n"
+                          "Race: ",
+                    d);
+                return;
+            }
+            GET_RACE(d->character) = chosen_race->race;
         }
 
         /* end race */
@@ -4440,7 +4417,7 @@ void nanny(struct descriptor_data* d, char* arg)
                 return;
             }
 
-            chosen_class->points.apply_to(*d->character);
+            set_profession_points(*d->character, chosen_class->points);
         }
         STATE(d) = begin_creation_appearance_prompts(d);
         break;
@@ -4784,7 +4761,7 @@ int new_player_select(struct descriptor_data* d, char* arg)
         if (*(arg + 1) == '\0') {
             const StandardClass* const standard_class = find_standard_class(*arg);
             if (standard_class != nullptr) {
-                standard_class->points.apply_to(*d->character);
+                set_profession_points(*d->character, standard_class->points);
                 draw_coofs(buf, d->character);
                 SEND_TO_Q("Ok, your abilities are now as follows:\n\r", d);
                 SEND_TO_Q(buf, d);
@@ -4805,7 +4782,7 @@ int new_player_select(struct descriptor_data* d, char* arg)
 
         if (*arg == '=') {
             std::string finish_error;
-            if (ProfessionPoints::from_character(*d->character, finish_error)) {
+            if (allotted_points(*d->character, finish_error)) {
                 return begin_creation_appearance_prompts(d);
             } else {
                 SEND_TO_Q("You've allocated more than 150 creation points.\r\n"

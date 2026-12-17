@@ -2,10 +2,11 @@
 
 HarnessServer.login logs a character in and quits it after the test. A scenario about the account
 menu itself needs a connection that stops at the email prompt, or one it closes without quitting;
-these helpers open one for the length of a with block and close it at the end. The texts here
-are the account-menu and `account` command texts two or more account scenario files share; the
-login dialogue's own prompts are in session.py and launcher.py. Callers pass the server's handle
-and run directory (server.handle, server.run_dir), as GameSession takes them.
+these helpers open one for the length of a with block and close it at the end. Others register a
+new account, open the account menu of any account and answer the new character name prompt. The
+texts here are the account-menu and `account` command texts two or more account scenario files
+share; the login dialogue's own prompts are in session.py and launcher.py. Callers pass the
+server's handle and run directory (server.handle, server.run_dir), as GameSession takes them.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ from pathlib import Path
 
 from rots_harness.characters import HARNESS_EMAIL, HARNESS_PASSWORD, Character
 from rots_harness.launcher import LOGIN_EMAIL_PROMPT, ServerHandle
-from rots_harness.session import GameSession
+from rots_harness.session import ACCOUNT_MENU_PROMPT, LOGIN_PASSWORD_PROMPT, GameSession
 
 # The account menu's create-a-new-character choice (show_account_menu, interpre.cpp).
 ACCOUNT_MENU_NEW_CHARACTER = "4"
@@ -27,7 +28,7 @@ NEW_CHARACTER_NAME_PROMPT = "New character name:"
 # BAD_CREDENTIALS_START.
 INVALID_CREDENTIALS_REPLY = "Invalid account credentials."
 # What a password too short for the account layer prints, at the reset menu's new password and
-# for `account passwd` (is_valid_password, account_management_identity.cpp).
+# for `account passwd` (describe, account_domain/identity_rules.cpp).
 SHORT_PASSWORD_REPLY = "Passwords must be at least 8 characters long."
 # The start of the character list line of `account show` (format_account_summary,
 # account_management_presentation.cpp).
@@ -35,6 +36,59 @@ ACCOUNT_SHOW_CHARACTERS_START = "Characters ("
 # The level and race columns of a roster row whose character file cannot be read, between the
 # row number and the name (format_account_character_short_entry, account_management.cpp).
 UNREADABLE_ROW_PART = "[ ?? ???]"
+# The question an address without an account gets at the email prompt (CON_NME in nanny,
+# interpre.cpp).
+CREATE_ACCOUNT_QUESTION = "Create one? (Y/N):"
+# The prompt for a new account's password (CON_ACCTNEWCNF and CON_ACCTNEWPWD in nanny).
+NEW_ACCOUNT_PASSWORD_PROMPT = "Please enter a password:"
+# The prompt after an accepted new account password (CON_ACCTNEWPWD in nanny).
+RETYPE_ACCOUNT_PASSWORD_PROMPT = "Please retype your password:"
+# The prompt for the mailed code, shown only when the server could mail it
+# (show_account_verification_prompt, interpre.cpp).
+VERIFICATION_CODE_PROMPT = "Verification code (or type RESEND/CANCEL):"
+# The answer at VERIFICATION_CODE_PROMPT that returns to the email prompt (CON_ACCTVERIFY in nanny).
+VERIFICATION_CANCEL = "cancel"
+# What `account verify` prints (do_account, act_wiz.cpp).
+ACCOUNT_VERIFIED_REPLY = "Account email verified."
+# The account menu's log-out choice (show_account_menu, interpre.cpp).
+ACCOUNT_MENU_LOG_OUT = "0"
+# What account log-out prints before the connection closes (CON_ACCTMENU in nanny, interpre.cpp).
+GOODBYE_REPLY = "Goodbye."
+# Seconds a connection is given to close after its last line: the game loop closes it in the
+# CON_CLOSE sweep of a later pass (game_loop, comm.cpp).
+CLOSE_TIMEOUT_SECONDS = 3.0
+# A password no test gives an account.
+WRONG_PASSWORD = "Wrongpass9"
+# Wrong passwords before the reset menu, and wrong reset codes before the connection closes
+# (nanny, interpre.cpp).
+ATTEMPTS_ALLOWED = 5
+# The reset menu shown instead of the password prompt after the last wrong password
+# (show_account_reset_menu, interpre.cpp).
+RESET_MENU_LINES = (
+    "1) Reset your account password",
+    "0) Disconnect",
+    "This menu will close in 90 seconds.",
+)
+# The reset menu's reset choice (CON_ACCTPWDFAIL in nanny, interpre.cpp).
+RESET_MENU_RESET = "1"
+# The prompt for the emailed reset code (CON_ACCTPWDFAIL and CON_ACCTFORGOTCODE in nanny).
+RESET_CODE_PROMPT = "Reset code:"
+# What each wrong reset code but the last prints (CON_ACCTFORGOTCODE in nanny).
+INVALID_RESET_CODE_REPLY = "That reset code is invalid."
+# The prompt after a correct reset code (CON_ACCTFORGOTCODE in nanny).
+NEW_PASSWORD_PROMPT = "New account password:"
+# The prompt after the new password (CON_ACCTFORGOTNEW in nanny).
+RETYPE_PASSWORD_PROMPT = "Retype the new password:"
+# What a completed reset prints before the connection closes (CON_ACCTFORGOTCNF).
+PASSWORD_UPDATED_LINES = ("Your password has been updated.", "Please log in again with your new password.")
+# The character menu's back-to-the-account-menu choice (show_character_menu_impl, interpre.cpp).
+CHARACTER_MENU_BACK = "0"
+# What a name another account (or this one) already links prints (CON_ACCTNEWCHAR in nanny).
+NAME_ALREADY_LINKED_REPLY = "That character name is already linked to an account."
+# The end of the question a free name gets (CON_ACCTNEWCHAR in nanny).
+ROLEPLAY_QUESTION_END = "a suitable name for roleplay in Middle-earth (Y/N)?"
+# The full question a free name gets; format with the name (CON_ACCTNEWCHAR in nanny).
+ROLEPLAY_QUESTION_FORMAT = "Is {} a suitable name for roleplay in Middle-earth (Y/N)?"
 
 
 @contextlib.contextmanager
@@ -93,3 +147,50 @@ def account_show_characters(implementor: GameSession) -> str:
     lines = [line.strip() for line in reply_lines if line.strip().startswith(ACCOUNT_SHOW_CHARACTERS_START)]
     assert len(lines) == 1, reply.text
     return lines[0]
+
+
+def register_account(connection: GameSession, email: str, password: str) -> str:
+    """Register email at the email prompt and return the reply that ended the registration.
+
+    The account is left unverified and the connection at the email prompt: a server without a mail
+    program returns there itself, and one with a mail program asks for the code, which is
+    cancelled. Nothing in the reply is asserted. Fails with SessionTimeout when a prompt does not
+    come, as for an address that has an account.
+    """
+    connection.send_line(email)
+    connection.expect([CREATE_ACCOUNT_QUESTION])
+    connection.send_line("y")
+    connection.expect([NEW_ACCOUNT_PASSWORD_PROMPT])
+    connection.send_line(password)
+    connection.expect([RETYPE_ACCOUNT_PASSWORD_PROMPT])
+    connection.send_line(password)
+    reply = connection.expect([VERIFICATION_CODE_PROMPT, LOGIN_EMAIL_PROMPT])
+    if VERIFICATION_CODE_PROMPT in reply:
+        connection.send_line(VERIFICATION_CANCEL)
+        connection.expect([LOGIN_EMAIL_PROMPT])
+
+    return reply
+
+
+def verify_account(implementor: GameSession, email: str) -> None:
+    """Mark the account's email verified with `account verify`, asserting the reply says so."""
+    reply = implementor.command(f"account verify {email}")
+    assert ACCOUNT_VERIFIED_REPLY in reply.text, reply.text
+
+
+def open_account_menu(connection: GameSession, email: str, password: str) -> str:
+    """Sign in at the email prompt and return the password's reply, up to the account menu.
+
+    SessionTimeout passes through when the password is refused or the account is unverified.
+    """
+    connection.send_line(email)
+    connection.expect([LOGIN_PASSWORD_PROMPT])
+    connection.send_line(password)
+    return connection.expect([ACCOUNT_MENU_PROMPT])
+
+
+def new_name_answer(connection: GameSession, name: str) -> str:
+    """Send name at the new character name prompt and return the reply up to the next prompt."""
+    connection.send_line(name)
+    outcomes = [NEW_CHARACTER_NAME_PROMPT, ROLEPLAY_QUESTION_END, ACCOUNT_MENU_PROMPT, LOGIN_EMAIL_PROMPT]
+    return connection.expect(outcomes)

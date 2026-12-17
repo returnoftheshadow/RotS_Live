@@ -59,6 +59,7 @@ TEST_F(PlayerStorage, ImportsDeviceNamesAndAcceptsAnIdenticalSecondImport)
     ASSERT_TRUE(index);
     ASSERT_EQ(index.value()->size(), 1u);
     EXPECT_EQ(index.value()->front().level, 47);
+    EXPECT_EQ(index.value()->front().owner_email, HERO.owner_email);
     const auto history = players.load_history(HERO);
     ASSERT_TRUE(history);
     EXPECT_EQ(history.value()->entries.size(), 1u);

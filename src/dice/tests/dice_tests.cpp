@@ -62,3 +62,31 @@ TEST(Dice, FullIntegerIntervalUsesOneSharedDrawInEitherOrder)
     EXPECT_EQ(third, std::rand());
     std::srand(1);
 }
+
+TEST(Dice, AUnitDrawIsOneSharedValueDividedByTheLargest)
+{
+    std::srand(42);
+    const int first = std::rand();
+    const int second = std::rand();
+
+    std::srand(42);
+    rots::dice::StdlibRandomSource source;
+    rots::dice::RandomSource& game_rule_source = source;
+    EXPECT_DOUBLE_EQ(first / static_cast<double>(RAND_MAX), game_rule_source.unit());
+    EXPECT_EQ(second, std::rand());
+    std::srand(1);
+}
+
+TEST(Dice, ASeededUnitDrawConsumesOneValueAndStaysBetweenZeroAndOne)
+{
+    rots::dice::SeededRandomSource source(42);
+    std::mt19937 expected(42);
+    const double largest = static_cast<double>(std::mt19937::max());
+    for (int draw = 0; draw < 1000; ++draw) {
+        const double value = source.unit();
+        EXPECT_DOUBLE_EQ(expected() / largest, value);
+        EXPECT_GE(value, 0.0);
+        EXPECT_LE(value, 1.0);
+    }
+    EXPECT_EQ(static_cast<int>(expected() % 6) + 1, source.next_int(1, 6));
+}

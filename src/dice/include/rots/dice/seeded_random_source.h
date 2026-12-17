@@ -16,6 +16,7 @@ public:
     }
     int next_int(int from, int to) override;
     int roll_dice(int count, int sides) override;
+    double unit() override;
 
 private:
     std::mt19937 engine; // State owned by this stream alone.

@@ -12,6 +12,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "rots/persistence_codec/old_enchantments.h"
 #include "rots/text_formatting/ascii.h"
 #include "color.h"
 #include "comm.h"
@@ -63,6 +64,7 @@
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -4763,40 +4765,44 @@ bool write_exploit_record_for_character(const std::string& root_directory, const
 
 namespace {
 
-// Weapons built +6 OB and magic. A saved copy of one is, field for field, a plain weapon someone
-// cast enchant weapon on, so the two are told apart by number.
-const int kWeaponsBuiltWithSixOb[] = { 5039, 5410, 5614 };
+// The old-enchantment rule uses the server's codes.
+static_assert(rots::persistence_codec::ITEM_WEAPON == ITEM_WEAPON);
+static_assert(rots::persistence_codec::ITEM_MAGIC == ITEM_MAGIC);
+static_assert(rots::persistence_codec::ITEM_ANTI_GOOD == ITEM_ANTI_GOOD);
+static_assert(rots::persistence_codec::ITEM_ANTI_EVIL == ITEM_ANTI_EVIL);
+static_assert(rots::persistence_codec::APPLY_NONE == APPLY_NONE);
+static_assert(rots::persistence_codec::APPLY_OB == APPLY_OB);
+static_assert(rots::persistence_codec::ENCHANT_OB == ENCHANT_OB);
+static_assert(rots::persistence_codec::ENCHANT_ALIGN_NEUTRAL == ENCHANT_ALIGN_NEUTRAL);
+static_assert(rots::persistence_codec::ENCHANT_ALIGN_GOOD == ENCHANT_ALIGN_GOOD);
+static_assert(rots::persistence_codec::ENCHANT_ALIGN_EVIL == ENCHANT_ALIGN_EVIL);
 
-// Returns true if record matches a pre-v2 enchant weapon (+6 OB, ITEM_MAGIC, no other affects,
-// weapon prototype, and not one of the naturally +6 OB weapons in kWeaponsBuiltWithSixOb).
-bool is_unrecorded_enchant(const objects_json::ObjectRecord& record)
+// Returns what the old-enchantment rule needs to know of an object's prototype, or nothing when no
+// prototype has that number.
+std::optional<rots::persistence_codec::PrototypeTraits> find_prototype_traits(int item_number)
 {
-    if (!record.enchants.empty() || !IS_SET(record.extra_flags, ITEM_MAGIC))
-        return false;
-    if (record.affects[0].location != APPLY_OB || record.affects[0].modifier != 6)
-        return false;
-    for (size_t index = 1; index < record.affects.size(); ++index)
-        if (record.affects[index].location != APPLY_NONE)
-            return false;
-    for (int vnum : kWeaponsBuiltWithSixOb)
-        if (record.item_number == vnum)
-            return false;
-    const int rnum = real_object(record.item_number);
-    return rnum >= 0 && obj_proto[rnum].obj_flags.type_flag == ITEM_WEAPON;
+    const int rnum = real_object(item_number);
+    if (rnum < 0) {
+        return std::nullopt;
+    }
+
+    const obj_flag_data& flags = obj_proto[rnum].obj_flags;
+    return rots::persistence_codec::PrototypeTraits { flags.type_flag,
+        static_cast<std::uint32_t>(flags.extra_flags) };
 }
 
-// The spell leaves ITEM_ANTI_EVIL for a good caster and ITEM_ANTI_GOOD for an evil one. A copy
-// carrying both got one of them from its prototype; that one is not the caster's.
-int unrecorded_enchant_align(const objects_json::ObjectRecord& record)
+// Returns the parts of a saved object that the old-enchantment rule looks at.
+rots::persistence_codec::SavedObjectTraits saved_object_traits(const objects_json::ObjectRecord& record)
 {
-    int flags = record.extra_flags & (ITEM_ANTI_GOOD | ITEM_ANTI_EVIL);
-    if (flags == (ITEM_ANTI_GOOD | ITEM_ANTI_EVIL))
-        flags &= ~obj_proto[real_object(record.item_number)].obj_flags.extra_flags;
-    if (flags == ITEM_ANTI_EVIL)
-        return ENCHANT_ALIGN_GOOD;
-    if (flags == ITEM_ANTI_GOOD)
-        return ENCHANT_ALIGN_EVIL;
-    return ENCHANT_ALIGN_NEUTRAL;
+    rots::persistence_codec::SavedObjectTraits traits;
+    static_assert(std::tuple_size_v<decltype(traits.affects)> == MAX_OBJ_AFFECT);
+    traits.item_number = record.item_number;
+    traits.extra_flags = static_cast<std::uint32_t>(record.extra_flags);
+    for (std::size_t slot = 0; slot < traits.affects.size(); ++slot) {
+        traits.affects[slot] = { record.affects[slot].location, record.affects[slot].modifier };
+    }
+    traits.recorded_enchantments = record.enchants.size();
+    return traits;
 }
 
 // Appends inferred ENCHANT_OB entries to every unrecorded enchanted weapon in *records; returns
@@ -4804,11 +4810,15 @@ int unrecorded_enchant_align(const objects_json::ObjectRecord& record)
 int record_old_enchants_in(std::vector<objects_json::ObjectRecord>* records)
 {
     int recorded = 0;
-    for (objects_json::ObjectRecord& record : *records)
-        if (is_unrecorded_enchant(record)) {
-            record.enchants.push_back({ ENCHANT_OB, unrecorded_enchant_align(record), 6 });
+    for (objects_json::ObjectRecord& record : *records) {
+        const rots::persistence_codec::SavedObjectTraits traits = saved_object_traits(record);
+        const auto enchantment
+            = rots::persistence_codec::find_old_enchantment(traits, find_prototype_traits);
+        if (enchantment) {
+            record.enchants.push_back({ enchantment->type, enchantment->alignment, enchantment->amount });
             recorded++;
         }
+    }
     return recorded;
 }
 

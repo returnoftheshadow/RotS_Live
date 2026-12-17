@@ -6,6 +6,9 @@
 #include "../owned_character.h"
 #include "../roster_cache.h"
 #include "../utils.h"
+#include "rots/account_domain/identity_rules.h"
+#include "rots/account_domain/mailed_code.h"
+#include "server_mail_command.h"
 #include "temporary_working_directory.h"
 #include "test_cleanup.h"
 
@@ -29,6 +32,8 @@
 extern struct player_index_element* player_table;
 extern int top_of_p_table;
 void save_player(struct char_data* ch, int load_room, int index_pos);
+
+namespace account_domain = rots::account_domain;
 
 namespace {
 
@@ -405,13 +410,13 @@ TEST_F(AccountManagement, RejectsEmailAddressesLongerThanTheStorageLayerCanCarry
 {
     std::string error_message;
 
-    const std::string at_the_limit = std::string(account::MAX_EMAIL_LENGTH - std::strlen("@example.com"), 'a') + "@example.com";
-    ASSERT_EQ(at_the_limit.length(), static_cast<std::size_t>(account::MAX_EMAIL_LENGTH));
+    const std::string at_the_limit = std::string(account_domain::MAX_EMAIL_LENGTH - std::strlen("@example.com"), 'a') + "@example.com";
+    ASSERT_EQ(at_the_limit.length(), account_domain::MAX_EMAIL_LENGTH);
     EXPECT_TRUE(account::is_valid_email(at_the_limit, &error_message)) << error_message;
 
-    const std::string one_over = std::string(1 + account::MAX_EMAIL_LENGTH - std::strlen("@example.com"), 'a') + "@example.com";
+    const std::string one_over = std::string(1 + account_domain::MAX_EMAIL_LENGTH - std::strlen("@example.com"), 'a') + "@example.com";
     EXPECT_FALSE(account::is_valid_email(one_over, &error_message));
-    EXPECT_NE(error_message.find(std::to_string(account::MAX_EMAIL_LENGTH)), std::string::npos) << error_message;
+    EXPECT_NE(error_message.find(std::to_string(account_domain::MAX_EMAIL_LENGTH)), std::string::npos) << error_message;
 }
 
 TEST_F(AccountManagement, AcceptsConservativeAccountNames)
@@ -451,7 +456,7 @@ TEST_F(AccountManagement, RejectsCharacterNamesThatAreNotSafePathComponents)
     EXPECT_FALSE(error_message.empty());
     EXPECT_FALSE(account::is_valid_character_name("../pi", &error_message));
     EXPECT_NE(error_message.find("letters"), std::string::npos) << error_message;
-    EXPECT_FALSE(account::is_valid_character_name(std::string(account::MAX_ACCOUNT_NAME_LENGTH + 1, 'a'), &error_message));
+    EXPECT_FALSE(account::is_valid_character_name(std::string(account_domain::MAX_ACCOUNT_NAME_LENGTH + 1, 'a'), &error_message));
 }
 
 TEST_F(AccountManagement, RejectsPasswordsMissingRequiredComplexity)
@@ -540,7 +545,7 @@ TEST_F(AccountManagement, PreparesEmailVerificationCodesWithFifteenMinuteExpiry)
     EXPECT_EQ(verification_code.size(), 6u);
     EXPECT_FALSE(account_data.verification_code_hash.empty());
     EXPECT_EQ(account_data.verification_code_sent_at, 1700002000);
-    EXPECT_EQ(account_data.verification_code_expires_at, 1700002000 + account::EMAIL_VERIFICATION_WINDOW_SECONDS);
+    EXPECT_EQ(account_data.verification_code_expires_at, 1700002000 + account_domain::CODE_LIFETIME_SECONDS);
 }
 
 TEST_F(AccountManagement, ConfirmsMatchingEmailVerificationCodesAndClearsPendingState)
@@ -585,7 +590,7 @@ TEST_F(AccountManagement, RejectsExpiredEmailVerificationCodes)
     std::string verification_code;
     ASSERT_TRUE(account::prepare_email_verification_code(&account_data, 1700002000, &verification_code, &error_message)) << error_message;
 
-    EXPECT_FALSE(account::confirm_email_verification_code(&account_data, verification_code, "email-code", 1700002000 + account::EMAIL_VERIFICATION_WINDOW_SECONDS + 1, &error_message));
+    EXPECT_FALSE(account::confirm_email_verification_code(&account_data, verification_code, "email-code", 1700002000 + account_domain::CODE_LIFETIME_SECONDS + 1, &error_message));
     EXPECT_NE(error_message.find("expired"), std::string::npos);
 }
 
@@ -619,7 +624,7 @@ TEST_F(AccountManagement, InvalidatesVerificationCodeAfterTooManyInvalidAttempts
     std::string verification_code;
     ASSERT_TRUE(account::prepare_email_verification_code(&account_data, 1700002000, &verification_code, &error_message)) << error_message;
 
-    for (int attempt = 1; attempt < account::MAX_EMAIL_VERIFICATION_ATTEMPTS; ++attempt) {
+    for (int attempt = 1; attempt < account_domain::MAX_CODE_ATTEMPTS; ++attempt) {
         EXPECT_FALSE(account::confirm_email_verification_code(&account_data, "000000", "email-code", 1700002100 + attempt, &error_message));
         EXPECT_NE(error_message.find("invalid"), std::string::npos);
     }
@@ -627,7 +632,7 @@ TEST_F(AccountManagement, InvalidatesVerificationCodeAfterTooManyInvalidAttempts
     EXPECT_FALSE(account::confirm_email_verification_code(&account_data, "000000", "email-code", 1700002200, &error_message));
     EXPECT_NE(error_message.find("Too many invalid"), std::string::npos);
     EXPECT_TRUE(account_data.verification_code_hash.empty());
-    EXPECT_EQ(account_data.verification_attempt_count, account::MAX_EMAIL_VERIFICATION_ATTEMPTS);
+    EXPECT_EQ(account_data.verification_attempt_count, account_domain::MAX_CODE_ATTEMPTS);
 }
 
 TEST_F(AccountManagement, ThrottlesVerificationCodeResendsForRecentlyIssuedCodes)
@@ -642,7 +647,7 @@ TEST_F(AccountManagement, ThrottlesVerificationCodeResendsForRecentlyIssuedCodes
     ASSERT_TRUE(account::write_account_file(temp_directory.path(), created_account, &error_message)) << error_message;
 
     account::AccountData pending_account;
-    EXPECT_FALSE(account::start_email_verification(temp_directory.path(), created_account.account_name, 1700005100 + account::EMAIL_VERIFICATION_RESEND_COOLDOWN_SECONDS - 1, &pending_account, &error_message));
+    EXPECT_FALSE(account::start_email_verification(temp_directory.path(), created_account.account_name, 1700005100 + account_domain::CODE_RESEND_COOLDOWN_SECONDS - 1, &pending_account, &error_message));
     EXPECT_NE(error_message.find("Please wait"), std::string::npos);
 }
 
@@ -676,6 +681,222 @@ TEST_F(AccountManagement, UsesConfiguredSendmailCommandForVerificationEmailDeliv
         << "Expected the verification email subject to be written to the configured sendmail command.";
     EXPECT_NE(captured_mail.find("Verification code: "), std::string::npos)
         << "Expected the verification email body to include the generated code.";
+}
+
+namespace {
+
+// An account whose mail goes to a script that keeps the last message. Standard C++ cannot make the
+// script executable.
+struct MailedCodeTest {
+    // The storage root; also holds the mail script and the mail it captured.
+    TemporaryDirectory directory;
+    // Where the script writes the last message it was given.
+    std::string capture_path = directory.path() + "/captured-mail.txt";
+    // The script that stands in for the mail program.
+    std::string script_path = directory.path() + "/mail.sh";
+    // Makes the server use the script.
+    rots_tests::ServerMailCommand mail_command { script_path };
+
+    // Creates the account, with the script set to end with exit_status.
+    explicit MailedCodeTest(int exit_status)
+    {
+        write_text_file(script_path,
+            "#!/bin/sh\ncat > \"" + capture_path + "\"\nexit " + std::to_string(exit_status) + "\n");
+        make_file_executable(script_path);
+        std::string error_message;
+        EXPECT_TRUE(account::create_account(directory.path(), "alpha-admin", "player@example.com",
+            "ValidPass1", 1700001000, nullptr, &error_message))
+            << error_message;
+    }
+
+    // Returns the account as its file holds it.
+    account::AccountData stored() const
+    {
+        account::AccountData record;
+        std::string error_message;
+        EXPECT_TRUE(account::read_account_file(
+            directory.path(), "alpha-admin", &record, &error_message))
+            << error_message;
+        return record;
+    }
+
+    // Returns the six characters after label in the last message.
+    std::string mailed_code(const std::string& label) const
+    {
+        const std::string mail = read_file_contents(capture_path);
+        const size_t label_position = mail.find(label);
+        if (label_position == std::string::npos) {
+            ADD_FAILURE() << "No '" << label << "' in the mail: " << mail;
+            return "";
+        }
+        return mail.substr(label_position + label.size(), 6);
+    }
+};
+
+std::string expected_verification_mail(const std::string& code)
+{
+    return "To: player@example.com\n"
+           "From: RotS Account Verification <noreply@rotsmud.org>\n"
+           "Subject: RotS account verification code\n"
+           "\n"
+           "A verification code was requested for your RotS account.\n"
+           "\n"
+           "Email: player@example.com\n"
+           "Verification code: "
+        + code
+        + "\n"
+          "This code is valid for 15 minutes.\n"
+          "\n"
+          "If you did not request this code, you can ignore this email.\n";
+}
+
+std::string expected_reset_mail(const std::string& code)
+{
+    return "To: player@example.com\n"
+           "From: RotS Account Verification <noreply@rotsmud.org>\n"
+           "Subject: RotS account password reset code\n"
+           "\n"
+           "A password reset was requested for your RotS account.\n"
+           "\n"
+           "Email: player@example.com\n"
+           "Password reset code: "
+        + code
+        + "\n"
+          "This code is valid for 15 minutes.\n"
+          "\n"
+          "If you did not request this reset, you can ignore this email. Your password has\n"
+          "not been changed.\n";
+}
+
+void expect_fresh_verification_code(const account::AccountData& record, const std::string& code, long sent_at)
+{
+    EXPECT_TRUE(account::verify_password(code, record.verification_code_hash));
+    EXPECT_EQ(record.verification_code_sent_at, sent_at);
+    EXPECT_EQ(record.verification_code_expires_at, sent_at + 900);
+    EXPECT_EQ(record.verification_attempt_count, 0);
+    EXPECT_EQ(record.verification_last_attempt_at, 0);
+    EXPECT_EQ(record.updated_at, sent_at);
+    EXPECT_FALSE(record.email_verified);
+}
+
+void expect_fresh_reset_code(const account::AccountData& record, const std::string& code, long sent_at)
+{
+    EXPECT_TRUE(account::verify_password(code, record.password_reset_code_hash));
+    EXPECT_EQ(record.password_reset_code_sent_at, sent_at);
+    EXPECT_EQ(record.password_reset_code_expires_at, sent_at + 900);
+    EXPECT_EQ(record.password_reset_attempt_count, 0);
+    EXPECT_EQ(record.updated_at, sent_at);
+    EXPECT_TRUE(account::verify_password("ValidPass1", record.password_hash));
+}
+
+} // namespace
+
+TEST_F(AccountManagement, StartingEmailVerificationStoresTheMailedCodeAndReturnsTheRecord)
+{
+    const MailedCodeTest mail(0);
+    // Attempts left from an earlier code do not count against the new one.
+    account::AccountData record = mail.stored();
+    record.verification_attempt_count = 3;
+    record.verification_last_attempt_at = 1700001500;
+    ASSERT_TRUE(account::write_account_file(mail.directory.path(), record));
+
+    account::AccountData returned_record;
+    std::string error_message = "left over";
+    ASSERT_TRUE(account::start_email_verification(
+        mail.directory.path(), "alpha-admin", 1700002000, &returned_record, &error_message))
+        << error_message;
+    EXPECT_EQ(error_message, "");
+
+    const std::string code = mail.mailed_code("Verification code: ");
+    EXPECT_EQ(read_file_contents(mail.capture_path), expected_verification_mail(code));
+    expect_fresh_verification_code(mail.stored(), code, 1700002000);
+    EXPECT_EQ(account::serialize_account_to_json(returned_record),
+        account::serialize_account_to_json(mail.stored()));
+}
+
+TEST_F(AccountManagement, AVerificationCodeRequestedSixtySecondsLaterReplacesTheOldOne)
+{
+    const MailedCodeTest mail(0);
+    const std::string& root = mail.directory.path();
+    std::string error_message;
+    ASSERT_TRUE(account::start_email_verification(root, "alpha-admin", 1700002000, nullptr, &error_message))
+        << error_message;
+    const std::string first_code = mail.mailed_code("Verification code: ");
+
+    // Two random codes can be equal; ask again, a minute later each time, until they differ.
+    long sent_at = 1700002000;
+    std::string second_code = first_code;
+    for (int request = 0; request < 3 && second_code == first_code; ++request) {
+        sent_at += 60;
+        ASSERT_TRUE(account::start_email_verification(root, "alpha-admin", sent_at, nullptr, &error_message))
+            << error_message;
+        second_code = mail.mailed_code("Verification code: ");
+    }
+    ASSERT_NE(second_code, first_code);
+    expect_fresh_verification_code(mail.stored(), second_code, sent_at);
+
+    EXPECT_FALSE(account::complete_email_verification(
+        root, "alpha-admin", first_code, "email-code", sent_at, nullptr, &error_message));
+    EXPECT_EQ(error_message, "That verification code is invalid.");
+    EXPECT_TRUE(account::complete_email_verification(
+        root, "alpha-admin", second_code, "email-code", sent_at, nullptr, &error_message))
+        << error_message;
+    EXPECT_TRUE(mail.stored().email_verified);
+}
+
+TEST_F(AccountManagement, AFailedVerificationMailLeavesTheNewCodeStored)
+{
+    const MailedCodeTest mail(7);
+    account::AccountData returned_record;
+    returned_record.account_name = "untouched";
+    std::string error_message;
+    EXPECT_FALSE(account::start_email_verification(
+        mail.directory.path(), "alpha-admin", 1700002000, &returned_record, &error_message));
+    EXPECT_EQ(error_message, "sendmail reported a delivery failure with exit code 7.");
+    EXPECT_EQ(returned_record.account_name, "untouched");
+
+    expect_fresh_verification_code(mail.stored(), mail.mailed_code("Verification code: "), 1700002000);
+    // The undelivered code still holds the cooldown.
+    EXPECT_FALSE(account::start_email_verification(
+        mail.directory.path(), "alpha-admin", 1700002059, nullptr, &error_message));
+    EXPECT_EQ(error_message, "Please wait 1 seconds before requesting another verification code.");
+}
+
+TEST_F(AccountManagement, StartingAPasswordResetStoresTheMailedCode)
+{
+    const MailedCodeTest mail(0);
+    account::AccountData record = mail.stored();
+    record.password_reset_attempt_count = 3;
+    ASSERT_TRUE(account::write_account_file(mail.directory.path(), record));
+
+    long code_expires_at = 0;
+    std::string error_message = "left over";
+    ASSERT_TRUE(account::start_password_reset(
+        mail.directory.path(), " PLAYER@example.com", 1700002000, &code_expires_at, &error_message))
+        << error_message;
+    EXPECT_EQ(error_message, "");
+    EXPECT_EQ(code_expires_at, 1700002900);
+
+    const std::string code = mail.mailed_code("Password reset code: ");
+    EXPECT_EQ(read_file_contents(mail.capture_path), expected_reset_mail(code));
+    expect_fresh_reset_code(mail.stored(), code, 1700002000);
+}
+
+TEST_F(AccountManagement, AFailedPasswordResetMailLeavesTheNewCodeStored)
+{
+    const MailedCodeTest mail(7);
+    long code_expires_at = 0;
+    std::string error_message;
+    EXPECT_FALSE(account::start_password_reset(
+        mail.directory.path(), "player@example.com", 1700002000, &code_expires_at, &error_message));
+    EXPECT_EQ(error_message, "sendmail reported a delivery failure with exit code 7.");
+    EXPECT_EQ(code_expires_at, 1700002900);
+
+    const std::string code = mail.mailed_code("Password reset code: ");
+    expect_fresh_reset_code(mail.stored(), code, 1700002000);
+    EXPECT_TRUE(account::verify_password_reset_code(
+        mail.directory.path(), "player@example.com", code, 1700002000, &error_message))
+        << error_message;
 }
 
 TEST_F(AccountManagement, StartingEmailVerificationLeavesVerifiedAccountsVerified)
@@ -798,7 +1019,7 @@ TEST_F(AccountManagement, RejectsSelectionsBeyondTheDisplayedRosterRange)
 // the descriptor to a LARGE_BUFSIZE buffer and, once a write no longer fits, sets bufptr = -1 and
 // silently drops that write and every later one bound for the socket -- the player sees a blank
 // screen and never gets a prompt back. Nothing else bounds the roster against that limit, so
-// raising kMaxDisplayedAccountCharacters past what fits must fail here rather than on a player.
+// raising MAX_ROSTER_ROWS (roster_order.h) past what fits must fail here rather than on a player.
 TEST_F(AccountManagement, RendersAFullRosterWithinTheOutputBuffer)
 {
     account::AccountData account_data = make_account();
@@ -817,7 +1038,7 @@ TEST_F(AccountManagement, RendersAFullRosterWithinTheOutputBuffer)
 
     EXPECT_LT(prompt.size(), static_cast<size_t>(LARGE_BUFSIZE))
         << "A full roster no longer fits the descriptor output buffer; output would be silently "
-           "discarded. Lower kMaxDisplayedAccountCharacters or shorten the row format.";
+           "discarded. Lower MAX_ROSTER_ROWS or shorten the row format.";
 
     // The Side sort adds a section header and inter-section blank lines on top of every row, so it
     // renders slightly larger than the unsectioned Account sort above -- and that guard alone says
@@ -829,7 +1050,7 @@ TEST_F(AccountManagement, RendersAFullRosterWithinTheOutputBuffer)
 
     EXPECT_LT(side_sorted_prompt.size(), static_cast<size_t>(LARGE_BUFSIZE))
         << "A full Side-sorted roster no longer fits the descriptor output buffer; output would be "
-           "silently discarded. Lower kMaxDisplayedAccountCharacters or shorten the row/header format.";
+           "silently discarded. Lower MAX_ROSTER_ROWS or shorten the row/header format.";
 }
 
 TEST_F(AccountManagement, BlocksAndUnblocksAccountsWithAuditMetadata)
@@ -3572,7 +3793,7 @@ TEST_F(AccountManagement, StripsUnprintableAndOverlongHostsWhenRecordingFailedLo
     EXPECT_EQ(stored_account.failed_login_last_host.find('\x1b'), std::string::npos);
     EXPECT_EQ(stored_account.failed_login_last_host.find('\r'), std::string::npos);
     EXPECT_EQ(stored_account.failed_login_last_host.find('\n'), std::string::npos);
-    EXPECT_LE(stored_account.failed_login_last_host.size(), static_cast<size_t>(account::MAX_FAILED_LOGIN_HOST_LENGTH));
+    EXPECT_LE(stored_account.failed_login_last_host.size(), account_domain::MAX_LOGIN_HOST_LENGTH);
     // Only the control bytes go; the remaining "[2J" is inert text once the escape is gone.
     EXPECT_EQ(stored_account.failed_login_last_host.substr(0, 11), "evil[2Jhost");
 }
@@ -3690,9 +3911,9 @@ TEST_F(AccountManagement, DefaultsPasswordResetCodeMetadataWhenAccountJsonOmitsI
 
 TEST_F(AccountManagement, KeepsResetAndVerificationAttemptCapsUniform)
 {
-    EXPECT_EQ(account::MAX_PASSWORD_RESET_ATTEMPTS, account::MAX_EMAIL_VERIFICATION_ATTEMPTS);
-    EXPECT_EQ(account::PASSWORD_RESET_WINDOW_SECONDS, account::EMAIL_VERIFICATION_WINDOW_SECONDS);
-    EXPECT_EQ(account::PASSWORD_RESET_RESEND_COOLDOWN_SECONDS, account::EMAIL_VERIFICATION_RESEND_COOLDOWN_SECONDS);
+    EXPECT_EQ(account::MAX_PASSWORD_RESET_ATTEMPTS, account_domain::MAX_CODE_ATTEMPTS);
+    EXPECT_EQ(account_domain::CODE_LIFETIME_SECONDS, 900);
+    EXPECT_EQ(account_domain::CODE_RESEND_COOLDOWN_SECONDS, 60);
 }
 
 TEST_F(AccountManagement, StartPasswordResetIgnoresAddressesWithoutAnAccount)
@@ -3703,7 +3924,7 @@ TEST_F(AccountManagement, StartPasswordResetIgnoresAddressesWithoutAnAccount)
 
     EXPECT_TRUE(account::start_password_reset(temp_directory.path(), "nobody@example.com", 1700002000, &code_expires_at, &error_message)) << error_message;
 
-    EXPECT_EQ(code_expires_at, 1700002000 + account::PASSWORD_RESET_WINDOW_SECONDS);
+    EXPECT_EQ(code_expires_at, 1700002000 + account_domain::CODE_LIFETIME_SECONDS);
     struct stat file_info { };
     EXPECT_NE(stat(account::account_file_path(temp_directory.path(), "nobody@example.com").c_str(), &file_info), 0);
 }
@@ -3728,13 +3949,13 @@ TEST_F(AccountManagement, StartPasswordResetStoresAHashedCodeAndMailsIt)
     long code_expires_at = 0;
     ASSERT_TRUE(account::start_password_reset(root, "player@example.com", 1700002000, &code_expires_at, &error_message)) << error_message;
 
-    EXPECT_EQ(code_expires_at, 1700002000 + account::PASSWORD_RESET_WINDOW_SECONDS);
+    EXPECT_EQ(code_expires_at, 1700002000 + account_domain::CODE_LIFETIME_SECONDS);
 
     account::AccountData stored_account;
     ASSERT_TRUE(account::read_account_file(root, "alpha-admin", &stored_account, &error_message)) << error_message;
     EXPECT_FALSE(stored_account.password_reset_code_hash.empty());
     EXPECT_EQ(stored_account.password_reset_code_sent_at, 1700002000);
-    EXPECT_EQ(stored_account.password_reset_code_expires_at, 1700002000 + account::PASSWORD_RESET_WINDOW_SECONDS);
+    EXPECT_EQ(stored_account.password_reset_code_expires_at, 1700002000 + account_domain::CODE_LIFETIME_SECONDS);
     EXPECT_EQ(stored_account.password_reset_attempt_count, 0);
 
     const std::string captured_mail = read_file_contents(capture_path);
@@ -3765,7 +3986,7 @@ TEST_F(AccountManagement, StartPasswordResetSuppressesASecondCodeInsideTheCooldo
     ASSERT_TRUE(account::read_account_file(root, "alpha-admin", &after_first, &error_message)) << error_message;
 
     long second_expiry = 0;
-    const long inside_cooldown = 1700002000 + account::PASSWORD_RESET_RESEND_COOLDOWN_SECONDS - 1;
+    const long inside_cooldown = 1700002000 + account_domain::CODE_RESEND_COOLDOWN_SECONDS - 1;
     ASSERT_TRUE(account::start_password_reset(root, "player@example.com", inside_cooldown, &second_expiry, &error_message)) << error_message;
 
     account::AccountData after_second;
@@ -3775,7 +3996,7 @@ TEST_F(AccountManagement, StartPasswordResetSuppressesASecondCodeInsideTheCooldo
     EXPECT_EQ(after_second.password_reset_code_hash, after_first.password_reset_code_hash);
     EXPECT_EQ(after_second.password_reset_code_sent_at, 1700002000);
     // The reported expiry is synthetic, not the stored one -- see the test below.
-    EXPECT_EQ(second_expiry, inside_cooldown + account::PASSWORD_RESET_WINDOW_SECONDS);
+    EXPECT_EQ(second_expiry, inside_cooldown + account_domain::CODE_LIFETIME_SECONDS);
 }
 
 // The caller turns *code_expires_at into a connection deadline the player can time. Reporting the
@@ -3802,10 +4023,10 @@ TEST_F(AccountManagement, StartPasswordResetReportsASyntheticExpiryInsideTheCool
     ASSERT_TRUE(account::read_account_file(root, "alpha-admin", &after_first, &error_message)) << error_message;
 
     long cooldown_expiry = 0;
-    const long inside_cooldown = 1700002000 + account::PASSWORD_RESET_RESEND_COOLDOWN_SECONDS - 1;
+    const long inside_cooldown = 1700002000 + account_domain::CODE_RESEND_COOLDOWN_SECONDS - 1;
     ASSERT_TRUE(account::start_password_reset(root, "player@example.com", inside_cooldown, &cooldown_expiry, &error_message)) << error_message;
 
-    EXPECT_EQ(cooldown_expiry, inside_cooldown + account::PASSWORD_RESET_WINDOW_SECONDS);
+    EXPECT_EQ(cooldown_expiry, inside_cooldown + account_domain::CODE_LIFETIME_SECONDS);
     EXPECT_NE(cooldown_expiry, after_first.password_reset_code_expires_at);
 
     // An address with no account at all reports the same thing, which is the whole point.
@@ -3832,7 +4053,7 @@ TEST_F(AccountManagement, StartPasswordResetIssuesAFreshCodeOnceTheCooldownLapse
     account::AccountData after_first;
     ASSERT_TRUE(account::read_account_file(root, "alpha-admin", &after_first, &error_message)) << error_message;
 
-    const long past_cooldown = 1700002000 + account::PASSWORD_RESET_RESEND_COOLDOWN_SECONDS;
+    const long past_cooldown = 1700002000 + account_domain::CODE_RESEND_COOLDOWN_SECONDS;
     ASSERT_TRUE(account::start_password_reset(root, "player@example.com", past_cooldown, &expiry, &error_message)) << error_message;
     account::AccountData after_second;
     ASSERT_TRUE(account::read_account_file(root, "alpha-admin", &after_second, &error_message)) << error_message;
@@ -3992,7 +4213,7 @@ TEST_F(AccountManagement, StartPasswordResetStillHonoursTheCooldownAfterTheAttem
     EXPECT_EQ(exhausted_account.password_reset_code_sent_at, 1700002000);
 
     long expiry = 0;
-    const long inside_cooldown = 1700002000 + account::PASSWORD_RESET_RESEND_COOLDOWN_SECONDS - 1;
+    const long inside_cooldown = 1700002000 + account_domain::CODE_RESEND_COOLDOWN_SECONDS - 1;
     ASSERT_TRUE(account::start_password_reset(root, "player@example.com", inside_cooldown, &expiry, &error_message)) << error_message;
 
     account::AccountData after_request;
@@ -4002,7 +4223,7 @@ TEST_F(AccountManagement, StartPasswordResetStillHonoursTheCooldownAfterTheAttem
     EXPECT_EQ(after_request.password_reset_code_sent_at, 1700002000);
 
     // Once the cooldown genuinely lapses a fresh code is issued as normal.
-    const long past_cooldown = 1700002000 + account::PASSWORD_RESET_RESEND_COOLDOWN_SECONDS;
+    const long past_cooldown = 1700002000 + account_domain::CODE_RESEND_COOLDOWN_SECONDS;
     ASSERT_TRUE(account::start_password_reset(root, "player@example.com", past_cooldown, &expiry, &error_message)) << error_message;
 
     account::AccountData after_cooldown;
@@ -4028,7 +4249,7 @@ TEST_F(AccountManagement, CompletePasswordResetRejectsAnExpiredCode)
     const std::string reset_code = issue_reset_code(root, capture_path, 1700002000);
     ASSERT_FALSE(reset_code.empty());
 
-    const long after_expiry = 1700002000 + account::PASSWORD_RESET_WINDOW_SECONDS + 1;
+    const long after_expiry = 1700002000 + account_domain::CODE_LIFETIME_SECONDS + 1;
     EXPECT_FALSE(account::complete_password_reset(root, "player@example.com", reset_code, "BrandNew1", after_expiry, nullptr, &error_message));
 
     account::AccountData stored_account;

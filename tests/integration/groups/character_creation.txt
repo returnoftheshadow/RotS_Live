@@ -1,0 +1,1 @@
+new characters are created through the login dialogue, saved with their starting values and enter the game, and a name held, taken or left behind is answered as today

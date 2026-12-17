@@ -93,9 +93,16 @@ Each sends through `GameSession.command` and asserts only what its keyword argum
 | A connection at the email prompt | `with accounts.account_connection(server.handle, server.run_dir, label) as connection:` |
 | A logged-in connection the fixture does not quit | `with accounts.playing_connection(server.handle, server.run_dir, character) as connection:` |
 | Whether the server closes a connection | `accounts.closes_within(connection, seconds)` |
+| Register a new account, left unverified at the email prompt | `accounts.register_account(connection, email, password)` |
+| Mark an account's email verified | `accounts.verify_account(implementor, email)` |
+| Sign in to any account, up to its menu | `accounts.open_account_menu(connection, email, password)` |
+| Answer the new character name prompt, up to the next prompt | `accounts.new_name_answer(connection, name)` |
 | `account show`'s character list | `accounts.account_show_characters(implementor)` |
-| Account-menu texts | `accounts.ACCOUNT_MENU_NEW_CHARACTER`, `NEW_CHARACTER_NAME_PROMPT`, `INVALID_CREDENTIALS_REPLY`, `SHORT_PASSWORD_REPLY`, `ACCOUNT_SHOW_CHARACTERS_START`, `UNREADABLE_ROW_PART` |
+| Account-menu texts | `accounts.ACCOUNT_MENU_NEW_CHARACTER`, `NEW_CHARACTER_NAME_PROMPT`, `INVALID_CREDENTIALS_REPLY`, `SHORT_PASSWORD_REPLY`, `ACCOUNT_SHOW_CHARACTERS_START`, `UNREADABLE_ROW_PART`, `CREATE_ACCOUNT_QUESTION`, `NEW_ACCOUNT_PASSWORD_PROMPT`, `RETYPE_ACCOUNT_PASSWORD_PROMPT`, `VERIFICATION_CODE_PROMPT`, `VERIFICATION_CANCEL`, `ACCOUNT_VERIFIED_REPLY`, `ACCOUNT_MENU_LOG_OUT`, `GOODBYE_REPLY`, `CHARACTER_MENU_BACK`, `NAME_ALREADY_LINKED_REPLY`, `ROLEPLAY_QUESTION_END`, `ROLEPLAY_QUESTION_FORMAT` |
+| Wrong passwords and the reset dialogue | `accounts.WRONG_PASSWORD`, `ATTEMPTS_ALLOWED`, `RESET_MENU_LINES`, `RESET_MENU_RESET`, `RESET_CODE_PROMPT`, `INVALID_RESET_CODE_REPLY`, `NEW_PASSWORD_PROMPT`, `RETYPE_PASSWORD_PROMPT`, `PASSWORD_UPDATED_LINES` |
+| How long a closing connection is given | `accounts.CLOSE_TIMEOUT_SECONDS` |
 | The harness account's record | `saved_files.stored_account(server.lib_dir)`, `saved_files.HARNESS_ACCOUNT_FILE`, `saved_files.HARNESS_ACCOUNT_FOLDER` |
+| Any account's folder or record, by email | `saved_files.folder_of_account(lib_dir, email)`, `saved_files.record_of_account(lib_dir, email)` |
 | A character's saved file | `saved_files.account_file(lib_dir, name, kind)`, kinds `saved_files.CHARACTER_FILE_KINDS` |
 | Saved wear positions | `saved_files.saved_wear_positions(lib_dir, name)`, `saved_files.HEAD_WEAR_POSITION`, `saved_files.CARRIED_WEAR_POSITION` |
 

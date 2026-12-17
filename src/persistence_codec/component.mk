@@ -7,4 +7,5 @@ SOURCES += \
     persistence_codec/legacy_binary.cpp \
     persistence_codec/legacy_player.cpp \
     persistence_codec/objects.cpp \
+    persistence_codec/old_enchantments.cpp \
     persistence_codec/player_codec.cpp

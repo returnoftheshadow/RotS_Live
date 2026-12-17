@@ -73,6 +73,9 @@ ALLOWED_COINCIDENCES = {
         "mob 1130, the target orc, not object 1130 (world.OBJECT_HARNESS_TOKEN); shaping.SHAPED_RECORD "
         "names the shaping tests' record of both kinds"
     ),
+    ("test_telnet_clients.py", "NO_OPPONENT_VALUE"): (
+        "an MSDP gauge's value, not a menu choice (accounts.ACCOUNT_MENU_LOG_OUT, CHARACTER_MENU_BACK)"
+    ),
 }
 
 

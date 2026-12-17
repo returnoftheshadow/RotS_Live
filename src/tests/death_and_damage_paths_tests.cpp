@@ -90,7 +90,7 @@ constexpr int BLAZE_STRENGTH = 10;
 // it is, and a room spell's roll (number(0, 12)) of 0 makes it strike an occupant.
 constexpr double MIST_STAYS_ROLL = 0.99;
 constexpr double ROOM_SPELL_STRIKES_ROLL = 0.0;
-// A mob level at which casting a shout of pain never fumbles.
+// A mob level at which only a concentration roll (number(0, 100)) of 100 loses a shout of pain.
 constexpr int UNFUMBLING_CASTER_LEVEL = 50;
 
 /* The killer remove_the_killer_on_death removes; null once it has. */
@@ -928,6 +928,7 @@ TEST_F(DeathAndDamagePathsTest, ACastEndsWithTheCasterItsSpellRemoves)
     command_interpreter(caster, line, nullptr);
     ASSERT_GT(caster->delay.wait_value, 0) << "the cast did not start";
 
+    push_test_random_value(LOWEST_ROLL); // the caster keeps its concentration
     complete_delay(caster);
 
     EXPECT_FALSE(is_in_game(caster));

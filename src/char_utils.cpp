@@ -5,6 +5,8 @@
 
 #include "db.h" // for get_encumb_table
 #include "handler.h" // for fname and other_side
+#include "rots/class_catalog/profession_coefficient.h"
+#include "rots/class_catalog/race_traits.h"
 
 #include "structs.h"
 #include "utils.h"
@@ -25,8 +27,6 @@
 struct race_bodypart_data;
 
 // TODO(dgurley):  Move these tables elsewhere or provide accessors or something.
-// Precomputed 100 * sqrt(n) lookup table (defined in consts.cpp).
-extern sh_int square_root[];
 // extern race_bodypart_data bodyparts[MAX_BODYTYPES];
 
 namespace utils {
@@ -280,17 +280,8 @@ int get_prof_coof(int prof, const char_data& character)
     if (prof == PROF_GENERAL)
         return 1000;
 
-    int prof_coof = character.profs->prof_coof[prof];
-    // TODO(dgurley):  square_root is an externed array; fix this crap.
-    int return_prof_coof = square_root[prof_coof];
-
-    if (character.player.race == RACE_ORC) {
-        return_prof_coof = (return_prof_coof * 2 + 2) / 3;
-    } else if (character.player.race == RACE_URUK && prof == PROF_MAGE) {
-        return_prof_coof -= 100;
-    }
-
-    return return_prof_coof;
+    return rots::class_catalog::profession_coefficient(
+        character.profs->prof_coof[prof], prof, character.player.race);
 }
 
 // Bug: checks prof > MAX_PROFS without checking prof < 0 or character.profs == nullptr.
@@ -900,42 +891,17 @@ int get_minimum_insight_perception(const char_data& character)
 //============================================================================
 int get_race_perception(const char_data& character)
 {
-    int race = character.player.race;
-
+    const int race = character.player.race;
     switch (race) {
-    case RACE_GOD:
-        return 0;
-    case RACE_HUMAN:
-        return 30;
-    case RACE_DWARF:
-        return 0;
-    case RACE_WOOD:
-        return 50;
-    case RACE_HOBBIT:
-        return 30;
-    case RACE_HIGH:
-        return 100;
+    // These races get less here than from ::get_race_perception().
     case RACE_BEORNING:
         return 15;
-    case RACE_URUK:
-        return 30;
-    case RACE_HARAD:
-        return 30;
-    case RACE_ORC:
-        return 10;
-    case RACE_EASTERLING:
-        return 30;
-    case RACE_MAGUS:
-        return 30;
-    case RACE_UNDEAD:
-        return 60;
-    case RACE_TROLL:
-        return 30;
-    default:
+    case RACE_OLOGHAI:
+    case RACE_HARADRIM:
         return 0;
+    default:
+        return rots::class_catalog::base_perception(race);
     }
-
-    return 0;
 }
 
 //============================================================================

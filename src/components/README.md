@@ -452,3 +452,93 @@ on an offline input tree and direct writes to a disposable copy.
 
 See [world input verification](../../tests/fixtures/persistence/README.md)
 for the public and offline comparisons.
+
+### Phase 3D — accounts, characters and creation
+
+The game keeps its loaders and writers. It now takes its rules from these
+libraries. Two of them also offer services for saved records on a scratch tree.
+
+* `class_catalog` holds creation points, the standard classes, the playable
+  races, race traits and profession coefficients. Creation, levelling, the
+  roster filter and `rotstool` all read them here. A race number or point value
+  outside its table gets no modifiers or the nearest coefficient.
+* `account_domain` holds the rules for names, email addresses, passwords and
+  mailed codes. Live account functions call the same checks and field changes
+  as `AccountService`, so a rule has one copy. The service reads and writes
+  accounts through the storage interfaces. The host supplies hashing, random
+  codes and mail through `PasswordHasher`, `SecretSource` and `EmailDelivery`.
+  Its errors distinguish cases a player must not see. To a caller who has not
+  signed in, answer every error as for an unknown address. Only `authenticate`
+  signs a player in: confirming a code or finishing a reset succeeds for a
+  blocked account too.
+* `character_creation` rolls abilities for new characters and live rerolls, and
+  builds the complete starting record of a level 1 character from a draft.
+  Draw order is part of its contract. The rule that makes the first player ever
+  an implementor needs the player table and stays in the server.
+* `roster_order` orders and filters an account's characters for the live roster
+  and the repository. `persistence_codec` recognises old weapon enchantments
+  for both.
+* `character_repository` commits a character with its account roster,
+  belongings, history and vault in one batch. Within these libraries it alone
+  writes rosters and `last_played_character`. Call `rebuild_index` before the
+  first change and after `RECOVERY_REQUIRED`, once the stored files have been
+  inspected.
+
+#### Differences from the live functions
+
+* Renaming refuses a name that any account lists. The live command checks only
+  the character's own account.
+* Renaming stores the new name in the character record at once, where the server
+  does so at the next save. The host still adds the name-change event.
+* Renaming keeps no migration backup and no unknown top-level fields of the
+  history file.
+* An unreadable account is reported as a storage failure. The live login and
+  password reset hide it from the player, and a caller must do the same.
+* A save from before enchantments were recorded stays at its old schema while a
+  weapon that looks enchanted has no prototype in the catalog, and a warning is
+  logged. The live server marks such a save as current.
+* A reset code is judged only when the account can be written. The live check
+  answers even when a wrong code cannot be counted.
+
+#### Verification
+
+`Account*Rules.*`, `NewCharacter*`, `Creation*` and the integration groups
+`character_creation` and `account_registration` record the server's behaviour.
+The `*Parity*` and `*OnTheServer` suites compare each library with the server:
+the same sequence of account operations, every playable race and standard class
+seed for seed, race facts for every race number, and each repository change
+against the server's own files. Run all of them before changing a rule. The
+seeded records need the glibc random stream and skip themselves elsewhere.
+
+Only `make smoke-account` reaches the prompt for a mailed verification code on a
+running server. CI skips it because a plain checkout has no world files, so run
+it by hand for any change to accounts or login.
+
+Two live functions disagree about the perception of Beornings, Olog-hai and
+Haradrim. The catalog holds the values new characters get, and
+`utils::get_race_perception` keeps its three exceptions.
+
+#### Before connecting gameplay
+
+Besides the rejected saves and the power-loss guarantees described above, settle
+these first:
+
+* **One damaged record stops everyone.** `rebuild_index` fails on any unreadable,
+  duplicate or unlisted character, and every change waits for it. Registration
+  likewise reads every account to find a free name. The live server sets a bad
+  account aside and carries on. Choose a policy for damaged records, and give
+  "no index yet" and "stopped halfway" different errors.
+* **Two kinds of field have no writer.** Neither service stores the roster sort
+  or the account's shared preferences, which the live server writes with each
+  save.
+* **Two services write one account record.** Serialize every user of a store in
+  one place, and stop both services after `RECOVERY_REQUIRED`.
+* **Player IDs are never reused.** Use `allocate_player_id`. A counter recomputed
+  at boot can hand out a deleted character's ID, and its archive then clashes.
+* **A character file can be missing while its belongings remain.** The repository
+  refuses to change or delete such a character, so repair it by hand.
+* **Logins are recorded by the caller.** `authenticate` counts nothing. Report
+  each outcome to `record_login_failure` or `clear_login_failures`.
+
+`CharacterInitializer` repeats the pools, gold and flags that the server's own
+start code sets. The seeded comparisons keep them equal until one of them goes.

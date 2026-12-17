@@ -19,6 +19,7 @@
 #include <strings.h>
 #include <vector>
 
+#include "rots/class_catalog/race_traits.h"
 #include "rots/text_formatting/ascii.h"
 #include "comm.h"
 #include "db.h"
@@ -163,35 +164,7 @@ void recalc_skills(struct char_data* ch)
             ch->knowledge[skill_no] = 100;
     }
 
-    switch (GET_RACE(ch)) {
-    case RACE_GOD:
-        tmp = LANG_BASIC;
-        break;
-    case RACE_HUMAN:
-    case RACE_DWARF:
-    case RACE_WOOD:
-    case RACE_HOBBIT:
-    case RACE_HIGH:
-        tmp = LANG_HUMAN;
-        break;
-    case RACE_BEORNING:
-        tmp = LANG_ANIMAL;
-        break;
-    case RACE_URUK:
-    case RACE_HARAD:
-    case RACE_ORC:
-    case RACE_HARADRIM:
-    case RACE_OLOGHAI:
-    case RACE_MAGUS:
-        tmp = LANG_ORC;
-        break;
-    case RACE_EASTERLING:
-        tmp = LANG_BASIC;
-        break;
-    default:
-        tmp = LANG_BASIC;
-        break;
-    }
+    tmp = rots::class_catalog::spoken_language(GET_RACE(ch));
 
     // Set the spoken language.
     ch->player.language = tmp;

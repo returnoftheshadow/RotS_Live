@@ -82,4 +82,9 @@ int SeededRandomSource::roll_dice(int count, int sides)
 {
     return rolls(count, sides, [this]() -> std::uint32_t { return engine(); });
 }
+
+double SeededRandomSource::unit()
+{
+    return engine() / static_cast<double>(std::mt19937::max());
+}
 } // namespace rots::dice
