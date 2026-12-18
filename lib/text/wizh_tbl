@@ -365,8 +365,9 @@ the next reboot (when different), the default and the allowed range.
 
 With a name and a value it checks the value and saves it. A text setting
 takes the rest of the line; 'none' empties it. A change is written to
-lib/misc/game_boot_options.json at once and takes effect at the next
-reboot. Implementors only.
+lib/misc/game_boot_options.json and takes effect at once, except for a
+setting marked (at reboot), which waits for the next reboot. The reply
+says which. Implementors only.
 
 If that file was there at boot but could not be read, every setting runs
 on its default, the list says so, and no setting can be changed until the
@@ -378,6 +379,10 @@ Settings:
   daily_reboot_hour_utc hour of the routine daily reboot, in UTC (10 is
                         5am Central in summer, 4am in winter). The
                         bank's fee day starts at the same moment.
+                        Takes effect at the next reboot.
+  shape_copy            1 lets builders use shape copy and shape reset
+                        on this port; 0 (the default) refuses them.
+                        Turn it on on the test/builder port only.
   live_lib              text: live's lib directory as this port sees
                         it. Shape copy and shape reset read object
                         versions from live's files there. Empty: live
@@ -385,6 +390,7 @@ Settings:
 
 Examples:
 > gameoptions bank_slots 12
+> gameoptions shape_copy 1
 > gameoptions live_lib /rots/live-default3791/lib
 #~
 

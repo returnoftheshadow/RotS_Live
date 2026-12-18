@@ -113,6 +113,15 @@ bool shape_record_in_file(int act, int vnum)
 
 } // namespace
 
+/* A script saved in its file but not in the game until the next reboot, which the editor
+ * can't load: copy and reset write over it in the file. */
+bool shape_script_waiting(int act, int vnum)
+{
+    return act == SHAPE_SCRIPTS && find_script_by_number(vnum) == -1 && shape_record_in_file(act, vnum);
+}
+
+const char* const shape_waiting_name = "saved, but not in the game yet";
+
 bool shape_record_exists(int act, int vnum)
 {
     if (act == SHAPE_SCRIPTS)
@@ -169,7 +178,7 @@ bool shape_copy_allowed(char_data* ch, int act, int source, int target)
         return false;
     }
     const int must_exist = source >= 0 ? source : target;
-    if (!shape_record_exists(act, must_exist)) {
+    if (!shape_record_exists(act, must_exist) && !(source < 0 && shape_script_waiting(act, target))) {
         snprintf(line, sizeof(line), source >= 0 ? "There is no %s %d.\n\r" : "There is no %s %d to reset.\n\r",
             shape_copy_kind_word(act), must_exist);
         send_to_char(line, ch);
@@ -194,9 +203,25 @@ bool shape_copy_allowed(char_data* ch, int act, int source, int target)
 
 } // namespace
 
+namespace {
+
+/* Copy and reset run only on a port that turned them on (the test/builder port); false, with the
+ * builder told, everywhere else. */
+bool shape_copy_turned_on(char_data* ch)
+{
+    if (boot_option(BOOT_SHAPE_COPY))
+        return true;
+    send_to_char("Copy and reset are off on this port (gameoptions shape_copy).\n\r", ch);
+    return false;
+}
+
+} // namespace
+
 void shape_copy_command(char_data* ch, char* argument)
 {
     static const char usage[] = "Usage: shape copy <obj|mob|room|script> <from> <to>\n\r";
+    if (!shape_copy_turned_on(ch))
+        return;
     char type[MAX_INPUT_LENGTH], from[MAX_INPUT_LENGTH], to[MAX_INPUT_LENGTH], extra[MAX_INPUT_LENGTH];
     if (ch->temp) {
         send_to_char("You are already shaping something. Free it first.\n\r", ch);
@@ -220,6 +245,8 @@ void shape_copy_command(char_data* ch, char* argument)
 void shape_reset_command(char_data* ch, char* argument)
 {
     static const char usage[] = "Usage: shape reset <obj|mob|room|script> <number>\n\r";
+    if (!shape_copy_turned_on(ch))
+        return;
     char type[MAX_INPUT_LENGTH], number[MAX_INPUT_LENGTH], extra[MAX_INPUT_LENGTH];
     if (ch->temp) {
         send_to_char("You are already shaping something. Free it first.\n\r", ch);
@@ -251,6 +278,7 @@ int replace_room(const struct char_data* ch, const char* arg);
 int replace_script(struct char_data* ch, char* arg);
 bool implement_object(const struct char_data* ch);
 bool implement_proto(const struct char_data* ch, bool report_vendor, bool report_walker);
+bool proto_save_reports_options(const struct char_data* ch);
 bool implement_room(const struct char_data* ch);
 bool implement_script(struct char_data* ch);
 void free_object(struct char_data* ch);
@@ -352,17 +380,20 @@ sh_int* shape_copy_procedure(char_data* ch)
     }
 }
 
-/* Frees ch's session with its editor's own free. */
+/* Frees ch's session with its editor's own free, and the empty tmpstr shape_copy_open gave it. */
 void shape_copy_free(char_data* ch)
 {
     switch (shape_copy_act(ch)) {
     case SHAPE_OBJECTS:
+        RELEASE(SHAPE_OBJECT(ch)->tmpstr);
         free_object(ch);
         break;
     case SHAPE_PROTOS:
+        RELEASE(SHAPE_PROTO(ch)->tmpstr);
         free_proto(ch);
         break;
     case SHAPE_ROOMS:
+        RELEASE(SHAPE_ROOM(ch)->tmpstr);
         free_room(ch);
         break;
     case SHAPE_SCRIPTS:
@@ -558,11 +589,22 @@ live_lookup read_live_object(const std::string& objects_dir, int vnum, live_obje
     if (failed)
         return live_lookup::unreadable;
 
+    /* A zone file's records are its own numbers, rising, then #99999. A text line starting with
+     * '#' that breaks that makes the file unreadable; vnum is absent only when the whole file
+     * reads that way to #99999.  A stray line that happens to fall in order between two records
+     * still passes. */
+    int last = -1;
+    bool passed = false;
     for (size_t at = next_record(text, 0); at != std::string::npos; at = next_record(text, at + 1)) {
         const int number = atoi(text.c_str() + at + 1);
-        if (number > vnum)
+        if (number == 99999)
             return live_lookup::absent;
-        if (number < vnum)
+        if (number / 100 != vnum / 100 || number <= last)
+            return live_lookup::unreadable;
+        last = number;
+        if (number > vnum)
+            passed = true;
+        if (passed || number < vnum)
             continue;
         const size_t after = next_record(text, at + 1);
         const size_t start = text.find('\n', at);
@@ -859,9 +901,9 @@ void shape_copy_start(char_data* ch, int act, int from, int to)
 {
     const bool loadable = shape_record_exists(act, to);
     /* a script saved but not in the game, which the editor can't load */
-    const bool waiting = !loadable && act == SHAPE_SCRIPTS && shape_record_in_file(act, to);
+    const bool waiting = !loadable && shape_script_waiting(act, to);
     const bool existed = loadable || waiting;
-    std::string to_name = waiting ? "saved, but not in the game yet" : "";
+    std::string to_name = waiting ? shape_waiting_name : "";
     int to_version = 0;
     if (loadable && !shape_copy_peek(ch, act, to, &to_name, &to_version)) {
         send_to_char("Could not read the target record.\n\r", ch);
@@ -908,6 +950,8 @@ void shape_copy_answer(char_data* ch, char* argument)
         shape_copy_finish(ch);
         return;
     }
+    /* As /done: implement does not repeat the problems the save reports. */
+    const bool save_reports = act == SHAPE_PROTOS && proto_save_reports_options(ch);
     char nothing[] = "";
     int saved;
     switch (act) {
@@ -937,7 +981,7 @@ void shape_copy_answer(char_data* ch, char* argument)
             in_game = implement_object(ch);
             break;
         case SHAPE_PROTOS:
-            in_game = implement_proto(ch, true, true);
+            in_game = implement_proto(ch, !save_reports, false);
             break;
         case SHAPE_ROOMS:
             in_game = implement_room(ch);
@@ -965,9 +1009,9 @@ void shape_copy_answer(char_data* ch, char* argument)
 
 void shape_reset_start(char_data* ch, int act, int vnum)
 {
-    std::string name;
+    std::string name = shape_waiting_name;
     int version = 0;
-    if (!shape_copy_peek(ch, act, vnum, &name, &version)) {
+    if (!shape_script_waiting(act, vnum) && !shape_copy_peek(ch, act, vnum, &name, &version)) {
         send_to_char("Could not read the record.\n\r", ch);
         return;
     }

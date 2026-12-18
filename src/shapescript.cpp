@@ -53,6 +53,8 @@ char* get_param_text(int param);
    If the script should be implemented/saved, then this should
    already have happened */
 
+void free_script_list(script_data* root);
+
 void free_script(struct char_data* ch)
 {
 
@@ -63,6 +65,9 @@ void free_script(struct char_data* ch)
 
         RELEASE(SHAPE_SCRIPT(ch)->name);
         RELEASE(SHAPE_SCRIPT(ch)->description);
+        /* The rows are the session's own: implement_script copies them into the game. */
+        free_script_list(SHAPE_SCRIPT(ch)->root);
+        SHAPE_SCRIPT(ch)->root = 0;
 
         SHAPE_SCRIPT(ch)
             ->script

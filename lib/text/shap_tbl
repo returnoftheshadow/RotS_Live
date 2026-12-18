@@ -100,8 +100,10 @@ Copy writes <from>'s record onto <to> and changes nothing else: <from>, and
 anything that points at either number, stay as they are. Reset puts the
 record back to the blank one the editor starts with (a gizmo, a golem, an
 empty room or script). You need rights on the zone being written only.
-Short forms work: 'shape c o 1350 1360', 'shape re mob 2210' ('r' is
-still room). Zones and programs cannot be copied or reset.
+Both are off unless an implementor turns them on for the port with
+'gameoptions shape_copy 1' (no reboot needed); they are meant for the
+test port only. Short forms work: 'shape c o 1350 1360', 'shape re mob 2210'
+('r' is still room). Zones and programs cannot be copied or reset.
 Objects: copy and reset set the version from live's copy of the object,
 so players' copies refresh at their next login once the files go to live:
 not on live, version 0; already past live's version, it stays; otherwise

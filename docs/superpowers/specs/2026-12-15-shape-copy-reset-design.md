@@ -60,6 +60,7 @@ commands on rooms only, the same as `shape` today.
 
 | Case | copy | reset |
 |---|---|---|
+| The port has not turned them on (game option `shape_copy`, default 0) | refuse, before anything else: "Copy and reset are off on this port (gameoptions shape_copy)." They are meant for the test/builder port only | same |
 | Builder is already shaping something | refuse, same message as `shape` today | same |
 | Type is not obj/mob/room/script (incl. zone, program) | refuse, list the four types | same |
 | Below `LEVEL_GOD`, type not room | refuse, same message as `shape` today | same |
@@ -72,7 +73,7 @@ commands on rooms only, the same as `shape` today.
 | Target exists in file | confirm prompt says it will be overwritten | confirm prompt |
 | Target object has skins, and the source is a skin, a key or a note | refuse, before the confirm prompt, with the editor's message: those skins would load as plain objects at the next reboot | n/a (a gizmo can have skins) |
 | Source is a skin of the target | refuse, as above | n/a |
-| Target script is in the file but not in the game | confirm prompt says it will be overwritten: "over script 1360 (saved, but not in the game yet)?" | refuse, as missing |
+| Target script is in the file but not in the game | confirm prompt says it will be overwritten: "over script 1360 (saved, but not in the game yet)?" | confirm prompt names it the same way; the blank appears in game after the next reboot |
 | Target not in file yet | confirm prompt says it will be added; it appears in game after the next reboot (as a new number shaped by hand today) | n/a |
 | Builder types `yes` | save into target file + in-game update, report, stop shaping | same |
 | Builder types anything else | "cancelled", nothing written, stop shaping | same |
@@ -171,8 +172,8 @@ file: it checks the file exists, then copies the script from `script_table` in m
 reset keep that, so a script copy takes exactly what `shape script` would load. For scripts every
 "has a record" check in the rules table looks in memory (`find_script_by_number`), not in the
 file: a script saved but not implemented copies as its running version, and one in the file but
-not in the game until a reboot counts as missing. The one exception is a copy's target, which is
-looked up in the file too, so the prompt never calls a saved script new.
+not in the game until a reboot counts as missing. The one exception is the record being written by a
+copy or a reset, which is looked up in the file too: a saved script is never called new, and can be reset.
 
 `load_*` sets `permission` from the *loaded* zone; copy must recompute it for the target zone.
 `load_*` turns a missing number into a blank record; copy and reset must detect that and refuse

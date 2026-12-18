@@ -2279,6 +2279,17 @@ static bool has_options_program(const struct char_data* proto, int rnum)
         || is_mage_candidate(proto, rnum);
 }
 
+static options_program_block options_program_blocked(const struct char_data* proto, int rnum);
+
+/* Whether saving the editor's mob reports its vendor, banker, ranger or mage problems (the same
+ * tests replace_proto makes), so an implement right after it should not repeat them. */
+bool proto_save_reports_options(const struct char_data* ch)
+{
+    const struct char_data* proto = SHAPE_PROTO(ch)->proto;
+    return has_options_program(proto, proto->nr)
+        || options_program_blocked(proto, proto->nr) == options_program_block::after_implement;
+}
+
 /* A spec proc slot that holds what the game copy's /29 put there: /implement
  * frees it for the new /29 (implement_proto), so it is no special that wins. */
 static bool slot_freed_by_implement(int rnum)
@@ -2669,6 +2680,13 @@ bool implement_proto(const struct char_data* ch, bool report_vendor = true, bool
     proto->specials.mob_options = SHAPE_PROTO(ch)->proto->specials.mob_options
         ? str_dup(SHAPE_PROTO(ch)->proto->specials.mob_options)
         : 0;
+    /* The same for the death cries: the game gets its own, as free_proto frees the editor's. */
+    proto->player.death_cry = SHAPE_PROTO(ch)->proto->player.death_cry
+        ? str_dup(SHAPE_PROTO(ch)->proto->player.death_cry)
+        : 0;
+    proto->player.death_cry2 = SHAPE_PROTO(ch)->proto->player.death_cry2
+        ? str_dup(SHAPE_PROTO(ch)->proto->player.death_cry2)
+        : 0;
     /*   printf("desc:%s.\b",proto->player.description); */
 
     if (SHAPE_PROTO(ch)->proto->player.language > 0
@@ -3028,6 +3046,8 @@ void free_proto(struct char_data* ch)
         RELEASE(SHAPE_PROTO(ch)->proto->player.long_descr);
         RELEASE(SHAPE_PROTO(ch)->proto->player.description);
         RELEASE(SHAPE_PROTO(ch)->proto->specials.mob_options);
+        RELEASE(SHAPE_PROTO(ch)->proto->player.death_cry);
+        RELEASE(SHAPE_PROTO(ch)->proto->player.death_cry2);
         RELEASE(SHAPE_PROTO(ch)->proto);
         SHAPE_PROTO(ch)
             ->proto
@@ -3238,11 +3258,7 @@ void extra_coms_proto(struct char_data* ch, char* argument)
             = SHAPE_EDIT;
         break;
     case SHAPE_DONE: {
-        /* The save reports vendor, banker, ranger or mage problems exactly when this is
-         * true (the same tests replace_proto makes), so implement doesn't repeat them. */
-        struct char_data* proto = SHAPE_PROTO(ch)->proto;
-        bool save_reports = has_options_program(proto, proto->nr)
-            || options_program_blocked(proto, proto->nr) == options_program_block::after_implement;
+        const bool save_reports = proto_save_reports_options(ch);
         /* A failed save must not throw the edits away. */
         if (replace_proto(ch, argument) < 0) {
             send_to_char("Not saved - still shaping. Fix the problem and /done again,\n\r"

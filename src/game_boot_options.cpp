@@ -17,13 +17,16 @@
 #include <unistd.h>
 
 const boot_option_def BOOT_OPTION_DEFS[BOOT_OPTION_COUNT] = {
-    { "bank_slots", 10, 1, 100, "item slots in each bank vault" },
-    { "bank_coin_limit_gold", 1000, 0, 100000, "most gold a bank vault holds" },
-    { "daily_reboot_hour_utc", 10, 0, 23, "hour (UTC) of the daily reboot and of the bank's new fee day" },
+    /* The bank reads these when used, and a vault already over a lowered limit still works. */
+    { "bank_slots", 10, 1, 100, "item slots in each bank vault", false },
+    { "bank_coin_limit_gold", 1000, 0, 100000, "most gold a bank vault holds", false },
+    /* Mid-run it could skip the reboot warnings, and move the bank's fee day under stored items. */
+    { "daily_reboot_hour_utc", 10, 0, 23, "hour (UTC) of the daily reboot and of the bank's fee day", true },
+    { "shape_copy", 0, 0, 1, "1: builders may use shape copy and shape reset here", false },
 };
 
 const boot_text_option_def BOOT_TEXT_OPTION_DEFS[BOOT_TEXT_OPTION_COUNT] = {
-    { "live_lib", "live's lib directory, for object versions in shape copy and reset" },
+    { "live_lib", "live's lib directory, for object versions in shape copy and reset", false },
 };
 
 namespace {
@@ -209,7 +212,11 @@ bool boot_option_set(int index, int value, std::string* error, const char* path)
     }
     boot_options_values next = g_pending;
     next.v[index] = value;
-    return write_pending(next, error, path);
+    if (!write_pending(next, error, path))
+        return false;
+    if (!def.reboot)
+        g_running.v[index] = value;
+    return true;
 }
 
 bool boot_text_option_set(int index, const std::string& value, std::string* error, const char* path)
@@ -225,7 +232,11 @@ bool boot_text_option_set(int index, const std::string& value, std::string* erro
     }
     boot_options_values next = g_pending;
     next.text[index] = value;
-    return write_pending(next, error, path);
+    if (!write_pending(next, error, path))
+        return false;
+    if (!BOOT_TEXT_OPTION_DEFS[index].reboot)
+        g_running.text[index] = value;
+    return true;
 }
 
 int daily_reboot_minutes_left(time_t now, int reboot_hour_utc)
@@ -260,14 +271,15 @@ ACMD(do_gameoptions)
             snprintf(line, sizeof(line), "%-22s %6d  %12s  %7d  %d-%d\n\r", def.name, boot_option(i), pending,
                 def.def, def.min, def.max);
             send_to_char(line, ch);
-            snprintf(line, sizeof(line), "  %s\n\r", def.what);
+            snprintf(line, sizeof(line), "  %s%s\n\r", def.what, def.reboot ? " (at reboot)" : "");
             send_to_char(line, ch);
         }
         for (int i = 0; i < BOOT_TEXT_OPTION_COUNT; ++i) {
             const boot_text_option_def& def = BOOT_TEXT_OPTION_DEFS[i];
             const std::string& now = boot_text_option(i);
             const std::string& next = boot_text_option_pending(i);
-            snprintf(line, sizeof(line), "\n\r%s (text, default empty)\n\r  %s\n\r", def.name, def.what);
+            snprintf(line, sizeof(line), "\n\r%s (text, default empty)\n\r  %s%s\n\r", def.name, def.what,
+                def.reboot ? " (at reboot)" : "");
             send_to_char(line, ch);
             send_to_char(("  Now: " + (now.empty() ? std::string("(empty)") : now) + "\n\r").c_str(), ch);
             if (next != now)
@@ -292,7 +304,11 @@ ACMD(do_gameoptions)
             return;
         }
         const std::string shown = text.empty() ? std::string("empty") : text;
-        send_to_char((std::string(name) + " set to " + shown + ".\n\rIt takes effect at the next reboot.\n\r").c_str(), ch);
+        send_to_char((std::string(name) + " set to " + shown + ".\n\r"
+                         + (BOOT_TEXT_OPTION_DEFS[text_index].reboot ? "It takes effect at the next reboot.\n\r"
+                                                                     : "It takes effect now.\n\r"))
+                         .c_str(),
+            ch);
         snprintf(line, sizeof(line), "(GC) %s set boot option %s to %s.", GET_NAME(ch), name, shown.c_str());
         mudlog(line, BRF, LEVEL_IMPL, TRUE);
         return;
@@ -313,7 +329,8 @@ ACMD(do_gameoptions)
         send_to_char((error + "\n\r").c_str(), ch);
         return;
     }
-    snprintf(line, sizeof(line), "%s set to %ld. It takes effect at the next reboot.\n\r", name, number);
+    snprintf(line, sizeof(line), "%s set to %ld. It takes effect %s.\n\r", name, number,
+        BOOT_OPTION_DEFS[index].reboot ? "at the next reboot" : "now");
     send_to_char(line, ch);
     snprintf(line, sizeof(line), "(GC) %s set boot option %s to %ld.", GET_NAME(ch), name, number);
     mudlog(line, BRF, LEVEL_IMPL, TRUE);

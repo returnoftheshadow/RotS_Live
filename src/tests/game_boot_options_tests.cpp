@@ -108,16 +108,37 @@ TEST_F(BootOptions, MissingFileLoadsDefaults)
     EXPECT_EQ(boot_option_pending(BOOT_BANK_SLOTS), 10);
 }
 
-TEST_F(BootOptions, SetWritesTheFileButNotTheRunningValue)
+TEST_F(BootOptions, ARebootSettingWritesTheFileButNotTheRunningValue)
 {
     std::string path = temp_file();
     boot_options_load(path.c_str());
     std::string error;
-    ASSERT_TRUE(boot_option_set(BOOT_BANK_SLOTS, 30, &error, path.c_str())) << error;
-    EXPECT_EQ(boot_option(BOOT_BANK_SLOTS), 10);
-    EXPECT_EQ(boot_option_pending(BOOT_BANK_SLOTS), 30);
+    ASSERT_TRUE(BOOT_OPTION_DEFS[BOOT_DAILY_REBOOT_HOUR_UTC].reboot);
+    ASSERT_TRUE(boot_option_set(BOOT_DAILY_REBOOT_HOUR_UTC, 7, &error, path.c_str())) << error;
+    EXPECT_EQ(boot_option(BOOT_DAILY_REBOOT_HOUR_UTC), 10);
+    EXPECT_EQ(boot_option_pending(BOOT_DAILY_REBOOT_HOUR_UTC), 7);
     boot_options_load(path.c_str()); /* "reboot" */
+    EXPECT_EQ(boot_option(BOOT_DAILY_REBOOT_HOUR_UTC), 7);
+    std::remove(path.c_str());
+}
+
+TEST_F(BootOptions, EveryOtherSettingTakesEffectWhenSet)
+{
+    std::string path = temp_file();
+    boot_options_load(path.c_str());
+    std::string error;
+    const int values[] = { 30, 2000, 0, 1 };
+    for (int index = 0; index < BOOT_OPTION_COUNT; ++index) {
+        if (index == BOOT_DAILY_REBOOT_HOUR_UTC)
+            continue;
+        EXPECT_FALSE(BOOT_OPTION_DEFS[index].reboot) << BOOT_OPTION_DEFS[index].name;
+        ASSERT_TRUE(boot_option_set(index, values[index], &error, path.c_str())) << error;
+        EXPECT_EQ(boot_option(index), values[index]) << BOOT_OPTION_DEFS[index].name;
+        EXPECT_EQ(boot_option_pending(index), values[index]) << BOOT_OPTION_DEFS[index].name;
+    }
+    boot_options_load(path.c_str()); /* and it is in the file */
     EXPECT_EQ(boot_option(BOOT_BANK_SLOTS), 30);
+    EXPECT_EQ(boot_option(BOOT_SHAPE_COPY), 1);
     std::remove(path.c_str());
 }
 
@@ -194,7 +215,7 @@ TEST_F(BootOptions, TextWithAControlCharacterIsLeftEmptyAndWarns)
     EXPECT_EQ(v.v[BOOT_BANK_SLOTS], 20);
 }
 
-TEST_F(BootOptions, TextSetWritesTheFileButNotTheRunningValue)
+TEST_F(BootOptions, TextSetTakesEffectAndWritesTheFile)
 {
     std::string path = temp_file();
     boot_options_load(path.c_str());
@@ -202,7 +223,7 @@ TEST_F(BootOptions, TextSetWritesTheFileButNotTheRunningValue)
     ASSERT_TRUE(boot_option_set(BOOT_BANK_SLOTS, 30, &error, path.c_str())) << error;
     ASSERT_TRUE(boot_text_option_set(BOOT_TEXT_LIVE_LIB, "/rots/live-default3791/lib", &error, path.c_str()))
         << error;
-    EXPECT_EQ(boot_text_option(BOOT_TEXT_LIVE_LIB), "");
+    EXPECT_EQ(boot_text_option(BOOT_TEXT_LIVE_LIB), "/rots/live-default3791/lib") << "takes effect when set";
     EXPECT_EQ(boot_text_option_pending(BOOT_TEXT_LIVE_LIB), "/rots/live-default3791/lib");
     boot_options_load(path.c_str()); /* "reboot" */
     EXPECT_EQ(boot_text_option(BOOT_TEXT_LIVE_LIB), "/rots/live-default3791/lib");
@@ -441,7 +462,7 @@ TEST_F(BootOptionsPortableTest, HostLoadWithInt32OverflowKeepsFileUsableAndAllow
         std::string error;
         ASSERT_TRUE(boot_option_set(BOOT_BANK_COIN_LIMIT_GOLD, 2000, &error, path.c_str()))
             << inputs[i] << ": " << error;
-        EXPECT_EQ(boot_option(BOOT_BANK_COIN_LIMIT_GOLD), 1000) << inputs[i];
+        EXPECT_EQ(boot_option(BOOT_BANK_COIN_LIMIT_GOLD), 2000) << inputs[i];
         EXPECT_EQ(boot_option_pending(BOOT_BANK_COIN_LIMIT_GOLD), 2000) << inputs[i];
         EXPECT_EQ(boot_option_pending(BOOT_DAILY_REBOOT_HOUR_UTC), 7) << inputs[i];
 

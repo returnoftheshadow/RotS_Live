@@ -237,11 +237,13 @@ public:
         ch.specials2.idnum = idnum;
         ch.specials.position = POSITION_STANDING;
         ch.in_room = 0;
+        boot_options_set_running_for_tests(BOOT_SHAPE_COPY, 1); /* turned on, as on the test port */
         ch.desc = m_descriptor.get();
         m_descriptor.get()->character = &ch;
     }
     ~Builder()
     {
+        boot_options_set_running_for_tests(BOOT_SHAPE_COPY, BOOT_OPTION_DEFS[BOOT_SHAPE_COPY].def);
         if (ch.temp)
             ADD_FAILURE() << "the builder was left shaping";
     }
@@ -291,6 +293,16 @@ TEST(ShapeCopyRefuse, RefusesWhileShaping)
     EXPECT_TRUE(has(builder.shape("copy obj 1350 1351"), "You are already shaping something. Free it first.\n\r"));
     EXPECT_TRUE(has(builder.shape("reset obj 1350"), "You are already shaping something. Free it first.\n\r"));
     builder.ch.temp = nullptr;
+}
+
+TEST(ShapeCopyRefuse, RefusesEverythingUntilTurnedOn)
+{
+    Builder builder(LEVEL_IMPL);
+    boot_options_set_running_for_tests(BOOT_SHAPE_COPY, 0);
+    for (const char* text : { "copy obj 1350 1351", "reset obj 1350", "copy", "reset zone 13" })
+        EXPECT_EQ(builder.shape(text), "Copy and reset are off on this port (gameoptions shape_copy).\n\r") << text;
+    EXPECT_EQ(builder.ch.temp, nullptr);
+    EXPECT_EQ(BOOT_OPTION_DEFS[BOOT_SHAPE_COPY].def, 0) << "off unless a port turns it on";
 }
 
 TEST(ShapeCopyRefuse, RefusesBadUsage)
@@ -803,6 +815,24 @@ TEST(ShapeCopyScript, AScriptSavedButNotInTheGameIsNotCalledNew)
     answer(world.builder, "no");
 }
 
+TEST(ShapeCopyScript, AScriptSavedButNotInTheGameCanBeReset)
+{
+    CopyWorld world;
+    ScopedScriptTable scripts({ running_script(1350, "greeter", "Hello.") });
+    world.builder.shape("copy script 1350 1360");
+    answer(world.builder, "yes");
+    ASSERT_TRUE(has(ScratchWorld::read("world/scr/13.scr"), "Hello.")) << "only 1350 is running, from memory";
+
+    const std::string prompt = world.builder.shape("reset script 1360");
+    EXPECT_TRUE(has(prompt, "Reset script 1360 (saved, but not in the game yet) to a blank script?")) << prompt;
+    EXPECT_TRUE(has(prompt, "It appears in game after the next reboot.")) << prompt;
+    const std::string done = answer(world.builder, "yes");
+    EXPECT_TRUE(has(done, "Reset script 1360. It appears in game after the next reboot.")) << done;
+    EXPECT_FALSE(has(ScratchWorld::read("world/scr/13.scr"), "Hello.")) << ScratchWorld::read("world/scr/13.scr");
+
+    EXPECT_TRUE(has(world.builder.shape("reset script 1361"), "There is no script 1361 to reset.")) << "in neither";
+}
+
 /* ---- the running game ---- */
 
 /* Objects 1350 and 1360 in the game, as boot leaves them. */
@@ -940,6 +970,54 @@ TEST(ShapeCopyMob, OverAMobInTheGameUpdatesThatPrototypeOnly)
     EXPECT_STREQ(mob_proto[1].player.short_descr, "a cave troll");
     EXPECT_STREQ(mob_proto[0].player.short_descr, "a cave troll") << "source prototype untouched";
     EXPECT_EQ(mob_proto[1].nr, 1);
+}
+
+/* The save reports the mob's option problems; the in-game update must not repeat them (as /done). */
+TEST(ShapeCopyMob, OptionProblemsAreReportedOnce)
+{
+    CopyWorld world;
+    save_mob(world.builder, 1350, "a cave troll");
+    save_mob(world.builder, 1460, "a goblin");
+    world.builder.shape("mob 1350");
+    ASSERT_NE(world.builder.ch.temp, nullptr);
+    SHAPE_PROTO(&world.builder.ch)->proto->specials.mob_options = str_dup("walkr_type=path\n\r");
+    char nothing[] = "";
+    ASSERT_GE(replace_proto(&world.builder.ch, nothing), 0);
+    free_proto(&world.builder.ch);
+    world.builder.shape_output();
+    ScopedMobs mobs;
+
+    world.builder.shape("copy mob 1350 1460");
+    const std::string done = answer(world.builder, "yes");
+    const size_t first = done.find("unknown setting");
+    ASSERT_NE(first, std::string::npos) << done;
+    EXPECT_EQ(done.find("unknown setting", first + 1), std::string::npos) << done;
+}
+
+/* The game keeps its own death cries: the copy's session frees its own when it ends. */
+TEST(ShapeCopyMob, TheGameKeepsItsOwnDeathCries)
+{
+    CopyWorld world;
+    save_mob(world.builder, 1350, "a cave troll");
+    save_mob(world.builder, 1460, "a goblin");
+    world.builder.shape("mob 1350");
+    ASSERT_NE(world.builder.ch.temp, nullptr);
+    char_data* edited = SHAPE_PROTO(&world.builder.ch)->proto;
+    RELEASE(edited->player.death_cry);
+    RELEASE(edited->player.death_cry2);
+    edited->player.death_cry = str_dup("$n falls with a roar.");
+    edited->player.death_cry2 = str_dup("You hear a roar.");
+    char nothing[] = "";
+    ASSERT_GE(replace_proto(&world.builder.ch, nothing), 0);
+    free_proto(&world.builder.ch);
+    ScopedMobs mobs;
+
+    world.builder.shape("copy mob 1350 1460");
+    answer(world.builder, "yes");
+
+    ASSERT_NE(mob_proto[1].player.death_cry, nullptr);
+    EXPECT_STREQ(mob_proto[1].player.death_cry, "$n falls with a roar.");
+    EXPECT_STREQ(mob_proto[1].player.death_cry2, "You hear a roar.");
 }
 
 /* ================================================================ reset */
@@ -1333,6 +1411,28 @@ TEST(ShapeCopyLive, AFileThatWillNotOpenOrReadIsUnreadable)
     const std::string directory = world.builder.shape("copy obj 1350 1360");
     EXPECT_TRUE(has(directory, "Live's files could not be read; version becomes 4.")) << directory;
     answer(world.builder, "no");
+}
+
+/* A text line starting with '#' looks like a record; one that is not the zone's next number makes the
+ * file unreadable rather than hiding the object from the lookup. */
+TEST(ShapeCopyLive, ALineThatIsNotTheZonesNextRecordIsUnreadable)
+{
+    CopyWorld world;
+    save_object(world.builder, 1340, "a long sword", 0);
+    save_object(world.builder, 1350, "a rusty dagger", 3);
+    copy_objects_to_live();
+    const std::string whole = ScratchWorld::read("live/world/obj/13.obj");
+    const size_t line = whole.find('\n', whole.find("#1340")) + 1;
+
+    const std::string clean = world.builder.shape("copy obj 1340 1350");
+    EXPECT_TRUE(has(clean, "Live has version 3; this becomes 4.")) << clean;
+    answer(world.builder, "no");
+    for (const char* stray : { "#2000 gold pieces\n\r", "#1310 is the old one\n\r", "#1399 in order\n\r" }) {
+        ScratchWorld::write("live/world/obj/13.obj", whole.substr(0, line) + stray + whole.substr(line));
+        const std::string prompt = world.builder.shape("copy obj 1340 1350");
+        EXPECT_TRUE(has(prompt, "Live's files could not be read; version becomes 4.")) << stray << prompt;
+        answer(world.builder, "no");
+    }
 }
 
 /* ---- skins: the version is the base's ---- */
