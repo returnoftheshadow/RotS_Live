@@ -1242,13 +1242,13 @@ TEST(ShapeCopyLive, TheSameVersionAsLiveBumps)
     copy_objects_to_live();
 
     const std::string prompt = world.builder.shape("copy obj 1350 1360");
-    EXPECT_TRUE(has(prompt, "Live has version 3; this becomes 4.")) << prompt;
+    EXPECT_TRUE(has(prompt, "Live has version 3; bumped to 4.")) << prompt;
     expect_lines_fit(prompt);
     answer(world.builder, "yes");
     EXPECT_EQ(read_object(world.builder, 1360).second, 4);
 }
 
-TEST(ShapeCopyLive, AlreadyAheadOfLiveStays)
+TEST(ShapeCopyLive, AlwaysOnePastLiveNeverMore)
 {
     CopyWorld world;
     save_object(world.builder, 1350, "a long sword", 0);
@@ -1257,15 +1257,21 @@ TEST(ShapeCopyLive, AlreadyAheadOfLiveStays)
     save_object(world.builder, 1360, "a rusty dagger", 4);
 
     const std::string prompt = world.builder.shape("copy obj 1350 1360");
-    EXPECT_TRUE(has(prompt, "Live has version 3, this has 4; it stays 4.")) << prompt;
+    EXPECT_TRUE(has(prompt, "Live has version 3, this has 4; no bump needed.")) << prompt;
     answer(world.builder, "yes");
     EXPECT_EQ(read_object(world.builder, 1360).second, 4);
 
     save_object(world.builder, 1360, "a rusty dagger", -4);
     const std::string off = world.builder.shape("copy obj 1350 1360");
-    EXPECT_TRUE(has(off, "Live has version 3, this has 4 (off); it becomes 4.")) << off;
+    EXPECT_TRUE(has(off, "Live has version 3, this has 4 (off); set to 4.")) << off;
     answer(world.builder, "yes");
     EXPECT_EQ(read_object(world.builder, 1360).second, 4) << "turned back on, not bumped";
+
+    save_object(world.builder, 1360, "a rusty dagger", 7); /* bumped on this port many times */
+    const std::string over = world.builder.shape("copy obj 1350 1360");
+    EXPECT_TRUE(has(over, "Live has version 3, this has 7; set to 4.")) << over;
+    answer(world.builder, "yes");
+    EXPECT_EQ(read_object(world.builder, 1360).second, 4) << "live needs 4, never more";
 }
 
 TEST(ShapeCopyLive, AheadOfAnOffVersionOnLiveCountsItsNumber)
@@ -1276,7 +1282,7 @@ TEST(ShapeCopyLive, AheadOfAnOffVersionOnLiveCountsItsNumber)
     copy_objects_to_live();
 
     const std::string prompt = world.builder.shape("copy obj 1350 1360");
-    EXPECT_TRUE(has(prompt, "Live has version 3 (off); this becomes 4.")) << prompt;
+    EXPECT_TRUE(has(prompt, "Live has version 3 (off); bumped to 4.")) << prompt;
     answer(world.builder, "yes");
     EXPECT_EQ(read_object(world.builder, 1360).second, 4);
 }
@@ -1289,13 +1295,19 @@ TEST(ShapeCopyLive, NotOnLiveGoesToZero)
     save_object(world.builder, 1360, "a rusty dagger", 5);
 
     const std::string prompt = world.builder.shape("copy obj 1350 1360");
-    EXPECT_TRUE(has(prompt, "Not on live yet; version 0.")) << prompt;
+    EXPECT_TRUE(has(prompt, "Not on live yet; no bump needed, version 0.")) << prompt;
+    EXPECT_FALSE(has(prompt, "players' copies of")) << "live has no copies to refresh: " << prompt;
+    expect_lines_fit(prompt);
     answer(world.builder, "yes");
     EXPECT_EQ(read_object(world.builder, 1360).second, 0);
 
     std::remove("live/world/obj/13.obj"); /* a zone live does not have yet */
     const std::string again = world.builder.shape("reset obj 1360");
-    EXPECT_TRUE(has(again, "Not on live yet; version 0.")) << again;
+    EXPECT_TRUE(has(again, "Not on live yet; no bump needed, version 0.")) << again;
+    answer(world.builder, "no");
+
+    const std::string fresh = world.builder.shape("copy obj 1350 1361");
+    EXPECT_TRUE(has(fresh, "Not on live yet; no bump needed, version 0.")) << fresh;
     answer(world.builder, "no");
 }
 
@@ -1309,7 +1321,7 @@ TEST(ShapeCopyLive, ANewNumberLiveHasBumpsPastLive)
 
     const std::string prompt = world.builder.shape("copy obj 1350 1452");
     EXPECT_TRUE(has(prompt, "to new object 1452?")) << prompt;
-    EXPECT_TRUE(has(prompt, "Live has version 2; this becomes 3.")) << prompt;
+    EXPECT_TRUE(has(prompt, "Live has version 2; bumped to 3.")) << prompt;
     answer(world.builder, "yes");
     EXPECT_EQ(read_object(world.builder, 1452).second, 3);
 }
@@ -1321,12 +1333,12 @@ TEST(ShapeCopyLive, ResetComparesWithLiveToo)
     copy_objects_to_live();
 
     const std::string same = world.builder.shape("reset obj 1350");
-    EXPECT_TRUE(has(same, "Live has version 3; this becomes 4.")) << same;
+    EXPECT_TRUE(has(same, "Live has version 3; bumped to 4.")) << same;
     answer(world.builder, "yes");
     EXPECT_EQ(read_object(world.builder, 1350), std::make_pair(std::string("gizmo"), 4));
 
     const std::string ahead = world.builder.shape("reset obj 1350");
-    EXPECT_TRUE(has(ahead, "Live has version 3, this has 4; it stays 4.")) << ahead;
+    EXPECT_TRUE(has(ahead, "Live has version 3, this has 4; no bump needed.")) << ahead;
     answer(world.builder, "yes");
     EXPECT_EQ(read_object(world.builder, 1350).second, 4);
 }
@@ -1342,7 +1354,7 @@ TEST(ShapeCopyLive, APercentSignInLivesPathIsPlainText)
     boot_text_options_set_running_for_tests(BOOT_TEXT_LIVE_LIB, "live%d%%");
 
     const std::string prompt = world.builder.shape("copy obj 1350 1360");
-    EXPECT_TRUE(has(prompt, "Live has version 3; this becomes 4.")) << prompt;
+    EXPECT_TRUE(has(prompt, "Live has version 3; bumped to 4.")) << prompt;
     answer(world.builder, "no");
 }
 
@@ -1353,19 +1365,19 @@ TEST(ShapeCopyLive, UnsetOrUnreadableLiveBumpsAsBefore)
     save_object(world.builder, 1360, "a rusty dagger", 3);
 
     const std::string no_setting = world.builder.shape("copy obj 1350 1360");
-    EXPECT_TRUE(has(no_setting, "Live was not checked (live_lib is not set); version becomes 4.")) << no_setting;
+    EXPECT_TRUE(has(no_setting, "Live was not checked (gameoptions live_lib is empty); bumped to 4.")) << no_setting;
     expect_lines_fit(no_setting);
     answer(world.builder, "yes");
     EXPECT_EQ(read_object(world.builder, 1360).second, 4);
 
     boot_text_options_set_running_for_tests(BOOT_TEXT_LIVE_LIB, "no/such/dir");
     const std::string bad_path = world.builder.shape("copy obj 1350 1360");
-    EXPECT_TRUE(has(bad_path, "Live's files could not be read; version becomes 5.")) << bad_path;
+    EXPECT_TRUE(has(bad_path, "Live's files could not be read; bumped to 5.")) << bad_path;
     answer(world.builder, "yes");
     EXPECT_EQ(read_object(world.builder, 1360).second, 5);
 
     const std::string fresh = world.builder.shape("copy obj 1350 1453");
-    EXPECT_TRUE(has(fresh, "Live's files could not be read; version becomes 0.")) << fresh;
+    EXPECT_TRUE(has(fresh, "Live's files could not be read; version 0.")) << fresh;
     answer(world.builder, "no");
 }
 
@@ -1384,8 +1396,8 @@ TEST(ShapeCopyLive, AFileCutOffAnywhereIsNeverTakenForNotOnLive)
     for (size_t length = 0; length <= whole.size(); length++) {
         ScratchWorld::write("live/world/obj/13.obj", whole.substr(0, length));
         const std::string prompt = world.builder.shape("copy obj 1350 1360");
-        known += has(prompt, "Live has version 3; this becomes 4.");
-        unreadable += has(prompt, "Live's files could not be read; version becomes 4.");
+        known += has(prompt, "Live has version 3; bumped to 4.");
+        unreadable += has(prompt, "Live's files could not be read; bumped to 4.");
         EXPECT_EQ(static_cast<size_t>(known + unreadable), length + 1) << length << ": " << prompt;
         answer(world.builder, "no");
     }
@@ -1403,13 +1415,13 @@ TEST(ShapeCopyLive, AFileThatWillNotOpenOrReadIsUnreadable)
     std::remove("live/world/obj/13.obj");
     ASSERT_EQ(symlink("13.obj", "live/world/obj/13.obj"), 0); /* a link to itself: there, won't open */
     const std::string closed = world.builder.shape("copy obj 1350 1360");
-    EXPECT_TRUE(has(closed, "Live's files could not be read; version becomes 4.")) << closed;
+    EXPECT_TRUE(has(closed, "Live's files could not be read; bumped to 4.")) << closed;
     answer(world.builder, "no");
 
     std::remove("live/world/obj/13.obj");
     ASSERT_EQ(mkdir("live/world/obj/13.obj", 0755), 0); /* opens, won't read */
     const std::string directory = world.builder.shape("copy obj 1350 1360");
-    EXPECT_TRUE(has(directory, "Live's files could not be read; version becomes 4.")) << directory;
+    EXPECT_TRUE(has(directory, "Live's files could not be read; bumped to 4.")) << directory;
     answer(world.builder, "no");
 }
 
@@ -1425,12 +1437,13 @@ TEST(ShapeCopyLive, ALineThatIsNotTheZonesNextRecordIsUnreadable)
     const size_t line = whole.find('\n', whole.find("#1340")) + 1;
 
     const std::string clean = world.builder.shape("copy obj 1340 1350");
-    EXPECT_TRUE(has(clean, "Live has version 3; this becomes 4.")) << clean;
+    EXPECT_TRUE(has(clean, "Live has version 3; bumped to 4.")) << clean;
     answer(world.builder, "no");
-    for (const char* stray : { "#2000 gold pieces\n\r", "#1310 is the old one\n\r", "#1399 in order\n\r" }) {
+    for (const char* stray :
+        { "#2000 gold pieces\n\r", "#1310 is the old one\n\r", "#1399 in order\n\r", "#99999 the end?\n\r" }) {
         ScratchWorld::write("live/world/obj/13.obj", whole.substr(0, line) + stray + whole.substr(line));
         const std::string prompt = world.builder.shape("copy obj 1340 1350");
-        EXPECT_TRUE(has(prompt, "Live's files could not be read; version becomes 4.")) << stray << prompt;
+        EXPECT_TRUE(has(prompt, "Live's files could not be read; bumped to 4.")) << stray << prompt;
         answer(world.builder, "no");
     }
 }
@@ -1458,29 +1471,43 @@ TEST(ShapeCopySkin, ACopiedSkinShowsAndSavesItsBasesVersion)
     save_object(world.builder, 1360, "a rusty dagger", 3);
     copy_objects_to_live();
     ScopedObjects objects; /* 1350, the base, and 1360 */
-    const char* const keeps = "With that version, players' copies of 1360 keep their old flags and affects.";
-
+    /* live has 1360 at 3 */
     const std::string off = world.builder.shape("copy obj 1355 1360");
     EXPECT_TRUE(has(off, "A skin of 1350: its version is always 1350's, now 0.")) << off;
-    EXPECT_TRUE(has(off, keeps)) << off;
-    EXPECT_FALSE(has(off, "this becomes")) << off;
+    EXPECT_TRUE(has(off, "1350 has no version; bump it (/22 b) so live copies refresh.")) << off;
+    EXPECT_FALSE(has(off, "bumped to")) << off;
     expect_lines_fit(off);
     answer(world.builder, "no");
 
     obj_proto[0].obj_flags.version = 3; /* what live's players already hold */
     const std::string same = world.builder.shape("copy obj 1355 1360");
     EXPECT_TRUE(has(same, "now 3.")) << same;
-    EXPECT_TRUE(has(same, keeps)) << same;
+    EXPECT_TRUE(has(same, "Live has version 3 too; bump 1350 (/22 b) so live copies refresh.")) << same;
+    expect_lines_fit(same);
+    answer(world.builder, "no");
+
+    save_object(world.builder, 1360, "a rusty dagger", -3); /* turned off on live: copies still hold 3 */
+    copy_objects_to_live();
+    const std::string off_on_live = world.builder.shape("copy obj 1355 1360");
+    EXPECT_TRUE(has(off_on_live, "Live has version 3 (off) too; bump 1350 (/22 b) so live copies refresh."))
+        << off_on_live;
+    expect_lines_fit(off_on_live);
     answer(world.builder, "no");
 
     const std::string fresh = world.builder.shape("copy obj 1355 1361");
-    EXPECT_FALSE(has(fresh, "players' copies")) << "nobody owns a new object: " << fresh;
+    EXPECT_FALSE(has(fresh, "bump 1350")) << "not on live, nothing to refresh: " << fresh;
     answer(world.builder, "no");
+
+    boot_text_options_set_running_for_tests(BOOT_TEXT_LIVE_LIB, "");
+    const std::string unchecked = world.builder.shape("copy obj 1355 1360");
+    EXPECT_FALSE(has(unchecked, "bump")) << "live not checked: " << unchecked;
+    answer(world.builder, "no");
+    boot_text_options_set_running_for_tests(BOOT_TEXT_LIVE_LIB, "live");
 
     obj_proto[0].obj_flags.version = 7;
     const std::string refreshes = world.builder.shape("copy obj 1355 1360");
     EXPECT_TRUE(has(refreshes, "now 7.")) << refreshes;
-    EXPECT_FALSE(has(refreshes, "players' copies of")) << refreshes;
+    EXPECT_FALSE(has(refreshes, "bump")) << refreshes;
     answer(world.builder, "yes");
     EXPECT_EQ(obj_proto[1].obj_flags.version, 7);
     EXPECT_EQ(read_object(world.builder, 1360).second, 7);
@@ -1564,7 +1591,7 @@ TEST(ShapeCopySkin, ASkinOnLiveCountsItsBasesVersion)
 
     for (const char* command : { "copy obj 1352 1360", "reset obj 1360" }) {
         const std::string prompt = world.builder.shape(command);
-        EXPECT_TRUE(has(prompt, "Live has version 5; this becomes 6.")) << prompt;
+        EXPECT_TRUE(has(prompt, "Live has version 5; bumped to 6.")) << prompt;
         answer(world.builder, "no");
     }
 

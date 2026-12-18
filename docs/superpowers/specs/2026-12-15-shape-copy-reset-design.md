@@ -89,9 +89,9 @@ Object reset, and object copy over an object that already exists:
 
 ```
 Copy object 1350 (a long sword) over object 1360 (a rusty dagger)?
-WARNING: every copy players own - worn, carried, rented or in a vault,
-here or on live once these files are copied there - becomes the copied
-record at its owner's next login. This cannot be undone in game.
+WARNING: every copy players own on live - worn, carried, rented or in a
+vault - becomes the copied record at its owner's next login, once these
+files are copied there. This cannot be undone in game.
 Type 'yes' to confirm:
 ```
 
@@ -125,17 +125,28 @@ file on the box, and live to imms with syslog on. E.g.
 
 ### Object version (field 22)
 
-(User decisions.) The version count must never be reused, and players holding a replaced or
-reset item must be told.
+(User decisions, 12-18.) The version matters on live only: it is how live detects that an object
+changed, so a player's saved copy refreshes at their next login once the files are copied there
+(`refresh_object_to_prototype_version` rewrites its flags and affects and says "Your item, <name>,
+has been updated."). All shaping happens on the test/builder port; gear there belongs to immortals
+building and testing, who reload what they need, so whether test copies refresh does not matter.
+Hand-editing world files is a last resort, not a case to design for.
 
-- **Copy to a number that does not exist yet:** version 0 (off), like a brand-new object. Nobody
-  can own an older version of it, so the source's number means nothing there.
-- **Copy over an existing object, and reset:** one past the target's current number, the same
-  rule as the editor's bump (`b` on field 22): 3 -> 4, off (-3) -> 4, 0 -> 1. The count survives,
-  and at each owner's next login the refresh (`refresh_object_to_prototype_version`) rewrites
-  their copy's flags and affects from the new record and tells them "Your item, <name>, has been
-  updated." Without the bump their copy would take the new name, type and values from the
-  prototype but keep the old affects and flags, with no message.
+So copy and reset bump only as far as live needs, read from live's files (game option `live_lib`):
+if live has 1, the test port never needs more than 2, however many edits came between.
+
+| Live | Version written | Prompt |
+|---|---|---|
+| `live_lib` empty | existing: one past this port's (`/22 b`); new number: 0 | "Live was not checked (gameoptions live_lib is empty); bumped to 4." / "...; version 0." |
+| files unreadable | as above | "Live's files could not be read; bumped to 4." |
+| not on live | 0 | "Not on live yet; no bump needed, version 0." |
+| live 1, this port 2 | 2 | "Live has version 1, this has 2; no bump needed." |
+| live 1, this port 1 or less | 2 | "Live has version 1; bumped to 2." |
+| live 1, this port above 2 (e.g. 7) | 2 | "Live has version 1, this has 7; set to 2." |
+
+A skin's version is always its base's, so copy cannot bump it; when live has the skin at that same
+version, or the base has none, the prompt says to bump the base (`/22 b`) so live players' copies
+refresh. When live was not checked it says nothing more.
 
 The editor never lowers the number (only bump or off, no typed numbers); copy and reset keep that.
 

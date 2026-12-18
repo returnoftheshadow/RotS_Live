@@ -591,14 +591,14 @@ live_lookup read_live_object(const std::string& objects_dir, int vnum, live_obje
 
     /* A zone file's records are its own numbers, rising, then #99999. A text line starting with
      * '#' that breaks that makes the file unreadable; vnum is absent only when the whole file
-     * reads that way to #99999.  A stray line that happens to fall in order between two records
-     * still passes. */
+     * reads that way to #99999, the file's last record line.  A stray line that happens to fall
+     * in order between two records still passes. */
     int last = -1;
     bool passed = false;
     for (size_t at = next_record(text, 0); at != std::string::npos; at = next_record(text, at + 1)) {
         const int number = atoi(text.c_str() + at + 1);
-        if (number == 99999)
-            return live_lookup::absent;
+        if (number == 99999) /* a text line "#99999 ..." has the real records after it */
+            return next_record(text, at + 1) == std::string::npos ? live_lookup::absent : live_lookup::unreadable;
         if (number / 100 != vnum / 100 || number <= last)
             return live_lookup::unreadable;
         last = number;
@@ -658,29 +658,29 @@ int shape_copy_version(int vnum, bool existed, int current, std::string* note)
     int live = 0;
     const live_lookup lookup = live_object_version(vnum, &live);
     int version;
-    if (lookup == live_lookup::unset) {
+    if (lookup == live_lookup::unset || lookup == live_lookup::unreadable) {
         version = existed ? bumped_object_version(current) : 0;
-        snprintf(line, sizeof(line), "Live was not checked (live_lib is not set); version becomes %d.\n\r",
-            version);
-    } else if (lookup == live_lookup::unreadable) {
-        version = existed ? bumped_object_version(current) : 0;
-        snprintf(line, sizeof(line), "Live's files could not be read; version becomes %d.\n\r", version);
+        char outcome[32];
+        snprintf(outcome, sizeof(outcome), existed ? "bumped to %d" : "version %d", version);
+        snprintf(line, sizeof(line), "%s; %s.\n\r",
+            lookup == live_lookup::unset ? "Live was not checked (gameoptions live_lib is empty)"
+                                         : "Live's files could not be read",
+            outcome);
     } else if (lookup == live_lookup::absent) {
         version = 0;
-        snprintf(line, sizeof(line), "Not on live yet; version 0.\n\r");
+        snprintf(line, sizeof(line), "Not on live yet; no bump needed, version 0.\n\r");
     } else {
-        const int here = existed ? (current < 0 ? -current : current) : 0;
-        const int there = live < 0 ? -live : live;
-        if (here > there) {
-            version = here;
-            snprintf(line, sizeof(line), "Live has version %s, this has %s; it %s %d.\n\r",
-                shape_version_words(live).c_str(), shape_version_words(current).c_str(),
-                current > 0 ? "stays" : "becomes", version);
-        } else {
-            version = bumped_object_version(live);
-            snprintf(line, sizeof(line), "Live has version %s; this becomes %d.\n\r",
-                shape_version_words(live).c_str(), version);
-        }
+        /* Live needs one past its own number, never more, however often this port bumped. */
+        version = bumped_object_version(live);
+        if (existed && current == version)
+            snprintf(line, sizeof(line), "Live has version %s, this has %d; no bump needed.\n\r",
+                shape_version_words(live).c_str(), current);
+        else if (existed && (current < 0 ? -current : current) >= version)
+            snprintf(line, sizeof(line), "Live has version %s, this has %s; set to %d.\n\r",
+                shape_version_words(live).c_str(), shape_version_words(current).c_str(), version);
+        else
+            snprintf(line, sizeof(line), "Live has version %s; bumped to %d.\n\r", shape_version_words(live).c_str(),
+                version);
     }
     *note = line;
     return version;
@@ -688,7 +688,7 @@ int shape_copy_version(int vnum, bool existed, int current, std::string* note)
 
 /* The version object vnum gets as a skin of base_vnum, which a save takes from the base
  * whatever the record says, and the prompt lines saying so. */
-int shape_copy_skin_version(int vnum, int base_vnum, bool existed, int current, std::string* note)
+int shape_copy_skin_version(int vnum, int base_vnum, std::string* note)
 {
     const int version = obj_proto[real_object(base_vnum)].obj_flags.version;
     char line[MAX_STRING_LENGTH];
@@ -696,15 +696,20 @@ int shape_copy_skin_version(int vnum, int base_vnum, bool existed, int current, 
         shape_version_words(version).c_str());
     *note = line;
 
-    int held = current;
-    const live_lookup lookup = live_object_version(vnum, &held);
-    const bool owned = lookup == live_lookup::found || (existed && lookup != live_lookup::absent);
-    /* as refresh_object_to_prototype_version decides it */
-    if (owned && (version <= 0 || version == held)) {
-        snprintf(line, sizeof(line),
-            "With that version, players' copies of %d keep their old flags and affects.\n\r", vnum);
-        *note += line;
-    }
+    /* Live players' copies refresh only to a version above 0 that differs from the one they
+     * hold (refresh_object_to_prototype_version); copy can't bump a skin, only say what to bump. */
+    int live = 0;
+    if (live_object_version(vnum, &live) != live_lookup::found)
+        return version;
+    if (version <= 0)
+        snprintf(line, sizeof(line), "%d has no version; bump it (/22 b) so live copies refresh.\n\r",
+            base_vnum);
+    else if (version == (live < 0 ? -live : live)) /* an off version still counts its number */
+        snprintf(line, sizeof(line), "Live has version %s too; bump %d (/22 b) so live copies refresh.\n\r",
+            shape_version_words(live).c_str(), base_vnum);
+    else
+        return version;
+    *note += line;
     return version;
 }
 
@@ -757,9 +762,9 @@ void shape_copy_prompt(char_data* ch, int act, int from, const std::string& from
         snprintf(second, sizeof(second), "over %s %d (%s)?", word, to, to_name.c_str());
         text = shape_copy_join(first, second);
         if (act == SHAPE_OBJECTS)
-            text += "WARNING: every copy players own - worn, carried, rented or in a vault,\n\r"
-                    "here or on live once these files are copied there - becomes the copied\n\r"
-                    "record at its owner's next login. This cannot be undone in game.\n\r"
+            text += "WARNING: every copy players own on live - worn, carried, rented or in a\n\r"
+                    "vault - becomes the copied record at its owner's next login, once these\n\r"
+                    "files are copied there. This cannot be undone in game.\n\r"
                 + shape_copy_skins_line(to);
         else
             text += shape_copy_short_warning(ch, act, to);
@@ -789,9 +794,9 @@ void shape_reset_prompt(char_data* ch, int act, int vnum, const std::string& nam
     snprintf(second, sizeof(second), "to a blank %s?", shape_copy_blank_word(act));
     std::string text = shape_copy_join(first, second);
     if (act == SHAPE_OBJECTS)
-        text += "WARNING: every copy players own - worn, carried, rented or in a vault,\n\r"
-                "here or on live once these files are copied there - becomes this blank\n\r"
-                "record at its owner's next login. This cannot be undone in game.\n\r"
+        text += "WARNING: every copy players own on live - worn, carried, rented or in a\n\r"
+                "vault - becomes this blank record at its owner's next login, once these\n\r"
+                "files are copied there. This cannot be undone in game.\n\r"
             + shape_copy_skins_line(vnum);
     else
         text += shape_copy_short_warning(ch, act, vnum);
@@ -925,7 +930,7 @@ void shape_copy_start(char_data* ch, int act, int from, int to)
     if (act == SHAPE_OBJECTS) {
         obj_flag_data& flags = SHAPE_OBJECT(ch)->object->obj_flags;
         const bool skin = flags.skin_base != 0 && skin_base_problem(to, flags.skin_base).empty();
-        flags.version = skin ? shape_copy_skin_version(to, flags.skin_base, existed, to_version, &version_note)
+        flags.version = skin ? shape_copy_skin_version(to, flags.skin_base, &version_note)
                              : shape_copy_version(to, existed, to_version, &version_note);
     }
     shape_copy_state_of(ch) = shape_copy_state { from, to, existed };
