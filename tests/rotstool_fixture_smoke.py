@@ -90,7 +90,7 @@ def _fixture(tool: Path, work: Path, seed: str | None) -> tuple[str, list[str], 
     return seed, rows[1:-1], characters
 
 
-def _check_failure(tool: Path, work: Path, spec: str, reason: str) -> None:
+def _check_failure(tool: Path, work: Path, spec: str, reason: str | re.Pattern[str]) -> None:
     """A refusal on the second character must never report the first as written."""
     target = work / "target"
     account_parent = target / ACCOUNT.parent
@@ -100,7 +100,14 @@ def _check_failure(tool: Path, work: Path, spec: str, reason: str) -> None:
     (work / "input.json").write_text(spec, encoding="utf-8")
     result = _invoke(tool, work, "--random-seed=23")
     assert result.returncode == 1 and result.stdout == ""
-    assert result.stderr.splitlines()[-1] == f"rotstool fixtures write: {reason}", result.stderr
+    diagnostic = result.stderr.splitlines()[-1]
+    prefix = "rotstool fixtures write: "
+    assert diagnostic.startswith(prefix), result.stderr
+    message = diagnostic[len(prefix):]
+    if isinstance(reason, str):
+        assert message == reason, result.stderr
+    else:
+        assert reason.fullmatch(message), result.stderr
     assert list(account_parent.iterdir()) == [sentinel]
     assert sentinel.read_bytes() == b"preserve me"
     assert not [path for path in target.rglob("*") if path.is_file() and path != sentinel]
@@ -113,6 +120,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("rotstool", type=Path)
     parser.add_argument(
+        "--portable-random", action="store_true", help="omit glibc-specific rolls on other C libraries"
+    )
+    parser.add_argument(
         "--readback-tool", type=Path, help="test-only executable linked with rotstool_readback_failure.cpp"
     )
     arguments = parser.parse_args()
@@ -120,12 +130,17 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="rotstool-fixture-") as directory:
         root = Path(directory).resolve()
         _, rows, characters = _fixture(tool, root / "fixed", "23")
-        assert rows == [
-            "Zelora\ttravelling\t7\t24",
-            "Zelora\tmagic missile\t5\t101",
-            "Zelora\tstealth\t2\t10",
+        skills = [row.rpartition("\t") for row in rows]
+        assert [skill[0] for skill in skills] == [
+            "Zelora\ttravelling\t7",
+            "Zelora\tmagic missile\t5",
+            "Zelora\tstealth\t2",
         ], rows
-        assert characters[0]["abilities"]["temporary"]["hit"] == 67
+        knowledge = [skill[2] for skill in skills]
+        assert all(value.isdecimal() for value in knowledge), rows
+        if not arguments.portable_random:
+            assert knowledge == ["24", "101", "10"], rows
+            assert characters[0]["abilities"]["temporary"]["hit"] == 67
         assert characters[1]["abilities"]["temporary"]["hit"] == 20
 
         generated = _fixture(tool, root / "clock", None)
@@ -140,12 +155,12 @@ def main() -> None:
             "characters[1]: 'name': 'zElora' is already the name of another character in the spec, regardless of case.",
         )
         excessive_hit = SPEC.replace('"hit": 20', '"hit": 32767')
-        _check_failure(
-            tool,
-            root / "late",
-            excessive_hit,
-            "Could not make the character Borin: Borin's hit 32767 is above its maximum of 166.",
+        maximum = r"[0-9]+" if arguments.portable_random else "166"
+        refusal = re.compile(
+            rf"Could not make the character Borin: Borin's hit 32767 is above its maximum of {maximum}\."
         )
+        _check_failure(tool, root / "late", excessive_hit, refusal)
+
         if arguments.readback_tool is not None:
             fault_tool = arguments.readback_tool.resolve(strict=True)
             assert tool != fault_tool, "The failure probe must be a separate executable"

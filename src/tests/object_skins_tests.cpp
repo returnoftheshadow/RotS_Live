@@ -869,6 +869,25 @@ constexpr std::string_view WEAPON_REPLY = "Found 1 matching types and subtypes.\
                                           "\r\nTable 'One-handed Whips and Flails' created with 3 entries.\r\n"
                                           "Total output: 1 tables and 3 entries.\r\n";
 
+TEST_F(ObjectSkinsCatalog, AppliesTheLegacyPagePermissionsOnCreationAndRewrite)
+{
+    namespace filesystem = std::filesystem;
+    const filesystem::path page = "../www/objects.html";
+    std::error_code error;
+    for (const auto* phase : { "create", "rewrite" }) {
+        SCOPED_TRACE(phase);
+        ASSERT_EQ(run_catalog("weapon"), WEAPON_REPLY);
+        const auto status = filesystem::symlink_status(page, error);
+        ASSERT_FALSE(error) << error.message();
+        ASSERT_TRUE(filesystem::is_regular_file(status));
+        EXPECT_EQ(status.permissions(), filesystem::perms::all);
+
+        // Force the next export to restore the mode even if the file already exists.
+        filesystem::permissions(page, filesystem::perms::owner_read | filesystem::perms::owner_write, error);
+        ASSERT_FALSE(error) << error.message();
+    }
+}
+
 TEST_F(ObjectSkinsCatalog, RejectsMissingPartialAndUnknownKeywordsWithoutReplacingThePage)
 {
     EXPECT_EQ(run_catalog("WeApOn"), WEAPON_REPLY);

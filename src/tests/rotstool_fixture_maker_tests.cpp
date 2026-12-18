@@ -19,7 +19,7 @@
 #include <cstdlib>
 #include <ctime>
 #include <filesystem>
-#include <map>
+#include <set>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -372,7 +372,7 @@ TEST_F(RotstoolFixtureMaker, MissingPointsRefuseTheSecondCharacterWithoutDrawing
     EXPECT_EQ(top_of_p_table, table_top);
     EXPECT_EQ(top_idnum, highest_id);
     const auto after = rots_tests::files_under(lib);
-    EXPECT_TRUE(after == before) << "A rejected fixture changed the account tree";
+    EXPECT_EQ(rots_tests::changed_paths(before, after), std::set<std::string> { }) << "A rejected fixture changed the account tree";
 }
 
 TEST_F(RotstoolFixtureMaker, MakesACustomMageAtTheRequestedLevel)
@@ -488,7 +488,7 @@ TEST_F(RotstoolFixtureMaker, RefusesASetValueAboveTheMaximum)
 
 TEST_F(RotstoolFixtureMaker, WritesNothingWhileMakingACharacter)
 {
-    const std::map<std::string, std::string> files_before = rots_tests::files_under(lib);
+    const auto files_before = rots_tests::files_under(lib);
     const FixtureSpec::Character spec = make_spec(30);
     // A fixed seed makes the level-ups' stat gains, whose records the orphan guard drops, repeatable.
     std::srand(4242);
@@ -498,10 +498,10 @@ TEST_F(RotstoolFixtureMaker, WritesNothingWhileMakingACharacter)
     ASSERT_TRUE(make_fixture_character(spec, account_name, fixture_idnum, now, stored, knowledge, error_message))
         << error_message;
 
-    const std::map<std::string, std::string> files_after = rots_tests::files_under(lib);
-    EXPECT_TRUE(files_before == files_after) << "Character creation changed the account tree";
+    const auto files_after = rots_tests::files_under(lib);
+    EXPECT_EQ(rots_tests::changed_paths(files_before, files_after), std::set<std::string> { }) << "Character creation changed the account tree";
     bool lists_the_account_file = false;
-    for (const std::pair<const std::string, std::string>& file : files_after) {
+    for (const auto& file : files_after) {
         if (std::filesystem::path(file.first).filename() == "account.json") {
             lists_the_account_file = true;
         }

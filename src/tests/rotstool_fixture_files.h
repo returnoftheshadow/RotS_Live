@@ -6,6 +6,8 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <optional>
+#include <set>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -29,11 +31,32 @@ inline std::string contents_of(const std::filesystem::path& path)
     return contents;
 }
 
-// Returns every path under root, relative to it, mapped to the file's contents ("(directory)" for
-// a directory). Fail the test on an incomplete listing.
-inline std::map<std::string, std::string> files_under(const std::filesystem::path& root)
+// Directories have no bytes. An empty file still has a value.
+using FixtureFiles = std::map<std::string, std::optional<std::string>>;
+
+// Return only relative names so a failed comparison never prints account contents.
+inline std::set<std::string> changed_paths(const FixtureFiles& before, const FixtureFiles& after)
 {
-    std::map<std::string, std::string> contents_by_path;
+    std::set<std::string> changes;
+    for (const auto& [path, contents] : before) {
+        const auto current = after.find(path);
+        if (current == after.end() || current->second != contents) {
+            changes.insert(path);
+        }
+    }
+
+    for (const auto& entry : after) {
+        if (before.count(entry.first) == 0) {
+            changes.insert(entry.first);
+        }
+    }
+    return changes;
+}
+
+// Capture each relative path under root and fail the test on an incomplete listing.
+inline FixtureFiles files_under(const std::filesystem::path& root)
+{
+    FixtureFiles contents_by_path;
     std::error_code error;
     std::filesystem::recursive_directory_iterator entry(root, error);
     const std::filesystem::recursive_directory_iterator end;
@@ -41,15 +64,18 @@ inline std::map<std::string, std::string> files_under(const std::filesystem::pat
         const auto relative = entry->path().lexically_relative(root);
         std::string relative_path = relative.generic_string();
         std::error_code type_error;
-        std::string contents = "(directory)";
-        const bool directory = entry->is_directory(type_error);
+        std::optional<std::string> contents;
+        const auto status = entry->symlink_status(type_error);
         if (type_error) {
             ADD_FAILURE() << relative_path << ": " << type_error.message();
             return { };
         }
 
-        if (!directory) {
+        if (std::filesystem::is_regular_file(status)) {
             contents = contents_of(entry->path());
+        } else if (!std::filesystem::is_directory(status)) {
+            ADD_FAILURE() << "Unexpected fixture entry: " << relative_path;
+            return { };
         }
         contents_by_path.try_emplace(std::move(relative_path), std::move(contents));
         entry.increment(error);

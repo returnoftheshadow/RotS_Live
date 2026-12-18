@@ -23,7 +23,7 @@ On your Unix based system you'll need to install the following packages.
 7. 32-bit C/C++ development support (The game build uses `-m32`). The machine must also be able to run 32-bit programs, because the unit tests run as one
 8. 32-bit libcrypt development files (Needed when linking the game)
 9. Rust and Cargo (Needed for the proxy and `make smoke-account`)
-10. python3 (Needed for the account smoke harness)
+10. Python 3 for the account smoke harness. Native Linux test builds require Python 3.8 or newer for the offline command checks.
 
 On Debian or Ubuntu, the missing build prerequisites usually look like this:
 
@@ -126,11 +126,13 @@ Or directly with CMake from the repository root:
 
 ```bash
 cmake -S src -B build -DCMAKE_CXX_COMPILER=g++
-cmake --build build --target ageland_tests
+cmake --build build --target ageland ageland_tests
 (cd build && ctest --output-on-failure)
 ```
 
 The tests build as a 32-bit program with the same code-generation settings as the server, so they check the code that ships.
+
+On Linux, `make test` also checks the offline tool's dependencies, test account creation and operational imports on disposable data. To repeat only those checks after building, run `(cd build && ctest -L rotstool --output-on-failure)`. The fixture check uses a separate test executable to simulate a failure reading back the second character's inventory. The dependency check currently expects the four known server dependencies. Run `python3 tests/rotstool_isolation.py bin/rotstool` to see which ones still prevent isolation.
 
 #### Step 4b: Running the Account Smoke Test
 
