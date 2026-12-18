@@ -316,7 +316,12 @@ if(CLANG_FORMAT_EXECUTABLE)
     )
 endif()
 
-find_package(Python3 COMPONENTS Interpreter)
+if(BUILD_TESTING AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CROSSCOMPILING)
+    find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
+    include(cmake/RotstoolTests.cmake)
+else()
+    find_package(Python3 COMPONENTS Interpreter)
+endif()
 find_program(CARGO_EXECUTABLE cargo)
 if(Python3_Interpreter_FOUND AND CARGO_EXECUTABLE)
     add_custom_target(smoke_account

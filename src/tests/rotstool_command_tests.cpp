@@ -4,6 +4,7 @@
 
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 TEST(RotstoolCommand, NoArgumentsListsTheCommandsAndIsBadUsage)
@@ -39,4 +40,36 @@ TEST(RotstoolCommand, UnknownCommandIsBadUsageAndNamesIt)
     std::ostringstream err;
     EXPECT_EQ(rotstool::run_rotstool({ "frobnicate" }, out, err), rotstool::EXIT_CODE_USAGE);
     EXPECT_NE(err.str().find("frobnicate"), std::string::npos);
+}
+
+TEST(RotstoolCommand, ListsCommandsInOrderAndDistinguishesDispatchFromHelpErrors)
+{
+    const std::string listing = "usage: rotstool <command> [options]\n\ncommands:\n"
+                                "  help  Lists the commands, or prints one command's usage.\n"
+                                "  fixtures write  Writes a test account and characters into a lib from a fixture spec.\n"
+                                "  operational import  Converts an offline snapshot into a verified private copy.\n";
+    std::ostringstream out;
+    std::ostringstream err;
+    const int status = rotstool::run_rotstool({ "help" }, out, err);
+    EXPECT_EQ(status, 0);
+    EXPECT_EQ(out.str(), listing);
+    EXPECT_TRUE(err.str().empty());
+
+    // A partial verb and trailing words after a complete help topic both list all commands.
+    const std::string unknown_topic = "rotstool help: no command named 'fixtures'.\n";
+    const std::vector<std::pair<std::vector<std::string>, std::string>> refusals {
+        { { }, "" },
+        { { "fixtures" }, "rotstool: unknown command 'fixtures'.\n" },
+        { { "operational", "impor" }, "rotstool: unknown command 'operational'.\n" },
+        { { "help", "fixtures" }, unknown_topic },
+        { { "help", "fixtures", "write", "extra" }, unknown_topic },
+    };
+    for (const auto& refusal : refusals) {
+        std::ostringstream output;
+        std::ostringstream errors;
+        const int result = rotstool::run_rotstool(refusal.first, output, errors);
+        EXPECT_EQ(result, 2);
+        EXPECT_TRUE(output.str().empty());
+        EXPECT_EQ(errors.str(), refusal.second + listing);
+    }
 }
