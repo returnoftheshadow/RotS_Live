@@ -705,18 +705,20 @@ int shape_copy_skin_version(int vnum, int base_vnum, std::string* note)
         return version;
     const int held = live < 0 ? -live : live; /* an off version still counts its number */
     if (version <= 0) {
-        /* One /22 b gives one past its number, which may be the very number live's copies hold. */
-        const bool twice = bumped_object_version(version) == held;
+        /* One /22 b gives one past its number, which may be the very number live's copies hold;
+         * then it takes a second to get past it. */
         char first[MAX_STRING_LENGTH];
+        if (bumped_object_version(version) == held) {
+            snprintf(first, sizeof(first), "Live's copies of %d hold version %d, so %d needs version %d:", vnum, held,
+                base_vnum, held + 1);
+            *note += shape_copy_join(first, "bump it twice (/22 b, /22 b) so they refresh.");
+            return version;
+        }
         if (version == 0)
-            snprintf(first, sizeof(first), "%d has no version", base_vnum);
+            snprintf(first, sizeof(first), "%d has no version;", base_vnum);
         else
-            snprintf(first, sizeof(first), "%d has version %s", base_vnum, shape_version_words(version).c_str());
-        if (twice)
-            snprintf(first + strlen(first), sizeof(first) - strlen(first), " and live has %d", held);
-        strcat(first, ";");
-        *note += shape_copy_join(first,
-            std::string("bump it") + (twice ? " twice" : "") + " (/22 b) so live copies refresh.");
+            snprintf(first, sizeof(first), "%d has version %s;", base_vnum, shape_version_words(version).c_str());
+        *note += shape_copy_join(first, "bump it (/22 b) so live copies refresh.");
         return version;
     } else if (version == held)
         snprintf(line, sizeof(line), "Live has version %s too; bump %d (/22 b) so live copies refresh.\n\r",

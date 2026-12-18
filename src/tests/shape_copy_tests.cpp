@@ -1489,16 +1489,16 @@ TEST(ShapeCopySkin, ACopiedSkinShowsAndSavesItsBasesVersion)
     /* One bump of the base would land on live's number: it takes two. */
     obj_proto[0].obj_flags.version = -2;
     const std::string twice_off = world.builder.shape("copy obj 1355 1360");
-    EXPECT_TRUE(has(twice_off, "1350 has version 2 (off) and live has 3;")) << twice_off;
-    EXPECT_TRUE(has(twice_off, "bump it twice (/22 b) so live copies refresh.")) << twice_off;
+    EXPECT_TRUE(has(twice_off, "Live's copies of 1360 hold version 3, so 1350 needs version 4:")) << twice_off;
+    EXPECT_TRUE(has(twice_off, "bump it twice (/22 b, /22 b) so they refresh.")) << twice_off;
     expect_lines_fit(twice_off);
     answer(world.builder, "no");
     obj_proto[0].obj_flags.version = 0;
     save_object(world.builder, 1360, "a rusty dagger", 1);
     copy_objects_to_live();
     const std::string twice_none = world.builder.shape("copy obj 1355 1360");
-    EXPECT_TRUE(has(twice_none, "1350 has no version and live has 1;")) << twice_none;
-    EXPECT_TRUE(has(twice_none, "bump it twice (/22 b) so live copies refresh.")) << twice_none;
+    EXPECT_TRUE(has(twice_none, "Live's copies of 1360 hold version 1, so 1350 needs version 2:")) << twice_none;
+    EXPECT_TRUE(has(twice_none, "bump it twice (/22 b, /22 b) so they refresh.")) << twice_none;
     expect_lines_fit(twice_none);
     answer(world.builder, "no");
     obj_proto[0].obj_flags.version = 3;
