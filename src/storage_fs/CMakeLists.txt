@@ -15,6 +15,17 @@ rots_leaf(storage_fs
         player_files.cpp
         player_migration.cpp
         atomic_file_store.cpp
+        ban_files.cpp
+        board_files.cpp
+        mail_files.cpp
+        pkill_files.cpp
         storage_paths.cpp
-    TESTS tests/world_files_tests.cpp tests/storage_fs_tests.cpp tests/player_files_tests.cpp
+    TESTS
+        tests/ban_files_tests.cpp
+        tests/board_files_tests.cpp
+        tests/mail_files_tests.cpp
+        tests/pkill_files_tests.cpp
+        tests/world_files_tests.cpp
+        tests/storage_fs_tests.cpp
+        tests/player_files_tests.cpp
 )

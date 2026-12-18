@@ -10,7 +10,7 @@ namespace rots::storage_ports {
 // Reads and replaces saved bulletin boards, one per board number.
 class BoardStore {
 public:
-    // One board's posts and its message counter.
+    // Load and save posts in display order, retaining the counter even on an empty board.
     using Records = persistence_dto::BoardRecord;
     virtual ~BoardStore() = default;
     // Returns the whole board with that number.

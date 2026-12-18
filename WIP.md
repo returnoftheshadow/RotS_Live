@@ -1,5 +1,17 @@
 # Work In Progress
 
+## Phase 3E (TASK-517 and TASK-522, 2026-12-17)
+
+[Draft PR #685](https://github.com/returnoftheshadow/RotS_Live/pull/685)
+builds on characterization checkpoint cf8f4392. Review follow-up covers the
+Ubuntu 24.04 build, [draft warnings](docs/rotstool.md#review-unfinished-posts)
+and historical text limits. The four standalone libraries passed on Windows.
+The command still refuses Windows destinations without verified ACL privacy.
+
+Check the updated CI run and complete the synthetic file-open tracing.
+Before operational use, confirm producer records and capacity limits against
+an authorized offline copy. See the Backlog tasks for validation evidence.
+
 ## Layer 0 review (TASK-535, 2026-12-15)
 
 Review of #652 identified missing workflow triggers and overly strict dependency identity checks.

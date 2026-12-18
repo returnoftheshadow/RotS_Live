@@ -12,6 +12,11 @@ rots_leaf(persistence_codec
     PRIVATE_DEPENDS json color_palette
     SOURCES
         account.cpp
+        ban_codec.cpp
+        board_codec.cpp
+        mail_codec.cpp
+        kill_codec.cpp
+        operational_json.cpp
         character.cpp
         document.cpp
         identity.cpp
@@ -22,5 +27,11 @@ rots_leaf(persistence_codec
         player_codec.cpp
     TESTS
         tests/old_enchantments_tests.cpp
+        tests/operational_contract_tests.cpp
+        tests/board_codec_tests.cpp
+        tests/mail_codec_tests.cpp
+        tests/ban_codec_tests.cpp
+        tests/kill_codec_tests.cpp
+        tests/operational_json_tests.cpp
         tests/player_codec_tests.cpp
 )

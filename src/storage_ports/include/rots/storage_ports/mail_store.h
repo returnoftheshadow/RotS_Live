@@ -15,7 +15,7 @@ public:
     // known ID. Never pass ID zero for an unknown recipient. The name is borrowed only during the
     // call.
     using Recipient = std::variant<domain_ids::PersistentId, std::string_view>;
-    // One recipient's whole mailbox, oldest letter first.
+    // Load and save the whole mailbox oldest first, keeping input order for equal send times.
     using Records = persistence_dto::OperationalRecords<persistence_dto::MailMessage>;
     virtual ~MailStore() = default;
     // Returns the recipient's whole mailbox.

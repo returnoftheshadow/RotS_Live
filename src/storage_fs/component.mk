@@ -4,4 +4,8 @@ SOURCES += \
     storage_fs/player_files.cpp \
     storage_fs/player_migration.cpp \
     storage_fs/atomic_file_store.cpp \
+    storage_fs/ban_files.cpp \
+    storage_fs/board_files.cpp \
+    storage_fs/mail_files.cpp \
+    storage_fs/pkill_files.cpp \
     storage_fs/storage_paths.cpp

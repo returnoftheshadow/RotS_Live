@@ -3,6 +3,7 @@
 #include "rots/storage_ports/board_store.h"
 #include "rots/storage_ports/exploit_log_store.h"
 #include "storage_fixture.h"
+#include <array>
 #include <fstream>
 #include <gtest/gtest.h>
 
@@ -13,6 +14,234 @@ using namespace rots::storage_ports;
 
 using testing_support::NEW_WITH_PARENTS;
 using StorageFs = testing_support::ScratchTree;
+
+// Keep a fixed-size trace even while the store is rolling back.
+struct IssueTrace final : FileIssueSink {
+    void record(const FileIssue& issue) noexcept override
+    {
+        if (count < events.size()) {
+            events[count] = issue;
+        }
+        ++count;
+    }
+
+    std::array<FileIssue, 8> events { }; // Captured in callback order.
+    std::size_t count = 0; // Counts callbacks beyond the buffer as well.
+};
+
+TEST_F(StorageFs, BoundsEveryReadIncludingTheShortTailWithoutReturningAPrefix)
+{
+    for (std::size_t length : { 0u, 8191u, 8192u, 8193u }) {
+        SCOPED_TRACE(length);
+        IssueTrace trace;
+        AtomicFileStore store(root, *this, &trace);
+        std::string data(length, 'a');
+        if (!data.empty()) {
+            data.back() = '\0';
+        }
+        std::ofstream(root / "private", std::ios::binary) << data;
+        for (auto limit : { length, length + 1 }) {
+            const auto loaded = store.read_bounded("private", limit);
+            ASSERT_TRUE(loaded);
+            EXPECT_EQ(*loaded.value(), data);
+        }
+        EXPECT_EQ(trace.count, 0u);
+        if (length > 0) {
+            const auto excess = store.read_bounded("private", length - 1);
+            ASSERT_FALSE(excess);
+            EXPECT_EQ(excess.value(), nullptr);
+            EXPECT_EQ(*excess.error(), StoreError::CORRUPT_DATA);
+            ASSERT_EQ(trace.count, 1u);
+            EXPECT_EQ(trace.events[0].scope, FileScope::SINGLE);
+            EXPECT_EQ(trace.events[0].item, 1u);
+            EXPECT_EQ(trace.events[0].action, "read_limit");
+            EXPECT_EQ(trace.events[0].reason, StoreError::CORRUPT_DATA);
+            EXPECT_EQ(trace.events[0].platform_error, 0);
+        }
+    }
+    EXPECT_EQ(diagnostic.find("private"), std::string::npos);
+}
+
+TEST_F(StorageFs, RejectsAnOversizedFileBeforeOpeningItsPayload)
+{
+    IssueTrace trace;
+    AtomicFileStore store(root, *this, &trace);
+    const auto file = root / "oversized";
+    std::ofstream(file) << "too large";
+    disk::permissions(file, disk::perms::none);
+    const auto result = store.read_bounded("oversized", 1);
+    disk::permissions(file, disk::perms::owner_all);
+    ASSERT_FALSE(result);
+    EXPECT_EQ(*result.error(), StoreError::CORRUPT_DATA);
+    ASSERT_EQ(trace.count, 1u);
+    EXPECT_EQ(trace.events[0].action, "read_limit");
+}
+
+TEST_F(StorageFs, DistinguishesMissingInputFromInvalidKeysAndAnUnavailableRoot)
+{
+    IssueTrace trace;
+    AtomicFileStore store(root, *this, &trace);
+    const auto missing = store.read_bounded("missing", 0);
+    ASSERT_FALSE(missing);
+    EXPECT_EQ(*missing.error(), StoreError::NOT_FOUND);
+    const auto traversal = store.read_bounded("../invalid", 0);
+    ASSERT_FALSE(traversal);
+    EXPECT_EQ(*traversal.error(), StoreError::INVALID_ARGUMENT);
+    AtomicFileStore absent(root / "missing", *this, &trace);
+    EXPECT_FALSE(absent.begin_write());
+    ASSERT_EQ(trace.count, 3u);
+    EXPECT_EQ(trace.events[0].reason, StoreError::NOT_FOUND);
+    EXPECT_EQ(trace.events[0].scope, FileScope::SINGLE);
+    EXPECT_EQ(trace.events[1].reason, StoreError::INVALID_ARGUMENT);
+    EXPECT_EQ(trace.events[2].scope, FileScope::ROOT);
+    EXPECT_EQ(trace.events[2].item, 0u);
+    EXPECT_EQ(trace.events[2].reason, StoreError::NOT_FOUND);
+    std::error_code error;
+    const auto status = disk::symlink_status(root / "missing", error);
+    ASSERT_EQ(status.type(), disk::file_type::not_found);
+    EXPECT_EQ(trace.events[2].platform_error, error.value());
+}
+
+TEST_F(StorageFs, AssociatesStageAndPreparationFailuresWithTheAttemptedTarget)
+{
+    IssueTrace trace;
+    AtomicFileStore store(root, *this, &trace);
+    ASSERT_TRUE(store.replace("occupied", "original"));
+    const auto invalid = store.begin_write();
+    ASSERT_TRUE(invalid);
+    auto& invalid_guard = **invalid.value();
+    ASSERT_TRUE(store.stage(invalid_guard, "first", "one"));
+    EXPECT_FALSE(store.stage(invalid_guard, "FIRST", "alias"));
+    ASSERT_EQ(trace.count, 1u);
+    EXPECT_EQ(trace.events[0].scope, FileScope::BATCH);
+    EXPECT_EQ(trace.events[0].action, "stage");
+    EXPECT_EQ(trace.events[0].item, 2u);
+    EXPECT_EQ(trace.events[0].reason, StoreError::CONFLICT);
+
+    const auto valid = store.begin_write();
+    ASSERT_TRUE(valid);
+    auto& valid_guard = **valid.value();
+    ASSERT_TRUE(store.stage(valid_guard, "new/first", "one", NEW_WITH_PARENTS));
+    ASSERT_TRUE(store.stage(valid_guard, "occupied", "replacement", NEW_WITH_PARENTS));
+    const auto result = valid_guard.commit();
+    ASSERT_FALSE(result);
+    EXPECT_EQ(*result.error(), StoreError::ALREADY_EXISTS);
+    ASSERT_EQ(trace.count, 2u);
+    EXPECT_EQ(trace.events[1].scope, FileScope::BATCH);
+    EXPECT_EQ(trace.events[1].action, "target");
+    EXPECT_EQ(trace.events[1].item, 2u);
+    EXPECT_EQ(trace.events[1].reason, StoreError::ALREADY_EXISTS);
+    EXPECT_FALSE(present("new"));
+    EXPECT_EQ(bytes("occupied"), "original");
+}
+
+TEST_F(StorageFs, ReportsReadErrorsSeparatelyFromExcessBytesWhenPermissionsAreEnforced)
+{
+    if constexpr (disk::path::preferred_separator == '/') {
+        IssueTrace trace;
+        AtomicFileStore store(root, *this, &trace);
+        ASSERT_TRUE(store.replace("restricted", "data"));
+        std::error_code error;
+        disk::permissions(root / "restricted", disk::perms::none, error);
+        ASSERT_FALSE(error);
+        if (std::ifstream(root / "restricted")) {
+            GTEST_SKIP() << "Current user can read files with no permission bits";
+        }
+        const auto failed = store.read_bounded("restricted", 4);
+        ASSERT_FALSE(failed);
+        EXPECT_EQ(*failed.error(), StoreError::IO_FAILURE);
+        ASSERT_EQ(trace.count, 1u);
+        EXPECT_EQ(trace.events[0].action, "read");
+        EXPECT_NE(trace.events[0].platform_error, 0);
+    }
+}
+
+TEST_F(StorageFs, CountsHiddenReservationsAndRefusesToTreatTheDirectoryAsEmpty)
+{
+    IssueTrace trace;
+    AtomicFileStore store(root, *this, &trace);
+    ASSERT_TRUE(store.list_bounded({ }, 0));
+    std::error_code error;
+    ASSERT_TRUE(disk::create_directory(root / ".rots-txn-private", error));
+    const auto ordinary = store.list();
+    ASSERT_TRUE(ordinary);
+    EXPECT_TRUE(ordinary.value()->empty());
+    const auto oversized = store.list_bounded({ }, 0);
+    ASSERT_FALSE(oversized);
+    EXPECT_EQ(*oversized.error(), StoreError::CORRUPT_DATA);
+    const auto reserved = store.list_bounded({ }, 1);
+    ASSERT_FALSE(reserved);
+    EXPECT_EQ(*reserved.error(), StoreError::CONFLICT);
+    ASSERT_EQ(trace.count, 2u);
+    EXPECT_EQ(trace.events[0].scope, FileScope::LISTING);
+    EXPECT_EQ(trace.events[0].item, 1u);
+    EXPECT_EQ(trace.events[1].action, "list_reservation");
+    const auto inspected = store.inspect_recovery();
+    ASSERT_TRUE(inspected);
+    ASSERT_EQ(inspected.value()->size(), 1u);
+    EXPECT_TRUE(inspected.value()->front().empty);
+    EXPECT_TRUE(present(".rots-txn-private"));
+}
+
+TEST_F(StorageFs, BoundsSortedInventoryAndReportsTheFirstExcessPosition)
+{
+    IssueTrace trace;
+    AtomicFileStore store(root, *this, &trace);
+    const auto absent = store.list_bounded("nested", 1);
+    ASSERT_FALSE(absent);
+    EXPECT_EQ(*absent.error(), StoreError::NOT_FOUND);
+    ASSERT_TRUE(store.replace("nested/z", "", NEW_WITH_PARENTS));
+    ASSERT_TRUE(store.replace("nested/a", "", NEW_WITH_PARENTS));
+    const auto listing = store.list_bounded("nested", 2);
+    ASSERT_TRUE(listing);
+    ASSERT_EQ(listing.value()->size(), 2u);
+    EXPECT_EQ(listing.value()->front().key, "nested/a");
+    EXPECT_EQ(listing.value()->back().key, "nested/z");
+    const auto overflow = store.list_bounded("nested", 1);
+    ASSERT_FALSE(overflow);
+    EXPECT_EQ(*overflow.error(), StoreError::CORRUPT_DATA);
+    ASSERT_EQ(trace.count, 2u);
+    EXPECT_EQ(trace.events[0].scope, FileScope::LISTING);
+    EXPECT_EQ(trace.events[0].item, 0u);
+    EXPECT_EQ(trace.events[1].scope, FileScope::LISTING);
+    EXPECT_EQ(trace.events[1].item, 2u);
+    EXPECT_EQ(trace.events[1].action, "list_limit");
+}
+
+TEST_F(StorageFs, CountsPendingCleanupEvenWhenVerifyingOnlyPublishedFiles)
+{
+    AtomicFileStore store(root, *this);
+    ASSERT_TRUE(store.replace("published", "saved"));
+    std::error_code error;
+    ASSERT_TRUE(disk::create_directory(root / ".rots-txn-published", error));
+    std::ofstream(root / ".rots-txn-published/old") << "retained";
+    const auto excess = store.list_bounded({ }, 1, ReservationPolicy::IGNORE);
+    ASSERT_FALSE(excess);
+    EXPECT_EQ(*excess.error(), StoreError::CORRUPT_DATA);
+    const auto visible = store.list_bounded({ }, 2, ReservationPolicy::IGNORE);
+    ASSERT_TRUE(visible);
+    ASSERT_EQ(visible.value()->size(), 1u);
+    EXPECT_EQ(visible.value()->front().key, "published");
+    const auto strict = store.list_bounded({ }, 2);
+    ASSERT_FALSE(strict);
+    EXPECT_EQ(*strict.error(), StoreError::CONFLICT);
+    EXPECT_EQ(bytes(".rots-txn-published/old"), "retained");
+}
+
+TEST_F(StorageFs, RefusesAmbiguousCaseVariantsOnCaseSensitiveVolumes)
+{
+    AtomicFileStore store(root, *this);
+    ASSERT_TRUE(store.replace("Alias", "one"));
+    if (present("alias")) {
+        GTEST_SKIP() << "Volume aliases ASCII case";
+    }
+    ASSERT_TRUE(store.replace("alias", "two"));
+    const auto ambiguous = store.list_bounded({ }, 2);
+    ASSERT_FALSE(ambiguous);
+    EXPECT_EQ(*ambiguous.error(), StoreError::CONFLICT);
+    EXPECT_EQ(bytes("Alias"), "one");
+    EXPECT_EQ(bytes("alias"), "two");
+}
 
 TEST_F(StorageFs, ReplacesBinaryContentWithoutTouchingTheOtherRootOrWorkingDirectory)
 {
@@ -121,6 +350,9 @@ TEST_F(StorageFs, RejectsRedirectedLeavesAndParents)
     }
     EXPECT_FALSE(store.list());
     EXPECT_FALSE(store.list("parent"));
+    EXPECT_FALSE(store.list_bounded({ }, 10));
+    EXPECT_FALSE(store.list_bounded("parent", 10));
+    EXPECT_FALSE(store.read_bounded("link", 10));
     EXPECT_FALSE(store.inspect_recovery("parent"));
     WriteOptions options;
     options.create_parents = true;
@@ -811,12 +1043,19 @@ TEST_F(StorageFs, KeepsTheOnlyCopyWhenRestoringAnEraseFails)
 
 TEST_F(StorageFs, ReportsTheWriteThatLeftAnEmptyParentAfterRollback)
 {
+    IssueTrace trace;
     WriteOptions options;
     options.create_parents = true;
     FailingFiles operations;
     operations.fail_remove = true;
     const auto result = rots::storage_fs::detail::commit_files(root,
-        { { "second/record", "data", options }, { "third", "blocked" } }, operations, this);
+        { { "second/record", "data", options }, { "third", "blocked" } }, operations, this, &trace);
+    ASSERT_EQ(trace.count, 2u);
+    EXPECT_EQ(trace.events[0].action, "publish");
+    EXPECT_EQ(trace.events[0].item, 2u);
+    EXPECT_EQ(trace.events[1].scope, FileScope::BATCH);
+    EXPECT_EQ(trace.events[1].action, "remove_parent");
+    EXPECT_EQ(trace.events[1].item, 1u);
     ASSERT_FALSE(result);
     EXPECT_EQ(*result.error(), StoreError::CLEANUP_FAILED);
     EXPECT_FALSE(published(result));
@@ -920,6 +1159,38 @@ TEST_F(StorageFs, ContinuesRollbackWhenRemovingACreationFails)
     EXPECT_FALSE(present("third"));
 }
 
+TEST_F(StorageFs, PreservesThePrimaryFailureAndBothRollbackFailuresInReverseOrder)
+{
+    IssueTrace trace;
+    std::ofstream(root / "first") << "original";
+    FailingFiles operations;
+    operations.fail_remove = true;
+    operations.fail_restore = true;
+    const auto result = rots::storage_fs::detail::commit_files(root,
+        { { "first", "new" }, { "second", "created" }, { "third", "fail" } },
+        operations, nullptr, &trace);
+    ASSERT_FALSE(result);
+    EXPECT_EQ(*result.error(), StoreError::RECOVERY_REQUIRED);
+    ASSERT_EQ(trace.count, 3u);
+    EXPECT_EQ(trace.events[0].action, "publish");
+    EXPECT_EQ(trace.events[0].reason, StoreError::IO_FAILURE);
+    const auto error = std::make_error_code(std::errc::io_error);
+    for (std::size_t index = 0; index < trace.count; ++index) {
+        const auto& issue = trace.events[index];
+        EXPECT_EQ(issue.scope, FileScope::BATCH);
+        EXPECT_EQ(issue.item, 3u - index);
+        EXPECT_EQ(issue.platform_error, error.value());
+        if (index > 0) {
+            EXPECT_EQ(issue.action, "rollback");
+            EXPECT_EQ(issue.reason, StoreError::RECOVERY_REQUIRED);
+        }
+    }
+    EXPECT_EQ(bytes(".rots-txn-first/old"), "original");
+    EXPECT_EQ(bytes("first"), "new");
+    EXPECT_EQ(bytes("second"), "created");
+    EXPECT_FALSE(present("third"));
+}
+
 TEST_F(StorageFs, ReportsUnpublishedCleanupFailureSeparately)
 {
     std::ofstream(root / "first") << "original";
@@ -939,11 +1210,17 @@ TEST_F(StorageFs, ReportsUnpublishedCleanupFailureSeparately)
 
 TEST_F(StorageFs, ReportsCleanupFailureSeparatelyAfterSuccessfulPublication)
 {
+    IssueTrace trace;
     std::ofstream(root / "first") << "original";
     FailingFiles operations;
     operations.fail_cleanup = true;
     const auto result = rots::storage_fs::detail::commit_files(root,
-        { { "first", "new" } }, operations);
+        { { "first", "new" } }, operations, nullptr, &trace);
+    ASSERT_GE(trace.count, 1u);
+    EXPECT_EQ(trace.events[0].action, "cleanup");
+    EXPECT_EQ(trace.events[0].scope, FileScope::BATCH);
+    EXPECT_EQ(trace.events[0].item, 1u);
+    EXPECT_EQ(trace.events[0].reason, StoreError::CLEANUP_FAILED);
     ASSERT_FALSE(result);
     EXPECT_TRUE(published(result));
     EXPECT_EQ(*result.error(), StoreError::COMMITTED_CLEANUP_FAILED);

@@ -12,9 +12,9 @@ public:
     // Every recorded site ban.
     using Records = persistence_dto::OperationalRecords<persistence_dto::BanRecord>;
     virtual ~BanStore() = default;
-    // Returns the whole list, in saved order.
+    // Returns every ban, oldest first, retaining file order for equal creation times.
     [[nodiscard]] virtual StoreResult<Records> load_bans() const = 0;
-    // Stages records as the whole list, keeping their order.
+    // Stages the complete list by creation time, preserving input order for ties.
     [[nodiscard]] virtual StoreStatus save_bans(
         TransactionGuard& batch, const Records& records) = 0;
 };

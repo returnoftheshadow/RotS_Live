@@ -30,10 +30,10 @@ public:
 };
 
 // Publish changes in order under root, undoing them all if one fails. StoreError says what
-// each failure leaves behind. A null logger reports nothing.
+// each failure leaves behind. Text and typed observers are independently optional.
 [[nodiscard]] storage_ports::StoreStatus commit_files(const std::filesystem::path& root,
     const std::vector<Replacement>& changes, const FileOperations& operations,
-    diagnostic_log::DiagnosticLogger* logger = nullptr);
+    diagnostic_log::DiagnosticLogger* logger = nullptr, FileIssueSink* issues = nullptr);
 
 } // namespace rots::storage_fs::detail
 

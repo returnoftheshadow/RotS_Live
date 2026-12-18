@@ -1,5 +1,12 @@
 # Features to Add
 
+## Phase 3E operational stores (TASK-517 and TASK-522, 2026-12-17)
+
+Convert offline boards, mail, player kills and bans into a private, verified JSON copy.
+Preserve board display order and sort the other three stores stably by time. Retire the
+unused crime system. Keep the four active server paths on their current formats.
+The implementation sequence and contract tests are in Backlog doc-088.
+
 ## Layer 0 review scope (TASK-535, 2026-12-15)
 
 Run integration and sanitizer checks on architecture PRs. Allow reviewed migrations of existing

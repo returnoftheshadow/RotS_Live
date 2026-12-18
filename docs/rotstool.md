@@ -1,0 +1,264 @@
+# Import an offline snapshot with rotstool
+
+Use `rotstool operational import` to convert boards, postmaster mail, player kills
+and site bans into a private directory for review. It reads the snapshot, checks
+the complete conversion, stages the outputs together and reopens the published
+files to verify them. The server continues using its existing files. This command
+does not install the result or switch a running game.
+
+**Keep both trees private.** Names, messages and site restrictions are recoverable
+from JSON and even some filenames. Hex encoding is reversible. Board exports
+preserve raw markup. Inspect them as untrusted text, never in a browser or on a
+web server.
+
+## Prepare the tool and snapshot
+
+On a supported Linux build host, run these commands from the repository root.
+If you configured `ROTS_BIN_DIR`, substitute your binary directory for `bin`.
+
+```sh
+make configure
+cmake --build build --target rotstool
+bin/rotstool help
+bin/rotstool help operational import
+```
+
+The separate `fixtures write` command creates test characters for the
+[integration harness](../tests/integration/README.md). Keep it away from real snapshots.
+
+1. Use a consistent, offline copy of the game's `lib` directory. Keep the original
+   backup intact. Nobody may write to the snapshot or use the destination during
+   the run.
+2. Check the snapshot's build and backup records. Supply `--producer jammy-i386`
+   only if they establish that the files came from the supported 32-bit,
+   little-endian Ubuntu 22.04 server layout. The option is your attestation. A missing or unrecognized producer
+   triggers exit 1.
+   Neither the machine running the import nor file lengths prove the producer.
+   Stop if the layout is unknown, mixed or different.
+3. Prepare an existing, empty directory owned by the operator with mode `0700`.
+   Use absolute physical paths under trusted parents. Keep the trees separate.
+   Neither may contain the other. Avoid symlinks, case aliases and special files.
+   A hidden file or a reservation from a previous run also makes a destination
+   nonempty.
+4. Reserve space for the outputs and temporary files. Keep the summary and error
+   report in a third private location. Use fresh filenames for each run.
+
+| Required input under the snapshot | What to check |
+| --- | --- |
+| `boards/` | A directory, possibly empty. Supply catalogued `*.boa` files with exact case, including `Alkar.boa` when present. A missing board is reported and skipped. A zero-byte board is truncated. Existing board projections are ignored. The separate `mail.boa` is excluded. Any other file or subdirectory here fails validation. |
+| `misc/plrmail` | A regular file containing whole 100-byte blocks. An empty file means no letters. |
+| `misc/pklist` | A regular file containing whole 24-byte kill rows. Both player IDs must be positive. An empty file means no kills. |
+| `misc/badsites` | A regular file containing groups of four whitespace-separated tokens. Each group has a level (`new`, `select` or `all`), site, signed decimal timestamp and issuer. An empty file means no bans. |
+
+The importer inventories the root, `boards` and `misc` before reading the four
+stores. Even unrelated entries there must have portable names. Non-ASCII
+names, names containing `~`, special files, symlinks, case collisions and
+transaction reservations cause refusal. The importer leaves unrelated files
+alone and never opens `misc/crimelist`.
+Do not create placeholders for missing required input or trim a damaged file
+to make it pass.
+
+The import reads up to 8 MiB per source file and 16 MiB total. Each output
+may use up to 16 MiB, with 48 MiB total including projections. Each directory
+scan allows 4,096 children. Limits are 32,768 records per source file and
+65,536 overall, with at most 1,024 recipient groups. The `general` and
+`immort` boards allow 500 posts each, the others 100.
+
+The importer and the JSON stores accept historical post and letter bodies
+up to 8,191 bytes, excluding any terminating NUL. Board headings can hold
+512 bytes. Letters must have a nonempty body. The current game editor limits
+new posts to 7,935 bytes and new letters to 4,000 bytes. Keep longer historical
+text intact. If a storage limit is exceeded, stop and request a review of the
+snapshot and required capacity.
+
+## Run the import
+
+This example uses a new private directory under an existing operator-owned
+location. Replace the source and work parent with your own verified locations.
+
+```sh
+umask 077
+snapshot=/private/backups/offline-lib
+run=$(mktemp -d /private/imports/run.XXXXXXXX) || exit 1
+mkdir -m 700 "$run/result" || exit 1
+status=0
+bin/rotstool operational import --source "$snapshot" \
+    --destination "$run/result" --producer jammy-i386 \
+    >"$run/summary" 2>"$run/report" || status=$?
+printf 'rotstool exit %s\n' "$status"
+cat "$run/summary" "$run/report"
+```
+
+Use the process exit code even if output capture fails. On exit 0 look for
+`publication=complete cleanup=clean verification=passed`. Check skips and
+counts against your snapshot inventory before releasing the private result
+for review. If the report is missing or inconsistent, preserve the result and
+investigate before using it.
+
+| Output | Expected contents |
+| --- | --- |
+| `boards/<number>.json`, `boards/<name>.index`, `boards/<name>.html` | One set per present board. Display order, gaps and highest issued number survive. Empty boards keep their counter and get titled, empty projections. |
+| `mail/name-<hex>.json` | One file per recipient after folding ASCII capitals to lowercase. Deleted blocks are excluded. |
+| `pklist.json` | Full history including expired kills and references to missing players. |
+| `badsites.json` | Site restrictions with original spelling and severity. |
+
+Each mailbox, the kill history and the ban list run oldest first. Equal dates
+keep source order, using ascending header offsets for mail. Counts refer to
+posts, delivered letters, kill rows and restrictions. Missing boards and
+excluded files add no entries. `wide_references` counts positive player IDs
+above the old unindexed limit of 2147483645. `wide_rows` counts affected kill
+rows once each. These IDs survive conversion.
+
+## Rehearse with synthetic data
+
+Run the following examples in the same Linux shell with Python 3 available.
+They use a new private temporary directory and explicitly construct the
+supported input layout. No game data is needed.
+
+```sh
+umask 077
+demo=$(mktemp -d /tmp/rots-import.XXXXXXXX) || exit 1
+mkdir -m 700 "$demo/result" "$demo/refused" || exit 1
+python3 - "$demo" <<'PY' || exit 1
+from pathlib import Path
+from struct import pack
+import sys
+
+root = Path(sys.argv[1])
+for name in ("good", "bad"):
+    boards = root / name / "boards"
+    misc = root / name / "misc"
+    boards.mkdir(parents=True)
+    misc.mkdir()
+    (boards / "general.boa").write_bytes(pack("<ii", 0, 8))
+    letter = pack("<ii16s16si56s", -1, -2, b"Ada", b"Bob", 42, b"Hi")
+    (misc / "plrmail").write_bytes(letter)
+    victim = 12
+    restriction = "new"
+    if name == "bad":
+        victim = 0
+        restriction = "no"
+    kill = pack("<iiiBB2xii", 30, 11, victim, 20, 19, 7, -3)
+    (misc / "pklist").write_bytes(kill)
+    bans = f"all Late 30 Ada\n{restriction} Early 10 Eve\n"
+    (misc / "badsites").write_text(bans, encoding="ascii")
+PY
+bin/rotstool operational import --source "$demo/good" \
+    --destination "$demo/result" --producer jammy-i386
+```
+
+Expect exit 0, 23 absent boards, zero posts, one letter, one kill and two bans.
+The six files are the three board outputs for number 1104 (`general`),
+`mail/name-626f62.json`, `pklist.json` and `badsites.json`. The empty board
+retains counter 8. The ban dated 10 precedes the one dated 30.
+
+### Two bad records in one run
+
+```sh
+status=0
+bin/rotstool operational import --source "$demo/bad" \
+    --destination "$demo/refused" --producer jammy-i386 \
+    >"$demo/bad-summary" 2>"$demo/bad-report" || status=$?
+printf 'rotstool exit %s\n' "$status"
+cat "$demo/bad-summary" "$demo/bad-report"
+```
+
+Expect exit 1, `errors=2` and an empty `refused` directory. Look for these
+two diagnostic lines among the skipped boards and instructions.
+
+```text
+ERROR validate kills row=1 byte=8 field=victim reason=NONPOSITIVE_ID
+ERROR validate bans group=2 byte=16 field=level reason=UNKNOWN_BAN_LEVEL
+```
+
+The victim starts eight bytes into the first row. The second ban level is
+`no`. Resolve errors against the source records before making another
+snapshot. A valid prefix alone cannot be imported.
+
+### Occupied destination
+
+Only after the successful rehearsal, try the following on the synthetic trees.
+
+```sh
+status=0
+bin/rotstool operational import --source "$demo/good" \
+    --destination "$demo/result" --producer jammy-i386 || status=$?
+printf 'rotstool exit %s\n' "$status"
+```
+
+Expect exit 1 and the six original files unchanged. Use a fresh destination
+for another rehearsal. Never empty an existing result to force a retry.
+
+## Review unfinished posts
+
+Examining a board while someone is writing can save a heading with no body
+bytes. The importer keeps the post in place with its original number and an
+empty body. It writes one warning to standard error for each such draft on
+a successfully decoded board.
+
+```text
+WARN boards vnum=1104 post=2 message=5 reason=DRAFT_AS_EMPTY
+```
+
+Here the second post on board 1104 has message number 5. Check it in the
+original snapshot. The JSON and both board exports look exactly as they
+would for a completed empty post. Only the draft produces a warning, so
+keep the report with the snapshot if you need to tell them apart later.
+
+The summary's `drafts` count is independent of `errors` and `omitted`.
+Warnings do not use up the 100 error details or change the exit code.
+They describe the input even if another file prevents publication. Always
+check the final exit and verification status.
+
+## Locate a failure
+
+For invalid syntax, expect usage on standard error and exit 2. For an import attempt,
+the summary goes to standard output. Skips, errors and recovery advice go to
+standard error. Start with the phase and store, then use the coordinates in
+the original, unchanged snapshot. Record numbers start at 1. Byte offsets
+start at 0.
+
+- For boards, `vnum` identifies the object and `post` is the input position,
+  independent of the message number. `artifact` identifies JSON, index or HTML.
+- For mail, use the header byte and failing block offset in `plrmail`.
+  A mailbox number identifies a group in export order.
+- For kills, row *n* begins at byte `24 × (n − 1)`. For bans count groups of
+  four tokens across line breaks.
+- A `target` is a staged file in the batch. A `child` is a directory entry.
+  Verification can report the sorted output position and original input position.
+  `operation` and `system` identify a filesystem action and platform error number.
+
+`unchecked` means a count is unavailable. A reported zero means an inspected
+collection contained no entries. `scan=incomplete` means some data could not
+be inspected safely. Even a complete scan may omit details. The normal detail
+limit is 100. `errors` includes observed issues beyond that limit and
+`omitted` counts suppressed details. Neither counts unknown problems in
+unscanned data. Use the per-store counts such as `bans_errors` to find affected
+stores. For limit failures, look for the threshold and unit, such as
+`limit_bytes=50` for a site. Check rollback, cleanup and verification messages
+separately.
+
+## Decide what to do next
+
+| Exit | State | Operator action |
+| --- | --- | --- |
+| 0 | Published, verified and clean | Review privately. |
+| 1 | No publication or clean rollback | Correct the cause first. Use an empty destination for a new run. |
+| 2 | Invalid command usage | Check `bin/rotstool help operational import` and supply each option once. |
+| 3 | Unpublished with cleanup pending | Preserve and inspect remaining scratch files before proceeding. |
+| 4 | Publication uncertain or partial | Preserve the entire destination for recovery. Do not retry. |
+| 5 | Published and verified with cleanup pending | Inspect remaining scratch files. Do not replay the import. |
+| 6 | Published but verification failed | Quarantine the result for comparison. Do not use or retry. |
+| 7 | Published with verification and cleanup failures | Quarantine all files and investigate both failures. Do not use or retry. |
+
+**Simulated partial publication.** If a board JSON file was published, its
+index failed and rollback also failed, expect exit 4. Keep the snapshot,
+reports and entire destination together under restricted access, including
+hidden `.rots-txn-` directories. Have the operator responsible for recovery
+inspect them exclusively. Do not rename, delete or copy individual files
+into another result.
+
+**Interrupted process.** A caught exception during commit can return 4.
+A crash or interruption may leave no trustworthy exit or final report.
+Assume partial publication in that case. Quarantine the entire tree and
+follow the same recovery procedure. Never configure automatic retries.
