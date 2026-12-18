@@ -688,6 +688,8 @@ int shape_copy_version(int vnum, bool existed, int current, std::string* note)
 
 /* The version object vnum gets as a skin of base_vnum, which a save takes from the base
  * whatever the record says, and the prompt lines saying so. */
+std::string shape_copy_join(const std::string& first, const std::string& second);
+
 int shape_copy_skin_version(int vnum, int base_vnum, std::string* note)
 {
     const int version = obj_proto[real_object(base_vnum)].obj_flags.version;
@@ -701,10 +703,22 @@ int shape_copy_skin_version(int vnum, int base_vnum, std::string* note)
     int live = 0;
     if (live_object_version(vnum, &live) != live_lookup::found)
         return version;
-    if (version <= 0)
-        snprintf(line, sizeof(line), "%d has no version; bump it (/22 b) so live copies refresh.\n\r",
-            base_vnum);
-    else if (version == (live < 0 ? -live : live)) /* an off version still counts its number */
+    const int held = live < 0 ? -live : live; /* an off version still counts its number */
+    if (version <= 0) {
+        /* One /22 b gives one past its number, which may be the very number live's copies hold. */
+        const bool twice = bumped_object_version(version) == held;
+        char first[MAX_STRING_LENGTH];
+        if (version == 0)
+            snprintf(first, sizeof(first), "%d has no version", base_vnum);
+        else
+            snprintf(first, sizeof(first), "%d has version %s", base_vnum, shape_version_words(version).c_str());
+        if (twice)
+            snprintf(first + strlen(first), sizeof(first) - strlen(first), " and live has %d", held);
+        strcat(first, ";");
+        *note += shape_copy_join(first,
+            std::string("bump it") + (twice ? " twice" : "") + " (/22 b) so live copies refresh.");
+        return version;
+    } else if (version == held)
         snprintf(line, sizeof(line), "Live has version %s too; bump %d (/22 b) so live copies refresh.\n\r",
             shape_version_words(live).c_str(), base_vnum);
     else
