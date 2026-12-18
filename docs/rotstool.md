@@ -62,8 +62,14 @@ The import reads up to 8 MiB per source file and 16 MiB total. Each output
 may use up to 16 MiB, with 48 MiB total including projections. Each directory
 scan allows 4,096 children. Limits are 32,768 records per source file and
 65,536 overall, with at most 1,024 recipient groups. The `general` and
-`immort` boards allow 500 posts each, the others 100. If a limit is exceeded,
-stop and request a review of the snapshot and required capacity.
+`immort` boards allow 500 posts each, the others 100.
+
+The importer and the JSON stores accept historical post and letter bodies
+up to 8,191 bytes, excluding any terminating NUL. Board headings can hold
+512 bytes. Letters must have a nonempty body. The current game editor limits
+new posts to 7,935 bytes and new letters to 4,000 bytes. Keep longer historical
+text intact. If a storage limit is exceeded, stop and request a review of the
+snapshot and required capacity.
 
 ## Run the import
 
@@ -182,6 +188,27 @@ printf 'rotstool exit %s\n' "$status"
 
 Expect exit 1 and the six original files unchanged. Use a fresh destination
 for another rehearsal. Never empty an existing result to force a retry.
+
+## Review unfinished posts
+
+Examining a board while someone is writing can save a heading with no body
+bytes. The importer keeps the post in place with its original number and an
+empty body. It writes one warning to standard error for each such draft on
+a successfully decoded board.
+
+```text
+WARN boards vnum=1104 post=2 message=5 reason=DRAFT_AS_EMPTY
+```
+
+Here the second post on board 1104 has message number 5. Check it in the
+original snapshot. The JSON and both board exports look exactly as they
+would for a completed empty post. Only the draft produces a warning, so
+keep the report with the snapshot if you need to tell them apart later.
+
+The summary's `drafts` count is independent of `errors` and `omitted`.
+Warnings do not use up the 100 error details or change the exit code.
+They describe the input even if another file prevents publication. Always
+check the final exit and verification status.
 
 ## Locate a failure
 

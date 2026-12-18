@@ -2,6 +2,7 @@
 #define ROTS_PERSISTENCE_CODEC_DECODE_ISSUES_H
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <vector>
 
@@ -54,6 +55,12 @@ struct DecodeIssue {
     DecodeReason reason; // Why the decoder refused the field.
 };
 
+// Original identity of a post saved without a body, before conversion to empty text.
+struct BoardDraft {
+    std::size_t post; // One-based display position in the legacy board.
+    std::int32_t message_number; // Saved number, which can have gaps.
+};
+
 // Supply a fresh collector per legacy input. The decoder borrows it for one call.
 struct DecodeIssues {
     // Limit retained diagnostics independently of the number of errors observed.
@@ -75,6 +82,7 @@ struct DecodeIssues {
     bool complete = true; // False if framing or limits stopped inspection.
     std::vector<DecodeIssue> details; // First failures in scan order with original coordinates.
     std::vector<SourcePosition> positions; // One per output entry on success, in output order.
+    std::vector<BoardDraft> drafts; // Successful board decode only, bounded by board capacity.
     std::size_t wide_references = 0; // Positive IDs beyond the old unindexed encoding.
     std::size_t wide_rows = 0; // Kill rows containing one or more such IDs.
 

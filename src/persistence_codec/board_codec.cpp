@@ -140,6 +140,7 @@ namespace {
                 return Result<BoardRecord>::failure(CodecError::INVALID_RECORD);
             }
             report.positions = std::move(positions);
+            report.drafts = std::move(drafts);
             return Result<BoardRecord>::success(std::move(board));
         }
 
@@ -189,6 +190,7 @@ namespace {
 
             // save_board stores a zero length and no bytes for a post whose text is unfinished.
             if (*legacy_word(input, header + BODY_LENGTH) == 0) {
+                drafts.push_back({ item, out_post.message_number });
                 return true;
             }
             return read_text(item, header + BODY_LENGTH, DecodeField::BOARD_BODY, MAX_BOARD_BODY_BYTES, out_post.body);
@@ -228,6 +230,7 @@ namespace {
         DecodeIssues& report; // Bounded caller diagnostics or local counter.
         std::size_t cursor = 0; // First unread byte of the next field.
         std::set<std::int32_t> numbers; // Post numbers seen in this board.
+        std::vector<BoardDraft> drafts; // Withhold warnings until the entire board validates.
         CodecError error = CodecError::INVALID_RECORD; // Truncation changes the category to MALFORMED.
     };
 

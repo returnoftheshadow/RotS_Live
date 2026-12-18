@@ -201,7 +201,7 @@ namespace {
         EXPECT_EQ(*folded.value(), "az-0123456789ab");
     }
 
-    // Independent canonical mail example for a one-byte body and one-digit or two-digit time.
+    // Build the expected JSON from independently supplied body bytes in hex.
     std::string letter_json(std::string_view hex, int time)
     {
         std::string result = R"({"sender_name_hex":"416461","recipient_name_hex":"426f62","sent_at":)";
@@ -210,6 +210,41 @@ namespace {
         result += hex;
         result += R"("})";
         return result;
+    }
+
+    TEST(MailCodec, RoundTripsTheLongestHistoricalLetterAndRefusesOneMoreByte)
+    {
+        // The byte 0x77 keeps the independent hex expectation simple.
+        const std::string body(LONGEST_EDITOR_TEXT, 'w');
+        const auto legacy = chain(body);
+        const auto imported = decode_legacy_mail(legacy);
+        ASSERT_TRUE(imported);
+        ASSERT_EQ(imported.value()->size(), 1u);
+        auto records = imported.value()->front().second;
+        ASSERT_EQ(records.entries.size(), 1u);
+
+        const std::string prefix = R"({"schema_version":1,"entries":[)";
+        const std::string hex(2 * LONGEST_EDITOR_TEXT, '7');
+        const auto expected = prefix + letter_json(hex, 10) + "]}";
+        const auto size = measure_mailbox(records, expected.size());
+        ASSERT_TRUE(size);
+        EXPECT_EQ(*size.value(), expected.size());
+        const auto encoded = encode_mailbox(records, expected.size());
+        ASSERT_TRUE(encoded);
+        EXPECT_EQ(*encoded.value(), expected);
+        const auto decoded = decode_mailbox(*encoded.value());
+        ASSERT_TRUE(decoded);
+        ASSERT_EQ(decoded.value()->entries.size(), 1u);
+        EXPECT_EQ(decoded.value()->entries.front().body, body);
+
+        // Allow enough output space so only the field limit can reject this letter.
+        records.entries.front().body += 'w';
+        const auto oversized = prefix + letter_json(hex + "77", 10) + "]}";
+        EXPECT_FALSE(measure_mailbox(records, oversized.size()));
+        EXPECT_FALSE(encode_mailbox(records, oversized.size()));
+        const auto refused = decode_mailbox(oversized);
+        ASSERT_FALSE(refused);
+        EXPECT_EQ(*refused.error(), CodecError::INVALID_RECORD);
     }
 
     TEST(MailCodec, ImportsReadsAndWritesStableChronologicalOrderWithoutMutatingTheCaller)

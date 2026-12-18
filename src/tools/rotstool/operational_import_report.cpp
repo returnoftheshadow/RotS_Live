@@ -253,11 +253,15 @@ void ImportReport::record(const FileIssue& issue) noexcept
     append({ current, location, reason, { }, issue });
 }
 
-void ImportReport::collect(Location location, const DecodeIssues& issues) noexcept
+void ImportReport::collect(Location location, const DecodeIssues& issues)
 {
     complete = complete && issues.complete;
     wide_references += issues.wide_references;
     wide_rows += issues.wide_rows;
+    for (const auto& draft : issues.drafts) {
+        drafts.push_back({ location.number, draft });
+    }
+
     for (const auto& issue : issues.details) {
         auto reason = label(issue.reason);
         if (issue.field == DecodeField::LEVEL && issue.reason == DecodeReason::INVALID_VALUE) {
@@ -396,6 +400,11 @@ void ImportReport::print(int code, std::ostream& out, std::ostream& err) const n
             err << "SKIP boards/mail.boa reason=EXCLUDED\n";
         }
 
+        for (const auto& warning : drafts) {
+            err << "WARN boards vnum=" << warning.vnum << " post=" << warning.draft.post
+                << " message=" << warning.draft.message_number << " reason=DRAFT_AS_EMPTY\n";
+        }
+
         for (std::size_t index = 0; index < used; ++index) {
             describe(details[index], err);
         }
@@ -431,7 +440,8 @@ void ImportReport::print(int code, std::ostream& out, std::ostream& err) const n
         for (const auto store : { Store::COMMAND, Store::BOARDS, Store::MAIL, Store::KILLS, Store::BANS }) {
             out << ' ' << label(store) << "_errors=" << failures[static_cast<std::size_t>(store)];
         }
-        out << " wide_references=" << wide_references << " wide_rows=" << wide_rows << '\n';
+        out << " wide_references=" << wide_references << " wide_rows=" << wide_rows
+            << " drafts=" << drafts.size() << '\n';
     } catch (...) {
         // Reporting cannot cause publication to be retried.
     }

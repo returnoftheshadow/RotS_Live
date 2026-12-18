@@ -141,6 +141,116 @@ namespace {
         EXPECT_EQ(bytes("output/badsites.json"), "preserve");
     }
 
+    // Two legacy encodings that produce the same portable empty body.
+    enum class PostBody {
+        DRAFT, // No bytes in the input.
+        EMPTY // One NUL terminator.
+    };
+
+    // The fixture uses single-byte values in little-endian words. A completed
+    // empty post carries a terminator, while a draft has no body bytes at all.
+    std::string empty_post(char number, PostBody body)
+    {
+        std::string post(28, '\0');
+        post[4] = number;
+        post[20] = 8;
+        post.append("PRIVATE\0", 8);
+        if (body == PostBody::EMPTY) {
+            post[24] = 1;
+            post += '\0';
+        }
+        return post;
+    }
+
+    // Keep the complete warning sequence so duplicate or missing lines fail the comparison.
+    std::string warning_lines(const std::string& diagnostics)
+    {
+        std::istringstream input(diagnostics);
+        std::string warnings;
+        std::string line;
+        while (std::getline(input, line)) {
+            if (line.rfind("WARN ", 0) == 0) {
+                warnings += line;
+                warnings += '\n';
+            }
+        }
+        return warnings;
+    }
+
+    TEST_F(OperationalImport, WarnsOnlyForDraftsAndVerifiesTheSameFilesAsCompletedEmptyPosts)
+    {
+        const auto input = root / "input/boards/general.boa";
+        const std::string header("\x03\0\0\0\x0c\0\0\0", 8);
+        auto drafts = header;
+        drafts += empty_post(2, PostBody::DRAFT);
+        drafts += empty_post(5, PostBody::EMPTY);
+        drafts += empty_post(9, PostBody::DRAFT);
+        std::ofstream(input, std::ios::binary) << drafts;
+        ASSERT_EQ(run(), 0) << errors.str();
+        const auto status = summary.str();
+        const auto diagnostics = errors.str();
+        EXPECT_NE(status.find("verification=passed scan=complete errors=0 omitted=0 posts=3"), std::string::npos);
+        EXPECT_NE(status.find("drafts=2"), std::string::npos);
+        EXPECT_EQ(status.find("WARN"), std::string::npos);
+        EXPECT_EQ(diagnostics.find("PRIVATE"), std::string::npos);
+        const auto warnings = warning_lines(diagnostics);
+        EXPECT_EQ(warnings, "WARN boards vnum=1104 post=1 message=2 reason=DRAFT_AS_EMPTY\n"
+                            "WARN boards vnum=1104 post=3 message=9 reason=DRAFT_AS_EMPTY\n");
+
+        auto completed = header;
+        completed += empty_post(2, PostBody::EMPTY);
+        completed += empty_post(5, PostBody::EMPTY);
+        completed += empty_post(9, PostBody::EMPTY);
+        std::ofstream(input, std::ios::binary) << completed;
+        disk::rename(root / "output", root / "drafts");
+        disk::create_directory(root / "output");
+        disk::permissions(root / "output", disk::perms::owner_all);
+        summary.str("");
+        errors.str("");
+        ASSERT_EQ(run(), 0) << errors.str();
+        EXPECT_EQ(errors.str().find("WARN"), std::string::npos);
+        EXPECT_NE(summary.str().find("drafts=0"), std::string::npos);
+        for (const auto* file : { "1104.json", "general.index", "general.html" }) {
+            EXPECT_EQ(bytes(disk::path("output/boards") / file), bytes(disk::path("drafts/boards") / file)) << file;
+        }
+    }
+
+    TEST_F(OperationalImport, ReportsEveryDraftWithoutConsumingErrorDetails)
+    {
+        // 101 posts, counter 101, with message numbers descending in display order.
+        std::string board("\x65\0\0\0\x65\0\0\0", 8);
+        for (int number = 101; number > 0; --number) {
+            board += empty_post(static_cast<char>(number), PostBody::DRAFT);
+        }
+        std::ofstream(root / "input/boards/general.boa", std::ios::binary) << board;
+        // The earlier catalog entry reuses a message number from the general board.
+        std::string immort("\x01\0\0\0\x05\0\0\0", 8);
+        immort += empty_post(5, PostBody::DRAFT);
+        std::ofstream(root / "input/boards/immort.boa", std::ios::binary) << immort;
+        std::ofstream bans(root / "input/misc/badsites");
+        for (int group = 0; group < 101; ++group) {
+            bans << "bad PRIVATE_SITE 4 Ada\n";
+        }
+        bans.close();
+        ASSERT_EQ(run(), 1);
+        EXPECT_NE(summary.str().find("errors=101 omitted=1"), std::string::npos);
+        EXPECT_NE(summary.str().find("drafts=102"), std::string::npos);
+        const auto diagnostics = errors.str();
+        std::string expected = "WARN boards vnum=1106 post=1 message=5 reason=DRAFT_AS_EMPTY\n";
+        for (int position = 1; position <= 101; ++position) {
+            expected += "WARN boards vnum=1104 post=";
+            expected += std::to_string(position);
+            expected += " message=";
+            expected += std::to_string(102 - position);
+            expected += " reason=DRAFT_AS_EMPTY\n";
+        }
+
+        EXPECT_EQ(warning_lines(diagnostics), expected);
+        EXPECT_NE(diagnostics.find("bans group=100 "), std::string::npos);
+        EXPECT_EQ(diagnostics.find("PRIVATE"), std::string::npos);
+        EXPECT_TRUE(disk::is_empty(root / "output"));
+    }
+
     TEST_F(OperationalImport, ContinuesIndependentStoresAndProtectsBothTrees)
     {
         std::ofstream(root / "input/misc/pklist", std::ios::binary) << std::string(72, '\0');

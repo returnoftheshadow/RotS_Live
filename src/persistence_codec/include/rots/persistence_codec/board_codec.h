@@ -41,6 +41,8 @@ struct BoardExportSizes {
 [[nodiscard]] const BoardDefinition* find_board(std::int32_t vnum) noexcept;
 
 // Decode one complete legacy file in display order, ignoring process-local slots and pointers.
+// A zero body length becomes empty text. On success the collector identifies each such
+// draft separately from completed empty posts, which have a one-byte terminator.
 // Truncation or trailing bytes are MALFORMED. Invalid posts or counters are INVALID_RECORD.
 // The optional fresh collector is borrowed for this call. Supply the catalog capacity.
 [[nodiscard]] Result<BoardRecord> decode_legacy_board(std::string_view bytes,

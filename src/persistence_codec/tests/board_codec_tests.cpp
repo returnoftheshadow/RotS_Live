@@ -203,11 +203,22 @@ TEST(BoardCodec, DecodesAnAbandonedDraftAsAnEmptyBody)
     first_draft.erase(40, 12);
     for (const auto& bytes : { last_draft, first_draft }) {
         SCOPED_TRACE(bytes.size());
-        DecodeIssues issues;
+        DecodeIssues issues(0);
         const auto decoded = decode_legacy_board(bytes, 500, &issues);
         ASSERT_TRUE(decoded);
         EXPECT_EQ(issues.observed, 0u);
+        ASSERT_EQ(issues.drafts.size(), 1u);
         ASSERT_EQ(issues.positions.size(), 2u);
+        if (bytes == first_draft) {
+            EXPECT_EQ(issues.drafts.front().post, 1u);
+            EXPECT_EQ(issues.drafts.front().message_number, 2);
+            EXPECT_EQ(issues.positions[1].offset, 40u);
+        } else {
+            EXPECT_EQ(issues.drafts.front().post, 2u);
+            EXPECT_EQ(issues.drafts.front().message_number, 5);
+            EXPECT_EQ(issues.positions[1].offset, 52u);
+        }
+
         const auto& board = *decoded.value();
         ASSERT_EQ(board.entries.size(), 2u);
         EXPECT_EQ(board.entries[0].heading, "Two");
@@ -225,6 +236,29 @@ TEST(BoardCodec, DecodesAnAbandonedDraftAsAnEmptyBody)
     const auto first = decode_legacy_board(first_draft, 500);
     ASSERT_TRUE(first);
     EXPECT_TRUE(first.value()->entries[0].body.empty());
+}
+
+TEST(BoardCodec, RefusesTrailingDraftBytesAndNegativeBodyLengths)
+{
+    std::string bytes(GENERAL);
+    constexpr std::size_t SECOND_BODY_LENGTH = 76;
+    bytes[SECOND_BODY_LENGTH] = '\0';
+    DecodeIssues trailing_issues;
+    const auto trailing = decode_legacy_board(bytes, 500, &trailing_issues);
+    ASSERT_FALSE(trailing);
+    EXPECT_EQ(*trailing.error(), CodecError::MALFORMED);
+    EXPECT_TRUE(trailing_issues.drafts.empty());
+
+    bytes.pop_back();
+    bytes.replace(SECOND_BODY_LENGTH, 4, 4, '\xff');
+    DecodeIssues issues;
+    const auto negative = decode_legacy_board(bytes, 500, &issues);
+    ASSERT_FALSE(negative);
+    EXPECT_EQ(*negative.error(), CodecError::INVALID_RECORD);
+    ASSERT_EQ(issues.details.size(), 1u);
+    EXPECT_EQ(issues.details.front().field, DecodeField::BOARD_BODY);
+    EXPECT_EQ(issues.details.front().source.offset, SECOND_BODY_LENGTH);
+    EXPECT_EQ(issues.details.front().reason, DecodeReason::INVALID_VALUE);
 }
 
 TEST(BoardCodec, AcceptsLegacyBodiesUpToTheEditorsLongestText)
@@ -277,6 +311,31 @@ TEST(BoardCodec, BoundsPostCountsAndFieldBytesInBothDirections)
         EXPECT_FALSE(encode_board(board, MAX_JSON_BYTES, capacity));
         EXPECT_FALSE(measure_board(board, MAX_JSON_BYTES, capacity));
     }
+}
+
+TEST(BoardExport, ExpandsEveryNewlineInTheLongestHistoricalPostWithinTheExactBudget)
+{
+    const auto* general = find_board(1104);
+    ASSERT_NE(general, nullptr);
+    BoardRecord board;
+    board.last_message = 1;
+    board.entries.push_back({ 1, 0, "H", std::string(LONGEST_EDITOR_TEXT, '\n'), 0 });
+    std::string expected = "<HTML>\n\r<BODY>\n\r<head>\n\r<title>News Board</title></head><br>\n\r"
+                           "<dt>News Board</dt><br><hr><br>"
+                           "<b><u><A NAME=\"Message1\">Message   1, H</A></u></b><BR>";
+    for (std::size_t line = 0; line < LONGEST_EDITOR_TEXT; ++line) {
+        expected += "<br>";
+    }
+    expected += "<br><br>";
+
+    const auto sizes = measure_board_exports(*general, board, expected.size());
+    ASSERT_TRUE(sizes);
+    EXPECT_EQ(sizes.value()->html, expected.size());
+    const auto rendered = render_board(*general, board, expected.size());
+    ASSERT_TRUE(rendered);
+    EXPECT_EQ(rendered.value()->html, expected);
+    EXPECT_FALSE(measure_board_exports(*general, board, expected.size() - 1));
+    EXPECT_FALSE(render_board(*general, board, expected.size() - 1));
 }
 
 TEST(BoardExport, ReplacesBothDocumentsWhenLastPostIsRemoved)

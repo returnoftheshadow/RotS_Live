@@ -4,7 +4,12 @@
 #include "rots/persistence_codec/decode_issues.h"
 #include "rots/storage_fs/file_issue_sink.h"
 #include <array>
+#include <cstddef>
+#include <cstdint>
 #include <iosfwd>
+#include <optional>
+#include <string_view>
+#include <vector>
 
 namespace rotstool::operational {
 
@@ -51,8 +56,9 @@ public:
     void bind(Phase phase, Location location) noexcept;
     // Capture a backend issue without allocation, stream I/O or exceptions.
     void record(const rots::storage_fs::FileIssue& issue) noexcept override;
-    // Append observations from one decoder call, including suppressed errors.
-    void collect(Location location, const rots::persistence_codec::DecodeIssues& issues) noexcept;
+    // Collect during preflight only. Retain every draft outside the error allowance.
+    // Copying the draft coordinates may allocate before a transaction exists.
+    void collect(Location location, const rots::persistence_codec::DecodeIssues& issues);
     // Record a fixed, non-sensitive reason with static lifetime in the active scope.
     void reject(std::string_view reason) noexcept;
     // Link a one-based output mismatch to its original source position.
@@ -69,6 +75,12 @@ public:
     bool complete = true; // False after incomplete framing, unsafe roots or resource exhaustion.
 
 private:
+    // Safe coordinates for a draft encountered in a fully decoded board.
+    struct DraftWarning {
+        std::size_t vnum; // Board object number in the catalog.
+        rots::persistence_codec::BoardDraft draft; // Original position and message number.
+    };
+
     // One bounded observation, containing no input strings.
     struct Detail {
         Phase phase; // Step that observed this failure.
@@ -85,6 +97,7 @@ private:
 
     Phase current = Phase::VALIDATE; // Active step.
     Location active; // Explicit context for single reads.
+    std::vector<DraftWarning> drafts; // In catalog order, then display order.
     std::array<Detail, 100> details { }; // Shared validation and verification allowance.
     std::array<std::optional<Detail>, 4> critical { }; // First publication, rollback, cleanup and verification failures.
     std::size_t used = 0; // Populated ordinary slots.
