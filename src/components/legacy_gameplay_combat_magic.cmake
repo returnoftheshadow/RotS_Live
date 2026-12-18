@@ -27,6 +27,7 @@ rots_component(
         spells.h
         warrior_spec_handlers.h
     TEST_SOURCES
+        tests/legacy_pkill_tests.cpp
         tests/resistance_tests.cpp
         tests/resist_item_slot_tests.cpp
         tests/battle_mage_handler_tests.cpp
