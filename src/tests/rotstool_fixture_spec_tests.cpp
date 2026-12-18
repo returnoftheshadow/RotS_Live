@@ -585,3 +585,22 @@ TEST(RotstoolFixtureSpec, ReadRefusesAMissingFile)
     EXPECT_FALSE(read_fixture_spec_file(path, contents, error_message));
     EXPECT_FALSE(error_message.empty());
 }
+
+TEST(RotstoolFixtureSpec, ResolvesTheSharedTrashKeyToTheFirstSlotAndRequiresExactCase)
+{
+    // Slots 125 and 126 share the saved key "trash".
+    constexpr int FIRST_TRASH_SLOT = 125;
+    const auto text = spec_with_character("", R"("skills": { "trash": 7 })");
+    FixtureSpec spec;
+    std::string error_message;
+    ASSERT_TRUE(parse_fixture_spec(text, spec, error_message)) << error_message;
+    ASSERT_EQ(spec.characters.size(), 1u);
+    const auto& practices = spec.characters.front().skill_practices;
+    ASSERT_EQ(practices.size(), 1u);
+    EXPECT_EQ(practices.front().first, FIRST_TRASH_SLOT);
+    EXPECT_EQ(practices.front().second, 7);
+
+    const auto wrong_case = spec_with_character("", R"("skills": { "Trash": 7 })");
+    const auto refusal = parse_error_of(wrong_case);
+    EXPECT_NE(refusal.find("Unknown skill key 'Trash'"), std::string::npos) << refusal;
+}
