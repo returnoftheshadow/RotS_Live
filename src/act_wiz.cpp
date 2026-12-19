@@ -14,14 +14,21 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "account_errors.h"
+#include "account_index.h"
+#include "account_management.h"
+#include "account_management_storage.h"
+#include "ascii.h"
 #include "char_utils.h"
 #include "color.h"
 #include "comm.h"
 #include "db.h"
+#include "freed_watch.h"
 #include "handler.h"
 #include "interpre.h"
 #include "limits.h"
 #include "mudlle.h"
+#include "object_skins.h"
 #include "pkill.h"
 #include "profs.h"
 #include "protos.h"
@@ -31,23 +38,24 @@
 #include "warrior_spec_handlers.h"
 #include "zone.h"
 
+#include <memory>
+
 const int IMM_SEE_INVIS_OBJ_MIN_LVL = 92;
 
 /*   external vars  */
-extern FILE* player_fl;
 extern struct room_data world;
 extern struct char_data* character_list;
 extern struct obj_data* object_list;
 extern struct descriptor_data* descriptor_list;
+extern struct char_data* mob_proto;
 extern struct index_data* mob_index;
 extern struct index_data* obj_index;
 extern struct player_index_element* player_table;
-int get_percent_absorb(char_data* ch);
+int get_percent_absorb(const char_data* ch);
 void stop_riding(char_data* ch);
-extern int cost_per_day(obj_data* obj);
+extern int cost_per_day(const obj_data* obj);
 extern struct script_head* script_table;
 extern int top_of_script_table;
-extern void msdp_room_update(char_data* ch);
 
 extern int restrict;
 extern int top_of_world;
@@ -81,10 +89,8 @@ extern char* sector_types[];
 
 /* for chars */
 extern struct skill_data skills[];
-extern char* equipment_types[];
 extern char* affected_bits[];
 extern char* apply_types[];
-extern char* pc_prof_types[];
 extern char* npc_prof_types[];
 extern char* action_bits[];
 extern char* player_bits[];
@@ -94,7 +100,6 @@ extern char* connected_types[];
 extern byte language_skills[];
 extern int num_of_object_materials;
 extern char* object_materials[];
-extern char* mobile_program_base[];
 extern char** mobile_program;
 extern int* mobile_program_zone;
 extern int num_of_programs;
@@ -103,13 +108,15 @@ extern char* vulnerability_name[];
 /* external functs */
 
 // char *crypt(const char *key, const char *salt);
-int find_name(char* name);
+int find_name(const char* name);
 void encrypt_line(unsigned char* line, int len);
-void show_room_affection(char* str, affected_type* aff, int mode);
-void print_exploits(char_data* sendto, char* name);
+void show_room_affection(char* str, const affected_type* aff, int mode);
+void print_exploits(const char_data* sendto, const char* name);
 
 ACMD(do_look);
-int Check_zone_authority(int zonenum, char_data* ch);
+ACMD(do_account);
+ACMD(do_whoacct);
+int Check_zone_authority(int zonenum, const char_data* ch);
 
 ACMD(do_emote)
 {
@@ -133,32 +140,6 @@ ACMD(do_emote)
             send_to_char("Ok.\n\r", ch);
         else
             act(buf, FALSE, ch, 0, 0, TO_CHAR);
-    }
-}
-
-ACMD(do_send)
-{
-    struct char_data* vict;
-
-    half_chop(argument, arg, buf);
-
-    if (!*arg) {
-        send_to_char("Send what to who?\n\r", ch);
-        return;
-    }
-
-    if (!(vict = get_char_vis(ch, arg))) {
-        send_to_char("No such person around.\n\r", ch);
-        return;
-    }
-
-    send_to_char(buf, vict);
-    send_to_char("\n\r", vict);
-    if (!PRF_FLAGGED(ch, PRF_ECHO))
-        send_to_char("Sent.\n\r", ch);
-    else {
-        sprintf(buf2, "You send '%s' to %s.\n\r", buf, GET_NAME(vict));
-        send_to_char(buf2, ch);
     }
 }
 
@@ -269,7 +250,12 @@ ACMD(do_at)
         char_from_room(ch);
         char_to_room(ch, location);
     }
+    freed_watch actor_watch(ch);
     command_interpreter(ch, command);
+    /* The command can remove the one giving it (quit, a death, a procedure there). */
+    if (actor_watch.freed()) {
+        return;
+    }
 
     /* check if the guy's still there */
     if (ch->in_room == location) {
@@ -306,7 +292,18 @@ ACMD(do_goto)
 
     act(buf, TRUE, ch, 0, 0, TO_ROOM);
     do_look(ch, "", wtl, 0, 0);
-    msdp_room_update(ch);
+}
+
+// non-persistent, used to flag output of debugging messages
+ACMD(do_debug)
+{
+    if (ch->debug_flag == 0) {
+        ch->debug_flag = 1;
+        send_to_char("Debug flag on.\n\r", ch);
+    } else {
+        ch->debug_flag = 0;
+        send_to_char("Debug flag off.\n\r", ch);
+    }
 }
 
 ACMD(do_trans)
@@ -410,6 +407,8 @@ ACMD(do_vnum)
             send_to_char("No objects by that name.\n\r", ch);
 }
 
+// Displays full immortal room stats (flags, descriptions, occupants, contents, exits, affects)
+// for ch->in_room if ch has zone authority.
 void do_stat_room(struct char_data* ch)
 {
     struct extra_descr_data* desc;
@@ -465,7 +464,7 @@ void do_stat_room(struct char_data* ch)
         sprintf(buf2, "%s %s(%s)", found++ ? "," : "", GET_NAME(k),
             (!IS_NPC(k) ? "PC" : (!IS_MOB(k) ? "NPC" : "MOB")));
         strcat(buf, buf2);
-        if(IS_NPC(k)) {
+        if (IS_NPC(k)) {
             sprintf(buf2, " [%d]", mob_index[k->nr].virt);
             strcat(buf, buf2);
         }
@@ -485,12 +484,15 @@ void do_stat_room(struct char_data* ch)
     if (rm->contents) {
         sprintf(buf, "Contents:%s", CC_USE(ch, COLOR_OBJ));
         for (found = 0, j = rm->contents; j; j = j->next_content) {
-            if ( !CAN_SEE_OBJ(ch, j) && ch->player.level < IMM_SEE_INVIS_OBJ_MIN_LVL )
+            if (!CAN_SEE_OBJ(ch, j) && ch->player.level < IMM_SEE_INVIS_OBJ_MIN_LVL)
                 continue;
             sprintf(buf2, "%s %s", found++ ? "," : "", j->short_description);
-            if(found > 0 && ch->player.level > 91)
+            // A corpse is made from no prototype, so it has no number to show.
+            if (found > 0 && ch->player.level > 91 && j->item_number >= 0)
                 sprintf(buf1, " [%d]", obj_index[j->item_number].virt);
-                strcat(buf2, buf1);
+            else
+                *buf1 = '\0';
+            strcat(buf2, buf1);
             strcat(buf, buf2);
             if (strlen(buf) >= 62) {
                 if (j->next_content)
@@ -538,7 +540,30 @@ void do_stat_room(struct char_data* ch)
     }
 }
 
-void do_stat_object(struct char_data* ch, struct obj_data* j)
+extern struct obj_data* obj_proto;
+
+/* stat's "Skins: a, b" lines for a base: every skin is listed, wrapped and indented under the
+ * first so no line passes 78 columns. No lines for no skins. */
+std::vector<std::string> stat_skins_lines(const std::vector<int>& vnums)
+{
+    std::vector<std::string> lines;
+    std::string line = "Skins:";
+    for (size_t k = 0; k < vnums.size(); ++k) {
+        std::string vnum = " " + std::to_string(vnums[k]) + (k + 1 < vnums.size() ? "," : "");
+        if (line.size() + vnum.size() > 78) {
+            lines.push_back(line);
+            line = "      ";
+        }
+        line += vnum;
+    }
+    if (!vnums.empty())
+        lines.push_back(line);
+    return lines;
+}
+
+// Displays full immortal object stats (identity, skins, flags, location, values, contents,
+// affects) for j to ch.
+void do_stat_object(const struct char_data* ch, struct obj_data* j)
 {
     char found;
     int i, player_num;
@@ -560,6 +585,26 @@ void do_stat_object(struct char_data* ch, struct obj_data* j)
     sprintf(buf, "VNum: [%s%5d%s], RNum: [%5d], Type: %s, SpecProc: %s\n\r",
         CC_FIX(ch, CGRN), virt, CC_NORM(ch), j->item_number, buf1, buf2);
     send_to_char(buf, ch);
+    /* The family comes from the prototype: a copy keeps the skin_base it was made with even after
+     * implement turns its prototype back into a plain object. */
+    const obj_data& family = j->item_number >= 0 ? obj_proto[j->item_number] : *j;
+    if (obj_is_skin(family)) {
+        int base_rnum = real_object(family.obj_flags.skin_base);
+        const char* base_name = (base_rnum >= 0 && obj_proto[base_rnum].short_description)
+            ? obj_proto[base_rnum].short_description
+            : "?";
+        /* The base's name is cut, if need be, to keep the line within 78 columns. */
+        int name_room = 78 - snprintf(buf, sizeof(buf), "Skin of: obj %d ()", family.obj_flags.skin_base);
+        sprintf(buf, "Skin of: obj %d (%.*s)\n\r", family.obj_flags.skin_base, name_room > 0 ? name_room : 0,
+            base_name);
+        send_to_char(buf, ch);
+    } else if (j->item_number >= 0) {
+        std::vector<int> vnums;
+        for (int rnum : skin_rnums_of(j->item_number))
+            vnums.push_back(obj_index[rnum].virt);
+        for (const std::string& line : stat_skins_lines(vnums))
+            send_to_char((line + "\n\r").c_str(), ch);
+    }
     sprintf(buf, "L-Des: %s\n\r", ((j->description) ? j->description : "None"));
     send_to_char(buf, ch);
 
@@ -600,6 +645,22 @@ void do_stat_object(struct char_data* ch, struct obj_data* j)
     send_to_char(buf, ch);
 
     sprintf(buf, "Script number: %d\n\r", j->obj_flags.script_number);
+    send_to_char(buf, ch);
+
+    if (j->item_number >= 0) {
+        extern struct obj_data* obj_proto;
+        // A copy holds the prototype's number from when it was made or last refreshed; one made
+        // while the prototype was off holds that number negated.
+        const int copy_version = j->obj_flags.version;
+        std::string copy_text = copy_version == 0 ? "none" : std::to_string(copy_version < 0 ? -copy_version : copy_version);
+        if (copy_version < 0)
+            copy_text += " (made while off)";
+        sprintf(buf, "Version: prototype %s, this copy %s\n\r",
+            object_version_text(obj_proto[j->item_number].obj_flags.version).c_str(), copy_text.c_str());
+        send_to_char(buf, ch);
+    }
+
+    sprintf(buf, "Enchants: %s\n\r", object_enchants_text(j).c_str());
     send_to_char(buf, ch);
 
     strcpy(buf, "In room: ");
@@ -678,7 +739,12 @@ void do_stat_object(struct char_data* ch, struct obj_data* j)
     case ITEM_SHIELD:
         sprintf(buf, "dodge: [%d], Parry: [%d], Encum: [%d], Block coef.: [%d]", j->obj_flags.value[0], j->obj_flags.value[1], j->obj_flags.value[2], j->obj_flags.value[3]);
         break;
+    case ITEM_KEYRING:
+        sprintf(buf, "Max-contains: %d", j->obj_flags.value[0]);
+        break;
     case ITEM_LEVER:
+        // Bug: ternary is inverted, printing "undef" for valid directions and indexing dirs[] out
+        // of bounds for invalid ones.
         sprintf(buf, "room: [%d], Direction: [(%d) %s]",
             j->obj_flags.value[0], j->obj_flags.value[1],
             ((j->obj_flags.value[1] >= 0) && (j->obj_flags.value[1] < NUM_OF_DIRS)) ? "undef" : dirs[j->obj_flags.value[1]]);
@@ -726,7 +792,8 @@ void do_stat_object(struct char_data* ch, struct obj_data* j)
     send_to_char("\n\r", ch);
 }
 
-void do_stat_character(struct char_data* ch, struct char_data* k)
+// Displays full immortal character stats for k to ch (requires LEVEL_AREAGOD for PCs).
+void do_stat_character(const struct char_data* ch, struct char_data* k)
 {
     int i, i2, found = 0;
     struct obj_data* j;
@@ -817,7 +884,9 @@ void do_stat_character(struct char_data* ch, struct char_data* k)
             k->player.talks[2], SPELLS_TO_LEARN(k));
         send_to_char(buf, ch);
     } else {
-        sprintf(buf, "Exists for %ld ticks, Difficulty %d.\n\r", MOB_AGE_TICKS(k, time(0)), GET_DIFFICULTY(k));
+        const WorldClock::time_point now = WorldClock::now();
+        const int age_in_ticks = utils::get_mob_age_in_ticks(*k, now);
+        sprintf(buf, "Exists for %d ticks, Difficulty %d.\n\r", age_in_ticks, GET_DIFFICULTY(k));
         send_to_char(buf, ch);
     }
     sprintf(buf, "Str:[%d/%d/%d] Int:[%d/%d/%d] Wil:[%d/%d/%d] Dex:[%d/%d/%d] Con: [%d/%d/%d] Lea:[%d/%d/%d]\n\r",
@@ -840,6 +909,7 @@ void do_stat_character(struct char_data* ch, struct char_data* k)
     send_to_char(buf, ch);
     sprintf(buf, "Coins: [%9d]\n\r", GET_GOLD(k));
     send_to_char(buf, ch);
+    // Bug: calls get_percent_absorb(ch) (wizard) instead of get_percent_absorb(k) (target).
     sprintf(buf, " OB: %d(%d), parry: %d(%d), dodge: %d(%d), c_parry %d,  Saving throws %d,\n\r Mood %d, ambush awareness %d, rerolls done: %d, absorb %d\n\r",
         get_real_OB(k), GET_OB(k), get_real_parry(k), GET_PARRY(k), get_real_dodge(k), GET_DODGE(k), GET_CURRENT_PARRY(k), k->specials2.saving_throw, GET_TACTICS(k), GET_AMBUSHED(k), GET_REROLLS(k), get_percent_absorb(ch));
     send_to_char(buf, ch);
@@ -918,6 +988,16 @@ void do_stat_character(struct char_data* ch, struct char_data* k)
     sprintf(buf2, "eq: %d\n\r", i2);
     strcat(buf, buf2);
     send_to_char(buf, ch);
+    if (IS_NPC(k)) {
+        /* The prototype's text is current after /implement; a loaded copy
+         * keeps the text it was created with. */
+        const char* options = k->nr >= 0 ? mob_proto[k->nr].specials.mob_options : k->specials.mob_options;
+        if (options && *options) {
+            send_to_char("Options:\n\r", ch);
+            send_to_char(options, ch);
+            send_to_char("\n\r", ch);
+        }
+    }
 
     sprintf(buf, "Hunger: %d, Thirst: %d, Drunk: %d, Att.Level: %d\n\r",
         GET_COND(k, FULL), GET_COND(k, THIRST), GET_COND(k, DRUNK),
@@ -991,7 +1071,9 @@ void do_stat_character(struct char_data* ch, struct char_data* k)
     }
 }
 
-int Check_zone_authority(int zonenum, char_data* ch)
+// Returns 1 if ch has authority in zone zonenum (unowned, zone 11, LEVEL_AREAGOD+, or owner),
+// or 0 otherwise.
+int Check_zone_authority(int zonenum, const char_data* ch)
 {
     struct owner_list* tmpowner;
     int tmp;
@@ -1044,7 +1126,7 @@ ACMD(do_zone)
                 sprintf(tmpstr, "%s", (player_table + numname)->name);
             } else
                 sprintf(tmpstr, "lost(%d)", tmpowner->owner);
-            *tmpstr = toupper(*tmpstr);
+            *tmpstr = ascii::to_upper(*tmpstr);
             strcat(buf, " ");
             strcat(buf, tmpstr);
             tmpowner = tmpowner->next;
@@ -1110,7 +1192,7 @@ ACMD(do_wizstat)
                 free_char(victim);
             } else {
                 send_to_char("There is no such player.\n\r", ch);
-                RELEASE(victim);
+                free_char(victim);
             }
         }
     } else if (is_abbrev(buf1, "object")) {
@@ -1130,6 +1212,103 @@ ACMD(do_wizstat)
         else
             send_to_char("Nothing around by that name.\n\r", ch);
     }
+}
+
+ACMD(do_restyle)
+{
+    char word1[MAX_INPUT_LENGTH], word2[MAX_INPUT_LENGTH], word3[MAX_INPUT_LENGTH];
+    char old_text[MAX_STRING_LENGTH];
+    char_data* holder = ch;
+    obj_data *old_obj, *new_obj = 0;
+    char *rest, *obj_name, *vnum_text;
+    int slot, old_vnum, target_vnum, target_rnum;
+
+    if (IS_NPC(ch))
+        return;
+
+    rest = one_argument(argument, word1);
+    rest = one_argument(rest, word2);
+    rest = one_argument(rest, word3);
+    if (!*word2 || (*word3 && *one_argument(rest, buf2))) {
+        send_to_char("Restyle what to which vnum?\n\r", ch);
+        return;
+    }
+    if (*word3) {
+        if (!(holder = get_player_vis(ch, word1))) {
+            send_to_char("No such player.\n\r", ch);
+            return;
+        }
+        obj_name = word2;
+        vnum_text = word3;
+    } else {
+        obj_name = word1;
+        vnum_text = word2;
+    }
+
+    if (!(old_obj = get_obj_in_list_vis(ch, obj_name, holder->carrying, 9999)))
+        old_obj = get_object_in_equip_vis(ch, obj_name, holder->equipment, &slot);
+    if (!old_obj) {
+        send_to_char("You don't see that.\n\r", ch);
+        return;
+    }
+
+    old_vnum = (old_obj->item_number >= 0) ? obj_index[old_obj->item_number].virt : 0;
+    snprintf(old_text, sizeof(old_text), "%s", old_obj->short_description ? old_obj->short_description : "");
+    target_vnum = atoi(vnum_text);
+    target_rnum = real_object(target_vnum);
+
+    switch (restyle_object(old_obj, target_rnum, &new_obj)) {
+    case restyle_result::ok:
+        break;
+    case restyle_result::no_such_object:
+        sprintf(buf, "There is no obj %d.\n\r", target_vnum);
+        send_to_char(buf, ch);
+        return;
+    case restyle_result::same_object:
+        sprintf(buf, "It is already obj %d.\n\r", target_vnum);
+        send_to_char(buf, ch);
+        return;
+    case restyle_result::not_same_family:
+        sprintf(buf, "Obj %d is not a look of obj %d.\n\r", target_vnum, old_vnum);
+        send_to_char(buf, ch);
+        return;
+    default:
+        send_to_char("You don't see that.\n\r", ch);
+        return;
+    }
+
+    if (!IS_NPC(holder))
+        SET_BIT(PLR_FLAGS(holder), PLR_CRASH);
+
+    /* The two short descriptions share what is left of 78 columns; a short one leaves its spare
+     * room to the other. */
+    const char* new_text = new_obj->short_description ? new_obj->short_description : "";
+    int room = 78 - snprintf(nullptr, 0, "Restyled obj %d () to obj %d ().", old_vnum, target_vnum);
+    int old_len = strlen(old_text), new_len = strlen(new_text);
+    if (old_len + new_len > room) {
+        if (old_len <= room / 2)
+            new_len = room - old_len;
+        else if (new_len <= room / 2)
+            old_len = room - new_len;
+        else {
+            old_len = room / 2;
+            new_len = room - old_len;
+        }
+    }
+    sprintf(buf, "Restyled obj %d (%.*s) to obj %d (%.*s).\n\r", old_vnum, MAX(old_len, 0), old_text,
+        target_vnum, MAX(new_len, 0), new_text);
+    send_to_char(buf, ch);
+
+    /* A player whose item an immortal restyled is told, without the immortal's name. */
+    if (holder != ch) {
+        snprintf(buf, MAX_STRING_LENGTH, "%s has been restyled into %s.\n\r", old_text, new_text);
+        CAP(buf);
+        send_to_char(buf, holder);
+    }
+
+    sprintf(buf, "(GC) restyle: obj %d -> %d, player idnum %ld, by %s", old_vnum, target_vnum,
+        (long)GET_IDNUM(holder), GET_NAME(ch));
+    mudlog(buf, BRF, MAX(LEVEL_GOD, GET_INVIS_LEV(ch)), TRUE);
 }
 
 ACMD(do_shutdown)
@@ -1385,7 +1564,7 @@ ACMD(do_purge)
     struct char_data *vict, *next_v;
     struct obj_data *obj, *next_o;
     struct affected_type *tmpaf, *next_tmpaf;
-    int my_zone, tmp;
+    int my_zone;
 
     if (IS_NPC(ch) || (ch->in_room == NOWHERE))
         return;
@@ -1418,21 +1597,16 @@ ACMD(do_purge)
                 return;
             }
 
-            /* TEMP fix to save players when they're purged */
+            // Bug: calls Crash_idlesave(ch) (wizard) instead of Crash_idlesave(vict).
             if (!IS_NPC(vict))
                 Crash_idlesave(ch);
 
             act("$n disintegrates $N.", FALSE, ch, 0, vict, TO_NOTVICT);
 
-            for (tmp = 0; tmp < MAX_WEAR; tmp++)
-                if (vict->equipment[tmp])
-                    extract_obj(unequip_char(vict, tmp));
-
-            for (tmp = 0; (tmp < 1000) && vict->carrying; tmp++) {
-                obj = vict->carrying;
-                obj_from_char(vict->carrying);
-                extract_obj(obj);
+            if (!extract_worn_gear(vict)) {
+                return;
             }
+            extract_carried_objects(vict);
 
             if (IS_NPC(vict)) {
                 extract_char(vict);
@@ -1490,7 +1664,7 @@ ACMD(do_advance)
     int adv, newlevel = 0;
 
     void gain_exp(struct char_data*, int);
-    int advance_perm(struct char_data*, struct char_data*, int);
+    int advance_perm(const struct char_data*, const struct char_data*, int);
 
     if (IS_NPC(ch))
         return;
@@ -1532,6 +1706,8 @@ ACMD(do_advance)
         adv = newlevel - GET_LEVEL(victim);
     }
 
+    // Note: newlevel stays 0 for a level-0 victim; harmless, as advance_perm() passes either
+    // way and do_start() ignores it.
     if (!advance_perm(ch, victim, newlevel))
         return;
 
@@ -1757,6 +1933,7 @@ ACMD(do_wizlock)
     } else
         when = "currently";
 
+    // Bug: leaks previous wizlock_msg on every call.
     if (*buf2) {
         wizlock_msg = (char*)malloc(strlen(buf2) + 3);
         sprintf(wizlock_msg, "%s\n\r", buf2);
@@ -1778,6 +1955,7 @@ ACMD(do_wizlock)
         break;
     }
     send_to_char(buf, ch);
+    // Bug: when restrict == 0, sends buf a second time.
     if (restrict != 0)
         sprintf(buf, "Message set to:  %s", wizlock_msg);
     send_to_char(buf, ch);
@@ -2045,6 +2223,7 @@ ACMD(do_wiznet)
     }
 
     for (d = descriptor_list; d; d = d->next) {
+        // Bug: checks GET_POS(ch) != POSITION_SHAPING (sender) instead of d->character.
         if ((!d->connected) && ((GET_LEVEL(d->character) >= level) || (to_vict && d->character == to_vict)) && (PRF_FLAGGED(d->character, PRF_WIZ)) && (!PLR_FLAGGED(d->character, PLR_WRITING | PLR_MAILING)) && (GET_POS(ch) != POSITION_SHAPING)
             && (d != ch->desc || (PRF_FLAGGED(d->character, PRF_ECHO)))) {
             send_to_char(CC_FIX(d->character, CCYN), d->character);
@@ -2291,7 +2470,8 @@ ACMD(do_wizutil)
             send_to_char("Writing memoirs already?\r\n", ch);
             return;
         }
-        // skip the first two arguments ('note' an player's name)
+        // Skip the first two arguments ('note' and player name).
+        // Bug: `while (*c != ' ')` loops do not check `*c != '\0'`.
         c = argument;
         while (*c == ' ')
             c++; // skip leading spaces
@@ -2404,9 +2584,7 @@ ACMD(do_show)
                 return;
             }
         } else
-            // 6-19-01 Errent: trying to write all the zones to the buffer and then displaying the
-            // whole buffer was giving unwanted results. The ability to display all the zones at
-            // the same time seems inefficient and unused, so I changed this to require a zone #.
+            // Require an explicit zone number rather than dumping all zones into buf.
             // for (i = 0; i <= top_of_zone_table; i++)
             // print_zone_to_buf(buf, i);
 
@@ -2590,11 +2768,13 @@ ACMD(do_show)
   char	is_file = 0, is_mob = 0, is_player = 0;
   int	player_i;
 */
+
+// Metadata for one character field editable by do_wizset().
 struct set_struct {
-    char* cmd;
-    char level;
-    char pcnpc;
-    char type;
+    char* cmd; // Field keyword (prefix-matched); "\n" terminates fields[].
+    char level; // Minimum immortal level required to modify this field.
+    char pcnpc; // Target restriction bitmask: PC, NPC, or BOTH.
+    char type; // Argument parsing mode: BINARY, NUMBER, or MISC.
 } fields[] = {
     { "brief", LEVEL_GOD, PC, BINARY }, /* 0 */
     { "invstart", LEVEL_GOD, PC, BINARY },
@@ -2632,7 +2812,7 @@ struct set_struct {
     { "", LEVEL_GOD, PC, BINARY },
     { "level", LEVEL_GOD, BOTH, NUMBER },
     { "roomflag", LEVEL_GRGOD, PC, BINARY }, /* 35 */
-    { "room", LEVEL_IMPL, BOTH, NUMBER },
+    { "", LEVEL_IMPL, BOTH, NUMBER },
     { "siteok", LEVEL_GRGOD, PC, BINARY },
     { "xxdeleted", LEVEL_IMPL, PC, BINARY }, // use delete command
     { "prof", LEVEL_GRGOD, BOTH, MISC },
@@ -2675,8 +2855,10 @@ ACMD(do_wizset)
     int on = 0, off = 0, value = 0;
     char is_file = 0, is_mob = 0, is_player = 0;
     int player_i;
+    // Owns cbuf, the character `file` mode loads, so every return frees it.
+    std::unique_ptr<char_data, void (*)(char_data*)> file_character_owner(nullptr, free_char);
 
-    int advance_perm(struct char_data*, struct char_data*, int);
+    int advance_perm(const struct char_data*, const struct char_data*, int);
 
     half_chop(argument, name, buf);
     if (!strcmp(name, "file")) {
@@ -2724,10 +2906,10 @@ ACMD(do_wizset)
     } else if (is_file) {
         CREATE(cbuf, struct char_data, 1);
         clear_char(cbuf, MOB_VOID);
+        file_character_owner.reset(cbuf);
         if ((player_i = load_char(name, &tmp_store)) > -1) {
             store_to_char(&tmp_store, cbuf);
             if (GET_LEVEL(cbuf) >= GET_LEVEL(ch)) {
-                free_char(cbuf);
                 send_to_char("Sorry, you can't do that.\n\r", ch);
                 return;
             }
@@ -2738,7 +2920,6 @@ ACMD(do_wizset)
             cbuf->desc = &descr;
             vict = cbuf;
         } else {
-            RELEASE(cbuf);
             send_to_char("There is no such player.\n\r", ch);
             return;
         }
@@ -2756,13 +2937,15 @@ ACMD(do_wizset)
     }
 
     for (l = 0; *(fields[l].cmd) != '\n'; l++)
-        if (!strncmp(field, fields[l].cmd, strlen(field)))
+        if (!strn_cmp(field, fields[l].cmd, strlen(field)))
             break;
 
     if ((GET_LEVEL(ch) < fields[l].level) && ((ch != vict) || fields[l].level > LEVEL_GRGOD)) {
         send_to_char("You are not godly enough for that!\n\r", ch);
         return;
     }
+    // Bug: `!fields[l].pcnpc && NPC/PC` uses logical `!`/`&&` instead of bitwise `&`, so both
+    // checks always evaluate false and bypass PC/NPC restrictions.
     if (IS_NPC(vict) && (!fields[l].pcnpc && NPC)) {
         send_to_char("You can't do that to a beast!\n\r", ch);
         return;
@@ -2943,16 +3126,6 @@ ACMD(do_wizset)
     case 35:
         SET_OR_REMOVE(PRF_FLAGS(vict), PRF_ROOMFLAGS);
         break;
-    case 36:
-        if ((i = real_room(value)) < 0) {
-            send_to_char("No room exists with that number.\n\r", ch);
-            return;
-        }
-        if (IS_RIDING(vict))
-            stop_riding(vict);
-        char_from_room(vict);
-        char_to_room(vict, i);
-        break;
     case 37:
         SET_OR_REMOVE(PLR_FLAGS(vict), PLR_SITEOK);
         break;
@@ -3040,7 +3213,7 @@ ACMD(do_wizset)
     case 57:
         vict->player.height = value;
         break;
-    case 58:
+    case 58: {
         if (!*val_arg) {
             act("What new name would you like to give to $N?",
                 FALSE, ch, 0, vict, TO_CHAR);
@@ -3055,10 +3228,22 @@ ACMD(do_wizset)
             send_to_char("Invalid name, please try another.", ch);
             return;
         }
-        extern int rename_char(struct char_data*, char*);
-        rename_char(vict, val_arg);
-        send_to_char("You changed their name successfully.\n\r", ch);
+        // rename_char's answer is the only thing standing between an immortal and a silent failure:
+        // it refuses a name that is taken, one the account layer rejects, and one whose stored path
+        // would not fit the player index, changing nothing in every case.
+        std::string rename_error;
+        if (rename_char(vict, val_arg, &rename_error) < 0) {
+            snprintf(buf1, MAX_STRING_LENGTH, "That rename was refused -- nothing was changed: %s\n\r",
+                rename_error.c_str());
+            send_to_char(buf1, ch);
+            return;
+        }
+        // Into `buf` rather than straight to the character: rename_char writes `buf` throughout (it
+        // begins by filling it with Crash_get_filename), and the tail below sends `buf` after the
+        // switch -- so saying it here directly printed the success line plus a line of leftovers.
+        sprintf(buf, "You changed their name successfully.");
         break;
+    }
 
     case 59:
         if (!*val_arg) {
@@ -3086,6 +3271,8 @@ ACMD(do_wizset)
         GET_SAVE(vict) = RANGE(-100, 100);
         break;
     case 62:
+        // Bug: SET_SPEC bypasses utils::set_specialization, so current_spec_info and the
+        // specialized-mage tracking are not rebuilt for the new specialization.
         SET_SPEC(vict, RANGE(-100, 100));
         break;
         break;
@@ -3115,7 +3302,6 @@ ACMD(do_wizset)
     if (is_file) {
         char_to_store(vict, &tmp_store);
         save_char(vict, vict->in_room, 0);
-        free_char(cbuf);
         send_to_char("Saved in file.\n\r", ch);
     }
 }
@@ -3146,11 +3332,456 @@ ACMD(do_delete)
         }
         extract_char(vict);
     }
+    if (!delete_player_character_by_index(char_index)) {
+        send_to_char("That character could not be deleted; check the log.\n\r", ch);
+        return;
+    }
+
     sprintf(buf, "(GC) %s has deleted %s.", GET_NAME(ch), arg);
     mudlog(buf, BRF, LEVEL_GOD, TRUE);
-    Crash_delete_file(player_table[char_index].name);
-    delete_exploits_file(player_table[char_index].name);
-    move_char_deleted(char_index);
+}
+
+ACMD(do_account)
+{
+    char subcommand[MAX_INPUT_LENGTH];
+    char account_identifier[MAX_INPUT_LENGTH];
+    char value[MAX_INPUT_LENGTH];
+
+    half_chop(argument, subcommand, buf);
+    half_chop(buf, account_identifier, value);
+
+    if (!*subcommand) {
+        send_to_char("Usage: account <show|verify|unverify|block|unblock|passwd|addchar|migratechar|unlockselect|index|errors> <email-or-account> [value]\n\r", ch);
+        return;
+    }
+
+    if (!str_cmp(subcommand, "errors")) {
+        char requested_rows[MAX_INPUT_LENGTH];
+        half_chop(buf, requested_rows, value);
+
+        // Twenty is what fits on a screen without paging; the cap is the ring itself, so asking for
+        // more than is held can never be a way to ask for more work than exists.
+        std::size_t rows = 20;
+        if (*requested_rows) {
+            const int asked = atoi(requested_rows);
+            if (asked <= 0) {
+                send_to_char("Usage: account errors [rows]\n\r", ch);
+                return;
+            }
+            rows = static_cast<std::size_t>(asked);
+        }
+        if (rows > account_errors::MAX_RECORDED_ERRORS)
+            rows = account_errors::MAX_RECORDED_ERRORS;
+
+        const std::size_t recorded = account_errors::size();
+        if (recorded == 0) {
+            // A quiet boot has to read as quiet: an empty report is indistinguishable from a
+            // command that did not work.
+            send_to_char("No account errors recorded since boot.\n\r", ch);
+            return;
+        }
+
+        const std::vector<account_errors::Entry> entries = account_errors::recent(rows);
+
+        char header[MAX_INPUT_LENGTH];
+        snprintf(header, sizeof(header), "Account errors since boot: %lu recorded, showing %lu (newest first).\n\r",
+            static_cast<unsigned long>(recorded), static_cast<unsigned long>(entries.size()));
+
+        // Build in std::string and page it: 100 rows can exceed buf, and each row is bounded so
+        // show_string's 22-line page stays within MAX_STRING_LENGTH.
+        std::string report = header;
+        for (const account_errors::Entry& entry : entries) {
+            char when[32];
+            struct tm broken_down_time { };
+            if (localtime_r(&entry.when, &broken_down_time) == nullptr
+                || strftime(when, sizeof(when), "%b %d %H:%M", &broken_down_time) == 0) {
+                snprintf(when, sizeof(when), "%s", "?");
+            }
+
+            // A recurring failure is stored once with a count; without showing it, a save that is
+            // still being refused every 30 seconds reads like a one-off from hours ago.
+            char recurrence[24];
+            if (entry.occurrences > 1)
+                snprintf(recurrence, sizeof(recurrence), " x%lu", static_cast<unsigned long>(entry.occurrences));
+            else
+                recurrence[0] = '\0';
+
+            char row[320];
+            snprintf(row, sizeof(row), "  [%s]%s %-9s acct=%s char=%s%s%s: %s\n\r", when, recurrence,
+                account_errors::source_name(entry.source),
+                entry.account.empty() ? "?" : entry.account.c_str(),
+                entry.character.empty() ? "?" : entry.character.c_str(),
+                entry.actor.empty() ? "" : " by=", entry.actor.c_str(),
+                entry.reason.c_str());
+            report += row;
+        }
+
+        page_string(ch->desc, const_cast<char*>(report.c_str()), 1);
+        return;
+    }
+
+    if (!str_cmp(subcommand, "index")) {
+        char index_action[MAX_INPUT_LENGTH];
+        half_chop(buf, index_action, value);
+
+        // A diagnostic command's job is telling the truth about state -- silently treating an
+        // unrecognized word as the no-argument form would misreport a typo as "everything's fine".
+        if (*index_action) {
+            send_to_char("Usage: account index\n\r", ch);
+            return;
+        }
+
+        sprintf(buf1, "Account index: %lu record(s) indexed, %lu quarantined, %lu unreadable since boot.\n\r",
+            static_cast<unsigned long>(account_index::size()),
+            static_cast<unsigned long>(account_index::quarantined_count()),
+            static_cast<unsigned long>(account_index::unreadable_at_runtime_count()));
+        send_to_char(buf1, ch);
+
+        // Listed separately from quarantined records: these still resolve and save, but failed a
+        // disk read after boot.
+        for (const account_index::Entry& entry : account_index::unreadable_at_runtime_entries()) {
+            // Bounded for the same reason the CONTESTED line below is: the reason string is reader
+            // output of unbounded length and buf1 is a fixed MAX_STRING_LENGTH buffer.
+            snprintf(buf1, MAX_STRING_LENGTH, "  UNREADABLE SINCE BOOT %s (%s): %s\n\r", entry.normalized_email.c_str(),
+                entry.record_path.c_str(), entry.unreadable_at_runtime_reason.c_str());
+            send_to_char(buf1, ch);
+        }
+
+        for (const account_index::Entry& entry : account_index::quarantined_entries()) {
+            snprintf(buf1, MAX_STRING_LENGTH, "  QUARANTINED %s (%s): %s\n\r", entry.normalized_email.c_str(),
+                entry.record_path.c_str(), entry.quarantine_reason.c_str());
+            send_to_char(buf1, ch);
+        }
+
+        // List contested keys here: save_char silently skips writes for contested character keys.
+        for (const account_index::ContestedKey& contested : account_index::contested_keys()) {
+            std::string claimants;
+            for (const std::string& claimant : contested.claimants) {
+                if (!claimants.empty())
+                    claimants += ", ";
+                claimants += claimant;
+            }
+            // Use snprintf: key and claimant list lengths are unbounded, while buf1 is fixed-size.
+            snprintf(buf1, MAX_STRING_LENGTH, "  CONTESTED %s '%s' claimed by: %s\n\r",
+                contested.kind.c_str(), contested.key.c_str(), claimants.c_str());
+            send_to_char(buf1, ch);
+        }
+
+        return;
+    }
+
+    if (!*account_identifier) {
+        send_to_char("You must specify an account email or internal account name.\n\r", ch);
+        return;
+    }
+
+    const std::string root_directory = ".";
+    std::string error_message;
+    account::AccountData account_data;
+
+    if (!str_cmp(subcommand, "show")) {
+        if (!account::read_account_file_by_identifier(root_directory, account_identifier, &account_data, &error_message)) {
+            send_to_char((error_message + "\n\r").c_str(), ch);
+            return;
+        }
+
+        send_to_char(account::format_account_summary(account_data).c_str(), ch);
+        return;
+    }
+
+    if (!str_cmp(subcommand, "block")) {
+        if (!*value) {
+            send_to_char("Usage: account block <email-or-account> <reason>\n\r", ch);
+            return;
+        }
+
+        if (!account::read_account_file_by_identifier(root_directory, account_identifier, &account_data, &error_message)) {
+            send_to_char((error_message + "\n\r").c_str(), ch);
+            return;
+        }
+
+        if (!account::admin_block_account(root_directory, account_data.account_name, GET_NAME(ch), value, time(0), &account_data, &error_message)) {
+            send_to_char((error_message + "\n\r").c_str(), ch);
+            return;
+        }
+
+        vmudlog(BRF, "%s blocked account %s", GET_NAME(ch), account_data.account_name.c_str());
+        send_to_char("Account blocked.\n\r", ch);
+        return;
+    }
+
+    if (!str_cmp(subcommand, "verify")) {
+        if (!account::read_account_file_by_identifier(root_directory, account_identifier, &account_data, &error_message)) {
+            send_to_char((error_message + "\n\r").c_str(), ch);
+            return;
+        }
+
+        if (!account::admin_verify_email(root_directory, account_data.account_name, GET_NAME(ch), time(0), &account_data, &error_message)) {
+            send_to_char((error_message + "\n\r").c_str(), ch);
+            return;
+        }
+
+        vmudlog(BRF, "%s verified account email for %s", GET_NAME(ch), account_data.account_name.c_str());
+        send_to_char("Account email verified.\n\r", ch);
+        return;
+    }
+
+    if (!str_cmp(subcommand, "unverify")) {
+        if (!account::read_account_file_by_identifier(root_directory, account_identifier, &account_data, &error_message)) {
+            send_to_char((error_message + "\n\r").c_str(), ch);
+            return;
+        }
+
+        if (!account::admin_unverify_email(root_directory, account_data.account_name, time(0), &account_data, &error_message)) {
+            send_to_char((error_message + "\n\r").c_str(), ch);
+            return;
+        }
+
+        vmudlog(BRF, "%s removed email verification for %s", GET_NAME(ch), account_data.account_name.c_str());
+        send_to_char("Account email marked unverified.\n\r", ch);
+        return;
+    }
+
+    if (!str_cmp(subcommand, "unblock")) {
+        if (!account::read_account_file_by_identifier(root_directory, account_identifier, &account_data, &error_message)) {
+            send_to_char((error_message + "\n\r").c_str(), ch);
+            return;
+        }
+
+        if (!account::admin_unblock_account(root_directory, account_data.account_name, time(0), &account_data, &error_message)) {
+            send_to_char((error_message + "\n\r").c_str(), ch);
+            return;
+        }
+
+        vmudlog(BRF, "%s unblocked account %s", GET_NAME(ch), account_data.account_name.c_str());
+        send_to_char("Account unblocked.\n\r", ch);
+        return;
+    }
+
+    if (!str_cmp(subcommand, "passwd")) {
+        if (!*value) {
+            send_to_char("Usage: account passwd <email-or-account> <new-password>\n\r", ch);
+            return;
+        }
+
+        if (!account::read_account_file_by_identifier(root_directory, account_identifier, &account_data, &error_message)) {
+            send_to_char((error_message + "\n\r").c_str(), ch);
+            return;
+        }
+
+        if (!account::admin_reset_password(root_directory, account_data.account_name, value, GET_NAME(ch), time(0), &account_data, &error_message)) {
+            send_to_char((error_message + "\n\r").c_str(), ch);
+            return;
+        }
+
+        vmudlog(BRF, "%s reset account password for %s", GET_NAME(ch), account_data.account_name.c_str());
+        send_to_char("Account password reset.\n\r", ch);
+        return;
+    }
+
+    if (!str_cmp(subcommand, "addchar")) {
+        if (!*value) {
+            send_to_char("Usage: account addchar <email-or-account> <character>\n\r", ch);
+            return;
+        }
+
+        if (!account::read_account_file_by_identifier(root_directory, account_identifier, &account_data, &error_message)) {
+            send_to_char((error_message + "\n\r").c_str(), ch);
+            return;
+        }
+
+        if (!account::admin_link_character(root_directory, account_data.account_name, value, time(0), &account_data, &error_message)) {
+            send_to_char((error_message + "\n\r").c_str(), ch);
+            return;
+        }
+
+        vmudlog(BRF, "%s linked character %s to account %s", GET_NAME(ch), value, account_data.account_name.c_str());
+        send_to_char("Character linked to account.\n\r", ch);
+        return;
+    }
+
+    if (!str_cmp(subcommand, "migratechar")) {
+        account::CharacterMigrationData migration;
+        if (!*value) {
+            send_to_char("Usage: account migratechar <email-or-account> <character>\n\r", ch);
+            return;
+        }
+
+        if (!account::read_account_file_by_identifier(root_directory, account_identifier, &account_data, &error_message)) {
+            send_to_char((error_message + "\n\r").c_str(), ch);
+            return;
+        }
+
+        if (!account::admin_link_and_migrate_character(root_directory, account_data.account_name, value, time(0), &account_data, &migration, &error_message)) {
+            // The success below has always been logged; the failure was seen only by whoever ran
+            // it. By the time a player asks why their character never appeared, the log is the
+            // only place the attempt could still be recorded -- and `account errors` is where it
+            // can be asked for once those lines have scrolled away.
+            account_errors::record(account_errors::Source::Migration, account_data.account_name,
+                value, error_message, GET_NAME(ch));
+            send_to_char((error_message + "\n\r").c_str(), ch);
+            return;
+        }
+
+        vmudlog(BRF, "%s migrated character %s into account %s", GET_NAME(ch), value, account_data.account_name.c_str());
+        send_to_char("Character migrated into account storage.\n\r", ch);
+        return;
+    }
+
+    if (!str_cmp(subcommand, "unlockselect")) {
+        if (!account::read_account_file_by_identifier(root_directory, account_identifier, &account_data, &error_message)) {
+            send_to_char((error_message + "\n\r").c_str(), ch);
+            return;
+        }
+
+        if (!grant_account_character_selection_unlock(account_data, &error_message)) {
+            send_to_char((error_message + "\n\r").c_str(), ch);
+            return;
+        }
+
+        vmudlog(BRF, "%s unlocked one linked-character selection for account %s", GET_NAME(ch), account_data.account_name.c_str());
+        send_to_char("Account linked-character selection unlocked once.\n\r", ch);
+        return;
+    }
+
+    send_to_char("Unknown account subcommand.\n\r", ch);
+}
+
+namespace {
+
+// Copies value into a single-line printable string (tabs/newlines -> space, non-printable -> '?');
+// returns "" for nullptr.
+std::string sanitize_whoacct_field(const char* value)
+{
+    if (value == nullptr)
+        return "";
+
+    std::string sanitized;
+    sanitized.reserve(strlen(value));
+
+    for (const unsigned char* cursor = reinterpret_cast<const unsigned char*>(value); *cursor != '\0'; ++cursor) {
+        if (*cursor == '\r' || *cursor == '\n' || *cursor == '\t') {
+            sanitized += ' ';
+            continue;
+        }
+
+        if (isprint(*cursor))
+            sanitized += static_cast<char>(*cursor);
+        else
+            sanitized += '?';
+    }
+
+    return sanitized;
+}
+
+// Returns true if descriptor has an account_name and is in an authenticated account/playing state.
+bool is_live_authenticated_account_session(const descriptor_data* descriptor)
+{
+    if (descriptor == nullptr || !*descriptor->account_name)
+        return false;
+
+    switch (descriptor->connected) {
+    case CON_PLYNG:
+    case CON_SLCT:
+    case CON_ACCTMENU:
+    case CON_ACCTSLCT:
+    case CON_ACCTLINKNAME:
+    case CON_ACCTRESETOLD:
+    case CON_ACCTRESETNEW:
+    case CON_ACCTRESETCNF:
+    case CON_ACCTLEGPWD:
+    case CON_ACCTDELCNF1:
+        return true;
+    default:
+        return false;
+    }
+}
+
+// Returns the display label for descriptor's account state, or nullptr for CON_PLYNG ("Playing").
+const char* whoacct_session_label(const descriptor_data* descriptor)
+{
+    if (descriptor == nullptr)
+        return "Unknown";
+
+    switch (descriptor->connected) {
+    case CON_PLYNG:
+        return nullptr;
+    case CON_SLCT:
+        return "Character Menu";
+    case CON_ACCTMENU:
+        return "Account Menu";
+    case CON_ACCTSLCT:
+        return "Character Select";
+    case CON_ACCTRESETOLD:
+    case CON_ACCTRESETNEW:
+    case CON_ACCTRESETCNF:
+        return "Password Reset";
+    case CON_ACCTLINKNAME:
+    case CON_ACCTLEGPWD:
+        return "Linking Character";
+    case CON_ACCTNEWCNF:
+    case CON_ACCTNEWPWD:
+    case CON_ACCTNEWPWDCNF:
+    case CON_ACCTNEWCHAR:
+        return "Creating Character";
+    case CON_ACCTDELCNF1:
+        return "Delete Confirm";
+    default:
+        return "Account Session";
+    }
+}
+
+} // namespace
+
+ACMD(do_whoacct)
+{
+    int displayed_sessions = 0;
+    char line[256];
+
+    strcpy(line, "Num   Account                    Character    State            Site\n\r");
+    strcat(line, "--- -------------------------- ------------ ---------------- ------------------------\n\r");
+
+    for (descriptor_data* descriptor = descriptor_list; descriptor; descriptor = descriptor->next) {
+        if (!is_live_authenticated_account_session(descriptor))
+            continue;
+
+        if (displayed_sessions == 0)
+            send_to_char(line, ch);
+
+        std::string account_identifier = sanitize_whoacct_field(
+            *descriptor->account_email ? descriptor->account_email : descriptor->account_name);
+        const char* session_label = whoacct_session_label(descriptor);
+        std::string character_display;
+        const char* state_display = "Playing";
+        if (descriptor->character != nullptr && GET_NAME(descriptor->character) != nullptr)
+            character_display = account::format_character_name_for_display(GET_NAME(descriptor->character));
+        else
+            character_display = "-";
+
+        if (session_label != nullptr)
+            state_display = session_label;
+
+        if (account_identifier.empty())
+            account_identifier = "invalid";
+
+        std::string host_display = sanitize_whoacct_field(*descriptor->host ? descriptor->host : "Hostname unknown");
+        if (host_display.empty())
+            host_display = "Hostname unknown";
+
+        snprintf(buf, sizeof(buf), "%3d %-26.26s %-12.12s %-16.16s %s\n\r", descriptor->desc_num,
+            account_identifier.c_str(), character_display.c_str(), state_display, host_display.c_str());
+        send_to_char(buf, ch);
+        ++displayed_sessions;
+    }
+
+    if (displayed_sessions == 0) {
+        send_to_char("No visible account sessions connected.\n\r", ch);
+        return;
+    }
+
+    snprintf(buf, sizeof(buf), "\n\r%d visible account session%s connected.\n\r",
+        displayed_sessions, displayed_sessions == 1 ? "" : "s");
+    send_to_char(buf, ch);
 }
 
 extern int top_of_world;
@@ -3363,6 +3994,7 @@ ACMD(do_register)
                 }
             }
 
+            // Bug: reads uninitialized buf2 for "dark"/"shadow"/"white"/"light" or unknown arg3.
             sprintf(buf, "Top %2d %sCharacters\n\r", zonnum, buf2);
         }
 
@@ -3381,6 +4013,7 @@ ACMD(do_register)
                 if ((player_table + i)->level >= 30 && (player_table + i)->level <= 90) {
                     for (count = 0; count < 25; count++) {
                         if (lowest[count][1] == -1 || lowest[count][1] > (player_table + i)->idnum) {
+                            // Bug: writes lowest[25][0..1] out of bounds on int lowest[25][2].
                             for (count1 = 25; count1 > count; count1--) {
                                 lowest[count1][0] = lowest[count1 - 1][0];
                                 lowest[count1][1] = lowest[count1 - 1][1];
@@ -3553,24 +4186,10 @@ ACMD(do_rehash)
     mudlog(buf, NRM, LEVEL_GOD, TRUE);
 }
 
-/*
- * Decides whether or not `ch' can advance `vict' to `level'.
- * Returns non-zero if `ch' has permission; otherwise, a zero
- * is returned.  `ch' is denied permission if one of the
- * following conditions holds:
- *   - `ch' is trying to promote `vict' to a level higher than
- *     `ch's level minus three; that is, an arata (level 97)
- *     can promote to greater maia (level 94), but not a vala
- *     (level 95).
- *   - `ch' is trying to promote a `vict' whose level + 3 is
- *     greater than `ch's; that is, an arata (level 97) can
- *     change the level of a greater maia (level 94), but does
- *     not have permission to change the level of a vala (level
- *     95).
- * As a side note, if `ch' is an implementor, it will always be
- * granted permission to advance.
- */
-int advance_perm(struct char_data* ch, struct char_data* vict, int level)
+// Returns 1 if ch may change vict's level to level, else notifies ch and returns 0.
+// - Implementors (LEVEL_IMPL) always have permission.
+// - Otherwise requires level + 3 <= GET_LEVEL(ch) and GET_LEVEL(vict) + 3 <= GET_LEVEL(ch).
+int advance_perm(const struct char_data* ch, const struct char_data* vict, int level)
 {
     if (GET_LEVEL(ch) == LEVEL_IMPL)
         return 1;
@@ -3708,6 +4327,7 @@ ACMD(do_top)
             }
         }
 
+        // Bug: reads uninitialized stack buf2 for "dark"/"shadow"/"white"/"light" or unknown arg3.
         sprintf(buf, "Top %2d %sCharacters\n\r", zonnum, buf2);
     }
 
@@ -3726,6 +4346,7 @@ ACMD(do_top)
             if ((player_table + i)->level >= 30 && (player_table + i)->level <= 90) {
                 for (count = 0; count < 25; count++) {
                     if (lowest[count][1] == -1 || lowest[count][1] > (player_table + i)->idnum) {
+                        // Bug: writes lowest[25][0..1] out of bounds on int lowest[25][2].
                         for (count1 = 25; count1 > count; count1--) {
                             lowest[count1][0] = lowest[count1 - 1][0];
                             lowest[count1][1] = lowest[count1 - 1][1];

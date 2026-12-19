@@ -17,6 +17,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#include <limits>
 #include <time.h>
 
 #include "db.h"
@@ -25,19 +27,20 @@
 #include "structs.h"
 #include "utils.h"
 
-/* Local variables.  Do not ever use these externally.
- * If you think you need access to these variables externally,
- * then you may need to write a new entrypoint to the PKILL API.
- * However, do not, under any circumstances, reference these
- * variables externally.
- */
+// Internal pkill table storage (external linkage; callers should use the pkill.h API).
+// History: history/pkill.md#pkill-tab-local-variables
 PKILL* pkill_tab = NULL;
 int pkill_tab_len = 0;
 
+// Sorted leaderboard table of player_table indices ordered by descending warpoints.
 typedef struct {
+    // Dynamically allocated array of player_table indices (-1 for empty trailing slots).
     long* rank_tab;
+    // Allocated capacity of rank_tab.
     int rank_len;
+    // Number of populated entries in rank_tab.
     int rank_used;
+    // Cumulative warpoints for this side (good/evil rankings only).
     int side_fame;
 } RANKING;
 
@@ -45,13 +48,41 @@ RANKING good_ranking = { NULL, 0, 0, 0 };
 RANKING evil_ranking = { NULL, 0, 0, 0 };
 RANKING total_ranking = { NULL, 0, 0, 0 };
 
+extern struct player_index_element* player_table;
+extern int top_of_p_table;
+
+namespace {
+
 /*
- * Return > 0 if 'race' is a good race; otherwise return -1.
- * This should not have to be implemented here--there should
- * be a globally useful function that can take race as an
- * integer and return the side without requiring a full char
- * data structure.
+ * In memory a record names each player by player index. A player missing from the index
+ * (deleted, purged or unreadable) is kept as PKILL_UNINDEXED_BASE - idnum instead, so the
+ * record is written back with its idnum and the player present keeps its points until the
+ * record expires. Every negative reference reads as "someone".
  */
+constexpr int PKILL_UNINDEXED_BASE = -2;
+
+/* The reference for a player whose <idnum> is not in the index, or -1 if it cannot be kept. */
+int pkill_unindexed_reference(long idnum)
+{
+    if (idnum < 0 || idnum > std::numeric_limits<int>::max() + PKILL_UNINDEXED_BASE)
+        return -1;
+    return PKILL_UNINDEXED_BASE - static_cast<int>(idnum);
+}
+
+/* The idnum the file stores for a record's <reference>, or -1 if it names none. */
+long pkill_reference_idnum(int reference)
+{
+    if (reference >= 0 && reference <= top_of_p_table)
+        return player_table[reference].idnum;
+    if (reference <= PKILL_UNINDEXED_BASE)
+        return PKILL_UNINDEXED_BASE - reference;
+    return -1;
+}
+
+} // namespace
+
+// Returns 1 if race is a good race, 0 otherwise.
+// History: history/pkill.md#pkill-side-design-note
 int __pkill_side(int race)
 {
     struct char_data c;
@@ -67,7 +98,7 @@ int __pkill_side(int race)
 /*
  * Copy the PKILL structure at 'src' into 'dest'.
  */
-void pkill_copy(PKILL* dest, PKILL* src)
+void pkill_copy(PKILL* dest, const PKILL* src)
 {
     dest->kill_time = src->kill_time;
     dest->killer = src->killer;
@@ -81,7 +112,7 @@ void pkill_copy(PKILL* dest, PKILL* src)
 /*
  * Return 1 if the PKILL record p has expired; otherwise return 0.
  */
-int pkill_expired(PKILL* p)
+int pkill_expired(const PKILL* p)
 {
     int days_passed, days_allowed;
 
@@ -108,7 +139,7 @@ int pkill_expired(PKILL* p)
  * opponents and levels (relative to his own level), then the
  * weight will be large.
  */
-int pkill_weight(struct char_data* victim)
+int pkill_weight(const struct char_data* victim)
 {
     int total_levels;
     struct char_data* c;
@@ -133,7 +164,7 @@ int pkill_weight(struct char_data* victim)
  * Return 0 if 'c' is not a valid player killer.  Otherwise,
  * return 1.
  */
-int pkill_valid_killer(struct char_data* killer, struct char_data* victim)
+int pkill_valid_killer(const struct char_data* killer, const struct char_data* victim)
 {
     /* The only valid NPCs are orc followers */
     if (IS_NPC(killer)) {
@@ -157,7 +188,8 @@ int pkill_valid_killer(struct char_data* killer, struct char_data* victim)
     return 1;
 }
 
-int pkill_opponents(struct char_data* victim)
+// Counts valid pkillers currently fighting victim.
+int pkill_opponents(const struct char_data* victim)
 {
     int total_opponents;
     struct char_data* c;
@@ -174,7 +206,7 @@ int pkill_opponents(struct char_data* victim)
 /*
  * Same side kills are awarded zero points.
  */
-int pkill_points(struct char_data* victim, struct char_data* killer, int weight)
+int pkill_points(const struct char_data* victim, const struct char_data* killer, int weight)
 {
     if (other_side(victim, killer))
         return GET_LEVEL(killer) * weight;
@@ -182,7 +214,8 @@ int pkill_points(struct char_data* victim, struct char_data* killer, int weight)
         return 0;
 }
 
-int pkill_level(struct char_data* c)
+// Returns 50 for PLR_INCOGNITO characters, or GET_LEVEL(c) otherwise.
+int pkill_level(const struct char_data* c)
 {
     if (PLR_FLAGGED(c, PLR_INCOGNITO))
         return 50;
@@ -195,7 +228,7 @@ int pkill_level(struct char_data* c)
  * Note that the caller of this function has to take care of
  * refilling all of the values obliterated by this shift!
  */
-void __shift_rank(RANKING* rnk, int a, int b, int shift, bool total)
+void __shift_rank(const RANKING* rnk, int a, int b, int shift, bool total)
 {
     int i, n;
     long x; /* Dummy index to player table */
@@ -266,21 +299,8 @@ void __insert_rank(RANKING* rnk, int a, long idx, bool totalrank)
     ++rnk->rank_used;
 }
 
-/*
- * Update the rank arrays for each of the RANKING structures.
- * The only argument is the index of the character in the
- * player table.  The idea of the algorithm is:
- *   (1) Identify the character: make sure the index to the
- *       player table is valid and find the player's rank in
- *       the RANKING structures.
- *   (2) Delete the player from the rank structures.
- *   (3) Update the player's warpoint totals.
- *   (4) Re-insert the player into the RANKING structures.
- *       (a) Note that if the player has non-positive fame
- *           after we update his warpoints, then we do not
- *           re-insert him into the RANKINGs.  We only rank
- *           people with fame > 0.
- */
+// Removes player_table[idx] from side and total rankings, then reinserts it in sorted order.
+// History: history/pkill.md#pkill-update-rank-algorithm
 void pkill_update_rank(long idx)
 {
     int a;
@@ -293,14 +313,13 @@ void pkill_update_rank(long idx)
     extern struct player_index_element* player_table;
     extern int top_of_p_table;
 
-    if (idx == -1 || idx > top_of_p_table)
+    if (idx < 0 || idx > top_of_p_table)
         return;
 
     r = player_table[idx].rank;
     t = player_table[idx].totalrank;
     npoints = player_table[idx].warpoints;
 
-    /* Point at the correct RANKING structure */
     if (__pkill_side(player_table[idx].race) > 0)
         rnk = &good_ranking;
     else
@@ -311,7 +330,7 @@ void pkill_update_rank(long idx)
     __delete_rank(rnk, r, false);
     __delete_rank(trnk, t, true);
 
-    /* Don't re-add people with negative fame.  Leave them out */
+    // Bug: excludes only npoints < 0 rather than <= 0, so zero-fame players stay ranked.
     if (npoints < 0) {
         player_table[idx].rank = PKILL_UNRANKED;
         player_table[idx].totalrank = PKILL_UNRANKED;
@@ -342,6 +361,7 @@ void pkill_update_rank(long idx)
     player_table[idx].totalrank = b;
 }
 
+// Adds points to player_table warpoints and side_fame for idnum; returns player index or -1.
 long pkill_update_character_by_id(long idnum, int points)
 {
     int idx;
@@ -386,7 +406,7 @@ void __pkill_extend_tab(int n)
  * file.  Store them in the global variable pkill_tab and
  * return the number of pkills read from the file.
  */
-int pkill_read_file(char* file)
+int pkill_read_file(const char* file)
 {
     int i;
     int nread; /* Number of pkills read from the file */
@@ -419,7 +439,8 @@ int pkill_read_file(char* file)
     return MIN(i, nread);
 }
 
-void pkill_delete_file(char* file)
+// Truncates the pkill file to zero bytes.
+void pkill_delete_file(const char* file)
 {
     FILE* f;
 
@@ -430,17 +451,15 @@ void pkill_delete_file(char* file)
         fclose(f);
 }
 
-/*
- * Write out all pkills which haven't expired to the given
- * pkill file.
- */
-int pkill_update_file(char* file, PKILL pkills[], int n)
+// Appends all non-expired records from pkills[0..n) to file; returns records written.
+int pkill_update_file(const char* file, PKILL pkills[], int n)
 {
     int i, nwritten;
     FILE* f;
     PKILL p;
-    extern struct player_index_element* player_table;
 
+    // Portability: opens the binary pkill file with "a"; the same as "ab" on POSIX, but a
+    // Windows build would translate newline bytes.
     f = fopen(file, "a");
     if (f == NULL) {
         vmudlog(BRF, "Failed to open pkill file %s.", file);
@@ -449,18 +468,21 @@ int pkill_update_file(char* file, PKILL pkills[], int n)
 
     nwritten = 0;
     for (i = 0; i < n; ++i) {
+        const long killer_idnum = pkill_reference_idnum(pkills[i].killer);
+        const long victim_idnum = pkill_reference_idnum(pkills[i].victim);
+        if (killer_idnum < 0 || victim_idnum < 0) {
+            vmudlog(BRF, "SYSERR: pkill_update_file: dropping a pkill record with no idnum to "
+                         "write (killer reference %d, victim reference %d).",
+                pkills[i].killer, pkills[i].victim);
+            continue;
+        }
         if (!pkill_expired(&pkills[i])) {
-            /*
-             * The pkill file stores killer and victim IDs, not
-             * player table indexes (which would be useless to
-             * store).  If we ever move from a binary pkill file
-             * to a text pkill file, we should store idnums and
-             * player table indexes in the PKILL struct so that
-             * we don't have to reference the player_table here.
-             */
+            // Convert in-memory player_table indices back to persistent idnums on disk.
+            // History: history/pkill.md#pkill-update-file-idnum-storage
+            memset(&p, 0, sizeof(p)); /* no stack bytes in the padding written */
             pkill_copy(&p, &pkills[i]);
-            p.killer = player_table[p.killer].idnum;
-            p.victim = player_table[p.victim].idnum;
+            p.killer = killer_idnum;
+            p.victim = victim_idnum;
             fwrite(&p, sizeof(PKILL), 1, f);
             ++nwritten;
         }
@@ -486,12 +508,12 @@ int pkill_update_player_tab(PKILL pkills[], int nkills)
     for (i = 0; i < nkills; ++i) {
         p = &pkills[i];
 
-        p->killer = pkill_update_character_by_id(p->killer,
-            p->killer_points);
+        const long killer_index = pkill_update_character_by_id(p->killer, p->killer_points);
+        p->killer = killer_index >= 0 ? killer_index : pkill_unindexed_reference(p->killer);
         pkill_update_rank(p->killer);
 
-        p->victim = pkill_update_character_by_id(p->victim,
-            p->victim_points);
+        const long victim_index = pkill_update_character_by_id(p->victim, p->victim_points);
+        p->victim = victim_index >= 0 ? victim_index : pkill_unindexed_reference(p->victim);
         pkill_update_rank(p->victim);
     }
 
@@ -503,7 +525,7 @@ int pkill_update_player_tab(PKILL pkills[], int nkills)
  * and that the pkill statistics weight w and opponents n pertain
  * to this pkill.
  */
-int pkill_update_pkill_tab(struct char_data* victim, int w, int n)
+int pkill_update_pkill_tab(const struct char_data* victim, int w, int n)
 {
     int i, start;
     int points;
@@ -540,7 +562,7 @@ int pkill_update_pkill_tab(struct char_data* victim, int w, int n)
     return start;
 }
 
-void pkill_create(struct char_data* victim)
+void pkill_create(const struct char_data* victim)
 {
     int weight;
     int opponents;
@@ -565,7 +587,7 @@ void pkill_create(struct char_data* victim)
  *
  * Also note: requires that 'c' be in the player table.
  */
-void pkill_unref_character(struct char_data* c)
+void pkill_unref_character(const struct char_data* c)
 {
     int idx;
 
@@ -581,6 +603,14 @@ void pkill_unref_character_by_index(int idx)
     int i;
     int r;
     extern struct player_index_element* player_table;
+    extern int top_of_p_table;
+
+    if (idx < 0 || idx > top_of_p_table) {
+        vmudlog(BRF, "SYSERR: pkill_unref_character_by_index: player index %d is not in the "
+                     "player index.",
+            idx);
+        return;
+    }
 
     /* Set all PKILL records referencing this char to ref -1 */
     for (i = 0; i < pkill_tab_len; ++i) {
@@ -590,7 +620,8 @@ void pkill_unref_character_by_index(int idx)
             pkill_tab[i].victim = -1;
     }
 
-    /* Remove from the rank lists */
+    // Bug: removes idx from ranking tables without resetting player_table[idx].rank and
+    // totalrank to PKILL_UNRANKED.
     r = player_table[idx].rank;
     if (r != PKILL_UNRANKED) {
         if (__pkill_side(player_table[idx].race) > 0)
@@ -610,11 +641,7 @@ int pkill_get_total()
     return pkill_tab_len;
 }
 
-/*
- * This is horrible and should be removed.  It can only be
- * removed, however, when someone updates the char_data API
- * to support this functionality for us.
- */
+// Returns a newly allocated capitalized name for player_table[i], or "Someone" if i < 0.
 char* __pkill_name(int i)
 {
     char* ret;
@@ -639,7 +666,7 @@ char* __pkill_name(int i)
  * PKILL_STRING_SLAIN.  These define from which viewpoint
  * the pkill string is created.
  */
-char* pkill_get_string(PKILL* p, int flag)
+char* pkill_get_string(const PKILL* p, int flag)
 {
     char *killer, *victim;
     char* ret;
@@ -736,8 +763,9 @@ int pkill_get_evil_fame()
     return evil_ranking.side_fame / 100;
 }
 
+// Allocates and initializes a LEADER record with a duplicated, capitalized name.
 LEADER*
-__new_leader(char* name, int idx, int rank, int fame, int race, int side, int invalid)
+__new_leader(const char* name, int idx, int rank, int fame, int race, int side, int invalid)
 {
     LEADER* ldr;
 
@@ -760,23 +788,8 @@ void pkill_free_leader(LEADER* ldr)
     free(ldr);
 }
 
-/*
- * Get the fame leader of the specified rank.  Rank values
- * are integers in [0, ...].  Hence the highest rank is
- * rank 0, the second highest is 1, etc.  A non-NULL LEADER
- * structure is ALWAYS returned, even if no leader with the
- * requested rank is found.  In this case, a dummy leader is
- * returned.
- *
- * Also note that the leader is pulled from the side of the
- * given reference race.  If a good race is used, a good
- * leader will be returned; otherwise an evil leader will be
- * chosen.
- *
- * A NULL rank_tab happens whenever there are no leaders;
- * i.e., when there have been no pkills or there is no
- * fame.
- */
+// Looks up the zero-based rank leader on the side of race (returns a dummy LEADER if none).
+// History: history/pkill.md#pkill-get-leader-by-rank
 LEADER*
 pkill_get_leader_by_rank(int rank, int race)
 {
@@ -815,7 +828,7 @@ pkill_get_leader_by_rank(int rank, int race)
  * Given a char_data structure, return the character's rank in
  * O(1) time.
  */
-int pkill_get_rank_by_character(struct char_data* c, bool totalRank)
+int pkill_get_rank_by_character(const struct char_data* c, bool totalRank)
 {
     return pkill_get_totalrank_by_character_id(GET_INDEX(c), totalRank);
 }
