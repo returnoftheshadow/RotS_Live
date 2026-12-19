@@ -342,34 +342,42 @@ namespace {
         EXPECT_NE(sentinel_out.str().find("<TD ALIGN=LEFT> </TD>"), std::string::npos);
 
         WorldObjDef bad_affect = make_item(1, 18, "PRIVATE_TEXT");
-        bad_affect.affects[0] = { 99, 1 };
+        bad_affect.affects[0] = { 41, 5 };
+        WorldObjDef good_key = make_item(11, 18, "good key");
         std::ostringstream affect_out;
-        const auto affect_err = render_objects({ bad_affect }, *all.value(), affect_out, nullptr);
-        ASSERT_FALSE(affect_err);
-        EXPECT_EQ(affect_err.error()->category, CatalogError::UNSUPPORTED_OBJECT);
-        EXPECT_EQ(affect_err.error()->ordinal, std::optional<std::size_t>(1));
+        const auto affect_res = render_objects({ bad_affect, good_key }, *all.value(), affect_out, nullptr);
+        ASSERT_TRUE(affect_res);
+        EXPECT_EQ(affect_res.value()->entries, 1u);
+        ASSERT_EQ(affect_res.value()->problems.size(), 1u);
+        EXPECT_EQ(affect_res.value()->problems[0].value(), 1);
+        EXPECT_NE(affect_out.str().find("good key"), std::string::npos);
+        EXPECT_NE(affect_out.str().find("affect location 41 is not supported"), std::string::npos);
 
         WorldObjDef bad_weapon = make_item(2, 5, "bad weapon");
-        bad_weapon.weight = -5;
+        bad_weapon.weight = -100;
         bad_weapon.values[3] = 2;
         std::ostringstream weapon_out;
-        const auto weapon_err = render_objects(
+        const auto weapon_res = render_objects(
             { make_item(1, 18, "ok"), bad_weapon }, *all.value(), weapon_out, nullptr);
-        ASSERT_FALSE(weapon_err);
-        EXPECT_EQ(weapon_err.error()->category, CatalogError::UNSUPPORTED_OBJECT);
-        EXPECT_EQ(weapon_err.error()->ordinal, std::optional<std::size_t>(2));
+        ASSERT_TRUE(weapon_res);
+        EXPECT_EQ(weapon_res.value()->entries, 1u);
+        ASSERT_EQ(weapon_res.value()->problems.size(), 1u);
+        EXPECT_EQ(weapon_res.value()->problems[0].value(), 2);
+        EXPECT_NE(weapon_out.str().find("ok"), std::string::npos);
+        EXPECT_NE(weapon_out.str().find("weapon weight -100 is not positive"), std::string::npos);
 
         WorldObjDef overflow_bow = make_item(3, 5, "overflow bow");
         overflow_bow.values[0] = std::numeric_limits<std::int32_t>::max();
         overflow_bow.values[2] = 5;
         overflow_bow.values[3] = 13;
         std::ostringstream bow_out;
-        const auto bow_err = render_objects({ overflow_bow }, *all.value(), bow_out, nullptr);
-        ASSERT_FALSE(bow_err);
-        EXPECT_EQ(bow_err.error()->category, CatalogError::UNSUPPORTED_OBJECT);
-        EXPECT_EQ(bow_err.error()->ordinal, std::optional<std::size_t>(1));
+        const auto bow_res = render_objects({ overflow_bow }, *all.value(), bow_out, nullptr);
+        ASSERT_TRUE(bow_res);
+        ASSERT_EQ(bow_res.value()->problems.size(), 1u);
+        EXPECT_EQ(bow_res.value()->problems[0].value(), 3);
+        EXPECT_NE(bow_out.str().find("weapon damage cannot be calculated"), std::string::npos);
 
-        // Extreme signed values must fail cleanly instead of overflowing int64/int32.
+        // Extreme signed values go to Problem Objects cleanly instead of overflowing int64/int32.
         WorldObjDef extreme_weapon = make_item(4, 5, "extreme weapon");
         extreme_weapon.level = std::numeric_limits<std::int32_t>::min();
         extreme_weapon.values[0] = std::numeric_limits<std::int32_t>::min();
@@ -378,11 +386,11 @@ namespace {
         extreme_weapon.values[3] = 2;
         extreme_weapon.weight = 10;
         std::ostringstream extreme_w_out;
-        const auto extreme_w_err = render_objects(
+        const auto extreme_w_res = render_objects(
             { extreme_weapon }, *all.value(), extreme_w_out, nullptr);
-        ASSERT_FALSE(extreme_w_err);
-        EXPECT_EQ(extreme_w_err.error()->category, CatalogError::UNSUPPORTED_OBJECT);
-        EXPECT_EQ(extreme_w_err.error()->ordinal, std::optional<std::size_t>(1));
+        ASSERT_TRUE(extreme_w_res);
+        ASSERT_EQ(extreme_w_res.value()->problems.size(), 1u);
+        EXPECT_EQ(extreme_w_res.value()->problems[0].value(), 4);
 
         WorldObjDef extreme_bulk = extreme_weapon;
         extreme_bulk.values[2] = std::numeric_limits<std::int32_t>::min();
@@ -390,9 +398,10 @@ namespace {
         extreme_bulk.values[0] = 5;
         extreme_bulk.values[1] = 0;
         std::ostringstream extreme_b_out;
-        const auto extreme_b_err = render_objects(
+        const auto extreme_b_res = render_objects(
             { extreme_bulk }, *all.value(), extreme_b_out, nullptr);
-        EXPECT_TRUE(extreme_b_err); // Bad bulk goes to Problem Objects, not damage math.
+        ASSERT_TRUE(extreme_b_res); // Bad bulk goes to Problem Objects, not damage math.
+        ASSERT_EQ(extreme_b_res.value()->problems.size(), 1u);
 
         WorldObjDef extreme_armor = make_item(5, 9, "extreme armor");
         extreme_armor.wear = 16;
@@ -402,16 +411,17 @@ namespace {
         ASSERT_TRUE(render_objects({ extreme_armor }, *all.value(), extreme_a_out, nullptr));
         EXPECT_NE(extreme_a_out.str().find("<TD> 100 </TD>"), std::string::npos);
 
-        // Negative extreme triggers the curve multiplication overflow guard in 64-bit arithmetic.
+        // Negative extreme triggers the curve multiplication overflow guard and lands in Problem Objects.
         WorldObjDef overflow_armor = make_item(6, 9, "overflow armor");
         overflow_armor.wear = 16;
         overflow_armor.values[2] = std::numeric_limits<std::int32_t>::min();
         std::ostringstream overflow_a_out;
-        const auto overflow_a_err = render_objects(
+        const auto overflow_a_res = render_objects(
             { overflow_armor }, *all.value(), overflow_a_out, nullptr);
-        ASSERT_FALSE(overflow_a_err);
-        EXPECT_EQ(overflow_a_err.error()->category, CatalogError::UNSUPPORTED_OBJECT);
-        EXPECT_EQ(overflow_a_err.error()->ordinal, std::optional<std::size_t>(1));
+        ASSERT_TRUE(overflow_a_res);
+        ASSERT_EQ(overflow_a_res.value()->problems.size(), 1u);
+        EXPECT_EQ(overflow_a_res.value()->problems[0].value(), 6);
+        EXPECT_NE(overflow_a_out.str().find("armor absorb cannot be calculated"), std::string::npos);
 
         std::ostringstream pre_failed;
         pre_failed.setstate(std::ios::badbit);
