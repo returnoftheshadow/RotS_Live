@@ -93,7 +93,7 @@ MOB_FLAGS = NameTable("structs.h", "MOB_", bits(
     "MOB_STAY_ZONE", "MOB_WIMPY", "MOB_STAY_TYPE", "MOB_MOUNT", "MOB_CAN_SWIM", "MOB_MEMORY",
     "MOB_HELPER", "MOB_AGGRESSIVE_EVIL", "MOB_AGGRESSIVE_NEUTRAL", "MOB_AGGRESSIVE_GOOD",
     "MOB_BODYGUARD", "MOB_SHADOW", "MOB_SWITCHING", "MOB_NORECALC", "MOB_FAST", "MOB_PET",
-    "MOB_HUNTER", "MOB_ORC_FRIEND", "MOB_RACE_GUARD", "MOB_ASSISTANT", "MOB_GUARDIAN",
+    "MOB_CHASE", "MOB_ORC_FRIEND", "MOB_RACE_GUARD", "MOB_ASSISTANT", "MOB_GUARDIAN",
 ))
 # Object types, the first number of an object's numeric lines ('type_flag').
 ITEM_TYPES = NameTable("structs.h", "ITEM_", numbered(

@@ -378,20 +378,24 @@ int proto_chain[51] = {
 };
 
 // Recomputes standard combat, stat, hit/mana/move, exp, and language defaults from mob level and
-// race for ch's currently shaped mobile prototype.
-void recalculate_mob(const struct char_data* ch)
+// race for ch's currently shaped mobile prototype. A mob with MOB_NORECALC keeps its hand-set
+// stats. Returns whether the stats were reset.
+bool recalculate_mob(const struct char_data* ch)
 {
     struct char_data* mob;
     int level;
     if (!SHAPE_PROTO(ch)) {
         send_to_char("Shaping alarmed, orders mixed. Notify implementors.\n\r", ch);
-        return;
+        return false;
     }
     mob = SHAPE_PROTO(ch)->proto;
     if (!mob) {
         send_to_char("No mob to recalculate. No good :( \n\r", ch);
-        return;
+        return false;
     }
+    if (IS_SET(mob->specials2.act, MOB_NORECALC))
+        return false;
+
     level = mob->player.level;
     /* Here goes calculation of the simple mob's parameters... */
 
@@ -451,6 +455,7 @@ void recalculate_mob(const struct char_data* ch)
         mob->points.exp = 100;
         mob->tmpabilities.hit = 3;
     }
+    return true;
 }
 
 // Maps a simple-mode mob editor field number to the corresponding extended-mode field number.
@@ -1191,14 +1196,14 @@ void shape_center_proto(struct char_data* ch, char* arg)
 
         case 5:
             if (!IS_SET(SHAPE_PROTO(ch)->flags, SHAPE_DIGIT_ACTIVE))
-                send_to_char("   0 SPEC         6 STAY-ZONE   12 HELPER      18 SWITCH       24 RACE_GUARD\n\r"
-                             "   1 SENTINEL     7 WIMPY       13 AGGR_EVIL   19 NORECALC     25 ASSISTANT\n\r"
-                             "   2 SCAVENGER    8 STAY-TYPE   14 AGGR_NEUT   20 ACTIVE       26 GUARDIAN\n\r"
-                             "   3 ISNPC        9 MOUNT       15 AGGR_GOOD   21 IS_PET\n\r"
-                             "   4 NOBASH      10 CAN_SWIM    16 BODYGUARD   22 HUNTER\n\r"
-                             "   5 AGGR        11 MEMORY      17 WRAITH      23 ORC_FRIEND\n\r\n\r",
+                send_to_char("   0 SPEC           7 WIMPY         13 AGGR_EVIL     19 NORECALC\n\r"
+                             "   1 SENTINEL       8 STAY-TYPE     14 AGGR_NEUT     20 ACTIVE\n\r"
+                             "   2 SCAVENGER      9 MOUNT         15 AGGR_GOOD     22 CHASE\n\r"
+                             "   4 NOBASH        10 CAN_SWIM      16 BODYGUARD     23 ORC_FRIEND\n\r"
+                             "   5 AGGR          11 MEMORY        17 WRAITH        24 RACE_GUARD\n\r"
+                             "   6 STAY-ZONE     12 HELPER        18 SWITCH        25 ASSISTANT\n\r\n\r",
                     ch);
-            DIGITCHANGEL("MOB FLAGS: pN sets bit N, mN clears it, e.g. p1 p7 m2\n\r  (bit 3 ISNPC is always on)", mob->specials2.act)
+            DIGITCHANGEL("MOB FLAGS: pN sets bit N, mN clears it, e.g. p1 p7 m2", mob->specials2.act)
             mob->specials2.act |= MOB_ISNPC;
             if (IS_SET(SHAPE_PROTO(ch)->flags, SHAPE_CHAIN))
                 SHAPE_PROTO(ch)
@@ -1207,13 +1212,9 @@ void shape_center_proto(struct char_data* ch, char* arg)
             break;
         case 6:
             if (!IS_SET(SHAPE_PROTO(ch)->flags, SHAPE_DIGIT_ACTIVE))
-                send_to_char("   0 SENSE        7 SANCT        14 GROUP       21 BLIND       28 (unused)\n\r"
-                             "   1 INFRA        8 TWO-HANDED   15 CONFUSE     22 FOLLOW      29 CONCENTR\n\r"
-                             "   2 SNEAK        9 INVIS        16 SLEEP       23 SWIM        30 HAZE\n\r"
-                             "   3 HIDE        10 MOONVISION   17 BASH        24 HUNT        31 HALLU\n\r"
-                             "   4 DET-MAGIC   11 POISON       18 FLYING      25 EVASION\n\r"
-                             "   5 CHARM       12 SHIELD       19 DET_INVIS   26 CASTING\n\r"
-                             "   6 CURSE       13 BREATHE      20 FEAR        27 WAITWHEEL\n\r\n\r",
+                send_to_char("   1 INFRA          9 INVIS         18 FLYING\n\r"
+                             "   2 SNEAK         10 MOONVISION    25 EVASION\n\r"
+                             "   8 TWO-HANDED    13 BREATHE       29 CONCENTR\n\r\n\r",
                     ch);
             DIGITCHANGEL("AFFECTS: pN sets bit N, mN clears it, e.g. p1 p7 m2", mob->specials.affected_by);
             if (IS_SET(SHAPE_PROTO(ch)->flags, SHAPE_CHAIN))
@@ -1679,7 +1680,10 @@ void shape_center_proto(struct char_data* ch, char* arg)
             if (!IS_SET(SHAPE_PROTO(ch)->flags, SHAPE_DIGIT_ACTIVE)) {
                 if (!help_reshow) /* %h shows the question again, no second reset */
                     recalculate_mob(ch);
-                send_to_char("Stats were reset from level. Edit them now?\n\r", ch);
+                if (IS_SET(mob->specials2.act, MOB_NORECALC))
+                    send_to_char("This mobile has NORECALC, so its stats were kept. Edit them now?\n\r", ch);
+                else
+                    send_to_char("Stats were reset from level. Edit them now?\n\r", ch);
             }
             //      tmpptr=(char *)calloc(2,1);
             CREATE(tmpptr, char, 2);
@@ -1763,7 +1767,7 @@ void list_help(const struct char_data* ch)
     send_to_char("9 - OB, parry, dodge;\n\r", ch);
     send_to_char("10 - min_hit, max_hit;\n\r", ch);
     send_to_char("11 - damage;\n\r", ch);
-    send_to_char("12 - energy regen;\n\r", ch);
+    send_to_char("12 - attack speed (energy regen);\n\r", ch);
     send_to_char("13 - gold;\n\r", ch);
     send_to_char("14 - exp;\n\r", ch);
     send_to_char("16 - position;\n\r", ch);
@@ -1872,7 +1876,7 @@ void list_proto(const struct char_data* ch, const struct char_data* mob)
     send_to_char(str, ch);
     sprintf(str, "(11) damage       :%d\n\r", mob->points.damage);
     send_to_char(str, ch);
-    sprintf(str, "(12) energy regen :%d\n\r", mob->points.ENE_regen);
+    sprintf(str, "(12) attack speed (energy regen) :%d\n\r", mob->points.ENE_regen);
     send_to_char(str, ch);
     sprintf(str, "(13) gold         :%d\n\r", mob->points.gold);
     send_to_char(str, ch);
@@ -3199,11 +3203,15 @@ void extra_coms_proto(struct char_data* ch, char* argument)
         append_proto(ch, argument);
         break;
     case SHAPE_RECALCULATE:
-        recalculate_mob(ch);
+        if (recalculate_mob(ch))
+            send_to_char("You set parameters of your mobile to standard.\n\r", ch);
+        else if (SHAPE_PROTO(ch)->proto)
+            send_to_char("This mobile has NORECALC (/5, flag 19), so its stats were not changed.\n\r"
+                         "To recalculate it anyway, clear the flag with m19 first.\n\r",
+                ch);
         SHAPE_PROTO(ch)
             ->procedure
             = SHAPE_EDIT;
-        send_to_char("You set parameters of your mobile to standard.\n\r", ch);
         break;
     case SHAPE_DELETE:
         /* Rewrote the zone file to drop the mob; a never-saved mob got

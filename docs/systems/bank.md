@@ -132,7 +132,7 @@ is not 24 hours from the deposit. Same bank day = free.
 
 `racial_markup=` with no `fee=` line at all only warns on `/implement`, as do a missing NOBASH
 flag, a greeting longer than 78 columns (it still shows, wrapped), and with `attacks=no` each of
-the SCAVENGER, AGGR, MEMORY, HELPER, BODYGUARD, HUNTER and ASSISTANT flags (`<flag> flag with
+the SCAVENGER, AGGR, MEMORY, HELPER, BODYGUARD, CHASE and ASSISTANT flags (`<flag> flag with
 attacks=no`). Race aggression is
 never reported: it is how a keeper chooses who it serves. Put only one keeper in a room: the
 first one answers every command and the second can't be reached.
