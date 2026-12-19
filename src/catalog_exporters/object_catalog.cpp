@@ -798,6 +798,40 @@ namespace {
                "     </TR>\n";
     }
 
+    std::string render_validation_problem(const WorldObjDef& item)
+    {
+        if (item.type == ITEM_WEAPON) {
+            const std::int32_t hit_index = weapon_hit_type(item.values[3]) - TYPE_HIT;
+            if (hit_index < 0
+                || static_cast<std::size_t>(hit_index) >= ATTACK_HIT_SINGULAR.size()) {
+                return "weapon type " + format_int(item.values[3]) + " is not a weapon type";
+            }
+            std::int32_t damage_tenths = 0;
+            if (!compute_weapon_damage_tenths(item, damage_tenths)) {
+                if (item.weight < 0) {
+                    return "weapon weight " + format_int(item.weight) + " is not positive";
+                }
+                return "weapon damage cannot be calculated";
+            }
+        } else if (item.type == ITEM_ARMOR) {
+            std::int32_t absorb = 0;
+            if (!compute_armor_absorb(item, absorb)) {
+                return "armor absorb cannot be calculated";
+            }
+        }
+        for (const auto& affect : item.affects) {
+            if (affect.modifier == 0
+                || static_cast<std::size_t>(affect.location) == APPLY_TYPES.size()) {
+                continue;
+            }
+            if (affect.location < 0
+                || static_cast<std::size_t>(affect.location) > APPLY_TYPES.size()) {
+                return "affect location " + format_int(affect.location) + " is not supported";
+            }
+        }
+        return { };
+    }
+
     bool write_object_row(
         std::ostream& out, const WorldObjDef& item, std::size_t ordinal, CatalogFailure& out_error)
     {
@@ -1193,10 +1227,33 @@ outcome::Outcome<CatalogReport, CatalogFailure> render_objects(
         if (is_gizmo(item) || is_skin(item)) {
             continue;
         }
+        std::vector<std::size_t> matched_slots;
         for (std::size_t slot = 0; slot < selection.keys.size(); ++slot) {
             if (matches_leaf(LEAF_TABLES[selection.keys[slot]], item)) {
-                tables[slot].push_back(index);
+                matched_slots.push_back(slot);
             }
+        }
+        if (matched_slots.empty()) {
+            continue;
+        }
+        // Route odd weapon weights/damage, armor overflow, and unsupported affect locations to
+        // Problem Objects instead of aborting the whole catalogue.
+        std::string render_problem = render_validation_problem(item);
+        if (!render_problem.empty()) {
+            problems.push_back({ index, 0, index, std::move(render_problem) });
+            const auto skin_it = skins_by_parent.find(index);
+            if (skin_it != skins_by_parent.end()) {
+                for (const std::size_t skin_index : skin_it->second) {
+                    if (!is_gizmo(objects[skin_index])) {
+                        problems.push_back({ index, 1, skin_index,
+                            "skin of " + format_int(item.number.value()) });
+                    }
+                }
+            }
+            continue;
+        }
+        for (const std::size_t slot : matched_slots) {
+            tables[slot].push_back(index);
         }
     }
 

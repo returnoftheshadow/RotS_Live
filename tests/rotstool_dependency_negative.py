@@ -135,17 +135,30 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="rotstool-guard-neg-") as tmp:
         root = Path(tmp)
 
-        # 1. Clean allowlisted target passes.
+        # 1. Clean allowlisted target passes (includes an INTERFACE_LIBRARY for CMake 3.18 safety).
         clean = _configure(
             "add_library(approved STATIC approved.cpp)\n"
+            "add_library(iface_clean INTERFACE)\n"
             "add_executable(tool main.cpp)\n"
-            "target_link_libraries(tool PRIVATE approved crypt)\n"
-            "rots_guard_allowlist(tool \"approved\" \"crypt\")\n",
+            "target_link_libraries(tool PRIVATE approved iface_clean crypt)\n"
+            "rots_guard_binary(tool \"harness|net\")\n"
+            "rots_guard_allowlist(tool \"approved;iface_clean\" \"crypt\")\n",
             root / "clean",
             ("approved.cpp",),
         )
         if clean.returncode != 0:
             raise RuntimeError(f"clean control failed: {clean.stdout}\n{clean.stderr}")
+
+        # Verify rots_guard_binary reads SOURCE_DIR only inside the non-INTERFACE_LIBRARY guard
+        # (CMake 3.18 rejects reading SOURCE_DIR on INTERFACE_LIBRARY targets).
+        guard_text = GUARDS.read_text(encoding="utf-8")
+        guard_body = guard_text.split("function(rots_guard_allowlist", 1)[0]
+        iface_branch = 'if(NOT kind STREQUAL "INTERFACE_LIBRARY")'
+        if guard_body.count("SOURCE_DIR") != 1 or iface_branch not in guard_body:
+            raise RuntimeError("rots_guard_binary must guard SOURCE_DIR inside non-INTERFACE_LIBRARY")
+
+        if guard_body.index("SOURCE_DIR") < guard_body.index(iface_branch):
+            raise RuntimeError("rots_guard_binary reads SOURCE_DIR before INTERFACE_LIBRARY check")
 
         # 2. Unused forbidden archive (no calls from main.cpp) is rejected.
         unused_target = _configure(

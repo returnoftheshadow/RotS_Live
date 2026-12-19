@@ -293,26 +293,30 @@ namespace {
         }
     }
 
-    TEST_F(CatalogObjectsTest, ReportsUnsupportedSecondObjectOrdinalWithoutPublishing)
+    TEST_F(CatalogObjectsTest, ListsOddWeaponAndAffectObjectsInProblemTableWithoutAborting)
     {
         std::ofstream obj(root / "lib/world/obj/11.obj", std::ios::binary | std::ios::trunc);
         ASSERT_TRUE(obj.is_open());
         obj << "#1106\nkey brass~\na brass key~\nA brass key lies here.~\n~\n"
                "18 8 1\n0 0 0 0 0\n5 10 -1\n1 0 4 0 0\n"
                "#1107\nSECRET_SWORD~\nSECRET_DESC~\nA secret sword.~\n~\n"
-               "5 0 1\n0 0 0 2 0\n-5 10 -1\n1 0 4 0 0\n"
+               "5 0 1\n0 0 0 2 0\n-100 10 -1\n1 0 4 0 0\n"
+               "#1108\nbad affect key~\na weird key~\nA weird key.~\n~\n"
+               "18 8 1\n0 0 0 0 0\n5 10 -1\n1 0 4 0 0\n"
+               "A\n41 5\n"
                "#99999\n";
         obj.close();
 
         std::ostringstream out;
         std::ostringstream err;
-        EXPECT_EQ(run_rotstool(base_args("all"), out, err), EXIT_CODE_FAILURE);
-        EXPECT_TRUE(out.str().empty());
-        EXPECT_NE(err.str().find("object#2"), std::string::npos);
-        EXPECT_NE(err.str().find("UNSUPPORTED_OBJECT"), std::string::npos);
-        EXPECT_EQ(err.str().find("SECRET_SWORD"), std::string::npos);
-        EXPECT_EQ(err.str().find("SECRET_DESC"), std::string::npos);
-        EXPECT_TRUE(disk::is_empty(root / "output"));
+        ASSERT_EQ(run_rotstool(base_args("all"), out, err), EXIT_CODE_SUCCESS) << err.str();
+        EXPECT_EQ(out.str(), "tables=1 entries=1 problems=2 matches=0\n");
+        EXPECT_TRUE(err.str().empty());
+        const std::string html = bytes("output/objects.html");
+        EXPECT_NE(html.find("a brass key"), std::string::npos);
+        EXPECT_NE(html.find("Problem Objects"), std::string::npos);
+        EXPECT_NE(html.find("weapon weight -100 is not positive"), std::string::npos);
+        EXPECT_NE(html.find("affect location 41 is not supported"), std::string::npos);
     }
 
     TEST_F(CatalogObjectsTest, RefusesExistingOutputNonPrivateParentOverlapAndSymlinks)
@@ -373,6 +377,33 @@ namespace {
                           out, err),
                 EXIT_CODE_FAILURE);
             EXPECT_NE(err.str().find("UNSAFE_OR_SYMLINK_PATH"), std::string::npos);
+        }
+
+        // Symlinked ancestor above --lib and --output parent succeeds (e.g., macOS /tmp).
+        {
+            std::error_code error;
+            const disk::path real_base = root / "real-base";
+            disk::create_directories(real_base / "lib/world/obj", error);
+            ASSERT_FALSE(error);
+            disk::create_directory(real_base / "out", error);
+            ASSERT_FALSE(error);
+            disk::permissions(real_base / "out", disk::perms::owner_all, error);
+            ASSERT_FALSE(error);
+            write_file_bytes(real_base / "lib/world/obj/index", "11.obj\n$\n");
+            write_file_bytes(real_base / "lib/world/obj/11.obj",
+                "#1106\nkey~\na key~\n~\n~\n18 0 1\n0 0 0 0 0\n1 1 -1\n1 0 4 0 0\n#99999\n");
+            disk::create_directory_symlink(real_base, root / "alias-base", error);
+            ASSERT_FALSE(error);
+            std::ostringstream out;
+            std::ostringstream err;
+            EXPECT_EQ(run_rotstool({ "catalog", "objects",
+                                       "--lib", (root / "alias-base/lib").string(),
+                                       "--output", (root / "alias-base/out/objects.html").string(),
+                                       "all" },
+                          out, err),
+                EXIT_CODE_SUCCESS)
+                << err.str();
+            EXPECT_TRUE(disk::exists(real_base / "out/objects.html"));
         }
 #endif
     }

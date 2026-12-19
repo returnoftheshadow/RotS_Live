@@ -1060,18 +1060,18 @@ TEST_F(ObjectSkinsCatalog, KeepsDuplicateNumbersAndGroupsTheSkinWithTheResolvedP
     EXPECT_EQ(page.find("ring 11"), std::string::npos);
 }
 
-TEST_F(ObjectSkinsCatalog, RenderFailureDoesNotTruncateExistingPage)
+TEST_F(ObjectSkinsCatalog, ListsOutOfRangeAffectInProblemTableWithoutAborting)
 {
     ASSERT_EQ(run_catalog("weapon"), WEAPON_REPLY);
-    const std::string original = read_page();
-    ASSERT_FALSE(original.empty());
-
-    m_proto[0].affected[0].location = 99;
-    m_proto[0].affected[0].modifier = 2;
+    m_proto[0].affected[0].location = 41;
+    m_proto[0].affected[0].modifier = 5;
     EXPECT_EQ(run_catalog("weapon"),
         "Found 1 matching types and subtypes.\r\n"
-        "Failed to render the HTML dump (object #4512).\r\n");
-    EXPECT_EQ(read_page(), original);
+        "There is 1 problem object. See the Problem Objects table.\r\n"
+        "Total output: 0 tables and 0 entries.\r\n");
+    const std::string page = read_page();
+    EXPECT_NE(page.find("Problem Objects"), std::string::npos);
+    EXPECT_NE(page.find("affect location 41 is not supported"), std::string::npos);
 }
 
 TEST(Obj2html, DisplayTablesAndWeaponMathMatchLegacyDefinitions)
