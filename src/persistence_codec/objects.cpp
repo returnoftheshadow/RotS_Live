@@ -70,12 +70,10 @@ namespace {
 
     [[nodiscard]] bool object(Fields fields, ObjectRecord& in_out_item)
     {
-        std::vector<std::int32_t> values(in_out_item.values.begin(), in_out_item.values.end());
-        if (!fields.sequence("values", values) || values.size() != in_out_item.values.size()) {
+        if (!fields.fixed_sequence("values", in_out_item.values)) {
             return false;
         }
 
-        std::copy(values.begin(), values.end(), in_out_item.values.begin());
         return fields.field("item_number", in_out_item.prototype)
             && fields.field("weight", in_out_item.weight)
             && fields.field("timer", in_out_item.timer)
@@ -172,9 +170,10 @@ namespace {
 bool schema(Fields fields, InventoryBundleRecord& in_out_record)
 {
     const auto rent_fields = [&](Fields rent) -> bool {
+        constexpr std::string_view spare_keys[] = { "spare0", "spare1", "spare2", "spare3",
+            "spare4", "spare5", "spare6", "spare7" };
         for (std::size_t index = 0; index < in_out_record.spare.size(); ++index) {
-            const std::string key = "spare" + std::to_string(index);
-            if (!rent.field(key, in_out_record.spare[index], Presence::OPTIONAL)) {
+            if (!rent.field(spare_keys[index], in_out_record.spare[index], Presence::OPTIONAL)) {
                 return false;
             }
         }

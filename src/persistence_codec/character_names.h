@@ -133,6 +133,211 @@ inline constexpr std::string_view COLOR_KEYS[] = {
     "mob",
 };
 
+// Saved skill names, indexed by skill number.
+inline constexpr std::string_view SKILLS[] = {
+    // Slots 0-5
+    "barehanded",
+    "slashing",
+    "concussion",
+    "whips_flails",
+    "piercing",
+    "spears",
+    // Slots 6-11
+    "axes",
+    "natural_attacks",
+    "swimming",
+    "two_handed",
+    "weapon_mastery",
+    "parry",
+    // Slots 12-17
+    "kick",
+    "bash",
+    "rescue",
+    "berserk",
+    "find_weakness",
+    "block_exit",
+    // Slots 18-23
+    "wild_swing",
+    "leadership",
+    "riposte",
+    "dodge",
+    "fast_attack",
+    "sneak",
+    // Slots 24-29
+    "hide",
+    "ambush",
+    "track",
+    "pick_lock",
+    "search",
+    "animals",
+    // Slots 30-35
+    "gather_herbs",
+    "stealth",
+    "awareness",
+    "ride",
+    "accuracy",
+    "tame",
+    // Slots 36-41
+    "calm",
+    "whistle",
+    "stalking",
+    "travelling",
+    "recruit",
+    "detect_hidden",
+    // Slots 42-47
+    "evasion",
+    "poison",
+    "resist_poison",
+    "curing_saturation",
+    "restlessness",
+    "resist_magic",
+    // Slots 48-53
+    "slow_digestion",
+    "dispel_regeneration",
+    "insight",
+    "pragmatism",
+    "haze",
+    "fear",
+    // Slots 54-59
+    "divination",
+    "rend",
+    "sanctuary",
+    "vitality",
+    "terror",
+    "refresh_all",
+    // Slots 60-65
+    "enchant_weapon",
+    "archery",
+    "summon",
+    "hallucinate",
+    "regeneration",
+    "guardian",
+    // Slots 66-71
+    "infravision",
+    "curse",
+    "revive",
+    "detect_magic",
+    "shift",
+    "magic_missile",
+    // Slots 72-77
+    "reveal_life",
+    "locate_living",
+    "cure_self",
+    "chill_ray",
+    "blink",
+    "freeze",
+    // Slots 78-83
+    "lightning_bolt",
+    "vitalize_self",
+    "flash",
+    "earthquake",
+    "create_light",
+    "death_ward",
+    // Slots 84-89
+    "dark_bolt",
+    "mist_of_baazunga",
+    "mind_block",
+    "remove_poison",
+    "beacon",
+    "protection",
+    // Slots 90-95
+    "blaze",
+    "firebolt",
+    "relocate",
+    "cone_of_cold",
+    "identify",
+    "bend_time",
+    // Slots 96-101
+    "fireball",
+    "locate_life",
+    "searing_darkness",
+    "lightning_strike",
+    "word_of_pain",
+    "word_of_sight",
+    // Slots 102-107
+    "word_of_agony",
+    "shout_of_pain",
+    "word_of_shock",
+    "spear_of_darkness",
+    "leach",
+    "black_arrow",
+    // Slots 108-113
+    "shield",
+    "detect_evil",
+    "blind",
+    "confuse",
+    "expose_elements",
+    "bite",
+    // Slots 114-119
+    "swipe",
+    "maul",
+    "asphyxiation",
+    "power_of_arda",
+    "activity",
+    "rage",
+    // Slots 120-125
+    "anger",
+    "animal_language",
+    "human_language",
+    "orcish_language",
+    "mark",
+    "trash",
+    // Slots 126-131
+    "trash",
+    "nothing",
+    "wind_blast",
+    "fame_war",
+    "skill_130",
+    "defend",
+    // Slots 132-137
+    "skill_132",
+    "skill_133",
+    "skill_134",
+    "skill_135",
+    "skill_136",
+    "skill_137",
+    // Slots 138-143
+    "skill_138",
+    "skill_139",
+    "skill_140",
+    "skill_141",
+    "skill_142",
+    "skill_143",
+    // Slots 144-149
+    "skill_144",
+    "skill_145",
+    "skill_146",
+    "skill_147",
+    "skill_148",
+    "skill_149",
+    // Slots 150-155
+    "skill_150",
+    "skill_151",
+    "smash",
+    "frenzy",
+    "stomp",
+    "skill_155",
+    // Slots 156-161
+    "cleave",
+    "overrun",
+    "mass_regeneration",
+    "mass_vitality",
+    "mass_insight",
+    "resist_fire",
+    // Slots 162-166
+    "resist_cold",
+    "resist_lightning",
+    "resist_illusion",
+    "resist_physical",
+    "resist_dark",
+};
+
+// The second "trash" slot: its name is taken by slot 125, so it can only be zero.
+inline constexpr std::size_t UNNAMED_SKILL_SLOT = 126;
+
+// Skill number of the first entry in CharacterRecord::talks.
+inline constexpr std::size_t FIRST_LANGUAGE_SLOT = 121;
+
 // Returns the names of the bits set in bits, in table order. Bits missing from table are dropped.
 template <std::size_t Count>
 [[nodiscard]] std::vector<std::string> names(std::uint32_t bits, const Flag (&table)[Count])

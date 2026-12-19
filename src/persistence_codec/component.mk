@@ -7,6 +7,7 @@ SOURCES += \
     persistence_codec/kill_codec.cpp \
     persistence_codec/operational_json.cpp \
     persistence_codec/character.cpp \
+    persistence_codec/direct_json.cpp \
     persistence_codec/document.cpp \
     persistence_codec/identity.cpp \
     persistence_codec/legacy_binary.cpp \

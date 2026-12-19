@@ -1,3 +1,5 @@
+#include "../direct_json.h"
+#include "../schema.h"
 #include "rots/persistence_codec/legacy_migration_adapter.h"
 #include "rots/persistence_codec/player_codec.h"
 #include <cstddef>
@@ -1005,5 +1007,277 @@ TEST(PlayerCodec, PreservesWideOwnerAndLoaderReferencesAndRejectsNarrowing)
     inventory.board_points[0] = 0;
     inventory.objects.front().values[0] = -32769;
     EXPECT_FALSE(encode_inventory(inventory));
+}
+
+TEST(PlayerCodec, FastPathMatchesCanonicalFormattingAndPreservesExtensions)
+{
+    CharacterRecord character;
+    character.name = "Hero";
+    character.title = "the \"Bold\"\\n";
+    character.description = "Line 1\nLine 2\t\"quoted\"";
+    character.persistent_id = domain_ids::PersistentId { 4242u };
+    character.skills[125] = 10;
+    character.skills[167] = 20;
+    character.skills[255] = 30;
+    character.talks = { 10, 20, 30 };
+    character.colors["narrate"] = { { "ansi16", 6 }, { "default", 0 } };
+    character.colors["say"] = { { "truecolor", 99, 200, 100, 50 }, { "default", 0 } };
+    character.affects.emplace_back().type = 7;
+    character.affects.front().flags = { "shield", "flying" };
+    character.affected_flags = { "flying", "shield" };
+    const auto fresh_char = encode_character(character);
+    ASSERT_TRUE(fresh_char);
+    ASSERT_FALSE(fresh_char.value()->empty());
+    EXPECT_EQ(fresh_char.value()->back(), '\n');
+    EXPECT_NE(fresh_char.value()->find(R"("say":{"background":{"mode":"default"},"foreground":{"b":50,"g":100,"mode":"truecolor","r":200,"value":)"),
+        std::string::npos);
+
+    // Source JSON without trailing newline must not gain one on encode.
+    std::string no_newline = *fresh_char.value();
+    no_newline.pop_back();
+    const auto decoded_no_nl = decode_character(no_newline);
+    ASSERT_TRUE(decoded_no_nl);
+    auto edited_no_nl = *decoded_no_nl.value();
+    const auto unchanged_no_nl = encode_character(edited_no_nl);
+    ASSERT_TRUE(unchanged_no_nl);
+    EXPECT_EQ(*unchanged_no_nl.value(), no_newline);
+    edited_no_nl.points.gold = 99;
+    const auto changed_no_nl = encode_character(edited_no_nl);
+    ASSERT_TRUE(changed_no_nl);
+    EXPECT_NE(changed_no_nl.value()->back(), '\n');
+    EXPECT_NE(changed_no_nl.value()->find(R"("gold":99)"), std::string::npos);
+
+    // Canonical source JSON with trailing newline produces identical bytes after edit.
+    const auto decoded_char = decode_character(*fresh_char.value());
+    ASSERT_TRUE(decoded_char);
+    auto edited_char = *decoded_char.value();
+    edited_char.points.gold = 1234;
+    const auto reencoded_char = encode_character(edited_char);
+    ASSERT_TRUE(reencoded_char);
+    edited_char.source_json.clear();
+    const auto fresh_edited_char = encode_character(edited_char);
+    ASSERT_TRUE(fresh_edited_char);
+    EXPECT_EQ(*reencoded_char.value(), *fresh_edited_char.value());
+
+    // Unknown extension fields on character and inventory survive edits byte-for-byte.
+    InventoryBundleRecord inv;
+    ObjectRecord item;
+    item.prototype = domain_ids::ObjVnum { 1234 };
+    item.extra_flags = 0x80000001u;
+    item.bitvector = 0x80000002u;
+    item.enchants.push_back({ 1, 2, 5 });
+    inv.objects.push_back(item);
+    inv.aliases.push_back({ "k", "kill orc" });
+    inv.followers.emplace_back().objects.push_back(item);
+    const auto fresh_inv = encode_inventory(inv);
+    ASSERT_TRUE(fresh_inv);
+    EXPECT_NE(fresh_inv.value()->find(R"("extra_flags":-2147483647)"), std::string::npos);
+    EXPECT_NE(fresh_inv.value()->find(R"("bitvector":-2147483646)"), std::string::npos);
+
+    std::string ext_inv = *fresh_inv.value();
+    const auto rent_pos = ext_inv.find(R"("rent":)");
+    ASSERT_NE(rent_pos, ext_inv.npos);
+    ext_inv.insert(rent_pos, R"("ext_root":{"keep":true},)");
+    const auto decoded_ext_inv = decode_inventory(ext_inv);
+    ASSERT_TRUE(decoded_ext_inv);
+    auto edited_ext_inv = *decoded_ext_inv.value();
+    edited_ext_inv.gold = 777;
+    const auto reencoded_ext_inv = encode_inventory(edited_ext_inv);
+    ASSERT_TRUE(reencoded_ext_inv);
+    EXPECT_NE(reencoded_ext_inv.value()->find(R"("ext_root":{"keep":true},)"), std::string::npos);
+    EXPECT_NE(reencoded_ext_inv.value()->find(R"("gold":777)"), std::string::npos);
+    EXPECT_EQ(reencoded_ext_inv.value()->back(), '\n');
+}
+
+TEST(PlayerCodec, DirectPathMatchesDomRenderAndDecodeAcrossAllRecordTypes)
+{
+    auto dom_render = [](auto record) -> std::string {
+        detail::Value doc;
+        EXPECT_TRUE(detail::schema({ doc, true }, record));
+        return detail::render(doc) + "\n";
+    };
+
+    // CharacterRecord (including colors, affects, negative/wide fields, escapes).
+    CharacterRecord ch;
+    ch.name = "Hero";
+    ch.title = "of \"Arda\"\t\\";
+    ch.description = "Line1\nLine2";
+    ch.persistent_id = domain_ids::PersistentId { UINT64_MAX };
+    ch.owner = domain_ids::PersistentId { static_cast<std::uint64_t>(INT64_MAX) };
+    ch.birth = INT32_MIN;
+    ch.color_mask = INT32_MAX;
+    ch.skills[1] = 85;
+    ch.skills[125] = 42;
+    ch.talks = { 10, 0, 75 };
+    ch.player_flags = { "siteok" };
+    ch.preference_flags = { "brief", "advanced_prompt" };
+    ch.colors["narrate"] = { { "ansi16", 6 }, { "default", 0 } };
+    ch.colors["say"] = { { "truecolor", 11, 220, 200, 120 }, { "ansi16", 0 } };
+    ch.affects.emplace_back().type = 7;
+    ch.affects.front().flags = { "flying", "hallucinate" };
+    ch.affected_flags = { "flying", "hallucinate" };
+    std::string fast_ch;
+    ASSERT_TRUE(detail::direct_encode(ch, fast_ch));
+    EXPECT_EQ(fast_ch, dom_render(ch));
+
+    CharacterRecord fast_dec_ch;
+    ASSERT_TRUE(detail::try_direct_decode(fast_ch, fast_dec_ch));
+    detail::Value ch_doc;
+    ASSERT_TRUE(detail::parse_document(fast_ch, ch_doc));
+    CharacterRecord dom_dec_ch;
+    ASSERT_TRUE(detail::schema({ ch_doc, false }, dom_dec_ch));
+    EXPECT_EQ(fast_dec_ch.name, dom_dec_ch.name);
+    EXPECT_EQ(fast_dec_ch.title, dom_dec_ch.title);
+    EXPECT_EQ(fast_dec_ch.description, dom_dec_ch.description);
+    EXPECT_EQ(fast_dec_ch.persistent_id, dom_dec_ch.persistent_id);
+    EXPECT_EQ(fast_dec_ch.owner, dom_dec_ch.owner);
+    EXPECT_EQ(fast_dec_ch.birth, dom_dec_ch.birth);
+    EXPECT_EQ(fast_dec_ch.color_mask, dom_dec_ch.color_mask);
+    EXPECT_EQ(fast_dec_ch.skills, dom_dec_ch.skills);
+    EXPECT_EQ(fast_dec_ch.talks, dom_dec_ch.talks);
+    EXPECT_EQ(fast_dec_ch.affects.size(), dom_dec_ch.affects.size());
+    EXPECT_EQ(fast_dec_ch.affects[0].source_element, dom_dec_ch.affects[0].source_element);
+    EXPECT_EQ(fast_dec_ch.colors.at("say").foreground.blue,
+        dom_dec_ch.colors.at("say").foreground.blue);
+
+    // InventoryBundleRecord (including bit-31 masks, enchants, followers, aliases).
+    InventoryBundleRecord inv;
+    inv.saved_at = INT32_MIN;
+    inv.gold = 999;
+    ObjectRecord item;
+    item.prototype = domain_ids::ObjVnum { 1234 };
+    item.extra_flags = 0x80000000u;
+    item.bitvector = 0xFFFFFFFFu;
+    item.loaded_by = domain_ids::PersistentId { UINT64_MAX };
+    item.values = { -1, 0, 5, 10, 32767 };
+    item.enchants.push_back({ 1, 2, -5 });
+    inv.objects.push_back(item);
+    inv.aliases.push_back({ "k", "kill \"orc\"\n" });
+    inv.followers.emplace_back().objects.push_back(item);
+    std::string fast_inv;
+    ASSERT_TRUE(detail::direct_encode(inv, fast_inv));
+    EXPECT_EQ(fast_inv, dom_render(inv));
+
+    InventoryBundleRecord fast_dec_inv;
+    ASSERT_TRUE(detail::try_direct_decode(fast_inv, fast_dec_inv));
+    detail::Value inv_doc;
+    ASSERT_TRUE(detail::parse_document(fast_inv, inv_doc));
+    InventoryBundleRecord dom_dec_inv;
+    ASSERT_TRUE(detail::schema({ inv_doc, false }, dom_dec_inv));
+    EXPECT_EQ(fast_dec_inv.saved_at, dom_dec_inv.saved_at);
+    EXPECT_EQ(fast_dec_inv.objects[0].extra_flags, dom_dec_inv.objects[0].extra_flags);
+    EXPECT_EQ(fast_dec_inv.objects[0].bitvector, dom_dec_inv.objects[0].bitvector);
+    EXPECT_EQ(fast_dec_inv.objects[0].loaded_by, dom_dec_inv.objects[0].loaded_by);
+    EXPECT_EQ(fast_dec_inv.objects[0].source_element, dom_dec_inv.objects[0].source_element);
+    EXPECT_EQ(fast_dec_inv.objects[0].enchants[0].source_element,
+        dom_dec_inv.objects[0].enchants[0].source_element);
+    EXPECT_EQ(fast_dec_inv.aliases[0].source_element, dom_dec_inv.aliases[0].source_element);
+    EXPECT_EQ(fast_dec_inv.followers[0].source_element, dom_dec_inv.followers[0].source_element);
+
+    // BankVaultRecord parity.
+    BankVaultRecord vault;
+    vault.coins = INT32_MAX;
+    auto& slot = vault.slots.emplace_back();
+    slot.deposited = 100;
+    slot.objects.push_back(item);
+    std::string fast_vault;
+    ASSERT_TRUE(detail::direct_encode(vault, fast_vault));
+    EXPECT_EQ(fast_vault, dom_render(vault));
+
+    // ExploitHistory parity.
+    ExploitHistory history;
+    auto& ev = history.entries.emplace_back();
+    ev.type = 3;
+    ev.time_text = "Sat Dec 19 00:00:00 2026";
+    ev.victim_name = "Victim";
+    ev.victim = domain_ids::PersistentId { UINT64_MAX };
+    ev.victim_level = 20;
+    ev.killer_level = 25;
+    ev.detail = -7;
+    std::string fast_hist;
+    ASSERT_TRUE(detail::direct_encode(history, fast_hist));
+    EXPECT_EQ(fast_hist, dom_render(history));
+}
+
+TEST(PlayerCodec, DepthLimitCatchesNullAndTruncatedStringsAndNestedExtensionsSurvive)
+{
+    // Direct within_max_depth checks including null at depth 48 vs 49 and unclosed strings.
+    const auto make_nested = [](unsigned containers, std::string_view leaf) {
+        return std::string(containers, '[') + std::string(leaf) + std::string(containers, ']');
+    };
+    EXPECT_TRUE(detail::within_max_depth(make_nested(48, "null")));
+    EXPECT_FALSE(detail::within_max_depth(make_nested(49, "null")));
+    EXPECT_FALSE(detail::within_max_depth(make_nested(49, "1")));
+    EXPECT_FALSE(detail::within_max_depth(make_nested(49, "true")));
+    EXPECT_FALSE(detail::within_max_depth(R"({"a":"unclosed)"));
+    EXPECT_FALSE(detail::within_max_depth(R"({"a":"escaped\")"));
+
+    // Embedded \u0000 and \u0080 rejected in FastParser even inside unknown fields.
+    EXPECT_FALSE(decode_character(R"({"schema_version":1,"unknown":"a\u0000b"})"));
+    EXPECT_FALSE(decode_character(R"({"schema_version":1,"unknown":"a\u0080b"})"));
+
+    // Duplicate keys in root and nested objects rejected.
+    EXPECT_FALSE(decode_character(R"({"schema_version":1,"schema_version":1})"));
+    EXPECT_FALSE(decode_inventory(
+        R"({"version":2,"rent":{"gold":1,"gold":2},"objects":[],"board_points":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"aliases":[],"followers":[]})"));
+
+    // Leading zeros rejected and custom whitespace/unsorted keys fall back cleanly to edit().
+    CharacterRecord ch;
+    ch.name = "Hero";
+    const auto base = encode_character(ch);
+    ASSERT_TRUE(base);
+    std::string custom = "  { \"title\" : \"old\", " + base.value()->substr(1);
+    const auto bad_title_dup = decode_character(custom);
+    EXPECT_FALSE(bad_title_dup);
+    std::string ws_src = *base.value();
+    const auto title_pos = ws_src.find(R"("title":"")");
+    ASSERT_NE(title_pos, ws_src.npos);
+    ws_src.replace(title_pos, 10, R"("ext_nested":{"k":1}, "title" : "Old" )");
+    const auto dec_ws = decode_character(ws_src);
+    ASSERT_TRUE(dec_ws);
+    auto edited_ws = *dec_ws.value();
+    edited_ws.points.gold = 55;
+    edited_ws.title = "New";
+    const auto enc_ws = encode_character(edited_ws);
+    ASSERT_TRUE(enc_ws);
+    EXPECT_NE(enc_ws.value()->find(R"("ext_nested":{"k":1},)"), std::string::npos);
+    EXPECT_NE(enc_ws.value()->find(R"("title" : "New" )"), std::string::npos);
+    EXPECT_NE(enc_ws.value()->find(R"("gold":55)"), std::string::npos);
+
+    // Nested extensions inside inventory objects, affects, enchants, and followers survive edits.
+    InventoryBundleRecord inv;
+    ObjectRecord item;
+    item.prototype = domain_ids::ObjVnum { 100 };
+    item.enchants.push_back({ 1, 1, 3 });
+    inv.objects.push_back(item);
+    inv.followers.emplace_back();
+    const auto base_inv = encode_inventory(inv);
+    ASSERT_TRUE(base_inv);
+    std::string ext_inv = *base_inv.value();
+    ext_inv.insert(ext_inv.find(R"("modifier":)"), R"("ext_aff":1,)");
+    ext_inv.insert(ext_inv.find(R"("amount":)"), R"("ext_ench":2,)");
+    ext_inv.insert(ext_inv.find(R"("timer":)"), R"("ext_obj":3,)");
+    ext_inv.insert(ext_inv.find(R"("wimpy":)"), R"("ext_fol":4,)");
+    const auto dec_ext = decode_inventory(ext_inv);
+    ASSERT_TRUE(dec_ext);
+    auto edited_ext = *dec_ext.value();
+    edited_ext.gold = 88;
+    edited_ext.objects[0].timer = 12;
+    const auto enc_ext = encode_inventory(edited_ext);
+    ASSERT_TRUE(enc_ext);
+    EXPECT_NE(enc_ext.value()->find(R"("ext_aff":1,)"), std::string::npos);
+    EXPECT_NE(enc_ext.value()->find(R"("ext_ench":2,)"), std::string::npos);
+    EXPECT_NE(enc_ext.value()->find(R"("ext_obj":3,)"), std::string::npos);
+    EXPECT_NE(enc_ext.value()->find(R"("ext_fol":4,)"), std::string::npos);
+    EXPECT_NE(enc_ext.value()->find(R"("gold":88)"), std::string::npos);
+    EXPECT_NE(enc_ext.value()->find(R"("timer":12)"), std::string::npos);
+
+    // Depth-49 extension with leading-zero rejection and "-0" canonical check.
+    const std::string leading_zero = std::string(ext_inv).replace(
+        ext_inv.find(R"("gold":0)"), 8, R"("gold":01)");
+    EXPECT_FALSE(decode_inventory(leading_zero));
+    std::string neg_zero = *base_inv.value();
+    neg_zero.replace(neg_zero.find(R"("gold":0)"), 8, R"("gold":-0)");
+    EXPECT_TRUE(detail::same_canonical_with_int_edits(neg_zero, *base_inv.value()));
 }
 } // namespace rots::persistence_codec

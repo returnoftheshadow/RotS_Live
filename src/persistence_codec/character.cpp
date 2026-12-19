@@ -2,10 +2,10 @@
 #include "rots/persistence_codec/identity.h"
 #include "schema.h"
 #include <algorithm>
+#include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
-#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -147,211 +147,6 @@ namespace {
             && short_range(in_out_entry.counter);
     }
 
-    // Saved skill names, indexed by skill number.
-    constexpr std::string_view SKILLS[] = {
-        // Slots 0-5
-        "barehanded",
-        "slashing",
-        "concussion",
-        "whips_flails",
-        "piercing",
-        "spears",
-        // Slots 6-11
-        "axes",
-        "natural_attacks",
-        "swimming",
-        "two_handed",
-        "weapon_mastery",
-        "parry",
-        // Slots 12-17
-        "kick",
-        "bash",
-        "rescue",
-        "berserk",
-        "find_weakness",
-        "block_exit",
-        // Slots 18-23
-        "wild_swing",
-        "leadership",
-        "riposte",
-        "dodge",
-        "fast_attack",
-        "sneak",
-        // Slots 24-29
-        "hide",
-        "ambush",
-        "track",
-        "pick_lock",
-        "search",
-        "animals",
-        // Slots 30-35
-        "gather_herbs",
-        "stealth",
-        "awareness",
-        "ride",
-        "accuracy",
-        "tame",
-        // Slots 36-41
-        "calm",
-        "whistle",
-        "stalking",
-        "travelling",
-        "recruit",
-        "detect_hidden",
-        // Slots 42-47
-        "evasion",
-        "poison",
-        "resist_poison",
-        "curing_saturation",
-        "restlessness",
-        "resist_magic",
-        // Slots 48-53
-        "slow_digestion",
-        "dispel_regeneration",
-        "insight",
-        "pragmatism",
-        "haze",
-        "fear",
-        // Slots 54-59
-        "divination",
-        "rend",
-        "sanctuary",
-        "vitality",
-        "terror",
-        "refresh_all",
-        // Slots 60-65
-        "enchant_weapon",
-        "archery",
-        "summon",
-        "hallucinate",
-        "regeneration",
-        "guardian",
-        // Slots 66-71
-        "infravision",
-        "curse",
-        "revive",
-        "detect_magic",
-        "shift",
-        "magic_missile",
-        // Slots 72-77
-        "reveal_life",
-        "locate_living",
-        "cure_self",
-        "chill_ray",
-        "blink",
-        "freeze",
-        // Slots 78-83
-        "lightning_bolt",
-        "vitalize_self",
-        "flash",
-        "earthquake",
-        "create_light",
-        "death_ward",
-        // Slots 84-89
-        "dark_bolt",
-        "mist_of_baazunga",
-        "mind_block",
-        "remove_poison",
-        "beacon",
-        "protection",
-        // Slots 90-95
-        "blaze",
-        "firebolt",
-        "relocate",
-        "cone_of_cold",
-        "identify",
-        "bend_time",
-        // Slots 96-101
-        "fireball",
-        "locate_life",
-        "searing_darkness",
-        "lightning_strike",
-        "word_of_pain",
-        "word_of_sight",
-        // Slots 102-107
-        "word_of_agony",
-        "shout_of_pain",
-        "word_of_shock",
-        "spear_of_darkness",
-        "leach",
-        "black_arrow",
-        // Slots 108-113
-        "shield",
-        "detect_evil",
-        "blind",
-        "confuse",
-        "expose_elements",
-        "bite",
-        // Slots 114-119
-        "swipe",
-        "maul",
-        "asphyxiation",
-        "power_of_arda",
-        "activity",
-        "rage",
-        // Slots 120-125
-        "anger",
-        "animal_language",
-        "human_language",
-        "orcish_language",
-        "mark",
-        "trash",
-        // Slots 126-131
-        "trash",
-        "nothing",
-        "wind_blast",
-        "fame_war",
-        "skill_130",
-        "defend",
-        // Slots 132-137
-        "skill_132",
-        "skill_133",
-        "skill_134",
-        "skill_135",
-        "skill_136",
-        "skill_137",
-        // Slots 138-143
-        "skill_138",
-        "skill_139",
-        "skill_140",
-        "skill_141",
-        "skill_142",
-        "skill_143",
-        // Slots 144-149
-        "skill_144",
-        "skill_145",
-        "skill_146",
-        "skill_147",
-        "skill_148",
-        "skill_149",
-        // Slots 150-155
-        "skill_150",
-        "skill_151",
-        "smash",
-        "frenzy",
-        "stomp",
-        "skill_155",
-        // Slots 156-161
-        "cleave",
-        "overrun",
-        "mass_regeneration",
-        "mass_vitality",
-        "mass_insight",
-        "resist_fire",
-        // Slots 162-166
-        "resist_cold",
-        "resist_lightning",
-        "resist_illusion",
-        "resist_physical",
-        "resist_dark",
-    };
-
-    // The second "trash" slot: its name is taken by slot 125, so it can only be zero.
-    constexpr std::size_t UNNAMED_SKILL_SLOT = 126;
-
-    // Skill number of the first entry in CharacterRecord::talks.
-    constexpr std::size_t FIRST_LANGUAGE_SLOT = 121;
-
     // The proficiency list that named_values maps.
     enum class NamedTable {
         SKILLS, // All 256 skill slots.
@@ -391,11 +186,16 @@ namespace {
                 slot += FIRST_LANGUAGE_SLOT;
             }
 
-            std::string name;
+            char name_buffer[24];
+            std::string_view name;
             if (slot < std::size(SKILLS)) {
                 name = SKILLS[slot];
             } else {
-                name = "skill_" + std::to_string(slot);
+                constexpr std::string_view prefix = "skill_";
+                std::copy(prefix.begin(), prefix.end(), name_buffer);
+                const auto res = std::to_chars(
+                    name_buffer + prefix.size(), name_buffer + sizeof(name_buffer), slot);
+                name = std::string_view(name_buffer, static_cast<std::size_t>(res.ptr - name_buffer));
             }
 
             if (!fields.writing && !fields.node.fields.count(name)) {
@@ -412,17 +212,32 @@ namespace {
         return recognized == fields.node.fields.size();
     }
 
+    [[nodiscard]] std::uint32_t affect_flag_mask(const std::vector<std::string>& names)
+    {
+        static_assert(std::size(AFFECTED_FLAGS) <= 32,
+            "affect_flag_mask packs distinct AFFECTED_FLAGS entries into a uint32_t bitmask");
+        std::uint32_t mask = 0;
+        for (const auto& name : names) {
+            for (const auto& entry : AFFECTED_FLAGS) {
+                if (entry.name == name) {
+                    mask |= entry.mask;
+                    break;
+                }
+            }
+        }
+        return mask;
+    }
+
     // True when the record fits the server's field widths and affected_flags is the union of its
     // affects' flags.
     [[nodiscard]] bool ranges(const CharacterRecord& record)
     {
-        std::set<std::string> combined;
+        std::uint32_t combined = 0;
         for (const auto& effect : record.affects) {
-            combined.insert(effect.flags.begin(), effect.flags.end());
+            combined |= affect_flag_mask(effect.flags);
         }
 
-        const std::set<std::string> saved(
-            record.affected_flags.begin(), record.affected_flags.end());
+        const std::uint32_t saved = affect_flag_mask(record.affected_flags);
         return combined == saved && valid_character_name(record.name) && record.name.size() <= 12
             && record.title.size() < 80 && record.description.size() < 512
 

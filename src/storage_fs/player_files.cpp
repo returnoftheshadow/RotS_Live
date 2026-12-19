@@ -1,6 +1,7 @@
 #include "rots/storage_fs/player_files.h"
 #include "player_paths.h"
 #include "rots/persistence_codec/player_codec.h"
+#include "storage_paths.h"
 #include <algorithm>
 #include <set>
 
@@ -250,15 +251,25 @@ StoreStatus PlayerFiles::save_character(
     }
     const auto path = asset(key, ".character.json");
     const auto encoded = encode_character(character);
-    return stage(files, batch, path, encoded);
+    const auto staged = stage(files, batch, path, encoded);
+    if (staged) {
+        detail::mark_validated_character(files, batch, path);
+    }
+    return staged;
 }
 
 StoreStatus PlayerFiles::save_inventory(
     TransactionGuard& batch, CharacterKey key, const InventoryBundleRecord& inventory)
 {
-    const auto character = character_at(files, key, &batch);
-    if (!character) {
-        return reject(batch, *character.error());
+    if (!valid(key)) {
+        return reject(batch);
+    }
+    const auto character_path = asset(key, CHARACTER_SUFFIX);
+    if (!detail::has_validated_character(files, batch, character_path)) {
+        const auto character = character_at(files, key, &batch);
+        if (!character) {
+            return reject(batch, *character.error());
+        }
     }
     const auto loader = detail::largest_loader(inventory);
     const auto allowed = issued(files, batch, loader);
@@ -447,12 +458,15 @@ StoreResult<ExploitHistory> PlayerFiles::load_history(CharacterKey key) const
 StoreStatus PlayerFiles::append(
     TransactionGuard& batch, CharacterKey key, const std::vector<ExploitEntry>& events)
 {
-    if (events.empty()) {
+    if (events.empty() || !valid(key)) {
         return reject(batch);
     }
-    const auto character = character_at(files, key, &batch);
-    if (!character) {
-        return reject(batch, *character.error());
+    const auto character_path = asset(key, CHARACTER_SUFFIX);
+    if (!detail::has_validated_character(files, batch, character_path)) {
+        const auto character = character_at(files, key, &batch);
+        if (!character) {
+            return reject(batch, *character.error());
+        }
     }
     const auto previous = load_history(key);
     if (!previous && *previous.error() != StoreError::NOT_FOUND) {

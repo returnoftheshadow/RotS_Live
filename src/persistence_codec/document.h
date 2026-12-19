@@ -3,28 +3,78 @@
 #include "rots/domain_ids/domain_ids.h"
 #include "rots/persistence_codec/player_codec.h"
 #include "rots/persistence_dto/player_reference.h"
+#include <algorithm>
+#include <array>
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
-#include <map>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <type_traits>
 #include <typeindex>
 #include <typeinfo>
+#include <utility>
 #include <variant>
 #include <vector>
 
 namespace rots::persistence_codec::detail {
+
+struct Value;
+struct FieldEntry;
+
+// Result of renaming an object member key in place.
+enum class RenameResult {
+    MISSING,
+    RENAMED,
+    COLLISION
+};
+
+// Compact flat map of object members keyed by std::string with zero tree-node allocations.
+// Entries stay in insertion order so parsing and schema writes never memmove Value objects.
+class FieldMap {
+public:
+    using value_type = FieldEntry;
+    using iterator = std::vector<FieldEntry>::iterator;
+    using const_iterator = std::vector<FieldEntry>::const_iterator;
+
+    [[nodiscard]] iterator begin() noexcept;
+    [[nodiscard]] iterator end() noexcept;
+    [[nodiscard]] const_iterator begin() const noexcept;
+    [[nodiscard]] const_iterator end() const noexcept;
+    [[nodiscard]] bool empty() const noexcept;
+    [[nodiscard]] std::size_t size() const noexcept;
+    void reserve(std::size_t count);
+
+    [[nodiscard]] iterator find(std::string_view key) noexcept;
+    [[nodiscard]] const_iterator find(std::string_view key) const noexcept;
+    [[nodiscard]] std::size_t count(std::string_view key) const noexcept;
+    // Precondition: key must already exist (verified via find() or count()).
+    [[nodiscard]] Value& at(std::string_view key);
+    [[nodiscard]] const Value& at(std::string_view key) const;
+
+    // Inserts key if absent (appends at end; zero memmoves).
+    std::pair<iterator, bool> try_emplace(std::string_view key);
+
+    // Appends an unvalidated entry during parsing; call check_unique() before lookup.
+    Value& push_unsorted(std::string&& key);
+
+    // Returns false if any two entries share the same key.
+    [[nodiscard]] bool check_unique() const;
+
+    // Renames old_key to new_key in place, preserving token offsets.
+    [[nodiscard]] RenameResult rename_key(std::string_view old_key, std::string_view new_key);
+
+private:
+    std::vector<FieldEntry> entries;
+};
 
 // One parsed or projected JSON value. It borrows from the source text or the projected record,
 // which must outlive it.
 struct Value {
     char kind = 0; // Opening delimiter, quote, b for boolean or n for integer.
     std::string text; // Decoded scalar.
-    std::map<std::string, Value, std::less<>> fields; // Object members, unique after unescaping.
+    FieldMap fields; // Object members, unique after unescaping, insertion-ordered (sorted on emit).
     std::vector<Value> elements; // Array entries in source order.
     std::string_view source_element; // This value's token in the input or the projected record.
     std::type_index element_type = typeid(void); // Scope token matches to the same record schema.
@@ -37,6 +87,163 @@ struct Value {
     std::size_t end = 0; // Offset just past the token.
 };
 
+// One member of a JSON object stored in a compact flat vector instead of a tree node.
+struct FieldEntry {
+    std::string first;
+    Value second;
+};
+
+inline FieldMap::iterator FieldMap::begin() noexcept
+{
+    return entries.begin();
+}
+
+inline FieldMap::iterator FieldMap::end() noexcept
+{
+    return entries.end();
+}
+
+inline FieldMap::const_iterator FieldMap::begin() const noexcept
+{
+    return entries.begin();
+}
+
+inline FieldMap::const_iterator FieldMap::end() const noexcept
+{
+    return entries.end();
+}
+
+inline bool FieldMap::empty() const noexcept
+{
+    return entries.empty();
+}
+
+inline std::size_t FieldMap::size() const noexcept
+{
+    return entries.size();
+}
+
+inline void FieldMap::reserve(std::size_t count)
+{
+    entries.reserve(count);
+}
+
+inline FieldMap::iterator FieldMap::find(std::string_view key) noexcept
+{
+    const std::size_t key_len = key.size();
+    const char* const key_data = key.data();
+    for (std::size_t i = 0, n = entries.size(); i < n; ++i) {
+        const auto& k = entries[i].first;
+        if (k.size() == key_len
+            && (key_len == 0
+                || std::char_traits<char>::compare(k.data(), key_data, key_len) == 0)) {
+            return entries.begin() + static_cast<std::ptrdiff_t>(i);
+        }
+    }
+    return entries.end();
+}
+
+inline FieldMap::const_iterator FieldMap::find(std::string_view key) const noexcept
+{
+    const std::size_t key_len = key.size();
+    const char* const key_data = key.data();
+    for (std::size_t i = 0, n = entries.size(); i < n; ++i) {
+        const auto& k = entries[i].first;
+        if (k.size() == key_len
+            && (key_len == 0
+                || std::char_traits<char>::compare(k.data(), key_data, key_len) == 0)) {
+            return entries.begin() + static_cast<std::ptrdiff_t>(i);
+        }
+    }
+    return entries.end();
+}
+
+inline std::size_t FieldMap::count(std::string_view key) const noexcept
+{
+    return find(key) != entries.end() ? 1u : 0u;
+}
+
+inline Value& FieldMap::at(std::string_view key)
+{
+    const auto found = find(key);
+    return found->second;
+}
+
+inline const Value& FieldMap::at(std::string_view key) const
+{
+    const auto found = find(key);
+    return found->second;
+}
+
+inline std::pair<FieldMap::iterator, bool> FieldMap::try_emplace(std::string_view key)
+{
+    const auto found = find(key);
+    if (found != entries.end()) {
+        return { found, false };
+    }
+    entries.emplace_back(FieldEntry { std::string(key), Value { } });
+    return { entries.end() - 1, true };
+}
+
+inline Value& FieldMap::push_unsorted(std::string&& key)
+{
+    entries.emplace_back(FieldEntry { std::move(key), Value { } });
+    return entries.back().second;
+}
+
+inline bool FieldMap::check_unique() const
+{
+    const std::size_t n = entries.size();
+    if (n <= 1) {
+        return true;
+    }
+    if (n <= 24) {
+        for (std::size_t i = 0; i < n; ++i) {
+            const auto& left = entries[i].first;
+            for (std::size_t j = i + 1; j < n; ++j) {
+                if (left == entries[j].first) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+    std::vector<std::string_view> keys;
+    keys.reserve(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        keys.push_back(entries[i].first);
+    }
+    std::sort(keys.begin(), keys.end());
+    for (std::size_t i = 1; i < n; ++i) {
+        if (keys[i - 1] == keys[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+inline RenameResult FieldMap::rename_key(std::string_view old_key, std::string_view new_key)
+{
+    const auto found = find(old_key);
+    if (found == entries.end()) {
+        return RenameResult::MISSING;
+    }
+    if (find(new_key) != entries.end()) {
+        return RenameResult::COLLISION;
+    }
+    found->first.assign(new_key);
+    return RenameResult::RENAMED;
+}
+
+// Writes the decimal text of value into out using std::to_chars (no heap allocation).
+template <class Integer>
+inline void assign_integer_text(std::string& out, Integer value)
+{
+    char buffer[32];
+    const auto result = std::to_chars(buffer, buffer + sizeof(buffer), value);
+    out.assign(buffer, static_cast<std::size_t>(result.ptr - buffer));
+}
+
 // Whether a wire field may be absent. An absent optional field keeps the record's value.
 enum class Presence {
     REQUIRED, // Absence fails the read.
@@ -48,6 +255,8 @@ enum class Presence {
 [[nodiscard]] bool parse_document(std::string_view source, Value& out_document);
 // True when value holds an integer above INT64_MAX that no typed field has read.
 [[nodiscard]] bool has_unclaimed_unsigned(const Value& value);
+// True when the nesting depth of every value below the root object in source is <= 48.
+[[nodiscard]] bool within_max_depth(std::string_view source) noexcept;
 // Returns value as compact JSON, ignoring any source token.
 [[nodiscard]] std::string render(const Value& value);
 // Returns source with only the differences between before and after applied. original is source
@@ -83,7 +292,7 @@ struct Fields {
         }
 
         if (writing) {
-            const auto created = node.fields.try_emplace(std::string(key)).first;
+            const auto created = node.fields.try_emplace(key).first;
             return visit(Fields { created->second, true });
         }
 
@@ -123,11 +332,7 @@ struct Fields {
             return true;
         }
 
-        node.text = "false";
-        if (in_out_value) {
-            node.text = "true";
-        }
-
+        node.text.assign(in_out_value ? "true" : "false");
         return true;
     }
 
@@ -140,7 +345,7 @@ struct Fields {
         }
 
         if (writing) {
-            node.text = std::to_string(in_out_value);
+            assign_integer_text(node.text, in_out_value);
             return true;
         }
 
@@ -237,6 +442,33 @@ struct Fields {
                 }
 
                 if (!visit(Fields { item, writing }, in_out_values[index])) {
+                    return false;
+                }
+            }
+
+            return true;
+        };
+        return member(key, elements, presence);
+    }
+
+    // Maps a fixed-size array of scalars without heap-allocating a temporary vector.
+    template <class Data, std::size_t Count>
+    [[nodiscard]] bool fixed_sequence(std::string_view key,
+        std::array<Data, Count>& in_out_values, Presence presence = Presence::REQUIRED) const
+    {
+        const auto elements = [&](Fields list) -> bool {
+            if (!list.shape('[')) {
+                return false;
+            }
+
+            if (writing) {
+                list.node.elements.resize(Count);
+            } else if (list.node.elements.size() != Count) {
+                return false;
+            }
+
+            for (std::size_t index = 0; index < Count; ++index) {
+                if (!Fields { list.node.elements[index], writing }.scalar(in_out_values[index])) {
                     return false;
                 }
             }

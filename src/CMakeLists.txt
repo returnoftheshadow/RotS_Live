@@ -326,6 +326,16 @@ rots_guard_binary(rotstool "harness|net|character_repository")
 rots_guard_allowlist(rotstool "${ROTSTOOL_ALLOWED_TARGETS}" "crypt")
 rots_make_manifest()
 
+add_executable(persistence_perf_benchmark EXCLUDE_FROM_ALL tests/persistence_perf_benchmark.cpp)
+target_link_libraries(persistence_perf_benchmark PRIVATE
+    rots_codegen
+    RotS::character_repository
+    RotS::storage_fs
+    RotS::persistence_codec
+)
+target_compile_options(persistence_perf_benchmark PRIVATE -g)
+rots_strict(persistence_perf_benchmark)
+
 set(ROTS_RUNTIME_DIRS
     "${ROTS_BIN_DIR}"
     "${ROTS_LOG_DIR}"

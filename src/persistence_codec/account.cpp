@@ -190,9 +190,10 @@ namespace {
 
         if (legacy) {
             // Keep the original token offsets while indexing this alias under its current name.
-            auto field = fields.node.fields.extract("player_path");
-            field.key() = "character_path";
-            fields.node.fields.insert(std::move(field));
+            if (fields.node.fields.rename_key("player_path", "character_path")
+                != RenameResult::RENAMED) {
+                return false;
+            }
         }
 
         const auto path = [&](std::string_view key, std::string& in_out_value,
@@ -280,12 +281,8 @@ bool colors(Fields fields, ColorSettings& in_out_settings, ColorOwner owner)
         if (!fields.writing) {
             // Index the legacy spelling under the active slot while retaining
             // the original token offsets for byte-preserving edits.
-            auto legacy = slots.node.fields.extract("reserved_15");
-            if (!legacy.empty()) {
-                legacy.key() = "mob";
-                if (!slots.node.fields.insert(std::move(legacy)).inserted) {
-                    return false;
-                }
+            if (slots.node.fields.rename_key("reserved_15", "mob") == RenameResult::COLLISION) {
+                return false;
             }
 
             for (const auto& item : slots.node.fields) {

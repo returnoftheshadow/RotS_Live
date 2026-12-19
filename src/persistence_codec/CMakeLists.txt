@@ -18,6 +18,7 @@ rots_leaf(persistence_codec
         kill_codec.cpp
         operational_json.cpp
         character.cpp
+        direct_json.cpp
         document.cpp
         identity.cpp
         legacy_binary.cpp

@@ -1,4 +1,6 @@
+#include "direct_json.h"
 #include "schema.h"
+#include <type_traits>
 #include <utility>
 
 namespace rots::persistence_codec {
@@ -17,6 +19,15 @@ namespace {
     template <class Record>
     [[nodiscard]] Result<Record> decode(std::string_view input)
     {
+        if constexpr (std::is_same_v<Record, persistence_dto::CharacterRecord>
+            || std::is_same_v<Record, persistence_dto::InventoryBundleRecord>) {
+            Record fast;
+            if (try_direct_decode(input, fast)) {
+                fast.source_json.assign(input);
+                return Result<Record>::success(std::move(fast));
+            }
+        }
+
         Value document;
         if (!parse_document(input, document)) {
             return Result<Record>::failure(CodecError::MALFORMED);
@@ -31,10 +42,32 @@ namespace {
         return Result<Record>::success(std::move(record));
     }
 
-    // Takes a copy because writing a schema normalizes the record.
     template <class Record>
-    [[nodiscard]] Result<std::string> encode(Record record)
+    [[nodiscard]] Result<std::string> encode(const Record& input_record)
     {
+        if constexpr (!std::is_same_v<Record, persistence_dto::AccountRecord>) {
+            std::string fast_out;
+            if (direct_encode(input_record, fast_out)) {
+                if (input_record.source_json.empty() || input_record.source_json == fast_out
+                    || same_canonical_with_int_edits(input_record.source_json, fast_out)) {
+                    return Result<std::string>::success(std::move(fast_out));
+                }
+
+                if constexpr (std::is_same_v<Record, persistence_dto::CharacterRecord>
+                    || std::is_same_v<Record, persistence_dto::InventoryBundleRecord>) {
+                    Record previous;
+                    std::string prev_canonical;
+                    if (try_direct_decode(input_record.source_json, previous)
+                        && direct_encode(previous, prev_canonical)
+                        && prev_canonical == input_record.source_json) {
+                        return Result<std::string>::success(std::move(fast_out));
+                    }
+                }
+            }
+        }
+
+        // Takes a copy because writing a schema normalizes the record.
+        Record record = input_record;
         Value after;
         if (!schema({ after, true }, record)) {
             return Result<std::string>::failure(CodecError::INVALID_RECORD);
@@ -56,13 +89,9 @@ namespace {
 
         auto output = edit(record.source_json, original, before, after);
         // A moved extension may exceed the depth limit at its new location.
-        // Revalidate the complete edited record before a store can publish it.
-        if (output && *output.value() != record.source_json) {
-            Value checked;
-            Record reloaded;
-            if (!parse_document(*output.value(), checked) || !read_schema(checked, reloaded)) {
-                return Result<std::string>::failure(CodecError::INVALID_RECORD);
-            }
+        if (output && *output.value() != record.source_json
+            && !within_max_depth(*output.value())) {
+            return Result<std::string>::failure(CodecError::INVALID_RECORD);
         }
 
         return output;

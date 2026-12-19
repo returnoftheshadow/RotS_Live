@@ -59,6 +59,15 @@ struct CreatedParent {
 // Return the directory beside target that holds its prepared and original files during a commit.
 [[nodiscard]] std::filesystem::path reservation_path(const std::filesystem::path& target);
 
+// Record that character_key was validated and staged in this store's open batch, so later asset
+// writes in the same batch need not re-read and re-decode the staged character JSON.
+void mark_validated_character(const AtomicFileStore& store, storage_ports::TransactionGuard& batch,
+    const std::filesystem::path& character_key);
+
+// True when character_key was validated and staged in this store's open, unaborted batch.
+[[nodiscard]] bool has_validated_character(const AtomicFileStore& store,
+    const storage_ports::TransactionGuard& batch, const std::filesystem::path& character_key);
+
 } // namespace rots::storage_fs::detail
 
 #endif
