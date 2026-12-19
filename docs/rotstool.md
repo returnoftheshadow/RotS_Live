@@ -262,3 +262,74 @@ into another result.
 A crash or interruption may leave no trustworthy exit or final report.
 Assume partial publication in that case. Quarantine the entire tree and
 follow the same recovery procedure. Never configure automatic retries.
+
+## Export an offline object catalogue
+
+Use `rotstool catalog objects` to render an HTML object catalogue from a
+read-only offline `lib` directory without starting the game server:
+
+```sh
+make configure
+cmake --build build --target rotstool
+bin/rotstool help catalog objects
+bin/rotstool catalog objects --lib /private/offline-lib \
+    --output /private/out/objects.html all
+bin/rotstool catalog objects --lib /private/offline-lib \
+    --output /private/out/weapons.html slash 2h
+```
+
+Accepted selector words match `obj2html`: `all`, top-level types (`light`,
+`scroll`, `wand`, `staff`, `weapon`, `fireweapon`, `missile`, `treasure`,
+`armor`, `potion`, `worn`, `other`, `trash`, `trap`, `container`, `note`,
+`drinkcon`, `key`, `food`, `money`, `pen`, `boat`, `fountain`, `shield`,
+`lever`, `keyring`), weapon kinds (`whip`, `flail`, `slash`, `pierce`, `crush`,
+`pound`, `smite`, `cleave`, `stab`), handedness (`1h`, `one-handed`, `2h`,
+`two-handed`), and armor wear slots (`head`, `neck`, `about`, `body`, `waist`,
+`arms`, `wrist`, `hands`, `finger`, `legs`, `feet`).
+
+**Treat exported HTML as untrusted data.** Object short descriptions are
+emitted as raw markup to match the in-game `obj2html` command. Do not publish
+the output directly on a web server or open it with scripting enabled.
+
+1. Pass absolute physical paths with no symlink components for both `--lib`
+   and `--output` (relative or symlink paths fail with exit `1`).
+2. The parent directory of `--output` must already exist, be private to the
+   operator (mode `0700` on POSIX), sit under trusted ancestor directories,
+   and sit outside `--lib`. (The CLI checks mode bits on the output parent
+   directly, not ownership or non-sticky permissions on higher ancestors. On
+   Windows it always refuses with `PRIVATE_DIRECTORY_REQUIRED` because portable
+   filesystem mode bits cannot establish ACL privacy.)
+3. The target filename must not already exist. The command stages the rendered
+   HTML inside a private `.rots-catalog-*` subdirectory next to `--output`,
+   verifies the closed file against the rendered bytes, and publishes with a
+   hard link (never overwriting an existing file or symlink).
+4. World loading and compilation use the null diagnostic logger, so error
+   output never echoes world text or source paths. Symlinks inside `--lib`
+   itself are followed when reading world files; supply a trusted offline copy.
+
+### Rehearse against the synthetic world
+
+```sh
+umask 077
+demo=$(mktemp -d /tmp/rots-catalog.XXXXXXXX) || exit 1
+mkdir -m 700 "$demo/lib" "$demo/out" || exit 1
+cp -R tests/fixtures/persistence/world "$demo/lib/world" || exit 1
+bin/rotstool catalog objects --lib "$demo/lib" \
+    --output "$demo/out/objects.html" all
+```
+
+Expect exit 0 and `tables=1 entries=1 problems=0 matches=0` on standard output.
+Re-running with the same `--output` path or with an invalid selector such as
+`bogus` refuses without overwriting the file:
+
+- `bogus` exits 2 with usage on standard error.
+- Re-running onto the occupied `$demo/out/objects.html` exits 1 with
+  `reason=OUTPUT_ALREADY_EXISTS` and leaves the original file untouched.
+
+### Exit codes and recovery
+
+| Exit | State | Operator action |
+| --- | --- | --- |
+| 0 | Published and verified (check stderr for cleanup warnings) | Review privately. If stderr reports `STAGING_CLEANUP_FAILED`, keep the verified output and remove the named `.rots-catalog-*` directory manually without retrying. |
+| 1 | Preflight, load, render, publish or verification failed | Inspect the fixed `stage`/`item`/`reason` fields on stderr. If `recovery=` names `output_changed_leave_for_manual_recovery` or a `.rots-catalog-*` directory, clean up manually before retrying with a fresh output path. |
+| 2 | Invalid command usage or selector | Check `bin/rotstool help catalog objects` and supply `--lib`, `--output` and `all` or valid keywords once each. |
