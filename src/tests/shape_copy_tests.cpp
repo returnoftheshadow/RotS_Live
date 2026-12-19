@@ -1630,4 +1630,77 @@ TEST(ShapeCopyLive, OnlyObjectsShowAVersion)
     answer(world.builder, "no");
 }
 
+/* A level 10 mob with hand-set stats, open in the editor. */
+char_data* open_hand_set_mob(Builder& builder, bool norecalc)
+{
+    save_mob(builder, 1350, "a cave troll");
+    builder.shape("mob 1350");
+    if (!builder.ch.temp)
+        return nullptr;
+    char_data* mob = SHAPE_PROTO(&builder.ch)->proto;
+    mob->player.level = 10;
+    mob->points.OB = 77;
+    mob->abilities.hit = 2000;
+    if (norecalc)
+        SET_BIT(mob->specials2.act, MOB_NORECALC);
+    else
+        REMOVE_BIT(mob->specials2.act, MOB_NORECALC);
+    builder.shape_output();
+    return mob;
+}
+
+/* NORECALC keeps hand-set stats: /recalculate says so and changes nothing until it is cleared. */
+TEST(ShapeMobRecalculate, NorecalcKeepsHandSetStats)
+{
+    CopyWorld world;
+    char_data* mob = open_hand_set_mob(world.builder, true);
+    ASSERT_NE(mob, nullptr);
+
+    const std::string refused = answer(world.builder, "recalculate");
+    EXPECT_TRUE(has(refused, "so its stats were not changed.")) << refused;
+    EXPECT_FALSE(has(refused, "to standard")) << refused;
+    expect_lines_fit(refused);
+    EXPECT_EQ(mob->points.OB, 77);
+    EXPECT_EQ(mob->abilities.hit, 2000);
+
+    answer(world.builder, "5");
+    answer(world.builder, "m19");
+    const std::string done = answer(world.builder, "recalculate");
+    EXPECT_TRUE(has(done, "to standard")) << done;
+    EXPECT_EQ(mob->points.OB, 40);
+    EXPECT_EQ(mob->abilities.hit, 150);
+    free_proto(&world.builder.ch);
+}
+
+TEST(ShapeMobRecalculate, ResetsAMobWithoutNorecalc)
+{
+    CopyWorld world;
+    char_data* mob = open_hand_set_mob(world.builder, false);
+    ASSERT_NE(mob, nullptr);
+    const std::string done = answer(world.builder, "recalc");
+    EXPECT_TRUE(has(done, "to standard")) << done;
+    EXPECT_EQ(mob->points.OB, 40);
+    free_proto(&world.builder.ch);
+}
+
+/* The last step of the guided sequence (/49) resets the stats before it asks; not with NORECALC. */
+TEST(ShapeMobRecalculate, TheGuidedSequenceKeepsThemToo)
+{
+    for (const bool norecalc : { true, false }) {
+        CopyWorld world;
+        char_data* mob = open_hand_set_mob(world.builder, norecalc);
+        ASSERT_NE(mob, nullptr);
+        /* Step 48 cannot be typed, only reached through /49. */
+        SHAPE_PROTO(&world.builder.ch)->editflag = 48;
+        SET_BIT(SHAPE_PROTO(&world.builder.ch)->flags, SHAPE_CHAIN);
+        const std::string asked = answer(world.builder, "");
+        EXPECT_EQ(has(asked, "its stats were kept. Edit them now?"), norecalc) << asked;
+        EXPECT_EQ(has(asked, "Stats were reset from level. Edit them now?"), !norecalc) << asked;
+        expect_lines_fit(asked);
+        EXPECT_EQ(mob->points.OB, norecalc ? 77 : 40);
+        answer(world.builder, "n");
+        free_proto(&world.builder.ch);
+    }
+}
+
 } // namespace

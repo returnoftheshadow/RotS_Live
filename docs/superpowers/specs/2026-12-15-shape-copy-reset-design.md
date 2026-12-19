@@ -146,7 +146,10 @@ if live has 1, the test port never needs more than 2, however many edits came be
 
 A skin's version is always its base's, so copy cannot bump it; when live has the skin at that same
 version, or the base has none, the prompt says to bump the base (`/22 b`) so live players' copies
-refresh. When live was not checked it says nothing more.
+refresh. Live's copies refresh only to a version they do not already hold. So when the base has none
+(0 or off) and one bump would land on the number they hold, the prompt says to bump it twice: "Live's
+copies of 1360 hold version 1, so 1350 needs version 2: bump it twice (/22 b, /22 b) so they
+refresh." When live was not checked it says nothing more.
 
 The editor never lowers the number (only bump or off, no typed numbers); copy and reset keep that.
 
