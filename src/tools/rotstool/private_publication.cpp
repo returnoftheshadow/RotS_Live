@@ -60,10 +60,21 @@ bool is_not_found(fs::file_status status, std::error_code error) noexcept {
            (!error && status.type() == fs::file_type::not_found);
 }
 
-// Normalizes relative "." segments and checks every prefix from root down to path without
-// following symbolic links.
-bool check_path_no_symlinks(const fs::path &absolute_path, const PublicationOps &ops,
-                            fs::file_status &out_leaf_status, PublicationError &out_error) {
+// Rejects any raw ".." traversal segment before canonicalizing ancestors.
+bool has_parent_traversal(const fs::path &path) {
+    for (const fs::path &component : path) {
+        if (component == "..") {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Checks every prefix from root down to path for directory type and safe permissions.
+// When reject_symlinks is true, symbolic links are rejected at every component (including leaf).
+bool check_path_components(const fs::path &absolute_path, const PublicationOps &ops,
+                           bool reject_symlinks, fs::file_status &out_leaf_status,
+                           PublicationError &out_error) {
     fs::path prefix;
     bool first = true;
     for (const fs::path &component : absolute_path) {
@@ -92,7 +103,7 @@ bool check_path_no_symlinks(const fs::path &absolute_path, const PublicationOps 
             out_error = {"boundary", "Directory does not exist.", {}};
             return false;
         }
-        if (status.type() == fs::file_type::symlink) {
+        if (reject_symlinks && status.type() == fs::file_type::symlink) {
             out_error = {"boundary", "Symbolic links are not permitted in publication paths.", {}};
             return false;
         }
@@ -298,16 +309,37 @@ validate_directory_boundary(const fs::path &boundary_dir, const PublicationOps &
         return Result::failure(
             {"boundary", describe_error("Could not resolve directory path.", error), error});
     }
+    // Reject ".." on raw absolute path before canonicalizing so "symlink/.." is always refused.
+    if (has_parent_traversal(absolute)) {
+        return Result::failure({"boundary", "Path traversal segment '..' is not allowed.", {}});
+    }
+    fs::path trimmed = absolute.lexically_normal();
+    // lexically_normal() may leave a trailing separator when the input ends in '/'.
+    if (!trimmed.has_filename() && trimmed != trimmed.root_path()) {
+        trimmed = trimmed.parent_path();
+    }
+
+    // Canonicalize ancestors above the boundary so symlinked system prefixes (e.g., macOS /tmp)
+    // succeed, while still rejecting symlinks at the boundary directory itself and below.
+    fs::path clean_path = trimmed;
+    if (trimmed != trimmed.root_path()) {
+        const fs::path parent_dir = trimmed.parent_path();
+        const fs::path leaf = trimmed.filename();
+        if (!parent_dir.empty()) {
+            const fs::path canonical_parent = fs::weakly_canonical(parent_dir, error);
+            if (error) {
+                return Result::failure(
+                    {"boundary", describe_error("Could not resolve parent directory path.", error),
+                     error});
+            }
+            clean_path = canonical_parent / leaf;
+        }
+    }
+
     fs::file_status leaf_status;
     PublicationError traversal_error;
-    // Check raw absolute path before lexically_normal() so ".." and "symlink/.." are rejected.
-    if (!check_path_no_symlinks(absolute, ops, leaf_status, traversal_error)) {
+    if (!check_path_components(clean_path, ops, true, leaf_status, traversal_error)) {
         return Result::failure(std::move(traversal_error));
-    }
-    fs::path clean_path = absolute.lexically_normal();
-    // lexically_normal() may leave a trailing separator when the input ends in '/'.
-    if (!clean_path.has_filename() && clean_path != clean_path.root_path()) {
-        clean_path = clean_path.parent_path();
     }
 
     const fs::perms mode = leaf_status.permissions();

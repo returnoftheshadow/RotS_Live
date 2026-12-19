@@ -26,6 +26,7 @@ namespace {
 namespace fs = std::filesystem;
 using namespace rotstool::publication;
 namespace dto = rots::persistence_dto;
+namespace codec = rots::persistence_codec;
 namespace domain = rots::account_domain;
 
 constexpr std::int64_t TEST_NOW = 1700000000;
@@ -291,8 +292,16 @@ TEST(PrivatePublicationTests, ValidateBoundaryRejectsSymlinksAndUnsafePermission
     fs::create_directory_symlink(real_dir, link_dir, error);
     ASSERT_FALSE(error) << error.message();
 
+    // Boundary symlink itself is rejected; symlinked ancestor above boundary resolves canonically.
     EXPECT_FALSE(validate_directory_boundary(link_dir, PublicationOps::system(), false));
-    EXPECT_FALSE(validate_directory_boundary(link_dir / "sub", PublicationOps::system(), false));
+    const auto via_ancestor_link =
+        validate_directory_boundary(link_dir / "sub", PublicationOps::system(), false);
+    ASSERT_TRUE(via_ancestor_link) << via_ancestor_link.error()->reason;
+    const fs::path expected_canonical = fs::weakly_canonical(sub_dir, error);
+    ASSERT_FALSE(error) << error.message();
+    EXPECT_EQ(*via_ancestor_link.value(), expected_canonical);
+    // Traversal through symlink/.. is still rejected.
+    EXPECT_FALSE(validate_directory_boundary(link_dir / "..", PublicationOps::system(), false));
 
     FaultingOps world_writable;
     world_writable.on_symlink_status = [&](const fs::path &p, std::error_code &ec) {
@@ -958,4 +967,79 @@ TEST(FixtureStorageOfflineTests, RejectsSymlinkDotDotAndMatchesLegacyBucketRules
     EXPECT_NE(a1.password_hash, a2.password_hash);
     EXPECT_EQ(a1.password_hash.rfind("$6$", 0), 0u);
     EXPECT_EQ(a2.password_hash.rfind("$6$", 0), 0u);
+}
+
+TEST(FixtureStorageOfflineTests, ScansLegacyFlatAccountByEmailAndIgnoresWrongCharacterPath) {
+    TempDirGuard root("fixture-f8-legacy-flat");
+    std::error_code error;
+    const fs::path flat_dir = root.path() / "accounts" / "K-O";
+    const fs::path email_dir = root.path() / "accounts" / "A-E" / "bob@x.org";
+    ASSERT_TRUE(fs::create_directories(flat_dir, error)) << error.message();
+    ASSERT_TRUE(fs::create_directories(email_dir, error)) << error.message();
+
+    // Legacy flat record lives in K-O/oldname.json while normalized_email is bob@x.org (bucket
+    // A-E). character_links points at a wrong file name that the server ignores.
+    dto::AccountRecord existing;
+    existing.schema_version = 1;
+    existing.account_name = "oldname";
+    existing.normalized_email = "bob@x.org";
+    existing.password_hash = TEST_HASH;
+    existing.password_salt = TEST_SALT;
+    existing.characters.push_back("Aragorn");
+    existing.character_links.push_back(
+        {"Aragorn", "wrong_name.character.json", "aragorn.objects.json", "aragorn.exploits.json"});
+    const auto encoded_acct = codec::encode_account(existing);
+    ASSERT_TRUE(encoded_acct);
+    write_text(flat_dir / "oldname.json", *encoded_acct.value());
+
+    dto::CharacterRecord aragorn = make_sample_record("Aragorn", 15);
+    aragorn.persistent_id = rots::domain_ids::PersistentId{9000050u};
+    const auto encoded_char = codec::encode_character(aragorn);
+    ASSERT_TRUE(encoded_char);
+    write_text(email_dir / "aragorn.character.json", *encoded_char.value());
+
+    // Publishing an unrelated account succeeds and tracks Aragorn's idnum (next ID is 9000051).
+    FakePasswordHasher hasher;
+    FixtureStorageOptions options;
+    options.hasher = &hasher;
+    const auto published =
+        publish_fixture_account(make_sample_input("new@x.org"), root.path(), TEST_NOW, options);
+    ASSERT_TRUE(published) << published.error()->stage << ": " << published.error()->reason;
+    ASSERT_EQ(published.value()->characters.size(), 2u);
+    EXPECT_EQ(published.value()->characters[0].idnum, 9000051);
+
+    // Publishing a character colliding with Aragorn is refused.
+    FixtureAccountInput dup_char;
+    dup_char.email = "dup@x.org";
+    dup_char.password = TEST_PASSWORD;
+    dup_char.characters.push_back({make_sample_record("aragorn", 5), {}});
+    const auto refused = publish_fixture_account(dup_char, root.path(), TEST_NOW, options);
+    ASSERT_FALSE(refused);
+    EXPECT_EQ(refused.error()->stage, "inventory");
+    EXPECT_EQ(refused.error()->reason, "Character name is already in the lib.");
+}
+
+TEST(FixtureStorageOfflineTests, SkipsEmptyEmailDirectoryMissingAccountJson) {
+    TempDirGuard root("fixture-f8-empty-email-dir");
+    std::error_code error;
+    const fs::path empty_dir = root.path() / "accounts" / "P-T" / "probe@example.com";
+    ASSERT_TRUE(fs::create_directories(empty_dir, error)) << error.message();
+
+    FakePasswordHasher hasher;
+    FixtureStorageOptions options;
+    options.hasher = &hasher;
+    const auto published = publish_fixture_account(make_sample_input("other@example.com"),
+                                                   root.path(), TEST_NOW, options);
+    ASSERT_TRUE(published) << published.error()->stage << ": " << published.error()->reason;
+    ASSERT_EQ(published.value()->characters.size(), 2u);
+
+    // A symlinked account.json inside an email directory must still fail closed.
+    const fs::path target_file = root.path() / "outside.json";
+    write_text(target_file, "{}");
+    fs::create_symlink(target_file, empty_dir / "account.json", error);
+    ASSERT_FALSE(error) << error.message();
+    const auto symlink_failed = publish_fixture_account(make_sample_input("third@example.com"),
+                                                        root.path(), TEST_NOW, options);
+    ASSERT_FALSE(symlink_failed);
+    EXPECT_EQ(symlink_failed.error()->stage, "inventory");
 }
