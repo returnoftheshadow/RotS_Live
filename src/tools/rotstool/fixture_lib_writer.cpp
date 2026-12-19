@@ -247,8 +247,10 @@ FixtureFailure inventory_failure(std::string item, std::string reason) {
 }
 
 // Reads and decodes one account record and every character file it lists.
+// Always resolves characters at <accounts_dir>/<bucket(email)>/<email>/<lower_name>.character.json,
+// matching the server's account_record_directory / resolved_character_path rules.
 // Optionally populates out_legacy_detail for the temporary 5-arg bridge.
-bool scan_one_account_record(const fs::path &record_path, const fs::path &account_dir,
+bool scan_one_account_record(const fs::path &record_path, const fs::path &accounts_dir,
                              const PublicationOps &ops, std::size_t account_ordinal,
                              FixtureLibInventory &in_out_inventory, FixtureFailure &out_failure,
                              std::string *out_legacy_detail) {
@@ -289,24 +291,25 @@ bool scan_one_account_record(const fs::path &record_path, const fs::path &accoun
 
     const dto::AccountRecord &account = *decoded_account.value();
     in_out_inventory.account_names_lower.insert(domain::normalize_identity(account.account_name));
-    if (!account.normalized_email.empty()) {
-        in_out_inventory.emails_lower.insert(domain::normalize_identity(account.normalized_email));
+    const std::string email = domain::normalize_identity(account.normalized_email);
+    if (email.empty() || !is_safe_single_name(email)) {
+        out_failure = inventory_failure("account #" + std::to_string(account_ordinal),
+                                        "An account record has an invalid email.");
+        if (out_legacy_detail != nullptr) {
+            *out_legacy_detail =
+                "The account record '" + record_path.string() + "' cannot be read: invalid email.";
+        }
+        return false;
     }
+    in_out_inventory.emails_lower.insert(email);
+    const fs::path resolved_account_dir = accounts_dir / bucket_for_name(email) / email;
 
     for (std::size_t char_index = 0; char_index < account.characters.size(); ++char_index) {
         const std::string &raw_name = account.characters[char_index];
         const std::string lower_name = domain::normalize_identity(raw_name);
         in_out_inventory.character_names_lower.insert(lower_name);
 
-        std::string character_file_name = lower_name + ".character.json";
-        for (const dto::AccountRecord::Link &link : account.character_links) {
-            if (domain::normalize_identity(link.character_name) == lower_name &&
-                !link.character_path.empty()) {
-                character_file_name = link.character_path;
-                break;
-            }
-        }
-
+        const std::string character_file_name = lower_name + ".character.json";
         if (!is_safe_single_name(character_file_name)) {
             out_failure = inventory_failure("account #" + std::to_string(account_ordinal) +
                                                 " character #" + std::to_string(char_index + 1),
@@ -319,7 +322,7 @@ bool scan_one_account_record(const fs::path &record_path, const fs::path &accoun
             return false;
         }
 
-        const fs::path char_path = account_dir / character_file_name;
+        const fs::path char_path = resolved_account_dir / character_file_name;
         std::string char_bytes;
         if (!ops.read_regular_file(char_path, char_bytes, error)) {
             out_failure = inventory_failure("account #" + std::to_string(account_ordinal) +
@@ -457,18 +460,33 @@ bool scan_account_records(const fs::path &root, const PublicationOps &ops,
             }
 
             if (status.type() == fs::file_type::directory) {
-                ++account_ordinal;
                 const fs::path record_path = entry.path() / "account.json";
-                if (!scan_one_account_record(record_path, entry.path(), ops, account_ordinal,
+                const fs::file_status record_status = ops.symlink_status(record_path, error);
+                if (error == std::errc::no_such_file_or_directory ||
+                    (!error && record_status.type() == fs::file_type::not_found)) {
+                    // Match server classify_bucket_entry: skip email directories lacking
+                    // account.json.
+                    continue;
+                }
+                ++account_ordinal;
+                if (error) {
+                    out_failure = inventory_failure("account #" + std::to_string(account_ordinal),
+                                                    "An account record could not be read safely.");
+                    if (out_legacy_detail != nullptr) {
+                        *out_legacy_detail = "The account record '" + record_path.string() +
+                                             "' cannot be read: " + error.message();
+                    }
+                    return false;
+                }
+                if (!scan_one_account_record(record_path, accounts_dir, ops, account_ordinal,
                                              in_out_inventory, out_failure, out_legacy_detail)) {
                     return false;
                 }
             } else if (status.type() == fs::file_type::regular &&
                        is_legacy_flat_account_file(leaf)) {
                 ++account_ordinal;
-                if (!scan_one_account_record(entry.path(), bucket_entry.path(), ops,
-                                             account_ordinal, in_out_inventory, out_failure,
-                                             out_legacy_detail)) {
+                if (!scan_one_account_record(entry.path(), accounts_dir, ops, account_ordinal,
+                                             in_out_inventory, out_failure, out_legacy_detail)) {
                     return false;
                 }
             }
