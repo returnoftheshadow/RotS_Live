@@ -1067,7 +1067,7 @@ TEST_F(ObjectSkinsCatalog, ListsOutOfRangeAffectInProblemTableWithoutAborting)
     m_proto[0].affected[0].modifier = 5;
     EXPECT_EQ(run_catalog("weapon"),
         "Found 1 matching types and subtypes.\r\n"
-        "There is 1 problem object. See the Problem Objects table.\r\n"
+        "1 problem object listed at the end.\r\n"
         "Total output: 0 tables and 0 entries.\r\n");
     const std::string page = read_page();
     EXPECT_NE(page.find("Problem Objects"), std::string::npos);
