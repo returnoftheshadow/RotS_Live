@@ -2,16 +2,18 @@
 
 #include "account_management.h"
 #include "profession_points.h"
+#include "rotstool_fixture_files.h"
 #include "spells.h"
 #include "structs.h"
+#include "temporary_working_directory.h"
 #include "test_random_utils.h"
 
 #include <gtest/gtest.h>
 
 #include <filesystem>
 #include <fstream>
-#include <iterator>
-#include <map>
+#include <limits>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -33,39 +35,41 @@ constexpr long fixture_now = 1700000000;
 // The room every test character loads into.
 constexpr int fixture_load_room = 1101;
 
-// Returns the contents of the file at path, or a marker when it cannot be opened.
-std::string contents_of(const std::filesystem::path& path)
-{
-    std::ifstream file(path, std::ios::binary);
-    if (!file) {
-        return "(unreadable)";
-    }
-    return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+// The fixture command writes a crash save with zero rent, no items and 22 unread boards.
+constexpr std::string_view EMPTY_INVENTORY = R"({
+  "version": 2,
+  "rent": {
+    "time": 0,
+    "rentcode": 1,
+    "net_cost_per_hour": 0,
+    "gold": 0,
+    "nitems": 0,
+    "spare0": 0,
+    "spare1": 0,
+    "spare2": 0,
+    "spare3": 0,
+    "spare4": 0,
+    "spare5": 0,
+    "spare6": 0,
+    "spare7": 0
+  },
+  "objects": [
+  ],
+  "board_points": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+  "aliases": [
+  ],
+  "followers": [
+  ]
 }
+)";
 
-// Returns every path under root, relative to it, mapped to the file's contents ("(directory)" for
-// a directory), or the error text as the only entry when the directory cannot be listed.
-std::map<std::string, std::string> files_under(const std::filesystem::path& root)
-{
-    std::map<std::string, std::string> contents_by_path;
-    std::error_code error;
-    std::filesystem::recursive_directory_iterator entry(root, error);
-    const std::filesystem::recursive_directory_iterator end;
-    while (!error && entry != end) {
-        std::string relative_path = entry->path().lexically_relative(root).generic_string();
-        std::error_code type_error;
-        std::string contents = "(directory)";
-        if (!entry->is_directory(type_error)) {
-            contents = contents_of(entry->path());
-        }
-        contents_by_path.emplace(std::move(relative_path), std::move(contents));
-        entry.increment(error);
-    }
-    if (error) {
-        contents_by_path.emplace("(listing failed)", error.message());
-    }
-    return contents_by_path;
+// The fixture starts without a birth exploit, even when it levelled up.
+constexpr std::string_view EMPTY_HISTORY = R"({
+  "version": 1,
+  "records": [
+  ]
 }
+)";
 
 // Returns the names of the entries directly inside directory.
 std::set<std::string> entry_names_in(const std::filesystem::path& directory)
@@ -122,32 +126,30 @@ class RotstoolFixtureLibWriter : public testing::Test {
 protected:
     void SetUp() override
     {
+        ASSERT_FALSE(HasFailure()) << "Temporary caller directory unavailable";
         // Values another test queued for the wrapped number() would otherwise be used here.
         clear_test_random_values();
 
         std::error_code error;
         saved_working_directory = std::filesystem::current_path(error);
         ASSERT_FALSE(error) << error.message();
+        std::filesystem::permissions(".", std::filesystem::perms::owner_all, error);
+        ASSERT_FALSE(error) << error.message();
 
-        const std::filesystem::path temporary_root = std::filesystem::temp_directory_path(error);
-        ASSERT_FALSE(error) << error.message();
-        lib = temporary_root
-            / ("rotstool-lib-writer-" + std::string(testing::UnitTest::GetInstance()->current_test_info()->name()));
-        std::filesystem::remove_all(lib, error);
-        std::filesystem::create_directories(lib, error);
-        ASSERT_FALSE(error) << error.message();
+        // Keep the requested root distinct from the game's default relative "lib" directory.
+        lib = saved_working_directory / "fixture-root";
+        ASSERT_TRUE(std::filesystem::create_directory(lib, error)) << error.message();
     }
 
     void TearDown() override
     {
-        std::error_code error;
         if (!saved_working_directory.empty()) {
-            std::filesystem::current_path(saved_working_directory, error);
-            if (error) {
-                ADD_FAILURE() << "Could not restore the working directory: " << error.message();
-            }
+            std::error_code error;
+            const auto after = std::filesystem::current_path(error);
+            ASSERT_FALSE(error) << error.message();
+            EXPECT_EQ(after, saved_working_directory);
+            EXPECT_EQ(entry_names_in(saved_working_directory), std::set<std::string> { "fixture-root" });
         }
-        std::filesystem::remove_all(lib, error);
     }
 
     // Returns the directory the account for email has in the test lib.
@@ -167,7 +169,22 @@ protected:
         ASSERT_TRUE(entry.good()) << entry_name;
     }
 
-    // The working directory before the test, restored after it.
+    // Start with a stale result so a refusal must also clear the caller's previous success.
+    void expect_unchanged_after_refusal(const FixtureSpec& spec, std::string_view reason) const
+    {
+        const auto before = rots_tests::files_under(lib);
+        std::vector<WrittenFixtureCharacter> written(1);
+        std::string error_message;
+        EXPECT_FALSE(write_fixtures_to_lib(spec, lib, fixture_now, written, error_message));
+        EXPECT_NE(error_message.find(reason), std::string::npos) << error_message;
+        EXPECT_TRUE(written.empty());
+        const auto after = rots_tests::files_under(lib);
+        EXPECT_EQ(rots_tests::changed_paths(before, after), std::set<std::string> { }) << "The refused fixture changed the lib";
+    }
+
+    // Owns the isolated caller directory, restoring the original before removing the tree.
+    rots_tests::TemporaryWorkingDirectory caller_directory;
+    // The caller directory the writer must return to on every path.
     std::filesystem::path saved_working_directory;
     // The temporary lib the test writes into.
     std::filesystem::path lib;
@@ -183,18 +200,30 @@ TEST_F(RotstoolFixtureLibWriter, WritesAVerifiedAccountAndThreeFilesPerCharacter
     ASSERT_TRUE(write_fixtures_to_lib(spec, lib, fixture_now, written, error_message)) << error_message;
 
     const std::filesystem::path account_path = account_directory("U-Z", writer_email);
-    EXPECT_TRUE(path_exists(account_path / "account.json"));
-    for (const char* file_stem : { "testmage", "testwarrior" }) {
-        const std::string stem(file_stem);
-        EXPECT_TRUE(path_exists(account_path / (stem + ".character.json"))) << stem;
-        EXPECT_TRUE(path_exists(account_path / (stem + ".objects.json"))) << stem;
-        EXPECT_TRUE(path_exists(account_path / (stem + ".exploits.json"))) << stem;
+    EXPECT_EQ(entry_names_in(lib), std::set<std::string> { "accounts" });
+    EXPECT_EQ(entry_names_in(lib / "accounts"), std::set<std::string> { "U-Z" });
+    EXPECT_EQ(entry_names_in(account_path.parent_path()), std::set<std::string> { writer_email });
+    const std::set<std::string> expected_files { "account.json", "testmage.character.json",
+        "testmage.objects.json", "testmage.exploits.json", "testwarrior.character.json",
+        "testwarrior.objects.json", "testwarrior.exploits.json" };
+    EXPECT_EQ(entry_names_in(account_path), expected_files);
+    for (const std::string stem : { "testmage", "testwarrior" }) {
+        EXPECT_EQ(rots_tests::contents_of(account_path / (stem + ".objects.json")), EMPTY_INVENTORY) << stem;
+        EXPECT_EQ(rots_tests::contents_of(account_path / (stem + ".exploits.json")), EMPTY_HISTORY) << stem;
     }
 
     account::AccountData account;
     std::string read_error;
     ASSERT_TRUE(account::read_account_file_by_email(lib.string(), writer_email, &account, &read_error)) << read_error;
     EXPECT_TRUE(account.email_verified);
+    EXPECT_EQ(account.created_at, fixture_now);
+    EXPECT_EQ(account.updated_at, fixture_now);
+    EXPECT_EQ(account.email_verified_at, fixture_now);
+    EXPECT_EQ(account.email_verified_by, "rotstool");
+    EXPECT_TRUE(account::verify_password(spec.password, account.password_hash));
+    EXPECT_FALSE(account::verify_password("Wrong1pass", account.password_hash));
+    const auto account_text = rots_tests::contents_of(account_path / "account.json");
+    EXPECT_EQ(account_text.find(spec.password), std::string::npos);
     EXPECT_TRUE(account::account_has_character(account, "testmage"));
     EXPECT_TRUE(account::account_has_character(account, "testwarrior"));
 
@@ -203,11 +232,15 @@ TEST_F(RotstoolFixtureLibWriter, WritesAVerifiedAccountAndThreeFilesPerCharacter
         &read_error))
         << read_error;
     EXPECT_EQ(stored_mage.level, 10);
+    EXPECT_EQ(stored_mage.last_logon, fixture_now);
+    EXPECT_EQ(stored_mage.specials2.load_room, fixture_load_room);
     char_file_u stored_warrior {};
     ASSERT_TRUE(account::read_account_character_file(lib.string(), account.account_name, "testwarrior",
         &stored_warrior, &read_error))
         << read_error;
     EXPECT_EQ(stored_warrior.level, 12);
+    EXPECT_EQ(stored_warrior.last_logon, fixture_now);
+    EXPECT_EQ(stored_warrior.specials2.load_room, fixture_load_room);
 
     ASSERT_EQ(written.size(), 2u);
     EXPECT_EQ(written[0].name, "Testmage");
@@ -248,20 +281,21 @@ TEST_F(RotstoolFixtureLibWriter, RefusesANameAlreadyInTheLibRegardlessOfCase)
     ASSERT_TRUE(write_fixtures_to_lib(make_spec(writer_email, { make_character("Testmage", 5) }), lib, fixture_now,
         written, error_message))
         << error_message;
-    const std::map<std::string, std::string> files_before = files_under(lib);
+    const auto files_before = rots_tests::files_under(lib);
 
     EXPECT_FALSE(write_fixtures_to_lib(make_spec(second_email, { make_character("testmage", 5) }), lib, fixture_now,
         written, error_message));
     EXPECT_NE(error_message.find("testmage is already in the lib"), std::string::npos) << error_message;
     EXPECT_TRUE(written.empty());
     EXPECT_FALSE(path_exists(account_directory("P-T", second_email)));
-    EXPECT_EQ(files_under(lib), files_before);
+    const auto files_after = rots_tests::files_under(lib);
+    EXPECT_EQ(rots_tests::changed_paths(files_before, files_after), std::set<std::string> { }) << "A refused fixture changed the account tree";
 }
 
 TEST_F(RotstoolFixtureLibWriter, RefusesANameUsedByALegacyPlayerFile)
 {
     add_legacy_player_entry("P-T", "testlegacy.10.1.9000050.1700000000.0");
-    const std::map<std::string, std::string> files_before = files_under(lib);
+    const auto files_before = rots_tests::files_under(lib);
 
     std::vector<WrittenFixtureCharacter> written;
     std::string error_message;
@@ -269,7 +303,8 @@ TEST_F(RotstoolFixtureLibWriter, RefusesANameUsedByALegacyPlayerFile)
         fixture_now, written, error_message));
     EXPECT_NE(error_message.find("Testlegacy is already in the lib"), std::string::npos) << error_message;
     EXPECT_FALSE(path_exists(account_directory("U-Z", writer_email)));
-    EXPECT_EQ(files_under(lib), files_before);
+    const auto files_after = rots_tests::files_under(lib);
+    EXPECT_EQ(rots_tests::changed_paths(files_before, files_after), std::set<std::string> { }) << "A refused fixture changed the account tree";
 
     ASSERT_TRUE(write_fixtures_to_lib(make_spec(writer_email, { make_character("Testnewer", 5) }), lib, fixture_now,
         written, error_message))
@@ -282,7 +317,7 @@ TEST_F(RotstoolFixtureLibWriter, RefusesANameBootIndexesFromABareLegacyEntry)
 {
     // Boot indexes every legacy entry by the text before its first '.', whatever follows.
     add_legacy_player_entry("P-T", "testbare");
-    const std::map<std::string, std::string> files_before = files_under(lib);
+    const auto files_before = rots_tests::files_under(lib);
 
     std::vector<WrittenFixtureCharacter> written;
     std::string error_message;
@@ -290,14 +325,88 @@ TEST_F(RotstoolFixtureLibWriter, RefusesANameBootIndexesFromABareLegacyEntry)
         written, error_message));
     EXPECT_NE(error_message.find("Testbare is already in the lib"), std::string::npos) << error_message;
     EXPECT_TRUE(written.empty());
-    EXPECT_EQ(files_under(lib), files_before);
+    const auto files_after = rots_tests::files_under(lib);
+    EXPECT_EQ(rots_tests::changed_paths(files_before, files_after), std::set<std::string> { }) << "A refused fixture changed the account tree";
+}
+
+TEST(RotstoolFixtureFiles, ReportsOnlyChangedPathsAndNeverStoredValues)
+{
+    const rots_tests::FixtureFiles before {
+        { "old", "deleted data" }, { "account/file", "old secret" }, { "same", "unchanged" },
+        { "directory", std::nullopt }
+    };
+    const rots_tests::FixtureFiles after {
+        { "new", "added data" }, { "account/file", "new secret" }, { "same", "unchanged" },
+        { "directory", "" }
+    };
+    EXPECT_EQ(rots_tests::changed_paths(before, after),
+        (std::set<std::string> { "account/file", "directory", "new", "old" }));
+}
+
+TEST_F(RotstoolFixtureLibWriter, ReservesArchivedNamesAndUsesTheHighestRealIdForTheRosterInSpecOrder)
+{
+    const auto existing = make_spec(writer_email, { make_character("Existing", 5) });
+    std::vector<WrittenFixtureCharacter> written;
+    std::string error_message;
+    ASSERT_TRUE(write_fixtures_to_lib(existing, lib, fixture_now, written, error_message)) << error_message;
+
+    // These entries look newer than the archive but are ignored when allocating ids.
+    add_legacy_player_entry("A-E", ".hidden.10.1.9100000.1700000000.0");
+    add_legacy_player_entry("A-E", "CVSbackup.10.1.9200000.1700000000.0");
+    add_legacy_player_entry("A-E", "extra.10.1.9300000.1700000000.0.bak");
+    add_legacy_player_entry("A-E", "broken.10.1.9400000x.1700000000.0");
+    add_legacy_player_entry("ZZZ", "archived.10.1.9000042.1700000000.0");
+    ASSERT_FALSE(HasFatalFailure());
+    const auto collision = make_spec(second_email, { make_character("Archived", 5) });
+    expect_unchanged_after_refusal(collision, "A character named Archived is already in the lib.");
+
+    const auto next = make_spec(second_email, { make_character("Zenith", 5), make_character("Aster", 8) });
+    ASSERT_TRUE(write_fixtures_to_lib(next, lib, fixture_now, written, error_message)) << error_message;
+    ASSERT_EQ(written.size(), 2u);
+    EXPECT_EQ(written[0].name, "Zenith");
+    EXPECT_EQ(written[0].idnum, 9000043);
+    EXPECT_EQ(written[1].name, "Aster");
+    EXPECT_EQ(written[1].idnum, 9000044);
+    account::AccountData roster;
+    const auto root = lib.string();
+    ASSERT_TRUE(account::read_account_file_by_email(root, second_email, &roster, &error_message)) << error_message;
+    const std::vector<std::string> expected_names { "zenith", "aster" };
+    EXPECT_EQ(roster.characters, expected_names);
+}
+
+TEST_F(RotstoolFixtureLibWriter, ReservesTheFinalIdButRefusesARosterThatWouldExceedIt)
+{
+    add_legacy_player_entry("P-T", "testhigh.10.1.2147483645.1700000000.0");
+    ASSERT_FALSE(HasFatalFailure());
+    const auto first = make_spec(writer_email, { make_character("High", 5) });
+    std::vector<WrittenFixtureCharacter> written;
+    std::string error_message;
+    ASSERT_TRUE(write_fixtures_to_lib(first, lib, fixture_now, written, error_message)) << error_message;
+    ASSERT_EQ(written.size(), 1u);
+    constexpr int MAX_ID = std::numeric_limits<int>::max();
+    EXPECT_EQ(written.front().idnum, MAX_ID - 1);
+
+    const auto too_many = make_spec(second_email, { make_character("Final", 5), make_character("Extra", 5) });
+    expect_unchanged_after_refusal(too_many, "highest idnum, 2147483646, leaves no room for the spec's characters (2)");
+
+    // After a successful write the legacy loop increments a long even for the last character.
+    // Where that would overflow, prove allocation succeeded by reaching the later account check.
+    if constexpr (std::numeric_limits<long>::max() > MAX_ID) {
+        const auto last = make_spec(second_email, { make_character("Final", 5) });
+        ASSERT_TRUE(write_fixtures_to_lib(last, lib, fixture_now, written, error_message)) << error_message;
+        ASSERT_EQ(written.size(), 1u);
+        EXPECT_EQ(written.front().idnum, MAX_ID);
+    } else {
+        const auto occupied = make_spec(writer_email, { make_character("Final", 5) });
+        expect_unchanged_after_refusal(occupied, "already exists");
+    }
 }
 
 TEST_F(RotstoolFixtureLibWriter, RefusesIdnumsPastTheLargestBootCanHold)
 {
     // The first character would take the largest int; the second would pass it.
     add_legacy_player_entry("P-T", "testhigh.10.1.2147483646.1700000000.0");
-    const std::map<std::string, std::string> files_before = files_under(lib);
+    const auto files_before = rots_tests::files_under(lib);
 
     std::vector<WrittenFixtureCharacter> written;
     std::string error_message;
@@ -307,13 +416,14 @@ TEST_F(RotstoolFixtureLibWriter, RefusesIdnumsPastTheLargestBootCanHold)
     EXPECT_NE(error_message.find("leaves no room for the spec's characters (2) at or below 2147483647"), std::string::npos)
         << error_message;
     EXPECT_TRUE(written.empty());
-    EXPECT_EQ(files_under(lib), files_before);
+    const auto files_after = rots_tests::files_under(lib);
+    EXPECT_EQ(rots_tests::changed_paths(files_before, files_after), std::set<std::string> { }) << "A refused fixture changed the account tree";
 }
 
 TEST_F(RotstoolFixtureLibWriter, RefusesALegacyIdnumTooLargeToRead)
 {
     add_legacy_player_entry("P-T", "testhuge.10.1.99999999999999999999.1700000000.0");
-    const std::map<std::string, std::string> files_before = files_under(lib);
+    const auto files_before = rots_tests::files_under(lib);
 
     std::vector<WrittenFixtureCharacter> written;
     std::string error_message;
@@ -321,7 +431,8 @@ TEST_F(RotstoolFixtureLibWriter, RefusesALegacyIdnumTooLargeToRead)
         written, error_message));
     EXPECT_NE(error_message.find("leaves no room for the spec's characters (1)"), std::string::npos) << error_message;
     EXPECT_TRUE(written.empty());
-    EXPECT_EQ(files_under(lib), files_before);
+    const auto files_after = rots_tests::files_under(lib);
+    EXPECT_EQ(rots_tests::changed_paths(files_before, files_after), std::set<std::string> { }) << "A refused fixture changed the account tree";
 }
 
 TEST_F(RotstoolFixtureLibWriter, RefusesAnAccountThatAlreadyExists)
@@ -331,13 +442,14 @@ TEST_F(RotstoolFixtureLibWriter, RefusesAnAccountThatAlreadyExists)
     ASSERT_TRUE(write_fixtures_to_lib(make_spec(writer_email, { make_character("Testfirst", 5) }), lib, fixture_now,
         written, error_message))
         << error_message;
-    const std::map<std::string, std::string> files_before = files_under(lib);
+    const auto files_before = rots_tests::files_under(lib);
 
     EXPECT_FALSE(write_fixtures_to_lib(make_spec(writer_email, { make_character("Testother", 5) }), lib,
         fixture_now + 60, written, error_message));
     EXPECT_NE(error_message.find("already exists"), std::string::npos) << error_message;
     EXPECT_TRUE(written.empty());
-    EXPECT_EQ(files_under(lib), files_before);
+    const auto files_after = rots_tests::files_under(lib);
+    EXPECT_EQ(rots_tests::changed_paths(files_before, files_after), std::set<std::string> { }) << "A refused fixture changed the account tree";
 }
 
 TEST_F(RotstoolFixtureLibWriter, RefusesAnAccountDirectoryThatAlreadyExists)
@@ -352,7 +464,7 @@ TEST_F(RotstoolFixtureLibWriter, RefusesAnAccountDirectoryThatAlreadyExists)
         ASSERT_TRUE(sentinel.good());
         sentinel << "not written by rotstool";
     }
-    const std::map<std::string, std::string> files_before = files_under(lib);
+    const auto files_before = rots_tests::files_under(lib);
 
     std::vector<WrittenFixtureCharacter> written;
     std::string error_message;
@@ -360,8 +472,9 @@ TEST_F(RotstoolFixtureLibWriter, RefusesAnAccountDirectoryThatAlreadyExists)
         written, error_message));
     EXPECT_NE(error_message.find("already exists"), std::string::npos) << error_message;
     EXPECT_TRUE(written.empty());
-    EXPECT_EQ(files_under(lib), files_before);
-    EXPECT_EQ(contents_of(sentinel_path), "not written by rotstool");
+    const auto files_after = rots_tests::files_under(lib);
+    EXPECT_EQ(rots_tests::changed_paths(files_before, files_after), std::set<std::string> { }) << "A refused fixture changed the account tree";
+    EXPECT_EQ(rots_tests::contents_of(sentinel_path), "not written by rotstool");
 }
 
 TEST_F(RotstoolFixtureLibWriter, RefusesALibThatIsNotADirectory)
@@ -383,7 +496,7 @@ TEST_F(RotstoolFixtureLibWriter, RefusesALibThatIsNotADirectory)
     error_message.clear();
     EXPECT_FALSE(write_fixtures_to_lib(spec, plain_file, fixture_now, written, error_message));
     EXPECT_NE(error_message.find("is not a directory"), std::string::npos) << error_message;
-    EXPECT_EQ(contents_of(plain_file), "not a lib");
+    EXPECT_EQ(rots_tests::contents_of(plain_file), "not a lib");
     EXPECT_EQ(entry_names_in(lib), std::set<std::string>({ "plain-file" }));
 }
 
@@ -397,6 +510,52 @@ TEST_F(RotstoolFixtureLibWriter, RemovesTheAccountWhenAPartWayStepFails)
     EXPECT_NE(error_message.find("Testsecond"), std::string::npos) << error_message;
     EXPECT_TRUE(written.empty());
     EXPECT_FALSE(path_exists(account_directory("U-Z", writer_email)));
+}
+
+TEST_F(RotstoolFixtureLibWriter, RefusesAnUnreadableAccountWithoutReplacingItOrAllocatingIds)
+{
+    const auto directory = account_directory("U-Z", writer_email);
+    std::error_code error;
+    ASSERT_TRUE(std::filesystem::create_directories(directory, error)) << error.message();
+    const auto path = directory / "account.json";
+    std::ofstream damaged(path);
+    damaged << "{";
+    damaged.close();
+    ASSERT_TRUE(damaged.good());
+
+    const auto spec = make_spec(second_email, { make_character("Newcomer", 5) });
+    const auto reason = "The account record '" + path.string() + "' cannot be read:";
+    expect_unchanged_after_refusal(spec, reason);
+}
+
+TEST_F(RotstoolFixtureLibWriter, RefusesAMissingLinkedCharacterWithoutAlteringItsAccount)
+{
+    const auto initial = make_spec(writer_email, { make_character("First", 5), make_character("Missing", 8) });
+    std::vector<WrittenFixtureCharacter> written;
+    std::string error_message;
+    ASSERT_TRUE(write_fixtures_to_lib(initial, lib, fixture_now, written, error_message)) << error_message;
+    ASSERT_EQ(written.size(), 2u);
+    const auto directory = account_directory("U-Z", writer_email);
+    std::error_code error;
+    ASSERT_TRUE(std::filesystem::remove(directory / "missing.character.json", error)) << error.message();
+
+    const auto spec = make_spec(second_email, { make_character("Newcomer", 5) });
+    const auto record = directory / "account.json";
+    const auto reason = "The character missing of the account record '" + record.string() + "' cannot be read:";
+    expect_unchanged_after_refusal(spec, reason);
+}
+
+TEST_F(RotstoolFixtureLibWriter, RollsBackASecondCharacterWriteRefusalWithoutChangingTheNeighbouringAccount)
+{
+    const auto existing = make_spec(writer_email, { make_character("Neighbour", 5) });
+    std::vector<WrittenFixtureCharacter> written;
+    std::string error_message;
+    ASSERT_TRUE(write_fixtures_to_lib(existing, lib, fixture_now, written, error_message)) << error_message;
+
+    // Bypass the CLI parser to reach the account writer's own character name check after
+    // the first character and its support files have been written into the same bucket.
+    const auto spec = make_spec("writer2@example.com", { make_character("Valid", 5), make_character("Bad!", 5) });
+    expect_unchanged_after_refusal(spec, "Could not write Bad!'s character file: Character names may only contain");
 }
 
 TEST_F(RotstoolFixtureLibWriter, WritesNoExploitRecordOrLegacyFile)

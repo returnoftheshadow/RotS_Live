@@ -1,9 +1,12 @@
 #include "fixture_lib_writer.h"
+#include "fixtures_write_command.h"
 #include "rotstool_command.h"
 
 #include "account_management.h"
+#include "rotstool_fixture_files.h"
 #include "spells.h"
 #include "structs.h"
+#include "temporary_working_directory.h"
 #include "test_random_utils.h"
 #include "utils.h"
 
@@ -12,8 +15,6 @@
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
-#include <map>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -36,40 +37,6 @@ const std::string valid_spec = R"({
       "level": 12, "load_room": 1101, "set": { "hit": 20 } }
   ]
 })";
-
-// Returns the contents of the file at path, or a marker when it cannot be opened.
-std::string contents_of(const std::filesystem::path& path)
-{
-    std::ifstream file(path, std::ios::binary);
-    if (!file) {
-        return "(unreadable)";
-    }
-    return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
-}
-
-// Returns every path under root, relative to it, mapped to the file's contents ("(directory)" for
-// a directory), or the error text as the only entry when the directory cannot be listed.
-std::map<std::string, std::string> files_under(const std::filesystem::path& root)
-{
-    std::map<std::string, std::string> contents_by_path;
-    std::error_code error;
-    std::filesystem::recursive_directory_iterator entry(root, error);
-    const std::filesystem::recursive_directory_iterator end;
-    while (!error && entry != end) {
-        std::string relative_path = entry->path().lexically_relative(root).generic_string();
-        std::error_code type_error;
-        std::string contents = "(directory)";
-        if (!entry->is_directory(type_error)) {
-            contents = contents_of(entry->path());
-        }
-        contents_by_path.emplace(std::move(relative_path), std::move(contents));
-        entry.increment(error);
-    }
-    if (error) {
-        contents_by_path.emplace("(listing failed)", error.message());
-    }
-    return contents_by_path;
-}
 
 // Splits text into its lines, without the line breaks.
 std::vector<std::string> lines_of(const std::string& text)
@@ -153,32 +120,17 @@ protected:
         clear_test_random_values();
 
         std::error_code error;
-        saved_working_directory = std::filesystem::current_path(error);
+        ASSERT_FALSE(HasFailure()) << "Temporary working directory unavailable";
+        work_directory = std::filesystem::current_path(error);
+        ASSERT_FALSE(error) << error.message();
+        std::filesystem::permissions(".", std::filesystem::perms::owner_all, error);
         ASSERT_FALSE(error) << error.message();
 
-        const std::filesystem::path temporary_root = std::filesystem::temp_directory_path(error);
-        ASSERT_FALSE(error) << error.message();
-        work_directory = temporary_root
-            / ("rotstool-fixtures-write-"
-                + std::string(testing::UnitTest::GetInstance()->current_test_info()->name()));
-        std::filesystem::remove_all(work_directory, error);
         lib = work_directory / "lib";
         std::filesystem::create_directories(lib, error);
         ASSERT_FALSE(error) << error.message();
         spec_path = work_directory / "spec.json";
         write_spec(valid_spec);
-    }
-
-    void TearDown() override
-    {
-        std::error_code error;
-        if (!saved_working_directory.empty()) {
-            std::filesystem::current_path(saved_working_directory, error);
-            if (error) {
-                ADD_FAILURE() << "Could not restore the working directory: " << error.message();
-            }
-        }
-        std::filesystem::remove_all(work_directory, error);
     }
 
     // Replaces the spec file's contents with text.
@@ -211,8 +163,8 @@ protected:
         EXPECT_TRUE(result.out.empty()) << result.out;
     }
 
-    // The working directory before the test, restored after it.
-    std::filesystem::path saved_working_directory;
+    // Owns a unique directory and restores the caller directory after every test.
+    rots_tests::TemporaryWorkingDirectory scratch;
     // The temporary directory holding the lib and the spec file; removed after the test.
     std::filesystem::path work_directory;
     // The empty lib the command writes into.
@@ -328,7 +280,7 @@ TEST_F(RotstoolFixturesWrite, MissingSpecIsBadUsage)
     const RunResult result = run_tool({ "fixtures", "write", "--lib", lib.string() });
 
     expect_bad_usage(result);
-    EXPECT_EQ(files_under(lib).size(), 0u);
+    EXPECT_TRUE(rots_tests::files_under(lib).empty());
 }
 
 TEST_F(RotstoolFixturesWrite, TwoSpecFilesIsBadUsage)
@@ -337,7 +289,7 @@ TEST_F(RotstoolFixturesWrite, TwoSpecFilesIsBadUsage)
         = run_tool({ "fixtures", "write", "--lib", lib.string(), spec_path.string(), spec_path.string() });
 
     expect_bad_usage(result);
-    EXPECT_EQ(files_under(lib).size(), 0u);
+    EXPECT_TRUE(rots_tests::files_under(lib).empty());
 }
 
 TEST_F(RotstoolFixturesWrite, UnknownOptionIsBadUsage)
@@ -347,7 +299,7 @@ TEST_F(RotstoolFixturesWrite, UnknownOptionIsBadUsage)
 
     expect_bad_usage(result);
     EXPECT_NE(result.err.find("--colour"), std::string::npos) << result.err;
-    EXPECT_EQ(files_under(lib).size(), 0u);
+    EXPECT_TRUE(rots_tests::files_under(lib).empty());
 }
 
 TEST_F(RotstoolFixturesWrite, IllegalSeedIsBadUsage)
@@ -357,7 +309,7 @@ TEST_F(RotstoolFixturesWrite, IllegalSeedIsBadUsage)
 
     expect_bad_usage(result);
     EXPECT_NE(result.err.find("-1"), std::string::npos) << result.err;
-    EXPECT_EQ(files_under(lib).size(), 0u);
+    EXPECT_TRUE(rots_tests::files_under(lib).empty());
 }
 
 TEST_F(RotstoolFixturesWrite, InvalidSpecFailsAndWritesNothing)
@@ -369,7 +321,7 @@ TEST_F(RotstoolFixturesWrite, InvalidSpecFailsAndWritesNothing)
     EXPECT_EQ(result.exit_code, rotstool::EXIT_CODE_FAILURE);
     EXPECT_NE(result.err.find("rotstool fixtures write: "), std::string::npos) << result.err;
     EXPECT_TRUE(result.out.empty()) << result.out;
-    EXPECT_EQ(files_under(lib).size(), 0u);
+    EXPECT_TRUE(rots_tests::files_under(lib).empty());
 }
 
 TEST_F(RotstoolFixturesWrite, UnreadableSpecFileFails)
@@ -380,5 +332,62 @@ TEST_F(RotstoolFixturesWrite, UnreadableSpecFileFails)
 
     EXPECT_EQ(result.exit_code, rotstool::EXIT_CODE_FAILURE);
     EXPECT_NE(result.err.find("rotstool fixtures write: "), std::string::npos) << result.err;
-    EXPECT_EQ(files_under(lib).size(), 0u);
+    EXPECT_TRUE(rots_tests::files_under(lib).empty());
+}
+
+TEST_F(RotstoolFixturesWrite, ReportsTheExactRejectedOptionBeforeOpeningTheSpec)
+{
+    const std::string directory = lib.string();
+    const std::string missing = (work_directory / "missing.json").string();
+    const std::vector<std::pair<std::vector<std::string>, std::string>> invalid_options {
+        { { "--lib", directory, "--lib=" + directory }, "--lib may be given only once." },
+        { { "--lib=" }, "--lib needs a directory." },
+        { { "--lib" }, "--lib needs a value." },
+        { { "--verbose=true" }, "--verbose takes no value." },
+        { { "--random-seed" }, "--random-seed needs a value." },
+        { { "--random-seed=" }, "Random seed expected after option --random-seed." },
+        { { "--random-seed", "0", "--random-seed=1" }, "--random-seed may be given only once." },
+        { { "--random-seed=4294967296" }, "Random seed 4294967296 is too large; the largest is 4294967295." },
+        { { "--random-seed=4294967296x" }, "Illegal random seed 4294967296x; use a whole number with no sign." },
+        { { "--random-seed=+1" }, "Illegal random seed +1; use a whole number with no sign." },
+    };
+    for (const auto& invalid : invalid_options) {
+        SCOPED_TRACE(invalid.second);
+        std::vector<std::string> arguments { "fixtures", "write", missing };
+        arguments.insert(arguments.end(), invalid.first.begin(), invalid.first.end());
+        const auto result = run_tool(arguments);
+        const std::string expected_error = "rotstool fixtures write: " + invalid.second + "\n"
+            + std::string(rotstool::FIXTURES_WRITE_USAGE) + "\n";
+        EXPECT_EQ(result.exit_code, 2);
+        EXPECT_TRUE(result.out.empty());
+        EXPECT_EQ(result.err, expected_error);
+    }
+    std::error_code error;
+    EXPECT_TRUE(std::filesystem::is_empty(lib, error)) << error.message();
+}
+
+TEST_F(RotstoolFixturesWrite, KeepsSeedDiagnosticsOffTheCommandStreamsAtBothUnsignedLimits)
+{
+    const std::vector<std::string> seeds { "0", "4294967295" };
+    for (const auto& seed : seeds) {
+        SCOPED_TRACE(seed);
+        const auto destination = lib / seed;
+        std::error_code error;
+        ASSERT_TRUE(std::filesystem::create_directory(destination, error)) << error.message();
+        const std::vector<std::string> arguments {
+            "fixtures", "write", "--lib", destination.string(), "--random-seed=" + seed, spec_path.string()
+        };
+        testing::internal::CaptureStderr();
+        const auto result = run_tool(arguments);
+        const auto diagnostic = testing::internal::GetCapturedStderr();
+        ASSERT_EQ(result.exit_code, 0) << result.err;
+        EXPECT_TRUE(result.err.empty());
+        EXPECT_EQ(result.out.find("Random numbers"), std::string::npos);
+        const auto line_end = diagnostic.find('\n');
+        const auto first_line = diagnostic.substr(0, line_end);
+        const auto suffix = " :: Random numbers seeded with " + seed + " from --random-seed.";
+        constexpr std::size_t TIMESTAMP_WIDTH = 19;
+        ASSERT_GE(first_line.size(), TIMESTAMP_WIDTH);
+        EXPECT_EQ(first_line.substr(TIMESTAMP_WIDTH), suffix);
+    }
 }
