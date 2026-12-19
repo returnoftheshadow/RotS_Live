@@ -39,6 +39,8 @@ inline constexpr int SHAPE_MODE = 11;
 inline constexpr int SHAPE_RECALCULATE = 12;
 inline constexpr int SHAPE_DONE = 13;
 inline constexpr int SHAPE_CURRENT = 14;
+inline constexpr int SHAPE_COPY_CONFIRM = 15; // shape copy waiting for its yes (shape_copy.cpp)
+inline constexpr int SHAPE_RESET_CONFIRM = 16; // shape reset waiting for its yes
 
 inline constexpr int SHAPE_PROTO_LOADED = 1;
 inline constexpr int SHAPE_OBJECT_LOADED = 1;
@@ -307,5 +309,33 @@ const char* shape_section_set(char** text, int part, const char* typed);
 void shape_section_prompt(char* out, size_t outsz, const char* text, int part);
 // Formats a section banner and optional wrapped comment into out (outsz bytes), truncating to fit.
 void shape_section_show(char* out, size_t outsz, const char* label, const char* text, int lead, int comment_indent);
+
+// shape copy / shape reset (shape_copy.cpp; design: docs/superpowers/specs/2026-12-15-shape-copy-reset-design.md).
+// One past an object version's number, on or off: 3 -> 4, -3 -> 4, 0 -> 1 (field 22's bump, shapeobj.cpp).
+int bumped_object_version(int current);
+// Whether ch may write vnum's record of kind act (SHAPE_OBJECTS/PROTOS/ROOMS/SCRIPTS): the masters
+// of objects and mobiles always; otherwise get_permission() on the vnum's zone, which warns ch.
+int shape_target_permission(const struct char_data* ch, int act, int vnum);
+// Whether vnum has a record: in its zone's world file for objects, mobiles and rooms; in the
+// running game (script_table) for scripts, as the script editor loads them from there.
+bool shape_record_exists(int act, int vnum);
+// Whether the world file of kind act for vnum's zone exists (shaping never creates one).
+bool shape_record_file_exists(int act, int vnum);
+// "obj", "mob", "room" or "script": the word copy and reset messages and logs name a kind by.
+const char* shape_copy_kind_word(int act);
+// `shape copy <type> <from> <to>` and `shape reset <type> <number>`; argument is the text after
+// the copy/reset word. Each refuses a bad request or asks the builder to confirm.
+void shape_copy_command(struct char_data* ch, char* argument);
+void shape_reset_command(struct char_data* ch, char* argument);
+// Start a checked copy or reset: load, retarget, and wait for the builder's yes.
+void shape_copy_start(struct char_data* ch, int act, int from, int to);
+void shape_reset_start(struct char_data* ch, int act, int vnum);
+// The script editor's blank script numbered `number` in ch's script session (shapescript.cpp):
+// no name, not in the game (index_pos -1), one empty command.
+void new_script(struct char_data* ch, int number);
+// Whether ch's session is a copy or reset waiting for its yes; shape_center hands the next line
+// to shape_copy_answer, which writes on "yes", cancels on anything else, and frees either way.
+bool shape_copy_pending(const struct char_data* ch);
+void shape_copy_answer(struct char_data* ch, char* argument);
 
 #endif /* PROTOS_H */

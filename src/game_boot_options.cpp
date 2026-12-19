@@ -6,6 +6,7 @@
 #include "utils.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cerrno>
 #include <cstdint>
 #include <cstdio>
@@ -16,9 +17,16 @@
 #include <unistd.h>
 
 const boot_option_def BOOT_OPTION_DEFS[BOOT_OPTION_COUNT] = {
-    { "bank_slots", 10, 1, 100, "item slots in each bank vault" },
-    { "bank_coin_limit_gold", 1000, 0, 100000, "most gold a bank vault holds" },
-    { "daily_reboot_hour_utc", 10, 0, 23, "hour (UTC) of the daily reboot and of the bank's new fee day" },
+    /* The bank reads these when used, and a vault already over a lowered limit still works. */
+    { "bank_slots", 10, 1, 100, "item slots in each bank vault", false },
+    { "bank_coin_limit_gold", 1000, 0, 100000, "most gold a bank vault holds", false },
+    /* Mid-run it could skip the reboot warnings, and move the bank's fee day under stored items. */
+    { "daily_reboot_hour_utc", 10, 0, 23, "hour (UTC) of the daily reboot and of the bank's fee day", true },
+    { "shape_copy", 0, 0, 1, "1: builders may use shape copy and shape reset here", false },
+};
+
+const boot_text_option_def BOOT_TEXT_OPTION_DEFS[BOOT_TEXT_OPTION_COUNT] = {
+    { "live_lib", "live's lib directory, for object versions in shape copy and reset", false },
 };
 
 namespace {
@@ -29,6 +37,17 @@ bool g_file_unreadable = false;
 bool in_range(int index, std::int64_t value)
 {
     return value >= BOOT_OPTION_DEFS[index].min && value <= BOOT_OPTION_DEFS[index].max;
+}
+
+/* Why `value` can't be a text option's value, or empty when it can. */
+std::string text_value_problem(const std::string& value)
+{
+    if (value.size() > static_cast<size_t>(BOOT_TEXT_OPTION_MAX))
+        return "is longer than " + std::to_string(BOOT_TEXT_OPTION_MAX) + " characters";
+    for (unsigned char c : value)
+        if (c < 32 || c == 127)
+            return "has a control character";
+    return "";
 }
 } // namespace
 
@@ -52,6 +71,14 @@ int boot_option_index(const std::string& name)
     return -1;
 }
 
+int boot_text_option_index(const std::string& name)
+{
+    for (int i = 0; i < BOOT_TEXT_OPTION_COUNT; ++i)
+        if (name == BOOT_TEXT_OPTION_DEFS[i].name)
+            return i;
+    return -1;
+}
+
 boot_options_values boot_options_parse(const std::string& json, std::vector<std::string>* warnings)
 {
     boot_options_values values = boot_options_defaults();
@@ -63,6 +90,19 @@ boot_options_values boot_options_parse(const std::string& json, std::vector<std:
     json_utils::JsonReader reader(json);
     bool ok = reader.parse_root_object(
         [&values, &found](const std::string& key, json_utils::JsonReader* nested, std::string* nested_error) {
+            const int text_index = boot_text_option_index(key);
+            if (text_index >= 0) {
+                std::string text;
+                if (!nested->parse_string(&text, nested_error))
+                    return false;
+                const std::string problem = text_value_problem(text);
+                if (!problem.empty()) {
+                    found.push_back("BOOT OPTIONS: " + key + ": value " + problem + " - left empty");
+                    return true;
+                }
+                values.text[text_index] = text;
+                return true;
+            }
             int index = boot_option_index(key);
             if (index < 0) {
                 found.push_back("BOOT OPTIONS: " + key + ": unknown setting - ignored");
@@ -97,7 +137,11 @@ std::string boot_options_serialize(const boot_options_values& values)
     std::ostringstream out;
     out << "{\n";
     for (int i = 0; i < BOOT_OPTION_COUNT; ++i)
-        out << "  \"" << BOOT_OPTION_DEFS[i].name << "\": " << values.v[i] << (i + 1 < BOOT_OPTION_COUNT ? ",\n" : "\n");
+        out << "  \"" << BOOT_OPTION_DEFS[i].name << "\": " << values.v[i]
+            << (i + 1 < BOOT_OPTION_COUNT || BOOT_TEXT_OPTION_COUNT > 0 ? ",\n" : "\n");
+    for (int i = 0; i < BOOT_TEXT_OPTION_COUNT; ++i)
+        out << "  \"" << BOOT_TEXT_OPTION_DEFS[i].name << "\": \""
+            << json_utils::escape_json_string(values.text[i]) << "\"" << (i + 1 < BOOT_TEXT_OPTION_COUNT ? ",\n" : "\n");
     out << "}\n";
     return out.str();
 }
@@ -129,20 +173,14 @@ int boot_option(int index) { return g_running.v[index]; }
 int boot_option_pending(int index) { return g_pending.v[index]; }
 void boot_options_set_running_for_tests(int index, int value) { g_running.v[index] = value; }
 bool boot_options_file_unreadable() { return g_file_unreadable; }
+const std::string& boot_text_option(int index) { return g_running.text[index]; }
+const std::string& boot_text_option_pending(int index) { return g_pending.text[index]; }
+void boot_text_options_set_running_for_tests(int index, const std::string& value) { g_running.text[index] = value; }
 
-bool boot_option_set(int index, int value, std::string* error, const char* path)
+namespace {
+/* Writes `next` to `path` (through a temp file) and makes it the pending values. */
+bool write_pending(const boot_options_values& next, std::string* error, const char* path)
 {
-    const boot_option_def& def = BOOT_OPTION_DEFS[index];
-    if (g_file_unreadable) {
-        *error = "The settings file was unreadable at boot. Fix or remove it first.";
-        return false;
-    }
-    if (!in_range(index, value)) {
-        *error = std::string(def.name) + " must be " + std::to_string(def.min) + "-" + std::to_string(def.max) + ".";
-        return false;
-    }
-    boot_options_values next = g_pending;
-    next.v[index] = value;
     std::string temp = std::string(path) + ".tmp";
     FILE* file = fopen(temp.c_str(), "w");
     if (!file) {
@@ -157,6 +195,47 @@ bool boot_option_set(int index, int value, std::string* error, const char* path)
         return false;
     }
     g_pending = next;
+    return true;
+}
+} // namespace
+
+bool boot_option_set(int index, int value, std::string* error, const char* path)
+{
+    const boot_option_def& def = BOOT_OPTION_DEFS[index];
+    if (g_file_unreadable) {
+        *error = "The settings file was unreadable at boot. Fix or remove it first.";
+        return false;
+    }
+    if (!in_range(index, value)) {
+        *error = std::string(def.name) + " must be " + std::to_string(def.min) + "-" + std::to_string(def.max) + ".";
+        return false;
+    }
+    boot_options_values next = g_pending;
+    next.v[index] = value;
+    if (!write_pending(next, error, path))
+        return false;
+    if (!def.reboot)
+        g_running.v[index] = value;
+    return true;
+}
+
+bool boot_text_option_set(int index, const std::string& value, std::string* error, const char* path)
+{
+    if (g_file_unreadable) {
+        *error = "The settings file was unreadable at boot. Fix or remove it first.";
+        return false;
+    }
+    const std::string problem = text_value_problem(value);
+    if (!problem.empty()) {
+        *error = std::string(BOOT_TEXT_OPTION_DEFS[index].name) + ": the value " + problem + ".";
+        return false;
+    }
+    boot_options_values next = g_pending;
+    next.text[index] = value;
+    if (!write_pending(next, error, path))
+        return false;
+    if (!BOOT_TEXT_OPTION_DEFS[index].reboot)
+        g_running.text[index] = value;
     return true;
 }
 
@@ -192,9 +271,46 @@ ACMD(do_gameoptions)
             snprintf(line, sizeof(line), "%-22s %6d  %12s  %7d  %d-%d\n\r", def.name, boot_option(i), pending,
                 def.def, def.min, def.max);
             send_to_char(line, ch);
-            snprintf(line, sizeof(line), "  %s\n\r", def.what);
+            snprintf(line, sizeof(line), "  %s%s\n\r", def.what, def.reboot ? " (at reboot)" : "");
             send_to_char(line, ch);
         }
+        for (int i = 0; i < BOOT_TEXT_OPTION_COUNT; ++i) {
+            const boot_text_option_def& def = BOOT_TEXT_OPTION_DEFS[i];
+            const std::string& now = boot_text_option(i);
+            const std::string& next = boot_text_option_pending(i);
+            snprintf(line, sizeof(line), "\n\r%s (text, default empty)\n\r  %s%s\n\r", def.name, def.what,
+                def.reboot ? " (at reboot)" : "");
+            send_to_char(line, ch);
+            send_to_char(("  Now: " + (now.empty() ? std::string("(empty)") : now) + "\n\r").c_str(), ch);
+            if (next != now)
+                send_to_char(("  After reboot: " + (next.empty() ? std::string("(empty)") : next) + "\n\r").c_str(), ch);
+        }
+        return;
+    }
+    const int text_index = boot_text_option_index(name);
+    if (text_index >= 0) {
+        if (!*value) {
+            send_to_char("Usage: gameoptions <name> <text>, or 'none' to empty it\n\r", ch);
+            return;
+        }
+        std::string text = value;
+        while (!text.empty() && isspace(static_cast<unsigned char>(text.back())))
+            text.pop_back();
+        if (text == "none")
+            text.clear();
+        std::string error;
+        if (!boot_text_option_set(text_index, text, &error)) {
+            send_to_char((error + "\n\r").c_str(), ch);
+            return;
+        }
+        const std::string shown = text.empty() ? std::string("empty") : text;
+        send_to_char((std::string(name) + " set to " + shown + ".\n\r"
+                         + (BOOT_TEXT_OPTION_DEFS[text_index].reboot ? "It takes effect at the next reboot.\n\r"
+                                                                     : "It takes effect now.\n\r"))
+                         .c_str(),
+            ch);
+        snprintf(line, sizeof(line), "(GC) %s set boot option %s to %s.", GET_NAME(ch), name, shown.c_str());
+        mudlog(line, BRF, LEVEL_IMPL, TRUE);
         return;
     }
     int index = boot_option_index(name);
@@ -213,7 +329,8 @@ ACMD(do_gameoptions)
         send_to_char((error + "\n\r").c_str(), ch);
         return;
     }
-    snprintf(line, sizeof(line), "%s set to %ld. It takes effect at the next reboot.\n\r", name, number);
+    snprintf(line, sizeof(line), "%s set to %ld. It takes effect %s.\n\r", name, number,
+        BOOT_OPTION_DEFS[index].reboot ? "at the next reboot" : "now");
     send_to_char(line, ch);
     snprintf(line, sizeof(line), "(GC) %s set boot option %s to %ld.", GET_NAME(ch), name, number);
     mudlog(line, BRF, LEVEL_IMPL, TRUE);

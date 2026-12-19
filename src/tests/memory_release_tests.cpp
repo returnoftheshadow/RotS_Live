@@ -24,6 +24,7 @@ int new_room(const struct char_data* character, int number);
 void free_room(struct char_data* character);
 void free_zone(struct char_data* character);
 void free_script(struct char_data* character);
+void free_proto(struct char_data* character);
 void new_obj(const struct char_data* character);
 void free_object(struct char_data* character);
 void postmaster_receive_mail(
@@ -386,6 +387,67 @@ TEST_F(ShapeEditorMemoryTest, SavingAScriptDescriptionFreesTheOneItReplaces)
 
     EXPECT_STREQ(editor->description, "He waits at the ford.\n\r");
     free_script(m_builder);
+    EXPECT_LT(growth, ALLOWED_GROWTH);
+}
+
+/* Leaving the script editor frees the session's command rows: they are its own copies (shape
+ * copy and reset leave a session twice per command). */
+TEST_F(ShapeEditorMemoryTest, LeavingTheScriptEditorGivesBackItsCommandRows)
+{
+    if (!allocated_bytes()) {
+        GTEST_SKIP() << "this allocator cannot report the bytes in use";
+    }
+
+    const std::size_t growth = growth_over_rounds([this]() -> void {
+        shape_script* editor = nullptr;
+        CREATE1(editor, shape_script);
+        editor->procedure = SHAPE_EDIT;
+        SET_BIT(editor->flags, SHAPE_SCRIPT_LOADED);
+        editor->name = str_dup("The ferryman");
+        editor->description = str_dup("He waits at the ford.\n\r");
+        script_data* last = nullptr;
+        for (int row = 1; row <= 3; ++row) {
+            script_data* command = nullptr;
+            CREATE1(command, script_data);
+            command->number = row;
+            command->text = str_dup(std::string(SMALLEST_LEAK_PER_ROUND / 3 + 1, 'x').c_str());
+            command->prev = last;
+            (last ? last->next : editor->root) = command;
+            last = command;
+        }
+        editor->script = editor->root;
+        m_builder->temp = editor;
+        free_script(m_builder);
+    });
+
+    EXPECT_EQ(m_builder->temp, nullptr);
+    EXPECT_LT(growth, ALLOWED_GROWTH);
+}
+
+/* Leaving the mob editor frees the mob's death cries: implement gives the game its own copies. */
+TEST_F(ShapeEditorMemoryTest, LeavingTheMobEditorGivesBackItsDeathCries)
+{
+    if (!allocated_bytes()) {
+        GTEST_SKIP() << "this allocator cannot report the bytes in use";
+    }
+
+    const std::size_t growth = growth_over_rounds([this]() -> void {
+        shape_proto* editor = nullptr;
+        CREATE1(editor, shape_proto);
+        editor->procedure = SHAPE_EDIT;
+        SET_BIT(editor->flags, SHAPE_PROTO_LOADED);
+        CREATE1(editor->proto, char_data);
+        editor->proto->player.name = str_dup("troll");
+        editor->proto->player.short_descr = str_dup("a cave troll");
+        editor->proto->player.long_descr = str_dup("A cave troll stands here.\n\r");
+        editor->proto->player.description = str_dup("It is big.\n\r");
+        editor->proto->player.death_cry = str_dup(std::string(SMALLEST_LEAK_PER_ROUND / 2, 'a').c_str());
+        editor->proto->player.death_cry2 = str_dup(std::string(SMALLEST_LEAK_PER_ROUND / 2, 'b').c_str());
+        m_builder->temp = editor;
+        free_proto(m_builder);
+    });
+
+    EXPECT_EQ(m_builder->temp, nullptr);
     EXPECT_LT(growth, ALLOWED_GROWTH);
 }
 

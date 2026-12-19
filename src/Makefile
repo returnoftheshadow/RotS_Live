@@ -118,6 +118,7 @@ SOURCES := \
     shaperom.cpp \
     shapezon.cpp \
     shapescript.cpp \
+    shape_copy.cpp \
     shop.cpp \
     signal_requests.cpp \
     signals.cpp \

@@ -2845,7 +2845,7 @@ TEST_F(DbLoader, ObjectEditorVersionFieldTakesExactlyBOrO)
     builder->temp = nullptr;
 }
 
-void implement_object(const struct char_data* ch);
+bool implement_object(const struct char_data* ch);
 int load_object(struct char_data* ch, const char* arg);
 int replace_object(struct char_data* ch, char* arg);
 void list_object(const struct char_data* ch, const struct obj_data* obj);
@@ -3809,7 +3809,7 @@ TEST_F(DbLoader, RoomEditorDescriptionEditsReplaceEachOther)
     EXPECT_EQ(session.builder->temp, nullptr);
 }
 
-void implement_room(const struct char_data* character);
+bool implement_room(const struct char_data* character);
 
 /* An exit made the way boot makes one: its own copy of each text. */
 room_direction_data* make_room_exit(const char* description, const char* keyword, int to_room)

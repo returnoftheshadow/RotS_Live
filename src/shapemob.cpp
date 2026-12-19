@@ -2000,15 +2000,7 @@ int load_proto(struct char_data* ch, const char* arg)
     SET_BIT(SHAPE_PROTO(ch)->flags, SHAPE_FILENAME);
     sprintf(SHAPE_PROTO(ch)->f_old, SHAPE_MOB_BACKDIR, fname);
 
-    if (GET_IDNUM(ch) == mobile_master_idnum) {
-        SHAPE_PROTO(ch)
-            ->permission
-            = 1;
-    } else {
-        SHAPE_PROTO(ch)
-            ->permission
-            = get_permission(number / 100, ch);
-    }
+    SHAPE_PROTO(ch)->permission = shape_target_permission(ch, SHAPE_PROTOS, number);
     tmp = find_mob(file, number);
     if (tmp == -1) {
         send_to_char("No such mob or file corrupted.\n\r", ch);
@@ -2285,6 +2277,17 @@ static bool has_options_program(const struct char_data* proto, int rnum)
 {
     return is_vendor_candidate(proto, rnum) || is_banker_candidate(proto, rnum) || is_ranger_candidate(proto, rnum)
         || is_mage_candidate(proto, rnum);
+}
+
+static options_program_block options_program_blocked(const struct char_data* proto, int rnum);
+
+/* Whether saving the editor's mob reports its vendor, banker, ranger or mage problems (the same
+ * tests replace_proto makes), so an implement right after it should not repeat them. */
+bool proto_save_reports_options(const struct char_data* ch)
+{
+    const struct char_data* proto = SHAPE_PROTO(ch)->proto;
+    return has_options_program(proto, proto->nr)
+        || options_program_blocked(proto, proto->nr) == options_program_block::after_implement;
 }
 
 /* A spec proc slot that holds what the game copy's /29 put there: /implement
@@ -2615,29 +2618,30 @@ int append_proto(struct char_data* ch, char* arg)
 */
 
 /* report_vendor false: the caller already reported the vendor's problems
- * (the /save half of /done), so the registry is rebuilt silently. */
-void implement_proto(const struct char_data* ch, bool report_vendor = true, bool report_walker = true)
+ * (the /save half of /done), so the registry is rebuilt silently.
+ * False when it refuses (the builder is told why) and the game keeps the old prototype. */
+bool implement_proto(const struct char_data* ch, bool report_vendor = true, bool report_walker = true)
 {
     int number;
     struct char_data* proto;
     char *t1, *t2, *t3, *t4;
     if (!IS_SET(SHAPE_PROTO(ch)->flags, SHAPE_PROTO_LOADED)) {
         send_to_char("You have no mob to implement.\n\r", ch);
-        return;
+        return false;
     }
     if (SHAPE_PROTO(ch)->proto->nr == -1) {
         send_to_char("You can't implement fresh created mob. Wait for reboot.\n\r",
             ch);
-        return;
+        return false;
     }
     number = SHAPE_PROTO(ch)->proto->nr;
     if (number == -1) {
         send_to_char("Weird mobile number... Aborted.\n\r", ch);
-        return;
+        return false;
     }
     if (SHAPE_PROTO(ch)->permission == 0) {
         send_to_char("You're not authorized to do this.\n\r", ch);
-        return;
+        return false;
     }
 
     proto = mob_proto + number;
@@ -2676,6 +2680,13 @@ void implement_proto(const struct char_data* ch, bool report_vendor = true, bool
     proto->specials.mob_options = SHAPE_PROTO(ch)->proto->specials.mob_options
         ? str_dup(SHAPE_PROTO(ch)->proto->specials.mob_options)
         : 0;
+    /* The same for the death cries: the game gets its own, as free_proto frees the editor's. */
+    proto->player.death_cry = SHAPE_PROTO(ch)->proto->player.death_cry
+        ? str_dup(SHAPE_PROTO(ch)->proto->player.death_cry)
+        : 0;
+    proto->player.death_cry2 = SHAPE_PROTO(ch)->proto->player.death_cry2
+        ? str_dup(SHAPE_PROTO(ch)->proto->player.death_cry2)
+        : 0;
     /*   printf("desc:%s.\b",proto->player.description); */
 
     if (SHAPE_PROTO(ch)->proto->player.language > 0
@@ -2702,6 +2713,7 @@ void implement_proto(const struct char_data* ch, bool report_vendor = true, bool
         const bool blocked = report_blocked_program(ch, SHAPE_PROTO(ch)->proto, number, mob_index[number].virt);
         walker_config_check(mob_proto + number, mob_index[number].virt, has_options_program(mob_proto + number, number) || blocked, ch);
     }
+    return true;
 }
 // Entry point for the `shape` OLC command (mobile, object, room, zone, program, script, and
 // master_* admin subcommands).
@@ -2720,6 +2732,15 @@ ACMD(do_shape)
         key = 0;
     else {
         stlen += i = strlen(str);
+        /* `copy` from its first letter; `reset` from "re", as "r" and "ro" mean room. */
+        if (!strncmp("copy", str, i)) {
+            shape_copy_command(ch, argument + stlen);
+            return;
+        }
+        if (i >= 2 && !strncmp("reset", str, i)) {
+            shape_reset_command(ch, argument + stlen);
+            return;
+        }
         if (!strncmp("mobile", str, i))
             key = SHAPE_PROTOS;
         else if (!strncmp("object", str, i))
@@ -3025,6 +3046,8 @@ void free_proto(struct char_data* ch)
         RELEASE(SHAPE_PROTO(ch)->proto->player.long_descr);
         RELEASE(SHAPE_PROTO(ch)->proto->player.description);
         RELEASE(SHAPE_PROTO(ch)->proto->specials.mob_options);
+        RELEASE(SHAPE_PROTO(ch)->proto->player.death_cry);
+        RELEASE(SHAPE_PROTO(ch)->proto->player.death_cry2);
         RELEASE(SHAPE_PROTO(ch)->proto);
         SHAPE_PROTO(ch)
             ->proto
@@ -3235,11 +3258,7 @@ void extra_coms_proto(struct char_data* ch, char* argument)
             = SHAPE_EDIT;
         break;
     case SHAPE_DONE: {
-        /* The save reports vendor, banker, ranger or mage problems exactly when this is
-         * true (the same tests replace_proto makes), so implement doesn't repeat them. */
-        struct char_data* proto = SHAPE_PROTO(ch)->proto;
-        bool save_reports = has_options_program(proto, proto->nr)
-            || options_program_blocked(proto, proto->nr) == options_program_block::after_implement;
+        const bool save_reports = proto_save_reports_options(ch);
         /* A failed save must not throw the edits away. */
         if (replace_proto(ch, argument) < 0) {
             send_to_char("Not saved - still shaping. Fix the problem and /done again,\n\r"
@@ -3261,6 +3280,10 @@ void extra_coms_proto(struct char_data* ch, char* argument)
 void shape_center(struct char_data* ch, char* argument)
 {
 
+    if (shape_copy_pending(ch)) {
+        shape_copy_answer(ch, argument);
+        return;
+    }
     if (ch->temp)
         switch (*(sh_int*)ch->temp) {
         case SHAPE_PROTOS:

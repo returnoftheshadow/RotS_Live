@@ -93,6 +93,32 @@ Zone files are created outside the game. You shape a vnum that belongs
 to your zone; if it is not in the file yet, the editor starts a blank one
 and /save puts it in. 'new', '/add' and '/delete' are disabled.
 
+Copy and reset write one record straight to its file after you type 'yes':
+  shape copy <obj|mob|room|script> <from> <to>
+  shape reset <obj|mob|room|script> <number>
+Copy writes <from>'s record onto <to> and changes nothing else: <from>, and
+anything that points at either number, stay as they are. Reset puts the
+record back to the blank one the editor starts with (a gizmo, a golem, an
+empty room or script). You need rights on the zone being written only.
+Both are off unless an implementor turns them on for the port with
+'gameoptions shape_copy 1' (no reboot needed); they are meant for the
+test port only. Short forms work: 'shape c o 1350 1360', 'shape re mob 2210'
+('r' is still room). Zones and programs cannot be copied or reset.
+Objects: the version matters on live only. It makes live players' copies
+refresh at their next login once the files go there, so copy and reset
+set it to what live needs: not on live, version 0; otherwise one past
+live's, never more, however often this port bumped it. The prompt says
+which.
+Live's files are found through the game option live_lib (help
+gameoptions). If it is empty, or live's files can't be read, the version
+is bumped as /22 'b' does; a new object gets 0. A new number appears in
+game after the next reboot.
+A skin always has its base's version, so copy can't bump it: when live
+already has that version, or the base has none, the prompt says to bump
+the base (/22 b) so live players' copies refresh.
+An object's skins change with it, and the prompt names them. An object
+that has skins can't be replaced by a skin, a key or a note.
+
 See also: SHAPE OBJECT, SHAPE MOB, SHAPE ZONE
 #
 GENERAL
