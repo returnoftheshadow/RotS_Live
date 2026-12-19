@@ -152,12 +152,13 @@ def main() -> None:
         # Verify rots_guard_binary reads SOURCE_DIR only inside the non-INTERFACE_LIBRARY guard
         # (CMake 3.18 rejects reading SOURCE_DIR on INTERFACE_LIBRARY targets).
         guard_text = GUARDS.read_text(encoding="utf-8")
-        guard_body = guard_text.split("function(rots_guard_allowlist", 1)[0]
+        guard_lines = guard_text.split("function(rots_guard_allowlist", 1)[0].splitlines()
+        guard_body = "\n".join(line for line in guard_lines if not line.lstrip().startswith("#"))
         iface_branch = 'if(NOT kind STREQUAL "INTERFACE_LIBRARY")'
-        if guard_body.count("SOURCE_DIR") != 1 or iface_branch not in guard_body:
+        if guard_body.count(" SOURCE_DIR)") != 1 or iface_branch not in guard_body:
             raise RuntimeError("rots_guard_binary must guard SOURCE_DIR inside non-INTERFACE_LIBRARY")
 
-        if guard_body.index("SOURCE_DIR") < guard_body.index(iface_branch):
+        if guard_body.index(" SOURCE_DIR)") < guard_body.index(iface_branch):
             raise RuntimeError("rots_guard_binary reads SOURCE_DIR before INTERFACE_LIBRARY check")
 
         # 2. Unused forbidden archive (no calls from main.cpp) is rejected.

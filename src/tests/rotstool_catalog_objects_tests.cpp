@@ -383,15 +383,14 @@ namespace {
         {
             std::error_code error;
             const disk::path real_base = root / "real-base";
-            disk::create_directories(real_base / "lib/world/obj", error);
+            disk::create_directory(real_base, error);
+            ASSERT_FALSE(error);
+            disk::copy(root / "lib", real_base / "lib", disk::copy_options::recursive, error);
             ASSERT_FALSE(error);
             disk::create_directory(real_base / "out", error);
             ASSERT_FALSE(error);
             disk::permissions(real_base / "out", disk::perms::owner_all, error);
             ASSERT_FALSE(error);
-            write_file_bytes(real_base / "lib/world/obj/index", "11.obj\n$\n");
-            write_file_bytes(real_base / "lib/world/obj/11.obj",
-                "#1106\nkey~\na key~\n~\n~\n18 0 1\n0 0 0 0 0\n1 1 -1\n1 0 4 0 0\n#99999\n");
             disk::create_directory_symlink(real_base, root / "alias-base", error);
             ASSERT_FALSE(error);
             std::ostringstream out;
