@@ -157,7 +157,7 @@ def main() -> None:
         excessive_hit = SPEC.replace('"hit": 20', '"hit": 32767')
         maximum = r"[0-9]+" if arguments.portable_random else "166"
         refusal = re.compile(
-            rf"Could not make the character Borin: Borin's hit 32767 is above its maximum of {maximum}\."
+            rf"validate \(hit\): Borin's hit 32767 is above its maximum of {maximum}\."
         )
         _check_failure(tool, root / "late", excessive_hit, refusal)
 
@@ -168,7 +168,7 @@ def main() -> None:
                 fault_tool,
                 root / "reopen",
                 SPEC,
-                "Could not read back Borin's objects file: test refusal after inventory read",
+                "verify (character #2): Could not read back objects file.",
             )
             print("Readback rollback check passed")
     print("Fixture CLI checks passed")

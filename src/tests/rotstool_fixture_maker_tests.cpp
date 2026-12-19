@@ -1,310 +1,284 @@
 #include "fixture_character_maker.h"
 
-#include "account_management.h"
 #include "character_json.h"
 #include "db.h"
+#include "handler.h"
+#include "limits.h"
 #include "owned_character.h"
 #include "profession_points.h"
+#include "rots/character_creation/character_progression.h"
 #include "rots/class_catalog/playable_races.h"
-#include "rotstool_fixture_files.h"
+#include "rots/class_catalog/race_traits.h"
+#include "rots/class_catalog/skill_catalog.h"
+#include "rots/dice/random_source.h"
+#include "rots/dice/stdlib_random_source.h"
+#include "rots/persistence_codec/player_codec.h"
 #include "server_new_character.h"
 #include "spells.h"
 #include "structs.h"
-#include "temporary_working_directory.h"
 #include "test_random_utils.h"
 #include "utils.h"
 
 #include <gtest/gtest.h>
 
+#include <array>
+#include <cstdint>
 #include <cstdlib>
 #include <ctime>
-#include <filesystem>
-#include <set>
 #include <string>
-#include <system_error>
-#include <utility>
 #include <vector>
 
 extern int top_of_p_table;
 extern long top_idnum;
+extern const char *specialize_name[];
 
 namespace {
 
-// The idnum every test hands the maker.
-constexpr long fixture_idnum = 9000001;
+static_assert(rots::class_catalog::MAX_SKILLS == static_cast<std::size_t>(MAX_SKILLS));
+static_assert(rots::class_catalog::SPECIALIZATION_COUNT == game_types::PS_Count);
+static_assert(rots::class_catalog::LEVEL_MAX == LEVEL_MAX);
+static_assert(rots::class_catalog::LEVEL_IMMORT == LEVEL_IMMORT);
+static_assert(rots::class_catalog::LEVEL_IMPL == LEVEL_IMPL);
+static_assert(rots::class_catalog::SKILL_NATURAL_ATTACK == SKILL_NATURAL_ATTACK);
+static_assert(rots::class_catalog::SKILL_STEALTH == SKILL_STEALTH);
+static_assert(rots::class_catalog::SKILL_TRAVELLING == SKILL_TRAVELLING);
+static_assert(rots::class_catalog::SPELL_BLINK == SPELL_BLINK);
+static_assert(rots::class_catalog::SPECIALIZATION_DEFENDER == PLRSPEC_DFND);
 
-// The room every test character loads into.
-constexpr int fixture_load_room = 1101;
-
-// The level-30 ranger split consumes the same draws before applying any overrides.
+constexpr std::uint64_t FIXTURE_IDNUM = 9000001u;
+constexpr int FIXTURE_LOAD_ROOM = 1101;
+constexpr std::int64_t FIXED_TIME = 1'700'000'000;
 constexpr int LEVEL_30_DRAWS = 3'554;
+const std::vector<int> EXPECTED_KNOWLEDGE{95, 100, 77};
 
-// Percentages in spec order (travelling, magic missile, stealth).
-const std::vector<int> EXPECTED_KNOWLEDGE { 95, 100, 77 };
-
-// Sets top_of_p_table for one test and puts its previous value back when the test ends.
-class ScopedPlayerTableTop {
-public:
-    explicit ScopedPlayerTableTop(int scoped_value)
-        : saved_value(top_of_p_table)
-    {
-        top_of_p_table = scoped_value;
+// Deterministic alternating stream matching the F2 scripted-draw contract.
+class AlternatingRandomSource final : public rots::dice::RandomSource {
+  public:
+    int next_int(int from, int to) override {
+        const double sample = unit();
+        return from + static_cast<int>(sample * static_cast<double>(to - from + 1));
     }
 
-    ~ScopedPlayerTableTop()
-    {
-        top_of_p_table = saved_value;
+    int roll_dice(int count, int sides) override {
+        int total = 0;
+        for (int index = 0; index < count; ++index) {
+            total += next_int(1, sides);
+        }
+        return total;
     }
 
-    ScopedPlayerTableTop(const ScopedPlayerTableTop&) = delete;
-    ScopedPlayerTableTop& operator=(const ScopedPlayerTableTop&) = delete;
+    double unit() override {
+        const double value = (count % 2 == 0) ? 0.75 : 0.625;
+        ++count;
+        return value;
+    }
 
-private:
-    // top_of_p_table before this object changed it.
-    int saved_value;
+    int draw_count() const { return count; }
+
+  private:
+    int count = 0;
 };
 
-// Returns the character stored, read back the way login reads a player file.
-owned_character load_stored_character(const char_file_u& stored)
-{
-    owned_character character;
-    store_to_char(&stored, character);
-    return character;
-}
-
-// Compare every named field in the character file except the two separately bounded wall-clock values.
-std::string saved_document(const char_file_u& stored)
-{
+// Serializes a stored server character with fixed birth/played fields for deterministic comparison.
+std::string saved_document(const char_file_u &stored) {
     auto record = character_json::character_data_from_store(stored);
     record.timers.birth = 1'600'000'000;
     record.timers.played_seconds = 0;
     return character_json::serialize_character_to_json(record);
 }
 
-// Expects two ability sets to hold the same values.
-void expect_same_abilities(const char_ability_data& expected, const char_ability_data& actual)
-{
-    EXPECT_EQ(expected.str, actual.str);
-    EXPECT_EQ(expected.lea, actual.lea);
-    EXPECT_EQ(expected.intel, actual.intel);
-    EXPECT_EQ(expected.wil, actual.wil);
-    EXPECT_EQ(expected.dex, actual.dex);
-    EXPECT_EQ(expected.con, actual.con);
+// Encodes a portable CharacterRecord through persistence_codec and reloads it via the server's
+// JSON reader so both wire format and login compatibility are checked.
+char_file_u round_trip_to_store(const rots::persistence_dto::CharacterRecord &record) {
+    const auto encoded = rots::persistence_codec::encode_character(record);
+    EXPECT_TRUE(static_cast<bool>(encoded)) << "encode_character failed";
+    char_file_u stored{};
+    if (encoded) {
+        character_json::CharacterData parsed;
+        std::string error;
+        EXPECT_TRUE(
+            character_json::deserialize_character_from_json(*encoded.value(), &parsed, &error))
+            << error;
+        EXPECT_TRUE(character_json::apply_character_data_to_store(parsed, &stored, &error))
+            << error;
+    }
+    return stored;
+}
+
+std::string saved_document(const rots::persistence_dto::CharacterRecord &record) {
+    return saved_document(round_trip_to_store(record));
+}
+
+owned_character load_stored_character(const char_file_u &stored) {
+    owned_character character;
+    store_to_char(&stored, character);
+    return character;
+}
+
+void expect_same_abilities(const rots::persistence_dto::CharacterRecord::Abilities &expected,
+                           const rots::persistence_dto::CharacterRecord::Abilities &actual) {
+    EXPECT_EQ(expected.strength, actual.strength);
+    EXPECT_EQ(expected.learning, actual.learning);
+    EXPECT_EQ(expected.intelligence, actual.intelligence);
+    EXPECT_EQ(expected.will, actual.will);
+    EXPECT_EQ(expected.dexterity, actual.dexterity);
+    EXPECT_EQ(expected.constitution, actual.constitution);
     EXPECT_EQ(expected.hit, actual.hit);
     EXPECT_EQ(expected.mana, actual.mana);
     EXPECT_EQ(expected.move, actual.move);
 }
 
-} // namespace
-
-// Gives each test a temporary lib holding one account, as the working directory.
 class RotstoolFixtureMaker : public testing::Test {
-protected:
-    void SetUp() override
-    {
-        // Values another test queued for the wrapped number() would otherwise be used here.
-        clear_test_random_values();
-
-        std::error_code error;
-        ASSERT_FALSE(HasFailure()) << "Temporary working directory unavailable";
-        lib = std::filesystem::current_path(error);
-        ASSERT_FALSE(error) << error.message();
-        std::filesystem::permissions(".", std::filesystem::perms::owner_all, error);
-        ASSERT_FALSE(error) << error.message();
-
-        now = static_cast<long>(std::time(nullptr));
-        account::AccountData account;
-        std::string account_error;
-        ASSERT_TRUE(account::create_account_for_email(lib.string(), "maker@example.com", "Maker1pass", now, &account,
-            &account_error))
-            << account_error;
-        account_name = account.account_name;
-    }
-
-    // Returns a human female with a 70/20/0/60 split at the given level.
-    FixtureSpec::Character make_spec(int level) const
-    {
+  protected:
+    FixtureSpec::Character make_spec(int level) const {
         FixtureSpec::Character spec;
         spec.name = "testmage";
         spec.race = RACE_HUMAN;
         spec.sex = SEX_FEMALE;
         std::string split_error;
-        spec.profession_points = ProfessionPoints::create({ 0, 70, 20, 0, 60 }, split_error);
+        spec.profession_points =
+            rots::class_catalog::ProfessionPoints::create({0, 70, 20, 0, 60}, split_error);
         spec.level = level;
-        spec.load_room = rots::domain_ids::RoomVnum { fixture_load_room };
+        spec.load_room = rots::domain_ids::RoomVnum{FIXTURE_LOAD_ROOM};
         return spec;
     }
 
-    // Uses a ranger-heavy split so travelling and stealth both affect the derived limits.
-    [[nodiscard]] FixtureSpec::Character make_practised_spec(int level) const
-    {
+    FixtureSpec::Character make_practised_spec(int level) const {
         FixtureSpec::Character spec = make_spec(level);
         std::string split_error;
-        spec.profession_points = ProfessionPoints::create({ 0, 60, 0, 70, 20 }, split_error);
+        spec.profession_points =
+            rots::class_catalog::ProfessionPoints::create({0, 60, 0, 70, 20}, split_error);
         EXPECT_TRUE(spec.profession_points.has_value()) << split_error;
-        spec.skill_practices = { { SKILL_TRAVELLING, 14 }, { SPELL_MAGIC_MISSILE, 7 }, { SKILL_STEALTH, 9 } };
+        spec.skill_practices = {
+            {SKILL_TRAVELLING, 14}, {SPELL_MAGIC_MISSILE, 7}, {SKILL_STEALTH, 9}};
         return spec;
     }
 
-    // Checks the draw count even on refusal. Each four alternating rolls give 5, 4, 5, 4
-    // in some order, so the six abilities total 84 and pass both roll windows.
-    [[nodiscard]] bool make_with_scripted_draws(const FixtureSpec::Character& spec, int draw_count,
-        char_file_u& out_stored, std::vector<int>& out_knowledge, std::string& out_error) const
-    {
-        constexpr long LAST_LOGON = 1'700'000'000;
-        for (int draw = 0; draw < draw_count; ++draw) {
-            double value = 0.625;
-            if (draw % 2 == 0) {
-                value = 0.75;
-            }
-            push_test_random_value(value);
-        }
-
-        constexpr double MARKER = 0.125;
-        push_test_random_value(MARKER);
-        const bool made = make_fixture_character(spec, account_name, fixture_idnum, LAST_LOGON, out_stored,
-            out_knowledge, out_error);
-        const double next_draw = number();
-        clear_test_random_values();
-        EXPECT_EQ(next_draw, MARKER) << "Expected " << draw_count << " draws at level " << spec.level;
-        return made;
+    FixtureResult make_with_scripted_draws(const FixtureSpec::Character &spec,
+                                           int draw_count) const {
+        AlternatingRandomSource random;
+        const auto result = make_fixture_character(
+            spec, rots::domain_ids::PersistentId{FIXTURE_IDNUM}, FIXED_TIME, "", random);
+        EXPECT_EQ(random.draw_count(), draw_count) << "level " << spec.level;
+        return result;
     }
-
-    // Owns a unique directory and restores the caller directory after every test.
-    rots_tests::TemporaryWorkingDirectory scratch;
-    // The temporary lib the test makes characters in.
-    std::filesystem::path lib;
-    // The account the test's characters belong to, on disk without them.
-    std::string account_name;
-    // The time passed to the maker as the last logon.
-    long now = 0;
 };
 
-TEST_F(RotstoolFixtureMaker, CreatesEachRaceAndSexInOrderOnTheServersRandomStream)
-{
+TEST_F(RotstoolFixtureMaker, CreatesEachRaceAndSexInOrderOnTheServersRandomStream) {
     const new_character_tests::ScopedRandomStream random_stream;
-    const auto& races = rots::class_catalog::playable_races();
+    const auto &races = rots::class_catalog::playable_races();
     ASSERT_EQ(races.size(), 10u);
     constexpr unsigned int SEED = 72'321;
-    constexpr long LAST_LOGON = 1'700'000'000;
     FixtureSpec::Character spec = make_spec(1);
     spec.name = new_character_tests::CHARACTER_NAME;
-    spec.load_room = rots::domain_ids::RoomVnum { login_tests::LOAD_ROOM_VNUM };
+    spec.load_room = rots::domain_ids::RoomVnum{login_tests::LOAD_ROOM_VNUM};
     ASSERT_TRUE(spec.profession_points.has_value());
-    const auto& split = spec.profession_points->split();
+    const auto &split = spec.profession_points->split();
 
     std::srand(SEED);
     std::vector<std::string> server_documents;
     server_documents.reserve(races.size() * 2);
-    for (const auto& race : races) {
-        for (const int sex : { SEX_MALE, SEX_FEMALE }) {
-            const new_character_tests::CreationChoice choice { race.race, sex, split };
+    for (const auto &race : races) {
+        for (const int sex : {SEX_MALE, SEX_FEMALE}) {
+            const new_character_tests::CreationChoice choice{race.race, sex, split};
             auto created = new_character_tests::create_on_server(choice);
-            created.stored.last_logon = LAST_LOGON;
-            std::string document = saved_document(created.stored);
-            server_documents.push_back(std::move(document));
+            created.stored.last_logon = static_cast<long>(FIXED_TIME);
+            // The creation dialogue sets wimp_level = 10, not create_on_server().
+            created.stored.specials2.wimp_level = 10;
+            server_documents.push_back(saved_document(created.stored));
         }
     }
     const int next_server_draw = std::rand();
 
     std::srand(SEED);
+    rots::dice::StdlibRandomSource random;
     std::size_t position = 0;
-    std::vector<int> knowledge;
-    std::string error_message;
-    for (const auto& race : races) {
-        for (const int sex : { SEX_MALE, SEX_FEMALE }) {
+    for (const auto &race : races) {
+        for (const int sex : {SEX_MALE, SEX_FEMALE}) {
             SCOPED_TRACE(testing::Message() << race.name << " sex " << sex);
             spec.race = race.race;
             spec.sex = sex;
-            char_file_u stored { };
-            const auto started_at = std::time(nullptr);
-            ASSERT_TRUE(make_fixture_character(spec, account_name, new_character_tests::NEW_IDNUM,
-                LAST_LOGON, stored, knowledge, error_message))
-                << error_message;
-            const auto finished_at = std::time(nullptr);
-            EXPECT_GE(stored.birth, started_at);
-            EXPECT_LE(stored.birth, finished_at);
-            EXPECT_GE(stored.played, 0);
-            EXPECT_LE(stored.played, finished_at - started_at);
-            EXPECT_TRUE(knowledge.empty());
-            const auto actual = saved_document(stored);
-            EXPECT_EQ(actual, server_documents[position]);
+            const auto result =
+                make_fixture_character(spec,
+                                       rots::domain_ids::PersistentId{static_cast<std::uint64_t>(
+                                           new_character_tests::NEW_IDNUM)},
+                                       FIXED_TIME, "", random);
+            ASSERT_TRUE(static_cast<bool>(result)) << result.error()->reason;
+            EXPECT_TRUE(result.value()->knowledge.empty());
+            EXPECT_EQ(result.value()->record.birth, FIXED_TIME);
+            EXPECT_EQ(result.value()->record.played_seconds, 0);
+            EXPECT_EQ(result.value()->record.last_logon, FIXED_TIME);
+            EXPECT_EQ(saved_document(result.value()->record), server_documents[position]);
             ++position;
         }
     }
-    const int next_fixture_draw = std::rand();
-    EXPECT_EQ(next_fixture_draw, next_server_draw);
+    EXPECT_EQ(std::rand(), next_server_draw);
 }
 
-TEST_F(RotstoolFixtureMaker, PreservesProgressionAndPracticeOrderThroughTheLastLevel)
-{
-    // Results observed for fixed draws, including the reroll at six and conversion to a god.
+TEST_F(RotstoolFixtureMaker, PreservesProgressionAndPracticeOrderThroughTheLastLevel) {
     struct Progression {
-        int level; // Requested whole level.
-        int draws; // Rolls consumed through this level.
-        int experience; // Saved XP, including the starting grant.
-        int mini_level; // Saved progress between whole levels.
-        int sessions; // Practice sessions available at this level.
-        int mage; // Levels earned in the secondary profession.
-        int ranger; // Levels earned in the primary profession.
-        int warrior; // Levels earned in the weakest nonzero profession.
-        int hit; // Current HP after applying stealth.
-        int mana; // Current mana after levelling.
-        int move; // Current movement after travelling.
+        int level;
+        int draws;
+        int experience;
+        int mini_level;
+        int sessions;
+        int mage;
+        int ranger;
+        int warrior;
+        int hit;
+        int mana;
+        int move;
     };
     constexpr Progression CASES[] = {
-        { 1, 71, 3'000, 141, 16, 1, 1, 0, 18, 64, 116 },
-        { 2, 130, 6'000, 200, 22, 1, 1, 0, 22, 64, 116 },
-        { 6, 554, 54'000, 600, 46, 4, 5, 2, 44, 64, 116 },
-        { 30, LEVEL_30_DRAWS, 1'350'000, 3'000, 190, 23, 25, 13, 182, 64, 116 },
-        { LEVEL_IMPL, 12'304, 15'000'000, 10'000, 610, 23, 25, 13, 182, 64, 116 },
+        {1, 71, 3'000, 141, 16, 1, 1, 0, 18, 64, 116},
+        {2, 130, 6'000, 200, 22, 1, 1, 0, 22, 64, 116},
+        {6, 554, 54'000, 600, 46, 4, 5, 2, 44, 64, 116},
+        {30, LEVEL_30_DRAWS, 1'350'000, 3'000, 190, 23, 25, 13, 182, 64, 116},
+        {LEVEL_IMPL, 12'304, 15'000'000, 10'000, 610, 23, 25, 13, 182, 64, 116},
     };
 
-    std::vector<int> knowledge;
-    std::string error_message;
-    for (const auto& expected : CASES) {
+    for (const auto &expected : CASES) {
         SCOPED_TRACE(expected.level);
-        const auto spec = make_practised_spec(expected.level);
-        char_file_u stored { };
-        ASSERT_TRUE(make_with_scripted_draws(spec, expected.draws, stored, knowledge, error_message))
-            << error_message;
-        EXPECT_EQ(stored.level, expected.level);
-        EXPECT_EQ(stored.points.exp, expected.experience);
-        EXPECT_EQ(stored.specials2.mini_level, expected.mini_level);
-        EXPECT_EQ(stored.specials2.max_mini_level, expected.mini_level);
-        EXPECT_EQ(stored.specials2.spells_to_learn, expected.sessions);
-        EXPECT_EQ(stored.profs.prof_level[PROF_MAGE], expected.mage);
-        EXPECT_EQ(stored.profs.prof_level[PROF_CLERIC], 0);
-        EXPECT_EQ(stored.profs.prof_level[PROF_RANGER], expected.ranger);
-        EXPECT_EQ(stored.profs.prof_level[PROF_WARRIOR], expected.warrior);
-        EXPECT_EQ(stored.tmpabilities.hit, expected.hit);
-        EXPECT_EQ(stored.tmpabilities.mana, expected.mana);
-        EXPECT_EQ(stored.tmpabilities.move, expected.move);
-        EXPECT_EQ(stored.skills[SKILL_TRAVELLING], 14);
-        EXPECT_EQ(stored.skills[SPELL_MAGIC_MISSILE], 7);
-        EXPECT_EQ(stored.skills[SKILL_STEALTH], 9);
-        EXPECT_EQ(knowledge, EXPECTED_KNOWLEDGE);
-        EXPECT_EQ(stored.points.gold, 275);
-        EXPECT_EQ(stored.constabilities.hit, 10);
-        EXPECT_EQ(stored.constabilities.mana, 40);
-        EXPECT_EQ(stored.constabilities.move, 80);
+        const auto result =
+            make_with_scripted_draws(make_practised_spec(expected.level), expected.draws);
+        ASSERT_TRUE(static_cast<bool>(result)) << result.error()->reason;
+        const auto &record = result.value()->record;
+        EXPECT_EQ(record.level, expected.level);
+        EXPECT_EQ(record.points.experience, expected.experience);
+        EXPECT_EQ(record.mini_level, expected.mini_level);
+        EXPECT_EQ(record.max_mini_level, expected.mini_level);
+        EXPECT_EQ(record.spells_to_learn, expected.sessions);
+        EXPECT_EQ(record.professions[0].level, expected.mage);
+        EXPECT_EQ(record.professions[1].level, 0);
+        EXPECT_EQ(record.professions[2].level, expected.ranger);
+        EXPECT_EQ(record.professions[3].level, expected.warrior);
+        EXPECT_EQ(record.temporary_abilities.hit, expected.hit);
+        EXPECT_EQ(record.temporary_abilities.mana, expected.mana);
+        EXPECT_EQ(record.temporary_abilities.move, expected.move);
+        EXPECT_EQ(record.skills[SKILL_TRAVELLING], 14);
+        EXPECT_EQ(record.skills[SPELL_MAGIC_MISSILE], 7);
+        EXPECT_EQ(record.skills[SKILL_STEALTH], 9);
+        EXPECT_EQ(result.value()->knowledge, EXPECTED_KNOWLEDGE);
+        EXPECT_EQ(record.points.gold, 275);
+        EXPECT_EQ(record.rolled_abilities.hit, 10);
+        EXPECT_EQ(record.rolled_abilities.mana, 40);
+        EXPECT_EQ(record.rolled_abilities.move, 80);
 
         if (expected.level == LEVEL_IMPL) {
-            EXPECT_EQ(stored.race, RACE_GOD);
-            EXPECT_EQ(stored.specials2.conditions[FULL], 255);
-            EXPECT_EQ(stored.specials2.conditions[THIRST], 255);
-            EXPECT_EQ(stored.specials2.conditions[DRUNK], 255);
+            EXPECT_EQ(record.race, RACE_GOD);
+            EXPECT_EQ(record.full, 255);
+            EXPECT_EQ(record.thirst, 255);
+            EXPECT_EQ(record.drunk, 255);
         } else {
-            EXPECT_EQ(stored.race, RACE_HUMAN);
-            EXPECT_EQ(stored.specials2.conditions[FULL], 48);
-            EXPECT_EQ(stored.specials2.conditions[THIRST], 48);
-            EXPECT_EQ(stored.specials2.conditions[DRUNK], 0);
+            EXPECT_EQ(record.race, RACE_HUMAN);
+            EXPECT_EQ(record.full, 48);
+            EXPECT_EQ(record.thirst, 48);
+            EXPECT_EQ(record.drunk, 0);
         }
     }
 }
 
-TEST_F(RotstoolFixtureMaker, AcceptsTheExactDerivedLimitsAndRejectsOneExtraPointInEachPool)
-{
+TEST_F(RotstoolFixtureMaker, AcceptsTheExactDerivedLimitsAndRejectsOneExtraPointInEachPool) {
     auto spec = make_practised_spec(30);
     spec.stored.constitution = 25;
     spec.stored.dexterity = 20;
@@ -319,244 +293,146 @@ TEST_F(RotstoolFixtureMaker, AcceptsTheExactDerivedLimitsAndRejectsOneExtraPoint
     spec.mana = 375;
     spec.move = 173;
 
-    char_file_u stored { };
-    std::vector<int> knowledge;
-    std::string error_message;
-    ASSERT_TRUE(make_with_scripted_draws(spec, LEVEL_30_DRAWS, stored, knowledge, error_message))
-        << error_message;
-    EXPECT_EQ(stored.points.gold, 0);
-    EXPECT_EQ(stored.specials2.conditions[FULL], 0);
-    EXPECT_EQ(stored.specials2.conditions[THIRST], -1);
-    EXPECT_EQ(stored.profs.specialization, game_types::PS_Defender);
-    EXPECT_EQ(stored.tmpabilities.hit, 279);
-    EXPECT_EQ(stored.tmpabilities.mana, 375);
-    EXPECT_EQ(stored.tmpabilities.move, 173);
-    EXPECT_EQ(knowledge, EXPECTED_KNOWLEDGE);
+    const auto ok = make_with_scripted_draws(spec, LEVEL_30_DRAWS);
+    ASSERT_TRUE(static_cast<bool>(ok)) << ok.error()->reason;
+    EXPECT_EQ(ok.value()->record.points.gold, 0);
+    EXPECT_EQ(ok.value()->record.full, 0);
+    EXPECT_EQ(ok.value()->record.thirst, -1);
+    EXPECT_EQ(ok.value()->record.specialization, game_types::PS_Defender);
+    EXPECT_EQ(ok.value()->record.temporary_abilities.hit, 279);
+    EXPECT_EQ(ok.value()->record.temporary_abilities.mana, 375);
+    EXPECT_EQ(ok.value()->record.temporary_abilities.move, 173);
+    EXPECT_EQ(ok.value()->knowledge, EXPECTED_KNOWLEDGE);
 
-    const int table_top = top_of_p_table;
-    const long highest_id = top_idnum;
-    spec.hit = 279 + 1;
-    EXPECT_FALSE(make_with_scripted_draws(spec, LEVEL_30_DRAWS, stored, knowledge, error_message));
-    EXPECT_EQ(error_message, "Testmage's hit 280 is above its maximum of 279.");
+    const char_file_u round_tripped = round_trip_to_store(ok.value()->record);
+    const owned_character loaded = load_stored_character(round_tripped);
+    EXPECT_EQ(GET_MAX_HIT(loaded.get()), 279);
+    EXPECT_EQ(GET_MAX_MANA(loaded.get()), 375);
+    EXPECT_EQ(GET_MAX_MOVE(loaded.get()), 173);
+    EXPECT_EQ(GET_HIT(loaded.get()), 279);
+    EXPECT_EQ(GET_MANA(loaded.get()), 375);
+    EXPECT_EQ(GET_MOVE(loaded.get()), 173);
+
+    // Check order is hit, then mana, then move when multiple pools exceed maximums.
+    spec.hit = 280;
+    spec.mana = 376;
+    spec.move = 174;
+    const auto bad_hit = make_with_scripted_draws(spec, LEVEL_30_DRAWS);
+    ASSERT_FALSE(static_cast<bool>(bad_hit));
+    EXPECT_EQ(bad_hit.error()->stage, "validate");
+    EXPECT_EQ(bad_hit.error()->item, "hit");
+    EXPECT_EQ(bad_hit.error()->reason, "Testmage's hit 280 is above its maximum of 279.");
 
     spec.hit = 279;
-    spec.mana = 375 + 1;
-    EXPECT_FALSE(make_with_scripted_draws(spec, LEVEL_30_DRAWS, stored, knowledge, error_message));
-    EXPECT_EQ(error_message, "Testmage's mana 376 is above its maximum of 375.");
+    spec.mana = 376;
+    const auto bad_mana = make_with_scripted_draws(spec, LEVEL_30_DRAWS);
+    ASSERT_FALSE(static_cast<bool>(bad_mana));
+    EXPECT_EQ(bad_mana.error()->item, "mana");
+    EXPECT_EQ(bad_mana.error()->reason, "Testmage's mana 376 is above its maximum of 375.");
 
     spec.mana = 375;
-    spec.move = 173 + 1;
-    EXPECT_FALSE(make_with_scripted_draws(spec, LEVEL_30_DRAWS, stored, knowledge, error_message));
-    EXPECT_EQ(error_message, "Testmage's move 174 is above its maximum of 173.");
-    EXPECT_EQ(top_of_p_table, table_top);
-    EXPECT_EQ(top_idnum, highest_id);
+    spec.move = 174;
+    const auto bad_move = make_with_scripted_draws(spec, LEVEL_30_DRAWS);
+    ASSERT_FALSE(static_cast<bool>(bad_move));
+    EXPECT_EQ(bad_move.error()->item, "move");
+    EXPECT_EQ(bad_move.error()->reason, "Testmage's move 174 is above its maximum of 173.");
 }
 
-TEST_F(RotstoolFixtureMaker, MissingPointsRefuseTheSecondCharacterWithoutDrawingOrWriting)
-{
+TEST_F(RotstoolFixtureMaker, MissingPointsRefuseTheSecondCharacterWithoutDrawing) {
     const auto first = make_practised_spec(2);
     auto second = make_spec(2);
     second.name = "second";
     second.profession_points.reset();
-    const auto before = rots_tests::files_under(lib);
-    const int table_top = top_of_p_table;
-    const long highest_id = top_idnum;
 
-    char_file_u stored { };
-    std::string error_message;
-    std::vector<int> knowledge;
-    ASSERT_TRUE(make_with_scripted_draws(first, 130, stored, knowledge, error_message))
-        << error_message;
-    EXPECT_FALSE(make_with_scripted_draws(second, 0, stored, knowledge, error_message));
-    EXPECT_EQ(error_message, "The character has no profession points.");
-    EXPECT_EQ(top_of_p_table, table_top);
-    EXPECT_EQ(top_idnum, highest_id);
-    const auto after = rots_tests::files_under(lib);
-    EXPECT_EQ(rots_tests::changed_paths(before, after), std::set<std::string> { }) << "A rejected fixture changed the account tree";
+    ASSERT_TRUE(static_cast<bool>(make_with_scripted_draws(first, 130)));
+    const auto rejected = make_with_scripted_draws(second, 0);
+    ASSERT_FALSE(static_cast<bool>(rejected));
+    EXPECT_EQ(rejected.error()->stage, "draft");
+    EXPECT_EQ(rejected.error()->item, "profession");
+    EXPECT_EQ(rejected.error()->reason, "The character has no profession points.");
 }
 
-TEST_F(RotstoolFixtureMaker, MakesACustomMageAtTheRequestedLevel)
-{
-    const FixtureSpec::Character spec = make_spec(30);
-    ASSERT_TRUE(spec.profession_points.has_value());
-    char_file_u stored {};
-    std::vector<int> knowledge;
-    std::string error_message;
-    ASSERT_TRUE(make_fixture_character(spec, account_name, fixture_idnum, now, stored, knowledge, error_message))
-        << error_message;
-
-    EXPECT_EQ(stored.level, 30);
-    EXPECT_EQ(stored.specials2.idnum, fixture_idnum);
-    EXPECT_EQ(stored.specials2.load_room, fixture_load_room);
-    EXPECT_EQ(stored.last_logon, now);
-    EXPECT_STREQ(stored.name, "Testmage");
-    EXPECT_EQ(stored.profs.prof_coof[PROF_MAGE], 70);
-    EXPECT_EQ(stored.profs.prof_coof[PROF_CLERIC], 20);
-    EXPECT_EQ(stored.profs.prof_coof[PROF_RANGER], 0);
-    EXPECT_EQ(stored.profs.prof_coof[PROF_WARRIOR], 60);
-}
-
-TEST_F(RotstoolFixtureMaker, ANewCharacterStartsInTheStandardMsdpMode)
-{
-    const FixtureSpec::Character spec = make_spec(1);
-    char_file_u stored {};
-    std::vector<int> knowledge;
-    std::string error_message;
-    ASSERT_TRUE(make_fixture_character(
-        spec, account_name, fixture_idnum, now, stored, knowledge, error_message))
-        << error_message;
-
-    // init_char (db.cpp) gives every new character the default preferences.
-    const long standard_mode_bits = PRF_MSDP | PRF_MSDP_STANDARD;
-    EXPECT_EQ(stored.specials2.pref & standard_mode_bits, standard_mode_bits);
-}
-
-TEST_F(RotstoolFixtureMaker, StoresPracticesAndReportsKnowledge)
-{
-    FixtureSpec::Character spec = make_spec(30);
-    spec.skill_practices.emplace_back(SPELL_MAGIC_MISSILE, 5);
-    char_file_u stored {};
-    std::vector<int> knowledge;
-    std::string error_message;
-    ASSERT_TRUE(make_fixture_character(spec, account_name, fixture_idnum, now, stored, knowledge, error_message))
-        << error_message;
-
-    EXPECT_EQ(stored.skills[SPELL_MAGIC_MISSILE], 5);
-    ASSERT_EQ(knowledge.size(), 1u);
-    EXPECT_GT(knowledge[0], 0);
-}
-
-TEST_F(RotstoolFixtureMaker, DoesNotPromoteTheFirstCharacterToImplementor)
-{
-    // 0 is the value at which do_start promotes a new character to implementor.
-    const ScopedPlayerTableTop only_one_player(0);
-    const FixtureSpec::Character spec = make_spec(1);
-    char_file_u stored {};
-    std::vector<int> knowledge;
-    std::string error_message;
-    ASSERT_TRUE(make_fixture_character(spec, account_name, fixture_idnum, now, stored, knowledge, error_message))
-        << error_message;
-
-    EXPECT_EQ(stored.level, 1);
-    EXPECT_EQ(top_of_p_table, 0);
-}
-
-TEST_F(RotstoolFixtureMaker, ReachesAnImmortalLevel)
-{
-    const FixtureSpec::Character spec = make_spec(95);
-    char_file_u stored {};
-    std::vector<int> knowledge;
-    std::string error_message;
-    ASSERT_TRUE(make_fixture_character(spec, account_name, fixture_idnum, now, stored, knowledge, error_message))
-        << error_message;
-
-    EXPECT_EQ(stored.level, 95);
-}
-
-TEST_F(RotstoolFixtureMaker, StoresSetValuesBelowTheMaximumAsCurrentValues)
-{
-    FixtureSpec::Character spec = make_spec(30);
-    spec.hit = 50;
-    spec.mana = 20;
-    spec.move = 30;
-    char_file_u stored {};
-    std::vector<int> knowledge;
-    std::string error_message;
-    ASSERT_TRUE(make_fixture_character(spec, account_name, fixture_idnum, now, stored, knowledge, error_message))
-        << error_message;
-
-    EXPECT_EQ(stored.tmpabilities.hit, 50);
-    EXPECT_EQ(stored.tmpabilities.mana, 20);
-    EXPECT_EQ(stored.tmpabilities.move, 30);
-}
-
-TEST_F(RotstoolFixtureMaker, RefusesASetValueAboveTheMaximum)
-{
-    FixtureSpec::Character spec = make_spec(30);
-    spec.hit = 5000;
-    char_file_u stored {};
-    std::vector<int> knowledge;
-    std::string error_message;
-    EXPECT_FALSE(make_fixture_character(spec, account_name, fixture_idnum, now, stored, knowledge, error_message));
-
-    const std::string expected_start = "Testmage's hit 5000 is above its maximum of ";
-    ASSERT_EQ(error_message.compare(0, expected_start.size(), expected_start), 0) << error_message;
-    const int maximum = std::atoi(error_message.c_str() + expected_start.size());
-    EXPECT_GT(maximum, 0) << error_message;
-    EXPECT_LT(maximum, 5000) << error_message;
-}
-
-TEST_F(RotstoolFixtureMaker, WritesNothingWhileMakingACharacter)
-{
-    const auto files_before = rots_tests::files_under(lib);
-    const FixtureSpec::Character spec = make_spec(30);
-    // A fixed seed makes the level-ups' stat gains, whose records the orphan guard drops, repeatable.
-    std::srand(4242);
-    char_file_u stored {};
-    std::vector<int> knowledge;
-    std::string error_message;
-    ASSERT_TRUE(make_fixture_character(spec, account_name, fixture_idnum, now, stored, knowledge, error_message))
-        << error_message;
-
-    const auto files_after = rots_tests::files_under(lib);
-    EXPECT_EQ(rots_tests::changed_paths(files_before, files_after), std::set<std::string> { }) << "Character creation changed the account tree";
-    bool lists_the_account_file = false;
-    for (const auto& file : files_after) {
-        if (std::filesystem::path(file.first).filename() == "account.json") {
-            lists_the_account_file = true;
-        }
-    }
-    EXPECT_TRUE(lists_the_account_file);
-}
-
-TEST_F(RotstoolFixtureMaker, SameSeedMakesTheSameCharacter)
-{
-    const FixtureSpec::Character spec = make_spec(30);
-    char_file_u first {};
-    char_file_u second {};
-    std::vector<int> knowledge;
-    std::string error_message;
-    std::srand(1234);
-    ASSERT_TRUE(make_fixture_character(spec, account_name, fixture_idnum, now, first, knowledge, error_message))
-        << error_message;
-    std::srand(1234);
-    ASSERT_TRUE(make_fixture_character(spec, account_name, fixture_idnum, now, second, knowledge, error_message))
-        << error_message;
-
-    expect_same_abilities(first.constabilities, second.constabilities);
-    expect_same_abilities(first.tmpabilities, second.tmpabilities);
-    for (int profession = PROF_MAGE; profession <= PROF_WARRIOR; ++profession) {
-        EXPECT_EQ(first.profs.prof_level[profession], second.profs.prof_level[profession]) << profession;
-    }
-}
-
-TEST_F(RotstoolFixtureMaker, RestoresThePlayerTableAndIdnumGlobals)
-{
+TEST_F(RotstoolFixtureMaker, MakesACustomMageAtTheRequestedLevelAndLeavesGlobalsUntouched) {
     const int saved_top_of_p_table = top_of_p_table;
     const long saved_top_idnum = top_idnum;
-    const FixtureSpec::Character spec = make_spec(30);
-    char_file_u stored {};
-    std::vector<int> knowledge;
-    std::string error_message;
-    ASSERT_TRUE(make_fixture_character(spec, account_name, fixture_idnum, now, stored, knowledge, error_message))
-        << error_message;
+    top_of_p_table = 0; // Would promote level-1 characters to implementor in legacy do_start.
+    AlternatingRandomSource random;
+    const auto level_one = make_fixture_character(
+        make_spec(1), rots::domain_ids::PersistentId{FIXTURE_IDNUM}, FIXED_TIME, "", random);
+    ASSERT_TRUE(static_cast<bool>(level_one)) << level_one.error()->reason;
+    EXPECT_EQ(level_one.value()->record.level, 1);
 
-    EXPECT_EQ(top_of_p_table, saved_top_of_p_table);
+    const auto result = make_fixture_character(
+        make_spec(30), rots::domain_ids::PersistentId{FIXTURE_IDNUM}, FIXED_TIME, "", random);
+    top_of_p_table = saved_top_of_p_table;
+    ASSERT_TRUE(static_cast<bool>(result)) << result.error()->reason;
+    const auto &record = result.value()->record;
+    EXPECT_EQ(record.level, 30);
+    EXPECT_EQ(record.persistent_id.value(), FIXTURE_IDNUM);
+    EXPECT_EQ(record.load_room.value(), FIXTURE_LOAD_ROOM);
+    EXPECT_EQ(record.last_logon, FIXED_TIME);
+    EXPECT_EQ(record.name, "Testmage");
+    EXPECT_EQ(record.professions[0].coeff, 70);
+    EXPECT_EQ(record.professions[1].coeff, 20);
+    EXPECT_EQ(record.professions[2].coeff, 0);
+    EXPECT_EQ(record.professions[3].coeff, 60);
     EXPECT_EQ(top_idnum, saved_top_idnum);
 }
 
-TEST_F(RotstoolFixtureMaker, RefusesALevelItCannotReach)
-{
-    const FixtureSpec::Character spec = make_spec(0);
-    char_file_u stored {};
-    std::vector<int> knowledge;
-    std::string error_message;
-    EXPECT_FALSE(make_fixture_character(spec, account_name, fixture_idnum, now, stored, knowledge, error_message));
-    EXPECT_FALSE(error_message.empty());
+TEST_F(RotstoolFixtureMaker, ReachesAnImmortalLevelAndRejectsOutOfRangeLevels) {
+    AlternatingRandomSource imm_rng;
+    const auto immortal = make_fixture_character(
+        make_spec(95), rots::domain_ids::PersistentId{FIXTURE_IDNUM}, FIXED_TIME, "", imm_rng);
+    ASSERT_TRUE(static_cast<bool>(immortal)) << immortal.error()->reason;
+    EXPECT_EQ(immortal.value()->record.level, 95);
+    EXPECT_EQ(immortal.value()->record.race, RACE_GOD);
+
+    const auto too_low = make_with_scripted_draws(make_spec(0), 71);
+    ASSERT_FALSE(static_cast<bool>(too_low));
+    EXPECT_EQ(too_low.error()->stage, "progress");
+    EXPECT_EQ(too_low.error()->item, "level");
+    EXPECT_EQ(too_low.error()->reason, "testmage's level 0 is outside 1 to 100.");
+
+    AlternatingRandomSource high_rng;
+    const auto too_high = make_fixture_character(make_spec(LEVEL_IMPL + 1),
+                                                 rots::domain_ids::PersistentId{FIXTURE_IDNUM},
+                                                 FIXED_TIME, "", high_rng);
+    ASSERT_FALSE(static_cast<bool>(too_high));
+    EXPECT_EQ(too_high.error()->stage, "progress");
+    EXPECT_EQ(too_high.error()->item, "level");
 }
 
-TEST_F(RotstoolFixtureMaker, StoresEachStoredValueInTheFieldWizsetWrites)
-{
+TEST_F(RotstoolFixtureMaker, SameSeedMakesTheSameCharacter) {
+    const auto spec = make_spec(30);
+    std::srand(1234);
+    rots::dice::StdlibRandomSource random;
+    const auto first = make_fixture_character(spec, rots::domain_ids::PersistentId{FIXTURE_IDNUM},
+                                              FIXED_TIME, "", random);
+    std::srand(1234);
+    const auto second = make_fixture_character(spec, rots::domain_ids::PersistentId{FIXTURE_IDNUM},
+                                               FIXED_TIME, "", random);
+    ASSERT_TRUE(static_cast<bool>(first)) << first.error()->reason;
+    ASSERT_TRUE(static_cast<bool>(second)) << second.error()->reason;
+    expect_same_abilities(first.value()->record.rolled_abilities,
+                          second.value()->record.rolled_abilities);
+    expect_same_abilities(first.value()->record.temporary_abilities,
+                          second.value()->record.temporary_abilities);
+    for (std::size_t prof = 0; prof < 4; ++prof) {
+        EXPECT_EQ(first.value()->record.professions[prof].level,
+                  second.value()->record.professions[prof].level);
+    }
+}
+
+TEST_F(RotstoolFixtureMaker, RefusesALevelItCannotReach) {
+    AlternatingRandomSource random;
+    const auto result = make_fixture_character(
+        make_spec(0), rots::domain_ids::PersistentId{FIXTURE_IDNUM}, FIXED_TIME, "", random);
+    ASSERT_FALSE(static_cast<bool>(result));
+    EXPECT_EQ(result.error()->stage, "progress");
+    EXPECT_EQ(result.error()->item, "level");
+}
+
+TEST_F(RotstoolFixtureMaker, LoginReadsStoredValuesAndCurrentPools) {
     FixtureSpec::Character spec = make_spec(30);
     spec.stored.gold = 500;
     spec.stored.spirit = 120;
@@ -572,12 +448,17 @@ TEST_F(RotstoolFixtureMaker, StoresEachStoredValueInTheFieldWizsetWrites)
     spec.stored.constitution = 25;
     spec.stored.learning = 26;
     spec.stored.max_stamina = 300;
-    char_file_u stored {};
-    std::vector<int> knowledge;
-    std::string error_message;
-    ASSERT_TRUE(make_fixture_character(spec, account_name, fixture_idnum, now, stored, knowledge, error_message))
-        << error_message;
+    spec.hit = 50;
+    spec.mana = 200;
+    spec.move = 30;
 
+    const std::int64_t recent_logon = static_cast<std::int64_t>(std::time(nullptr));
+    AlternatingRandomSource random;
+    const auto result = make_fixture_character(spec, rots::domain_ids::PersistentId{FIXTURE_IDNUM},
+                                               recent_logon, "", random);
+    ASSERT_TRUE(static_cast<bool>(result)) << result.error()->reason;
+
+    const char_file_u stored = round_trip_to_store(result.value()->record);
     EXPECT_EQ(stored.points.gold, 500);
     EXPECT_EQ(stored.points.spirit, 120);
     EXPECT_EQ(stored.specials2.alignment, -400);
@@ -585,77 +466,206 @@ TEST_F(RotstoolFixtureMaker, StoresEachStoredValueInTheFieldWizsetWrites)
     EXPECT_EQ(stored.specials2.conditions[DRUNK], 3);
     EXPECT_EQ(stored.specials2.conditions[FULL], 10);
     EXPECT_EQ(stored.specials2.conditions[THIRST], -1);
-    EXPECT_EQ(stored.constabilities.str, 21);
-    EXPECT_EQ(stored.constabilities.intel, 22);
-    EXPECT_EQ(stored.constabilities.wil, 23);
-    EXPECT_EQ(stored.constabilities.dex, 24);
-    EXPECT_EQ(stored.constabilities.con, 25);
-    EXPECT_EQ(stored.constabilities.lea, 26);
-    EXPECT_EQ(stored.constabilities.mana, 300);
-}
-
-TEST_F(RotstoolFixtureMaker, LoginReadsStoredAbilitiesAsBaseMaximumAndCurrentValues)
-{
-    FixtureSpec::Character spec = make_spec(30);
-    spec.stored.intelligence = 22;
-    spec.stored.learning = 26;
-    char_file_u stored {};
-    std::vector<int> knowledge;
-    std::string error_message;
-    ASSERT_TRUE(make_fixture_character(spec, account_name, fixture_idnum, now, stored, knowledge, error_message))
-        << error_message;
 
     const owned_character character = load_stored_character(stored);
+    EXPECT_EQ(character->constabilities.str, 21);
+    EXPECT_EQ(character->abilities.str, 21);
+    EXPECT_EQ(character->tmpabilities.str, 21);
     EXPECT_EQ(character->constabilities.intel, 22);
     EXPECT_EQ(character->abilities.intel, 22);
     EXPECT_EQ(character->tmpabilities.intel, 22);
+    EXPECT_EQ(character->constabilities.wil, 23);
+    EXPECT_EQ(character->abilities.wil, 23);
+    EXPECT_EQ(character->tmpabilities.wil, 23);
+    EXPECT_EQ(character->constabilities.dex, 24);
+    EXPECT_EQ(character->abilities.dex, 24);
+    EXPECT_EQ(character->tmpabilities.dex, 24);
+    EXPECT_EQ(character->constabilities.con, 25);
+    EXPECT_EQ(character->abilities.con, 25);
+    EXPECT_EQ(character->tmpabilities.con, 25);
     EXPECT_EQ(character->constabilities.lea, 26);
+    EXPECT_EQ(character->abilities.lea, 26);
     EXPECT_EQ(character->tmpabilities.lea, 26);
-}
-
-TEST_F(RotstoolFixtureMaker, LoginReadsStoredMaximumStaminaAndSpecialization)
-{
-    FixtureSpec::Character spec = make_spec(30);
-    spec.stored.max_stamina = 300;
-    spec.stored.specialization = PLRSPEC_FIRE;
-    char_file_u stored { };
-    std::vector<int> knowledge;
-    std::string error_message;
-    ASSERT_TRUE(make_fixture_character(spec, account_name, fixture_idnum, now, stored, knowledge, error_message))
-        << error_message;
-
-    const owned_character character = load_stored_character(stored);
     EXPECT_EQ(character->constabilities.mana, 300);
     EXPECT_GE(GET_MAX_MANA(character.get()), 300);
     EXPECT_EQ(GET_SPEC(character.get()), PLRSPEC_FIRE);
+    EXPECT_EQ(GET_HIT(character.get()), 50);
+    EXPECT_EQ(GET_MANA(character.get()), 200);
+    EXPECT_EQ(GET_MOVE(character.get()), 30);
 }
 
-TEST_F(RotstoolFixtureMaker, AcceptsASetManaUpToTheStoredMaximumStamina)
-{
+TEST_F(RotstoolFixtureMaker, AcceptsASetManaUpToTheStoredMaximumStamina) {
     FixtureSpec::Character spec = make_spec(30);
     spec.stored.max_stamina = 1000;
     spec.mana = 900;
-    char_file_u stored {};
-    std::vector<int> knowledge;
-    std::string error_message;
-    ASSERT_TRUE(make_fixture_character(spec, account_name, fixture_idnum, now, stored, knowledge, error_message))
-        << error_message;
-
-    EXPECT_EQ(stored.tmpabilities.mana, 900);
+    const std::int64_t recent_logon = static_cast<std::int64_t>(std::time(nullptr));
+    AlternatingRandomSource random;
+    const auto result = make_fixture_character(spec, rots::domain_ids::PersistentId{FIXTURE_IDNUM},
+                                               recent_logon, "", random);
+    ASSERT_TRUE(static_cast<bool>(result)) << result.error()->reason;
+    EXPECT_EQ(result.value()->record.temporary_abilities.mana, 900);
+    const owned_character loaded =
+        load_stored_character(round_trip_to_store(result.value()->record));
+    EXPECT_EQ(GET_MANA(loaded.get()), 900);
 }
 
-TEST_F(RotstoolFixtureMaker, LoginKeepsSetCurrentValuesBecauseTheLastLogonIsNow)
-{
-    FixtureSpec::Character spec = make_spec(30);
-    spec.hit = 50;
-    spec.move = 30;
-    char_file_u stored {};
-    std::vector<int> knowledge;
-    std::string error_message;
-    ASSERT_TRUE(make_fixture_character(spec, account_name, fixture_idnum, now, stored, knowledge, error_message))
-        << error_message;
+TEST_F(RotstoolFixtureMaker, RejectsInvalidDraftsAndOutOfRangeSkillIndicesWithoutDrawing) {
+    auto bad_name = make_spec(1);
+    bad_name.name = "a1";
+    const auto name_res = make_with_scripted_draws(bad_name, 0);
+    ASSERT_FALSE(static_cast<bool>(name_res));
+    EXPECT_EQ(name_res.error()->stage, "draft");
+    EXPECT_EQ(name_res.error()->item, "name");
 
-    const owned_character character = load_stored_character(stored);
-    EXPECT_EQ(GET_HIT(character.get()), 50);
-    EXPECT_EQ(GET_MOVE(character.get()), 30);
+    auto bad_race = make_spec(1);
+    bad_race.race = RACE_HIGH;
+    const auto race_res = make_with_scripted_draws(bad_race, 0);
+    ASSERT_FALSE(static_cast<bool>(race_res));
+    EXPECT_EQ(race_res.error()->stage, "draft");
+    EXPECT_EQ(race_res.error()->item, "race");
+
+    auto bad_sex = make_spec(1);
+    bad_sex.sex = SEX_NEUTRAL;
+    const auto sex_res = make_with_scripted_draws(bad_sex, 0);
+    ASSERT_FALSE(static_cast<bool>(sex_res));
+    EXPECT_EQ(sex_res.error()->stage, "draft");
+    EXPECT_EQ(sex_res.error()->item, "sex");
+
+    for (int bad_index : {-1, MAX_SKILLS}) {
+        auto bad_skill = make_spec(1);
+        bad_skill.skill_practices = {{bad_index, 5}};
+        const auto skill_res = make_with_scripted_draws(bad_skill, 71);
+        ASSERT_FALSE(static_cast<bool>(skill_res));
+        EXPECT_EQ(skill_res.error()->stage, "validate");
+        EXPECT_EQ(skill_res.error()->item, "skills");
+    }
 }
+
+TEST_F(RotstoolFixtureMaker, MatchesLegacySkillAndSpecializationTablesCompletely) {
+    const skill_data *legacy_skills = get_skill_array();
+    for (int index = 0; index < MAX_SKILLS; ++index) {
+        const auto *entry = rots::class_catalog::skill_at(index);
+        ASSERT_NE(entry, nullptr) << index;
+        EXPECT_EQ(entry->name, legacy_skills[index].name) << index;
+        EXPECT_EQ(entry->profession, static_cast<int>(legacy_skills[index].type)) << index;
+        EXPECT_EQ(entry->level, static_cast<int>(legacy_skills[index].level)) << index;
+        const int expected_diff =
+            legacy_skills[index].learn_diff == 0 ? 10 : legacy_skills[index].learn_diff;
+        EXPECT_EQ(entry->learn_diff, expected_diff) << index;
+        if (legacy_skills[index].name[0] != '\0') {
+            EXPECT_EQ(rots::class_catalog::find_skill_index_for_file_key(entry->file_key),
+                      character_json::skill_index_for_file_key(entry->file_key))
+                << index << " (" << entry->file_key << ")";
+        } else {
+            EXPECT_TRUE(entry->file_key.empty()) << index;
+        }
+    }
+    for (int spec = 0; spec < game_types::PS_Count; ++spec) {
+        EXPECT_EQ(rots::class_catalog::specialization_name(spec), specialize_name[spec]) << spec;
+        EXPECT_EQ(rots::class_catalog::find_specialization_named(specialize_name[spec]), spec)
+            << spec;
+    }
+}
+
+TEST_F(RotstoolFixtureMaker, MatchesLegacyRecalcSkillsAcrossAll256Slots) {
+    AlternatingRandomSource random;
+    const auto spec = make_practised_spec(20);
+    const auto made = make_fixture_character(spec, rots::domain_ids::PersistentId{FIXTURE_IDNUM},
+                                             FIXED_TIME, "", random);
+    ASSERT_TRUE(static_cast<bool>(made)) << made.error()->reason;
+    auto record = made.value()->record;
+    const skill_data *legacy_skills = get_skill_array();
+    for (int slot = 1; slot < MAX_SKILLS; ++slot) {
+        // persistence_codec forbids nonzero values in slot 126 (duplicate "trash" key).
+        if (slot != 126 && legacy_skills[slot].name[0] != '\0') {
+            record.skills[static_cast<std::size_t>(slot)] = (slot % 11) + 1;
+        }
+    }
+    record.skills[rots::class_catalog::SKILL_WEAPON_MASTERY] = 9;
+
+    const auto actual = rots::character_creation::compute_knowledge(record);
+    const char_file_u stored = round_trip_to_store(record);
+    const owned_character legacy = load_stored_character(stored);
+    // load_stored_character does not allocate knowledge or skills; provide temporary storage.
+    std::array<byte, MAX_SKILLS> legacy_knowledge{};
+    std::array<byte, MAX_SKILLS> legacy_skills_buf{};
+    for (int slot = 0; slot < MAX_SKILLS; ++slot) {
+        legacy_skills_buf[static_cast<std::size_t>(slot)] =
+            static_cast<byte>(record.skills[static_cast<std::size_t>(slot)]);
+    }
+    legacy->knowledge = legacy_knowledge.data();
+    legacy->skills = legacy_skills_buf.data();
+    recalc_skills(legacy.get());
+    legacy->knowledge = nullptr;
+    legacy->skills = nullptr;
+    for (int slot = 1; slot < MAX_SKILLS; ++slot) {
+        // Legacy stores knowledge into unsigned char (byte), wrapping negative values modulo 256.
+        const int expected_int = static_cast<int>(legacy_knowledge[static_cast<std::size_t>(slot)]);
+        const int actual_byte =
+            static_cast<int>(static_cast<byte>(actual[static_cast<std::size_t>(slot)]));
+        EXPECT_EQ(actual_byte, expected_int) << "slot " << slot;
+    }
+}
+
+TEST_F(RotstoolFixtureMaker, MatchesLegacyProgressionAcrossSeedsRacesAndHighLevels) {
+    const new_character_tests::ScopedRandomStream random_stream;
+    const auto &races = rots::class_catalog::playable_races();
+    FixtureSpec::Character spec = make_spec(1);
+    spec.name = new_character_tests::CHARACTER_NAME;
+    spec.load_room = rots::domain_ids::RoomVnum{login_tests::LOAD_ROOM_VNUM};
+    ASSERT_TRUE(spec.profession_points.has_value());
+    const auto &split = spec.profession_points->split();
+
+    constexpr unsigned int SEEDS[] = {101u, 9001u};
+    constexpr int LEVELS[] = {7, 30, 95, LEVEL_IMPL};
+    for (const unsigned int seed : SEEDS) {
+        for (const int target_level : LEVELS) {
+            for (const auto &race : races) {
+                SCOPED_TRACE(testing::Message() << "seed=" << seed << " level=" << target_level
+                                                << " race=" << race.name);
+                spec.race = race.race;
+                spec.sex = SEX_MALE;
+                spec.level = target_level;
+
+                std::srand(seed);
+                const new_character_tests::CreationChoice choice{race.race, SEX_MALE, split};
+                auto created = new_character_tests::create_on_server(choice);
+                owned_character legacy = load_stored_character(created.stored);
+                std::array<byte, MAX_SKILLS> legacy_knowledge{};
+                std::array<byte, MAX_SKILLS> legacy_skills_buf{};
+                legacy->knowledge = legacy_knowledge.data();
+                legacy->skills = legacy_skills_buf.data();
+                const new_character_tests::ScopedCreationConnection connection(*legacy);
+                const int exp_needed = xp_to_level(target_level) - GET_EXP(legacy.get());
+                if (exp_needed > 0) {
+                    gain_exp_regardless(legacy.get(), exp_needed);
+                }
+                recalc_skills(legacy.get());
+                affect_total(legacy.get());
+                legacy->specials2.load_room = login_tests::LOAD_ROOM_VNUM;
+                char_file_u legacy_stored{};
+                char_to_store(legacy.get(), &legacy_stored);
+                legacy->knowledge = nullptr;
+                legacy->skills = nullptr;
+                legacy_stored.last_logon = static_cast<long>(FIXED_TIME);
+                legacy_stored.specials2.load_room = login_tests::LOAD_ROOM_VNUM;
+                legacy_stored.specials2.wimp_level = 10;
+                const std::string expected_doc = saved_document(legacy_stored);
+                const int next_server_draw = std::rand();
+
+                std::srand(seed);
+                rots::dice::StdlibRandomSource random;
+                const auto actual = make_fixture_character(
+                    spec,
+                    rots::domain_ids::PersistentId{
+                        static_cast<std::uint64_t>(new_character_tests::NEW_IDNUM)},
+                    FIXED_TIME, "", random);
+                ASSERT_TRUE(static_cast<bool>(actual)) << actual.error()->reason;
+                EXPECT_EQ(saved_document(actual.value()->record), expected_doc);
+                EXPECT_EQ(std::rand(), next_server_draw);
+            }
+        }
+    }
+}
+
+} // namespace

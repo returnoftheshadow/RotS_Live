@@ -139,6 +139,7 @@ set(ROTSTOOL_COMMAND_SOURCES
     tools/rotstool/fixture_character_maker.cpp
     tools/rotstool/fixture_lib_writer.cpp
     tools/rotstool/fixtures_write_command.cpp
+    tools/rotstool/private_publication.cpp
 )
 
 # A command-line tool for offline work on a lib, built from the server's own code.
