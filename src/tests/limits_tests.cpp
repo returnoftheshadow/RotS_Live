@@ -131,9 +131,9 @@ int unspent_sessions(int level, int learning)
     return level * PRACS_PER_LEVEL + level * learning / LEA_PRAC_FACTOR + FREE_SESSIONS;
 }
 
-// Legacy pin: a learning point from a level-up is left out of the sessions until the next level
-// or login.
-TEST(GainExpRegardless, LeavesALearningPointFromALevelUpOutOfThePracticeSessions)
+// #701 made a level-up's learning point count at once; before it, the sessions waited for the
+// next level or login.
+TEST(GainExpRegardless, CountsALearningPointFromALevelUpInThePracticeSessionsAtOnce)
 {
     // At level 7 one point of learning is worth a session: 7 * 10 / 5 = 14, 7 * 11 / 5 = 15.
     const LevelUpOutcome outcome = gain_levels_raising_learning(6, 7);
@@ -141,14 +141,12 @@ TEST(GainExpRegardless, LeavesALearningPointFromALevelUpOutOfThePracticeSessions
     ASSERT_EQ(outcome.final_learning, outcome.starting_learning + 1)
         << "no seed up to " << MAX_SEED << " raised learning on reaching level 7";
     EXPECT_EQ(outcome.learning_records, 1);
-    EXPECT_EQ(outcome.sessions_after_gain, unspent_sessions(7, outcome.starting_learning));
+    EXPECT_EQ(outcome.sessions_after_gain, unspent_sessions(7, outcome.final_learning));
     EXPECT_EQ(outcome.sessions_after_recount, unspent_sessions(7, outcome.final_learning));
-    EXPECT_LT(outcome.sessions_after_gain, outcome.sessions_after_recount);
+    EXPECT_EQ(outcome.sessions_after_gain, outcome.sessions_after_recount);
 }
 
-// Legacy pin: in a gain of several levels, the learning gained on the way is left out of the
-// sessions.
-TEST(GainExpRegardless, LeavesLearningFromASeveralLevelGainOutOfThePracticeSessions)
+TEST(GainExpRegardless, CountsLearningFromASeveralLevelGainInThePracticeSessions)
 {
     // At level 10 each point of learning is worth two sessions.
     const LevelUpOutcome outcome = gain_levels_raising_learning(7, 10);
@@ -156,9 +154,9 @@ TEST(GainExpRegardless, LeavesLearningFromASeveralLevelGainOutOfThePracticeSessi
     ASSERT_GT(outcome.final_learning, outcome.starting_learning)
         << "no seed up to " << MAX_SEED << " raised learning between levels 7 and 10";
     EXPECT_EQ(outcome.learning_records, outcome.final_learning - outcome.starting_learning);
-    EXPECT_EQ(outcome.sessions_after_gain, unspent_sessions(10, outcome.starting_learning));
+    EXPECT_EQ(outcome.sessions_after_gain, unspent_sessions(10, outcome.final_learning));
     EXPECT_EQ(outcome.sessions_after_recount, unspent_sessions(10, outcome.final_learning));
-    EXPECT_LT(outcome.sessions_after_gain, outcome.sessions_after_recount);
+    EXPECT_EQ(outcome.sessions_after_gain, outcome.sessions_after_recount);
 }
 
 } // namespace

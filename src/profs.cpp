@@ -387,6 +387,8 @@ void check_stat_increase(char_data* character)
         add_exploit_record(EXPLOIT_STAT, character, GET_LEVEL(character), "+1 learn");
         character->constabilities.lea++;
         character->tmpabilities.lea++;
+        // The practice count below reads abilities, which affect_total refreshes only later.
+        character->abilities.lea++;
         return;
     }
 }
