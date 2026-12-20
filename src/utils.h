@@ -13,7 +13,6 @@
 
 #include "ascii.h"
 #include "platdef.h" /* For byte, sh_int, ush_int, etc. */
-#include "server_log.h" // For log()
 #include "structs.h" /* For time_info_data */
 
 #include <initializer_list>
@@ -75,6 +74,8 @@ char* str_dup(const char* source);
 int str_cmp(const char* arg1, const char* arg2);
 // Case-insensitive string comparison of up to n characters, returning -1, 0, or 1.
 int strn_cmp(const char* arg1, const char* arg2, int n);
+// Writes a timestamped message line to stderr.
+void log(const char* str);
 // Logs str to stderr (if file != 0) and broadcasts it to eligible immortals at or above level.
 void mudlog(const char* str, char type, sh_int level, byte file);
 // Returns true if mudlog(..., type, level, ...) would currently display a message to ch.

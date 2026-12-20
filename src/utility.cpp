@@ -1108,6 +1108,23 @@ int strn_cmp(const char* arg1, const char* arg2, int n)
     return (0);
 }
 
+/* writes a string to the log */
+void log(const char* str)
+{
+    // time_t ct(0);
+    // char* time_string = asctime(localtime(&ct));
+
+    //*(time_string + std::strlen(time_string) - 1) = '\0';
+    // fprintf(stderr, "%-19.19s :: %s\n", time_string, str);
+
+    long ct;
+    char* tmstr;
+    ct = time(0);
+    tmstr = asctime(localtime(&ct));
+    *(tmstr + strlen(tmstr) - 1) = '\0';
+    fprintf(stderr, "%-19.19s :: %s\n", tmstr, str);
+}
+
 void mudlog(const char* str, char type, sh_int level, byte file)
 {
     char buf[8000];
