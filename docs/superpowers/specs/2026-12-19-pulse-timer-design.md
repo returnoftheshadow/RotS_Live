@@ -1,6 +1,7 @@
 # Pulse timer (server performance tracking)
 
-Status: approved by the user 2026-12-19, with the crash rule added. Nothing is built.
+Status: approved by the user 2026-12-19, with the crash rule added. Built on
+`feat/pulse-timer`; hang handling added at the user's request during the build.
 
 ## Why
 
@@ -59,6 +60,19 @@ A pulse of 100 ms or more writes one log line (numbers made up):
   input or editor text.
 - At most one line every 10 seconds. The next line says how many were skipped. Every slow pulse
   still counts in the totals.
+
+## Hangs
+
+A pulse of 5 seconds or more is a hang, for example a script that loops.
+
+- It must not upset the timer, and it must not change the numbers builds are compared by. It is
+  counted only as a hang: the averages, 99% figure, worst time, slow count and steps leave it out.
+- While the game is still stuck, the log gets one line saying where (numbers made up):
+
+      PERF: game is stuck, 5 seconds so far: mob 1540 program 15, last step finished: zones
+
+- If it ends, a second line says how long it took. No second line means it never recovered.
+- The timer reports a hang. It does not stop one.
 
 ## Network
 
@@ -124,7 +138,8 @@ each deploy. Test port first, then live.
 - Its memory is fixed in size and set aside at boot. Nothing is allocated during a pulse.
 - All text is built in fixed buffers with a length limit. Nothing it calls throws.
 - Every failure (file, memory reading, network reading, clock) means "skip it", never "stop".
-- Nothing runs inside a crash or signal handler.
+- Nothing runs inside a crash handler. One alarm handler reports a hang (see "Hangs"); it only
+  reads numbers and writes one line.
 - An off switch, `gameoptions perf_timer 0`, works at once without a reboot.
 
 ## Testing
