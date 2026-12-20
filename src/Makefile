@@ -144,6 +144,7 @@ include account_domain/component.mk
 include world_codecs/component.mk
 include world_catalog/component.mk
 include class_catalog/component.mk
+include catalog_exporters/component.mk
 include roster_order/component.mk
 include character_creation/component.mk
 include character_repository/component.mk

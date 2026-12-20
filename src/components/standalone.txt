@@ -17,6 +17,7 @@ account_domain
 world_codecs
 world_catalog
 class_catalog
+catalog_exporters
 roster_order
 character_creation
 character_repository

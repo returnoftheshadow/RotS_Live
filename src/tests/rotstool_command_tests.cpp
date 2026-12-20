@@ -47,7 +47,8 @@ TEST(RotstoolCommand, ListsCommandsInOrderAndDistinguishesDispatchFromHelpErrors
     const std::string listing = "usage: rotstool <command> [options]\n\ncommands:\n"
                                 "  help  Lists the commands, or prints one command's usage.\n"
                                 "  fixtures write  Writes a test account and characters into a lib from a fixture spec.\n"
-                                "  operational import  Converts an offline snapshot into a verified private copy.\n";
+                                "  operational import  Converts an offline snapshot into a verified private copy.\n"
+                                "  catalog objects  Writes an offline object catalogue.\n";
     std::ostringstream out;
     std::ostringstream err;
     const int status = rotstool::run_rotstool({ "help" }, out, err);
