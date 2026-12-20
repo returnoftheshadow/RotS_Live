@@ -1,7 +1,5 @@
 #include "input_command_parser.h"
 
-#include "server_log.h"
-
 #include <algorithm>
 #include <array>
 #include <string>
@@ -120,7 +118,6 @@ int input_command_parser_detail::find_command_number(std::string_view command_wo
 std::string_view view_terminated_text(const char* text, std::size_t max_length)
 {
     if (text == nullptr) {
-        log((std::string("SYSERR: ") + __func__ + ": called with null text").c_str());
         return {};
     }
 

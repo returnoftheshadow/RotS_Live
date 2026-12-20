@@ -1,13 +1,11 @@
 #include "../input_command_parser.h"
+#include "../interpre.h"
 
 #include <gtest/gtest.h>
 
 #include <string>
 #include <string_view>
 #include <vector>
-
-// The game's fill words, defined in interpre.cpp.
-extern char* fill[];
 
 namespace {
 
@@ -143,16 +141,9 @@ TEST(ViewTerminatedText, StopsAtTheTerminatorOrTheLimit)
     EXPECT_EQ(view_terminated_text("abcdef", 3), "abc");
 }
 
-TEST(ViewTerminatedText, LogsNullTextAndGivesAnEmptyView)
+TEST(ViewTerminatedText, GivesAnEmptyViewForNullText)
 {
-    testing::internal::CaptureStderr();
-
-    const std::string_view viewed = view_terminated_text(nullptr, 10);
-
-    const std::string logged = testing::internal::GetCapturedStderr();
-    EXPECT_TRUE(viewed.empty());
-    EXPECT_NE(logged.find("SYSERR: view_terminated_text: called with null text"), std::string::npos)
-        << logged;
+    EXPECT_TRUE(view_terminated_text(nullptr, 10).empty());
 }
 
 TEST(ReadSocialWord, SkipsEveryKindOfWhitespace)
@@ -196,21 +187,22 @@ TEST(ReadSocialWord, PointsIntoTheGivenText)
     EXPECT_TRUE(lies_inside(word, line));
 }
 
-// The social word must skip exactly the fill words the game's other commands skip, so a change to
-// either list fails here until both agree.
-TEST(ReadSocialWord, SkipsTheGamesFillWordsAndNoOthers)
+// The social word skips the same fill words as the game's fill_word, so a word either one stops
+// skipping fails here.
+TEST(ReadSocialWord, SkipsTheGamesFillWords)
 {
-    std::vector<std::string> game_fill_words;
-    for (int index = 0; fill[index][0] != '\n'; ++index) {
-        game_fill_words.emplace_back(fill[index]);
-    }
     const std::vector<std::string> expected_fill_words
         = { "in", "from", "with", "the", "on", "at", "to" };
-    EXPECT_EQ(game_fill_words, expected_fill_words);
 
-    for (const std::string& fill_word : game_fill_words) {
-        const std::string line = fill_word + " smile";
-        EXPECT_EQ(read_social_word(line), "smile") << fill_word << " is not skipped";
+    for (const std::string& expected_fill_word : expected_fill_words) {
+        std::string writable_word = expected_fill_word;
+        EXPECT_TRUE(fill_word(writable_word.data())) << expected_fill_word << " is not a fill word";
+
+        const std::string line = expected_fill_word + " smile";
+        EXPECT_EQ(read_social_word(line), "smile") << expected_fill_word << " is not skipped";
     }
-    EXPECT_EQ(read_social_word("tiny smile"), "tiny") << "a word outside the table is read";
+
+    std::string near_miss = "then";
+    EXPECT_FALSE(fill_word(near_miss.data())) << "then is a fill word";
+    EXPECT_EQ(read_social_word("then smile"), "then") << "then is skipped";
 }

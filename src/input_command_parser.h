@@ -81,7 +81,8 @@ template <std::size_t NAME_COUNT>
 [[nodiscard]] std::string_view read_social_word(std::string_view text);
 
 // The text up to its terminating '\0', or its first max_length characters when no terminator
-// comes sooner; reads no further than that. A null text is logged and gives an empty view.
+// comes sooner; reads no further than that. text must not be null; a null text gives an empty
+// view.
 [[nodiscard]] std::string_view view_terminated_text(const char* text, std::size_t max_length);
 
 #endif // INPUT_COMMAND_PARSER_H
