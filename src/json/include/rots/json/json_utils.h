@@ -1,9 +1,8 @@
 #ifndef JSON_UTILS_H
 #define JSON_UTILS_H
 
-// Layer-0 restricted JSON subset (objects, arrays, strings, booleans, base-10 integers; no null or
-// floating point). Use JsonReader for general callback parsing, JsonReaderV2 for lower-allocation
-// v2 character parsing, JsonWriter for compact output, and json_text.h for shared text helpers.
+// Readers and writer for the server's restricted JSON subset; src/components/README.md ("json")
+// describes the subset and each reader's use.
 
 #include <cstdint>
 #include <functional>

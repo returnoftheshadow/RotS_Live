@@ -22,6 +22,12 @@ enum class NullEscapePolicy {
     return std::isspace(static_cast<unsigned char>(character)) != 0;
 }
 
+// True for the whitespace JSON allows around a document: space, tab, LF and CR.
+[[nodiscard]] inline bool is_json_edge_whitespace(char character) noexcept
+{
+    return character == ' ' || character == '\t' || character == '\n' || character == '\r';
+}
+
 // True for ASCII decimal digits '0' through '9'.
 [[nodiscard]] inline bool is_ascii_digit(char character) noexcept
 {

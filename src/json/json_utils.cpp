@@ -11,27 +11,6 @@
 namespace rots::json {
 namespace {
 
-    bool parse_hex_digit(char character, unsigned int* value)
-    {
-        if (value == nullptr)
-            return false;
-
-        if (character >= '0' && character <= '9') {
-            *value = static_cast<unsigned int>(character - '0');
-            return true;
-        }
-        if (character >= 'a' && character <= 'f') {
-            *value = 10u + static_cast<unsigned int>(character - 'a');
-            return true;
-        }
-        if (character >= 'A' && character <= 'F') {
-            *value = 10u + static_cast<unsigned int>(character - 'A');
-            return true;
-        }
-
-        return false;
-    }
-
     void set_error(std::string* error_message, const std::string& message)
     {
         if (error_message)
@@ -248,7 +227,7 @@ bool JsonReader::parse_string(std::string* value, std::string* error_message)
                 unsigned int code_point = 0;
                 for (int index = 0; index < 4; ++index) {
                     unsigned int nibble = 0;
-                    if (!parse_hex_digit(m_input[m_position + index], &nibble)) {
+                    if (!parse_hex_digit(m_input[m_position + index], nibble)) {
                         set_error(error_message, "Invalid unicode escape sequence in JSON string.");
                         return false;
                     }
@@ -652,7 +631,7 @@ bool JsonReaderV2::parse_string(std::string* value, std::string* error_message)
                 unsigned int code_point = 0;
                 for (int index = 0; index < 4; ++index) {
                     unsigned int nibble = 0;
-                    if (!parse_hex_digit(m_input[m_position + index], &nibble)) {
+                    if (!parse_hex_digit(m_input[m_position + index], nibble)) {
                         set_error(error_message, "Invalid unicode escape sequence in JSON string.");
                         return false;
                     }

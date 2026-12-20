@@ -17,16 +17,10 @@ namespace {
         std::size_t size; // Total byte length of the input JSON buffer.
         std::size_t position; // Current read cursor offset within [0, size].
 
-        // Advances position past document-edge whitespace (' ', '\t', '\n', '\r').
+        // Advances position past characters json::is_json_edge_whitespace() accepts.
         void skip_edge_whitespace() noexcept
         {
-            while (position < size) {
-                const char character = data[position];
-                if (character != ' ' && character != '\t' && character != '\n'
-                    && character != '\r') {
-                    break;
-                }
-
+            while (position < size && json::is_json_edge_whitespace(data[position])) {
                 ++position;
             }
         }

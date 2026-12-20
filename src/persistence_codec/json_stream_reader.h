@@ -12,12 +12,6 @@
 
 namespace rots::persistence_codec::detail {
 
-// True for JSON document-edge whitespace matching parse_document(): space, tab, LF, and CR.
-[[nodiscard]] inline bool is_edge_whitespace(char character) noexcept
-{
-    return character == ' ' || character == '\t' || character == '\n' || character == '\r';
-}
-
 // Records bit in in_out_seen and returns false if that bit was already set (duplicate member key).
 [[nodiscard]] inline bool mark_member_seen(std::uint32_t& in_out_seen, std::uint32_t bit) noexcept
 {
@@ -29,7 +23,8 @@ namespace rots::persistence_codec::detail {
     return true;
 }
 
-// Fail-fast streaming JSON reader over a borrowed string_view for known-schema direct decoders.
+// Streaming JSON reader over a borrowed string_view for known-schema direct decoders; each parse
+// call returns false at the first invalid token.
 class JsonStreamReader {
 public:
     // Binds this reader to input, which must outlive the reader.
@@ -61,10 +56,10 @@ public:
         return std::string_view(data + start_offset, position - start_offset);
     }
 
-    // Advances past document-edge whitespace (' ', '\t', '\n', '\r').
+    // Advances past characters json::is_json_edge_whitespace() accepts.
     void skip_edge_whitespace() noexcept
     {
-        while (position < size && is_edge_whitespace(data[position])) {
+        while (position < size && json::is_json_edge_whitespace(data[position])) {
             ++position;
         }
     }
