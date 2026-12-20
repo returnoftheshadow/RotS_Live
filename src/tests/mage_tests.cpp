@@ -880,23 +880,6 @@ SummonOutcome cast_summon_within_one_zone(int save_roll)
 
 } // namespace
 
-// A (3, 4) offset saves a roll of 6, which the XOR formula's -3 let through.
-TEST_F(MageProcTest, SummonDistanceBonusIsNotTheXorFormula)
-{
-    const SummonOutcome outcome = cast_summon_across_zones(MapSquare { 3, 4 }, 6);
-
-    EXPECT_FALSE(outcome.victim_arrived);
-    EXPECT_EQ(outcome.caster_output, "You failed.\n\r");
-}
-
-// A summon within the caster's own zone lands on a roll of 7, which the XOR formula's 4 saved.
-TEST_F(MageProcTest, SummonWithinTheCastersZoneIsNotTheXorFormulasFour)
-{
-    const SummonOutcome outcome = cast_summon_within_one_zone(7);
-
-    EXPECT_TRUE(outcome.victim_arrived) << "The caster read: " << outcome.caster_output;
-}
-
 // A (3, 4) offset is 5 squares: a save roll of 5 reaches 13 and lands, a roll of 6 passes it.
 TEST_F(MageProcTest, SummonDistanceBonusIsTheStraightLineDistance)
 {

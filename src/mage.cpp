@@ -748,8 +748,7 @@ ASPELL(spell_summon)
     ch_y = zone_table[world[caster->in_room].zone].y;
     v_x = zone_table[world[victim->in_room].zone].x;
     v_y = zone_table[world[victim->in_room].zone].y;
-    // The distance part of the victim's save bonus: one point per map square between the two
-    // zones, in a straight line, rounded down.
+    // The victim's save bonus: one point per map square between the zones.
     const int delta_x = ch_x - v_x;
     const int delta_y = ch_y - v_y;
     dist = static_cast<int>(std::sqrt(static_cast<double>(delta_x * delta_x + delta_y * delta_y)));

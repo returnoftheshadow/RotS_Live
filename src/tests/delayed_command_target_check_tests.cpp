@@ -10,8 +10,8 @@
 extern struct room_data world;
 // interpre.cpp's generic target check and the builder of the cmd_info[] masks it reads; no
 // header declares either.
-int target_check(struct char_data* ch, int cmd, const struct target_data* t1,
-    const struct target_data* t2);
+int target_check(struct char_data* character, int cmd, const struct target_data* first_target,
+    const struct target_data* second_target);
 void assign_command_pointers(void);
 
 namespace {
@@ -23,8 +23,8 @@ constexpr int TARGET_ROOM_NUMBER = 976;
 constexpr int CASTER_SLOT = 4760;
 constexpr int TARGET_SLOT = 4761;
 
-// A human player whose cast at a human target has reached the end of its delay. The target stands
-// in TARGET_ROOM_NUMBER, which the caster cannot see into while it is dark.
+// A human player whose cast at a human target in TARGET_ROOM_NUMBER has reached the end of its
+// delay.
 class DelayedCastTargetCheck : public testing::Test {
 protected:
     void SetUp() override
@@ -38,9 +38,7 @@ protected:
         prepare_character(m_caster, CASTER_SLOT, m_caster_name, CASTER_ROOM_NUMBER);
         prepare_character(m_target, TARGET_SLOT, m_target_name, TARGET_ROOM_NUMBER);
         m_descriptor.output = m_descriptor.small_outbuf;
-        m_descriptor.small_outbuf[0] = '\0';
-        m_descriptor.bufptr = 0;
-        m_descriptor.bufspace = SMALL_BUFSIZE - 1;
+        clear_caster_output();
         m_descriptor.connected = CON_PLYNG;
         m_caster.desc = &m_descriptor;
     }
@@ -55,20 +53,19 @@ protected:
         world[CASTER_ROOM_NUMBER] = m_saved_caster_room;
     }
 
-    // Empties room and gives it room_flags and light. The room's sector is SECT_INSIDE, which
-    // IS_DARK never darkens for night, so only room_flags and light decide whether it is dark.
+    // Empties room and sets what decides whether it is dark.
     static void prepare_room(int room, long room_flags, int light)
     {
         world[room].room_flags = room_flags;
         world[room].light = light;
+        // IS_DARK never darkens SECT_INSIDE for night.
         world[room].sector_type = SECT_INSIDE;
         world[room].people = nullptr;
         world[room].contents = nullptr;
     }
 
     // Makes character a standing level-30 human player named name, registered in slot and
-    // standing in room. The fixture never links it into the room's people list: the re-check
-    // reads only in_room.
+    // standing in room.
     static void prepare_character(char_data& character, int slot, char* name, int room)
     {
         character.abs_number = slot;
@@ -77,6 +74,7 @@ protected:
         character.player.race = RACE_HUMAN;
         character.player.level = 30;
         character.specials.position = POSITION_STANDING;
+        // Not linked into people: the re-check reads in_room only.
         character.in_room = room;
     }
 
@@ -134,7 +132,6 @@ TEST_F(DelayedCastTargetCheck, SummonAtAPlayerStandingInADarkRoomPassesTheReChec
     EXPECT_EQ(caster_output(), "");
 }
 
-// The refusal is logged as a SYSERR and the caster is told nothing.
 TEST_F(DelayedCastTargetCheck, ANullDelayedCommandIsRefused)
 {
     testing::internal::CaptureStderr();
@@ -146,7 +143,6 @@ TEST_F(DelayedCastTargetCheck, ANullDelayedCommandIsRefused)
     EXPECT_NE(logged.find("SYSERR: delayed_command_target_check"), std::string::npos) << logged;
 }
 
-// The refusal is logged as a SYSERR.
 TEST_F(DelayedCastTargetCheck, ANullCharacterIsRefused)
 {
     delay_cast_at_target(SPELL_SUMMON, TAR_CHAR_WORLD);

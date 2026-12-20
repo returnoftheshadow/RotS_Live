@@ -1218,9 +1218,7 @@ int delayed_command_target_check(char_data* character, const waiting_type* delay
     const bool is_spell_cast
         = delayed_command->cmd == CMD_CAST && spell_index > 0 && spell_index < MAX_SKILLS;
     if (is_spell_cast) {
-        // Only the spell's sight rule carries over. do_cast re-checks its location rules itself,
-        // names the reason, and compares a stored inventory or worn object by pointer rather than
-        // reading one extracted during the delay.
+        // Only sight carries over: do_cast re-checks location rules and names its own reason.
         extra_second_target_mask = skills[spell_index].targets & TAR_DARK_OK;
     }
 
