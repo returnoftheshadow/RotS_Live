@@ -51,7 +51,8 @@ LEGACY_CHAR_PASSWORD = "LegPw1"
 # Player idnum recorded in both the versioned filename and player file body.
 LEGACY_CHAR_IDNUM = 91001
 # Character level recorded in the versioned filename, player file, and exploit record.
-LEGACY_CHAR_LEVEL = 12
+# Level 20 avoids build_player_index()'s randomized auto-delete for old level < 20 saves (src/db.cpp:1162).
+LEGACY_CHAR_LEVEL = 20
 # Human race constant written to the legacy filename and player file.
 LEGACY_CHAR_RACE = 1
 # Last logon Unix timestamp embedded in the versioned filename and player file.
@@ -207,6 +208,11 @@ def _attempt_link_legacy_character(connection: GameSession, name: str, password:
     return reply
 
 
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="conversion archives legacy originals instead of deleting them",
+)
 @pytest.mark.characters(IMPLEMENTOR)
 def test_legacy_pin_linking_legacy_character_deletes_originals_and_refuses_second_link(
     server: HarnessServer,
@@ -232,11 +238,6 @@ def test_legacy_pin_linking_legacy_character_deletes_originals_and_refuses_secon
     assert not (server.lib_dir / "legacy_archive").exists()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="pending: conversion archives legacy originals instead of deleting them",
-)
 @pytest.mark.characters(IMPLEMENTOR)
 def test_linking_legacy_character_archives_originals_boots_cleanly_and_refuses_second_link(
     server: HarnessServer,
@@ -259,12 +260,21 @@ def test_linking_legacy_character_archives_originals_boots_cleanly_and_refuses_s
     for kind, path in paths.items():
         assert not path.exists(), f"expected legacy {kind} file to leave working directory: {path}"
 
-    # Account-native JSON files and link entry must be committed.
+    # Account-native JSON files and link entry must be committed without leftovers.
     account = stored_account(server.lib_dir)
     assert LEGACY_CHAR_KEY in account["characters"], account["characters"]
+    linked_names = [link["character_name"] for link in account["character_links"]]
+    assert LEGACY_CHAR_KEY in linked_names, linked_names
     account_folder = server.lib_dir / HARNESS_ACCOUNT_FOLDER
     for kind in CHARACTER_FILE_KINDS:
         assert (account_folder / f"{LEGACY_CHAR_KEY}.{kind}.json").is_file()
+    leftovers = [
+        entry.name
+        for entry in account_folder.iterdir()
+        if entry.name.startswith(LEGACY_CHAR_KEY)
+        and (entry.name.endswith(".migration.json") or entry.name.endswith(".tmp"))
+    ]
+    assert not leftovers, leftovers
 
     # Exactly one write-once archive bundle holds byte-identical originals with preserved mtime.
     char_archive_dir = server.lib_dir / "legacy_archive" / LEGACY_CHAR_BUCKET / LEGACY_CHAR_KEY
@@ -273,6 +283,7 @@ def test_linking_legacy_character_archives_originals_boots_cleanly_and_refuses_s
     bundles = sorted(bundle_dirs)
     assert len(bundles) == 1, bundles
     bundle = bundles[0]
+    assert f"-{LEGACY_CHAR_IDNUM}" in bundle.name, bundle.name
     expected_archived = {
         "player": bundle / "players" / paths["player"].name,
         "object": bundle / "plrobjs" / paths["object"].name,
@@ -282,6 +293,16 @@ def test_linking_legacy_character_archives_originals_boots_cleanly_and_refuses_s
         assert archived_path.is_file(), f"missing archived {kind}: {archived_path}"
         assert archived_path.read_bytes() == contents[kind], f"archived {kind} bytes differ"
         assert int(archived_path.stat().st_mtime) == SEEDED_MTIME, f"archived {kind} mtime changed"
+
+    # game.log must record the conversion before restart rotates it, without private data.
+    lines = log_lines_holding(server.run_dir / "game.log", LEGACY_CHAR_KEY)
+    migration_lines = [line for line in lines if "migrated legacy character" in line.lower()]
+    assert migration_lines, lines
+    for line in migration_lines:
+        assert HARNESS_EMAIL not in line, line
+        assert HARNESS_PASSWORD not in line, line
+        assert LEGACY_CHAR_PASSWORD not in line, line
+        assert "test-host.example" not in line, line
 
     # Server restart must succeed without duplicate player index exit.
     server.restart()
@@ -293,11 +314,3 @@ def test_linking_legacy_character_archives_originals_boots_cleanly_and_refuses_s
         assert (
             LEGACY_NOT_FOUND_REPLY in second_reply or LEGACY_WRONG_PASSWORD_REPLY in second_reply
         ), second_reply
-
-    # game.log must record the conversion without exposing private email or password.
-    lines = log_lines_holding(server.run_dir / "game.log", LEGACY_CHAR_KEY)
-    migration_lines = [line for line in lines if "migrated legacy character" in line.lower()]
-    assert migration_lines, lines
-    for line in migration_lines:
-        assert HARNESS_EMAIL not in line, line
-        assert LEGACY_CHAR_PASSWORD not in line, line

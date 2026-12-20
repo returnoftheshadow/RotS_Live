@@ -6,6 +6,7 @@
 #include "character_json.h"
 #include "exploits_json.h"
 #include "json_utils.h"
+#include "legacy_character_archive.h"
 #include "objects_json.h"
 #include "roster_cache.h"
 #include "utils.h"
@@ -1516,100 +1517,6 @@ namespace {
 
         set_error(error_message, "Failed to open legacy file '" + canonical_path + "': " + std::strerror(ENOENT));
         return false;
-    }
-
-    std::string parent_directory_for_path(const std::string& path)
-    {
-        const size_t separator_position = path.find_last_of('/');
-        if (separator_position == std::string::npos)
-            return "";
-
-        return path.substr(0, separator_position);
-    }
-
-    bool ensure_directory_path_exists(const std::string& path, std::string* error_message)
-    {
-        if (path.empty()) {
-            set_error(error_message, "");
-            return true;
-        }
-
-        size_t segment_start = 0;
-        if (!path.empty() && path[0] == '/')
-            segment_start = 1;
-
-        while (segment_start <= path.length()) {
-            const size_t separator_position = path.find('/', segment_start);
-            const std::string partial_path = separator_position == std::string::npos
-                ? path
-                : path.substr(0, separator_position);
-
-            if (!partial_path.empty() && !create_directory_if_missing(partial_path, error_message))
-                return false;
-
-            if (separator_position == std::string::npos)
-                break;
-
-            segment_start = separator_position + 1;
-        }
-
-        set_error(error_message, "");
-        return true;
-    }
-
-    // Atomically restores a hex-encoded LegacyAssetSnapshot to path (creating parent directories).
-    // When !snapshot.present, fails if required or removes any stale file at path.
-    bool write_snapshot_bytes(const std::string& path, const LegacyAssetSnapshot& snapshot, bool required, std::string* error_message)
-    {
-        if (!snapshot.present) {
-            if (required) {
-                set_error(error_message, "Required migration snapshot is missing for '" + path + "'.");
-                return false;
-            }
-
-            if (std::remove(path.c_str()) != 0 && errno != ENOENT) {
-                set_error(error_message, "Failed to remove stale legacy file '" + path + "': " + std::strerror(errno));
-                return false;
-            }
-
-            set_error(error_message, "");
-            return true;
-        }
-
-        std::string decoded_bytes;
-        if (snapshot.encoding == "hex") {
-            if (!hex_decode(snapshot.content, &decoded_bytes, error_message))
-                return false;
-        } else {
-            set_error(error_message, "Unsupported snapshot encoding '" + snapshot.encoding + "'.");
-            return false;
-        }
-
-        const std::string directory_path = parent_directory_for_path(path);
-        if (!ensure_directory_path_exists(directory_path, error_message))
-            return false;
-
-        const std::string temp_path = path + ".tmp";
-        FILE* file = open_secure_output_file(temp_path, error_message);
-        if (file == nullptr)
-            return false;
-
-        const size_t written_length = std::fwrite(decoded_bytes.data(), sizeof(char), decoded_bytes.size(), file);
-        const int close_result = std::fclose(file);
-        if (written_length != decoded_bytes.size() || close_result != 0) {
-            std::remove(temp_path.c_str());
-            set_error(error_message, "Failed to write legacy file '" + path + "'.");
-            return false;
-        }
-
-        if (std::rename(temp_path.c_str(), path.c_str()) != 0) {
-            std::remove(temp_path.c_str());
-            set_error(error_message, "Failed to move restored legacy file into place '" + path + "': " + std::strerror(errno));
-            return false;
-        }
-
-        set_error(error_message, "");
-        return true;
     }
 
     bool parse_character_link(json_utils::JsonReader* reader, CharacterLinkReference* link, std::string* error_message)

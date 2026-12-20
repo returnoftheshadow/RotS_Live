@@ -1,0 +1,25 @@
+#ifndef LEGACY_RESTORE_COMMAND_H
+#define LEGACY_RESTORE_COMMAND_H
+
+#include <iosfwd>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace rotstool {
+
+// Usage text of rotstool legacy restore, printed by help and after bad usage.
+inline constexpr std::string_view LEGACY_RESTORE_USAGE
+    = "usage: rotstool legacy restore --lib <dir> [--bundle <id>] [--unlink] [--] <character>\n"
+      "\n"
+      "Offline command: stop the game server before running against its lib directory.\n"
+      "Copies an archived legacy bundle from <dir>/legacy_archive back into players/, plrobjs/,\n"
+      "and exploits/ while keeping the archive intact. Refuses to restore while the character is\n"
+      "linked to an account unless --unlink is given, and refuses to overwrite live legacy files.";
+
+// Runs rotstool legacy restore; exit codes as in rotstool_command.h.
+int run_legacy_restore(const std::vector<std::string>& arguments, std::ostream& out, std::ostream& err);
+
+} // namespace rotstool
+
+#endif // LEGACY_RESTORE_COMMAND_H
