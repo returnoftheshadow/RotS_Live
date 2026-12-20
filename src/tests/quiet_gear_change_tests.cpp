@@ -38,6 +38,7 @@ bool is_corpse(const obj_data* container);
 extern int top_of_p_table;
 extern int r_mortal_start_room[];
 extern int r_mortal_idle_room[];
+extern int r_retirement_home_room;
 extern struct index_data* mob_index;
 extern struct char_data* mob_proto;
 extern int top_of_mobt;
@@ -2433,4 +2434,58 @@ TEST_F(QuietGearChangeTest, AFailedReceptionistRentLeavesPlayerInInnWithFameWarA
     EXPECT_EQ(follower, m_player.followers->follower);
     EXPECT_EQ(1, count_in_output("Sorry, your belongings could not be stored right now."));
     EXPECT_EQ(0, count_in_output("helps you into your private chamber"));
+}
+
+// A player who asks to retire twice and whose rent save fails goes back to the inn unretired,
+// keeping their gear and followers.
+TEST_F(QuietGearChangeTest, AFailedRetirementRentLeavesThePlayerUnretiredInTheInn)
+{
+    constexpr long RETIREE_ID = 4242;
+    std::error_code error;
+    const std::filesystem::path target_path = player_object_file();
+    const std::string temp_name = target_path.string() + ".tmp";
+    const std::filesystem::path temp_path(temp_name);
+    ASSERT_TRUE(std::filesystem::create_directory(temp_path, error)) << error.message();
+
+    link_second_room();
+    // gen_receptionist's first "rent retire" asks again only for an idnum other than its 0 default.
+    m_player.specials2.idnum = RETIREE_ID;
+    put_player_on_the_character_list();
+    char_data* recep = read_mobile(FOLLOWER_PROTOTYPE, REAL);
+    ASSERT_NE(nullptr, recep);
+    char_to_room(recep, 0);
+    obj_data* ring = make_object(RING_VNUM, 0);
+    ASSERT_TRUE(equip_char(&m_player, ring, WEAR_FINGER_R));
+    char_data* follower = make_mob("follower", 0);
+    add_follower(follower, &m_player, FOLLOW_MOVE);
+
+    const int saved_retirement_home_room = r_retirement_home_room;
+    r_retirement_home_room = SECOND_ROOM;
+    const auto saved_func = mob_index[FOLLOWER_PROTOTYPE].func;
+    mob_index[FOLLOWER_PROTOTYPE].func = receptionist;
+    char first_retire_argument[] = "retire";
+    char second_retire_argument[] = "retire";
+    testing::internal::CaptureStderr();
+    const int first_handled
+        = receptionist(recep, &m_player, CMD_RENT, first_retire_argument, SPECIAL_COMMAND, nullptr);
+    const bool asked_again = count_in_output("Repeat the request to make it final.") == 1;
+    const int second_handled
+        = receptionist(recep, &m_player, CMD_RENT, second_retire_argument, SPECIAL_COMMAND, nullptr);
+    const std::string logged = testing::internal::GetCapturedStderr();
+    mob_index[FOLLOWER_PROTOTYPE].func = saved_func;
+    r_retirement_home_room = saved_retirement_home_room;
+
+    EXPECT_EQ(TRUE, first_handled);
+    EXPECT_TRUE(asked_again) << "the first \"rent retire\" must only ask to repeat the request";
+    EXPECT_EQ(TRUE, second_handled);
+    EXPECT_NE(std::string::npos, logged.find("SYSERR:")) << logged;
+    EXPECT_EQ(1, count_in_output("Sorry, your belongings could not be stored right now."));
+    EXPECT_FALSE(PLR_FLAGGED(&m_player, PLR_RETIRED)) << "a failed rent must not retire the player";
+    EXPECT_EQ(0, m_player.specials2.retiredon);
+    EXPECT_EQ(0, m_player.in_room) << "a failed retirement rent must return the player to the inn";
+    EXPECT_TRUE(is_in_game(&m_player));
+    EXPECT_EQ(ring, m_player.equipment[WEAR_FINGER_R]);
+    ASSERT_TRUE(is_in_game(follower));
+    ASSERT_NE(nullptr, m_player.followers);
+    EXPECT_EQ(follower, m_player.followers->follower);
 }
