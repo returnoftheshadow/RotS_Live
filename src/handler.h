@@ -84,11 +84,11 @@ void obj_to_char(struct obj_data* object, struct char_data* ch);
 // Removes object from its carrier's inventory (unequipping it if worn) and updates carry weight.
 void obj_from_char(struct obj_data* object);
 
-/* How equip_char and unequip_char treat an item's spells (APPLY_SPELL) and its poison. Its stat
- * affects are given or taken either way. */
+// How equip_char and unequip_char treat an item's spells (APPLY_SPELL) and its poison. Its stat
+// affects are given or taken either way.
 enum class gear_change {
-    /* Someone puts the item on or takes it off: its spells are cast on the wearer, and its
-     * poison hurts the wearer. */
+    // Someone puts the item on or takes it off: equip casts its spells; removal follows
+    // unequip_char's removal rule; poison hurts the wearer.
     cast,
     // The game dresses or strips someone coming into or leaving the game (login, rent, quit,
     // removal): only a spell that gives a lasting affect for as long as the item is worn
@@ -106,18 +106,17 @@ enum class gear_change {
  * the inventory, and one a death stripped off lies in the corpse. */
 bool equip_char(struct char_data* ch, struct obj_data* obj, int pos,
     gear_change change = gear_change::cast);
-/* Takes the item in <pos> off <ch> and returns it; logs and returns null when nothing is worn
- * there. The item is left for the caller to put somewhere. With gear_change::cast, taking it off
- * can hurt the wearer as putting it on can (equip_char), unless the wearer is dead or in no
- * room, so it can free the wearer: a caller that uses the wearer afterwards watches it with a
- * freed_watch, and puts the item where the wearer was if it is gone. The item a freed wearer
- * took off is held by nobody. */
+// Takes the item in <pos> off <ch> and returns it; logs and returns null when nothing is worn
+// there. The item is left for the caller to put somewhere. Only item_spell_handles_removal
+// spells run their removal effect (see gear_change::quiet). With gear_change::cast, poison
+// removal damage can hurt and free the wearer unless dead or in no room: a caller that uses
+// the wearer afterwards watches it with a freed_watch, and puts the item where the wearer was
+// if it is gone. The item a freed wearer took off is held by nobody.
 struct obj_data* unequip_char(struct char_data* ch, int pos,
     gear_change change = gear_change::cast);
 // Takes off every item <wearer> has equipped, as unequip_char does with <change>, and extracts
-// each one. Returns false as soon as taking an item off frees <wearer> (only with
-// gear_change::cast; see unequip_char); the caller must not touch <wearer> again. Returns true
-// when the wearer is still in the game.
+// each one. Returns false as soon as taking an item off frees <wearer>; the caller must not
+// touch <wearer> again. Returns true when the wearer is still in the game.
 [[nodiscard]] bool extract_worn_gear(char_data* wearer, gear_change change = gear_change::cast);
 // Extracts every object in <holder>'s inventory, with its contents.
 void extract_carried_objects(char_data* holder);

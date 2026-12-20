@@ -3411,7 +3411,7 @@ SPECIAL(ghoul)
             if (mob && !mob->followers) {
                 act("$n seems to fade away into the ground.", TRUE, host, 0, 0, TO_ROOM);
                 // What it carries falls to the ground (extract_char).
-                if (extract_worn_gear(mob)) {
+                if (extract_worn_gear(mob, gear_change::quiet)) {
                     extract_char(mob);
                 }
             }
@@ -3721,7 +3721,7 @@ SPECIAL(vampire_huntress)
         act("$n flaps her great wings, and flies away.", FALSE, host, 0, 0, TO_ROOM);
         char_from_room(host);
         char_to_room(host, real_room(15379));
-        if (!extract_worn_gear(host)) {
+        if (!extract_worn_gear(host, gear_change::quiet)) {
             return 1;
         }
         extract_carried_objects(host);
@@ -3803,7 +3803,7 @@ SPECIAL(thuringwethil)
         act("$n melts away into the shadows.", FALSE, host, 0, 0, TO_ROOM);
         char_from_room(host);
         char_to_room(host, real_room(15379));
-        if (!extract_worn_gear(host)) {
+        if (!extract_worn_gear(host, gear_change::quiet)) {
             return 1;
         }
         extract_carried_objects(host);

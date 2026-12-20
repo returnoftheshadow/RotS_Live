@@ -32,6 +32,7 @@
 #include "account_management.h"
 
 #include <algorithm>
+#include <filesystem>
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -1053,10 +1054,18 @@ int calc_load_room(struct char_data* ch, int load_result)
     return load_room;
 }
 
-// Serializes one obj_data (and optional version/enchant obj_file_extra) to fl at wear/container
-// position pos; returns 1 on success, 0 on write error.
-int Crash_obj2store(const obj_data* obj, const char_data* ch,
-    int pos, FILE* fl)
+namespace {
+
+// Whether a light item keeps its current lit state or saves extinguished.
+enum class light_save_mode {
+    preserve,
+    clear_lit,
+};
+
+// Serializes one obj_data (and optional version/enchant obj_file_extra) to fl using
+// stored_weight and light_mode; returns 1 on success, 0 on write error.
+int write_obj_to_store(const obj_data* obj, int pos, int stored_weight,
+    light_save_mode light_mode, FILE* fl)
 {
     obj_file_elem object;
 
@@ -1072,10 +1081,14 @@ int Crash_obj2store(const obj_data* obj, const char_data* ch,
     object.value[0] = obj->obj_flags.value[0];
     object.value[1] = obj->obj_flags.value[1];
     object.value[2] = obj->obj_flags.value[2];
-    object.value[3] = obj->obj_flags.value[3];
+    if (light_mode == light_save_mode::clear_lit) {
+        object.value[3] = 0;
+    } else {
+        object.value[3] = obj->obj_flags.value[3];
+    }
     object.value[4] = obj->obj_flags.value[4];
     object.extra_flags = obj->obj_flags.extra_flags;
-    object.weight = obj->obj_flags.weight;
+    object.weight = stored_weight;
     object.timer = obj->obj_flags.timer;
     object.bitvector = obj->obj_flags.bitvector;
     object.loaded_by = obj->loaded_by;
@@ -1114,6 +1127,84 @@ int Crash_obj2store(const obj_data* obj, const char_data* ch,
     }
 
     return 1;
+}
+
+// Returns the total weight of unrentable items contained beneath <obj> without mutating anything.
+int unrentable_contained_weight(const obj_data* obj)
+{
+    int weight = 0;
+    for (const obj_data* child = obj->contains; child; child = child->next_content) {
+        if (Crash_is_unrentable(child)) {
+            weight += GET_OBJ_WEIGHT(child);
+        } else {
+            weight += unrentable_contained_weight(child);
+        }
+    }
+    return weight;
+}
+
+bool save_rentable_objects(const obj_data* obj, int pos, FILE* fl);
+
+// Serializes one rentable item and its rentable contents without mutating live object weights.
+bool save_rentable_item(const obj_data* item, int pos, light_save_mode light_mode, FILE* fl)
+{
+    if (!item || Crash_is_unrentable(item)) {
+        return true;
+    }
+
+    const int stored_weight = GET_OBJ_WEIGHT(item) - unrentable_contained_weight(item);
+    if (!write_obj_to_store(item, pos, stored_weight, light_mode, fl)) {
+        return false;
+    }
+
+    const int child_pos = std::max(pos, MAX_WEAR);
+    return save_rentable_objects(item->contains, child_pos + 1, fl);
+}
+
+// Serializes <obj> and its siblings (skipping unrentables and their contents) without mutating
+// live object weights.
+bool save_rentable_objects(const obj_data* obj, int pos, FILE* fl)
+{
+    for (const obj_data* current = obj; current; current = current->next_content) {
+        if (!save_rentable_item(current, pos, light_save_mode::preserve, fl)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// True when unequip_char will turn off <worn> on rent, matching its HOLD-slot and light guards.
+bool should_clear_worn_light_on_rent(const char_data* wearer, const obj_data* worn, int slot)
+{
+    return wearer->in_room != NOWHERE
+        && !(slot == HOLD && !CAN_WEAR(worn, ITEM_HOLD))
+        && GET_ITEM_TYPE(worn) == ITEM_LIGHT
+        && worn->obj_flags.value[2] != 0
+        && worn->obj_flags.value[3] > 0;
+}
+
+// Removes a temporary rent file if present, logging any unexpected filesystem error.
+void remove_temp_file(const std::filesystem::path& temp_path)
+{
+    std::error_code error;
+    std::filesystem::remove(temp_path, error);
+    if (error && error != std::errc::no_such_file_or_directory) {
+        const std::string temp_path_string = temp_path.string();
+        const std::string error_message = error.message();
+        snprintf(buf1, sizeof(buf1), "SYSERR: unable to remove temp rent file '%s': %s",
+            temp_path_string.c_str(), error_message.c_str());
+        log(buf1);
+    }
+}
+
+} // namespace
+
+// Serializes one obj_data (and optional version/enchant obj_file_extra) to fl at wear/container
+// position pos; returns 1 on success, 0 on write error.
+int Crash_obj2store(const obj_data* obj, const char_data* ch,
+    int pos, FILE* fl)
+{
+    return write_obj_to_store(obj, pos, obj->obj_flags.weight, light_save_mode::preserve, fl);
 }
 
 int Crash_save(const struct obj_data* obj, const struct char_data* ch, int pos, FILE* fp);
@@ -1441,13 +1532,13 @@ static void extract_held_followers(std::vector<held_follower>& followers, size_t
 
 [[nodiscard]] static bool extract_followers(const struct char_data* ch);
 
-// Removes <npc> from the game as a rent does, with its gear, what it carries, its own NPC
-// followers and its recorded_ridden_mount. Taking gear off can free anyone.
+// Removes <npc> from the game as a rent does, quietly taking off its gear before removing what it
+// carries, its own NPC followers, and its recorded_ridden_mount.
 static void extract_rented_npc(char_data* npc)
 {
     char_data* ridden_mount = recorded_ridden_mount(npc);
     const freed_watch mount_watch(ridden_mount);
-    if (extract_worn_gear(npc)) {
+    if (extract_worn_gear(npc, gear_change::quiet)) {
         extract_carried_objects(npc);
         if (extract_followers(npc)) {
             extract_char(npc);
@@ -1459,8 +1550,8 @@ static void extract_rented_npc(char_data* npc)
     }
 }
 
-// Removes <ch>'s NPC followers from the game as a rent does (extract_rented_npc). Taking gear off
-// can kill <ch>: returns false when <ch> was freed, and the caller must not touch it again.
+// Removes <ch>'s NPC followers from the game as a rent does (extract_rented_npc).
+// Returns false if <ch> was freed during removal; the caller must not touch it again.
 [[nodiscard]] static bool extract_followers(const struct char_data* ch)
 {
     freed_watch leader_watch(ch);
@@ -1479,7 +1570,7 @@ static void extract_rented_npc(char_data* npc)
             return false;
         }
 
-        // The gear's spell can have freed any follow record, so the walk starts again.
+        // Removing the follower can unlink or free follow records, so restart the walk.
         following = ch->followers;
     }
     return true;
@@ -1710,26 +1801,21 @@ void Crash_crashsave(struct char_data* ch, int rent_code)
     REMOVE_BIT(PLR_FLAGS(ch), PLR_CRASH);
 }
 
-/* Removes the unrentable items <wearer> wears and those inside its gear. A worn one comes off as
- * unequip_char takes gear off, casting its spells and poison, which can free <wearer>: returns
- * false then, and <wearer> must not be touched again. */
-static bool extract_worn_norents_and_stay(struct char_data* wearer)
+// Quietly removes the unrentable items <wearer> wears and those inside its gear.
+static void Crash_extract_worn_norents(struct char_data* wearer)
 {
-    freed_watch wearer_watch(wearer);
-    for (int slot = 0; slot < MAX_WEAR; slot++) {
+    for (int slot = 0; slot < MAX_WEAR; ++slot) {
         obj_data* worn = wearer->equipment[slot];
         if (!worn) {
             continue;
         }
+
         Crash_extract_norents(worn->contains);
         if (Crash_is_unrentable(worn)) {
-            extract_obj(unequip_char(wearer, slot));
-            if (wearer_watch.freed()) {
-                return false;
-            }
+            obj_data* removed = unequip_char(wearer, slot, gear_change::quiet);
+            extract_obj(removed);
         }
     }
-    return true;
 }
 
 // Strips unrentables, writes a RENT_TIMEDOUT object save for an idle player, refreshes the
@@ -1751,11 +1837,7 @@ void Crash_idlesave(struct char_data* ch)
         return;
 
     Crash_extract_norents(ch->carrying);
-    /* A death frees an idler with no connection; raw_kill has already saved its object file. */
-    if (!extract_worn_norents_and_stay(ch)) {
-        fclose(fp);
-        return;
-    }
+    Crash_extract_worn_norents(ch);
 
     cost = 0;
 
@@ -1789,72 +1871,144 @@ void Crash_idlesave(struct char_data* ch)
     Crash_extract_objs(ch->carrying);
 }
 
-// Saves <ch>'s rent, then destroys what it wears and carries and removes its NPC followers.
-// Taking the renter's or a follower's gear off can kill the renter (an item's poison or spell),
-// and a renter with no connection is then freed. Returns false when the renter was freed: the
-// caller must not touch it again.
-[[nodiscard]] bool Crash_rentsave(struct char_data* ch, int cost)
+// Writes <ch>'s rent object file to a sibling .tmp file without mutating live objects,
+// atomically renames it into place, and refreshes the account-backed copy on success.
+// Returns false on any I/O, close, or rename failure, leaving <filename> untouched.
+[[nodiscard]] static bool write_rent_object_file(
+    struct char_data* ch, const char* filename, int cost)
 {
-    char buf[MAX_INPUT_LENGTH];
-    struct rent_info rent {};
-    struct obj_data* tmpobj;
-    int j;
-    FILE* fp;
+    const std::filesystem::path target_path(filename);
+    const std::filesystem::path temp_path(std::string(filename) + ".tmp");
+    const std::string temp_path_string = temp_path.string();
 
-    if (IS_NPC(ch))
-        return true;
-
-    if (!Crash_get_filename(GET_NAME(ch), buf)) {
-        snprintf(buf1, sizeof(buf1), "SYSERR: no rent file name for %s.", GET_NAME(ch));
+    FILE* fp = fopen(temp_path_string.c_str(), "w+b");
+    if (!fp) {
+        snprintf(buf1, sizeof(buf1), "SYSERR: unable to open temp rent file '%s' for %s: %s",
+            temp_path_string.c_str(), GET_NAME(ch), strerror(errno));
         log(buf1);
-        return true;
-    }
-    if (!(fp = fopen(buf, "w+b"))) {
-        snprintf(buf1, sizeof(buf1), "SYSERR: unable to open rent file '%s' for %s: %s", buf,
-            GET_NAME(ch), strerror(errno));
-        log(buf1);
-        return true;
+        return false;
     }
 
-    Crash_extract_norents(ch->carrying);
-
-    for (j = 0; j < MAX_WEAR; j++)
-        if (ch->equipment[j])
-            Crash_extract_norents(ch->equipment[j]);
-
+    rent_info rent { };
     rent.net_cost_per_hour = cost;
     rent.rentcode = RENT_RENTED;
     rent.time = time(0);
     rent.gold = GET_GOLD(ch);
     if (!Crash_write_rentcode(ch, fp, &rent)) {
+        snprintf(buf1, sizeof(buf1), "SYSERR: unable to write rent header to '%s' for %s.",
+            temp_path_string.c_str(), GET_NAME(ch));
+        log(buf1);
         fclose(fp);
-        return true;
-    }
-    if (!Crash_save(ch->carrying, ch, MAX_WEAR, fp)) {
-        fclose(fp);
-        return true;
-    }
-    freed_watch renter_watch(ch);
-    for (j = 0; j < MAX_WEAR; j++)
-        if (ch->equipment[j]) {
-            tmpobj = unequip_char(ch, j);
-            if (renter_watch.freed()) {
-                Crash_extract_objs(tmpobj);
-                fclose(fp);
-                return false;
-            }
-            Crash_save(tmpobj, ch, j, fp);
-            Crash_extract_objs(tmpobj);
-            ch->equipment[j] = 0;
-        }
-    Crash_alias_save(ch, fp);
-    Crash_follower_save(ch, fp);
-    const bool renter_stays = extract_followers(ch);
-    fclose(fp);
-    if (!renter_stays) {
+        remove_temp_file(temp_path);
         return false;
     }
+
+    if (!save_rentable_objects(ch->carrying, MAX_WEAR, fp)) {
+        snprintf(buf1, sizeof(buf1), "SYSERR: unable to save carried items to '%s' for %s.",
+            temp_path_string.c_str(), GET_NAME(ch));
+        log(buf1);
+        fclose(fp);
+        remove_temp_file(temp_path);
+        return false;
+    }
+
+    for (int slot = 0; slot < MAX_WEAR; ++slot) {
+        const obj_data* worn = ch->equipment[slot];
+        if (!worn || Crash_is_unrentable(worn)) {
+            continue;
+        }
+
+        light_save_mode light_mode = light_save_mode::preserve;
+        if (should_clear_worn_light_on_rent(ch, worn, slot)) {
+            light_mode = light_save_mode::clear_lit;
+        }
+
+        if (!save_rentable_item(worn, slot, light_mode, fp)) {
+            snprintf(buf1, sizeof(buf1),
+                "SYSERR: unable to save worn item (slot %d) to '%s' for %s.", slot,
+                temp_path_string.c_str(), GET_NAME(ch));
+            log(buf1);
+            fclose(fp);
+            remove_temp_file(temp_path);
+            return false;
+        }
+    }
+
+    if (!Crash_alias_save(ch, fp)) {
+        snprintf(buf1, sizeof(buf1), "SYSERR: unable to save aliases to '%s' for %s.",
+            temp_path_string.c_str(), GET_NAME(ch));
+        log(buf1);
+        fclose(fp);
+        remove_temp_file(temp_path);
+        return false;
+    }
+
+    Crash_follower_save(ch, fp);
+    if (ferror(fp)) {
+        snprintf(buf1, sizeof(buf1), "SYSERR: error writing followers to '%s' for %s.",
+            temp_path_string.c_str(), GET_NAME(ch));
+        log(buf1);
+        fclose(fp);
+        remove_temp_file(temp_path);
+        return false;
+    }
+
+    if (fclose(fp) != 0) {
+        const int close_errno = errno;
+        snprintf(buf1, sizeof(buf1), "SYSERR: unable to close temp rent file '%s' for %s: %s",
+            temp_path_string.c_str(), GET_NAME(ch), strerror(close_errno));
+        log(buf1);
+        remove_temp_file(temp_path);
+        return false;
+    }
+
+    std::error_code rename_error;
+    std::filesystem::rename(temp_path, target_path, rename_error);
+    if (rename_error) {
+        const std::string rename_error_message = rename_error.message();
+        snprintf(buf1, sizeof(buf1),
+            "SYSERR: unable to rename rent file '%s' to '%s' for %s: %s",
+            temp_path_string.c_str(), filename, GET_NAME(ch), rename_error_message.c_str());
+        log(buf1);
+        remove_temp_file(temp_path);
+        return false;
+    }
+
     refresh_account_backed_object_file(ch);
+    return true;
+}
+
+// Saves <ch>'s rent file atomically without mutating live objects, then quietly destroys what it
+// wears and carries and removes its NPC followers.
+// Returns false if saving fails (leaving <ch>, its gear, unrentables, lights, and followers
+// untouched in game) or if teardown frees <ch>; callers must not touch <ch> after false.
+[[nodiscard]] bool Crash_rentsave(struct char_data* ch, int cost)
+{
+    char buf[MAX_INPUT_LENGTH];
+
+    if (IS_NPC(ch)) {
+        return true;
+    }
+
+    if (!Crash_get_filename(GET_NAME(ch), buf)) {
+        snprintf(buf1, sizeof(buf1), "SYSERR: no rent file name for %s.", GET_NAME(ch));
+        log(buf1);
+        send_to_char("Sorry, your belongings could not be stored right now.\n\r", ch);
+        return false;
+    }
+
+    if (!write_rent_object_file(ch, buf, cost)) {
+        send_to_char("Sorry, your belongings could not be stored right now.\n\r", ch);
+        return false;
+    }
+
+    if (!extract_worn_gear(ch, gear_change::quiet)) {
+        return false;
+    }
+
+    if (!extract_followers(ch)) {
+        return false;
+    }
 
     Crash_extract_objs(ch->carrying);
     return true;
@@ -2227,6 +2381,10 @@ int gen_receptionist(struct char_data* ch, int cmd, const char* arg, int mode)
         }
 
         if (mode == RENT_FACTOR) {
+            if (!Crash_rentsave(ch, cost)) {
+                return TRUE;
+            }
+
             affected_type* aff = affected_by_spell(ch, SPELL_FAME_WAR);
             act("$n stores your belongings and helps you into your private chamber.",
                 FALSE, recep, 0, ch, TO_VICT);
@@ -2234,9 +2392,7 @@ int gen_receptionist(struct char_data* ch, int cmd, const char* arg, int mode)
                 remove_fame_war_bonuses(ch, aff);
                 affect_remove(ch, aff);
             }
-            if (!Crash_rentsave(ch, cost)) {
-                return TRUE;
-            }
+
             sprintf(buf, "%s has rented (%d/day, %d tot.)", GET_NAME(ch),
                 cost, GET_GOLD(ch));
         }
