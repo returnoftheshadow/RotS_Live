@@ -128,7 +128,8 @@ char_file_u make_legacy_character(const char* name, long idnum = DEFAULT_IDNUM)
     stored.sex = 1;
     stored.race = RACE_HUMAN;
     stored.bodytype = 1;
-    stored.level = 12;
+    // Level 20 avoids build_player_index()'s randomized auto-delete for old saves (src/db.cpp:1162).
+    stored.level = 20;
     stored.language = 1;
     stored.birth = 1700000000;
     stored.played = 3600;
@@ -141,7 +142,7 @@ char_file_u make_legacy_character(const char* name, long idnum = DEFAULT_IDNUM)
     stored.specials2.idnum = idnum;
     stored.specials2.load_room = 1101;
     stored.specials2.alignment = 100;
-    stored.profs.prof_level[PROF_WARRIOR] = 12;
+    stored.profs.prof_level[PROF_WARRIOR] = 20;
     return stored;
 }
 
@@ -539,7 +540,7 @@ TEST_F(LegacyMigrationArchiveTest, ArchivesVersionedPlayerAndStaleFlatCopyWithOr
     char_file_u versioned = make_legacy_character("gimli", 5555);
     versioned.points.gold = 9999;
     const std::string versioned_bytes = render_legacy_player_bytes(versioned);
-    const std::filesystem::path versioned_path = stale_path.string() + ".12.1.5555.1700000500.0";
+    const std::filesystem::path versioned_path = stale_path.string() + ".20.1.5555.1700000500.0";
     write_bytes_file(versioned_path, versioned_bytes);
     const std::filesystem::file_time_type versioned_mtime = set_distinct_mtime(versioned_path, 3600);
 
@@ -978,7 +979,15 @@ TEST_F(LegacyMigrationArchiveTest, RotstoolLegacyListAndRestoreSupportUnlinkWrit
         rotstool::EXIT_CODE_FAILURE);
 
     const char_file_u stored = make_legacy_character("celeborn", 7700);
-    const LegacyFixturePaths fixture = write_legacy_character_fixture(stored);
+    LegacyFixturePaths fixture = write_legacy_character_fixture(stored);
+    // Use a versioned filename so build_player_index() reads level 20 instead of 0
+    // and never triggers randomized stale-save auto-delete (src/db.cpp:1162).
+    const std::filesystem::path versioned_player_file
+        = fixture.player_file.string() + ".20.1.7700.1700000500.0";
+    std::error_code rename_error;
+    std::filesystem::rename(fixture.player_file, versioned_player_file, rename_error);
+    ASSERT_FALSE(rename_error) << rename_error.message();
+    fixture.player_file = versioned_player_file;
     std::string error_message;
     ASSERT_TRUE(account::admin_link_and_migrate_character(
         ".", ACCOUNT_NAME, "celeborn", MIGRATED_AT, nullptr, nullptr, &error_message))
@@ -1077,7 +1086,7 @@ TEST_F(LegacyMigrationArchiveTest, RotstoolLegacyRestoreHandlesWindowsReservedZz
     // Windows reserved stem with versioned extension.
     char_file_u con_char = make_legacy_character("con", 8101);
     const std::string con_bytes = render_legacy_player_bytes(con_char);
-    const std::filesystem::path con_path = std::filesystem::path("players") / "A-E" / "con.12.1.8101.1700000500.0";
+    const std::filesystem::path con_path = std::filesystem::path("players") / "A-E" / "con.20.1.8101.1700000500.0";
     write_bytes_file(con_path, con_bytes);
     const std::filesystem::file_time_type con_mtime = set_distinct_mtime(con_path, 4000);
 
@@ -1086,7 +1095,7 @@ TEST_F(LegacyMigrationArchiveTest, RotstoolLegacyRestoreHandlesWindowsReservedZz
         ".", ACCOUNT_NAME, "con", MIGRATED_AT, nullptr, nullptr, &error_message))
         << error_message;
     const std::filesystem::path con_archived = legacy_archive::character_archive_directory(".", "con")
-        / "1700020000-8101" / "players" / "u-con.12.1.8101.1700000500.0";
+        / "1700020000-8101" / "players" / "u-con.20.1.8101.1700000500.0";
     expect_archived_file_matches(con_archived, con_bytes, con_mtime);
 
     std::ostringstream out;
