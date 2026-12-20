@@ -205,9 +205,9 @@ TEST_F(PerfText, ScreenWithEveryStepAndHugeNumbersFitsTheScreen)
 {
     PerfWindow window;
     PulseSample sample = {};
-    sample.total_us = 999999 * MS;
+    sample.total_us = 4999 * MS;
     for (int i = 0; i < PERF_STEP_COUNT; ++i) {
-        sample.step_us[i] = 999999 * MS;
+        sample.step_us[i] = 4999 * MS;
         sample.step_ran[i] = true;
     }
     window.add(sample, FIVE_IN_THE_MORNING);
@@ -226,6 +226,97 @@ TEST_F(PerfText, ScreenWithEveryStepAndHugeNumbersFitsTheScreen)
         end = screen.find("\n\r", start);
     }
     EXPECT_EQ(start, screen.size()) << "Expected the screen to end with a line break.";
+}
+
+TEST_F(PerfText, ScreenShowsHangsApart)
+{
+    PerfWindow window;
+    PulseSample hang = {};
+    hang.total_us = 7200 * MS;
+    window.add(hang, FIVE_IN_THE_MORNING + 3600);
+
+    perf_screen(out, sizeof(out), FIVE_IN_THE_MORNING, "unknown", window, 0, 0, PerfNetwork {});
+
+    const std::string screen = out;
+    EXPECT_NE(screen.find("Hangs (5 seconds or more): 1, longest 7200ms at Dec 19 06:00\n\r"),
+        std::string::npos)
+        << screen;
+    EXPECT_NE(screen.find("Pulses: none timed yet"), std::string::npos) << screen;
+}
+
+TEST_F(PerfText, HangLineSaysItCarriedOn)
+{
+    PulseSample sample = {};
+    sample.total_us = 7200 * MS;
+    sample.cpu_us = 10 * MS;
+    set_step(sample, PerfStep::Mobs, 7190 * MS);
+
+    EXPECT_TRUE(perf_hang_line(out, sizeof(out), sample, nullptr, 14));
+    EXPECT_STREQ(out,
+        "PERF: game was stuck for 7200ms, then carried on (cpu 10ms): mobs 7190ms; 14 playing;"
+        " left out of the averages");
+}
+
+TEST_F(PerfText, StuckLineNamesTheCommandAndTheScript)
+{
+    PerfPlace place = {};
+    place.last_step = static_cast<int>(PerfStep::Delayed);
+    place.command = "force";
+    place.kind = PerfScriptKind::Script;
+    place.number = 2709;
+    place.line = 12;
+
+    const size_t length = perf_stuck_line(out, sizeof(out), place);
+
+    EXPECT_STREQ(out,
+        "PERF: game is stuck, 5 seconds so far: command force, script #2709 line 12,"
+        " last step finished: delayed\n");
+    EXPECT_EQ(length, strlen(out));
+}
+
+TEST_F(PerfText, StuckLineNamesAMobProgram)
+{
+    PerfPlace place = {};
+    place.last_step = static_cast<int>(PerfStep::Zones);
+    place.kind = PerfScriptKind::MobProgram;
+    place.number = 1540;
+    place.line = 15;
+
+    perf_stuck_line(out, sizeof(out), place);
+
+    EXPECT_STREQ(out,
+        "PERF: game is stuck, 5 seconds so far: mob 1540 program 15, last step finished: zones\n");
+}
+
+TEST_F(PerfText, StuckLineWithNothingKnown)
+{
+    PerfPlace place = {};
+    place.last_step = -1;
+
+    perf_stuck_line(out, sizeof(out), place);
+
+    EXPECT_STREQ(out, "PERF: game is stuck, 5 seconds so far: last step finished: none\n");
+}
+
+TEST_F(PerfText, StuckLineIsSafeInAnyBufferAndWithAnyNumber)
+{
+    PerfPlace place = {};
+    place.last_step = 9999;
+    place.command = "force";
+    place.kind = PerfScriptKind::Script;
+    place.number = INT32_MIN;
+    place.line = INT32_MAX;
+    EXPECT_GT(perf_stuck_line(out, sizeof(out), place), 0u);
+    EXPECT_NE(std::string(out).find("script #-2147483648 line 2147483647"), std::string::npos) << out;
+
+    for (size_t size = 0; size < 60; ++size) {
+        char small[64];
+        memset(small, '#', sizeof(small));
+        const size_t length = perf_stuck_line(small, size, place);
+        EXPECT_EQ(small[size], '#') << size;
+        EXPECT_TRUE(size == 0 ? length == 0 : length < size) << size;
+    }
+    EXPECT_EQ(perf_stuck_line(nullptr, 100, place), 0u);
 }
 
 TEST_F(PerfText, HeaderAndRowHaveTheSameColumnCount)
@@ -255,7 +346,7 @@ TEST_F(PerfText, HistoryRowStartsWithTheHourAndItsTotals)
         65536, network);
 
     const std::string expected = "2026-12-19 05:00\tDec 12 21:40\t60\t14.2\t19\t1\t182.000\t183\t182.000"
-                                 "\t1\t0\t65536\t310\t900\t7\t";
+                                 "\t1\t0\t0\t0.000\t65536\t310\t900\t7\t";
     EXPECT_EQ(std::string(out).substr(0, expected.size()), expected);
 }
 

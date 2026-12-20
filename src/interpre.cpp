@@ -35,6 +35,7 @@
 #include "mail.h"
 #include "mob_progs/banker.h"
 #include "mob_csv_extract.h"
+#include "perf_monitor.h"
 #include "pkill.h"
 #include "profession_points.h"
 #include "profs.h"
@@ -1430,6 +1431,7 @@ void command_interpreter(struct char_data* ch, char* argument_chr,
 
     /* now we execute the function */
     if (cmd > 0 && (cmd_info[cmd].command_pointer)) {
+        perf_note_command(cmd);
         /* are we in the right position? */
         if (GET_POS(ch) < cmd_info[cmd].minimum_position)
             report_wrong_position(ch);

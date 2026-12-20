@@ -11,6 +11,7 @@
 #include "interpre.h"
 #include "limits.h"
 #include "mudlle.h"
+#include "perf_monitor.h"
 #include "protos.h"
 #include "structs.h"
 #include "utils.h"
@@ -24,6 +25,7 @@ extern struct room_data world;
 extern char** mobile_program;
 extern int* mobile_program_zone;
 extern int num_of_programs;
+extern struct index_data* mob_index;
 extern struct char_data* waiting_list;
 extern struct char_data* character_list;
 extern int top_of_world;
@@ -659,6 +661,10 @@ SPECIAL(intelligent)
      */
     if (!IS_SET(CALL_MASK(host), callflag) && (callflag != SPECIAL_DELAY))
         return FALSE;
+
+    // Names the mob and the program it started in, should it never finish.
+    PerfScriptScope hang_place(PerfScriptKind::MobProgram, IS_MOB(host) ? mob_index[host->nr].virt : -1);
+    hang_place.at_line(PROG_NUMBER(host));
 
     cmd_line = SPECIAL_PROGRAM(host);
     cmd_leng = strlen(cmd_line);

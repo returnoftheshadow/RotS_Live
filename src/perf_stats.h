@@ -31,6 +31,9 @@ constexpr int PERF_STEP_COUNT = static_cast<int>(PerfStep::Count);
 constexpr int64_t PERF_SLOW_US = 100000;
 // A pulse that takes longer than this has overrun its quarter second.
 constexpr int64_t PERF_BEHIND_US = 250000;
+// A pulse that takes this long or longer was a hang, not a slow pulse. It is counted on its own,
+// so that one hang cannot distort the averages that builds are compared by.
+constexpr int64_t PERF_HANG_US = 5000000;
 
 // What one pulse took.
 struct PulseSample {
@@ -50,13 +53,19 @@ public:
     // Forgets every pulse.
     void clear();
 
-    // Counts sample, which finished at when. A negative time counts as 0.
+    // Counts sample, which finished at when. A negative time counts as 0. A hang adds to the
+    // hang numbers and to nothing else.
     void add(const PulseSample& sample, time_t when);
 
     // How many pulses were counted, were slow, and overran.
     uint32_t pulses() const { return pulse_count; }
     uint32_t slow() const { return slow_count; }
     uint32_t behind() const { return behind_count; }
+
+    // How many hangs there were, and the longest one; 0 with none.
+    uint32_t hangs() const { return hang_count; }
+    int64_t longest_hang_us() const { return hang_max_us; }
+    time_t longest_hang_when() const { return hang_max_when; }
 
     // The average pulse; 0 with no pulses.
     int64_t average_us() const;
@@ -79,6 +88,9 @@ private:
     uint32_t pulse_count = 0;
     uint32_t slow_count = 0;
     uint32_t behind_count = 0;
+    uint32_t hang_count = 0;
+    int64_t hang_max_us = 0;
+    time_t hang_max_when = 0;
     int64_t sum_us = 0;
     int64_t worst_total_us = 0;
     time_t worst_total_when = 0;

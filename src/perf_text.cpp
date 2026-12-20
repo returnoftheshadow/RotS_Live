@@ -60,6 +60,54 @@ private:
     bool fits;
 };
 
+// Builds text inside a signal handler, where no library function may be called.
+class HandlerText {
+public:
+    HandlerText(char* out_text, size_t out_size)
+        : text(out_text)
+        , size(out_text == nullptr ? 0 : out_size)
+    {
+        if (size > 0) {
+            text[0] = '\0';
+        }
+    }
+
+    void add(const char* added)
+    {
+        for (; *added != '\0' && used + 1 < size; ++added) {
+            text[used] = *added;
+            ++used;
+            text[used] = '\0';
+        }
+    }
+
+    void add_number(int number)
+    {
+        // Room for a sign, the ten digits of any int and the NUL, filled from the end.
+        char digits[12];
+        size_t first = sizeof(digits) - 1;
+        digits[first] = '\0';
+        unsigned int left = number < 0 ? 0u - static_cast<unsigned int>(number) : number;
+        do {
+            --first;
+            digits[first] = static_cast<char>('0' + left % 10);
+            left /= 10;
+        } while (left > 0);
+        if (number < 0) {
+            --first;
+            digits[first] = '-';
+        }
+        add(digits + first);
+    }
+
+    size_t length() const { return used; }
+
+private:
+    char* text;
+    size_t size;
+    size_t used = 0;
+};
+
 // Writes when to out_text in local time, or "unknown" if it cannot be shown.
 void format_time(char (&out_text)[SHORT_TEXT_SIZE], time_t when, const char* format)
 {
@@ -108,6 +156,33 @@ void order_steps(int (&out_order)[PERF_STEP_COUNT], const int64_t (&values)[PERF
         out_order[place] = i;
     }
 }
+// Adds what a slow or hung pulse spent its time on: processor time, the slowest steps, the
+// command if typed lines were slowest, and how many were playing.
+void add_pulse_details(TextBuffer& line, const PulseSample& sample, const char* command, int playing)
+{
+    if (sample.cpu_us < 0) {
+        line.add(" (cpu unknown)");
+    } else {
+        line.add(" (cpu %lldms)", whole_ms(sample.cpu_us));
+    }
+
+    int order[PERF_STEP_COUNT];
+    order_steps(order, sample.step_us);
+    const char* separator = ": ";
+    for (int i = 0; i < SLOW_STEPS_SHOWN; ++i) {
+        const int step = order[i];
+        if (sample.step_us[step] < US_PER_MS) {
+            break;
+        }
+        line.add("%s%s %lldms", separator, STEP_NAMES[step], whole_ms(sample.step_us[step]));
+        if (i == 0 && step == static_cast<int>(PerfStep::Commands)) {
+            line.add(" (%s)", command == nullptr ? "shaping, text or menu" : command);
+        }
+        separator = ", ";
+    }
+
+    line.add("; %d playing", playing);
+}
 } // namespace
 
 //============================================================================
@@ -144,33 +219,56 @@ const char* perf_step_name(PerfStep step)
 }
 
 //============================================================================
+bool perf_hang_line(char* out, size_t size, const PulseSample& sample, const char* command,
+    int playing)
+{
+    TextBuffer line(out, size);
+    line.add("PERF: game was stuck for %lldms, then carried on", whole_ms(sample.total_us));
+    add_pulse_details(line, sample, command, playing);
+    line.add("; left out of the averages");
+    return line.whole();
+}
+
+//============================================================================
+size_t perf_stuck_line(char* out, size_t size, const PerfPlace& place)
+{
+    HandlerText line(out, size);
+    line.add("PERF: game is stuck, 5 seconds so far: ");
+    if (place.command != nullptr) {
+        line.add("command ");
+        line.add(place.command);
+        line.add(", ");
+    }
+    if (place.kind == PerfScriptKind::Script) {
+        line.add("script #");
+        line.add_number(place.number);
+        line.add(" line ");
+        line.add_number(place.line);
+        line.add(", ");
+    } else if (place.kind == PerfScriptKind::MobProgram) {
+        line.add("mob ");
+        line.add_number(place.number);
+        line.add(" program ");
+        line.add_number(place.line);
+        line.add(", ");
+    }
+    line.add("last step finished: ");
+    if (place.last_step < 0 || place.last_step >= PERF_STEP_COUNT) {
+        line.add("none");
+    } else {
+        line.add(STEP_NAMES[place.last_step]);
+    }
+    line.add("\n");
+    return line.length();
+}
+
+//============================================================================
 bool perf_slow_line(char* out, size_t size, const PulseSample& sample, const char* command,
     int playing, uint32_t skipped)
 {
     TextBuffer line(out, size);
     line.add("PERF: slow pulse %lldms", whole_ms(sample.total_us));
-    if (sample.cpu_us < 0) {
-        line.add(" (cpu unknown)");
-    } else {
-        line.add(" (cpu %lldms)", whole_ms(sample.cpu_us));
-    }
-
-    int order[PERF_STEP_COUNT];
-    order_steps(order, sample.step_us);
-    const char* separator = ": ";
-    for (int i = 0; i < SLOW_STEPS_SHOWN; ++i) {
-        const int step = order[i];
-        if (sample.step_us[step] < US_PER_MS) {
-            break;
-        }
-        line.add("%s%s %lldms", separator, STEP_NAMES[step], whole_ms(sample.step_us[step]));
-        if (i == 0 && step == static_cast<int>(PerfStep::Commands)) {
-            line.add(" (%s)", command == nullptr ? "shaping, text or menu" : command);
-        }
-        separator = ", ";
-    }
-
-    line.add("; %d playing", playing);
+    add_pulse_details(line, sample, command, playing);
     if (skipped > 0) {
         line.add("; %u more slow pulses not logged", static_cast<unsigned>(skipped));
     }
@@ -191,7 +289,7 @@ bool perf_history_header(char* out, size_t size)
 {
     TextBuffer line(out, size);
     line.add("time\tbuild\tminutes\tplayers_avg\tplayers_most\tpulses\tavg_ms\tp99_ms\tworst_ms"
-             "\tslow\tbehind\tmemory_kb\tnet_typical_ms\tnet_worst_ms\tnet_resent");
+             "\tslow\tbehind\thangs\tlongest_hang_ms\tmemory_kb\tnet_typical_ms\tnet_worst_ms\tnet_resent");
     for (const char* name : STEP_NAMES) {
         line.add("\t%s_avg_ms\t%s_worst_ms", name, name);
     }
@@ -210,9 +308,10 @@ bool perf_history_row(char* out, size_t size, time_t when, const char* build, in
     TextBuffer line(out, size);
     line.add("%s\t%s\t%d\t%.1f\t%d", time_text, known_text(build), minutes, players.average,
         players.most);
-    line.add("\t%u\t%.3f\t%d\t%.3f\t%u\t%u\t%ld", static_cast<unsigned>(window.pulses()),
+    line.add("\t%u\t%.3f\t%d\t%.3f\t%u\t%u\t%u\t%.3f\t%ld", static_cast<unsigned>(window.pulses()),
         to_ms(window.average_us()), window.percentile_99_ms(), to_ms(window.worst_us()),
-        static_cast<unsigned>(window.slow()), static_cast<unsigned>(window.behind()), memory_kb);
+        static_cast<unsigned>(window.slow()), static_cast<unsigned>(window.behind()),
+        static_cast<unsigned>(window.hangs()), to_ms(window.longest_hang_us()), memory_kb);
     if (network.available) {
         line.add("\t%d\t%d\t%u", network.typical_ms, network.worst_ms,
             static_cast<unsigned>(network.resent));
@@ -259,6 +358,12 @@ bool perf_screen(char* out, size_t size, time_t since, const char* build,
     screen.add("Slow pulses (%lldms or more): %u     Over %lldms: %u\n\r", whole_ms(PERF_SLOW_US),
         static_cast<unsigned>(window.slow()), whole_ms(PERF_BEHIND_US),
         static_cast<unsigned>(window.behind()));
+    if (window.hangs() > 0) {
+        format_duration(first, window.longest_hang_us());
+        format_time(second, window.longest_hang_when(), "%b %d %H:%M");
+        screen.add("Hangs (%lld seconds or more): %u, longest %s at %s\n\r",
+            whole_ms(PERF_HANG_US) / 1000, static_cast<unsigned>(window.hangs()), first, second);
+    }
 
     if (network.available) {
         screen.add("Network now: typical %dms, worst %dms\n\r", network.typical_ms,

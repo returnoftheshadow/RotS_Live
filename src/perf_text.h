@@ -36,6 +36,23 @@ struct PerfPlayers {
     double average;
 };
 
+// The two kinds of program a mob, object or room can run.
+enum class PerfScriptKind { None,
+    Script,
+    MobProgram };
+
+// Where the game is in its work, for the report of a hang.
+struct PerfPlace {
+    // The step finished last, as a PerfStep's number; -1 when none has.
+    int last_step;
+    // The typed command being run, or null.
+    const char* command;
+    // The script being run: its number and line, or the mob's number and its program's.
+    PerfScriptKind kind;
+    int number;
+    int line;
+};
+
 // Lets one line through per gap, so a bad stretch cannot flood the log. Times are from a clock
 // that never goes back, so setting the system clock does not affect it.
 class LogLimiter {
@@ -63,6 +80,14 @@ const char* perf_step_name(PerfStep step);
 // line was not a command; skipped is how many slow pulses went unlogged before this one.
 bool perf_slow_line(char* out, size_t size, const PulseSample& sample, const char* command,
     int playing, uint32_t skipped);
+
+// The log line for a pulse that hung and then finished.
+bool perf_hang_line(char* out, size_t size, const PulseSample& sample, const char* command,
+    int playing);
+
+// The line written while the game is still stuck, line break included. Returns its length; text
+// that does not fit is cut. Safe to call from a signal handler: it calls no library function.
+size_t perf_stuck_line(char* out, size_t size, const PerfPlace& place);
 
 // The log line for many players' connections slowing down together.
 bool perf_network_line(char* out, size_t size, const PerfNetwork& network);

@@ -26,6 +26,15 @@ void PerfWindow::add(const PulseSample& sample, time_t when)
 {
     const int64_t total_us = std::max<int64_t>(sample.total_us, 0);
 
+    if (total_us >= PERF_HANG_US) {
+        ++hang_count;
+        if (total_us > hang_max_us) {
+            hang_max_us = total_us;
+            hang_max_when = when;
+        }
+        return;
+    }
+
     ++pulse_count;
     sum_us += total_us;
     if (total_us >= PERF_SLOW_US) {
