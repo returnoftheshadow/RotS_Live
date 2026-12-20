@@ -1,8 +1,8 @@
 #include "character_names.h"
 #include "direct_json.h"
-#include "json_stream_reader.h"
-#include "json_writer.h"
 #include "object_schema_rules.h"
+#include "rots/json/json_stream_reader.h"
+#include "rots/json/json_writer.h"
 #include "schema_stream_helpers.h"
 #include <array>
 #include <cstddef>
@@ -13,6 +13,9 @@
 
 namespace rots::persistence_codec::detail {
 using namespace persistence_dto;
+using json::JsonStreamReader;
+using json::JsonWriter;
+using json::mark_member_seen;
 namespace {
     // Invariant: every writer emits object members in strict ASCII lexicographical key order so
     // output matches render(schema(record)) + "\n" byte for byte.
@@ -245,8 +248,8 @@ namespace {
     [[nodiscard]] bool validate_character(const CharacterRecord& record)
     {
         if (record.schema_version != 1 || !validate_character_scalars(record)
-            || !has_no_null_byte(record.name) || !has_no_null_byte(record.title)
-            || !has_no_null_byte(record.description)) {
+            || !json::has_no_null_byte(record.name) || !json::has_no_null_byte(record.title)
+            || !json::has_no_null_byte(record.description)) {
             return false;
         }
 
@@ -1380,14 +1383,12 @@ bool direct_encode(const CharacterRecord& record, std::string& out_json)
         return false;
     }
 
-    out_json.clear();
     std::size_t capacity_hint = CHARACTER_BASE_HINT;
     if (!record.source_json.empty()) {
         capacity_hint = record.source_json.size() + EDITED_OUTPUT_HEADROOM;
     }
 
-    out_json.reserve(capacity_hint);
-    JsonWriter writer(out_json);
+    JsonWriter writer(capacity_hint);
     writer.literal("{\"abilities\":{\"rolled\":");
     if (!write_abilities(writer, record.rolled_abilities)) {
         return false;
@@ -1408,7 +1409,12 @@ bool direct_encode(const CharacterRecord& record, std::string& out_json)
     }
 
     write_core_groups(writer, record);
-    return write_tail_groups(writer, record);
+    if (!write_tail_groups(writer, record)) {
+        return false;
+    }
+
+    out_json = writer.take();
+    return true;
 }
 
 bool try_direct_decode(std::string_view input, CharacterRecord& out_record)

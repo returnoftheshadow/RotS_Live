@@ -1,7 +1,7 @@
-#ifndef ROTS_PERSISTENCE_CODEC_JSON_STREAM_READER_H
-#define ROTS_PERSISTENCE_CODEC_JSON_STREAM_READER_H
+#ifndef ROTS_JSON_JSON_STREAM_READER_H
+#define ROTS_JSON_JSON_STREAM_READER_H
 
-#include "json_text.h"
+#include "rots/json/json_text.h"
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
@@ -10,9 +10,9 @@
 #include <system_error>
 #include <type_traits>
 
-namespace rots::persistence_codec::detail {
+namespace rots::json {
 
-// Records bit in seen and returns false if that bit was already set (duplicate member key).
+// Records bit in in_out_seen and returns false if that bit was already set (duplicate member key).
 [[nodiscard]] inline bool mark_member_seen(std::uint32_t& in_out_seen, std::uint32_t bit) noexcept
 {
     if ((in_out_seen & bit) != 0u) {
@@ -26,7 +26,7 @@ namespace rots::persistence_codec::detail {
 // Streaming JSON reader over a borrowed string_view for known-schema direct decoders.
 class JsonStreamReader {
 public:
-    // Bind this reader to input, which must outlive the reader.
+    // Binds this reader to input, which must outlive the reader.
     explicit JsonStreamReader(std::string_view input) noexcept
         : data(input.data())
         , size(input.size())
@@ -40,10 +40,10 @@ public:
     // True once the reader has consumed the entire input buffer.
     [[nodiscard]] bool at_end() const noexcept { return position == size; }
 
-    // Returns the next unread byte without advancing. Precondition: position < size.
+    // Returns the next unread byte without advancing. Precondition: has_more() is true.
     [[nodiscard]] char peek() const noexcept { return data[position]; }
 
-    // True when position < size.
+    // True when unread bytes remain.
     [[nodiscard]] bool has_more() const noexcept { return position < size; }
 
     // Returns a borrowed slice spanning [start_offset, position).
@@ -72,7 +72,7 @@ public:
     }
 
     // Reads an unescaped string literal directly as a borrowed view. Returns false on any escape
-    // or control character so the caller falls back to the full DOM parser.
+    // or control character so the caller falls back to full string decoding.
     [[nodiscard]] bool parse_plain_string_view(std::string_view& out_view) noexcept
     {
         if (position >= size || data[position] != '"') {
@@ -100,7 +100,7 @@ public:
     }
 
     // Reads a JSON string literal into out_text, rejecting \u0000 so known-field violations fall
-    // back to DOM validation.
+    // back to full validation.
     [[nodiscard]] bool parse_string(std::string& out_text)
     {
         return parse_json_string(data, size, position, out_text, NullEscapePolicy::REJECT);
@@ -264,6 +264,6 @@ private:
     std::size_t position; // Current read cursor offset within [0, size].
 };
 
-} // namespace rots::persistence_codec::detail
+} // namespace rots::json
 
 #endif

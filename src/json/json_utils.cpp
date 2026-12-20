@@ -1,3 +1,4 @@
+#include "rots/json/json_text.h"
 #include "rots/json/json_utils.h"
 
 #include <cstring>
@@ -9,11 +10,6 @@
 
 namespace rots::json {
 namespace {
-
-    char hex_digit(unsigned int value)
-    {
-        return static_cast<char>(value < 10 ? ('0' + value) : ('a' + (value - 10)));
-    }
 
     bool parse_hex_digit(char character, unsigned int* value)
     {
@@ -128,94 +124,13 @@ std::string escape_json_string(const std::string& value)
 {
     std::string escaped;
     escaped.reserve(value.size() + 8);
-
-    for (char character : value) {
-        switch (character) {
-        case '\\':
-            escaped += "\\\\";
-            break;
-        case '"':
-            escaped += "\\\"";
-            break;
-        case '\b':
-            escaped += "\\b";
-            break;
-        case '\f':
-            escaped += "\\f";
-            break;
-        case '\n':
-            escaped += "\\n";
-            break;
-        case '\r':
-            escaped += "\\r";
-            break;
-        case '\t':
-            escaped += "\\t";
-            break;
-        default:
-            if (static_cast<unsigned char>(character) < 0x20) {
-                escaped += "\\u00";
-                escaped += hex_digit((static_cast<unsigned char>(character) >> 4) & 0x0f);
-                escaped += hex_digit(static_cast<unsigned char>(character) & 0x0f);
-            } else {
-                escaped += character;
-            }
-            break;
-        }
-    }
-
+    append_escaped_json_body(escaped, value);
     return escaped;
 }
 
 void append_escaped_json_string(std::string& out, const std::string& value)
 {
-    bool needs_escape = false;
-    for (char character : value) {
-        if (character == '"' || character == '\\' || static_cast<unsigned char>(character) < 0x20) {
-            needs_escape = true;
-            break;
-        }
-    }
-
-    if (!needs_escape) {
-        out += value;
-        return;
-    }
-
-    for (char character : value) {
-        switch (character) {
-        case '\\':
-            out += "\\\\";
-            break;
-        case '"':
-            out += "\\\"";
-            break;
-        case '\b':
-            out += "\\b";
-            break;
-        case '\f':
-            out += "\\f";
-            break;
-        case '\n':
-            out += "\\n";
-            break;
-        case '\r':
-            out += "\\r";
-            break;
-        case '\t':
-            out += "\\t";
-            break;
-        default:
-            if (static_cast<unsigned char>(character) < 0x20) {
-                out += "\\u00";
-                out += hex_digit((static_cast<unsigned char>(character) >> 4) & 0x0f);
-                out += hex_digit(static_cast<unsigned char>(character) & 0x0f);
-            } else {
-                out += character;
-            }
-            break;
-        }
-    }
+    append_escaped_json_body(out, value);
 }
 
 JsonReader::JsonReader(std::string_view input)

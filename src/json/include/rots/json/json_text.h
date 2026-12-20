@@ -1,5 +1,5 @@
-#ifndef ROTS_PERSISTENCE_CODEC_JSON_TEXT_H
-#define ROTS_PERSISTENCE_CODEC_JSON_TEXT_H
+#ifndef ROTS_JSON_JSON_TEXT_H
+#define ROTS_JSON_JSON_TEXT_H
 
 #include <cctype>
 #include <cstddef>
@@ -8,12 +8,12 @@
 #include <string_view>
 #include <type_traits>
 
-namespace rots::persistence_codec::detail {
+namespace rots::json {
 
 // Controls whether \u0000 escapes are accepted while decoding JSON strings.
 enum class NullEscapePolicy {
     ALLOW, // Accept \u0000 to match JsonReader when unknown fields may hold NUL bytes.
-    REJECT // Reject \u0000 so direct decoders fall back to full DOM schema validation.
+    REJECT // Reject \u0000 so direct decoders fall back to full schema validation.
 };
 
 // True for JSON whitespace accepted by JsonReader, including form feed and vertical tab.
@@ -65,10 +65,9 @@ enum class NullEscapePolicy {
     return text.find('\0') == std::string_view::npos;
 }
 
-// Appends the JSON-quoted and escaped form of text to out_text.
-inline void append_quoted_json(std::string& out_text, std::string_view text)
+// Appends the JSON-escaped body of text (without surrounding quotes) to out_text.
+inline void append_escaped_json_body(std::string& out_text, std::string_view text)
 {
-    out_text.push_back('"');
     const char* const source_data = text.data();
     const std::size_t source_size = text.size();
     std::size_t clean_start = 0;
@@ -120,7 +119,13 @@ inline void append_quoted_json(std::string& out_text, std::string_view text)
     if (source_size > clean_start) {
         out_text.append(source_data + clean_start, source_size - clean_start);
     }
+}
 
+// Appends the JSON-quoted and escaped form of text to out_text.
+inline void append_quoted_json(std::string& out_text, std::string_view text)
+{
+    out_text.push_back('"');
+    append_escaped_json_body(out_text, text);
     out_text.push_back('"');
 }
 
@@ -299,6 +304,6 @@ template <class Integer> inline void append_integer_text(std::string& out_text, 
     return false;
 }
 
-} // namespace rots::persistence_codec::detail
+} // namespace rots::json
 
 #endif

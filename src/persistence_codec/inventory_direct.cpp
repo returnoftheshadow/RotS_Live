@@ -1,7 +1,7 @@
 #include "direct_json.h"
-#include "json_stream_reader.h"
-#include "json_writer.h"
 #include "object_schema_rules.h"
+#include "rots/json/json_stream_reader.h"
+#include "rots/json/json_writer.h"
 #include "schema_stream_helpers.h"
 #include <cstddef>
 #include <cstdint>
@@ -10,6 +10,9 @@
 
 namespace rots::persistence_codec::detail {
 using namespace persistence_dto;
+using json::JsonStreamReader;
+using json::JsonWriter;
+using json::mark_member_seen;
 namespace {
     // Invariant: every writer emits object members in strict ASCII lexicographical key order so
     // output matches render(schema(record)) + "\n" byte for byte.
@@ -226,7 +229,8 @@ namespace {
             if (alias.keyword.empty() || alias.keyword.size() > MAX_ALIAS_KEYWORD_LENGTH
                 || alias.command.empty()
                 || alias.command.size() >= static_cast<std::size_t>(INT32_MAX)
-                || !has_no_null_byte(alias.keyword) || !has_no_null_byte(alias.command)) {
+                || !json::has_no_null_byte(alias.keyword)
+                || !json::has_no_null_byte(alias.command)) {
                 return false;
             }
 
@@ -674,15 +678,13 @@ bool direct_encode(const InventoryBundleRecord& record, std::string& out_json)
         return false;
     }
 
-    out_json.clear();
     std::size_t capacity_hint = INVENTORY_BASE_HINT + record.objects.size() * OBJECT_BYTES_HINT
         + record.aliases.size() * ALIAS_BYTES_HINT + record.followers.size() * FOLLOWER_BYTES_HINT;
     if (!record.source_json.empty()) {
         capacity_hint = record.source_json.size() + EDITED_OUTPUT_HEADROOM;
     }
 
-    out_json.reserve(capacity_hint);
-    JsonWriter writer(out_json);
+    JsonWriter writer(capacity_hint);
     if (!write_aliases(writer, record)) {
         return false;
     }
@@ -712,6 +714,7 @@ bool direct_encode(const InventoryBundleRecord& record, std::string& out_json)
     }
 
     write_rent_and_version(writer, record);
+    out_json = writer.take();
     return true;
 }
 

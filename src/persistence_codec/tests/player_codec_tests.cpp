@@ -1581,4 +1581,348 @@ TEST(PlayerCodec, PreservesBaseParityForEmptyColorsAppendOrderRefsSkillsAndEscap
     ASSERT_FALSE(decoded_null_name);
     EXPECT_EQ(*decoded_null_name.error(), CodecError::INVALID_RECORD);
 }
+
+TEST(PlayerCodec, DirectEncodeAndDecodeMatchDomForEveryCharacterField)
+{
+    auto dom_render = [](auto record) -> std::string {
+        detail::Value document;
+        EXPECT_TRUE(detail::schema({ document, true }, record));
+        return detail::render(document) + "\n";
+    };
+
+    CharacterRecord baseline;
+    baseline.name = "Parity";
+    baseline.persistent_id = domain_ids::PersistentId { 7u };
+
+    const auto check_case
+        = [&](std::string_view label, const auto& mutate) -> void {
+        SCOPED_TRACE(label);
+        CharacterRecord candidate = baseline;
+        mutate(candidate);
+        std::string direct_json;
+        ASSERT_TRUE(detail::direct_encode(candidate, direct_json));
+        EXPECT_EQ(direct_json, dom_render(candidate));
+
+        CharacterRecord direct_decoded;
+        ASSERT_TRUE(detail::try_direct_decode(direct_json, direct_decoded));
+        detail::Value document;
+        ASSERT_TRUE(detail::parse_document(direct_json, document));
+        CharacterRecord dom_decoded;
+        ASSERT_TRUE(detail::schema({ document, false }, dom_decoded));
+        EXPECT_EQ(dom_render(direct_decoded), dom_render(dom_decoded));
+    };
+
+    check_case("baseline_empty_colors", [](CharacterRecord&) -> void { });
+    check_case("name_max_12", [](CharacterRecord& rec) -> void { rec.name = "TwelveCharsX"; });
+    check_case("title_escapes",
+        [](CharacterRecord& rec) -> void { rec.title = "a\"b\\c\t\n\x01" + std::string(10, 't'); });
+    check_case("title_max_79", [](CharacterRecord& rec) -> void { rec.title = std::string(79, 'T'); });
+    check_case("description_escapes", [](CharacterRecord& rec) -> void {
+        rec.description = "line1\n\"quoted\"\t\\end\r\x01";
+    });
+    check_case("description_max_511",
+        [](CharacterRecord& rec) -> void { rec.description = std::string(511, 'D'); });
+    check_case("persistent_id_max",
+        [](CharacterRecord& rec) -> void { rec.persistent_id = domain_ids::PersistentId { UINT64_MAX }; });
+    check_case("race_bounds", [](CharacterRecord& rec) -> void { rec.race = 255; });
+    check_case("sex_bounds", [](CharacterRecord& rec) -> void { rec.sex = 255; });
+    check_case("bodytype_bounds", [](CharacterRecord& rec) -> void { rec.bodytype = 255; });
+    check_case("language_bounds", [](CharacterRecord& rec) -> void { rec.language = 255; });
+    check_case("hometown_min", [](CharacterRecord& rec) -> void { rec.hometown = -32768; });
+    check_case("hometown_max", [](CharacterRecord& rec) -> void { rec.hometown = 32767; });
+    check_case("weight_min", [](CharacterRecord& rec) -> void { rec.weight = INT32_MIN; });
+    check_case("weight_max", [](CharacterRecord& rec) -> void { rec.weight = INT32_MAX; });
+    check_case("height_min", [](CharacterRecord& rec) -> void { rec.height = INT32_MIN; });
+    check_case("height_max", [](CharacterRecord& rec) -> void { rec.height = INT32_MAX; });
+    check_case("level_max", [](CharacterRecord& rec) -> void { rec.level = 255; });
+    check_case("alignment_min", [](CharacterRecord& rec) -> void { rec.alignment = INT32_MIN; });
+    check_case("alignment_max", [](CharacterRecord& rec) -> void { rec.alignment = INT32_MAX; });
+    check_case("mini_level", [](CharacterRecord& rec) -> void { rec.mini_level = INT32_MAX; });
+    check_case(
+        "max_mini_level", [](CharacterRecord& rec) -> void { rec.max_mini_level = INT32_MIN; });
+    check_case(
+        "spells_to_learn", [](CharacterRecord& rec) -> void { rec.spells_to_learn = INT32_MAX; });
+    check_case("rerolls_max", [](CharacterRecord& rec) -> void { rec.rerolls = 255; });
+    check_case("drunk", [](CharacterRecord& rec) -> void { rec.drunk = INT32_MIN; });
+    check_case("full", [](CharacterRecord& rec) -> void { rec.full = INT32_MAX; });
+    check_case("thirst", [](CharacterRecord& rec) -> void { rec.thirst = INT32_MIN; });
+    check_case("birth_min", [](CharacterRecord& rec) -> void { rec.birth = INT32_MIN; });
+    check_case("last_logon_max", [](CharacterRecord& rec) -> void { rec.last_logon = INT32_MAX; });
+    check_case(
+        "played_seconds", [](CharacterRecord& rec) -> void { rec.played_seconds = INT32_MAX; });
+    check_case("retired_on", [](CharacterRecord& rec) -> void { rec.retired_on = INT32_MIN; });
+    check_case(
+        "raw_perception", [](CharacterRecord& rec) -> void { rec.raw_perception = INT32_MAX; });
+    check_case("perception", [](CharacterRecord& rec) -> void { rec.perception = INT32_MIN; });
+    check_case("load_room",
+        [](CharacterRecord& rec) -> void { rec.load_room = domain_ids::RoomVnum { 32767 }; });
+    check_case("wimp_level", [](CharacterRecord& rec) -> void { rec.wimp_level = INT32_MAX; });
+    check_case("freeze_level_max", [](CharacterRecord& rec) -> void { rec.freeze_level = 255; });
+    check_case("morale", [](CharacterRecord& rec) -> void { rec.morale = INT32_MIN; });
+    check_case("owner_uint64",
+        [](CharacterRecord& rec) -> void { rec.owner = domain_ids::PersistentId { UINT64_MAX }; });
+    check_case("owner_historical",
+        [](CharacterRecord& rec) -> void { rec.owner = static_cast<std::int64_t>(-42); });
+    check_case(
+        "leg_encumbrance", [](CharacterRecord& rec) -> void { rec.leg_encumbrance = INT32_MAX; });
+    check_case("rp_flag", [](CharacterRecord& rec) -> void { rec.rp_flag = INT32_MIN; });
+    check_case("will_teach_min", [](CharacterRecord& rec) -> void { rec.will_teach = INT32_MIN; });
+    check_case("will_teach_max", [](CharacterRecord& rec) -> void { rec.will_teach = INT32_MAX; });
+    check_case("tactics_min", [](CharacterRecord& rec) -> void { rec.tactics = 1; });
+    check_case("tactics_max", [](CharacterRecord& rec) -> void { rec.tactics = 5; });
+    check_case("shooting_min", [](CharacterRecord& rec) -> void { rec.shooting = 1; });
+    check_case("shooting_max", [](CharacterRecord& rec) -> void { rec.shooting = 3; });
+    check_case("casting_min", [](CharacterRecord& rec) -> void { rec.casting = 1; });
+    check_case("casting_max", [](CharacterRecord& rec) -> void { rec.casting = 3; });
+    check_case("two_handed_true", [](CharacterRecord& rec) -> void { rec.two_handed = true; });
+    check_case("specialization_max", [](CharacterRecord& rec) -> void { rec.specialization = 19; });
+
+    check_case("temp_abilities", [](CharacterRecord& rec) -> void {
+        rec.temporary_abilities = { -128, 127, -128, 127, -128, 127, INT32_MIN, -32768, 32767 };
+    });
+    check_case("rolled_abilities", [](CharacterRecord& rec) -> void {
+        rec.rolled_abilities = { 127, -128, 127, -128, 127, -128, INT32_MAX, 32767, -32768 };
+    });
+    check_case("points_bodypart_hit", [](CharacterRecord& rec) -> void {
+        rec.points.bodypart_hit = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 255 };
+    });
+    check_case("points_gold", [](CharacterRecord& rec) -> void { rec.points.gold = INT32_MAX; });
+    check_case(
+        "points_experience", [](CharacterRecord& rec) -> void { rec.points.experience = INT32_MIN; });
+    check_case("points_spirit", [](CharacterRecord& rec) -> void { rec.points.spirit = INT32_MAX; });
+    check_case(
+        "points_mana_regen", [](CharacterRecord& rec) -> void { rec.points.mana_regen = INT32_MIN; });
+    check_case("points_health_regen",
+        [](CharacterRecord& rec) -> void { rec.points.health_regen = INT32_MAX; });
+    check_case(
+        "points_move_regen", [](CharacterRecord& rec) -> void { rec.points.move_regen = INT32_MIN; });
+    check_case("points_offense", [](CharacterRecord& rec) -> void { rec.points.offense = -32768; });
+    check_case("points_damage", [](CharacterRecord& rec) -> void { rec.points.damage = 32767; });
+    check_case(
+        "points_energy_regen", [](CharacterRecord& rec) -> void { rec.points.energy_regen = -32768; });
+    check_case("points_parry", [](CharacterRecord& rec) -> void { rec.points.parry = 32767; });
+    check_case("points_dodge", [](CharacterRecord& rec) -> void { rec.points.dodge = -32768; });
+    check_case(
+        "points_encumbrance", [](CharacterRecord& rec) -> void { rec.points.encumbrance = 32767; });
+    check_case(
+        "points_willpower", [](CharacterRecord& rec) -> void { rec.points.willpower = -32768; });
+    check_case(
+        "points_spell_pen", [](CharacterRecord& rec) -> void { rec.points.spell_pen = 32767; });
+    check_case(
+        "points_spell_power", [](CharacterRecord& rec) -> void { rec.points.spell_power = -32768; });
+
+    for (std::size_t prof_index = 0; prof_index < 4; ++prof_index) {
+        check_case("profession_equal_" + std::to_string(prof_index),
+            [prof_index](CharacterRecord& rec) -> void {
+                rec.professions[prof_index] = { 12, 7, 7, INT32_MAX };
+            });
+        check_case("profession_zero_points_" + std::to_string(prof_index),
+            [prof_index](CharacterRecord& rec) -> void {
+                rec.professions[prof_index] = { 3, 0, 9, INT32_MIN };
+            });
+        check_case("profession_zero_coeff_" + std::to_string(prof_index),
+            [prof_index](CharacterRecord& rec) -> void {
+                rec.professions[prof_index] = { 4, 8, 0, 12345 };
+            });
+    }
+
+    check_case("player_flags", [](CharacterRecord& rec) -> void {
+        rec.player_flags = { "is_nchanged", "siteok", "was_kitted" };
+    });
+    check_case("preference_flags", [](CharacterRecord& rec) -> void {
+        rec.preference_flags = { "brief", "color", "advanced_prompt" };
+    });
+    check_case("hide_flags", [](CharacterRecord& rec) -> void {
+        rec.hide_flags = { "hiding_well", "snuck_in" };
+    });
+    check_case("color_mask_min", [](CharacterRecord& rec) -> void { rec.color_mask = INT32_MIN; });
+    check_case("color_mask_max", [](CharacterRecord& rec) -> void { rec.color_mask = INT32_MAX; });
+    check_case("colors_default", [](CharacterRecord& rec) -> void {
+        rec.colors["narrate"] = { { "default", 0 }, { "default", 0 } };
+    });
+    check_case("colors_ansi16", [](CharacterRecord& rec) -> void {
+        rec.colors["chat"] = { { "ansi16", 14 }, { "ansi16", 0 } };
+    });
+    check_case("colors_truecolor", [](CharacterRecord& rec) -> void {
+        rec.colors["say"] = { { "truecolor", 11, 255, 128, 0 }, { "truecolor", 0, 0, 255, 64 } };
+    });
+
+    check_case("talks_all", [](CharacterRecord& rec) -> void { rec.talks = { 1, 128, 255 }; });
+    check_case("skills_interleaved", [](CharacterRecord& rec) -> void {
+        rec.skills[0] = 1;
+        rec.skills[125] = 120;
+        rec.skills[130] = 55;
+        rec.skills[166] = 255;
+    });
+
+    check_case("affects_multiple", [](CharacterRecord& rec) -> void {
+        CharacterRecord::Affect first;
+        first.type = 255;
+        first.duration = INT32_MIN;
+        first.time_phase = 255;
+        first.modifier = -32768;
+        first.location = 32767;
+        first.counter = -32768;
+        first.effect_modifier = INT32_MAX;
+        first.flags = { "detect_hidden", "flying" };
+        CharacterRecord::Affect second;
+        second.type = 0;
+        second.duration = INT32_MAX;
+        second.time_phase = 0;
+        second.modifier = 32767;
+        second.location = -32768;
+        second.counter = 32767;
+        second.effect_modifier = INT32_MIN;
+        second.flags = { "hallucinate" };
+        rec.affects = { first, second };
+        rec.affected_flags = { "detect_hidden", "flying", "hallucinate" };
+    });
+}
+
+TEST(PlayerCodec, DirectEncodeAndDecodeMatchDomForEveryInventoryField)
+{
+    auto dom_render = [](auto record) -> std::string {
+        detail::Value document;
+        EXPECT_TRUE(detail::schema({ document, true }, record));
+        return detail::render(document) + "\n";
+    };
+
+    InventoryBundleRecord baseline;
+    ObjectRecord base_item;
+    base_item.prototype = domain_ids::ObjVnum { 100 };
+
+    const auto check_case
+        = [&](std::string_view label, const auto& mutate) -> void {
+        SCOPED_TRACE(label);
+        InventoryBundleRecord candidate = baseline;
+        mutate(candidate);
+        std::string direct_json;
+        ASSERT_TRUE(detail::direct_encode(candidate, direct_json));
+        EXPECT_EQ(direct_json, dom_render(candidate));
+
+        InventoryBundleRecord direct_decoded;
+        ASSERT_TRUE(detail::try_direct_decode(direct_json, direct_decoded));
+        detail::Value document;
+        ASSERT_TRUE(detail::parse_document(direct_json, document));
+        InventoryBundleRecord dom_decoded;
+        ASSERT_TRUE(detail::schema({ document, false }, dom_decoded));
+        EXPECT_EQ(dom_render(direct_decoded), dom_render(dom_decoded));
+        ASSERT_EQ(direct_decoded.objects.size(), dom_decoded.objects.size());
+        for (std::size_t index = 0; index < direct_decoded.objects.size(); ++index) {
+            EXPECT_EQ(direct_decoded.objects[index].source_element,
+                dom_decoded.objects[index].source_element);
+        }
+
+        ASSERT_EQ(direct_decoded.aliases.size(), dom_decoded.aliases.size());
+        for (std::size_t index = 0; index < direct_decoded.aliases.size(); ++index) {
+            EXPECT_EQ(direct_decoded.aliases[index].source_element,
+                dom_decoded.aliases[index].source_element);
+        }
+
+        ASSERT_EQ(direct_decoded.followers.size(), dom_decoded.followers.size());
+        for (std::size_t index = 0; index < direct_decoded.followers.size(); ++index) {
+            EXPECT_EQ(direct_decoded.followers[index].source_element,
+                dom_decoded.followers[index].source_element);
+        }
+    };
+
+    check_case("version_1", [](InventoryBundleRecord& rec) -> void { rec.schema_version = 1; });
+    check_case("version_2", [](InventoryBundleRecord& rec) -> void { rec.schema_version = 2; });
+    check_case("saved_at_min", [](InventoryBundleRecord& rec) -> void { rec.saved_at = INT32_MIN; });
+    check_case("saved_at_max", [](InventoryBundleRecord& rec) -> void { rec.saved_at = INT32_MAX; });
+    check_case("rent_code", [](InventoryBundleRecord& rec) -> void { rec.rent_code = INT32_MAX; });
+    check_case("net_cost_per_hour",
+        [](InventoryBundleRecord& rec) -> void { rec.net_cost_per_hour = INT32_MIN; });
+    check_case("gold", [](InventoryBundleRecord& rec) -> void { rec.gold = INT32_MAX; });
+    check_case("item_count", [](InventoryBundleRecord& rec) -> void { rec.item_count = INT32_MIN; });
+
+    for (std::size_t spare_index = 0; spare_index < 3; ++spare_index) {
+        check_case("spare_short_" + std::to_string(spare_index),
+            [spare_index](InventoryBundleRecord& rec) -> void {
+                rec.spare[spare_index] = -32768;
+            });
+    }
+
+    for (std::size_t spare_index = 3; spare_index < 8; ++spare_index) {
+        check_case("spare_int32_" + std::to_string(spare_index),
+            [spare_index](InventoryBundleRecord& rec) -> void {
+                rec.spare[spare_index] = INT32_MAX;
+            });
+    }
+
+    check_case("board_points_bounds", [](InventoryBundleRecord& rec) -> void {
+        for (std::size_t index = 0; index < rec.board_points.size(); ++index) {
+            if (index % 2 == 0) {
+                rec.board_points[index] = -32768;
+            } else {
+                rec.board_points[index] = 32767;
+            }
+        }
+    });
+
+    check_case("object_values_bounds", [&](InventoryBundleRecord& rec) -> void {
+        auto item = base_item;
+        item.values = { -32768, 32767, 0, -1, 1 };
+        rec.objects.push_back(item);
+    });
+    check_case("object_flags_bit31", [&](InventoryBundleRecord& rec) -> void {
+        auto item = base_item;
+        item.extra_flags = 0x80000000u;
+        item.bitvector = 0xFFFFFFFFu;
+        rec.objects.push_back(item);
+    });
+    check_case("object_weight_timer_wear_version", [&](InventoryBundleRecord& rec) -> void {
+        auto item = base_item;
+        item.weight = INT32_MAX;
+        item.timer = INT32_MIN;
+        item.wear_position = -32768;
+        item.version = INT32_MAX;
+        rec.objects.push_back(item);
+    });
+    check_case("object_loaded_by_uint64", [&](InventoryBundleRecord& rec) -> void {
+        auto item = base_item;
+        item.loaded_by = domain_ids::PersistentId { UINT64_MAX };
+        rec.objects.push_back(item);
+    });
+    check_case("object_loaded_by_historical", [&](InventoryBundleRecord& rec) -> void {
+        auto item = base_item;
+        item.loaded_by = static_cast<std::int64_t>(-9);
+        rec.objects.push_back(item);
+    });
+    check_case("object_affects_bounds", [&](InventoryBundleRecord& rec) -> void {
+        auto item = base_item;
+        item.affects[0] = { 0, INT32_MIN, { } };
+        item.affects[1] = { 255, INT32_MAX, { } };
+        rec.objects.push_back(item);
+    });
+    check_case("object_enchants_max_4", [&](InventoryBundleRecord& rec) -> void {
+        auto item = base_item;
+        item.enchants = {
+            { 1, 0, -32768, { } },
+            { 1, 1, 32767, { } },
+            { 1, 2, 0, { } },
+            { 1, 0, 42, { } },
+        };
+        rec.objects.push_back(item);
+    });
+    check_case("aliases_bounds_and_escapes", [](InventoryBundleRecord& rec) -> void {
+        rec.aliases.push_back({ "a", "look", { } });
+        rec.aliases.push_back({ std::string(19, 'k'), "say \"hi\"\t\\\n\x01", { } });
+    });
+    check_case("follower_full", [&](InventoryBundleRecord& rec) -> void {
+        auto item = base_item;
+        item.extra_flags = 0x80000005u;
+        item.enchants.push_back({ 1, 2, -7, { } });
+        InventoryBundleRecord::Follower follower;
+        follower.prototype = domain_ids::MobVnum { 4001 };
+        follower.mount = domain_ids::MobVnum { 4002 };
+        follower.wimpy = INT32_MIN;
+        follower.experience = INT32_MAX;
+        follower.flag_config = INT32_MIN;
+        follower.spare1 = INT32_MAX;
+        follower.spare2 = INT32_MIN;
+        follower.objects.push_back(item);
+        rec.followers.push_back(follower);
+    });
+}
 } // namespace rots::persistence_codec

@@ -1,5 +1,5 @@
 #include "document.h"
-#include "json_text.h"
+#include "rots/json/json_text.h"
 #include <algorithm>
 #include <charconv>
 #include <utility>
@@ -20,7 +20,7 @@ namespace {
         // Advances position past whitespace accepted by JsonReader.
         void skip_whitespace() noexcept
         {
-            while (position < size && is_json_whitespace(data[position])) {
+            while (position < size && json::is_json_whitespace(data[position])) {
                 ++position;
             }
         }
@@ -28,7 +28,8 @@ namespace {
         // Decodes one JSON string literal into out_text, keeping \u0000 to match JsonReader.
         [[nodiscard]] bool parse_string(std::string& out_text)
         {
-            return parse_json_string(data, size, position, out_text, NullEscapePolicy::ALLOW);
+            return json::parse_json_string(
+                data, size, position, out_text, json::NullEscapePolicy::ALLOW);
         }
 
         // Reads one JSON value at nesting depth into out_value. Returns false on invalid syntax,
@@ -161,12 +162,12 @@ namespace {
                     ++digit_start;
                 }
 
-                if (digit_start >= size || !is_ascii_digit(data[digit_start])) {
+                if (digit_start >= size || !json::is_ascii_digit(data[digit_start])) {
                     return false;
                 }
 
                 std::size_t digit_end = digit_start;
-                while (digit_end < size && is_ascii_digit(data[digit_end])) {
+                while (digit_end < size && json::is_ascii_digit(data[digit_end])) {
                     ++digit_end;
                 }
 
@@ -361,7 +362,7 @@ namespace {
         }
 
         if (value.kind == '"') {
-            append_quoted_json(out_text, value.text);
+            json::append_quoted_json(out_text, value.text);
             return;
         }
 
@@ -380,7 +381,7 @@ namespace {
                 }
 
                 first = false;
-                append_quoted_json(out_text, member->key());
+                json::append_quoted_json(out_text, member->key());
                 out_text.push_back(':');
                 emit_into(out_text, member->value());
             }
@@ -464,7 +465,7 @@ namespace {
             }
 
             first = false;
-            append_quoted_json(out_text, member_key);
+            json::append_quoted_json(out_text, member_key);
             out_text.push_back(':');
             emit_into(out_text, member_value);
         }
@@ -672,5 +673,22 @@ Result<std::string> edit(
 
     output.append(source.substr(original.end));
     return Result<std::string>::success(std::move(output));
+}
+
+void assign_signed_integer_text(std::string& out_text, std::int64_t value)
+{
+    out_text.clear();
+    json::append_integer_text(out_text, value);
+}
+
+void assign_unsigned_integer_text(std::string& out_text, std::uint64_t value)
+{
+    out_text.clear();
+    json::append_integer_text(out_text, value);
+}
+
+bool has_no_null_byte(std::string_view text) noexcept
+{
+    return json::has_no_null_byte(text);
 }
 } // namespace rots::persistence_codec::detail

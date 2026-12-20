@@ -1,5 +1,5 @@
 #include "direct_json.h"
-#include "json_text.h"
+#include "rots/json/json_text.h"
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
@@ -22,11 +22,11 @@ namespace {
         }
 
         const std::size_t digit_start = in_out_pos;
-        if (in_out_pos >= size || !is_ascii_digit(data[in_out_pos])) {
+        if (in_out_pos >= size || !json::is_ascii_digit(data[in_out_pos])) {
             return false;
         }
 
-        while (in_out_pos < size && is_ascii_digit(data[in_out_pos])) {
+        while (in_out_pos < size && json::is_ascii_digit(data[in_out_pos])) {
             ++in_out_pos;
         }
 
@@ -99,7 +99,7 @@ bool same_canonical_with_int_edits(std::string_view source, std::string_view can
         // Rewind over already-matched leading digits or '-' to verify we follow `":`.
         std::size_t value_start = canonical_index;
         while (value_start > 0
-            && (is_ascii_digit(canonical_data[value_start - 1])
+            && (json::is_ascii_digit(canonical_data[value_start - 1])
                 || canonical_data[value_start - 1] == '-')) {
             --value_start;
         }

@@ -1,6 +1,5 @@
 #ifndef ROTS_PERSISTENCE_CODEC_DOCUMENT_H
 #define ROTS_PERSISTENCE_CODEC_DOCUMENT_H
-#include "json_text.h"
 #include "rots/domain_ids/domain_ids.h"
 #include "rots/persistence_codec/player_codec.h"
 #include "rots/persistence_dto/player_reference.h"
@@ -283,12 +282,22 @@ inline RenameResult FieldMap::rename_key(std::string_view old_key, std::string_v
     return RenameResult::RENAMED;
 }
 
+// Replaces out_text with the base-10 representation of a signed integer.
+void assign_signed_integer_text(std::string& out_text, std::int64_t value);
+// Replaces out_text with the base-10 representation of an unsigned integer.
+void assign_unsigned_integer_text(std::string& out_text, std::uint64_t value);
+// True when text contains no NUL byte.
+[[nodiscard]] bool has_no_null_byte(std::string_view text) noexcept;
+
 // Replaces out_text with the base-10 representation of value.
 template <class Integer>
 inline void assign_integer_text(std::string& out_text, Integer value)
 {
-    out_text.clear();
-    append_integer_text(out_text, value);
+    if constexpr (std::is_signed_v<Integer>) {
+        assign_signed_integer_text(out_text, static_cast<std::int64_t>(value));
+    } else {
+        assign_unsigned_integer_text(out_text, static_cast<std::uint64_t>(value));
+    }
 }
 
 // Whether a wire field may be absent. An absent optional field keeps the record's value.

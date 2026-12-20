@@ -2,11 +2,11 @@
 #define ROTS_PERSISTENCE_CODEC_SCHEMA_STREAM_HELPERS_H
 
 #include "character_names.h"
-#include "json_stream_reader.h"
-#include "json_writer.h"
 #include "object_schema_rules.h"
 #include "rots/bit_flags/bit_flags.h"
 #include "rots/domain_ids/domain_ids.h"
+#include "rots/json/json_stream_reader.h"
+#include "rots/json/json_writer.h"
 #include "rots/persistence_dto/player_reference.h"
 #include <cstddef>
 #include <cstdint>
@@ -20,7 +20,7 @@ namespace rots::persistence_codec::detail {
 // Appends a persistent player ID or a negative signed-32-bit historical reference to writer.
 // Returns false when a historical reference is non-negative or outside int32 range.
 [[nodiscard]] inline bool write_player_ref(
-    JsonWriter& writer, const persistence_dto::PlayerReference& reference)
+    json::JsonWriter& writer, const persistence_dto::PlayerReference& reference)
 {
     if (const auto* historical = std::get_if<std::int64_t>(&reference)) {
         if (*historical >= 0 || !fits_int32(*historical)) {
@@ -37,14 +37,14 @@ namespace rots::persistence_codec::detail {
 
 // Reads a signed integer guaranteed to fit int32_t into out_value.
 [[nodiscard]] inline bool read_int32_from_int64(
-    JsonStreamReader& reader, std::int64_t& out_value) noexcept
+    json::JsonStreamReader& reader, std::int64_t& out_value) noexcept
 {
     return reader.parse_integer(out_value) && fits_int32(out_value);
 }
 
 // Reads a legacy signed-32-bit wire flag mask into unsigned BitFlags.
 [[nodiscard]] inline bool read_wire_mask(
-    JsonStreamReader& reader, bit_flags::BitFlags& out_bits) noexcept
+    json::JsonStreamReader& reader, bit_flags::BitFlags& out_bits) noexcept
 {
     std::int64_t signed_value = 0;
     if (!read_int32_from_int64(reader, signed_value)) {
@@ -58,7 +58,7 @@ namespace rots::persistence_codec::detail {
 // Reads a player ID or negative historical reference. "-0" normalizes to PersistentId{0u}
 // to match the DOM path.
 [[nodiscard]] inline bool read_player_ref(
-    JsonStreamReader& reader, persistence_dto::PlayerReference& out_reference) noexcept
+    json::JsonStreamReader& reader, persistence_dto::PlayerReference& out_reference) noexcept
 {
     if (!reader.has_more()) {
         return false;
@@ -90,7 +90,7 @@ namespace rots::persistence_codec::detail {
 
 // Parses an array of known flag names against table into out_values and writes their OR mask.
 template <std::size_t Count>
-[[nodiscard]] inline bool read_flag_array(JsonStreamReader& reader,
+[[nodiscard]] inline bool read_flag_array(json::JsonStreamReader& reader,
     std::vector<std::string>& out_values, const Flag (&table)[Count], std::uint32_t& out_mask)
 {
     out_values.clear();
