@@ -8,15 +8,19 @@
 #include "../utils.h"
 #include "object_text_test_support.h"
 #include "scoped_mail_file.h"
+#include "scripted_room_fixture.h"
 #include "test_cleanup.h"
 
 #include <gtest/gtest.h>
 
+#include <cstdlib>
 #include <cstring>
 #include <optional>
 #include <string>
+#include <vector>
 
 ACMD(do_alias);
+ACMD(do_say);
 ACMD(do_write);
 void clear_char(struct char_data* ch, int mode);
 std::optional<int> replace_pattern(descriptor_data* descriptor, const char* pattern, const char* new_pattern);
@@ -1141,6 +1145,111 @@ TEST(StoredTextFormattingTest, FormattingATextPastTheEditorsCapIsRefused)
     builder->desc = nullptr;
     descriptor.str = nullptr;
     RELEASE(text);
+}
+
+// ---- speech ----
+
+// How many characters say_to_char garbles of a line in a language the listener does not know.
+constexpr std::size_t GARBLED_SPEECH_LIMIT = 499;
+// The longest announcement the herald makes, and the most a script's DO_SAY says.
+constexpr std::size_t HERALD_ANNOUNCEMENT_LIMIT = 1022;
+constexpr std::size_t SCRIPT_SAY_LIMIT = 499;
+// A seed for std::rand at which the garbling test can see its boundary.
+constexpr unsigned GARBLING_SEED = 1;
+
+/* <length> characters cycling through the lower-case letters, so that a repeated or a missing
+ * stretch of the line changes what follows it. */
+std::string spoken_text(std::size_t length)
+{
+    std::string text;
+    for (std::size_t index = 0; index < length; ++index) {
+        text += static_cast<char>('a' + index % 26);
+    }
+    return text;
+}
+
+/* What the fixture's player reads when a mob named "speaker" says <text>. */
+std::string heard_from_speaker(const std::string& text) { return "Speaker says '" + text + "'\n\r"; }
+
+// A mob speaks in the fixture's room, and the player there hears it.
+class SpeechTest : public scripted_room::ScriptedRoomFixture {
+};
+
+// A line of this length, said by a mob, is heard whole and once.
+class LongSpeechTest : public SpeechTest, public testing::WithParamInterface<std::size_t> {
+};
+
+TEST_P(LongSpeechTest, AMobsLineIsHeardWholeAndOnce)
+{
+    const std::string text = spoken_text(GetParam());
+    std::string spoken = text;
+    char_data* speaker = make_mob("speaker", 0);
+
+    do_say(speaker, &spoken[0], nullptr, 0, 0);
+
+    EXPECT_EQ(heard_from_speaker(text), output()) << GetParam() << " characters said";
+}
+
+INSTANTIATE_TEST_SUITE_P(LineLengths, LongSpeechTest,
+    testing::Values(GARBLED_SPEECH_LIMIT, GARBLED_SPEECH_LIMIT + 1, 520, 600,
+        HERALD_ANNOUNCEMENT_LIMIT, MAX_STRING_LENGTH / 2));
+
+// A line in a language the player does not know at all has its first 499 characters garbled and
+// the rest heard as spoken, once.
+TEST_F(SpeechTest, AnUnknownLanguageGarblesOnlyTheFirst499Characters)
+{
+    const std::string text = spoken_text(HERALD_ANNOUNCEMENT_LIMIT);
+    std::string spoken = text;
+    char_data* speaker = make_mob("speaker", 0);
+    speaker->player.language = LANG_ANIMAL;
+    ASSERT_NE(nullptr, m_player.knowledge);
+    m_player.knowledge[LANG_ANIMAL] = 0;
+    // number() draws from std::rand: the same seed garbles the same way, so strcpy_lang shows
+    // what the player should hear. At this seed garbling changes the last garbled letter, and
+    // would change the first letter after it, so a cut one letter early or late shows.
+    std::srand(GARBLING_SEED);
+    std::vector<char> expected_head(GARBLED_SPEECH_LIMIT + 2);
+    strcpy_lang(expected_head.data(), text.c_str(), 0, static_cast<int>(GARBLED_SPEECH_LIMIT + 1));
+    ASSERT_NE(text[GARBLED_SPEECH_LIMIT - 1], expected_head[GARBLED_SPEECH_LIMIT - 1]);
+    ASSERT_NE(text[GARBLED_SPEECH_LIMIT], expected_head[GARBLED_SPEECH_LIMIT]);
+    expected_head[GARBLED_SPEECH_LIMIT] = '\0';
+    std::srand(GARBLING_SEED);
+
+    do_say(speaker, &spoken[0], nullptr, 0, 0);
+
+    EXPECT_EQ(heard_from_speaker(expected_head.data() + text.substr(GARBLED_SPEECH_LIMIT)),
+        output());
+}
+
+// A line longer than act() takes is cut where act() cuts it, still ending the line.
+TEST_F(SpeechTest, ALineLongerThanActTakesIsCutAndEnded)
+{
+    const std::string text = spoken_text(MAX_STRING_LENGTH + 100);
+    std::string spoken = text;
+    char_data* speaker = make_mob("speaker", 0);
+
+    do_say(speaker, &spoken[0], nullptr, 0, 0);
+
+    const std::string heard = output();
+    const std::string opening = "Speaker says '";
+    const std::string line_end = "\n\r";
+    ASSERT_EQ(static_cast<std::size_t>(MAX_STRING_LENGTH - 1), heard.size());
+    EXPECT_EQ(opening, heard.substr(0, opening.size()));
+    const std::size_t heard_text_length = heard.size() - opening.size() - line_end.size();
+    EXPECT_EQ(text.substr(0, heard_text_length), heard.substr(opening.size(), heard_text_length));
+    EXPECT_EQ(line_end, heard.substr(heard.size() - line_end.size()));
+}
+
+// A script's DO_SAY says at most 499 characters of its text, once.
+TEST_F(SpeechTest, AScriptSaysTheFirst499CharactersOfALongText)
+{
+    const std::string text = spoken_text(HERALD_ANNOUNCEMENT_LIMIT);
+    install_script(ON_HEAR_SAY, { { SCRIPT_DO_SAY, text.c_str(), { SCRIPT_PARAM_CH1 } } });
+    make_mob("speaker", scripted_room::SCRIPT_VNUM);
+
+    run_command(do_say, "hello");
+
+    EXPECT_EQ("Ok.\n\r" + heard_from_speaker(text.substr(0, SCRIPT_SAY_LIMIT)), output());
 }
 
 } // namespace
