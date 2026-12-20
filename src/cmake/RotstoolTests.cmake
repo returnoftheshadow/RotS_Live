@@ -1,7 +1,6 @@
-# Use the real CLI sources and link inputs. Only the probe's copy of the writer calls
-# the test double. The double itself must still call the real inventory reader.
+# Use the real CLI sources. Only the probe's copy of the writer compiles the legacy
+# ROTS_READBACK_PROBE hook and links the server libraries for tests/rotstool_readback_failure.cpp.
 get_target_property(probe_sources rotstool SOURCES)
-get_target_property(probe_libraries rotstool LINK_LIBRARIES)
 set(fixture_writer tools/rotstool/fixture_lib_writer.cpp)
 list(REMOVE_ITEM probe_sources "${fixture_writer}")
 add_library(rotstool_readback_writer OBJECT "${fixture_writer}")
@@ -15,9 +14,12 @@ add_executable(rotstool_readback_probe
     "${ROTS_REPO_ROOT}/tests/rotstool_readback_failure.cpp"
 )
 foreach(target IN ITEMS rotstool_readback_writer rotstool_readback_probe)
-    target_include_directories(${target} PRIVATE "$<TARGET_PROPERTY:rotstool,INCLUDE_DIRECTORIES>")
+    target_include_directories(${target} PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}"
+        "$<TARGET_PROPERTY:rotstool,INCLUDE_DIRECTORIES>"
+    )
     target_compile_options(${target} PRIVATE "$<TARGET_PROPERTY:rotstool,COMPILE_OPTIONS>")
-    target_link_libraries(${target} PRIVATE ${probe_libraries})
+    target_link_libraries(${target} PRIVATE ${ROTS_SERVER_LIBRARIES} rots_codegen crypt)
 endforeach()
 # Keep the fault-injecting executable in the build tree, outside the runtime bin directory.
 set_target_properties(rotstool_readback_probe PROPERTIES
@@ -25,10 +27,12 @@ set_target_properties(rotstool_readback_probe PROPERTIES
 )
 add_dependencies(ageland_tests rotstool_readback_probe)
 
-# Drop --legacy-baseline when Phase 3F finishes removing the server dependencies.
 add_test(NAME rotstool_dependency_baseline
     COMMAND "${Python3_EXECUTABLE}" "${ROTS_REPO_ROOT}/tests/rotstool_isolation.py"
-        "$<TARGET_FILE:rotstool>" --legacy-baseline
+        "$<TARGET_FILE:rotstool>"
+)
+add_test(NAME rotstool_dependency_negative
+    COMMAND "${Python3_EXECUTABLE}" "${ROTS_REPO_ROOT}/tests/rotstool_dependency_negative.py"
 )
 # The exact seeded rolls depend on the C library linked into the 32-bit tool.
 include(CheckCXXSymbolExists)
@@ -50,6 +54,10 @@ add_test(NAME rotstool_operational_import
     COMMAND "${Python3_EXECUTABLE}" "${ROTS_REPO_ROOT}/tests/operational_import_smoke.py"
         "$<TARGET_FILE:rotstool>" --large
 )
-set_tests_properties(rotstool_dependency_baseline rotstool_fixture_smoke rotstool_operational_import
+set_tests_properties(
+    rotstool_dependency_baseline
+    rotstool_dependency_negative
+    rotstool_fixture_smoke
+    rotstool_operational_import
     PROPERTIES LABELS rotstool TIMEOUT 300
 )

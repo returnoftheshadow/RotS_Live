@@ -265,9 +265,6 @@ interpre.cpp -> legacy_olc_authoring symbol _Z8do_shapeP9char_dataPcP12waiting_t
 mob_csv_extract.cpp -> legacy_gameplay_combat_magic include professions.h
 msdp_mode.cpp -> legacy_gameplay_combat_magic include professions.h
 obj2html.cpp -> legacy_gameplay_combat_magic include professions.h
-obj2html.cpp -> legacy_gameplay_combat_magic include spells.h
-obj2html.cpp -> legacy_gameplay_combat_magic symbol _Z15weapon_hit_typei
-obj2html.cpp -> legacy_gameplay_combat_magic symbol attack_hit_text
 objects_json.cpp -> legacy_gameplay_combat_magic include professions.h
 objsave.cpp -> legacy_gameplay_combat_magic include damage_meters.h
 objsave.cpp -> legacy_gameplay_combat_magic include limits.h
