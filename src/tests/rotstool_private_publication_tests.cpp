@@ -303,31 +303,42 @@ TEST(PrivatePublicationTests, ValidateBoundaryRejectsSymlinksAndUnsafePermission
     // Traversal through symlink/.. is still rejected.
     EXPECT_FALSE(validate_directory_boundary(link_dir / "..", PublicationOps::system(), false));
 
+    const fs::path canonical_real = fs::weakly_canonical(real_dir, error);
+    ASSERT_FALSE(error) << error.message();
+
+    bool world_writable_hit = false;
     FaultingOps world_writable;
     world_writable.on_symlink_status = [&](const fs::path &p, std::error_code &ec) {
         ec.clear();
-        if (p == real_dir) {
+        if (p == canonical_real) {
+            world_writable_hit = true;
             return fs::file_status(fs::file_type::directory,
                                    fs::perms::owner_all | fs::perms::others_write);
         }
         return PublicationOps::system().symlink_status(p, ec);
     };
     EXPECT_FALSE(validate_directory_boundary(real_dir, world_writable, false));
+    EXPECT_TRUE(world_writable_hit);
 
+    bool unknown_perms_hit = false;
     FaultingOps unknown_perms;
     unknown_perms.on_symlink_status = [&](const fs::path &p, std::error_code &ec) {
         ec.clear();
-        if (p == real_dir) {
+        if (p == canonical_real) {
+            unknown_perms_hit = true;
             return fs::file_status(fs::file_type::directory, fs::perms::unknown);
         }
         return PublicationOps::system().symlink_status(p, ec);
     };
     EXPECT_FALSE(validate_directory_boundary(real_dir, unknown_perms, false));
+    EXPECT_TRUE(unknown_perms_hit);
 
+    bool group_readable_hit = false;
     FaultingOps group_readable;
     group_readable.on_symlink_status = [&](const fs::path &p, std::error_code &ec) {
         ec.clear();
-        if (p == real_dir) {
+        if (p == canonical_real) {
+            group_readable_hit = true;
             return fs::file_status(fs::file_type::directory, fs::perms::owner_all |
                                                                  fs::perms::group_read |
                                                                  fs::perms::group_exec);
@@ -336,6 +347,56 @@ TEST(PrivatePublicationTests, ValidateBoundaryRejectsSymlinksAndUnsafePermission
     };
     EXPECT_TRUE(validate_directory_boundary(real_dir, group_readable, false));
     EXPECT_FALSE(validate_directory_boundary(real_dir, group_readable, true));
+    EXPECT_TRUE(group_readable_hit);
+
+    // Injecting symlink, permission error, and missing status via ops must reject even on a
+    // non-canonical path under a symlinked ancestor.
+    bool injected_symlink_hit = false;
+    FaultingOps injected_symlink;
+    injected_symlink.on_symlink_status = [&](const fs::path &path,
+                                             std::error_code &out_error) -> fs::file_status {
+        out_error.clear();
+        if (path == expected_canonical) {
+            injected_symlink_hit = true;
+            return fs::file_status(fs::file_type::symlink);
+        }
+        const PublicationOps &system_ops = PublicationOps::system();
+        return system_ops.symlink_status(path, out_error);
+    };
+    EXPECT_FALSE(validate_directory_boundary(link_dir / "sub", injected_symlink, false));
+    EXPECT_TRUE(injected_symlink_hit);
+
+    bool injected_eacces_hit = false;
+    FaultingOps injected_eacces;
+    injected_eacces.on_symlink_status = [&](const fs::path &path,
+                                            std::error_code &out_error) -> fs::file_status {
+        out_error.clear();
+        if (path == expected_canonical) {
+            injected_eacces_hit = true;
+            out_error = std::make_error_code(std::errc::permission_denied);
+            return fs::file_status(fs::file_type::unknown);
+        }
+        const PublicationOps &system_ops = PublicationOps::system();
+        return system_ops.symlink_status(path, out_error);
+    };
+    EXPECT_FALSE(validate_directory_boundary(link_dir / "sub", injected_eacces, false));
+    EXPECT_TRUE(injected_eacces_hit);
+
+    bool injected_missing_hit = false;
+    FaultingOps injected_missing;
+    injected_missing.on_symlink_status = [&](const fs::path &path,
+                                             std::error_code &out_error) -> fs::file_status {
+        out_error.clear();
+        if (path == expected_canonical) {
+            injected_missing_hit = true;
+            out_error = std::make_error_code(std::errc::no_such_file_or_directory);
+            return fs::file_status(fs::file_type::not_found);
+        }
+        const PublicationOps &system_ops = PublicationOps::system();
+        return system_ops.symlink_status(path, out_error);
+    };
+    EXPECT_FALSE(validate_directory_boundary(link_dir / "sub", injected_missing, false));
+    EXPECT_TRUE(injected_missing_hit);
 }
 
 TEST(PrivatePublicationTests,
@@ -943,7 +1004,7 @@ TEST(FixtureStorageOfflineTests, RejectsSymlinkDotDotAndMatchesLegacyBucketRules
         EXPECT_TRUE(fs::is_directory(bucket_root.path() / "accounts" / expected_bucket / email));
     }
 
-    // Default CryptPasswordHasher produces distinct salts/hashes for identical passwords.
+    // Default Sha512CryptHasher produces distinct salts/hashes for identical passwords.
     TempDirGuard salt_root("fixture-f8-salts");
     const auto first_acct = publish_fixture_account(make_sample_input("saltone@example.com"),
                                                     salt_root.path(), TEST_NOW);

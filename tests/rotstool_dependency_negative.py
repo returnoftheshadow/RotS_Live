@@ -301,7 +301,7 @@ def main() -> None:
         )
         _expect_failure("iface_src", iface_src, "reaches")
 
-        # 8. LINK_OPTIONS (-lm) and unapproved system library are rejected.
+        # 8. LINK_OPTIONS (-lm, LINKER:, SHELL:, -Wl, lists, -framework) and unapproved system library are rejected.
         link_opt = _configure(
             "add_library(approved STATIC approved.cpp)\n"
             "target_link_options(approved INTERFACE -lm)\n"
@@ -312,6 +312,23 @@ def main() -> None:
             ("approved.cpp",),
         )
         _expect_failure("link_opt", link_opt, "links unapproved option '-lm'")
+
+        for label, option, expected in (
+            ("linker_prefix", "LINKER:-lcrypt", "links unapproved option 'LINKER:-lcrypt'"),
+            ("wl_list", "-Wl,--no-as-needed,-lcrypt", "links unapproved option '-Wl,--no-as-needed,-lcrypt'"),
+            ("shell_framework", "\"SHELL:-framework Security\"", "links unapproved archive option 'SHELL:-framework Security'"),
+            ("single_framework", "\"-framework Security\"", "links unapproved archive option '-framework Security'"),
+        ):
+            option_result = _configure(
+                "add_library(approved STATIC approved.cpp)\n"
+                f"target_link_options(approved INTERFACE {option})\n"
+                "add_executable(tool main.cpp)\n"
+                "target_link_libraries(tool PRIVATE approved)\n"
+                "rots_guard_allowlist(tool \"approved\" \"\")\n",
+                root / label,
+                ("approved.cpp",),
+            )
+            _expect_failure(label, option_result, expected)
 
         bad_lib = _configure(
             "add_executable(tool main.cpp)\n"

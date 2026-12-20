@@ -494,8 +494,11 @@ libraries. Two of them also offer services for saved records on a scratch tree.
 * `account_domain` holds the rules for names, email addresses, passwords and
   mailed codes. Live account functions call the same checks and field changes
   as `AccountService`, so a rule has one copy. The service reads and writes
-  accounts through the storage interfaces. The host supplies hashing, random
-  codes and mail through `PasswordHasher`, `SecretSource` and `EmailDelivery`.
+  accounts through the storage interfaces. The host supplies random codes and
+  mail through `SecretSource` and `EmailDelivery`, and may supply password
+  hashing through `PasswordHasher`; `account_domain` also ships the portable
+  `Sha512CryptHasher` (`$6$`) implementation so `rotstool` runs without
+  `<crypt.h>` or `libcrypt` and future server migration can share it.
   Its errors distinguish cases a player must not see. To a caller who has not
   signed in, answer every error as for an unknown address. Only `authenticate`
   signs a player in: confirming a code or finishing a reset succeeds for a

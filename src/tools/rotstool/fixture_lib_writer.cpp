@@ -5,6 +5,7 @@
 #endif
 #include "fixture_character_maker.h"
 #include "rots/account_domain/identity_rules.h"
+#include "rots/account_domain/sha512_crypt_hasher.h"
 #include "rots/dice/stdlib_random_source.h"
 #include "rots/persistence_codec/player_codec.h"
 #include "rots/text_formatting/ascii.h"
@@ -15,17 +16,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
-#include <random>
 #include <set>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
-
-#ifndef _WIN32
-#include <crypt.h>
-#endif
 
 namespace {
 
@@ -88,64 +84,6 @@ constexpr std::string_view EMPTY_HISTORY = R"({
   ]
 }
 )";
-
-// SHA-512 crypt() implementation of PasswordHasher using std::random_device for salt entropy.
-class CryptPasswordHasher final : public domain::PasswordHasher {
-  public:
-    std::optional<domain::HashedSecret> hash(std::string_view secret) override {
-        if (secret.find('\0') != std::string_view::npos) {
-            return std::nullopt;
-        }
-        static constexpr char salt_alphabet[] =
-            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789./";
-        constexpr std::size_t alphabet_size = sizeof(salt_alphabet) - 1;
-        constexpr std::size_t salt_length = 16;
-
-        std::string salt;
-        salt.reserve(salt_length);
-        std::random_device random_source;
-        for (std::size_t index = 0; index < salt_length; ++index) {
-            salt.push_back(salt_alphabet[random_source() % alphabet_size]);
-        }
-
-#ifdef _WIN32
-        (void)secret;
-        return std::nullopt;
-#else
-        const std::string salt_spec = "$6$" + salt + "$";
-        const std::string secret_text(secret);
-        char *hashed = ::crypt(secret_text.c_str(), salt_spec.c_str());
-        if (hashed == nullptr) {
-            return std::nullopt;
-        }
-        std::string verifier(hashed);
-        if (verifier.rfind("$6$", 0) != 0) {
-            return std::nullopt;
-        }
-        return domain::HashedSecret{std::move(verifier), std::move(salt)};
-#endif
-    }
-
-    bool matches(std::string_view secret, std::string_view stored_hash) override {
-#ifdef _WIN32
-        (void)secret;
-        (void)stored_hash;
-        return false;
-#else
-        if (stored_hash.empty() || secret.find('\0') != std::string_view::npos ||
-            stored_hash.find('\0') != std::string_view::npos) {
-            return false;
-        }
-        const std::string secret_text(secret);
-        const std::string hash_text(stored_hash);
-        char *hashed = ::crypt(secret_text.c_str(), hash_text.c_str());
-        if (hashed == nullptr) {
-            return false;
-        }
-        return hash_text == hashed;
-#endif
-    }
-};
 
 // Returns the bucket directory name matching the server's account/player layout.
 std::string bucket_for_name(std::string_view name) {
@@ -1041,7 +979,7 @@ publish_fixture_account_internal(const FixtureAccountInput &input, const fs::pat
     }
 
     // Hash password independently of the command RNG stream.
-    CryptPasswordHasher default_hasher;
+    domain::Sha512CryptHasher default_hasher;
     domain::PasswordHasher &hasher = options.hasher != nullptr ? *options.hasher : default_hasher;
     const auto hashed = hasher.hash(input.password);
     if (!hashed || hashed->hash.empty() || !hasher.matches(input.password, hashed->hash)) {

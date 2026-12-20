@@ -1,5 +1,7 @@
 #include "private_publication.h"
 
+#include "path_boundary.h"
+
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -58,16 +60,6 @@ bool has_non_owner_access(fs::perms mode) noexcept {
 bool is_not_found(fs::file_status status, std::error_code error) noexcept {
     return error == std::errc::no_such_file_or_directory ||
            (!error && status.type() == fs::file_type::not_found);
-}
-
-// Rejects any raw ".." traversal segment before canonicalizing ancestors.
-bool has_parent_traversal(const fs::path &path) {
-    for (const fs::path &component : path) {
-        if (component == "..") {
-            return true;
-        }
-    }
-    return false;
 }
 
 // Checks every prefix from root down to path for directory type and safe permissions.
@@ -300,41 +292,22 @@ rots::outcome::Outcome<fs::path, PublicationError>
 validate_directory_boundary(const fs::path &boundary_dir, const PublicationOps &ops,
                             bool require_owner_only) {
     using Result = rots::outcome::Outcome<fs::path, PublicationError>;
-    if (boundary_dir.empty()) {
-        return Result::failure({"boundary", "Directory path is empty.", {}});
+    const paths::BoundaryOptions boundary_options {
+        paths::RelativePathPolicy::ALLOW_RELATIVE,
+        paths::LeafExistencePolicy::MUST_EXIST,
+    };
+    const paths::StatusInspector inspect_via_ops =
+        [&ops](const fs::path& path, std::error_code& out_error) -> fs::file_status {
+        return ops.symlink_status(path, out_error);
+    };
+    const auto resolved =
+        paths::resolve_boundary_path(boundary_dir, boundary_options, inspect_via_ops);
+    if (!resolved) {
+        const paths::BoundaryError &boundary_error = *resolved.error();
+        const std::string description = describe_error(boundary_error.reason, boundary_error.code);
+        return Result::failure({"boundary", description, boundary_error.code});
     }
-    std::error_code error;
-    const fs::path absolute = fs::absolute(boundary_dir, error);
-    if (error) {
-        return Result::failure(
-            {"boundary", describe_error("Could not resolve directory path.", error), error});
-    }
-    // Reject ".." on raw absolute path before canonicalizing so "symlink/.." is always refused.
-    if (has_parent_traversal(absolute)) {
-        return Result::failure({"boundary", "Path traversal segment '..' is not allowed.", {}});
-    }
-    fs::path trimmed = absolute.lexically_normal();
-    // lexically_normal() may leave a trailing separator when the input ends in '/'.
-    if (!trimmed.has_filename() && trimmed != trimmed.root_path()) {
-        trimmed = trimmed.parent_path();
-    }
-
-    // Canonicalize ancestors above the boundary so symlinked system prefixes (e.g., macOS /tmp)
-    // succeed, while still rejecting symlinks at the boundary directory itself and below.
-    fs::path clean_path = trimmed;
-    if (trimmed != trimmed.root_path()) {
-        const fs::path parent_dir = trimmed.parent_path();
-        const fs::path leaf = trimmed.filename();
-        if (!parent_dir.empty()) {
-            const fs::path canonical_parent = fs::weakly_canonical(parent_dir, error);
-            if (error) {
-                return Result::failure(
-                    {"boundary", describe_error("Could not resolve parent directory path.", error),
-                     error});
-            }
-            clean_path = canonical_parent / leaf;
-        }
-    }
+    fs::path clean_path = *resolved.value();
 
     fs::file_status leaf_status;
     PublicationError traversal_error;
