@@ -1,43 +1,40 @@
+#include "object_schema_rules.h"
 #include "schema.h"
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 namespace rots::persistence_codec::detail {
 using namespace persistence_dto;
 namespace {
-    // The current binary loader treats this ID as the end of a section.
-    constexpr std::int32_t END_RECORD = -17;
-
-    [[nodiscard]] bool fits_short(std::int32_t number)
-    {
-        return number >= INT16_MIN && number <= INT16_MAX;
-    }
-
     // Maps one enchantment. "ob" is the only supported type.
     [[nodiscard]] bool enchant(Fields fields, ObjectRecord::Enchantment& in_out_item)
     {
-        constexpr std::string_view alignments[] = { "neutral", "good", "evil" };
-        if (fields.writing
-            && (!fits_short(in_out_item.amount) || in_out_item.type != 1
-                || in_out_item.alignment < 0 || in_out_item.alignment > 2)) {
+        // Only bounds the ENCHANT_ALIGNMENTS index; validate_object_common() checks the rest.
+        if (in_out_item.alignment < 0
+            || static_cast<std::size_t>(in_out_item.alignment) >= std::size(ENCHANT_ALIGNMENTS)) {
             return false;
         }
 
         std::string type = "ob";
-        std::string alignment(alignments[in_out_item.alignment]);
+        std::string alignment(ENCHANT_ALIGNMENTS[in_out_item.alignment]);
         if (!fields.field("type", type) || type != "ob" || !fields.field("align", alignment)
             || !fields.field("amount", in_out_item.amount)) {
             return false;
         }
 
-        for (int index = 0; index < 3; ++index) {
-            if (alignment == alignments[index] && fits_short(in_out_item.amount)) {
-                in_out_item.alignment = index;
-                in_out_item.type = 1;
+        if (fields.writing) {
+            return true;
+        }
+
+        for (std::size_t index = 0; index < std::size(ENCHANT_ALIGNMENTS); ++index) {
+            if (alignment == ENCHANT_ALIGNMENTS[index]) {
+                in_out_item.alignment = static_cast<std::int32_t>(index);
+                in_out_item.type = ENCHANT_TYPE_OB;
                 return true;
             }
         }
@@ -49,11 +46,7 @@ namespace {
     [[nodiscard]] bool mask(
         Fields fields, std::string_view key, bit_flags::BitFlags& in_out_bits)
     {
-        std::int64_t value = in_out_bits;
-        if (value > INT32_MAX) {
-            value -= 4294967296LL;
-        }
-
+        std::int64_t value = to_signed_mask(in_out_bits);
         if (!fields.field(key, value)) {
             return false;
         }
@@ -64,18 +57,16 @@ namespace {
 
     [[nodiscard]] bool object_affect(Fields fields, ObjectRecord::Affect& in_out_effect)
     {
-        return fields.field("location", in_out_effect.location) && in_out_effect.location >= 0
-            && in_out_effect.location <= 255 && fields.field("modifier", in_out_effect.modifier);
+        return fields.field("location", in_out_effect.location)
+            && fields.field("modifier", in_out_effect.modifier);
     }
 
     [[nodiscard]] bool object(Fields fields, ObjectRecord& in_out_item)
     {
-        std::vector<std::int32_t> values(in_out_item.values.begin(), in_out_item.values.end());
-        if (!fields.sequence("values", values) || values.size() != in_out_item.values.size()) {
+        if (!fields.fixed_sequence("values", in_out_item.values)) {
             return false;
         }
 
-        std::copy(values.begin(), values.end(), in_out_item.values.begin());
         return fields.field("item_number", in_out_item.prototype)
             && fields.field("weight", in_out_item.weight)
             && fields.field("timer", in_out_item.timer)
@@ -85,34 +76,23 @@ namespace {
             && mask(fields, "extra_flags", in_out_item.extra_flags)
             && mask(fields, "bitvector", in_out_item.bitvector)
             && fields.array("enchants", in_out_item.enchants, enchant, Presence::OPTIONAL)
-            && in_out_item.enchants.size() <= 4
-            && fields.array("affects", in_out_item.affects, object_affect)
-            && in_out_item.affects.size() == 2;
-    }
-
-    // Only carried equipment and follower gear pass through the old binary
-    // layout. Vaults persist the original signed 32-bit object values in JSON.
-    [[nodiscard]] bool inventory_object(Fields fields, ObjectRecord& in_out_item)
-    {
-        return object(fields, in_out_item) && in_out_item.prototype.value() != END_RECORD
-            && fits_short(in_out_item.wear_position)
-            && std::all_of(in_out_item.values.begin(), in_out_item.values.end(), fits_short);
+            && fields.array("affects", in_out_item.affects, object_affect);
     }
 
     [[nodiscard]] bool follower(Fields fields, InventoryBundleRecord::Follower& in_out_companion)
     {
         return fields.field("fol_vnum", in_out_companion.prototype)
-            && in_out_companion.prototype.value() != END_RECORD
             && fields.field("mount_vnum", in_out_companion.mount)
             && fields.field("wimpy", in_out_companion.wimpy)
             && fields.field("exp", in_out_companion.experience)
             && fields.field("flag_config", in_out_companion.flag_config)
             && fields.field("spare1", in_out_companion.spare1)
             && fields.field("spare2", in_out_companion.spare2)
-            && fields.array("objects", in_out_companion.objects, inventory_object);
+            && fields.array("objects", in_out_companion.objects, object);
     }
 
-    // Maps one alias. Reading truncates the keyword to 19 bytes; writing a longer one fails.
+    // Maps one alias. Reading truncates the keyword to MAX_ALIAS_KEYWORD_LENGTH bytes; writing
+    // keeps it whole.
     [[nodiscard]] bool alias(Fields fields, InventoryBundleRecord::Alias& in_out_entry)
     {
         if (!fields.field("keyword", in_out_entry.keyword)
@@ -120,12 +100,11 @@ namespace {
             return false;
         }
 
-        if (!fields.writing && in_out_entry.keyword.size() > 19) {
-            in_out_entry.keyword.resize(19);
+        if (!fields.writing && in_out_entry.keyword.size() > MAX_ALIAS_KEYWORD_LENGTH) {
+            in_out_entry.keyword.resize(MAX_ALIAS_KEYWORD_LENGTH);
         }
 
-        return !in_out_entry.keyword.empty() && in_out_entry.keyword.size() <= 19
-            && !in_out_entry.command.empty() && in_out_entry.command.size() < INT32_MAX;
+        return true;
     }
 
     // Maps one deposit: an item at depth 0, then its contents, each at most one level deeper than
@@ -136,6 +115,13 @@ namespace {
             || !fields.array("objects", in_out_entry.objects, object)
             || in_out_entry.objects.empty() || in_out_entry.objects.front().wear_position != 0) {
             return false;
+        }
+
+        // Vault objects keep 32-bit values and wear positions; only the common rules apply.
+        for (const auto& item : in_out_entry.objects) {
+            if (!validate_object_common(item)) {
+                return false;
+            }
         }
 
         for (std::size_t index = 1; index < in_out_entry.objects.size(); ++index) {
@@ -172,9 +158,12 @@ namespace {
 bool schema(Fields fields, InventoryBundleRecord& in_out_record)
 {
     const auto rent_fields = [&](Fields rent) -> bool {
+        constexpr std::string_view spare_keys[] = { "spare0", "spare1", "spare2", "spare3",
+            "spare4", "spare5", "spare6", "spare7" };
+        static_assert(std::size(spare_keys) == std::tuple_size_v<decltype(in_out_record.spare)>,
+            "spare_keys must cover every rent spare slot");
         for (std::size_t index = 0; index < in_out_record.spare.size(); ++index) {
-            const std::string key = "spare" + std::to_string(index);
-            if (!rent.field(key, in_out_record.spare[index], Presence::OPTIONAL)) {
+            if (!rent.field(spare_keys[index], in_out_record.spare[index], Presence::OPTIONAL)) {
                 return false;
             }
         }
@@ -187,17 +176,12 @@ bool schema(Fields fields, InventoryBundleRecord& in_out_record)
             && rent.field("nitems", in_out_record.item_count, Presence::OPTIONAL);
     };
     return fields.field("version", in_out_record.schema_version, Presence::OPTIONAL)
-        && (in_out_record.schema_version == 1 || in_out_record.schema_version == 2)
         && fields.member("rent", rent_fields)
-        && fields.array("objects", in_out_record.objects, inventory_object)
+        && fields.array("objects", in_out_record.objects, object)
         && fields.sequence("board_points", in_out_record.board_points)
-        && in_out_record.board_points.size() == 22
-        && std::all_of(
-            in_out_record.board_points.begin(), in_out_record.board_points.end(), fits_short)
-        && std::all_of(
-            in_out_record.spare.begin(), in_out_record.spare.begin() + 3, fits_short)
         && fields.array("aliases", in_out_record.aliases, alias)
-        && fields.array("followers", in_out_record.followers, follower);
+        && fields.array("followers", in_out_record.followers, follower)
+        && validate_inventory(in_out_record);
 }
 
 bool schema(Fields fields, BankVaultRecord& in_out_record)

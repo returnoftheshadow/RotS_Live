@@ -1,4 +1,5 @@
 #include "rots/json/json_utils.h"
+#include "rots/json/json_text.h"
 
 #include <cstring>
 
@@ -9,32 +10,6 @@
 
 namespace rots::json {
 namespace {
-
-    char hex_digit(unsigned int value)
-    {
-        return static_cast<char>(value < 10 ? ('0' + value) : ('a' + (value - 10)));
-    }
-
-    bool parse_hex_digit(char character, unsigned int* value)
-    {
-        if (value == nullptr)
-            return false;
-
-        if (character >= '0' && character <= '9') {
-            *value = static_cast<unsigned int>(character - '0');
-            return true;
-        }
-        if (character >= 'a' && character <= 'f') {
-            *value = 10u + static_cast<unsigned int>(character - 'a');
-            return true;
-        }
-        if (character >= 'A' && character <= 'F') {
-            *value = 10u + static_cast<unsigned int>(character - 'A');
-            return true;
-        }
-
-        return false;
-    }
 
     void set_error(std::string* error_message, const std::string& message)
     {
@@ -64,16 +39,6 @@ namespace {
         return true;
     }
 
-    inline bool is_json_space(char character)
-    {
-        return character == ' ' || character == '\t' || character == '\n' || character == '\r';
-    }
-
-    inline bool is_json_digit(char character)
-    {
-        return character >= '0' && character <= '9';
-    }
-
     // Parses a base-10 signed 64-bit integer starting at input[io_position]. Advances io_position
     // and writes *out_value only on success; leaves both unchanged on failure. Uses std::from_chars
     // for portable, width-independent parsing across 32-bit and 64-bit builds.
@@ -95,12 +60,12 @@ namespace {
         if (input[position] == '-')
             ++position;
 
-        if (position >= input.size() || !is_json_digit(input[position])) {
+        if (position >= input.size() || !is_ascii_digit(input[position])) {
             set_error(out_error_message, "Expected integer value.");
             return false;
         }
 
-        while (position < input.size() && is_json_digit(input[position]))
+        while (position < input.size() && is_ascii_digit(input[position]))
             ++position;
 
         const char* const first = input.data() + start;
@@ -128,94 +93,13 @@ std::string escape_json_string(const std::string& value)
 {
     std::string escaped;
     escaped.reserve(value.size() + 8);
-
-    for (char character : value) {
-        switch (character) {
-        case '\\':
-            escaped += "\\\\";
-            break;
-        case '"':
-            escaped += "\\\"";
-            break;
-        case '\b':
-            escaped += "\\b";
-            break;
-        case '\f':
-            escaped += "\\f";
-            break;
-        case '\n':
-            escaped += "\\n";
-            break;
-        case '\r':
-            escaped += "\\r";
-            break;
-        case '\t':
-            escaped += "\\t";
-            break;
-        default:
-            if (static_cast<unsigned char>(character) < 0x20) {
-                escaped += "\\u00";
-                escaped += hex_digit((static_cast<unsigned char>(character) >> 4) & 0x0f);
-                escaped += hex_digit(static_cast<unsigned char>(character) & 0x0f);
-            } else {
-                escaped += character;
-            }
-            break;
-        }
-    }
-
+    append_escaped_json_body(escaped, value);
     return escaped;
 }
 
 void append_escaped_json_string(std::string& out, const std::string& value)
 {
-    bool needs_escape = false;
-    for (char character : value) {
-        if (character == '"' || character == '\\' || static_cast<unsigned char>(character) < 0x20) {
-            needs_escape = true;
-            break;
-        }
-    }
-
-    if (!needs_escape) {
-        out += value;
-        return;
-    }
-
-    for (char character : value) {
-        switch (character) {
-        case '\\':
-            out += "\\\\";
-            break;
-        case '"':
-            out += "\\\"";
-            break;
-        case '\b':
-            out += "\\b";
-            break;
-        case '\f':
-            out += "\\f";
-            break;
-        case '\n':
-            out += "\\n";
-            break;
-        case '\r':
-            out += "\\r";
-            break;
-        case '\t':
-            out += "\\t";
-            break;
-        default:
-            if (static_cast<unsigned char>(character) < 0x20) {
-                out += "\\u00";
-                out += hex_digit((static_cast<unsigned char>(character) >> 4) & 0x0f);
-                out += hex_digit(static_cast<unsigned char>(character) & 0x0f);
-            } else {
-                out += character;
-            }
-            break;
-        }
-    }
+    append_escaped_json_body(out, value);
 }
 
 JsonReader::JsonReader(std::string_view input)
@@ -333,7 +217,7 @@ bool JsonReader::parse_string(std::string* value, std::string* error_message)
                 unsigned int code_point = 0;
                 for (int index = 0; index < 4; ++index) {
                     unsigned int nibble = 0;
-                    if (!parse_hex_digit(m_input[m_position + index], &nibble)) {
+                    if (!parse_hex_digit(m_input[m_position + index], nibble)) {
                         set_error(error_message, "Invalid unicode escape sequence in JSON string.");
                         return false;
                     }
@@ -737,7 +621,7 @@ bool JsonReaderV2::parse_string(std::string* value, std::string* error_message)
                 unsigned int code_point = 0;
                 for (int index = 0; index < 4; ++index) {
                     unsigned int nibble = 0;
-                    if (!parse_hex_digit(m_input[m_position + index], &nibble)) {
+                    if (!parse_hex_digit(m_input[m_position + index], nibble)) {
                         set_error(error_message, "Invalid unicode escape sequence in JSON string.");
                         return false;
                     }
@@ -827,12 +711,12 @@ bool JsonReaderV2::parse_long(long* value, std::string* error_message)
     if (m_input[m_position] == '-')
         ++m_position;
 
-    if (m_position >= m_input.size() || !is_json_digit(m_input[m_position])) {
+    if (m_position >= m_input.size() || !is_ascii_digit(m_input[m_position])) {
         set_error(error_message, "Expected integer value.");
         return false;
     }
 
-    while (m_position < m_input.size() && is_json_digit(m_input[m_position]))
+    while (m_position < m_input.size() && is_ascii_digit(m_input[m_position]))
         ++m_position;
 
     const auto token = m_input.substr(start, m_position - start);
@@ -912,7 +796,7 @@ bool JsonReaderV2::skip_value(std::string* error_message)
         return parse_bool(&ignored, error_message);
     }
 
-    if (current == '-' || is_json_digit(current)) {
+    if (current == '-' || is_ascii_digit(current)) {
         std::int64_t ignored = 0;
         return parse_int64(&ignored, error_message);
     }
@@ -977,7 +861,7 @@ bool JsonReaderV2::match_literal(const char* literal, size_t literal_length)
 
 void JsonReaderV2::skip_whitespace()
 {
-    while (m_position < m_input.size() && is_json_space(m_input[m_position]))
+    while (m_position < m_input.size() && is_json_edge_whitespace(m_input[m_position]))
         ++m_position;
 }
 

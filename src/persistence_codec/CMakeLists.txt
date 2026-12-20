@@ -17,11 +17,16 @@ rots_leaf(persistence_codec
         mail_codec.cpp
         kill_codec.cpp
         operational_json.cpp
+        canonical_int_diff.cpp
         character.cpp
+        character_direct.cpp
+        character_schema_rules.cpp
         document.cpp
         identity.cpp
+        inventory_direct.cpp
         legacy_binary.cpp
         legacy_player.cpp
+        object_schema_rules.cpp
         objects.cpp
         old_enchantments.cpp
         player_codec.cpp
@@ -35,3 +40,7 @@ rots_leaf(persistence_codec
         tests/operational_json_tests.cpp
         tests/player_codec_tests.cpp
 )
+
+if(TARGET rots_persistence_codec_test_objects)
+    target_link_libraries(rots_persistence_codec_test_objects PRIVATE RotS::json)
+endif()

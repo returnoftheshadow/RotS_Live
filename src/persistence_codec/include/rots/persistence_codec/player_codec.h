@@ -16,9 +16,10 @@ namespace rots::persistence_codec {
 // source_json. Fails with MALFORMED when the input is not one supported JSON object, and with
 // INVALID_RECORD when a field is missing, out of range or of the wrong type.
 //
-// Each encode_ function returns the JSON for a record. A record with source_json keeps that
-// document's unknown fields, and an unchanged record returns its exact bytes. Fails with
-// INVALID_RECORD when a value is out of range or the edit cannot keep an unknown field.
+// Each encode_ function returns the JSON for a record. Output on success always decodes cleanly
+// through its matching decode_ function. A record with source_json keeps that document's unknown
+// fields, and an unchanged record returns its exact bytes. Fails with INVALID_RECORD when a value
+// is out of range or the edit cannot keep an unknown field.
 
 // Account identity, roster and shared preferences.
 [[nodiscard]] Result<persistence_dto::AccountRecord> decode_account(std::string_view input);

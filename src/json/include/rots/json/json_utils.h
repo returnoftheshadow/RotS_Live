@@ -1,6 +1,9 @@
 #ifndef JSON_UTILS_H
 #define JSON_UTILS_H
 
+// Readers and writer for the server's restricted JSON subset; src/components/README.md ("json")
+// describes the subset and each reader's use.
+
 #include <cstdint>
 #include <functional>
 #include <string>

@@ -158,7 +158,7 @@ namespace {
 
             const auto saved_flags = group.node.fields.find("flags");
             if (!fields.writing && saved_flags != group.node.fields.end()) {
-                saved_flags->second.partial_set = true;
+                saved_flags->value().partial_set = true;
             }
 
             std::uint32_t bits = 0;
@@ -190,9 +190,10 @@ namespace {
 
         if (legacy) {
             // Keep the original token offsets while indexing this alias under its current name.
-            auto field = fields.node.fields.extract("player_path");
-            field.key() = "character_path";
-            fields.node.fields.insert(std::move(field));
+            if (fields.node.fields.rename_key("player_path", "character_path")
+                != RenameResult::RENAMED) {
+                return false;
+            }
         }
 
         const auto path = [&](std::string_view key, std::string& in_out_value,
@@ -203,7 +204,7 @@ namespace {
 
             if (fields.writing && in_out_value != in_out_link.character_name + suffix) {
                 // Renaming a link changes the meaning of an omitted path.
-                fields.node.fields.find(key)->second.materialize = true;
+                fields.node.fields.find(key)->value().materialize = true;
             }
 
             return true;
@@ -280,17 +281,13 @@ bool colors(Fields fields, ColorSettings& in_out_settings, ColorOwner owner)
         if (!fields.writing) {
             // Index the legacy spelling under the active slot while retaining
             // the original token offsets for byte-preserving edits.
-            auto legacy = slots.node.fields.extract("reserved_15");
-            if (!legacy.empty()) {
-                legacy.key() = "mob";
-                if (!slots.node.fields.insert(std::move(legacy)).inserted) {
-                    return false;
-                }
+            if (slots.node.fields.rename_key("reserved_15", "mob") == RenameResult::COLLISION) {
+                return false;
             }
 
             for (const auto& item : slots.node.fields) {
-                if (known(item.first)) {
-                    in_out_settings.try_emplace(item.first);
+                if (known(item.key())) {
+                    in_out_settings.try_emplace(item.key());
                 } else if (owner == ColorOwner::CHARACTER) {
                     return false;
                 }

@@ -1,11 +1,8 @@
 #include "character_names.h"
-#include "rots/persistence_codec/identity.h"
+#include "character_schema_rules.h"
 #include "schema.h"
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <iterator>
-#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -13,21 +10,6 @@
 namespace rots::persistence_codec::detail {
 using namespace persistence_dto;
 namespace {
-    [[nodiscard]] bool byte_range(std::int32_t number)
-    {
-        return number >= 0 && number <= 255;
-    }
-
-    [[nodiscard]] bool short_range(std::int32_t number)
-    {
-        return number >= -32768 && number <= 32767;
-    }
-
-    [[nodiscard]] bool signed_byte(std::int32_t number)
-    {
-        return number >= -128 && number <= 127;
-    }
-
     [[nodiscard]] bool abilities(Fields fields, CharacterRecord::Abilities& in_out_ability)
     {
         return fields.field("str", in_out_ability.strength)
@@ -38,24 +20,12 @@ namespace {
             && fields.field("con", in_out_ability.constitution)
             && fields.field("hit", in_out_ability.hit)
             && fields.field("mana", in_out_ability.mana)
-            && fields.field("move", in_out_ability.move)
-
-            && signed_byte(in_out_ability.strength)
-            && signed_byte(in_out_ability.learning)
-            && signed_byte(in_out_ability.intelligence)
-            && signed_byte(in_out_ability.will)
-            && signed_byte(in_out_ability.dexterity)
-            && signed_byte(in_out_ability.constitution)
-            && short_range(in_out_ability.mana)
-            && short_range(in_out_ability.move);
+            && fields.field("move", in_out_ability.move);
     }
 
     [[nodiscard]] bool points(Fields fields, CharacterRecord::Points& in_out_values)
     {
         return fields.sequence("bodypart_hit", in_out_values.bodypart_hit)
-            && in_out_values.bodypart_hit.size() == 11
-            && std::all_of(
-                in_out_values.bodypart_hit.begin(), in_out_values.bodypart_hit.end(), byte_range)
             && fields.field("gold", in_out_values.gold)
             && fields.field("experience", in_out_values.experience)
             && fields.field("spirit", in_out_values.spirit)
@@ -70,26 +40,15 @@ namespace {
             && fields.field("encumbrance", in_out_values.encumbrance)
             && fields.field("willpower", in_out_values.willpower)
             && fields.field("spell_pen", in_out_values.spell_pen)
-            && fields.field("spell_power", in_out_values.spell_power)
-
-            && short_range(in_out_values.offense)
-            && short_range(in_out_values.damage)
-            && short_range(in_out_values.energy_regen)
-            && short_range(in_out_values.parry)
-            && short_range(in_out_values.dodge)
-            && short_range(in_out_values.encumbrance)
-            && short_range(in_out_values.willpower)
-            && short_range(in_out_values.spell_pen)
-            && short_range(in_out_values.spell_power);
+            && fields.field("spell_power", in_out_values.spell_power);
     }
 
-    // Maps the four professions. points and coeff must agree when both are set.
+    // Maps the four professions.
     [[nodiscard]] bool professions(Fields group, CharacterRecord& in_out_record)
     {
-        constexpr std::string_view keys[] = { "mage", "mystic", "ranger", "warrior" };
         // The server reserves the retired key even if mystic is also present.
         if (group.node.fields.count("cleric")
-            || in_out_record.professions.size() != std::size(keys)) {
+            || in_out_record.professions.size() != PROFESSION_COUNT) {
             return false;
         }
 
@@ -99,35 +58,14 @@ namespace {
                 return fields.field("level", profession.level, Presence::OPTIONAL)
                     && fields.field("points", profession.points, Presence::OPTIONAL)
                     && fields.field("coeff", profession.coeff, Presence::OPTIONAL)
-                    && fields.field("experience", profession.experience, Presence::OPTIONAL)
-                    && (!profession.points || !profession.coeff
-                        || profession.points == profession.coeff);
+                    && fields.field("experience", profession.experience, Presence::OPTIONAL);
             };
-            if (!group.member(keys[index], map_profession)) {
+            if (!group.member(PROFESSION_KEYS[index], map_profession)) {
                 return false;
             }
         }
 
         return group.shape('{');
-    }
-
-    // Maps a list of flag names. Returns false on a name missing from table.
-    template <std::size_t Count>
-    [[nodiscard]] bool flags(Fields fields, std::string_view key,
-        std::vector<std::string>& in_out_values, const Flag (&table)[Count])
-    {
-        if (!fields.sequence(key, in_out_values)) {
-            return false;
-        }
-
-        for (const auto& name : in_out_values) {
-            const auto is_named = [&](const Flag& entry) -> bool { return entry.name == name; };
-            if (std::none_of(std::begin(table), std::end(table), is_named)) {
-                return false;
-            }
-        }
-
-        return true;
     }
 
     [[nodiscard]] bool affect(Fields fields, CharacterRecord::Affect& in_out_entry)
@@ -139,218 +77,8 @@ namespace {
             && fields.field("location", in_out_entry.location)
             && fields.field("counter", in_out_entry.counter)
             && fields.field("effect_modifier", in_out_entry.effect_modifier, Presence::OPTIONAL)
-            && flags(fields, "flags", in_out_entry.flags, AFFECTED_FLAGS)
-            && byte_range(in_out_entry.time_phase)
-            && byte_range(in_out_entry.type)
-            && short_range(in_out_entry.modifier)
-            && short_range(in_out_entry.location)
-            && short_range(in_out_entry.counter);
+            && fields.sequence("flags", in_out_entry.flags);
     }
-
-    // Saved skill names, indexed by skill number.
-    constexpr std::string_view SKILLS[] = {
-        // Slots 0-5
-        "barehanded",
-        "slashing",
-        "concussion",
-        "whips_flails",
-        "piercing",
-        "spears",
-        // Slots 6-11
-        "axes",
-        "natural_attacks",
-        "swimming",
-        "two_handed",
-        "weapon_mastery",
-        "parry",
-        // Slots 12-17
-        "kick",
-        "bash",
-        "rescue",
-        "berserk",
-        "find_weakness",
-        "block_exit",
-        // Slots 18-23
-        "wild_swing",
-        "leadership",
-        "riposte",
-        "dodge",
-        "fast_attack",
-        "sneak",
-        // Slots 24-29
-        "hide",
-        "ambush",
-        "track",
-        "pick_lock",
-        "search",
-        "animals",
-        // Slots 30-35
-        "gather_herbs",
-        "stealth",
-        "awareness",
-        "ride",
-        "accuracy",
-        "tame",
-        // Slots 36-41
-        "calm",
-        "whistle",
-        "stalking",
-        "travelling",
-        "recruit",
-        "detect_hidden",
-        // Slots 42-47
-        "evasion",
-        "poison",
-        "resist_poison",
-        "curing_saturation",
-        "restlessness",
-        "resist_magic",
-        // Slots 48-53
-        "slow_digestion",
-        "dispel_regeneration",
-        "insight",
-        "pragmatism",
-        "haze",
-        "fear",
-        // Slots 54-59
-        "divination",
-        "rend",
-        "sanctuary",
-        "vitality",
-        "terror",
-        "refresh_all",
-        // Slots 60-65
-        "enchant_weapon",
-        "archery",
-        "summon",
-        "hallucinate",
-        "regeneration",
-        "guardian",
-        // Slots 66-71
-        "infravision",
-        "curse",
-        "revive",
-        "detect_magic",
-        "shift",
-        "magic_missile",
-        // Slots 72-77
-        "reveal_life",
-        "locate_living",
-        "cure_self",
-        "chill_ray",
-        "blink",
-        "freeze",
-        // Slots 78-83
-        "lightning_bolt",
-        "vitalize_self",
-        "flash",
-        "earthquake",
-        "create_light",
-        "death_ward",
-        // Slots 84-89
-        "dark_bolt",
-        "mist_of_baazunga",
-        "mind_block",
-        "remove_poison",
-        "beacon",
-        "protection",
-        // Slots 90-95
-        "blaze",
-        "firebolt",
-        "relocate",
-        "cone_of_cold",
-        "identify",
-        "bend_time",
-        // Slots 96-101
-        "fireball",
-        "locate_life",
-        "searing_darkness",
-        "lightning_strike",
-        "word_of_pain",
-        "word_of_sight",
-        // Slots 102-107
-        "word_of_agony",
-        "shout_of_pain",
-        "word_of_shock",
-        "spear_of_darkness",
-        "leach",
-        "black_arrow",
-        // Slots 108-113
-        "shield",
-        "detect_evil",
-        "blind",
-        "confuse",
-        "expose_elements",
-        "bite",
-        // Slots 114-119
-        "swipe",
-        "maul",
-        "asphyxiation",
-        "power_of_arda",
-        "activity",
-        "rage",
-        // Slots 120-125
-        "anger",
-        "animal_language",
-        "human_language",
-        "orcish_language",
-        "mark",
-        "trash",
-        // Slots 126-131
-        "trash",
-        "nothing",
-        "wind_blast",
-        "fame_war",
-        "skill_130",
-        "defend",
-        // Slots 132-137
-        "skill_132",
-        "skill_133",
-        "skill_134",
-        "skill_135",
-        "skill_136",
-        "skill_137",
-        // Slots 138-143
-        "skill_138",
-        "skill_139",
-        "skill_140",
-        "skill_141",
-        "skill_142",
-        "skill_143",
-        // Slots 144-149
-        "skill_144",
-        "skill_145",
-        "skill_146",
-        "skill_147",
-        "skill_148",
-        "skill_149",
-        // Slots 150-155
-        "skill_150",
-        "skill_151",
-        "smash",
-        "frenzy",
-        "stomp",
-        "skill_155",
-        // Slots 156-161
-        "cleave",
-        "overrun",
-        "mass_regeneration",
-        "mass_vitality",
-        "mass_insight",
-        "resist_fire",
-        // Slots 162-166
-        "resist_cold",
-        "resist_lightning",
-        "resist_illusion",
-        "resist_physical",
-        "resist_dark",
-    };
-
-    // The second "trash" slot: its name is taken by slot 125, so it can only be zero.
-    constexpr std::size_t UNNAMED_SKILL_SLOT = 126;
-
-    // Skill number of the first entry in CharacterRecord::talks.
-    constexpr std::size_t FIRST_LANGUAGE_SLOT = 121;
 
     // The proficiency list that named_values maps.
     enum class NamedTable {
@@ -358,31 +86,58 @@ namespace {
         LANGUAGES // The three languages, starting at FIRST_LANGUAGE_SLOT.
     };
 
-    // Maps nonzero skill or language values by name. Returns false on an unknown name or a value
-    // outside 0-255.
+    // Maps nonzero skill or language values by name. Returns false on an unknown, duplicate or
+    // out-of-table name.
     [[nodiscard]] bool named_values(
         Fields fields, std::vector<std::int32_t>& in_out_values, NamedTable table)
     {
-        std::size_t expected_size = 256;
+        std::size_t expected_size = SKILL_SLOT_COUNT;
         if (table == NamedTable::LANGUAGES) {
-            expected_size = 3;
+            expected_size = LANGUAGE_SLOT_COUNT;
         }
 
         if (!fields.shape('{') || in_out_values.size() != expected_size) {
             return false;
         }
 
-        std::size_t recognized = 0;
-        for (std::size_t index = 0; index < in_out_values.size(); ++index) {
-            if (index == UNNAMED_SKILL_SLOT) {
-                if (in_out_values[index]) {
+        if (!fields.writing) {
+            std::vector<bool> seen(in_out_values.size(), false);
+            for (auto& member : fields.node.fields) {
+                const auto& name = member.key();
+                std::size_t slot = 0;
+                if (!lookup_skill_slot(name, slot)) {
                     return false;
                 }
 
-                continue;
-            }
+                std::size_t index = slot;
+                if (table == NamedTable::LANGUAGES) {
+                    if (slot < FIRST_LANGUAGE_SLOT || slot >= FIRST_LANGUAGE_SLOT + expected_size) {
+                        return false;
+                    }
 
-            if (fields.writing && !in_out_values[index]) {
+                    index = slot - FIRST_LANGUAGE_SLOT;
+                } else if (slot >= expected_size || slot == UNNAMED_SKILL_SLOT) {
+                    return false;
+                }
+
+                if (seen[index]) {
+                    return false;
+                }
+
+                Fields member_fields { member.value(), false };
+                if (!member_fields.scalar(in_out_values[index])) {
+                    return false;
+                }
+
+                seen[index] = true;
+            }
+            return true;
+        }
+
+        for (std::size_t index = 0; index < in_out_values.size(); ++index) {
+            // The unnamed slot has no key of its own; validate_character() rejects a nonzero one.
+            if (!in_out_values[index]
+                || (table == NamedTable::SKILLS && index == UNNAMED_SKILL_SLOT)) {
                 continue;
             }
 
@@ -391,54 +146,14 @@ namespace {
                 slot += FIRST_LANGUAGE_SLOT;
             }
 
-            std::string name;
-            if (slot < std::size(SKILLS)) {
-                name = SKILLS[slot];
-            } else {
-                name = "skill_" + std::to_string(slot);
-            }
-
-            if (!fields.writing && !fields.node.fields.count(name)) {
-                continue;
-            }
-
-            if (!fields.field(name, in_out_values[index]) || !byte_range(in_out_values[index])) {
+            char name_buffer[24];
+            const std::string_view name = format_skill_name(slot, name_buffer);
+            if (!fields.field(name, in_out_values[index])) {
                 return false;
             }
-
-            ++recognized;
         }
 
-        return recognized == fields.node.fields.size();
-    }
-
-    // True when the record fits the server's field widths and affected_flags is the union of its
-    // affects' flags.
-    [[nodiscard]] bool ranges(const CharacterRecord& record)
-    {
-        std::set<std::string> combined;
-        for (const auto& effect : record.affects) {
-            combined.insert(effect.flags.begin(), effect.flags.end());
-        }
-
-        const std::set<std::string> saved(
-            record.affected_flags.begin(), record.affected_flags.end());
-        return combined == saved && valid_character_name(record.name) && record.name.size() <= 12
-            && record.title.size() < 80 && record.description.size() < 512
-
-            && byte_range(record.race)
-            && byte_range(record.sex)
-            && byte_range(record.bodytype)
-            && byte_range(record.language)
-            && byte_range(record.level)
-            && byte_range(record.rerolls)
-            && byte_range(record.freeze_level)
-            && short_range(record.hometown)
-            && record.affects.size() <= 32
-            && record.tactics >= 1 && record.tactics <= 5
-            && record.shooting >= 1 && record.shooting <= 3
-            && record.casting >= 1 && record.casting <= 3
-            && record.specialization >= 0 && record.specialization < 20;
+        return true;
     }
 } // namespace
 
@@ -509,10 +224,10 @@ bool schema(Fields fields, CharacterRecord& in_out_record)
         return professions(group, in_out_record);
     };
     const auto map_flags = [&](Fields group) -> bool {
-        return flags(group, "player", in_out_record.player_flags, PLAYER_FLAGS)
-            && flags(group, "preferences", in_out_record.preference_flags, PREFERENCE_FLAGS)
-            && flags(group, "affected", in_out_record.affected_flags, AFFECTED_FLAGS)
-            && flags(group, "hide", in_out_record.hide_flags, HIDE_FLAGS);
+        return group.sequence("player", in_out_record.player_flags)
+            && group.sequence("preferences", in_out_record.preference_flags)
+            && group.sequence("affected", in_out_record.affected_flags)
+            && group.sequence("hide", in_out_record.hide_flags);
     };
     const auto map_talks = [&](Fields group) -> bool {
         return named_values(group, in_out_record.talks, NamedTable::LANGUAGES);
@@ -521,7 +236,6 @@ bool schema(Fields fields, CharacterRecord& in_out_record)
         return named_values(group, in_out_record.skills, NamedTable::SKILLS);
     };
     return fields.field("schema_version", in_out_record.schema_version)
-        && in_out_record.schema_version == 1
         && fields.field("character_name", in_out_record.name)
         && fields.field("title", in_out_record.title)
         && fields.field("description", in_out_record.description)
@@ -540,6 +254,6 @@ bool schema(Fields fields, CharacterRecord& in_out_record)
         && fields.member("talks", map_talks)
         && fields.member("skills", map_skills)
         && fields.array("affects", in_out_record.affects, affect)
-        && ranges(in_out_record);
+        && validate_character(in_out_record);
 }
 } // namespace rots::persistence_codec::detail

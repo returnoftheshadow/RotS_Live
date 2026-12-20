@@ -1,3 +1,4 @@
+#include "rots/json/json_text.h"
 #include "rots/json/json_utils.h"
 #include "rots/json/json_writer.h"
 
@@ -548,4 +549,57 @@ TEST(JsonUtils, StopsAtTheEndOfANonTerminatedView)
     std::int64_t value = 0;
     ASSERT_TRUE(reader.parse_int64(&value, nullptr));
     EXPECT_EQ(123, value);
+}
+
+TEST(JsonText, SharedEscapingIntegerFormattingAndStringParsingWork)
+{
+    const std::string tricky = std::string("a\"b\\c\b\f\n\r\t", 10) + std::string("\0\x01\x1f", 3);
+    std::string body;
+    rots::json::append_escaped_json_body(body, tricky);
+    EXPECT_EQ(rots::json::escape_json_string(tricky), body);
+
+    std::string quoted;
+    rots::json::append_quoted_json(quoted, tricky);
+    EXPECT_EQ("\"" + body + "\"", quoted);
+
+    std::string allowed_nul;
+    std::size_t position = 0;
+    ASSERT_TRUE(rots::json::parse_json_string(
+        quoted.data(), quoted.size(), position, allowed_nul, rots::json::NullEscapePolicy::ALLOW));
+    EXPECT_EQ(tricky, allowed_nul);
+    EXPECT_EQ(quoted.size(), position);
+
+    std::string rejected_nul;
+    position = 0;
+    EXPECT_FALSE(rots::json::parse_json_string(
+        quoted.data(), quoted.size(), position, rejected_nul, rots::json::NullEscapePolicy::REJECT));
+
+    const auto format_int = [](auto number) -> std::string {
+        std::string text;
+        rots::json::append_integer_text(text, number);
+        return text;
+    };
+    EXPECT_EQ("0", format_int(0));
+    EXPECT_EQ("-1", format_int(-1));
+    EXPECT_EQ("-9223372036854775808", format_int(std::numeric_limits<std::int64_t>::min()));
+    EXPECT_EQ("9223372036854775807", format_int(std::numeric_limits<std::int64_t>::max()));
+    EXPECT_EQ("18446744073709551615", format_int(std::numeric_limits<std::uint64_t>::max()));
+}
+
+TEST(JsonWriter, SupportsCanonicalTokenHelpers)
+{
+    rots::json::JsonWriter writer(128);
+    writer.raw('{');
+    writer.key("flag");
+    writer.boolean(true);
+    writer.raw(',');
+    writer.key("items");
+    writer.string_list({ "alpha", "b\"c" });
+    writer.raw(',');
+    writer.key("count");
+    writer.number(-42);
+    writer.literal(",\"ok\":");
+    writer.boolean(false);
+    writer.raw('}');
+    EXPECT_EQ(R"({"flag":true,"items":["alpha","b\"c"],"count":-42,"ok":false})", writer.take());
 }
