@@ -97,6 +97,8 @@ SOURCES := \
     objsave.cpp \
     olog_hai.cpp \
     owned_character.cpp \
+    perf_stats.cpp \
+    perf_text.cpp \
     pkill.cpp \
     player_file_finalize.cpp \
     profession_points.cpp \

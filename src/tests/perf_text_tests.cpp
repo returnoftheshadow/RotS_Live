@@ -1,0 +1,333 @@
+#include "../perf_text.h"
+
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+#include <gtest/gtest.h>
+#include <string>
+
+namespace {
+constexpr int64_t MS = 1000;
+constexpr int64_t SECOND = 1000000;
+// 2026-12-19 05:00:00 UTC.
+constexpr time_t FIVE_IN_THE_MORNING = 1797656400;
+// The widest line a player's screen shows whole.
+constexpr size_t SCREEN_COLUMNS = 78;
+
+// Marks step as having run for step_us in sample.
+void set_step(PulseSample& sample, PerfStep step, int64_t step_us)
+{
+    sample.step_us[static_cast<int>(step)] = step_us;
+    sample.step_ran[static_cast<int>(step)] = true;
+}
+
+// The spec's slow pulse: autosave 171 ms, mobs 6 ms, 182 ms in all with 31 ms of processor time.
+PulseSample slow_autosave_pulse()
+{
+    PulseSample sample = {};
+    sample.total_us = 182 * MS;
+    sample.cpu_us = 31 * MS;
+    set_step(sample, PerfStep::Mobs, 6 * MS);
+    set_step(sample, PerfStep::Autosave, 171 * MS);
+    set_step(sample, PerfStep::Combat, 400);
+    return sample;
+}
+
+// The network reading of the spec's slow network line.
+PerfNetwork slow_network()
+{
+    PerfNetwork network = {};
+    network.available = true;
+    network.playing = 14;
+    network.slowed = 9;
+    network.typical_ms = 310;
+    network.worst_ms = 900;
+    network.usual_ms = 60;
+    return network;
+}
+
+int count_of(const std::string& text, char wanted)
+{
+    int count = 0;
+    for (const char letter : text) {
+        if (letter == wanted) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+// Runs each test with times shown in UTC, whatever the machine's own zone.
+class PerfText : public testing::Test {
+protected:
+    void SetUp() override
+    {
+        const char* zone = getenv("TZ");
+        had_zone = zone != nullptr;
+        if (had_zone) {
+            previous_zone = zone;
+        }
+        setenv("TZ", "UTC", 1);
+        tzset();
+    }
+
+    void TearDown() override
+    {
+        if (had_zone) {
+            setenv("TZ", previous_zone.c_str(), 1);
+        } else {
+            unsetenv("TZ");
+        }
+        tzset();
+    }
+
+    char out[PERF_TEXT_SIZE] = "";
+
+private:
+    bool had_zone = false;
+    std::string previous_zone;
+};
+} // namespace
+
+TEST_F(PerfText, SlowLineNamesTheTwoSlowestSteps)
+{
+    EXPECT_TRUE(perf_slow_line(out, sizeof(out), slow_autosave_pulse(), nullptr, 14, 0));
+    EXPECT_STREQ(out, "PERF: slow pulse 182ms (cpu 31ms): autosave 171ms, mobs 6ms; 14 playing");
+}
+
+TEST_F(PerfText, SlowLineNamesTheCommandWhenCommandsWereSlowest)
+{
+    PulseSample sample = {};
+    sample.total_us = 152 * MS;
+    sample.cpu_us = 150 * MS;
+    set_step(sample, PerfStep::Commands, 150 * MS);
+
+    perf_slow_line(out, sizeof(out), sample, "who", 14, 0);
+    EXPECT_STREQ(out, "PERF: slow pulse 152ms (cpu 150ms): commands 150ms (who); 14 playing");
+}
+
+TEST_F(PerfText, SlowLineWithoutACommandNameSaysWhatItCouldBe)
+{
+    PulseSample sample = {};
+    sample.total_us = 152 * MS;
+    sample.cpu_us = 150 * MS;
+    set_step(sample, PerfStep::Commands, 150 * MS);
+
+    perf_slow_line(out, sizeof(out), sample, nullptr, 14, 0);
+    EXPECT_STREQ(out,
+        "PERF: slow pulse 152ms (cpu 150ms): commands 150ms (shaping, text or menu); 14 playing");
+}
+
+TEST_F(PerfText, SlowLineLeavesOutTheCommandWhenAnotherStepWasSlower)
+{
+    PulseSample sample = slow_autosave_pulse();
+    set_step(sample, PerfStep::Commands, 8 * MS);
+
+    perf_slow_line(out, sizeof(out), sample, "who", 14, 0);
+    EXPECT_STREQ(out, "PERF: slow pulse 182ms (cpu 31ms): autosave 171ms, commands 8ms; 14 playing");
+}
+
+TEST_F(PerfText, SlowLineSaysHowManyWereSkipped)
+{
+    perf_slow_line(out, sizeof(out), slow_autosave_pulse(), nullptr, 14, 4);
+    EXPECT_STREQ(out,
+        "PERF: slow pulse 182ms (cpu 31ms): autosave 171ms, mobs 6ms; 14 playing;"
+        " 4 more slow pulses not logged");
+}
+
+TEST_F(PerfText, SlowLineWithoutProcessorTimeSaysUnknown)
+{
+    PulseSample sample = slow_autosave_pulse();
+    sample.cpu_us = -1;
+
+    perf_slow_line(out, sizeof(out), sample, nullptr, 14, 0);
+    EXPECT_STREQ(out, "PERF: slow pulse 182ms (cpu unknown): autosave 171ms, mobs 6ms; 14 playing");
+}
+
+TEST_F(PerfText, NetworkLine)
+{
+    EXPECT_TRUE(perf_network_line(out, sizeof(out), slow_network()));
+    EXPECT_STREQ(out, "PERF: network slow for 9 of 14 playing: typical 310ms, usually 60ms");
+}
+
+TEST_F(PerfText, ScreenMatchesTheSpec)
+{
+    PerfWindow window;
+    PulseSample quiet = {};
+    quiet.total_us = 2 * MS;
+    set_step(quiet, PerfStep::Combat, 1 * MS);
+    for (int i = 0; i < 398; ++i) {
+        window.add(quiet, FIVE_IN_THE_MORNING);
+    }
+    PulseSample slow = {};
+    slow.total_us = 182 * MS;
+    set_step(slow, PerfStep::Autosave, 171 * MS);
+    window.add(slow, FIVE_IN_THE_MORNING + 9 * 3600 + 20 * 60);
+    PulseSample less_slow = {};
+    less_slow.total_us = 120 * MS;
+    set_step(less_slow, PerfStep::Autosave, 109 * MS);
+    window.add(less_slow, FIVE_IN_THE_MORNING + 10 * 3600);
+    PerfNetwork network = {};
+    network.available = true;
+    network.playing = 14;
+    network.typical_ms = 62;
+    network.worst_ms = 240;
+
+    EXPECT_TRUE(perf_screen(out, sizeof(out), FIVE_IN_THE_MORNING, "Dec 12 21:40", window, 14,
+        64 * 1024, network));
+    EXPECT_STREQ(out,
+        "Server performance since Sat Dec 19 05:00 (build Dec 12 21:40)\n\r"
+        "Playing now: 14     Memory: 64 MB\n\r"
+        "Pulses: average 2.7ms, 99% under 3ms, worst 182ms at Dec 19 14:20\n\r"
+        "Slow pulses (100ms or more): 2     Over 250ms: 0\n\r"
+        "Network now: typical 62ms, worst 240ms\n\r"
+        "\n\r"
+        "Step             Average    Worst\n\r"
+        "autosave           140ms    171ms\n\r"
+        "combat             1.0ms    1.0ms\n\r");
+}
+
+TEST_F(PerfText, ScreenOnAnEmptyWindow)
+{
+    EXPECT_TRUE(perf_screen(out, sizeof(out), FIVE_IN_THE_MORNING, "unknown", PerfWindow(), 0, 0,
+        PerfNetwork {}));
+
+    const std::string screen = out;
+    EXPECT_NE(screen.find("Pulses: none timed yet\n\r"), std::string::npos) << screen;
+    EXPECT_NE(screen.find("Memory: unknown"), std::string::npos) << screen;
+    EXPECT_NE(screen.find("Network: not available\n\r"), std::string::npos) << screen;
+    EXPECT_EQ(screen.find("nan"), std::string::npos) << screen;
+    EXPECT_EQ(screen.find("inf"), std::string::npos) << screen;
+}
+
+TEST_F(PerfText, ScreenWithEveryStepAndHugeNumbersFitsTheScreen)
+{
+    PerfWindow window;
+    PulseSample sample = {};
+    sample.total_us = 999999 * MS;
+    for (int i = 0; i < PERF_STEP_COUNT; ++i) {
+        sample.step_us[i] = 999999 * MS;
+        sample.step_ran[i] = true;
+    }
+    window.add(sample, FIVE_IN_THE_MORNING);
+    PerfNetwork network = slow_network();
+    network.worst_ms = 999999;
+
+    ASSERT_TRUE(perf_screen(out, sizeof(out), FIVE_IN_THE_MORNING, "Dec 12 21:40", window, 255,
+        4 * 1024 * 1024 - 1, network));
+
+    const std::string screen = out;
+    size_t start = 0;
+    size_t end = screen.find("\n\r");
+    while (end != std::string::npos) {
+        EXPECT_LE(end - start, SCREEN_COLUMNS) << screen.substr(start, end - start);
+        start = end + 2;
+        end = screen.find("\n\r", start);
+    }
+    EXPECT_EQ(start, screen.size()) << "Expected the screen to end with a line break.";
+}
+
+TEST_F(PerfText, HeaderAndRowHaveTheSameColumnCount)
+{
+    char header[PERF_TEXT_SIZE];
+    ASSERT_TRUE(perf_history_header(header, sizeof(header)));
+    ASSERT_TRUE(perf_history_row(out, sizeof(out), FIVE_IN_THE_MORNING, "Dec 12 21:40", 60,
+        PerfWindow(), PerfPlayers {}, 0, PerfNetwork {}));
+
+    EXPECT_GT(count_of(header, '\t'), PERF_STEP_COUNT * 2);
+    EXPECT_EQ(count_of(header, '\t'), count_of(out, '\t'));
+    EXPECT_EQ(count_of(header, '\n'), 1);
+    EXPECT_EQ(count_of(out, '\n'), 1);
+}
+
+TEST_F(PerfText, HistoryRowStartsWithTheHourAndItsTotals)
+{
+    PerfWindow window;
+    window.add(slow_autosave_pulse(), FIVE_IN_THE_MORNING);
+    PerfPlayers players = {};
+    players.most = 19;
+    players.average = 14.25;
+    PerfNetwork network = slow_network();
+    network.resent = 7;
+
+    perf_history_row(out, sizeof(out), FIVE_IN_THE_MORNING, "Dec 12 21:40", 60, window, players,
+        65536, network);
+
+    const std::string expected = "2026-12-19 05:00\tDec 12 21:40\t60\t14.2\t19\t1\t182.000\t183\t182.000"
+                                 "\t1\t0\t65536\t310\t900\t7\t";
+    EXPECT_EQ(std::string(out).substr(0, expected.size()), expected);
+}
+
+TEST_F(PerfText, TinyBuffersAreSafe)
+{
+    PerfWindow window;
+    window.add(slow_autosave_pulse(), FIVE_IN_THE_MORNING);
+    const PerfNetwork network = slow_network();
+
+    for (const size_t size : { size_t(0), size_t(1), size_t(10) }) {
+        for (int function = 0; function < 5; ++function) {
+            char small[16];
+            memset(small, '#', sizeof(small));
+            bool whole = true;
+            switch (function) {
+            case 0:
+                whole = perf_slow_line(small, size, slow_autosave_pulse(), "who", 14, 4);
+                break;
+            case 1:
+                whole = perf_network_line(small, size, network);
+                break;
+            case 2:
+                whole = perf_history_header(small, size);
+                break;
+            case 3:
+                whole = perf_history_row(small, size, 0, "b", 1, window, PerfPlayers {}, 1, network);
+                break;
+            default:
+                whole = perf_screen(small, size, 0, "b", window, 1, 1, network);
+                break;
+            }
+
+            EXPECT_FALSE(whole) << "function " << function << " size " << size;
+            EXPECT_EQ(small[size], '#') << "function " << function << " wrote past size " << size;
+            if (size > 0) {
+                EXPECT_LT(strnlen(small, sizeof(small)), size);
+            }
+        }
+    }
+}
+
+TEST_F(PerfText, MissingBuffersAndTextAreSafe)
+{
+    EXPECT_FALSE(perf_network_line(nullptr, 100, slow_network()));
+    EXPECT_TRUE(perf_screen(out, sizeof(out), 0, nullptr, PerfWindow(), 0, 0, PerfNetwork {}));
+    EXPECT_NE(std::string(out).find("(build unknown)"), std::string::npos) << out;
+}
+
+TEST_F(PerfText, BadStepNameIsAQuestionMark)
+{
+    EXPECT_STREQ(perf_step_name(PerfStep::Autosave), "autosave");
+    EXPECT_STREQ(perf_step_name(PerfStep::Count), "?");
+    EXPECT_STREQ(perf_step_name(static_cast<PerfStep>(-1)), "?");
+}
+
+TEST(LogLimiter, AllowsOneEveryGap)
+{
+    LogLimiter limiter(10 * SECOND);
+    uint32_t skipped = 99;
+
+    EXPECT_TRUE(limiter.allow(0, &skipped));
+    EXPECT_EQ(skipped, 0u);
+    EXPECT_FALSE(limiter.allow(9900 * MS, &skipped));
+    EXPECT_TRUE(limiter.allow(10 * SECOND, &skipped));
+    EXPECT_EQ(skipped, 1u);
+    EXPECT_FALSE(limiter.allow(11 * SECOND, nullptr));
+    EXPECT_TRUE(limiter.allow(20 * SECOND, &skipped));
+    EXPECT_EQ(skipped, 1u);
+}
+
+TEST(LogLimiter, TheFirstLineIsAllowedWheneverItComes)
+{
+    LogLimiter limiter(10 * SECOND);
+    EXPECT_TRUE(limiter.allow(3 * SECOND, nullptr));
+}
