@@ -1489,10 +1489,12 @@ TEST(PlayerCodec, DirectAndDomPathsAgreeOnDifferentialSweepAndBoundaries)
         "enchant_align_bad", R"("align":"neutral")", R"("align":"chaotic")");
     expect_inventory_decode_rejected("alias_empty_keyword", R"("keyword":"k")", R"("keyword":"")");
 
-    constexpr std::string_view enchant_element = R"({"align":"neutral","amount":1,"type":"ob"},)";
-    const std::string five_enchants = std::string(R"("enchants":[)") + std::string(enchant_element)
-        + std::string(enchant_element) + std::string(enchant_element) + std::string(enchant_element)
-        + "{";
+    // MAX_ENCHANTMENTS added elements and the fixture's own enchantment make one too many.
+    std::string five_enchants = R"("enchants":[)";
+    for (std::size_t added = 0; added < detail::MAX_ENCHANTMENTS; ++added) {
+        five_enchants += R"({"align":"neutral","amount":1,"type":"ob"},)";
+    }
+    five_enchants += "{";
     constexpr DecodeBound inventory_bounds[] = {
         { "follower_end_record", R"("fol_vnum":4001)", R"("fol_vnum":-17)" },
         { "object_end_record", R"("item_number":100)", R"("item_number":-17)" },

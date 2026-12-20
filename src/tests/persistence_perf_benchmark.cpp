@@ -479,7 +479,7 @@ public:
         return result;
     }
 
-    // Delegates inventory loading directly to inner.
+    // Delegates inventory loading directly to m_inner.
     StoreResult<InventoryBundleRecord> load_inventory(CharacterKey key) const override
     {
         return m_inner.load_inventory(key);
@@ -509,14 +509,14 @@ public:
         return status;
     }
 
-    // Delegates unsaved-character reservation directly to inner.
+    // Delegates unsaved-character reservation directly to m_inner.
     StoreStatus reserve_unsaved(TransactionGuard& batch, CharacterKey key) override
     {
         auto& wrapped = static_cast<TimingTransactionGuard&>(batch);
         return m_inner.reserve_unsaved(wrapped.underlying(), key);
     }
 
-    // Delegates character deletion directly to inner.
+    // Delegates character deletion directly to m_inner.
     StoreStatus delete_character(
         TransactionGuard& batch, CharacterKey key, Removal removal) override
     {
@@ -524,7 +524,7 @@ public:
         return m_inner.delete_character(wrapped.underlying(), key, removal);
     }
 
-    // Delegates summary scanning directly to inner.
+    // Delegates summary scanning directly to m_inner.
     StoreResult<std::vector<Summary>> scan_summaries() const override
     {
         return m_inner.scan_summaries();
@@ -564,8 +564,8 @@ struct Dataset {
     std::vector<AccountRecord> accounts; // Synthetic accounts owning the characters.
     std::vector<CharacterRecord> fresh_characters; // Records without source_json.
     std::vector<InventoryBundleRecord> fresh_inventories; // Inventories without source_json.
-    std::vector<std::string>
-        clean_character_json; // Canonical character JSON with colors populated.
+    // Canonical character JSON with colors populated.
+    std::vector<std::string> clean_character_json;
     std::vector<std::string> empty_colors_character_json; // Base-layout JSON with "colors":{}.
     std::vector<std::string> clean_inventory_json; // Canonical inventory JSON.
     std::vector<std::string> unknown_character_json; // Character JSON carrying unknown extensions.
@@ -574,8 +574,8 @@ struct Dataset {
     std::vector<CharacterRecord> empty_colors_decoded_characters; // Decoded empty-color characters.
     std::vector<InventoryBundleRecord> clean_decoded_inventories; // Decoded canonical inventories.
     std::vector<CharacterRecord> unknown_decoded_characters; // Decoded characters with extensions.
-    std::vector<InventoryBundleRecord>
-        unknown_decoded_inventories; // Decoded inventories with extensions.
+    // Decoded inventories with extensions.
+    std::vector<InventoryBundleRecord> unknown_decoded_inventories;
     std::size_t average_character_bytes = 0; // Mean byte length of clean_character_json entries.
     std::size_t average_inventory_bytes = 0; // Mean byte length of clean_inventory_json entries.
 };

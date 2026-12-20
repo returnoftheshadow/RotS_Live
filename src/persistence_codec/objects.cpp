@@ -14,8 +14,7 @@ namespace {
     // Maps one enchantment. "ob" is the only supported type.
     [[nodiscard]] bool enchant(Fields fields, ObjectRecord::Enchantment& in_out_item)
     {
-        // validate_object_common() checks the enchantment after mapping; this guard only keeps
-        // the alignment a valid ENCHANT_ALIGNMENTS index.
+        // Only bounds the ENCHANT_ALIGNMENTS index; validate_object_common() checks the rest.
         if (in_out_item.alignment < 0
             || static_cast<std::size_t>(in_out_item.alignment) >= std::size(ENCHANT_ALIGNMENTS)) {
             return false;
@@ -93,7 +92,7 @@ namespace {
     }
 
     // Maps one alias. Reading truncates the keyword to MAX_ALIAS_KEYWORD_LENGTH bytes; writing
-    // leaves a longer one for validate_inventory() to reject.
+    // keeps it whole.
     [[nodiscard]] bool alias(Fields fields, InventoryBundleRecord::Alias& in_out_entry)
     {
         if (!fields.field("keyword", in_out_entry.keyword)
@@ -118,8 +117,7 @@ namespace {
             return false;
         }
 
-        // Vault objects keep their 32-bit values and wear positions, so only the common object
-        // rules apply.
+        // Vault objects keep 32-bit values and wear positions; only the common rules apply.
         for (const auto& item : in_out_entry.objects) {
             if (!validate_object_common(item)) {
                 return false;

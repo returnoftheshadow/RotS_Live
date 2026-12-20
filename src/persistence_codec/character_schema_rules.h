@@ -1,8 +1,7 @@
 #ifndef ROTS_PERSISTENCE_CODEC_CHARACTER_SCHEMA_RULES_H
 #define ROTS_PERSISTENCE_CODEC_CHARACTER_SCHEMA_RULES_H
 
-// Limits and the validator for the saved character record. schema() and the direct character
-// codec run validate_character() after mapping a record and before writing one.
+// Limits and the validator for the saved character record.
 
 #include "rots/persistence_dto/character_record.h"
 #include <cstddef>

@@ -2,7 +2,7 @@
 #define ROTS_PERSISTENCE_CODEC_VALUE_RULES_H
 
 // Value predicates for the saved player formats: integer widths, text bytes and player
-// references. The record validators, the DOM mapping and the direct codec share them.
+// references.
 
 #include "rots/persistence_dto/player_reference.h"
 #include <cstdint>
