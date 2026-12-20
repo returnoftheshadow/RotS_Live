@@ -26,22 +26,21 @@ TEST(CapExpGain, LeavesTheCapItselfAlone)
     EXPECT_EQ(7000, cap_exp_gain(7000));
 }
 
-// Every base stat of the levelling character: low enough that each level-up above 6 raises one.
+// Starting value for all base stats; low enough that level-ups above 6 roll for a stat gain.
 constexpr int STARTING_STAT = 10;
-// Learning of the character that loses a level: 11 / 5 rounds down, so a fixed take would leave a
-// session over.
+// Learning not divisible by LEA_PRAC_FACTOR so per-level subtraction drifts from recounting.
 constexpr int LOSS_LEARNING = 11;
-// Practice sessions the character that loses a level has spent.
+// Practice sessions already spent before level loss, to verify recounting accounts for them.
 constexpr int SPENT_SESSIONS = 4;
-// Seeds tried for a gain that raises learning; about one stat raise in seven is learning.
+// Maximum RNG seeds tried when searching for a gain that raises learning (~14% of stat raises).
 constexpr unsigned int MAX_SEED = 500;
-// Practice sessions every character has on top of those its level and learning give.
+// Baseline practice sessions granted to every character (matches free_pracs in char_utils.cpp).
 constexpr int FREE_SESSIONS = 10;
 
-// The "+1 learn" stat records written since the last ScopedLearningRecordCount began.
+// Count of "+1 learn" exploit log records captured by the active ScopedLearningRecordCount.
 int learning_record_count = 0;
 
-// Exploit writer for the tests: counts learning records instead of writing a file.
+// Test exploit-log callback that counts "+1 learn" stat records instead of writing to disk.
 void count_learning_records(char_data&, const exploit_record& record)
 {
     if (record.type == EXPLOIT_STAT && std::strcmp(record.chVictimName, "+1 learn") == 0) {
@@ -49,7 +48,7 @@ void count_learning_records(char_data&, const exploit_record& record)
     }
 }
 
-// Sends exploit records to count_learning_records for the life of the scope.
+// Captures "+1 learn" exploit records into learning_record_count for the current scope.
 class ScopedLearningRecordCount {
 public:
     ScopedLearningRecordCount()
@@ -64,22 +63,23 @@ public:
     ScopedLearningRecordCount& operator=(const ScopedLearningRecordCount&) = delete;
 };
 
-// What one experience gain did to a character's learning and practice sessions.
+// Captures a single XP gain's effect on rolled learning, "+1 learn" logs, and practice sessions.
 struct LevelUpOutcome {
-    // The character's base learning before the gain.
+    // Rolled learning before the XP gain.
     int starting_learning = 0;
-    // The character's base learning after the gain.
+    // Rolled learning after the XP gain.
     int final_learning = 0;
-    // The "+1 learn" stat records the gain wrote.
+    // Number of "+1 learn" exploit records logged during the XP gain.
     int learning_records = 0;
-    // The practice sessions left after the gain.
+    // Available practice sessions immediately after gain_exp_regardless() returns.
     int sessions_after_gain = 0;
-    // The practice sessions a fresh count gives after the gain, as the next login does.
+    // Available practice sessions after an explicit recount (as happens on next login).
     int sessions_after_recount = 0;
 };
 
-// Makes 'character' a human player named Learner who has just reached 'level' for the first time,
-// with every base stat at 'stat' and the practice sessions a fresh count gives.
+// Initializes 'character' as a human player who just reached 'level' (exact XP threshold,
+// mini-level and max mini-level at level * 100), with all six core stats set to 'stat' and
+// practice sessions synced.
 void prepare_player(char_data& character, int level, int stat)
 {
     character.player.name = str_dup("Learner");
@@ -99,9 +99,8 @@ void prepare_player(char_data& character, int level, int stat)
     character.update_available_practice_sessions();
 }
 
-// Makes a player who has just reached 'starting_level' and has spent no practice sessions, seeds
-// the random stream with 'seed', and gives the player the experience for 'target_level' in one
-// gain, as a kill or a wizard's advance does.
+// Runs a single XP gain from 'starting_level' to 'target_level' on a fresh player with 0 spent
+// sessions, seeding the RNG with std::srand(seed).
 LevelUpOutcome gain_levels(unsigned int seed, int starting_level, int target_level)
 {
     owned_character character;
@@ -122,8 +121,8 @@ LevelUpOutcome gain_levels(unsigned int seed, int starting_level, int target_lev
     return outcome;
 }
 
-// Returns the outcome of the first seed whose gain raises learning, or of seed MAX_SEED if none
-// does. Searching keeps the tests independent of the standard library's rand() sequence.
+// Searches RNG seeds 1..MAX_SEED for the first gain that increases learning (returning the last
+// attempt if none does), so the tests do not depend on a platform-specific rand() sequence.
 LevelUpOutcome gain_levels_raising_learning(int starting_level, int target_level)
 {
     LevelUpOutcome outcome;
@@ -137,17 +136,17 @@ LevelUpOutcome gain_levels_raising_learning(int starting_level, int target_level
     return outcome;
 }
 
-// The practice sessions of a character at 'level' with 'learning' who has spent none.
+// Returns total practice sessions earned at 'level' with rolled 'learning'.
 int unspent_sessions(int level, int learning)
 {
     return level * PRACS_PER_LEVEL + level * learning / LEA_PRAC_FACTOR + FREE_SESSIONS;
 }
 
-// #701 made a level-up's learning point count at once; before it, the sessions waited for the
-// next level or login.
+// A +1 learning gain on level-up must update available practice sessions immediately rather than
+// waiting for the next level-up or login.
 TEST(GainExpRegardless, CountsALearningPointFromALevelUpInThePracticeSessionsAtOnce)
 {
-    // At level 7 one point of learning is worth a session: 7 * 10 / 5 = 14, 7 * 11 / 5 = 15.
+    // At level 7, raising learning from 10 to 11 adds 1 bonus session (14 -> 15).
     const LevelUpOutcome outcome = gain_levels_raising_learning(6, 7);
 
     ASSERT_EQ(outcome.final_learning, outcome.starting_learning + 1)
@@ -158,9 +157,11 @@ TEST(GainExpRegardless, CountsALearningPointFromALevelUpInThePracticeSessionsAtO
     EXPECT_EQ(outcome.sessions_after_gain, outcome.sessions_after_recount);
 }
 
+// Multi-level XP gains (such as a large kill or wizard advance) must include every learning point
+// gained along the way in the resulting practice session count.
 TEST(GainExpRegardless, CountsLearningFromASeveralLevelGainInThePracticeSessions)
 {
-    // At level 10 each point of learning is worth two sessions.
+    // At level 10, each point of learning adds 2 bonus sessions (10 / 5).
     const LevelUpOutcome outcome = gain_levels_raising_learning(7, 10);
 
     ASSERT_GT(outcome.final_learning, outcome.starting_learning)
@@ -171,7 +172,8 @@ TEST(GainExpRegardless, CountsLearningFromASeveralLevelGainInThePracticeSessions
     EXPECT_EQ(outcome.sessions_after_gain, outcome.sessions_after_recount);
 }
 
-// #701 made a lost level recount the sessions; before it, each lost level took 3 + learning / 5.
+// Losing a level must recompute available practice sessions from the new level minus spent
+// sessions, rather than subtracting a fixed per-level amount.
 TEST(GainExpRegardless, RecountsTheSessionsEarnedAtTheLevelLeftAfterALoss)
 {
     owned_character character;
@@ -182,7 +184,7 @@ TEST(GainExpRegardless, RecountsTheSessionsEarnedAtTheLevelLeftAfterALoss)
     gain_exp_regardless(character, xp_to_level(9) - GET_EXP(character.get()));
 
     ASSERT_EQ(GET_LEVEL(character.get()), 9);
-    // Level 10 earns 62 sessions and level 9 earns 56: a take of 3 + 11 / 5 = 5 would leave one over.
+    // Level 10 earns 62 and level 9 earns 56; subtracting 3 + 11 / 5 = 5 leaves 1 extra.
     EXPECT_EQ(character->specials2.spells_to_learn, unspent_sessions(9, LOSS_LEARNING) - SPENT_SESSIONS);
 }
 

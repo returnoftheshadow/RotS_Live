@@ -1031,6 +1031,7 @@ int char_data::get_max_practice_count() const
     const int free_pracs = 10;
 
     int base_pracs = player.level * PRACS_PER_LEVEL;
+    // Read constabilities.lea so level-up learning gains count before affect_total() runs.
     int bonus_lea_pracs = player.level * constabilities.lea / LEA_PRAC_FACTOR;
 
     return base_pracs + bonus_lea_pracs + free_pracs;

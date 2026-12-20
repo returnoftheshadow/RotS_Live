@@ -1889,14 +1889,13 @@ TEST(ActWiz, Obj2htmlHidesGizmoSkins)
 
 namespace {
 
-// Learning of the player an advance lowers: 11 / 5 rounds down, so a fixed take would leave a
-// session over.
+// Learning not divisible by LEA_PRAC_FACTOR so per-level subtraction drifts from recounting.
 constexpr int LOWERED_LEARNING = 11;
-// Practice sessions the lowered player has spent.
+// Practice sessions already spent before demotion, to verify recounting subtracts them.
 constexpr int LOWERED_SPENT_SESSIONS = 4;
 
-// Stands an implementor and a level-10 player in room 0 for the life of the scope, then takes
-// them out and puts back room 0's people.
+// Puts a level-10 player in room 0's occupant list with an implementor in room 0, restoring the
+// list on destruction.
 class AdvanceToALowerLevel {
 public:
     AdvanceToALowerLevel()
@@ -1908,7 +1907,8 @@ public:
 
         implementor->player.name = str_dup("Aragorn");
         implementor->player.level = LEVEL_IMPL;
-        SET_BIT(PRF_FLAGS(implementor.get()), PRF_HOLYLIGHT); /* sees in the unlit test room */
+        // Allow the implementor to see the target in the unlit test room.
+        SET_BIT(PRF_FLAGS(implementor.get()), PRF_HOLYLIGHT);
 
         player->player.name = str_dup("Learner");
         player->player.level = 10;
@@ -1938,18 +1938,18 @@ public:
     AdvanceToALowerLevel(const AdvanceToALowerLevel&) = delete;
     AdvanceToALowerLevel& operator=(const AdvanceToALowerLevel&) = delete;
 
-    // The immortal who types the advance.
+    // Immortal running the advance command.
     owned_character implementor;
-    // The player whose level the advance lowers.
+    // Level-10 player being demoted by do_advance.
     owned_character player;
 
 private:
-    // Room 0's people before the scope.
+    // Room 0's previous occupant list.
     char_data* m_saved_people = nullptr;
 };
 
-// #701 made advance to a lower level recount the sessions; before it, each level took
-// 3 + learning / 5.
+// Demoting a player with do_advance must recompute available practice sessions from the new level
+// rather than subtracting a fixed per-level amount.
 TEST(ActWiz, AdvanceToALowerLevelRecountsTheSessionsEarnedThere)
 {
     AdvanceToALowerLevel scene;
@@ -1958,7 +1958,7 @@ TEST(ActWiz, AdvanceToALowerLevelRecountsTheSessionsEarnedThere)
     do_advance(scene.implementor, command, nullptr, 0, 0);
 
     ASSERT_EQ(GET_LEVEL(scene.player.get()), 9);
-    // Level 9 earns 27 + 9 * 11 / 5 + 10 = 56 sessions; a take of 3 + 11 / 5 = 5 would leave 57.
+    // Level 9 earns 56 sessions (down from 62); subtracting 3 + 11 / 5 = 5 gives 57 earned.
     EXPECT_EQ(scene.player->specials2.spells_to_learn, 56 - LOWERED_SPENT_SESSIONS);
 }
 
