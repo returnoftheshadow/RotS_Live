@@ -292,6 +292,9 @@ bool scan_one_account_record(const fs::path &record_path, const fs::path &accoun
     const dto::AccountRecord &account = *decoded_account.value();
     in_out_inventory.account_names_lower.insert(domain::normalize_identity(account.account_name));
     const std::string email = domain::normalize_identity(account.normalized_email);
+    if (email.empty() && account.characters.empty()) {
+        return true;
+    }
     if (email.empty() || !is_safe_single_name(email)) {
         out_failure = inventory_failure("account #" + std::to_string(account_ordinal),
                                         "An account record has an invalid email.");

@@ -1043,3 +1043,78 @@ TEST(FixtureStorageOfflineTests, SkipsEmptyEmailDirectoryMissingAccountJson) {
     ASSERT_FALSE(symlink_failed);
     EXPECT_EQ(symlink_failed.error()->stage, "inventory");
 }
+
+TEST(FixtureStorageOfflineTests, AllowsEmailLessFlatAccountWithoutCharactersAndRecordsAccountName) {
+    FakePasswordHasher hasher;
+    FixtureStorageOptions options;
+    options.hasher = &hasher;
+
+    // 1. An email-less, character-less legacy flat record is accepted, and its account name is
+    //    recorded so allocation avoids colliding with it.
+    TempDirGuard root("fixture-f8-emailless-empty");
+    std::error_code error;
+    const fs::path flat_dir = root.path() / "accounts" / "K-O";
+    ASSERT_TRUE(fs::create_directories(flat_dir, error)) << error.message();
+
+    dto::AccountRecord empty_legacy;
+    empty_legacy.schema_version = 1;
+    empty_legacy.account_name = "legacy";
+    empty_legacy.normalized_email = "";
+    empty_legacy.password_hash = TEST_HASH;
+    empty_legacy.password_salt = TEST_SALT;
+    const auto encoded_empty = codec::encode_account(empty_legacy);
+    ASSERT_TRUE(encoded_empty);
+    write_text(flat_dir / "legacy.json", *encoded_empty.value());
+
+    const auto inventory = scan_fixture_lib(root.path());
+    ASSERT_TRUE(inventory) << inventory.error()->stage << ": " << inventory.error()->reason;
+    EXPECT_EQ(inventory.value()->account_names_lower.count("legacy"), 1u);
+    EXPECT_TRUE(inventory.value()->emails_lower.empty());
+
+    const auto published = publish_fixture_account(make_sample_input("legacy@x.org"),
+                                                   root.path(), TEST_NOW, options);
+    ASSERT_TRUE(published) << published.error()->stage << ": " << published.error()->reason;
+    account::AccountData written_account;
+    std::string read_error;
+    ASSERT_TRUE(account::read_account_file_by_email(root.path().string(), "legacy@x.org",
+                                                    &written_account, &read_error))
+        << read_error;
+    EXPECT_NE(written_account.account_name, "legacy");
+
+    // 2. An email-less flat record that lists characters must fail cleanly (no directory to look
+    //    them up in).
+    TempDirGuard with_char_root("fixture-f8-emailless-chars");
+    const fs::path with_char_dir = with_char_root.path() / "accounts" / "K-O";
+    ASSERT_TRUE(fs::create_directories(with_char_dir, error)) << error.message();
+
+    dto::AccountRecord with_chars = empty_legacy;
+    with_chars.characters.push_back("Aragorn");
+    const auto encoded_with_chars = codec::encode_account(with_chars);
+    ASSERT_TRUE(encoded_with_chars);
+    write_text(with_char_dir / "legacy.json", *encoded_with_chars.value());
+
+    const auto refused_chars = publish_fixture_account(make_sample_input("new@x.org"),
+                                                       with_char_root.path(), TEST_NOW, options);
+    ASSERT_FALSE(refused_chars);
+    EXPECT_EQ(refused_chars.error()->stage, "inventory");
+    EXPECT_EQ(refused_chars.error()->reason, "An account record has an invalid email.");
+
+    // 3. A non-empty unsafe email on disk must still fail closed even when no characters are
+    //    listed (rejected by decode_account before directory resolution).
+    TempDirGuard unsafe_email_root("fixture-f8-unsafe-email");
+    const fs::path unsafe_dir = unsafe_email_root.path() / "accounts" / "K-O";
+    ASSERT_TRUE(fs::create_directories(unsafe_dir, error)) << error.message();
+
+    write_text(unsafe_dir / "legacy.json",
+               std::string("{\"version\":1,\"account_name\":\"legacy\",\"normalized_email\":"
+                           "\"../escape\",\"password_hash\":\"") +
+                   std::string(TEST_HASH) + "\",\"password_salt\":\"" + std::string(TEST_SALT) +
+                   "\"}");
+
+    const auto refused_unsafe = publish_fixture_account(make_sample_input("new@x.org"),
+                                                        unsafe_email_root.path(), TEST_NOW,
+                                                        options);
+    ASSERT_FALSE(refused_unsafe);
+    EXPECT_EQ(refused_unsafe.error()->stage, "inventory");
+    EXPECT_EQ(refused_unsafe.error()->reason, "An account record is malformed or invalid.");
+}
