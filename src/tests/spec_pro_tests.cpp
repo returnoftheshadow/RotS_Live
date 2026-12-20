@@ -846,6 +846,7 @@ const std::string HERALD_GREETING_FILLED_IN = "Hail Tester, the Brave! ";
 std::string cycling_letters(std::size_t length)
 {
     std::string letters;
+    letters.reserve(length);
     for (std::size_t index = 0; index < length; ++index) {
         letters += static_cast<char>('a' + index % 26);
     }
