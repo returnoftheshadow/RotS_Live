@@ -1,3 +1,4 @@
+#include "../character_names.h"
 #include "../direct_json.h"
 #include "../schema.h"
 #include "rots/persistence_codec/legacy_migration_adapter.h"
@@ -5,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <gtest/gtest.h>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -1029,23 +1031,24 @@ TEST(PlayerCodec, FastPathMatchesCanonicalFormattingAndPreservesExtensions)
     ASSERT_TRUE(fresh_char);
     ASSERT_FALSE(fresh_char.value()->empty());
     EXPECT_EQ(fresh_char.value()->back(), '\n');
-    EXPECT_NE(fresh_char.value()->find(R"("say":{"background":{"mode":"default"},"foreground":{"b":50,"g":100,"mode":"truecolor","r":200,"value":)"),
-        std::string::npos);
+    constexpr std::string_view EXPECTED_SAY
+        = R"("say":{"background":{"mode":"default"},"foreground":{"b":50,"g":100,"mode":"truecolor","r":200,"value":)";
+    EXPECT_NE(fresh_char.value()->find(EXPECTED_SAY), std::string::npos);
 
     // Source JSON without trailing newline must not gain one on encode.
     std::string no_newline = *fresh_char.value();
     no_newline.pop_back();
-    const auto decoded_no_nl = decode_character(no_newline);
-    ASSERT_TRUE(decoded_no_nl);
-    auto edited_no_nl = *decoded_no_nl.value();
-    const auto unchanged_no_nl = encode_character(edited_no_nl);
-    ASSERT_TRUE(unchanged_no_nl);
-    EXPECT_EQ(*unchanged_no_nl.value(), no_newline);
-    edited_no_nl.points.gold = 99;
-    const auto changed_no_nl = encode_character(edited_no_nl);
-    ASSERT_TRUE(changed_no_nl);
-    EXPECT_NE(changed_no_nl.value()->back(), '\n');
-    EXPECT_NE(changed_no_nl.value()->find(R"("gold":99)"), std::string::npos);
+    const auto decoded_no_newline = decode_character(no_newline);
+    ASSERT_TRUE(decoded_no_newline);
+    auto edited_no_newline = *decoded_no_newline.value();
+    const auto unchanged_no_newline = encode_character(edited_no_newline);
+    ASSERT_TRUE(unchanged_no_newline);
+    EXPECT_EQ(*unchanged_no_newline.value(), no_newline);
+    edited_no_newline.points.gold = 99;
+    const auto changed_no_newline = encode_character(edited_no_newline);
+    ASSERT_TRUE(changed_no_newline);
+    EXPECT_NE(changed_no_newline.value()->back(), '\n');
+    EXPECT_NE(changed_no_newline.value()->find(R"("gold":99)"), std::string::npos);
 
     // Canonical source JSON with trailing newline produces identical bytes after edit.
     const auto decoded_char = decode_character(*fresh_char.value());
@@ -1060,90 +1063,81 @@ TEST(PlayerCodec, FastPathMatchesCanonicalFormattingAndPreservesExtensions)
     EXPECT_EQ(*reencoded_char.value(), *fresh_edited_char.value());
 
     // Unknown extension fields on character and inventory survive edits byte-for-byte.
-    InventoryBundleRecord inv;
+    InventoryBundleRecord inventory;
     ObjectRecord item;
     item.prototype = domain_ids::ObjVnum { 1234 };
     item.extra_flags = 0x80000001u;
     item.bitvector = 0x80000002u;
     item.enchants.push_back({ 1, 2, 5 });
-    inv.objects.push_back(item);
-    inv.aliases.push_back({ "k", "kill orc" });
-    inv.followers.emplace_back().objects.push_back(item);
-    const auto fresh_inv = encode_inventory(inv);
-    ASSERT_TRUE(fresh_inv);
-    EXPECT_NE(fresh_inv.value()->find(R"("extra_flags":-2147483647)"), std::string::npos);
-    EXPECT_NE(fresh_inv.value()->find(R"("bitvector":-2147483646)"), std::string::npos);
+    inventory.objects.push_back(item);
+    inventory.aliases.push_back({ "k", "kill orc" });
+    inventory.followers.emplace_back().objects.push_back(item);
+    const auto fresh_inventory = encode_inventory(inventory);
+    ASSERT_TRUE(fresh_inventory);
+    EXPECT_NE(fresh_inventory.value()->find(R"("extra_flags":-2147483647)"), std::string::npos);
+    EXPECT_NE(fresh_inventory.value()->find(R"("bitvector":-2147483646)"), std::string::npos);
 
-    std::string ext_inv = *fresh_inv.value();
-    const auto rent_pos = ext_inv.find(R"("rent":)");
-    ASSERT_NE(rent_pos, ext_inv.npos);
-    ext_inv.insert(rent_pos, R"("ext_root":{"keep":true},)");
-    const auto decoded_ext_inv = decode_inventory(ext_inv);
-    ASSERT_TRUE(decoded_ext_inv);
-    auto edited_ext_inv = *decoded_ext_inv.value();
-    edited_ext_inv.gold = 777;
-    const auto reencoded_ext_inv = encode_inventory(edited_ext_inv);
-    ASSERT_TRUE(reencoded_ext_inv);
-    EXPECT_NE(reencoded_ext_inv.value()->find(R"("ext_root":{"keep":true},)"), std::string::npos);
-    EXPECT_NE(reencoded_ext_inv.value()->find(R"("gold":777)"), std::string::npos);
-    EXPECT_EQ(reencoded_ext_inv.value()->back(), '\n');
+    std::string extended_inventory = *fresh_inventory.value();
+    const auto rent_pos = extended_inventory.find(R"("rent":)");
+    ASSERT_NE(rent_pos, extended_inventory.npos);
+    extended_inventory.insert(rent_pos, R"("ext_root":{"keep":true},)");
+    const auto decoded_extended = decode_inventory(extended_inventory);
+    ASSERT_TRUE(decoded_extended);
+    auto edited_extended = *decoded_extended.value();
+    edited_extended.gold = 777;
+    const auto reencoded_extended = encode_inventory(edited_extended);
+    ASSERT_TRUE(reencoded_extended);
+    EXPECT_NE(reencoded_extended.value()->find(R"("ext_root":{"keep":true},)"), std::string::npos);
+    EXPECT_NE(reencoded_extended.value()->find(R"("gold":777)"), std::string::npos);
+    EXPECT_EQ(reencoded_extended.value()->back(), '\n');
 }
 
-TEST(PlayerCodec, DirectPathMatchesDomRenderAndDecodeAcrossAllRecordTypes)
+TEST(PlayerCodec, DirectPathMatchesDomRenderAndDecodeAcrossCharacterAndInventory)
 {
     auto dom_render = [](auto record) -> std::string {
-        detail::Value doc;
-        EXPECT_TRUE(detail::schema({ doc, true }, record));
-        return detail::render(doc) + "\n";
+        detail::Value document;
+        EXPECT_TRUE(detail::schema({ document, true }, record));
+        return detail::render(document) + "\n";
     };
 
     // CharacterRecord (including colors, affects, negative/wide fields, escapes).
-    CharacterRecord ch;
-    ch.name = "Hero";
-    ch.title = "of \"Arda\"\t\\";
-    ch.description = "Line1\nLine2";
-    ch.persistent_id = domain_ids::PersistentId { UINT64_MAX };
-    ch.owner = domain_ids::PersistentId { static_cast<std::uint64_t>(INT64_MAX) };
-    ch.birth = INT32_MIN;
-    ch.color_mask = INT32_MAX;
-    ch.skills[1] = 85;
-    ch.skills[125] = 42;
-    ch.talks = { 10, 0, 75 };
-    ch.player_flags = { "siteok" };
-    ch.preference_flags = { "brief", "advanced_prompt" };
-    ch.colors["narrate"] = { { "ansi16", 6 }, { "default", 0 } };
-    ch.colors["say"] = { { "truecolor", 11, 220, 200, 120 }, { "ansi16", 0 } };
-    ch.affects.emplace_back().type = 7;
-    ch.affects.front().flags = { "flying", "hallucinate" };
-    ch.affected_flags = { "flying", "hallucinate" };
-    std::string fast_ch;
-    ASSERT_TRUE(detail::direct_encode(ch, fast_ch));
-    EXPECT_EQ(fast_ch, dom_render(ch));
+    CharacterRecord character;
+    character.name = "Hero";
+    character.title = "of \"Arda\"\t\\";
+    character.description = "Line1\nLine2";
+    character.persistent_id = domain_ids::PersistentId { UINT64_MAX };
+    character.owner = domain_ids::PersistentId { static_cast<std::uint64_t>(INT64_MAX) };
+    character.birth = INT32_MIN;
+    character.color_mask = INT32_MAX;
+    character.skills[1] = 85;
+    character.skills[125] = 42;
+    character.talks = { 10, 0, 75 };
+    character.player_flags = { "siteok" };
+    character.preference_flags = { "brief", "advanced_prompt" };
+    character.colors["narrate"] = { { "ansi16", 6 }, { "default", 0 } };
+    character.colors["say"] = { { "truecolor", 11, 220, 200, 120 }, { "ansi16", 0 } };
+    character.affects.emplace_back().type = 7;
+    character.affects.front().flags = { "flying", "hallucinate" };
+    character.affected_flags = { "flying", "hallucinate" };
+    std::string direct_character_json;
+    ASSERT_TRUE(detail::direct_encode(character, direct_character_json));
+    EXPECT_EQ(direct_character_json, dom_render(character));
 
-    CharacterRecord fast_dec_ch;
-    ASSERT_TRUE(detail::try_direct_decode(fast_ch, fast_dec_ch));
-    detail::Value ch_doc;
-    ASSERT_TRUE(detail::parse_document(fast_ch, ch_doc));
-    CharacterRecord dom_dec_ch;
-    ASSERT_TRUE(detail::schema({ ch_doc, false }, dom_dec_ch));
-    EXPECT_EQ(fast_dec_ch.name, dom_dec_ch.name);
-    EXPECT_EQ(fast_dec_ch.title, dom_dec_ch.title);
-    EXPECT_EQ(fast_dec_ch.description, dom_dec_ch.description);
-    EXPECT_EQ(fast_dec_ch.persistent_id, dom_dec_ch.persistent_id);
-    EXPECT_EQ(fast_dec_ch.owner, dom_dec_ch.owner);
-    EXPECT_EQ(fast_dec_ch.birth, dom_dec_ch.birth);
-    EXPECT_EQ(fast_dec_ch.color_mask, dom_dec_ch.color_mask);
-    EXPECT_EQ(fast_dec_ch.skills, dom_dec_ch.skills);
-    EXPECT_EQ(fast_dec_ch.talks, dom_dec_ch.talks);
-    EXPECT_EQ(fast_dec_ch.affects.size(), dom_dec_ch.affects.size());
-    EXPECT_EQ(fast_dec_ch.affects[0].source_element, dom_dec_ch.affects[0].source_element);
-    EXPECT_EQ(fast_dec_ch.colors.at("say").foreground.blue,
-        dom_dec_ch.colors.at("say").foreground.blue);
+    // Whole-record decode parity via dom_render.
+    CharacterRecord direct_decoded_character;
+    ASSERT_TRUE(detail::try_direct_decode(direct_character_json, direct_decoded_character));
+    detail::Value character_document;
+    ASSERT_TRUE(detail::parse_document(direct_character_json, character_document));
+    CharacterRecord dom_decoded_character;
+    ASSERT_TRUE(detail::schema({ character_document, false }, dom_decoded_character));
+    EXPECT_EQ(dom_render(direct_decoded_character), dom_render(dom_decoded_character));
+    EXPECT_EQ(direct_decoded_character.affects[0].source_element,
+        dom_decoded_character.affects[0].source_element);
 
     // InventoryBundleRecord (including bit-31 masks, enchants, followers, aliases).
-    InventoryBundleRecord inv;
-    inv.saved_at = INT32_MIN;
-    inv.gold = 999;
+    InventoryBundleRecord inventory;
+    inventory.saved_at = INT32_MIN;
+    inventory.gold = 999;
     ObjectRecord item;
     item.prototype = domain_ids::ObjVnum { 1234 };
     item.extra_flags = 0x80000000u;
@@ -1151,75 +1145,272 @@ TEST(PlayerCodec, DirectPathMatchesDomRenderAndDecodeAcrossAllRecordTypes)
     item.loaded_by = domain_ids::PersistentId { UINT64_MAX };
     item.values = { -1, 0, 5, 10, 32767 };
     item.enchants.push_back({ 1, 2, -5 });
-    inv.objects.push_back(item);
-    inv.aliases.push_back({ "k", "kill \"orc\"\n" });
-    inv.followers.emplace_back().objects.push_back(item);
-    std::string fast_inv;
-    ASSERT_TRUE(detail::direct_encode(inv, fast_inv));
-    EXPECT_EQ(fast_inv, dom_render(inv));
+    inventory.objects.push_back(item);
+    inventory.aliases.push_back({ "k", "kill \"orc\"\n" });
+    inventory.followers.emplace_back().objects.push_back(item);
+    std::string direct_inventory_json;
+    ASSERT_TRUE(detail::direct_encode(inventory, direct_inventory_json));
+    EXPECT_EQ(direct_inventory_json, dom_render(inventory));
 
-    InventoryBundleRecord fast_dec_inv;
-    ASSERT_TRUE(detail::try_direct_decode(fast_inv, fast_dec_inv));
-    detail::Value inv_doc;
-    ASSERT_TRUE(detail::parse_document(fast_inv, inv_doc));
-    InventoryBundleRecord dom_dec_inv;
-    ASSERT_TRUE(detail::schema({ inv_doc, false }, dom_dec_inv));
-    EXPECT_EQ(fast_dec_inv.saved_at, dom_dec_inv.saved_at);
-    EXPECT_EQ(fast_dec_inv.objects[0].extra_flags, dom_dec_inv.objects[0].extra_flags);
-    EXPECT_EQ(fast_dec_inv.objects[0].bitvector, dom_dec_inv.objects[0].bitvector);
-    EXPECT_EQ(fast_dec_inv.objects[0].loaded_by, dom_dec_inv.objects[0].loaded_by);
-    EXPECT_EQ(fast_dec_inv.objects[0].source_element, dom_dec_inv.objects[0].source_element);
-    EXPECT_EQ(fast_dec_inv.objects[0].enchants[0].source_element,
-        dom_dec_inv.objects[0].enchants[0].source_element);
-    EXPECT_EQ(fast_dec_inv.aliases[0].source_element, dom_dec_inv.aliases[0].source_element);
-    EXPECT_EQ(fast_dec_inv.followers[0].source_element, dom_dec_inv.followers[0].source_element);
-
-    // BankVaultRecord parity.
-    BankVaultRecord vault;
-    vault.coins = INT32_MAX;
-    auto& slot = vault.slots.emplace_back();
-    slot.deposited = 100;
-    slot.objects.push_back(item);
-    std::string fast_vault;
-    ASSERT_TRUE(detail::direct_encode(vault, fast_vault));
-    EXPECT_EQ(fast_vault, dom_render(vault));
-
-    // ExploitHistory parity.
-    ExploitHistory history;
-    auto& ev = history.entries.emplace_back();
-    ev.type = 3;
-    ev.time_text = "Sat Dec 19 00:00:00 2026";
-    ev.victim_name = "Victim";
-    ev.victim = domain_ids::PersistentId { UINT64_MAX };
-    ev.victim_level = 20;
-    ev.killer_level = 25;
-    ev.detail = -7;
-    std::string fast_hist;
-    ASSERT_TRUE(detail::direct_encode(history, fast_hist));
-    EXPECT_EQ(fast_hist, dom_render(history));
+    InventoryBundleRecord direct_decoded_inventory;
+    ASSERT_TRUE(detail::try_direct_decode(direct_inventory_json, direct_decoded_inventory));
+    detail::Value inventory_document;
+    ASSERT_TRUE(detail::parse_document(direct_inventory_json, inventory_document));
+    InventoryBundleRecord dom_decoded_inventory;
+    ASSERT_TRUE(detail::schema({ inventory_document, false }, dom_decoded_inventory));
+    EXPECT_EQ(dom_render(direct_decoded_inventory), dom_render(dom_decoded_inventory));
+    EXPECT_EQ(direct_decoded_inventory.objects[0].source_element,
+        dom_decoded_inventory.objects[0].source_element);
+    EXPECT_EQ(direct_decoded_inventory.objects[0].enchants[0].source_element,
+        dom_decoded_inventory.objects[0].enchants[0].source_element);
+    EXPECT_EQ(direct_decoded_inventory.aliases[0].source_element,
+        dom_decoded_inventory.aliases[0].source_element);
+    EXPECT_EQ(direct_decoded_inventory.followers[0].source_element,
+        dom_decoded_inventory.followers[0].source_element);
 }
 
-TEST(PlayerCodec, DepthLimitCatchesNullAndTruncatedStringsAndNestedExtensionsSurvive)
+TEST(PlayerCodec, DirectAndDomPathsAgreeOnDifferentialSweepAndBoundaries)
 {
-    // Direct within_max_depth checks including null at depth 48 vs 49 and unclosed strings.
-    const auto make_nested = [](unsigned containers, std::string_view leaf) {
+    auto dom_render = [](auto record) -> std::string {
+        detail::Value document;
+        EXPECT_TRUE(detail::schema({ document, true }, record));
+        return detail::render(document) + "\n";
+    };
+
+    auto expect_character_parity = [&](const CharacterRecord& candidate) -> void {
+        std::string direct_json;
+        ASSERT_TRUE(detail::direct_encode(candidate, direct_json));
+        EXPECT_EQ(direct_json, dom_render(candidate));
+        CharacterRecord direct_decoded;
+        ASSERT_TRUE(detail::try_direct_decode(direct_json, direct_decoded));
+        detail::Value document;
+        ASSERT_TRUE(detail::parse_document(direct_json, document));
+        CharacterRecord dom_decoded;
+        ASSERT_TRUE(detail::schema({ document, false }, dom_decoded));
+        EXPECT_EQ(dom_render(direct_decoded), dom_render(dom_decoded));
+    };
+
+    CharacterRecord base_character;
+    base_character.name = "Sweep";
+    base_character.persistent_id = domain_ids::PersistentId { 123u };
+    expect_character_parity(base_character);
+
+    // Exercise boundary values on every major field group.
+    CharacterRecord boundary = base_character;
+    boundary.title = std::string(79, 'T');
+    boundary.description = std::string(511, 'D');
+    boundary.race = 255;
+    boundary.sex = 255;
+    boundary.bodytype = 255;
+    boundary.language = 255;
+    boundary.level = 255;
+    boundary.rerolls = 255;
+    boundary.freeze_level = 255;
+    boundary.hometown = -32768;
+    boundary.birth = INT32_MIN;
+    boundary.last_logon = INT32_MAX;
+    boundary.will_teach = INT32_MIN;
+    boundary.color_mask = INT32_MAX;
+    boundary.tactics = 5;
+    boundary.shooting = 3;
+    boundary.casting = 3;
+    boundary.two_handed = true;
+    boundary.specialization = 19;
+    boundary.owner = static_cast<std::int64_t>(-17);
+    boundary.temporary_abilities = { -128, 127, -128, 127, -128, 127, INT32_MIN, -32768, 32767 };
+    boundary.rolled_abilities = { 127, -128, 127, -128, 127, -128, INT32_MAX, 32767, -32768 };
+    boundary.points.bodypart_hit = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 255 };
+    boundary.points.offense = -32768;
+    boundary.points.damage = 32767;
+    boundary.points.energy_regen = -32768;
+    boundary.points.parry = 32767;
+    boundary.points.dodge = -32768;
+    boundary.points.encumbrance = 32767;
+    boundary.points.willpower = -32768;
+    boundary.points.spell_pen = 32767;
+    boundary.points.spell_power = -32768;
+    boundary.professions[0] = { 1, 5, 5, INT32_MIN };
+    boundary.professions[1] = { 2, 0, 7, INT32_MAX };
+    boundary.talks = { 255, 128, 1 };
+    boundary.skills[0] = 255;
+    boundary.skills[125] = 1;
+    boundary.colors["chat"] = { { "truecolor", 14, 255, 128, 0 }, { "ansi16", 14 } };
+    expect_character_parity(boundary);
+
+    // Negative parity: +/-1 beyond schema bounds must fail on both direct and DOM encode.
+    auto expect_character_rejected = [](const CharacterRecord& invalid) -> void {
+        std::string scratch;
+        EXPECT_FALSE(detail::direct_encode(invalid, scratch));
+        EXPECT_FALSE(encode_character(invalid));
+    };
+
+    auto bad_title = base_character;
+    bad_title.title = std::string(80, 'T');
+    expect_character_rejected(bad_title);
+    auto bad_desc = base_character;
+    bad_desc.description = std::string(512, 'D');
+    expect_character_rejected(bad_desc);
+    auto bad_race = base_character;
+    bad_race.race = 256;
+    expect_character_rejected(bad_race);
+    auto bad_hometown = base_character;
+    bad_hometown.hometown = 32768;
+    expect_character_rejected(bad_hometown);
+    auto bad_tactics = base_character;
+    bad_tactics.tactics = 6;
+    expect_character_rejected(bad_tactics);
+    auto bad_spec = base_character;
+    bad_spec.specialization = 20;
+    expect_character_rejected(bad_spec);
+    auto bad_str = base_character;
+    bad_str.temporary_abilities.strength = -129;
+    expect_character_rejected(bad_str);
+    auto bad_mana = base_character;
+    bad_mana.temporary_abilities.mana = 32768;
+    expect_character_rejected(bad_mana);
+    auto bad_flags = base_character;
+    bad_flags.affected_flags = { "shield" };
+    expect_character_rejected(bad_flags);
+
+    // Inventory negative parity: END_RECORD, short overflow, alias length, enchant count.
+    auto expect_inventory_rejected = [](const InventoryBundleRecord& invalid) -> void {
+        std::string scratch;
+        EXPECT_FALSE(detail::direct_encode(invalid, scratch));
+        EXPECT_FALSE(encode_inventory(invalid));
+    };
+
+    InventoryBundleRecord bad_end_item;
+    bad_end_item.objects.emplace_back().prototype = domain_ids::ObjVnum { -17 };
+    expect_inventory_rejected(bad_end_item);
+    InventoryBundleRecord bad_value;
+    bad_value.objects.emplace_back().values[0] = 32768;
+    expect_inventory_rejected(bad_value);
+    InventoryBundleRecord bad_alias;
+    bad_alias.aliases.push_back({ std::string(20, 'a'), "look" });
+    expect_inventory_rejected(bad_alias);
+    InventoryBundleRecord bad_enchants;
+    auto& over_enchanted = bad_enchants.objects.emplace_back();
+    for (int count = 0; count < 5; ++count) {
+        over_enchanted.enchants.push_back({ 1, 0, 1 });
+    }
+
+    expect_inventory_rejected(bad_enchants);
+}
+
+TEST(PlayerCodec, CanonicalIntEditKeysAcceptFullInt32RangeInDomDecode)
+{
+    CharacterRecord character;
+    character.name = "Soundness";
+    character.persistent_id = domain_ids::PersistentId { 90u };
+    character.affects.emplace_back().type = 1;
+    const auto base_character_json = encode_character(character);
+    ASSERT_TRUE(base_character_json);
+
+    InventoryBundleRecord inventory;
+    inventory.objects.emplace_back().prototype = domain_ids::ObjVnum { 100 };
+    const auto base_inventory_json = encode_inventory(inventory);
+    ASSERT_TRUE(base_inventory_json);
+
+    const auto replace_all_int_values
+        = [](std::string_view json, std::string_view key, std::string_view replacement)
+        -> std::pair<std::string, std::size_t> {
+        std::string result(json);
+        const std::string needle = "\"" + std::string(key) + "\":";
+        std::size_t matches = 0;
+        std::size_t search_from = 0;
+        while (true) {
+            const auto pos = result.find(needle, search_from);
+            if (pos == std::string::npos) {
+                break;
+            }
+
+            const std::size_t value_start = pos + needle.size();
+            std::size_t value_end = value_start;
+            while (value_end < result.size()
+                && (result[value_end] == '-'
+                    || (result[value_end] >= '0' && result[value_end] <= '9'))) {
+                ++value_end;
+            }
+
+            result.replace(value_start, value_end - value_start, replacement);
+            search_from = value_start + replacement.size();
+            ++matches;
+        }
+
+        return { std::move(result), matches };
+    };
+
+    const std::string min_text = std::to_string(std::numeric_limits<std::int32_t>::min());
+    const std::string max_text = std::to_string(std::numeric_limits<std::int32_t>::max());
+    const std::string* const fixtures[2]
+        = { base_character_json.value(), base_inventory_json.value() };
+    for (const std::string_view key : detail::CANONICAL_INT_EDIT_KEYS) {
+        std::size_t total_occurrences = 0;
+        for (std::size_t fixture_index = 0; fixture_index < 2; ++fixture_index) {
+            const std::string& base_json = *fixtures[fixture_index];
+            const auto [min_json, min_hits] = replace_all_int_values(base_json, key, min_text);
+            const auto [max_json, max_hits] = replace_all_int_values(base_json, key, max_text);
+            total_occurrences += min_hits;
+            if (min_hits == 0) {
+                continue;
+            }
+
+            ASSERT_EQ(min_hits, max_hits);
+            detail::Value min_doc;
+            detail::Value max_doc;
+            ASSERT_TRUE(detail::parse_document(min_json, min_doc)) << key;
+            ASSERT_TRUE(detail::parse_document(max_json, max_doc)) << key;
+            if (fixture_index == 0) {
+                CharacterRecord min_record;
+                CharacterRecord max_record;
+                EXPECT_TRUE(detail::schema({ min_doc, false }, min_record))
+                    << "Character INT32_MIN failed for key " << key;
+                EXPECT_TRUE(detail::schema({ max_doc, false }, max_record))
+                    << "Character INT32_MAX failed for key " << key;
+            } else {
+                InventoryBundleRecord min_record;
+                InventoryBundleRecord max_record;
+                EXPECT_TRUE(detail::schema({ min_doc, false }, min_record))
+                    << "Inventory INT32_MIN failed for key " << key;
+                EXPECT_TRUE(detail::schema({ max_doc, false }, max_record))
+                    << "Inventory INT32_MAX failed for key " << key;
+            }
+        }
+
+        EXPECT_GT(total_occurrences, 0u) << "Unused CANONICAL_INT_EDIT_KEYS entry: " << key;
+    }
+}
+
+TEST(PlayerCodec, DepthLimitAndNestedExtensionsSurviveAndEscapesMatchBase)
+{
+    // Depth 48 accepted and depth 49 rejected via parse_document / decode_character.
+    const auto make_nested = [](unsigned containers, std::string_view leaf) -> std::string {
         return std::string(containers, '[') + std::string(leaf) + std::string(containers, ']');
     };
-    EXPECT_TRUE(detail::within_max_depth(make_nested(48, "null")));
-    EXPECT_FALSE(detail::within_max_depth(make_nested(49, "null")));
-    EXPECT_FALSE(detail::within_max_depth(make_nested(49, "1")));
-    EXPECT_FALSE(detail::within_max_depth(make_nested(49, "true")));
-    EXPECT_FALSE(detail::within_max_depth(R"({"a":"unclosed)"));
-    EXPECT_FALSE(detail::within_max_depth(R"({"a":"escaped\")"));
+    const std::string depth_48 = R"({"unknown":)" + make_nested(47, "1") + "}";
+    const std::string depth_49 = R"({"unknown":)" + make_nested(48, "1") + "}";
+    detail::Value parsed_depth;
+    EXPECT_TRUE(detail::parse_document(depth_48, parsed_depth));
+    parsed_depth = detail::Value { };
+    EXPECT_FALSE(detail::parse_document(depth_49, parsed_depth));
+    EXPECT_FALSE(decode_character(R"({"a":"unclosed)"));
+    EXPECT_FALSE(decode_character(R"({"a":"escaped\")"));
 
-    // Embedded \u0000 and \u0080 rejected in FastParser even inside unknown fields.
-    EXPECT_FALSE(decode_character(R"({"schema_version":1,"unknown":"a\u0000b"})"));
-    EXPECT_FALSE(decode_character(R"({"schema_version":1,"unknown":"a\u0080b"})"));
+    // Embedded \u0000 is accepted by the parser (matching JsonReader) so missing fields yield
+    // INVALID_RECORD, while \u0080 is still rejected as MALFORMED.
+    const auto null_char = decode_character(R"({"schema_version":1,"unknown":"a\u0000b"})");
+    ASSERT_FALSE(null_char);
+    EXPECT_EQ(*null_char.error(), CodecError::INVALID_RECORD);
+    const auto high_escape = decode_character(R"({"schema_version":1,"unknown":"a\u0080b"})");
+    ASSERT_FALSE(high_escape);
+    EXPECT_EQ(*high_escape.error(), CodecError::MALFORMED);
 
     // Duplicate keys in root and nested objects rejected.
     EXPECT_FALSE(decode_character(R"({"schema_version":1,"schema_version":1})"));
-    EXPECT_FALSE(decode_inventory(
-        R"({"version":2,"rent":{"gold":1,"gold":2},"objects":[],"board_points":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"aliases":[],"followers":[]})"));
+    constexpr std::string_view DUP_INVENTORY_JSON
+        = R"({"version":2,"rent":{"gold":1,"gold":2},"objects":[],"board_points":)"
+          R"([0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"aliases":[],"followers":[]})";
+    EXPECT_FALSE(decode_inventory(DUP_INVENTORY_JSON));
 
     // Leading zeros rejected and custom whitespace/unsorted keys fall back cleanly to edit().
     CharacterRecord ch;
@@ -1272,12 +1463,122 @@ TEST(PlayerCodec, DepthLimitCatchesNullAndTruncatedStringsAndNestedExtensionsSur
     EXPECT_NE(enc_ext.value()->find(R"("gold":88)"), std::string::npos);
     EXPECT_NE(enc_ext.value()->find(R"("timer":12)"), std::string::npos);
 
-    // Depth-49 extension with leading-zero rejection and "-0" canonical check.
+    // Leading-zero and "-0" rejection in canonical integer diffing, plus exact-bytes preservation
+    // when an unchanged record decoded from "-0" is re-encoded.
     const std::string leading_zero = std::string(ext_inv).replace(
         ext_inv.find(R"("gold":0)"), 8, R"("gold":01)");
     EXPECT_FALSE(decode_inventory(leading_zero));
     std::string neg_zero = *base_inv.value();
     neg_zero.replace(neg_zero.find(R"("gold":0)"), 8, R"("gold":-0)");
-    EXPECT_TRUE(detail::same_canonical_with_int_edits(neg_zero, *base_inv.value()));
+    EXPECT_FALSE(detail::same_canonical_with_int_edits(neg_zero, *base_inv.value()));
+    const auto decoded_neg_zero = decode_inventory(neg_zero);
+    ASSERT_TRUE(decoded_neg_zero);
+    const auto reencoded_neg_zero = encode_inventory(*decoded_neg_zero.value());
+    ASSERT_TRUE(reencoded_neg_zero);
+    EXPECT_EQ(*reencoded_neg_zero.value(), neg_zero);
+}
+
+TEST(PlayerCodec, PreservesBaseParityForEmptyColorsAppendOrderRefsSkillsAndEscapes)
+{
+    // Empty colors object is always emitted so base-written files hit the fast path.
+    CharacterRecord empty_colors_ch;
+    empty_colors_ch.name = "Hero";
+    std::string direct_out;
+    ASSERT_TRUE(detail::direct_encode(empty_colors_ch, direct_out));
+    EXPECT_NE(direct_out.find(R"("colors":{})"), std::string::npos);
+    const auto encoded_empty = encode_character(empty_colors_ch);
+    ASSERT_TRUE(encoded_empty);
+    EXPECT_EQ(*encoded_empty.value(), direct_out);
+
+    // Newly appended members on DOM edit() are emitted alphabetically.
+    std::string ext_src = *encoded_empty.value();
+    const auto title_pos = ext_src.find(R"("title":)");
+    ASSERT_NE(title_pos, ext_src.npos);
+    ext_src.insert(title_pos, R"("ext":1,)");
+    const auto decoded_ext = decode_character(ext_src);
+    ASSERT_TRUE(decoded_ext);
+    auto learned = *decoded_ext.value();
+    std::size_t kick_slot = 0;
+    std::size_t bash_slot = 0;
+    ASSERT_TRUE(detail::lookup_skill_slot("kick", kick_slot));
+    ASSERT_TRUE(detail::lookup_skill_slot("bash", bash_slot));
+    learned.skills[kick_slot] = 10;
+    learned.skills[bash_slot] = 20;
+    const auto encoded_learned = encode_character(learned);
+    ASSERT_TRUE(encoded_learned);
+    const std::string expected_skills = R"("skills":{"bash":20,"kick":10})";
+    EXPECT_NE(encoded_learned.value()->find(expected_skills), std::string::npos);
+
+    // "-0" player refs decode to PersistentId{0u} on both direct and DOM paths.
+    std::string owner_neg_zero = *encoded_empty.value();
+    const auto owner_pos = owner_neg_zero.find(R"("owner":0)");
+    ASSERT_NE(owner_pos, owner_neg_zero.npos);
+    owner_neg_zero.replace(owner_pos, 9, R"("owner":-0)");
+    const auto decoded_owner_direct = decode_character(owner_neg_zero);
+    ASSERT_TRUE(decoded_owner_direct);
+    const auto& direct_owner = decoded_owner_direct.value()->owner;
+    ASSERT_TRUE(std::holds_alternative<domain_ids::PersistentId>(direct_owner));
+    EXPECT_EQ(std::get<domain_ids::PersistentId>(direct_owner).value(), 0u);
+    EXPECT_TRUE(encode_character(*decoded_owner_direct.value()));
+
+    std::string owner_neg_zero_dom = owner_neg_zero;
+    owner_neg_zero_dom.insert(owner_neg_zero_dom.find(R"("title":)"), R"("ext":1,)");
+    const auto decoded_owner_dom = decode_character(owner_neg_zero_dom);
+    ASSERT_TRUE(decoded_owner_dom);
+    ASSERT_TRUE(std::holds_alternative<domain_ids::PersistentId>(decoded_owner_dom.value()->owner));
+    EXPECT_EQ(std::get<domain_ids::PersistentId>(decoded_owner_dom.value()->owner).value(), 0u);
+    EXPECT_TRUE(encode_character(*decoded_owner_dom.value()));
+
+    InventoryBundleRecord inv;
+    ObjectRecord item;
+    item.prototype = domain_ids::ObjVnum { 100 };
+    inv.objects.push_back(item);
+    const auto base_inv = encode_inventory(inv);
+    ASSERT_TRUE(base_inv);
+    std::string loaded_neg_zero = *base_inv.value();
+    const auto loaded_pos = loaded_neg_zero.find(R"("loaded_by":0)");
+    ASSERT_NE(loaded_pos, loaded_neg_zero.npos);
+    loaded_neg_zero.replace(loaded_pos, 13, R"("loaded_by":-0)");
+    const auto decoded_inv_ref = decode_inventory(loaded_neg_zero);
+    ASSERT_TRUE(decoded_inv_ref);
+    ASSERT_TRUE(std::holds_alternative<domain_ids::PersistentId>(
+        decoded_inv_ref.value()->objects[0].loaded_by));
+    EXPECT_EQ(
+        std::get<domain_ids::PersistentId>(decoded_inv_ref.value()->objects[0].loaded_by).value(),
+        0u);
+    EXPECT_TRUE(encode_inventory(*decoded_inv_ref.value()));
+
+    // Zero-padded "skill_0200" rejected; valid high slot "skill_200" accepted.
+    std::string bad_skill = *encoded_empty.value();
+    bad_skill.replace(bad_skill.find(R"("skills":{})"), 11, R"("skills":{"skill_0200":5})");
+    EXPECT_FALSE(decode_character(bad_skill));
+    std::string good_skill = *encoded_empty.value();
+    good_skill.replace(good_skill.find(R"("skills":{})"), 11, R"("skills":{"skill_200":5})");
+    const auto decoded_high = decode_character(good_skill);
+    ASSERT_TRUE(decoded_high);
+    EXPECT_EQ(decoded_high.value()->skills[200], 5);
+
+    // Form feed / vertical tab whitespace and unknown-field \u0000 match JsonReader.
+    std::string ws_json = "\f\v" + *encoded_empty.value();
+    const auto title_ws = ws_json.find(R"("title":)");
+    ASSERT_NE(title_ws, ws_json.npos);
+    ws_json.replace(title_ws, 8, "\"title\":\f\v");
+    EXPECT_TRUE(decode_character(ws_json));
+
+    std::string null_ext = *encoded_empty.value();
+    null_ext.insert(null_ext.find(R"("title":)"), R"("ext":"a\u0000b",)");
+    const auto decoded_null_ext = decode_character(null_ext);
+    ASSERT_TRUE(decoded_null_ext);
+    auto edited_null_ext = *decoded_null_ext.value();
+    edited_null_ext.points.gold = 7;
+    const auto encoded_null_ext = encode_character(edited_null_ext);
+    ASSERT_TRUE(encoded_null_ext);
+    EXPECT_NE(encoded_null_ext.value()->find(R"("ext":"a\u0000b",)"), std::string::npos);
+
+    std::string null_name = *encoded_empty.value();
+    null_name.replace(null_name.find(R"("Hero")"), 6, R"("He\u0000ro")");
+    const auto decoded_null_name = decode_character(null_name);
+    ASSERT_FALSE(decoded_null_name);
+    EXPECT_EQ(*decoded_null_name.error(), CodecError::INVALID_RECORD);
 }
 } // namespace rots::persistence_codec

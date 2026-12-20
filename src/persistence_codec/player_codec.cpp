@@ -16,15 +16,50 @@ namespace {
             && !has_unclaimed_unsigned(in_out_document);
     }
 
+    // Attempts direct canonical encoding when the result is guaranteed byte-identical to the DOM
+    // editor path:
+    //   1. Empty source_json: direct_encode matches render(schema(record)) + "\n".
+    //   2. Byte-equal source_json: unchanged canonical document.
+    //   3. Lockstep int diff: source_json differs only in CANONICAL_INT_EDIT_KEYS int32 values.
+    //   4. Canonical previous source: source_json round-trips identically through the direct
+    //      decoder and encoder, proving it had no unknown fields or custom formatting to keep.
     template <class Record>
-    [[nodiscard]] Result<Record> decode(std::string_view input)
+    [[nodiscard]] bool try_fast_encode(const Record& record, std::string& out_json)
     {
         if constexpr (std::is_same_v<Record, persistence_dto::CharacterRecord>
             || std::is_same_v<Record, persistence_dto::InventoryBundleRecord>) {
-            Record fast;
-            if (try_direct_decode(input, fast)) {
-                fast.source_json.assign(input);
-                return Result<Record>::success(std::move(fast));
+            if (!direct_encode(record, out_json)) {
+                return false;
+            }
+
+            if (record.source_json.empty() || record.source_json == out_json
+                || same_canonical_with_int_edits(record.source_json, out_json)) {
+                return true;
+            }
+
+            Record previous;
+            std::string previous_canonical;
+            if (try_direct_decode(record.source_json, previous)
+                && direct_encode(previous, previous_canonical)
+                && previous_canonical == record.source_json) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    template <class Record>
+    [[nodiscard]] Result<Record> decode(std::string_view input)
+    {
+        // On true, try_direct_decode produces the exact same fields as parse_document() plus
+        // read_schema(); only source_json is assigned here.
+        if constexpr (std::is_same_v<Record, persistence_dto::CharacterRecord>
+            || std::is_same_v<Record, persistence_dto::InventoryBundleRecord>) {
+            Record direct_record;
+            if (try_direct_decode(input, direct_record)) {
+                direct_record.source_json.assign(input);
+                return Result<Record>::success(std::move(direct_record));
             }
         }
 
@@ -45,25 +80,9 @@ namespace {
     template <class Record>
     [[nodiscard]] Result<std::string> encode(const Record& input_record)
     {
-        if constexpr (!std::is_same_v<Record, persistence_dto::AccountRecord>) {
-            std::string fast_out;
-            if (direct_encode(input_record, fast_out)) {
-                if (input_record.source_json.empty() || input_record.source_json == fast_out
-                    || same_canonical_with_int_edits(input_record.source_json, fast_out)) {
-                    return Result<std::string>::success(std::move(fast_out));
-                }
-
-                if constexpr (std::is_same_v<Record, persistence_dto::CharacterRecord>
-                    || std::is_same_v<Record, persistence_dto::InventoryBundleRecord>) {
-                    Record previous;
-                    std::string prev_canonical;
-                    if (try_direct_decode(input_record.source_json, previous)
-                        && direct_encode(previous, prev_canonical)
-                        && prev_canonical == input_record.source_json) {
-                        return Result<std::string>::success(std::move(fast_out));
-                    }
-                }
-            }
+        std::string canonical_json;
+        if (try_fast_encode(input_record, canonical_json)) {
+            return Result<std::string>::success(std::move(canonical_json));
         }
 
         // Takes a copy because writing a schema normalizes the record.
@@ -89,9 +108,13 @@ namespace {
 
         auto output = edit(record.source_json, original, before, after);
         // A moved extension may exceed the depth limit at its new location.
-        if (output && *output.value() != record.source_json
-            && !within_max_depth(*output.value())) {
-            return Result<std::string>::failure(CodecError::INVALID_RECORD);
+        // Revalidate the complete edited record before a store can publish it.
+        if (output && *output.value() != record.source_json) {
+            Value checked;
+            Record reloaded;
+            if (!parse_document(*output.value(), checked) || !read_schema(checked, reloaded)) {
+                return Result<std::string>::failure(CodecError::INVALID_RECORD);
+            }
         }
 
         return output;
@@ -147,4 +170,5 @@ Result<std::string> encode_exploits(const persistence_dto::ExploitHistory& recor
 {
     return encode(record);
 }
+
 } // namespace rots::persistence_codec

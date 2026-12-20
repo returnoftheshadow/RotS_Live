@@ -1,7 +1,12 @@
 #ifndef ROTS_PERSISTENCE_CODEC_CHARACTER_NAMES_H
 #define ROTS_PERSISTENCE_CODEC_CHARACTER_NAMES_H
+#include "rots/persistence_codec/identity.h"
+#include "rots/persistence_dto/character_record.h"
+#include <algorithm>
+#include <charconv>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -338,6 +343,39 @@ inline constexpr std::size_t UNNAMED_SKILL_SLOT = 126;
 // Skill number of the first entry in CharacterRecord::talks.
 inline constexpr std::size_t FIRST_LANGUAGE_SLOT = 121;
 
+// Exact number of skill entries stored in CharacterRecord::skills.
+inline constexpr std::size_t SKILL_SLOT_COUNT = 256;
+
+// Exact number of language entries stored in CharacterRecord::talks.
+inline constexpr std::size_t LANGUAGE_SLOT_COUNT = 3;
+
+// Maximum character affect entries allowed on one character record.
+inline constexpr std::size_t MAX_CHARACTER_AFFECTS = 32;
+
+// Exact number of bodypart hit entries stored in CharacterRecord::Points::bodypart_hit.
+inline constexpr std::size_t BODYPART_HIT_COUNT = 11;
+
+// Exact number of profession entries stored in CharacterRecord::professions.
+inline constexpr std::size_t PROFESSION_COUNT = 4;
+
+// True when number fits an unsigned 8-bit integer.
+[[nodiscard]] inline bool byte_range(std::int32_t number) noexcept
+{
+    return number >= 0 && number <= 255;
+}
+
+// True when number fits a signed 8-bit integer.
+[[nodiscard]] inline bool signed_byte(std::int32_t number) noexcept
+{
+    return number >= -128 && number <= 127;
+}
+
+// True when number fits a signed 16-bit integer.
+[[nodiscard]] inline bool short_range(std::int32_t number) noexcept
+{
+    return number >= -32768 && number <= 32767;
+}
+
 // Returns the names of the bits set in bits, in table order. Bits missing from table are dropped.
 template <std::size_t Count>
 [[nodiscard]] std::vector<std::string> names(std::uint32_t bits, const Flag (&table)[Count])
@@ -348,7 +386,168 @@ template <std::size_t Count>
             result.emplace_back(entry.name);
         }
     }
+
     return result;
+}
+
+// Looks up name in table and writes its bitmask to out_mask. Returns false if unknown.
+template <std::size_t Count>
+[[nodiscard]] inline bool find_flag_mask(
+    std::string_view name, const Flag (&table)[Count], std::uint32_t& out_mask) noexcept
+{
+    for (const auto& entry : table) {
+        if (entry.name == name) {
+            out_mask = entry.mask;
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// Validates that every name exists in table and stores the bitwise OR in out_mask.
+template <std::size_t Count>
+[[nodiscard]] inline bool valid_flags(
+    const std::vector<std::string>& flag_names, const Flag (&table)[Count], std::uint32_t& out_mask)
+{
+    std::uint32_t combined = 0;
+    for (const auto& name : flag_names) {
+        std::uint32_t bit = 0;
+        if (!find_flag_mask(name, table, bit)) {
+            return false;
+        }
+
+        combined |= bit;
+    }
+
+    out_mask = combined;
+    return true;
+}
+
+// Returns the bitwise OR of recognized affect flag names. Unknown names are skipped because
+// callers validate names against AFFECTED_FLAGS via flags() before calling this helper.
+[[nodiscard]] inline std::uint32_t affect_flag_mask(const std::vector<std::string>& flag_names)
+{
+    static_assert(std::size(AFFECTED_FLAGS) <= 32,
+        "affect_flag_mask packs distinct AFFECTED_FLAGS entries into a uint32_t bitmask");
+    std::uint32_t combined = 0;
+    for (const auto& name : flag_names) {
+        std::uint32_t bit = 0;
+        if (find_flag_mask(name, AFFECTED_FLAGS, bit)) {
+            combined |= bit;
+        }
+    }
+
+    return combined;
+}
+
+// True when key matches one of the character color slot names in COLOR_KEYS.
+[[nodiscard]] inline bool known_color_key(std::string_view key) noexcept
+{
+    for (const std::string_view entry : COLOR_KEYS) {
+        if (entry == key) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// True when record satisfies the shared scalar and string-length limits for CharacterRecord.
+[[nodiscard]] inline bool validate_character_scalars(
+    const persistence_dto::CharacterRecord& record) noexcept
+{
+    return valid_character_name(record.name) && record.name.size() <= 12
+        && record.title.size() < 80 && record.description.size() < 512
+        && byte_range(record.race) && byte_range(record.sex) && byte_range(record.bodytype)
+        && byte_range(record.language) && byte_range(record.level) && byte_range(record.rerolls)
+        && byte_range(record.freeze_level) && short_range(record.hometown)
+        && record.affects.size() <= MAX_CHARACTER_AFFECTS && record.tactics >= 1
+        && record.tactics <= 5 && record.shooting >= 1 && record.shooting <= 3
+        && record.casting >= 1 && record.casting <= 3 && record.specialization >= 0
+        && record.specialization < 20;
+}
+
+// True when record satisfies scalar limits and affected_flags equals the union of affects' flags.
+[[nodiscard]] inline bool validate_character_ranges(const persistence_dto::CharacterRecord& record)
+{
+    std::uint32_t combined = 0;
+    for (const auto& effect : record.affects) {
+        combined |= affect_flag_mask(effect.flags);
+    }
+
+    const std::uint32_t saved = affect_flag_mask(record.affected_flags);
+    return combined == saved && validate_character_scalars(record);
+}
+
+// Returns the serialized name for skill slot in [0, SKILL_SLOT_COUNT), using buffer when
+// formatting unnamed high slots ("skill_N").
+template <std::size_t BufferSize>
+[[nodiscard]] inline std::string_view format_skill_name(
+    std::size_t slot, char (&buffer)[BufferSize]) noexcept
+{
+    static_assert(BufferSize >= 10 && SKILL_SLOT_COUNT <= 999,
+        "format_skill_name buffer must hold \"skill_\" plus up to 3 digits");
+    if (slot < std::size(SKILLS)) {
+        return SKILLS[slot];
+    }
+
+    constexpr std::string_view PREFIX = "skill_";
+    std::copy(PREFIX.begin(), PREFIX.end(), buffer);
+    const auto converted = std::to_chars(buffer + PREFIX.size(), buffer + BufferSize, slot);
+    return std::string_view(buffer, static_cast<std::size_t>(converted.ptr - buffer));
+}
+
+// Skill slot indices sorted lexicographically by SKILLS[slot], excluding UNNAMED_SKILL_SLOT.
+[[nodiscard]] inline const std::vector<std::size_t>& sorted_skill_slots()
+{
+    static const std::vector<std::size_t> slots = []() -> std::vector<std::size_t> {
+        std::vector<std::size_t> list;
+        list.reserve(std::size(SKILLS));
+        for (std::size_t slot = 0; slot < std::size(SKILLS); ++slot) {
+            if (slot != UNNAMED_SKILL_SLOT) {
+                list.push_back(slot);
+            }
+        }
+
+        std::sort(list.begin(), list.end(),
+            [](std::size_t left, std::size_t right) -> bool {
+                return SKILLS[left] < SKILLS[right];
+            });
+        return list;
+    }();
+    return slots;
+}
+
+// Maps a canonical skill name (or exact "skill_N" with no leading zero for slots in
+// [std::size(SKILLS), SKILL_SLOT_COUNT)) to its slot index.
+[[nodiscard]] inline bool lookup_skill_slot(std::string_view name, std::size_t& out_slot) noexcept
+{
+    const auto& slots = sorted_skill_slots();
+    const auto pos = std::lower_bound(slots.begin(), slots.end(), name,
+        [](std::size_t slot, std::string_view target) -> bool { return SKILLS[slot] < target; });
+    if (pos != slots.end() && SKILLS[*pos] == name) {
+        out_slot = *pos;
+        return true;
+    }
+
+    constexpr std::string_view PREFIX = "skill_";
+    if (name.size() > PREFIX.size() && name.substr(0, PREFIX.size()) == PREFIX) {
+        const auto tail = name.substr(PREFIX.size());
+        if (tail.empty() || tail[0] == '0') {
+            return false;
+        }
+
+        std::size_t parsed = 0;
+        const auto converted = std::from_chars(tail.data(), tail.data() + tail.size(), parsed);
+        if (converted.ec == std::errc() && converted.ptr == tail.data() + tail.size()
+            && parsed >= std::size(SKILLS) && parsed < SKILL_SLOT_COUNT) {
+            out_slot = parsed;
+            return true;
+        }
+    }
+
+    return false;
 }
 } // namespace rots::persistence_codec::detail
 

@@ -1,3 +1,4 @@
+#include "object_schema_rules.h"
 #include "schema.h"
 #include <algorithm>
 #include <cstddef>
@@ -9,18 +10,9 @@
 namespace rots::persistence_codec::detail {
 using namespace persistence_dto;
 namespace {
-    // The current binary loader treats this ID as the end of a section.
-    constexpr std::int32_t END_RECORD = -17;
-
-    [[nodiscard]] bool fits_short(std::int32_t number)
-    {
-        return number >= INT16_MIN && number <= INT16_MAX;
-    }
-
     // Maps one enchantment. "ob" is the only supported type.
     [[nodiscard]] bool enchant(Fields fields, ObjectRecord::Enchantment& in_out_item)
     {
-        constexpr std::string_view alignments[] = { "neutral", "good", "evil" };
         if (fields.writing
             && (!fits_short(in_out_item.amount) || in_out_item.type != 1
                 || in_out_item.alignment < 0 || in_out_item.alignment > 2)) {
@@ -28,14 +20,14 @@ namespace {
         }
 
         std::string type = "ob";
-        std::string alignment(alignments[in_out_item.alignment]);
+        std::string alignment(ENCHANT_ALIGNMENTS[in_out_item.alignment]);
         if (!fields.field("type", type) || type != "ob" || !fields.field("align", alignment)
             || !fields.field("amount", in_out_item.amount)) {
             return false;
         }
 
         for (int index = 0; index < 3; ++index) {
-            if (alignment == alignments[index] && fits_short(in_out_item.amount)) {
+            if (alignment == ENCHANT_ALIGNMENTS[index] && fits_short(in_out_item.amount)) {
                 in_out_item.alignment = index;
                 in_out_item.type = 1;
                 return true;
@@ -49,11 +41,7 @@ namespace {
     [[nodiscard]] bool mask(
         Fields fields, std::string_view key, bit_flags::BitFlags& in_out_bits)
     {
-        std::int64_t value = in_out_bits;
-        if (value > INT32_MAX) {
-            value -= 4294967296LL;
-        }
-
+        std::int64_t value = to_signed_mask(in_out_bits);
         if (!fields.field(key, value)) {
             return false;
         }
@@ -83,18 +71,17 @@ namespace {
             && mask(fields, "extra_flags", in_out_item.extra_flags)
             && mask(fields, "bitvector", in_out_item.bitvector)
             && fields.array("enchants", in_out_item.enchants, enchant, Presence::OPTIONAL)
-            && in_out_item.enchants.size() <= 4
+            && in_out_item.enchants.size() <= MAX_ENCHANTMENTS
             && fields.array("affects", in_out_item.affects, object_affect)
-            && in_out_item.affects.size() == 2;
+            && in_out_item.affects.size() == OBJECT_AFFECT_COUNT;
     }
 
     // Only carried equipment and follower gear pass through the old binary
     // layout. Vaults persist the original signed 32-bit object values in JSON.
     [[nodiscard]] bool inventory_object(Fields fields, ObjectRecord& in_out_item)
     {
-        return object(fields, in_out_item) && in_out_item.prototype.value() != END_RECORD
-            && fits_short(in_out_item.wear_position)
-            && std::all_of(in_out_item.values.begin(), in_out_item.values.end(), fits_short);
+        return object(fields, in_out_item)
+            && satisfies_object_limits(in_out_item, ObjectLimits::INVENTORY);
     }
 
     [[nodiscard]] bool follower(Fields fields, InventoryBundleRecord::Follower& in_out_companion)
@@ -118,11 +105,12 @@ namespace {
             return false;
         }
 
-        if (!fields.writing && in_out_entry.keyword.size() > 19) {
-            in_out_entry.keyword.resize(19);
+        if (!fields.writing && in_out_entry.keyword.size() > MAX_ALIAS_KEYWORD_LENGTH) {
+            in_out_entry.keyword.resize(MAX_ALIAS_KEYWORD_LENGTH);
         }
 
-        return !in_out_entry.keyword.empty() && in_out_entry.keyword.size() <= 19
+        return !in_out_entry.keyword.empty()
+            && in_out_entry.keyword.size() <= MAX_ALIAS_KEYWORD_LENGTH
             && !in_out_entry.command.empty() && in_out_entry.command.size() < INT32_MAX;
     }
 
@@ -190,11 +178,11 @@ bool schema(Fields fields, InventoryBundleRecord& in_out_record)
         && fields.member("rent", rent_fields)
         && fields.array("objects", in_out_record.objects, inventory_object)
         && fields.sequence("board_points", in_out_record.board_points)
-        && in_out_record.board_points.size() == 22
+        && in_out_record.board_points.size() == BOARD_POINT_COUNT
         && std::all_of(
             in_out_record.board_points.begin(), in_out_record.board_points.end(), fits_short)
-        && std::all_of(
-            in_out_record.spare.begin(), in_out_record.spare.begin() + 3, fits_short)
+        && std::all_of(in_out_record.spare.begin(),
+            in_out_record.spare.begin() + SPARE_SHORT_COUNT, fits_short)
         && fields.array("aliases", in_out_record.aliases, alias)
         && fields.array("followers", in_out_record.followers, follower);
 }

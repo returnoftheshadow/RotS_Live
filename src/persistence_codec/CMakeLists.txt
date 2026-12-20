@@ -17,10 +17,12 @@ rots_leaf(persistence_codec
         mail_codec.cpp
         kill_codec.cpp
         operational_json.cpp
+        canonical_int_diff.cpp
         character.cpp
-        direct_json.cpp
+        character_direct.cpp
         document.cpp
         identity.cpp
+        inventory_direct.cpp
         legacy_binary.cpp
         legacy_player.cpp
         objects.cpp

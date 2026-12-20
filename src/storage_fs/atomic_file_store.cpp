@@ -1,7 +1,6 @@
 #include "rots/storage_fs/atomic_file_store.h"
 #include "publication.h"
 #include "storage_paths.h"
-#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <fstream>
@@ -255,13 +254,13 @@ namespace {
             }
 
             if (&owner != &store || !valid_key(key)) {
-                abort();
+                aborted = true;
                 return report_failure<StoreStatus>(
                     operation, "stage", StoreError::INVALID_ARGUMENT);
             }
 
             if (!claim_target(key)) {
-                abort();
+                aborted = true;
                 return report_failure<StoreStatus>(operation, "stage", StoreError::CONFLICT);
             }
             return StoreStatus::success({ });
@@ -279,32 +278,7 @@ namespace {
             return StoreStatus::success({ });
         }
 
-        void abort() noexcept override
-        {
-            aborted = true;
-            validated_characters.clear();
-        }
-
-        void mark_validated_character(const AtomicFileStore& store, const disk::path& key)
-        {
-            if (&owner != &store || closed || aborted) {
-                return;
-            }
-            if (std::find(validated_characters.begin(), validated_characters.end(), key)
-                == validated_characters.end()) {
-                validated_characters.push_back(key);
-            }
-        }
-
-        [[nodiscard]] bool has_validated_character(
-            const AtomicFileStore& store, const disk::path& key) const
-        {
-            if (&owner != &store || closed || aborted) {
-                return false;
-            }
-            return std::find(validated_characters.begin(), validated_characters.end(), key)
-                != validated_characters.end();
-        }
+        void abort() noexcept override { aborted = true; }
 
         StoreStatus commit() override
         {
@@ -314,7 +288,6 @@ namespace {
                     operation, "commit", StoreError::TRANSACTION_CLOSED);
             }
             closed = true;
-            validated_characters.clear();
             if (aborted) {
                 return report_failure<StoreStatus>(operation, "commit", StoreError::ABORTED);
             }
@@ -377,8 +350,6 @@ namespace {
         FileIssueSink* issues; // Same optional observer as the owning coordinator.
         std::set<std::string> targets; // Folded keys, each component ending in '/'.
         std::vector<detail::Replacement> changes; // Ordered payloads owned by this guard.
-        // Normalized asset() character paths validated and staged in this batch (typically 1-2).
-        std::vector<disk::path> validated_characters;
         bool aborted = false; // A staging error forbids partial commit.
         bool closed = false; // A commit attempt consumes the batch.
     };
@@ -479,22 +450,6 @@ StoreStatus detail::commit_files(const disk::path& root, const std::vector<Repla
         return StoreStatus::failure(StoreError::COMMITTED_CLEANUP_FAILED);
     }
     return StoreStatus::success({ });
-}
-
-void detail::mark_validated_character(
-    const AtomicFileStore& store, TransactionGuard& batch, const disk::path& character_key)
-{
-    auto* transaction = dynamic_cast<FileTransaction*>(&batch);
-    if (transaction != nullptr) {
-        transaction->mark_validated_character(store, character_key);
-    }
-}
-
-bool detail::has_validated_character(
-    const AtomicFileStore& store, const TransactionGuard& batch, const disk::path& character_key)
-{
-    const auto* transaction = dynamic_cast<const FileTransaction*>(&batch);
-    return transaction != nullptr && transaction->has_validated_character(store, character_key);
 }
 
 AtomicFileStore::AtomicFileStore(

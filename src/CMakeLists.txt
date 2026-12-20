@@ -333,7 +333,6 @@ target_link_libraries(persistence_perf_benchmark PRIVATE
     RotS::storage_fs
     RotS::persistence_codec
 )
-target_compile_options(persistence_perf_benchmark PRIVATE -g)
 rots_strict(persistence_perf_benchmark)
 
 set(ROTS_RUNTIME_DIRS

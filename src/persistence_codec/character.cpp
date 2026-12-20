@@ -2,7 +2,6 @@
 #include "rots/persistence_codec/identity.h"
 #include "schema.h"
 #include <algorithm>
-#include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
@@ -13,21 +12,6 @@
 namespace rots::persistence_codec::detail {
 using namespace persistence_dto;
 namespace {
-    [[nodiscard]] bool byte_range(std::int32_t number)
-    {
-        return number >= 0 && number <= 255;
-    }
-
-    [[nodiscard]] bool short_range(std::int32_t number)
-    {
-        return number >= -32768 && number <= 32767;
-    }
-
-    [[nodiscard]] bool signed_byte(std::int32_t number)
-    {
-        return number >= -128 && number <= 127;
-    }
-
     [[nodiscard]] bool abilities(Fields fields, CharacterRecord::Abilities& in_out_ability)
     {
         return fields.field("str", in_out_ability.strength)
@@ -167,7 +151,40 @@ namespace {
             return false;
         }
 
-        std::size_t recognized = 0;
+        if (!fields.writing) {
+            if (table == NamedTable::SKILLS && in_out_values[UNNAMED_SKILL_SLOT]) {
+                return false;
+            }
+
+            std::vector<bool> seen(in_out_values.size(), false);
+            for (const auto& member : fields.node.fields) {
+                const auto& name = member.key();
+                std::size_t slot = 0;
+                if (!lookup_skill_slot(name, slot)) {
+                    return false;
+                }
+
+                std::size_t index = slot;
+                if (table == NamedTable::LANGUAGES) {
+                    if (slot < FIRST_LANGUAGE_SLOT || slot >= FIRST_LANGUAGE_SLOT + expected_size) {
+                        return false;
+                    }
+
+                    index = slot - FIRST_LANGUAGE_SLOT;
+                } else if (slot >= expected_size || slot == UNNAMED_SKILL_SLOT) {
+                    return false;
+                }
+
+                if (seen[index] || !fields.field(name, in_out_values[index])
+                    || !byte_range(in_out_values[index])) {
+                    return false;
+                }
+
+                seen[index] = true;
+            }
+            return true;
+        }
+
         for (std::size_t index = 0; index < in_out_values.size(); ++index) {
             if (index == UNNAMED_SKILL_SLOT) {
                 if (in_out_values[index]) {
@@ -177,7 +194,7 @@ namespace {
                 continue;
             }
 
-            if (fields.writing && !in_out_values[index]) {
+            if (!in_out_values[index]) {
                 continue;
             }
 
@@ -187,73 +204,13 @@ namespace {
             }
 
             char name_buffer[24];
-            std::string_view name;
-            if (slot < std::size(SKILLS)) {
-                name = SKILLS[slot];
-            } else {
-                constexpr std::string_view prefix = "skill_";
-                std::copy(prefix.begin(), prefix.end(), name_buffer);
-                const auto res = std::to_chars(
-                    name_buffer + prefix.size(), name_buffer + sizeof(name_buffer), slot);
-                name = std::string_view(name_buffer, static_cast<std::size_t>(res.ptr - name_buffer));
-            }
-
-            if (!fields.writing && !fields.node.fields.count(name)) {
-                continue;
-            }
-
+            const std::string_view name = format_skill_name(slot, name_buffer);
             if (!fields.field(name, in_out_values[index]) || !byte_range(in_out_values[index])) {
                 return false;
             }
-
-            ++recognized;
         }
 
-        return recognized == fields.node.fields.size();
-    }
-
-    [[nodiscard]] std::uint32_t affect_flag_mask(const std::vector<std::string>& names)
-    {
-        static_assert(std::size(AFFECTED_FLAGS) <= 32,
-            "affect_flag_mask packs distinct AFFECTED_FLAGS entries into a uint32_t bitmask");
-        std::uint32_t mask = 0;
-        for (const auto& name : names) {
-            for (const auto& entry : AFFECTED_FLAGS) {
-                if (entry.name == name) {
-                    mask |= entry.mask;
-                    break;
-                }
-            }
-        }
-        return mask;
-    }
-
-    // True when the record fits the server's field widths and affected_flags is the union of its
-    // affects' flags.
-    [[nodiscard]] bool ranges(const CharacterRecord& record)
-    {
-        std::uint32_t combined = 0;
-        for (const auto& effect : record.affects) {
-            combined |= affect_flag_mask(effect.flags);
-        }
-
-        const std::uint32_t saved = affect_flag_mask(record.affected_flags);
-        return combined == saved && valid_character_name(record.name) && record.name.size() <= 12
-            && record.title.size() < 80 && record.description.size() < 512
-
-            && byte_range(record.race)
-            && byte_range(record.sex)
-            && byte_range(record.bodytype)
-            && byte_range(record.language)
-            && byte_range(record.level)
-            && byte_range(record.rerolls)
-            && byte_range(record.freeze_level)
-            && short_range(record.hometown)
-            && record.affects.size() <= 32
-            && record.tactics >= 1 && record.tactics <= 5
-            && record.shooting >= 1 && record.shooting <= 3
-            && record.casting >= 1 && record.casting <= 3
-            && record.specialization >= 0 && record.specialization < 20;
+        return true;
     }
 } // namespace
 
@@ -355,6 +312,6 @@ bool schema(Fields fields, CharacterRecord& in_out_record)
         && fields.member("talks", map_talks)
         && fields.member("skills", map_skills)
         && fields.array("affects", in_out_record.affects, affect)
-        && ranges(in_out_record);
+        && validate_character_ranges(in_out_record);
 }
 } // namespace rots::persistence_codec::detail

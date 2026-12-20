@@ -1,4 +1,5 @@
 #include "document.h"
+#include "json_text.h"
 #include <algorithm>
 #include <charconv>
 #include <utility>
@@ -7,275 +8,123 @@ namespace rots::persistence_codec::detail {
 namespace {
     // Deepest accepted position of a value below the document's root object.
     constexpr unsigned MAX_DEPTH = 48;
+    // Extra byte headroom reserved beyond source size when rewriting an edited document.
+    constexpr std::size_t EDIT_OUTPUT_HEADROOM = 64;
 
-    inline bool is_ws(char ch) noexcept
-    {
-        return ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r';
-    }
-
-    inline bool is_digit(char ch) noexcept
-    {
-        return ch >= '0' && ch <= '9';
-    }
-
-    inline bool parse_hex_digit(char ch, unsigned int& out_nibble) noexcept
-    {
-        if (ch >= '0' && ch <= '9') {
-            out_nibble = static_cast<unsigned int>(ch - '0');
-            return true;
-        }
-        if (ch >= 'a' && ch <= 'f') {
-            out_nibble = 10u + static_cast<unsigned int>(ch - 'a');
-            return true;
-        }
-        if (ch >= 'A' && ch <= 'F') {
-            out_nibble = 10u + static_cast<unsigned int>(ch - 'A');
-            return true;
-        }
-        return false;
-    }
-
-    inline char hex_digit(unsigned int value) noexcept
-    {
-        return static_cast<char>(value < 10 ? ('0' + value) : ('a' + (value - 10)));
-    }
-
-    // Appends JSON-quoted and escaped text directly to out without intermediate strings.
-    void append_quoted(std::string& out, std::string_view text)
-    {
-        out.push_back('"');
-        const char* const data = text.data();
-        const std::size_t size = text.size();
-        std::size_t clean_start = 0;
-        for (std::size_t i = 0; i < size; ++i) {
-            const char ch = data[i];
-            if (ch != '"' && ch != '\\' && static_cast<unsigned char>(ch) >= 0x20) {
-                continue;
-            }
-            if (i > clean_start) {
-                out.append(data + clean_start, i - clean_start);
-            }
-            switch (ch) {
-            case '\\':
-                out.append("\\\\", 2);
-                break;
-            case '"':
-                out.append("\\\"", 2);
-                break;
-            case '\b':
-                out.append("\\b", 2);
-                break;
-            case '\f':
-                out.append("\\f", 2);
-                break;
-            case '\n':
-                out.append("\\n", 2);
-                break;
-            case '\r':
-                out.append("\\r", 2);
-                break;
-            case '\t':
-                out.append("\\t", 2);
-                break;
-            default: {
-                const auto byte = static_cast<unsigned char>(ch);
-                char esc[6] = { '\\', 'u', '0', '0', hex_digit((byte >> 4) & 0x0fu),
-                    hex_digit(byte & 0x0fu) };
-                out.append(esc, 6);
-                break;
-            }
-            }
-            clean_start = i + 1;
-        }
-        if (size > clean_start) {
-            out.append(data + clean_start, size - clean_start);
-        }
-        out.push_back('"');
-    }
-
-    // Direct recursive-descent JSON parser over std::string_view without std::function or
-    // per-character string appends.
+    // Recursive-descent JSON parser over a borrowed byte buffer.
     struct FastParser {
-        const char* data;
-        std::size_t size;
-        std::size_t pos;
+        const char* data; // Borrowed start pointer of the input JSON buffer.
+        std::size_t size; // Total byte length of the input JSON buffer.
+        std::size_t position; // Current read cursor offset within [0, size].
 
-        void skip_ws() noexcept
+        // Advances position past whitespace accepted by JsonReader.
+        void skip_whitespace() noexcept
         {
-            while (pos < size && is_ws(data[pos])) {
-                ++pos;
+            while (position < size && is_json_whitespace(data[position])) {
+                ++position;
             }
         }
 
-        [[nodiscard]] bool parse_string(std::string& out)
+        // Decodes one JSON string literal into out_text, keeping \u0000 to match JsonReader.
+        [[nodiscard]] bool parse_string(std::string& out_text)
         {
-            if (pos >= size || data[pos] != '"') {
-                return false;
-            }
-            ++pos;
-            const std::size_t start = pos;
-            std::size_t scan = pos;
-            while (scan < size) {
-                const char ch = data[scan];
-                if (ch == '"') {
-                    out.assign(data + start, scan - start);
-                    pos = scan + 1;
-                    return true;
-                }
-                if (ch == '\\' || static_cast<unsigned char>(ch) < 0x20) {
-                    break;
-                }
-                ++scan;
-            }
-            if (scan >= size) {
-                return false;
-            }
-
-            out.clear();
-            out.reserve((scan - start) + 16);
-            out.assign(data + start, scan - start);
-            pos = scan;
-            while (pos < size) {
-                const char ch = data[pos++];
-                if (ch == '"') {
-                    return true;
-                }
-                if (ch == '\\') {
-                    if (pos >= size) {
-                        return false;
-                    }
-                    const char esc = data[pos++];
-                    switch (esc) {
-                    case '"':
-                    case '\\':
-                    case '/':
-                        out.push_back(esc);
-                        break;
-                    case 'b':
-                        out.push_back('\b');
-                        break;
-                    case 'f':
-                        out.push_back('\f');
-                        break;
-                    case 'n':
-                        out.push_back('\n');
-                        break;
-                    case 'r':
-                        out.push_back('\r');
-                        break;
-                    case 't':
-                        out.push_back('\t');
-                        break;
-                    case 'u': {
-                        if (pos + 4 > size) {
-                            return false;
-                        }
-                        unsigned int code = 0;
-                        for (int k = 0; k < 4; ++k) {
-                            unsigned int nibble = 0;
-                            if (!parse_hex_digit(data[pos + k], nibble)) {
-                                return false;
-                            }
-                            code = (code << 4) | nibble;
-                        }
-                        pos += 4;
-                        if (code == 0 || code > 0x7fu) {
-                            return false;
-                        }
-                        out.push_back(static_cast<char>(code));
-                        break;
-                    }
-                    default:
-                        return false;
-                    }
-                } else {
-                    if (static_cast<unsigned char>(ch) < 0x20) {
-                        return false;
-                    }
-                    out.push_back(ch);
-                }
-            }
-            return false;
+            return parse_json_string(data, size, position, out_text, NullEscapePolicy::ALLOW);
         }
 
+        // Reads one JSON value at nesting depth into out_value. Returns false on invalid syntax,
+        // a repeated object key, a leading zero on a number, or depth exceeding MAX_DEPTH.
         [[nodiscard]] bool parse_value(unsigned depth, Value& out_value)
         {
-            if (pos >= size || depth > MAX_DEPTH) {
+            if (position >= size || depth > MAX_DEPTH) {
                 return false;
             }
 
-            const std::size_t begin = pos;
+            const std::size_t begin = position;
             out_value.begin = begin;
             bool valid = false;
-            const char first = data[pos];
+            const char first = data[position];
             switch (first) {
             case '{': {
                 out_value.kind = '{';
-                ++pos;
+                ++position;
                 bool first_member = true;
                 while (true) {
-                    skip_ws();
-                    if (pos >= size) {
+                    skip_whitespace();
+                    if (position >= size) {
                         return false;
                     }
-                    if (data[pos] == '}') {
-                        ++pos;
+
+                    if (data[position] == '}') {
+                        ++position;
                         valid = out_value.fields.check_unique();
                         break;
                     }
+
                     if (!first_member) {
-                        if (data[pos] != ',') {
+                        if (data[position] != ',') {
                             return false;
                         }
-                        ++pos;
-                        skip_ws();
+
+                        ++position;
+                        skip_whitespace();
                     }
-                    std::string key;
-                    if (!parse_string(key)) {
+
+                    std::string member_key;
+                    if (!parse_string(member_key)) {
                         return false;
                     }
-                    skip_ws();
-                    if (pos >= size || data[pos] != ':') {
+
+                    skip_whitespace();
+                    if (position >= size || data[position] != ':') {
                         return false;
                     }
-                    ++pos;
-                    skip_ws();
-                    Value& child = out_value.fields.push_unsorted(std::move(key));
+
+                    ++position;
+                    skip_whitespace();
+                    Value& child = out_value.fields.push_unchecked(std::move(member_key));
                     if (!parse_value(depth + 1, child)) {
                         return false;
                     }
+
                     first_member = false;
                 }
+
                 break;
             }
 
             case '[': {
                 out_value.kind = '[';
-                ++pos;
-                bool first_elem = true;
+                ++position;
+                bool first_element = true;
                 while (true) {
-                    skip_ws();
-                    if (pos >= size) {
+                    skip_whitespace();
+                    if (position >= size) {
                         return false;
                     }
-                    if (data[pos] == ']') {
-                        ++pos;
+
+                    if (data[position] == ']') {
+                        ++position;
                         valid = true;
                         break;
                     }
-                    if (!first_elem) {
-                        if (data[pos] != ',') {
+
+                    if (!first_element) {
+                        if (data[position] != ',') {
                             return false;
                         }
-                        ++pos;
-                        skip_ws();
+
+                        ++position;
+                        skip_whitespace();
                     }
+
                     Value& element = out_value.elements.emplace_back();
                     if (!parse_value(depth + 1, element)) {
                         return false;
                     }
-                    first_elem = false;
+
+                    first_element = false;
                 }
+
                 break;
             }
 
@@ -286,66 +135,75 @@ namespace {
 
             case 't':
                 out_value.kind = 'b';
-                if (pos + 4 <= size && std::string_view(data + pos, 4) == "true") {
-                    pos += 4;
+                if (position + 4 <= size && std::string_view(data + position, 4) == "true") {
+                    position += 4;
                     out_value.text.assign("true", 4);
                     valid = true;
                 }
+
                 break;
 
             case 'f':
                 out_value.kind = 'b';
-                if (pos + 5 <= size && std::string_view(data + pos, 5) == "false") {
-                    pos += 5;
+                if (position + 5 <= size && std::string_view(data + position, 5) == "false") {
+                    position += 5;
                     out_value.text.assign("false", 5);
                     valid = true;
                 }
+
                 break;
 
             default: {
                 out_value.kind = 'n';
                 const bool negative = (first == '-');
-                std::size_t digit_start = pos;
+                std::size_t digit_start = position;
                 if (negative) {
                     ++digit_start;
                 }
-                if (digit_start >= size || !is_digit(data[digit_start])) {
+
+                if (digit_start >= size || !is_ascii_digit(data[digit_start])) {
                     return false;
                 }
+
                 std::size_t digit_end = digit_start;
-                while (digit_end < size && is_digit(data[digit_end])) {
+                while (digit_end < size && is_ascii_digit(data[digit_end])) {
                     ++digit_end;
                 }
+
                 if (digit_end - digit_start > 1 && data[digit_start] == '0') {
                     return false;
                 }
-                const char* const num_begin = data + pos;
-                const char* const num_end = data + digit_end;
+
+                const char* const number_begin = data + position;
+                const char* const number_end = data + digit_end;
                 if (negative) {
                     std::int64_t number = 0;
-                    const auto res = std::from_chars(num_begin, num_end, number);
-                    if (res.ec != std::errc() || res.ptr != num_end) {
+                    const auto converted = std::from_chars(number_begin, number_end, number);
+                    if (converted.ec != std::errc() || converted.ptr != number_end) {
                         return false;
                     }
+
                     assign_integer_text(out_value.text, number);
                     valid = true;
                 } else {
                     std::uint64_t number = 0;
-                    const auto res = std::from_chars(num_begin, num_end, number);
-                    if (res.ec != std::errc() || res.ptr != num_end) {
+                    const auto converted = std::from_chars(number_begin, number_end, number);
+                    if (converted.ec != std::errc() || converted.ptr != number_end) {
                         return false;
                     }
+
                     out_value.unclaimed_unsigned = number > static_cast<std::uint64_t>(INT64_MAX);
                     assign_integer_text(out_value.text, number);
                     valid = true;
                 }
-                pos = digit_end;
+
+                position = digit_end;
                 break;
             }
             }
 
-            out_value.end = pos;
-            out_value.source_element = std::string_view(data + begin, pos - begin);
+            out_value.end = position;
+            out_value.source_element = std::string_view(data + begin, position - begin);
             return valid;
         }
     };
@@ -361,20 +219,21 @@ namespace {
 
         if (!left.fields.empty()) {
             for (const auto& entry : left.fields) {
-                const auto other = right.fields.find(entry.first);
-                if (other == right.fields.end() || !equal(entry.second, other->second)) {
+                const auto other = right.fields.find(entry.key());
+                if (other == right.fields.end() || !equal(entry.value(), other->value())) {
                     return false;
                 }
             }
         }
+
         return std::equal(
             left.elements.begin(), left.elements.end(), right.elements.begin(), equal);
     }
 
     // The source value behind a projected element, so a moved element keeps its unknown fields.
     struct Origin {
-        std::type_index type;
-        std::string_view token;
+        std::type_index type; // Record DTO type scoping token matches to the same schema.
+        std::string_view token; // Original JSON slice identifying the source object element.
         const Value* original; // Complete token tree with unrecognized members.
         const Value* projection; // Typed fields before the edit.
     };
@@ -382,37 +241,43 @@ namespace {
     // Rewrites one document from a typed edit, keeping the bytes and unknown fields of everything
     // unchanged, including an element moved to another container.
     struct Editor {
-        // Original bytes, borrowed for the duration of edit().
-        std::string_view source;
-        // Object tokens whose projection still matches the source, sorted by (type, token).
-        std::vector<Origin> origins;
-        // Set when an edit would replace an object with a scalar; edit() then fails.
-        bool lost_structure = false;
+        std::string_view source; // Original bytes, borrowed for the duration of edit().
+        std::vector<Origin> origins; // Matched array objects sorted by (type, token).
+        bool lost_structure = false; // Set when an edit would replace an object with a scalar.
 
         // Records each array object whose projection still carries its source token.
         void collect_elements(const Value& original, const Value& projection);
+        // Collects matching array objects and sorts origins so find_origin can binary-search.
         void index_elements(const Value& original, const Value& projection);
+        // Binary-searches origins for (type, token). Precondition: index_elements() has run.
         [[nodiscard]] const Origin* find_origin(
             std::type_index type, std::string_view token) const noexcept;
         // Appends the source bytes from begin up to end.
-        void append_source(std::string& in_out_text, std::size_t begin, std::size_t end) const;
-        // Appends value as JSON into out, rewriting its source token when one is indexed.
-        void emit_into(std::string& out, const Value& value);
-        // Appends original's bytes with the change from before to after applied.
+        void append_source(std::string& out_text, std::size_t begin, std::size_t end) const;
+        // Appends value as JSON into out_text, rewriting its source token when indexed.
+        void emit_into(std::string& out_text, const Value& value);
+        // Appends original's object bytes with the edit from before to after. Precondition: all
+        // three values are objects.
         void rewrite_object_into(
-            std::string& out, const Value& original, const Value& before, const Value& after);
+            std::string& out_text, const Value& original, const Value& before,
+            const Value& after);
+        // Appends original's array bytes with the edit from before to after. Precondition: all
+        // three values are arrays.
         void rewrite_array_into(
-            std::string& out, const Value& original, const Value& before, const Value& after);
+            std::string& out_text, const Value& original, const Value& before,
+            const Value& after);
+        // Appends original's bytes with the edit from before to after. Accepts any Value kind.
         void rewrite_into(
-            std::string& out, const Value& original, const Value& before, const Value& after);
+            std::string& out_text, const Value& original, const Value& before,
+            const Value& after);
     };
 
     void Editor::collect_elements(const Value& original, const Value& projection)
     {
-        for (const auto& [key, child] : original.fields) {
-            const auto known = projection.fields.find(key);
+        for (const auto& member : original.fields) {
+            const auto known = projection.fields.find(member.key());
             if (known != projection.fields.end()) {
-                collect_elements(child, known->second);
+                collect_elements(member.value(), known->value());
             }
         }
 
@@ -431,95 +296,116 @@ namespace {
     void Editor::index_elements(const Value& original, const Value& projection)
     {
         collect_elements(original, projection);
-        std::sort(origins.begin(), origins.end(), [](const Origin& left, const Origin& right) {
-            if (left.type != right.type) {
-                return left.type < right.type;
-            }
-            return left.token < right.token;
-        });
+        std::sort(origins.begin(), origins.end(),
+            [](const Origin& left, const Origin& right) -> bool {
+                if (left.type != right.type) {
+                    return left.type < right.type;
+                }
+
+                return left.token < right.token;
+            });
     }
 
     const Origin* Editor::find_origin(std::type_index type, std::string_view token) const noexcept
     {
         const auto pos = std::lower_bound(origins.begin(), origins.end(), std::pair(type, token),
-            [](const Origin& entry, const std::pair<std::type_index, std::string_view>& target) {
+            [](const Origin& entry,
+                const std::pair<std::type_index, std::string_view>& target) -> bool {
                 if (entry.type != target.first) {
                     return entry.type < target.first;
                 }
+
                 return entry.token < target.second;
             });
         if (pos != origins.end() && pos->type == type && pos->token == token) {
             return &(*pos);
         }
+
         return nullptr;
     }
 
-    void Editor::append_source(std::string& in_out_text, std::size_t begin, std::size_t end) const
+    void Editor::append_source(std::string& out_text, std::size_t begin, std::size_t end) const
     {
         const auto bytes = source.substr(begin, end - begin);
-        in_out_text.append(bytes);
+        out_text.append(bytes);
     }
 
-    void Editor::emit_into(std::string& out, const Value& value)
+    // Returns pointers to fields sorted lexicographically by key so emitted JSON stays canonical
+    // even though FieldMap stores entries in insertion order.
+    [[nodiscard]] std::vector<const FieldEntry*> sorted_members(const FieldMap& fields)
+    {
+        std::vector<const FieldEntry*> ordered;
+        ordered.reserve(fields.size());
+        for (const auto& member : fields) {
+            ordered.push_back(&member);
+        }
+
+        if (ordered.size() > 1) {
+            std::sort(ordered.begin(), ordered.end(),
+                [](const FieldEntry* left, const FieldEntry* right) -> bool {
+                    return left->key() < right->key();
+                });
+        }
+
+        return ordered;
+    }
+
+    void Editor::emit_into(std::string& out_text, const Value& value)
     {
         if (!value.source_element.empty() && !origins.empty()) {
             const Origin* match = find_origin(value.element_type, value.source_element);
             if (match != nullptr) {
-                rewrite_into(out, *match->original, *match->projection, value);
+                rewrite_into(out_text, *match->original, *match->projection, value);
                 return;
             }
         }
 
         if (value.kind == '"') {
-            append_quoted(out, value.text);
+            append_quoted_json(out_text, value.text);
             return;
         }
 
         if (value.kind != '{' && value.kind != '[') {
-            out.append(value.text);
+            out_text.append(value.text);
             return;
         }
 
-        out.push_back(value.kind);
+        out_text.push_back(value.kind);
         bool first = true;
         if (!value.fields.empty()) {
-            std::vector<const FieldEntry*> ordered;
-            ordered.reserve(value.fields.size());
-            for (const auto& member : value.fields) {
-                ordered.push_back(&member);
-            }
-            if (ordered.size() > 1) {
-                std::sort(ordered.begin(), ordered.end(),
-                    [](const FieldEntry* left, const FieldEntry* right) -> bool {
-                        return left->first < right->first;
-                    });
-            }
+            const auto ordered = sorted_members(value.fields);
             for (const FieldEntry* member : ordered) {
                 if (!first) {
-                    out.push_back(',');
+                    out_text.push_back(',');
                 }
+
                 first = false;
-                append_quoted(out, member->first);
-                out.push_back(':');
-                emit_into(out, member->second);
+                append_quoted_json(out_text, member->key());
+                out_text.push_back(':');
+                emit_into(out_text, member->value());
             }
         }
 
         for (const auto& item : value.elements) {
             if (!first) {
-                out.push_back(',');
+                out_text.push_back(',');
             }
+
             first = false;
-            emit_into(out, item);
+            emit_into(out_text, item);
         }
 
-        out.push_back(value.kind == '{' ? '}' : ']');
+        if (value.kind == '{') {
+            out_text.push_back('}');
+        } else {
+            out_text.push_back(']');
+        }
     }
 
     // Preserve original key spelling, order, whitespace, and unknown members even
     // when an optional sibling is removed. Only punctuation next to edits can change.
-    void Editor::rewrite_object_into(
-        std::string& out, const Value& original, const Value& before, const Value& after)
+    void Editor::rewrite_object_into(std::string& out_text, const Value& original,
+        const Value& before, const Value& after)
     {
         std::vector<const FieldEntry*> ordered;
         ordered.reserve(original.fields.size());
@@ -527,17 +413,18 @@ namespace {
             ordered.push_back(&member);
         }
 
-        std::sort(ordered.begin(), ordered.end(), [](const auto* left, const auto* right) -> bool {
-            return left->second.begin < right->second.begin;
-        });
-        out.push_back('{');
+        std::sort(ordered.begin(), ordered.end(),
+            [](const FieldEntry* left, const FieldEntry* right) -> bool {
+                return left->value().begin < right->value().begin;
+            });
+        out_text.push_back('{');
         std::size_t start = original.begin + 1;
         bool first = true;
-        for (const auto* member : ordered) {
-            const auto& key = member->first;
-            const auto& child = member->second;
-            const auto previous = before.fields.find(key);
-            const auto updated = after.fields.find(key);
+        for (const FieldEntry* member : ordered) {
+            const auto& member_key = member->key();
+            const auto& child = member->value();
+            const auto previous = before.fields.find(member_key);
+            const auto updated = after.fields.find(member_key);
             auto prefix = source.substr(start, child.begin - start);
             start = child.end;
             if (previous != before.fields.end() && updated == after.fields.end()) {
@@ -549,37 +436,40 @@ namespace {
                 prefix.remove_prefix(comma + 1);
             }
 
-            out.append(prefix);
+            out_text.append(prefix);
             first = false;
             if (updated == after.fields.end()) {
-                append_source(out, child.begin, child.end);
+                append_source(out_text, child.begin, child.end);
             } else if (previous == before.fields.end()
-                || (updated->second.materialize && child.text != updated->second.text)) {
-                emit_into(out, updated->second);
+                || (updated->value().materialize && child.text != updated->value().text)) {
+                emit_into(out_text, updated->value());
             } else {
-                rewrite_into(out, child, previous->second, updated->second);
+                rewrite_into(out_text, child, previous->value(), updated->value());
             }
         }
 
-        for (const auto& [key, value] : after.fields) {
-            const auto previous = before.fields.find(key);
-            if (original.fields.count(key)
-                || (!value.materialize && previous != before.fields.end()
-                    && equal(previous->second, value))) {
+        const auto appended = sorted_members(after.fields);
+        for (const FieldEntry* member : appended) {
+            const auto& member_key = member->key();
+            const auto& member_value = member->value();
+            const auto previous = before.fields.find(member_key);
+            if (original.fields.count(member_key)
+                || (!member_value.materialize && previous != before.fields.end()
+                    && equal(previous->value(), member_value))) {
                 continue;
             }
 
             if (!first) {
-                out.push_back(',');
+                out_text.push_back(',');
             }
 
             first = false;
-            append_quoted(out, key);
-            out.push_back(':');
-            emit_into(out, value);
+            append_quoted_json(out_text, member_key);
+            out_text.push_back(':');
+            emit_into(out_text, member_value);
         }
 
-        append_source(out, start, original.end);
+        append_source(out_text, start, original.end);
     }
 
     // Retain unrecognized and non-shared account flags in source order.
@@ -587,10 +477,8 @@ namespace {
     [[nodiscard]] Value merge_names(const Value& original, const Value& before, const Value& after)
     {
         const auto contains = [](const Value& list, const Value& name) -> bool {
-            return std::any_of(
-                list.elements.begin(), list.elements.end(), [&](const Value& entry) -> bool {
-                    return entry.text == name.text;
-                });
+            return std::any_of(list.elements.begin(), list.elements.end(),
+                [&](const Value& entry) -> bool { return entry.text == name.text; });
         };
         Value merged;
         merged.kind = '[';
@@ -611,8 +499,8 @@ namespace {
 
     // Elements carry their original tokens through moves and edits. Value equality
     // alone cannot distinguish two matching items with different extension fields.
-    void Editor::rewrite_array_into(
-        std::string& out, const Value& original, const Value& before, const Value& after)
+    void Editor::rewrite_array_into(std::string& out_text, const Value& original,
+        const Value& before, const Value& after)
     {
         const bool prepended = after.elements.size() > before.elements.size()
             && std::equal(before.elements.rbegin(), before.elements.rend(), after.elements.rbegin(),
@@ -624,11 +512,13 @@ namespace {
 
         // Reserve unchanged positions before matching moved values. Equal numbers
         // can have different spellings, and equal strings can use different escapes.
+        // Linear vector scan avoids map node allocations on typical small scalar arrays.
         std::vector<std::string_view> retained(after.elements.size());
         std::vector<std::pair<std::string, std::vector<std::string_view>>> scalars;
-        const auto find_scalar = [&scalars](std::string_view spelling) {
+        const auto find_scalar = [&scalars](std::string_view spelling)
+            -> decltype(scalars.begin()) {
             return std::find_if(scalars.begin(), scalars.end(),
-                [spelling](const auto& entry) { return entry.first == spelling; });
+                [spelling](const auto& entry) -> bool { return entry.first == spelling; });
         };
         for (std::size_t count = original.elements.size(); count > 0; --count) {
             const auto index = count - 1;
@@ -652,24 +542,24 @@ namespace {
             }
         }
 
-        out.push_back('[');
+        out_text.push_back('[');
         std::size_t start = original.begin + 1;
         for (std::size_t index = 0; index < after.elements.size(); ++index) {
             if (index >= added && index - added < original.elements.size()) {
                 if (added && index == added) {
-                    out.push_back(',');
+                    out_text.push_back(',');
                 }
 
                 const auto& current = original.elements[index - added];
-                append_source(out, start, current.begin);
+                append_source(out_text, start, current.begin);
                 start = current.end;
             } else if (index) {
-                out.push_back(',');
+                out_text.push_back(',');
             }
 
             const auto& updated = after.elements[index];
             if (!retained[index].empty()) {
-                out.append(retained[index]);
+                out_text.append(retained[index]);
                 continue;
             }
 
@@ -677,13 +567,13 @@ namespace {
                 const std::string spelling = render(updated);
                 auto found = find_scalar(spelling);
                 if (found != scalars.end() && !found->second.empty()) {
-                    out.append(found->second.back());
+                    out_text.append(found->second.back());
                     found->second.pop_back();
                     continue;
                 }
             }
 
-            emit_into(out, updated);
+            emit_into(out_text, updated);
         }
 
         std::size_t tail = original.begin + 1;
@@ -691,14 +581,14 @@ namespace {
             tail = original.elements.back().end;
         }
 
-        append_source(out, tail, original.end);
+        append_source(out_text, tail, original.end);
     }
 
-    void Editor::rewrite_into(
-        std::string& out, const Value& original, const Value& before, const Value& after)
+    void Editor::rewrite_into(std::string& out_text, const Value& original, const Value& before,
+        const Value& after)
     {
         if (equal(before, after)) {
-            append_source(out, original.begin, original.end);
+            append_source(out_text, original.begin, original.end);
             return;
         }
 
@@ -710,30 +600,30 @@ namespace {
         }
 
         if (original.kind == '{' && before.kind == '{' && after.kind == '{') {
-            rewrite_object_into(out, original, before, after);
+            rewrite_object_into(out_text, original, before, after);
             return;
         }
 
         if (original.kind == '[' && before.kind == '[' && after.kind == '[') {
             if (original.partial_set) {
                 const Value merged = merge_names(original, before, after);
-                rewrite_array_into(out, original, original, merged);
+                rewrite_array_into(out_text, original, original, merged);
                 return;
             }
 
-            rewrite_array_into(out, original, before, after);
+            rewrite_array_into(out_text, original, before, after);
             return;
         }
 
-        emit_into(out, after);
+        emit_into(out_text, after);
     }
 } // namespace
 
 bool parse_document(std::string_view source, Value& out_document)
 {
     FastParser parser { source.data(), source.size(), 0 };
-    parser.skip_ws();
-    if (parser.pos >= parser.size || parser.data[parser.pos] != '{') {
+    parser.skip_whitespace();
+    if (parser.position >= parser.size || parser.data[parser.position] != '{') {
         return false;
     }
 
@@ -741,70 +631,19 @@ bool parse_document(std::string_view source, Value& out_document)
         return false;
     }
 
-    parser.skip_ws();
-    return parser.pos == parser.size;
+    parser.skip_whitespace();
+    return parser.position == parser.size;
 }
 
 // The server skips an unknown field as a signed 64-bit integer, so a larger one is unreadable.
 bool has_unclaimed_unsigned(const Value& value)
 {
     const auto in_member = [](const FieldEntry& member) -> bool {
-        return has_unclaimed_unsigned(member.second);
+        return has_unclaimed_unsigned(member.value());
     };
     return value.unclaimed_unsigned
         || std::any_of(value.fields.begin(), value.fields.end(), in_member)
         || std::any_of(value.elements.begin(), value.elements.end(), has_unclaimed_unsigned);
-}
-
-// Zero-allocation check that every value below the root object sits at depth <= MAX_DEPTH.
-bool within_max_depth(std::string_view source) noexcept
-{
-    const char* const data = source.data();
-    const std::size_t size = source.size();
-    unsigned containers = 0;
-    for (std::size_t i = 0; i < size; ++i) {
-        const char ch = data[i];
-        if (ch == '"') {
-            if (containers > MAX_DEPTH) {
-                return false;
-            }
-            bool closed = false;
-            ++i;
-            while (i < size) {
-                const char s = data[i];
-                if (s == '\\') {
-                    ++i;
-                } else if (s == '"') {
-                    closed = true;
-                    break;
-                }
-                ++i;
-            }
-            if (!closed) {
-                return false;
-            }
-            continue;
-        }
-        if (ch == '{' || ch == '[') {
-            if (containers > MAX_DEPTH) {
-                return false;
-            }
-            ++containers;
-        } else if (ch == '}' || ch == ']') {
-            if (containers == 0) {
-                return false;
-            }
-            --containers;
-        } else if (ch == '-' || is_digit(ch) || ch == 't' || ch == 'f' || ch == 'n') {
-            if (containers > MAX_DEPTH) {
-                return false;
-            }
-            while (i + 1 < size && (is_digit(data[i + 1]) || (data[i + 1] >= 'a' && data[i + 1] <= 'z'))) {
-                ++i;
-            }
-        }
-    }
-    return containers == 0;
 }
 
 std::string render(const Value& value)
@@ -819,7 +658,7 @@ Result<std::string> edit(
     std::string_view source, const Value& original, const Value& before, const Value& after)
 {
     std::string output;
-    output.reserve(source.size() + 64);
+    output.reserve(source.size() + EDIT_OUTPUT_HEADROOM);
     output.append(source.substr(0, original.begin));
     Editor editor { source, { }, false };
     if (!equal(before, after)) {
@@ -831,8 +670,7 @@ Result<std::string> edit(
         return Result<std::string>::failure(CodecError::INVALID_RECORD);
     }
 
-    const auto trailing = source.substr(original.end);
-    output.append(trailing);
+    output.append(source.substr(original.end));
     return Result<std::string>::success(std::move(output));
 }
 } // namespace rots::persistence_codec::detail
