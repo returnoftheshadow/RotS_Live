@@ -261,6 +261,7 @@ void ImportReport::collect(Location location, const DecodeIssues& issues)
     for (const auto& draft : issues.drafts) {
         drafts.push_back({ location.number, draft });
     }
+    ignored_blocks.insert(ignored_blocks.end(), issues.ignored_blocks.begin(), issues.ignored_blocks.end());
 
     for (const auto& issue : issues.details) {
         auto reason = label(issue.reason);
@@ -405,6 +406,10 @@ void ImportReport::print(int code, std::ostream& out, std::ostream& err) const n
                 << " message=" << warning.draft.message_number << " reason=DRAFT_AS_EMPTY\n";
         }
 
+        for (const auto block : ignored_blocks) {
+            err << "WARN mail block=" << block << " reason=UNKNOWN_BLOCK_IGNORED\n";
+        }
+
         for (std::size_t index = 0; index < used; ++index) {
             describe(details[index], err);
         }
@@ -441,7 +446,7 @@ void ImportReport::print(int code, std::ostream& out, std::ostream& err) const n
             out << ' ' << label(store) << "_errors=" << failures[static_cast<std::size_t>(store)];
         }
         out << " wide_references=" << wide_references << " wide_rows=" << wide_rows
-            << " drafts=" << drafts.size() << '\n';
+            << " drafts=" << drafts.size() << " ignored_blocks=" << ignored_blocks.size() << '\n';
     } catch (...) {
         // Reporting cannot cause publication to be retried.
     }

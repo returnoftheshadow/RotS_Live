@@ -1,8 +1,10 @@
 #include "../storage_fs/tests/storage_fixture.h"
 #include "operational_import_report.h"
 #include "rotstool_command.h"
+#include <cstdint>
 #include <gtest/gtest.h>
 #include <sstream>
+#include <string>
 
 namespace rotstool::operational {
 namespace {
@@ -248,6 +250,51 @@ namespace {
         EXPECT_EQ(warning_lines(diagnostics), expected);
         EXPECT_NE(diagnostics.find("bans group=100 "), std::string::npos);
         EXPECT_EQ(diagnostics.find("PRIVATE"), std::string::npos);
+        EXPECT_TRUE(disk::is_empty(root / "output"));
+    }
+
+    // One header block addressed to Bob, linking to next (-2 ends the letter).
+    std::string mail_header(std::int32_t next)
+    {
+        std::string block(100, '\0');
+        block.replace(0, 4, "\xff\xff\xff\xff", 4);
+        for (std::size_t index = 0; index < 4; ++index) {
+            block[4 + index] = static_cast<char>((static_cast<std::uint32_t>(next) >> (8 * index)) & 0xff);
+        }
+        block.replace(8, 3, "Ada");
+        block.replace(24, 3, "Bob");
+        block.replace(44, 2, "Hi");
+        return block;
+    }
+
+    TEST_F(OperationalImport, WarnsForAnUnlinkedUnknownMailBlockWithoutPrintingItsPayload)
+    {
+        // A deleted then last marker written big-endian, followed by private text.
+        std::string relic(100, '\0');
+        relic.replace(0, 8, "\xff\xff\xff\xfd\xff\xff\xff\xfe", 8);
+        relic.replace(8, 13, "PRIVATE_RELIC");
+        const auto input = root / "input/misc/plrmail";
+        std::ofstream(input, std::ios::binary) << relic + mail_header(-2);
+        ASSERT_EQ(run(), 0) << errors.str();
+        const auto status = summary.str();
+        EXPECT_NE(status.find("verification=passed scan=complete errors=0 omitted=0 posts=0 letters=1"), std::string::npos);
+        EXPECT_NE(status.find("drafts=0 ignored_blocks=1\n"), std::string::npos);
+        EXPECT_EQ(warning_lines(errors.str()), "WARN mail block=0 reason=UNKNOWN_BLOCK_IGNORED\n");
+        EXPECT_EQ(errors.str().find("PRIVATE"), std::string::npos);
+        EXPECT_EQ(status.find("PRIVATE"), std::string::npos);
+
+        std::ofstream(input, std::ios::binary) << mail_header(100) + relic;
+        disk::rename(root / "output", root / "imported");
+        disk::create_directory(root / "output");
+        disk::permissions(root / "output", disk::perms::owner_all);
+        summary.str("");
+        errors.str("");
+        ASSERT_EQ(run(), 1);
+        EXPECT_NE(errors.str().find("mail byte=0 block=100 field=mail_link reason=INVALID_VALUE"), std::string::npos);
+        EXPECT_EQ(warning_lines(errors.str()), "");
+        EXPECT_NE(summary.str().find("mail_errors=1 "), std::string::npos);
+        EXPECT_NE(summary.str().find("ignored_blocks=0\n"), std::string::npos);
+        EXPECT_EQ(errors.str().find("PRIVATE"), std::string::npos);
         EXPECT_TRUE(disk::is_empty(root / "output"));
     }
 

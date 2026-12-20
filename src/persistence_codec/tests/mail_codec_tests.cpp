@@ -5,6 +5,7 @@
 #include <limits>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace rots::persistence_codec {
 namespace {
@@ -168,13 +169,54 @@ namespace {
         expect_invalid(first + continuation("B", -3), LINK, INVALID, 0, 100);
         expect_invalid(first + continuation("B", 9999), LINK, INVALID, 0, 100);
         expect_invalid(continuation("orphan"), DecodeField::MAIL_BLOCK, DecodeReason::MAIL_ORPHAN, { }, 0);
-        expect_invalid(continuation("unknown", -4), DecodeField::MAIL_BLOCK, INVALID, { }, 0);
         expect_invalid(header("A") + "x", DecodeField::FILE_SIZE, DecodeReason::TRUNCATED, { }, 100, CodecError::MALFORMED);
         DecodeIssues issues(0);
         EXPECT_FALSE(decode_legacy_mail(first, &issues));
         EXPECT_EQ(issues.observed, 1u);
         EXPECT_TRUE(issues.details.empty());
         EXPECT_FALSE(issues.complete);
+    }
+
+    // A deleted then last marker written big-endian, as an older host wrote it.
+    std::string big_endian_relic()
+    {
+        std::string block(100, '?');
+        block.replace(0, 8, "\xff\xff\xff\xfd\xff\xff\xff\xfe", 8);
+        return block;
+    }
+
+    TEST(MailCodec, SkipsUnlinkedUnknownBlocksAsTheBootScanDoes)
+    {
+        const auto relic = big_endian_relic();
+        const auto bytes = relic + header("A") + continuation("unknown", -4);
+        DecodeIssues issues;
+        const auto result = decode_legacy_mail(bytes, &issues);
+        const auto* groups = result.value();
+        ASSERT_NE(groups, nullptr);
+        ASSERT_EQ(groups->size(), 1u);
+        ASSERT_EQ(groups->front().second.entries.size(), 1u);
+        EXPECT_EQ(groups->front().second.entries.front().body, "A");
+        EXPECT_EQ(issues.observed, 0u);
+        EXPECT_TRUE(issues.complete);
+        ASSERT_EQ(issues.positions.size(), 1u);
+        EXPECT_EQ(issues.positions.front().offset, 100u);
+        const std::vector<std::size_t> expected { 0, 200 };
+        EXPECT_EQ(issues.ignored_blocks, expected);
+        ASSERT_TRUE(decode_legacy_mail(relic));
+    }
+
+    TEST(MailCodec, RefusesAnyLinkToAnUnknownBlock)
+    {
+        constexpr auto LINK = DecodeField::MAIL_LINK;
+        constexpr auto INVALID = DecodeReason::INVALID_VALUE;
+        const auto relic = big_endian_relic();
+        expect_invalid(header("A", 1, "Bob", 100) + relic, LINK, INVALID, 0, 100);
+        expect_invalid(header("A", 1, "Bob", 100) + continuation("B", 200) + relic, LINK, INVALID, 0, 200);
+        expect_invalid(relic + header("A", 1, "Bob", 0), LINK, INVALID, 100, 0);
+        DecodeIssues issues;
+        EXPECT_FALSE(decode_legacy_mail(continuation("orphan") + relic, &issues));
+        ASSERT_EQ(issues.details.size(), 1u);
+        EXPECT_EQ(issues.details.front().reason, DecodeReason::MAIL_ORPHAN);
     }
 
     TEST(MailCodec, RequiresNamesAndTerminatorsInEveryLiveBlock)

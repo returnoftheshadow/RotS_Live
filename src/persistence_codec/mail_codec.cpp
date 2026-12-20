@@ -77,7 +77,7 @@ namespace {
         FREE, // Deleted block. Never read its old payload.
         UNCLAIMED, // Eligible target of one link.
         CLAIMED, // Already consumed by a chain.
-        UNKNOWN // Invalid tag, reported with its owning header when possible.
+        UNKNOWN // Unrecognised tag. Never read its payload.
     };
 
     Block classify(std::int32_t tag)
@@ -299,8 +299,9 @@ namespace {
                     report(source, DecodeField::MAIL_BLOCK, DecodeReason::MAIL_ORPHAN);
                 }
 
-                if (blocks[index] == Block::UNKNOWN) {
-                    report(source, DecodeField::MAIL_BLOCK, DecodeReason::INVALID_VALUE);
+                // Every chain was traversed before this check, so no letter links to this block.
+                if (blocks[index] == Block::UNKNOWN && collector) {
+                    collector->ignored_blocks.push_back(*source.block);
                 }
             }
             return failures == 0;

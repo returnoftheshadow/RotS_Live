@@ -56,8 +56,8 @@ public:
     void bind(Phase phase, Location location) noexcept;
     // Capture a backend issue without allocation, stream I/O or exceptions.
     void record(const rots::storage_fs::FileIssue& issue) noexcept override;
-    // Collect during preflight only. Retain every draft outside the error allowance.
-    // Copying the draft coordinates may allocate before a transaction exists.
+    // Collect during preflight only. Retain every warning outside the error allowance.
+    // Copying warnings may allocate before a transaction exists.
     void collect(Location location, const rots::persistence_codec::DecodeIssues& issues);
     // Record a fixed, non-sensitive reason with static lifetime in the active scope.
     void reject(std::string_view reason) noexcept;
@@ -98,6 +98,7 @@ private:
     Phase current = Phase::VALIDATE; // Active step.
     Location active; // Explicit context for single reads.
     std::vector<DraftWarning> drafts; // In catalog order, then display order.
+    std::vector<std::size_t> ignored_blocks; // Byte offsets from DecodeIssues::ignored_blocks, in file order; one warning each.
     std::array<Detail, 100> details { }; // Shared validation and verification allowance.
     std::array<std::optional<Detail>, 4> critical { }; // First publication, rollback, cleanup and verification failures.
     std::size_t used = 0; // Populated ordinary slots.

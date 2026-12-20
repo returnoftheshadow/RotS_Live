@@ -292,6 +292,33 @@ TEST_F(LegacyMail, FollowsABackwardLinkToZeroAndLeavesAnotherRecipientsLetterUnt
     EXPECT_EQ(free_list->next->next, nullptr);
 }
 
+// The importer skips the same block, so this pins the behaviour it copies.
+TEST_F(LegacyMail, IgnoresAnUnknownTagAtBootAndNeverReusesItsBlock)
+{
+    constexpr int SENT_AT = 1'650'000'000;
+    // A deleted then last marker written big-endian. Read here, its tag is no known marker.
+    std::string bytes(BLOCK_BYTES, '?');
+    bytes.replace(0, 8, "\xff\xff\xff\xfd\xff\xff\xff\xfe", 8);
+    const auto relic = bytes;
+    bytes += expected_letter("kept", SENT_AT);
+    ASSERT_NO_FATAL_FAILURE(write_mail_file(bytes));
+    const auto messages = scan_log(1);
+    EXPECT_NE(messages.find("Mail file read -- 1 messages."), std::string::npos);
+    EXPECT_EQ(free_list, nullptr);
+    EXPECT_EQ(file_end_pos, 200);
+    ASSERT_NO_FATAL_FAILURE(expect_delivery("kept", SENT_AT, GOOD_ALIGNMENT));
+    ASSERT_NE(free_list, nullptr);
+    EXPECT_EQ(free_list->position, 100);
+    EXPECT_EQ(free_list->next, nullptr);
+    forget_mail_state();
+    const auto restarted = scan_log(1);
+    EXPECT_NE(restarted.find("Mail file read -- 0 messages."), std::string::npos);
+    ASSERT_NE(free_list, nullptr);
+    EXPECT_EQ(free_list->position, 100);
+    EXPECT_EQ(free_list->next, nullptr);
+    EXPECT_EQ(mail_bytes().substr(0, BLOCK_BYTES), relic);
+}
+
 TEST_F(LegacyMail, ReuseChangesRestartOrder)
 {
     ASSERT_NO_FATAL_FAILURE(write_mail_file({ }));
