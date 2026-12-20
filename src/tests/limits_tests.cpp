@@ -28,6 +28,10 @@ TEST(CapExpGain, LeavesTheCapItselfAlone)
 
 // Every base stat of the levelling character: low enough that each level-up above 6 raises one.
 constexpr int STARTING_STAT = 10;
+// Learning of the character that loses a level: 11 / 5 rounds down, so a fixed take loses a session.
+constexpr int LOSS_LEARNING = 11;
+// Practice sessions the character that loses a level has spent.
+constexpr int SPENT_SESSIONS = 4;
 // Seeds tried for a gain that raises learning; about one stat raise in seven is learning.
 constexpr unsigned int MAX_SEED = 500;
 // Practice sessions every character has on top of those its level and learning give.
@@ -73,27 +77,34 @@ struct LevelUpOutcome {
     int sessions_after_recount = 0;
 };
 
-// Makes a human player who has just reached 'starting_level' for the first time and has spent
-// no practice sessions, seeds the random stream with 'seed', and gives the player the experience
-// for 'target_level' in one gain, as a kill or a wizard's advance does.
+// Makes 'character' a human player named Learner who has just reached 'level' for the first time,
+// with every base stat at 'stat' and the practice sessions a fresh count gives.
+void prepare_player(char_data& character, int level, int stat)
+{
+    character.player.name = str_dup("Learner");
+    character.player.level = level;
+    character.player.race = RACE_HUMAN;
+    GET_EXP(&character) = xp_to_level(level);
+    GET_MINI_LEVEL(&character) = level * 100;
+    GET_MAX_MINI_LEVEL(&character) = level * 100;
+    for (char_ability_data* abilities : { &character.constabilities, &character.abilities, &character.tmpabilities }) {
+        abilities->str = stat;
+        abilities->intel = stat;
+        abilities->wil = stat;
+        abilities->dex = stat;
+        abilities->con = stat;
+        abilities->lea = stat;
+    }
+    character.update_available_practice_sessions();
+}
+
+// Makes a player who has just reached 'starting_level' and has spent no practice sessions, seeds
+// the random stream with 'seed', and gives the player the experience for 'target_level' in one
+// gain, as a kill or a wizard's advance does.
 LevelUpOutcome gain_levels(unsigned int seed, int starting_level, int target_level)
 {
     owned_character character;
-    character->player.name = str_dup("Learner");
-    character->player.level = starting_level;
-    character->player.race = RACE_HUMAN;
-    GET_EXP(character.get()) = xp_to_level(starting_level);
-    GET_MINI_LEVEL(character.get()) = starting_level * 100;
-    GET_MAX_MINI_LEVEL(character.get()) = starting_level * 100;
-    for (char_ability_data* abilities : { &character->constabilities, &character->abilities, &character->tmpabilities }) {
-        abilities->str = STARTING_STAT;
-        abilities->intel = STARTING_STAT;
-        abilities->wil = STARTING_STAT;
-        abilities->dex = STARTING_STAT;
-        abilities->con = STARTING_STAT;
-        abilities->lea = STARTING_STAT;
-    }
-    character->update_available_practice_sessions();
+    prepare_player(*character, starting_level, STARTING_STAT);
 
     LevelUpOutcome outcome;
     outcome.starting_learning = character->constabilities.lea;
@@ -157,6 +168,26 @@ TEST(GainExpRegardless, CountsLearningFromASeveralLevelGainInThePracticeSessions
     EXPECT_EQ(outcome.sessions_after_gain, unspent_sessions(10, outcome.final_learning));
     EXPECT_EQ(outcome.sessions_after_recount, unspent_sessions(10, outcome.final_learning));
     EXPECT_EQ(outcome.sessions_after_gain, outcome.sessions_after_recount);
+}
+
+// Legacy pin: losing a level takes a fixed number of sessions, which leaves more than a fresh
+// count of the sessions earned at the lower level.
+TEST(GainExpRegardless, TakesAFixedNumberOfSessionsForALostLevel)
+{
+    owned_character character;
+    prepare_player(*character, 10, LOSS_LEARNING);
+    character->skills[1] = SPENT_SESSIONS;
+    character->update_available_practice_sessions();
+
+    gain_exp_regardless(character, xp_to_level(9) - GET_EXP(character.get()));
+
+    ASSERT_EQ(GET_LEVEL(character.get()), 9);
+    const int sessions_after_loss = character->specials2.spells_to_learn;
+    character->update_available_practice_sessions();
+    // Level 10 earns 62 sessions and level 9 earns 56, but the loss takes only 3 + 11 / 5 = 5.
+    EXPECT_EQ(sessions_after_loss, unspent_sessions(10, LOSS_LEARNING) - SPENT_SESSIONS - 5);
+    EXPECT_EQ(character->specials2.spells_to_learn, unspent_sessions(9, LOSS_LEARNING) - SPENT_SESSIONS);
+    EXPECT_GT(sessions_after_loss, character->specials2.spells_to_learn);
 }
 
 } // namespace
