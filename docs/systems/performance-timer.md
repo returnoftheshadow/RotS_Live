@@ -57,6 +57,24 @@ reboot in it has two rows.
 | `net_typical_ms`, `net_worst_ms`, `net_resent` | `-` if the network could not be read, as behind the proxy (`-x`), or nobody was playing |
 | `<step>_avg_ms`, `<step>_worst_ms` | Average over the pulses the step ran in |
 
+## How long the numbers are kept
+
+At least a month of everything must stay readable: a problem may be reported weeks after it happened.
+
+- `lib/perf_history` is never trimmed.
+- The `PERF:` lines (slow pulses, hangs, network) go to the game log. The start script keeps only the
+  last 6 game logs, about 3 days on live, so it must also copy these lines to a file of their own.
+
+Deploy step, once per port: in `autorun<port>`, next to the other `fgrep` lines, add
+
+    fgrep		"PERF:"			$DIR/syslog >> $DIR/log/perf
+
+`log/perf` then holds only the timer's lines, added at each restart, and is never trimmed. Lines since
+the last restart are still in `syslog`. The running script must be restarted to use the new line.
+
+The coding port also needs the current `scripts/nightly_world_sync.py` on the server first. An older
+copy overwrites or deletes that port's `lib/perf_history` every night.
+
 ## Comparing builds
 
 Let a build run for about a week. After a deploy, compare hours with a similar `players_avg`: first
