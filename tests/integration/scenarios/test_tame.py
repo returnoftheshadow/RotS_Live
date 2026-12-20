@@ -13,7 +13,7 @@ import pytest
 from rots_harness import world
 from rots_harness.characters import IMPLEMENTOR, Character
 from rots_harness.game_text import INNKEEPER_TELLS_START, PURGED_REPLY, PUT_FORMAT, RENTED_REPLY
-from rots_harness.immortal_commands import GIVEN_FORMAT, give_new_object, load_mob, load_object, where_lines
+from rots_harness.immortal_commands import GIVEN_FORMAT, give_new_object, load_mob, load_object, restore, where_lines
 from rots_harness.replies import reply_to, settled_expect
 from rots_harness.session import CHARACTER_MENU_PROMPT, GameSession
 from rots_harness.stat_reading import NO_SUCH_MOB_REPLY, affect_bits, read_stat
@@ -456,8 +456,8 @@ def test_a_tames_level_counts_against_the_rangers_next_tame(server) -> None:
     check_tame_chance(implementor, tamer, TAMER)
     tame_boar(tamer)
     # The tame took 60 of the tamer's moves, and do_tame refuses a tamer below 60 first.
-    restored = implementor.command(f"restore {TAMER.name.lower()}")
-    assert restored.contains("Done."), restored.text
+    tamer_keyword = TAMER.name.lower()
+    restore(implementor, tamer_keyword)
     goto_anywhere(implementor, world.ROOM_BOAR_PEN)
     load_mob(implementor, WOLF_VNUM)
 

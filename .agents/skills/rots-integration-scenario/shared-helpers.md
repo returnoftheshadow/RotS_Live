@@ -54,7 +54,8 @@ Each sends through `GameSession.command` and asserts only what its keyword argum
 | Set a number field | `immortal_commands.wizset(implementor, target, field, value, shown_name=)` | "<field> set to <value>."; with `shown_name`, "<shown_name>'s ..." |
 | An object's or mob's `where` lines | `immortal_commands.where_lines(implementor, vnum, short_description)` | nothing |
 | Syslog level, holylight | `immortal_commands.set_syslog(implementor, level)`, `immortal_commands.set_holylight(implementor, setting)` | their reply |
-| Their reply texts | `immortal_commands.CREATED_FORMAT`, `GIVEN_FORMAT`, `CREATED_START`, `GIVEN_START`, `WIZSET_FORMAT`, `SYSLOG_SET_FORMAT`, `HOLYLIGHT_SET_FORMAT`, `WHERE_ROW_PATTERN` | |
+| Refill a character's mana, moves and hit points | `immortal_commands.restore(implementor, keyword)` | `RESTORE_DONE_REPLY` |
+| Their reply texts | `immortal_commands.CREATED_FORMAT`, `GIVEN_FORMAT`, `CREATED_START`, `GIVEN_START`, `WIZSET_FORMAT`, `SYSLOG_SET_FORMAT`, `HOLYLIGHT_SET_FORMAT`, `RESTORE_DONE_REPLY`, `WHERE_ROW_PATTERN` | |
 
 ### The characters and the server
 

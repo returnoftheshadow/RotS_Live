@@ -17,7 +17,7 @@ from rots_harness import world
 from rots_harness.casting import CAST_TIMEOUT_SECONDS, LOST_CONCENTRATION_REPLY, NO_ENERGY_REPLY, cast_until_it_lands
 from rots_harness.characters import IMPLEMENTOR, Character, StoredValues
 from rots_harness.game_text import CONCENTRATE_REPLY, QUIT_DROP_REPLY, TELEPORTED_END, WEAR_WAIST_FORMAT
-from rots_harness.immortal_commands import give_new_object, goto, set_holylight
+from rots_harness.immortal_commands import give_new_object, goto, restore, set_holylight
 from rots_harness.replies import SETTLE_SECONDS, reply_to, settled_expect
 from rots_harness.session import GameSession
 from rots_harness.stat_reading import MAGE_LEVEL_PATTERN, read_stat
@@ -180,10 +180,8 @@ def zone_map_square(zone_number: int) -> tuple[int, int]:
 
 
 def exclusive_or_distance(caster_square: tuple[int, int], victim_square: tuple[int, int]) -> int:
-    """Return the legacy zone distance, `((ch_x - v_x) ^ 2) + ((ch_y - v_y) ^ 2)` with `^` as exclusive or.
-
-    Python's `^` on negative integers matches two's-complement C on the game's int.
-    """
+    """Return the legacy zone distance, `((ch_x - v_x) ^ 2) + ((ch_y - v_y) ^ 2)` with `^` as exclusive or."""
+    # Python's ^ on negative ints matches two's-complement C int.
     return ((caster_square[0] - victim_square[0]) ^ 2) + ((caster_square[1] - victim_square[1]) ^ 2)
 
 
@@ -251,16 +249,6 @@ def setup_caster_and_victim(
     return caster_inputs, victim_inputs
 
 
-def refill_caster(implementor: GameSession) -> None:
-    """Restore the caster's mana for another cast.
-
-    restore puts its current abilities back at their base, the stored ones, so the save inputs
-    read before still hold.
-    """
-    restored = implementor.command(f"restore {CASTER.name.lower()}")
-    assert restored.contains("Done."), restored.text
-
-
 @pytest.mark.xfail(strict=True, raises=AssertionError, reason="summon reaches a player standing in a dark room")
 @pytest.mark.schedule("affect-hours")
 @pytest.mark.characters(IMPLEMENTOR, CASTER, DARK_VICTIM)
@@ -315,13 +303,11 @@ def test_a_mage_cannot_summon_a_player_standing_in_a_dark_room(server) -> None:
     #                arithmetic.
     assert caster_inputs == (CASTER_MAGE_LEVEL, CASTER_INTELLIGENCE, 0), caster_inputs
     assert victim_inputs == (3, VICTIM_INTELLIGENCE, 0), victim_inputs
-    caster_mage_level, caster_intelligence, caster_spell_pen = caster_inputs
-    victim_mage_level, victim_intelligence = victim_inputs[:2]
     caster_x, caster_y = zone_map_square(11)
     victim_x, victim_y = zone_map_square(11)
     distance = ((caster_x - victim_x) ^ 2) + ((caster_y - victim_y) ^ 2)
-    victim_save_value = c_divide(victim_mage_level, 3) + c_divide(victim_intelligence - 8, 4) + 0 + distance
-    caster_dc = 10 + c_divide(caster_mage_level, 3) + c_divide(caster_intelligence - 8, 4) + caster_spell_pen
+    victim_save_value = save_value(victim_inputs, distance)
+    caster_dc = casting_dc(caster_inputs)
     squares = ((caster_x, caster_y), (victim_x, victim_y))
     assert squares == ((0, 0), (0, 0)), squares
     margin = (distance, victim_save_value, caster_dc)
@@ -343,8 +329,6 @@ def test_a_mage_summons_a_player_standing_in_a_dark_room(server) -> None:
     the interpreter's re-check when the casting delay ends needs to see into the room. The caster
     still cannot see the victim in the room it is leaving, so it reads UNSEEN_ARRIVAL; the victim
     reads the caster's name and arrives in the lit Arena Centre.
-    The one draw left that can change the outcome is the concentration roll in do_cast, which
-    cast_summon repeats; the affect-hours schedule keeps everything else from drawing.
     """
     implementor = server.login(IMPLEMENTOR.name)
     caster = server.login(CASTER.name)
@@ -382,7 +366,8 @@ def test_a_mage_summons_a_player_standing_in_a_dark_room(server) -> None:
 
     reply = cast_summon(caster, DARK_VICTIM.name)
     assert UNSEEN_ARRIVAL in reply, reply
-    summoned = settled_expect(victim, [SUMMONED_FORMAT.format(CASTER.name)])
+    summoned_line = SUMMONED_FORMAT.format(CASTER.name)
+    summoned = settled_expect(victim, [summoned_line])
     assert world.ROOM_ARENA_CENTRE_NAME in summoned, summoned
 
 
@@ -435,7 +420,9 @@ def test_a_player_five_map_squares_away_is_summoned(server) -> None:
     victim_square = zone_map_square(12)
     squares = (caster_square, victim_square)
     assert squares == ((0, 0), (3, 4)), squares
-    distances = (exclusive_or_distance(caster_square, victim_square), straight_line_distance(caster_square, victim_square))
+    exclusive_or = exclusive_or_distance(caster_square, victim_square)
+    straight_line = straight_line_distance(caster_square, victim_square)
+    distances = (exclusive_or, straight_line)
     assert distances == (-3, 5), distances
     caster_dc = casting_dc(caster_inputs)
     assert caster_dc == 28, caster_dc
@@ -466,8 +453,6 @@ def test_summon_reaches_a_player_twenty_squares_away_in_one_direction_but_never_
     (20, 20) and zone 11 at (0, 0) are both twenty squares away, but the bonus is -16 for zone 91,
     so a weak victim there never saves, and 24 for zone 11, past new_saves_spell's forced save, so
     that victim always saves.
-    The one draw left that can change the outcome is the concentration roll in do_cast, which
-    cast_summon repeats; the affect-hours schedule keeps everything else from drawing.
     """
     implementor = server.login(IMPLEMENTOR.name)
     caster = server.login(TWENTY_SQUARES_CASTER.name)
@@ -523,10 +508,13 @@ def test_summon_reaches_a_player_twenty_squares_away_in_one_direction_but_never_
 
     corner_reply = cast_summon(caster, CORNER_VICTIM.name)
     assert ARRIVAL_FORMAT.format(CORNER_VICTIM.name) in corner_reply, corner_reply
-    summoned = settled_expect(corner_victim, [SUMMONED_FORMAT.format(CASTER.name)])
+    summoned_line = SUMMONED_FORMAT.format(CASTER.name)
+    summoned = settled_expect(corner_victim, [summoned_line])
     assert ROOM_PLUS_TWENTY_CELL_NAME in summoned, summoned
 
-    refill_caster(implementor)
+    # restore leaves the save inputs read above as they were.
+    caster_keyword = CASTER.name.lower()
+    restore(implementor, caster_keyword)
     arena_reply = cast_summon(caster, ARENA_VICTIM.name)
     assert FAILED_REPLY in arena_reply, arena_reply
     arena_stayed = arena_victim.command("look")
@@ -543,8 +531,6 @@ def test_a_player_twenty_map_squares_away_always_resists_in_either_direction(ser
     to zone 11 at (0, 0). new_saves_spell (spell_pa.cpp) returns a save whatever the roll once
     the bonus reaches FORCED_SAVE_BONUS, so the caster reads "You failed." both times and neither
     victim moves. The caster and the victims are set up as in the legacy twenty-square pin.
-    The one draw left that can change the outcome is the concentration roll in do_cast, which
-    cast_summon repeats; the affect-hours schedule keeps everything else from drawing.
     """
     implementor = server.login(IMPLEMENTOR.name)
     caster = server.login(TWENTY_SQUARES_CASTER.name)
@@ -578,7 +564,9 @@ def test_a_player_twenty_map_squares_away_always_resists_in_either_direction(ser
     arena_square = zone_map_square(11)
     squares = (caster_square, corner_square, arena_square)
     assert squares == ((20, 0), (20, 20), (0, 0)), squares
-    distances = (straight_line_distance(caster_square, corner_square), straight_line_distance(caster_square, arena_square))
+    corner_distance = straight_line_distance(caster_square, corner_square)
+    arena_distance = straight_line_distance(caster_square, arena_square)
+    distances = (corner_distance, arena_distance)
     assert distances == (20, 20), distances
     assert min(distances) >= FORCED_SAVE_BONUS, distances
 
@@ -587,7 +575,9 @@ def test_a_player_twenty_map_squares_away_always_resists_in_either_direction(ser
     corner_stayed = corner_victim.command("look")
     assert corner_stayed.room_name() == ROOM_CORNER_CELL_NAME, corner_stayed.text
 
-    refill_caster(implementor)
+    # restore leaves the save inputs read above as they were.
+    caster_keyword = CASTER.name.lower()
+    restore(implementor, caster_keyword)
     arena_reply = cast_summon(caster, ARENA_VICTIM.name)
     assert FAILED_REPLY in arena_reply, arena_reply
     arena_stayed = arena_victim.command("look")
@@ -603,9 +593,10 @@ def test_summon_across_zones_leaves_the_targets_stay_zone_gear_in_the_room_it_le
     another zone before its save roll: the worn girdle comes off and lies in the room the
     target leaves, with no line, and the carried stone drops there with "You drop". Both stay
     even though the target is then summoned. The save cannot succeed under either distance
-    arithmetic (the distant-zone margin below), and the one draw left, the concentration roll, is repeated by cast_summon; the drop
-    happens only in the cast that reaches spell_summon. Records today's behaviour. When what a
-    summoned target leaves behind changes, this test becomes a strict xfail.
+    arithmetic (the distant-zone margin below), and the one draw left, the concentration roll, is
+    repeated by cast_summon; the drop happens only in the cast that reaches spell_summon. Records
+    today's behaviour. When what a summoned target leaves behind changes, this test becomes a
+    strict xfail.
     """
     implementor = server.login(IMPLEMENTOR.name)
     caster = server.login(CASTER.name)
@@ -642,7 +633,9 @@ def test_summon_across_zones_leaves_the_targets_stay_zone_gear_in_the_room_it_le
     assert victim_inputs == (3, VICTIM_INTELLIGENCE, 0), victim_inputs
     caster_square = zone_map_square(11)
     victim_square = zone_map_square(12)
-    distances = (exclusive_or_distance(caster_square, victim_square), straight_line_distance(caster_square, victim_square))
+    exclusive_or = exclusive_or_distance(caster_square, victim_square)
+    straight_line = straight_line_distance(caster_square, victim_square)
+    distances = (exclusive_or, straight_line)
     save_values = tuple(save_value(victim_inputs, distance) for distance in distances)
     caster_dc = casting_dc(caster_inputs)
     margin = (distances, save_values, caster_dc)
