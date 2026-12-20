@@ -4206,7 +4206,7 @@ void nanny(struct descriptor_data* d, char* arg)
                 // visible to admins, not only reported to the player.
                 account_errors::record(account_errors::Source::Migration, d->account_name,
                     legacy_name, error_message);
-                SEND_TO_Q((error_message + "\n\r").c_str(), d);
+                SEND_TO_Q("That character could not be linked right now. Please contact an immortal.\n\r", d);
                 *d->account_character_name = '\0';
                 if (account::read_account_file(kAccountStorageRoot, d->account_name, &account_data, nullptr))
                     show_account_menu(d, account_data);

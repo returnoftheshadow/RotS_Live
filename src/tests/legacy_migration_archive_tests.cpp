@@ -1,3 +1,4 @@
+#include "../account_errors.h"
 #include "../account_index.h"
 #include "../account_management.h"
 #include "../db.h"
@@ -1242,4 +1243,516 @@ TEST_F(LegacyMigrationArchiveTest, RestoreRefusesLiveSidecarCollisionAndSymlinkI
     EXPECT_NE(error_message.find("symlink"), std::string::npos) << error_message;
     EXPECT_FALSE(legacy_archive::restore_bundle(".", "arwen", archived.bundle_id, restore_result, error_message));
     EXPECT_FALSE(path_exists_no_throw(fixture.player_file));
+}
+
+TEST_F(LegacyMigrationArchiveTest, AdminLinkRefusesOverwritingExistingAccountNativeCharacter)
+{
+    create_verified_account();
+    const char_file_u original = make_legacy_character("elrond", 8501);
+    const LegacyFixturePaths fixture = write_legacy_character_fixture(original);
+
+    std::string error_message;
+    ASSERT_TRUE(account::admin_link_and_migrate_character(
+        ".", ACCOUNT_NAME, "elrond", MIGRATED_AT, nullptr, nullptr, &error_message))
+        << error_message;
+
+    const std::filesystem::path account_char_path
+        = account::account_character_player_path(".", ACCOUNT_NAME, "elrond");
+    const std::string original_account_json = read_bytes_file(account_char_path);
+
+    // Plant a fresh live legacy player file with modified fields; re-migrating must refuse
+    // (including with mixed-case character name).
+    char_file_u replacement = make_legacy_character("elrond", 8501);
+    std::snprintf(replacement.title, sizeof(replacement.title), "%s", "the Overwrite Attempt");
+    const std::string replacement_bytes = render_legacy_player_bytes(replacement);
+    write_bytes_file(fixture.player_file, replacement_bytes);
+    const std::filesystem::file_time_type replacement_mtime = set_distinct_mtime(fixture.player_file, 2400);
+
+    EXPECT_FALSE(account::admin_link_and_migrate_character(
+        ".", ACCOUNT_NAME, "Elrond", MIGRATED_AT + 10, nullptr, nullptr, &error_message));
+    EXPECT_NE(error_message.find("already migrated"), std::string::npos) << error_message;
+    EXPECT_EQ(read_bytes_file(account_char_path), original_account_json);
+    expect_archived_file_matches(fixture.player_file, replacement_bytes, replacement_mtime);
+
+    account::AccountData reloaded;
+    ASSERT_TRUE(account::read_account_file(".", ACCOUNT_NAME, &reloaded, &error_message)) << error_message;
+    EXPECT_EQ(reloaded.updated_at, MIGRATED_AT);
+
+    std::vector<legacy_archive::BundleSummary> bundles;
+    ASSERT_TRUE(legacy_archive::list_bundles(".", "elrond", bundles, error_message)) << error_message;
+    ASSERT_EQ(bundles.size(), 1u);
+    expect_archived_file_matches(
+        bundles[0].bundle_dir / "players" / "elrond", fixture.player_bytes, fixture.player_mtime);
+}
+
+TEST_F(LegacyMigrationArchiveTest, RotstoolLegacyRestoreUnlinkBacksUpReplacedAccountFiles)
+{
+    create_player_buckets();
+    create_verified_account();
+    account::AccountData loaded_account;
+    std::string error_message;
+    ASSERT_TRUE(account::read_account_file(".", ACCOUNT_NAME, &loaded_account, &error_message))
+        << error_message;
+
+    const char_file_u stored = make_legacy_character("faramir", 8502);
+    LegacyFixturePaths fixture = write_legacy_character_fixture(stored);
+    const std::filesystem::path versioned_player_file
+        = fixture.player_file.string() + ".20.1.8502.1700000500.0";
+    std::error_code rename_error;
+    std::filesystem::rename(fixture.player_file, versioned_player_file, rename_error);
+    ASSERT_FALSE(rename_error) << rename_error.message();
+    fixture.player_file = versioned_player_file;
+
+    ASSERT_TRUE(account::admin_link_and_migrate_character(
+        ".", ACCOUNT_NAME, "faramir", MIGRATED_AT, nullptr, nullptr, &error_message))
+        << error_message;
+
+    // Modify the account-native character JSON so the backup is distinguishable from the archive.
+    char_file_u updated_account_char = stored;
+    updated_account_char.points.gold = 9876;
+    ASSERT_TRUE(account::write_account_character_file(
+        ".", ACCOUNT_NAME, updated_account_char, &error_message))
+        << error_message;
+
+    const std::filesystem::path account_char_path
+        = account::account_character_player_path(".", ACCOUNT_NAME, "faramir");
+    const std::filesystem::path account_obj_path
+        = account::account_character_object_path(".", ACCOUNT_NAME, "faramir");
+    const std::filesystem::path account_exploits_path
+        = account::account_character_exploits_path(".", ACCOUNT_NAME, "faramir");
+    const std::string expected_char_json = read_bytes_file(account_char_path);
+    const std::string expected_obj_json = read_bytes_file(account_obj_path);
+    const std::string expected_exploits_json = read_bytes_file(account_exploits_path);
+    const std::filesystem::file_time_type char_mtime = set_distinct_mtime(account_char_path, 5000);
+    const std::filesystem::file_time_type obj_mtime = set_distinct_mtime(account_obj_path, 5100);
+    const std::filesystem::file_time_type exploits_mtime = set_distinct_mtime(account_exploits_path, 5200);
+
+    // Help text and --unlink refusal hint must mention backing up and deleting the account copy.
+    std::ostringstream out;
+    std::ostringstream err;
+    ASSERT_EQ(rotstool::run_rotstool({ "help", "legacy", "restore" }, out, err), rotstool::EXIT_CODE_SUCCESS)
+        << err.str();
+    EXPECT_NE(out.str().find("backs up"), std::string::npos) << out.str();
+    EXPECT_NE(out.str().find("deletes"), std::string::npos) << out.str();
+
+    out.str("");
+    err.str("");
+    EXPECT_EQ(rotstool::run_rotstool({ "legacy", "restore", "--lib", ".", "faramir" }, out, err),
+        rotstool::EXIT_CODE_FAILURE);
+    EXPECT_NE(err.str().find("back up"), std::string::npos) << err.str();
+    EXPECT_NE(err.str().find("delete"), std::string::npos) << err.str();
+
+    // Failed restore_bundle (live legacy player file present) must leave NO replaced-account-* backup.
+    const std::filesystem::path char_archive_dir = legacy_archive::character_archive_directory(".", "faramir");
+    const auto count_backup_dirs = [&char_archive_dir]() -> std::vector<std::filesystem::path> {
+        std::vector<std::filesystem::path> dirs;
+        std::error_code iter_error;
+        const std::filesystem::directory_iterator end_iterator;
+        std::filesystem::directory_iterator iterator(char_archive_dir, iter_error);
+        EXPECT_FALSE(iter_error) << iter_error.message();
+        while (!iter_error && iterator != end_iterator) {
+            const std::filesystem::path entry_path = iterator->path();
+            const std::filesystem::path entry_filename = entry_path.filename();
+            const std::string entry_name = entry_filename.string();
+            if (entry_name.rfind("replaced-account-", 0) == 0) {
+                dirs.push_back(entry_path);
+            }
+            iterator.increment(iter_error);
+            EXPECT_FALSE(iter_error) << iter_error.message();
+        }
+        return dirs;
+    };
+
+    write_bytes_file(fixture.player_file, "live-blocker");
+    out.str("");
+    err.str("");
+    EXPECT_EQ(rotstool::run_rotstool({ "legacy", "restore", "--lib", ".", "--unlink", "faramir" }, out, err),
+        rotstool::EXIT_CODE_FAILURE);
+    EXPECT_TRUE(count_backup_dirs().empty());
+    std::error_code remove_error;
+    std::filesystem::remove(fixture.player_file, remove_error);
+    ASSERT_FALSE(remove_error) << remove_error.message();
+
+    // Run restore --unlink and confirm replaced-account-* backup exists with exact bytes/mtimes,
+    // restored legacy files hold original legacy bytes, account copy is deleted, and archive stays intact.
+    out.str("");
+    err.str("");
+    ASSERT_EQ(rotstool::run_rotstool({ "legacy", "restore", "--lib", ".", "--unlink", "faramir" }, out, err),
+        rotstool::EXIT_CODE_SUCCESS)
+        << err.str();
+    const std::string restore_out = out.str();
+    const std::string restore_err = err.str();
+    EXPECT_NE(restore_out.find("backup=replaced-account-"), std::string::npos) << restore_out;
+    expect_no_private_canaries(restore_out, &loaded_account);
+    expect_no_private_canaries(restore_err, &loaded_account);
+
+    const std::vector<std::filesystem::path> backup_dirs = count_backup_dirs();
+    ASSERT_EQ(backup_dirs.size(), 1u);
+    expect_archived_file_matches(backup_dirs[0] / "faramir.character.json", expected_char_json, char_mtime);
+    expect_archived_file_matches(backup_dirs[0] / "faramir.objects.json", expected_obj_json, obj_mtime);
+    expect_archived_file_matches(backup_dirs[0] / "faramir.exploits.json", expected_exploits_json, exploits_mtime);
+
+    expect_archived_file_matches(fixture.player_file, fixture.player_bytes, fixture.player_mtime);
+    expect_archived_file_matches(fixture.object_file, fixture.object_bytes, fixture.object_mtime);
+    expect_archived_file_matches(fixture.exploits_file, fixture.exploits_bytes, fixture.exploits_mtime);
+
+    account::AccountData reloaded;
+    ASSERT_TRUE(account::read_account_file(".", ACCOUNT_NAME, &reloaded, &error_message)) << error_message;
+    EXPECT_FALSE(account::account_has_character(reloaded, "faramir"));
+    EXPECT_TRUE(reloaded.character_links.empty());
+    EXPECT_FALSE(account::account_character_file_exists(".", ACCOUNT_NAME, "faramir", &error_message));
+    EXPECT_FALSE(account::account_object_file_exists(".", ACCOUNT_NAME, "faramir", &error_message));
+    EXPECT_FALSE(account::account_exploit_file_exists(".", ACCOUNT_NAME, "faramir", &error_message));
+
+    // list_bundles must skip replaced-account-* directories and keep the original bundle intact.
+    std::vector<legacy_archive::BundleSummary> bundles;
+    ASSERT_TRUE(legacy_archive::list_bundles(".", "faramir", bundles, error_message)) << error_message;
+    ASSERT_EQ(bundles.size(), 1u);
+    EXPECT_EQ(bundles[0].idnum, 8502L);
+    expect_archived_file_matches(
+        bundles[0].bundle_dir / "players" / "faramir.20.1.8502.1700000500.0",
+        fixture.player_bytes, fixture.player_mtime);
+
+    // Calling backup_replaced_account_files twice at the same timestamp/idnum uses -2 suffix.
+    const std::filesystem::path sample_source = std::filesystem::path("sample-account.json");
+    write_bytes_file(sample_source, "sample-1");
+    legacy_archive::AccountBackupResult first_backup;
+    legacy_archive::AccountBackupResult second_backup;
+    ASSERT_TRUE(legacy_archive::backup_replaced_account_files(
+        ".", "samplechar", MIGRATED_AT, 42, { sample_source }, first_backup, error_message))
+        << error_message;
+    ASSERT_TRUE(legacy_archive::backup_replaced_account_files(
+        ".", "samplechar", MIGRATED_AT, 42, { sample_source }, second_backup, error_message))
+        << error_message;
+    EXPECT_EQ(first_backup.backup_id, "replaced-account-1700020000-42");
+    EXPECT_EQ(second_backup.backup_id, "replaced-account-1700020000-42-2");
+
+    // Calling backup_replaced_account_files with missing files creates no directory.
+    legacy_archive::AccountBackupResult empty_backup;
+    ASSERT_TRUE(legacy_archive::backup_replaced_account_files(
+        ".", "nobody", MIGRATED_AT, 1, { "accounts/missing.character.json" }, empty_backup, error_message))
+        << error_message;
+    EXPECT_TRUE(empty_backup.backup_id.empty());
+    const std::filesystem::path nobody_archive_dir = legacy_archive::character_archive_directory(".", "nobody");
+    EXPECT_FALSE(path_exists_no_throw(nobody_archive_dir));
+
+    // Symlink source passed to backup_replaced_account_files must be refused.
+    std::error_code cwd_error;
+    const std::filesystem::path cwd = std::filesystem::current_path(cwd_error);
+    ASSERT_FALSE(cwd_error) << cwd_error.message();
+    const std::filesystem::path symlink_source = std::filesystem::path("sample-link.json");
+    std::error_code symlink_error;
+    std::filesystem::create_symlink(cwd / sample_source, symlink_source, symlink_error);
+    if (!symlink_error) {
+        legacy_archive::AccountBackupResult symlink_backup;
+        EXPECT_FALSE(legacy_archive::backup_replaced_account_files(
+            ".", "symlinkchar", MIGRATED_AT, 43, { symlink_source }, symlink_backup, error_message));
+        const std::filesystem::path symlink_char_dir = legacy_archive::character_archive_directory(".", "symlinkchar");
+        EXPECT_FALSE(path_exists_no_throw(symlink_char_dir));
+    }
+
+    // Tampered link.object_path = "account.json" must be refused before restoring or backing up.
+    const char_file_u tampered_char = make_legacy_character("pippin", 8505);
+    LegacyFixturePaths tampered_fixture = write_legacy_character_fixture(tampered_char);
+    const std::filesystem::path versioned_pippin
+        = tampered_fixture.player_file.string() + ".20.1.8505.1700000500.0";
+    std::filesystem::rename(tampered_fixture.player_file, versioned_pippin, rename_error);
+    ASSERT_FALSE(rename_error) << rename_error.message();
+    tampered_fixture.player_file = versioned_pippin;
+    ASSERT_TRUE(account::admin_link_and_migrate_character(
+        ".", ACCOUNT_NAME, "pippin", MIGRATED_AT, nullptr, nullptr, &error_message))
+        << error_message;
+
+    account::AccountData tampered_account;
+    ASSERT_TRUE(account::read_account_file(".", ACCOUNT_NAME, &tampered_account, &error_message)) << error_message;
+    ASSERT_FALSE(tampered_account.character_links.empty());
+    tampered_account.character_links[0].object_path = "account.json";
+    ASSERT_TRUE(account::write_account_file(".", tampered_account, &error_message)) << error_message;
+
+    out.str("");
+    err.str("");
+    EXPECT_EQ(rotstool::run_rotstool({ "legacy", "restore", "--lib", ".", "--unlink", "pippin" }, out, err),
+        rotstool::EXIT_CODE_FAILURE);
+    EXPECT_FALSE(path_exists_no_throw(tampered_fixture.player_file));
+    const std::filesystem::path pippin_archive_dir = legacy_archive::character_archive_directory(".", "pippin");
+    std::error_code pippin_iter_error;
+    const std::filesystem::directory_iterator pippin_end;
+    std::filesystem::directory_iterator pippin_it(pippin_archive_dir, pippin_iter_error);
+    while (!pippin_iter_error && pippin_it != pippin_end) {
+        const std::filesystem::path entry_path = pippin_it->path();
+        const std::filesystem::path entry_filename = entry_path.filename();
+        const std::string entry_name = entry_filename.string();
+        EXPECT_NE(entry_name.rfind("replaced-account-", 0), 0u) << entry_name;
+        pippin_it.increment(pippin_iter_error);
+    }
+    ASSERT_FALSE(pippin_iter_error) << pippin_iter_error.message();
+
+    // Valid nested link.object_path beside a stale canonical objects.json backs up only the linked file.
+    const std::filesystem::path pippin_account_dir
+        = account::account_character_directory(".", ACCOUNT_NAME, "pippin");
+    const std::filesystem::path nested_object_path = pippin_account_dir / "sub" / "pippin.objects.json";
+    const std::string original_pippin_obj_json
+        = read_bytes_file(account::account_character_object_path(".", ACCOUNT_NAME, "pippin"));
+    write_bytes_file(nested_object_path, original_pippin_obj_json);
+    // Write raw account.json on disk because write_account_file() normalizes safe nested paths back.
+    const std::filesystem::path account_json_path = pippin_account_dir / "account.json";
+    std::string raw_account_json = read_bytes_file(account_json_path);
+    constexpr std::string_view old_object_path = "\"object_path\": \"account.json\"";
+    const std::size_t object_path_pos = raw_account_json.find(old_object_path);
+    ASSERT_NE(object_path_pos, std::string::npos) << raw_account_json;
+    const std::size_t old_object_path_size = old_object_path.size();
+    raw_account_json.replace(
+        object_path_pos, old_object_path_size,
+        "\"object_path\": \"sub/pippin.objects.json\"");
+    write_bytes_file(account_json_path, raw_account_json);
+    // Plant a stale canonical file alongside the nested copy to confirm no duplicate-basename failure.
+    write_bytes_file(account::account_character_object_path(".", ACCOUNT_NAME, "pippin"), "stale-canonical");
+
+    out.str("");
+    err.str("");
+    ASSERT_EQ(rotstool::run_rotstool({ "legacy", "restore", "--lib", ".", "--unlink", "pippin" }, out, err),
+        rotstool::EXIT_CODE_SUCCESS)
+        << err.str();
+    std::vector<std::filesystem::path> pippin_backups;
+    std::filesystem::directory_iterator pippin_after_it(pippin_archive_dir, pippin_iter_error);
+    while (!pippin_iter_error && pippin_after_it != pippin_end) {
+        const std::filesystem::path entry_path = pippin_after_it->path();
+        const std::filesystem::path entry_filename = entry_path.filename();
+        const std::string entry_name = entry_filename.string();
+        if (entry_name.rfind("replaced-account-", 0) == 0) {
+            pippin_backups.push_back(entry_path);
+        }
+        pippin_after_it.increment(pippin_iter_error);
+    }
+    ASSERT_FALSE(pippin_iter_error) << pippin_iter_error.message();
+    ASSERT_EQ(pippin_backups.size(), 1u);
+    EXPECT_EQ(read_bytes_file(pippin_backups[0] / "pippin.objects.json"), original_pippin_obj_json);
+}
+
+TEST_F(LegacyMigrationArchiveTest, RotstoolLegacyRestoreRefusesIdnumCollisionAfterRenameAndLiveLegacy)
+{
+    create_player_buckets();
+    create_verified_account();
+    account::AccountData loaded_account;
+    std::string error_message;
+    ASSERT_TRUE(account::read_account_file(".", ACCOUNT_NAME, &loaded_account, &error_message))
+        << error_message;
+
+    // 1. Collision with a renamed account-native character holding the same idnum.
+    const char_file_u first = make_legacy_character("boromir", 8503);
+    LegacyFixturePaths first_fixture = write_legacy_character_fixture(first);
+    const std::filesystem::path versioned_boromir
+        = first_fixture.player_file.string() + ".20.1.8503.1700000500.0";
+    std::error_code rename_error;
+    std::filesystem::rename(first_fixture.player_file, versioned_boromir, rename_error);
+    ASSERT_FALSE(rename_error) << rename_error.message();
+    first_fixture.player_file = versioned_boromir;
+
+    ASSERT_TRUE(account::admin_link_and_migrate_character(
+        ".", ACCOUNT_NAME, "boromir", MIGRATED_AT, nullptr, nullptr, &error_message))
+        << error_message;
+    ASSERT_TRUE(account::admin_rename_linked_character(
+        ".", ACCOUNT_NAME, "boromir", "denethorii", MIGRATED_AT + 10, nullptr, &error_message))
+        << error_message;
+
+    std::ostringstream out;
+    std::ostringstream err;
+    EXPECT_EQ(rotstool::run_rotstool({ "legacy", "restore", "--lib", ".", "--unlink", "boromir" }, out, err),
+        rotstool::EXIT_CODE_FAILURE);
+    const std::string err_one = err.str();
+    EXPECT_NE(err_one.find("idnum 8503"), std::string::npos) << err_one;
+    EXPECT_NE(err_one.find("denethorii"), std::string::npos) << err_one;
+    expect_no_private_canaries(err_one, &loaded_account);
+    EXPECT_FALSE(path_exists_no_throw(first_fixture.player_file));
+
+    // Confirm denethorii stayed linked and NO replaced-account-* backup was written on refusal.
+    account::AccountData still_linked;
+    ASSERT_TRUE(account::read_account_file(".", ACCOUNT_NAME, &still_linked, &error_message)) << error_message;
+    EXPECT_TRUE(account::account_has_character(still_linked, "denethorii"));
+    const std::filesystem::path boromir_archive_dir = legacy_archive::character_archive_directory(".", "boromir");
+    std::error_code iter_error;
+    const std::filesystem::directory_iterator boromir_end;
+    std::filesystem::directory_iterator boromir_it(boromir_archive_dir, iter_error);
+    while (!iter_error && boromir_it != boromir_end) {
+        const std::filesystem::path entry_path = boromir_it->path();
+        const std::filesystem::path entry_filename = entry_path.filename();
+        const std::string entry_name = entry_filename.string();
+        EXPECT_NE(entry_name.rfind("replaced-account-", 0), 0u) << entry_name;
+        boromir_it.increment(iter_error);
+    }
+    ASSERT_FALSE(iter_error) << iter_error.message();
+
+    // Delete the renamed account-native character so no same-account collision remains.
+    ASSERT_TRUE(account::admin_delete_linked_character(
+        ".", ACCOUNT_NAME, "denethorii", MIGRATED_AT + 20, nullptr, &error_message))
+        << error_message;
+
+    // 2. Cross-account collision with a rival character on a second account.
+    ASSERT_TRUE(account::create_account(
+        ".", "beta-admin", "beta.owner@example.com", ACCOUNT_PASSWORD, CREATED_AT, nullptr, &error_message))
+        << error_message;
+    ASSERT_TRUE(account::admin_verify_email(
+        ".", "beta-admin", "VerifierAdmin", CREATED_AT, nullptr, &error_message))
+        << error_message;
+    const char_file_u cross_rival = make_legacy_character("eomerii", 8503);
+    write_legacy_character_fixture(cross_rival);
+    ASSERT_TRUE(account::admin_link_and_migrate_character(
+        ".", "beta-admin", "eomerii", MIGRATED_AT, nullptr, nullptr, &error_message))
+        << error_message;
+
+    out.str("");
+    err.str("");
+    EXPECT_EQ(rotstool::run_rotstool({ "legacy", "restore", "--lib", ".", "boromir" }, out, err),
+        rotstool::EXIT_CODE_FAILURE);
+    const std::string err_cross = err.str();
+    EXPECT_NE(err_cross.find("idnum 8503"), std::string::npos) << err_cross;
+    EXPECT_NE(err_cross.find("eomerii"), std::string::npos) << err_cross;
+    EXPECT_EQ(err_cross.find("beta.owner@example.com"), std::string::npos) << err_cross;
+    expect_no_private_canaries(err_cross, &loaded_account);
+
+    // Corrupt rival character JSON must fail closed without leaking email.
+    const std::filesystem::path cross_rival_json
+        = account::account_character_player_path(".", "beta-admin", "eomerii");
+    write_bytes_file(cross_rival_json, "{corrupt-json");
+    out.str("");
+    err.str("");
+    EXPECT_EQ(rotstool::run_rotstool({ "legacy", "restore", "--lib", ".", "boromir" }, out, err),
+        rotstool::EXIT_CODE_FAILURE);
+    EXPECT_EQ(err.str().find("beta.owner@example.com"), std::string::npos) << err.str();
+    ASSERT_TRUE(account::admin_delete_linked_character(
+        ".", "beta-admin", "eomerii", MIGRATED_AT + 30, nullptr, &error_message))
+        << error_message;
+
+    // 3. Description text containing "idnum 8503" must NOT cause a false-positive collision,
+    // while "idnum 1" inside description above real "idnum 8503" must NOT mask the real collision.
+    char_file_u false_pos = make_legacy_character("gandalf", 9999);
+    std::snprintf(false_pos.description, sizeof(false_pos.description), "Notes:\nidnum 8503\nEnd.");
+    const LegacyFixturePaths rival_fixture = write_legacy_character_fixture(false_pos);
+    // Add a real rival with malformed "idnum -abc" to confirm fail-closed parsing.
+    const std::filesystem::path malformed_rival = std::filesystem::path("players") / "F-J" / "frodoii";
+    write_bytes_file(malformed_rival, "name        frodoii\ndescription \nhello~\nidnum       -abc\nend\n");
+    out.str("");
+    err.str("");
+    EXPECT_EQ(rotstool::run_rotstool({ "legacy", "restore", "--lib", ".", "boromir" }, out, err),
+        rotstool::EXIT_CODE_FAILURE);
+    std::error_code remove_error;
+    std::filesystem::remove(malformed_rival, remove_error);
+    ASSERT_FALSE(remove_error) << remove_error.message();
+
+    // Symlink in players/ bucket must fail closed.
+    std::error_code cwd_error;
+    const std::filesystem::path cwd = std::filesystem::current_path(cwd_error);
+    ASSERT_FALSE(cwd_error) << cwd_error.message();
+    const std::filesystem::path player_symlink = std::filesystem::path("players") / "F-J" / "fakesymlink";
+    std::error_code symlink_error;
+    std::filesystem::create_symlink(cwd / rival_fixture.player_file, player_symlink, symlink_error);
+    if (!symlink_error) {
+        out.str("");
+        err.str("");
+        EXPECT_EQ(rotstool::run_rotstool({ "legacy", "restore", "--lib", ".", "boromir" }, out, err),
+            rotstool::EXIT_CODE_FAILURE);
+        EXPECT_NE(err.str().find("symlink"), std::string::npos) << err.str();
+        std::filesystem::remove(player_symlink, remove_error);
+        ASSERT_FALSE(remove_error) << remove_error.message();
+    }
+
+    // With only the description-mentioning non-colliding rival present, restore succeeds!
+    out.str("");
+    err.str("");
+    ASSERT_EQ(rotstool::run_rotstool({ "legacy", "restore", "--lib", ".", "boromir" }, out, err),
+        rotstool::EXIT_CODE_SUCCESS)
+        << err.str();
+    expect_archived_file_matches(first_fixture.player_file, first_fixture.player_bytes, first_fixture.player_mtime);
+    expect_archived_file_matches(first_fixture.object_file, first_fixture.object_bytes, first_fixture.object_mtime);
+    expect_archived_file_matches(first_fixture.exploits_file, first_fixture.exploits_bytes, first_fixture.exploits_mtime);
+
+    // Clean up restored boromir so we can verify real collision detection cases.
+    std::filesystem::remove(first_fixture.player_file, remove_error);
+    ASSERT_FALSE(remove_error) << remove_error.message();
+    std::filesystem::remove(first_fixture.object_file, remove_error);
+    ASSERT_FALSE(remove_error) << remove_error.message();
+    std::filesystem::remove(first_fixture.exploits_file, remove_error);
+    ASSERT_FALSE(remove_error) << remove_error.message();
+
+    // 4. Description "idnum 1" above real "idnum 8503" must STILL refuse restore.
+    write_bytes_file(rival_fixture.player_file,
+        "name        gandalf\ndescription \nidnum 1\n~\nidnum       8503\nend\n");
+    out.str("");
+    err.str("");
+    EXPECT_EQ(rotstool::run_rotstool({ "legacy", "restore", "--lib", ".", "boromir" }, out, err),
+        rotstool::EXIT_CODE_FAILURE);
+    const std::string err_two = err.str();
+    EXPECT_NE(err_two.find("idnum 8503"), std::string::npos) << err_two;
+    EXPECT_NE(err_two.find("gandalf"), std::string::npos) << err_two;
+    expect_no_private_canaries(err_two, &loaded_account);
+    EXPECT_FALSE(path_exists_no_throw(first_fixture.player_file));
+
+    // 5. Collision with a versioned live legacy file holding idnum 8503.
+    const std::filesystem::path versioned_rival
+        = rival_fixture.player_file.string() + ".20.1.8503.1700000500.0";
+    std::filesystem::rename(rival_fixture.player_file, versioned_rival, rename_error);
+    ASSERT_FALSE(rename_error) << rename_error.message();
+    out.str("");
+    err.str("");
+    EXPECT_EQ(rotstool::run_rotstool({ "legacy", "restore", "--lib", ".", "boromir" }, out, err),
+        rotstool::EXIT_CODE_FAILURE);
+    const std::string err_three = err.str();
+    EXPECT_NE(err_three.find("idnum 8503"), std::string::npos) << err_three;
+    EXPECT_NE(err_three.find("gandalf"), std::string::npos) << err_three;
+    expect_no_private_canaries(err_three, &loaded_account);
+    EXPECT_FALSE(path_exists_no_throw(first_fixture.player_file));
+}
+
+TEST_F(LegacyMigrationArchiveTest, PlayerMenuLinkFailureHidesServerPathsButRecordsAccountError)
+{
+    create_verified_account();
+    account::AccountData loaded_account;
+    std::string error_message;
+    ASSERT_TRUE(account::read_account_file(".", ACCOUNT_NAME, &loaded_account, &error_message))
+        << error_message;
+    account_errors::clear();
+    const char_file_u menu_char = make_legacy_character("legolas", 8504);
+    const LegacyFixturePaths menu_fixture = write_legacy_character_fixture(menu_char);
+    index_legacy_character(menu_char, menu_fixture.player_file);
+
+    // Block archive directory creation so admin_link_and_migrate_character fails with a path detail.
+    write_bytes_file("legacy_archive", "blocker");
+
+    descriptor_data descriptor = make_account_menu_descriptor();
+    TestDescriptorRelease descriptor_release(&descriptor);
+
+    char link_choice[] = "3";
+    nanny(&descriptor, link_choice);
+    char name_input[] = "legolas";
+    nanny(&descriptor, name_input);
+
+    descriptor.output[0] = '\0';
+    descriptor.bufptr = 0;
+    descriptor.bufspace = SMALL_BUFSIZE - 1;
+    testing::internal::CaptureStderr();
+    char password_input[] = "CanaryPw1";
+    nanny(&descriptor, password_input);
+    const std::string stderr_output = testing::internal::GetCapturedStderr();
+    expect_no_private_canaries(stderr_output, &loaded_account);
+
+    const std::string player_output = descriptor.output;
+    EXPECT_NE(player_output.find("That character could not be linked right now. Please contact an immortal."),
+        std::string::npos)
+        << player_output;
+    EXPECT_EQ(player_output.find("legacy_archive"), std::string::npos) << player_output;
+    EXPECT_EQ(player_output.find("not a directory"), std::string::npos) << player_output;
+    expect_no_private_canaries(player_output, &loaded_account, EmailCheck::Skip);
+
+    const std::vector<account_errors::Entry> recorded = account_errors::recent(5);
+    ASSERT_FALSE(recorded.empty());
+    EXPECT_EQ(recorded[0].source, account_errors::Source::Migration);
+    EXPECT_EQ(recorded[0].account, ACCOUNT_NAME);
+    EXPECT_EQ(recorded[0].character, "legolas");
+    EXPECT_NE(recorded[0].reason.find("legacy_archive"), std::string::npos) << recorded[0].reason;
+    expect_no_private_canaries(recorded[0].reason, &loaded_account);
+
+    expect_archived_file_matches(menu_fixture.player_file, menu_fixture.player_bytes, menu_fixture.player_mtime);
+    account::AccountData reloaded;
+    ASSERT_TRUE(account::read_account_file(".", ACCOUNT_NAME, &reloaded, &error_message)) << error_message;
+    EXPECT_FALSE(account::account_has_character(reloaded, "legolas"));
 }

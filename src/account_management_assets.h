@@ -76,6 +76,11 @@ bool account_exploit_file_exists(const std::string& root_directory, const std::s
 // Removes character_name's exploit file under account_name if present; succeeds if absent.
 bool remove_account_exploit_file(const std::string& root_directory, const std::string& account_name, const std::string& character_name, std::string* error_message = nullptr);
 
+// Validates that character_name is linked to account_name and owns canonical/safe character,
+// object, and exploits paths (matching admin_delete_linked_character), writing the resolved paths
+// to *out_paths. Returns false if validation fails or out_paths is null.
+bool resolve_account_character_asset_paths(const std::string& root_directory, const std::string& account_name, const std::string& character_name, std::vector<std::string>* out_paths, std::string* error_message = nullptr);
+
 // Removes stale legacy runtime support files for character_name if present; succeeds if absent.
 bool clear_account_character_runtime_support_files(const std::string& root_directory, const std::string& character_name, std::string* error_message = nullptr);
 

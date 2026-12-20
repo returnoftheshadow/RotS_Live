@@ -1223,6 +1223,17 @@ bool admin_link_and_migrate_character(const std::string& root_directory, const s
     const bool already_linked = account_has_character(stored_account, character_name);
     const bool newly_linked = !already_linked;
 
+    // Refuse overwriting an existing account-native character file (even if orphaned while unlinked).
+    bool account_character_exists = false;
+    if (!inspect_account_character_file(root_directory, account_name, character_name, &account_character_exists, error_message)) {
+        return false;
+    }
+
+    if (account_character_exists) {
+        set_error(error_message, "Character is already migrated to account storage.");
+        return false;
+    }
+
     if (newly_linked) {
         std::string owner_account_name;
         if (!find_character_owner_account(root_directory, character_name, &owner_account_name, error_message)) {
@@ -1303,8 +1314,10 @@ bool admin_link_and_migrate_character(const std::string& root_directory, const s
             std::fprintf(stderr,
                 "SYSERR: Keeping account link and account-native files for '%s' (account '%s') because legacy archive rollback did not complete.\n",
                 character_name.c_str(), account_name.c_str());
+            const std::string fallback_note = retire_remaining_legacy_files_for_retained_link(
+                root_directory, account_name, character_name, updated_at, staged);
             set_error(error_message,
-                archive_error + " Account link and account-native files were retained because archive rollback did not complete.");
+                archive_error + " Account link and account-native files were retained because archive rollback did not complete." + fallback_note);
             return false;
         }
 
@@ -1325,8 +1338,10 @@ bool admin_link_and_migrate_character(const std::string& root_directory, const s
                 std::fprintf(stderr,
                     "SYSERR: Failed to revert account '%s' after archive failure for '%s'; keeping account-native files so the character is not stranded.\n",
                     account_name.c_str(), character_name.c_str());
+                const std::string fallback_note = retire_remaining_legacy_files_for_retained_link(
+                    root_directory, account_name, character_name, updated_at, staged);
                 set_error(error_message,
-                    archive_error + " Failed to revert the account link; account-native files were retained.");
+                    archive_error + " Failed to revert the account link; account-native files were retained." + fallback_note);
             }
         } else {
             roll_back_account_native_outputs_if_safe(root_directory, account_name, character_name, staged);
@@ -1577,4 +1592,3 @@ bool admin_delete_linked_character(const std::string& root_directory, const std:
     set_error(error_message, "");
     return true;
 }
-

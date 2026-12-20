@@ -3493,6 +3493,7 @@ TEST(InterpreAccountMenu, LegacyLinkMalformedObjectMigrationFailureClearsPending
     std::snprintf(descriptor.account_character_name,
         sizeof(descriptor.account_character_name), "%s", "aragorn");
 
+    account_errors::clear();
     char password[] = "LegacyPw1";
     nanny(&descriptor, password);
 
@@ -3506,7 +3507,18 @@ TEST(InterpreAccountMenu, LegacyLinkMalformedObjectMigrationFailureClearsPending
     EXPECT_FALSE(account::account_has_character(reloaded_account, "aragorn"));
     EXPECT_TRUE(reloaded_account.characters.empty());
     EXPECT_TRUE(reloaded_account.character_links.empty());
-    EXPECT_NE(std::string(descriptor.output).find("Truncated objects data"), std::string::npos);
+    const std::string player_output = descriptor.output;
+    EXPECT_NE(player_output.find("That character could not be linked right now. Please contact an immortal."),
+        std::string::npos)
+        << player_output;
+    EXPECT_EQ(player_output.find("Truncated objects data"), std::string::npos) << player_output;
+    const std::vector<account_errors::Entry> recorded = account_errors::recent(5);
+    ASSERT_FALSE(recorded.empty());
+    EXPECT_EQ(recorded[0].source, account_errors::Source::Migration);
+    EXPECT_EQ(recorded[0].account, "acct");
+    EXPECT_EQ(recorded[0].character, "aragorn");
+    EXPECT_NE(recorded[0].reason.find("Truncated objects data"), std::string::npos)
+        << recorded[0].reason;
 
     struct stat file_info {};
     EXPECT_EQ(stat(legacy_player_path.c_str(), &file_info), 0);

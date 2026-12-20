@@ -7,7 +7,8 @@
 #include <vector>
 
 // Archives retired legacy character files into write-once bundles under
-// <root>/<ARCHIVE_ROOT_NAME>/ and copies bundles back while leaving the archive intact.
+// <root>/<ARCHIVE_ROOT_NAME>/, copies bundles back while leaving the archive intact, and stores
+// write-once replaced-account-* backup directories under each character's archive directory.
 // Assumes offline or single-writer access for each character path.
 namespace legacy_archive {
 
@@ -60,6 +61,8 @@ struct ArchivedBundle {
 struct BundleSummary {
     // Unique bundle identifier; format matches ReservedBundle::bundle_id.
     std::string bundle_id;
+    // Parsed numeric player idnum from bundle_id (0 if it exceeds long range).
+    long idnum = 0;
     // Path to the bundle directory.
     std::filesystem::path bundle_dir;
     // Encoded on-disk relative paths inside bundle_dir (e.g., "players/u-con.1.1.42.170000.0").
@@ -72,6 +75,16 @@ struct RestoreResult {
     std::string bundle_id;
     // Destination paths written in players/, plrobjs/, and exploits/.
     std::vector<std::filesystem::path> restored_files;
+};
+
+// Outcome of backing up account-native JSON files before they are replaced or deleted.
+struct AccountBackupResult {
+    // Unique backup directory name (replaced-account-<backed_up_at>-<idnum>[-<seq>]).
+    std::string backup_id;
+    // Full path to the created write-once backup directory under <root>/legacy_archive/.
+    std::filesystem::path backup_dir;
+    // Destination paths copied into backup_dir.
+    std::vector<std::filesystem::path> backed_up_files;
 };
 
 // Encodes one path segment reversibly so Windows reserved stems never collide on NTFS.
@@ -97,7 +110,8 @@ void release_reserved_bundle(ReservedBundle& in_out_reserved,
 
 // Moves existing legacy files into in_out_reserved's bundle directory. On failure, rolls back
 // moved files and leaves any unrestored entries in out_archived.moved_files (empty means
-// rollback completed cleanly).
+// rollback completed cleanly). On true return, out_error_message may contain non-fatal
+// permission or timestamp warnings.
 [[nodiscard]] bool archive_files(ReservedBundle& in_out_reserved, const LegacyFileSet& sources,
     ArchivedBundle& out_archived, std::string& out_error_message);
 
@@ -109,8 +123,9 @@ void release_reserved_bundle(ReservedBundle& in_out_reserved,
     ArchivedBundle& in_out_archived, std::string& out_error_message);
 
 // Lists archived bundles for character_name ordered numerically by timestamp, idnum, and seq.
-// Skips empty directories, non-matching bundle names, and bundle-level symlinks; returns false
-// if a bundle contains a symlink or symlinked subdirectory, or if an archive ancestor is a symlink.
+// Skips empty directories, replaced-account-* backups, non-matching bundle names, and bundle-level
+// symlinks; returns false if a bundle contains a symlink or symlinked subdirectory, or if an
+// archive ancestor is a symlink.
 [[nodiscard]] bool list_bundles(const std::filesystem::path& root_directory,
     std::string_view character_name, std::vector<BundleSummary>& out_bundles,
     std::string& out_error_message);
@@ -122,6 +137,17 @@ void release_reserved_bundle(ReservedBundle& in_out_reserved,
 [[nodiscard]] bool restore_bundle(const std::filesystem::path& root_directory,
     std::string_view character_name, std::string_view bundle_id,
     RestoreResult& out_result, std::string& out_error_message);
+
+// Copies existing regular non-symlink account-native files into a write-once directory named by
+// AccountBackupResult::backup_id under character_archive_directory(). Skips missing or empty paths;
+// leaves out_result empty (creating no directory) if no source file exists. Returns false on
+// non-regular/symlink entries, unsafe filenames, or duplicate encoded filenames. On failure,
+// removes copied files and the empty backup directory. On true return, out_error_message may
+// contain non-fatal permission or timestamp warnings.
+[[nodiscard]] bool backup_replaced_account_files(const std::filesystem::path& root_directory,
+    std::string_view character_name, long backed_up_at, long idnum,
+    const std::vector<std::filesystem::path>& source_files,
+    AccountBackupResult& out_result, std::string& out_error_message);
 
 } // namespace legacy_archive
 

@@ -15,6 +15,8 @@ namespace {
 
     // Prefix used for reversible escaping of Windows reserved stems and literal "u-" prefixes.
     constexpr std::string_view PORTABLE_PREFIX = "u-";
+    // Prefix used for write-once replaced account-native backups under the archive root.
+    constexpr std::string_view REPLACED_ACCOUNT_PREFIX = "replaced-account-";
     // Upper bound on collision suffixes probed when reserving one bundle directory.
     constexpr int MAX_BUNDLE_SEQUENCE = 10000;
     // Subdirectories stored inside each bundle and mirrored under the live lib root.
@@ -815,6 +817,53 @@ namespace {
         return true;
     }
 
+    // Creates a unique owner-only subdirectory under char_dir named <base_id>[-<seq>].
+    bool reserve_unique_private_directory(const std::filesystem::path& char_dir,
+        std::string_view normalized_name, std::string_view base_id,
+        std::filesystem::path& out_dir, std::string& out_id, std::string& out_error_message)
+    {
+        for (int sequence = 1; sequence <= MAX_BUNDLE_SEQUENCE; ++sequence) {
+            std::string candidate_id(base_id);
+            if (sequence > 1) {
+                candidate_id += "-" + std::to_string(sequence);
+            }
+
+            std::filesystem::path candidate_dir = char_dir / candidate_id;
+            std::error_code create_error;
+            const bool created = std::filesystem::create_directory(candidate_dir, create_error);
+            if (created && !create_error) {
+                std::error_code perm_error;
+                std::filesystem::permissions(
+                    candidate_dir, std::filesystem::perms::owner_all,
+                    std::filesystem::perm_options::replace | std::filesystem::perm_options::nofollow,
+                    perm_error);
+                if (perm_error) {
+                    const std::string candidate_text = candidate_dir.string();
+                    const std::string perm_error_text = perm_error.message();
+                    out_error_message = "Failed to restrict permissions on legacy archive directory '" + candidate_text + "': " + perm_error_text;
+                    remove_empty_directory_best_effort(candidate_dir, &out_error_message);
+                    return false;
+                }
+
+                out_dir = std::move(candidate_dir);
+                out_id = std::move(candidate_id);
+                out_error_message.clear();
+                return true;
+            }
+
+            if (create_error && create_error != std::errc::file_exists) {
+                const std::string candidate_text = candidate_dir.string();
+                const std::string create_error_text = create_error.message();
+                out_error_message = "Failed to reserve legacy archive directory '" + candidate_text + "': " + create_error_text;
+                return false;
+            }
+        }
+
+        const std::string name_text(normalized_name);
+        out_error_message = "Exhausted archive directory sequence numbers for character '" + name_text + "'.";
+        return false;
+    }
+
 } // namespace
 
 std::string encode_portable_segment(std::string_view segment)
@@ -888,51 +937,24 @@ bool reserve_bundle(const std::filesystem::path& root_directory,
     const std::string idnum_text = std::to_string(safe_idnum);
     const std::string base_id = timestamp_text + "-" + idnum_text;
 
-    for (int sequence = 1; sequence <= MAX_BUNDLE_SEQUENCE; ++sequence) {
-        std::string candidate_id = base_id;
-        if (sequence > 1) {
-            candidate_id += "-" + std::to_string(sequence);
-        }
-
-        const std::filesystem::path candidate_dir = char_dir / candidate_id;
-        std::error_code create_error;
-        const bool created = std::filesystem::create_directory(candidate_dir, create_error);
-        if (created && !create_error) {
-            std::error_code perm_error;
-            std::filesystem::permissions(
-                candidate_dir, std::filesystem::perms::owner_all, std::filesystem::perm_options::replace | std::filesystem::perm_options::nofollow, perm_error);
-            if (perm_error) {
-                const std::string candidate_text = candidate_dir.string();
-                const std::string perm_error_text = perm_error.message();
-                out_error_message = "Failed to restrict permissions on legacy archive bundle '" + candidate_text + "': " + perm_error_text;
-                remove_empty_directory_best_effort(candidate_dir, &out_error_message);
-                return false;
-            }
-
-            const std::filesystem::path players_subdir = candidate_dir / "players";
-            if (!create_directory_private(players_subdir, out_error_message)) {
-                remove_empty_directory_best_effort(candidate_dir, &out_error_message);
-                return false;
-            }
-
-            out_reserved.bundle_dir = candidate_dir;
-            out_reserved.bundle_id = std::move(candidate_id);
-            out_reserved.character_name = normalized_name;
-            out_reserved.active = true;
-            out_error_message.clear();
-            return true;
-        }
-
-        if (create_error && create_error != std::errc::file_exists) {
-            const std::string candidate_text = candidate_dir.string();
-            const std::string create_error_text = create_error.message();
-            out_error_message = "Failed to reserve legacy archive bundle '" + candidate_text + "': " + create_error_text;
-            return false;
-        }
+    std::filesystem::path bundle_dir;
+    std::string bundle_id;
+    if (!reserve_unique_private_directory(char_dir, normalized_name, base_id, bundle_dir, bundle_id, out_error_message)) {
+        return false;
     }
 
-    out_error_message = "Exhausted archive bundle sequence numbers for character '" + normalized_name + "'.";
-    return false;
+    const std::filesystem::path players_subdir = bundle_dir / "players";
+    if (!create_directory_private(players_subdir, out_error_message)) {
+        remove_empty_directory_best_effort(bundle_dir, &out_error_message);
+        return false;
+    }
+
+    out_reserved.bundle_dir = std::move(bundle_dir);
+    out_reserved.bundle_id = std::move(bundle_id);
+    out_reserved.character_name = normalized_name;
+    out_reserved.active = true;
+    out_error_message.clear();
+    return true;
 }
 
 void release_reserved_bundle(ReservedBundle& in_out_reserved,
@@ -1069,6 +1091,10 @@ bool list_bundles(const std::filesystem::path& root_directory,
             if (parsed.valid) {
                 BundleSummary summary;
                 summary.bundle_id = bundle_id;
+                const std::uint64_t max_long = static_cast<std::uint64_t>(std::numeric_limits<long>::max());
+                if (parsed.idnum <= max_long) {
+                    summary.idnum = static_cast<long>(parsed.idnum);
+                }
                 summary.bundle_dir = entry_path;
                 if (!collect_bundle_files(summary.bundle_dir, summary.relative_files, out_error_message)) {
                     return false;
@@ -1293,6 +1319,122 @@ bool restore_bundle(const std::filesystem::path& root_directory,
 
     out_result.bundle_id = std::string(bundle_id);
     out_result.restored_files = std::move(written);
+    out_error_message = std::move(metadata_warnings);
+    return true;
+}
+
+bool backup_replaced_account_files(const std::filesystem::path& root_directory,
+    std::string_view character_name, long backed_up_at, long idnum,
+    const std::vector<std::filesystem::path>& source_files,
+    AccountBackupResult& out_result, std::string& out_error_message)
+{
+    out_result = AccountBackupResult { };
+    out_error_message.clear();
+
+    const std::string normalized_name = normalize_character_name(character_name);
+    if (!is_safe_single_segment(normalized_name)) {
+        out_error_message = "Invalid character name for account backup.";
+        return false;
+    }
+
+    std::vector<std::pair<std::filesystem::path, std::string>> files_to_copy;
+    files_to_copy.reserve(source_files.size());
+    std::unordered_set<std::string> seen_encoded_names;
+    for (const std::filesystem::path& source : source_files) {
+        if (source.empty()) {
+            continue;
+        }
+
+        const std::filesystem::path filename = source.filename();
+        const std::string filename_text = filename.string();
+        std::filesystem::file_status status;
+        std::string inspect_error;
+        if (!inspect_symlink_status(source, status, inspect_error)) {
+            out_error_message = "Failed to inspect account file '" + filename_text + "'.";
+            return false;
+        }
+
+        if (status.type() == std::filesystem::file_type::not_found) {
+            continue;
+        }
+
+        if (status.type() != std::filesystem::file_type::regular) {
+            out_error_message = "Account file '" + filename_text + "' is not a regular file.";
+            return false;
+        }
+
+        if (!is_safe_single_segment(filename_text)) {
+            out_error_message = "Account file '" + filename_text + "' has an unsafe filename.";
+            return false;
+        }
+
+        std::string encoded_name = encode_portable_segment(filename_text);
+        if (!seen_encoded_names.insert(encoded_name).second) {
+            out_error_message = "Duplicate account backup filename '" + encoded_name + "'.";
+            return false;
+        }
+
+        files_to_copy.emplace_back(source, std::move(encoded_name));
+    }
+
+    if (files_to_copy.empty()) {
+        return true;
+    }
+
+    const std::string_view bucket = bucket_for_name(normalized_name);
+    const std::string encoded_character = encode_portable_segment(normalized_name);
+    std::filesystem::path char_dir;
+    if (!ensure_archive_path_private(root_directory, bucket, encoded_character, char_dir, out_error_message)) {
+        return false;
+    }
+
+    const long safe_timestamp = std::max(0L, backed_up_at);
+    const long safe_idnum = std::max(0L, idnum);
+    const std::string timestamp_text = std::to_string(safe_timestamp);
+    const std::string idnum_text = std::to_string(safe_idnum);
+    const std::string base_id = std::string(REPLACED_ACCOUNT_PREFIX)
+        + timestamp_text + "-" + idnum_text;
+
+    std::filesystem::path backup_dir;
+    std::string backup_id;
+    if (!reserve_unique_private_directory(char_dir, normalized_name, base_id, backup_dir, backup_id, out_error_message)) {
+        return false;
+    }
+
+    std::vector<std::filesystem::path> copied;
+    std::string metadata_warnings;
+    const auto rollback_copied = [&copied, &backup_dir, &out_error_message]() -> void {
+        for (auto iterator = copied.rbegin(); iterator != copied.rend(); ++iterator) {
+            std::error_code remove_error;
+            std::filesystem::remove(*iterator, remove_error);
+            if (remove_error && remove_error != std::errc::no_such_file_or_directory) {
+                const std::string path_text = iterator->string();
+                const std::string remove_error_text = remove_error.message();
+                append_error(out_error_message,
+                    "Backup rollback failed for '" + path_text + "': " + remove_error_text);
+            }
+        }
+        remove_empty_directory_best_effort(backup_dir, &out_error_message);
+    };
+
+    for (const auto& [source, encoded_name] : files_to_copy) {
+        const std::filesystem::path source_filename = source.filename();
+        const std::string source_filename_text = source_filename.string();
+        const std::filesystem::path destination = backup_dir / encoded_name;
+        std::string copy_message;
+        if (!copy_file_private_preserving_mtime(source, destination, copy_message)) {
+            out_error_message = "Failed to copy account file '" + source_filename_text + "'.";
+            rollback_copied();
+            return false;
+        }
+
+        append_error(metadata_warnings, copy_message);
+        copied.push_back(destination);
+    }
+
+    out_result.backup_id = std::move(backup_id);
+    out_result.backup_dir = std::move(backup_dir);
+    out_result.backed_up_files = std::move(copied);
     out_error_message = std::move(metadata_warnings);
     return true;
 }

@@ -476,6 +476,8 @@ namespace {
         legacy_archive::LegacyFileSet sources;
         // Whether stale_flat_player_file existed before archiving.
         bool stale_flat_present = false;
+        // Player idnum captured during conversion, reused for fallback archive reservations.
+        long idnum = 0;
         // Reserved write-once archive bundle directory for this conversion.
         legacy_archive::ReservedBundle reserved_bundle;
     };
@@ -824,9 +826,10 @@ namespace {
             return false;
         }
 
+        out_staged.idnum = converted_source.specials2.idnum;
         std::string archive_error;
         if (!legacy_archive::reserve_bundle(root_directory, character_name, migrated_at,
-                converted_source.specials2.idnum, out_staged.reserved_bundle, archive_error)) {
+                out_staged.idnum, out_staged.reserved_bundle, archive_error)) {
             set_error(error_message, archive_error);
             roll_back_account_native_outputs_if_safe(root_directory, account_name, character_name, out_staged);
             return false;
@@ -867,6 +870,12 @@ namespace {
             return false;
         }
 
+        if (!archive_error.empty()) {
+            std::fprintf(stderr,
+                "SYSERR: Legacy archive for '%s' (account '%s') completed with warning: %s\n",
+                character_name.c_str(), account_name.c_str(), archive_error.c_str());
+        }
+
         // Best-effort cleanup: legacy originals are safely archived, so failing to unlink a
         // leftover transitional .migration.json must not fail the completed migration.
         std::string snapshot_retirement_error;
@@ -877,6 +886,115 @@ namespace {
         }
 
         return true;
+    }
+
+    // Tri-state result for inspecting a legacy file during retained-link fallback quarantine.
+    enum class FallbackPathPresence {
+        Missing,
+        Present,
+        InspectFailed
+    };
+
+    // Inspects path without following symlinks; logs unexpected inspection errors.
+    FallbackPathPresence inspect_fallback_path(const std::filesystem::path& path,
+        const std::string& character_name, const std::string& account_name, const char* label)
+    {
+        if (path.empty()) {
+            return FallbackPathPresence::Missing;
+        }
+
+        std::error_code status_error;
+        const std::filesystem::file_status status = std::filesystem::symlink_status(path, status_error);
+        if (status_error && status_error != std::errc::no_such_file_or_directory) {
+            const std::string error_text = status_error.message();
+            std::fprintf(stderr,
+                "SYSERR: Failed to inspect %s for retained link '%s' (account '%s'): %s\n",
+                label, character_name.c_str(), account_name.c_str(), error_text.c_str());
+            return FallbackPathPresence::InspectFailed;
+        }
+
+        if (status_error || status.type() == std::filesystem::file_type::not_found) {
+            return FallbackPathPresence::Missing;
+        }
+
+        return FallbackPathPresence::Present;
+    }
+
+    // Fallback for retained-link failures: moves any remaining live legacy player file (and stale
+    // flat copy or remaining sidecars) aside into a fresh archive bundle so boot indexing cannot
+    // fail closed on duplicate entries against the retained account-native character.
+    // Returns early when neither player file exists (boot indexing only reads players/).
+    // Returns a brief operator-facing summary note to append to error_message.
+    std::string retire_remaining_legacy_files_for_retained_link(const std::string& root_directory,
+        const std::string& account_name, const std::string& character_name,
+        long migrated_at, const StagedLegacyMigration& staged)
+    {
+        const FallbackPathPresence player_presence = inspect_fallback_path(
+            staged.sources.player_file, character_name, account_name, "legacy player file");
+        const FallbackPathPresence stale_flat_presence = inspect_fallback_path(
+            staged.sources.stale_flat_player_file, character_name, account_name, "stale flat player file");
+        if (player_presence == FallbackPathPresence::InspectFailed
+            || stale_flat_presence == FallbackPathPresence::InspectFailed) {
+            return " Failed to inspect remaining live legacy files; operator intervention is required.";
+        }
+
+        const bool player_exists = player_presence == FallbackPathPresence::Present;
+        const bool stale_flat_exists = stale_flat_presence == FallbackPathPresence::Present;
+        if (!player_exists && !stale_flat_exists) {
+            return "";
+        }
+
+        legacy_archive::LegacyFileSet remaining;
+        if (player_exists) {
+            remaining.player_file = staged.sources.player_file;
+            if (stale_flat_exists) {
+                remaining.stale_flat_player_file = staged.sources.stale_flat_player_file;
+            }
+        } else {
+            remaining.player_file = staged.sources.stale_flat_player_file;
+        }
+
+        const FallbackPathPresence object_presence = inspect_fallback_path(
+            staged.sources.object_file, character_name, account_name, "legacy object file");
+        if (object_presence == FallbackPathPresence::Present) {
+            remaining.object_file = staged.sources.object_file;
+        }
+
+        const FallbackPathPresence exploits_presence = inspect_fallback_path(
+            staged.sources.exploits_file, character_name, account_name, "legacy exploits file");
+        if (exploits_presence == FallbackPathPresence::Present) {
+            remaining.exploits_file = staged.sources.exploits_file;
+        }
+
+        legacy_archive::ReservedBundle fallback_bundle;
+        std::string reserve_error;
+        if (!legacy_archive::reserve_bundle(root_directory, character_name, migrated_at,
+                staged.idnum, fallback_bundle, reserve_error)) {
+            std::fprintf(stderr,
+                "SYSERR: Failed to reserve fallback archive bundle for retained link '%s' (account '%s'): %s. Operator intervention is required to avoid duplicate boot-index entries.\n",
+                character_name.c_str(), account_name.c_str(), reserve_error.c_str());
+            return " Failed to quarantine remaining live legacy files; operator intervention is required.";
+        }
+
+        legacy_archive::ArchivedBundle fallback_archived;
+        std::string fallback_error;
+        if (!legacy_archive::archive_files(fallback_bundle, remaining, fallback_archived, fallback_error)) {
+            std::fprintf(stderr,
+                "SYSERR: Failed to move remaining legacy files aside for retained link '%s' (account '%s'): %s. Operator intervention is required to avoid duplicate boot-index entries.\n",
+                character_name.c_str(), account_name.c_str(), fallback_error.c_str());
+            return " Failed to quarantine remaining live legacy files; operator intervention is required.";
+        }
+
+        if (!fallback_error.empty()) {
+            std::fprintf(stderr,
+                "SYSERR: Fallback archive '%s' for retained link '%s' (account '%s') completed with warning: %s\n",
+                fallback_archived.bundle_id.c_str(), character_name.c_str(), account_name.c_str(), fallback_error.c_str());
+        }
+
+        std::fprintf(stderr,
+            "SYSERR: Moved remaining legacy files for retained link '%s' (account '%s') into fallback archive bundle '%s' to prevent duplicate boot-index entries.\n",
+            character_name.c_str(), account_name.c_str(), fallback_archived.bundle_id.c_str());
+        return " Remaining live legacy files were moved to archive bundle '" + fallback_archived.bundle_id + "'.";
     }
 
     // Stages, verifies, archives legacy originals into a write-once bundle, and cleans up any
@@ -892,12 +1010,17 @@ namespace {
 
         bool archive_rolled_back_cleanly = true;
         if (!finalize_staged_legacy_migration(root_directory, account_name, character_name, staged, error_message, &archive_rolled_back_cleanly)) {
-            if (archive_rolled_back_cleanly) {
+            if (archive_rolled_back_cleanly && legacy_originals_are_intact(staged)) {
                 roll_back_account_native_outputs_if_safe(root_directory, account_name, character_name, staged);
             } else {
                 std::fprintf(stderr,
                     "SYSERR: Keeping account-native files for '%s' (account '%s') because archive rollback did not complete.\n",
                     character_name.c_str(), account_name.c_str());
+                const std::string fallback_note = retire_remaining_legacy_files_for_retained_link(
+                    root_directory, account_name, character_name, migrated_at, staged);
+                if (error_message != nullptr && !fallback_note.empty()) {
+                    *error_message += fallback_note;
+                }
             }
             return false;
         }
