@@ -1,7 +1,6 @@
 #ifndef ROTS_PERSISTENCE_CODEC_SCHEMA_STREAM_HELPERS_H
 #define ROTS_PERSISTENCE_CODEC_SCHEMA_STREAM_HELPERS_H
 
-#include "character_names.h"
 #include "json_stream_reader.h"
 #include "rots/bit_flags/bit_flags.h"
 #include "rots/domain_ids/domain_ids.h"
@@ -36,19 +35,12 @@ namespace rots::persistence_codec::detail {
     return true;
 }
 
-// Reads a signed integer guaranteed to fit int32_t into out_value.
-[[nodiscard]] inline bool read_int32_from_int64(
-    JsonStreamReader& reader, std::int64_t& out_value) noexcept
-{
-    return reader.parse_integer(out_value) && fits_int32(out_value);
-}
-
 // Reads a legacy signed-32-bit wire flag mask into unsigned BitFlags.
 [[nodiscard]] inline bool read_wire_mask(
     JsonStreamReader& reader, bit_flags::BitFlags& out_bits) noexcept
 {
     std::int64_t signed_value = 0;
-    if (!read_int32_from_int64(reader, signed_value)) {
+    if (!reader.parse_integer(signed_value) || !fits_int32(signed_value)) {
         return false;
     }
 
@@ -89,34 +81,20 @@ namespace rots::persistence_codec::detail {
     return true;
 }
 
-// Parses an array of known flag names against table into out_values and writes their OR mask.
-template <std::size_t Count>
-[[nodiscard]] inline bool read_flag_array(JsonStreamReader& reader,
-    std::vector<std::string>& out_values, const Flag (&table)[Count], std::uint32_t& out_mask)
+// Reads an array of flag names into out_values.
+[[nodiscard]] inline bool read_flag_array(
+    JsonStreamReader& reader, std::vector<std::string>& out_values)
 {
     out_values.clear();
-    std::uint32_t combined = 0;
-    const bool parsed = reader.parse_array([&]() -> bool {
+    return reader.parse_array([&]() -> bool {
         std::string_view name;
         if (!reader.parse_plain_string_view(name)) {
             return false;
         }
 
-        std::uint32_t bit = 0;
-        if (!find_flag_mask(name, table, bit)) {
-            return false;
-        }
-
-        combined |= bit;
         out_values.emplace_back(name);
         return true;
     });
-    if (!parsed) {
-        return false;
-    }
-
-    out_mask = combined;
-    return true;
 }
 
 } // namespace rots::persistence_codec::detail

@@ -333,6 +333,7 @@ namespace {
         enchantment.type = ENCHANT_TYPE_OB;
         enchantment.source_element.assign(reader.slice_from(element_start));
         in_out_item.enchants.push_back(std::move(enchantment));
+        // Allocation bound; validate_object_common() owns the limit.
         return in_out_item.enchants.size() <= MAX_ENCHANTMENTS;
     }
 
@@ -488,7 +489,7 @@ namespace {
 
             if (key == "time") {
                 return mark_member_seen(seen_fields, RENT_TIME)
-                    && read_int32_from_int64(reader, out_record.saved_at);
+                    && reader.parse_integer(out_record.saved_at);
             }
 
             if (key == "rentcode") {

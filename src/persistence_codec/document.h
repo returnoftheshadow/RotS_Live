@@ -454,7 +454,7 @@ struct Fields {
         }
 
         if (auto* historical = std::get_if<std::int64_t>(&in_out_reference)) {
-            return *historical < 0 && scalar(*historical);
+            return valid_player_reference(in_out_reference) && scalar(*historical);
         }
 
         return scalar(std::get<domain_ids::PersistentId>(in_out_reference));
@@ -472,7 +472,7 @@ struct Fields {
 
         // The server holds these fields in 32-bit int and long variables.
         if constexpr (std::is_same_v<Data, std::int64_t>) {
-            return in_out_data >= INT32_MIN && in_out_data <= INT32_MAX;
+            return fits_int32(in_out_data);
         }
 
         return true;

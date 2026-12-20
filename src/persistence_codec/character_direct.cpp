@@ -811,12 +811,12 @@ namespace {
         const bool parsed = reader.parse_object([&](std::string_view key) -> bool {
             if (key == "birth") {
                 return mark_member_seen(seen_fields, TIMER_BIRTH)
-                    && read_int32_from_int64(reader, out_record.birth);
+                    && reader.parse_integer(out_record.birth);
             }
 
             if (key == "last_logon") {
                 return mark_member_seen(seen_fields, TIMER_LAST_LOGON)
-                    && read_int32_from_int64(reader, out_record.last_logon);
+                    && reader.parse_integer(out_record.last_logon);
             }
 
             if (key == "played_seconds") {
@@ -902,7 +902,7 @@ namespace {
 
             if (key == "will_teach") {
                 return mark_member_seen(seen_fields, STATE_WILL_TEACH)
-                    && read_int32_from_int64(reader, out_record.will_teach);
+                    && reader.parse_integer(out_record.will_teach);
             }
 
             if (key == "tactics") {
@@ -1061,7 +1061,7 @@ namespace {
 
             if (key == "experience") {
                 return mark_member_seen(seen_fields, PROF_EXPERIENCE)
-                    && read_int32_from_int64(reader, out_profession.experience);
+                    && reader.parse_integer(out_profession.experience);
             }
 
             return false;
@@ -1097,28 +1097,25 @@ namespace {
     [[nodiscard]] bool read_flags(JsonStreamReader& reader, CharacterRecord& out_record)
     {
         std::uint32_t seen_groups = 0;
-        std::uint32_t ignored_mask = 0;
         const bool parsed = reader.parse_object([&](std::string_view key) -> bool {
             if (key == "player") {
                 return mark_member_seen(seen_groups, FLAGS_PLAYER)
-                    && read_flag_array(reader, out_record.player_flags, PLAYER_FLAGS, ignored_mask);
+                    && read_flag_array(reader, out_record.player_flags);
             }
 
             if (key == "preferences") {
                 return mark_member_seen(seen_groups, FLAGS_PREFERENCES)
-                    && read_flag_array(
-                        reader, out_record.preference_flags, PREFERENCE_FLAGS, ignored_mask);
+                    && read_flag_array(reader, out_record.preference_flags);
             }
 
             if (key == "affected") {
                 return mark_member_seen(seen_groups, FLAGS_AFFECTED)
-                    && read_flag_array(
-                        reader, out_record.affected_flags, AFFECTED_FLAGS, ignored_mask);
+                    && read_flag_array(reader, out_record.affected_flags);
             }
 
             if (key == "hide") {
                 return mark_member_seen(seen_groups, FLAGS_HIDE)
-                    && read_flag_array(reader, out_record.hide_flags, HIDE_FLAGS, ignored_mask);
+                    && read_flag_array(reader, out_record.hide_flags);
             }
 
             return false;
@@ -1197,6 +1194,7 @@ namespace {
     [[nodiscard]] bool read_character_affect(
         JsonStreamReader& reader, CharacterRecord& in_out_record)
     {
+        // Allocation bound; validate_character() owns the limit.
         if (in_out_record.affects.size() >= MAX_CHARACTER_AFFECTS) {
             return false;
         }
@@ -1205,7 +1203,6 @@ namespace {
         const std::size_t element_start = reader.offset();
         CharacterRecord::Affect affect;
         std::uint32_t seen_fields = 0;
-        std::uint32_t ignored_mask = 0;
         const bool parsed = reader.parse_object([&](std::string_view key) -> bool {
             if (key == "type") {
                 return mark_member_seen(seen_fields, CHAR_AFF_TYPE)
@@ -1244,7 +1241,7 @@ namespace {
 
             if (key == "flags") {
                 return mark_member_seen(seen_fields, CHAR_AFF_FLAGS)
-                    && read_flag_array(reader, affect.flags, AFFECTED_FLAGS, ignored_mask);
+                    && read_flag_array(reader, affect.flags);
             }
 
             return false;
@@ -1341,7 +1338,7 @@ namespace {
 
             if (key == "color_mask") {
                 return mark_member_seen(root_seen, ROOT_COLOR_MASK)
-                    && read_int32_from_int64(reader, out_record.color_mask);
+                    && reader.parse_integer(out_record.color_mask);
             }
 
             if (key == "colors") {

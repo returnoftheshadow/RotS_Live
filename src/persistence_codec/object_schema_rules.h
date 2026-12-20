@@ -1,22 +1,18 @@
 #ifndef ROTS_PERSISTENCE_CODEC_OBJECT_SCHEMA_RULES_H
 #define ROTS_PERSISTENCE_CODEC_OBJECT_SCHEMA_RULES_H
 
-// Limits and validators for the saved inventory and bank vault object records. schema() and the
-// direct inventory codec run these after mapping a record and before writing one.
+// Limits and validators for the saved inventory and bank vault object records.
 
 #include "rots/bit_flags/bit_flags.h"
 #include "rots/persistence_dto/inventory_bundle_record.h"
 #include "rots/persistence_dto/object_record.h"
-#include "value_rules.h"
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <iterator>
 #include <string_view>
 
 namespace rots::persistence_codec::detail {
 
-// First inventory revision.
+// Inventory revision saved before explicit enchantments.
 inline constexpr std::uint32_t FIRST_INVENTORY_SCHEMA_VERSION = 1;
 // Inventory revision that saves explicit enchantments.
 inline constexpr std::uint32_t ENCHANTED_INVENTORY_SCHEMA_VERSION = 2;
@@ -55,45 +51,10 @@ inline constexpr std::string_view ENCHANT_ALIGNMENTS[] = { "neutral", "good", "e
 }
 
 // True when item satisfies value invariants common to inventory and bank vault objects.
-[[nodiscard]] inline bool validate_object_common(
-    const persistence_dto::ObjectRecord& item) noexcept
-{
-    if (item.affects.size() != OBJECT_AFFECT_COUNT || item.enchants.size() > MAX_ENCHANTMENTS) {
-        return false;
-    }
-
-    if (!valid_player_reference(item.loaded_by)) {
-        return false;
-    }
-
-    for (const auto& affect : item.affects) {
-        if (affect.location < 0 || affect.location > MAX_OBJECT_AFFECT_LOCATION) {
-            return false;
-        }
-    }
-
-    for (const auto& enchantment : item.enchants) {
-        if (!fits_short(enchantment.amount) || enchantment.type != ENCHANT_TYPE_OB
-            || enchantment.alignment < 0
-            || static_cast<std::size_t>(enchantment.alignment) >= std::size(ENCHANT_ALIGNMENTS)) {
-            return false;
-        }
-    }
-
-    return true;
-}
+[[nodiscard]] bool validate_object_common(const persistence_dto::ObjectRecord& item) noexcept;
 
 // True when item satisfies both common object rules and carried/follower inventory limits.
-[[nodiscard]] inline bool validate_inventory_object(
-    const persistence_dto::ObjectRecord& item) noexcept
-{
-    if (!validate_object_common(item) || item.prototype.value() == END_RECORD
-        || !fits_short(item.wear_position)) {
-        return false;
-    }
-
-    return std::all_of(item.values.begin(), item.values.end(), fits_short);
-}
+[[nodiscard]] bool validate_inventory_object(const persistence_dto::ObjectRecord& item) noexcept;
 
 // True when record satisfies every value invariant representable in the saved inventory format.
 [[nodiscard]] bool validate_inventory(

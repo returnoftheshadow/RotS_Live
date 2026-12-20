@@ -1,8 +1,48 @@
 #include "object_schema_rules.h"
+#include "value_rules.h"
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 
 namespace rots::persistence_codec::detail {
+
+bool validate_object_common(const persistence_dto::ObjectRecord& item) noexcept
+{
+    if (item.affects.size() != OBJECT_AFFECT_COUNT || item.enchants.size() > MAX_ENCHANTMENTS) {
+        return false;
+    }
+
+    if (!valid_player_reference(item.loaded_by)) {
+        return false;
+    }
+
+    for (const auto& affect : item.affects) {
+        if (affect.location < 0 || affect.location > MAX_OBJECT_AFFECT_LOCATION) {
+            return false;
+        }
+    }
+
+    for (const auto& enchantment : item.enchants) {
+        if (!fits_short(enchantment.amount) || enchantment.type != ENCHANT_TYPE_OB
+            || enchantment.alignment < 0
+            || static_cast<std::size_t>(enchantment.alignment) >= std::size(ENCHANT_ALIGNMENTS)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool validate_inventory_object(const persistence_dto::ObjectRecord& item) noexcept
+{
+    if (!validate_object_common(item) || item.prototype.value() == END_RECORD
+        || !fits_short(item.wear_position)) {
+        return false;
+    }
+
+    return std::all_of(item.values.begin(), item.values.end(), fits_short);
+}
 
 bool validate_inventory(const persistence_dto::InventoryBundleRecord& record) noexcept
 {
