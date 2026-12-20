@@ -72,7 +72,12 @@ Deploy step, once per port: in `autorun<port>`, after the other `fgrep` lines, a
 
 `log/perf` then holds only the timer's lines, added at each restart. Lines since the last restart are
 still in `syslog`. The second line dates the lines above it: a `game is stuck` line has a time but no
-date. The running script must be restarted to use the new lines.
+date.
+
+They can be added before the timer is deployed: until then the first finds nothing and the second only
+notes each restart. Swap in an edited copy of the script rather than editing it in place, since it is
+running. It takes effect at the next restart of the port's service; a reboot from in game keeps the old
+script running.
 
 ### Trimming
 
