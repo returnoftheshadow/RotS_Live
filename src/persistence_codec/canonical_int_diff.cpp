@@ -132,6 +132,12 @@ bool same_canonical_with_int_edits(std::string_view source, std::string_view can
             return false;
         }
 
+        // Both tokens end at ',' or '}'. Different terminators are a structural difference, and
+        // without this check the loop would land on the same mismatch again.
+        if (source_data[next_source_pos] != canonical_data[next_canonical_pos]) {
+            return false;
+        }
+
         source_index = next_source_pos;
         canonical_index = next_canonical_pos;
     }
