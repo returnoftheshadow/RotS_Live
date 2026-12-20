@@ -56,6 +56,7 @@ SOURCES := \
     game_time_text.cpp \
     graph.cpp \
     handler.cpp \
+    input_command_parser.cpp \
     interpre.cpp \
     account_management.cpp \
     account_cache.cpp \

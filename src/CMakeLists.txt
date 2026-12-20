@@ -112,6 +112,7 @@ set(ROTS_SERVER_SOURCES
     game_time_text.cpp
     graph.cpp
     handler.cpp
+    input_command_parser.cpp
     interpre.cpp
     lap_timer.cpp
     limits.cpp
@@ -216,6 +217,7 @@ set(ROTS_TEST_SOURCES
     tests/db_loader_tests.cpp
     tests/exploit_record_tests.cpp
     tests/exploits_json_tests.cpp
+    tests/input_command_parser_tests.cpp
     tests/interpre_account_menu_tests.cpp
     tests/login_entry_tests.cpp
     tests/msdp_autoexits_bit_tests.cpp
