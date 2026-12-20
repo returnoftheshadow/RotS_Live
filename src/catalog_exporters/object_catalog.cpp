@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <cstdint>
 #include <cstdlib>
 #include <limits>
@@ -798,25 +799,39 @@ namespace {
                "     </TR>\n";
     }
 
-    std::string render_validation_problem(const WorldObjDef& item)
+    // Pre-validated display values computed once during classification and reused when writing
+    // normal table rows.
+    struct ValidatedRowData {
+        std::size_t weapon_hit_index = 0; // Index into ATTACK_HIT_SINGULAR for ITEM_WEAPON.
+        std::int32_t weapon_damage_tenths = 0; // Rounded tenths damage for ITEM_WEAPON.
+        std::int32_t armor_absorb = 0; // Computed armor absorb value for ITEM_ARMOR.
+    };
+
+    // Validates that item can be rendered into a normal table row, filling out_data on success or
+    // setting out_problem on failure. Single source of truth shared by classification and output.
+    bool validate_for_row(
+        const WorldObjDef& item, ValidatedRowData& out_data, std::string& out_problem)
     {
         if (item.type == ITEM_WEAPON) {
             const std::int32_t hit_index = weapon_hit_type(item.values[3]) - TYPE_HIT;
             if (hit_index < 0
                 || static_cast<std::size_t>(hit_index) >= ATTACK_HIT_SINGULAR.size()) {
-                return "weapon type " + format_int(item.values[3]) + " is not a weapon type";
+                out_problem = "weapon type " + format_int(item.values[3]) + " is not a weapon type";
+                return false;
             }
-            std::int32_t damage_tenths = 0;
-            if (!compute_weapon_damage_tenths(item, damage_tenths)) {
+            out_data.weapon_hit_index = static_cast<std::size_t>(hit_index);
+            if (!compute_weapon_damage_tenths(item, out_data.weapon_damage_tenths)) {
                 if (item.weight < 0) {
-                    return "weapon weight " + format_int(item.weight) + " is not positive";
+                    out_problem = "weapon weight " + format_int(item.weight) + " is not positive";
+                } else {
+                    out_problem = "weapon damage cannot be calculated";
                 }
-                return "weapon damage cannot be calculated";
+                return false;
             }
         } else if (item.type == ITEM_ARMOR) {
-            std::int32_t absorb = 0;
-            if (!compute_armor_absorb(item, absorb)) {
-                return "armor absorb cannot be calculated";
+            if (!compute_armor_absorb(item, out_data.armor_absorb)) {
+                out_problem = "armor absorb cannot be calculated";
+                return false;
             }
         }
         for (const auto& affect : item.affects) {
@@ -826,14 +841,16 @@ namespace {
             }
             if (affect.location < 0
                 || static_cast<std::size_t>(affect.location) > APPLY_TYPES.size()) {
-                return "affect location " + format_int(affect.location) + " is not supported";
+                out_problem = "affect location " + format_int(affect.location) + " is not supported";
+                return false;
             }
         }
-        return { };
+        out_problem.clear();
+        return true;
     }
 
     bool write_object_row(
-        std::ostream& out, const WorldObjDef& item, std::size_t ordinal, CatalogFailure& out_error)
+        std::ostream& out, const WorldObjDef& item, const ValidatedRowData& row_data)
     {
         out << "     <TR ALIGN=RIGHT" << ((item.flags & ITEM_MAGIC) != 0 ? " BGCOLOR=33033" : "")
             << ">\n";
@@ -850,31 +867,17 @@ namespace {
             }
             break;
         case ITEM_WEAPON: {
-            const std::int32_t hit_index = weapon_hit_type(item.values[3]) - TYPE_HIT;
-            if (hit_index < 0 || static_cast<std::size_t>(hit_index) >= ATTACK_HIT_SINGULAR.size()) {
-                out_error = { CatalogError::UNSUPPORTED_OBJECT, ordinal };
-                return false;
-            }
-            std::int32_t damage_tenths = 0;
-            if (!compute_weapon_damage_tenths(item, damage_tenths)) {
-                out_error = { CatalogError::UNSUPPORTED_OBJECT, ordinal };
-                return false;
-            }
+            assert(row_data.weapon_hit_index < ATTACK_HIT_SINGULAR.size()); // Validated by validate_for_row().
             out << "          <TD> " << format_int(item.values[0]) << " </TD>\n";
             out << "          <TD> " << format_int(item.values[1]) << " </TD>\n";
             out << "          <TD> " << format_int(item.values[2]) << " </TD>\n";
-            out << "          <TD> " << ATTACK_HIT_SINGULAR[static_cast<std::size_t>(hit_index)]
+            out << "          <TD> " << ATTACK_HIT_SINGULAR[row_data.weapon_hit_index]
                 << " </TD>\n";
-            out << "          <TD> " << format_tenths(damage_tenths) << " </TD>\n";
+            out << "          <TD> " << format_tenths(row_data.weapon_damage_tenths) << " </TD>\n";
             break;
         }
         case ITEM_ARMOR: {
-            std::int32_t absorb = 0;
-            if (!compute_armor_absorb(item, absorb)) {
-                out_error = { CatalogError::UNSUPPORTED_OBJECT, ordinal };
-                return false;
-            }
-            out << "         <TD> " << format_int(absorb) << " </TD>\n";
+            out << "         <TD> " << format_int(row_data.armor_absorb) << " </TD>\n";
             out << "         <TD> " << format_int(item.values[1]) << " </TD>\n";
             out << "         <TD> " << format_int(item.values[2]) << " </TD>\n";
             out << "         <TD> " << format_int(item.values[3]) << " </TD>\n";
@@ -938,22 +941,15 @@ namespace {
                 // Legacy apply_types[40] is the "\n" sentinel and is skipped silently.
                 continue;
             }
-            if (affect.location < 0
-                || static_cast<std::size_t>(affect.location) > APPLY_TYPES.size()) {
-                out_error = { CatalogError::UNSUPPORTED_OBJECT, ordinal };
-                return false;
-            }
+            assert(affect.location >= 0
+                && static_cast<std::size_t>(affect.location) < APPLY_TYPES.size()); // Validated by validate_for_row().
             out << (found > 0 ? "," : "") << ' ' << format_signed_int(affect.modifier) << ' '
                 << APPLY_TYPES[static_cast<std::size_t>(affect.location)];
             ++found;
         }
         out << " </TD>\n";
         out << "     </TR>\n";
-        if (!out) {
-            out_error = { CatalogError::OUTPUT_FAILED, std::nullopt };
-            return false;
-        }
-        return true;
+        return static_cast<bool>(out);
     }
 
     bool write_skin_row(std::ostream& out, const WorldObjDef& skin, const WorldObjDef& parent)
@@ -1191,6 +1187,7 @@ outcome::Outcome<CatalogReport, CatalogFailure> render_objects(
     }
 
     std::vector<std::vector<std::size_t>> tables(selection.keys.size());
+    std::vector<ValidatedRowData> row_data(objects.size());
     std::vector<ProblemRow> problems;
 
     for (std::size_t index = 0; index < objects.size(); ++index) {
@@ -1238,8 +1235,8 @@ outcome::Outcome<CatalogReport, CatalogFailure> render_objects(
         }
         // Route odd weapon weights/damage, armor overflow, and unsupported affect locations to
         // Problem Objects instead of aborting the whole catalogue.
-        std::string render_problem = render_validation_problem(item);
-        if (!render_problem.empty()) {
+        std::string render_problem;
+        if (!validate_for_row(item, row_data[index], render_problem)) {
             problems.push_back({ index, 0, index, std::move(render_problem) });
             const auto skin_it = skins_by_parent.find(index);
             if (skin_it != skins_by_parent.end()) {
@@ -1287,9 +1284,8 @@ outcome::Outcome<CatalogReport, CatalogFailure> render_objects(
         std::size_t position = 0;
         for (const std::size_t parent_index : rows) {
             const auto& parent = objects[parent_index];
-            CatalogFailure failure { CatalogError::OUTPUT_FAILED, std::nullopt };
-            if (!write_object_row(destination, parent, parent_index + 1, failure)) {
-                return Result::failure(failure);
+            if (!write_object_row(destination, parent, row_data[parent_index])) {
+                return Result::failure({ CatalogError::OUTPUT_FAILED, std::nullopt });
             }
             ++position;
             if (progress != nullptr) {
