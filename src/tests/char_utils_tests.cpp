@@ -382,7 +382,7 @@ TEST(CharUtils, TracksResistanceGuardianAndEnergyRegen) {
 TEST(CharDataMethods, TracksPracticeSpending) {
     CharUtilsTestContext context;
     context.character.player.level = 10;
-    context.character.abilities.lea = 15;
+    context.character.constabilities.lea = 15;
     context.skills[1] = 3;
     context.skills[2] = 4;
     context.knowledge[1] = 9;

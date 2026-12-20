@@ -419,14 +419,18 @@ void gain_exp_regardless(char_data* character, int gain)
     if (gain < 0) {
         GET_EXP(character) += gain;
         is_altered = true;
+        const int starting_level = GET_LEVEL(character);
 
         /* Each loop loses one level, with tolerance of 20,000 exp */
         while (xp_to_level(GET_LEVEL(character)) - 20000 > GET_EXP(character)) {
             GET_LEVEL(character) = GET_LEVEL(character) - 1;
             GET_MINI_LEVEL(character) = 100 * GET_LEVEL(character);
-            SPELLS_TO_LEARN(character) -= PRACS_PER_LEVEL + GET_LEA_BASE(character) / LEA_PRAC_FACTOR;
 
             send_to_char("You lose a level!\n\r", character);
+        }
+
+        if (GET_LEVEL(character) < starting_level) {
+            character->update_available_practice_sessions();
         }
     }
 

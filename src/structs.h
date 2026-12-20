@@ -1802,8 +1802,6 @@ public:
     int get_cur_dex() const { return tmpabilities.dex; }
     int get_cur_con() const { return tmpabilities.con; }
 
-    int get_max_lea() const { return abilities.lea; }
-
     // Returns player.level.
     int get_level() const { return player.level; }
     // Returns min(player.level, LEVEL_MAX).
@@ -1814,7 +1812,8 @@ public:
 
     // Returns the total practice sessions spent on skills (0 if skills is null).
     int get_spent_practice_count() const;
-    // Returns the total lifetime practice sessions earned by this character.
+    // Returns the total lifetime practice sessions earned by this character, from its level and
+    // base learning (constabilities.lea).
     int get_max_practice_count() const;
     // Recomputes specials2.spells_to_learn from earned minus spent practice sessions.
     void update_available_practice_sessions();

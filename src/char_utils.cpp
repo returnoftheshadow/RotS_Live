@@ -1031,7 +1031,7 @@ int char_data::get_max_practice_count() const
     const int free_pracs = 10;
 
     int base_pracs = player.level * PRACS_PER_LEVEL;
-    int bonus_lea_pracs = player.level * get_max_lea() / LEA_PRAC_FACTOR;
+    int bonus_lea_pracs = player.level * constabilities.lea / LEA_PRAC_FACTOR;
 
     return base_pracs + bonus_lea_pracs + free_pracs;
 }

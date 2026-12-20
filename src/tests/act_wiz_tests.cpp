@@ -1889,7 +1889,8 @@ TEST(ActWiz, Obj2htmlHidesGizmoSkins)
 
 namespace {
 
-// Learning of the player an advance lowers: 11 / 5 rounds down, so a fixed take loses a session.
+// Learning of the player an advance lowers: 11 / 5 rounds down, so a fixed take would leave a
+// session over.
 constexpr int LOWERED_LEARNING = 11;
 // Practice sessions the lowered player has spent.
 constexpr int LOWERED_SPENT_SESSIONS = 4;
@@ -1947,9 +1948,9 @@ private:
     char_data* m_saved_people = nullptr;
 };
 
-// Legacy pin: lowering a player with advance takes a fixed number of sessions, which leaves more
-// than a fresh count of the sessions earned at the lower level.
-TEST(ActWiz, AdvanceToALowerLevelTakesAFixedNumberOfSessions)
+// #701 made advance to a lower level recount the sessions; before it, each level took
+// 3 + learning / 5.
+TEST(ActWiz, AdvanceToALowerLevelRecountsTheSessionsEarnedThere)
 {
     AdvanceToALowerLevel scene;
 
@@ -1957,12 +1958,8 @@ TEST(ActWiz, AdvanceToALowerLevelTakesAFixedNumberOfSessions)
     do_advance(scene.implementor, command, nullptr, 0, 0);
 
     ASSERT_EQ(GET_LEVEL(scene.player.get()), 9);
-    const int sessions_after_advance = scene.player->specials2.spells_to_learn;
-    scene.player->update_available_practice_sessions();
-    // Level 10 earns 62 sessions and level 9 earns 56, but the advance takes only 3 + 11 / 5 = 5.
-    EXPECT_EQ(sessions_after_advance, 62 - LOWERED_SPENT_SESSIONS - 5);
+    // Level 9 earns 27 + 9 * 11 / 5 + 10 = 56 sessions; a take of 3 + 11 / 5 = 5 would leave 57.
     EXPECT_EQ(scene.player->specials2.spells_to_learn, 56 - LOWERED_SPENT_SESSIONS);
-    EXPECT_GT(sessions_after_advance, scene.player->specials2.spells_to_learn);
 }
 
 } // namespace

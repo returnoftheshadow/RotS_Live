@@ -28,7 +28,8 @@ TEST(CapExpGain, LeavesTheCapItselfAlone)
 
 // Every base stat of the levelling character: low enough that each level-up above 6 raises one.
 constexpr int STARTING_STAT = 10;
-// Learning of the character that loses a level: 11 / 5 rounds down, so a fixed take loses a session.
+// Learning of the character that loses a level: 11 / 5 rounds down, so a fixed take would leave a
+// session over.
 constexpr int LOSS_LEARNING = 11;
 // Practice sessions the character that loses a level has spent.
 constexpr int SPENT_SESSIONS = 4;
@@ -170,9 +171,8 @@ TEST(GainExpRegardless, CountsLearningFromASeveralLevelGainInThePracticeSessions
     EXPECT_EQ(outcome.sessions_after_gain, outcome.sessions_after_recount);
 }
 
-// Legacy pin: losing a level takes a fixed number of sessions, which leaves more than a fresh
-// count of the sessions earned at the lower level.
-TEST(GainExpRegardless, TakesAFixedNumberOfSessionsForALostLevel)
+// #701 made a lost level recount the sessions; before it, each lost level took 3 + learning / 5.
+TEST(GainExpRegardless, RecountsTheSessionsEarnedAtTheLevelLeftAfterALoss)
 {
     owned_character character;
     prepare_player(*character, 10, LOSS_LEARNING);
@@ -182,12 +182,8 @@ TEST(GainExpRegardless, TakesAFixedNumberOfSessionsForALostLevel)
     gain_exp_regardless(character, xp_to_level(9) - GET_EXP(character.get()));
 
     ASSERT_EQ(GET_LEVEL(character.get()), 9);
-    const int sessions_after_loss = character->specials2.spells_to_learn;
-    character->update_available_practice_sessions();
-    // Level 10 earns 62 sessions and level 9 earns 56, but the loss takes only 3 + 11 / 5 = 5.
-    EXPECT_EQ(sessions_after_loss, unspent_sessions(10, LOSS_LEARNING) - SPENT_SESSIONS - 5);
+    // Level 10 earns 62 sessions and level 9 earns 56: a take of 3 + 11 / 5 = 5 would leave one over.
     EXPECT_EQ(character->specials2.spells_to_learn, unspent_sessions(9, LOSS_LEARNING) - SPENT_SESSIONS);
-    EXPECT_GT(sessions_after_loss, character->specials2.spells_to_learn);
 }
 
 } // namespace
