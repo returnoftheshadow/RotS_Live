@@ -14,6 +14,7 @@ constexpr int64_t SHOW_TENTHS_BELOW_US = 10 * US_PER_MS;
 constexpr size_t SHORT_TEXT_SIZE = 32;
 // The slow line names at most this many steps.
 constexpr int SLOW_STEPS_SHOWN = 2;
+constexpr int SECONDS_PER_DAY = 24 * 60 * 60;
 
 const char* const STEP_NAMES[] = { "connections", "input", "delayed", "commands", "output",
     "prompts", "zones", "mobs", "combat", "hourly", "fast", "msdp", "autosave", "other" };
@@ -98,6 +99,14 @@ public:
             digits[first] = '-';
         }
         add(digits + first);
+    }
+
+    void add_two_digits(int number)
+    {
+        if (number < 10) {
+            add("0");
+        }
+        add_number(number);
     }
 
     size_t length() const { return used; }
@@ -233,6 +242,14 @@ bool perf_hang_line(char* out, size_t size, const PulseSample& sample, const cha
 size_t perf_stuck_line(char* out, size_t size, const PerfPlace& place)
 {
     HandlerText line(out, size);
+    if (place.second_of_day >= 0 && place.second_of_day < SECONDS_PER_DAY) {
+        line.add_two_digits(place.second_of_day / 3600);
+        line.add(":");
+        line.add_two_digits(place.second_of_day / 60 % 60);
+        line.add(":");
+        line.add_two_digits(place.second_of_day % 60);
+        line.add(" :: ");
+    }
     line.add("PERF: game is stuck, 5 seconds so far: ");
     if (place.command != nullptr) {
         line.add("command ");
@@ -252,11 +269,11 @@ size_t perf_stuck_line(char* out, size_t size, const PerfPlace& place)
         line.add_number(place.line);
         line.add(", ");
     }
-    line.add("last step finished: ");
-    if (place.last_step < 0 || place.last_step >= PERF_STEP_COUNT) {
-        line.add("none");
+    line.add("in step: ");
+    if (place.step < 0 || place.step >= PERF_STEP_COUNT) {
+        line.add("unknown");
     } else {
-        line.add(STEP_NAMES[place.last_step]);
+        line.add(STEP_NAMES[place.step]);
     }
     line.add("\n");
     return line.length();

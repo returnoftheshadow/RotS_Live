@@ -23,7 +23,7 @@ where it was due. The sleep is never counted.
 |---|---|
 | `PERF: slow pulse 182ms (cpu 31ms): autosave 171ms, mobs 6ms; 14 playing` | 100 ms or more; at most one per 10 seconds |
 | `PERF: network slow for 9 of 14 playing: typical 310ms, usually 60ms` | At least 3 players, and half of those playing, 100 ms or more above their own usual; at most one per 10 minutes |
-| `PERF: game is stuck, 5 seconds so far: command force, script #2709 line 12, last step finished: delayed` | While a pulse is still running after 5 seconds |
+| `PERF: game is stuck, 5 seconds so far: command force, script #2709 line 12, in step: commands` | While a pulse is still running after 5 seconds |
 | `PERF: game was stuck for 7200ms, then carried on ...` | When that pulse does finish |
 
 - Little processor time in a long pulse means it was waiting, for the disk for example.

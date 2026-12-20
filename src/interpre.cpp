@@ -1432,7 +1432,7 @@ void command_interpreter(struct char_data* ch, char* argument_chr,
 
     /* now we execute the function */
     if (cmd > 0 && (cmd_info[cmd].command_pointer)) {
-        perf_note_command(cmd);
+        const PerfCommandScope perf_command(cmd);
         /* are we in the right position? */
         if (GET_POS(ch) < cmd_info[cmd].minimum_position)
             report_wrong_position(ch);

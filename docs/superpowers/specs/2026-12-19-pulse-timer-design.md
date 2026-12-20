@@ -69,7 +69,7 @@ A pulse of 5 seconds or more is a hang, for example a script that loops.
   counted only as a hang: the averages, 99% figure, worst time, slow count and steps leave it out.
 - While the game is still stuck, the log gets one line saying where (numbers made up):
 
-      PERF: game is stuck, 5 seconds so far: mob 1540 program 15, last step finished: zones
+      23:41:07 :: PERF: game is stuck, 5 seconds so far: mob 1540 program 15, in step: mobs
 
 - If it ends, a second line says how long it took. No second line means it never recovered.
 - The timer reports a hang. It does not stop one.

@@ -43,9 +43,11 @@ enum class PerfScriptKind { None,
 
 // Where the game is in its work, for the report of a hang.
 struct PerfPlace {
-    // The step finished last, as a PerfStep's number; -1 when none has.
-    int last_step;
-    // The typed command being run, or null.
+    // Seconds since midnight, local time; any value outside a day when unknown.
+    int second_of_day;
+    // The step being run, as a PerfStep's number.
+    int step;
+    // The command being run, or null.
     const char* command;
     // The script being run: its number and line, or the mob's number and its program's.
     PerfScriptKind kind;

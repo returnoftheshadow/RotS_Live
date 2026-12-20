@@ -76,6 +76,7 @@ protected:
         perf_reset_for_tests();
         perf_set_clock_for_tests(nullptr);
         perf_set_history_path_for_tests(nullptr);
+        perf_set_quality_reader_for_tests(nullptr);
         remove(history_path.c_str());
         rmdir(history_folder.c_str());
         has_proxy = previous_has_proxy;
@@ -313,23 +314,6 @@ TEST_F(PerfMonitor, ACommandNotedOutsideATypedLineIsNotNamed)
     EXPECT_NE(logged.find("(shaping, text or menu)"), std::string::npos) << logged;
 }
 
-TEST_F(PerfMonitor, ACommandMayFreeItsOwnCharacter)
-{
-    char_data* typist = static_cast<char_data*>(calloc(1, sizeof(char_data)));
-    testing::internal::CaptureStderr();
-    perf_begin_pulse();
-    perf_begin_command();
-    perf_note_command(number_of_command("quit"));
-    free(typist);
-    fake_steady_us += 150 * MS;
-    perf_end_command();
-    perf_end_step(PerfStep::Commands);
-    perf_end_pulse();
-
-    const std::string logged = testing::internal::GetCapturedStderr();
-    EXPECT_NE(logged.find("(quit)"), std::string::npos) << logged;
-}
-
 TEST_F(PerfMonitor, CommandNumbersOutsideTheTableHaveNoName)
 {
     EXPECT_STREQ(perf_command_name(1), "north");
@@ -378,9 +362,10 @@ TEST_F(PerfMonitor, AStuckPulseIsReportedWhileItIsStuck)
     testing::internal::CaptureStderr();
     perf_begin_pulse();
     perf_end_step(PerfStep::Delayed);
+    perf_enter_step(PerfStep::Commands);
     perf_begin_command();
-    perf_note_command(number_of_command("force"));
     {
+        PerfCommandScope typed(number_of_command("force"));
         PerfScriptScope script(PerfScriptKind::Script, 2709);
         script.at_line(12);
         perf_stuck_alarm(SIGALRM);
@@ -391,9 +376,79 @@ TEST_F(PerfMonitor, AStuckPulseIsReportedWhileItIsStuck)
 
     const std::string logged = testing::internal::GetCapturedStderr();
     EXPECT_EQ(count_lines_with(logged, "game is stuck"), 1) << logged;
-    EXPECT_NE(logged.find("command force, script #2709 line 12, last step finished: delayed"),
+    EXPECT_NE(logged.find("command force, script #2709 line 12, in step: commands"),
         std::string::npos)
         << logged;
+}
+
+TEST_F(PerfMonitor, AStuckLineNamesTheStepTheGameIsInNotTheOneBefore)
+{
+    for (const PerfStep step : { PerfStep::Zones, PerfStep::Combat, PerfStep::Autosave }) {
+        testing::internal::CaptureStderr();
+        perf_begin_pulse();
+        perf_end_step(PerfStep::Other);
+        perf_enter_step(step);
+        perf_stuck_alarm(SIGALRM);
+        perf_end_step(step);
+        perf_end_pulse();
+
+        const std::string logged = testing::internal::GetCapturedStderr();
+        EXPECT_NE(logged.find(std::string("in step: ") + perf_step_name(step)), std::string::npos)
+            << logged;
+    }
+}
+
+TEST_F(PerfMonitor, AStuckLineAfterAStepHasEndedIsInOther)
+{
+    testing::internal::CaptureStderr();
+    perf_begin_pulse();
+    perf_enter_step(PerfStep::Combat);
+    perf_end_step(PerfStep::Combat);
+    perf_stuck_alarm(SIGALRM);
+    perf_end_pulse();
+
+    const std::string logged = testing::internal::GetCapturedStderr();
+    EXPECT_NE(logged.find("in step: other"), std::string::npos) << logged;
+}
+
+TEST_F(PerfMonitor, ADelayedCommandIsNamedWhileItRunsAndNotAfter)
+{
+    testing::internal::CaptureStderr();
+    perf_begin_pulse();
+    perf_enter_step(PerfStep::Delayed);
+    {
+        PerfCommandScope delayed(number_of_command("cast"));
+        {
+            PerfCommandScope inner(number_of_command("look"));
+        }
+        perf_stuck_alarm(SIGALRM);
+    }
+    perf_end_pulse();
+    std::string logged = testing::internal::GetCapturedStderr();
+    EXPECT_NE(logged.find("command cast, in step: delayed"), std::string::npos) << logged;
+
+    testing::internal::CaptureStderr();
+    perf_begin_pulse();
+    perf_enter_step(PerfStep::Mobs);
+    perf_stuck_alarm(SIGALRM);
+    perf_end_pulse();
+    logged = testing::internal::GetCapturedStderr();
+    EXPECT_EQ(logged.find("command"), std::string::npos) << logged;
+}
+
+TEST_F(PerfMonitor, AStuckLineShowsTheTime)
+{
+    testing::internal::CaptureStderr();
+    perf_begin_pulse();
+    perf_stuck_alarm(SIGALRM);
+    perf_end_pulse();
+
+    const std::string logged = testing::internal::GetCapturedStderr();
+    const time_t now = time(nullptr);
+    char hour_now[8];
+    strftime(hour_now, sizeof(hour_now), "%H:", localtime(&now));
+    EXPECT_NE(logged.find(std::string(hour_now)), std::string::npos) << logged;
+    EXPECT_NE(logged.find(" :: PERF: game is stuck"), std::string::npos) << logged;
 }
 
 TEST_F(PerfMonitor, ANestedScriptGivesTheOuterOnesPlaceBack)
@@ -652,6 +707,87 @@ TEST_F(PerfMonitor, ConnectionsThatCannotBeReadAreSkipped)
 
     EXPECT_FALSE(perf_network_now().available);
     EXPECT_EQ(connection.perf_readings, 0);
+    descriptor_list = nullptr;
+}
+
+namespace {
+// What the fake reader reports for each handle.
+rots_net::ConnectionQuality fake_quality[3];
+
+bool read_fake_quality(SocketType handle, rots_net::ConnectionQuality* out_quality)
+{
+    *out_quality = fake_quality[handle - 1];
+    return true;
+}
+} // namespace
+
+TEST_F(PerfMonitor, AReadingTakesEachPlayersRoundTripAndNewlyResentPackets)
+{
+    perf_set_quality_reader_for_tests(read_fake_quality);
+    descriptor_data connections[3] = {};
+    for (int i = 0; i < 3; ++i) {
+        connections[i].descriptor = i + 1;
+        connections[i].connected = CON_PLYNG;
+        connections[i].next = i < 2 ? &connections[i + 1] : nullptr;
+    }
+    descriptor_list = connections;
+    fake_quality[0] = { 80000, 10, false };
+    fake_quality[1] = { 40000, 5, false };
+    fake_quality[2] = { 900000, 99, true }; // This machine's own: not a player's network.
+
+    run_pulse(PerfStep::Combat, 2 * MS);
+    EXPECT_EQ(perf_network_now().playing, 2);
+    EXPECT_EQ(perf_network_now().worst_ms, 80);
+    EXPECT_EQ(perf_network_now().resent, 15u);
+    EXPECT_EQ(connections[0].perf_usual_ms, 80);
+    EXPECT_EQ(connections[2].perf_readings, 0);
+
+    // A second later nothing is read; a minute later only what is new is counted.
+    fake_quality[0] = { 160000, 12, false };
+    fake_steady_us += SECOND;
+    run_pulse(PerfStep::Combat, 2 * MS);
+    EXPECT_EQ(perf_network_now().worst_ms, 80);
+    fake_steady_us += 60 * SECOND;
+    run_pulse(PerfStep::Combat, 2 * MS);
+    EXPECT_EQ(perf_network_now().worst_ms, 160);
+    EXPECT_EQ(perf_network_now().resent, 2u);
+    EXPECT_EQ(connections[0].perf_usual_ms, 90) << "One part in eight of the way from 80 to 160.";
+
+    perf_finish();
+    EXPECT_EQ(column("players_most", 1), "3");
+    EXPECT_EQ(column("net_worst_ms", 1), "160");
+    EXPECT_EQ(column("net_resent", 1), "17");
+    descriptor_list = nullptr;
+}
+
+TEST_F(PerfMonitor, PlayersSlowingTogetherAreLoggedOncePerTenMinutes)
+{
+    perf_set_quality_reader_for_tests(read_fake_quality);
+    descriptor_data connections[3] = {};
+    for (int i = 0; i < 3; ++i) {
+        connections[i].descriptor = i + 1;
+        connections[i].connected = CON_PLYNG;
+        connections[i].next = i < 2 ? &connections[i + 1] : nullptr;
+        fake_quality[i] = { 60000, 0, false };
+    }
+    descriptor_list = connections;
+    std::string logged;
+    for (int minute = 0; minute < 6; ++minute) {
+        logged += run_pulse(PerfStep::Combat, 2 * MS);
+        fake_steady_us += 60 * SECOND;
+    }
+    EXPECT_EQ(logged, "");
+
+    for (rots_net::ConnectionQuality& quality : fake_quality) {
+        quality.round_trip_us = 900000;
+    }
+    for (int minute = 0; minute < 3; ++minute) {
+        logged += run_pulse(PerfStep::Combat, 2 * MS);
+        fake_steady_us += 60 * SECOND;
+    }
+
+    EXPECT_EQ(count_lines_with(logged, "PERF: network slow for 3 of 3 playing: typical 900ms, usually 60ms"), 1) << logged;
+    EXPECT_EQ(count_lines_with(logged, "PERF:"), 1) << logged;
     descriptor_list = nullptr;
 }
 

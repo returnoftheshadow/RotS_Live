@@ -6,6 +6,7 @@
 #include "interpre.h"
 #include "perf_stats.h"
 #include "perf_text.h"
+#include "rots_net.h"
 
 #include <cstdint>
 #include <ctime>
@@ -25,6 +26,9 @@
 // whole pulse, while the timer is switched off.
 void perf_begin_pulse();
 
+// Says which step is starting, so that a hang can name it. It times nothing.
+void perf_enter_step(PerfStep step);
+
 // Charges the time since the last boundary (the pulse's start or the previous call) to step.
 // Ignored when no pulse is being timed, or for a value that is no step.
 void perf_end_step(PerfStep step);
@@ -38,6 +42,19 @@ void perf_end_pulse();
 void perf_begin_command();
 void perf_note_command(int command_number);
 void perf_end_command();
+
+// Says, for as long as it lives, that a command is running: one a player typed, a delayed one, or
+// one a mob's program gives. Scopes nest as PerfScriptScope's do, and keep only the number.
+class PerfCommandScope {
+public:
+    explicit PerfCommandScope(int command_number);
+    ~PerfCommandScope();
+    PerfCommandScope(const PerfCommandScope&) = delete;
+    PerfCommandScope& operator=(const PerfCommandScope&) = delete;
+
+private:
+    int outer_command;
+};
 
 // Says, for as long as it lives, that a script or mob program is running, so that a hang can name
 // it. Scopes nest: the end of one gives the outer one's place back. Only numbers are kept, so the
@@ -104,10 +121,12 @@ struct PerfClock {
     time_t (*wall)();
 };
 
-// Test helpers: replace the clock or the history file's path (null restores the real one), and
+// Test helpers: replace the clock, the connection reader or the history file's path (null
+// restores the real one), and
 // forget everything timed. The path must outlive its use.
 void perf_set_history_path_for_tests(const char* path);
 void perf_set_clock_for_tests(const PerfClock* clock);
+void perf_set_quality_reader_for_tests(bool (*reader)(SocketType, rots_net::ConnectionQuality*));
 void perf_reset_for_tests();
 
 #endif /* PERF_MONITOR_H */

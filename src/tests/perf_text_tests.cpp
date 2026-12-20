@@ -270,8 +270,9 @@ TEST_F(PerfText, HangLineSaysItCarriedOn)
 TEST_F(PerfText, StuckLineNamesTheCommandAndTheScript)
 {
     PerfPlace place = {};
-    place.last_step = static_cast<int>(PerfStep::Delayed);
+    place.step = static_cast<int>(PerfStep::Delayed);
     place.command = "force";
+    place.second_of_day = 23 * 3600 + 4 * 60 + 7;
     place.kind = PerfScriptKind::Script;
     place.number = 2709;
     place.line = 12;
@@ -279,15 +280,16 @@ TEST_F(PerfText, StuckLineNamesTheCommandAndTheScript)
     const size_t length = perf_stuck_line(out, sizeof(out), place);
 
     EXPECT_STREQ(out,
-        "PERF: game is stuck, 5 seconds so far: command force, script #2709 line 12,"
-        " last step finished: delayed\n");
+        "23:04:07 :: PERF: game is stuck, 5 seconds so far: command force, script #2709 line 12,"
+        " in step: delayed\n");
     EXPECT_EQ(length, strlen(out));
 }
 
 TEST_F(PerfText, StuckLineNamesAMobProgram)
 {
     PerfPlace place = {};
-    place.last_step = static_cast<int>(PerfStep::Zones);
+    place.second_of_day = -1;
+    place.step = static_cast<int>(PerfStep::Zones);
     place.kind = PerfScriptKind::MobProgram;
     place.number = 1540;
     place.line = 15;
@@ -295,23 +297,24 @@ TEST_F(PerfText, StuckLineNamesAMobProgram)
     perf_stuck_line(out, sizeof(out), place);
 
     EXPECT_STREQ(out,
-        "PERF: game is stuck, 5 seconds so far: mob 1540 program 15, last step finished: zones\n");
+        "PERF: game is stuck, 5 seconds so far: mob 1540 program 15, in step: zones\n");
 }
 
 TEST_F(PerfText, StuckLineWithNothingKnown)
 {
     PerfPlace place = {};
-    place.last_step = -1;
+    place.second_of_day = 100000;
+    place.step = -1;
 
     perf_stuck_line(out, sizeof(out), place);
 
-    EXPECT_STREQ(out, "PERF: game is stuck, 5 seconds so far: last step finished: none\n");
+    EXPECT_STREQ(out, "PERF: game is stuck, 5 seconds so far: in step: unknown\n");
 }
 
 TEST_F(PerfText, StuckLineIsSafeInAnyBufferAndWithAnyNumber)
 {
     PerfPlace place = {};
-    place.last_step = 9999;
+    place.step = 9999;
     place.command = "force";
     place.kind = PerfScriptKind::Script;
     place.number = INT32_MIN;

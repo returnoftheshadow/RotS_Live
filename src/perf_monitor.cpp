@@ -37,6 +37,7 @@ static_assert(HANG_SECONDS == 5, "perf_stuck_line() says 5 seconds");
 
 constexpr int64_t MINUTE_US = 60 * US_PER_SECOND;
 constexpr int SECONDS_PER_HOUR = 3600;
+constexpr int SECONDS_PER_DAY = 24 * SECONDS_PER_HOUR;
 // A pulse is a quarter of a second.
 constexpr uint32_t PULSES_PER_MINUTE = 240;
 
@@ -64,7 +65,8 @@ constexpr size_t BUILD_TEXT_SIZE = 32;
 // Where the game is, for perf_stuck_alarm(): the only state it shares with the game loop. Each is
 // one number, so the handler can never see half of one.
 volatile std::sig_atomic_t place_watched = 0;
-volatile std::sig_atomic_t place_last_step = -1;
+volatile std::sig_atomic_t place_step = 0;
+volatile std::sig_atomic_t place_utc_offset = 0;
 volatile std::sig_atomic_t place_command = 0;
 volatile std::sig_atomic_t place_script_kind = 0;
 volatile std::sig_atomic_t place_script_number = 0;
@@ -95,6 +97,7 @@ time_t read_wall()
 const PerfClock REAL_CLOCK = { read_steady_us, read_cpu_us, read_wall };
 const PerfClock* active_clock = &REAL_CLOCK;
 const char* history_path = HISTORY_PATH;
+bool (*read_quality)(SocketType, rots_net::ConnectionQuality*) = rots_net::read_connection_quality;
 
 // Everything the timer remembers. Its size is fixed, so timing a pulse never allocates.
 struct MonitorState {
@@ -243,7 +246,7 @@ void read_network(int64_t now_us)
             continue;
         }
         rots_net::ConnectionQuality quality;
-        if (!rots_net::read_connection_quality(connection->descriptor, &quality)) {
+        if (!read_quality(connection->descriptor, &quality)) {
             ++unreadable;
             continue;
         }
@@ -305,6 +308,11 @@ void run_housekeeping(int64_t now_us)
     }
     state.minute_known = true;
     state.last_minute_us = now_us;
+    const time_t now = time(nullptr);
+    const struct tm* parts = localtime(&now);
+    if (parts != nullptr) {
+        place_utc_offset = static_cast<int>(parts->tm_gmtoff);
+    }
     const int playing = count_playing();
     ++state.player_readings;
     state.player_sum += playing;
@@ -361,12 +369,17 @@ void perf_begin_pulse()
     state.slowest_command_us = -1;
     state.slowest_command_number = 0;
 
-    place_last_step = -1;
-    place_command = 0;
+    place_step = static_cast<int>(PerfStep::Other);
     place_watched = 1;
     alarm(HANG_SECONDS);
 
     run_housekeeping(state.pulse_start_us);
+}
+
+//============================================================================
+void perf_enter_step(PerfStep step)
+{
+    place_step = static_cast<int>(step);
 }
 
 //============================================================================
@@ -381,7 +394,8 @@ void perf_end_step(PerfStep step)
     state.sample.step_us[index] += now_us - state.last_boundary_us;
     state.sample.step_ran[index] = true;
     state.last_boundary_us = now_us;
-    place_last_step = index;
+    // Until the next step is entered, what runs is not part of one.
+    place_step = static_cast<int>(PerfStep::Other);
 }
 
 //============================================================================
@@ -428,7 +442,6 @@ void perf_note_command(int command_number)
 {
     if (state.command_open && state.command_number == 0) {
         state.command_number = command_number;
-        place_command = command_number;
     }
 }
 
@@ -440,12 +453,25 @@ void perf_end_command()
     }
 
     state.command_open = false;
-    place_command = 0;
     const int64_t took_us = active_clock->steady_us() - state.command_start_us;
     if (took_us > state.slowest_command_us) {
         state.slowest_command_us = took_us;
         state.slowest_command_number = state.command_number;
     }
+}
+
+//============================================================================
+PerfCommandScope::PerfCommandScope(int command_number)
+    : outer_command(place_command)
+{
+    perf_note_command(command_number);
+    place_command = command_number;
+}
+
+//============================================================================
+PerfCommandScope::~PerfCommandScope()
+{
+    place_command = outer_command;
 }
 
 //============================================================================
@@ -485,7 +511,9 @@ void perf_stuck_alarm(int)
 
     const int saved_errno = errno;
     PerfPlace place;
-    place.last_step = place_last_step;
+    // time() is safe here; localtime() is not, so the offset was read earlier.
+    place.second_of_day = static_cast<int>((time(nullptr) + place_utc_offset) % SECONDS_PER_DAY);
+    place.step = place_step;
     place.command = perf_command_name(place_command);
     place.kind = static_cast<PerfScriptKind>(static_cast<int>(place_script_kind));
     place.number = place_script_number;
@@ -619,6 +647,12 @@ void perf_set_clock_for_tests(const PerfClock* clock)
 void perf_set_history_path_for_tests(const char* path)
 {
     history_path = path == nullptr ? HISTORY_PATH : path;
+}
+
+//============================================================================
+void perf_set_quality_reader_for_tests(bool (*reader)(SocketType, rots_net::ConnectionQuality*))
+{
+    read_quality = reader == nullptr ? rots_net::read_connection_quality : reader;
 }
 
 //============================================================================
