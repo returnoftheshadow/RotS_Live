@@ -111,6 +111,7 @@ SOURCES := \
     save_benchmark.cpp \
     savebench.cpp \
     script.cpp \
+    server_log.cpp \
     server_startup.cpp \
     shapemdl.cpp \
     shapemob.cpp \
