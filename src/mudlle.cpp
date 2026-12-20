@@ -664,7 +664,9 @@ SPECIAL(intelligent)
 
     // Names the mob and the program it started in, should it never finish.
     PerfScriptScope hang_place(PerfScriptKind::MobProgram, IS_MOB(host) ? mob_index[host->nr].virt : -1);
-    hang_place.at_line(PROG_NUMBER(host));
+    if (mobile_program_zone != nullptr && PROG_NUMBER(host) >= 0 && PROG_NUMBER(host) < num_of_programs) {
+        hang_place.at_line(mobile_program_zone[PROG_NUMBER(host)]);
+    }
 
     cmd_line = SPECIAL_PROGRAM(host);
     cmd_leng = strlen(cmd_line);
