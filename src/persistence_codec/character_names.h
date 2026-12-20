@@ -1,8 +1,9 @@
 #ifndef ROTS_PERSISTENCE_CODEC_CHARACTER_NAMES_H
 #define ROTS_PERSISTENCE_CODEC_CHARACTER_NAMES_H
-#include "document.h"
-#include "rots/persistence_codec/identity.h"
-#include "rots/persistence_dto/character_record.h"
+
+// The saved names of character flags, color slots, skills, languages and professions, and the
+// lookups between those names and the record's bits and slots.
+
 #include <algorithm>
 #include <charconv>
 #include <cstddef>
@@ -350,46 +351,14 @@ inline constexpr std::size_t SKILL_SLOT_COUNT = 256;
 // Exact number of language entries stored in CharacterRecord::talks.
 inline constexpr std::size_t LANGUAGE_SLOT_COUNT = 3;
 
-// Maximum character affect entries allowed on one character record.
-inline constexpr std::size_t MAX_CHARACTER_AFFECTS = 32;
-
-// Exact number of bodypart hit entries stored in CharacterRecord::Points::bodypart_hit.
-inline constexpr std::size_t BODYPART_HIT_COUNT = 11;
+// Saved profession keys, indexed like CharacterRecord::professions.
+inline constexpr std::string_view PROFESSION_KEYS[] = { "mage", "mystic", "ranger", "warrior" };
 
 // Exact number of profession entries stored in CharacterRecord::professions.
-inline constexpr std::size_t PROFESSION_COUNT = 4;
+inline constexpr std::size_t PROFESSION_COUNT = std::size(PROFESSION_KEYS);
 
-// True when number fits an unsigned 8-bit integer.
-[[nodiscard]] inline bool byte_range(std::int32_t number) noexcept
-{
-    return number >= 0 && number <= 255;
-}
-
-// True when number fits a signed 8-bit integer.
-[[nodiscard]] inline bool signed_byte(std::int32_t number) noexcept
-{
-    return number >= -128 && number <= 127;
-}
-
-// Shared CharacterRecord schema limits.
-inline constexpr std::size_t MAX_CHARACTER_NAME_LENGTH = 12;
-inline constexpr std::size_t TITLE_LIMIT = 80;
-inline constexpr std::size_t DESCRIPTION_LIMIT = 512;
-inline constexpr std::int32_t MIN_TACTICS = 1;
-inline constexpr std::int32_t MAX_TACTICS = 5;
-inline constexpr std::int32_t MIN_SHOOTING = 1;
-inline constexpr std::int32_t MAX_SHOOTING = 3;
-inline constexpr std::int32_t MIN_CASTING = 1;
-inline constexpr std::int32_t MAX_CASTING = 3;
-inline constexpr std::int32_t SPECIALIZATION_LIMIT = 20;
-inline constexpr std::int32_t MAX_ANSI16_COLOR_VALUE = 14;
+// Prefix of the saved name of a skill slot past the end of SKILLS.
 inline constexpr std::string_view HIGH_SKILL_PREFIX = "skill_";
-
-// True when number fits a signed 16-bit integer.
-[[nodiscard]] inline bool short_range(std::int32_t number) noexcept
-{
-    return fits_short(number);
-}
 
 // Returns the names of the bits set in bits, in table order. Bits missing from table are dropped.
 template <std::size_t Count>
@@ -439,23 +408,6 @@ template <std::size_t Count>
     return true;
 }
 
-// Returns the bitwise OR of recognized affect flag names. Unknown names are skipped because
-// callers validate names against AFFECTED_FLAGS via flags() before calling this helper.
-[[nodiscard]] inline std::uint32_t affect_flag_mask(const std::vector<std::string>& flag_names)
-{
-    static_assert(std::size(AFFECTED_FLAGS) <= 32,
-        "affect_flag_mask packs distinct AFFECTED_FLAGS entries into a uint32_t bitmask");
-    std::uint32_t combined = 0;
-    for (const auto& name : flag_names) {
-        std::uint32_t bit = 0;
-        if (find_flag_mask(name, AFFECTED_FLAGS, bit)) {
-            combined |= bit;
-        }
-    }
-
-    return combined;
-}
-
 // True when key matches one of the character color slot names in COLOR_KEYS.
 [[nodiscard]] inline bool known_color_key(std::string_view key) noexcept
 {
@@ -466,157 +418,6 @@ template <std::size_t Count>
     }
 
     return false;
-}
-
-// True when record satisfies the shared scalar and string-length limits for CharacterRecord.
-[[nodiscard]] inline bool validate_character_scalars(
-    const persistence_dto::CharacterRecord& record) noexcept
-{
-    return valid_character_name(record.name) && record.name.size() <= MAX_CHARACTER_NAME_LENGTH
-        && record.title.size() < TITLE_LIMIT && record.description.size() < DESCRIPTION_LIMIT
-        && byte_range(record.race) && byte_range(record.sex) && byte_range(record.bodytype)
-        && byte_range(record.language) && byte_range(record.level) && byte_range(record.rerolls)
-        && byte_range(record.freeze_level) && fits_short(record.hometown)
-        && record.affects.size() <= MAX_CHARACTER_AFFECTS && record.tactics >= MIN_TACTICS
-        && record.tactics <= MAX_TACTICS && record.shooting >= MIN_SHOOTING
-        && record.shooting <= MAX_SHOOTING && record.casting >= MIN_CASTING
-        && record.casting <= MAX_CASTING && record.specialization >= 0
-        && record.specialization < SPECIALIZATION_LIMIT;
-}
-
-// True when color holds a normalized ColorValue accepted by the character format.
-[[nodiscard]] inline bool validate_character_color_value(
-    const persistence_dto::ColorValue& color) noexcept
-{
-    if (color.mode == "default") {
-        return color.value == 0;
-    }
-
-    if (color.mode == "ansi16") {
-        return color.value >= 0 && color.value <= MAX_ANSI16_COLOR_VALUE;
-    }
-
-    if (color.mode == "truecolor") {
-        return byte_range(color.red) && byte_range(color.green) && byte_range(color.blue)
-            && color.value >= 0 && color.value <= MAX_ANSI16_COLOR_VALUE;
-    }
-
-    return false;
-}
-
-// True when abilities satisfies the CharacterRecord signed-byte and short limits.
-[[nodiscard]] inline bool validate_character_abilities(
-    const persistence_dto::CharacterRecord::Abilities& abilities) noexcept
-{
-    return signed_byte(abilities.strength) && signed_byte(abilities.learning)
-        && signed_byte(abilities.intelligence) && signed_byte(abilities.will)
-        && signed_byte(abilities.dexterity) && signed_byte(abilities.constitution)
-        && fits_short(abilities.mana) && fits_short(abilities.move);
-}
-
-// True when record satisfies every value invariant representable in the saved character format.
-// Shared single source of truth for schema(), direct_encode(), and try_direct_decode().
-[[nodiscard]] inline bool validate_character(const persistence_dto::CharacterRecord& record)
-{
-    if (record.schema_version != 1 || !validate_character_scalars(record)
-        || !has_no_null_byte(record.name) || !has_no_null_byte(record.title)
-        || !has_no_null_byte(record.description)) {
-        return false;
-    }
-
-    if (!fits_int32(record.birth) || !fits_int32(record.last_logon)
-        || !fits_int32(record.will_teach) || !fits_int32(record.color_mask)) {
-        return false;
-    }
-
-    if (const auto* historical = std::get_if<std::int64_t>(&record.owner)) {
-        if (*historical >= 0 || !fits_int32(*historical)) {
-            return false;
-        }
-    }
-
-    if (!validate_character_abilities(record.temporary_abilities)
-        || !validate_character_abilities(record.rolled_abilities)) {
-        return false;
-    }
-
-    if (record.points.bodypart_hit.size() != BODYPART_HIT_COUNT
-        || record.professions.size() != PROFESSION_COUNT
-        || record.talks.size() != LANGUAGE_SLOT_COUNT
-        || record.skills.size() != SKILL_SLOT_COUNT || record.skills[UNNAMED_SKILL_SLOT] != 0) {
-        return false;
-    }
-
-    for (std::int32_t hit_value : record.points.bodypart_hit) {
-        if (!byte_range(hit_value)) {
-            return false;
-        }
-    }
-
-    const auto& points = record.points;
-    if (!fits_short(points.offense) || !fits_short(points.damage)
-        || !fits_short(points.energy_regen) || !fits_short(points.parry)
-        || !fits_short(points.dodge) || !fits_short(points.encumbrance)
-        || !fits_short(points.willpower) || !fits_short(points.spell_pen)
-        || !fits_short(points.spell_power)) {
-        return false;
-    }
-
-    for (const auto& profession : record.professions) {
-        if (!fits_int32(profession.experience)
-            || (profession.points != 0 && profession.coeff != 0
-                && profession.points != profession.coeff)) {
-            return false;
-        }
-    }
-
-    std::uint32_t ignored_mask = 0;
-    std::uint32_t saved_affected_mask = 0;
-    if (!valid_flags(record.player_flags, PLAYER_FLAGS, ignored_mask)
-        || !valid_flags(record.preference_flags, PREFERENCE_FLAGS, ignored_mask)
-        || !valid_flags(record.affected_flags, AFFECTED_FLAGS, saved_affected_mask)
-        || !valid_flags(record.hide_flags, HIDE_FLAGS, ignored_mask)) {
-        return false;
-    }
-
-    std::uint32_t combined_affected_mask = 0;
-    for (const auto& affect : record.affects) {
-        std::uint32_t affect_mask = 0;
-        if (!byte_range(affect.time_phase) || !byte_range(affect.type)
-            || !fits_short(affect.modifier) || !fits_short(affect.location)
-            || !fits_short(affect.counter)
-            || !valid_flags(affect.flags, AFFECTED_FLAGS, affect_mask)) {
-            return false;
-        }
-
-        combined_affected_mask |= affect_mask;
-    }
-
-    if (combined_affected_mask != saved_affected_mask) {
-        return false;
-    }
-
-    for (const auto& color_entry : record.colors) {
-        if (!known_color_key(color_entry.first)
-            || !validate_character_color_value(color_entry.second.foreground)
-            || !validate_character_color_value(color_entry.second.background)) {
-            return false;
-        }
-    }
-
-    for (std::int32_t language_value : record.talks) {
-        if (!byte_range(language_value)) {
-            return false;
-        }
-    }
-
-    for (std::size_t slot = 0; slot < SKILL_SLOT_COUNT; ++slot) {
-        if (!byte_range(record.skills[slot])) {
-            return false;
-        }
-    }
-
-    return true;
 }
 
 // Returns the serialized name for skill slot in [0, SKILL_SLOT_COUNT), using buffer when

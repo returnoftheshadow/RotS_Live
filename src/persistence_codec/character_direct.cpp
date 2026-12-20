@@ -1,9 +1,10 @@
 #include "character_names.h"
+#include "character_schema_rules.h"
 #include "direct_json.h"
 #include "json_stream_reader.h"
-#include "object_schema_rules.h"
 #include "rots/json/json_writer.h"
 #include "schema_stream_helpers.h"
+#include "value_rules.h"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -242,13 +243,6 @@ namespace {
         | CHAR_AFF_TIME_PHASE | CHAR_AFF_MODIFIER | CHAR_AFF_LOCATION | CHAR_AFF_COUNTER
         | CHAR_AFF_FLAGS;
 
-    // Bit masks for talks members (all optional on read).
-    enum TalkFieldBit : std::uint32_t {
-        TALK_ANIMAL = 1u << 0,
-        TALK_HUMAN = 1u << 1,
-        TALK_ORCISH = 1u << 2,
-    };
-
     // True when no unnamed high skill slot (>= std::size(SKILLS)) holds a nonzero value.
     [[nodiscard]] bool has_only_named_skills(const CharacterRecord& record) noexcept
     {
@@ -363,7 +357,8 @@ namespace {
         writer.raw('}');
     }
 
-    // Starts with ',' and writes conditions through professions, leaving the professions object open.
+    // Starts with ',' and writes conditions through professions, leaving the professions object
+    // open.
     void write_core_groups(JsonWriter& writer, const CharacterRecord& record)
     {
         writer.literal(",\"conditions\":{\"drunk\":");
@@ -444,15 +439,13 @@ namespace {
         writer.literal(",\"willpower\":");
         writer.number(points.willpower);
         writer.literal("},\"professions\":{");
-        constexpr std::string_view profession_keys[PROFESSION_COUNT]
-            = { "mage", "mystic", "ranger", "warrior" };
         for (std::size_t index = 0; index < PROFESSION_COUNT; ++index) {
             const auto& profession = record.professions[index];
             if (index != 0) {
                 writer.raw(',');
             }
 
-            writer.key(profession_keys[index]);
+            writer.key(PROFESSION_KEYS[index]);
             writer.literal("{\"coeff\":");
             writer.number(profession.coeff);
             writer.literal(",\"experience\":");
@@ -466,7 +459,7 @@ namespace {
     }
 
     // Closes the professions object, writes progression through title, and closes the root object
-    // with a trailing newline.
+    // with a trailing newline. Returns false when owner cannot be written as a player reference.
     [[nodiscard]] bool write_tail_groups(JsonWriter& writer, const CharacterRecord& record)
     {
         writer.literal("},\"progression\":{\"alignment\":");
@@ -1081,15 +1074,12 @@ namespace {
         std::uint32_t seen_groups = 0;
         const bool parsed = reader.parse_object([&](std::string_view key) -> bool {
             std::size_t profession_index = 0;
-            if (key == "mage") {
-                profession_index = 0;
-            } else if (key == "mystic") {
-                profession_index = 1;
-            } else if (key == "ranger") {
-                profession_index = 2;
-            } else if (key == "warrior") {
-                profession_index = 3;
-            } else {
+            while (
+                profession_index < PROFESSION_COUNT && PROFESSION_KEYS[profession_index] != key) {
+                ++profession_index;
+            }
+
+            if (profession_index == PROFESSION_COUNT) {
                 return false;
             }
 
@@ -1173,20 +1163,16 @@ namespace {
         std::uint32_t seen_languages = 0;
         return reader.parse_object([&](std::string_view language_key) -> bool {
             std::size_t language_index = 0;
-            std::uint32_t language_bit = 0;
-            if (language_key == "animal_language") {
-                language_index = 0;
-                language_bit = TALK_ANIMAL;
-            } else if (language_key == "human_language") {
-                language_index = 1;
-                language_bit = TALK_HUMAN;
-            } else if (language_key == "orcish_language") {
-                language_index = 2;
-                language_bit = TALK_ORCISH;
-            } else {
+            while (language_index < LANGUAGE_SLOT_COUNT
+                && SKILLS[FIRST_LANGUAGE_SLOT + language_index] != language_key) {
+                ++language_index;
+            }
+
+            if (language_index == LANGUAGE_SLOT_COUNT) {
                 return false;
             }
 
+            const std::uint32_t language_bit = 1u << language_index;
             return mark_member_seen(seen_languages, language_bit)
                 && reader.parse_integer(out_record.talks[language_index]);
         });

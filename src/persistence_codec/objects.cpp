@@ -1,8 +1,8 @@
 #include "object_schema_rules.h"
 #include "schema.h"
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -14,9 +14,10 @@ namespace {
     // Maps one enchantment. "ob" is the only supported type.
     [[nodiscard]] bool enchant(Fields fields, ObjectRecord::Enchantment& in_out_item)
     {
-        if (fields.writing
-            && (!fits_short(in_out_item.amount) || in_out_item.type != 1
-                || in_out_item.alignment < 0 || in_out_item.alignment > 2)) {
+        // validate_object_common() checks the enchantment after mapping; this guard only keeps
+        // the alignment a valid ENCHANT_ALIGNMENTS index.
+        if (in_out_item.alignment < 0
+            || static_cast<std::size_t>(in_out_item.alignment) >= std::size(ENCHANT_ALIGNMENTS)) {
             return false;
         }
 
@@ -27,10 +28,14 @@ namespace {
             return false;
         }
 
-        for (int index = 0; index < 3; ++index) {
-            if (alignment == ENCHANT_ALIGNMENTS[index] && fits_short(in_out_item.amount)) {
-                in_out_item.alignment = index;
-                in_out_item.type = 1;
+        if (fields.writing) {
+            return true;
+        }
+
+        for (std::size_t index = 0; index < std::size(ENCHANT_ALIGNMENTS); ++index) {
+            if (alignment == ENCHANT_ALIGNMENTS[index]) {
+                in_out_item.alignment = static_cast<std::int32_t>(index);
+                in_out_item.type = ENCHANT_TYPE_OB;
                 return true;
             }
         }
@@ -53,8 +58,8 @@ namespace {
 
     [[nodiscard]] bool object_affect(Fields fields, ObjectRecord::Affect& in_out_effect)
     {
-        return fields.field("location", in_out_effect.location) && in_out_effect.location >= 0
-            && in_out_effect.location <= 255 && fields.field("modifier", in_out_effect.modifier);
+        return fields.field("location", in_out_effect.location)
+            && fields.field("modifier", in_out_effect.modifier);
     }
 
     [[nodiscard]] bool object(Fields fields, ObjectRecord& in_out_item)
@@ -72,31 +77,23 @@ namespace {
             && mask(fields, "extra_flags", in_out_item.extra_flags)
             && mask(fields, "bitvector", in_out_item.bitvector)
             && fields.array("enchants", in_out_item.enchants, enchant, Presence::OPTIONAL)
-            && fields.array("affects", in_out_item.affects, object_affect)
-            && validate_object_common(in_out_item);
-    }
-
-    // Only carried equipment and follower gear pass through the old binary
-    // layout. Vaults persist the original signed 32-bit object values in JSON.
-    [[nodiscard]] bool inventory_object(Fields fields, ObjectRecord& in_out_item)
-    {
-        return object(fields, in_out_item) && validate_inventory_object(in_out_item);
+            && fields.array("affects", in_out_item.affects, object_affect);
     }
 
     [[nodiscard]] bool follower(Fields fields, InventoryBundleRecord::Follower& in_out_companion)
     {
         return fields.field("fol_vnum", in_out_companion.prototype)
-            && in_out_companion.prototype.value() != END_RECORD
             && fields.field("mount_vnum", in_out_companion.mount)
             && fields.field("wimpy", in_out_companion.wimpy)
             && fields.field("exp", in_out_companion.experience)
             && fields.field("flag_config", in_out_companion.flag_config)
             && fields.field("spare1", in_out_companion.spare1)
             && fields.field("spare2", in_out_companion.spare2)
-            && fields.array("objects", in_out_companion.objects, inventory_object);
+            && fields.array("objects", in_out_companion.objects, object);
     }
 
-    // Maps one alias. Reading truncates the keyword to 19 bytes; writing a longer one fails.
+    // Maps one alias. Reading truncates the keyword to MAX_ALIAS_KEYWORD_LENGTH bytes; writing
+    // leaves a longer one for validate_inventory() to reject.
     [[nodiscard]] bool alias(Fields fields, InventoryBundleRecord::Alias& in_out_entry)
     {
         if (!fields.field("keyword", in_out_entry.keyword)
@@ -108,9 +105,7 @@ namespace {
             in_out_entry.keyword.resize(MAX_ALIAS_KEYWORD_LENGTH);
         }
 
-        return !in_out_entry.keyword.empty()
-            && in_out_entry.keyword.size() <= MAX_ALIAS_KEYWORD_LENGTH
-            && !in_out_entry.command.empty() && in_out_entry.command.size() < INT32_MAX;
+        return true;
     }
 
     // Maps one deposit: an item at depth 0, then its contents, each at most one level deeper than
@@ -121,6 +116,14 @@ namespace {
             || !fields.array("objects", in_out_entry.objects, object)
             || in_out_entry.objects.empty() || in_out_entry.objects.front().wear_position != 0) {
             return false;
+        }
+
+        // Vault objects keep their 32-bit values and wear positions, so only the common object
+        // rules apply.
+        for (const auto& item : in_out_entry.objects) {
+            if (!validate_object_common(item)) {
+                return false;
+            }
         }
 
         for (std::size_t index = 1; index < in_out_entry.objects.size(); ++index) {
@@ -176,7 +179,7 @@ bool schema(Fields fields, InventoryBundleRecord& in_out_record)
     };
     return fields.field("version", in_out_record.schema_version, Presence::OPTIONAL)
         && fields.member("rent", rent_fields)
-        && fields.array("objects", in_out_record.objects, inventory_object)
+        && fields.array("objects", in_out_record.objects, object)
         && fields.sequence("board_points", in_out_record.board_points)
         && fields.array("aliases", in_out_record.aliases, alias)
         && fields.array("followers", in_out_record.followers, follower)

@@ -1,16 +1,25 @@
 #ifndef ROTS_PERSISTENCE_CODEC_OBJECT_SCHEMA_RULES_H
 #define ROTS_PERSISTENCE_CODEC_OBJECT_SCHEMA_RULES_H
 
-#include "document.h"
+// Limits and validators for the saved inventory and bank vault object records. schema() and the
+// direct inventory codec run these after mapping a record and before writing one.
+
 #include "rots/bit_flags/bit_flags.h"
 #include "rots/persistence_dto/inventory_bundle_record.h"
 #include "rots/persistence_dto/object_record.h"
+#include "value_rules.h"
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <string_view>
 
 namespace rots::persistence_codec::detail {
+
+// First inventory revision.
+inline constexpr std::uint32_t FIRST_INVENTORY_SCHEMA_VERSION = 1;
+// Inventory revision that saves explicit enchantments.
+inline constexpr std::uint32_t ENCHANTED_INVENTORY_SCHEMA_VERSION = 2;
 
 // Sentinel prototype ID marking the end of a legacy binary section.
 inline constexpr std::int32_t END_RECORD = -17;
@@ -53,10 +62,8 @@ inline constexpr std::string_view ENCHANT_ALIGNMENTS[] = { "neutral", "good", "e
         return false;
     }
 
-    if (const auto* historical = std::get_if<std::int64_t>(&item.loaded_by)) {
-        if (*historical >= 0 || !fits_int32(*historical)) {
-            return false;
-        }
+    if (!valid_player_reference(item.loaded_by)) {
+        return false;
     }
 
     for (const auto& affect : item.affects) {
@@ -89,55 +96,8 @@ inline constexpr std::string_view ENCHANT_ALIGNMENTS[] = { "neutral", "good", "e
 }
 
 // True when record satisfies every value invariant representable in the saved inventory format.
-// Shared single source of truth for schema(), direct_encode(), and try_direct_decode().
-[[nodiscard]] inline bool validate_inventory(
-    const persistence_dto::InventoryBundleRecord& record) noexcept
-{
-    if ((record.schema_version != 1 && record.schema_version != 2)
-        || record.board_points.size() != BOARD_POINT_COUNT || !fits_int32(record.saved_at)) {
-        return false;
-    }
-
-    for (std::int32_t board_point : record.board_points) {
-        if (!fits_short(board_point)) {
-            return false;
-        }
-    }
-
-    for (std::size_t index = 0; index < SPARE_SHORT_COUNT; ++index) {
-        if (!fits_short(record.spare[index])) {
-            return false;
-        }
-    }
-
-    for (const auto& item : record.objects) {
-        if (!validate_inventory_object(item)) {
-            return false;
-        }
-    }
-
-    for (const auto& alias : record.aliases) {
-        if (alias.keyword.empty() || alias.keyword.size() > MAX_ALIAS_KEYWORD_LENGTH
-            || alias.command.empty() || alias.command.size() >= static_cast<std::size_t>(INT32_MAX)
-            || !has_no_null_byte(alias.keyword) || !has_no_null_byte(alias.command)) {
-            return false;
-        }
-    }
-
-    for (const auto& follower : record.followers) {
-        if (follower.prototype.value() == END_RECORD) {
-            return false;
-        }
-
-        for (const auto& item : follower.objects) {
-            if (!validate_inventory_object(item)) {
-                return false;
-            }
-        }
-    }
-
-    return true;
-}
+[[nodiscard]] bool validate_inventory(
+    const persistence_dto::InventoryBundleRecord& record) noexcept;
 
 } // namespace rots::persistence_codec::detail
 

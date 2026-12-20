@@ -3,6 +3,7 @@
 #include "rots/domain_ids/domain_ids.h"
 #include "rots/persistence_codec/player_codec.h"
 #include "rots/persistence_dto/player_reference.h"
+#include "value_rules.h"
 #include <algorithm>
 #include <array>
 #include <cassert>
@@ -286,24 +287,6 @@ inline RenameResult FieldMap::rename_key(std::string_view old_key, std::string_v
 
     found->key_name.assign(new_key);
     return RenameResult::RENAMED;
-}
-
-// True when number fits a signed 16-bit integer.
-[[nodiscard]] inline bool fits_short(std::int32_t number) noexcept
-{
-    return number >= INT16_MIN && number <= INT16_MAX;
-}
-
-// True when number fits a signed 32-bit integer.
-[[nodiscard]] inline bool fits_int32(std::int64_t number) noexcept
-{
-    return number >= INT32_MIN && number <= INT32_MAX;
-}
-
-// True when text contains no NUL byte.
-[[nodiscard]] inline bool has_no_null_byte(std::string_view text) noexcept
-{
-    return text.find('\0') == std::string_view::npos;
 }
 
 // Replaces out_text with the base-10 representation of a signed integer.

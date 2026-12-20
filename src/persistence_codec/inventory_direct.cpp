@@ -8,6 +8,7 @@
 #include <iterator>
 #include <string>
 #include <string_view>
+#include <tuple>
 
 namespace rots::persistence_codec::detail {
 using namespace persistence_dto;
@@ -111,7 +112,8 @@ namespace {
         RENT_NITEMS = 1u << 12,
     };
 
-    // Writes one validated ObjectRecord.
+    // Writes one validated ObjectRecord. Returns false when loaded_by cannot be written as a
+    // player reference.
     [[nodiscard]] bool write_object(JsonWriter& writer, const ObjectRecord& item)
     {
         writer.literal("{\"affects\":[");
@@ -195,7 +197,8 @@ namespace {
         }
     }
 
-    // Closes the aliases array, writes "board_points":[ and its elements, and leaves the array open.
+    // Closes the aliases array, writes "board_points":[ and its elements, and leaves the array
+    // open.
     void write_board_points(JsonWriter& writer, const InventoryBundleRecord& record)
     {
         writer.literal("],\"board_points\":[");
@@ -208,7 +211,8 @@ namespace {
         }
     }
 
-    // Closes the board_points array, writes "followers":[ and its elements, and leaves the array open.
+    // Closes the board_points array, writes "followers":[ and its elements, and leaves the array
+    // open. Returns false when an object's loaded_by cannot be written as a player reference.
     [[nodiscard]] bool write_followers(JsonWriter& writer, const InventoryBundleRecord& record)
     {
         writer.literal("],\"followers\":[");
@@ -265,10 +269,10 @@ namespace {
         writer.number(record.item_count);
         writer.literal(",\"rentcode\":");
         writer.number(record.rent_code);
-        constexpr std::string_view spare_prefixes[SPARE_TOTAL_COUNT]
+        constexpr std::string_view spare_prefixes[]
             = { ",\"spare0\":", ",\"spare1\":", ",\"spare2\":", ",\"spare3\":", ",\"spare4\":",
                   ",\"spare5\":", ",\"spare6\":", ",\"spare7\":" };
-        static_assert(std::size(spare_prefixes) == SPARE_TOTAL_COUNT,
+        static_assert(std::size(spare_prefixes) == std::tuple_size_v<decltype(record.spare)>,
             "spare_prefixes must cover every rent spare slot");
         for (std::size_t index = 0; index < record.spare.size(); ++index) {
             writer.raw(spare_prefixes[index]);

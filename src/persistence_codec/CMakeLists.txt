@@ -20,11 +20,13 @@ rots_leaf(persistence_codec
         canonical_int_diff.cpp
         character.cpp
         character_direct.cpp
+        character_schema_rules.cpp
         document.cpp
         identity.cpp
         inventory_direct.cpp
         legacy_binary.cpp
         legacy_player.cpp
+        object_schema_rules.cpp
         objects.cpp
         old_enchantments.cpp
         player_codec.cpp

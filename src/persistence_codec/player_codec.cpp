@@ -23,8 +23,8 @@ namespace {
     //      signed-32-bit values changed).
     //   4. Canonical previous source: source_json round-trips identically through the direct
     //      decoder and encoder (no unknown fields or custom formatting to keep). Newly added keys
-    //      are rewritten in full canonical sorted order so the file stays canonical and on the
-    //      fast path, rather than appending new keys after existing ones like the DOM editor.
+    //      are written in canonical order.
+    // On true, sets out_path to the branch taken; on false, leaves out_path unchanged.
     template <class Record>
     [[nodiscard]] bool try_fast_encode(
         const Record& record, std::string& out_json, EncodePath& out_path)
@@ -91,6 +91,8 @@ namespace {
         return Result<Record>::success(std::move(record));
     }
 
+    // Encodes input_record, trying the direct paths first, and sets out_path to the branch used.
+    // Fails with INVALID_RECORD when the record or its source_json violates the schema.
     template <class Record>
     [[nodiscard]] Result<std::string> encode_with_path(
         const Record& input_record, EncodePath& out_path)
@@ -147,17 +149,17 @@ namespace {
 
 namespace detail {
 
-Result<std::string> encode_character_with_path(
-    const persistence_dto::CharacterRecord& record, EncodePath& out_path)
-{
-    return encode_with_path(record, out_path);
-}
+    Result<std::string> encode_character_with_path(
+        const persistence_dto::CharacterRecord& record, EncodePath& out_path)
+    {
+        return encode_with_path(record, out_path);
+    }
 
-Result<std::string> encode_inventory_with_path(
-    const persistence_dto::InventoryBundleRecord& record, EncodePath& out_path)
-{
-    return encode_with_path(record, out_path);
-}
+    Result<std::string> encode_inventory_with_path(
+        const persistence_dto::InventoryBundleRecord& record, EncodePath& out_path)
+    {
+        return encode_with_path(record, out_path);
+    }
 
 } // namespace detail
 

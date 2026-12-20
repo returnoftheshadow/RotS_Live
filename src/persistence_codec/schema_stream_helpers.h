@@ -3,11 +3,11 @@
 
 #include "character_names.h"
 #include "json_stream_reader.h"
-#include "object_schema_rules.h"
 #include "rots/bit_flags/bit_flags.h"
 #include "rots/domain_ids/domain_ids.h"
 #include "rots/json/json_writer.h"
 #include "rots/persistence_dto/player_reference.h"
+#include "value_rules.h"
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -17,16 +17,16 @@
 
 namespace rots::persistence_codec::detail {
 
-// Appends a persistent player ID or a negative signed-32-bit historical reference to writer.
-// Returns false when a historical reference is non-negative or outside int32 range.
+// Appends a persistent player ID or a negative historical reference to writer. Returns false
+// when valid_player_reference() rejects reference.
 [[nodiscard]] inline bool write_player_ref(
     json::JsonWriter& writer, const persistence_dto::PlayerReference& reference)
 {
-    if (const auto* historical = std::get_if<std::int64_t>(&reference)) {
-        if (*historical >= 0 || !fits_int32(*historical)) {
-            return false;
-        }
+    if (!valid_player_reference(reference)) {
+        return false;
+    }
 
+    if (const auto* historical = std::get_if<std::int64_t>(&reference)) {
         writer.number(*historical);
         return true;
     }
@@ -56,8 +56,8 @@ namespace rots::persistence_codec::detail {
     return true;
 }
 
-// Reads a player ID or negative historical reference. "-0" normalizes to PersistentId{0u}
-// to match the DOM path.
+// Reads a player ID or any negative 64-bit historical reference. "-0" normalizes to
+// PersistentId{0u} to match the DOM path.
 [[nodiscard]] inline bool read_player_ref(
     JsonStreamReader& reader, persistence_dto::PlayerReference& out_reference) noexcept
 {
@@ -67,7 +67,7 @@ namespace rots::persistence_codec::detail {
 
     if (reader.peek() == '-') {
         std::int64_t historical = 0;
-        if (!read_int32_from_int64(reader, historical)) {
+        if (!reader.parse_integer(historical)) {
             return false;
         }
 

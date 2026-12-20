@@ -9,11 +9,13 @@ SOURCES += \
     persistence_codec/canonical_int_diff.cpp \
     persistence_codec/character.cpp \
     persistence_codec/character_direct.cpp \
+    persistence_codec/character_schema_rules.cpp \
     persistence_codec/document.cpp \
     persistence_codec/identity.cpp \
     persistence_codec/inventory_direct.cpp \
     persistence_codec/legacy_binary.cpp \
     persistence_codec/legacy_player.cpp \
+    persistence_codec/object_schema_rules.cpp \
     persistence_codec/objects.cpp \
     persistence_codec/old_enchantments.cpp \
     persistence_codec/player_codec.cpp

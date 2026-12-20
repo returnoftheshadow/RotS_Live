@@ -1,10 +1,8 @@
 #include "character_names.h"
-#include "rots/persistence_codec/identity.h"
+#include "character_schema_rules.h"
 #include "schema.h"
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <iterator>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -22,22 +20,12 @@ namespace {
             && fields.field("con", in_out_ability.constitution)
             && fields.field("hit", in_out_ability.hit)
             && fields.field("mana", in_out_ability.mana)
-            && fields.field("move", in_out_ability.move)
-
-            && signed_byte(in_out_ability.strength)
-            && signed_byte(in_out_ability.learning)
-            && signed_byte(in_out_ability.intelligence)
-            && signed_byte(in_out_ability.will)
-            && signed_byte(in_out_ability.dexterity)
-            && signed_byte(in_out_ability.constitution)
-            && short_range(in_out_ability.mana)
-            && short_range(in_out_ability.move);
+            && fields.field("move", in_out_ability.move);
     }
 
     [[nodiscard]] bool points(Fields fields, CharacterRecord::Points& in_out_values)
     {
         return fields.sequence("bodypart_hit", in_out_values.bodypart_hit)
-            && in_out_values.bodypart_hit.size() == BODYPART_HIT_COUNT
             && fields.field("gold", in_out_values.gold)
             && fields.field("experience", in_out_values.experience)
             && fields.field("spirit", in_out_values.spirit)
@@ -55,13 +43,12 @@ namespace {
             && fields.field("spell_power", in_out_values.spell_power);
     }
 
-    // Maps the four professions. points and coeff must agree when both are set.
+    // Maps the four professions.
     [[nodiscard]] bool professions(Fields group, CharacterRecord& in_out_record)
     {
-        constexpr std::string_view keys[] = { "mage", "mystic", "ranger", "warrior" };
         // The server reserves the retired key even if mystic is also present.
         if (group.node.fields.count("cleric")
-            || in_out_record.professions.size() != std::size(keys)) {
+            || in_out_record.professions.size() != PROFESSION_COUNT) {
             return false;
         }
 
@@ -71,35 +58,14 @@ namespace {
                 return fields.field("level", profession.level, Presence::OPTIONAL)
                     && fields.field("points", profession.points, Presence::OPTIONAL)
                     && fields.field("coeff", profession.coeff, Presence::OPTIONAL)
-                    && fields.field("experience", profession.experience, Presence::OPTIONAL)
-                    && (!profession.points || !profession.coeff
-                        || profession.points == profession.coeff);
+                    && fields.field("experience", profession.experience, Presence::OPTIONAL);
             };
-            if (!group.member(keys[index], map_profession)) {
+            if (!group.member(PROFESSION_KEYS[index], map_profession)) {
                 return false;
             }
         }
 
         return group.shape('{');
-    }
-
-    // Maps a list of flag names. Returns false on a name missing from table.
-    template <std::size_t Count>
-    [[nodiscard]] bool flags(Fields fields, std::string_view key,
-        std::vector<std::string>& in_out_values, const Flag (&table)[Count])
-    {
-        if (!fields.sequence(key, in_out_values)) {
-            return false;
-        }
-
-        for (const auto& name : in_out_values) {
-            const auto is_named = [&](const Flag& entry) -> bool { return entry.name == name; };
-            if (std::none_of(std::begin(table), std::end(table), is_named)) {
-                return false;
-            }
-        }
-
-        return true;
     }
 
     [[nodiscard]] bool affect(Fields fields, CharacterRecord::Affect& in_out_entry)
@@ -111,7 +77,7 @@ namespace {
             && fields.field("location", in_out_entry.location)
             && fields.field("counter", in_out_entry.counter)
             && fields.field("effect_modifier", in_out_entry.effect_modifier, Presence::OPTIONAL)
-            && flags(fields, "flags", in_out_entry.flags, AFFECTED_FLAGS);
+            && fields.sequence("flags", in_out_entry.flags);
     }
 
     // The proficiency list that named_values maps.
@@ -120,8 +86,8 @@ namespace {
         LANGUAGES // The three languages, starting at FIRST_LANGUAGE_SLOT.
     };
 
-    // Maps nonzero skill or language values by name. Returns false on an unknown name or a value
-    // outside 0-255.
+    // Maps nonzero skill or language values by name. Returns false on an unknown, duplicate or
+    // out-of-table name.
     [[nodiscard]] bool named_values(
         Fields fields, std::vector<std::int32_t>& in_out_values, NamedTable table)
     {
@@ -135,10 +101,6 @@ namespace {
         }
 
         if (!fields.writing) {
-            if (table == NamedTable::SKILLS && in_out_values[UNNAMED_SKILL_SLOT]) {
-                return false;
-            }
-
             std::vector<bool> seen(in_out_values.size(), false);
             for (auto& member : fields.node.fields) {
                 const auto& name = member.key();
@@ -158,7 +120,12 @@ namespace {
                     return false;
                 }
 
-                if (seen[index] || !Fields { member.value(), false }.scalar(in_out_values[index])) {
+                if (seen[index]) {
+                    return false;
+                }
+
+                Fields member_fields { member.value(), false };
+                if (!member_fields.scalar(in_out_values[index])) {
                     return false;
                 }
 
@@ -168,15 +135,9 @@ namespace {
         }
 
         for (std::size_t index = 0; index < in_out_values.size(); ++index) {
-            if (index == UNNAMED_SKILL_SLOT) {
-                if (in_out_values[index]) {
-                    return false;
-                }
-
-                continue;
-            }
-
-            if (!in_out_values[index]) {
+            // The unnamed slot has no key of its own; validate_character() rejects a nonzero one.
+            if (!in_out_values[index]
+                || (table == NamedTable::SKILLS && index == UNNAMED_SKILL_SLOT)) {
                 continue;
             }
 
@@ -187,7 +148,7 @@ namespace {
 
             char name_buffer[24];
             const std::string_view name = format_skill_name(slot, name_buffer);
-            if (!fields.field(name, in_out_values[index]) || !byte_range(in_out_values[index])) {
+            if (!fields.field(name, in_out_values[index])) {
                 return false;
             }
         }
@@ -263,10 +224,10 @@ bool schema(Fields fields, CharacterRecord& in_out_record)
         return professions(group, in_out_record);
     };
     const auto map_flags = [&](Fields group) -> bool {
-        return flags(group, "player", in_out_record.player_flags, PLAYER_FLAGS)
-            && flags(group, "preferences", in_out_record.preference_flags, PREFERENCE_FLAGS)
-            && flags(group, "affected", in_out_record.affected_flags, AFFECTED_FLAGS)
-            && flags(group, "hide", in_out_record.hide_flags, HIDE_FLAGS);
+        return group.sequence("player", in_out_record.player_flags)
+            && group.sequence("preferences", in_out_record.preference_flags)
+            && group.sequence("affected", in_out_record.affected_flags)
+            && group.sequence("hide", in_out_record.hide_flags);
     };
     const auto map_talks = [&](Fields group) -> bool {
         return named_values(group, in_out_record.talks, NamedTable::LANGUAGES);
@@ -275,7 +236,6 @@ bool schema(Fields fields, CharacterRecord& in_out_record)
         return named_values(group, in_out_record.skills, NamedTable::SKILLS);
     };
     return fields.field("schema_version", in_out_record.schema_version)
-        && in_out_record.schema_version == 1
         && fields.field("character_name", in_out_record.name)
         && fields.field("title", in_out_record.title)
         && fields.field("description", in_out_record.description)
