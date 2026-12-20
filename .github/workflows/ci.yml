@@ -110,6 +110,11 @@ jobs:
           docker run --rm --user "$(id -u):$(id -g)" --volume "$PWD:/rots" --workdir /rots
           rots-dev:ci make test
 
+      - name: Compile persistence benchmark
+        run: >-
+          docker run --rm --user "$(id -u):$(id -g)" --volume "$PWD:/rots" --workdir /rots
+          rots-dev:ci cmake --build build --target persistence_perf_benchmark
+
       - name: Run the independent 32-bit component suites
         run: >-
           docker run --rm --user "$(id -u):$(id -g)" --volume "$PWD:/rots" --workdir /rots
