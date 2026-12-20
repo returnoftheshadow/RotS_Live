@@ -325,6 +325,7 @@ set(ROTS_TEST_SOURCES
     tests/rotstool_fixture_maker_tests.cpp
     tests/rotstool_fixture_lib_writer_tests.cpp
     tests/rotstool_fixtures_write_tests.cpp
+    tests/legacy_migration_archive_tests.cpp
 )
 
 # The socket layer, its own project in net/ so it also builds on its own on any platform. Inside
