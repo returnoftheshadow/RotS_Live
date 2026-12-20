@@ -63,7 +63,7 @@ Result verify_no_boundary_symlink(const disk::path& candidate, LeafExistencePoli
 
         if (error == std::errc::no_such_file_or_directory
             || (!error && status.type() == disk::file_type::not_found)) {
-            if (leaf_policy == LeafExistencePolicy::MayBeAbsent) {
+            if (leaf_policy == LeafExistencePolicy::MAY_BE_ABSENT) {
                 return Result::success(candidate);
             }
             return Result::failure({ "Path does not exist.", error });
@@ -97,7 +97,8 @@ resolve_boundary_path(const disk::path& raw_path, BoundaryOptions options,
         return Result::failure({ "Path is empty or contains an embedded NUL character.", {} });
     }
 
-    if (options.relative_policy == RelativePathPolicy::RequireAbsolute && !raw_path.is_absolute()) {
+    if (options.relative_policy == RelativePathPolicy::REQUIRE_ABSOLUTE
+        && !raw_path.is_absolute()) {
         return Result::failure({ "Path must be absolute.", {} });
     }
 

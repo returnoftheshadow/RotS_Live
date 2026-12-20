@@ -250,7 +250,6 @@ endif()
 
 rots_guard_binary(ageland "harness|tools/rotstool")
 rots_guard_binary(ageland_harness "tools/rotstool")
-rots_verify_rotstool_guards("${ROTS_SRC_ROOT}")
 rots_make_manifest()
 
 add_executable(persistence_perf_benchmark EXCLUDE_FROM_ALL tests/persistence_perf_benchmark.cpp)
@@ -316,3 +315,5 @@ if(Python3_Interpreter_FOUND AND CARGO_EXECUTABLE)
     )
     add_dependencies(smoke_account ageland setup)
 endif()
+
+rots_verify_rotstool_guards("${ROTS_SRC_ROOT}")

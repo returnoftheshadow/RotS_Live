@@ -293,8 +293,8 @@ validate_directory_boundary(const fs::path &boundary_dir, const PublicationOps &
                             bool require_owner_only) {
     using Result = rots::outcome::Outcome<fs::path, PublicationError>;
     const paths::BoundaryOptions boundary_options {
-        paths::RelativePathPolicy::AllowRelative,
-        paths::LeafExistencePolicy::MustExist,
+        paths::RelativePathPolicy::ALLOW_RELATIVE,
+        paths::LeafExistencePolicy::MUST_EXIST,
     };
     const paths::StatusInspector inspect_via_ops =
         [&ops](const fs::path& path, std::error_code& out_error) -> fs::file_status {

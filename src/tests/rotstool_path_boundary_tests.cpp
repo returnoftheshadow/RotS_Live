@@ -70,6 +70,51 @@ private:
     disk::path path_; // Owned temporary directory deleted on destruction.
 };
 
+// Temporarily switches the process working directory and restores it on scope exit.
+class WorkingDirectoryGuard final {
+public:
+    // Switches to target_dir after saving the current directory; records a gtest failure on error.
+    explicit WorkingDirectoryGuard(const disk::path& target_dir)
+    {
+        std::error_code error;
+        original_ = disk::current_path(error);
+        EXPECT_FALSE(error) << error.message();
+        if (error) {
+            original_.clear();
+            return;
+        }
+        disk::current_path(target_dir, error);
+        EXPECT_FALSE(error) << error.message();
+        if (error) {
+            original_.clear();
+        }
+    }
+
+    WorkingDirectoryGuard(const WorkingDirectoryGuard&) = delete;
+    WorkingDirectoryGuard& operator=(const WorkingDirectoryGuard&) = delete;
+    WorkingDirectoryGuard(WorkingDirectoryGuard&&) = delete;
+    WorkingDirectoryGuard& operator=(WorkingDirectoryGuard&&) = delete;
+
+    ~WorkingDirectoryGuard()
+    {
+        if (!original_.empty()) {
+            std::error_code error;
+            disk::current_path(original_, error);
+            EXPECT_FALSE(error) << "Failed to restore working directory " << original_.string()
+                                << ": " << error.message();
+        }
+    }
+
+    // Returns true when the working directory switch succeeded and will be restored.
+    [[nodiscard]] bool active() const noexcept
+    {
+        return !original_.empty();
+    }
+
+private:
+    disk::path original_; // Saved working directory restored on destruction.
+};
+
 // Creates missing parent directories and writes bytes to file, aborting the test on I/O failure.
 void write_bytes(const disk::path& file, std::string_view bytes)
 {
@@ -95,8 +140,8 @@ TEST(PathBoundaryTests, RejectsEmptyNulRelativeAndDotDot)
     EXPECT_FALSE(resolve_boundary_path(nul_path));
 
     const BoundaryOptions require_absolute {
-        RelativePathPolicy::RequireAbsolute,
-        LeafExistencePolicy::MayBeAbsent,
+        RelativePathPolicy::REQUIRE_ABSOLUTE,
+        LeafExistencePolicy::MAY_BE_ABSENT,
     };
     EXPECT_FALSE(resolve_boundary_path("relative/path", require_absolute));
 
@@ -152,8 +197,8 @@ TEST(PathBoundaryTests, ResolvesSymlinkedAncestorsAndRejectsBoundarySymlink)
     disk::create_symlink(nonexistent_target, dangling, error);
     ASSERT_FALSE(error) << error.message();
     const BoundaryOptions allow_absent {
-        RelativePathPolicy::RequireAbsolute,
-        LeafExistencePolicy::MayBeAbsent,
+        RelativePathPolicy::REQUIRE_ABSOLUTE,
+        LeafExistencePolicy::MAY_BE_ABSENT,
     };
     EXPECT_FALSE(resolve_boundary_path(dangling, allow_absent));
 
@@ -277,8 +322,8 @@ TEST(PathBoundaryTests, HandlesRootChainsLoopsAndMissingIntermediates)
     ASSERT_FALSE(error) << error.message();
 
     const BoundaryOptions allow_absent {
-        RelativePathPolicy::RequireAbsolute,
-        LeafExistencePolicy::MayBeAbsent,
+        RelativePathPolicy::REQUIRE_ABSOLUTE,
+        LeafExistencePolicy::MAY_BE_ABSENT,
     };
     const disk::path missing_nested_path = real_parent / "missing-a" / "missing-b";
     const auto nested_missing = resolve_boundary_path(missing_nested_path, allow_absent);
@@ -339,16 +384,14 @@ TEST(PathBoundaryTests, HandlesRootChainsLoopsAndMissingIntermediates)
     ASSERT_FALSE(error) << error.message();
     EXPECT_FALSE(resolve_boundary_path(dangling / "child", allow_absent));
 
-    // AllowRelative resolves cleanly when cwd sits beneath a symlinked ancestor.
-    const disk::path original_cwd = disk::current_path(error);
-    ASSERT_FALSE(error) << error.message();
-    disk::current_path(link1, error);
-    ASSERT_FALSE(error) << error.message();
-    const auto relative_child = resolve_boundary_path("child");
-    disk::current_path(original_cwd, error);
-    EXPECT_FALSE(error) << error.message();
-    ASSERT_TRUE(relative_child) << relative_child.error()->reason;
-    EXPECT_EQ(*relative_child.value(), expected_child);
+    // ALLOW_RELATIVE resolves cleanly when cwd sits beneath a symlinked ancestor.
+    {
+        const WorkingDirectoryGuard cwd_guard(link1);
+        ASSERT_TRUE(cwd_guard.active());
+        const auto relative_child = resolve_boundary_path("child");
+        ASSERT_TRUE(relative_child) << relative_child.error()->reason;
+        EXPECT_EQ(*relative_child.value(), expected_child);
+    }
 #endif
 }
 
@@ -419,11 +462,20 @@ TEST(PathBoundaryTests, RejectsCaseInsensitiveCollisionsAcrossCommandsWhenVolume
     EXPECT_EQ(operational_exit, EXIT_CODE_FAILURE);
 
     // catalog objects: --output inside case-aliased --lib is rejected as OUTPUT_INSIDE_SOURCE.
-    const disk::path current_file(__FILE__);
-    const disk::path tests_dir = current_file.parent_path();
-    const disk::path source_dir = tests_dir.parent_path();
-    const disk::path repo_root = source_dir.parent_path();
-    const disk::path fixture_world = repo_root / "tests/fixtures/persistence/world";
+    disk::path fixture_world("tests/fixtures/persistence/world");
+    const bool fixture_exists = disk::exists(fixture_world, error);
+    if (error && error != std::errc::no_such_file_or_directory) {
+        EXPECT_FALSE(error) << fixture_world.string() << ": " << error.message();
+    }
+
+    if (!fixture_exists || error) {
+        error.clear();
+        const disk::path current_file(__FILE__);
+        const disk::path tests_dir = current_file.parent_path();
+        const disk::path source_dir = tests_dir.parent_path();
+        const disk::path repo_root = source_dir.parent_path();
+        fixture_world = repo_root / "tests/fixtures/persistence/world";
+    }
     disk::copy(fixture_world, lower / "world", disk::copy_options::recursive, error);
     ASSERT_FALSE(error) << error.message();
     const disk::path inside_out = lower / "inside";

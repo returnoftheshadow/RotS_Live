@@ -50,8 +50,8 @@ namespace {
             return EXIT_CODE_FAILURE;
         }
         const paths::BoundaryOptions boundary_options {
-            paths::RelativePathPolicy::RequireAbsolute,
-            paths::LeafExistencePolicy::MayBeAbsent,
+            paths::RelativePathPolicy::REQUIRE_ABSOLUTE,
+            paths::LeafExistencePolicy::MAY_BE_ABSENT,
         };
         const auto resolved_input = paths::resolve_boundary_path(request.source, boundary_options);
         if (!resolved_input) {

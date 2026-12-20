@@ -12,22 +12,22 @@ namespace rotstool::paths {
 
 // Whether relative boundary paths are accepted or rejected.
 enum class RelativePathPolicy {
-    AllowRelative,
-    RequireAbsolute,
+    ALLOW_RELATIVE,
+    REQUIRE_ABSOLUTE,
 };
 
 // Whether the leaf entry itself must already exist on disk.
 enum class LeafExistencePolicy {
-    MustExist,
-    MayBeAbsent,
+    MUST_EXIST,
+    MAY_BE_ABSENT,
 };
 
 // Options controlling how resolve_boundary_path validates a path.
 struct BoundaryOptions {
     // Controls whether relative inputs are resolved against the current directory or rejected.
-    RelativePathPolicy relative_policy = RelativePathPolicy::AllowRelative;
+    RelativePathPolicy relative_policy = RelativePathPolicy::ALLOW_RELATIVE;
     // Controls whether a non-existent leaf entry is accepted or rejected.
-    LeafExistencePolicy leaf_policy = LeafExistencePolicy::MustExist;
+    LeafExistencePolicy leaf_policy = LeafExistencePolicy::MUST_EXIST;
 };
 
 // Failure detail from resolving a boundary path (free of user or path secrets).

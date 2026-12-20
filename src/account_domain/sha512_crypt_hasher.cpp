@@ -7,6 +7,7 @@
 #include <random>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace rots::account_domain {
@@ -228,13 +229,13 @@ private:
             const std::uint64_t word15 = words[index - 15];
             const std::uint64_t rot1 = rotr64(word15, 1U);
             const std::uint64_t rot8 = rotr64(word15, 8U);
-            const std::uint64_t s0 = rot1 ^ rot8 ^ (word15 >> 7U);
+            const std::uint64_t sigma0 = rot1 ^ rot8 ^ (word15 >> 7U);
 
             const std::uint64_t word2 = words[index - 2];
             const std::uint64_t rot19 = rotr64(word2, 19U);
             const std::uint64_t rot61 = rotr64(word2, 61U);
-            const std::uint64_t s1 = rot19 ^ rot61 ^ (word2 >> 6U);
-            words[index] = words[index - 16] + s0 + words[index - 7] + s1;
+            const std::uint64_t sigma1 = rot19 ^ rot61 ^ (word2 >> 6U);
+            words[index] = words[index - 16] + sigma0 + words[index - 7] + sigma1;
         }
 
         std::uint64_t work_a = state_[0];
@@ -251,8 +252,8 @@ private:
             const std::uint64_t rot_e18 = rotr64(work_e, 18U);
             const std::uint64_t rot_e41 = rotr64(work_e, 41U);
             const std::uint64_t sum1 = rot_e14 ^ rot_e18 ^ rot_e41;
-            const std::uint64_t ch = (work_e & work_f) ^ ((~work_e) & work_g);
-            const std::uint64_t temp1 = work_h + sum1 + ch + SHA512_K[index] + words[index];
+            const std::uint64_t choose = (work_e & work_f) ^ ((~work_e) & work_g);
+            const std::uint64_t temp1 = work_h + sum1 + choose + SHA512_K[index] + words[index];
 
             const std::uint64_t rot_a28 = rotr64(work_a, 28U);
             const std::uint64_t rot_a34 = rotr64(work_a, 34U);
@@ -300,15 +301,15 @@ struct ParsedSaltSpec {
     bool rounds_custom = false; // True when output must emit "rounds=<N>$".
 };
 
-bool is_crypt_b64_char(char ch) noexcept
+bool is_crypt_b64_char(char character) noexcept
 {
-    return CRYPT_B64_ALPHABET.find(ch) != std::string_view::npos;
+    return CRYPT_B64_ALPHABET.find(character) != std::string_view::npos;
 }
 
 bool is_valid_salt_chars(std::string_view salt) noexcept
 {
-    for (const char ch : salt) {
-        if (!is_crypt_b64_char(ch)) {
+    for (const char character : salt) {
+        if (!is_crypt_b64_char(character)) {
             return false;
         }
     }
@@ -322,11 +323,11 @@ bool parse_rounds_value(std::string_view digits, std::uint64_t& out_rounds) noex
         return false;
     }
     std::uint64_t value = 0;
-    for (const char ch : digits) {
-        if (ch < '0' || ch > '9') {
+    for (const char character : digits) {
+        if (character < '0' || character > '9') {
             return false;
         }
-        const auto digit = static_cast<std::uint64_t>(ch - '0');
+        const auto digit = static_cast<std::uint64_t>(character - '0');
         if (value > ROUNDS_MAX || (ROUNDS_MAX - digit) / 10 < value) {
             value = ROUNDS_MAX;
         } else {
@@ -401,11 +402,11 @@ bool is_valid_stored_hash(std::string_view stored_hash) noexcept
             return false;
         }
         std::uint64_t parsed_rounds = 0;
-        for (const char ch : digits) {
-            if (ch < '0' || ch > '9') {
+        for (const char character : digits) {
+            if (character < '0' || character > '9') {
                 return false;
             }
-            const auto digit = static_cast<std::uint64_t>(ch - '0');
+            const auto digit = static_cast<std::uint64_t>(character - '0');
             if (parsed_rounds > (ROUNDS_MAX - digit) / 10) {
                 return false;
             }

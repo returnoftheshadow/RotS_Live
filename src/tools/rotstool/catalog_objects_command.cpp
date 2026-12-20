@@ -245,8 +245,8 @@ int run_catalog_objects_with_hooks(const std::vector<std::string>& arguments,
     }
 
     const paths::BoundaryOptions boundary_options {
-        paths::RelativePathPolicy::RequireAbsolute,
-        paths::LeafExistencePolicy::MayBeAbsent,
+        paths::RelativePathPolicy::REQUIRE_ABSOLUTE,
+        paths::LeafExistencePolicy::MAY_BE_ABSENT,
     };
     const auto canonical_lib = paths::resolve_boundary_path(lib_root, boundary_options);
     const auto canonical_output_parent =

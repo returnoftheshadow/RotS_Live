@@ -13,8 +13,8 @@ constexpr std::string_view CRYPT_B64 =
 
 bool all_crypt_b64(std::string_view text)
 {
-    for (const char ch : text) {
-        if (CRYPT_B64.find(ch) == std::string_view::npos) {
+    for (const char character : text) {
+        if (CRYPT_B64.find(character) == std::string_view::npos) {
             return false;
         }
     }
