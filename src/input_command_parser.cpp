@@ -13,6 +13,7 @@ bool does_end_word(char character)
     return static_cast<unsigned char>(character) <= ' ';
 }
 
+// Lowercases A-Z only; every other byte is returned unchanged.
 char lowercase_letter(char character)
 {
     if (character >= 'A' && character <= 'Z') {
@@ -24,9 +25,10 @@ char lowercase_letter(char character)
 // The characters isspace() accepts in the C locale, which the game never changes.
 constexpr std::string_view SOCIAL_WHITESPACE = " \t\n\v\f\r";
 
-// Words skipped before a social's word, as in "smile at bob". The same words as the game's fill
-// table in interpre.cpp; a test fails when the two differ.
 using namespace std::string_view_literals;
+
+// Words skipped before a social's word, as in "the smile". A test checks that the game's
+// fill_word() accepts each one.
 constexpr std::array FILL_WORDS = { "in"sv, "from"sv, "with"sv, "the"sv, "on"sv, "at"sv, "to"sv };
 
 bool equals_lowercased(std::string_view word, std::string_view lowercase_word)
@@ -46,6 +48,7 @@ bool is_fill_word(std::string_view word)
         [word](std::string_view fill_word) -> bool { return equals_lowercased(word, fill_word); });
 }
 
+// True when name starts with word, comparing word with A-Z lowercased.
 bool starts_with_lowercased(std::string_view name, std::string_view word)
 {
     if (name.size() < word.size()) {
@@ -72,22 +75,24 @@ typed_line parse_typed_line(std::string_view line)
 
     const char first_character = parsed.text.front();
     if (first_character == '\'') {
-        parsed.kind = typed_line_kind::say_shortcut;
-        parsed.handler_text = parsed.text.substr(1);
-        return parsed;
-    }
-    if (first_character == ';') {
-        parsed.kind = typed_line_kind::wiznet_shortcut;
-        parsed.handler_text = parsed.text.substr(1);
-        return parsed;
-    }
-    if (first_character == ',') {
-        parsed.kind = typed_line_kind::emote_shortcut;
+        parsed.kind = typed_line_kind::SAY_SHORTCUT;
         parsed.handler_text = parsed.text.substr(1);
         return parsed;
     }
 
-    parsed.kind = typed_line_kind::word;
+    if (first_character == ';') {
+        parsed.kind = typed_line_kind::WIZNET_SHORTCUT;
+        parsed.handler_text = parsed.text.substr(1);
+        return parsed;
+    }
+
+    if (first_character == ',') {
+        parsed.kind = typed_line_kind::EMOTE_SHORTCUT;
+        parsed.handler_text = parsed.text.substr(1);
+        return parsed;
+    }
+
+    parsed.kind = typed_line_kind::WORD;
     if (first_character == '/') {
         parsed.starts_with_shape_marker = true;
         parsed.shape_text = parsed.text.substr(1);
@@ -139,8 +144,7 @@ std::string_view read_social_word(std::string_view text)
         }
         remaining.remove_prefix(word_start);
 
-        // A word that starts with a quote reads as empty, as one_argument reads it, so "the 'bob"
-        // performs the same social as "the" alone.
+        // one_argument reads a quoted word as empty.
         if (remaining.front() == '\'') {
             return remaining.substr(0, 0);
         }

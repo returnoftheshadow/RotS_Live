@@ -27,21 +27,21 @@ TEST(ParseTypedLine, SkipsOnlySpaces)
 
     const typed_line tabbed = parse_typed_line("\tlook");
     EXPECT_EQ(tabbed.text, "\tlook");
-    EXPECT_EQ(tabbed.kind, typed_line_kind::word);
+    EXPECT_EQ(tabbed.kind, typed_line_kind::WORD);
     EXPECT_EQ(tabbed.command_word, "");
     EXPECT_EQ(tabbed.handler_text, "\tlook");
 }
 
 TEST(ParseTypedLine, FindsABlankLine)
 {
-    EXPECT_EQ(parse_typed_line("").kind, typed_line_kind::blank);
-    EXPECT_EQ(parse_typed_line("   ").kind, typed_line_kind::blank);
+    EXPECT_EQ(parse_typed_line("").kind, typed_line_kind::BLANK);
+    EXPECT_EQ(parse_typed_line("   ").kind, typed_line_kind::BLANK);
 }
 
 TEST(ParseTypedLine, SplitsTheCommandWordFromTheHandlerText)
 {
     const typed_line with_text = parse_typed_line("look  at sky");
-    EXPECT_EQ(with_text.kind, typed_line_kind::word);
+    EXPECT_EQ(with_text.kind, typed_line_kind::WORD);
     EXPECT_EQ(with_text.command_word, "look");
     EXPECT_EQ(with_text.handler_text, "  at sky");
 
@@ -59,19 +59,19 @@ TEST(ParseTypedLine, EndsTheWordAtAControlCharacterButNotAtAHighByte)
 TEST(ParseTypedLine, RecognisesTheThreeShortcuts)
 {
     const typed_line say = parse_typed_line("'hi");
-    EXPECT_EQ(say.kind, typed_line_kind::say_shortcut);
+    EXPECT_EQ(say.kind, typed_line_kind::SAY_SHORTCUT);
     EXPECT_EQ(say.handler_text, "hi");
 
     const typed_line wiznet = parse_typed_line(";hi");
-    EXPECT_EQ(wiznet.kind, typed_line_kind::wiznet_shortcut);
+    EXPECT_EQ(wiznet.kind, typed_line_kind::WIZNET_SHORTCUT);
     EXPECT_EQ(wiznet.handler_text, "hi");
 
     const typed_line emote = parse_typed_line(",hi");
-    EXPECT_EQ(emote.kind, typed_line_kind::emote_shortcut);
+    EXPECT_EQ(emote.kind, typed_line_kind::EMOTE_SHORTCUT);
     EXPECT_EQ(emote.handler_text, "hi");
 
     const typed_line lone = parse_typed_line("'");
-    EXPECT_EQ(lone.kind, typed_line_kind::say_shortcut);
+    EXPECT_EQ(lone.kind, typed_line_kind::SAY_SHORTCUT);
     EXPECT_EQ(lone.handler_text, "");
 }
 
@@ -81,7 +81,7 @@ TEST(ParseTypedLine, MarksTheShapeShortcutAndKeepsTheWord)
 
     EXPECT_TRUE(shape.starts_with_shape_marker);
     EXPECT_EQ(shape.shape_text, "mob 1");
-    EXPECT_EQ(shape.kind, typed_line_kind::word);
+    EXPECT_EQ(shape.kind, typed_line_kind::WORD);
     EXPECT_EQ(shape.command_word, "/mob");
     EXPECT_EQ(shape.handler_text, " 1");
 

@@ -1,7 +1,7 @@
-#include "../structs.h"
 #include "../db.h"
 #include "../input_command_list.h"
 #include "../interpre.h"
+#include "../structs.h"
 #include "../utils.h"
 
 #include <gtest/gtest.h>
@@ -11,18 +11,10 @@
 #include <cstring>
 #include <string>
 
-// How command_interpreter turns a typed line into a command and the text its handler receives.
-// The fixture isolates that from the rest of the game: every command the tests use runs a
-// recording handler, target parsing accepts any text, specials are off, and the socials are a
-// three-entry list, so no world or data files are loaded.
-
 extern command_info cmd_info[];
 extern social_messg* soc_mess_list;
 extern int social_list_top;
 extern int no_specials;
-void clear_char(struct char_data* ch, int mode);
-int old_search_block(const char* argument, int begin, unsigned int length, const char** list,
-    int mode);
 
 namespace {
 
@@ -69,8 +61,18 @@ char twitch_name[] = "twitch";
 constexpr int MIDDLE_SOCIAL = 1; // smile
 constexpr int TWITCH_SOCIAL = 2;
 
+// Whether an installed command lets a retired character use it.
+enum class retired_access {
+    // A retired character may use the command.
+    ALLOWED,
+    // A retired character may not use the command.
+    BARRED,
+};
+
 } // namespace
 
+// Runs command_interpreter on typed lines against recording handlers and a three-social list,
+// so no world or data files load.
 class CommandInterpreterParsingTest : public ::testing::Test {
 protected:
     void SetUp() override
@@ -109,22 +111,22 @@ protected:
     }
 
     // Makes a command run the recording handler, accepting any text as its target.
-    void install(int command_number, int minimum_level = 0, bool retired_allowed = true,
-        unsigned char mask = 0)
+    void install(int number, int minimum_level = 0,
+        retired_access retired = retired_access::ALLOWED)
     {
-        command_info& entry = cmd_info[command_number];
+        command_info& entry = cmd_info[number];
         entry.command_pointer = record_command;
         entry.minimum_position = POSITION_RESTING;
         entry.minimum_level = static_cast<sh_int>(minimum_level);
-        entry.retired_allowed = retired_allowed;
-        entry.mask = mask;
+        entry.retired_allowed = retired == retired_access::ALLOWED;
         entry.add_target(TAR_IGNORE, TAR_IGNORE);
     }
 
     // The number of the command named exactly name in the game's command table.
     static int command_number(const char* name)
     {
-        return old_search_block(name, 0, std::strlen(name), const_cast<const char**>(COMMAND_NAMES), 1);
+        const std::size_t name_length = std::strlen(name);
+        return old_search_block(name, 0, name_length, const_cast<const char**>(COMMAND_NAMES), 1);
     }
 
     void allow_shaping_at_immortal_level()
@@ -149,6 +151,7 @@ protected:
         descriptor.bufspace = SMALL_BUFSIZE - 1;
     }
 
+    // The text sent to the character since the last clear_output.
     std::string output() const
     {
         return std::string(descriptor.output);
@@ -165,6 +168,7 @@ protected:
         EXPECT_NE(output().find("Unrecognized command."), std::string::npos) << output();
     }
 
+    // Expects no handler ran and the game sent the shaping usage prompt.
     void expect_shape_center() const
     {
         EXPECT_EQ(last_command.calls, 0);
@@ -173,6 +177,10 @@ protected:
             << output();
     }
 
+    // The player typing the lines.
+    char_data character {};
+
+private:
     // The command table as the rest of the suite expects it, restored after each test.
     std::array<command_info, MAX_CMD_LIST> saved_commands;
     // The socials list find_action searches during a test.
@@ -183,8 +191,6 @@ protected:
     int saved_social_list_top = -1;
     // The game's specials switch, restored after each test.
     int saved_no_specials = 0;
-    // The player typing the lines.
-    char_data character {};
     // The player's connection; its output buffer holds what the game sent them.
     descriptor_data descriptor {};
     // The typed line as command_interpreter receives it.
@@ -279,6 +285,7 @@ TEST_F(CommandInterpreterParsingTest, FindsTheFirstOfTheCommandsAnAbbreviationMa
     for (const typed_word_case& abbreviation : abbreviations) {
         install(abbreviation.number);
     }
+
     for (const int later_match : later_matches) {
         install(later_match);
     }
@@ -414,7 +421,7 @@ TEST_F(CommandInterpreterParsingTest, FallsBackToSocialsForACommandAboveTheChara
 
 TEST_F(CommandInterpreterParsingTest, FallsBackToSocialsForACommandARetiredCharacterCannotUse)
 {
-    install(command_number("smash"), 0, false);
+    install(command_number("smash"), 0, retired_access::BARRED);
     install(CMD_SOCIAL);
     SET_BIT(PLR_FLAGS(&character), PLR_RETIRED);
 

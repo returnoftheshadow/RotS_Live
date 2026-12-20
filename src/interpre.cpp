@@ -1099,15 +1099,15 @@ void command_interpreter(struct char_data* ch, char* argument_chr,
 
         // A shortcut's handler receives the whole line with the shortcut character replaced by a
         // space; a word's handler receives the text after the word.
-        if (parsed.kind == typed_line_kind::blank) {
+        if (parsed.kind == typed_line_kind::BLANK) {
             return;
-        } else if (parsed.kind == typed_line_kind::say_shortcut) {
+        } else if (parsed.kind == typed_line_kind::SAY_SHORTCUT) {
             cmd = CMD_SAY;
             argument[0] = ' ';
-        } else if (parsed.kind == typed_line_kind::wiznet_shortcut) {
+        } else if (parsed.kind == typed_line_kind::WIZNET_SHORTCUT) {
             cmd = CMD_WIZNET;
             argument[0] = ' ';
-        } else if (parsed.kind == typed_line_kind::emote_shortcut) {
+        } else if (parsed.kind == typed_line_kind::EMOTE_SHORTCUT) {
             cmd = CMD_EMOTE;
             argument[0] = ' ';
         } else {
