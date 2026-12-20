@@ -6,6 +6,7 @@ set(fixture_writer tools/rotstool/fixture_lib_writer.cpp)
 list(REMOVE_ITEM probe_sources "${fixture_writer}")
 add_library(rotstool_readback_writer OBJECT "${fixture_writer}")
 target_compile_definitions(rotstool_readback_writer PRIVATE
+    ROTS_READBACK_PROBE
     read_account_object_file=read_fixture_objects
 )
 add_executable(rotstool_readback_probe

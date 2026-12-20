@@ -160,6 +160,7 @@ rots_component(
         tests/rotstool_fixture_maker_tests.cpp
         tests/rotstool_fixture_lib_writer_tests.cpp
         tests/rotstool_fixtures_write_tests.cpp
+        tests/rotstool_private_publication_tests.cpp
     DEPENDS
         color_palette
         dice

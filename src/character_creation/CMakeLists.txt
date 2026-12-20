@@ -10,8 +10,9 @@ rots_leaf(character_creation
     LAYER 2
     PUBLIC_DEPENDS class_catalog persistence_dto dice outcome domain_ids
     PRIVATE_DEPENDS text_formatting
-    SOURCES ability_rolls.cpp character_initializer.cpp
+    SOURCES ability_rolls.cpp character_initializer.cpp character_progression.cpp
     TESTS
         tests/ability_rolls_tests.cpp
         tests/character_initializer_tests.cpp
+        tests/character_progression_tests.cpp
 )
