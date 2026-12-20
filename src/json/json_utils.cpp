@@ -39,16 +39,6 @@ namespace {
         return true;
     }
 
-    inline bool is_json_space(char character)
-    {
-        return character == ' ' || character == '\t' || character == '\n' || character == '\r';
-    }
-
-    inline bool is_json_digit(char character)
-    {
-        return character >= '0' && character <= '9';
-    }
-
     // Parses a base-10 signed 64-bit integer starting at input[io_position]. Advances io_position
     // and writes *out_value only on success; leaves both unchanged on failure. Uses std::from_chars
     // for portable, width-independent parsing across 32-bit and 64-bit builds.
@@ -70,12 +60,12 @@ namespace {
         if (input[position] == '-')
             ++position;
 
-        if (position >= input.size() || !is_json_digit(input[position])) {
+        if (position >= input.size() || !is_ascii_digit(input[position])) {
             set_error(out_error_message, "Expected integer value.");
             return false;
         }
 
-        while (position < input.size() && is_json_digit(input[position]))
+        while (position < input.size() && is_ascii_digit(input[position]))
             ++position;
 
         const char* const first = input.data() + start;
@@ -721,12 +711,12 @@ bool JsonReaderV2::parse_long(long* value, std::string* error_message)
     if (m_input[m_position] == '-')
         ++m_position;
 
-    if (m_position >= m_input.size() || !is_json_digit(m_input[m_position])) {
+    if (m_position >= m_input.size() || !is_ascii_digit(m_input[m_position])) {
         set_error(error_message, "Expected integer value.");
         return false;
     }
 
-    while (m_position < m_input.size() && is_json_digit(m_input[m_position]))
+    while (m_position < m_input.size() && is_ascii_digit(m_input[m_position]))
         ++m_position;
 
     const auto token = m_input.substr(start, m_position - start);
@@ -806,7 +796,7 @@ bool JsonReaderV2::skip_value(std::string* error_message)
         return parse_bool(&ignored, error_message);
     }
 
-    if (current == '-' || is_json_digit(current)) {
+    if (current == '-' || is_ascii_digit(current)) {
         std::int64_t ignored = 0;
         return parse_int64(&ignored, error_message);
     }
@@ -871,7 +861,7 @@ bool JsonReaderV2::match_literal(const char* literal, size_t literal_length)
 
 void JsonReaderV2::skip_whitespace()
 {
-    while (m_position < m_input.size() && is_json_space(m_input[m_position]))
+    while (m_position < m_input.size() && is_json_edge_whitespace(m_input[m_position]))
         ++m_position;
 }
 
