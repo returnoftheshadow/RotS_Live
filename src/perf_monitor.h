@@ -3,6 +3,7 @@
 #ifndef PERF_MONITOR_H
 #define PERF_MONITOR_H
 
+#include "interpre.h"
 #include "perf_stats.h"
 #include "perf_text.h"
 
@@ -64,6 +65,32 @@ void perf_stuck_alarm(int signal_number);
 // The name of the command with this number, or null when there is none.
 const char* perf_command_name(int command_number);
 
+// Writes the part hour to the history file, the first time it is called. Call it when the server
+// stops, after the players are saved.
+void perf_finish();
+
+// When the running program was built, such as "Dec 12 21:40"; "unknown" if it cannot be read.
+const char* perf_build_text();
+// The memory the server uses now, in kilobytes; 0 if it cannot be read.
+long perf_memory_kb();
+
+// One player's connection at one reading.
+struct PlayerReading {
+    int now_ms;
+    // Their usual round trip before this reading, and how many readings it comes from.
+    int usual_ms;
+    int readings;
+};
+// Sums up a reading of count players.
+PerfNetwork perf_judge_network(const PlayerReading* readings, int count);
+// True when enough players are well above their usual time together to blame the network.
+bool perf_network_is_slow(const PerfNetwork& network);
+// The latest reading, taken once a minute.
+const PerfNetwork& perf_network_now();
+
+// The perf command: shows immortals the numbers since boot.
+ACMD(do_perf);
+
 // Every pulse timed since boot.
 const PerfWindow& perf_since_boot();
 
@@ -77,7 +104,9 @@ struct PerfClock {
     time_t (*wall)();
 };
 
-// Test helpers: replace the clock (null restores the real one), and forget everything timed.
+// Test helpers: replace the clock or the history file's path (null restores the real one), and
+// forget everything timed. The path must outlive its use.
+void perf_set_history_path_for_tests(const char* path);
 void perf_set_clock_for_tests(const PerfClock* clock);
 void perf_reset_for_tests();
 

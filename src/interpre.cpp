@@ -572,6 +572,7 @@ const char* command[] = {
     "vault",
     "gameoptions", // 254
     "restyle", // 255
+    "perf", // 256
     "\n"
 };
 
@@ -2383,6 +2384,8 @@ void assign_command_pointers(void)
     COMMANDO(254, POSITION_DEAD, do_gameoptions, LEVEL_IMPL, FALSE, 0,
         FULL_TARGET, FULL_TARGET, 0);
     COMMANDO(255, POSITION_DEAD, do_restyle, LEVEL_GRGOD, FALSE, 0,
+        FULL_TARGET, FULL_TARGET, 0);
+    COMMANDO(256, POSITION_DEAD, do_perf, LEVEL_IMMORT, TRUE, 0,
         FULL_TARGET, FULL_TARGET, 0);
 }
 

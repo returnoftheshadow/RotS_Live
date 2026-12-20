@@ -365,7 +365,9 @@ bool perf_screen(char* out, size_t size, time_t since, const char* build,
             whole_ms(PERF_HANG_US) / 1000, static_cast<unsigned>(window.hangs()), first, second);
     }
 
-    if (network.available) {
+    if (network.available && network.playing == 0) {
+        screen.add("Network now: nobody to read\n\r");
+    } else if (network.available) {
         screen.add("Network now: typical %dms, worst %dms\n\r", network.typical_ms,
             network.worst_ms);
     } else {

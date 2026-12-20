@@ -239,4 +239,48 @@ TEST(RotsNet, ResolveHostNameFailsWhenTheNameLeavesNoRoomForItsTerminator)
     EXPECT_FALSE(rots_net::resolve_host_name(address, short_buffer.data(), short_buffer.size()));
 }
 
+TEST(RotsNetQuality, AConnectionToThisMachineIsReadAndMarked)
+{
+    LoopbackConnection connection;
+    ASSERT_TRUE(connection.is_open());
+
+    rots_net::ConnectionQuality quality;
+    const bool was_read = rots_net::read_connection_quality(connection.accepted(), &quality);
+
+#if defined(__linux__)
+    ASSERT_TRUE(was_read);
+    EXPECT_TRUE(quality.same_machine);
+    EXPECT_LT(quality.round_trip_us, 1000000u);
+    EXPECT_EQ(quality.total_resent, 0u);
+#else
+    EXPECT_FALSE(was_read);
+#endif
+}
+
+TEST(RotsNetQuality, WhatIsNotAnOpenConnectionReadsFalseAndZero)
+{
+    uint16_t port = 0;
+    const SocketType listener = socket_test_support::open_loopback_listener(port);
+    LoopbackConnection connection;
+    ASSERT_TRUE(connection.is_open());
+    const SocketType closed = connection.accepted();
+    connection.close_accepted();
+
+    for (const SocketType handle : { rots_net::INVALID_SOCKET_HANDLE, closed, listener }) {
+        rots_net::ConnectionQuality quality = { 7, 7, true };
+        EXPECT_FALSE(rots_net::read_connection_quality(handle, &quality)) << handle;
+        EXPECT_EQ(quality.round_trip_us, 0u);
+        EXPECT_EQ(quality.total_resent, 0u);
+        EXPECT_FALSE(quality.same_machine);
+    }
+    rots_net::close_socket(listener);
+}
+
+TEST(RotsNetQuality, AMissingResultIsRefused)
+{
+    LoopbackConnection connection;
+    ASSERT_TRUE(connection.is_open());
+    EXPECT_FALSE(rots_net::read_connection_quality(connection.accepted(), nullptr));
+}
+
 } // namespace

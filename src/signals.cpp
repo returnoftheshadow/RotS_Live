@@ -134,6 +134,7 @@ public:
         // Connections are not closed one by one: closing a playing connection saves the character
         // again without their gear; exit closes the connections without saving.
         save_everything_for_stop();
+        perf_finish(); // After the saves, so nothing here can cost one.
         rots_net::close_socket(mother_desc);
         exit(0);
     }

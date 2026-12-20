@@ -1,8 +1,11 @@
 #include "../perf_monitor.h"
 
+#include "../comm.h"
+#include "../db.h"
 #include "../game_boot_options.h"
 #include "../game_heartbeat.h"
 #include "../game_tick_schedule.h"
+#include "../handler.h"
 #include "../interpre.h"
 #include "../perf_stats.h"
 #include "../structs.h"
@@ -11,13 +14,20 @@
 #include <cstdint>
 #include <cstdlib>
 #include <ctime>
+#include <fstream>
 #include <gtest/gtest.h>
 #include <memory>
+#include <sstream>
 #include <string>
+#include <sys/socket.h>
 #include <unistd.h>
+#include <vector>
 
 extern struct descriptor_data* descriptor_list;
 extern struct char_data* combat_list;
+extern struct command_info cmd_info[MAX_CMD_LIST];
+extern int has_proxy;
+void assign_command_pointers(void);
 
 namespace {
 constexpr int64_t MS = 1000;
@@ -47,6 +57,13 @@ protected:
         combat_list = nullptr;
         previous_option = boot_option(BOOT_PERF_TIMER);
         boot_options_set_running_for_tests(BOOT_PERF_TIMER, 1);
+        previous_has_proxy = has_proxy;
+        has_proxy = 0;
+        char folder[] = "/tmp/perf_monitor_XXXXXX";
+        ASSERT_NE(mkdtemp(folder), nullptr);
+        history_folder = folder;
+        history_path = history_folder + "/perf_history";
+        perf_set_history_path_for_tests(history_path.c_str());
         fake_steady_us = 1000 * SECOND;
         fake_cpu_us = 0;
         fake_wall = FIVE_IN_THE_MORNING;
@@ -58,6 +75,10 @@ protected:
     {
         perf_reset_for_tests();
         perf_set_clock_for_tests(nullptr);
+        perf_set_history_path_for_tests(nullptr);
+        remove(history_path.c_str());
+        rmdir(history_folder.c_str());
+        has_proxy = previous_has_proxy;
         boot_options_set_running_for_tests(BOOT_PERF_TIMER, previous_option);
         descriptor_list = previous_descriptor_list;
         combat_list = previous_combat_list;
@@ -91,7 +112,42 @@ protected:
         return testing::internal::GetCapturedStderr();
     }
 
+    // The history file's lines, the header first.
+    std::vector<std::string> history_lines() const
+    {
+        std::ifstream file(history_path);
+        std::vector<std::string> lines;
+        std::string line;
+        while (std::getline(file, line)) {
+            lines.push_back(line);
+        }
+        return lines;
+    }
+
+    // One column of a history line, by its name in the header.
+    std::string column(const std::string& name, size_t line_number) const
+    {
+        const std::vector<std::string> lines = history_lines();
+        if (line_number >= lines.size()) {
+            return "(no such line)";
+        }
+        std::istringstream names(lines[0]);
+        std::istringstream values(lines[line_number]);
+        std::string one_name;
+        std::string value;
+        while (std::getline(names, one_name, '\t') && std::getline(values, value, '\t')) {
+            if (one_name == name) {
+                return value;
+            }
+        }
+        return "(no such column)";
+    }
+
+    std::string history_folder;
+    std::string history_path;
+
 private:
+    int previous_has_proxy = 0;
     descriptor_data* previous_descriptor_list = nullptr;
     char_data* previous_combat_list = nullptr;
     int previous_option = 0;
@@ -418,4 +474,263 @@ TEST_F(PerfMonitor, TheRealClockNeverGoesBack)
 
     EXPECT_EQ(perf_since_boot().pulses(), 1000u);
     EXPECT_LT(perf_since_boot().average_us(), 5 * MS);
+}
+
+TEST_F(PerfMonitor, ARowIsWrittenWhenTheHourChanges)
+{
+    for (int i = 0; i < 480; ++i) {
+        run_pulse(PerfStep::Combat, 2 * MS);
+    }
+    EXPECT_TRUE(history_lines().empty());
+
+    fake_wall += 3600;
+    run_pulse(PerfStep::Combat, 2 * MS);
+
+    ASSERT_EQ(history_lines().size(), 2u);
+    EXPECT_EQ(column("pulses", 1), "480");
+    EXPECT_EQ(column("minutes", 1), "2");
+    EXPECT_EQ(column("avg_ms", 1), "2.000");
+    EXPECT_EQ(column("combat_worst_ms", 1), "2.000");
+    EXPECT_EQ(perf_since_boot().pulses(), 481u);
+
+    fake_wall += 3600;
+    run_pulse(PerfStep::Combat, 2 * MS);
+
+    ASSERT_EQ(history_lines().size(), 3u) << "Expected one header only.";
+    EXPECT_EQ(column("pulses", 2), "1");
+}
+
+TEST_F(PerfMonitor, AClockThatJumpsWritesOneRow)
+{
+    for (const time_t jump : { time_t(-7200), time_t(5 * 3600) }) {
+        const size_t lines_before = history_lines().size();
+        run_pulse(PerfStep::Combat, 2 * MS);
+        fake_wall += jump;
+        run_pulse(PerfStep::Combat, 2 * MS);
+        const size_t lines_after = history_lines().size();
+        run_pulse(PerfStep::Combat, 2 * MS);
+
+        EXPECT_EQ(history_lines().size(), lines_after);
+        EXPECT_EQ(lines_after, lines_before == 0 ? 2u : lines_before + 1);
+    }
+}
+
+TEST_F(PerfMonitor, FinishWritesThePartHourOnce)
+{
+    for (int i = 0; i < 240; ++i) {
+        run_pulse(PerfStep::Combat, 2 * MS);
+    }
+
+    perf_finish();
+    perf_finish();
+
+    ASSERT_EQ(history_lines().size(), 2u);
+    EXPECT_EQ(column("minutes", 1), "1");
+}
+
+TEST_F(PerfMonitor, FinishWithNothingTimedWritesNothing)
+{
+    perf_finish();
+    EXPECT_TRUE(history_lines().empty());
+}
+
+TEST_F(PerfMonitor, AHangIsInTheHoursHangColumnsOnly)
+{
+    run_pulse(PerfStep::Combat, 2 * MS);
+    run_pulse(PerfStep::Combat, 7200 * MS);
+    perf_finish();
+
+    EXPECT_EQ(column("hangs", 1), "1");
+    EXPECT_EQ(column("longest_hang_ms", 1), "7200.000");
+    EXPECT_EQ(column("worst_ms", 1), "2.000");
+    EXPECT_EQ(column("pulses", 1), "1");
+}
+
+TEST_F(PerfMonitor, AHistoryFileThatCannotBeWrittenIsLoggedOnce)
+{
+    for (const std::string& path : { history_folder + "/missing/perf_history", std::string("/dev/full") }) {
+        perf_reset_for_tests();
+        perf_set_history_path_for_tests(path.c_str());
+        std::string logged;
+        for (int hour = 0; hour < 3; ++hour) {
+            logged += run_pulse(PerfStep::Combat, 2 * MS);
+            fake_wall += 3600;
+        }
+        EXPECT_EQ(count_lines_with(logged, "SYSERR"), 1) << path << ": " << logged;
+        EXPECT_EQ(perf_since_boot().pulses(), 3u);
+    }
+}
+
+TEST_F(PerfMonitor, BuildAndMemoryAreRead)
+{
+    EXPECT_STRNE(perf_build_text(), "unknown");
+    EXPECT_GT(perf_memory_kb(), 1000);
+}
+
+namespace {
+// count readings, the first slowed of them well above their usual time.
+std::vector<PlayerReading> readings_with_slowed(int count, int slowed)
+{
+    std::vector<PlayerReading> readings;
+    for (int i = 0; i < count; ++i) {
+        readings.push_back({ i < slowed ? 310 : 60, 60, 20 });
+    }
+    return readings;
+}
+
+bool is_slow(int count, int slowed)
+{
+    const std::vector<PlayerReading> readings = readings_with_slowed(count, slowed);
+    return perf_network_is_slow(perf_judge_network(readings.data(), count));
+}
+} // namespace
+
+TEST(PerfNetworkJudge, ManyPlayersSlowingTogetherIsSlow)
+{
+    EXPECT_TRUE(is_slow(14, 9));
+    EXPECT_TRUE(is_slow(6, 3));
+    EXPECT_TRUE(is_slow(3, 3));
+    EXPECT_FALSE(is_slow(2, 2)) << "Fewer than three players.";
+    EXPECT_FALSE(is_slow(7, 3)) << "Fewer than half.";
+    EXPECT_FALSE(is_slow(14, 1));
+    EXPECT_FALSE(is_slow(0, 0));
+}
+
+TEST(PerfNetworkJudge, TypicalWorstAndUsual)
+{
+    const PlayerReading readings[] = { { 900, 70, 20 }, { 310, 60, 20 }, { 50, 50, 20 } };
+
+    const PerfNetwork network = perf_judge_network(readings, 3);
+
+    EXPECT_TRUE(network.available);
+    EXPECT_EQ(network.playing, 3);
+    EXPECT_EQ(network.slowed, 2);
+    EXPECT_EQ(network.typical_ms, 310);
+    EXPECT_EQ(network.worst_ms, 900);
+    EXPECT_EQ(network.usual_ms, 60);
+}
+
+TEST(PerfNetworkJudge, SlowedStartsAtExactlyAHundredAboveUsual)
+{
+    const PlayerReading just_under = { 159, 60, 20 };
+    const PlayerReading at_the_mark = { 160, 60, 20 };
+    EXPECT_EQ(perf_judge_network(&just_under, 1).slowed, 0);
+    EXPECT_EQ(perf_judge_network(&at_the_mark, 1).slowed, 1);
+}
+
+TEST(PerfNetworkJudge, ANewPlayerHasNoUsualTimeYet)
+{
+    const PlayerReading fourth_reading = { 900, 60, 4 };
+    const PlayerReading fifth_reading = { 900, 60, 5 };
+    EXPECT_EQ(perf_judge_network(&fourth_reading, 1).slowed, 0);
+    EXPECT_EQ(perf_judge_network(&fifth_reading, 1).slowed, 1);
+}
+
+TEST(PerfNetworkJudge, NobodyPlayingIsAllZero)
+{
+    const PerfNetwork network = perf_judge_network(nullptr, 0);
+    EXPECT_EQ(network.typical_ms, 0);
+    EXPECT_EQ(network.worst_ms, 0);
+}
+
+TEST_F(PerfMonitor, ConnectionsThatCannotBeReadAreSkipped)
+{
+    // A handle no longer open, as when a connection dies before the reading.
+    int ends[2];
+    ASSERT_EQ(socketpair(AF_UNIX, SOCK_STREAM, 0, ends), 0);
+    close(ends[0]);
+    close(ends[1]);
+    descriptor_data connection = {};
+    connection.descriptor = ends[0];
+    connection.connected = CON_PLYNG;
+    descriptor_list = &connection;
+
+    for (int minute = 0; minute < 3; ++minute) {
+        EXPECT_EQ(run_pulse(PerfStep::Combat, 2 * MS), "");
+        fake_steady_us += 60 * SECOND;
+    }
+
+    EXPECT_FALSE(perf_network_now().available);
+    EXPECT_EQ(connection.perf_readings, 0);
+    descriptor_list = nullptr;
+}
+
+TEST_F(PerfMonitor, BehindTheProxyTheNetworkIsNotAvailable)
+{
+    has_proxy = 1;
+    run_pulse(PerfStep::Combat, 2 * MS);
+    EXPECT_FALSE(perf_network_now().available);
+}
+
+TEST_F(PerfMonitor, WithNobodyPlayingTheNetworkIsAvailable)
+{
+    run_pulse(PerfStep::Combat, 2 * MS);
+    EXPECT_TRUE(perf_network_now().available);
+    EXPECT_EQ(perf_network_now().playing, 0);
+}
+
+namespace {
+// An immortal whose screen the perf command's text lands on.
+struct Viewer {
+    Viewer()
+    {
+        character.desc = &connection;
+        connection.character = &character;
+        connection.output = connection.small_outbuf;
+        connection.bufspace = SMALL_BUFSIZE - 1;
+    }
+    std::string screen() const { return connection.output; }
+
+    char_data character {};
+    descriptor_data connection {};
+};
+
+void type_perf(char_data& typist)
+{
+    char no_argument[] = "";
+    do_perf(&typist, no_argument, nullptr, 0, 0);
+}
+} // namespace
+
+TEST_F(PerfMonitor, PerfIsCommand256ForImmortals)
+{
+    assign_command_pointers();
+    EXPECT_STREQ(perf_command_name(256), "perf");
+    EXPECT_EQ(number_of_command("restyle"), 255);
+    EXPECT_EQ(cmd_info[256].command_pointer, do_perf);
+    EXPECT_EQ(cmd_info[256].minimum_level, LEVEL_IMMORT);
+}
+
+TEST_F(PerfMonitor, PerfShowsTheNumbers)
+{
+    Viewer viewer;
+    run_pulse(PerfStep::Autosave, 182 * MS);
+
+    type_perf(viewer.character);
+
+    EXPECT_NE(viewer.screen().find("worst 182ms"), std::string::npos) << viewer.screen();
+    EXPECT_NE(viewer.screen().find("autosave"), std::string::npos) << viewer.screen();
+}
+
+TEST_F(PerfMonitor, PerfBeforeTheFirstPulse)
+{
+    Viewer viewer;
+    type_perf(viewer.character);
+    EXPECT_NE(viewer.screen().find("none timed yet"), std::string::npos) << viewer.screen();
+}
+
+TEST_F(PerfMonitor, PerfWhenSwitchedOff)
+{
+    Viewer viewer;
+    boot_options_set_running_for_tests(BOOT_PERF_TIMER, 0);
+    type_perf(viewer.character);
+    EXPECT_EQ(viewer.screen(), "The performance timer is off (gameoptions perf_timer).\n\r");
+}
+
+TEST_F(PerfMonitor, PerfIgnoresMobs)
+{
+    Viewer viewer;
+    SET_BIT(viewer.character.specials2.act, MOB_ISNPC);
+    type_perf(viewer.character);
+    EXPECT_EQ(viewer.screen(), "");
 }

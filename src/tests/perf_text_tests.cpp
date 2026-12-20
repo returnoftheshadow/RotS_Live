@@ -244,6 +244,16 @@ TEST_F(PerfText, ScreenShowsHangsApart)
     EXPECT_NE(screen.find("Pulses: none timed yet"), std::string::npos) << screen;
 }
 
+TEST_F(PerfText, ScreenWithNobodyToReadSaysSo)
+{
+    PerfNetwork network = {};
+    network.available = true;
+
+    perf_screen(out, sizeof(out), FIVE_IN_THE_MORNING, "unknown", PerfWindow(), 0, 0, network);
+
+    EXPECT_NE(std::string(out).find("Network now: nobody to read\n\r"), std::string::npos) << out;
+}
+
 TEST_F(PerfText, HangLineSaysItCarriedOn)
 {
     PulseSample sample = {};

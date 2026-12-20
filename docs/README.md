@@ -45,6 +45,7 @@ Legend: ✅ done · 🟡 partial · ⬜ not started
 | [Ranger program](systems/ranger-program.md) | ✅ builder guide: program 32 + mob options (hide, ambush, track, riposte); turn order, supported flags | `spec_pro.cpp`, `mob_progs/ranger_prog.cpp`, `mobact.cpp` |
 | [Player bank](systems/bank.md) | ✅ program 34 bankers, account vaults per side, fees, `vault` and `gameoptions` | `mob_progs/banker.cpp`, `game_boot_options.cpp` |
 | [Object skins](systems/object-skins.md) | ✅ builder guide: skin objects (own text, base stats), `/23`, boot pass, `restyle`, `RESTYLE_OBJ`; 7-number level line | `object_skins.cpp`, `shapeobj.cpp`, `act_wiz.cpp`, `script.cpp` |
+| [Performance timer](systems/performance-timer.md) | ✅ pulse timing by step, slow and hang lines, network readings, `perf`, `lib/perf_history` | `perf_monitor.cpp`, `perf_stats.cpp`, `perf_text.cpp` |
 
 ⬜ Races ·
 XP/leveling · Movement/zones · Objects/equipment · Mob AI/specprocs · Shops/economy ·

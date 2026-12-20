@@ -1504,6 +1504,7 @@ void game_loop(SocketType s, const GameRunSettings& settings)
 
         if (circle_shutdown || circle_reboot) {
             save_players_before_shutdown();
+            perf_finish(); // After the saves, so nothing here can cost one.
         }
     }
 }

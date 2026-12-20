@@ -2179,6 +2179,11 @@ struct descriptor_data {
     struct snoop_data snoop; /* to snoop people			*/
     struct descriptor_data* next; /* link to next descriptor		*/
     protocol_t* pProtocol; // Telnet/MSDP/MSSP protocol state (protocol.h).
+    // The performance timer's readings of this connection (perf_monitor.h): its usual round trip
+    // in milliseconds, how many readings that comes from, and the resent packets already counted.
+    int perf_usual_ms = 0;
+    int perf_readings = 0;
+    uint32_t perf_resent_seen = 0;
 };
 
 // Perspective-specific combat message triple (attacker, victim, room).

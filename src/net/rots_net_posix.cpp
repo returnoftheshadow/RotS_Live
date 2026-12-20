@@ -13,7 +13,34 @@
 #include <fcntl.h>
 #include <unistd.h>
 
+#if defined(__linux__)
+#include <cstddef>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <sys/socket.h>
+#endif
+
 namespace rots_net {
+
+#if defined(__linux__)
+namespace {
+
+// Reads one end's IPv4 address (getsockname or getpeername); false for any other kind of socket.
+template <typename ReadAddress>
+bool read_ipv4_address(ReadAddress read_address, SocketType socket_handle, in_addr_t* out_address)
+{
+    sockaddr_in address = {};
+    socklen_t address_length = sizeof(address);
+    if (read_address(socket_handle, reinterpret_cast<sockaddr*>(&address), &address_length) != 0
+        || address.sin_family != AF_INET) {
+        return false;
+    }
+    *out_address = address.sin_addr.s_addr;
+    return true;
+}
+
+} // namespace
+#endif
 
 int startup()
 {
@@ -46,6 +73,40 @@ ssize_type read_socket(SocketType socket_handle, void* out_buffer, size_t length
 ssize_type write_socket(SocketType socket_handle, const void* buffer, size_t length)
 {
     return ::write(socket_handle, buffer, length);
+}
+
+bool read_connection_quality(SocketType socket_handle, ConnectionQuality* out_quality)
+{
+    if (out_quality == nullptr) {
+        return false;
+    }
+    *out_quality = ConnectionQuality {};
+
+#if defined(__linux__)
+    in_addr_t own_address = 0;
+    in_addr_t peer_address = 0;
+    if (!read_ipv4_address(getsockname, socket_handle, &own_address)
+        || !read_ipv4_address(getpeername, socket_handle, &peer_address)) {
+        return false;
+    }
+
+    // An older kernel fills in less of the structure and says how much.
+    tcp_info info = {};
+    socklen_t info_length = sizeof(info);
+    constexpr size_t NEEDED_LENGTH = offsetof(tcp_info, tcpi_total_retrans) + sizeof(info.tcpi_total_retrans);
+    if (getsockopt(socket_handle, IPPROTO_TCP, TCP_INFO, &info, &info_length) != 0
+        || info_length < NEEDED_LENGTH) {
+        return false;
+    }
+
+    out_quality->round_trip_us = info.tcpi_rtt;
+    out_quality->total_resent = info.tcpi_total_retrans;
+    out_quality->same_machine = own_address == peer_address;
+    return true;
+#else
+    (void)socket_handle;
+    return false;
+#endif
 }
 
 int last_error()
