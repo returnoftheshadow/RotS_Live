@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 import stat
 import subprocess
 import sys
@@ -39,6 +40,21 @@ def _configure(cmake_lists: str, scratch: Path, files: tuple[str, ...] = ()) -> 
         timeout=TIMEOUT_SECONDS,
         check=False,
     )
+
+
+def _cmake_version() -> tuple[int, int]:
+    """Return the (major, minor) version of the cmake on PATH, which _configure runs."""
+    output = subprocess.run(
+        ["cmake", "--version"],
+        capture_output=True,
+        text=True,
+        timeout=TIMEOUT_SECONDS,
+        check=False,
+    ).stdout
+    match = re.match(r"cmake version (\d+)\.(\d+)", output)
+    if match is None:
+        raise RuntimeError(f"cannot read the cmake version from: {output!r}")
+    return int(match.group(1)), int(match.group(2))
 
 
 def _expect_failure(label: str, result: subprocess.CompletedProcess[str], needle: str) -> None:
@@ -204,7 +220,13 @@ def main() -> None:
             root / "iface_relative_subdir_forbidden",
             ("harness/helper.cpp",),
         )
-        _expect_failure("iface_relative_subdir_forbidden", iface_rel, "reaches helper.cpp")
+        # CMake 3.18 cannot read SOURCE_DIR on an INTERFACE_LIBRARY, so there the guard fails
+        # closed instead of finding helper.cpp under harness/.
+        if _cmake_version() >= (3, 19):
+            iface_rel_needle = "reaches helper.cpp"
+        else:
+            iface_rel_needle = "cannot resolve relative INTERFACE_SOURCES 'helper.cpp'"
+        _expect_failure("iface_relative_subdir_forbidden", iface_rel, iface_rel_needle)
 
         # 2. Unused forbidden archive (no calls from main.cpp) is rejected.
         unused_target = _configure(
