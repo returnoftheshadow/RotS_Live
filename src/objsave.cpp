@@ -2250,6 +2250,8 @@ int gen_receptionist(struct char_data* ch, int cmd, const char* arg, int mode)
     }
 
     if (cmd == CMD_RENT) {
+        // A retiree waits in the retirement home while the rent saves; retire() waits for the save.
+        bool retiring = false;
         if ((cost = Crash_offer_rent(ch, recep, 1, FALSE)) < 0)
             return TRUE;
 
@@ -2274,7 +2276,7 @@ int gen_receptionist(struct char_data* ch, int cmd, const char* arg, int mode)
                 retirer = ch->specials2.idnum;
                 return TRUE;
             } else {
-                retire(ch);
+                retiring = true;
                 char_from_room(ch);
                 char_to_room(ch, r_retirement_home_room);
                 retirer = 0;
@@ -2382,6 +2384,11 @@ int gen_receptionist(struct char_data* ch, int cmd, const char* arg, int mode)
 
         if (mode == RENT_FACTOR) {
             if (!Crash_rentsave(ch, cost)) {
+                // A failed save keeps the player in play: a retiree goes back to the inn, unretired.
+                if (retiring) {
+                    char_from_room(ch);
+                    char_to_room(ch, recep->in_room);
+                }
                 return TRUE;
             }
 
@@ -2395,6 +2402,10 @@ int gen_receptionist(struct char_data* ch, int cmd, const char* arg, int mode)
 
             sprintf(buf, "%s has rented (%d/day, %d tot.)", GET_NAME(ch),
                 cost, GET_GOLD(ch));
+        }
+
+        if (retiring) {
+            retire(ch);
         }
 
         // Bug: buf is not formatted before mudlog when mode != RENT_FACTOR.
