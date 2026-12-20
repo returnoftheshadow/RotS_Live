@@ -542,3 +542,31 @@ TEST_F(CommandInterpreterParsingTest, HandsOverALineThatFillsTheBuffer)
 
     EXPECT_EQ(last_command.text, " " + tail);
 }
+
+TEST_F(CommandInterpreterParsingTest, LogsAndIgnoresANullLine)
+{
+    install(CMD_LOOK);
+    testing::internal::CaptureStderr();
+
+    command_interpreter(&character, nullptr);
+
+    const std::string logged = testing::internal::GetCapturedStderr();
+    EXPECT_EQ(last_command.calls, 0);
+    EXPECT_EQ(output(), "");
+    EXPECT_NE(logged.find("SYSERR: command_interpreter: called with a null command line"),
+        std::string::npos)
+        << logged;
+}
+
+TEST_F(CommandInterpreterParsingTest, CutsALongerLineToTheBuffer)
+{
+    install(CMD_LOOK);
+    const std::string word = "look";
+    const std::string tail(2 * MAX_INPUT_LENGTH, 'x');
+    std::string line = word + " " + tail;
+
+    command_interpreter(&character, line.data());
+
+    const std::string expected_tail(MAX_INPUT_LENGTH - 1 - word.size() - 1, 'x');
+    EXPECT_EQ(last_command.text, " " + expected_tail);
+}
