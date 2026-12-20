@@ -92,6 +92,8 @@ TEST(Sha512CryptHasher, MatchesLinuxLibxcryptBoundaryVectors)
             "$6$saltstring$FfcRCV2jf8Nifv1uVacPH9gAT6LyWSq5Z3tTdodrPrkFLgyvwgE8kYGtWlHi0Dyb0HoCoaYUrm/rqLDfbYn3X0" },
         { 256, "$6$saltstring",
             "$6$saltstring$lFyTEkiDvtqEpd8AaBY5/Y0yYHrcb6QZplB1fN4augW9PihrwKxqtOjXU//uux0FX.rwkVw1YMfgKvgQQM3LE0" },
+        { 511, "$6$saltstring",
+            "$6$saltstring$iKsFaYHu7MZY9M6Upz.20nm14Ml4jP8Od7dgaUt2Kov0km7yRGr6c07lGS4QNMNc9BV4ALkwxh73MrNmsssL5/" },
     };
 
     Sha512CryptHasher hasher;
@@ -114,6 +116,12 @@ TEST(Sha512CryptHasher, MatchesLinuxLibxcryptBoundaryVectors)
     EXPECT_EQ(*rounds_5000,
         "$6$rounds=5000$salt$AkOOBO38SQQ8T8Q46KuCONe.8zg41nvCDKDq7pVQd2n2hy8sf8aR3G89VY.57up0eSIa/69odCCcLT4hx7FpW/");
     EXPECT_TRUE(hasher.matches("pw", *rounds_5000));
+
+    // Verify hash() accepts the exact 511-byte libxcrypt maximum and round-trips cleanly.
+    const std::string max_secret(511, 'a');
+    const auto hashed_max = hasher.hash(max_secret);
+    ASSERT_TRUE(hashed_max.has_value());
+    EXPECT_TRUE(hasher.matches(max_secret, hashed_max->hash));
 }
 
 TEST(Sha512CryptHasher, HandlesRawSaltEquivalence)
@@ -187,9 +195,9 @@ TEST(Sha512CryptHasher, RejectsNulBytesMalformedSaltsAndNonCanonicalStoredHashes
     EXPECT_FALSE(hasher.matches("secret", "$6$rounds=5000$$" + valid_digest));
     EXPECT_FALSE(hasher.matches("secret", "$6$12345678901234567$" + valid_digest));
     EXPECT_FALSE(hasher.matches("secret", "$6$salt$" + valid_digest + "a"));
-    // Operational rounds ceiling and maximum secret length prevent CPU/memory exhaustion.
+    // Operational rounds ceiling and libxcrypt CRYPT_MAX_PASSPHRASE_SIZE (512) limit.
     EXPECT_FALSE(hasher.matches("secret", "$6$rounds=1000001$salt$" + valid_digest));
-    const std::string oversized_secret(4097, 'a');
+    const std::string oversized_secret(512, 'a');
     EXPECT_FALSE(hasher.hash(oversized_secret).has_value());
     EXPECT_FALSE(Sha512CryptHasher::compute_verifier(oversized_secret, "$6$salt").has_value());
     EXPECT_FALSE(hasher.matches(oversized_secret, valid->hash));

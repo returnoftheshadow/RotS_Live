@@ -24,7 +24,8 @@ constexpr std::uint64_t ROUNDS_DEFAULT = 5'000;
 constexpr std::uint64_t ROUNDS_MIN = 1'000;
 constexpr std::uint64_t ROUNDS_MAX = 999'999'999;
 constexpr std::uint64_t MAX_VERIFY_ROUNDS = 1'000'000;
-constexpr std::size_t MAX_SECRET_BYTES = 4'096;
+// Matches libxcrypt's CRYPT_MAX_PASSPHRASE_SIZE (512) minus the terminating NUL.
+constexpr std::size_t MAX_SECRET_BYTES = 511;
 
 // FIPS 180-4 SHA-512 round constants.
 constexpr std::array<std::uint64_t, 80> SHA512_K = {
