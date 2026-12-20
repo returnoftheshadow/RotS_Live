@@ -150,16 +150,61 @@ def main() -> None:
             raise RuntimeError(f"clean control failed: {clean.stdout}\n{clean.stderr}")
 
         # Verify rots_guard_binary reads SOURCE_DIR only inside the non-INTERFACE_LIBRARY guard
-        # (CMake 3.18 rejects reading SOURCE_DIR on INTERFACE_LIBRARY targets).
+        # or its CMake >= 3.19 elseif branch (CMake 3.18 rejects reading SOURCE_DIR on
+        # INTERFACE_LIBRARY targets).
         guard_text = GUARDS.read_text(encoding="utf-8")
         guard_lines = guard_text.split("function(rots_guard_allowlist", 1)[0].splitlines()
-        guard_body = "\n".join(line for line in guard_lines if not line.lstrip().startswith("#"))
         iface_branch = 'if(NOT kind STREQUAL "INTERFACE_LIBRARY")'
-        if guard_body.count(" SOURCE_DIR)") != 1 or iface_branch not in guard_body:
+        cmake_elseif = "elseif(CMAKE_VERSION VERSION_GREATER_EQUAL 3.19)"
+        guard_depth = 0
+        guard_seen = False
+        source_dir_reads = 0
+        for raw_line in guard_lines:
+            stripped = raw_line.split("#", 1)[0].strip()
+            if not stripped:
+                continue
+
+            if stripped == iface_branch:
+                guard_depth = 1
+                guard_seen = True
+                continue
+
+            if guard_depth > 0:
+                if stripped.startswith("if("):
+                    guard_depth += 1
+                    continue
+
+                if stripped == "endif()":
+                    guard_depth -= 1
+                    continue
+
+                if guard_depth == 1 and stripped == cmake_elseif:
+                    continue
+
+            if "SOURCE_DIR)" in stripped:
+                source_dir_reads += 1
+                if guard_depth == 0:
+                    raise RuntimeError(
+                        f"rots_guard_binary reads SOURCE_DIR outside INTERFACE_LIBRARY guard: {stripped}"
+                    )
+
+        if not guard_seen or source_dir_reads == 0:
             raise RuntimeError("rots_guard_binary must guard SOURCE_DIR inside non-INTERFACE_LIBRARY")
 
-        if guard_body.index(" SOURCE_DIR)") < guard_body.index(iface_branch):
-            raise RuntimeError("rots_guard_binary reads SOURCE_DIR before INTERFACE_LIBRARY check")
+        # 1b. Relative INTERFACE_SOURCES appended via set_property inside a forbidden subdirectory
+        #     must be caught (not resolved against PROJECT_SOURCE_DIR).
+        iface_rel = _configure(
+            "file(WRITE \"${CMAKE_CURRENT_SOURCE_DIR}/harness/CMakeLists.txt\"\n"
+            "  \"add_library(iface_rel INTERFACE)\\n\"\n"
+            "  \"set_property(TARGET iface_rel APPEND PROPERTY INTERFACE_SOURCES helper.cpp)\\n\")\n"
+            "add_subdirectory(harness)\n"
+            "add_executable(tool main.cpp)\n"
+            "target_link_libraries(tool PRIVATE iface_rel)\n"
+            "rots_guard_binary(tool \"harness|net\")\n",
+            root / "iface_relative_subdir_forbidden",
+            ("harness/helper.cpp",),
+        )
+        _expect_failure("iface_relative_subdir_forbidden", iface_rel, "reaches helper.cpp")
 
         # 2. Unused forbidden archive (no calls from main.cpp) is rejected.
         unused_target = _configure(
