@@ -259,6 +259,7 @@ set(ROTS_TEST_SOURCES
     tests/spell_removal_tests.cpp
     tests/special_procedure_extract_tests.cpp
     tests/command_interpreter_callback_tests.cpp
+    tests/command_interpreter_parsing_tests.cpp
     tests/fish_and_use_tests.cpp
     tests/mudlle_stack_tests.cpp
     tests/string_value_tests.cpp
