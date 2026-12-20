@@ -291,8 +291,11 @@ Accepted selector words match `obj2html`: `all`, top-level types (`light`,
 emitted as raw markup to match the in-game `obj2html` command. Do not publish
 the output directly on a web server or open it with scripting enabled.
 
-1. Pass absolute physical paths with no symlink components for both `--lib`
-   and `--output` (relative or symlink paths fail with exit `1`).
+1. Pass absolute paths with no `..` segments for both `--lib` and `--output`
+   (relative paths and paths containing `..` fail with exit `1`). Symlinked
+   ancestor directories above `--lib` or above `--output`'s parent folder
+   (such as `/tmp` on macOS) are resolved and accepted; a symlink at `--lib`
+   itself or at `--output`'s parent folder is refused.
 2. The parent directory of `--output` must already exist, be private to the
    operator (mode `0700` on POSIX), sit under trusted ancestor directories,
    and sit outside `--lib`. (The CLI checks mode bits on the output parent
