@@ -12,8 +12,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include <algorithm>
-#include <cstddef>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -42,15 +40,9 @@ ACMD(do_petitio)
     send_to_char("You must type 'petition' - no less - to petition.\r\n", ch);
 }
 
-namespace {
-// How many characters of a line spoken in a language the listener does not fully know are
-// garbled; the rest of a longer line is heard as spoken.
-constexpr std::size_t GARBLED_SPEECH_LIMIT = 499;
-} // namespace
-
-// Formats and sends a spoken line from speaker to aud via act(), garbling the first
-// GARBLED_SPEECH_LIMIT characters of text when speaker uses a non-zero language and
-// speaker/aud knowledge is below 100%. Uses $K when force_visible is set, otherwise $N.
+// Formats and sends a spoken line from speaker to aud via act(), garbling the whole of text when
+// speaker uses a non-zero language and speaker/aud knowledge is below 100%. Uses $K when
+// force_visible is set, otherwise $N.
 void say_to_char(struct char_data* speaker, struct char_data* aud,
     const char* color, const char* action,
     const char* end, const char* text, int force_visible)
@@ -79,11 +71,9 @@ void say_to_char(struct char_data* speaker, struct char_data* aud,
     if (freq >= 100) {
         speech += text;
     } else {
-        const std::size_t garbled_length = std::min(std::strlen(text), GARBLED_SPEECH_LIMIT);
-        std::vector<char> garbled(garbled_length + 1);
-        strcpy_lang(garbled.data(), text, freq, static_cast<int>(garbled_length));
+        std::vector<char> garbled(std::strlen(text) + 1);
+        strcpy_lang(garbled.data(), text, freq, static_cast<int>(garbled.size() - 1));
         speech += garbled.data();
-        speech += text + garbled_length;
     }
 
     speech += '\'';

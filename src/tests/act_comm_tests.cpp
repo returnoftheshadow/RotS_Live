@@ -1149,12 +1149,10 @@ TEST(StoredTextFormattingTest, FormattingATextPastTheEditorsCapIsRefused)
 
 // ---- speech ----
 
-// How many characters say_to_char garbles of a line in a language the listener does not know.
-constexpr std::size_t GARBLED_SPEECH_LIMIT = 499;
 // The longest announcement the herald makes, and the most a script's DO_SAY says.
 constexpr std::size_t HERALD_ANNOUNCEMENT_LIMIT = 1022;
 constexpr std::size_t SCRIPT_SAY_LIMIT = 499;
-// A seed for std::rand at which the garbling test can see its boundary.
+// A seed for std::rand at which garbling changes the last letter of the garbling test's line.
 constexpr unsigned GARBLING_SEED = 1;
 
 /* <length> characters cycling through the lower-case letters, so that a repeated or a missing
@@ -1162,6 +1160,7 @@ constexpr unsigned GARBLING_SEED = 1;
 std::string spoken_text(std::size_t length)
 {
     std::string text;
+    text.reserve(length);
     for (std::size_t index = 0; index < length; ++index) {
         text += static_cast<char>('a' + index % 26);
     }
@@ -1191,12 +1190,11 @@ TEST_P(LongSpeechTest, AMobsLineIsHeardWholeAndOnce)
 }
 
 INSTANTIATE_TEST_SUITE_P(LineLengths, LongSpeechTest,
-    testing::Values(GARBLED_SPEECH_LIMIT, GARBLED_SPEECH_LIMIT + 1, 520, 600,
+    testing::Values(SCRIPT_SAY_LIMIT, SCRIPT_SAY_LIMIT + 1, 520, 600,
         HERALD_ANNOUNCEMENT_LIMIT, MAX_STRING_LENGTH / 2));
 
-// A line in a language the player does not know at all has its first 499 characters garbled and
-// the rest heard as spoken, once.
-TEST_F(SpeechTest, AnUnknownLanguageGarblesOnlyTheFirst499Characters)
+// A line in a language the player does not know at all is garbled to its last letter.
+TEST_F(SpeechTest, AnUnknownLanguageGarblesTheWholeLine)
 {
     const std::string text = spoken_text(HERALD_ANNOUNCEMENT_LIMIT);
     std::string spoken = text;
@@ -1205,20 +1203,16 @@ TEST_F(SpeechTest, AnUnknownLanguageGarblesOnlyTheFirst499Characters)
     ASSERT_NE(nullptr, m_player.knowledge);
     m_player.knowledge[LANG_ANIMAL] = 0;
     // number() draws from std::rand: the same seed garbles the same way, so strcpy_lang shows
-    // what the player should hear. At this seed garbling changes the last garbled letter, and
-    // would change the first letter after it, so a cut one letter early or late shows.
+    // what the player should hear.
     std::srand(GARBLING_SEED);
-    std::vector<char> expected_head(GARBLED_SPEECH_LIMIT + 2);
-    strcpy_lang(expected_head.data(), text.c_str(), 0, static_cast<int>(GARBLED_SPEECH_LIMIT + 1));
-    ASSERT_NE(text[GARBLED_SPEECH_LIMIT - 1], expected_head[GARBLED_SPEECH_LIMIT - 1]);
-    ASSERT_NE(text[GARBLED_SPEECH_LIMIT], expected_head[GARBLED_SPEECH_LIMIT]);
-    expected_head[GARBLED_SPEECH_LIMIT] = '\0';
+    std::vector<char> expected(text.size() + 1);
+    strcpy_lang(expected.data(), text.c_str(), 0, static_cast<int>(text.size()));
+    ASSERT_NE(text.back(), expected[text.size() - 1]);
     std::srand(GARBLING_SEED);
 
     do_say(speaker, &spoken[0], nullptr, 0, 0);
 
-    EXPECT_EQ(heard_from_speaker(expected_head.data() + text.substr(GARBLED_SPEECH_LIMIT)),
-        output());
+    EXPECT_EQ(heard_from_speaker(expected.data()), output());
 }
 
 // A line longer than act() takes is cut where act() cuts it, still ending the line.
