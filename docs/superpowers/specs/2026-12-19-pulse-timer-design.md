@@ -101,7 +101,7 @@ average / 99% / worst pulse, slow pulse count, pulses over 250 ms, memory, typic
 round-trip time, data resent, and each step's average and worst. Plain columns, so it opens in a
 spreadsheet.
 
-- About 24 short lines a day; no trimming needed.
+- About 24 short lines a day. `tools/trim_perf_logs.py` trims it by hand; a month is always kept.
 - A crash loses at most the current hour. Slow pulse lines are already in the log.
 - If the file cannot be written, log it once and carry on.
 

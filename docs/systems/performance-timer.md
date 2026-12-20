@@ -61,19 +61,31 @@ reboot in it has two rows.
 
 At least a month of everything must stay readable: a problem may be reported weeks after it happened.
 
-- `lib/perf_history` is never trimmed.
+- `lib/perf_history` grows by about 3 MB a year. The game never trims it.
 - The `PERF:` lines (slow pulses, hangs, network) go to the game log. The start script keeps only the
   last 6 game logs, about 3 days on live, so it must also copy these lines to a file of their own.
 
-Deploy step, once per port: in `autorun<port>`, next to the other `fgrep` lines, add
+Deploy step, once per port: in `autorun<port>`, after the other `fgrep` lines, add
 
-    fgrep		"PERF:"			$DIR/syslog >> $DIR/log/perf
+    fgrep "PERF:" $DIR/syslog >> $DIR/log/perf
+    echo "$(LC_ALL=C date '+%a %b %e %H:%M:%S') :: copied at restart" >> $DIR/log/perf
 
-`log/perf` then holds only the timer's lines, added at each restart, and is never trimmed. Lines since
-the last restart are still in `syslog`. The running script must be restarted to use the new line.
+`log/perf` then holds only the timer's lines, added at each restart. Lines since the last restart are
+still in `syslog`. The second line dates the lines above it: a `game is stuck` line has a time but no
+date. The running script must be restarted to use the new lines.
 
-The coding port also needs the current `scripts/nightly_world_sync.py` on the server first. An older
-copy overwrites or deletes that port's `lib/perf_history` every night.
+### Trimming
+
+`tools/trim_perf_logs.py <port folder>` shows what it would remove from those two files, and removes it
+with `--apply`. It keeps 90 days, or `--days N`, never fewer than 31. Old rows are then gone for
+comparing builds too. It refuses to remove anything within two minutes of the top of the hour, when the
+game adds its row, so a scheduled run should start at about half past. Nothing runs it yet.
+
+### This breaks if the nightly world sync is used
+
+`scripts/nightly_world_sync.py` is not in use. If it ever is, it will overwrite or delete the coding
+port's `lib/perf_history` every night, because it makes that port's `lib/` match the building port's.
+Add `"/perf_history"` to its `LIB_EXCLUDES` first.
 
 ## Comparing builds
 
