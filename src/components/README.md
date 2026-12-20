@@ -414,9 +414,12 @@ and the portable writer rejects a nonzero slot 126 instead of moving it.
 **Direct codec.** Character and inventory files have a second, hand-written codec,
 `character_direct.cpp` and `inventory_direct.cpp`, beside the DOM `schema()` path. It exists
 because production runs `-O0 -m32`, where saving 40 characters through today's DOM path takes
-about ten times as long as through the direct codec (`persistence_perf_benchmark`, `repo.save`
-of 40 clean characters, with the direct paths switched off for the DOM figure). `schema()` is the
-authority, and both paths run the same validators (`validate_character`, `validate_inventory`).
+about ten times as long as through the direct codec. On 2026-12-20, `persistence_perf_benchmark`'s
+`repo.save (40 clean)` row took 15.6 s through the DOM path and 1.58 s through the direct codec,
+in the Ubuntu 22.04 Docker image on an Apple Silicon Mac. The DOM figure came from a local,
+uncommitted change that skipped `try_direct_decode` and `try_fast_encode` in `player_codec.cpp`.
+`schema()` is the authority, and both paths run the same validators (`validate_character`,
+`validate_inventory`).
 The direct codec must produce the same records and the same canonical bytes for fresh encodes,
 unchanged sources, and in-place integer edits; canonical sources edited with new keys are
 rewritten in full canonical order. Any file it can't handle falls back to the DOM path. The parity
