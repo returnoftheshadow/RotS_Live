@@ -57,6 +57,9 @@ jobs:
       - name: Run C++ unit tests
         run: make test
 
+      - name: Compile persistence benchmark
+        run: cmake --build build --target persistence_perf_benchmark
+
       - name: Verify the deployed GNU Make build
         env:
           BASE_REVISION: ${{ github.event.pull_request.base.sha || github.event.before }}

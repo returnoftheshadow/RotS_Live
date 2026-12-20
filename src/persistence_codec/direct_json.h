@@ -1,11 +1,22 @@
 #ifndef ROTS_PERSISTENCE_CODEC_DIRECT_JSON_H
 #define ROTS_PERSISTENCE_CODEC_DIRECT_JSON_H
+// See src/components/README.md ("Direct codec") for rationale, contract, and exit condition.
+#include "rots/persistence_codec/player_codec.h"
 #include "rots/persistence_dto/character_record.h"
 #include "rots/persistence_dto/inventory_bundle_record.h"
 #include <string>
 #include <string_view>
 
 namespace rots::persistence_codec::detail {
+
+// Identifies which encode branch produced the serialized output (for tests and diagnostics).
+enum class EncodePath {
+    DIRECT_EMPTY_SOURCE,
+    DIRECT_UNCHANGED,
+    DIRECT_INT_DIFF,
+    DIRECT_CANONICAL_REWRITE,
+    DOM_FALLBACK
+};
 
 // Mutable signed-32-bit wire keys eligible for lockstep canonical integer diffing.
 // Every key listed here accepts the full [INT32_MIN, INT32_MAX] range at every position it
@@ -39,8 +50,8 @@ inline constexpr std::string_view CANONICAL_INT_EDIT_KEYS[] = {
 
 // Validates record and writes canonical compact JSON (sorted keys, trailing '\n') to out_json,
 // matching render(schema(record)) + "\n" byte for byte. Returns false when record violates a
-// schema constraint or uses a valid shape deferred to the DOM path (such as unnamed high skill
-// slots or unnormalized truecolor fallback values). out_json contents are unspecified on false.
+// schema constraint or uses a valid shape deferred to the DOM path. out_json contents are
+// unspecified on false.
 [[nodiscard]] bool direct_encode(
     const persistence_dto::CharacterRecord& record, std::string& out_json);
 [[nodiscard]] bool direct_encode(
@@ -53,13 +64,19 @@ inline constexpr std::string_view CANONICAL_INT_EDIT_KEYS[] = {
     std::string_view source, std::string_view canonical) noexcept;
 
 // Decodes a complete JSON document into out_record, matching parse_document() + read_schema()
-// (except source_json, which the caller assigns). Returns false on invalid input or any shape
-// deferred to the DOM path (unknown fields, escapes, duplicate keys, legacy aliases).
-// out_record contents are unspecified on false.
+// (except source_json, which the caller assigns). Returns false on invalid input or any document
+// this decoder does not handle. out_record contents are unspecified on false.
 [[nodiscard]] bool try_direct_decode(
     std::string_view input, persistence_dto::CharacterRecord& out_record);
 [[nodiscard]] bool try_direct_decode(
     std::string_view input, persistence_dto::InventoryBundleRecord& out_record);
+
+// Encodes record identically to encode_character() / encode_inventory() and reports which branch
+// ran in out_path.
+[[nodiscard]] Result<std::string> encode_character_with_path(
+    const persistence_dto::CharacterRecord& record, EncodePath& out_path);
+[[nodiscard]] Result<std::string> encode_inventory_with_path(
+    const persistence_dto::InventoryBundleRecord& record, EncodePath& out_path);
 
 } // namespace rots::persistence_codec::detail
 

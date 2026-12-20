@@ -17,6 +17,20 @@ namespace {
         std::size_t size; // Total byte length of the input JSON buffer.
         std::size_t position; // Current read cursor offset within [0, size].
 
+        // Advances position past document-edge whitespace (' ', '\t', '\n', '\r').
+        void skip_edge_whitespace() noexcept
+        {
+            while (position < size) {
+                const char character = data[position];
+                if (character != ' ' && character != '\t' && character != '\n'
+                    && character != '\r') {
+                    break;
+                }
+
+                ++position;
+            }
+        }
+
         // Advances position past whitespace accepted by JsonReader.
         void skip_whitespace() noexcept
         {
@@ -309,7 +323,7 @@ namespace {
 
     const Origin* Editor::find_origin(std::type_index type, std::string_view token) const noexcept
     {
-        const auto pos = std::lower_bound(origins.begin(), origins.end(), std::pair(type, token),
+        const auto match = std::lower_bound(origins.begin(), origins.end(), std::pair(type, token),
             [](const Origin& entry,
                 const std::pair<std::type_index, std::string_view>& target) -> bool {
                 if (entry.type != target.first) {
@@ -318,8 +332,8 @@ namespace {
 
                 return entry.token < target.second;
             });
-        if (pos != origins.end() && pos->type == type && pos->token == token) {
-            return &(*pos);
+        if (match != origins.end() && match->type == type && match->token == token) {
+            return &(*match);
         }
 
         return nullptr;
@@ -623,7 +637,7 @@ namespace {
 bool parse_document(std::string_view source, Value& out_document)
 {
     FastParser parser { source.data(), source.size(), 0 };
-    parser.skip_whitespace();
+    parser.skip_edge_whitespace();
     if (parser.position >= parser.size || parser.data[parser.position] != '{') {
         return false;
     }
@@ -632,7 +646,7 @@ bool parse_document(std::string_view source, Value& out_document)
         return false;
     }
 
-    parser.skip_whitespace();
+    parser.skip_edge_whitespace();
     return parser.position == parser.size;
 }
 
@@ -660,7 +674,8 @@ Result<std::string> edit(
 {
     std::string output;
     output.reserve(source.size() + EDIT_OUTPUT_HEADROOM);
-    output.append(source.substr(0, original.begin));
+    const std::string_view leading = source.substr(0, original.begin);
+    output.append(leading);
     Editor editor { source, { }, false };
     if (!equal(before, after)) {
         editor.index_elements(original, before);
@@ -671,7 +686,8 @@ Result<std::string> edit(
         return Result<std::string>::failure(CodecError::INVALID_RECORD);
     }
 
-    output.append(source.substr(original.end));
+    const std::string_view trailing = source.substr(original.end);
+    output.append(trailing);
     return Result<std::string>::success(std::move(output));
 }
 
@@ -685,10 +701,5 @@ void assign_unsigned_integer_text(std::string& out_text, std::uint64_t value)
 {
     out_text.clear();
     json::append_integer_text(out_text, value);
-}
-
-bool has_no_null_byte(std::string_view text) noexcept
-{
-    return json::has_no_null_byte(text);
 }
 } // namespace rots::persistence_codec::detail

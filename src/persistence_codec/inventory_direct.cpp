@@ -1,18 +1,17 @@
 #include "direct_json.h"
+#include "json_stream_reader.h"
 #include "object_schema_rules.h"
-#include "rots/json/json_stream_reader.h"
 #include "rots/json/json_writer.h"
 #include "schema_stream_helpers.h"
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <string>
 #include <string_view>
 
 namespace rots::persistence_codec::detail {
 using namespace persistence_dto;
-using json::JsonStreamReader;
 using json::JsonWriter;
-using json::mark_member_seen;
 namespace {
     // Invariant: every writer emits object members in strict ASCII lexicographical key order so
     // output matches render(schema(record)) + "\n" byte for byte.
@@ -98,6 +97,13 @@ namespace {
     // Bit masks for InventoryBundleRecord rent members (all optional on read).
     enum RentFieldBit : std::uint32_t {
         RENT_SPARE0 = 1u << 0,
+        RENT_SPARE1 = 1u << 1,
+        RENT_SPARE2 = 1u << 2,
+        RENT_SPARE3 = 1u << 3,
+        RENT_SPARE4 = 1u << 4,
+        RENT_SPARE5 = 1u << 5,
+        RENT_SPARE6 = 1u << 6,
+        RENT_SPARE7 = 1u << 7,
         RENT_TIME = 1u << 8,
         RENT_RENTCODE = 1u << 9,
         RENT_NET_COST_PER_HOUR = 1u << 10,
@@ -105,38 +111,9 @@ namespace {
         RENT_NITEMS = 1u << 12,
     };
 
-    // Validates one ObjectRecord against the requested limits before emitting JSON.
-    [[nodiscard]] bool validate_object(const ObjectRecord& item, ObjectLimits limits) noexcept
+    // Writes one validated ObjectRecord.
+    [[nodiscard]] bool write_object(JsonWriter& writer, const ObjectRecord& item)
     {
-        if (item.affects.size() != OBJECT_AFFECT_COUNT || item.enchants.size() > MAX_ENCHANTMENTS
-            || !satisfies_object_limits(item, limits)) {
-            return false;
-        }
-
-        for (const auto& affect : item.affects) {
-            if (affect.location < 0 || affect.location > 255) {
-                return false;
-            }
-        }
-
-        for (const auto& enchantment : item.enchants) {
-            if (!fits_short(enchantment.amount) || enchantment.type != 1
-                || enchantment.alignment < 0 || enchantment.alignment > 2) {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    // Writes one validated ObjectRecord in canonical key order.
-    [[nodiscard]] bool write_object(
-        JsonWriter& writer, const ObjectRecord& item, ObjectLimits limits)
-    {
-        if (!validate_object(item, limits)) {
-            return false;
-        }
-
         writer.literal("{\"affects\":[");
         for (std::size_t index = 0; index < OBJECT_AFFECT_COUNT; ++index) {
             const auto& affect = item.affects[index];
@@ -145,14 +122,15 @@ namespace {
             }
 
             writer.literal("{\"location\":");
-            writer.integer(affect.location);
+            writer.number(affect.location);
             writer.literal(",\"modifier\":");
-            writer.integer(affect.modifier);
+            writer.number(affect.modifier);
             writer.raw('}');
         }
 
+        const std::int64_t bitvector_wire = to_signed_mask(item.bitvector);
         writer.literal("],\"bitvector\":");
-        writer.integer(to_signed_mask(item.bitvector));
+        writer.number(bitvector_wire);
         writer.literal(",\"enchants\":[");
         for (std::size_t index = 0; index < item.enchants.size(); ++index) {
             const auto& enchantment = item.enchants[index];
@@ -163,77 +141,48 @@ namespace {
             writer.literal("{\"align\":\"");
             writer.raw(ENCHANT_ALIGNMENTS[enchantment.alignment]);
             writer.literal("\",\"amount\":");
-            writer.integer(enchantment.amount);
+            writer.number(enchantment.amount);
             writer.literal(",\"type\":\"ob\"}");
         }
 
+        const std::int64_t extra_flags_wire = to_signed_mask(item.extra_flags);
+        const std::int32_t prototype_number = item.prototype.value();
         writer.literal("],\"extra_flags\":");
-        writer.integer(to_signed_mask(item.extra_flags));
+        writer.number(extra_flags_wire);
         writer.literal(",\"item_number\":");
-        writer.integer(item.prototype.value());
+        writer.number(prototype_number);
         writer.literal(",\"loaded_by\":");
         if (!write_player_ref(writer, item.loaded_by)) {
             return false;
         }
 
         writer.literal(",\"timer\":");
-        writer.integer(item.timer);
+        writer.number(item.timer);
         writer.literal(",\"values\":[");
         for (std::size_t index = 0; index < item.values.size(); ++index) {
             if (index != 0) {
                 writer.raw(',');
             }
 
-            writer.integer(item.values[index]);
+            writer.number(item.values[index]);
         }
 
         writer.literal("],\"version\":");
-        writer.integer(item.version);
+        writer.number(item.version);
         writer.literal(",\"wear_pos\":");
-        writer.integer(item.wear_position);
+        writer.number(item.wear_position);
         writer.literal(",\"weight\":");
-        writer.integer(item.weight);
+        writer.number(item.weight);
         writer.raw('}');
         return true;
     }
 
-    // Validates inventory-level invariants before writing JSON bytes.
-    [[nodiscard]] bool validate_inventory(const InventoryBundleRecord& record) noexcept
-    {
-        if ((record.schema_version != 1 && record.schema_version != 2)
-            || record.board_points.size() != BOARD_POINT_COUNT || !fits_int32(record.saved_at)) {
-            return false;
-        }
-
-        for (std::int32_t board_point : record.board_points) {
-            if (!fits_short(board_point)) {
-                return false;
-            }
-        }
-
-        for (std::size_t index = 0; index < SPARE_SHORT_COUNT; ++index) {
-            if (!fits_short(record.spare[index])) {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    // Writes the alias array in canonical key order.
-    [[nodiscard]] bool write_aliases(JsonWriter& writer, const InventoryBundleRecord& record)
+    // Opens the root object, writes "aliases":[ and its elements, and leaves the array open.
+    void write_aliases(JsonWriter& writer, const InventoryBundleRecord& record)
     {
         writer.literal("{\"aliases\":[");
         for (std::size_t index = 0; index < record.aliases.size(); ++index) {
             const auto& alias = record.aliases[index];
-            if (alias.keyword.empty() || alias.keyword.size() > MAX_ALIAS_KEYWORD_LENGTH
-                || alias.command.empty()
-                || alias.command.size() >= static_cast<std::size_t>(INT32_MAX)
-                || !json::has_no_null_byte(alias.keyword)
-                || !json::has_no_null_byte(alias.command)) {
-                return false;
-            }
-
             if (index != 0) {
                 writer.raw(',');
             }
@@ -244,33 +193,42 @@ namespace {
             writer.quoted(alias.keyword);
             writer.raw('}');
         }
-
-        return true;
     }
 
-    // Writes the followers array and each follower's inventory objects in canonical key order.
+    // Closes the aliases array, writes "board_points":[ and its elements, and leaves the array open.
+    void write_board_points(JsonWriter& writer, const InventoryBundleRecord& record)
+    {
+        writer.literal("],\"board_points\":[");
+        for (std::size_t index = 0; index < BOARD_POINT_COUNT; ++index) {
+            if (index != 0) {
+                writer.raw(',');
+            }
+
+            writer.number(record.board_points[index]);
+        }
+    }
+
+    // Closes the board_points array, writes "followers":[ and its elements, and leaves the array open.
     [[nodiscard]] bool write_followers(JsonWriter& writer, const InventoryBundleRecord& record)
     {
         writer.literal("],\"followers\":[");
         for (std::size_t follower_index = 0; follower_index < record.followers.size();
             ++follower_index) {
             const auto& follower = record.followers[follower_index];
-            if (follower.prototype.value() == END_RECORD) {
-                return false;
-            }
-
             if (follower_index != 0) {
                 writer.raw(',');
             }
 
+            const std::int32_t prototype_number = follower.prototype.value();
+            const std::int32_t mount_number = follower.mount.value();
             writer.literal("{\"exp\":");
-            writer.integer(follower.experience);
+            writer.number(follower.experience);
             writer.literal(",\"flag_config\":");
-            writer.integer(follower.flag_config);
+            writer.number(follower.flag_config);
             writer.literal(",\"fol_vnum\":");
-            writer.integer(follower.prototype.value());
+            writer.number(prototype_number);
             writer.literal(",\"mount_vnum\":");
-            writer.integer(follower.mount.value());
+            writer.number(mount_number);
             writer.literal(",\"objects\":[");
             for (std::size_t object_index = 0; object_index < follower.objects.size();
                 ++object_index) {
@@ -279,51 +237,53 @@ namespace {
                 }
 
                 const auto& carried_item = follower.objects[object_index];
-                if (!write_object(writer, carried_item, ObjectLimits::INVENTORY)) {
+                if (!write_object(writer, carried_item)) {
                     return false;
                 }
             }
 
             writer.literal("],\"spare1\":");
-            writer.integer(follower.spare1);
+            writer.number(follower.spare1);
             writer.literal(",\"spare2\":");
-            writer.integer(follower.spare2);
+            writer.number(follower.spare2);
             writer.literal(",\"wimpy\":");
-            writer.integer(follower.wimpy);
+            writer.number(follower.wimpy);
             writer.raw('}');
         }
 
         return true;
     }
 
-    // Writes the rent header object and trailing schema version in canonical key order.
+    // Closes the objects array, writes rent and version, and closes the root object with '\n'.
     void write_rent_and_version(JsonWriter& writer, const InventoryBundleRecord& record)
     {
         writer.literal("],\"rent\":{\"gold\":");
-        writer.integer(record.gold);
+        writer.number(record.gold);
         writer.literal(",\"net_cost_per_hour\":");
-        writer.integer(record.net_cost_per_hour);
+        writer.number(record.net_cost_per_hour);
         writer.literal(",\"nitems\":");
-        writer.integer(record.item_count);
+        writer.number(record.item_count);
         writer.literal(",\"rentcode\":");
-        writer.integer(record.rent_code);
-        constexpr std::string_view SPARE_PREFIXES[]
+        writer.number(record.rent_code);
+        constexpr std::string_view spare_prefixes[SPARE_TOTAL_COUNT]
             = { ",\"spare0\":", ",\"spare1\":", ",\"spare2\":", ",\"spare3\":", ",\"spare4\":",
                   ",\"spare5\":", ",\"spare6\":", ",\"spare7\":" };
+        static_assert(std::size(spare_prefixes) == SPARE_TOTAL_COUNT,
+            "spare_prefixes must cover every rent spare slot");
         for (std::size_t index = 0; index < record.spare.size(); ++index) {
-            writer.raw(SPARE_PREFIXES[index]);
-            writer.integer(record.spare[index]);
+            writer.raw(spare_prefixes[index]);
+            writer.number(record.spare[index]);
         }
 
         writer.literal(",\"time\":");
-        writer.integer(record.saved_at);
+        writer.number(record.saved_at);
         writer.literal("},\"version\":");
-        writer.integer(record.schema_version);
+        writer.number(record.schema_version);
         writer.literal("}\n");
     }
 
-    // Reads one ObjectRecord enchantment element and appends it to out_item.enchants.
-    [[nodiscard]] bool read_enchantment(JsonStreamReader& reader, ObjectRecord& out_item)
+    // Reads one ObjectRecord enchantment element and appends it to in_out_item.enchants.
+    [[nodiscard]] bool read_enchantment(JsonStreamReader& reader, ObjectRecord& in_out_item)
     {
         reader.skip_whitespace();
         const std::size_t element_start = reader.offset();
@@ -349,12 +309,12 @@ namespace {
 
             return false;
         });
-        if (!parsed || seen_fields != REQUIRED_ENCHANT_FIELDS || !fits_short(enchantment.amount)) {
+        if (!parsed || seen_fields != REQUIRED_ENCHANT_FIELDS) {
             return false;
         }
 
         bool matched_alignment = false;
-        for (std::size_t index = 0; index < 3; ++index) {
+        for (std::size_t index = 0; index < std::size(ENCHANT_ALIGNMENTS); ++index) {
             if (alignment_text == ENCHANT_ALIGNMENTS[index]) {
                 enchantment.alignment = static_cast<std::int32_t>(index);
                 matched_alignment = true;
@@ -366,10 +326,10 @@ namespace {
             return false;
         }
 
-        enchantment.type = 1;
+        enchantment.type = ENCHANT_TYPE_OB;
         enchantment.source_element.assign(reader.slice_from(element_start));
-        out_item.enchants.push_back(std::move(enchantment));
-        return out_item.enchants.size() <= MAX_ENCHANTMENTS;
+        in_out_item.enchants.push_back(std::move(enchantment));
+        return in_out_item.enchants.size() <= MAX_ENCHANTMENTS;
     }
 
     // Reads the fixed OBJECT_AFFECT_COUNT affect entries into out_item.affects.
@@ -390,8 +350,7 @@ namespace {
             const bool affect_parsed = reader.parse_object([&](std::string_view key) -> bool {
                 if (key == "location") {
                     return mark_member_seen(seen_fields, OBJ_AFF_LOCATION)
-                        && reader.parse_integer(affect.location) && affect.location >= 0
-                        && affect.location <= 255;
+                        && reader.parse_integer(affect.location);
                 }
 
                 if (key == "modifier") {
@@ -411,9 +370,8 @@ namespace {
         return parsed && count == OBJECT_AFFECT_COUNT;
     }
 
-    // Reads one ObjectRecord from reader and validates limits.
-    [[nodiscard]] bool read_object(
-        JsonStreamReader& reader, ObjectRecord& out_item, ObjectLimits limits)
+    // Reads one ObjectRecord from reader.
+    [[nodiscard]] bool read_object(JsonStreamReader& reader, ObjectRecord& out_item)
     {
         reader.skip_whitespace();
         const std::size_t element_start = reader.offset();
@@ -432,9 +390,9 @@ namespace {
                         return false;
                     }
 
-                    const bool ok = reader.parse_integer(out_item.values[value_index]);
+                    const bool parsed_value = reader.parse_integer(out_item.values[value_index]);
                     ++value_index;
-                    return ok;
+                    return parsed_value;
                 });
                 return values_parsed && value_index == out_item.values.size();
             }
@@ -504,8 +462,7 @@ namespace {
 
             return false;
         });
-        if (!parsed || (seen_fields & REQUIRED_OBJECT_FIELDS) != REQUIRED_OBJECT_FIELDS
-            || !satisfies_object_limits(out_item, limits)) {
+        if (!parsed || (seen_fields & REQUIRED_OBJECT_FIELDS) != REQUIRED_OBJECT_FIELDS) {
             return false;
         }
 
@@ -521,13 +478,8 @@ namespace {
             if (key.size() == 6 && key.substr(0, 5) == "spare" && key[5] >= '0' && key[5] <= '7') {
                 const auto spare_index = static_cast<std::size_t>(key[5] - '0');
                 const std::uint32_t spare_bit = RENT_SPARE0 << spare_index;
-                if (!mark_member_seen(seen_fields, spare_bit)
-                    || !reader.parse_integer(out_record.spare[spare_index])) {
-                    return false;
-                }
-
-                return spare_index >= SPARE_SHORT_COUNT
-                    || fits_short(out_record.spare[spare_index]);
+                return mark_member_seen(seen_fields, spare_bit)
+                    && reader.parse_integer(out_record.spare[spare_index]);
             }
 
             if (key == "time") {
@@ -559,8 +511,7 @@ namespace {
         });
     }
 
-    // Reads one alias entry and appends it to out_record.aliases, truncating overlong keywords
-    // to match alias() in objects.cpp.
+    // Reads one alias entry and appends it to out_record.aliases.
     [[nodiscard]] bool read_alias(JsonStreamReader& reader, InventoryBundleRecord& out_record)
     {
         reader.skip_whitespace();
@@ -580,9 +531,7 @@ namespace {
 
             return false;
         });
-        if (!parsed || seen_fields != REQUIRED_ALIAS_FIELDS || alias.keyword.empty()
-            || alias.command.empty()
-            || alias.command.size() >= static_cast<std::size_t>(INT32_MAX)) {
+        if (!parsed || seen_fields != REQUIRED_ALIAS_FIELDS) {
             return false;
         }
 
@@ -606,7 +555,7 @@ namespace {
             if (key == "fol_vnum") {
                 std::int32_t prototype_number = 0;
                 if (!mark_member_seen(seen_fields, FOL_VNUM)
-                    || !reader.parse_integer(prototype_number) || prototype_number == END_RECORD) {
+                    || !reader.parse_integer(prototype_number)) {
                     return false;
                 }
 
@@ -657,7 +606,7 @@ namespace {
 
                 return reader.parse_array([&]() -> bool {
                     auto& item = follower.objects.emplace_back();
-                    return read_object(reader, item, ObjectLimits::INVENTORY);
+                    return read_object(reader, item);
                 });
             }
 
@@ -669,6 +618,84 @@ namespace {
 
         follower.source_element.assign(reader.slice_from(element_start));
         return true;
+    }
+
+    // Reads all root members of a canonical InventoryBundleRecord JSON document into out_record.
+    [[nodiscard]] bool read_inventory_members(
+        std::string_view input, InventoryBundleRecord& out_record)
+    {
+        JsonStreamReader reader(input);
+        reader.skip_edge_whitespace();
+        if (!reader.has_more() || reader.peek() != '{') {
+            return false;
+        }
+
+        std::uint32_t root_seen = 0;
+        out_record = InventoryBundleRecord { };
+
+        const bool parsed = reader.parse_object([&](std::string_view key) -> bool {
+            if (key == "version") {
+                return mark_member_seen(root_seen, INV_VERSION)
+                    && reader.parse_integer(out_record.schema_version);
+            }
+
+            if (key == "rent") {
+                return mark_member_seen(root_seen, INV_RENT) && read_rent(reader, out_record);
+            }
+
+            if (key == "objects") {
+                if (!mark_member_seen(root_seen, INV_OBJECTS)) {
+                    return false;
+                }
+
+                return reader.parse_array([&]() -> bool {
+                    auto& item = out_record.objects.emplace_back();
+                    return read_object(reader, item);
+                });
+            }
+
+            if (key == "board_points") {
+                if (!mark_member_seen(root_seen, INV_BOARD_POINTS)) {
+                    return false;
+                }
+
+                std::size_t point_index = 0;
+                const bool points_parsed = reader.parse_array([&]() -> bool {
+                    if (point_index >= BOARD_POINT_COUNT) {
+                        return false;
+                    }
+
+                    const bool parsed_point
+                        = reader.parse_integer(out_record.board_points[point_index]);
+                    ++point_index;
+                    return parsed_point;
+                });
+                return points_parsed && point_index == BOARD_POINT_COUNT;
+            }
+
+            if (key == "aliases") {
+                if (!mark_member_seen(root_seen, INV_ALIASES)) {
+                    return false;
+                }
+
+                return reader.parse_array([&]() -> bool { return read_alias(reader, out_record); });
+            }
+
+            if (key == "followers") {
+                if (!mark_member_seen(root_seen, INV_FOLLOWERS)) {
+                    return false;
+                }
+
+                return reader.parse_array(
+                    [&]() -> bool { return read_follower(reader, out_record); });
+            }
+
+            return false;
+        });
+
+        reader.skip_edge_whitespace();
+        return parsed && reader.at_end()
+            && (root_seen & REQUIRED_INVENTORY_ROOT_FIELDS) == REQUIRED_INVENTORY_ROOT_FIELDS;
     }
 } // namespace
 
@@ -685,19 +712,8 @@ bool direct_encode(const InventoryBundleRecord& record, std::string& out_json)
     }
 
     JsonWriter writer(capacity_hint);
-    if (!write_aliases(writer, record)) {
-        return false;
-    }
-
-    writer.literal("],\"board_points\":[");
-    for (std::size_t index = 0; index < BOARD_POINT_COUNT; ++index) {
-        if (index != 0) {
-            writer.raw(',');
-        }
-
-        writer.integer(record.board_points[index]);
-    }
-
+    write_aliases(writer, record);
+    write_board_points(writer, record);
     if (!write_followers(writer, record)) {
         return false;
     }
@@ -708,7 +724,7 @@ bool direct_encode(const InventoryBundleRecord& record, std::string& out_json)
             writer.raw(',');
         }
 
-        if (!write_object(writer, record.objects[index], ObjectLimits::INVENTORY)) {
+        if (!write_object(writer, record.objects[index])) {
             return false;
         }
     }
@@ -720,73 +736,7 @@ bool direct_encode(const InventoryBundleRecord& record, std::string& out_json)
 
 bool try_direct_decode(std::string_view input, InventoryBundleRecord& out_record)
 {
-    JsonStreamReader reader(input);
-    std::uint32_t root_seen = 0;
-    out_record = InventoryBundleRecord { };
-
-    const bool parsed = reader.parse_object([&](std::string_view key) -> bool {
-        if (key == "version") {
-            return mark_member_seen(root_seen, INV_VERSION)
-                && reader.parse_integer(out_record.schema_version)
-                && (out_record.schema_version == 1 || out_record.schema_version == 2);
-        }
-
-        if (key == "rent") {
-            return mark_member_seen(root_seen, INV_RENT) && read_rent(reader, out_record);
-        }
-
-        if (key == "objects") {
-            if (!mark_member_seen(root_seen, INV_OBJECTS)) {
-                return false;
-            }
-
-            return reader.parse_array([&]() -> bool {
-                auto& item = out_record.objects.emplace_back();
-                return read_object(reader, item, ObjectLimits::INVENTORY);
-            });
-        }
-
-        if (key == "board_points") {
-            if (!mark_member_seen(root_seen, INV_BOARD_POINTS)) {
-                return false;
-            }
-
-            std::size_t point_index = 0;
-            const bool points_parsed = reader.parse_array([&]() -> bool {
-                if (point_index >= BOARD_POINT_COUNT) {
-                    return false;
-                }
-
-                const bool ok = reader.parse_integer(out_record.board_points[point_index])
-                    && fits_short(out_record.board_points[point_index]);
-                ++point_index;
-                return ok;
-            });
-            return points_parsed && point_index == BOARD_POINT_COUNT;
-        }
-
-        if (key == "aliases") {
-            if (!mark_member_seen(root_seen, INV_ALIASES)) {
-                return false;
-            }
-
-            return reader.parse_array([&]() -> bool { return read_alias(reader, out_record); });
-        }
-
-        if (key == "followers") {
-            if (!mark_member_seen(root_seen, INV_FOLLOWERS)) {
-                return false;
-            }
-
-            return reader.parse_array([&]() -> bool { return read_follower(reader, out_record); });
-        }
-
-        return false;
-    });
-
-    reader.skip_whitespace();
-    return parsed && reader.at_end()
-        && (root_seen & REQUIRED_INVENTORY_ROOT_FIELDS) == REQUIRED_INVENTORY_ROOT_FIELDS;
+    return read_inventory_members(input, out_record) && validate_inventory(out_record);
 }
 
 } // namespace rots::persistence_codec::detail

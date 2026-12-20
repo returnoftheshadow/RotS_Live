@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 namespace rots::persistence_codec::detail {
@@ -71,17 +72,15 @@ namespace {
             && mask(fields, "extra_flags", in_out_item.extra_flags)
             && mask(fields, "bitvector", in_out_item.bitvector)
             && fields.array("enchants", in_out_item.enchants, enchant, Presence::OPTIONAL)
-            && in_out_item.enchants.size() <= MAX_ENCHANTMENTS
             && fields.array("affects", in_out_item.affects, object_affect)
-            && in_out_item.affects.size() == OBJECT_AFFECT_COUNT;
+            && validate_object_common(in_out_item);
     }
 
     // Only carried equipment and follower gear pass through the old binary
     // layout. Vaults persist the original signed 32-bit object values in JSON.
     [[nodiscard]] bool inventory_object(Fields fields, ObjectRecord& in_out_item)
     {
-        return object(fields, in_out_item)
-            && satisfies_object_limits(in_out_item, ObjectLimits::INVENTORY);
+        return object(fields, in_out_item) && validate_inventory_object(in_out_item);
     }
 
     [[nodiscard]] bool follower(Fields fields, InventoryBundleRecord::Follower& in_out_companion)
@@ -160,6 +159,8 @@ bool schema(Fields fields, InventoryBundleRecord& in_out_record)
     const auto rent_fields = [&](Fields rent) -> bool {
         constexpr std::string_view spare_keys[] = { "spare0", "spare1", "spare2", "spare3",
             "spare4", "spare5", "spare6", "spare7" };
+        static_assert(std::size(spare_keys) == std::tuple_size_v<decltype(in_out_record.spare)>,
+            "spare_keys must cover every rent spare slot");
         for (std::size_t index = 0; index < in_out_record.spare.size(); ++index) {
             if (!rent.field(spare_keys[index], in_out_record.spare[index], Presence::OPTIONAL)) {
                 return false;
@@ -174,17 +175,12 @@ bool schema(Fields fields, InventoryBundleRecord& in_out_record)
             && rent.field("nitems", in_out_record.item_count, Presence::OPTIONAL);
     };
     return fields.field("version", in_out_record.schema_version, Presence::OPTIONAL)
-        && (in_out_record.schema_version == 1 || in_out_record.schema_version == 2)
         && fields.member("rent", rent_fields)
         && fields.array("objects", in_out_record.objects, inventory_object)
         && fields.sequence("board_points", in_out_record.board_points)
-        && in_out_record.board_points.size() == BOARD_POINT_COUNT
-        && std::all_of(
-            in_out_record.board_points.begin(), in_out_record.board_points.end(), fits_short)
-        && std::all_of(in_out_record.spare.begin(),
-            in_out_record.spare.begin() + SPARE_SHORT_COUNT, fits_short)
         && fields.array("aliases", in_out_record.aliases, alias)
-        && fields.array("followers", in_out_record.followers, follower);
+        && fields.array("followers", in_out_record.followers, follower)
+        && validate_inventory(in_out_record);
 }
 
 bool schema(Fields fields, BankVaultRecord& in_out_record)

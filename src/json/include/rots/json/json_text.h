@@ -12,8 +12,8 @@ namespace rots::json {
 
 // Controls whether \u0000 escapes are accepted while decoding JSON strings.
 enum class NullEscapePolicy {
-    ALLOW, // Accept \u0000 to match JsonReader when unknown fields may hold NUL bytes.
-    REJECT // Reject \u0000 so direct decoders fall back to full schema validation.
+    ALLOW, // Decodes \u0000 to a NUL byte.
+    REJECT // Fails on \u0000.
 };
 
 // True for JSON whitespace accepted by JsonReader, including form feed and vertical tab.
@@ -57,12 +57,6 @@ enum class NullEscapePolicy {
     }
 
     return false;
-}
-
-// True when text holds no embedded NUL byte.
-[[nodiscard]] inline bool has_no_null_byte(std::string_view text) noexcept
-{
-    return text.find('\0') == std::string_view::npos;
 }
 
 // Appends the JSON-escaped body of text (without surrounding quotes) to out_text.
@@ -130,10 +124,11 @@ inline void append_quoted_json(std::string& out_text, std::string_view text)
 }
 
 // Appends the base-10 representation of value to out_text.
-template <class Integer> inline void append_integer_text(std::string& out_text, Integer value)
+template <class Integer>
+inline void append_integer_text(std::string& out_text, Integer value)
 {
     // A digit-pair lookup avoids std::to_chars per-call overhead in -O0 builds.
-    static constexpr char DIGIT_PAIRS[] = "00010203040506070809"
+    static constexpr char digit_pairs[] = "00010203040506070809"
                                           "10111213141516171819"
                                           "20212223242526272829"
                                           "30313233343536373839"
@@ -171,15 +166,15 @@ template <class Integer> inline void append_integer_text(std::string& out_text, 
         const auto pair_index = static_cast<std::size_t>((magnitude % 100u) * 2u);
         magnitude /= 100u;
         write_pos -= 2;
-        write_pos[0] = DIGIT_PAIRS[pair_index];
-        write_pos[1] = DIGIT_PAIRS[pair_index + 1];
+        write_pos[0] = digit_pairs[pair_index];
+        write_pos[1] = digit_pairs[pair_index + 1];
     }
 
     if (magnitude >= 10u) {
         const auto pair_index = static_cast<std::size_t>(magnitude * 2u);
         write_pos -= 2;
-        write_pos[0] = DIGIT_PAIRS[pair_index];
-        write_pos[1] = DIGIT_PAIRS[pair_index + 1];
+        write_pos[0] = digit_pairs[pair_index];
+        write_pos[1] = digit_pairs[pair_index + 1];
     } else {
         *--write_pos = static_cast<char>('0' + magnitude);
     }
@@ -223,16 +218,16 @@ template <class Integer> inline void append_integer_text(std::string& out_text, 
         return false;
     }
 
-    constexpr std::size_t ESCAPE_GROWTH_HEADROOM = 16;
+    constexpr std::size_t escape_growth_headroom = 16;
     out_text.clear();
-    out_text.reserve((scan - start) + ESCAPE_GROWTH_HEADROOM);
+    out_text.reserve((scan - start) + escape_growth_headroom);
     out_text.assign(data + start, scan - start);
     in_out_pos = scan;
     while (in_out_pos < size) {
         const char character = data[in_out_pos++];
         if (character == '"') {
             if (null_policy == NullEscapePolicy::REJECT) {
-                return has_no_null_byte(out_text);
+                return out_text.find('\0') == std::string::npos;
             }
 
             return true;

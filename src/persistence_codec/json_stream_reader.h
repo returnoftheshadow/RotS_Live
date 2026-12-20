@@ -1,5 +1,5 @@
-#ifndef ROTS_JSON_JSON_STREAM_READER_H
-#define ROTS_JSON_JSON_STREAM_READER_H
+#ifndef ROTS_PERSISTENCE_CODEC_JSON_STREAM_READER_H
+#define ROTS_PERSISTENCE_CODEC_JSON_STREAM_READER_H
 
 #include "rots/json/json_text.h"
 #include <charconv>
@@ -10,7 +10,13 @@
 #include <system_error>
 #include <type_traits>
 
-namespace rots::json {
+namespace rots::persistence_codec::detail {
+
+// True for JSON document-edge whitespace matching parse_document(): space, tab, LF, and CR.
+[[nodiscard]] inline bool is_edge_whitespace(char character) noexcept
+{
+    return character == ' ' || character == '\t' || character == '\n' || character == '\r';
+}
 
 // Records bit in in_out_seen and returns false if that bit was already set (duplicate member key).
 [[nodiscard]] inline bool mark_member_seen(std::uint32_t& in_out_seen, std::uint32_t bit) noexcept
@@ -23,7 +29,7 @@ namespace rots::json {
     return true;
 }
 
-// Streaming JSON reader over a borrowed string_view for known-schema direct decoders.
+// Fail-fast streaming JSON reader over a borrowed string_view for known-schema direct decoders.
 class JsonStreamReader {
 public:
     // Binds this reader to input, which must outlive the reader.
@@ -33,6 +39,9 @@ public:
         , position(0)
     {
     }
+    // Reject temporary std::string values at compile time because this reader borrows input bytes.
+    explicit JsonStreamReader(std::string&&) = delete;
+    explicit JsonStreamReader(const std::string&&) = delete;
 
     // Current byte offset into the input buffer.
     [[nodiscard]] std::size_t offset() const noexcept { return position; }
@@ -52,10 +61,18 @@ public:
         return std::string_view(data + start_offset, position - start_offset);
     }
 
-    // Advances past JSON whitespace accepted by JsonReader.
+    // Advances past document-edge whitespace (' ', '\t', '\n', '\r').
+    void skip_edge_whitespace() noexcept
+    {
+        while (position < size && is_edge_whitespace(data[position])) {
+            ++position;
+        }
+    }
+
+    // Advances past between-token JSON whitespace accepted by JsonReader.
     void skip_whitespace() noexcept
     {
-        while (position < size && is_json_whitespace(data[position])) {
+        while (position < size && json::is_json_whitespace(data[position])) {
             ++position;
         }
     }
@@ -71,8 +88,8 @@ public:
         return true;
     }
 
-    // Reads an unescaped string literal directly as a borrowed view. Returns false on any escape
-    // or control character so the caller falls back to full string decoding.
+    // Reads a string literal with no escapes as a view into the input. Returns false on any
+    // escape, control byte, or missing quote.
     [[nodiscard]] bool parse_plain_string_view(std::string_view& out_view) noexcept
     {
         if (position >= size || data[position] != '"') {
@@ -99,11 +116,11 @@ public:
         return false;
     }
 
-    // Reads a JSON string literal into out_text, rejecting \u0000 so known-field violations fall
-    // back to full validation.
+    // Reads a JSON string literal into out_text. Returns false on invalid syntax or \u0000.
     [[nodiscard]] bool parse_string(std::string& out_text)
     {
-        return parse_json_string(data, size, position, out_text, NullEscapePolicy::REJECT);
+        return json::parse_json_string(
+            data, size, position, out_text, json::NullEscapePolicy::REJECT);
     }
 
     // Reads JSON literal true or false into out_value.
@@ -124,8 +141,10 @@ public:
         return false;
     }
 
-    // Reads a base-10 integer without leading zeros into out_value.
-    template <class Integer> [[nodiscard]] bool parse_integer(Integer& out_value) noexcept
+    // Reads a base-10 integer into out_value. Returns false on a leading zero, '-' for an
+    // unsigned Integer, or a value outside Integer's range.
+    template <class Integer>
+    [[nodiscard]] bool parse_integer(Integer& out_value) noexcept
     {
         static_assert(sizeof(Integer) >= 4, "fast decimal parser assumes >= 32-bit integer");
         if (position >= size) {
@@ -143,12 +162,12 @@ public:
         }
 
         const std::size_t digit_start = position;
-        if (position >= size || !is_ascii_digit(data[position])) {
+        if (position >= size || !json::is_ascii_digit(data[position])) {
             return false;
         }
 
         std::uint64_t accumulator = 0;
-        while (position < size && is_ascii_digit(data[position])) {
+        while (position < size && json::is_ascii_digit(data[position])) {
             accumulator = accumulator * 10u + static_cast<std::uint64_t>(data[position] - '0');
             ++position;
         }
@@ -185,7 +204,8 @@ public:
 
     // Parses a JSON object and calls on_member(key_view) positioned at each member's value.
     // Returns false on syntax error, escaped member key, or if on_member returns false.
-    template <class MemberFn> [[nodiscard]] bool parse_object(MemberFn&& on_member)
+    template <class MemberFn>
+    [[nodiscard]] bool parse_object(MemberFn&& on_member)
     {
         skip_whitespace();
         if (!consume('{')) {
@@ -228,7 +248,8 @@ public:
 
     // Parses a JSON array and calls on_element() positioned at each element's value.
     // Returns false on syntax error or if on_element returns false.
-    template <class ElementFn> [[nodiscard]] bool parse_array(ElementFn&& on_element)
+    template <class ElementFn>
+    [[nodiscard]] bool parse_array(ElementFn&& on_element)
     {
         skip_whitespace();
         if (!consume('[')) {
@@ -264,6 +285,6 @@ private:
     std::size_t position; // Current read cursor offset within [0, size].
 };
 
-} // namespace rots::json
+} // namespace rots::persistence_codec::detail
 
 #endif

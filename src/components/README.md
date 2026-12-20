@@ -5,6 +5,17 @@ units, any source fragments included as text, legacy headers and server-only tes
 The portable libraries listed in `standalone.txt` build independently. Within Layer 0
 only boot options depend on JSON and only the color palette depends on text formatting.
 
+### `json` (Layer 0)
+
+Reads and writes the restricted JSON subset the server's own files use: objects, arrays, strings,
+booleans, and base-10 integers (no `null` and no floating point). It also provides the shared text
+functions for escaping, quoting, integer formatting, and string unescaping. **Offers:** `JsonReader`
+(callback reader for general use), `JsonReaderV2` (lower-allocation reader for the v2 character
+readers), `JsonWriter`, and the `json_text.h` functions. **Depends on:** the standard library only.
+**Does not:** build document trees or preserve source formatting (`persistence_codec`), know any
+file's fields or limits (each format's codec), or touch files (`storage_fs` and the boot-options
+host).
+
 ## Phase 0 — build and deployment checks
 
 The three executables and the unit suite reuse production objects. Only the banker
@@ -399,6 +410,16 @@ values and excessive nesting fail validation.
 As in the server's character reader, one `trash` key means skill slot 125.
 The old JSON has no way to distinguish slot 126. A second key is rejected,
 and the portable writer rejects a nonzero slot 126 instead of moving it.
+
+**Direct codec.** Character and inventory files have a second, hand-written codec,
+`character_direct.cpp` and `inventory_direct.cpp`, beside the DOM `schema()` path. It exists
+because production runs `-O0 -m32`. There a DOM-path save costs about 15.6 ms of CPU per character,
+and the direct codec costs about 0.94 ms. `schema()` is the authority. The direct codec must
+produce the same records and the same canonical bytes for fresh encodes, unchanged sources, and
+in-place integer edits; canonical sources edited with new keys are rewritten in full canonical
+order. Any file it can't handle falls back to the DOM path. The parity tests in
+`player_codec_tests.cpp` enforce both. **Exit condition:** when the server builds optimized,
+re-measure, and retire the direct codec if the DOM path is within an agreed margin.
 
 #### Verification
 

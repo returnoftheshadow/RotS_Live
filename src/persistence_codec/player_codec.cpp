@@ -16,15 +16,18 @@ namespace {
             && !has_unclaimed_unsigned(in_out_document);
     }
 
-    // Attempts direct canonical encoding when the result is guaranteed byte-identical to the DOM
-    // editor path:
-    //   1. Empty source_json: direct_encode matches render(schema(record)) + "\n".
+    // Attempts direct canonical encoding for CharacterRecord and InventoryBundleRecord:
+    //   1. Empty source_json: byte-identical to render(schema(record)) + "\n".
     //   2. Byte-equal source_json: unchanged canonical document.
-    //   3. Lockstep int diff: source_json differs only in CANONICAL_INT_EDIT_KEYS int32 values.
+    //   3. Lockstep int diff: byte-identical to the DOM editor (only CANONICAL_INT_EDIT_KEYS
+    //      signed-32-bit values changed).
     //   4. Canonical previous source: source_json round-trips identically through the direct
-    //      decoder and encoder, proving it had no unknown fields or custom formatting to keep.
+    //      decoder and encoder (no unknown fields or custom formatting to keep). Newly added keys
+    //      are rewritten in full canonical sorted order so the file stays canonical and on the
+    //      fast path, rather than appending new keys after existing ones like the DOM editor.
     template <class Record>
-    [[nodiscard]] bool try_fast_encode(const Record& record, std::string& out_json)
+    [[nodiscard]] bool try_fast_encode(
+        const Record& record, std::string& out_json, EncodePath& out_path)
     {
         if constexpr (std::is_same_v<Record, persistence_dto::CharacterRecord>
             || std::is_same_v<Record, persistence_dto::InventoryBundleRecord>) {
@@ -32,8 +35,18 @@ namespace {
                 return false;
             }
 
-            if (record.source_json.empty() || record.source_json == out_json
-                || same_canonical_with_int_edits(record.source_json, out_json)) {
+            if (record.source_json.empty()) {
+                out_path = EncodePath::DIRECT_EMPTY_SOURCE;
+                return true;
+            }
+
+            if (record.source_json == out_json) {
+                out_path = EncodePath::DIRECT_UNCHANGED;
+                return true;
+            }
+
+            if (same_canonical_with_int_edits(record.source_json, out_json)) {
+                out_path = EncodePath::DIRECT_INT_DIFF;
                 return true;
             }
 
@@ -42,6 +55,7 @@ namespace {
             if (try_direct_decode(record.source_json, previous)
                 && direct_encode(previous, previous_canonical)
                 && previous_canonical == record.source_json) {
+                out_path = EncodePath::DIRECT_CANONICAL_REWRITE;
                 return true;
             }
         }
@@ -78,12 +92,15 @@ namespace {
     }
 
     template <class Record>
-    [[nodiscard]] Result<std::string> encode(const Record& input_record)
+    [[nodiscard]] Result<std::string> encode_with_path(
+        const Record& input_record, EncodePath& out_path)
     {
         std::string canonical_json;
-        if (try_fast_encode(input_record, canonical_json)) {
+        if (try_fast_encode(input_record, canonical_json, out_path)) {
             return Result<std::string>::success(std::move(canonical_json));
         }
+
+        out_path = EncodePath::DOM_FALLBACK;
 
         // Takes a copy because writing a schema normalizes the record.
         Record record = input_record;
@@ -119,7 +136,30 @@ namespace {
 
         return output;
     }
+
+    template <class Record>
+    [[nodiscard]] Result<std::string> encode(const Record& input_record)
+    {
+        EncodePath ignored_path = EncodePath::DOM_FALLBACK;
+        return encode_with_path(input_record, ignored_path);
+    }
 } // namespace
+
+namespace detail {
+
+Result<std::string> encode_character_with_path(
+    const persistence_dto::CharacterRecord& record, EncodePath& out_path)
+{
+    return encode_with_path(record, out_path);
+}
+
+Result<std::string> encode_inventory_with_path(
+    const persistence_dto::InventoryBundleRecord& record, EncodePath& out_path)
+{
+    return encode_with_path(record, out_path);
+}
+
+} // namespace detail
 
 Result<persistence_dto::AccountRecord> decode_account(std::string_view input)
 {

@@ -1,7 +1,7 @@
 #include "character_names.h"
 #include "direct_json.h"
+#include "json_stream_reader.h"
 #include "object_schema_rules.h"
-#include "rots/json/json_stream_reader.h"
 #include "rots/json/json_writer.h"
 #include "schema_stream_helpers.h"
 #include <array>
@@ -13,9 +13,7 @@
 
 namespace rots::persistence_codec::detail {
 using namespace persistence_dto;
-using json::JsonStreamReader;
 using json::JsonWriter;
-using json::mark_member_seen;
 namespace {
     // Invariant: every writer emits object members in strict ASCII lexicographical key order so
     // output matches render(schema(record)) + "\n" byte for byte.
@@ -244,170 +242,76 @@ namespace {
         | CHAR_AFF_TIME_PHASE | CHAR_AFF_MODIFIER | CHAR_AFF_LOCATION | CHAR_AFF_COUNTER
         | CHAR_AFF_FLAGS;
 
-    // Validates every field constraint on record before emitting JSON bytes.
-    [[nodiscard]] bool validate_character(const CharacterRecord& record)
+    // Bit masks for talks members (all optional on read).
+    enum TalkFieldBit : std::uint32_t {
+        TALK_ANIMAL = 1u << 0,
+        TALK_HUMAN = 1u << 1,
+        TALK_ORCISH = 1u << 2,
+    };
+
+    // True when no unnamed high skill slot (>= std::size(SKILLS)) holds a nonzero value.
+    [[nodiscard]] bool has_only_named_skills(const CharacterRecord& record) noexcept
     {
-        if (record.schema_version != 1 || !validate_character_scalars(record)
-            || !json::has_no_null_byte(record.name) || !json::has_no_null_byte(record.title)
-            || !json::has_no_null_byte(record.description)) {
-            return false;
-        }
-
-        if (!fits_int32(record.birth) || !fits_int32(record.last_logon)
-            || !fits_int32(record.will_teach) || !fits_int32(record.color_mask)
-            || record.points.bodypart_hit.size() != BODYPART_HIT_COUNT
-            || record.professions.size() != PROFESSION_COUNT
-            || record.talks.size() != LANGUAGE_SLOT_COUNT
-            || record.skills.size() != SKILL_SLOT_COUNT || record.skills[UNNAMED_SKILL_SLOT] != 0) {
-            return false;
-        }
-
-        for (std::int32_t hit_value : record.points.bodypart_hit) {
-            if (!byte_range(hit_value)) {
-                return false;
-            }
-        }
-
-        const auto& points = record.points;
-        if (!short_range(points.offense) || !short_range(points.damage)
-            || !short_range(points.energy_regen) || !short_range(points.parry)
-            || !short_range(points.dodge) || !short_range(points.encumbrance)
-            || !short_range(points.willpower) || !short_range(points.spell_pen)
-            || !short_range(points.spell_power)) {
-            return false;
-        }
-
-        std::uint32_t ignored_mask = 0;
-        std::uint32_t saved_affected_mask = 0;
-        if (!valid_flags(record.player_flags, PLAYER_FLAGS, ignored_mask)
-            || !valid_flags(record.preference_flags, PREFERENCE_FLAGS, ignored_mask)
-            || !valid_flags(record.affected_flags, AFFECTED_FLAGS, saved_affected_mask)
-            || !valid_flags(record.hide_flags, HIDE_FLAGS, ignored_mask)) {
-            return false;
-        }
-
-        std::uint32_t combined_affected_mask = 0;
-        for (const auto& affect : record.affects) {
-            std::uint32_t affect_mask = 0;
-            if (!byte_range(affect.time_phase) || !byte_range(affect.type)
-                || !short_range(affect.modifier) || !short_range(affect.location)
-                || !short_range(affect.counter)
-                || !valid_flags(affect.flags, AFFECTED_FLAGS, affect_mask)) {
-                return false;
-            }
-
-            combined_affected_mask |= affect_mask;
-        }
-
-        if (combined_affected_mask != saved_affected_mask) {
-            return false;
-        }
-
-        for (const auto& profession : record.professions) {
-            if (!fits_int32(profession.experience)
-                || (profession.points != 0 && profession.coeff != 0
-                    && profession.points != profession.coeff)) {
-                return false;
-            }
-        }
-
-        // Slots >= std::size(SKILLS) ("skill_167".."skill_255") may interleave with
-        // "skill_130".."skill_155", so defer to the DOM path when any high slot is nonzero.
         for (std::size_t slot = std::size(SKILLS); slot < SKILL_SLOT_COUNT; ++slot) {
             if (record.skills[slot] != 0) {
                 return false;
             }
         }
 
-        for (std::size_t slot = 0; slot < std::size(SKILLS); ++slot) {
-            if (!byte_range(record.skills[slot])) {
-                return false;
-            }
-        }
-
-        for (std::int32_t language_value : record.talks) {
-            if (!byte_range(language_value)) {
-                return false;
-            }
-        }
-
         return true;
     }
 
-    // Writes one Abilities object after checking signed-byte and short ranges.
-    [[nodiscard]] bool write_abilities(
-        JsonWriter& writer, const CharacterRecord::Abilities& abilities)
+    // Writes one validated Abilities object.
+    void write_abilities(JsonWriter& writer, const CharacterRecord::Abilities& abilities)
     {
-        if (!signed_byte(abilities.strength) || !signed_byte(abilities.learning)
-            || !signed_byte(abilities.intelligence) || !signed_byte(abilities.will)
-            || !signed_byte(abilities.dexterity) || !signed_byte(abilities.constitution)
-            || !short_range(abilities.mana) || !short_range(abilities.move)) {
-            return false;
-        }
-
         writer.literal("{\"con\":");
-        writer.integer(abilities.constitution);
+        writer.number(abilities.constitution);
         writer.literal(",\"dex\":");
-        writer.integer(abilities.dexterity);
+        writer.number(abilities.dexterity);
         writer.literal(",\"hit\":");
-        writer.integer(abilities.hit);
+        writer.number(abilities.hit);
         writer.literal(",\"intel\":");
-        writer.integer(abilities.intelligence);
+        writer.number(abilities.intelligence);
         writer.literal(",\"lea\":");
-        writer.integer(abilities.learning);
+        writer.number(abilities.learning);
         writer.literal(",\"mana\":");
-        writer.integer(abilities.mana);
+        writer.number(abilities.mana);
         writer.literal(",\"move\":");
-        writer.integer(abilities.move);
+        writer.number(abilities.move);
         writer.literal(",\"str\":");
-        writer.integer(abilities.strength);
+        writer.number(abilities.strength);
         writer.literal(",\"wil\":");
-        writer.integer(abilities.will);
+        writer.number(abilities.will);
         writer.raw('}');
-        return true;
     }
 
-    // Writes one ColorValue object in canonical key order.
-    [[nodiscard]] bool write_color_value(JsonWriter& writer, const ColorValue& color)
+    // Writes one validated ColorValue object.
+    void write_color_value(JsonWriter& writer, const ColorValue& color)
     {
         if (color.mode == "default") {
             writer.literal("{\"mode\":\"default\"}");
-            return true;
+            return;
         }
 
         if (color.mode == "ansi16") {
-            if (color.value < 0 || color.value > 14) {
-                return false;
-            }
-
             writer.literal("{\"mode\":\"ansi16\",\"value\":");
-            writer.integer(color.value);
+            writer.number(color.value);
             writer.raw('}');
-            return true;
+            return;
         }
 
-        if (color.mode == "truecolor") {
-            if (!byte_range(color.red) || !byte_range(color.green) || !byte_range(color.blue)
-                || color.value < 0 || color.value > 14) {
-                return false;
-            }
-
-            writer.literal("{\"b\":");
-            writer.integer(color.blue);
-            writer.literal(",\"g\":");
-            writer.integer(color.green);
-            writer.literal(",\"mode\":\"truecolor\",\"r\":");
-            writer.integer(color.red);
-            writer.literal(",\"value\":");
-            writer.integer(color.value);
-            writer.raw('}');
-            return true;
-        }
-
-        return false;
+        writer.literal("{\"b\":");
+        writer.number(color.blue);
+        writer.literal(",\"g\":");
+        writer.number(color.green);
+        writer.literal(",\"mode\":\"truecolor\",\"r\":");
+        writer.number(color.red);
+        writer.literal(",\"value\":");
+        writer.number(color.value);
+        writer.raw('}');
     }
 
-    // Writes the affects array in source order with canonical member order.
+    // Closes the abilities object, writes "affects":[ and its elements, and leaves the array open.
     void write_affects(JsonWriter& writer, const CharacterRecord& record)
     {
         writer.literal("},\"affects\":[");
@@ -418,35 +322,31 @@ namespace {
             }
 
             writer.literal("{\"counter\":");
-            writer.integer(affect.counter);
+            writer.number(affect.counter);
             writer.literal(",\"duration\":");
-            writer.integer(affect.duration);
+            writer.number(affect.duration);
             writer.literal(",\"effect_modifier\":");
-            writer.integer(affect.effect_modifier);
+            writer.number(affect.effect_modifier);
             writer.literal(",\"flags\":");
             writer.string_list(affect.flags);
             writer.literal(",\"location\":");
-            writer.integer(affect.location);
+            writer.number(affect.location);
             writer.literal(",\"modifier\":");
-            writer.integer(affect.modifier);
+            writer.number(affect.modifier);
             writer.literal(",\"time_phase\":");
-            writer.integer(affect.time_phase);
+            writer.number(affect.time_phase);
             writer.literal(",\"type\":");
-            writer.integer(affect.type);
+            writer.number(affect.type);
             writer.raw('}');
         }
     }
 
-    // Writes the colors object (always emitted even when empty to match schema()).
-    [[nodiscard]] bool write_colors(JsonWriter& writer, const CharacterRecord& record)
+    // Writes ,"colors":{...} (always emitted even when empty to match schema()).
+    void write_colors(JsonWriter& writer, const CharacterRecord& record)
     {
         writer.literal(",\"colors\":{");
         bool first_color = true;
         for (const auto& [slot_key, color_setting] : record.colors) {
-            if (!known_color_key(slot_key)) {
-                return false;
-            }
-
             if (!first_color) {
                 writer.raw(',');
             }
@@ -454,31 +354,24 @@ namespace {
             first_color = false;
             writer.key(slot_key);
             writer.literal("{\"background\":");
-            if (!write_color_value(writer, color_setting.background)) {
-                return false;
-            }
-
+            write_color_value(writer, color_setting.background);
             writer.literal(",\"foreground\":");
-            if (!write_color_value(writer, color_setting.foreground)) {
-                return false;
-            }
-
+            write_color_value(writer, color_setting.foreground);
             writer.raw('}');
         }
 
         writer.raw('}');
-        return true;
     }
 
-    // Writes conditions, description, flags, identity, perception, points, and professions.
+    // Starts with ',' and writes conditions through professions, leaving the professions object open.
     void write_core_groups(JsonWriter& writer, const CharacterRecord& record)
     {
         writer.literal(",\"conditions\":{\"drunk\":");
-        writer.integer(record.drunk);
+        writer.number(record.drunk);
         writer.literal(",\"full\":");
-        writer.integer(record.full);
+        writer.number(record.full);
         writer.literal(",\"thirst\":");
-        writer.integer(record.thirst);
+        writer.number(record.thirst);
         writer.literal("},\"description\":");
         writer.quoted(record.description);
         writer.literal(",\"flags\":{\"affected\":");
@@ -490,67 +383,68 @@ namespace {
         writer.literal(",\"preferences\":");
         writer.string_list(record.preference_flags);
         writer.literal("},\"identity\":{\"bodytype\":");
-        writer.integer(record.bodytype);
+        writer.number(record.bodytype);
         writer.literal(",\"height\":");
-        writer.integer(record.height);
+        writer.number(record.height);
         writer.literal(",\"hometown\":");
-        writer.integer(record.hometown);
+        writer.number(record.hometown);
         writer.literal(",\"idnum\":");
-        writer.integer(record.persistent_id.value());
+        const std::uint64_t id_number = record.persistent_id.value();
+        writer.number(id_number);
         writer.literal(",\"language\":");
-        writer.integer(record.language);
+        writer.number(record.language);
         writer.literal(",\"race\":");
-        writer.integer(record.race);
+        writer.number(record.race);
         writer.literal(",\"sex\":");
-        writer.integer(record.sex);
+        writer.number(record.sex);
         writer.literal(",\"weight\":");
-        writer.integer(record.weight);
+        writer.number(record.weight);
         writer.literal("},\"perception\":{\"current\":");
-        writer.integer(record.perception);
+        writer.number(record.perception);
         writer.literal(",\"raw\":");
-        writer.integer(record.raw_perception);
+        writer.number(record.raw_perception);
         writer.literal("},\"points\":{\"bodypart_hit\":[");
         for (std::size_t index = 0; index < BODYPART_HIT_COUNT; ++index) {
             if (index != 0) {
                 writer.raw(',');
             }
 
-            writer.integer(record.points.bodypart_hit[index]);
+            writer.number(record.points.bodypart_hit[index]);
         }
 
         const auto& points = record.points;
         writer.literal("],\"damage\":");
-        writer.integer(points.damage);
+        writer.number(points.damage);
         writer.literal(",\"dodge\":");
-        writer.integer(points.dodge);
+        writer.number(points.dodge);
         writer.literal(",\"encumbrance\":");
-        writer.integer(points.encumbrance);
+        writer.number(points.encumbrance);
         writer.literal(",\"energy_regen\":");
-        writer.integer(points.energy_regen);
+        writer.number(points.energy_regen);
         writer.literal(",\"experience\":");
-        writer.integer(points.experience);
+        writer.number(points.experience);
         writer.literal(",\"gold\":");
-        writer.integer(points.gold);
+        writer.number(points.gold);
         writer.literal(",\"health_regen\":");
-        writer.integer(points.health_regen);
+        writer.number(points.health_regen);
         writer.literal(",\"mana_regen\":");
-        writer.integer(points.mana_regen);
+        writer.number(points.mana_regen);
         writer.literal(",\"move_regen\":");
-        writer.integer(points.move_regen);
+        writer.number(points.move_regen);
         writer.literal(",\"ob\":");
-        writer.integer(points.offense);
+        writer.number(points.offense);
         writer.literal(",\"parry\":");
-        writer.integer(points.parry);
+        writer.number(points.parry);
         writer.literal(",\"spell_pen\":");
-        writer.integer(points.spell_pen);
+        writer.number(points.spell_pen);
         writer.literal(",\"spell_power\":");
-        writer.integer(points.spell_power);
+        writer.number(points.spell_power);
         writer.literal(",\"spirit\":");
-        writer.integer(points.spirit);
+        writer.number(points.spirit);
         writer.literal(",\"willpower\":");
-        writer.integer(points.willpower);
+        writer.number(points.willpower);
         writer.literal("},\"professions\":{");
-        constexpr std::string_view PROFESSION_KEYS[PROFESSION_COUNT]
+        constexpr std::string_view profession_keys[PROFESSION_COUNT]
             = { "mage", "mystic", "ranger", "warrior" };
         for (std::size_t index = 0; index < PROFESSION_COUNT; ++index) {
             const auto& profession = record.professions[index];
@@ -558,34 +452,35 @@ namespace {
                 writer.raw(',');
             }
 
-            writer.key(PROFESSION_KEYS[index]);
+            writer.key(profession_keys[index]);
             writer.literal("{\"coeff\":");
-            writer.integer(profession.coeff);
+            writer.number(profession.coeff);
             writer.literal(",\"experience\":");
-            writer.integer(profession.experience);
+            writer.number(profession.experience);
             writer.literal(",\"level\":");
-            writer.integer(profession.level);
+            writer.number(profession.level);
             writer.literal(",\"points\":");
-            writer.integer(profession.points);
+            writer.number(profession.points);
             writer.raw('}');
         }
     }
 
-    // Writes progression, schema_version, skills, state, talks, timers, and title.
+    // Closes the professions object, writes progression through title, and closes the root object
+    // with a trailing newline.
     [[nodiscard]] bool write_tail_groups(JsonWriter& writer, const CharacterRecord& record)
     {
         writer.literal("},\"progression\":{\"alignment\":");
-        writer.integer(record.alignment);
+        writer.number(record.alignment);
         writer.literal(",\"level\":");
-        writer.integer(record.level);
+        writer.number(record.level);
         writer.literal(",\"max_mini_level\":");
-        writer.integer(record.max_mini_level);
+        writer.number(record.max_mini_level);
         writer.literal(",\"mini_level\":");
-        writer.integer(record.mini_level);
+        writer.number(record.mini_level);
         writer.literal(",\"rerolls\":");
-        writer.integer(record.rerolls);
+        writer.number(record.rerolls);
         writer.literal(",\"spells_to_learn\":");
-        writer.integer(record.spells_to_learn);
+        writer.number(record.spells_to_learn);
         writer.literal("},\"schema_version\":1,\"skills\":{");
         bool first_skill = true;
         const auto& skill_slots = sorted_skill_slots();
@@ -601,38 +496,39 @@ namespace {
 
             first_skill = false;
             writer.key(SKILLS[slot]);
-            writer.integer(skill_value);
+            writer.number(skill_value);
         }
 
         writer.literal("},\"state\":{\"casting\":");
-        writer.integer(record.casting);
+        writer.number(record.casting);
         writer.literal(",\"freeze_level\":");
-        writer.integer(record.freeze_level);
+        writer.number(record.freeze_level);
         writer.literal(",\"leg_encumbrance\":");
-        writer.integer(record.leg_encumbrance);
+        writer.number(record.leg_encumbrance);
         writer.literal(",\"load_room\":");
-        writer.integer(record.load_room.value());
+        const std::int32_t load_room_number = record.load_room.value();
+        writer.number(load_room_number);
         writer.literal(",\"morale\":");
-        writer.integer(record.morale);
+        writer.number(record.morale);
         writer.literal(",\"owner\":");
         if (!write_player_ref(writer, record.owner)) {
             return false;
         }
 
         writer.literal(",\"rp_flag\":");
-        writer.integer(record.rp_flag);
+        writer.number(record.rp_flag);
         writer.literal(",\"shooting\":");
-        writer.integer(record.shooting);
+        writer.number(record.shooting);
         writer.literal(",\"specialization\":");
-        writer.integer(record.specialization);
+        writer.number(record.specialization);
         writer.literal(",\"tactics\":");
-        writer.integer(record.tactics);
+        writer.number(record.tactics);
         writer.literal(",\"two_handed\":");
         writer.boolean(record.two_handed);
         writer.literal(",\"will_teach\":");
-        writer.integer(record.will_teach);
+        writer.number(record.will_teach);
         writer.literal(",\"wimp_level\":");
-        writer.integer(record.wimp_level);
+        writer.number(record.wimp_level);
         writer.literal("},\"talks\":{");
         bool first_talk = true;
         for (std::size_t index = 0; index < LANGUAGE_SLOT_COUNT; ++index) {
@@ -647,17 +543,17 @@ namespace {
 
             first_talk = false;
             writer.key(SKILLS[FIRST_LANGUAGE_SLOT + index]);
-            writer.integer(talk_value);
+            writer.number(talk_value);
         }
 
         writer.literal("},\"timers\":{\"birth\":");
-        writer.integer(record.birth);
+        writer.number(record.birth);
         writer.literal(",\"last_logon\":");
-        writer.integer(record.last_logon);
+        writer.number(record.last_logon);
         writer.literal(",\"played_seconds\":");
-        writer.integer(record.played_seconds);
+        writer.number(record.played_seconds);
         writer.literal(",\"retired_on\":");
-        writer.integer(record.retired_on);
+        writer.number(record.retired_on);
         writer.literal("},\"title\":");
         writer.quoted(record.title);
         writer.literal("}\n");
@@ -672,37 +568,32 @@ namespace {
         const bool parsed = reader.parse_object([&](std::string_view key) -> bool {
             if (key == "str") {
                 return mark_member_seen(seen_fields, ABIL_STR)
-                    && reader.parse_integer(out_abilities.strength)
-                    && signed_byte(out_abilities.strength);
+                    && reader.parse_integer(out_abilities.strength);
             }
 
             if (key == "lea") {
                 return mark_member_seen(seen_fields, ABIL_LEA)
-                    && reader.parse_integer(out_abilities.learning)
-                    && signed_byte(out_abilities.learning);
+                    && reader.parse_integer(out_abilities.learning);
             }
 
             if (key == "intel") {
                 return mark_member_seen(seen_fields, ABIL_INTEL)
-                    && reader.parse_integer(out_abilities.intelligence)
-                    && signed_byte(out_abilities.intelligence);
+                    && reader.parse_integer(out_abilities.intelligence);
             }
 
             if (key == "wil") {
                 return mark_member_seen(seen_fields, ABIL_WIL)
-                    && reader.parse_integer(out_abilities.will) && signed_byte(out_abilities.will);
+                    && reader.parse_integer(out_abilities.will);
             }
 
             if (key == "dex") {
                 return mark_member_seen(seen_fields, ABIL_DEX)
-                    && reader.parse_integer(out_abilities.dexterity)
-                    && signed_byte(out_abilities.dexterity);
+                    && reader.parse_integer(out_abilities.dexterity);
             }
 
             if (key == "con") {
                 return mark_member_seen(seen_fields, ABIL_CON)
-                    && reader.parse_integer(out_abilities.constitution)
-                    && signed_byte(out_abilities.constitution);
+                    && reader.parse_integer(out_abilities.constitution);
             }
 
             if (key == "hit") {
@@ -712,17 +603,37 @@ namespace {
 
             if (key == "mana") {
                 return mark_member_seen(seen_fields, ABIL_MANA)
-                    && reader.parse_integer(out_abilities.mana) && short_range(out_abilities.mana);
+                    && reader.parse_integer(out_abilities.mana);
             }
 
             if (key == "move") {
                 return mark_member_seen(seen_fields, ABIL_MOVE)
-                    && reader.parse_integer(out_abilities.move) && short_range(out_abilities.move);
+                    && reader.parse_integer(out_abilities.move);
             }
 
             return false;
         });
         return parsed && seen_fields == REQUIRED_ABILITY_FIELDS;
+    }
+
+    // Reads the abilities container (temporary and rolled) into out_record.
+    [[nodiscard]] bool read_abilities_group(JsonStreamReader& reader, CharacterRecord& out_record)
+    {
+        std::uint32_t seen_groups = 0;
+        const bool parsed = reader.parse_object([&](std::string_view group_key) -> bool {
+            if (group_key == "temporary") {
+                return mark_member_seen(seen_groups, ABIL_GROUP_TEMPORARY)
+                    && read_abilities(reader, out_record.temporary_abilities);
+            }
+
+            if (group_key == "rolled") {
+                return mark_member_seen(seen_groups, ABIL_GROUP_ROLLED)
+                    && read_abilities(reader, out_record.rolled_abilities);
+            }
+
+            return false;
+        });
+        return parsed && seen_groups == REQUIRED_ABILITIES_GROUPS;
     }
 
     // Reads one ColorValue object into out_color.
@@ -764,18 +675,16 @@ namespace {
 
         out_color.mode.assign(mode_text);
         if (mode_text == "default") {
+            out_color.value = 0;
             return seen_fields == COLOR_MODE;
         }
 
         if (mode_text == "ansi16") {
-            return seen_fields == ANSI16_COLOR_FIELDS && out_color.value >= 0
-                && out_color.value <= 14;
+            return seen_fields == ANSI16_COLOR_FIELDS;
         }
 
         if (mode_text == "truecolor") {
-            return seen_fields == TRUECOLOR_FIELDS && byte_range(out_color.red)
-                && byte_range(out_color.green) && byte_range(out_color.blue) && out_color.value >= 0
-                && out_color.value <= 14;
+            return seen_fields == TRUECOLOR_FIELDS;
         }
 
         return false;
@@ -799,28 +708,27 @@ namespace {
 
             if (key == "race") {
                 return mark_member_seen(seen_fields, ID_RACE)
-                    && reader.parse_integer(out_record.race) && byte_range(out_record.race);
+                    && reader.parse_integer(out_record.race);
             }
 
             if (key == "sex") {
-                return mark_member_seen(seen_fields, ID_SEX) && reader.parse_integer(out_record.sex)
-                    && byte_range(out_record.sex);
+                return mark_member_seen(seen_fields, ID_SEX)
+                    && reader.parse_integer(out_record.sex);
             }
 
             if (key == "bodytype") {
                 return mark_member_seen(seen_fields, ID_BODYTYPE)
-                    && reader.parse_integer(out_record.bodytype) && byte_range(out_record.bodytype);
+                    && reader.parse_integer(out_record.bodytype);
             }
 
             if (key == "language") {
                 return mark_member_seen(seen_fields, ID_LANGUAGE)
-                    && reader.parse_integer(out_record.language) && byte_range(out_record.language);
+                    && reader.parse_integer(out_record.language);
             }
 
             if (key == "hometown") {
                 return mark_member_seen(seen_fields, ID_HOMETOWN)
-                    && reader.parse_integer(out_record.hometown)
-                    && short_range(out_record.hometown);
+                    && reader.parse_integer(out_record.hometown);
             }
 
             if (key == "weight") {
@@ -845,7 +753,7 @@ namespace {
         const bool parsed = reader.parse_object([&](std::string_view key) -> bool {
             if (key == "level") {
                 return mark_member_seen(seen_fields, PROG_LEVEL)
-                    && reader.parse_integer(out_record.level) && byte_range(out_record.level);
+                    && reader.parse_integer(out_record.level);
             }
 
             if (key == "alignment") {
@@ -870,7 +778,7 @@ namespace {
 
             if (key == "rerolls") {
                 return mark_member_seen(seen_fields, PROG_REROLLS)
-                    && reader.parse_integer(out_record.rerolls) && byte_range(out_record.rerolls);
+                    && reader.parse_integer(out_record.rerolls);
             }
 
             return false;
@@ -976,8 +884,7 @@ namespace {
 
             if (key == "freeze_level") {
                 return mark_member_seen(seen_fields, STATE_FREEZE_LEVEL)
-                    && reader.parse_integer(out_record.freeze_level)
-                    && byte_range(out_record.freeze_level);
+                    && reader.parse_integer(out_record.freeze_level);
             }
 
             if (key == "morale") {
@@ -1007,20 +914,17 @@ namespace {
 
             if (key == "tactics") {
                 return mark_member_seen(seen_fields, STATE_TACTICS)
-                    && reader.parse_integer(out_record.tactics) && out_record.tactics >= 1
-                    && out_record.tactics <= 5;
+                    && reader.parse_integer(out_record.tactics);
             }
 
             if (key == "shooting") {
                 return mark_member_seen(seen_fields, STATE_SHOOTING)
-                    && reader.parse_integer(out_record.shooting) && out_record.shooting >= 1
-                    && out_record.shooting <= 3;
+                    && reader.parse_integer(out_record.shooting);
             }
 
             if (key == "casting") {
                 return mark_member_seen(seen_fields, STATE_CASTING)
-                    && reader.parse_integer(out_record.casting) && out_record.casting >= 1
-                    && out_record.casting <= 3;
+                    && reader.parse_integer(out_record.casting);
             }
 
             if (key == "two_handed") {
@@ -1030,8 +934,7 @@ namespace {
 
             if (key == "specialization") {
                 return mark_member_seen(seen_fields, STATE_SPECIALIZATION)
-                    && reader.parse_integer(out_record.specialization)
-                    && out_record.specialization >= 0 && out_record.specialization < 20;
+                    && reader.parse_integer(out_record.specialization);
             }
 
             return false;
@@ -1056,10 +959,9 @@ namespace {
                         return false;
                     }
 
-                    const bool ok = reader.parse_integer(points.bodypart_hit[part_index])
-                        && byte_range(points.bodypart_hit[part_index]);
+                    const bool parsed_part = reader.parse_integer(points.bodypart_hit[part_index]);
                     ++part_index;
-                    return ok;
+                    return parsed_part;
                 });
                 return parts_parsed && part_index == BODYPART_HIT_COUNT;
             }
@@ -1094,49 +996,48 @@ namespace {
             }
 
             if (key == "ob") {
-                return mark_member_seen(seen_fields, PTS_OB) && reader.parse_integer(points.offense)
-                    && short_range(points.offense);
+                return mark_member_seen(seen_fields, PTS_OB)
+                    && reader.parse_integer(points.offense);
             }
 
             if (key == "damage") {
                 return mark_member_seen(seen_fields, PTS_DAMAGE)
-                    && reader.parse_integer(points.damage) && short_range(points.damage);
+                    && reader.parse_integer(points.damage);
             }
 
             if (key == "energy_regen") {
                 return mark_member_seen(seen_fields, PTS_ENERGY_REGEN)
-                    && reader.parse_integer(points.energy_regen)
-                    && short_range(points.energy_regen);
+                    && reader.parse_integer(points.energy_regen);
             }
 
             if (key == "parry") {
                 return mark_member_seen(seen_fields, PTS_PARRY)
-                    && reader.parse_integer(points.parry) && short_range(points.parry);
+                    && reader.parse_integer(points.parry);
             }
 
             if (key == "dodge") {
                 return mark_member_seen(seen_fields, PTS_DODGE)
-                    && reader.parse_integer(points.dodge) && short_range(points.dodge);
+                    && reader.parse_integer(points.dodge);
             }
 
             if (key == "encumbrance") {
                 return mark_member_seen(seen_fields, PTS_ENCUMBRANCE)
-                    && reader.parse_integer(points.encumbrance) && short_range(points.encumbrance);
+                    && reader.parse_integer(points.encumbrance);
             }
 
             if (key == "willpower") {
                 return mark_member_seen(seen_fields, PTS_WILLPOWER)
-                    && reader.parse_integer(points.willpower) && short_range(points.willpower);
+                    && reader.parse_integer(points.willpower);
             }
 
             if (key == "spell_pen") {
                 return mark_member_seen(seen_fields, PTS_SPELL_PEN)
-                    && reader.parse_integer(points.spell_pen) && short_range(points.spell_pen);
+                    && reader.parse_integer(points.spell_pen);
             }
 
             if (key == "spell_power") {
                 return mark_member_seen(seen_fields, PTS_SPELL_POWER)
-                    && reader.parse_integer(points.spell_power) && short_range(points.spell_power);
+                    && reader.parse_integer(points.spell_power);
             }
 
             return false;
@@ -1149,7 +1050,7 @@ namespace {
         JsonStreamReader& reader, CharacterRecord::Profession& out_profession)
     {
         std::uint32_t seen_fields = 0;
-        const bool parsed = reader.parse_object([&](std::string_view key) -> bool {
+        return reader.parse_object([&](std::string_view key) -> bool {
             if (key == "level") {
                 return mark_member_seen(seen_fields, PROF_LEVEL)
                     && reader.parse_integer(out_profession.level);
@@ -1172,9 +1073,6 @@ namespace {
 
             return false;
         });
-        return parsed
-            && (out_profession.points == 0 || out_profession.coeff == 0
-                || out_profession.points == out_profession.coeff);
     }
 
     // Reads the professions group into out_record.professions.
@@ -1205,9 +1103,8 @@ namespace {
         return parsed && seen_groups == REQUIRED_PROFESSION_GROUPS;
     }
 
-    // Reads the flags group and writes the character's affected flag mask to out_affected_mask.
-    [[nodiscard]] bool read_flags(
-        JsonStreamReader& reader, CharacterRecord& out_record, std::uint32_t& out_affected_mask)
+    // Reads the flags group into out_record.
+    [[nodiscard]] bool read_flags(JsonStreamReader& reader, CharacterRecord& out_record)
     {
         std::uint32_t seen_groups = 0;
         std::uint32_t ignored_mask = 0;
@@ -1226,7 +1123,7 @@ namespace {
             if (key == "affected") {
                 return mark_member_seen(seen_groups, FLAGS_AFFECTED)
                     && read_flag_array(
-                        reader, out_record.affected_flags, AFFECTED_FLAGS, out_affected_mask);
+                        reader, out_record.affected_flags, AFFECTED_FLAGS, ignored_mask);
             }
 
             if (key == "hide") {
@@ -1247,21 +1144,22 @@ namespace {
                 return false;
             }
 
-            const auto [entry, inserted] = in_out_record.colors.try_emplace(std::string(slot_key));
-            if (!inserted) {
+            const auto emplaced = in_out_record.colors.try_emplace(std::string(slot_key));
+            if (!emplaced.second) {
                 return false;
             }
 
+            auto& slot_setting = emplaced.first->second;
             std::uint32_t seen_fields = 0;
             return reader.parse_object([&](std::string_view channel_key) -> bool {
                 if (channel_key == "foreground") {
                     return mark_member_seen(seen_fields, SLOT_FOREGROUND)
-                        && read_color_value(reader, entry->second.foreground);
+                        && read_color_value(reader, slot_setting.foreground);
                 }
 
                 if (channel_key == "background") {
                     return mark_member_seen(seen_fields, SLOT_BACKGROUND)
-                        && read_color_value(reader, entry->second.background);
+                        && read_color_value(reader, slot_setting.background);
                 }
 
                 return false;
@@ -1275,19 +1173,22 @@ namespace {
         std::uint32_t seen_languages = 0;
         return reader.parse_object([&](std::string_view language_key) -> bool {
             std::size_t language_index = 0;
+            std::uint32_t language_bit = 0;
             if (language_key == "animal_language") {
                 language_index = 0;
+                language_bit = TALK_ANIMAL;
             } else if (language_key == "human_language") {
                 language_index = 1;
+                language_bit = TALK_HUMAN;
             } else if (language_key == "orcish_language") {
                 language_index = 2;
+                language_bit = TALK_ORCISH;
             } else {
                 return false;
             }
 
-            return mark_member_seen(seen_languages, 1u << language_index)
-                && reader.parse_integer(out_record.talks[language_index])
-                && byte_range(out_record.talks[language_index]);
+            return mark_member_seen(seen_languages, language_bit)
+                && reader.parse_integer(out_record.talks[language_index]);
         });
     }
 
@@ -1302,17 +1203,15 @@ namespace {
             }
 
             seen_skill[slot] = true;
-            return reader.parse_integer(out_record.skills[slot])
-                && byte_range(out_record.skills[slot]);
+            return reader.parse_integer(out_record.skills[slot]);
         });
     }
 
-    // Reads one character affect element, appends it to out_record.affects, and merges its flags
-    // into in_out_combined_mask.
+    // Reads one character affect element and appends it to in_out_record.affects.
     [[nodiscard]] bool read_character_affect(
-        JsonStreamReader& reader, CharacterRecord& out_record, std::uint32_t& in_out_combined_mask)
+        JsonStreamReader& reader, CharacterRecord& in_out_record)
     {
-        if (out_record.affects.size() >= MAX_CHARACTER_AFFECTS) {
+        if (in_out_record.affects.size() >= MAX_CHARACTER_AFFECTS) {
             return false;
         }
 
@@ -1320,11 +1219,11 @@ namespace {
         const std::size_t element_start = reader.offset();
         CharacterRecord::Affect affect;
         std::uint32_t seen_fields = 0;
-        std::uint32_t affect_mask = 0;
+        std::uint32_t ignored_mask = 0;
         const bool parsed = reader.parse_object([&](std::string_view key) -> bool {
             if (key == "type") {
                 return mark_member_seen(seen_fields, CHAR_AFF_TYPE)
-                    && reader.parse_integer(affect.type) && byte_range(affect.type);
+                    && reader.parse_integer(affect.type);
             }
 
             if (key == "duration") {
@@ -1334,22 +1233,22 @@ namespace {
 
             if (key == "time_phase") {
                 return mark_member_seen(seen_fields, CHAR_AFF_TIME_PHASE)
-                    && reader.parse_integer(affect.time_phase) && byte_range(affect.time_phase);
+                    && reader.parse_integer(affect.time_phase);
             }
 
             if (key == "modifier") {
                 return mark_member_seen(seen_fields, CHAR_AFF_MODIFIER)
-                    && reader.parse_integer(affect.modifier) && short_range(affect.modifier);
+                    && reader.parse_integer(affect.modifier);
             }
 
             if (key == "location") {
                 return mark_member_seen(seen_fields, CHAR_AFF_LOCATION)
-                    && reader.parse_integer(affect.location) && short_range(affect.location);
+                    && reader.parse_integer(affect.location);
             }
 
             if (key == "counter") {
                 return mark_member_seen(seen_fields, CHAR_AFF_COUNTER)
-                    && reader.parse_integer(affect.counter) && short_range(affect.counter);
+                    && reader.parse_integer(affect.counter);
             }
 
             if (key == "effect_modifier") {
@@ -1359,7 +1258,7 @@ namespace {
 
             if (key == "flags") {
                 return mark_member_seen(seen_fields, CHAR_AFF_FLAGS)
-                    && read_flag_array(reader, affect.flags, AFFECTED_FLAGS, affect_mask);
+                    && read_flag_array(reader, affect.flags, AFFECTED_FLAGS, ignored_mask);
             }
 
             return false;
@@ -1370,16 +1269,128 @@ namespace {
             return false;
         }
 
-        in_out_combined_mask |= affect_mask;
         affect.source_element.assign(reader.slice_from(element_start));
-        out_record.affects.push_back(std::move(affect));
+        in_out_record.affects.push_back(std::move(affect));
         return true;
+    }
+
+    // Reads all root members of a canonical CharacterRecord JSON document into out_record.
+    [[nodiscard]] bool read_character_members(std::string_view input, CharacterRecord& out_record)
+    {
+        JsonStreamReader reader(input);
+        reader.skip_edge_whitespace();
+        if (!reader.has_more() || reader.peek() != '{') {
+            return false;
+        }
+
+        std::uint32_t root_seen = 0;
+        out_record = CharacterRecord { };
+
+        const bool parsed = reader.parse_object([&](std::string_view key) -> bool {
+            if (key == "schema_version") {
+                return mark_member_seen(root_seen, ROOT_SCHEMA_VERSION)
+                    && reader.parse_integer(out_record.schema_version);
+            }
+
+            if (key == "character_name") {
+                return mark_member_seen(root_seen, ROOT_CHARACTER_NAME)
+                    && reader.parse_string(out_record.name);
+            }
+
+            if (key == "title") {
+                return mark_member_seen(root_seen, ROOT_TITLE)
+                    && reader.parse_string(out_record.title);
+            }
+
+            if (key == "description") {
+                return mark_member_seen(root_seen, ROOT_DESCRIPTION)
+                    && reader.parse_string(out_record.description);
+            }
+
+            if (key == "identity") {
+                return mark_member_seen(root_seen, ROOT_IDENTITY)
+                    && read_identity(reader, out_record);
+            }
+
+            if (key == "progression") {
+                return mark_member_seen(root_seen, ROOT_PROGRESSION)
+                    && read_progression(reader, out_record);
+            }
+
+            if (key == "conditions") {
+                return mark_member_seen(root_seen, ROOT_CONDITIONS)
+                    && read_conditions(reader, out_record);
+            }
+
+            if (key == "timers") {
+                return mark_member_seen(root_seen, ROOT_TIMERS) && read_timers(reader, out_record);
+            }
+
+            if (key == "perception") {
+                return mark_member_seen(root_seen, ROOT_PERCEPTION)
+                    && read_perception(reader, out_record);
+            }
+
+            if (key == "state") {
+                return mark_member_seen(root_seen, ROOT_STATE) && read_state(reader, out_record);
+            }
+
+            if (key == "abilities") {
+                return mark_member_seen(root_seen, ROOT_ABILITIES)
+                    && read_abilities_group(reader, out_record);
+            }
+
+            if (key == "points") {
+                return mark_member_seen(root_seen, ROOT_POINTS) && read_points(reader, out_record);
+            }
+
+            if (key == "professions") {
+                return mark_member_seen(root_seen, ROOT_PROFESSIONS)
+                    && read_professions(reader, out_record);
+            }
+
+            if (key == "flags") {
+                return mark_member_seen(root_seen, ROOT_FLAGS) && read_flags(reader, out_record);
+            }
+
+            if (key == "color_mask") {
+                return mark_member_seen(root_seen, ROOT_COLOR_MASK)
+                    && read_int32_from_int64(reader, out_record.color_mask);
+            }
+
+            if (key == "colors") {
+                return mark_member_seen(root_seen, ROOT_COLORS) && read_colors(reader, out_record);
+            }
+
+            if (key == "talks") {
+                return mark_member_seen(root_seen, ROOT_TALKS) && read_talks(reader, out_record);
+            }
+
+            if (key == "skills") {
+                return mark_member_seen(root_seen, ROOT_SKILLS) && read_skills(reader, out_record);
+            }
+
+            if (key == "affects") {
+                if (!mark_member_seen(root_seen, ROOT_AFFECTS)) {
+                    return false;
+                }
+
+                return reader.parse_array(
+                    [&]() -> bool { return read_character_affect(reader, out_record); });
+            }
+
+            return false;
+        });
+
+        reader.skip_edge_whitespace();
+        return parsed && reader.at_end()
+            && (root_seen & REQUIRED_CHARACTER_ROOT_FIELDS) == REQUIRED_CHARACTER_ROOT_FIELDS;
     }
 } // namespace
 
 bool direct_encode(const CharacterRecord& record, std::string& out_json)
 {
-    if (!validate_character(record)) {
+    if (!validate_character(record) || !has_only_named_skills(record)) {
         return false;
     }
 
@@ -1390,24 +1401,15 @@ bool direct_encode(const CharacterRecord& record, std::string& out_json)
 
     JsonWriter writer(capacity_hint);
     writer.literal("{\"abilities\":{\"rolled\":");
-    if (!write_abilities(writer, record.rolled_abilities)) {
-        return false;
-    }
-
+    write_abilities(writer, record.rolled_abilities);
     writer.literal(",\"temporary\":");
-    if (!write_abilities(writer, record.temporary_abilities)) {
-        return false;
-    }
-
+    write_abilities(writer, record.temporary_abilities);
     write_affects(writer, record);
     writer.literal("],\"character_name\":");
     writer.quoted(record.name);
     writer.literal(",\"color_mask\":");
-    writer.integer(record.color_mask);
-    if (!write_colors(writer, record)) {
-        return false;
-    }
-
+    writer.number(record.color_mask);
+    write_colors(writer, record);
     write_core_groups(writer, record);
     if (!write_tail_groups(writer, record)) {
         return false;
@@ -1419,130 +1421,7 @@ bool direct_encode(const CharacterRecord& record, std::string& out_json)
 
 bool try_direct_decode(std::string_view input, CharacterRecord& out_record)
 {
-    JsonStreamReader reader(input);
-    std::uint32_t root_seen = 0;
-    std::uint32_t saved_affected_mask = 0;
-    std::uint32_t combined_affected_mask = 0;
-    out_record = CharacterRecord { };
-
-    const bool parsed = reader.parse_object([&](std::string_view key) -> bool {
-        if (key == "schema_version") {
-            return mark_member_seen(root_seen, ROOT_SCHEMA_VERSION)
-                && reader.parse_integer(out_record.schema_version)
-                && out_record.schema_version == 1;
-        }
-
-        if (key == "character_name") {
-            return mark_member_seen(root_seen, ROOT_CHARACTER_NAME)
-                && reader.parse_string(out_record.name) && valid_character_name(out_record.name)
-                && out_record.name.size() <= 12;
-        }
-
-        if (key == "title") {
-            return mark_member_seen(root_seen, ROOT_TITLE) && reader.parse_string(out_record.title)
-                && out_record.title.size() < 80;
-        }
-
-        if (key == "description") {
-            return mark_member_seen(root_seen, ROOT_DESCRIPTION)
-                && reader.parse_string(out_record.description)
-                && out_record.description.size() < 512;
-        }
-
-        if (key == "identity") {
-            return mark_member_seen(root_seen, ROOT_IDENTITY) && read_identity(reader, out_record);
-        }
-
-        if (key == "progression") {
-            return mark_member_seen(root_seen, ROOT_PROGRESSION)
-                && read_progression(reader, out_record);
-        }
-
-        if (key == "conditions") {
-            return mark_member_seen(root_seen, ROOT_CONDITIONS)
-                && read_conditions(reader, out_record);
-        }
-
-        if (key == "timers") {
-            return mark_member_seen(root_seen, ROOT_TIMERS) && read_timers(reader, out_record);
-        }
-
-        if (key == "perception") {
-            return mark_member_seen(root_seen, ROOT_PERCEPTION)
-                && read_perception(reader, out_record);
-        }
-
-        if (key == "state") {
-            return mark_member_seen(root_seen, ROOT_STATE) && read_state(reader, out_record);
-        }
-
-        if (key == "abilities") {
-            std::uint32_t seen_groups = 0;
-            const bool abilities_parsed = mark_member_seen(root_seen, ROOT_ABILITIES)
-                && reader.parse_object([&](std::string_view group_key) -> bool {
-                       if (group_key == "temporary") {
-                           return mark_member_seen(seen_groups, ABIL_GROUP_TEMPORARY)
-                               && read_abilities(reader, out_record.temporary_abilities);
-                       }
-
-                       if (group_key == "rolled") {
-                           return mark_member_seen(seen_groups, ABIL_GROUP_ROLLED)
-                               && read_abilities(reader, out_record.rolled_abilities);
-                       }
-
-                       return false;
-                   });
-            return abilities_parsed && seen_groups == REQUIRED_ABILITIES_GROUPS;
-        }
-
-        if (key == "points") {
-            return mark_member_seen(root_seen, ROOT_POINTS) && read_points(reader, out_record);
-        }
-
-        if (key == "professions") {
-            return mark_member_seen(root_seen, ROOT_PROFESSIONS)
-                && read_professions(reader, out_record);
-        }
-
-        if (key == "flags") {
-            return mark_member_seen(root_seen, ROOT_FLAGS)
-                && read_flags(reader, out_record, saved_affected_mask);
-        }
-
-        if (key == "color_mask") {
-            return mark_member_seen(root_seen, ROOT_COLOR_MASK)
-                && read_int32_from_int64(reader, out_record.color_mask);
-        }
-
-        if (key == "colors") {
-            return mark_member_seen(root_seen, ROOT_COLORS) && read_colors(reader, out_record);
-        }
-
-        if (key == "talks") {
-            return mark_member_seen(root_seen, ROOT_TALKS) && read_talks(reader, out_record);
-        }
-
-        if (key == "skills") {
-            return mark_member_seen(root_seen, ROOT_SKILLS) && read_skills(reader, out_record);
-        }
-
-        if (key == "affects") {
-            if (!mark_member_seen(root_seen, ROOT_AFFECTS)) {
-                return false;
-            }
-
-            return reader.parse_array([&]() -> bool {
-                return read_character_affect(reader, out_record, combined_affected_mask);
-            });
-        }
-
-        return false;
-    });
-
-    reader.skip_whitespace();
-    return parsed && reader.at_end()
-        && (root_seen & REQUIRED_CHARACTER_ROOT_FIELDS) == REQUIRED_CHARACTER_ROOT_FIELDS
-        && combined_affected_mask == saved_affected_mask;
+    return read_character_members(input, out_record) && validate_character(out_record);
 }
 
 } // namespace rots::persistence_codec::detail

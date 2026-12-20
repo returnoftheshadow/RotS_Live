@@ -38,3 +38,7 @@ rots_leaf(persistence_codec
         tests/operational_json_tests.cpp
         tests/player_codec_tests.cpp
 )
+
+if(TARGET rots_persistence_codec_test_objects)
+    target_link_libraries(rots_persistence_codec_test_objects PRIVATE RotS::json)
+endif()

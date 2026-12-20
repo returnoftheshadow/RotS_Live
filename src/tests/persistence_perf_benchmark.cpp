@@ -96,30 +96,33 @@ double median(std::vector<double> values)
     }
 
     std::sort(values.begin(), values.end());
-    const std::size_t mid = values.size() / 2;
+    const std::size_t middle_index = values.size() / 2;
     if (values.size() % 2 == 1) {
-        return values[mid];
+        return values[middle_index];
     }
 
-    return 0.5 * (values[mid - 1] + values[mid]);
+    return 0.5 * (values[middle_index - 1] + values[middle_index]);
 }
 
 // Aggregates component-wise medians across multiple benchmark rounds.
 TimingStats median_stats(const std::vector<TimingStats>& rounds)
 {
     std::vector<double> totals;
-    std::vector<double> avgs;
+    std::vector<double> averages;
     std::vector<double> maxes;
     totals.reserve(rounds.size());
-    avgs.reserve(rounds.size());
+    averages.reserve(rounds.size());
     maxes.reserve(rounds.size());
     for (const auto& round : rounds) {
         totals.push_back(round.total_ms);
-        avgs.push_back(round.avg_ms);
+        averages.push_back(round.avg_ms);
         maxes.push_back(round.max_ms);
     }
 
-    return { median(std::move(totals)), median(std::move(avgs)), median(std::move(maxes)) };
+    const double total_median = median(std::move(totals));
+    const double avg_median = median(std::move(averages));
+    const double max_median = median(std::move(maxes));
+    return { total_median, avg_median, max_median };
 }
 
 // Formats and prints one benchmark timing row.
@@ -317,7 +320,8 @@ InventoryBundleRecord make_inventory(std::size_t index)
             mode = EnchantmentMode::POPULATED;
         }
 
-        bundle.objects.push_back(make_object(index * 100 + object_index, mode));
+        ObjectRecord item = make_object(index * 100 + object_index, mode);
+        bundle.objects.push_back(std::move(item));
     }
 
     bundle.followers.resize(2);
@@ -337,8 +341,9 @@ InventoryBundleRecord make_inventory(std::size_t index)
                 mode = EnchantmentMode::POPULATED;
             }
 
-            follower.objects.push_back(
-                make_object(index * 100 + 50 + follower_index * 10 + object_index, mode));
+            ObjectRecord carried_item
+                = make_object(index * 100 + 50 + follower_index * 10 + object_index, mode);
+            follower.objects.push_back(std::move(carried_item));
         }
     }
 
@@ -387,7 +392,7 @@ struct PhaseTimings {
     std::vector<double> total_save_ms; // End-to-end duration of CharacterRepository::save calls.
 };
 
-// Wraps a TransactionGuard to record commit duration without modifying AtomicFileStore.
+// Wraps a TransactionGuard and records its commit duration.
 class TimingTransactionGuard final : public TransactionGuard {
 public:
     // Takes ownership of guard_result (must succeed) and writes commit duration to out_commit_ms.
@@ -436,13 +441,18 @@ public:
         }
 
         return StoreResult<std::unique_ptr<TransactionGuard>>::success(
-            std::make_unique<TimingTransactionGuard>(std::move(result), last_commit_ms));
+            std::make_unique<TimingTransactionGuard>(std::move(result), m_last_commit_ms));
     }
 
-    double last_commit_ms = 0.0; // Most recent commit duration in milliseconds.
+    // Resets the most recent commit duration sample.
+    void reset_timings() noexcept { m_last_commit_ms = 0.0; }
+
+    // Most recent commit duration in milliseconds.
+    [[nodiscard]] double last_commit_ms() const noexcept { return m_last_commit_ms; }
 
 private:
     TransactionCoordinator& inner; // Underlying coordinator performing real file commits.
+    double m_last_commit_ms = 0.0; // Most recent commit duration in milliseconds.
 };
 
 // Wraps a CharacterStore to record load_character, save_character, and save_inventory timings.
@@ -454,12 +464,12 @@ public:
     {
     }
 
-    // Loads one character and records elapsed milliseconds in last_load_ms.
+    // Loads one character and records elapsed milliseconds.
     StoreResult<CharacterRecord> load_character(CharacterKey key) const override
     {
         const auto start = Clock::now();
         auto result = inner.load_character(key);
-        last_load_ms = to_ms(Clock::now() - start);
+        m_last_load_ms = to_ms(Clock::now() - start);
         return result;
     }
 
@@ -470,24 +480,24 @@ public:
     }
 
     // Saves one character through the unwrapped guard and records elapsed milliseconds.
-    StoreStatus save_character(
-        TransactionGuard& batch, std::string_view owner_email, const CharacterRecord& ch) override
+    StoreStatus save_character(TransactionGuard& batch, std::string_view owner_email,
+        const CharacterRecord& character) override
     {
         auto& wrapped = static_cast<TimingTransactionGuard&>(batch);
         const auto start = Clock::now();
-        auto status = inner.save_character(wrapped.underlying(), owner_email, ch);
-        last_save_char_ms = to_ms(Clock::now() - start);
+        auto status = inner.save_character(wrapped.underlying(), owner_email, character);
+        m_last_save_char_ms = to_ms(Clock::now() - start);
         return status;
     }
 
     // Saves one inventory through the unwrapped guard and records elapsed milliseconds.
     StoreStatus save_inventory(
-        TransactionGuard& batch, CharacterKey key, const InventoryBundleRecord& inv) override
+        TransactionGuard& batch, CharacterKey key, const InventoryBundleRecord& inventory) override
     {
         auto& wrapped = static_cast<TimingTransactionGuard&>(batch);
         const auto start = Clock::now();
-        auto status = inner.save_inventory(wrapped.underlying(), key, inv);
-        last_save_inv_ms = to_ms(Clock::now() - start);
+        auto status = inner.save_inventory(wrapped.underlying(), key, inventory);
+        m_last_save_inv_ms = to_ms(Clock::now() - start);
         return status;
     }
 
@@ -512,12 +522,26 @@ public:
         return inner.scan_summaries();
     }
 
-    mutable double last_load_ms = 0.0; // Most recent load_character duration in milliseconds.
-    double last_save_char_ms = 0.0; // Most recent save_character duration in milliseconds.
-    double last_save_inv_ms = 0.0; // Most recent save_inventory duration in milliseconds.
+    // Resets all per-operation timing samples.
+    void reset_timings() noexcept
+    {
+        m_last_load_ms = 0.0;
+        m_last_save_char_ms = 0.0;
+        m_last_save_inv_ms = 0.0;
+    }
+
+    // Most recent load_character duration in milliseconds.
+    [[nodiscard]] double last_load_ms() const noexcept { return m_last_load_ms; }
+    // Most recent save_character duration in milliseconds.
+    [[nodiscard]] double last_save_char_ms() const noexcept { return m_last_save_char_ms; }
+    // Most recent save_inventory duration in milliseconds.
+    [[nodiscard]] double last_save_inv_ms() const noexcept { return m_last_save_inv_ms; }
 
 private:
     CharacterStore& inner; // Underlying character store performing real codec and I/O work.
+    mutable double m_last_load_ms = 0.0; // Most recent load_character duration in milliseconds.
+    double m_last_save_char_ms = 0.0; // Most recent save_character duration in milliseconds.
+    double m_last_save_inv_ms = 0.0; // Most recent save_inventory duration in milliseconds.
 };
 
 // Precomputed synthetic fixtures shared across codec and repository benchmarks.
@@ -639,14 +663,15 @@ Dataset build_dataset()
     return data;
 }
 
-// Runs fn once per character index and returns timing statistics for the round.
-template <class Fn> TimingStats measure_round(Fn&& fn)
+// Runs measure once per character index and returns timing statistics for the round.
+template <class MeasureFn>
+TimingStats measure_round(MeasureFn&& measure)
 {
     std::vector<double> per_char;
     per_char.reserve(CHARACTER_COUNT);
     for (std::size_t index = 0; index < CHARACTER_COUNT; ++index) {
         const auto start = Clock::now();
-        fn(index);
+        measure(index);
         per_char.push_back(to_ms(Clock::now() - start));
     }
 
@@ -654,19 +679,21 @@ template <class Fn> TimingStats measure_round(Fn&& fn)
 }
 
 // Runs one warmup round plus BENCHMARK_ROUNDS measured rounds and returns component medians.
-template <class Fn> TimingStats measure_median(Fn&& fn)
+template <class MeasureFn>
+TimingStats measure_median(MeasureFn&& measure)
 {
-    (void)measure_round(fn);
+    (void)measure_round(measure);
     std::vector<TimingStats> rounds;
     rounds.reserve(BENCHMARK_ROUNDS);
     for (std::size_t round = 0; round < BENCHMARK_ROUNDS; ++round) {
-        rounds.push_back(measure_round(fn));
+        rounds.push_back(measure_round(measure));
     }
 
     return median_stats(rounds);
 }
 
 // Runs one warmup round plus BENCHMARK_ROUNDS measured repo.save rounds and prints phase rows.
+// Returns false, after printing the label and index, when a save fails.
 bool measure_repo_saves(std::string_view label, const std::vector<std::string>& emails,
     CharacterRepository& repo, TimingCharacterStore& timed_chars, TimingCoordinator& coordinator,
     std::vector<CharacterRecord>& in_out_chars, std::vector<InventoryBundleRecord>& in_out_invs)
@@ -684,10 +711,8 @@ bool measure_repo_saves(std::string_view label, const std::vector<std::string>& 
             const auto& email = emails[index / CHARACTERS_PER_ACCOUNT];
             const CharacterKey key { email, in_out_chars[index].name };
 
-            timed_chars.last_load_ms = 0.0;
-            timed_chars.last_save_char_ms = 0.0;
-            timed_chars.last_save_inv_ms = 0.0;
-            coordinator.last_commit_ms = 0.0;
+            timed_chars.reset_timings();
+            coordinator.reset_timings();
 
             const auto start = Clock::now();
             const auto status = repo.save(key, in_out_chars[index], &in_out_invs[index]);
@@ -698,10 +723,10 @@ bool measure_repo_saves(std::string_view label, const std::vector<std::string>& 
             }
 
             phase.total_save_ms.push_back(elapsed);
-            phase.index_load_ms.push_back(timed_chars.last_load_ms);
-            phase.save_character_ms.push_back(timed_chars.last_save_char_ms);
-            phase.save_inventory_ms.push_back(timed_chars.last_save_inv_ms);
-            phase.commit_ms.push_back(coordinator.last_commit_ms);
+            phase.index_load_ms.push_back(timed_chars.last_load_ms());
+            phase.save_character_ms.push_back(timed_chars.last_save_char_ms());
+            phase.save_inventory_ms.push_back(timed_chars.last_save_inv_ms());
+            phase.commit_ms.push_back(coordinator.last_commit_ms());
         }
 
         if (round > 0) {
@@ -713,11 +738,16 @@ bool measure_repo_saves(std::string_view label, const std::vector<std::string>& 
         }
     }
 
-    print_row(label, median_stats(total_rounds));
-    print_row("  - index_update load_character", median_stats(index_rounds));
-    print_row("  - PlayerFiles::save_character", median_stats(save_char_rounds));
-    print_row("  - PlayerFiles::save_inventory", median_stats(save_inv_rounds));
-    print_row("  - TransactionGuard::commit", median_stats(commit_rounds));
+    const TimingStats total_median = median_stats(total_rounds);
+    const TimingStats index_median = median_stats(index_rounds);
+    const TimingStats save_char_median = median_stats(save_char_rounds);
+    const TimingStats save_inv_median = median_stats(save_inv_rounds);
+    const TimingStats commit_median = median_stats(commit_rounds);
+    print_row(label, total_median);
+    print_row("  - index_update load_character", index_median);
+    print_row("  - PlayerFiles::save_character", save_char_median);
+    print_row("  - PlayerFiles::save_inventory", save_inv_median);
+    print_row("  - TransactionGuard::commit", commit_median);
     return true;
 }
 
@@ -735,140 +765,168 @@ int main()
               << " bytes, inventory=" << data.avg_inv_bytes << " bytes\n\n";
 
     std::cout << "--- Codec Decode ---\n";
-    print_row("decode_character (clean)", measure_median([&](std::size_t index) -> void {
+    const TimingStats decode_char_clean = measure_median([&](std::size_t index) -> void {
         const auto result = decode_character(data.clean_char_json[index]);
         if (!result) {
+            std::cerr << "decode_character (clean) failed at index=" << index << "\n";
             std::exit(2);
         }
 
         sink += result.value()->level;
-    }));
-    print_row("decode_character (empty colors)", measure_median([&](std::size_t index) -> void {
+    });
+    print_row("decode_character (clean)", decode_char_clean);
+    const TimingStats decode_char_empty = measure_median([&](std::size_t index) -> void {
         const auto result = decode_character(data.empty_colors_char_json[index]);
         if (!result) {
+            std::cerr << "decode_character (empty colors) failed at index=" << index << "\n";
             std::exit(2);
         }
 
         sink += result.value()->level;
-    }));
-    print_row("decode_character (unknown ext)", measure_median([&](std::size_t index) -> void {
+    });
+    print_row("decode_character (empty colors)", decode_char_empty);
+    const TimingStats decode_char_unknown = measure_median([&](std::size_t index) -> void {
         const auto result = decode_character(data.unknown_char_json[index]);
         if (!result) {
+            std::cerr << "decode_character (unknown ext) failed at index=" << index << "\n";
             std::exit(2);
         }
 
         sink += result.value()->level;
-    }));
-    print_row("decode_inventory (clean)", measure_median([&](std::size_t index) -> void {
+    });
+    print_row("decode_character (unknown ext)", decode_char_unknown);
+    const TimingStats decode_inv_clean = measure_median([&](std::size_t index) -> void {
         const auto result = decode_inventory(data.clean_inv_json[index]);
         if (!result) {
+            std::cerr << "decode_inventory (clean) failed at index=" << index << "\n";
             std::exit(2);
         }
 
         sink += result.value()->objects.size();
-    }));
-    print_row("decode_inventory (unknown ext)", measure_median([&](std::size_t index) -> void {
+    });
+    print_row("decode_inventory (clean)", decode_inv_clean);
+    const TimingStats decode_inv_unknown = measure_median([&](std::size_t index) -> void {
         const auto result = decode_inventory(data.unknown_inv_json[index]);
         if (!result) {
+            std::cerr << "decode_inventory (unknown ext) failed at index=" << index << "\n";
             std::exit(2);
         }
 
         sink += result.value()->objects.size();
-    }));
+    });
+    print_row("decode_inventory (unknown ext)", decode_inv_unknown);
 
     std::cout << "\n--- Codec Encode ---\n";
-    print_row("encode_character (empty source)", measure_median([&](std::size_t index) -> void {
+    const TimingStats encode_char_empty = measure_median([&](std::size_t index) -> void {
         const auto result = encode_character(data.fresh_chars[index]);
         if (!result) {
+            std::cerr << "encode_character (empty source) failed at index=" << index << "\n";
             std::exit(3);
         }
 
         sink += result.value()->size();
-    }));
-    print_row("encode_character (clean, unchanged)", measure_median([&](std::size_t index) -> void {
+    });
+    print_row("encode_character (empty source)", encode_char_empty);
+    const TimingStats encode_char_unchanged = measure_median([&](std::size_t index) -> void {
         const auto result = encode_character(data.clean_decoded_chars[index]);
         if (!result) {
+            std::cerr << "encode_character (clean, unchanged) failed at index=" << index << "\n";
             std::exit(3);
         }
 
         sink += result.value()->size();
-    }));
-    print_row(
-        "encode_character (clean, 1-field edit)", measure_median([&](std::size_t index) -> void {
-            auto copy = data.clean_decoded_chars[index];
-            copy.points.gold += 1;
-            const auto result = encode_character(copy);
-            if (!result) {
-                std::exit(3);
-            }
+    });
+    print_row("encode_character (clean, unchanged)", encode_char_unchanged);
+    const TimingStats encode_char_edit = measure_median([&](std::size_t index) -> void {
+        auto copy = data.clean_decoded_chars[index];
+        copy.points.gold += 1;
+        const auto result = encode_character(copy);
+        if (!result) {
+            std::cerr << "encode_character (clean, 1-field edit) failed at index=" << index << "\n";
+            std::exit(3);
+        }
 
-            sink += result.value()->size();
-        }));
-    print_row(
-        "encode_character (empty colors, 1-edit)", measure_median([&](std::size_t index) -> void {
-            auto copy = data.empty_colors_decoded_chars[index];
-            copy.points.gold += 1;
-            const auto result = encode_character(copy);
-            if (!result) {
-                std::exit(3);
-            }
+        sink += result.value()->size();
+    });
+    print_row("encode_character (clean, 1-field edit)", encode_char_edit);
+    const TimingStats encode_char_empty_colors_edit
+        = measure_median([&](std::size_t index) -> void {
+              auto copy = data.empty_colors_decoded_chars[index];
+              copy.points.gold += 1;
+              const auto result = encode_character(copy);
+              if (!result) {
+                  std::cerr << "encode_character (empty colors, 1-edit) failed at index=" << index
+                            << "\n";
+                  std::exit(3);
+              }
 
-            sink += result.value()->size();
-        }));
-    print_row(
-        "encode_character (unknown, 1-field edit)", measure_median([&](std::size_t index) -> void {
-            auto copy = data.unknown_decoded_chars[index];
-            copy.points.gold += 1;
-            const auto result = encode_character(copy);
-            if (!result) {
-                std::exit(3);
-            }
+              sink += result.value()->size();
+          });
+    print_row("encode_character (empty colors, 1-edit)", encode_char_empty_colors_edit);
+    const TimingStats encode_char_unknown_edit = measure_median([&](std::size_t index) -> void {
+        auto copy = data.unknown_decoded_chars[index];
+        copy.points.gold += 1;
+        const auto result = encode_character(copy);
+        if (!result) {
+            std::cerr << "encode_character (unknown, 1-field edit) failed at index=" << index
+                      << "\n";
+            std::exit(3);
+        }
 
-            sink += result.value()->size();
-        }));
+        sink += result.value()->size();
+    });
+    print_row("encode_character (unknown, 1-field edit)", encode_char_unknown_edit);
 
-    print_row("encode_inventory (empty source)", measure_median([&](std::size_t index) -> void {
+    const TimingStats encode_inv_empty = measure_median([&](std::size_t index) -> void {
         const auto result = encode_inventory(data.fresh_invs[index]);
         if (!result) {
+            std::cerr << "encode_inventory (empty source) failed at index=" << index << "\n";
             std::exit(3);
         }
 
         sink += result.value()->size();
-    }));
-    print_row("encode_inventory (clean, unchanged)", measure_median([&](std::size_t index) -> void {
+    });
+    print_row("encode_inventory (empty source)", encode_inv_empty);
+    const TimingStats encode_inv_unchanged = measure_median([&](std::size_t index) -> void {
         const auto result = encode_inventory(data.clean_decoded_invs[index]);
         if (!result) {
+            std::cerr << "encode_inventory (clean, unchanged) failed at index=" << index << "\n";
             std::exit(3);
         }
 
         sink += result.value()->size();
-    }));
-    print_row(
-        "encode_inventory (clean, 1-field edit)", measure_median([&](std::size_t index) -> void {
-            auto copy = data.clean_decoded_invs[index];
-            copy.gold += 1;
-            const auto result = encode_inventory(copy);
-            if (!result) {
-                std::exit(3);
-            }
+    });
+    print_row("encode_inventory (clean, unchanged)", encode_inv_unchanged);
+    const TimingStats encode_inv_edit = measure_median([&](std::size_t index) -> void {
+        auto copy = data.clean_decoded_invs[index];
+        copy.gold += 1;
+        const auto result = encode_inventory(copy);
+        if (!result) {
+            std::cerr << "encode_inventory (clean, 1-field edit) failed at index=" << index << "\n";
+            std::exit(3);
+        }
 
-            sink += result.value()->size();
-        }));
-    print_row(
-        "encode_inventory (unknown, 1-field edit)", measure_median([&](std::size_t index) -> void {
-            auto copy = data.unknown_decoded_invs[index];
-            copy.gold += 1;
-            const auto result = encode_inventory(copy);
-            if (!result) {
-                std::exit(3);
-            }
+        sink += result.value()->size();
+    });
+    print_row("encode_inventory (clean, 1-field edit)", encode_inv_edit);
+    const TimingStats encode_inv_unknown_edit = measure_median([&](std::size_t index) -> void {
+        auto copy = data.unknown_decoded_invs[index];
+        copy.gold += 1;
+        const auto result = encode_inventory(copy);
+        if (!result) {
+            std::cerr << "encode_inventory (unknown, 1-field edit) failed at index=" << index
+                      << "\n";
+            std::exit(3);
+        }
 
-            sink += result.value()->size();
-        }));
+        sink += result.value()->size();
+    });
+    print_row("encode_inventory (unknown, 1-field edit)", encode_inv_unknown_edit);
 
     std::error_code error;
-    const disk::path temp_root = disk::temp_directory_path(error)
-        / ("rots-perf-bench-" + std::to_string(Clock::now().time_since_epoch().count()));
+    const auto timestamp_ticks = Clock::now().time_since_epoch().count();
+    const disk::path temp_root
+        = disk::temp_directory_path(error) / ("rots-perf-bench-" + std::to_string(timestamp_ticks));
     if (error || !disk::create_directories(temp_root, error)) {
         std::cerr << "Failed to create temp dir: " << error.message() << "\n";
         return 4;
@@ -888,11 +946,13 @@ int main()
     {
         auto guard = files.begin_write();
         if (!guard) {
+            std::cerr << "Initial seed begin_write failed\n";
             return 5;
         }
 
         for (const auto& account : data.accounts) {
             if (!player_files.save(**guard.value(), account)) {
+                std::cerr << "Initial seed save_account failed\n";
                 return 5;
             }
         }
@@ -909,11 +969,14 @@ int main()
             if (!player_files.save_character(**guard.value(), email, *character_ptr)
                 || !player_files.save_inventory(
                     **guard.value(), { email, character_ptr->name }, *inventory_ptr)) {
+                std::cerr << "Initial seed save_character/inventory failed at index=" << index
+                          << "\n";
                 return 5;
             }
         }
 
         if (!(*guard.value())->commit()) {
+            std::cerr << "Initial seed commit failed\n";
             return 5;
         }
     }
@@ -926,17 +989,18 @@ int main()
     std::cout << "\n--- CharacterRepository (AtomicFileStore under temp_directory_path) ---\n";
     const std::string login_label
         = "load_for_login (" + std::to_string(CHARACTER_COUNT) + " chars)";
-    print_row(login_label, measure_median([&](std::size_t index) -> void {
+    const TimingStats login_stats = measure_median([&](std::size_t index) -> void {
         const auto& email = data.emails[index / CHARACTERS_PER_ACCOUNT];
         const auto& name = data.clean_decoded_chars[index].name;
         const auto result = repo.load_for_login({ email, name });
         if (!result) {
-            std::cerr << "load_for_login failed\n";
+            std::cerr << "load_for_login failed at index=" << index << "\n";
             std::exit(7);
         }
 
         sink += result.value()->character.level;
-    }));
+    });
+    print_row(login_label, login_stats);
 
     auto mixed_chars = data.clean_decoded_chars;
     auto mixed_invs = data.clean_decoded_invs;
@@ -961,6 +1025,7 @@ int main()
             || !player_files.save_inventory(
                 **guard.value(), { email, clean_chars[index].name }, clean_invs[index])
             || !(*guard.value())->commit()) {
+            std::cerr << "Failed to reseed clean record at index=" << index << "\n";
             return 9;
         }
     }
@@ -982,6 +1047,7 @@ int main()
             || !player_files.save_inventory(**guard.value(),
                 { email, empty_colors_chars[index].name }, empty_colors_invs[index])
             || !(*guard.value())->commit()) {
+            std::cerr << "Failed to reseed empty-colors record at index=" << index << "\n";
             return 11;
         }
     }
@@ -994,6 +1060,7 @@ int main()
     }
 
     if (sink == 0) {
+        std::cerr << "Benchmark sink was unexpectedly zero\n";
         return 1;
     }
 

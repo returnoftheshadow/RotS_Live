@@ -93,7 +93,7 @@ private:
 struct Value {
     char kind = 0; // Opening delimiter, quote, b for boolean or n for integer.
     std::string text; // Decoded scalar.
-    FieldMap fields; // Object members, unique after unescaping, emitted in sorted key order.
+    FieldMap fields; // Object members, unique after unescaping.
     std::vector<Value> elements; // Array entries in source order.
     std::string_view source_element; // This value's token in the input or the projected record.
     std::type_index element_type = typeid(void); // Scope token matches to the same record schema.
@@ -122,6 +122,12 @@ public:
     [[nodiscard]] Value& value() noexcept { return member_value; }
     // Borrow this member's read-only child Value.
     [[nodiscard]] const Value& value() const noexcept { return member_value; }
+
+    // Prevent overwriting a member key in place through a FieldMap iterator.
+    FieldEntry(const FieldEntry&) = default;
+    FieldEntry(FieldEntry&&) noexcept = default;
+    FieldEntry& operator=(const FieldEntry&) = delete;
+    FieldEntry& operator=(FieldEntry&&) = delete;
 
 private:
     friend class FieldMap;
@@ -282,12 +288,28 @@ inline RenameResult FieldMap::rename_key(std::string_view old_key, std::string_v
     return RenameResult::RENAMED;
 }
 
+// True when number fits a signed 16-bit integer.
+[[nodiscard]] inline bool fits_short(std::int32_t number) noexcept
+{
+    return number >= INT16_MIN && number <= INT16_MAX;
+}
+
+// True when number fits a signed 32-bit integer.
+[[nodiscard]] inline bool fits_int32(std::int64_t number) noexcept
+{
+    return number >= INT32_MIN && number <= INT32_MAX;
+}
+
+// True when text contains no NUL byte.
+[[nodiscard]] inline bool has_no_null_byte(std::string_view text) noexcept
+{
+    return text.find('\0') == std::string_view::npos;
+}
+
 // Replaces out_text with the base-10 representation of a signed integer.
 void assign_signed_integer_text(std::string& out_text, std::int64_t value);
 // Replaces out_text with the base-10 representation of an unsigned integer.
 void assign_unsigned_integer_text(std::string& out_text, std::uint64_t value);
-// True when text contains no NUL byte.
-[[nodiscard]] bool has_no_null_byte(std::string_view text) noexcept;
 
 // Replaces out_text with the base-10 representation of value.
 template <class Integer>
@@ -311,7 +333,7 @@ enum class Presence {
 [[nodiscard]] bool parse_document(std::string_view source, Value& out_document);
 // True when value holds an integer above INT64_MAX that no typed field has read.
 [[nodiscard]] bool has_unclaimed_unsigned(const Value& value);
-// Returns value as compact JSON, ignoring any source token.
+// Returns value as compact JSON with object keys in sorted order, ignoring any source token.
 [[nodiscard]] std::string render(const Value& value);
 // Returns source with only the differences between before and after applied. original is source
 // parsed, and before is original's typed projection. Fails with INVALID_RECORD when an edit would

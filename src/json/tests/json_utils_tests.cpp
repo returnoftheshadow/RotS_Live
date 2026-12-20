@@ -1,4 +1,3 @@
-#include "rots/json/json_stream_reader.h"
 #include "rots/json/json_text.h"
 #include "rots/json/json_utils.h"
 #include "rots/json/json_writer.h"
@@ -564,16 +563,16 @@ TEST(JsonText, SharedEscapingIntegerFormattingAndStringParsingWork)
     EXPECT_EQ("\"" + body + "\"", quoted);
 
     std::string allowed_nul;
-    std::size_t pos = 0;
+    std::size_t position = 0;
     ASSERT_TRUE(rots::json::parse_json_string(
-        quoted.data(), quoted.size(), pos, allowed_nul, rots::json::NullEscapePolicy::ALLOW));
+        quoted.data(), quoted.size(), position, allowed_nul, rots::json::NullEscapePolicy::ALLOW));
     EXPECT_EQ(tricky, allowed_nul);
-    EXPECT_EQ(quoted.size(), pos);
+    EXPECT_EQ(quoted.size(), position);
 
     std::string rejected_nul;
-    pos = 0;
+    position = 0;
     EXPECT_FALSE(rots::json::parse_json_string(
-        quoted.data(), quoted.size(), pos, rejected_nul, rots::json::NullEscapePolicy::REJECT));
+        quoted.data(), quoted.size(), position, rejected_nul, rots::json::NullEscapePolicy::REJECT));
 
     const auto format_int = [](auto number) -> std::string {
         std::string text;
@@ -598,62 +597,9 @@ TEST(JsonWriter, SupportsCanonicalTokenHelpers)
     writer.string_list({ "alpha", "b\"c" });
     writer.raw(',');
     writer.key("count");
-    writer.integer(-42);
+    writer.number(-42);
     writer.literal(",\"ok\":");
     writer.boolean(false);
     writer.raw('}');
     EXPECT_EQ(R"({"flag":true,"items":["alpha","b\"c"],"count":-42,"ok":false})", writer.take());
-}
-
-TEST(JsonStreamReader, ParsesObjectsArraysStringsBooleansAndIntegers)
-{
-    const std::string_view input
-        = R"({ "flag" : true , "nums" : [ -1 , 0 , 999999999 ] , "name" : "hero" , "esc" : "a\nb" })";
-    rots::json::JsonStreamReader reader(input);
-    std::uint32_t seen = 0;
-    bool flag = false;
-    std::vector<std::int32_t> numbers;
-    std::string_view plain_name;
-    std::string escaped_value;
-    const bool ok = reader.parse_object([&](std::string_view key) -> bool {
-        if (key == "flag") {
-            return rots::json::mark_member_seen(seen, 1u << 0) && reader.parse_boolean(flag);
-        }
-
-        if (key == "nums") {
-            return rots::json::mark_member_seen(seen, 1u << 1)
-                && reader.parse_array([&]() -> bool {
-                       std::int32_t item = 0;
-                       if (!reader.parse_integer(item)) {
-                           return false;
-                       }
-
-                       numbers.push_back(item);
-                       return true;
-                   });
-        }
-
-        if (key == "name") {
-            return rots::json::mark_member_seen(seen, 1u << 2)
-                && reader.parse_plain_string_view(plain_name);
-        }
-
-        if (key == "esc") {
-            return rots::json::mark_member_seen(seen, 1u << 3) && reader.parse_string(escaped_value);
-        }
-
-        return false;
-    });
-    ASSERT_TRUE(ok);
-    EXPECT_EQ(0xfu, seen);
-    EXPECT_TRUE(flag);
-    ASSERT_EQ(3u, numbers.size());
-    EXPECT_EQ(-1, numbers[0]);
-    EXPECT_EQ(0, numbers[1]);
-    EXPECT_EQ(999999999, numbers[2]);
-    EXPECT_EQ("hero", plain_name);
-    EXPECT_EQ("a\nb", escaped_value);
-
-    // Duplicate bit must be rejected.
-    EXPECT_FALSE(rots::json::mark_member_seen(seen, 1u << 0));
 }

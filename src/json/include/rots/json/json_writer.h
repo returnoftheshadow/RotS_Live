@@ -24,14 +24,12 @@ public:
     // Appends a single character verbatim.
     void raw(char character) { m_out.push_back(character); }
 
-    // Appends fragment verbatim; escape string values first with append_escaped_json_string.
-    void raw(const std::string& fragment) { m_out.append(fragment); }
-
     // Appends fragment verbatim without escaping.
     void raw(std::string_view fragment) { m_out.append(fragment.data(), fragment.size()); }
 
     // Appends a fixed string literal token without its null terminator.
-    template <std::size_t Length> void literal(const char (&text)[Length])
+    template <std::size_t Length>
+    void literal(const char (&text)[Length])
     {
         m_out.append(text, Length - 1);
     }
@@ -48,15 +46,13 @@ public:
     void quoted(std::string_view text) { append_quoted_json(m_out, text); }
 
     // Appends value as decimal text. Accepts any integer type up to 64 bits except bool.
-    template <class IntT> void number(IntT value)
+    template <class IntT>
+    void number(IntT value)
     {
         static_assert(std::is_integral_v<IntT> && !std::is_same_v<IntT, bool> && sizeof(IntT) <= 8,
             "The decimal buffer holds signed and unsigned integers up to 64 bits");
         append_integer_text(m_out, value);
     }
-
-    // Alias for number(), appending value as canonical base-10 decimal text.
-    template <class Integer> void integer(Integer value) { number(value); }
 
     // Appends JSON literal true or false.
     void boolean(bool value)

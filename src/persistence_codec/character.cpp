@@ -37,9 +37,7 @@ namespace {
     [[nodiscard]] bool points(Fields fields, CharacterRecord::Points& in_out_values)
     {
         return fields.sequence("bodypart_hit", in_out_values.bodypart_hit)
-            && in_out_values.bodypart_hit.size() == 11
-            && std::all_of(
-                in_out_values.bodypart_hit.begin(), in_out_values.bodypart_hit.end(), byte_range)
+            && in_out_values.bodypart_hit.size() == BODYPART_HIT_COUNT
             && fields.field("gold", in_out_values.gold)
             && fields.field("experience", in_out_values.experience)
             && fields.field("spirit", in_out_values.spirit)
@@ -54,17 +52,7 @@ namespace {
             && fields.field("encumbrance", in_out_values.encumbrance)
             && fields.field("willpower", in_out_values.willpower)
             && fields.field("spell_pen", in_out_values.spell_pen)
-            && fields.field("spell_power", in_out_values.spell_power)
-
-            && short_range(in_out_values.offense)
-            && short_range(in_out_values.damage)
-            && short_range(in_out_values.energy_regen)
-            && short_range(in_out_values.parry)
-            && short_range(in_out_values.dodge)
-            && short_range(in_out_values.encumbrance)
-            && short_range(in_out_values.willpower)
-            && short_range(in_out_values.spell_pen)
-            && short_range(in_out_values.spell_power);
+            && fields.field("spell_power", in_out_values.spell_power);
     }
 
     // Maps the four professions. points and coeff must agree when both are set.
@@ -123,12 +111,7 @@ namespace {
             && fields.field("location", in_out_entry.location)
             && fields.field("counter", in_out_entry.counter)
             && fields.field("effect_modifier", in_out_entry.effect_modifier, Presence::OPTIONAL)
-            && flags(fields, "flags", in_out_entry.flags, AFFECTED_FLAGS)
-            && byte_range(in_out_entry.time_phase)
-            && byte_range(in_out_entry.type)
-            && short_range(in_out_entry.modifier)
-            && short_range(in_out_entry.location)
-            && short_range(in_out_entry.counter);
+            && flags(fields, "flags", in_out_entry.flags, AFFECTED_FLAGS);
     }
 
     // The proficiency list that named_values maps.
@@ -142,9 +125,9 @@ namespace {
     [[nodiscard]] bool named_values(
         Fields fields, std::vector<std::int32_t>& in_out_values, NamedTable table)
     {
-        std::size_t expected_size = 256;
+        std::size_t expected_size = SKILL_SLOT_COUNT;
         if (table == NamedTable::LANGUAGES) {
-            expected_size = 3;
+            expected_size = LANGUAGE_SLOT_COUNT;
         }
 
         if (!fields.shape('{') || in_out_values.size() != expected_size) {
@@ -157,7 +140,7 @@ namespace {
             }
 
             std::vector<bool> seen(in_out_values.size(), false);
-            for (const auto& member : fields.node.fields) {
+            for (auto& member : fields.node.fields) {
                 const auto& name = member.key();
                 std::size_t slot = 0;
                 if (!lookup_skill_slot(name, slot)) {
@@ -175,8 +158,7 @@ namespace {
                     return false;
                 }
 
-                if (seen[index] || !fields.field(name, in_out_values[index])
-                    || !byte_range(in_out_values[index])) {
+                if (seen[index] || !Fields { member.value(), false }.scalar(in_out_values[index])) {
                     return false;
                 }
 
@@ -312,6 +294,6 @@ bool schema(Fields fields, CharacterRecord& in_out_record)
         && fields.member("talks", map_talks)
         && fields.member("skills", map_skills)
         && fields.array("affects", in_out_record.affects, affect)
-        && validate_character_ranges(in_out_record);
+        && validate_character(in_out_record);
 }
 } // namespace rots::persistence_codec::detail

@@ -1,7 +1,9 @@
 #ifndef ROTS_PERSISTENCE_CODEC_OBJECT_SCHEMA_RULES_H
 #define ROTS_PERSISTENCE_CODEC_OBJECT_SCHEMA_RULES_H
 
+#include "document.h"
 #include "rots/bit_flags/bit_flags.h"
+#include "rots/persistence_dto/inventory_bundle_record.h"
 #include "rots/persistence_dto/object_record.h"
 #include <algorithm>
 #include <cstddef>
@@ -9,12 +11,6 @@
 #include <string_view>
 
 namespace rots::persistence_codec::detail {
-
-// Selects whether binary inventory constraints apply to an object record.
-enum class ObjectLimits {
-    BANK, // Vaults store full signed 32-bit object values and wear positions.
-    INVENTORY // Carried gear and follower gear enforce legacy binary short limits and END_RECORD.
-};
 
 // Sentinel prototype ID marking the end of a legacy binary section.
 inline constexpr std::int32_t END_RECORD = -17;
@@ -26,22 +22,16 @@ inline constexpr std::size_t OBJECT_AFFECT_COUNT = 2;
 inline constexpr std::size_t BOARD_POINT_COUNT = 22;
 // Leading rent spare fields constrained to signed 16-bit range.
 inline constexpr std::size_t SPARE_SHORT_COUNT = 3;
+// Total rent spare fields stored in an inventory bundle.
+inline constexpr std::size_t SPARE_TOTAL_COUNT = 8;
 // Maximum bytes allowed in a saved alias keyword.
 inline constexpr std::size_t MAX_ALIAS_KEYWORD_LENGTH = 19;
+// Maximum object affect location code (unsigned byte).
+inline constexpr std::int32_t MAX_OBJECT_AFFECT_LOCATION = 255;
+// Supported enchantment type code ("ob").
+inline constexpr std::int32_t ENCHANT_TYPE_OB = 1;
 // Serialized names indexed by ObjectRecord::Enchantment::alignment.
 inline constexpr std::string_view ENCHANT_ALIGNMENTS[] = { "neutral", "good", "evil" };
-
-// True when number fits a signed 16-bit integer.
-[[nodiscard]] inline bool fits_short(std::int32_t number) noexcept
-{
-    return number >= INT16_MIN && number <= INT16_MAX;
-}
-
-// True when number fits a signed 32-bit integer.
-[[nodiscard]] inline bool fits_int32(std::int64_t number) noexcept
-{
-    return number >= INT32_MIN && number <= INT32_MAX;
-}
 
 // Converts unsigned 32-bit flags to the legacy signed 32-bit wire value (bit 31 is negative).
 [[nodiscard]] inline std::int64_t to_signed_mask(bit_flags::BitFlags bits) noexcept
@@ -55,19 +45,98 @@ inline constexpr std::string_view ENCHANT_ALIGNMENTS[] = { "neutral", "good", "e
     return signed_value;
 }
 
-// True when item satisfies limits specific to carried/follower inventory objects.
-[[nodiscard]] inline bool satisfies_object_limits(
-    const persistence_dto::ObjectRecord& item, ObjectLimits limits) noexcept
+// True when item satisfies value invariants common to inventory and bank vault objects.
+[[nodiscard]] inline bool validate_object_common(
+    const persistence_dto::ObjectRecord& item) noexcept
 {
-    if (limits != ObjectLimits::INVENTORY) {
-        return true;
+    if (item.affects.size() != OBJECT_AFFECT_COUNT || item.enchants.size() > MAX_ENCHANTMENTS) {
+        return false;
     }
 
-    if (item.prototype.value() == END_RECORD || !fits_short(item.wear_position)) {
+    if (const auto* historical = std::get_if<std::int64_t>(&item.loaded_by)) {
+        if (*historical >= 0 || !fits_int32(*historical)) {
+            return false;
+        }
+    }
+
+    for (const auto& affect : item.affects) {
+        if (affect.location < 0 || affect.location > MAX_OBJECT_AFFECT_LOCATION) {
+            return false;
+        }
+    }
+
+    for (const auto& enchantment : item.enchants) {
+        if (!fits_short(enchantment.amount) || enchantment.type != ENCHANT_TYPE_OB
+            || enchantment.alignment < 0
+            || static_cast<std::size_t>(enchantment.alignment) >= std::size(ENCHANT_ALIGNMENTS)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// True when item satisfies both common object rules and carried/follower inventory limits.
+[[nodiscard]] inline bool validate_inventory_object(
+    const persistence_dto::ObjectRecord& item) noexcept
+{
+    if (!validate_object_common(item) || item.prototype.value() == END_RECORD
+        || !fits_short(item.wear_position)) {
         return false;
     }
 
     return std::all_of(item.values.begin(), item.values.end(), fits_short);
+}
+
+// True when record satisfies every value invariant representable in the saved inventory format.
+// Shared single source of truth for schema(), direct_encode(), and try_direct_decode().
+[[nodiscard]] inline bool validate_inventory(
+    const persistence_dto::InventoryBundleRecord& record) noexcept
+{
+    if ((record.schema_version != 1 && record.schema_version != 2)
+        || record.board_points.size() != BOARD_POINT_COUNT || !fits_int32(record.saved_at)) {
+        return false;
+    }
+
+    for (std::int32_t board_point : record.board_points) {
+        if (!fits_short(board_point)) {
+            return false;
+        }
+    }
+
+    for (std::size_t index = 0; index < SPARE_SHORT_COUNT; ++index) {
+        if (!fits_short(record.spare[index])) {
+            return false;
+        }
+    }
+
+    for (const auto& item : record.objects) {
+        if (!validate_inventory_object(item)) {
+            return false;
+        }
+    }
+
+    for (const auto& alias : record.aliases) {
+        if (alias.keyword.empty() || alias.keyword.size() > MAX_ALIAS_KEYWORD_LENGTH
+            || alias.command.empty() || alias.command.size() >= static_cast<std::size_t>(INT32_MAX)
+            || !has_no_null_byte(alias.keyword) || !has_no_null_byte(alias.command)) {
+            return false;
+        }
+    }
+
+    for (const auto& follower : record.followers) {
+        if (follower.prototype.value() == END_RECORD) {
+            return false;
+        }
+
+        for (const auto& item : follower.objects) {
+            if (!validate_inventory_object(item)) {
+                return false;
+            }
+        }
+    }
+
+    return true;
 }
 
 } // namespace rots::persistence_codec::detail

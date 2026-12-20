@@ -2,10 +2,10 @@
 #define ROTS_PERSISTENCE_CODEC_SCHEMA_STREAM_HELPERS_H
 
 #include "character_names.h"
+#include "json_stream_reader.h"
 #include "object_schema_rules.h"
 #include "rots/bit_flags/bit_flags.h"
 #include "rots/domain_ids/domain_ids.h"
-#include "rots/json/json_stream_reader.h"
 #include "rots/json/json_writer.h"
 #include "rots/persistence_dto/player_reference.h"
 #include <cstddef>
@@ -27,24 +27,25 @@ namespace rots::persistence_codec::detail {
             return false;
         }
 
-        writer.integer(*historical);
+        writer.number(*historical);
         return true;
     }
 
-    writer.integer(std::get<domain_ids::PersistentId>(reference).value());
+    const std::uint64_t persistent_id = std::get<domain_ids::PersistentId>(reference).value();
+    writer.number(persistent_id);
     return true;
 }
 
 // Reads a signed integer guaranteed to fit int32_t into out_value.
 [[nodiscard]] inline bool read_int32_from_int64(
-    json::JsonStreamReader& reader, std::int64_t& out_value) noexcept
+    JsonStreamReader& reader, std::int64_t& out_value) noexcept
 {
     return reader.parse_integer(out_value) && fits_int32(out_value);
 }
 
 // Reads a legacy signed-32-bit wire flag mask into unsigned BitFlags.
 [[nodiscard]] inline bool read_wire_mask(
-    json::JsonStreamReader& reader, bit_flags::BitFlags& out_bits) noexcept
+    JsonStreamReader& reader, bit_flags::BitFlags& out_bits) noexcept
 {
     std::int64_t signed_value = 0;
     if (!read_int32_from_int64(reader, signed_value)) {
@@ -58,7 +59,7 @@ namespace rots::persistence_codec::detail {
 // Reads a player ID or negative historical reference. "-0" normalizes to PersistentId{0u}
 // to match the DOM path.
 [[nodiscard]] inline bool read_player_ref(
-    json::JsonStreamReader& reader, persistence_dto::PlayerReference& out_reference) noexcept
+    JsonStreamReader& reader, persistence_dto::PlayerReference& out_reference) noexcept
 {
     if (!reader.has_more()) {
         return false;
@@ -90,7 +91,7 @@ namespace rots::persistence_codec::detail {
 
 // Parses an array of known flag names against table into out_values and writes their OR mask.
 template <std::size_t Count>
-[[nodiscard]] inline bool read_flag_array(json::JsonStreamReader& reader,
+[[nodiscard]] inline bool read_flag_array(JsonStreamReader& reader,
     std::vector<std::string>& out_values, const Flag (&table)[Count], std::uint32_t& out_mask)
 {
     out_values.clear();
