@@ -128,79 +128,8 @@ set_target_properties(ageland PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${ROTS_BIN_DIR}"
 )
 
-# rotstool's commands; also built into the unit tests.
-set(ROTSTOOL_COMMAND_SOURCES
-    tools/rotstool/rotstool_command.cpp
-    tools/rotstool/catalog_objects_command.cpp
-    tools/rotstool/operational_import_command.cpp
-    tools/rotstool/operational_import_report.cpp
-    tools/rotstool/operational_preflight.cpp
-    tools/rotstool/operational_publish.cpp
-    tools/rotstool/fixture_spec_parser.cpp
-    tools/rotstool/fixture_character_maker.cpp
-    tools/rotstool/fixture_lib_writer.cpp
-    tools/rotstool/fixtures_write_command.cpp
-    tools/rotstool/private_publication.cpp
-)
-
-# Explicit offline target closure for rotstool (no legacy server, net, editor, wizard, or harness).
-set(ROTSTOOL_LIBRARIES
-    RotS::account_domain
-    RotS::catalog_exporters
-    RotS::character_creation
-    RotS::class_catalog
-    RotS::clocks
-    RotS::diagnostic_log
-    RotS::dice
-    RotS::domain_ids
-    RotS::json
-    RotS::outcome
-    RotS::persistence_codec
-    RotS::persistence_dto
-    RotS::storage_fs
-    RotS::storage_ports
-    RotS::text_formatting
-    RotS::world_catalog
-    RotS::world_codecs
-)
-# Canonical target names allowed anywhere in rotstool's transitive link graph (even if unused).
-set(ROTSTOOL_ALLOWED_TARGETS
-    rots_account_domain
-    rots_bit_flags
-    rots_catalog_exporters
-    rots_character_creation
-    rots_class_catalog
-    rots_clocks
-    rots_codegen
-    rots_color_palette
-    rots_diagnostic_log
-    rots_dice
-    rots_domain_ids
-    rots_json
-    rots_outcome
-    rots_persistence_codec
-    rots_persistence_dto
-    rots_storage_fs
-    rots_storage_ports
-    rots_text_formatting
-    rots_world_catalog
-    rots_world_codecs
-)
-
-# Standalone offline CLI tool; intentionally excludes src/ from its include paths.
-add_executable(rotstool tools/rotstool/main.cpp ${ROTSTOOL_COMMAND_SOURCES})
-target_include_directories(rotstool PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/tools/rotstool"
-)
-target_compile_options(rotstool PRIVATE
-    -w
-    -g
-)
-# crypt is required by CryptPasswordHasher in tools/rotstool/fixture_lib_writer.cpp.
-target_link_libraries(rotstool PRIVATE ${ROTSTOOL_LIBRARIES} rots_codegen crypt)
-set_target_properties(rotstool PROPERTIES
-    RUNTIME_OUTPUT_DIRECTORY "${ROTS_BIN_DIR}"
-)
+set(ROTS_SRC_ROOT "${CMAKE_CURRENT_SOURCE_DIR}")
+include(cmake/RotstoolTargets.cmake)
 
 find_package(Threads REQUIRED)
 
@@ -317,13 +246,11 @@ if(BUILD_TESTING)
     add_dependencies(ageland_tests ageland_harness rotstool ${header_targets})
     rots_check_symbols(ageland "run_the_game(" "harness::,rotstool::")
     rots_check_symbols(ageland_harness "run_the_game(,harness::" "rotstool::")
-    rots_check_symbols(rotstool "rotstool::run_rotstool(" "run_the_game(,init_socket(,rots_net::,shape_center(,harness::")
 endif()
 
 rots_guard_binary(ageland "harness|tools/rotstool")
 rots_guard_binary(ageland_harness "tools/rotstool")
-rots_guard_binary(rotstool "harness|net|character_repository")
-rots_guard_allowlist(rotstool "${ROTSTOOL_ALLOWED_TARGETS}" "crypt")
+rots_verify_rotstool_guards("${ROTS_SRC_ROOT}")
 rots_make_manifest()
 
 add_executable(persistence_perf_benchmark EXCLUDE_FROM_ALL tests/persistence_perf_benchmark.cpp)

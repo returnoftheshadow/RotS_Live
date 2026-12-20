@@ -46,7 +46,7 @@ struct FixtureAccountInput {
 struct FixtureStorageOptions {
     const rotstool::publication::PublicationOps *ops = nullptr; // Borrowed; defaults to system().
     rots::account_domain::PasswordHasher *hasher =
-        nullptr; // Borrowed; defaults to crypt() SHA-512.
+        nullptr; // Borrowed; defaults to portable SHA-512-crypt ($6$).
     // Optional readback hook replacing ops->read_regular_file during verification.
     // Receives the published file path; returns false with a sanitized reason on failure.
     std::function<bool(const std::filesystem::path &, std::string &, std::string &)>

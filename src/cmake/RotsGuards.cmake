@@ -1,6 +1,11 @@
 # Fail the configure step when binary, or anything it links, compiles a source from a folder
-# matching the regular expression forbidden.
+# matching the regular expression forbidden. Optional third argument sets the root used to compute
+# relative paths (defaults to PROJECT_SOURCE_DIR).
 function(rots_guard_binary binary forbidden)
+    set(guard_root "${PROJECT_SOURCE_DIR}")
+    if(ARGC GREATER 2 AND NOT "${ARGV2}" STREQUAL "")
+        set(guard_root "${ARGV2}")
+    endif()
     set(queue ${binary})
     set(seen "")
     while(queue)
@@ -47,7 +52,7 @@ function(rots_guard_binary binary forbidden)
                     message(FATAL_ERROR
                         "${binary} cannot resolve relative ${source_property} '${source}' on INTERFACE_LIBRARY '${current}' under CMake ${CMAKE_VERSION}")
                 endif()
-                file(RELATIVE_PATH relative "${PROJECT_SOURCE_DIR}" "${absolute}")
+                file(RELATIVE_PATH relative "${guard_root}" "${absolute}")
                 if(relative MATCHES "(^|/)(${forbidden})/")
                     message(FATAL_ERROR "${binary} reaches ${source} through ${current}")
                 endif()
@@ -123,7 +128,15 @@ function(rots_guard_allowlist binary allowed_targets allowed_system_libs)
                     if(NOT lib_name IN_LIST allowed_system_libs)
                         message(FATAL_ERROR "${binary} links unapproved option '${option}' through '${current}'")
                     endif()
-                elseif(option MATCHES "\\.(a|so)(\\.|$)" OR option MATCHES "--whole-archive")
+                elseif(option MATCHES "^-Wl,-l(.+)$")
+                    set(lib_name "${CMAKE_MATCH_1}")
+                    if(NOT lib_name IN_LIST allowed_system_libs)
+                        message(FATAL_ERROR "${binary} links unapproved option '${option}' through '${current}'")
+                    endif()
+                elseif(option MATCHES "\\.(a|so|dylib|tbd)(\\.|$)"
+                    OR option MATCHES "--whole-archive"
+                    OR option MATCHES "^-(force_load|all_load|framework|weak_framework|weak_library)$"
+                    OR option MATCHES "^-Wl,-(framework|weak_framework|force_load|all_load|weak_library|load_hidden|reexport_library)(,|$)")
                     message(FATAL_ERROR "${binary} links unapproved archive option '${option}' through '${current}'")
                 endif()
             endforeach()

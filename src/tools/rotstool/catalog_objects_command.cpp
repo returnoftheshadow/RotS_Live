@@ -1,5 +1,6 @@
 #include "catalog_objects_command.h"
 
+#include "path_boundary.h"
 #include "rots/catalog_exporters/object_catalog.h"
 #include "rots/diagnostic_log/null_logger.h"
 #include "rots/storage_fs/atomic_file_store.h"
@@ -85,53 +86,6 @@ namespace {
             return false;
         }
         out_request.keywords = std::move(keywords);
-        return true;
-    }
-
-    // Rejects raw ".." segments, canonicalizes ancestors above the boundary directory (so symlinked
-    // system prefixes like macOS /tmp work), and refuses a symlink at the boundary directory itself.
-    bool resolve_non_symlink_boundary(const disk::path& path, disk::path& out_canonical)
-    {
-        for (const auto& part : path) {
-            if (part == "..") {
-                return false;
-            }
-        }
-        disk::path trimmed = path.lexically_normal();
-        if (!trimmed.has_filename() && trimmed != trimmed.root_path()) {
-            trimmed = trimmed.parent_path();
-        }
-        disk::path candidate = trimmed;
-        if (trimmed != trimmed.root_path()) {
-            const disk::path parent = trimmed.parent_path();
-            const disk::path name = trimmed.filename();
-            if (!parent.empty()) {
-                std::error_code error;
-                const disk::path canonical_parent = disk::weakly_canonical(parent, error);
-                if (error) {
-                    return false;
-                }
-                candidate = canonical_parent / name;
-            }
-        }
-        disk::path current;
-        for (const auto& part : candidate) {
-            current /= part;
-            if (part.empty() || part == candidate.root_name()
-                || part == candidate.root_directory() || part == ".") {
-                continue;
-            }
-            std::error_code error;
-            const auto status = disk::symlink_status(current, error);
-            if (error == std::errc::no_such_file_or_directory) {
-                out_canonical = candidate;
-                return true;
-            }
-            if (error || disk::is_symlink(status)) {
-                return false;
-            }
-        }
-        out_canonical = candidate;
         return true;
     }
 
@@ -271,6 +225,12 @@ int run_catalog_objects_with_hooks(const std::vector<std::string>& arguments,
         return EXIT_CODE_USAGE;
     }
 
+    const bool lib_has_nul = request.lib.find('\0') != std::string::npos;
+    const bool output_has_nul = request.output.find('\0') != std::string::npos;
+    if (lib_has_nul || output_has_nul) {
+        report_failure(err, "preflight", "path", "UNSAFE_OR_SYMLINK_PATH");
+        return EXIT_CODE_FAILURE;
+    }
     disk::path lib_root(request.lib);
     const disk::path raw_output_path(request.output);
     const disk::path leaf = raw_output_path.filename();
@@ -284,15 +244,19 @@ int run_catalog_objects_with_hooks(const std::vector<std::string>& arguments,
         return EXIT_CODE_USAGE;
     }
 
-    disk::path canonical_lib;
-    disk::path output_parent;
-    if (!lib_root.is_absolute() || !raw_output_path.is_absolute()
-        || !resolve_non_symlink_boundary(lib_root, canonical_lib)
-        || !resolve_non_symlink_boundary(raw_output_parent, output_parent)) {
+    const paths::BoundaryOptions boundary_options {
+        paths::RelativePathPolicy::RequireAbsolute,
+        paths::LeafExistencePolicy::MayBeAbsent,
+    };
+    const auto canonical_lib = paths::resolve_boundary_path(lib_root, boundary_options);
+    const auto canonical_output_parent =
+        paths::resolve_boundary_path(raw_output_parent, boundary_options);
+    if (!canonical_lib || !canonical_output_parent) {
         report_failure(err, "preflight", "path", "UNSAFE_OR_SYMLINK_PATH");
         return EXIT_CODE_FAILURE;
     }
-    lib_root = std::move(canonical_lib);
+    lib_root = *canonical_lib.value();
+    const disk::path output_parent = *canonical_output_parent.value();
     const disk::path output_path = output_parent / leaf;
 
     std::error_code status_error;

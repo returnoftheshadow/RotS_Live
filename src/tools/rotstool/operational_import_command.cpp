@@ -1,6 +1,7 @@
 #include "operational_import_command.h"
 #include "operational_preflight.h"
 #include "operational_publish.h"
+#include "path_boundary.h"
 #include "rots/diagnostic_log/null_logger.h"
 #include "rotstool_command.h"
 #include <ostream>
@@ -48,8 +49,28 @@ namespace {
             report.reject("CONFIRM_PRODUCER_FROM_SNAPSHOT_RECORDS");
             return EXIT_CODE_FAILURE;
         }
-        const std::filesystem::path input(request.source);
-        const std::filesystem::path output(request.destination);
+        const paths::BoundaryOptions boundary_options {
+            paths::RelativePathPolicy::RequireAbsolute,
+            paths::LeafExistencePolicy::MayBeAbsent,
+        };
+        const auto resolved_input = paths::resolve_boundary_path(request.source, boundary_options);
+        if (!resolved_input) {
+            report.bind(Phase::SOURCE, {});
+            report.complete = false;
+            report.reject("INVALID_ROOT_PATH");
+            return EXIT_CODE_FAILURE;
+        }
+
+        const auto resolved_output = paths::resolve_boundary_path(request.destination, boundary_options);
+        if (!resolved_output) {
+            report.bind(Phase::DESTINATION, {});
+            report.complete = false;
+            report.reject("INVALID_ROOT_PATH");
+            return EXIT_CODE_FAILURE;
+        }
+
+        const std::filesystem::path& input = *resolved_input.value();
+        const std::filesystem::path& output = *resolved_output.value();
         rots::diagnostic_log::NullLogger logger;
         rots::storage_fs::AtomicFileStore source(input, logger, &report);
         rots::storage_fs::AtomicFileStore destination(output, logger, &report);

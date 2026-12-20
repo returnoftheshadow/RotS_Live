@@ -23,6 +23,45 @@ bin/rotstool help
 bin/rotstool help operational import
 ```
 
+### Build and test natively on 64-bit macOS
+
+`rotstool` has no 32-bit, `libcrypt`, or legacy server dependencies, so you can
+build and run it natively on 64-bit macOS (Apple Silicon or Intel) without
+Docker:
+
+```sh
+cmake -S src/tools/rotstool -B build-rotstool
+cmake --build build-rotstool -j
+ctest --test-dir build-rotstool --output-on-failure
+build-rotstool/bin/rotstool help
+```
+
+To build offline, pass `-DFETCHCONTENT_SOURCE_DIR_GOOGLETEST=<path>` pointing
+at an unpacked GoogleTest v1.17.0 tree. On hosts without glibc (such as macOS),
+`rotstool_fixture_smoke` automatically runs with `--portable-random` because the
+exact seeded attribute rolls depend on glibc's `rand()` stream;
+`rotstool_readback_probe` (which links the legacy server libraries) stays in
+the 32-bit Linux build. Password hashes produced by `fixtures write` use a
+portable SHA-512-crypt (`$6$`) implementation compatible with glibc/libxcrypt.
+Local macOS execution is the verification bar for native macOS builds.
+
+Note that `ctest --test-dir build-rotstool` runs `rotstool_tests` (the
+standalone command/boundary unit tests), symbol isolation, and the CLI smoke
+tests. To run `Sha512CryptHasher`'s unit tests natively on macOS, build
+`src/account_domain` standalone:
+
+```sh
+cmake -S src/account_domain -B build-account-domain
+cmake --build build-account-domain -j
+ctest --test-dir build-account-domain --output-on-failure
+```
+
+The five fixture unit-test files that verify parity against legacy server
+headers (`rotstool_fixture_spec_tests.cpp`, `rotstool_fixture_maker_tests.cpp`,
+`rotstool_fixture_lib_writer_tests.cpp`, `rotstool_fixtures_write_tests.cpp`,
+and `rotstool_private_publication_tests.cpp`) remain in the 32-bit Linux
+`ageland_tests` suite.
+
 The separate `fixtures write` command creates test characters for the
 [integration harness](../tests/integration/README.md). Keep it away from real snapshots.
 
@@ -36,8 +75,13 @@ The separate `fixtures write` command creates test characters for the
    Neither the machine running the import nor file lengths prove the producer.
    Stop if the layout is unknown, mixed or different.
 3. Prepare an existing, empty directory owned by the operator with mode `0700`.
-   Use absolute physical paths under trusted parents. Keep the trees separate.
-   Neither may contain the other. Avoid symlinks, case aliases and special files.
+   Use absolute paths with no `..` segments under trusted operator-controlled
+   parents. Symlinked ancestors above the snapshot or destination root (such as
+   `/tmp` or `/var` on macOS) are resolved automatically; symlinks at or below
+   either root are refused. Because portable `std::filesystem` cannot eliminate
+   path-based TOCTOU, keep parent directories under operator control for the
+   duration of the run. Keep the trees separate. Neither may contain the other.
+   Avoid case aliases and special files.
    A hidden file or a reservation from a previous run also makes a destination
    nonempty.
 4. Reserve space for the outputs and temporary files. Keep the summary and error
