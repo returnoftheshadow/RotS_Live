@@ -261,6 +261,7 @@ def refill_caster(implementor: GameSession) -> None:
     assert restored.contains("Done."), restored.text
 
 
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="summon reaches a player standing in a dark room")
 @pytest.mark.schedule("affect-hours")
 @pytest.mark.characters(IMPLEMENTOR, CASTER, DARK_VICTIM)
 def test_a_mage_cannot_summon_a_player_standing_in_a_dark_room(server) -> None:
@@ -273,8 +274,7 @@ def test_a_mage_cannot_summon_a_player_standing_in_a_dark_room(server) -> None:
     sight test when the casting delay ends, so reaching dark rooms needs both checks changed.
     The control moves the same victim to a lit room of the same zone.
     The one draw left that can change the outcome is the concentration roll in do_cast, which
-    cast_summon repeats; the affect-hours schedule keeps everything else from drawing. When
-    summon is changed to reach dark rooms, this test becomes a strict xfail.
+    cast_summon repeats; the affect-hours schedule keeps everything else from drawing.
     """
     implementor = server.login(IMPLEMENTOR.name)
     caster = server.login(CASTER.name)
@@ -334,7 +334,6 @@ def test_a_mage_cannot_summon_a_player_standing_in_a_dark_room(server) -> None:
     assert world.ROOM_ARENA_CENTRE_NAME in summoned, summoned
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="pending: summon reaches a player standing in a dark room")
 @pytest.mark.schedule("affect-hours")
 @pytest.mark.characters(IMPLEMENTOR, CASTER, DARK_VICTIM)
 def test_a_mage_summons_a_player_standing_in_a_dark_room(server) -> None:
@@ -450,6 +449,11 @@ def test_a_player_five_map_squares_away_is_summoned(server) -> None:
     assert world.ROOM_ARENA_CENTRE_NAME in summoned, summoned
 
 
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="summon's distance bonus is the straight-line distance, the same in every direction",
+)
 @pytest.mark.schedule("affect-hours")
 @pytest.mark.characters(IMPLEMENTOR, TWENTY_SQUARES_CASTER, ARENA_VICTIM, CORNER_VICTIM)
 def test_summon_reaches_a_player_twenty_squares_away_in_one_direction_but_never_the_same_distance_in_another(
@@ -463,8 +467,7 @@ def test_summon_reaches_a_player_twenty_squares_away_in_one_direction_but_never_
     so a weak victim there never saves, and 24 for zone 11, past new_saves_spell's forced save, so
     that victim always saves.
     The one draw left that can change the outcome is the concentration roll in do_cast, which
-    cast_summon repeats; the affect-hours schedule keeps everything else from drawing. When the
-    distance arithmetic changes, this test becomes a strict xfail.
+    cast_summon repeats; the affect-hours schedule keeps everything else from drawing.
     """
     implementor = server.login(IMPLEMENTOR.name)
     caster = server.login(TWENTY_SQUARES_CASTER.name)
@@ -530,11 +533,6 @@ def test_summon_reaches_a_player_twenty_squares_away_in_one_direction_but_never_
     assert arena_stayed.room_name() == world.ROOM_ARENA_WEST_NAME, arena_stayed.text
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="pending: a player twenty map squares away always resists, in either direction",
-)
 @pytest.mark.schedule("affect-hours")
 @pytest.mark.characters(IMPLEMENTOR, TWENTY_SQUARES_CASTER, ARENA_VICTIM, CORNER_VICTIM)
 def test_a_player_twenty_map_squares_away_always_resists_in_either_direction(server) -> None:
