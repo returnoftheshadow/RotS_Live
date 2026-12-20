@@ -21,11 +21,15 @@ struct IssueTrace final : FileIssueSink {
     {
         if (count < events.size()) {
             events[count] = issue;
+            children[count] = disk::path::string_type(issue.child);
+            events[count].child = { };
         }
         ++count;
     }
 
-    std::array<FileIssue, 8> events { }; // Captured in callback order.
+    std::array<FileIssue, 8> events { }; // Captured in callback order, without the entry name.
+    // Copied entry names, which the issue only borrows.
+    std::array<disk::path::string_type, 8> children { };
     std::size_t count = 0; // Counts callbacks beyond the buffer as well.
 };
 
@@ -175,7 +179,9 @@ TEST_F(StorageFs, CountsHiddenReservationsAndRefusesToTreatTheDirectoryAsEmpty)
     ASSERT_EQ(trace.count, 2u);
     EXPECT_EQ(trace.events[0].scope, FileScope::LISTING);
     EXPECT_EQ(trace.events[0].item, 1u);
+    EXPECT_TRUE(trace.children[0].empty());
     EXPECT_EQ(trace.events[1].action, "list_reservation");
+    EXPECT_EQ(trace.children[1], disk::path(".rots-txn-private").native());
     const auto inspected = store.inspect_recovery();
     ASSERT_TRUE(inspected);
     ASSERT_EQ(inspected.value()->size(), 1u);
@@ -206,6 +212,27 @@ TEST_F(StorageFs, BoundsSortedInventoryAndReportsTheFirstExcessPosition)
     EXPECT_EQ(trace.events[1].scope, FileScope::LISTING);
     EXPECT_EQ(trace.events[1].item, 2u);
     EXPECT_EQ(trace.events[1].action, "list_limit");
+}
+
+TEST_F(StorageFs, NamesTheRefusedEntryOnlyToTheTypedObserver)
+{
+    IssueTrace trace;
+    AtomicFileStore store(root, *this, &trace);
+    ASSERT_TRUE(store.replace("nested/good", "", NEW_WITH_PARENTS));
+    ASSERT_TRUE(std::ofstream(root / "nested/bad~name"));
+    const auto refused = store.list_bounded("nested", 4);
+    ASSERT_FALSE(refused);
+    EXPECT_EQ(*refused.error(), StoreError::INVALID_ARGUMENT);
+    ASSERT_EQ(trace.count, 1u);
+    EXPECT_EQ(trace.events[0].action, "list_name");
+    EXPECT_EQ(trace.children[0], disk::path("bad~name").native());
+    ASSERT_TRUE(disk::remove(root / "nested/bad~name"));
+    ASSERT_TRUE(disk::remove(root / "nested/good"));
+    const auto missing = store.read_bounded("nested/absent", 8);
+    ASSERT_FALSE(missing);
+    ASSERT_EQ(trace.count, 2u);
+    EXPECT_EQ(trace.events[1].scope, FileScope::SINGLE);
+    EXPECT_TRUE(trace.children[1].empty());
 }
 
 TEST_F(StorageFs, CountsPendingCleanupEvenWhenVerifyingOnlyPublishedFiles)

@@ -2,7 +2,9 @@
 #include "operational_import_report.h"
 #include "rotstool_command.h"
 #include <gtest/gtest.h>
+#include <initializer_list>
 #include <sstream>
+#include <string>
 
 namespace rotstool::operational {
 namespace {
@@ -66,6 +68,51 @@ namespace {
         EXPECT_NE(retry_summary.str().find("exit=4 publication=uncertain"), std::string::npos);
     }
     namespace disk = std::filesystem;
+
+    // Build a native name from explicit code units, so the expectation holds on every platform.
+    disk::path native_name(std::initializer_list<unsigned int> codes)
+    {
+        disk::path::string_type units;
+        for (const auto code : codes) {
+            units.push_back(static_cast<disk::path::value_type>(code));
+        }
+        return disk::path(units);
+    }
+
+    TEST(OperationalImportReport, EscapesEveryUnitThatCouldForgeOrSplitALine)
+    {
+        ImportReport report;
+        report.bind(Phase::SOURCE, { Store::BOARDS }, "boards");
+        // "odd", ESC, space, backslash, LF, then the two UTF-8 bytes of e-acute.
+        const auto child = native_name({ 'o', 'd', 'd', 0x1b, ' ', '\\', '\n', 0xc3, 0xa9 });
+        report.record({ FileScope::LISTING, 2, "list_name", StoreError::INVALID_ARGUMENT, 0, child.native() });
+        std::ostringstream out;
+        std::ostringstream err;
+        report.print(1, out, err);
+        EXPECT_NE(err.str().find("ERROR source boards file=boards/odd\\x1b\\x20\\x5c\\x0a\\xc3\\xa9 child=2 operation=list_name"),
+            std::string::npos)
+            << err.str();
+        EXPECT_EQ(out.str().find("file="), std::string::npos);
+    }
+
+    TEST(OperationalImportReport, NamesOnlyInputsAndMarksATruncatedPath)
+    {
+        ImportReport report;
+        report.bind(Phase::SOURCE, { Store::BOARDS }, "boards");
+        const disk::path child(std::string(600, 'a'));
+        report.record({ FileScope::LISTING, 1, "list_name", StoreError::INVALID_ARGUMENT, 0, child.native() });
+        report.record({ FileScope::ROOT, 0, "root", StoreError::INVALID_ARGUMENT, 0 });
+        report.targets.push_back({ Store::MAIL, 1 });
+        report.bind(Phase::STAGE, report.targets.front());
+        report.record({ FileScope::BATCH, 1, "write", StoreError::IO_FAILURE, 5 });
+        std::ostringstream out;
+        std::ostringstream err;
+        report.print(1, out, err);
+        const auto kept = "file=boards/" + std::string(505, 'a') + "... child=1 ";
+        EXPECT_NE(err.str().find(kept), std::string::npos) << err.str();
+        EXPECT_NE(err.str().find("ERROR source boards operation=root"), std::string::npos);
+        EXPECT_NE(err.str().find("ERROR stage mail mailbox=1 target=1 operation=write"), std::string::npos);
+    }
 
     // Run the real command against a fresh offline snapshot and isolated scratch root.
     class OperationalImport : public rots::storage_fs::testing_support::ScratchTree {
@@ -134,7 +181,8 @@ namespace {
         EXPECT_FALSE(present("output/boards"));
         EXPECT_FALSE(present("output/mail"));
         EXPECT_NE(errors.str().find("reason=EXCLUDED"), std::string::npos);
-        EXPECT_NE(errors.str().find("vnum=1104 reason=ABSENT"), std::string::npos);
+        EXPECT_NE(errors.str().find("SKIP boards file=boards/general.boa vnum=1104 reason=ABSENT\n"), std::string::npos);
+        EXPECT_NE(errors.str().find("SKIP boards file=boards/mail.boa reason=EXCLUDED\n"), std::string::npos);
         EXPECT_NE(summary.str().find("verification=passed"), std::string::npos);
         std::ofstream(root / "output/badsites.json") << "preserve";
         EXPECT_EQ(run(), 1);
@@ -194,8 +242,8 @@ namespace {
         EXPECT_EQ(status.find("WARN"), std::string::npos);
         EXPECT_EQ(diagnostics.find("PRIVATE"), std::string::npos);
         const auto warnings = warning_lines(diagnostics);
-        EXPECT_EQ(warnings, "WARN boards vnum=1104 post=1 message=2 reason=DRAFT_AS_EMPTY\n"
-                            "WARN boards vnum=1104 post=3 message=9 reason=DRAFT_AS_EMPTY\n");
+        EXPECT_EQ(warnings, "WARN boards file=boards/general.boa vnum=1104 post=1 message=2 reason=DRAFT_AS_EMPTY\n"
+                            "WARN boards file=boards/general.boa vnum=1104 post=3 message=9 reason=DRAFT_AS_EMPTY\n");
 
         auto completed = header;
         completed += empty_post(2, PostBody::EMPTY);
@@ -236,9 +284,9 @@ namespace {
         EXPECT_NE(summary.str().find("errors=101 omitted=1"), std::string::npos);
         EXPECT_NE(summary.str().find("drafts=102"), std::string::npos);
         const auto diagnostics = errors.str();
-        std::string expected = "WARN boards vnum=1106 post=1 message=5 reason=DRAFT_AS_EMPTY\n";
+        std::string expected = "WARN boards file=boards/immort.boa vnum=1106 post=1 message=5 reason=DRAFT_AS_EMPTY\n";
         for (int position = 1; position <= 101; ++position) {
-            expected += "WARN boards vnum=1104 post=";
+            expected += "WARN boards file=boards/general.boa vnum=1104 post=";
             expected += std::to_string(position);
             expected += " message=";
             expected += std::to_string(102 - position);
@@ -246,7 +294,7 @@ namespace {
         }
 
         EXPECT_EQ(warning_lines(diagnostics), expected);
-        EXPECT_NE(diagnostics.find("bans group=100 "), std::string::npos);
+        EXPECT_NE(diagnostics.find("bans file=misc/badsites group=100 "), std::string::npos);
         EXPECT_EQ(diagnostics.find("PRIVATE"), std::string::npos);
         EXPECT_TRUE(disk::is_empty(root / "output"));
     }
@@ -256,8 +304,9 @@ namespace {
         std::ofstream(root / "input/misc/pklist", std::ios::binary) << std::string(72, '\0');
         std::ofstream(root / "input/misc/badsites") << "no PRIVATE 89 USER";
         ASSERT_EQ(run(), 1);
-        EXPECT_NE(errors.str().find("kills row=3 byte=56 field=victim"), std::string::npos);
-        EXPECT_NE(errors.str().find("bans group=1 byte=0 field=level"), std::string::npos);
+        EXPECT_NE(errors.str().find("ERROR validate kills file=misc/pklist row=3 byte=56 field=victim"), std::string::npos);
+        EXPECT_NE(errors.str().find("ERROR validate bans file=misc/badsites group=1 byte=0 field=level"), std::string::npos);
+        EXPECT_EQ(summary.str().find("file="), std::string::npos);
         EXPECT_EQ(errors.str().find("PRIVATE"), std::string::npos);
         EXPECT_EQ(summary.str().find("PRIVATE"), std::string::npos);
         EXPECT_EQ(errors.str().find(root.string()), std::string::npos);
@@ -270,7 +319,27 @@ namespace {
         const auto extra = root / "input/boards/unknown.boa";
         std::ofstream(extra) << "PRIVATE";
         EXPECT_EQ(run(), 1);
+        EXPECT_NE(errors.str().find("ERROR source boards file=boards/unknown.boa reason=UNKNOWN_BOARD_FILE\n"),
+            std::string::npos)
+            << errors.str();
+        EXPECT_EQ(errors.str().find("PRIVATE"), std::string::npos);
         ASSERT_TRUE(disk::remove(extra));
+        const auto folder = root / "input/boards/archive";
+        ASSERT_TRUE(disk::create_directory(folder));
+        errors.str("");
+        EXPECT_EQ(run(), 1);
+        EXPECT_NE(errors.str().find("ERROR source boards file=boards/archive reason=UNEXPECTED_BOARD_DIRECTORY\n"),
+            std::string::npos)
+            << errors.str();
+        ASSERT_TRUE(disk::remove(folder));
+        const auto refused = root / "input/boards/bad~name";
+        ASSERT_TRUE(std::ofstream(refused));
+        errors.str("");
+        EXPECT_EQ(run(), 1);
+        EXPECT_NE(errors.str().find("ERROR source boards file=boards/bad~name child=1 operation=list_name"),
+            std::string::npos)
+            << errors.str();
+        ASSERT_TRUE(disk::remove(refused));
         const auto reservation = root / "output/.rots-txn-leftover";
         ASSERT_TRUE(disk::create_directory(reservation));
         EXPECT_EQ(run(), 1);
@@ -278,9 +347,34 @@ namespace {
         for (const auto* name : { "plrmail", "pklist", "badsites" }) {
             const auto file = root / "input/misc" / name;
             ASSERT_TRUE(disk::remove(file));
+            errors.str("");
             EXPECT_EQ(run(), 1) << name;
+            const auto named = std::string("file=misc/") + name + " operation=target system=";
+            EXPECT_NE(errors.str().find(named), std::string::npos) << errors.str();
             ASSERT_TRUE(std::ofstream(file));
         }
+        EXPECT_TRUE(disk::is_empty(root / "output"));
+    }
+
+    TEST_F(OperationalImport, NamesADamagedMailFileWithoutItsContents)
+    {
+        // One header block with unterminated names and an invalid link, then a short file.
+        std::string mail(4, '\xff');
+        mail += std::string(96, 'P');
+        std::ofstream(root / "input/misc/plrmail", std::ios::binary) << mail;
+        ASSERT_EQ(run(), 1);
+        const auto diagnostics = errors.str();
+        EXPECT_NE(diagnostics.find("ERROR validate mail file=misc/plrmail byte=0 block=0 field=mail_link reason=INVALID_VALUE\n"),
+            std::string::npos)
+            << diagnostics;
+        EXPECT_EQ(diagnostics.find("PPP"), std::string::npos);
+        EXPECT_EQ(diagnostics.find(root.string()), std::string::npos);
+        std::ofstream(root / "input/misc/plrmail", std::ios::binary) << std::string(150, 'P');
+        errors.str("");
+        ASSERT_EQ(run(), 1);
+        EXPECT_NE(errors.str().find("ERROR validate mail file=misc/plrmail block=100 field=file_size reason=TRUNCATED\n"),
+            std::string::npos)
+            << errors.str();
         EXPECT_TRUE(disk::is_empty(root / "output"));
     }
 

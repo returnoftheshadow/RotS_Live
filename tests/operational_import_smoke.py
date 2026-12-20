@@ -192,6 +192,7 @@ def mixed(tool: Path, root: Path) -> None:
         invoke(tool, source, destination, 1)
         rejected = root / f"{label}-rejected"
         rejected.mkdir(mode=0o700)
+        refused_files(tool, source, rejected)
         with (source / "misc/badsites").open("ab") as bans:
             bans.write(b"bad PRIVATE_SITE 4 PRIVATE_NAME\n")
 
@@ -210,6 +211,29 @@ def mixed(tool: Path, root: Path) -> None:
         oversized = invoke(tool, source, rejected, 1)
         assert b"field=site limit_bytes=50 reason=LIMIT" in oversized
         assert b"kills_errors=1 bans_errors=1" in oversized
+
+
+def refused_files(tool: Path, source: Path, destination: Path) -> None:
+    """Verify the report names each refused input by its escaped snapshot path and never prints its contents."""
+    stray = source / "boards/stray.bak"
+    stray.write_bytes(b"PRIVATE_STRAY")
+    report = invoke(tool, source, destination, 1)
+    stray.unlink()
+    assert b"ERROR source boards file=boards/stray.bak reason=UNKNOWN_BOARD_FILE\n" in report
+    lines = report.splitlines()
+    summary = next(line for line in lines if line.startswith(b"exit="))
+    assert b"file=" not in summary, "summary names a file"
+
+    if os.name != "posix":
+        return
+
+    # ESC, a space and a UTF-8 letter must not reach the terminal unescaped.
+    hostile = source / os.fsdecode(b"boards/odd\x1b[2J \xc3\xa9.boa")
+    hostile.write_bytes(b"PRIVATE_HOSTILE")
+    report = invoke(tool, source, destination, 1)
+    hostile.unlink()
+    assert b"file=boards/odd\\x1b[2J\\x20\\xc3\\xa9.boa child=" in report, "hostile name not escaped"
+    assert b"\x1b" not in report, "raw control byte in importer report"
 
 
 def closed_pipe(tool: Path, root: Path) -> None:

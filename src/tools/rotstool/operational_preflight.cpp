@@ -78,6 +78,7 @@ namespace {
                 return entry.directory && entry.key == required;
             };
             if (std::none_of(entries.begin(), entries.end(), matches)) {
+                report.bind(Phase::SOURCE, { }, required);
                 report.reject("REQUIRED_SOURCE_DIRECTORY_MISSING");
                 return false;
             }
@@ -97,13 +98,13 @@ namespace {
 
         std::optional<ValidatedImport> read()
         {
-            report.bind(Phase::SOURCE, { Store::BOARDS });
+            report.bind(Phase::SOURCE, { Store::BOARDS }, "boards");
             const auto boards = source.list_bounded("boards", MAX_CHILDREN);
             if (!boards || !inventory(*boards.value())) {
                 report.complete = false;
                 return std::nullopt;
             }
-            report.bind(Phase::SOURCE, { });
+            report.bind(Phase::SOURCE, { }, "misc");
             const auto misc = source.list_bounded("misc", MAX_CHILDREN);
             if (!misc) {
                 report.complete = false;
@@ -134,6 +135,7 @@ namespace {
 
             for (const auto& entry : entries) {
                 const auto name = entry.key.filename();
+                report.bind(Phase::SOURCE, { Store::BOARDS }, entry.key);
                 if (entry.directory) {
                     report.reject("UNEXPECTED_BOARD_DIRECTORY");
                     return false;
@@ -169,7 +171,7 @@ namespace {
             }
             const auto limit = std::min(input_left, MAX_LEGACY_BYTES);
             location.bytes = limit;
-            report.bind(Phase::SOURCE, location);
+            report.bind(Phase::SOURCE, location, key);
             const auto before = report.errors();
             const auto raw = source.read_bounded(key, limit);
             if (!raw) {
@@ -190,7 +192,7 @@ namespace {
                 return false;
             }
             input_left -= raw.value()->size();
-            report.bind(Phase::VALIDATE, location);
+            report.bind(Phase::VALIDATE, location, key);
             DecodeIssues issues;
             const auto decoded = decode(*raw.value(), &issues);
             report.collect(location, issues);
@@ -211,9 +213,11 @@ namespace {
             return true;
         }
 
-        bool target(Location location, std::size_t size, std::vector<SourcePosition> positions = { })
+        // Reserve output for one artifact derived from the input file key.
+        bool target(Location location, const disk::path& key, std::size_t size,
+            std::vector<SourcePosition> positions = { })
         {
-            report.bind(Phase::VALIDATE, location);
+            report.bind(Phase::VALIDATE, location, key);
             if (size > output_left) {
                 stop("TOTAL_OUTPUT_LIMIT");
                 return false;
@@ -235,6 +239,7 @@ namespace {
                     return;
                 }
                 const auto name = std::string(board.short_name) + ".boa";
+                const auto key = disk::path("boards") / name;
                 if (!present.count(name)) {
                     report.absent.push_back(board.vnum);
                     continue;
@@ -247,7 +252,7 @@ namespace {
                 };
                 BoardRecord records;
                 std::vector<SourcePosition> positions;
-                if (!read_file(location, disk::path("boards") / name, decode, records, positions)) {
+                if (!read_file(location, key, decode, records, positions)) {
                     valid = false;
                     continue;
                 }
@@ -259,9 +264,11 @@ namespace {
                     continue;
                 }
 
-                if (!target(location, *bytes.value(), std::move(positions))
-                    || !target({ Store::BOARDS, vnum, Artifact::INDEX }, exports.value()->index)
-                    || !target({ Store::BOARDS, vnum, Artifact::HTML }, exports.value()->html)) {
+                const std::size_t board_bytes = *bytes.value();
+                const auto& board_exports = *exports.value();
+                if (!target(location, key, board_bytes, std::move(positions))
+                    || !target({ Store::BOARDS, vnum, Artifact::INDEX }, key, board_exports.index)
+                    || !target({ Store::BOARDS, vnum, Artifact::HTML }, key, board_exports.html)) {
                     return;
                 }
                 posts += records.entries.size();
@@ -275,8 +282,9 @@ namespace {
 
         void read_mail()
         {
+            const disk::path key = "misc/plrmail";
             std::vector<SourcePosition> positions;
-            if (!read_file({ Store::MAIL }, "misc/plrmail", decode_legacy_mail, result.mail, positions)) {
+            if (!read_file({ Store::MAIL }, key, decode_legacy_mail, result.mail, positions)) {
                 return;
             }
 
@@ -284,7 +292,7 @@ namespace {
             std::size_t group = 0;
             for (const auto& [name, records] : result.mail) {
                 Location location { Store::MAIL, ++group };
-                report.bind(Phase::VALIDATE, location);
+                report.bind(Phase::VALIDATE, location, key);
                 const auto count = records.entries.size();
                 if (count == 0 || count > positions.size() - offset || mailbox_key(name).empty()) {
                     stop("INVALID_MAILBOX");
@@ -303,7 +311,8 @@ namespace {
                     return;
                 }
 
-                if (!target(location, *bytes.value(), std::move(origins))) {
+                const std::size_t mailbox_bytes = *bytes.value();
+                if (!target(location, key, mailbox_bytes, std::move(origins))) {
                     return;
                 }
                 offset = end;
@@ -325,7 +334,8 @@ namespace {
             }
             const auto index = static_cast<std::size_t>(location.store) - 1;
             report.counts[index] = out_records.entries.size();
-            target(location, *bytes.value(), std::move(positions));
+            const std::size_t history_bytes = *bytes.value();
+            target(location, key, history_bytes, std::move(positions));
         }
 
         AtomicFileStore& source; // Exclusively held snapshot, used for reads only.

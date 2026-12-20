@@ -2,6 +2,7 @@
 #include "rots/persistence_codec/operational_limits.h"
 #include "validated_import.h"
 #include <ostream>
+#include <type_traits>
 
 namespace rotstool::operational {
 using namespace rots::persistence_codec;
@@ -197,12 +198,83 @@ namespace {
         { "publication=complete cleanup=clean verification=failed", "Quarantine the result for comparison. Do not use or retry." },
         { "publication=complete cleanup=pending verification=failed", "Quarantine the result and inspect remaining scratch files. Do not use or retry." }
     };
+
+    // Name the legacy file a catalog board is read from. Catalog names are fixed ASCII, and
+    // every vnum the report holds comes from the catalog.
+    void describe_board_file(std::int32_t vnum, std::ostream& err)
+    {
+        if (const auto* board = find_board(vnum)) {
+            err << " file=boards/" << board->short_name << ".boa";
+        }
+    }
 } // namespace
 
-void ImportReport::bind(Phase phase, Location location) noexcept
+void InputName::push(std::filesystem::path::value_type unit) noexcept
+{
+    if (length == units.size()) {
+        truncated = true;
+        return;
+    }
+    units[length++] = unit;
+}
+
+void InputName::assign(const std::filesystem::path& relative) noexcept
+{
+    length = 0;
+    truncated = false;
+    const EntryName native = relative.native();
+    for (const auto unit : native) {
+        if (unit == std::filesystem::path::preferred_separator) {
+            push('/');
+        } else {
+            push(unit);
+        }
+    }
+}
+
+void InputName::append(EntryName child) noexcept
+{
+    if (!empty()) {
+        push('/');
+    }
+
+    for (const auto unit : child) {
+        push(unit);
+    }
+}
+
+void InputName::print(std::ostream& out) const
+{
+    using Unit = std::make_unsigned_t<std::filesystem::path::value_type>;
+    constexpr std::string_view DIGITS = "0123456789abcdef";
+    for (std::size_t index = 0; index < length; ++index) {
+        const auto code = static_cast<std::uint32_t>(static_cast<Unit>(units[index]));
+        if (code > ' ' && code <= '~' && code != '\\') {
+            out << static_cast<char>(code);
+            continue;
+        }
+        int digits = 2;
+        char marker = 'x';
+        if (code > 0xFF) {
+            digits = 4;
+            marker = 'u';
+        }
+        out << '\\' << marker;
+        for (int shift = (digits - 1) * 4; shift >= 0; shift -= 4) {
+            out << DIGITS[(code >> shift) & 0xF];
+        }
+    }
+
+    if (truncated) {
+        out << "...";
+    }
+}
+
+void ImportReport::bind(Phase phase, Location location, const std::filesystem::path& file) noexcept
 {
     current = phase;
     active = location;
+    active_file.assign(file);
 }
 
 void ImportReport::append(Detail detail) noexcept
@@ -242,6 +314,14 @@ void ImportReport::append(Detail detail) noexcept
 void ImportReport::record(const FileIssue& issue) noexcept
 {
     auto location = active;
+    auto input = active_file;
+    if (issue.scope == FileScope::ROOT || issue.scope == FileScope::BATCH) {
+        // A store root or a staged output is not an input file.
+        input = { };
+    } else if (issue.scope == FileScope::LISTING && !issue.child.empty()) {
+        input.append(issue.child);
+    }
+
     if (issue.scope == FileScope::BATCH && issue.item > 0 && issue.item <= targets.size()) {
         auto& target = targets[issue.item - 1];
         if (current == Phase::COMMIT && issue.reason == StoreError::CLEANUP_FAILED) {
@@ -250,7 +330,10 @@ void ImportReport::record(const FileIssue& issue) noexcept
         location = target;
     }
     const auto reason = label(issue.reason);
-    append({ current, location, reason, { }, issue });
+    auto retained = issue;
+    // The entry name is borrowed for this call only; input holds the copy.
+    retained.child = { };
+    append({ current, location, input, reason, { }, retained });
 }
 
 void ImportReport::collect(Location location, const DecodeIssues& issues)
@@ -267,7 +350,7 @@ void ImportReport::collect(Location location, const DecodeIssues& issues)
         if (issue.field == DecodeField::LEVEL && issue.reason == DecodeReason::INVALID_VALUE) {
             reason = "UNKNOWN_BAN_LEVEL";
         }
-        append({ Phase::VALIDATE, location, reason, issue });
+        append({ Phase::VALIDATE, location, active_file, reason, issue });
     }
     const auto suppressed = issues.observed - issues.details.size();
     observed += suppressed;
@@ -276,18 +359,23 @@ void ImportReport::collect(Location location, const DecodeIssues& issues)
 
 void ImportReport::mismatch(std::size_t output, const SourcePosition& source) noexcept
 {
-    append({ current, active, "MISMATCH", { }, { }, output, source });
+    append({ current, active, active_file, "MISMATCH", { }, { }, output, source });
 }
 
 void ImportReport::reject(std::string_view reason) noexcept
 {
-    append({ current, active, reason });
+    append({ current, active, active_file, reason });
 }
 
 void ImportReport::describe(const Detail& detail, std::ostream& err)
 {
     const auto& location = detail.location;
     err << "ERROR " << label(detail.phase) << ' ' << label(location.store);
+    if (!detail.input.empty()) {
+        err << " file=";
+        detail.input.print(err);
+    }
+
     if (location.store == Store::BOARDS && location.number) {
         err << " vnum=" << location.number;
         if (location.artifact == Artifact::INDEX) {
@@ -393,15 +481,19 @@ void ImportReport::print(int code, std::ostream& out, std::ostream& err) const n
 
     try {
         for (const auto vnum : absent) {
-            err << "SKIP boards vnum=" << vnum << " reason=ABSENT\n";
+            err << "SKIP boards";
+            describe_board_file(vnum, err);
+            err << " vnum=" << vnum << " reason=ABSENT\n";
         }
 
         if (excluded_mail_board) {
-            err << "SKIP boards/mail.boa reason=EXCLUDED\n";
+            err << "SKIP boards file=boards/mail.boa reason=EXCLUDED\n";
         }
 
         for (const auto& warning : drafts) {
-            err << "WARN boards vnum=" << warning.vnum << " post=" << warning.draft.post
+            err << "WARN boards";
+            describe_board_file(static_cast<std::int32_t>(warning.vnum), err);
+            err << " vnum=" << warning.vnum << " post=" << warning.draft.post
                 << " message=" << warning.draft.message_number << " reason=DRAFT_AS_EMPTY\n";
         }
 
