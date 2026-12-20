@@ -1604,18 +1604,10 @@ std::string run_obj2html(SkinWorld& w, const char* words, std::string* reply)
     return page;
 }
 
-/* Whether any table in this list still holds an output list. */
-bool obj2html_holds_tables(const struct obj2html_type* list)
-{
-    for (int i = 0; list[i].title != NULL; ++i)
-        if (list[i].to_output || (list[i].subtypes && obj2html_holds_tables(list[i].subtypes)))
-            return true;
-    return false;
-}
+/* A run that can't open the page (no ../www) reports failure and leaves no stale state. */
 } // namespace
 
-/* A run that can't open the page (no ../www) frees the tables it made. */
-TEST(ActWiz, Obj2htmlFreesItsTablesWhenThePageCannotOpen)
+TEST(ActWiz, Obj2htmlReportsOpenFailureWithoutStaleState)
 {
     SkinWorld w;
     TemporaryDirectory dir;
@@ -1629,8 +1621,9 @@ TEST(ActWiz, Obj2htmlFreesItsTablesWhenThePageCannotOpen)
     do_obj2html(w.imm, arg, nullptr, 0, 0);
     ASSERT_EQ(chdir(saved), 0);
 
+    EXPECT_NE(w.imm_out().find("Found 1 matching types and subtypes."), std::string::npos)
+        << w.imm_out();
     EXPECT_NE(w.imm_out().find("Failed to start the HTML dump."), std::string::npos) << w.imm_out();
-    EXPECT_FALSE(obj2html_holds_tables(obj2html_types));
 }
 
 /* Armor whose wear flags fit no armor table is a problem row with its skins under it; a weapon

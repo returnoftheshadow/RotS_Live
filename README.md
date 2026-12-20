@@ -370,8 +370,8 @@ The same seed repeats the dice only when everything else matches too: the server
 ## Offline data conversion
 
 See the [rotstool operator guide](docs/rotstool.md) to convert an offline snapshot
-of boards, mail, player kills and bans, verify the private result and investigate
-failed imports.
+of boards, mail, player kills and bans, export an offline object catalogue,
+verify the private result and investigate failed runs.
 
 ## Contributing
 

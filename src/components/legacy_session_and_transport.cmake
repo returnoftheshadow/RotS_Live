@@ -154,6 +154,7 @@ rots_component(
         tests/profession_points_tests.cpp
         tests/standard_classes_tests.cpp
         tests/rotstool_command_tests.cpp
+        tests/rotstool_catalog_objects_tests.cpp
         tests/rotstool_operational_import_tests.cpp
         tests/rotstool_operational_publish_tests.cpp
         tests/rotstool_fixture_spec_tests.cpp
@@ -162,6 +163,7 @@ rots_component(
         tests/rotstool_fixtures_write_tests.cpp
         tests/rotstool_private_publication_tests.cpp
     DEPENDS
+        catalog_exporters
         color_palette
         dice
         clocks

@@ -1,0 +1,538 @@
+#include "../storage_fs/tests/storage_fixture.h"
+#include "catalog_objects_command.h"
+#include "fixtures/obj2html/catalog_html.h"
+#include "rotstool_command.h"
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <map>
+#include <sstream>
+#include <string>
+#include <system_error>
+#include <vector>
+
+namespace rotstool {
+namespace {
+
+    namespace disk = std::filesystem;
+
+    disk::path repo_world_fixture()
+    {
+        return disk::path(__FILE__).parent_path().parent_path().parent_path()
+            / "tests/fixtures/persistence/world";
+    }
+
+    bool has_staging_residue(const disk::path& dir)
+    {
+        std::error_code error;
+        for (const auto& entry : disk::directory_iterator(dir, error)) {
+            if (entry.path().filename().string().rfind(".rots-catalog-", 0) == 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    std::map<std::string, std::string> snapshot_tree(const disk::path& root)
+    {
+        std::map<std::string, std::string> snap;
+        std::error_code error;
+        for (const auto& entry : disk::recursive_directory_iterator(root, error)) {
+            if (!entry.is_regular_file(error)) {
+                continue;
+            }
+            std::ifstream input(entry.path(), std::ios::binary);
+            snap[disk::relative(entry.path(), root, error).generic_string()] = {
+                std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()
+            };
+        }
+        return snap;
+    }
+
+    void write_file_bytes(const disk::path& path, const std::string& content)
+    {
+        std::ofstream stream(path, std::ios::binary | std::ios::trunc);
+        ASSERT_TRUE(stream.is_open()) << path;
+        stream.write(content.data(), static_cast<std::streamsize>(content.size()));
+        stream.close();
+        ASSERT_FALSE(stream.fail()) << path;
+    }
+
+    class CatalogObjectsTest : public rots::storage_fs::testing_support::ScratchTree {
+    protected:
+        void SetUp() override
+        {
+            ASSERT_NO_FATAL_FAILURE(ScratchTree::SetUp());
+            std::error_code error;
+            disk::create_directories(root / "lib/world", error);
+            ASSERT_FALSE(error) << error.message();
+            disk::copy(repo_world_fixture(), root / "lib/world",
+                disk::copy_options::recursive, error);
+            ASSERT_FALSE(error) << error.message();
+            ASSERT_TRUE(disk::create_directory(root / "output", error)) << error.message();
+            disk::permissions(root / "output", disk::perms::owner_all, error);
+            ASSERT_FALSE(error) << error.message();
+        }
+
+        std::vector<std::string> base_args(const std::string& selector) const
+        {
+            return { "catalog", "objects",
+                "--lib", (root / "lib").string(),
+                "--output", (root / "output/objects.html").string(),
+                selector };
+        }
+    };
+
+    TEST(CatalogObjectsHelp, PrintsUsageThroughRotstoolHelp)
+    {
+        std::ostringstream out;
+        std::ostringstream err;
+        EXPECT_EQ(run_rotstool({ "help", "catalog", "objects" }, out, err), EXIT_CODE_SUCCESS);
+        EXPECT_NE(out.str().find("catalog objects --lib <offline-lib> --output <new-file>"),
+            std::string::npos);
+        EXPECT_TRUE(err.str().empty());
+    }
+
+    TEST_F(CatalogObjectsTest, ExportsPrivateVerifiedCatalogFromSyntheticWorld)
+    {
+        std::ostringstream out;
+        std::ostringstream err;
+        const int code = run_rotstool(base_args("all"), out, err);
+        ASSERT_EQ(code, EXIT_CODE_SUCCESS) << err.str();
+        EXPECT_TRUE(err.str().empty());
+        EXPECT_NE(out.str().find("tables=1 entries=1 problems=0 matches=0"), std::string::npos);
+        EXPECT_FALSE(has_staging_residue(root / "output"));
+
+        const std::string html = bytes("output/objects.html");
+        EXPECT_NE(html.find("<H2> Keys </H2>"), std::string::npos);
+        EXPECT_NE(html.find("a brass key"), std::string::npos);
+        EXPECT_NE(html.find("</HTML>\n"), std::string::npos);
+
+#ifndef _WIN32
+        std::error_code error;
+        const auto status = disk::symlink_status(root / "output/objects.html", error);
+        ASSERT_FALSE(error);
+        constexpr auto exposed = disk::perms::group_all | disk::perms::others_all;
+        EXPECT_EQ(status.permissions() & exposed, disk::perms::none);
+#endif
+    }
+
+    TEST_F(CatalogObjectsTest, RejectsUsageErrorsWithoutTouchingDisk)
+    {
+        const std::vector<std::vector<std::string>> bad_invocations {
+            { "catalog", "objects" },
+            { "catalog", "objects", "--lib", (root / "lib").string() },
+            { "catalog", "objects", "--output", (root / "output/objects.html").string(), "all" },
+            { "catalog", "objects", "--lib", (root / "lib").string(),
+                "--lib", (root / "lib").string(),
+                "--output", (root / "output/objects.html").string(), "all" },
+            { "catalog", "objects", "--lib", (root / "lib").string(),
+                "--output", (root / "output/objects.html").string(),
+                "--unknown", "all" },
+            { "catalog", "objects", "--lib", (root / "lib").string(),
+                "--output", (root / "output/objects.html").string(), "bogus" },
+        };
+        for (const auto& args : bad_invocations) {
+            std::ostringstream out;
+            std::ostringstream err;
+            EXPECT_EQ(run_rotstool(args, out, err), EXIT_CODE_USAGE);
+            EXPECT_TRUE(out.str().empty());
+            EXPECT_NE(err.str().find("usage: rotstool catalog objects"), std::string::npos);
+        }
+        EXPECT_TRUE(disk::is_empty(root / "output"));
+    }
+
+    TEST_F(CatalogObjectsTest, RefusesMalformedWorldWithoutLeakingPathOrText)
+    {
+        write_file_bytes(root / "lib/world/obj/index", "PRIVATE_FILE.obj\n$\n");
+        write_file_bytes(root / "lib/world/obj/PRIVATE_FILE.obj",
+            "#1106\nPRIVATE_KEY_TEXT~\nPRIVATE_WORLD_DESC~\n~\n~\nbad_type\n");
+        const auto before = snapshot_tree(root / "lib");
+
+        std::ostringstream out;
+        std::ostringstream err;
+        EXPECT_EQ(run_rotstool(base_args("all"), out, err), EXIT_CODE_FAILURE);
+        EXPECT_TRUE(out.str().empty());
+        EXPECT_NE(err.str().find("WORLD_LOAD_FAILED"), std::string::npos);
+        EXPECT_EQ(err.str().find("PRIVATE_KEY_TEXT"), std::string::npos);
+        EXPECT_EQ(err.str().find("PRIVATE_WORLD_DESC"), std::string::npos);
+        EXPECT_EQ(err.str().find("PRIVATE_FILE.obj"), std::string::npos);
+        EXPECT_EQ(err.str().find("#1106"), std::string::npos);
+        EXPECT_EQ(err.str().find(root.string()), std::string::npos);
+        EXPECT_TRUE(disk::is_empty(root / "output"));
+        EXPECT_EQ(snapshot_tree(root / "lib"), before);
+    }
+
+    TEST_F(CatalogObjectsTest, MatchesGoldenCatalogHtmlOfflineAndLeavesSourceUntouched)
+    {
+        const std::string objects = "#4512\nbase weapon~\ntext 4512~\n~\n~\n"
+                                    "5 0 0\n7 0 0 2 0\n5 100 -1\n0 0 4 0 0\n"
+                                    "A\n18 2\n"
+                                    "#4513\nskin own~\ntext 4513~\n~\n~\n"
+                                    "0 0 0\n0 0 0 0 0\n0 250 -1\n0 0 0 0 0 4512 1\n"
+                                    "#4514\nskin~\ntext 4514~\n~\n~\n"
+                                    "0 0 0\n0 0 0 0 0\n0 0 -1\n0 0 0 0 0 4512 0\n"
+                                    "#4600\nkey~\ntext 4600~\n~\n~\n"
+                                    "18 0 0\n0 0 0 0 0\n0 0 -1\n0 0 0 0 0\n"
+                                    "#99999\n";
+        write_file_bytes(root / "lib/world/obj/11.obj", objects);
+        const auto before = snapshot_tree(root / "lib");
+
+        std::ostringstream out;
+        std::ostringstream err;
+        ASSERT_EQ(run_rotstool(base_args("all"), out, err), EXIT_CODE_SUCCESS) << err.str();
+        EXPECT_EQ(out.str(), "tables=2 entries=4 problems=0 matches=0\n");
+        std::string expected(catalog_html::HEADER);
+        expected.append(catalog_html::WEAPONS);
+        expected.append(catalog_html::KEYS);
+        expected.append(catalog_html::FOOTER);
+        EXPECT_EQ(bytes("output/objects.html"), expected);
+        EXPECT_EQ(snapshot_tree(root / "lib"), before);
+
+        // Problem parent + gizmo skin matches golden KEYS + PROBLEMS page.
+        const std::string broken = "#4512\nbase weapon~\ntext 4512~\n~\n~\n"
+                                   "5 0 0\n7 0 12 2 0\n5 100 -1\n0 0 4 0 0\n"
+                                   "A\n18 2\n"
+                                   "#4513\nskin own~\ntext 4513~\n~\n~\n"
+                                   "0 0 0\n0 0 0 0 0\n0 250 -1\n0 0 0 0 0 4512 1\n"
+                                   "#4514\nskin~\ngizmo~\n~\n~\n"
+                                   "0 0 0\n0 0 0 0 0\n0 0 -1\n0 0 0 0 0 4512 0\n"
+                                   "#4600\nkey~\ntext 4600~\n~\n~\n"
+                                   "18 0 0\n0 0 0 0 0\n0 0 -1\n0 0 0 0 0\n"
+                                   "#99999\n";
+        write_file_bytes(root / "lib/world/obj/11.obj", broken);
+        std::ostringstream out2;
+        std::ostringstream err2;
+        ASSERT_EQ(run_rotstool({ "catalog", "objects",
+                                   "--lib", (root / "lib").string(),
+                                   "--output", (root / "output/problems.html").string(),
+                                   "all" },
+                      out2, err2),
+            EXIT_CODE_SUCCESS)
+            << err2.str();
+        EXPECT_EQ(out2.str(), "tables=1 entries=1 problems=1 matches=0\n");
+        std::string expected_broken(catalog_html::HEADER);
+        expected_broken.append(catalog_html::KEYS);
+        expected_broken.append(catalog_html::PROBLEMS);
+        expected_broken.append(catalog_html::FOOTER);
+        EXPECT_EQ(bytes("output/problems.html"), expected_broken);
+    }
+
+    TEST_F(CatalogObjectsTest, GroupsDuplicateVnumSkinsOffline)
+    {
+        std::string rings;
+        for (int index = 0; index < 12; ++index) {
+            const int vnum = (index == 5) ? 5004 : (5000 + index);
+            const int level = (index == 5) ? 20 : 0;
+            const int skin_base = (index == 6) ? 5004 : ((index == 11) ? 9999 : 0);
+            rings += "#" + std::to_string(vnum) + "\nring~\nring " + std::to_string(index)
+                + "~\n~\n~\n26 0 0\n" + std::to_string(100 + index)
+                + " 0 0 0 0\n0 0 -1\n" + std::to_string(level) + " 0 0 0 0 "
+                + std::to_string(skin_base) + " 0\n";
+        }
+        rings += "#99999\n";
+        write_file_bytes(root / "lib/world/obj/11.obj", rings);
+
+        std::ostringstream out;
+        std::ostringstream err;
+        // WorldCompiler::apply_skins() demotes ring 11 (unresolved skin_base=9999) to a plain
+        // keyring before rendering, so all 12 definitions appear offline (whereas live unit tests
+        // mutate skin_base after boot).
+        ASSERT_EQ(run_rotstool(base_args("keyring"), out, err), EXIT_CODE_SUCCESS) << err.str();
+        EXPECT_EQ(out.str(), "tables=1 entries=12 problems=0 matches=1\n");
+        const std::string html = bytes("output/objects.html");
+        const auto parent = html.find("<TD ALIGN=LEFT> ring 5 </TD>\n         <TD> 105 </TD>");
+        const auto skin = html.find("&nbsp;&nbsp;- ring 6 <I>(#5004)</I>");
+        const auto namesake = html.find("<TD ALIGN=LEFT> ring 4 </TD>\n         <TD> 104 </TD>");
+        ASSERT_NE(namesake, std::string::npos);
+        EXPECT_LT(parent, skin);
+        EXPECT_LT(skin, namesake);
+        EXPECT_NE(html.find("ring 11"), std::string::npos);
+    }
+
+    TEST_F(CatalogObjectsTest, RejectsRelativePathsTraversalOverlapAndMissingLib)
+    {
+        const std::vector<std::vector<std::string>> unsafe {
+            { "catalog", "objects", "--lib", "lib", "--output", (root / "output/a.html").string(), "all" },
+            { "catalog", "objects", "--lib", (root / "lib").string(), "--output", "out/a.html", "all" },
+            { "catalog", "objects", "--lib", (root / "lib").string(),
+                "--output", (root / "output/../lib/escape.html").string(), "all" },
+        };
+        for (const auto& args : unsafe) {
+            std::ostringstream out;
+            std::ostringstream err;
+            EXPECT_EQ(run_rotstool(args, out, err), EXIT_CODE_FAILURE);
+            EXPECT_TRUE(out.str().empty());
+        }
+
+        // Bare filename, trailing slash, and .. leaf are rejected as usage errors.
+        for (const std::string& bad_out : { std::string("out.html"), (root / "output/").string(),
+                 (root / "output/..").string() }) {
+            std::ostringstream out;
+            std::ostringstream err;
+            EXPECT_EQ(run_rotstool({ "catalog", "objects",
+                                       "--lib", (root / "lib").string(), "--output", bad_out, "all" },
+                          out, err),
+                EXIT_CODE_USAGE);
+        }
+
+        // Missing --lib directory reports SOURCE_NOT_AVAILABLE.
+        {
+            std::ostringstream out;
+            std::ostringstream err;
+            EXPECT_EQ(run_rotstool({ "catalog", "objects",
+                                       "--lib", (root / "no-such-lib").string(),
+                                       "--output", (root / "output/a.html").string(), "all" },
+                          out, err),
+                EXIT_CODE_FAILURE);
+            EXPECT_NE(err.str().find("SOURCE_NOT_AVAILABLE"), std::string::npos);
+        }
+    }
+
+    TEST_F(CatalogObjectsTest, ListsOddWeaponAndAffectObjectsInProblemTableWithoutAborting)
+    {
+        std::ofstream obj(root / "lib/world/obj/11.obj", std::ios::binary | std::ios::trunc);
+        ASSERT_TRUE(obj.is_open());
+        obj << "#1106\nkey brass~\na brass key~\nA brass key lies here.~\n~\n"
+               "18 8 1\n0 0 0 0 0\n5 10 -1\n1 0 4 0 0\n"
+               "#1107\nSECRET_SWORD~\nSECRET_DESC~\nA secret sword.~\n~\n"
+               "5 0 1\n0 0 0 2 0\n-100 10 -1\n1 0 4 0 0\n"
+               "#1108\nbad affect key~\na weird key~\nA weird key.~\n~\n"
+               "18 8 1\n0 0 0 0 0\n5 10 -1\n1 0 4 0 0\n"
+               "A\n41 5\n"
+               "#99999\n";
+        obj.close();
+
+        std::ostringstream out;
+        std::ostringstream err;
+        ASSERT_EQ(run_rotstool(base_args("all"), out, err), EXIT_CODE_SUCCESS) << err.str();
+        EXPECT_EQ(out.str(), "tables=1 entries=1 problems=2 matches=0\n");
+        EXPECT_TRUE(err.str().empty());
+        const std::string html = bytes("output/objects.html");
+        EXPECT_NE(html.find("a brass key"), std::string::npos);
+        EXPECT_NE(html.find("Problem Objects"), std::string::npos);
+        EXPECT_NE(html.find("weapon weight -100 is not positive"), std::string::npos);
+        EXPECT_NE(html.find("affect location 41 is not supported"), std::string::npos);
+    }
+
+    TEST_F(CatalogObjectsTest, RefusesExistingOutputNonPrivateParentOverlapAndSymlinks)
+    {
+        // Pre-existing file is preserved.
+        std::ofstream existing(root / "output/objects.html", std::ios::binary);
+        existing << "preserve";
+        existing.close();
+        {
+            std::ostringstream out;
+            std::ostringstream err;
+            EXPECT_EQ(run_rotstool(base_args("all"), out, err), EXIT_CODE_FAILURE);
+            EXPECT_NE(err.str().find("OUTPUT_ALREADY_EXISTS"), std::string::npos);
+            EXPECT_EQ(bytes("output/objects.html"), "preserve");
+        }
+        ASSERT_TRUE(disk::remove(root / "output/objects.html"));
+
+        // Output inside source lib is refused.
+        {
+            std::error_code error;
+            disk::permissions(root / "lib", disk::perms::owner_all, error);
+            ASSERT_FALSE(error);
+            std::ostringstream out;
+            std::ostringstream err;
+            EXPECT_EQ(run_rotstool({ "catalog", "objects",
+                                       "--lib", (root / "lib").string(),
+                                       "--output", (root / "lib/objects.html").string(),
+                                       "all" },
+                          out, err),
+                EXIT_CODE_FAILURE);
+            EXPECT_NE(err.str().find("OUTPUT_INSIDE_SOURCE"), std::string::npos);
+        }
+
+#ifndef _WIN32
+        // Group-readable parent is refused.
+        {
+            std::error_code error;
+            disk::permissions(root / "output", disk::perms::owner_all | disk::perms::group_read, error);
+            ASSERT_FALSE(error);
+            std::ostringstream out;
+            std::ostringstream err;
+            EXPECT_EQ(run_rotstool(base_args("all"), out, err), EXIT_CODE_FAILURE);
+            EXPECT_NE(err.str().find("PRIVATE_DIRECTORY_REQUIRED"), std::string::npos);
+            disk::permissions(root / "output", disk::perms::owner_all, error);
+        }
+
+        // Symlink along output path is refused.
+        {
+            std::error_code error;
+            disk::create_directory_symlink(root / "output", root / "output-link", error);
+            ASSERT_FALSE(error);
+            std::ostringstream out;
+            std::ostringstream err;
+            EXPECT_EQ(run_rotstool({ "catalog", "objects",
+                                       "--lib", (root / "lib").string(),
+                                       "--output", (root / "output-link/objects.html").string(),
+                                       "all" },
+                          out, err),
+                EXIT_CODE_FAILURE);
+            EXPECT_NE(err.str().find("UNSAFE_OR_SYMLINK_PATH"), std::string::npos);
+        }
+
+        // Symlinked ancestor above --lib and --output parent succeeds (e.g., macOS /tmp).
+        {
+            std::error_code error;
+            const disk::path real_base = root / "real-base";
+            disk::create_directory(real_base, error);
+            ASSERT_FALSE(error);
+            disk::copy(root / "lib", real_base / "lib", disk::copy_options::recursive, error);
+            ASSERT_FALSE(error);
+            disk::create_directory(real_base / "out", error);
+            ASSERT_FALSE(error);
+            disk::permissions(real_base / "out", disk::perms::owner_all, error);
+            ASSERT_FALSE(error);
+            disk::create_directory_symlink(real_base, root / "alias-base", error);
+            ASSERT_FALSE(error);
+            std::ostringstream out;
+            std::ostringstream err;
+            EXPECT_EQ(run_rotstool({ "catalog", "objects",
+                                       "--lib", (root / "alias-base/lib").string(),
+                                       "--output", (root / "alias-base/out/objects.html").string(),
+                                       "all" },
+                          out, err),
+                EXIT_CODE_SUCCESS)
+                << err.str();
+            EXPECT_TRUE(disk::exists(real_base / "out/objects.html"));
+        }
+#endif
+    }
+
+    TEST_F(CatalogObjectsTest, HandlesLateCollisionUnsupportedLinksAndRivalLeafBeforeRollback)
+    {
+        const std::vector<std::string> args {
+            "--lib", (root / "lib").string(),
+            "--output", (root / "output/objects.html").string(),
+            "all"
+        };
+
+        // Late collision right before hard link preserves rival and cleans staging.
+        {
+            CatalogObjectsHooks hooks;
+            hooks.before_link = [](const disk::path& target) {
+                std::ofstream rival(target, std::ios::binary);
+                rival << "rival";
+            };
+            std::ostringstream out;
+            std::ostringstream err;
+            EXPECT_EQ(run_catalog_objects_with_hooks(args, out, err, hooks), EXIT_CODE_FAILURE);
+            EXPECT_NE(err.str().find("OUTPUT_ALREADY_EXISTS"), std::string::npos);
+            EXPECT_EQ(bytes("output/objects.html"), "rival");
+            EXPECT_FALSE(has_staging_residue(root / "output"));
+            ASSERT_TRUE(disk::remove(root / "output/objects.html"));
+        }
+
+        // Unsupported hard links fail closed with no published output and clean staging.
+        {
+            CatalogObjectsHooks hooks;
+            hooks.create_link = [](const disk::path&, const disk::path&, std::error_code& error) {
+                error = std::make_error_code(std::errc::operation_not_supported);
+            };
+            std::ostringstream out;
+            std::ostringstream err;
+            EXPECT_EQ(run_catalog_objects_with_hooks(args, out, err, hooks), EXIT_CODE_FAILURE);
+            EXPECT_NE(err.str().find("HARD_LINK_FAILED"), std::string::npos);
+            EXPECT_FALSE(present("output/objects.html"));
+            EXPECT_FALSE(has_staging_residue(root / "output"));
+        }
+
+        // In-place corruption of the linked inode must be caught against expected bytes.
+        {
+            CatalogObjectsHooks hooks;
+            hooks.after_link_before_verify = [](const disk::path& target) {
+                std::ofstream corrupt(target, std::ios::binary | std::ios::app);
+                corrupt << "corrupt";
+            };
+            std::ostringstream out;
+            std::ostringstream err;
+            EXPECT_EQ(run_catalog_objects_with_hooks(args, out, err, hooks), EXIT_CODE_FAILURE);
+            EXPECT_NE(err.str().find("READBACK_VERIFICATION_FAILED"), std::string::npos);
+            EXPECT_FALSE(present("output/objects.html"));
+            EXPECT_FALSE(has_staging_residue(root / "output"));
+        }
+
+        // Corrupted readback rolls back only our own matching hard link.
+        {
+            CatalogObjectsHooks hooks;
+            hooks.verify_content = [](const disk::path&, const disk::path&) { return false; };
+            std::ostringstream out;
+            std::ostringstream err;
+            EXPECT_EQ(run_catalog_objects_with_hooks(args, out, err, hooks), EXIT_CODE_FAILURE);
+            EXPECT_NE(err.str().find("READBACK_VERIFICATION_FAILED"), std::string::npos);
+            EXPECT_FALSE(present("output/objects.html"));
+            EXPECT_FALSE(has_staging_residue(root / "output"));
+        }
+
+        // Rival replacing the published leaf before rollback must NOT be deleted.
+        {
+            CatalogObjectsHooks hooks;
+            hooks.after_link_before_verify = [](const disk::path& target) {
+                std::error_code error;
+                disk::remove(target, error);
+                std::ofstream rival(target, std::ios::binary);
+                rival << "replacement-rival";
+            };
+            std::ostringstream out;
+            std::ostringstream err;
+            EXPECT_EQ(run_catalog_objects_with_hooks(args, out, err, hooks), EXIT_CODE_FAILURE);
+            EXPECT_NE(err.str().find("output_changed_leave_for_manual_recovery"), std::string::npos);
+            EXPECT_EQ(bytes("output/objects.html"), "replacement-rival");
+            EXPECT_FALSE(has_staging_residue(root / "output"));
+            ASSERT_TRUE(disk::remove(root / "output/objects.html"));
+        }
+
+        // Dual failure: rival replaces leaf AND staging cleanup fails; both advisories appear.
+        {
+            CatalogObjectsHooks hooks;
+            hooks.after_link_before_verify = [](const disk::path& target) {
+                std::error_code error;
+                disk::remove(target, error);
+                std::ofstream rival(target, std::ios::binary);
+                rival << "replacement-rival";
+            };
+            hooks.remove_staging_entry = [](const disk::path&, std::error_code& error) {
+                error = std::make_error_code(std::errc::permission_denied);
+                return false;
+            };
+            std::ostringstream out;
+            std::ostringstream err;
+            EXPECT_EQ(run_catalog_objects_with_hooks(args, out, err, hooks), EXIT_CODE_FAILURE);
+            EXPECT_NE(err.str().find("output_changed_leave_for_manual_recovery; remove .rots-catalog-"),
+                std::string::npos);
+            EXPECT_EQ(bytes("output/objects.html"), "replacement-rival");
+            ASSERT_TRUE(disk::remove(root / "output/objects.html"));
+            std::error_code cleanup_err;
+            for (const auto& entry : disk::directory_iterator(root / "output", cleanup_err)) {
+                disk::remove_all(entry.path(), cleanup_err);
+            }
+        }
+
+        // Cleanup failure after verified publication still exits 0 with warning and no-retry advice.
+        {
+            CatalogObjectsHooks hooks;
+            hooks.remove_staging_entry = [](const disk::path&, std::error_code& error) {
+                error = std::make_error_code(std::errc::permission_denied);
+                return false;
+            };
+            std::ostringstream out;
+            std::ostringstream err;
+            EXPECT_EQ(run_catalog_objects_with_hooks(args, out, err, hooks), EXIT_CODE_SUCCESS);
+            EXPECT_NE(out.str().find("tables=1 entries=1 problems=0 matches=0"), std::string::npos);
+            EXPECT_NE(err.str().find("WARNING catalog objects stage=cleanup"), std::string::npos);
+            EXPECT_NE(err.str().find("without retrying"), std::string::npos);
+            EXPECT_NE(bytes("output/objects.html").find("a brass key"), std::string::npos);
+            EXPECT_TRUE(has_staging_residue(root / "output"));
+        }
+    }
+
+} // namespace
+} // namespace rotstool

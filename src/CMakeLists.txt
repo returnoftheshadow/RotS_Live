@@ -131,6 +131,7 @@ set_target_properties(ageland PROPERTIES
 # rotstool's commands; also built into the unit tests.
 set(ROTSTOOL_COMMAND_SOURCES
     tools/rotstool/rotstool_command.cpp
+    tools/rotstool/catalog_objects_command.cpp
     tools/rotstool/operational_import_command.cpp
     tools/rotstool/operational_import_report.cpp
     tools/rotstool/operational_preflight.cpp
