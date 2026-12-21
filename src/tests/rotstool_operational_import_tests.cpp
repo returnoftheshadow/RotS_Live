@@ -1,5 +1,6 @@
 #include "../storage_fs/tests/storage_fixture.h"
 #include "operational_import_report.h"
+#include "rots/persistence_codec/operational_limits.h"
 #include "rotstool_command.h"
 #include <fstream>
 #include <gtest/gtest.h>
@@ -147,16 +148,23 @@ namespace {
         // Expect one refused board entry and an untouched destination, then remove the entry.
         void expect_board_refusal(const disk::path& entry, const std::string& line)
         {
+            summary.str("");
             errors.str("");
             EXPECT_EQ(run(), 1) << line;
             EXPECT_NE(errors.str().find(line), std::string::npos) << errors.str();
             EXPECT_EQ(errors.str().find("PRIVATE"), std::string::npos);
+            const auto status = summary.str();
+            EXPECT_NE(status.find("publication=none cleanup=clean verification=not_run scan=incomplete errors=1 "),
+                std::string::npos)
+                << status;
+            EXPECT_NE(status.find(" boards_errors=1 "), std::string::npos) << status;
+            EXPECT_EQ(status.find("PRIVATE"), std::string::npos);
             std::error_code error;
             const bool output_empty = disk::is_empty(root / "output", error);
             EXPECT_FALSE(error) << error.message();
             EXPECT_TRUE(output_empty);
             disk::remove(entry, error);
-            EXPECT_FALSE(error) << line;
+            ASSERT_FALSE(error) << line;
         }
 
         std::vector<std::string> args; // Invocation for this disposable pair of roots.
@@ -376,6 +384,12 @@ namespace {
                  "mail_bugged.html", "mail_bugged.index", "general.boa.old copy" }) {
             std::ofstream(root / "input/boards" / name, std::ios::binary) << board << "PRIVATE";
         }
+        // Reading either of these would fail the run: one exceeds the per-file read limit, and
+        // the other cannot be opened where file permissions are enforced.
+        disk::resize_file(root / "input/boards/immort.bak", MAX_LEGACY_BYTES + 1, error);
+        ASSERT_FALSE(error) << error.message();
+        disk::permissions(root / "input/boards/mail_bugged.boa", disk::perms::none, error);
+        ASSERT_FALSE(error) << error.message();
         summary.str("");
         errors.str("");
         ASSERT_EQ(run(), 0) << errors.str();
@@ -405,32 +419,32 @@ namespace {
         const auto boards = root / "input/boards";
         for (const auto* name : { "general.BOA", "Immort.html", "alkar.boa", "MAIL.index" }) {
             std::ofstream(boards / name) << "PRIVATE";
-            expect_board_refusal(boards / name,
-                std::string("ERROR source boards file=boards/") + name + " reason=BOARD_NAME_CASE_MISMATCH\n");
+            ASSERT_NO_FATAL_FAILURE(expect_board_refusal(boards / name,
+                std::string("ERROR source boards file=boards/") + name + " reason=BOARD_NAME_CASE_MISMATCH\n"));
         }
         std::error_code error;
         disk::create_directory(boards / "archive", error);
         ASSERT_FALSE(error) << error.message();
-        expect_board_refusal(boards / "archive",
-            "ERROR source boards file=boards/archive reason=UNEXPECTED_BOARD_DIRECTORY\n");
+        ASSERT_NO_FATAL_FAILURE(expect_board_refusal(boards / "archive",
+            "ERROR source boards file=boards/archive reason=UNEXPECTED_BOARD_DIRECTORY\n"));
         ASSERT_TRUE(std::ofstream(boards / "bad~name"));
-        expect_board_refusal(boards / "bad~name",
-            "ERROR source boards file=boards/bad~name child=1 operation=list_name reason=INVALID_ARGUMENT\n");
+        ASSERT_NO_FATAL_FAILURE(expect_board_refusal(boards / "bad~name",
+            "ERROR source boards file=boards/bad~name child=1 operation=list_name reason=INVALID_ARGUMENT\n"));
         disk::create_directory(boards / ".rots-txn-general.boa", error);
         ASSERT_FALSE(error) << error.message();
-        expect_board_refusal(boards / ".rots-txn-general.boa",
-            "ERROR source boards file=boards/.rots-txn-general.boa child=1 operation=list_reservation reason=CONFLICT\n");
+        ASSERT_NO_FATAL_FAILURE(expect_board_refusal(boards / ".rots-txn-general.boa",
+            "ERROR source boards file=boards/.rots-txn-general.boa child=1 operation=list_reservation reason=CONFLICT\n"));
 #ifndef _WIN32
         // Creating a symbolic link on Windows needs a privilege a test host may lack.
         std::ofstream(root / "target") << "PRIVATE";
         disk::create_symlink(root / "target", boards / "link.bak", error);
         ASSERT_FALSE(error) << error.message();
-        expect_board_refusal(boards / "link.bak",
-            "ERROR source boards file=boards/link.bak child=1 operation=list_type reason=INVALID_ARGUMENT\n");
+        ASSERT_NO_FATAL_FAILURE(expect_board_refusal(boards / "link.bak",
+            "ERROR source boards file=boards/link.bak child=1 operation=list_type reason=INVALID_ARGUMENT\n"));
         // Standard C++ cannot create a special file, so this case uses POSIX mkfifo.
         ASSERT_EQ(mkfifo((boards / "pipe.bak").c_str(), 0600), 0);
-        expect_board_refusal(boards / "pipe.bak",
-            "ERROR source boards file=boards/pipe.bak child=1 operation=list_type reason=INVALID_ARGUMENT\n");
+        ASSERT_NO_FATAL_FAILURE(expect_board_refusal(boards / "pipe.bak",
+            "ERROR source boards file=boards/pipe.bak child=1 operation=list_type reason=INVALID_ARGUMENT\n"));
 #endif
     }
 

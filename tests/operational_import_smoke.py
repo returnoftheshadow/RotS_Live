@@ -118,15 +118,29 @@ def contents(root: Path) -> dict[str, bytes | None]:
     return result
 
 
+# Inputs the importer must never open: an unused misc file and every skipped or excluded board file.
+UNREAD = (
+    "misc/crimelist",
+    "boards/mail.boa",
+    "boards/mail.html",
+    "boards/mail.index",
+    "boards/immort.bak",
+    "boards/mail_bugged.boa",
+    "boards/mail_bugged.html",
+    "boards/mail_bugged.index",
+)
+
+
 @contextmanager
-def forbid_open(path: Path) -> Iterator[None]:
-    """Verify Linux open detection with a control read, then watch the importer only."""
-    if not path.exists():
+def forbid_open(paths: list[Path]) -> Iterator[None]:
+    """Verify Linux open detection with a control read of each file, then watch the importer only."""
+    present = [path for path in paths if path.exists()]
+    if not present:
         yield
         return
 
     if sys.platform != "linux":
-        print("Skipping Linux inotify check for the retired file")
+        print("Skipping Linux inotify check for unread files")
         yield
         return
 
@@ -135,13 +149,14 @@ def forbid_open(path: Path) -> Iterator[None]:
     assert descriptor >= 0, "inotify initialization failed"
     with os.fdopen(descriptor, "rb", buffering=0) as events:
         open_mask = 0x20  # IN_OPEN
-        encoded = os.fsencode(path)
-        watch = libc.inotify_add_watch(descriptor, encoded, open_mask)
-        assert watch >= 0, "cannot watch the retired file"
-        path.read_bytes()
-        assert bool(events.read(4096)), "control read escaped detection"
+        for path in present:
+            encoded = os.fsencode(path)
+            watch = libc.inotify_add_watch(descriptor, encoded, open_mask)
+            assert watch >= 0, "cannot watch an unread file"
+            path.read_bytes()
+            assert bool(events.read(4096)), "control read escaped detection"
         yield
-        assert not events.read(4096), "import opened the retired file"
+        assert not events.read(4096), "import opened an unread file"
 
 
 def invoke(tool: Path, source: Path, destination: Path, expected_exit: int) -> bytes:
@@ -150,7 +165,7 @@ def invoke(tool: Path, source: Path, destination: Path, expected_exit: int) -> b
                "--source", source, "--destination", destination]
     before = contents(source)
     previous = contents(destination)
-    with forbid_open(source / "misc/crimelist"):
+    with forbid_open([source / name for name in UNREAD]):
         result = subprocess.run(command, cwd=source.parent, capture_output=True, timeout=180)
 
     assert contents(source) == before, "source changed"

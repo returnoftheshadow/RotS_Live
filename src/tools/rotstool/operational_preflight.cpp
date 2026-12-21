@@ -157,7 +157,8 @@ namespace {
             std::set<disk::path> excluded;
             for (const auto file : EXCLUDED_BOARD_FILES) {
                 excluded.emplace(file);
-                reserved.emplace(file);
+                auto folded_name = fold_case(std::string(file));
+                reserved.insert(std::move(folded_name));
             }
 
             for (const auto& entry : entries) {
