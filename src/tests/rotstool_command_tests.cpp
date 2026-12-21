@@ -48,6 +48,7 @@ TEST(RotstoolCommand, ListsCommandsInOrderAndDistinguishesDispatchFromHelpErrors
                                 "  help  Lists the commands, or prints one command's usage.\n"
                                 "  fixtures write  Writes a test account and characters into a lib from a fixture spec.\n"
                                 "  operational import  Converts an offline snapshot into a verified private copy.\n"
+                                "  players import  Converts an offline copy of the player data into a verified private copy.\n"
                                 "  catalog objects  Writes an offline object catalogue.\n"
                                 "  legacy list  Lists archived legacy character bundles under a lib.\n"
                                 "  legacy restore  Copies an archived legacy bundle back into legacy directories.\n";
