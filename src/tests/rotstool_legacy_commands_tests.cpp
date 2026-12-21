@@ -424,6 +424,67 @@ TEST(RotstoolLegacyCommands, RestoreRollsBackOnPreCommitSymlinkTempFailure)
     EXPECT_EQ(read_file(decoy), "decoy");
 }
 
+// A linked character's saves leave live plrobjs/ and exploits/ files behind.
+TEST(RotstoolLegacyCommands, RestoreUnlinkReplacesFilesLeftBySavesAndPutsThemBackOnFailure)
+{
+    ScopedTempDir temp;
+    const fs::path lib = temp.path();
+    const std::string lib_text = lib.string();
+    const fs::path char_archive = legacy_archive::character_archive_directory(lib, "pippin");
+    const std::string pippin_legacy = make_legacy_player_text("Pippin", 55);
+    write_file(char_archive / "1000-55/players/pippin.20.1.55.1000.0", pippin_legacy);
+    write_file(char_archive / "1000-55/plrobjs/pippin.obj", "archived-objects");
+
+    const fs::path account_dir = lib / "accounts/P-T/player@example.com";
+    const std::string account_json = make_account_json("alpha", "player@example.com", "pippin");
+    const std::string pippin_json = make_character_json("Pippin", 55);
+    write_file(account_dir / "account.json", account_json);
+    write_file(account_dir / "pippin.character.json", pippin_json);
+    const fs::path live_objects = lib / "plrobjs/P-T/pippin.obj";
+    const fs::path live_exploits = lib / "exploits/P-T/pippin.exploits";
+    write_file(live_objects, "played-objects");
+    write_file(live_exploits, "played-exploits");
+
+    // A folder in the way of account.json.tmp fails the unlink before account.json is replaced.
+    const fs::path temp_blocker = account_dir / "account.json.tmp";
+    write_file(temp_blocker / "blocker", "x");
+    std::ostringstream failed_out;
+    std::ostringstream failed_err;
+    const int failed_status = rotstool::run_rotstool(
+        { "legacy", "restore", "--lib", lib_text, "--unlink", "pippin" }, failed_out, failed_err);
+    EXPECT_EQ(failed_status, rotstool::EXIT_CODE_FAILURE);
+    EXPECT_NE(failed_err.str().find("account backup retained as"), std::string::npos)
+        << failed_err.str();
+    EXPECT_EQ(read_file(live_objects), "played-objects");
+    EXPECT_EQ(read_file(live_exploits), "played-exploits");
+    EXPECT_EQ(read_file(account_dir / "pippin.character.json"), pippin_json);
+    EXPECT_FALSE(path_exists(lib / "players/P-T/pippin.20.1.55.1000.0"));
+    std::error_code remove_error;
+    fs::remove_all(temp_blocker, remove_error);
+    ASSERT_FALSE(remove_error) << remove_error.message();
+
+    std::ostringstream out;
+    std::ostringstream err;
+    const int status = rotstool::run_rotstool(
+        { "legacy", "restore", "--lib", lib_text, "--unlink", "pippin" }, out, err);
+    ASSERT_EQ(status, rotstool::EXIT_CODE_SUCCESS) << err.str();
+    EXPECT_EQ(read_file(lib / "players/P-T/pippin.20.1.55.1000.0"), pippin_legacy);
+    EXPECT_EQ(read_file(live_objects), "archived-objects");
+    EXPECT_FALSE(path_exists(live_exploits));
+    EXPECT_FALSE(path_exists(lib / "plrobjs/P-T/pippin.obj.replaced-pending"));
+    EXPECT_FALSE(path_exists(lib / "exploits/P-T/pippin.exploits.replaced-pending"));
+
+    const std::string restore_line = out.str();
+    const std::string backup_marker = "\tbackup=";
+    const std::size_t backup_pos = restore_line.find(backup_marker);
+    ASSERT_NE(backup_pos, std::string::npos) << restore_line;
+    std::string backup_id = restore_line.substr(backup_pos + backup_marker.size());
+    backup_id.pop_back();
+    EXPECT_EQ(read_file(char_archive / backup_id / "pippin.obj"), "played-objects");
+    EXPECT_EQ(read_file(char_archive / backup_id / "pippin.exploits"), "played-exploits");
+    EXPECT_EQ(read_file(char_archive / backup_id / "pippin.character.json"), pippin_json);
+}
+
 TEST(RotstoolLegacyCommands, RestoreRefusesUnsafeObjectPathAndMultipleBundlesWithoutFlag)
 {
     ScopedTempDir temp;
