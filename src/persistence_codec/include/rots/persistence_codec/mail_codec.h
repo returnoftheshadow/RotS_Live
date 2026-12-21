@@ -23,6 +23,8 @@ using LegacyMail = std::vector<std::pair<std::string, MailRecords>>;
 // Decode an entire confirmed 32-bit little-endian snapshot without resolving player IDs.
 // On success, the optional fresh collector has source offsets in group then delivery order.
 // A partial block is MALFORMED. Invalid fields, chains and limit violations are INVALID_RECORD.
+// As the server's boot scan does, skip a block with an unknown tag when no chain links to it.
+// On success its byte offset goes to ignored_blocks; a link to it is INVALID_RECORD.
 // Borrow inputs only for this call. Equal timestamps keep ascending header offset order.
 [[nodiscard]] Result<LegacyMail> decode_legacy_mail(std::string_view bytes, DecodeIssues* issues = nullptr);
 

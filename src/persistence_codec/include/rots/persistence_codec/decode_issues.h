@@ -85,6 +85,7 @@ struct DecodeIssues {
     std::vector<BoardDraft> drafts; // Successful board decode only, bounded by board capacity.
     std::size_t wide_references = 0; // Positive IDs beyond the old unindexed encoding.
     std::size_t wide_rows = 0; // Kill rows containing one or more such IDs.
+    std::vector<std::size_t> ignored_blocks; // Offsets of the blocks decode_legacy_mail skipped, in file order, one per 100 bytes at most.
 
 private:
     std::size_t limit; // Detail allowance for this file.

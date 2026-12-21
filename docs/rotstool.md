@@ -96,7 +96,7 @@ The separate `fixtures write` command creates test characters for the
 | Required input under the snapshot | What to check |
 | --- | --- |
 | `boards/` | A directory, possibly empty. Supply catalogued `*.boa` files with exact case, including `Alkar.boa` when present. A missing board is reported and skipped. A zero-byte board is truncated. Existing board projections are ignored. The separate `mail.boa` is excluded. Any other file or subdirectory here fails validation. |
-| `misc/plrmail` | A regular file containing whole 100-byte blocks. An empty file means no letters. |
+| `misc/plrmail` | A regular file containing whole 100-byte blocks. An empty file means no letters. A block whose tag is not a header, deleted, last or link marker is skipped with a warning when no letter links to it, as the server skips it at boot. A letter that links to such a block fails validation. |
 | `misc/pklist` | A regular file containing whole 24-byte kill rows. Both player IDs must be positive. An empty file means no kills. |
 | `misc/badsites` | A regular file containing groups of four whitespace-separated tokens. Each group has a level (`new`, `select` or `all`), site, signed decimal timestamp and issuer. An empty file means no bans. |
 
@@ -255,8 +255,25 @@ original snapshot. The JSON and both board exports look exactly as they
 would for a completed empty post. Only the draft produces a warning, so
 keep the report with the snapshot if you need to tell them apart later.
 
-The summary's `drafts` count is independent of `errors` and `omitted`.
-Warnings do not use up the 100 error details or change the exit code.
+## Review skipped mail blocks
+
+At boot the server indexes header blocks and reuses deleted ones. It reaches
+continuation blocks only through a letter's links, so a block with a tag the
+format does not define is never shown or reused. Such a block can be a relic
+of an older host, for example a deleted marker written big-endian. When no
+letter links to it, the importer skips it too. When the rest of `plrmail`
+decodes, it writes one warning with each such block's byte offset. It never
+prints the block's contents or guesses its encoding.
+
+```text
+WARN mail file=misc/plrmail block=0 reason=UNKNOWN_BLOCK_IGNORED
+```
+
+A letter whose chain links to such a block is still refused.
+
+The summary's `drafts` and `ignored_blocks` counts are independent of
+`errors` and `omitted`. Warnings do not use up the 100 error details or change
+the exit code.
 They describe the input even if another file prevents publication. Always
 check the final exit and verification status.
 
