@@ -207,6 +207,13 @@ namespace {
             err << " file=boards/" << board->short_name << ".boa";
         }
     }
+
+    // True for the steps that read or check one input file. Destination and verification
+    // listings refuse output entries, whose names may encode private keys.
+    bool reads_input(Phase phase) noexcept
+    {
+        return phase == Phase::SOURCE || phase == Phase::VALIDATE;
+    }
 } // namespace
 
 void InputName::push(std::filesystem::path::value_type unit) noexcept
@@ -277,7 +284,7 @@ void ImportReport::bind(Phase phase, Location location, const std::filesystem::p
     active_file.assign(file);
 }
 
-void ImportReport::append(Detail detail) noexcept
+void ImportReport::append(const Detail& detail) noexcept
 {
     ++observed;
     ++failures[static_cast<std::size_t>(detail.location.store)];
@@ -315,8 +322,9 @@ void ImportReport::record(const FileIssue& issue) noexcept
 {
     auto location = active;
     auto input = active_file;
-    if (issue.scope == FileScope::ROOT || issue.scope == FileScope::BATCH) {
-        // A store root or a staged output is not an input file.
+    const bool spans_files = issue.scope == FileScope::ROOT || issue.scope == FileScope::BATCH;
+    if (!reads_input(current) || spans_files) {
+        // A store root, an output entry or a staged output is not an input file.
         input = { };
     } else if (issue.scope == FileScope::LISTING && !issue.child.empty()) {
         input.append(issue.child);

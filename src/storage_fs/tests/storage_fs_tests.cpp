@@ -182,6 +182,7 @@ TEST_F(StorageFs, CountsHiddenReservationsAndRefusesToTreatTheDirectoryAsEmpty)
     EXPECT_TRUE(trace.children[0].empty());
     EXPECT_EQ(trace.events[1].action, "list_reservation");
     EXPECT_EQ(trace.children[1], disk::path(".rots-txn-private").native());
+    EXPECT_EQ(diagnostic.find(".rots-txn-private"), std::string::npos);
     const auto inspected = store.inspect_recovery();
     ASSERT_TRUE(inspected);
     ASSERT_EQ(inspected.value()->size(), 1u);
@@ -226,6 +227,7 @@ TEST_F(StorageFs, NamesTheRefusedEntryOnlyToTheTypedObserver)
     ASSERT_EQ(trace.count, 1u);
     EXPECT_EQ(trace.events[0].action, "list_name");
     EXPECT_EQ(trace.children[0], disk::path("bad~name").native());
+    EXPECT_EQ(diagnostic.find("bad~name"), std::string::npos);
     ASSERT_TRUE(disk::remove(root / "nested/bad~name"));
     ASSERT_TRUE(disk::remove(root / "nested/good"));
     const auto missing = store.read_bounded("nested/absent", 8);

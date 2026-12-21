@@ -105,13 +105,27 @@ namespace {
         report.targets.push_back({ Store::MAIL, 1 });
         report.bind(Phase::STAGE, report.targets.front());
         report.record({ FileScope::BATCH, 1, "write", StoreError::IO_FAILURE, 5 });
+        const disk::path output(".rots-txn-name-626f62.json");
+        const FileIssue refused { FileScope::LISTING, 2, "list_name", StoreError::INVALID_ARGUMENT,
+            0, output.native() };
+        for (const auto phase : { Phase::DESTINATION, Phase::VERIFY }) {
+            report.bind(phase, { });
+            report.record(refused);
+        }
         std::ostringstream out;
         std::ostringstream err;
         report.print(1, out, err);
-        const auto kept = "file=boards/" + std::string(505, 'a') + "... child=1 ";
+        const auto kept = "file=boards/" + std::string(255, 'a') + "... child=1 ";
         EXPECT_NE(err.str().find(kept), std::string::npos) << err.str();
         EXPECT_NE(err.str().find("ERROR source boards operation=root"), std::string::npos);
         EXPECT_NE(err.str().find("ERROR stage mail mailbox=1 target=1 operation=write"), std::string::npos);
+        const auto lines = err.str();
+        EXPECT_NE(lines.find("ERROR destination command child=2 operation=list_name"),
+            std::string::npos)
+            << lines;
+        EXPECT_NE(lines.find("ERROR verify command child=2 operation=list_name"),
+            std::string::npos);
+        EXPECT_EQ(lines.find("626f62"), std::string::npos);
     }
 
     // Run the real command against a fresh offline snapshot and isolated scratch root.
@@ -342,7 +356,13 @@ namespace {
         ASSERT_TRUE(disk::remove(refused));
         const auto reservation = root / "output/.rots-txn-leftover";
         ASSERT_TRUE(disk::create_directory(reservation));
+        errors.str("");
         EXPECT_EQ(run(), 1);
+        EXPECT_NE(errors.str().find("ERROR destination command child=1 operation=list_reservation"),
+            std::string::npos)
+            << errors.str();
+        EXPECT_EQ(errors.str().find("file="), std::string::npos) << errors.str();
+        EXPECT_EQ(errors.str().find("leftover"), std::string::npos);
         ASSERT_TRUE(disk::remove(reservation));
         for (const auto* name : { "plrmail", "pklist", "badsites" }) {
             const auto file = root / "input/misc" / name;

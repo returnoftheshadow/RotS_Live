@@ -69,8 +69,8 @@ private:
     // Append one unit, or mark the path truncated when the storage is full.
     void push(std::filesystem::path::value_type unit) noexcept;
 
-    // Two components of at most 255 units each, the longest path the import reads.
-    static constexpr std::size_t CAPACITY = 512;
+    // "boards/" and one name of at most 255 units, the longest path the import reads.
+    static constexpr std::size_t CAPACITY = 262;
 
     std::array<std::filesystem::path::value_type, CAPACITY> units { }; // Unescaped native path.
     std::size_t length = 0; // Units in use.
@@ -125,7 +125,7 @@ private:
         rots::persistence_codec::SourcePosition original = { }; // Pre-sort coordinates of that entry.
     };
 
-    void append(Detail detail) noexcept;
+    void append(const Detail& detail) noexcept;
     static void describe(const Detail& detail, std::ostream& err);
 
     Phase current = Phase::VALIDATE; // Active step.
