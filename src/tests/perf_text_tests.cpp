@@ -358,7 +358,7 @@ TEST_F(PerfText, HistoryRowStartsWithTheHourAndItsTotals)
     perf_history_row(out, sizeof(out), FIVE_IN_THE_MORNING, "Dec 12 21:40", 60, window, players,
         65536, network);
 
-    const std::string expected = "2026-12-19 05:00\tDec 12 21:40\t60\t14.2\t19\t1\t182.000\t183.000\t182.000"
+    const std::string expected = "2026-12-19 05:00\tDec 12 21:40\t60\t14.2\t19\t1\t182.000\t182.000\t182.000"
                                  "\t1\t0\t0\t0.000\t65536\t310\t900\t7\t";
     EXPECT_EQ(std::string(out).substr(0, expected.size()), expected);
 }

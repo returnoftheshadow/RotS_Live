@@ -73,8 +73,8 @@ public:
     int64_t worst_us() const { return worst_total_us; }
     time_t worst_when() const { return worst_total_when; }
     // The time 99% of the pulses finished under, in microseconds: to a tenth of a millisecond
-    // below 10 ms, to a whole millisecond up to 250 ms, and the worst time past that; 0 with no
-    // pulses.
+    // below 10 ms, to a whole millisecond up to 250 ms, and the worst time past that; never more
+    // than the worst time; 0 with no pulses.
     int64_t percentile_99_us() const;
 
     // A step's average over the pulses it ran in, its worst, and whether it ran at all. A step

@@ -89,11 +89,12 @@ int64_t PerfWindow::percentile_99_us() const
     for (int bucket = 0; bucket < BUCKET_COUNT - 1; ++bucket) {
         counted += buckets[bucket];
         if (counted >= wanted) {
-            // The top of the bucket.
+            // The top of the bucket, but never more than the worst time.
+            int64_t top_us = WHOLE_FROM_US + (bucket - TENTH_BUCKETS + 1) * US_PER_MS;
             if (bucket < TENTH_BUCKETS) {
-                return (bucket + 1) * US_PER_TENTH;
+                top_us = (bucket + 1) * US_PER_TENTH;
             }
-            return WHOLE_FROM_US + (bucket - TENTH_BUCKETS + 1) * US_PER_MS;
+            return std::min(top_us, worst_total_us);
         }
     }
     return worst_total_us;
