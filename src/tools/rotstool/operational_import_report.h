@@ -6,6 +6,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <iosfwd>
 #include <optional>
 #include <string_view>
@@ -13,7 +14,7 @@
 
 namespace rotstool::operational {
 
-// The origin of a problem, independent of file names or displayed identities.
+// The collection a problem belongs to. The input file is reported separately.
 enum class Store {
     COMMAND, // Whole request or directory.
     BOARDS, // Bulletin board posts and projections.
@@ -48,16 +49,46 @@ struct Location {
     bool cleanup_failed = false; // This batch item left scratch to inspect.
 };
 
+// One input path relative to the snapshot root, in fixed storage that never allocates. A path
+// longer than the storage keeps its leading code units.
+class InputName {
+public:
+    // Replace the stored path with relative.
+    void assign(const std::filesystem::path& relative) noexcept;
+    // Add child as one more component of the stored path.
+    void append(rots::storage_fs::EntryName child) noexcept;
+    // True when no path is stored.
+    [[nodiscard]] bool empty() const noexcept { return length == 0; }
+    // Write the path with '/' separators. Space, backslash and every code unit outside
+    // printable ASCII are written as \xHH (\uHHHH for a wide unit above 0xFF), so a hostile
+    // name cannot split a field, start a line or send a terminal control sequence. A truncated
+    // path ends in "...".
+    void print(std::ostream& out) const;
+
+private:
+    // Append one unit, or mark the path truncated when the storage is full.
+    void push(std::filesystem::path::value_type unit) noexcept;
+
+    // "boards/" and one name of at most 255 units, the longest path the import reads.
+    static constexpr std::size_t CAPACITY = 262;
+
+    std::array<std::filesystem::path::value_type, CAPACITY> units { }; // Unescaped native path.
+    std::size_t length = 0; // Units in use.
+    bool truncated = false; // Units were dropped; see print().
+};
+
 // Collect one command's diagnostics synchronously. Outlive the source and destination.
-// Only fixed labels and numeric positions may cross this boundary.
+// Only fixed labels, numeric positions and input paths relative to the snapshot root may
+// cross this boundary.
 class ImportReport final : public rots::storage_fs::FileIssueSink {
 public:
-    // Select context before calling the filesystem or a codec.
-    void bind(Phase phase, Location location) noexcept;
+    // Select context before calling the filesystem or a codec. file is the input being read
+    // or validated, relative to the snapshot root; empty for output and command-wide steps.
+    void bind(Phase phase, Location location, const std::filesystem::path& file = { }) noexcept;
     // Capture a backend issue without allocation, stream I/O or exceptions.
     void record(const rots::storage_fs::FileIssue& issue) noexcept override;
-    // Collect during preflight only. Retain every warning outside the error allowance.
-    // Copying warnings may allocate before a transaction exists.
+    // Collect during preflight only, attributed to the bound input file. Retain every warning
+    // outside the error allowance. Copying warnings may allocate before a transaction exists.
     void collect(Location location, const rots::persistence_codec::DecodeIssues& issues);
     // Record a fixed, non-sensitive reason with static lifetime in the active scope.
     void reject(std::string_view reason) noexcept;
@@ -81,10 +112,11 @@ private:
         rots::persistence_codec::BoardDraft draft; // Original position and message number.
     };
 
-    // One bounded observation, containing no input strings.
+    // One bounded observation, containing no input strings beyond the file path.
     struct Detail {
         Phase phase; // Step that observed this failure.
         Location location; // Safe collection coordinates.
+        InputName input; // Input path, empty when the failure is not about one input.
         std::string_view reason; // Fixed application label.
         std::optional<rots::persistence_codec::DecodeIssue> decode = { }; // Original source position.
         std::optional<rots::storage_fs::FileIssue> file = { }; // Backend operation and system code.
@@ -92,13 +124,20 @@ private:
         rots::persistence_codec::SourcePosition original = { }; // Pre-sort coordinates of that entry.
     };
 
-    void append(Detail detail) noexcept;
+    // One unknown block the decoder skipped.
+    struct IgnoredBlock {
+        InputName input; // File holding the block.
+        std::size_t byte = 0; // Offset from DecodeIssues::ignored_blocks.
+    };
+
+    void append(const Detail& detail) noexcept;
     static void describe(const Detail& detail, std::ostream& err);
 
     Phase current = Phase::VALIDATE; // Active step.
     Location active; // Explicit context for single reads.
+    InputName active_file; // Input bound with that context.
     std::vector<DraftWarning> drafts; // In catalog order, then display order.
-    std::vector<std::size_t> ignored_blocks; // Byte offsets from DecodeIssues::ignored_blocks, in file order; one warning each.
+    std::vector<IgnoredBlock> ignored_blocks; // In file order; one warning each.
     std::array<Detail, 100> details { }; // Shared validation and verification allowance.
     std::array<std::optional<Detail>, 4> critical { }; // First publication, rollback, cleanup and verification failures.
     std::size_t used = 0; // Populated ordinary slots.

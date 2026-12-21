@@ -210,7 +210,7 @@ namespace detail {
         const char* action, StoreError reason, std::error_code error) const noexcept
     {
         if (issues) {
-            issues->record({ scope, item, action, reason, error.value() });
+            issues->record({ scope, item, action, reason, error.value(), child });
         }
 
         if (!logger || (lookup && reason == StoreError::NOT_FOUND)) {
@@ -274,6 +274,7 @@ namespace {
     struct Inventory {
         std::set<std::string> names; // Folded names seen during this scan.
         std::size_t reservation = 0; // First scratch position, zero if none.
+        disk::path reservation_name; // Entry name at that position.
 
         // Take ownership of an already validated ASCII component.
         [[nodiscard]] bool insert(std::string name)
@@ -311,13 +312,17 @@ namespace {
         std::error_code error;
         disk::directory_iterator cursor(root / directory, error);
         const disk::directory_iterator end;
+        // Outlives the loop so operation.child never refers to a destroyed name.
+        disk::path name;
         for (; !error && cursor != end; cursor.increment(error)) {
             ++operation.item;
+            operation.child = { };
             if (max_children && operation.item > *max_children) {
                 return report_failure<Listing>(operation, "list_limit", StoreError::CORRUPT_DATA);
             }
-            const auto name = cursor->path().filename();
+            name = cursor->path().filename();
             const auto& native = name.native();
+            operation.child = native;
             const bool non_ascii = std::any_of(native.begin(), native.end(),
                 [](auto unit) -> bool { return static_cast<unsigned int>(unit) > 127; });
             if (non_ascii) {
@@ -348,6 +353,7 @@ namespace {
                 if (scratch) {
                     if (kind != ScanKind::PUBLISHED && inventory.reservation == 0) {
                         inventory.reservation = operation.item;
+                        inventory.reservation_name = name;
                     }
                     continue;
                 }
@@ -365,11 +371,13 @@ namespace {
         if (error) {
             // Opening or advancing the iterator failed outside an identified child.
             operation.item = 0;
+            operation.child = { };
             return report_failure<Listing>(operation, "list", StoreError::IO_FAILURE, error);
         }
 
         if (inventory.reservation != 0) {
             operation.item = inventory.reservation;
+            operation.child = inventory.reservation_name.native();
             return report_failure<Listing>(operation, "list_reservation", StoreError::CONFLICT);
         }
         std::sort(entries.begin(), entries.end(),

@@ -11,6 +11,12 @@ from JSON and even some filenames. Hex encoding is reversible. Board exports
 preserve raw markup. Inspect them as untrusted text, never in a browser or on a
 web server.
 
+The import report names each refused, skipped or damaged input by its path
+inside the snapshot, such as `file=boards/immort.bak`. It never prints an
+absolute path, file contents, player or recipient names, or site text. A file
+name chosen by whoever wrote the snapshot can still be private, so keep the
+report as private as the trees.
+
 ## Prepare the tool and snapshot
 
 On a supported Linux build host, run these commands from the repository root.
@@ -211,8 +217,8 @@ Expect exit 1, `errors=2` and an empty `refused` directory. Look for these
 two diagnostic lines among the skipped boards and instructions.
 
 ```text
-ERROR validate kills row=1 byte=8 field=victim reason=NONPOSITIVE_ID
-ERROR validate bans group=2 byte=16 field=level reason=UNKNOWN_BAN_LEVEL
+ERROR validate kills file=misc/pklist row=1 byte=8 field=victim reason=NONPOSITIVE_ID
+ERROR validate bans file=misc/badsites group=2 byte=16 field=level reason=UNKNOWN_BAN_LEVEL
 ```
 
 The victim starts eight bytes into the first row. The second ban level is
@@ -241,7 +247,7 @@ empty body. It writes one warning to standard error for each such draft on
 a successfully decoded board.
 
 ```text
-WARN boards vnum=1104 post=2 message=5 reason=DRAFT_AS_EMPTY
+WARN boards file=boards/general.boa vnum=1104 post=2 message=5 reason=DRAFT_AS_EMPTY
 ```
 
 Here the second post on board 1104 has message number 5. Check it in the
@@ -260,7 +266,7 @@ decodes, it writes one warning with each such block's byte offset. It never
 prints the block's contents or guesses its encoding.
 
 ```text
-WARN mail block=0 reason=UNKNOWN_BLOCK_IGNORED
+WARN mail file=misc/plrmail block=0 reason=UNKNOWN_BLOCK_IGNORED
 ```
 
 A letter whose chain links to such a block is still refused.
@@ -275,9 +281,26 @@ check the final exit and verification status.
 
 For invalid syntax, expect usage on standard error and exit 2. For an import attempt,
 the summary goes to standard output. Skips, errors and recovery advice go to
-standard error. Start with the phase and store, then use the coordinates in
-the original, unchanged snapshot. Record numbers start at 1. Byte offsets
+standard error. Start with the phase, store and file, then use the coordinates
+in the original, unchanged snapshot. Record numbers start at 1. Byte offsets
 start at 0.
+
+- `file` is the input path relative to the snapshot root. Every source,
+  validation, skip and warning line about one input names it; a refused directory
+  entry is named even when the importer never opens it. Space, backslash and
+  any byte outside printable ASCII appear as `\xHH`, so a hostile name cannot
+  forge a report line or send terminal control codes. A path cut short ends
+  in `...`. Lines about the destination, staged outputs, verification and the
+  summary name no input file.
+
+  ```text
+  ERROR source boards file=boards/immort.bak reason=UNKNOWN_BOARD_FILE
+  ERROR source boards file=boards/archive reason=UNEXPECTED_BOARD_DIRECTORY
+  ERROR source boards file=boards/odd\x1b[31m\x20\xc3\xa9 child=1 operation=list_name reason=INVALID_ARGUMENT
+  ERROR source mail file=misc/plrmail operation=target system=2 reason=NOT_FOUND
+  ERROR validate mail file=misc/plrmail block=100 field=file_size reason=TRUNCATED
+  SKIP boards file=boards/Alkar.boa vnum=1135 reason=ABSENT
+  ```
 
 - For boards, `vnum` identifies the object and `post` is the input position,
   independent of the message number. `artifact` identifies JSON, index or HTML.

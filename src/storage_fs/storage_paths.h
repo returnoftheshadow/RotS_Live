@@ -14,6 +14,7 @@ struct Operation {
     FileScope scope = FileScope::SINGLE; // Which operation owns this position.
     std::size_t item = 1; // One-based position or zero for a failure before any item.
     bool lookup = false; // Report NOT_FOUND to callers and the observer, without text logging.
+    EntryName child = { }; // Listing entry under inspection, for the observer only.
 
     // Log action, reason and the platform code, then return reason. Logs nothing without a
     // logger or for an allowed miss. action must be a string literal holding no user data.
