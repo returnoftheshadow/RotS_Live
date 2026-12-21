@@ -62,6 +62,9 @@ reboot in it has two rows.
 | `net_typical_ms`, `net_worst_ms`, `net_resent` | `-` if the network could not be read, as behind the proxy (`-x`), or nobody was playing |
 | `<step>_avg_ms`, `<step>_worst_ms` | Average over the pulses the step ran in |
 
+The 99% figure is never above the worst time. The `perf` screen rounds the 99% and worst pulse
+figures up to what it shows, so "under" stays true; the file keeps three decimals.
+
 ## How long the numbers are kept
 
 At least a month of everything must stay readable: a problem may be reported weeks after it happened.

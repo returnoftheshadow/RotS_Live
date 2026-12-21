@@ -126,15 +126,26 @@ void format_time(char (&out_text)[SHORT_TEXT_SIZE], time_t when, const char* for
     }
 }
 
-// Writes a duration as the screen shows it: "2.7ms", or "182ms" from 10 ms up.
-void format_duration(char (&out_text)[SHORT_TEXT_SIZE], int64_t duration_us)
+// How a duration is cut to what the screen shows.
+enum class Rounding {
+    Down,
+    Up
+};
+
+// Writes a duration as the screen shows it: "2.7ms", or "182ms" from 10 ms up. Up is for figures
+// that say "under", which rounding down would make untrue.
+void format_duration(char (&out_text)[SHORT_TEXT_SIZE], int64_t duration_us, Rounding rounding = Rounding::Down)
 {
-    if (duration_us < SHOW_TENTHS_BELOW_US) {
-        const long long tenths = duration_us / (US_PER_MS / 10);
-        snprintf(out_text, sizeof(out_text), "%lld.%lldms", tenths / 10, tenths % 10);
+    constexpr int64_t US_PER_TENTH = US_PER_MS / 10;
+    const int64_t up_to_tenth = rounding == Rounding::Up ? US_PER_TENTH - 1 : 0;
+    const int64_t tenths = (duration_us + up_to_tenth) / US_PER_TENTH;
+    if (duration_us < SHOW_TENTHS_BELOW_US && tenths * US_PER_TENTH < SHOW_TENTHS_BELOW_US) {
+        snprintf(out_text, sizeof(out_text), "%lld.%lldms", static_cast<long long>(tenths / 10),
+            static_cast<long long>(tenths % 10));
     } else {
+        const int64_t up_to_ms = rounding == Rounding::Up ? US_PER_MS - 1 : 0;
         snprintf(out_text, sizeof(out_text), "%lldms",
-            static_cast<long long>(duration_us / US_PER_MS));
+            static_cast<long long>((duration_us + up_to_ms) / US_PER_MS));
     }
 }
 
@@ -367,8 +378,8 @@ bool perf_screen(char* out, size_t size, time_t since, const char* build,
     } else {
         char third[SHORT_TEXT_SIZE];
         format_duration(first, window.average_us());
-        format_duration(second, window.percentile_99_us());
-        format_duration(third, window.worst_us());
+        format_duration(second, window.percentile_99_us(), Rounding::Up);
+        format_duration(third, window.worst_us(), Rounding::Up);
         screen.add("Pulses: average %s, 99%% under %s, worst %s", first, second, third);
         format_time(first, window.worst_when(), "%b %d %H:%M");
         screen.add(" at %s\n\r", first);

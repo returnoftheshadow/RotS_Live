@@ -188,6 +188,32 @@ TEST_F(PerfText, ScreenMatchesTheSpec)
         "combat             1.0ms    1.0ms\n\r");
 }
 
+// The 99% and worst figures say "under", so the screen rounds them up, never down.
+TEST_F(PerfText, ScreenRoundsTheNinetyNinePercentAndWorstUp)
+{
+    const struct {
+        int64_t pulse_us;
+        const char* shown;
+    } cases[] = {
+        { 26400, "99% under 27ms, worst 27ms" },
+        { 2650, "99% under 2.7ms, worst 2.7ms" },
+        { 9950, "99% under 10ms, worst 10ms" },
+        { 182 * MS, "99% under 182ms, worst 182ms" },
+    };
+    for (const auto& one : cases) {
+        PerfWindow window;
+        PulseSample sample = {};
+        sample.total_us = one.pulse_us;
+        for (int i = 0; i < 100; ++i) {
+            window.add(sample, FIVE_IN_THE_MORNING);
+        }
+
+        EXPECT_TRUE(perf_screen(out, sizeof(out), FIVE_IN_THE_MORNING, "unknown", window, 0, 0,
+            PerfNetwork {}));
+        EXPECT_NE(std::string(out).find(one.shown), std::string::npos) << out;
+    }
+}
+
 TEST_F(PerfText, ScreenOnAnEmptyWindow)
 {
     EXPECT_TRUE(perf_screen(out, sizeof(out), FIVE_IN_THE_MORNING, "unknown", PerfWindow(), 0, 0,
