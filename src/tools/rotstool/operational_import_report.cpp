@@ -261,7 +261,10 @@ void ImportReport::collect(Location location, const DecodeIssues& issues)
     for (const auto& draft : issues.drafts) {
         drafts.push_back({ location.number, draft });
     }
-    ignored_blocks.insert(ignored_blocks.end(), issues.ignored_blocks.begin(), issues.ignored_blocks.end());
+
+    for (const auto block : issues.ignored_blocks) {
+        ignored_blocks.push_back(block);
+    }
 
     for (const auto& issue : issues.details) {
         auto reason = label(issue.reason);

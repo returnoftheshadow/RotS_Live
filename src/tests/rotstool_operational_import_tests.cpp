@@ -274,28 +274,41 @@ namespace {
         relic.replace(0, 8, "\xff\xff\xff\xfd\xff\xff\xff\xfe", 8);
         relic.replace(8, 13, "PRIVATE_RELIC");
         const auto input = root / "input/misc/plrmail";
-        std::ofstream(input, std::ios::binary) << relic + mail_header(-2);
-        ASSERT_EQ(run(), 0) << errors.str();
+        const auto unlinked_letter = mail_header(-2);
+        const auto unlinked = relic + unlinked_letter;
+        std::ofstream(input, std::ios::binary) << unlinked;
+        const auto skipped_exit = run();
+        ASSERT_EQ(skipped_exit, 0) << errors.str();
         const auto status = summary.str();
         EXPECT_NE(status.find("verification=passed scan=complete errors=0 omitted=0 posts=0 letters=1"), std::string::npos);
         EXPECT_NE(status.find("drafts=0 ignored_blocks=1\n"), std::string::npos);
-        EXPECT_EQ(warning_lines(errors.str()), "WARN mail block=0 reason=UNKNOWN_BLOCK_IGNORED\n");
-        EXPECT_EQ(errors.str().find("PRIVATE"), std::string::npos);
+        const auto diagnostics = errors.str();
+        const auto warnings = warning_lines(diagnostics);
+        EXPECT_EQ(warnings, "WARN mail block=0 reason=UNKNOWN_BLOCK_IGNORED\n");
+        EXPECT_EQ(diagnostics.find("PRIVATE"), std::string::npos);
         EXPECT_EQ(status.find("PRIVATE"), std::string::npos);
 
-        std::ofstream(input, std::ios::binary) << mail_header(100) + relic;
-        disk::rename(root / "output", root / "imported");
-        disk::create_directory(root / "output");
-        disk::permissions(root / "output", disk::perms::owner_all);
+        const auto linking_letter = mail_header(100);
+        const auto linked = linking_letter + relic;
+        std::ofstream(input, std::ios::binary) << linked;
+        const auto output = root / "output";
+        const auto imported = root / "imported";
+        disk::rename(output, imported);
+        disk::create_directory(output);
+        disk::permissions(output, disk::perms::owner_all);
         summary.str("");
         errors.str("");
-        ASSERT_EQ(run(), 1);
-        EXPECT_NE(errors.str().find("mail byte=0 block=100 field=mail_link reason=INVALID_VALUE"), std::string::npos);
-        EXPECT_EQ(warning_lines(errors.str()), "");
-        EXPECT_NE(summary.str().find("mail_errors=1 "), std::string::npos);
-        EXPECT_NE(summary.str().find("ignored_blocks=0\n"), std::string::npos);
-        EXPECT_EQ(errors.str().find("PRIVATE"), std::string::npos);
-        EXPECT_TRUE(disk::is_empty(root / "output"));
+        const auto refused_exit = run();
+        ASSERT_EQ(refused_exit, 1);
+        const auto refusal = errors.str();
+        EXPECT_NE(refusal.find("mail byte=0 block=100 field=mail_link reason=INVALID_VALUE"), std::string::npos);
+        const auto refusal_warnings = warning_lines(refusal);
+        EXPECT_EQ(refusal_warnings, "");
+        const auto refusal_status = summary.str();
+        EXPECT_NE(refusal_status.find("mail_errors=1 "), std::string::npos);
+        EXPECT_NE(refusal_status.find("ignored_blocks=0\n"), std::string::npos);
+        EXPECT_EQ(refusal.find("PRIVATE"), std::string::npos);
+        EXPECT_TRUE(disk::is_empty(output));
     }
 
     TEST_F(OperationalImport, ContinuesIndependentStoresAndProtectsBothTrees)

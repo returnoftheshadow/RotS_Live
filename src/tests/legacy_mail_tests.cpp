@@ -54,8 +54,9 @@ void put_word(std::string& out_bytes, std::size_t offset, std::int32_t value)
     bytes.replace(24, 3, "sam");
     put_word(bytes, TIMESTAMP_OFFSET, timestamp);
     const auto first = body.substr(0, HEADER_PAYLOAD);
-    bytes.replace(44, first.size(), first);
-    body.remove_prefix(first.size());
+    const auto first_length = first.size();
+    bytes.replace(44, first_length, first);
+    body.remove_prefix(first_length);
 
     std::size_t previous_link = 4;
     while (!body.empty()) {
@@ -64,8 +65,9 @@ void put_word(std::string& out_bytes, std::size_t offset, std::int32_t value)
         bytes.resize(offset + BLOCK_BYTES, '\0');
         put_word(bytes, offset, -2);
         const auto chunk = body.substr(0, CONTINUATION_PAYLOAD);
-        bytes.replace(offset + 4, chunk.size(), chunk);
-        body.remove_prefix(chunk.size());
+        const auto chunk_length = chunk.size();
+        bytes.replace(offset + 4, chunk_length, chunk);
+        body.remove_prefix(chunk_length);
         previous_link = offset;
     }
     return bytes;
@@ -85,7 +87,8 @@ void write_mail_file(std::string_view bytes)
     std::ifstream input(MAIL_FILE, std::ios::binary);
     EXPECT_TRUE(input);
     const std::istreambuf_iterator<char> start(input);
-    return { start, std::istreambuf_iterator<char>() };
+    const std::istreambuf_iterator<char> end;
+    return { start, end };
 }
 
 void release_offsets(position_list_type*& in_out_list)
@@ -156,7 +159,8 @@ TEST_F(LegacyMail, CreatesMissingFileThenReportsAnEmptyMailboxOnRestart)
 {
     const auto created = scan_log(1);
     EXPECT_NE(created.find("Mail file non-existant... creating new file."), std::string::npos);
-    EXPECT_TRUE(mail_bytes().empty());
+    const auto created_file = mail_bytes();
+    EXPECT_TRUE(created_file.empty());
     forget_mail_state();
     const auto scanned = scan_log(1);
     EXPECT_NE(scanned.find("0 bytes read."), std::string::npos);
@@ -190,8 +194,8 @@ TEST_F(LegacyMail, RejectsPartialTailAfterIndexingWholeBlocksAndLeavesDisablingT
 // Compare the complete delivery, including the local calendar date printed by the server.
 void expect_delivery(std::string_view body, std::time_t timestamp, int alignment)
 {
-    const std::unique_ptr<char, decltype(&std::free)> letter(
-        read_delete("sAm", "Sam", alignment), &std::free);
+    char* const delivered = read_delete("sAm", "Sam", alignment);
+    const std::unique_ptr<char, decltype(&std::free)> letter(delivered, &std::free);
     ASSERT_NE(letter, nullptr);
     std::string expected = " --- Postal Service of Gondor ---\n\r";
     if (alignment == EVIL_ALIGNMENT) {
@@ -216,8 +220,9 @@ void check_body_length(std::size_t length)
     }
     const auto original = body;
     char recipient[] = "SaM";
+    char* const text = body.data();
     const auto before = std::time(nullptr);
-    store_mail(recipient, "Glorfindel", body.data());
+    store_mail(recipient, "Glorfindel", text);
     const auto after = std::time(nullptr);
     const auto bytes = mail_bytes();
     ASSERT_GE(bytes.size(), BLOCK_BYTES);
@@ -267,7 +272,8 @@ TEST_F(LegacyMail, FollowsABackwardLinkToZeroAndLeavesAnotherRecipientsLetterUnt
     other.replace(24, 5, "pippa");
     auto bytes = forward.substr(BLOCK_BYTES);
     bytes += other;
-    bytes += forward.substr(0, BLOCK_BYTES);
+    const auto forward_header = forward.substr(0, BLOCK_BYTES);
+    bytes += forward_header;
     put_word(bytes, 204, 0);
     ASSERT_NO_FATAL_FAILURE(write_mail_file(bytes));
     const auto messages = scan_log(1);
@@ -300,7 +306,8 @@ TEST_F(LegacyMail, IgnoresAnUnknownTagAtBootAndNeverReusesItsBlock)
     std::string bytes(BLOCK_BYTES, '?');
     bytes.replace(0, 8, "\xff\xff\xff\xfd\xff\xff\xff\xfe", 8);
     const auto relic = bytes;
-    bytes += expected_letter("kept", SENT_AT);
+    const auto kept = expected_letter("kept", SENT_AT);
+    bytes += kept;
     ASSERT_NO_FATAL_FAILURE(write_mail_file(bytes));
     const auto messages = scan_log(1);
     EXPECT_NE(messages.find("Mail file read -- 1 messages."), std::string::npos);
@@ -316,7 +323,9 @@ TEST_F(LegacyMail, IgnoresAnUnknownTagAtBootAndNeverReusesItsBlock)
     ASSERT_NE(free_list, nullptr);
     EXPECT_EQ(free_list->position, 100);
     EXPECT_EQ(free_list->next, nullptr);
-    EXPECT_EQ(mail_bytes().substr(0, BLOCK_BYTES), relic);
+    const auto rewritten = mail_bytes();
+    const auto first_block = rewritten.substr(0, BLOCK_BYTES);
+    EXPECT_EQ(first_block, relic);
 }
 
 TEST_F(LegacyMail, ReuseChangesRestartOrder)
@@ -328,10 +337,11 @@ TEST_F(LegacyMail, ReuseChangesRestartOrder)
     char third[] = "third";
     store_mail(recipient, "Glorfindel", first);
     store_mail(recipient, "Glorfindel", second);
-    const std::unique_ptr<char, decltype(&std::free)> consumed(
-        read_delete("sam", "Sam", GOOD_ALIGNMENT), &std::free);
+    char* const delivered = read_delete("sam", "Sam", GOOD_ALIGNMENT);
+    const std::unique_ptr<char, decltype(&std::free)> consumed(delivered, &std::free);
     ASSERT_NE(consumed, nullptr);
-    EXPECT_NE(std::string_view(consumed.get()).find("first"), std::string_view::npos);
+    const std::string_view consumed_text = consumed.get();
+    EXPECT_NE(consumed_text.find("first"), std::string_view::npos);
     store_mail(recipient, "Glorfindel", third);
 
     // Give both letters the same date so only the offset order distinguishes them on reboot.
@@ -384,10 +394,10 @@ TEST_F(LegacyMail, IgnoresAbortsAndReportsEmptyFieldsAndMissingRecipients)
     store_mail(recipient, "", body);
     store_mail(recipient, "Glorfindel", empty);
     const int waiting = has_mail("");
-    const std::unique_ptr<char, decltype(&std::free)> invalid(
-        read_delete("", "Sam", GOOD_ALIGNMENT), &std::free);
-    const std::unique_ptr<char, decltype(&std::free)> absent(
-        read_delete("sam", "Sam", GOOD_ALIGNMENT), &std::free);
+    char* const unnamed_delivery = read_delete("", "Sam", GOOD_ALIGNMENT);
+    const std::unique_ptr<char, decltype(&std::free)> invalid(unnamed_delivery, &std::free);
+    char* const absent_delivery = read_delete("sam", "Sam", GOOD_ALIGNMENT);
+    const std::unique_ptr<char, decltype(&std::free)> absent(absent_delivery, &std::free);
     const auto messages = testing::internal::GetCapturedStderr();
     constexpr std::string_view EMPTY_FIELD = "SYSERR: Mail system -- non-fatal error #5.";
     std::size_t offset = 0;
@@ -407,7 +417,8 @@ TEST_F(LegacyMail, IgnoresAbortsAndReportsEmptyFieldsAndMissingRecipients)
     EXPECT_EQ(file_end_pos, 0);
     EXPECT_EQ(mail_index, nullptr);
     EXPECT_EQ(free_list, nullptr);
-    EXPECT_TRUE(mail_bytes().empty());
+    const auto unchanged_file = mail_bytes();
+    EXPECT_TRUE(unchanged_file.empty());
 }
 
 } // namespace
