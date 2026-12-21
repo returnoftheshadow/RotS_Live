@@ -101,7 +101,8 @@ bool read_connection_quality(SocketType socket_handle, ConnectionQuality* out_qu
 
     out_quality->round_trip_us = info.tcpi_rtt;
     out_quality->total_resent = info.tcpi_total_retrans;
-    out_quality->same_machine = own_address == peer_address;
+    // 127.x.x.x is always this machine; so is a peer with this end's own address.
+    out_quality->same_machine = own_address == peer_address || (ntohl(peer_address) >> 24) == 127;
     return true;
 #else
     (void)socket_handle;

@@ -72,8 +72,10 @@ public:
     // The longest pulse and when it finished; 0 with no pulses.
     int64_t worst_us() const { return worst_total_us; }
     time_t worst_when() const { return worst_total_when; }
-    // The whole milliseconds that 99% of the pulses finished under; 0 with no pulses.
-    int percentile_99_ms() const;
+    // The time 99% of the pulses finished under, in microseconds: to a tenth of a millisecond
+    // below 10 ms, to a whole millisecond up to 250 ms, and the worst time past that; 0 with no
+    // pulses.
+    int64_t percentile_99_us() const;
 
     // A step's average over the pulses it ran in, its worst, and whether it ran at all. A step
     // that never ran, or is not a step, gives 0 and false.
@@ -82,8 +84,10 @@ public:
     bool step_ever_ran(PerfStep step) const;
 
 private:
-    // Pulses are counted by whole milliseconds up to this many; the last bucket holds the rest.
-    static constexpr int BUCKET_COUNT = 252;
+    // Pulses are counted by tenths of a millisecond below 10 ms, then by whole milliseconds up to
+    // 250 ms; the last bucket holds the rest.
+    static constexpr int TENTH_BUCKETS = 100;
+    static constexpr int BUCKET_COUNT = TENTH_BUCKETS + 241 + 1;
 
     uint32_t pulse_count = 0;
     uint32_t slow_count = 0;

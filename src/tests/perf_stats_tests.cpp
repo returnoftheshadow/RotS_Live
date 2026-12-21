@@ -34,7 +34,7 @@ TEST(PerfWindow, EmptyWindowIsAllZero)
     EXPECT_EQ(window.average_us(), 0);
     EXPECT_EQ(window.worst_us(), 0);
     EXPECT_EQ(window.worst_when(), 0);
-    EXPECT_EQ(window.percentile_99_ms(), 0);
+    EXPECT_EQ(window.percentile_99_us(), 0);
     EXPECT_EQ(window.step_average_us(PerfStep::Autosave), 0);
     EXPECT_EQ(window.step_worst_us(PerfStep::Autosave), 0);
     EXPECT_FALSE(window.step_ever_ran(PerfStep::Autosave));
@@ -81,7 +81,7 @@ TEST(PerfWindow, NinetyNinePercentIgnoresTheSlowestHundredth)
     add_pulses(window, 990, 3 * MS);
     add_pulses(window, 10, 50 * MS);
 
-    EXPECT_EQ(window.percentile_99_ms(), 4);
+    EXPECT_EQ(window.percentile_99_us(), 3100);
 }
 
 TEST(PerfWindow, NinetyNinePercentReachesMoreThanAHundredthOfSlowPulses)
@@ -91,7 +91,34 @@ TEST(PerfWindow, NinetyNinePercentReachesMoreThanAHundredthOfSlowPulses)
     add_pulses(window, 980, 3 * MS);
     add_pulses(window, 20, 50 * MS);
 
-    EXPECT_EQ(window.percentile_99_ms(), 51);
+    EXPECT_EQ(window.percentile_99_us(), 51 * MS);
+}
+
+TEST(PerfWindow, NinetyNinePercentIsInTenthsOfAMillisecondBelowTen)
+{
+    PerfWindow a;
+    PerfWindow b;
+
+    add_pulses(a, 100, 2700);
+    add_pulses(b, 100, 3200);
+
+    EXPECT_EQ(a.percentile_99_us(), 2800);
+    EXPECT_EQ(b.percentile_99_us(), 3300);
+}
+
+TEST(PerfWindow, NinetyNinePercentIsInWholeMillisecondsFromTen)
+{
+    PerfWindow just_under;
+    PerfWindow at_ten;
+    PerfWindow at_limit;
+
+    add_pulses(just_under, 100, 9950);
+    add_pulses(at_ten, 100, 10 * MS);
+    add_pulses(at_limit, 100, 250 * MS);
+
+    EXPECT_EQ(just_under.percentile_99_us(), 10 * MS);
+    EXPECT_EQ(at_ten.percentile_99_us(), 11 * MS);
+    EXPECT_EQ(at_limit.percentile_99_us(), 251 * MS);
 }
 
 TEST(PerfWindow, NinetyNinePercentPastTheTableIsTheWorstTime)
@@ -100,7 +127,7 @@ TEST(PerfWindow, NinetyNinePercentPastTheTableIsTheWorstTime)
 
     add_pulses(window, 100, 4000 * MS);
 
-    EXPECT_EQ(window.percentile_99_ms(), 4000);
+    EXPECT_EQ(window.percentile_99_us(), 4000 * MS);
 }
 
 TEST(PerfWindow, StepAverageCountsOnlyPulsesItRan)
@@ -131,7 +158,7 @@ TEST(PerfWindow, NegativeTimesCountAsZero)
 
     EXPECT_EQ(window.pulses(), 1u);
     EXPECT_EQ(window.average_us(), 0);
-    EXPECT_EQ(window.percentile_99_ms(), 1);
+    EXPECT_EQ(window.percentile_99_us(), 100);
     EXPECT_EQ(window.step_average_us(PerfStep::Connections), 0);
 }
 
@@ -163,7 +190,7 @@ TEST(PerfWindow, AHangIsCountedApartFromEveryOtherNumber)
     EXPECT_EQ(window.pulses(), 100u);
     EXPECT_EQ(window.average_us(), 3 * MS);
     EXPECT_EQ(window.worst_us(), 3 * MS);
-    EXPECT_EQ(window.percentile_99_ms(), 4);
+    EXPECT_EQ(window.percentile_99_us(), 3100);
     EXPECT_EQ(window.slow(), 0u);
     EXPECT_EQ(window.behind(), 0u);
     EXPECT_FALSE(window.step_ever_ran(PerfStep::Mobs));
@@ -193,5 +220,5 @@ TEST(PerfWindow, ClearForgetsEverything)
     EXPECT_EQ(window.slow(), 0u);
     EXPECT_EQ(window.hangs(), 0u);
     EXPECT_EQ(window.worst_us(), 0);
-    EXPECT_EQ(window.percentile_99_ms(), 0);
+    EXPECT_EQ(window.percentile_99_us(), 0);
 }

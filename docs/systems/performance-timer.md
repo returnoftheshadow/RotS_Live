@@ -15,7 +15,8 @@ once, `1` switches it back on.
 `game_loop()` (`comm.cpp`) starts a pulse after its sleep and ends a step after each part of the
 work: connections, input, delayed, commands, output, prompts. `GameHeartbeat::run_pass()` ends
 zones, mobs, combat, hourly, fast, msdp, autosave and other. A world step counts only in pulses
-where it was due. The sleep is never counted.
+where it was due. The sleep is never counted. The timer's own work, such as reading the connections
+once a minute or writing the hourly row, counts as other.
 
 ## Log lines
 
@@ -29,6 +30,10 @@ where it was due. The sleep is never counted.
 - Little processor time in a long pulse means it was waiting, for the disk for example.
 - A command is named only by its own name, never its arguments or who typed it.
 - If the "stuck" line has no "carried on" line after it, the game never recovered.
+- Linux updates a connection's round-trip time only when data goes back and forth, so an idle
+  player keeps their last one. The network line mostly reflects players who are active. Resent data
+  counts from a connection's first reading, so a login's is left out. Connections from this machine
+  (any 127.x.x.x address) are skipped.
 
 ## Hangs
 
@@ -36,7 +41,7 @@ A pulse of 5 seconds or more is a hang. It is counted only as a hang: the pulse 
 99% figure, worst time and steps all leave it out, so one hang cannot distort a comparison.
 
 The "stuck" line names the script and line (`scr`), or the mob and program number (`mdl`), that was
-running, if any. It comes from an alarm (SIGALRM) that each pulse sets and cancels, so it only goes
+running, if any. A mob program that called another names the one it is in at the time. It comes from an alarm (SIGALRM) that each pulse sets and cancels, so it only goes
 off when the game is stuck. Its handler only reads numbers and writes one line.
 
 ## `lib/perf_history`
@@ -50,7 +55,7 @@ reboot in it has two rows.
 | `build` | When the running program was built |
 | `minutes` | Minutes of pulses timed |
 | `players_avg`, `players_most` | Players in the game |
-| `pulses`, `avg_ms`, `p99_ms`, `worst_ms` | 99% of pulses finished under `p99_ms` |
+| `pulses`, `avg_ms`, `p99_ms`, `worst_ms` | 99% of pulses finished under `p99_ms`: to a tenth of a millisecond below 10 ms, to a whole one up to 250 ms |
 | `slow`, `behind` | Pulses of 100 ms or more, and over 250 ms |
 | `hangs`, `longest_hang_ms` | Hangs, counted only here |
 | `memory_kb` | Memory in use when the row was written |

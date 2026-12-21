@@ -6,6 +6,9 @@
 
 namespace {
 constexpr int64_t US_PER_MS = 1000;
+constexpr int64_t US_PER_TENTH = 100;
+// Where counting by whole milliseconds starts.
+constexpr int64_t WHOLE_FROM_US = 10 * US_PER_MS;
 
 // True when step names one of the timed steps.
 bool is_step(PerfStep step)
@@ -47,8 +50,11 @@ void PerfWindow::add(const PulseSample& sample, time_t when)
         worst_total_us = total_us;
         worst_total_when = when;
     }
-    const int64_t bucket = std::min<int64_t>(total_us / US_PER_MS, BUCKET_COUNT - 1);
-    ++buckets[bucket];
+    int64_t bucket = total_us / US_PER_TENTH;
+    if (total_us >= WHOLE_FROM_US) {
+        bucket = TENTH_BUCKETS + (total_us - WHOLE_FROM_US) / US_PER_MS;
+    }
+    ++buckets[std::min<int64_t>(bucket, BUCKET_COUNT - 1)];
 
     for (int i = 0; i < PERF_STEP_COUNT; ++i) {
         if (!sample.step_ran[i]) {
@@ -71,7 +77,7 @@ int64_t PerfWindow::average_us() const
 }
 
 //============================================================================
-int PerfWindow::percentile_99_ms() const
+int64_t PerfWindow::percentile_99_us() const
 {
     if (pulse_count == 0) {
         return 0;
@@ -83,10 +89,14 @@ int PerfWindow::percentile_99_ms() const
     for (int bucket = 0; bucket < BUCKET_COUNT - 1; ++bucket) {
         counted += buckets[bucket];
         if (counted >= wanted) {
-            return bucket + 1;
+            // The top of the bucket.
+            if (bucket < TENTH_BUCKETS) {
+                return (bucket + 1) * US_PER_TENTH;
+            }
+            return WHOLE_FROM_US + (bucket - TENTH_BUCKETS + 1) * US_PER_MS;
         }
     }
-    return static_cast<int>(std::min<int64_t>(worst_total_us / US_PER_MS, INT32_MAX));
+    return worst_total_us;
 }
 
 //============================================================================

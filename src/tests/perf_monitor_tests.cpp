@@ -738,7 +738,7 @@ TEST_F(PerfMonitor, AReadingTakesEachPlayersRoundTripAndNewlyResentPackets)
     run_pulse(PerfStep::Combat, 2 * MS);
     EXPECT_EQ(perf_network_now().playing, 2);
     EXPECT_EQ(perf_network_now().worst_ms, 80);
-    EXPECT_EQ(perf_network_now().resent, 15u);
+    EXPECT_EQ(perf_network_now().resent, 0u) << "What was resent before the first reading is not counted.";
     EXPECT_EQ(connections[0].perf_usual_ms, 80);
     EXPECT_EQ(connections[2].perf_readings, 0);
 
@@ -756,7 +756,55 @@ TEST_F(PerfMonitor, AReadingTakesEachPlayersRoundTripAndNewlyResentPackets)
     perf_finish();
     EXPECT_EQ(column("players_most", 1), "3");
     EXPECT_EQ(column("net_worst_ms", 1), "160");
-    EXPECT_EQ(column("net_resent", 1), "17");
+    EXPECT_EQ(column("net_resent", 1), "2");
+    descriptor_list = nullptr;
+}
+
+TEST_F(PerfMonitor, AUsualTimeIsRoundedToTheNearestMillisecond)
+{
+    perf_set_quality_reader_for_tests(read_fake_quality);
+    descriptor_data connection = {};
+    connection.descriptor = 1;
+    connection.connected = CON_PLYNG;
+    descriptor_list = &connection;
+    fake_quality[0] = { 80000, 0, false };
+    run_pulse(PerfStep::Combat, 2 * MS);
+
+    fake_quality[0] = { 87000, 0, false };
+    fake_steady_us += 60 * SECOND;
+    run_pulse(PerfStep::Combat, 2 * MS);
+
+    EXPECT_EQ(connection.perf_usual_ms, 81) << "80 and an eighth of 7 is 80.875.";
+    descriptor_list = nullptr;
+}
+
+namespace {
+// A reader that takes 30 ms, as a slow reading of the connections might.
+bool read_quality_slowly(SocketType handle, rots_net::ConnectionQuality* out_quality)
+{
+    fake_steady_us += 30 * MS;
+    return read_fake_quality(handle, out_quality);
+}
+} // namespace
+
+TEST_F(PerfMonitor, TheTimersOwnWorkIsCountedAsOther)
+{
+    perf_set_quality_reader_for_tests(read_quality_slowly);
+    descriptor_data connection = {};
+    connection.descriptor = 1;
+    connection.connected = CON_PLYNG;
+    descriptor_list = &connection;
+    fake_quality[0] = { 80000, 0, false };
+
+    perf_begin_pulse();
+    perf_enter_step(PerfStep::Connections);
+    fake_steady_us += 2 * MS;
+    perf_end_step(PerfStep::Connections);
+    perf_end_pulse();
+
+    EXPECT_EQ(perf_since_boot().step_worst_us(PerfStep::Connections), 2 * MS);
+    EXPECT_EQ(perf_since_boot().step_worst_us(PerfStep::Other), 30 * MS);
+    EXPECT_EQ(perf_since_boot().worst_us(), 32 * MS);
     descriptor_list = nullptr;
 }
 

@@ -179,7 +179,7 @@ TEST_F(PerfText, ScreenMatchesTheSpec)
     EXPECT_STREQ(out,
         "Server performance since Sat Dec 19 05:00 (build Dec 12 21:40)\n\r"
         "Playing now: 14     Memory: 64 MB\n\r"
-        "Pulses: average 2.7ms, 99% under 3ms, worst 182ms at Dec 19 14:20\n\r"
+        "Pulses: average 2.7ms, 99% under 2.1ms, worst 182ms at Dec 19 14:20\n\r"
         "Slow pulses (100ms or more): 2     Over 250ms: 0\n\r"
         "Network now: typical 62ms, worst 240ms\n\r"
         "\n\r"
@@ -358,7 +358,7 @@ TEST_F(PerfText, HistoryRowStartsWithTheHourAndItsTotals)
     perf_history_row(out, sizeof(out), FIVE_IN_THE_MORNING, "Dec 12 21:40", 60, window, players,
         65536, network);
 
-    const std::string expected = "2026-12-19 05:00\tDec 12 21:40\t60\t14.2\t19\t1\t182.000\t183\t182.000"
+    const std::string expected = "2026-12-19 05:00\tDec 12 21:40\t60\t14.2\t19\t1\t182.000\t183.000\t182.000"
                                  "\t1\t0\t0\t0.000\t65536\t310\t900\t7\t";
     EXPECT_EQ(std::string(out).substr(0, expected.size()), expected);
 }

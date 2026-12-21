@@ -17,6 +17,7 @@
 #include "utils.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <csignal>
@@ -63,14 +64,16 @@ constexpr size_t STUCK_LINE_SIZE = 256;
 constexpr size_t BUILD_TEXT_SIZE = 32;
 
 // Where the game is, for perf_stuck_alarm(): the only state it shares with the game loop. Each is
-// one number, so the handler can never see half of one.
-volatile std::sig_atomic_t place_watched = 0;
-volatile std::sig_atomic_t place_step = 0;
-volatile std::sig_atomic_t place_utc_offset = 0;
-volatile std::sig_atomic_t place_command = 0;
-volatile std::sig_atomic_t place_script_kind = 0;
-volatile std::sig_atomic_t place_script_number = 0;
-volatile std::sig_atomic_t place_script_line = 0;
+// one lock-free atomic number, so the handler can never see half of one, even when it runs on
+// another thread, as it can under the integration harness (see signal_requests.cpp).
+static_assert(std::atomic<int>::is_always_lock_free, "a signal handler needs a lock-free int");
+std::atomic<int> place_watched(0);
+std::atomic<int> place_step(0);
+std::atomic<int> place_utc_offset(0);
+std::atomic<int> place_command(0);
+std::atomic<int> place_script_kind(0);
+std::atomic<int> place_script_number(0);
+std::atomic<int> place_script_line(0);
 
 int64_t read_steady_us()
 {
@@ -263,12 +266,15 @@ void read_network(int64_t now_us)
         }
         ++count;
 
+        // Rounded to the nearest, so the usual time can settle on the time it moves toward.
         connection->perf_usual_ms = static_cast<int>(
-            (static_cast<int64_t>(reading.usual_ms) * (USUAL_WEIGHT - 1) + reading.now_ms) / USUAL_WEIGHT);
+            (static_cast<int64_t>(reading.usual_ms) * (USUAL_WEIGHT - 1) + reading.now_ms + USUAL_WEIGHT / 2)
+            / USUAL_WEIGHT);
         if (connection->perf_readings < READINGS_TO_KNOW_USUAL) {
             ++connection->perf_readings;
         }
-        if (quality.total_resent > connection->perf_resent_seen) {
+        // What was resent before a connection's first reading, as at login, is not counted.
+        if (reading.readings > 0 && quality.total_resent > connection->perf_resent_seen) {
             resent += quality.total_resent - connection->perf_resent_seen;
         }
         connection->perf_resent_seen = quality.total_resent;
@@ -374,6 +380,8 @@ void perf_begin_pulse()
     alarm(HANG_SECONDS);
 
     run_housekeeping(state.pulse_start_us);
+    // The timer's own work is not part of the first step.
+    perf_end_step(PerfStep::Other);
 }
 
 //============================================================================
@@ -511,8 +519,16 @@ void perf_stuck_alarm(int)
 
     const int saved_errno = errno;
     PerfPlace place;
-    // time() is safe here; localtime() is not, so the offset was read earlier.
-    place.second_of_day = static_cast<int>((time(nullptr) + place_utc_offset) % SECONDS_PER_DAY);
+    // time() is safe here; localtime() is not, so the offset was read earlier. A time that cannot
+    // be read is left out of the line.
+    const time_t now = time(nullptr);
+    place.second_of_day = -1;
+    if (now >= 0) {
+        const int64_t local = static_cast<int64_t>(now) + place_utc_offset;
+        if (local >= 0) {
+            place.second_of_day = static_cast<int>(local % SECONDS_PER_DAY);
+        }
+    }
     place.step = place_step;
     place.command = perf_command_name(place_command);
     place.kind = static_cast<PerfScriptKind>(static_cast<int>(place_script_kind));

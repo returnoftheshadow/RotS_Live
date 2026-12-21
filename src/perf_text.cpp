@@ -325,8 +325,8 @@ bool perf_history_row(char* out, size_t size, time_t when, const char* build, in
     TextBuffer line(out, size);
     line.add("%s\t%s\t%d\t%.1f\t%d", time_text, known_text(build), minutes, players.average,
         players.most);
-    line.add("\t%u\t%.3f\t%d\t%.3f\t%u\t%u\t%u\t%.3f\t%ld", static_cast<unsigned>(window.pulses()),
-        to_ms(window.average_us()), window.percentile_99_ms(), to_ms(window.worst_us()),
+    line.add("\t%u\t%.3f\t%.3f\t%.3f\t%u\t%u\t%u\t%.3f\t%ld", static_cast<unsigned>(window.pulses()),
+        to_ms(window.average_us()), to_ms(window.percentile_99_us()), to_ms(window.worst_us()),
         static_cast<unsigned>(window.slow()), static_cast<unsigned>(window.behind()),
         static_cast<unsigned>(window.hangs()), to_ms(window.longest_hang_us()), memory_kb);
     if (network.available) {
@@ -365,10 +365,11 @@ bool perf_screen(char* out, size_t size, time_t since, const char* build,
     if (window.pulses() == 0) {
         screen.add("Pulses: none timed yet\n\r");
     } else {
+        char third[SHORT_TEXT_SIZE];
         format_duration(first, window.average_us());
-        format_duration(second, window.worst_us());
-        screen.add("Pulses: average %s, 99%% under %dms, worst %s", first,
-            window.percentile_99_ms(), second);
+        format_duration(second, window.percentile_99_us());
+        format_duration(third, window.worst_us());
+        screen.add("Pulses: average %s, 99%% under %s, worst %s", first, second, third);
         format_time(first, window.worst_when(), "%b %d %H:%M");
         screen.add(" at %s\n\r", first);
     }
