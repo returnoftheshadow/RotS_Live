@@ -4,6 +4,8 @@
 #include "rots/storage_fs/mail_files.h"
 #include <algorithm>
 #include <set>
+#include <string>
+#include <string_view>
 
 namespace rotstool::operational {
 namespace {
@@ -11,6 +13,19 @@ namespace {
     using namespace rots::storage_fs;
     namespace disk = std::filesystem;
     constexpr std::size_t MAX_SNAPSHOT_BYTES = 16 * 1024 * 1024;
+    // The board-format postmaster mail and its projections, which the import does not convert.
+    constexpr std::string_view EXCLUDED_BOARD_FILES[] = { "mail.boa", "mail.html", "mail.index" };
+
+    // Return name with its ASCII letters lower-cased.
+    std::string fold_case(std::string name)
+    {
+        for (auto& letter : name) {
+            if (letter >= 'A' && letter <= 'Z') {
+                letter = static_cast<char>(letter + ('a' - 'A'));
+            }
+        }
+        return name;
+    }
 
     // Compare physical identities to catch aliases even on case-insensitive filesystems.
     bool excludes_ancestor(disk::path child, const disk::path& ancestor)
@@ -122,32 +137,48 @@ namespace {
         }
 
     private:
+        // Sort each board entry into a catalogued input, an excluded or uncatalogued file the
+        // import leaves unread, or a refusal, which returns false. Expects entries the listing
+        // has already validated.
         bool inventory(const std::vector<DirectoryEntry>& entries)
         {
             const auto& catalog = board_catalog();
             std::set<disk::path> allowed;
+            std::set<std::string> reserved;
             for (const auto& board : catalog) {
                 const auto base = std::string(board.short_name);
-                allowed.emplace(base + ".boa");
-                allowed.emplace(base + ".index");
-                allowed.emplace(base + ".html");
+                for (const auto* extension : { ".boa", ".index", ".html" }) {
+                    const auto file_name = base + extension;
+                    allowed.emplace(file_name);
+                    auto folded_name = fold_case(file_name);
+                    reserved.insert(std::move(folded_name));
+                }
+            }
+            std::set<disk::path> excluded;
+            for (const auto file : EXCLUDED_BOARD_FILES) {
+                excluded.emplace(file);
+                reserved.emplace(file);
             }
 
             for (const auto& entry : entries) {
                 const auto name = entry.key.filename();
+                const auto folded_name = fold_case(name.string());
                 report.bind(Phase::SOURCE, { Store::BOARDS }, entry.key);
                 if (entry.directory) {
                     report.reject("UNEXPECTED_BOARD_DIRECTORY");
                     return false;
                 }
 
-                if (name == "mail.boa") {
-                    report.excluded_mail_board = true;
-                } else if (!allowed.count(name)) {
-                    report.reject("UNKNOWN_BOARD_FILE");
+                if (allowed.count(name)) {
+                    present.insert(name);
+                } else if (excluded.count(name)) {
+                    report.excluded.push_back(entry.key);
+                } else if (reserved.count(folded_name)) {
+                    // Most likely a board under the wrong case. Skipping it would drop its posts unseen.
+                    report.reject("BOARD_NAME_CASE_MISMATCH");
                     return false;
                 } else {
-                    present.insert(name);
+                    report.uncatalogued.push_back(entry.key);
                 }
             }
             return true;

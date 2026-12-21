@@ -207,6 +207,16 @@ namespace {
             err << " file=boards/" << board->short_name << ".boa";
         }
     }
+
+    // One SKIP line for a board input the import leaves unread.
+    void describe_skip(const std::filesystem::path& file, std::string_view reason, std::ostream& err)
+    {
+        InputName name;
+        name.assign(file);
+        err << "SKIP boards file=";
+        name.print(err);
+        err << " reason=" << reason << '\n';
+    }
 } // namespace
 
 void InputName::push(std::filesystem::path::value_type unit) noexcept
@@ -486,8 +496,12 @@ void ImportReport::print(int code, std::ostream& out, std::ostream& err) const n
             err << " vnum=" << vnum << " reason=ABSENT\n";
         }
 
-        if (excluded_mail_board) {
-            err << "SKIP boards file=boards/mail.boa reason=EXCLUDED\n";
+        for (const auto& file : excluded) {
+            describe_skip(file, "EXCLUDED", err);
+        }
+
+        for (const auto& file : uncatalogued) {
+            describe_skip(file, "UNCATALOGUED_BOARD_FILE", err);
         }
 
         for (const auto& warning : drafts) {
@@ -533,7 +547,7 @@ void ImportReport::print(int code, std::ostream& out, std::ostream& err) const n
             out << ' ' << label(store) << "_errors=" << failures[static_cast<std::size_t>(store)];
         }
         out << " wide_references=" << wide_references << " wide_rows=" << wide_rows
-            << " drafts=" << drafts.size() << '\n';
+            << " drafts=" << drafts.size() << " skipped_files=" << uncatalogued.size() << '\n';
     } catch (...) {
         // Reporting cannot cause publication to be retried.
     }

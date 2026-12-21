@@ -302,7 +302,7 @@ TEST(PathBoundaryTests, OperationalImportAcceptsSymlinkedAncestorAndRejectsWrong
     }, case_out, case_err);
     EXPECT_EQ(case_exit, EXIT_CODE_FAILURE);
     const std::string case_err_text = case_err.str();
-    EXPECT_NE(case_err_text.find("UNKNOWN_BOARD_FILE"), std::string::npos) << case_err_text;
+    EXPECT_NE(case_err_text.find("file=boards/alkar.boa reason=BOARD_NAME_CASE_MISMATCH"), std::string::npos) << case_err_text;
 }
 
 TEST(PathBoundaryTests, HandlesRootChainsLoopsAndMissingIntermediates)

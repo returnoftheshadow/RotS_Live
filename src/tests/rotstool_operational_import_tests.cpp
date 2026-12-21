@@ -1,10 +1,17 @@
 #include "../storage_fs/tests/storage_fixture.h"
 #include "operational_import_report.h"
 #include "rotstool_command.h"
+#include <fstream>
 #include <gtest/gtest.h>
 #include <initializer_list>
+#include <iterator>
+#include <map>
 #include <sstream>
 #include <string>
+#include <utility>
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
 
 namespace rotstool::operational {
 namespace {
@@ -135,6 +142,21 @@ namespace {
         int run()
         {
             return run_rotstool(args, summary, errors);
+        }
+
+        // Expect one refused board entry and an untouched destination, then remove the entry.
+        void expect_board_refusal(const disk::path& entry, const std::string& line)
+        {
+            errors.str("");
+            EXPECT_EQ(run(), 1) << line;
+            EXPECT_NE(errors.str().find(line), std::string::npos) << errors.str();
+            EXPECT_EQ(errors.str().find("PRIVATE"), std::string::npos);
+            std::error_code error;
+            const bool output_empty = disk::is_empty(root / "output", error);
+            EXPECT_FALSE(error) << error.message();
+            EXPECT_TRUE(output_empty);
+            disk::remove(entry, error);
+            EXPECT_FALSE(error) << line;
         }
 
         std::vector<std::string> args; // Invocation for this disposable pair of roots.
@@ -314,32 +336,106 @@ namespace {
         EXPECT_EQ(bytes("input/misc/badsites"), "no PRIVATE 89 USER");
     }
 
-    TEST_F(OperationalImport, RefusesUnrecognizedBoardsMissingFilesAndReservations)
+    // Every regular file under dir, relative to dir, with its bytes.
+    std::map<std::string, std::string> tree(const disk::path& dir)
     {
-        const auto extra = root / "input/boards/unknown.boa";
-        std::ofstream(extra) << "PRIVATE";
-        EXPECT_EQ(run(), 1);
-        EXPECT_NE(errors.str().find("ERROR source boards file=boards/unknown.boa reason=UNKNOWN_BOARD_FILE\n"),
-            std::string::npos)
-            << errors.str();
-        EXPECT_EQ(errors.str().find("PRIVATE"), std::string::npos);
-        ASSERT_TRUE(disk::remove(extra));
-        const auto folder = root / "input/boards/archive";
-        ASSERT_TRUE(disk::create_directory(folder));
+        std::map<std::string, std::string> files;
+        std::error_code error;
+        disk::recursive_directory_iterator walk(dir, error);
+        EXPECT_FALSE(error) << error.message();
+        for (const auto& entry : walk) {
+            if (entry.is_regular_file(error)) {
+                std::ifstream input(entry.path(), std::ios::binary);
+                std::string bytes((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+                const auto relative = entry.path().lexically_relative(dir);
+                auto name = relative.generic_string();
+                files.emplace(std::move(name), std::move(bytes));
+            }
+            EXPECT_FALSE(error) << error.message();
+        }
+        return files;
+    }
+
+    TEST_F(OperationalImport, SkipsLeftoverBoardFilesAndConvertsOnlyTheCatalogue)
+    {
+        std::string board("\x01\0\0\0\x05\0\0\0", 8);
+        board += empty_post(5, PostBody::EMPTY);
+        std::ofstream(root / "input/boards/immort.boa", std::ios::binary) << board;
+        ASSERT_EQ(run(), 0) << errors.str();
+        EXPECT_NE(summary.str().find(" skipped_files=0\n"), std::string::npos) << summary.str();
+        std::error_code error;
+        disk::rename(root / "output", root / "baseline", error);
+        ASSERT_FALSE(error) << error.message();
+        disk::create_directory(root / "output", error);
+        ASSERT_FALSE(error) << error.message();
+        disk::permissions(root / "output", disk::perms::owner_all, error);
+        ASSERT_FALSE(error) << error.message();
+
+        // A backup, the mail projections, a renamed board-format mail set and a name with a space.
+        for (const auto* name : { "immort.bak", "mail.boa", "mail.html", "mail.index", "mail_bugged.boa",
+                 "mail_bugged.html", "mail_bugged.index", "general.boa.old copy" }) {
+            std::ofstream(root / "input/boards" / name, std::ios::binary) << board << "PRIVATE";
+        }
+        summary.str("");
         errors.str("");
-        EXPECT_EQ(run(), 1);
-        EXPECT_NE(errors.str().find("ERROR source boards file=boards/archive reason=UNEXPECTED_BOARD_DIRECTORY\n"),
+        ASSERT_EQ(run(), 0) << errors.str();
+        const auto diagnostics = errors.str();
+        EXPECT_NE(diagnostics.find("SKIP boards file=boards/mail.boa reason=EXCLUDED\n"
+                                   "SKIP boards file=boards/mail.html reason=EXCLUDED\n"
+                                   "SKIP boards file=boards/mail.index reason=EXCLUDED\n"
+                                   "SKIP boards file=boards/general.boa.old\\x20copy reason=UNCATALOGUED_BOARD_FILE\n"
+                                   "SKIP boards file=boards/immort.bak reason=UNCATALOGUED_BOARD_FILE\n"
+                                   "SKIP boards file=boards/mail_bugged.boa reason=UNCATALOGUED_BOARD_FILE\n"
+                                   "SKIP boards file=boards/mail_bugged.html reason=UNCATALOGUED_BOARD_FILE\n"
+                                   "SKIP boards file=boards/mail_bugged.index reason=UNCATALOGUED_BOARD_FILE\n"),
             std::string::npos)
-            << errors.str();
-        ASSERT_TRUE(disk::remove(folder));
-        const auto refused = root / "input/boards/bad~name";
-        ASSERT_TRUE(std::ofstream(refused));
-        errors.str("");
-        EXPECT_EQ(run(), 1);
-        EXPECT_NE(errors.str().find("ERROR source boards file=boards/bad~name child=1 operation=list_name"),
-            std::string::npos)
-            << errors.str();
-        ASSERT_TRUE(disk::remove(refused));
+            << diagnostics;
+        EXPECT_EQ(diagnostics.find("ERROR"), std::string::npos) << diagnostics;
+        EXPECT_EQ(diagnostics.find("PRIVATE"), std::string::npos);
+        const auto status = summary.str();
+        EXPECT_NE(status.find("verification=passed scan=complete errors=0 omitted=0 posts=1 "), std::string::npos)
+            << status;
+        EXPECT_NE(status.find(" boards_errors=0 "), std::string::npos);
+        EXPECT_NE(status.find(" drafts=0 skipped_files=5\n"), std::string::npos) << status;
+        EXPECT_EQ(tree(root / "output"), tree(root / "baseline"));
+    }
+
+    TEST_F(OperationalImport, RefusesBoardEntriesThatBreakTheBoundaryRules)
+    {
+        const auto boards = root / "input/boards";
+        for (const auto* name : { "general.BOA", "Immort.html", "alkar.boa", "MAIL.index" }) {
+            std::ofstream(boards / name) << "PRIVATE";
+            expect_board_refusal(boards / name,
+                std::string("ERROR source boards file=boards/") + name + " reason=BOARD_NAME_CASE_MISMATCH\n");
+        }
+        std::error_code error;
+        disk::create_directory(boards / "archive", error);
+        ASSERT_FALSE(error) << error.message();
+        expect_board_refusal(boards / "archive",
+            "ERROR source boards file=boards/archive reason=UNEXPECTED_BOARD_DIRECTORY\n");
+        ASSERT_TRUE(std::ofstream(boards / "bad~name"));
+        expect_board_refusal(boards / "bad~name",
+            "ERROR source boards file=boards/bad~name child=1 operation=list_name reason=INVALID_ARGUMENT\n");
+        disk::create_directory(boards / ".rots-txn-general.boa", error);
+        ASSERT_FALSE(error) << error.message();
+        expect_board_refusal(boards / ".rots-txn-general.boa",
+            "ERROR source boards file=boards/.rots-txn-general.boa child=1 operation=list_reservation reason=CONFLICT\n");
+#ifndef _WIN32
+        // Creating a symbolic link on Windows needs a privilege a test host may lack.
+        std::ofstream(root / "target") << "PRIVATE";
+        disk::create_symlink(root / "target", boards / "link.bak", error);
+        ASSERT_FALSE(error) << error.message();
+        expect_board_refusal(boards / "link.bak",
+            "ERROR source boards file=boards/link.bak child=1 operation=list_type reason=INVALID_ARGUMENT\n");
+        // Standard C++ cannot create a special file, so this case uses POSIX mkfifo.
+        ASSERT_EQ(mkfifo((boards / "pipe.bak").c_str(), 0600), 0);
+        expect_board_refusal(boards / "pipe.bak",
+            "ERROR source boards file=boards/pipe.bak child=1 operation=list_type reason=INVALID_ARGUMENT\n");
+#endif
+    }
+
+    TEST_F(OperationalImport, RefusesMissingFilesAndDestinationReservations)
+    {
         const auto reservation = root / "output/.rots-txn-leftover";
         ASSERT_TRUE(disk::create_directory(reservation));
         EXPECT_EQ(run(), 1);

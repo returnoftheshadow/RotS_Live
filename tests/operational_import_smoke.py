@@ -49,6 +49,13 @@ SOURCES = {
     "boards/general.index": b"PRIVATE_STALE",
     "boards/general.html": b"PRIVATE_STALE",
     "boards/mail.boa": b"PRIVATE_EXCLUDED",
+    # Board leftovers the importer reports and skips without reading.
+    "boards/mail.html": b"PRIVATE_EXCLUDED",
+    "boards/mail.index": b"PRIVATE_EXCLUDED",
+    "boards/immort.bak": BOARD + b"PRIVATE_BACKUP",
+    "boards/mail_bugged.boa": b"PRIVATE_BUGGED",
+    "boards/mail_bugged.html": b"PRIVATE_BUGGED",
+    "boards/mail_bugged.index": b"PRIVATE_BUGGED",
     "misc/plrmail": MAIL,
     "misc/pklist": HISTORY,
     "misc/badsites": b"all Late 30 Ada\nnew Zebra 10 Eve\nselect Alpha 10 Bob\n",
@@ -182,7 +189,20 @@ def mixed(tool: Path, root: Path) -> None:
 
         report = invoke(tool, source, destination, 0)
         assert b"posts=2 letters=3 kills=4 bans=3" in report, "wrong record counts"
-        assert b"boards/mail.boa" in report, "missing excluded board notice"
+        skips = b"".join(
+            b"SKIP boards file=boards/" + name + b" reason=" + reason + b"\n"
+            for name, reason in (
+                (b"mail.boa", b"EXCLUDED"),
+                (b"mail.html", b"EXCLUDED"),
+                (b"mail.index", b"EXCLUDED"),
+                (b"immort.bak", b"UNCATALOGUED_BOARD_FILE"),
+                (b"mail_bugged.boa", b"UNCATALOGUED_BOARD_FILE"),
+                (b"mail_bugged.html", b"UNCATALOGUED_BOARD_FILE"),
+                (b"mail_bugged.index", b"UNCATALOGUED_BOARD_FILE"),
+            )
+        )
+        assert skips in report, "wrong skipped board notices"
+        assert b" drafts=0 skipped_files=4\n" in report, "wrong skipped file count"
         assert report.count(b"reason=ABSENT") == 23, "wrong absent board count"
         actual = contents(destination)
         assert actual.keys() == EXPECTED.keys(), "wrong output inventory"
@@ -215,11 +235,12 @@ def mixed(tool: Path, root: Path) -> None:
 
 def refused_files(tool: Path, source: Path, destination: Path) -> None:
     """Verify the report names each refused input by its escaped snapshot path and never prints its contents."""
-    stray = source / "boards/stray.bak"
-    stray.write_bytes(b"PRIVATE_STRAY")
+    # No catalogued immort.boa exists here, so a case-insensitive volume cannot merge the two.
+    variant = source / "boards/Immort.boa"
+    variant.write_bytes(b"PRIVATE_VARIANT")
     report = invoke(tool, source, destination, 1)
-    stray.unlink()
-    assert b"ERROR source boards file=boards/stray.bak reason=UNKNOWN_BOARD_FILE\n" in report
+    variant.unlink()
+    assert b"ERROR source boards file=boards/Immort.boa reason=BOARD_NAME_CASE_MISMATCH\n" in report
     lines = report.splitlines()
     summary = next(line for line in lines if line.startswith(b"exit="))
     assert b"file=" not in summary, "summary names a file"
