@@ -358,6 +358,96 @@ A crash or interruption may leave no trustworthy exit or final report.
 Assume partial publication in that case. Quarantine the entire tree and
 follow the same recovery procedure. Never configure automatic retries.
 
+## Import an offline copy of the player data
+
+`rotstool players import` converts accounts, characters, inventories, exploit
+histories and vaults from a frozen copy of the game's `lib` directory. It
+never changes the copy, and the server does not read the result by itself.
+
+**Keep the copy, the result and the report private.** They hold emails and
+character names, and the copy's player files hold passwords anyone can
+recover. Do not run a game on the result while it holds an `unclaimed/`
+folder: today's server does not see those characters, so a new player could
+take one of their names.
+
+1. Copy the live folders into a **new, empty** directory. The game renames a
+   player file on every save, so updating an older copy in place leaves
+   duplicates, which are held.
+2. Prepare the destination, producer confirmation and output files as for the
+   operational import above. The same path rules apply.
+
+| Read from the snapshot | Notes |
+| --- | --- |
+| `players/` | Required. Current characters in the letter folders. |
+| `plrobjs/`, `exploits/`, `accounts/` | Optional. A damaged account or vault refuses the whole import, because its characters could look unowned. |
+| `players/ZZZ/`, `legacy_archive/` | Counted, never opened. |
+
+```sh
+umask 077
+snapshot=/private/backups/offline-lib
+run=$(mktemp -d /private/imports/run.XXXXXXXX) || exit 1
+mkdir -m 700 "$run/result" || exit 1
+bin/rotstool players import --source "$snapshot" \
+    --destination "$run/result" --producer jammy-i386 \
+    >"$run/summary" 2>"$run/report"
+printf 'rotstool exit %s\n' "$?"
+cat "$run/summary"
+```
+
+About 4,500 characters take half a minute with an optimized build and several
+minutes with a debug build, mostly hashing passwords.
+
+### Review held characters
+
+A character with a damaged file is held out whole. If any is held, the first
+run publishes nothing, exits 1 and names each file:
+
+```text
+HELD players file=plrobjs/A-E/bilbo.obj reason=INVALID_INVENTORY
+```
+
+Inspect them, then repeat the run with `--accept-held` and the exact number
+from `held=` in the summary. Any other number is refused, so a new problem
+cannot pass unnoticed. Held characters exist only in the snapshot, so keep it.
+
+| Reason | Meaning |
+| --- | --- |
+| `INVALID_PLAYER`, `INVALID_INVENTORY`, `INVALID_EXPLOITS` | The file cannot be converted without loss. |
+| `AMBIGUOUS_VERSION` | Several versioned player files share the name. |
+| `NAME_CONFLICT` | The file names another character. |
+| `ID_CONFLICT` | The player ID differs from the file name's, or another character has it. |
+| `MISSING_PLAYER` | An account lists a character with no player file. |
+| `UNPORTABLE_NAME` | The name is reserved on some systems, such as `con`. |
+| `UNEXPECTED_FILE` | The game would not have written this file there. |
+
+A line that starts with `RESCUED` is a published character whose own items were
+complete but whose later data was cut off. `lost=` names what is missing:
+
+```text
+RESCUED players file=plrobjs/F-J/frodo.obj lost=followers
+```
+
+### Check the result
+
+| Output | Contents |
+| --- | --- |
+| `accounts/<letters>/<email>/` | The account, its vaults and its characters, where the game keeps them. |
+| `unclaimed/<letters>/<name>.*.json` | A character no account owns, with its inventory and exploit history. |
+| `unclaimed/<letters>/<name>.claim.json` | Its player ID and a salted hash of its old password. Only the first 10 characters typed count, as before. |
+
+`<letters>` is the game's own grouping: `A-E`, `F-J`, `K-O`, `P-T`, `U-Z`, or
+`ZZZ` for a name that does not start with a letter. A claim marked `staff_only`
+had a blank, damaged or placeholder password, so an immortal must link that
+character.
+
+In the summary, `owned` and `unclaimed` count published characters, and
+`staff_only` the unclaimed ones without a password. `leftovers` are older files
+of a character published from newer ones, `orphans` object or exploit files of
+no current character, and `unrelated` files outside the letter folders.
+`owned`, `unclaimed` and the held characters must add up to the characters in
+your snapshot. Exit codes and recovery are the same as for the
+[operational import](#decide-what-to-do-next).
+
 ## Export an offline object catalogue
 
 Use `rotstool catalog objects` to render an HTML object catalogue from a
