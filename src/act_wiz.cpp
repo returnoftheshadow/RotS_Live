@@ -1611,7 +1611,7 @@ ACMD(do_purge)
 
             act("$n disintegrates $N.", FALSE, ch, 0, vict, TO_NOTVICT);
 
-            if (!extract_worn_gear(vict)) {
+            if (!extract_worn_gear(vict, gear_change::quiet)) {
                 return;
             }
             extract_carried_objects(vict);

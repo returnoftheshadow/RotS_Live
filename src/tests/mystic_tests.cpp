@@ -271,4 +271,29 @@ TEST(ItemSpellIsWornAffect, IsFalseForCastsThatLookAtTheItem)
     EXPECT_FALSE(item_spell_is_worn_affect(SPELL_POISON));
 }
 
+TEST(ItemSpellHandlesRemoval, IsTrueForWornAffectsAndConfuseOnly)
+{
+    for (int spell_number = 0; spell_number < MAX_SKILLS; ++spell_number) {
+        const bool is_worn_affect = std::find(WORN_AFFECT_SPELLS.begin(), WORN_AFFECT_SPELLS.end(),
+                                        spell_number)
+            != WORN_AFFECT_SPELLS.end();
+        const bool expected = is_worn_affect || spell_number == SPELL_CONFUSE;
+        EXPECT_EQ(item_spell_handles_removal(spell_number), expected)
+            << "unexpected item_spell_handles_removal() result for spell " << spell_number;
+    }
+}
+
+TEST(ItemSpellHandlesRemoval, DistinguishesConfuseFromOneShotAndHarmfulSpells)
+{
+    EXPECT_TRUE(item_spell_handles_removal(SPELL_CONFUSE));
+    EXPECT_FALSE(item_spell_handles_removal(SPELL_CHILL_RAY));
+    EXPECT_FALSE(item_spell_handles_removal(SPELL_EARTHQUAKE));
+    EXPECT_FALSE(item_spell_handles_removal(SPELL_SHOUT_OF_PAIN));
+    EXPECT_FALSE(item_spell_handles_removal(SPELL_PRAGMATISM));
+    EXPECT_FALSE(item_spell_handles_removal(SPELL_POISON));
+    EXPECT_FALSE(item_spell_handles_removal(-1));
+    EXPECT_FALSE(item_spell_handles_removal(MAX_SKILLS));
+    EXPECT_FALSE(item_spell_handles_removal(MAX_SKILLS + 1));
+}
+
 } // namespace

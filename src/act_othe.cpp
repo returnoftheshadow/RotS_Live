@@ -113,7 +113,7 @@ ACMD(do_quit)
 
     if (GET_LEVEL(ch) >= LEVEL_IMMORT) {
         Crash_crashsave(ch, RENT_QUIT);
-        if (!extract_worn_gear(ch)) {
+        if (!extract_worn_gear(ch, gear_change::quiet)) {
             return;
         }
         extract_carried_objects(ch);

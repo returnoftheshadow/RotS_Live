@@ -536,7 +536,7 @@ int check_idling(char_data* character)
             save_char(character, world[character->specials.was_in_room].number, 0);
             character->specials.was_in_room = NOWHERE;
         }
-        // Gear coming off can cast spells or poison; a death frees an idler with no connection.
+        // Guard in case Crash_idlesave frees the idler.
         freed_watch idler_watch(character);
         Crash_idlesave(character);
         if (idler_watch.freed()) {
@@ -546,7 +546,7 @@ int check_idling(char_data* character)
         sprintf(buf, "%s force-rented and extracted (idle).", GET_NAME(character));
         mudlog(buf, NRM, LEVEL_GOD, TRUE);
 
-        if (!extract_worn_gear(character)) {
+        if (!extract_worn_gear(character, gear_change::quiet)) {
             return 1;
         }
         extract_carried_objects(character);
