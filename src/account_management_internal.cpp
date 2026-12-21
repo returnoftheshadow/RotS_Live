@@ -480,7 +480,98 @@ namespace {
         long idnum = 0;
         // Reserved write-once archive bundle directory for this conversion.
         legacy_archive::ReservedBundle reserved_bundle;
+        // Populated when a partial archive rollback leaves files stuck in this bundle.
+        std::filesystem::path partial_bundle_dir;
+        // Bundle ID corresponding to partial_bundle_dir.
+        std::string partial_bundle_id;
     };
+
+    // Keeps up to 2 leading chars of the local part and domain label plus the TLD
+    // (e.g., "player@example.com" -> "pl***@ex***.com") for operator diagnosis without raw PII.
+    std::string obfuscate_email_token(std::string_view token)
+    {
+        const std::size_t at_pos = token.find('@');
+        if (at_pos == std::string_view::npos) {
+            return std::string(token);
+        }
+
+        const bool has_multiple_ats = token.find('@', at_pos + 1) != std::string_view::npos;
+        if (at_pos == 0 || at_pos + 1 >= token.size() || has_multiple_ats) {
+            return "***@***";
+        }
+
+        const std::string_view local = token.substr(0, at_pos);
+        const std::string_view domain = token.substr(at_pos + 1);
+        std::size_t local_keep = 1;
+        if (local.size() >= 3) {
+            local_keep = 2;
+        }
+
+        const std::string_view local_prefix = local.substr(0, local_keep);
+        std::string result(local_prefix);
+        result += "***@";
+
+        const std::size_t last_dot = domain.rfind('.');
+        if (last_dot == std::string_view::npos || last_dot == 0 || last_dot + 1 >= domain.size()) {
+            result += domain.substr(0, 1);
+            result += "***";
+            return result;
+        }
+
+        const std::string_view host = domain.substr(0, last_dot);
+        const std::string_view tld = domain.substr(last_dot);
+        std::size_t host_keep = 1;
+        if (host.size() >= 3) {
+            host_keep = 2;
+        }
+
+        result += host.substr(0, host_keep);
+        result += "***";
+        result += tld;
+        return result;
+    }
+
+    // Returns true for characters that can appear inside an email token in filesystem paths.
+    bool is_email_token_char(char character)
+    {
+        const unsigned char value = static_cast<unsigned char>(character);
+        const bool is_alpha = (value >= 'a' && value <= 'z') || (value >= 'A' && value <= 'Z');
+        const bool is_digit = (value >= '0' && value <= '9');
+        if (is_alpha || is_digit) {
+            return true;
+        }
+
+        return value == '.' || value == '_' || value == '-' || value == '+' || value == '%' || value == '@';
+    }
+
+    // Obfuscates every email-shaped token inside error_text while preserving paths and OS causes.
+    std::string obfuscate_account_emails_in_error(std::string_view error_text)
+    {
+        std::string result;
+        result.reserve(error_text.size());
+        std::size_t index = 0;
+        while (index < error_text.size()) {
+            if (!is_email_token_char(error_text[index])) {
+                result.push_back(error_text[index]);
+                ++index;
+                continue;
+            }
+
+            const std::size_t token_start = index;
+            while (index < error_text.size() && is_email_token_char(error_text[index])) {
+                ++index;
+            }
+
+            const std::string_view token = error_text.substr(token_start, index - token_start);
+            if (token.find('@') != std::string_view::npos) {
+                result += obfuscate_email_token(token);
+            } else {
+                result += token;
+            }
+        }
+
+        return result;
+    }
 
     // Returns true if every legacy file still matches the staged presence flags.
     // Rollback cleanup is safe only while legacy originals remain intact on disk; once archived,
@@ -754,7 +845,7 @@ namespace {
         const std::string& account_name, const std::string& character_name,
         const std::string& player_file_path, const std::string& stale_flat_player_file_path,
         const std::string& object_file_path, const std::string& exploits_file_path,
-        long migrated_at, StagedLegacyMigration& out_staged, std::string* error_message)
+        long migrated_at, StagedLegacyMigration& out_staged, std::string* out_error_message)
     {
         out_staged = StagedLegacyMigration {};
         CharacterMigrationData& snapshot_data = out_staged.snapshot;
@@ -768,39 +859,39 @@ namespace {
         out_staged.sources.exploits_file = exploits_file_path;
         out_staged.stale_flat_present = !stale_flat_player_file_path.empty() && path_exists(stale_flat_player_file_path);
 
-        if (!read_file_bytes(player_file_path, true, &snapshot_data.player_file, error_message)) {
+        if (!read_file_bytes(player_file_path, true, &snapshot_data.player_file, out_error_message)) {
             return false;
         }
 
-        if (!read_file_bytes(object_file_path, false, &snapshot_data.object_file, error_message)) {
+        if (!read_file_bytes(object_file_path, false, &snapshot_data.object_file, out_error_message)) {
             return false;
         }
 
-        if (!read_file_bytes(exploits_file_path, false, &snapshot_data.exploits_file, error_message)) {
+        if (!read_file_bytes(exploits_file_path, false, &snapshot_data.exploits_file, out_error_message)) {
             return false;
         }
 
         char_file_u converted_source {};
-        if (!hydrate_account_native_character_file_from_migration(root_directory, account_name, character_name, snapshot_data, error_message, &converted_source)) {
+        if (!hydrate_account_native_character_file_from_migration(root_directory, account_name, character_name, snapshot_data, out_error_message, &converted_source)) {
             return false;
         }
 
-        if (!verify_converted_character_file(root_directory, account_name, character_name, converted_source, error_message)) {
+        if (!verify_converted_character_file(root_directory, account_name, character_name, converted_source, out_error_message)) {
             roll_back_account_native_outputs_if_safe(root_directory, account_name, character_name, out_staged);
             return false;
         }
 
         objects_json::ObjectSaveData converted_objects;
-        if (!hydrate_account_native_object_file_from_migration(root_directory, account_name, character_name, snapshot_data, error_message, &converted_objects)) {
+        if (!hydrate_account_native_object_file_from_migration(root_directory, account_name, character_name, snapshot_data, out_error_message, &converted_objects)) {
             roll_back_account_native_outputs_if_safe(root_directory, account_name, character_name, out_staged);
             return false;
         }
 
         bool object_file_verified = false;
         if (snapshot_data.object_file.present) {
-            object_file_verified = verify_converted_object_file(root_directory, account_name, character_name, converted_objects, error_message);
+            object_file_verified = verify_converted_object_file(root_directory, account_name, character_name, converted_objects, out_error_message);
         } else {
-            object_file_verified = verify_default_object_file_reads_back(root_directory, account_name, character_name, error_message);
+            object_file_verified = verify_default_object_file_reads_back(root_directory, account_name, character_name, out_error_message);
         }
 
         if (!object_file_verified) {
@@ -809,16 +900,16 @@ namespace {
         }
 
         std::vector<exploit_record> converted_exploits;
-        if (!hydrate_account_native_exploit_file_from_migration(root_directory, account_name, character_name, snapshot_data, error_message, &converted_exploits)) {
+        if (!hydrate_account_native_exploit_file_from_migration(root_directory, account_name, character_name, snapshot_data, out_error_message, &converted_exploits)) {
             roll_back_account_native_outputs_if_safe(root_directory, account_name, character_name, out_staged);
             return false;
         }
 
         bool exploit_file_verified = false;
         if (snapshot_data.exploits_file.present) {
-            exploit_file_verified = verify_converted_exploit_file(root_directory, account_name, character_name, converted_exploits, error_message);
+            exploit_file_verified = verify_converted_exploit_file(root_directory, account_name, character_name, converted_exploits, out_error_message);
         } else {
-            exploit_file_verified = verify_default_exploit_file_reads_back_empty(root_directory, account_name, character_name, error_message);
+            exploit_file_verified = verify_default_exploit_file_reads_back_empty(root_directory, account_name, character_name, out_error_message);
         }
 
         if (!exploit_file_verified) {
@@ -830,7 +921,7 @@ namespace {
         std::string archive_error;
         if (!legacy_archive::reserve_bundle(root_directory, character_name, migrated_at,
                 out_staged.idnum, out_staged.reserved_bundle, archive_error)) {
-            set_error(error_message, archive_error);
+            set_error(out_error_message, archive_error);
             roll_back_account_native_outputs_if_safe(root_directory, account_name, character_name, out_staged);
             return false;
         }
@@ -843,7 +934,7 @@ namespace {
     // sets it to true iff no moved file remained stuck inside the archive bundle on failure.
     bool finalize_staged_legacy_migration(const std::string& root_directory,
         const std::string& account_name, const std::string& character_name,
-        StagedLegacyMigration& in_out_staged, std::string* error_message,
+        StagedLegacyMigration& in_out_staged, std::string* out_error_message,
         bool* out_archive_rolled_back_cleanly = nullptr)
     {
         if (out_archive_rolled_back_cleanly != nullptr) {
@@ -859,14 +950,17 @@ namespace {
             }
 
             if (!rolled_back_cleanly) {
+                in_out_staged.partial_bundle_dir = archived.bundle_dir;
+                in_out_staged.partial_bundle_id = archived.bundle_id;
+                const std::string bundle_dir_text = archived.bundle_dir.string();
                 std::fprintf(stderr,
                     "SYSERR: Archive rollback for '%s' (account '%s') left %zu file(s) in '%s': %s\n",
                     character_name.c_str(), account_name.c_str(),
-                    archived.moved_files.size(), archived.bundle_dir.string().c_str(),
+                    archived.moved_files.size(), bundle_dir_text.c_str(),
                     archive_error.c_str());
             }
 
-            set_error(error_message, archive_error);
+            set_error(out_error_message, archive_error);
             return false;
         }
 
@@ -880,9 +974,10 @@ namespace {
         // leftover transitional .migration.json must not fail the completed migration.
         std::string snapshot_retirement_error;
         if (!retire_character_migration_snapshot_file(root_directory, account_name, character_name, &snapshot_retirement_error)) {
+            const std::string redacted_error = obfuscate_account_emails_in_error(snapshot_retirement_error);
             std::fprintf(stderr,
-                "SYSERR: Converted '%s' for account '%s' but could not retire its transitional migration file.\n",
-                character_name.c_str(), account_name.c_str());
+                "SYSERR: Converted '%s' for account '%s' but could not retire its transitional migration file: %s\n",
+                character_name.c_str(), account_name.c_str(), redacted_error.c_str());
         }
 
         return true;
@@ -964,6 +1059,31 @@ namespace {
             staged.sources.exploits_file, character_name, account_name, "legacy exploits file");
         if (exploits_presence == FallbackPathPresence::Present) {
             remaining.exploits_file = staged.sources.exploits_file;
+        }
+
+        if (!staged.partial_bundle_dir.empty()) {
+            legacy_archive::ArchivedBundle reused_archived;
+            std::string reuse_error;
+            if (legacy_archive::archive_remaining_files_into_bundle(
+                    staged.partial_bundle_dir, staged.partial_bundle_id, remaining,
+                    reused_archived, reuse_error)) {
+                if (!reuse_error.empty()) {
+                    std::fprintf(stderr,
+                        "SYSERR: Fallback archive '%s' for retained link '%s' (account '%s') completed with warning: %s\n",
+                        reused_archived.bundle_id.c_str(), character_name.c_str(), account_name.c_str(),
+                        reuse_error.c_str());
+                }
+
+                std::fprintf(stderr,
+                    "SYSERR: Moved remaining legacy files for retained link '%s' (account '%s') into existing partial archive bundle '%s' to keep the bundle complete.\n",
+                    character_name.c_str(), account_name.c_str(), reused_archived.bundle_id.c_str());
+                return " Remaining live legacy files were moved to archive bundle '" + reused_archived.bundle_id + "'.";
+            }
+
+            std::fprintf(stderr,
+                "SYSERR: Could not reuse partial archive bundle '%s' for retained link '%s' (account '%s'): %s; reserving a new fallback bundle.\n",
+                staged.partial_bundle_id.c_str(), character_name.c_str(), account_name.c_str(),
+                reuse_error.c_str());
         }
 
         legacy_archive::ReservedBundle fallback_bundle;

@@ -1015,6 +1015,88 @@ bool archive_files(ReservedBundle& in_out_reserved, const LegacyFileSet& sources
     return true;
 }
 
+bool archive_remaining_files_into_bundle(
+    const std::filesystem::path& bundle_dir, std::string_view bundle_id,
+    const LegacyFileSet& sources, ArchivedBundle& out_archived,
+    std::string& out_error_message)
+{
+    out_archived = ArchivedBundle { };
+    out_error_message.clear();
+    if (bundle_dir.empty()) {
+        out_error_message = "Existing archive bundle path is empty.";
+        return false;
+    }
+
+    std::filesystem::file_status bundle_status;
+    if (!inspect_symlink_status(bundle_dir, bundle_status, out_error_message)) {
+        return false;
+    }
+
+    if (bundle_status.type() != std::filesystem::file_type::directory) {
+        out_error_message = "Existing archive bundle is not a regular directory.";
+        return false;
+    }
+
+    for (const std::string_view subdir : ARCHIVE_SUBDIRECTORIES) {
+        const std::filesystem::path subdir_path = bundle_dir / subdir;
+        std::filesystem::file_status subdir_status;
+        if (!inspect_symlink_status(subdir_path, subdir_status, out_error_message)) {
+            return false;
+        }
+
+        if (subdir_status.type() != std::filesystem::file_type::not_found
+            && subdir_status.type() != std::filesystem::file_type::directory) {
+            out_error_message = "Existing archive subdirectory '" + std::string(subdir) + "' is not a regular directory.";
+            return false;
+        }
+    }
+
+    std::vector<ArchivedFile> moved;
+    bool ok = archive_one_file(sources.player_file, bundle_dir, "players", "legacy player file", FileRequirement::Required, moved, out_error_message);
+    if (ok) {
+        ok = archive_one_file(sources.stale_flat_player_file, bundle_dir, "players", "stale legacy player file", FileRequirement::Optional, moved, out_error_message);
+    }
+
+    if (ok) {
+        ok = archive_one_file(sources.object_file, bundle_dir, "plrobjs", "legacy object file", FileRequirement::Optional, moved, out_error_message);
+    }
+
+    if (ok) {
+        ok = archive_one_file(sources.exploits_file, bundle_dir, "exploits", "legacy exploit file", FileRequirement::Optional, moved, out_error_message);
+    }
+
+    if (!ok) {
+        // Roll back only files moved by this call; leave previously stuck files in bundle_dir intact.
+        std::string rollback_error;
+        std::vector<ArchivedFile> remaining_moved;
+        remaining_moved.reserve(moved.size());
+        for (auto iterator = moved.rbegin(); iterator != moved.rend(); ++iterator) {
+            std::string move_error;
+            if (!move_file_preserving_metadata(iterator->archived_path, iterator->original_path, move_error)) {
+                append_error(rollback_error, move_error);
+                remaining_moved.push_back(*iterator);
+            } else if (!move_error.empty()) {
+                append_error(out_error_message, move_error);
+            }
+        }
+
+        if (!remaining_moved.empty()) {
+            std::reverse(remaining_moved.begin(), remaining_moved.end());
+            out_archived.bundle_dir = bundle_dir;
+            out_archived.bundle_id = std::string(bundle_id);
+            out_archived.moved_files = std::move(remaining_moved);
+            append_error(out_error_message, "Rollback also failed: " + rollback_error);
+        }
+
+        return false;
+    }
+
+    out_archived.bundle_dir = bundle_dir;
+    out_archived.bundle_id = std::string(bundle_id);
+    out_archived.moved_files = std::move(moved);
+    return true;
+}
+
 bool rollback_archived_bundle(ArchivedBundle& in_out_archived, std::string& out_error_message)
 {
     std::vector<ArchivedFile> unrestored;

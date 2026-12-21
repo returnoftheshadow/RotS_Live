@@ -43,6 +43,71 @@ namespace {
         std::string character_name;
     };
 
+    // Replaces ASCII and C1 control bytes so untrusted paths cannot spoof diagnostics or terminals.
+    std::string sanitize_diagnostic_text(std::string_view text)
+    {
+        std::string result;
+        result.reserve(text.size());
+        for (const char character : text) {
+            const unsigned char unsigned_char = static_cast<unsigned char>(character);
+            if (unsigned_char < 0x20 || unsigned_char == 0x7f
+                || (unsigned_char >= 0x80 && unsigned_char <= 0x9f)) {
+                result.push_back('?');
+            } else {
+                result.push_back(character);
+            }
+        }
+
+        return result;
+    }
+
+    // Writes a prefixed, control-byte-sanitized diagnostic line to err.
+    void emit_error(std::ostream& err, std::string_view message)
+    {
+        const std::string safe_message = sanitize_diagnostic_text(message);
+        err << MESSAGE_PREFIX << safe_message << "\n";
+    }
+
+    // Refuses --unlink unless the owner's character JSON exists and its idnum matches one of
+    // archived_idnums, preventing deletion of a reused-name character belonging to someone else.
+    bool verify_owner_character_matches_archived_idnums(
+        const std::string& lib_string, const std::string& owner_account,
+        const std::string& character_name, const std::filesystem::path& character_path,
+        const std::vector<long>& archived_idnums, std::string& out_error_message)
+    {
+        if (archived_idnums.empty()) {
+            out_error_message = "refusing to unlink: archived bundle has no verified positive idnum to match against the active account character.";
+            return false;
+        }
+
+        std::error_code status_error;
+        const std::filesystem::file_status status = std::filesystem::symlink_status(character_path, status_error);
+        if (status_error || status.type() != std::filesystem::file_type::regular) {
+            out_error_message = "refusing to unlink: active account character file is missing or not a regular file.";
+            return false;
+        }
+
+        char_file_u stored { };
+        std::string read_error;
+        if (!account::read_account_character_file(
+                lib_string, owner_account, character_name, &stored, &read_error)) {
+            out_error_message = "refusing to unlink: failed to read active account character file.";
+            return false;
+        }
+
+        const long active_id = stored.specials2.idnum;
+        for (const long archived_id : archived_idnums) {
+            if (archived_id > 0 && active_id == archived_id) {
+                return true;
+            }
+        }
+
+        out_error_message = "refusing to unlink: active account character idnum ("
+            + std::to_string(active_id)
+            + ") does not match any idnum in the archived bundle.";
+        return false;
+    }
+
     // Splits "--opt=val" into ("--opt", "val") or returns (arg, nullopt).
     std::pair<std::string_view, std::optional<std::string_view>> split_option(std::string_view argument)
     {
@@ -811,37 +876,40 @@ int run_legacy_restore(const std::vector<std::string>& arguments, std::ostream& 
     LegacyRestoreOptions options;
     std::string error_message;
     if (!parse_legacy_restore_options(arguments, options, error_message)) {
-        err << MESSAGE_PREFIX << error_message << "\n"
-            << LEGACY_RESTORE_USAGE << "\n";
+        emit_error(err, error_message);
+        err << LEGACY_RESTORE_USAGE << "\n";
         return EXIT_CODE_USAGE;
     }
 
     if (!account::is_valid_character_name(options.character_name, &error_message)) {
-        err << MESSAGE_PREFIX << error_message << "\n";
+        emit_error(err, error_message);
         return EXIT_CODE_FAILURE;
     }
 
     std::error_code status_error;
     const bool lib_is_directory = std::filesystem::is_directory(options.lib, status_error);
     if (status_error) {
-        err << MESSAGE_PREFIX << "--lib directory '" << options.lib.string() << "' could not be inspected: " << status_error.message() << "\n";
+        const std::string lib_text = options.lib.string();
+        const std::string status_text = status_error.message();
+        emit_error(err, "--lib directory '" + lib_text + "' could not be inspected: " + status_text);
         return EXIT_CODE_FAILURE;
     }
 
     if (!lib_is_directory) {
-        err << MESSAGE_PREFIX << "--lib directory '" << options.lib.string() << "' does not exist or is not a directory.\n";
+        const std::string lib_text = options.lib.string();
+        emit_error(err, "--lib directory '" + lib_text + "' does not exist or is not a directory.");
         return EXIT_CODE_FAILURE;
     }
 
     std::vector<legacy_archive::BundleSummary> bundles;
     if (!legacy_archive::list_bundles(options.lib, options.character_name, bundles, error_message)) {
-        err << MESSAGE_PREFIX << error_message << "\n";
+        emit_error(err, error_message);
         return EXIT_CODE_FAILURE;
     }
 
     const legacy_archive::BundleSummary* selected_bundle = nullptr;
     if (!select_bundle(bundles, options.bundle_id, selected_bundle, error_message)) {
-        err << MESSAGE_PREFIX << error_message << "\n";
+        emit_error(err, error_message);
         return EXIT_CODE_FAILURE;
     }
     const std::string selected_bundle_id = selected_bundle->bundle_id;
@@ -850,14 +918,34 @@ int run_legacy_restore(const std::vector<std::string>& arguments, std::ostream& 
     const std::string normalized_character_name = account::normalize_account_name(options.character_name);
     std::string owner_account;
     if (!account::find_linked_character_owner_account(lib_string, options.character_name, &owner_account, &error_message)) {
-        err << MESSAGE_PREFIX << "failed to check account ownership for '"
-            << options.character_name << "'.\n";
+        emit_error(err, "failed to check account ownership for '" + options.character_name + "'.");
+        return EXIT_CODE_FAILURE;
+    }
+
+    std::vector<long> archived_idnums;
+    if (!resolve_archived_idnums(*selected_bundle, archived_idnums, error_message)) {
+        emit_error(err, error_message);
+        return EXIT_CODE_FAILURE;
+    }
+
+    if (!check_account_idnum_collision(options.lib, lib_string, normalized_character_name, archived_idnums, error_message)) {
+        emit_error(err, error_message);
+        return EXIT_CODE_FAILURE;
+    }
+
+    if (!check_live_legacy_idnum_collision(options.lib, normalized_character_name, archived_idnums, error_message)) {
+        emit_error(err, error_message);
         return EXIT_CODE_FAILURE;
     }
 
     if (!owner_account.empty() && !options.unlink) {
-        err << MESSAGE_PREFIX
-            << "character is currently linked to an account; pass --unlink to back up the account-native JSON files under <dir>/legacy_archive/ and delete the account copy, or restore in a separate copy of the lib (including legacy_archive/).\n";
+        emit_error(err, "character is currently linked to an account; pass --unlink to back up the account-native JSON files under <dir>/legacy_archive/ and delete the account copy, or restore in a separate copy of the lib (including legacy_archive/).");
+        return EXIT_CODE_FAILURE;
+    }
+
+    if (owner_account.empty() && options.unlink) {
+        emit_error(err, "--unlink was given, but character '" + options.character_name
+                + "' is not linked to any account; omit --unlink to restore as unlinked.");
         return EXIT_CODE_FAILURE;
     }
 
@@ -867,8 +955,7 @@ int run_legacy_restore(const std::vector<std::string>& arguments, std::ostream& 
         std::string resolve_error;
         if (!account::resolve_account_character_asset_paths(
                 lib_string, owner_account, options.character_name, &resolved_paths, &resolve_error)) {
-            err << MESSAGE_PREFIX << "failed to validate account-native asset paths for '"
-                << options.character_name << "'.\n";
+            emit_error(err, "failed to validate account-native asset paths for '" + options.character_name + "'.");
             return EXIT_CODE_FAILURE;
         }
 
@@ -877,37 +964,33 @@ int run_legacy_restore(const std::vector<std::string>& arguments, std::ostream& 
         for (const std::string& resolved_path : resolved_paths) {
             const std::filesystem::path asset_path(resolved_path);
             if (!verify_no_symlink_components_under(accounts_dir, asset_path, error_message)) {
-                err << MESSAGE_PREFIX << error_message << "\n";
+                emit_error(err, error_message);
                 return EXIT_CODE_FAILURE;
             }
             account_files_to_backup.push_back(asset_path);
         }
-    }
 
-    std::vector<long> archived_idnums;
-    if (!resolve_archived_idnums(*selected_bundle, archived_idnums, error_message)) {
-        err << MESSAGE_PREFIX << error_message << "\n";
-        return EXIT_CODE_FAILURE;
-    }
+        if (account_files_to_backup.empty()) {
+            emit_error(err, "refusing to unlink: active account character asset list is empty.");
+            return EXIT_CODE_FAILURE;
+        }
 
-    if (!check_account_idnum_collision(options.lib, lib_string, normalized_character_name, archived_idnums, error_message)) {
-        err << MESSAGE_PREFIX << error_message << "\n";
-        return EXIT_CODE_FAILURE;
-    }
-
-    if (!check_live_legacy_idnum_collision(options.lib, normalized_character_name, archived_idnums, error_message)) {
-        err << MESSAGE_PREFIX << error_message << "\n";
-        return EXIT_CODE_FAILURE;
+        if (!verify_owner_character_matches_archived_idnums(
+                lib_string, owner_account, options.character_name,
+                account_files_to_backup[0], archived_idnums, error_message)) {
+            emit_error(err, error_message);
+            return EXIT_CODE_FAILURE;
+        }
     }
 
     legacy_archive::RestoreResult restored;
     if (!legacy_archive::restore_bundle(options.lib, options.character_name, selected_bundle_id, restored, error_message)) {
-        err << MESSAGE_PREFIX << error_message << "\n";
+        emit_error(err, error_message);
         return EXIT_CODE_FAILURE;
     }
 
     if (!error_message.empty()) {
-        err << MESSAGE_PREFIX << "warning: " << error_message << "\n";
+        emit_error(err, "warning: " + error_message);
     }
 
     bool unlinked = false;
@@ -925,21 +1008,21 @@ int run_legacy_restore(const std::vector<std::string>& arguments, std::ostream& 
             std::string rollback_failures;
             rollback_restored_files(restored.restored_files, rollback_failures);
             if (rollback_failures.empty()) {
-                err << MESSAGE_PREFIX << "failed to back up account-native JSON files for '"
-                    << options.character_name << "' under <dir>/legacy_archive/ (restored files removed): "
-                    << backup_error << "\n";
+                emit_error(err, "failed to back up account-native JSON files for '"
+                        + options.character_name + "' under <dir>/legacy_archive/ (restored files removed): "
+                        + backup_error);
             } else {
-                err << MESSAGE_PREFIX << "failed to back up account-native JSON files for '"
-                    << options.character_name << "' under <dir>/legacy_archive/ ("
-                    << backup_error << "); could not remove restored file(s): "
-                    << rollback_failures << "\n";
+                emit_error(err, "failed to back up account-native JSON files for '"
+                        + options.character_name + "' under <dir>/legacy_archive/ ("
+                        + backup_error + "); could not remove restored file(s): "
+                        + rollback_failures);
             }
             return EXIT_CODE_FAILURE;
         }
 
         if (!backup_error.empty()) {
-            err << MESSAGE_PREFIX << "warning: account backup '" << backup_result.backup_id
-                << "' completed with metadata warning.\n";
+            emit_error(err, "warning: account backup '" + backup_result.backup_id
+                    + "' completed with metadata warning.");
         }
 
         const long now_seconds = current_time_in_seconds();
@@ -953,11 +1036,11 @@ int run_legacy_restore(const std::vector<std::string>& arguments, std::ostream& 
             }
 
             if (rollback_failures.empty()) {
-                err << MESSAGE_PREFIX << "failed to unlink account copy for '" << options.character_name
-                    << "' (restored files removed)" << backup_note << ".\n";
+                emit_error(err, "failed to unlink account copy for '" + options.character_name
+                        + "' (restored files removed)" + backup_note + ".");
             } else {
-                err << MESSAGE_PREFIX << "failed to unlink account copy" << backup_note
-                    << "; could not remove restored file(s): " << rollback_failures << "\n";
+                emit_error(err, "failed to unlink account copy" + backup_note
+                        + "; could not remove restored file(s): " + rollback_failures);
             }
             return EXIT_CODE_FAILURE;
         }

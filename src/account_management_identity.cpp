@@ -1285,24 +1285,40 @@ bool admin_link_and_migrate_character(const std::string& root_directory, const s
         bool record_committed = false;
         std::string write_error;
         if (!write_account_file(root_directory, committed_account, &write_error, &record_committed)) {
+            const std::string redacted_write_error = obfuscate_account_emails_in_error(write_error);
             if (!record_committed) {
-                set_error(error_message, "Failed to save account record before archiving legacy files.");
-                std::fprintf(stderr,
-                    "SYSERR: Failed to write account '%s' before archiving '%s'; aborting migration with legacy files intact.\n",
-                    account_name.c_str(), character_name.c_str());
+                if (redacted_write_error.empty()) {
+                    set_error(error_message, "Failed to save account record before archiving legacy files.");
+                    std::fprintf(stderr,
+                        "SYSERR: Failed to write account '%s' before archiving '%s'; aborting migration with legacy files intact.\n",
+                        account_name.c_str(), character_name.c_str());
+                } else {
+                    set_error(error_message,
+                        "Failed to save account record before archiving legacy files: " + redacted_write_error);
+                    std::fprintf(stderr,
+                        "SYSERR: Failed to write account '%s' before archiving '%s' (%s); aborting migration with legacy files intact.\n",
+                        account_name.c_str(), character_name.c_str(), redacted_write_error.c_str());
+                }
+
                 std::string release_error;
                 legacy_archive::release_reserved_bundle(staged.reserved_bundle, &release_error);
                 if (!release_error.empty()) {
+                    const std::string redacted_release = obfuscate_account_emails_in_error(release_error);
                     std::fprintf(stderr,
-                        "SYSERR: Failed to release reserved archive bundle for '%s' (account '%s').\n",
-                        character_name.c_str(), account_name.c_str());
+                        "SYSERR: Failed to release reserved archive bundle for '%s' (account '%s'): %s\n",
+                        character_name.c_str(), account_name.c_str(), redacted_release.c_str());
                 }
                 roll_back_account_native_outputs_if_safe(root_directory, account_name, character_name, staged);
                 return false;
             }
 
-            std::fprintf(stderr, "SYSERR: Linked character '%s' on account '%s', but post-commit account cleanup did not finish cleanly.\n",
-                character_name.c_str(), account_name.c_str());
+            if (redacted_write_error.empty()) {
+                std::fprintf(stderr, "SYSERR: Linked character '%s' on account '%s', but post-commit account cleanup did not finish cleanly.\n",
+                    character_name.c_str(), account_name.c_str());
+            } else {
+                std::fprintf(stderr, "SYSERR: Linked character '%s' on account '%s', but post-commit account cleanup did not finish cleanly: %s\n",
+                    character_name.c_str(), account_name.c_str(), redacted_write_error.c_str());
+            }
         }
     }
 
@@ -1325,23 +1341,42 @@ bool admin_link_and_migrate_character(const std::string& root_directory, const s
             bool revert_committed = false;
             std::string revert_error;
             const bool reverted = write_account_file(root_directory, stored_account, &revert_error, &revert_committed);
+            const std::string redacted_revert_error = obfuscate_account_emails_in_error(revert_error);
             if (reverted || revert_committed) {
                 if (!reverted && revert_committed) {
-                    std::fprintf(stderr,
-                        "SYSERR: Reverted account '%s' after archive failure for '%s', but post-commit account cleanup did not finish cleanly.\n",
-                        account_name.c_str(), character_name.c_str());
+                    if (redacted_revert_error.empty()) {
+                        std::fprintf(stderr,
+                            "SYSERR: Reverted account '%s' after archive failure for '%s', but post-commit account cleanup did not finish cleanly.\n",
+                            account_name.c_str(), character_name.c_str());
+                    } else {
+                        std::fprintf(stderr,
+                            "SYSERR: Reverted account '%s' after archive failure for '%s', but post-commit account cleanup did not finish cleanly: %s\n",
+                            account_name.c_str(), character_name.c_str(), redacted_revert_error.c_str());
+                    }
                 }
 
                 roll_back_account_native_outputs_if_safe(root_directory, account_name, character_name, staged);
                 set_error(error_message, archive_error);
             } else {
-                std::fprintf(stderr,
-                    "SYSERR: Failed to revert account '%s' after archive failure for '%s'; keeping account-native files so the character is not stranded.\n",
-                    account_name.c_str(), character_name.c_str());
+                if (redacted_revert_error.empty()) {
+                    std::fprintf(stderr,
+                        "SYSERR: Failed to revert account '%s' after archive failure for '%s'; keeping account-native files so the character is not stranded.\n",
+                        account_name.c_str(), character_name.c_str());
+                } else {
+                    std::fprintf(stderr,
+                        "SYSERR: Failed to revert account '%s' after archive failure for '%s' (%s); keeping account-native files so the character is not stranded.\n",
+                        account_name.c_str(), character_name.c_str(), redacted_revert_error.c_str());
+                }
+
                 const std::string fallback_note = retire_remaining_legacy_files_for_retained_link(
                     root_directory, account_name, character_name, updated_at, staged);
-                set_error(error_message,
-                    archive_error + " Failed to revert the account link; account-native files were retained." + fallback_note);
+                if (redacted_revert_error.empty()) {
+                    set_error(error_message,
+                        archive_error + " Failed to revert the account link; account-native files were retained." + fallback_note);
+                } else {
+                    set_error(error_message,
+                        archive_error + " Failed to revert the account link (" + redacted_revert_error + "); account-native files were retained." + fallback_note);
+                }
             }
         } else {
             roll_back_account_native_outputs_if_safe(root_directory, account_name, character_name, staged);

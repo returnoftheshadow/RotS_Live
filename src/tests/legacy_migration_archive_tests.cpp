@@ -477,9 +477,14 @@ TEST_F(LegacyMigrationArchiveTest, AdminLinkFailureLeavesLegacyFilesIntactWhenAc
     create_directory_checked(account_tmp_conflict);
 
     std::string error_message;
+    testing::internal::CaptureStderr();
     EXPECT_FALSE(account::admin_link_and_migrate_character(
         ".", ACCOUNT_NAME, "boromir", MIGRATED_AT, nullptr, nullptr, &error_message));
+    const std::string stderr_output = testing::internal::GetCapturedStderr();
     expect_no_private_canaries(error_message);
+    expect_no_private_canaries(stderr_output);
+    EXPECT_NE(error_message.find("ca***@ex***.com"), std::string::npos) << error_message;
+    EXPECT_NE(stderr_output.find("ca***@ex***.com"), std::string::npos) << stderr_output;
 
     account::AccountData reloaded_account;
     ASSERT_TRUE(account::read_account_file(".", ACCOUNT_NAME, &reloaded_account, &error_message))
@@ -502,6 +507,25 @@ TEST_F(LegacyMigrationArchiveTest, AdminLinkFailureLeavesLegacyFilesIntactWhenAc
     std::vector<legacy_archive::BundleSummary> bundles;
     ASSERT_TRUE(legacy_archive::list_bundles(".", "boromir", bundles, error_message)) << error_message;
     EXPECT_TRUE(bundles.empty());
+
+    // Email containing '%' in its local part must obfuscate the whole local part (not leak prefix).
+    constexpr const char* PERCENT_EMAIL = "canary%owner@example.com";
+    ASSERT_TRUE(account::create_account(
+        ".", "pct-admin", PERCENT_EMAIL, ACCOUNT_PASSWORD, CREATED_AT, nullptr, &error_message))
+        << error_message;
+    ASSERT_TRUE(account::admin_verify_email(
+        ".", "pct-admin", "VerifierAdmin", CREATED_AT, nullptr, &error_message))
+        << error_message;
+    const std::string pct_account_path = account::account_file_path(".", PERCENT_EMAIL);
+    create_directory_checked(pct_account_path + ".tmp");
+    testing::internal::CaptureStderr();
+    EXPECT_FALSE(account::admin_link_and_migrate_character(
+        ".", "pct-admin", "boromir", MIGRATED_AT, nullptr, nullptr, &error_message));
+    const std::string pct_stderr = testing::internal::GetCapturedStderr();
+    EXPECT_EQ(error_message.find("canary%"), std::string::npos) << error_message;
+    EXPECT_EQ(pct_stderr.find("canary%"), std::string::npos) << pct_stderr;
+    EXPECT_NE(error_message.find("ca***@ex***.com"), std::string::npos) << error_message;
+    EXPECT_NE(pct_stderr.find("ca***@ex***.com"), std::string::npos) << pct_stderr;
 }
 
 TEST_F(LegacyMigrationArchiveTest, SecondLinkAfterConversionIsRefusedWithoutNewBundle)
@@ -1755,4 +1779,113 @@ TEST_F(LegacyMigrationArchiveTest, PlayerMenuLinkFailureHidesServerPathsButRecor
     account::AccountData reloaded;
     ASSERT_TRUE(account::read_account_file(".", ACCOUNT_NAME, &reloaded, &error_message)) << error_message;
     EXPECT_FALSE(account::account_has_character(reloaded, "legolas"));
+}
+
+TEST_F(LegacyMigrationArchiveTest, ArchiveRemainingFilesReusesExistingBundleWithoutOverwriting)
+{
+    const std::filesystem::path char_dir = legacy_archive::character_archive_directory(".", "faramir");
+    const std::filesystem::path bundle_dir = char_dir / "1700020000-42";
+    write_bytes_file(bundle_dir / "plrobjs" / "faramir.obj", "stuck-obj");
+
+    const std::filesystem::path live_player = std::filesystem::path("players") / "F-J" / "faramir.20.1.42.1700000500.0";
+    const std::filesystem::path live_exploits = std::filesystem::path("exploits") / "F-J" / "faramir.exploits";
+    write_bytes_file(live_player, "live-player");
+    write_bytes_file(live_exploits, "live-exploits");
+
+    legacy_archive::LegacyFileSet remaining_sources;
+    remaining_sources.player_file = live_player;
+    remaining_sources.exploits_file = live_exploits;
+    legacy_archive::ArchivedBundle reused;
+    std::string error_message;
+    ASSERT_TRUE(legacy_archive::archive_remaining_files_into_bundle(
+        bundle_dir, "1700020000-42", remaining_sources, reused, error_message))
+        << error_message;
+    EXPECT_EQ(reused.bundle_id, "1700020000-42");
+    EXPECT_EQ(reused.moved_files.size(), 2u);
+    EXPECT_EQ(read_bytes_file(bundle_dir / "players" / "faramir.20.1.42.1700000500.0"), "live-player");
+    EXPECT_EQ(read_bytes_file(bundle_dir / "plrobjs" / "faramir.obj"), "stuck-obj");
+    EXPECT_EQ(read_bytes_file(bundle_dir / "exploits" / "faramir.exploits"), "live-exploits");
+    EXPECT_FALSE(path_exists_no_throw(live_player));
+    EXPECT_FALSE(path_exists_no_throw(live_exploits));
+
+    // Second-file collision rolls back earlier moves from this call while keeping pre-existing files.
+    const std::filesystem::path rollback_player = std::filesystem::path("other") / "faramir.20.1.42.1700000500.1";
+    const std::filesystem::path dup_obj = std::filesystem::path("other") / "faramir.obj";
+    write_bytes_file(rollback_player, "rollback-player");
+    write_bytes_file(dup_obj, "dup-obj");
+    legacy_archive::LegacyFileSet dup_sources;
+    dup_sources.player_file = rollback_player;
+    dup_sources.object_file = dup_obj;
+    EXPECT_FALSE(legacy_archive::archive_remaining_files_into_bundle(
+        bundle_dir, "1700020000-42", dup_sources, reused, error_message));
+    EXPECT_TRUE(reused.moved_files.empty());
+    EXPECT_EQ(read_bytes_file(rollback_player), "rollback-player");
+    EXPECT_FALSE(path_exists_no_throw(bundle_dir / "players" / "faramir.20.1.42.1700000500.1"));
+    EXPECT_EQ(read_bytes_file(bundle_dir / "players" / "faramir.20.1.42.1700000500.0"), "live-player");
+    EXPECT_EQ(read_bytes_file(bundle_dir / "plrobjs" / "faramir.obj"), "stuck-obj");
+    EXPECT_EQ(read_bytes_file(dup_obj), "dup-obj");
+}
+
+TEST_F(LegacyMigrationArchiveTest, RotstoolLegacyRestoreUnlinkRefusesUnownedMismatchAndSanitizesEarlyErrors)
+{
+    create_player_buckets();
+    create_verified_account();
+
+    // Early --lib error must sanitize ASCII C0 and C1 control bytes before emitting to stderr.
+    std::ostringstream out;
+    std::ostringstream err;
+    const std::string bad_lib = "missing\x1b\r\x9b" "dir";
+    EXPECT_EQ(rotstool::run_rotstool({ "legacy", "restore", "--lib", bad_lib, "arwen" }, out, err),
+        rotstool::EXIT_CODE_FAILURE);
+    EXPECT_EQ(err.str().find('\x1b'), std::string::npos) << err.str();
+    EXPECT_EQ(err.str().find('\r'), std::string::npos) << err.str();
+    EXPECT_EQ(err.str().find('\x9b'), std::string::npos) << err.str();
+    EXPECT_NE(err.str().find("missing???dir"), std::string::npos) << err.str();
+
+    // 1. --unlink with no owning account must refuse without writing live legacy files.
+    const std::filesystem::path arwen_archive = legacy_archive::character_archive_directory(".", "arwen");
+    const char_file_u arwen_stored = make_legacy_character("arwen", 42);
+    const std::string arwen_bytes = render_legacy_player_bytes(arwen_stored);
+    write_bytes_file(arwen_archive / "1700020000-42" / "players" / "arwen.20.1.42.1700000500.0", arwen_bytes);
+
+    out.str("");
+    err.str("");
+    EXPECT_EQ(rotstool::run_rotstool(
+                  { "legacy", "restore", "--lib", ".", "--bundle", "1700020000-42", "--unlink", "arwen" }, out, err),
+        rotstool::EXIT_CODE_FAILURE);
+    EXPECT_NE(err.str().find("not linked to any account"), std::string::npos) << err.str();
+    EXPECT_FALSE(path_exists_no_throw(std::filesystem::path("players") / "A-E" / "arwen.20.1.42.1700000500.0"));
+
+    // 2. --unlink with a different character sharing the same name (idnum 900 vs archive 42)
+    // must refuse without deleting the new player's character or creating a backup.
+    const char_file_u new_arwen = make_legacy_character("arwen", 900);
+    write_legacy_character_fixture(new_arwen);
+    std::string error_message;
+    ASSERT_TRUE(account::admin_link_and_migrate_character(
+        ".", ACCOUNT_NAME, "arwen", MIGRATED_AT + 10, nullptr, nullptr, &error_message))
+        << error_message;
+    const std::filesystem::path active_arwen_path
+        = account::account_character_player_path(".", ACCOUNT_NAME, "arwen");
+    const std::string active_arwen_before = read_bytes_file(active_arwen_path);
+
+    out.str("");
+    err.str("");
+    EXPECT_EQ(rotstool::run_rotstool(
+                  { "legacy", "restore", "--lib", ".", "--bundle", "1700020000-42", "--unlink", "arwen" }, out, err),
+        rotstool::EXIT_CODE_FAILURE);
+    EXPECT_NE(err.str().find("does not match"), std::string::npos) << err.str();
+    expect_no_private_canaries(err.str());
+    EXPECT_FALSE(path_exists_no_throw(std::filesystem::path("players") / "A-E" / "arwen.20.1.42.1700000500.0"));
+    EXPECT_EQ(read_bytes_file(active_arwen_path), active_arwen_before);
+    std::error_code backup_iter_error;
+    const std::filesystem::directory_iterator backup_end;
+    std::filesystem::directory_iterator backup_it(arwen_archive, backup_iter_error);
+    while (!backup_iter_error && backup_it != backup_end) {
+        const std::filesystem::path entry_path = backup_it->path();
+        const std::filesystem::path entry_filename = entry_path.filename();
+        const std::string entry_name = entry_filename.string();
+        EXPECT_NE(entry_name.rfind("replaced-account-", 0), 0u) << entry_name;
+        backup_it.increment(backup_iter_error);
+    }
+    ASSERT_FALSE(backup_iter_error) << backup_iter_error.message();
 }

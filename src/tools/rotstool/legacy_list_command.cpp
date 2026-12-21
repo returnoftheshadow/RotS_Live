@@ -42,7 +42,8 @@ namespace {
         result.reserve(field.size());
         for (const char character : field) {
             const unsigned char unsigned_char = static_cast<unsigned char>(character);
-            if (unsigned_char < 0x20 || unsigned_char == 0x7f) {
+            if (unsigned_char < 0x20 || unsigned_char == 0x7f
+                || (unsigned_char >= 0x80 && unsigned_char <= 0x9f)) {
                 result.push_back('?');
             } else {
                 result.push_back(character);
@@ -127,31 +128,37 @@ int run_legacy_list(const std::vector<std::string>& arguments, std::ostream& out
     LegacyListOptions options;
     std::string error_message;
     if (!parse_legacy_list_options(arguments, options, error_message)) {
-        err << MESSAGE_PREFIX << error_message << "\n"
+        const std::string safe_error = sanitize_tsv_field(error_message);
+        err << MESSAGE_PREFIX << safe_error << "\n"
             << LEGACY_LIST_USAGE << "\n";
         return EXIT_CODE_USAGE;
     }
 
     if (!account::is_valid_character_name(options.character_name, &error_message)) {
-        err << MESSAGE_PREFIX << error_message << "\n";
+        const std::string safe_error = sanitize_tsv_field(error_message);
+        err << MESSAGE_PREFIX << safe_error << "\n";
         return EXIT_CODE_FAILURE;
     }
 
     std::error_code status_error;
     const bool lib_is_directory = std::filesystem::is_directory(options.lib, status_error);
+    const std::string lib_text = options.lib.string();
+    const std::string safe_lib = sanitize_tsv_field(lib_text);
     if (status_error) {
-        err << MESSAGE_PREFIX << "--lib directory '" << options.lib.string() << "' could not be inspected: " << status_error.message() << "\n";
+        const std::string status_text = status_error.message();
+        err << MESSAGE_PREFIX << "--lib directory '" << safe_lib << "' could not be inspected: " << status_text << "\n";
         return EXIT_CODE_FAILURE;
     }
 
     if (!lib_is_directory) {
-        err << MESSAGE_PREFIX << "--lib directory '" << options.lib.string() << "' does not exist or is not a directory.\n";
+        err << MESSAGE_PREFIX << "--lib directory '" << safe_lib << "' does not exist or is not a directory.\n";
         return EXIT_CODE_FAILURE;
     }
 
     std::vector<legacy_archive::BundleSummary> bundles;
     if (!legacy_archive::list_bundles(options.lib, options.character_name, bundles, error_message)) {
-        err << MESSAGE_PREFIX << error_message << "\n";
+        const std::string safe_error = sanitize_tsv_field(error_message);
+        err << MESSAGE_PREFIX << safe_error << "\n";
         return EXIT_CODE_FAILURE;
     }
 
