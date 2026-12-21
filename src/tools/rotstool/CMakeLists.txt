@@ -70,6 +70,7 @@ if(BUILD_TESTING)
         "${ROTS_SRC_ROOT}/tests/rotstool_legacy_commands_tests.cpp"
         "${ROTS_SRC_ROOT}/tests/rotstool_operational_import_tests.cpp"
         "${ROTS_SRC_ROOT}/tests/rotstool_operational_publish_tests.cpp"
+        "${ROTS_SRC_ROOT}/tests/rotstool_operational_roundtrip_tests.cpp"
         "${ROTS_SRC_ROOT}/tests/rotstool_path_boundary_tests.cpp"
     )
     target_include_directories(rotstool_tests PRIVATE
