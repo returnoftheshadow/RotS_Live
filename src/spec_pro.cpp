@@ -517,7 +517,7 @@ ACMD(do_practice)
 }
 
 // Resets a target player's learned skills, knowledge, specialization, and combat stances, and
-// restores their practice sessions based on level and learning.
+// restores every practice session their level and own learning have earned.
 ACMD(do_pracreset)
 {
     int tmp;
@@ -547,8 +547,8 @@ ACMD(do_pracreset)
     for (tmp = 0; tmp < MAX_SKILLS; tmp++) {
         vict->knowledge[tmp] = 0;
         vict->skills[tmp] = 0;
-        vict->specials2.spells_to_learn = GET_LEVEL(vict) * PRACS_PER_LEVEL + GET_LEVEL(vict) * GET_LEA(vict) / LEA_PRAC_FACTOR + 10;
     }
+    vict->update_available_practice_sessions();
 
     utils::set_specialization(*vict, game_types::PS_None);
 
