@@ -1553,6 +1553,170 @@ TEST_F(LegacyMigrationArchiveTest, RotstoolLegacyRestoreUnlinkBacksUpReplacedAcc
     EXPECT_EQ(read_bytes_file(pippin_backups[0] / "pippin.objects.json"), original_pippin_obj_json);
 }
 
+// Seeds a versioned legacy character, links it to ACCOUNT_NAME, and returns its original files.
+LegacyFixturePaths link_versioned_legacy_character(const char* name, long idnum, OptionalFiles sidecars)
+{
+    const char_file_u stored = make_legacy_character(name, idnum);
+    LegacyFixturePaths fixture = write_legacy_character_fixture(stored, sidecars);
+    const std::string idnum_text = std::to_string(idnum);
+    const std::filesystem::path versioned_player_file
+        = fixture.player_file.string() + ".20.1." + idnum_text + ".1700000500.0";
+    std::error_code rename_error;
+    std::filesystem::rename(fixture.player_file, versioned_player_file, rename_error);
+    EXPECT_FALSE(rename_error) << rename_error.message();
+    fixture.player_file = versioned_player_file;
+
+    std::string error_message;
+    EXPECT_TRUE(account::admin_link_and_migrate_character(
+        ".", ACCOUNT_NAME, name, MIGRATED_AT, nullptr, nullptr, &error_message))
+        << error_message;
+    return fixture;
+}
+
+// Returns the replaced-account-* backup directories stored for character_name.
+std::vector<std::filesystem::path> find_account_backups(const char* character_name)
+{
+    std::vector<std::filesystem::path> backups;
+    const std::filesystem::path archive_dir = legacy_archive::character_archive_directory(".", character_name);
+    std::error_code error;
+    const std::filesystem::directory_iterator end_iterator;
+    std::filesystem::directory_iterator iterator(archive_dir, error);
+    while (!error && iterator != end_iterator) {
+        const std::filesystem::path entry_path = iterator->path();
+        const std::filesystem::path entry_filename = entry_path.filename();
+        const std::string entry_name = entry_filename.string();
+        if (entry_name.rfind("replaced-account-", 0) == 0) {
+            backups.push_back(entry_path);
+        }
+        iterator.increment(error);
+    }
+    EXPECT_FALSE(error) << error.message();
+    return backups;
+}
+
+// A character that played after its conversion has a live plrobjs/<name>.obj from its last save.
+TEST_F(LegacyMigrationArchiveTest, RestoreUnlinkBacksUpAndReplacesFilesLeftBySaves)
+{
+    create_player_buckets();
+    create_verified_account();
+    const LegacyFixturePaths fixture
+        = link_versioned_legacy_character("faramir", 8601, OptionalFiles::All);
+
+    const std::string played_object_bytes = make_valid_object_bytes(4321);
+    const std::string played_exploit_bytes = make_valid_exploit_bytes(19);
+    write_bytes_file(fixture.object_file, played_object_bytes);
+    write_bytes_file(fixture.exploits_file, played_exploit_bytes);
+    const std::filesystem::file_time_type played_object_mtime = set_distinct_mtime(fixture.object_file, 600);
+    const std::filesystem::file_time_type played_exploits_mtime = set_distinct_mtime(fixture.exploits_file, 700);
+
+    // Without --unlink nothing moves.
+    std::ostringstream out;
+    std::ostringstream err;
+    EXPECT_EQ(rotstool::run_rotstool({ "legacy", "restore", "--lib", ".", "faramir" }, out, err),
+        rotstool::EXIT_CODE_FAILURE);
+    expect_archived_file_matches(fixture.object_file, played_object_bytes, played_object_mtime);
+    EXPECT_TRUE(find_account_backups("faramir").empty());
+
+    out.str("");
+    err.str("");
+    ASSERT_EQ(rotstool::run_rotstool({ "legacy", "restore", "--lib", ".", "--unlink", "faramir" }, out, err),
+        rotstool::EXIT_CODE_SUCCESS)
+        << err.str();
+    expect_archived_file_matches(fixture.player_file, fixture.player_bytes, fixture.player_mtime);
+    expect_archived_file_matches(fixture.object_file, fixture.object_bytes, fixture.object_mtime);
+    expect_archived_file_matches(fixture.exploits_file, fixture.exploits_bytes, fixture.exploits_mtime);
+
+    const std::vector<std::filesystem::path> backups = find_account_backups("faramir");
+    ASSERT_EQ(backups.size(), 1u);
+    expect_archived_file_matches(backups[0] / "faramir.obj", played_object_bytes, played_object_mtime);
+    expect_archived_file_matches(backups[0] / "faramir.exploits", played_exploit_bytes, played_exploits_mtime);
+    EXPECT_TRUE(path_exists_no_throw(backups[0] / "faramir.character.json"));
+    EXPECT_FALSE(path_exists_no_throw(fixture.object_file.string() + ".replaced-pending"));
+    EXPECT_FALSE(path_exists_no_throw(fixture.exploits_file.string() + ".replaced-pending"));
+    build_player_index();
+}
+
+// Gear saved after the conversion must not stay live beside an archived character that had none.
+TEST_F(LegacyMigrationArchiveTest, RestoreUnlinkRemovesSavedObjectsTheBundleLacks)
+{
+    create_player_buckets();
+    create_verified_account();
+    const LegacyFixturePaths fixture
+        = link_versioned_legacy_character("faramir", 8602, OptionalFiles::PlayerOnly);
+    const std::filesystem::path live_object_file = account::legacy_object_file_path(".", "faramir");
+    const std::string played_object_bytes = make_valid_object_bytes(4321);
+    write_bytes_file(live_object_file, played_object_bytes);
+
+    std::ostringstream out;
+    std::ostringstream err;
+    ASSERT_EQ(rotstool::run_rotstool({ "legacy", "restore", "--lib", ".", "--unlink", "faramir" }, out, err),
+        rotstool::EXIT_CODE_SUCCESS)
+        << err.str();
+    expect_archived_file_matches(fixture.player_file, fixture.player_bytes, fixture.player_mtime);
+    EXPECT_FALSE(path_exists_no_throw(live_object_file));
+    const std::vector<std::filesystem::path> backups = find_account_backups("faramir");
+    ASSERT_EQ(backups.size(), 1u);
+    EXPECT_EQ(read_bytes_file(backups[0] / "faramir.obj"), played_object_bytes);
+}
+
+TEST_F(LegacyMigrationArchiveTest, FailedRestoreUnlinkPutsFilesLeftBySavesBack)
+{
+    create_player_buckets();
+    create_verified_account();
+    const LegacyFixturePaths fixture
+        = link_versioned_legacy_character("faramir", 8603, OptionalFiles::All);
+    const std::string played_object_bytes = make_valid_object_bytes(4321);
+    write_bytes_file(fixture.object_file, played_object_bytes);
+    const std::filesystem::file_time_type played_mtime = set_distinct_mtime(fixture.object_file, 600);
+
+    constexpr std::filesystem::perms played_permissions = std::filesystem::perms::owner_read
+        | std::filesystem::perms::owner_write | std::filesystem::perms::group_read;
+    std::error_code permissions_error;
+    std::filesystem::permissions(fixture.object_file, played_permissions, permissions_error);
+    ASSERT_FALSE(permissions_error) << permissions_error.message();
+
+    // A live player file still refuses the restore, and leaves no backup behind.
+    write_bytes_file(fixture.player_file, "live-blocker");
+    std::ostringstream out;
+    std::ostringstream err;
+    EXPECT_EQ(rotstool::run_rotstool({ "legacy", "restore", "--lib", ".", "--unlink", "faramir" }, out, err),
+        rotstool::EXIT_CODE_FAILURE);
+    EXPECT_EQ(read_bytes_file(fixture.player_file), "live-blocker");
+    expect_archived_file_matches(fixture.object_file, played_object_bytes, played_mtime);
+    const std::filesystem::file_status object_status
+        = std::filesystem::status(fixture.object_file, permissions_error);
+    ASSERT_FALSE(permissions_error) << permissions_error.message();
+    EXPECT_EQ(object_status.permissions(), played_permissions);
+    EXPECT_TRUE(find_account_backups("faramir").empty());
+    std::error_code remove_error;
+    std::filesystem::remove(fixture.player_file, remove_error);
+    ASSERT_FALSE(remove_error) << remove_error.message();
+
+    // A failed unlink removes the restored files, puts the saved objects back and keeps the backup.
+    const std::filesystem::path delete_pending
+        = account::account_character_player_path(".", ACCOUNT_NAME, "faramir") + ".delete-pending";
+    write_bytes_file(delete_pending / "blocker", "x");
+    err.str("");
+    EXPECT_EQ(rotstool::run_rotstool({ "legacy", "restore", "--lib", ".", "--unlink", "faramir" }, out, err),
+        rotstool::EXIT_CODE_FAILURE);
+    EXPECT_NE(err.str().find("account backup retained as"), std::string::npos) << err.str();
+    EXPECT_FALSE(path_exists_no_throw(fixture.player_file));
+    EXPECT_FALSE(path_exists_no_throw(fixture.exploits_file));
+    expect_archived_file_matches(fixture.object_file, played_object_bytes, played_mtime);
+    EXPECT_EQ(find_account_backups("faramir").size(), 1u);
+    std::filesystem::remove_all(delete_pending, remove_error);
+    ASSERT_FALSE(remove_error) << remove_error.message();
+
+    // A set-aside file from an interrupted run refuses the restore and is left alone.
+    const std::filesystem::path interrupted_file = fixture.object_file.string() + ".replaced-pending";
+    write_bytes_file(interrupted_file, "interrupted");
+    EXPECT_EQ(rotstool::run_rotstool({ "legacy", "restore", "--lib", ".", "--unlink", "faramir" }, out, err),
+        rotstool::EXIT_CODE_FAILURE);
+    EXPECT_EQ(read_bytes_file(interrupted_file), "interrupted");
+    expect_archived_file_matches(fixture.object_file, played_object_bytes, played_mtime);
+    EXPECT_EQ(find_account_backups("faramir").size(), 1u);
+}
+
 TEST_F(LegacyMigrationArchiveTest, RotstoolLegacyRestoreRefusesIdnumCollisionAfterRenameAndLiveLegacy)
 {
     create_player_buckets();

@@ -1351,7 +1351,8 @@ bool restore_bundle(const std::filesystem::path& root_directory,
 
         if (destination_status.type() != std::filesystem::file_type::not_found) {
             const std::string destination_text = destination.string();
-            out_error_message = "Refusing to restore: destination file '" + destination_text + "' already exists.";
+            out_error_message = "Refusing to restore: destination file '" + destination_text
+                + "' already exists. It may be left over from a save after the conversion; move it aside to restore.";
             return false;
         }
     }
@@ -1518,6 +1519,40 @@ bool backup_replaced_account_files(const std::filesystem::path& root_directory,
     out_result.backup_dir = std::move(backup_dir);
     out_result.backed_up_files = std::move(copied);
     out_error_message = std::move(metadata_warnings);
+    return true;
+}
+
+bool discard_account_backup(AccountBackupResult& in_out_backup, std::string& out_error_message)
+{
+    out_error_message.clear();
+    if (in_out_backup.backup_dir.empty()) {
+        return true;
+    }
+
+    for (const std::filesystem::path& backup_copy : in_out_backup.backed_up_files) {
+        std::error_code remove_error;
+        std::filesystem::remove(backup_copy, remove_error);
+        if (remove_error) {
+            const std::string path_text = backup_copy.string();
+            const std::string remove_error_text = remove_error.message();
+            append_error(out_error_message, "Failed to remove '" + path_text + "': " + remove_error_text);
+        }
+    }
+
+    // A plain remove fails on a folder that still holds anything, so stray entries are reported.
+    std::error_code directory_error;
+    std::filesystem::remove(in_out_backup.backup_dir, directory_error);
+    if (directory_error) {
+        const std::string directory_text = in_out_backup.backup_dir.string();
+        const std::string directory_error_text = directory_error.message();
+        append_error(out_error_message, "Failed to remove '" + directory_text + "': " + directory_error_text);
+    }
+
+    if (!out_error_message.empty()) {
+        return false;
+    }
+
+    in_out_backup = AccountBackupResult { };
     return true;
 }
 
