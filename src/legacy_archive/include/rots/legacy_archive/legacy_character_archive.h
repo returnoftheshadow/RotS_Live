@@ -76,7 +76,7 @@ struct RestoreResult {
     std::vector<std::filesystem::path> restored_files;
 };
 
-// Outcome of backing up account-native JSON files before they are replaced or deleted.
+// Outcome of backing up an account copy's files before they are replaced or deleted.
 struct AccountBackupResult {
     // Unique backup directory name (replaced-account-<backed_up_at>-<idnum>[-<seq>]).
     std::string backup_id;
@@ -147,7 +147,7 @@ void release_reserved_bundle(ReservedBundle& in_out_reserved,
     std::string_view character_name, std::string_view bundle_id,
     RestoreResult& out_result, std::string& out_error_message);
 
-// Copies existing regular non-symlink account-native files into a write-once directory named by
+// Copies existing regular non-symlink account-copy files into a write-once directory named by
 // AccountBackupResult::backup_id under character_archive_directory(). Negative backed_up_at and
 // idnum values are clamped to 0. Skips missing or empty paths; leaves out_result empty (creating no
 // directory) if no source file exists. Returns false on non-regular/symlink entries, unsafe
@@ -158,6 +158,11 @@ void release_reserved_bundle(ReservedBundle& in_out_reserved,
     std::string_view character_name, long backed_up_at, long idnum,
     const std::vector<std::filesystem::path>& source_files,
     AccountBackupResult& out_result, std::string& out_error_message);
+
+// Deletes a backup whose originals are all still in place, and resets in_out_backup. Returns
+// false, keeping in_out_backup, if a file or the directory could not be removed.
+[[nodiscard]] bool discard_account_backup(
+    AccountBackupResult& in_out_backup, std::string& out_error_message);
 
 } // namespace legacy_archive
 

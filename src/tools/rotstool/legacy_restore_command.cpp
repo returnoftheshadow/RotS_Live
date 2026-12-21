@@ -38,6 +38,8 @@ namespace {
     constexpr std::size_t PLAYERS_PREFIX_LENGTH = 8;
     // Maximum key width parsed from legacy text player lines (matches db.cpp:2535).
     constexpr std::size_t LEGACY_PLAYER_KEY_WIDTH = 12;
+    // Added to the name of a live file set aside while --unlink restores over it.
+    constexpr std::string_view REPLACED_PENDING_SUFFIX = ".replaced-pending";
     // Account JSON filename inside directory-layout account folders.
     constexpr std::string_view ACCOUNT_JSON_NAME = "account.json";
     // JSON extension identifying flat legacy account files.
@@ -49,7 +51,7 @@ namespace {
         std::filesystem::path lib;
         // Optional bundle identifier when multiple archived bundles exist.
         std::optional<std::string> bundle_id;
-        // Whether to back up, unlink, and delete the active account copy after copying originals back.
+        // Whether to back up and replace the linked account copy, then unlink and delete it.
         bool unlink = false;
         // Character name to restore.
         std::string character_name;
@@ -1455,6 +1457,134 @@ namespace {
         }
     }
 
+    // Lists the character's existing plrobjs/ and exploits/ files, which belong to the account copy
+    // while it is linked: every object save writes plrobjs/<name>.obj before objects.json.
+    bool collect_linked_runtime_files(const std::filesystem::path& lib,
+        std::string_view normalized_char_name, std::vector<std::filesystem::path>& out_files,
+        std::string& out_error_message)
+    {
+        out_files.clear();
+        const std::string bucket = bucket_for_name(normalized_char_name);
+        const std::string name(normalized_char_name);
+        const std::array<std::filesystem::path, 2> candidates = {
+            lib / "plrobjs" / bucket / (name + ".obj"),
+            lib / "exploits" / bucket / (name + ".exploits")
+        };
+        for (const std::filesystem::path& candidate : candidates) {
+            const std::string candidate_text = candidate.string();
+            std::string symlink_error;
+            if (!verify_no_symlink_components_under(lib, candidate, symlink_error)) {
+                out_error_message = "refusing to restore: '" + candidate_text
+                    + "' is a symlink, is under one, or could not be inspected.";
+                return false;
+            }
+
+            std::filesystem::file_status status;
+            if (!inspect_path_no_follow(candidate, status, "live legacy file", out_error_message)) {
+                return false;
+            }
+
+            if (status.type() == std::filesystem::file_type::not_found) {
+                continue;
+            }
+
+            if (status.type() != std::filesystem::file_type::regular) {
+                out_error_message = "refusing to restore: '" + candidate_text + "' is not a regular file.";
+                return false;
+            }
+
+            out_files.push_back(candidate);
+        }
+
+        return true;
+    }
+
+    // Returns where set_files_aside() moves file, in the same folder.
+    std::filesystem::path pending_path_for(const std::filesystem::path& file)
+    {
+        std::filesystem::path pending = file;
+        pending += REPLACED_PENDING_SUFFIX;
+        return pending;
+    }
+
+    // Renames each file to its pending path, recording it in out_set_aside. Stops at the first
+    // failure, or at a pending file an interrupted run left.
+    bool set_files_aside(const std::vector<std::filesystem::path>& files,
+        std::vector<std::filesystem::path>& out_set_aside, std::string& out_error_message)
+    {
+        out_set_aside.clear();
+        for (const std::filesystem::path& file : files) {
+            const std::filesystem::path pending = pending_path_for(file);
+            const std::string pending_text = pending.string();
+            std::error_code status_error;
+            const std::filesystem::file_status status
+                = std::filesystem::symlink_status(pending, status_error);
+            if (status.type() != std::filesystem::file_type::not_found) {
+                out_error_message = "refusing to restore: '" + pending_text
+                    + "' exists or could not be inspected; an interrupted restore may have left it.";
+                return false;
+            }
+
+            std::error_code rename_error;
+            std::filesystem::rename(file, pending, rename_error);
+            if (rename_error) {
+                const std::string rename_error_text = rename_error.message();
+                out_error_message = "failed to set aside a live file as '" + pending_text
+                    + "': " + rename_error_text;
+                return false;
+            }
+
+            out_set_aside.push_back(file);
+        }
+
+        return true;
+    }
+
+    // Renames every set-aside file back, never over an existing file. Returns text naming each
+    // file still at its pending path; empty when all are back.
+    std::string put_files_back(const std::vector<std::filesystem::path>& set_aside)
+    {
+        std::string failures;
+        for (const std::filesystem::path& file : set_aside) {
+            const std::filesystem::path pending = pending_path_for(file);
+            std::error_code status_error;
+            const std::filesystem::file_status status
+                = std::filesystem::symlink_status(file, status_error);
+            std::error_code rename_error;
+            if (status.type() == std::filesystem::file_type::not_found) {
+                std::filesystem::rename(pending, file, rename_error);
+                if (!rename_error) {
+                    continue;
+                }
+            }
+
+            const std::string pending_text = pending.string();
+            failures += " (live file left at '" + pending_text + "')";
+        }
+
+        return failures;
+    }
+
+    // Undoes the --unlink preparation after a refused restore: puts the set-aside files back, then
+    // discards the backup, which is kept if any file is not back. Returns text to append to the
+    // error; empty when everything was undone.
+    std::string undo_account_backup(legacy_archive::AccountBackupResult& in_out_backup,
+        const std::vector<std::filesystem::path>& set_aside)
+    {
+        const std::string backup_id = in_out_backup.backup_id;
+        const std::string failures = put_files_back(set_aside);
+        if (!failures.empty()) {
+            return failures + " (account backup retained as '" + backup_id + "')";
+        }
+
+        std::string discard_error;
+        if (!legacy_archive::discard_account_backup(in_out_backup, discard_error)) {
+            return " (could not remove account backup '" + backup_id + "': " + discard_error + ")";
+        }
+
+        return "";
+    }
+
     // Picks the bundle to restore, failing when none exists or selection is ambiguous.
     bool select_bundle(const std::vector<legacy_archive::BundleSummary>& bundles,
         const std::optional<std::string>& requested_bundle_id,
@@ -1573,7 +1703,8 @@ int run_legacy_restore(const std::vector<std::string>& arguments, std::ostream& 
     if (has_owner && !options.unlink) {
         emit_error(err, "character '" + options.character_name
                 + "' is currently linked to an account; pass --unlink to back up the account-native"
-                + " JSON files under <dir>/legacy_archive/ and then delete the account copy.");
+                + " JSON files and any plrobjs/ and exploits/ files its saves left under"
+                + " <dir>/legacy_archive/ and then delete the account copy.");
         return EXIT_CODE_FAILURE;
     }
 
@@ -1583,36 +1714,37 @@ int run_legacy_restore(const std::vector<std::string>& arguments, std::ostream& 
         return EXIT_CODE_FAILURE;
     }
 
-    std::vector<std::filesystem::path> account_files_to_backup;
+    std::vector<std::filesystem::path> account_asset_paths;
     if (has_owner) {
         if (!resolve_owned_asset_paths(
                 accounts_dir, accounts[owner_index], normalized_character_name,
-                account_files_to_backup, error_message)) {
+                account_asset_paths, error_message)) {
             emit_error(err, error_message);
             return EXIT_CODE_FAILURE;
         }
 
         if (!verify_owner_character_matches_archived_idnums(
-                account_files_to_backup[0], archived_idnums, error_message)) {
+                account_asset_paths[0], archived_idnums, error_message)) {
             emit_error(err, error_message);
             return EXIT_CODE_FAILURE;
         }
     }
 
-    legacy_archive::RestoreResult restored;
-    if (!legacy_archive::restore_bundle(
-            options.lib, options.character_name, selected_bundle_id, restored, error_message)) {
-        emit_error(err, error_message);
-        return EXIT_CODE_FAILURE;
-    }
-
-    if (!error_message.empty()) {
-        emit_error(err, "warning: " + error_message);
-    }
-
-    bool unlinked = false;
+    // Runtime files are backed up and set aside first: restore_bundle refuses to overwrite live
+    // files, and an object file can hold a save that never reached objects.json.
     legacy_archive::AccountBackupResult backup_result;
+    std::vector<std::filesystem::path> set_aside;
     if (has_owner) {
+        std::vector<std::filesystem::path> runtime_files;
+        if (!collect_linked_runtime_files(
+                options.lib, normalized_character_name, runtime_files, error_message)) {
+            emit_error(err, error_message);
+            return EXIT_CODE_FAILURE;
+        }
+
+        // Kept apart from account_asset_paths, whose files the unlink deletes.
+        std::vector<std::filesystem::path> files_to_backup = account_asset_paths;
+        files_to_backup.insert(files_to_backup.end(), runtime_files.begin(), runtime_files.end());
         const long backup_time = current_time_in_seconds();
         long backup_idnum = 0;
         if (!archived_idnums.empty()) {
@@ -1621,19 +1753,9 @@ int run_legacy_restore(const std::vector<std::string>& arguments, std::ostream& 
 
         std::string backup_error;
         if (!legacy_archive::backup_replaced_account_files(options.lib, options.character_name,
-                backup_time, backup_idnum, account_files_to_backup, backup_result, backup_error)) {
-            std::string rollback_failures;
-            rollback_restored_files(restored.restored_files, rollback_failures);
-            if (rollback_failures.empty()) {
-                emit_error(err, "failed to back up account-native JSON files for '"
-                        + options.character_name + "' under <dir>/legacy_archive/ (restored files removed): "
-                        + backup_error);
-            } else {
-                emit_error(err, "failed to back up account-native JSON files for '"
-                        + options.character_name + "' under <dir>/legacy_archive/ ("
-                        + backup_error + "); could not remove restored file(s): "
-                        + rollback_failures);
-            }
+                backup_time, backup_idnum, files_to_backup, backup_result, backup_error)) {
+            emit_error(err, "failed to back up the account copy of '" + options.character_name
+                    + "' under <dir>/legacy_archive/ (nothing was changed): " + backup_error);
             return EXIT_CODE_FAILURE;
         }
 
@@ -1642,10 +1764,35 @@ int run_legacy_restore(const std::vector<std::string>& arguments, std::ostream& 
                     + "' completed with metadata warning.");
         }
 
+        if (!set_files_aside(runtime_files, set_aside, error_message)) {
+            const std::string undo_note = undo_account_backup(backup_result, set_aside);
+            emit_error(err, error_message + undo_note);
+            return EXIT_CODE_FAILURE;
+        }
+    }
+
+    legacy_archive::RestoreResult restored;
+    if (!legacy_archive::restore_bundle(
+            options.lib, options.character_name, selected_bundle_id, restored, error_message)) {
+        std::string undo_note;
+        if (has_owner) {
+            undo_note = undo_account_backup(backup_result, set_aside);
+        }
+
+        emit_error(err, error_message + undo_note);
+        return EXIT_CODE_FAILURE;
+    }
+
+    if (!error_message.empty()) {
+        emit_error(err, "warning: " + error_message);
+    }
+
+    bool unlinked = false;
+    if (has_owner) {
         const std::int64_t now_seconds = current_time_in_seconds();
         bool account_committed = false;
         if (!unlink_and_delete_account_character(accounts_dir, accounts[owner_index],
-                normalized_character_name, account_files_to_backup, now_seconds,
+                normalized_character_name, account_asset_paths, now_seconds,
                 account_committed, error_message)) {
             std::string backup_note;
             if (!backup_result.backup_id.empty()) {
@@ -1658,6 +1805,7 @@ int run_legacy_restore(const std::vector<std::string>& arguments, std::ostream& 
             } else {
                 std::string rollback_failures;
                 rollback_restored_files(restored.restored_files, rollback_failures);
+                backup_note += put_files_back(set_aside);
                 if (rollback_failures.empty()) {
                     emit_error(err, "failed to unlink account copy for '" + options.character_name
                             + "' (restored files removed)" + backup_note + ": " + error_message);
@@ -1670,6 +1818,17 @@ int run_legacy_restore(const std::vector<std::string>& arguments, std::ostream& 
             }
         } else {
             unlinked = true;
+        }
+
+        for (const std::filesystem::path& file : set_aside) {
+            const std::filesystem::path pending = pending_path_for(file);
+            std::error_code remove_error;
+            std::filesystem::remove(pending, remove_error);
+            if (remove_error) {
+                const std::string pending_text = pending.string();
+                emit_error(err, "warning: could not remove '" + pending_text
+                        + "', which is already backed up.");
+            }
         }
     }
 

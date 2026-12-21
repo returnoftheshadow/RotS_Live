@@ -1,7 +1,8 @@
 """Legacy character linking through the account menu.
 
 Pins how linking an unlinked legacy character from the account menu handles the original
-players/, plrobjs/, and exploits/ files, reboots, and a second link attempt.
+players/, plrobjs/, and exploits/ files, reboots, and a second link attempt, and how
+`rotstool legacy restore --unlink` brings those files back once the character has played.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ if TYPE_CHECKING:
 from rots_harness.accounts import account_connection
 from rots_harness.characters import HARNESS_EMAIL, HARNESS_PASSWORD, IMPLEMENTOR
 from rots_harness.game_log import log_lines_holding
+from rots_harness.libbuilder import ROTSTOOL_RELATIVE
 from rots_harness.saved_files import CHARACTER_FILE_KINDS, HARNESS_ACCOUNT_FOLDER, stored_account
 from rots_harness.session import ACCOUNT_MENU_PROMPT, LOGIN_PASSWORD_PROMPT, GameSession
 
@@ -71,6 +73,8 @@ DEPRECATED_ID_VALUE = -255
 SENTINEL_ITEM_ID_VALUE = -17
 # Exploit record type for gaining a level, matching src/structs.h.
 EXPLOIT_LEVEL = 1
+# Seconds rotstool may take to restore one character; generous for an emulated container.
+RESTORE_TIMEOUT_SECONDS = 120.0
 
 
 def _encrypt_legacy_password(password: str) -> bytes:
@@ -314,3 +318,52 @@ def test_linking_legacy_character_archives_originals_boots_cleanly_and_refuses_s
         assert (
             LEGACY_NOT_FOUND_REPLY in second_reply or LEGACY_WRONG_PASSWORD_REPLY in second_reply
         ), second_reply
+
+
+@pytest.mark.characters(IMPLEMENTOR)
+def test_restore_unlink_replaces_a_converted_character_that_has_played(server: HarnessServer) -> None:
+    """Pins restoring a converted character whose quit left a live plrobjs file.
+
+    The leftover file moves into the replaced-account backup with the account copy, the archived
+    originals come back byte for byte, and the server boots and can link the character again.
+    """
+    paths, contents = _seed_legacy_character(server.lib_dir)
+    server.restart()
+    with account_connection(server.handle, server.run_dir, "legacyrestorelink") as connection:
+        _login_to_account_menu(connection)
+        reply = _attempt_link_legacy_character(connection, LEGACY_CHAR_NAME, LEGACY_CHAR_PASSWORD)
+        assert f"Successfully added {LEGACY_CHAR_NAME} to your account." in reply, reply
+
+    player = GameSession(server.handle, LEGACY_CHAR_NAME, HARNESS_EMAIL, HARNESS_PASSWORD, server.run_dir)
+    try:
+        player.login()
+        player.quit()
+    finally:
+        player.close()
+
+    assert paths["object"].is_file(), "quitting should have saved a live plrobjs file"
+    played_object_bytes = paths["object"].read_bytes()
+
+    # rotstool works on a stopped server's lib; restart() below boots the next server.
+    server.launcher.stop(server.handle)
+    arguments = ["legacy", "restore", "--lib", server.lib_dir.name, "--unlink", LEGACY_CHAR_KEY]
+    result = server.launcher.run_to_completion(
+        ROTSTOOL_RELATIVE, arguments, server.lib_dir.parent, RESTORE_TIMEOUT_SECONDS
+    )
+    assert result.exit_status == 0, result.output
+
+    for kind, path in paths.items():
+        assert path.read_bytes() == contents[kind], f"restored {kind} bytes differ"
+    char_archive_dir = server.lib_dir / "legacy_archive" / LEGACY_CHAR_BUCKET / LEGACY_CHAR_KEY
+    backup_matches = char_archive_dir.glob("replaced-account-*")
+    backups = list(backup_matches)
+    assert len(backups) == 1, backups
+    assert (backups[0] / paths["object"].name).read_bytes() == played_object_bytes
+    assert (backups[0] / f"{LEGACY_CHAR_KEY}.character.json").is_file()
+    assert LEGACY_CHAR_KEY not in stored_account(server.lib_dir)["characters"]
+
+    server.restart()
+    with account_connection(server.handle, server.run_dir, "legacyrestorerelink") as connection:
+        _login_to_account_menu(connection)
+        reply = _attempt_link_legacy_character(connection, LEGACY_CHAR_NAME, LEGACY_CHAR_PASSWORD)
+        assert f"Successfully added {LEGACY_CHAR_NAME} to your account." in reply, reply
