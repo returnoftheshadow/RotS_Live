@@ -77,7 +77,7 @@ namespace {
         FREE, // Deleted block. Never read its old payload.
         UNCLAIMED, // Eligible target of one link.
         CLAIMED, // Already consumed by a chain.
-        UNKNOWN // Invalid tag, reported with its owning header when possible.
+        UNKNOWN // Unrecognised tag. Never read its payload.
     };
 
     Block classify(std::int32_t tag)
@@ -139,6 +139,7 @@ namespace {
             }
 
             auto result = collect();
+            list_ignored_blocks();
             return Result<LegacyMail>::success(std::move(result));
         }
 
@@ -298,12 +299,23 @@ namespace {
                 if (blocks[index] == Block::UNCLAIMED) {
                     report(source, DecodeField::MAIL_BLOCK, DecodeReason::MAIL_ORPHAN);
                 }
-
-                if (blocks[index] == Block::UNKNOWN) {
-                    report(source, DecodeField::MAIL_BLOCK, DecodeReason::INVALID_VALUE);
-                }
             }
             return failures == 0;
+        }
+
+        // Append each unknown-tag block's offset to any collector's ignored_blocks.
+        // Call only after a clean ownership check, which proves no letter links to these blocks.
+        void list_ignored_blocks()
+        {
+            if (!collector) {
+                return;
+            }
+
+            for (std::size_t index = 0; index < blocks.size(); ++index) {
+                if (blocks[index] == Block::UNKNOWN) {
+                    collector->ignored_blocks.push_back(index * BLOCK_SIZE);
+                }
+            }
         }
 
         // Flatten positions in exactly the same order as the exported mailboxes.
