@@ -107,7 +107,7 @@ script returns and once its turn is over, so a `DO_WAIT` in the script is cut sh
 |---|---|
 | ACTIVE | Acts every 3 seconds: much faster travel. |
 | AGGR | Stops to attack players it sees; walking speed is unchanged. |
-| HUNTER | Once attacked, it chases the attacker. A player can lead it off its route, so avoid it on a mob that must arrive. |
+| CHASE | Once attacked, it chases the attacker. A player can lead it off its route, so avoid it on a mob that must arrive. |
 | SENTINEL | Never wanders, so never walks. |
 | STAY-ZONE, STAY-TYPE | Still refuse a step. A route across a zone line needs a mob without STAY-ZONE. |
 
@@ -115,8 +115,8 @@ A mob that is following a master does not wander and does not walk. Like any wan
 walker needs movement points: `do_move` refuses a step the mob cannot pay for
 (`act_move.cpp:264`), so a mob with 0 moves never takes one. That is also why the default end
 of a path, SENTINEL with 0 moves, really does keep the mob where it is. One exception: a
-shadow mob pays no moves for a step, so a parked shadow HUNTER still chases an attacker, as
-any SENTINEL shadow hunter does.
+shadow mob pays no moves for a step, so a parked shadow with CHASE still chases an attacker, as
+any SENTINEL shadow with CHASE does.
 
 ## Builder messages
 

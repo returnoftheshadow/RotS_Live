@@ -86,8 +86,8 @@ change nothing and show the current master and the usage line.
 | `/2` | Reference description | The name used in messages (`a surly orc guard`). Can't be emptied with `%q`. Boot lowercases a leading A/An/The; `/implement` does not. |
 | `/3` | Room line | Shown in the room only while the mob is in its **default position** (`/17`); otherwise the game shows the reference description plus the position. Capitalise and end with a period. |
 | `/4` | Detailed description | The text shown by `look <mob>`. |
-| `/5` | Mob flags | Bitvector; the prompt lists all bits (see "Mob flags"). Bit 3 ISNPC is always forced on. |
-| `/6` | Affects | Bitvector; the prompt lists all bits (see "Affect flags"). |
+| `/5` | Mob flags | Bitvector; the prompt lists the flags to use (see "Mob flags"). |
+| `/6` | Affects | Bitvector; the prompt lists the affects to use (see "Affect flags"). |
 | `/7` | Level | Does **not** recalculate stats; use `/recalculate` for that. |
 | `/8` | Sex | Letter: `n`, `m` or `f`. The prompt shows the current letter; blank keeps it; digits are rejected ("Unrecognized sex."). |
 | `/9` | Race | Must be 0–20 ("Race must be 0-20. dropped."). The prompt lists the races. |
@@ -108,7 +108,7 @@ change nothing and show the current master and the usage line.
 | `/9` | OB, parry, dodge | Three numbers (`OB PARRY DODGE`). Shows `Current:`; blank keeps. Negatives work here. Fewer than three numbers: "three numbers required. dropped". |
 | `/10` | Hit points | `MIN_HIT MAX_HIT`; each copy rolls between the two when it loads. Shows `Current:`; blank keeps. |
 | `/11` | Damage | Added ×10 to each melee hit (`points.damage`). |
-| `/12` | Energy regen | `points.ENE_regen`: energy gained per pulse; higher = faster attacks. `/recalculate` sets `70 + 2 × level`; a new mob starts at 0. |
+| `/12` | Attack speed (energy regen) | `points.ENE_regen`: energy gained per pulse; higher = faster attacks. Divided by 5 it is the attack speed players see on themselves. `/recalculate` sets `70 + 2 × level`; a new mob starts at 0. |
 | `/13` | Gold | Coins moved to the corpse, in **copper** (1000 = 1 gold). |
 | `/14` | Experience | Base kill experience (`points.exp`). Use `/recalculate` as a starting point. |
 | `/16` | Position | The pose it loads in. Only `4` sleeping, `5` resting, `6` sitting, `8` standing are accepted ("Position must be 4, 5, 6 or 8. dropped."). |
@@ -145,7 +145,7 @@ change nothing and show the current master and the usage line.
 `/49` walks: `/1` aliases → `/2` → `/3` → `/4` → `/8` level → `/50` list →
 recalculate. **The recalculation is applied before it asks** "Stats were reset
 from level. Edit them now?" — answering N does not undo it, so running `/49` on
-an existing mob wipes its hand-set stats. On Y it continues in extended mode
+an existing mob wipes its hand-set stats, unless it has NORECALC (`/5` `p19`). On Y it continues in extended mode
 with `/23`–`/28`, `/9`, `/10`, `/29`. A blank answer to `/9`, `/10` or `/28`
 keeps the values and moves on. It never visits flags, affects, alignment,
 damage/regen/gold/xp, positions, sex, race, aggression, weight/height or
@@ -157,61 +157,61 @@ Resets from level: stamina, moves, hit points, OB/parry/dodge, damage, energy
 regen, experience, saving throw, all six stats (`7 + level/2`), both positions
 (standing) and language. Language by race: human/dwarf/elves/hobbit → 2 human,
 beorning → 1 animal, uruk/harad/orc/magus → 3 orc, easterling → 0 common,
-anything else → 1 animal. The per-mob `/recalculate` ignores `MOB_NORECALC`.
+anything else → 1 animal.
+
+On a mob with NORECALC (`/5` flag 19) it changes nothing and says so; clear the flag (`m19`) to
+recalculate it anyway.
 
 ## Mob flags (`/5`)
 
 Bit numbers are the `MOB_*` values in `src/structs.h`; the names are what
-`stat` shows. The `/5` prompt lists all of them.
+`stat` shows. The `/5` prompt lists them.
 
 | Bit # | Flag | Description |
 |-------|------|-------------|
-| 0 | SPEC | Run the spec proc in `/29`. |
-| 1 | SENTINEL | Never roams. |
+| 0 | SPEC | Runs the special procedure set in /29; see MAN SHAPE MOB2 29. |
+| 1 | SENTINEL | Does not wander; with CHASE (p22) it still chases. |
 | 2 | SCAVENGER | Picks up items lying around. |
-| 3 | ISNPC | Always set (forced on by the editor). |
-| 4 | NOBASH | Immune to bash. |
-| 5 | AGGR | Attacks on sight. |
-| 6 | STAY-ZONE | Won't leave its zone. |
-| 7 | WIMPY | Flees when hurt; if aggressive, only attacks sleepers. |
-| 8 | STAY-TYPE | Only wanders rooms of the same sector type. |
-| 9 | MOUNT | Can be ridden. |
-| 10 | CAN_SWIM | Doesn't need a boat. |
-| 11 | MEMORY | Remembers attackers. |
-| 12 | HELPER | Attacks characters fighting a PC in the room. |
-| 13 | AGGR_EVIL | With AGGR (bit 5): attack only evil players. No effect without AGGR. |
-| 14 | AGGR_NEUT | With AGGR (bit 5): attack only neutral players. No effect without AGGR. |
-| 15 | AGGR_GOOD | With AGGR (bit 5): attack only good players. No effect without AGGR. |
-| 16 | BODYGUARD | Rescues its master. |
-| 17 | WRAITH (`MOB_SHADOW`) | A spirit; perception forced to 100. |
-| 18 | SWITCH | Won't switch opponents. |
-| 19 | NORECALC | The global recalc skips it (per-mob `/recalculate` does not). |
-| 20 | ACTIVE | Acts when someone enters. |
-| 21 | IS_PET | Pet of a player (set automatically). |
-| 22 | HUNTER | Memory + hunts its enemies. |
-| 23 | ORC_FRIEND | Recruitable by common orcs. |
-| 24 | RACE_GUARD | Blocks players of a different race. |
-| 25 | ASSISTANT | Assists its master in combat. |
-| 26 | GUARDIAN | Guardian mob. |
+| 4 | NOBASH | Cannot be bashed. |
+| 5 | AGGR | Attacks players it sees; p13 p14 p15 limit it to an alignment. |
+| 6 | STAY-ZONE | Does not leave its zone, even to chase. |
+| 7 | WIMPY | Flees below a fifth of its health; with AGGR (p5) it attacks only sleepers. |
+| 8 | STAY-TYPE | Stays in rooms of its sector type (water, forest...). |
+| 9 | MOUNT | Can be ridden, and ignores AGGR; while ridden it does not wander or chase. |
+| 10 | CAN_SWIM | Crosses water without a boat. |
+| 11 | MEMORY | Remembers players who attack it, and attacks them when it sees them; add CHASE (p22) to go after them. |
+| 12 | HELPER | Joins other mobs' fights in the room: against races it is aggressive to (`/20`, simple `/11`), or beside a mob of its own alignment (not neutral) that is not itself aggressive to its foe's race. |
+| 13 | AGGR_EVIL | Use with AGGR (p5): attacks evil players. |
+| 14 | AGGR_NEUT | Use with AGGR (p5): attacks neutral players. |
+| 15 | AGGR_GOOD | Use with AGGR (p5): attacks good players. |
+| 16 | BODYGUARD | Rescues its master and its followers, and joins its master's fights. |
+| 17 | WRAITH (`MOB_SHADOW`) | A spirit: normal weapons pass through it. Hiding and darkness do not matter to it; it notices players by their perception (low is rarely noticed). |
+| 18 | SWITCH | In a fight, may turn to another of its attackers. |
+| 19 | NORECALC | Keeps hand-set stats: `/recalculate` will not change them. |
+| 20 | ACTIVE | Acts every 3 seconds instead of about every 24: an AGGR mob attacks almost at once, a wanderer or chaser moves much faster. |
+| 22 | CHASE | Use with MEMORY (p11): goes after the attackers it remembers. |
+| 23 | ORC_FRIEND | Can be recruited by common orcs. |
+| 24 | RACE_GUARD | Keeps players of other races out of its room. |
+| 25 | ASSISTANT | Joins its master's fights; does not rescue. |
 
 Use `p<number>` / `m<number>` to toggle bits, or enter the summed integer.
 
 ## Affect flags (`/6`)
 
 These map to the `AFF_*` bitvector (`src/structs.h`); names as `stat` shows
-them. The `/6` prompt lists bits 0–31. Frequently used:
+them. The `/6` prompt lists them.
 
 | Bit # | Flag | Effect |
 |-------|------|--------|
-| 0 | SENSE (`AFF_DETECT_HIDDEN`) | Detects hidden characters. |
-| 1 | INFRA | See in the dark. |
-| 2 | SNEAK | No "leaves" messages when moving. |
-| 3 | HIDE | Starts hidden. |
-| 7 | SANCT | Permanent sanctuary — heavily reduces damage. Use sparingly. |
-| 8 | TWO-HANDED | Two-handed wielding. |
-| 9 | INVIS | Invisible. |
+| 1 | INFRA | Sees in the dark; without it, it cannot see players in a dark room. |
+| 2 | SNEAK | Often leaves and arrives unnoticed. |
+| 8 | TWO-HANDED | Holds its weapon in both hands, and hits harder. |
+| 9 | INVIS | No mortal can see it, and no spell helps. |
+| 10 | MOONVISION | Sees outdoors at night when there is moonlight. |
 | 13 | BREATHE | Breathes underwater. |
-| 18 | FLYING | Flying. |
+| 18 | FLYING | Leaves no tracks, and crosses water without a boat. |
+| 25 | EVASION | Harder to hit; more so the higher its level. |
+| 29 | CONCENTR | Stronger in mental fights, the higher its level. |
 
 Setting an affect grants it permanently — use with caution.
 
@@ -431,7 +431,7 @@ number.
 ## Best practices
 
 - **Use `/recalculate` cautiously**: it resets combat stats, stats, positions
-  and language from the level, and ignores `MOB_NORECALC`.
+  and language from the level. Set NORECALC (`/5` `p19`) on a mob with hand-set stats.
 - **Match zone expectations**: compare your mob's `/50` with similar creatures
   already in the zone.
 - **Body type matters**: choose the right `/26` for hit locations.
@@ -503,7 +503,7 @@ shape mob 4802
 /5
 p9                          (MOUNT)
 /5
-p22                         (HUNTER)
+p11 p22                     (MEMORY, CHASE)
 /8
 32
 /19
