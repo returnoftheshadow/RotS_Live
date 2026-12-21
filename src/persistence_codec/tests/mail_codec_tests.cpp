@@ -274,6 +274,21 @@ namespace {
         EXPECT_FALSE(refused);
         ASSERT_EQ(issues.details.size(), 1u);
         EXPECT_EQ(issues.details.front().reason, DecodeReason::MAIL_ORPHAN);
+        EXPECT_TRUE(issues.ignored_blocks.empty());
+    }
+
+    TEST(MailCodec, ListsNoSkippedBlocksWhenAFieldErrorRefusesTheFile)
+    {
+        const auto relic = big_endian_relic();
+        const auto empty_body = header("");
+        const auto bytes = relic + empty_body;
+        DecodeIssues issues;
+        const auto refused = decode_legacy_mail(bytes, &issues);
+        EXPECT_FALSE(refused);
+        EXPECT_TRUE(issues.complete);
+        ASSERT_EQ(issues.details.size(), 1u);
+        EXPECT_EQ(issues.details.front().field, DecodeField::MAIL_BODY);
+        EXPECT_TRUE(issues.ignored_blocks.empty());
     }
 
     TEST(MailCodec, RequiresNamesAndTerminatorsInEveryLiveBlock)

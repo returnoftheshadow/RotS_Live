@@ -255,9 +255,9 @@ At boot the server indexes header blocks and reuses deleted ones. It reaches
 continuation blocks only through a letter's links, so a block with a tag the
 format does not define is never shown or reused. Such a block can be a relic
 of an older host, for example a deleted marker written big-endian. When no
-letter links to it, the importer skips it too and writes one warning with its
-byte offset in `plrmail`. It never prints the block's contents or guesses its
-encoding.
+letter links to it, the importer skips it too. When the rest of `plrmail`
+decodes, it writes one warning with each such block's byte offset. It never
+prints the block's contents or guesses its encoding.
 
 ```text
 WARN mail block=0 reason=UNKNOWN_BLOCK_IGNORED

@@ -267,12 +267,18 @@ namespace {
         return block;
     }
 
-    TEST_F(OperationalImport, WarnsForAnUnlinkedUnknownMailBlockWithoutPrintingItsPayload)
+    // A deleted then last marker written big-endian, followed by private text.
+    std::string big_endian_relic()
     {
-        // A deleted then last marker written big-endian, followed by private text.
         std::string relic(100, '\0');
         relic.replace(0, 8, "\xff\xff\xff\xfd\xff\xff\xff\xfe", 8);
         relic.replace(8, 13, "PRIVATE_RELIC");
+        return relic;
+    }
+
+    TEST_F(OperationalImport, WarnsForAnUnlinkedUnknownMailBlockWithoutPrintingItsPayload)
+    {
+        const auto relic = big_endian_relic();
         const auto input = root / "input/misc/plrmail";
         const auto unlinked_letter = mail_header(-2);
         const auto unlinked = relic + unlinked_letter;
@@ -309,6 +315,51 @@ namespace {
         EXPECT_NE(refusal_status.find("ignored_blocks=0\n"), std::string::npos);
         EXPECT_EQ(refusal.find("PRIVATE"), std::string::npos);
         EXPECT_TRUE(disk::is_empty(output));
+    }
+
+    TEST_F(OperationalImport, ReportsEverySkippedMailBlockWithoutConsumingErrorDetails)
+    {
+        const auto relic = big_endian_relic();
+        const auto letter = mail_header(-2);
+        const auto mail = relic + letter + relic;
+        std::ofstream(root / "input/misc/plrmail", std::ios::binary) << mail;
+        std::ofstream bans(root / "input/misc/badsites");
+        for (int group = 0; group < 101; ++group) {
+            bans << "bad PRIVATE_SITE 4 Ada\n";
+        }
+        bans.close();
+        const auto exit_code = run();
+        ASSERT_EQ(exit_code, 1);
+        const auto status = summary.str();
+        EXPECT_NE(status.find("errors=101 omitted=1"), std::string::npos);
+        EXPECT_NE(status.find("letters=1 "), std::string::npos);
+        EXPECT_NE(status.find("ignored_blocks=2\n"), std::string::npos);
+        const auto diagnostics = errors.str();
+        const auto warnings = warning_lines(diagnostics);
+        EXPECT_EQ(warnings, "WARN mail block=0 reason=UNKNOWN_BLOCK_IGNORED\nWARN mail block=200 reason=UNKNOWN_BLOCK_IGNORED\n");
+        EXPECT_NE(diagnostics.find("bans group=100 "), std::string::npos);
+        EXPECT_EQ(diagnostics.find("PRIVATE"), std::string::npos);
+        const auto output = root / "output";
+        EXPECT_TRUE(disk::is_empty(output));
+    }
+
+    TEST_F(OperationalImport, WarnsForNoSkippedMailBlockWhenTheMailFileIsRefused)
+    {
+        const auto relic = big_endian_relic();
+        auto letter = mail_header(-2);
+        // Zero the body's first bytes so the letter has an empty body.
+        letter.replace(44, 2, 2, '\0');
+        const auto mail = relic + letter;
+        std::ofstream(root / "input/misc/plrmail", std::ios::binary) << mail;
+        const auto exit_code = run();
+        ASSERT_EQ(exit_code, 1);
+        const auto diagnostics = errors.str();
+        EXPECT_NE(diagnostics.find("mail byte=100 block=100 field=mail_body reason=INVALID_VALUE"), std::string::npos) << diagnostics;
+        const auto warnings = warning_lines(diagnostics);
+        EXPECT_EQ(warnings, "");
+        const auto status = summary.str();
+        EXPECT_NE(status.find("ignored_blocks=0\n"), std::string::npos);
+        EXPECT_EQ(diagnostics.find("PRIVATE"), std::string::npos);
     }
 
     TEST_F(OperationalImport, ContinuesIndependentStoresAndProtectsBothTrees)

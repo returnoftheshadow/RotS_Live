@@ -139,6 +139,7 @@ namespace {
             }
 
             auto result = collect();
+            list_ignored_blocks();
             return Result<LegacyMail>::success(std::move(result));
         }
 
@@ -298,13 +299,23 @@ namespace {
                 if (blocks[index] == Block::UNCLAIMED) {
                     report(source, DecodeField::MAIL_BLOCK, DecodeReason::MAIL_ORPHAN);
                 }
-
-                // Every chain was traversed before this check, so no letter links to this block.
-                if (blocks[index] == Block::UNKNOWN && collector) {
-                    collector->ignored_blocks.push_back(*source.block);
-                }
             }
             return failures == 0;
+        }
+
+        // Append each unknown-tag block's offset to any collector's ignored_blocks.
+        // Call only after a clean ownership check, which proves no letter links to these blocks.
+        void list_ignored_blocks()
+        {
+            if (!collector) {
+                return;
+            }
+
+            for (std::size_t index = 0; index < blocks.size(); ++index) {
+                if (blocks[index] == Block::UNKNOWN) {
+                    collector->ignored_blocks.push_back(index * BLOCK_SIZE);
+                }
+            }
         }
 
         // Flatten positions in exactly the same order as the exported mailboxes.
