@@ -114,6 +114,16 @@ void release_reserved_bundle(ReservedBundle& in_out_reserved,
 [[nodiscard]] bool archive_files(ReservedBundle& in_out_reserved, const LegacyFileSet& sources,
     ArchivedBundle& out_archived, std::string& out_error_message);
 
+// Moves remaining legacy files into an existing non-symlink bundle directory.
+// Refuses symlinks, unsafe filenames, or overwriting existing files inside bundle_dir.
+// Callers must pass an internally managed bundle_dir and bundle_id. On failure, rolls back
+// only files moved by this call and leaves any unrestored entries in out_archived.moved_files.
+// On true return, out_error_message may contain non-fatal permission or timestamp warnings.
+[[nodiscard]] bool archive_remaining_files_into_bundle(
+    const std::filesystem::path& bundle_dir, std::string_view bundle_id,
+    const LegacyFileSet& sources, ArchivedBundle& out_archived,
+    std::string& out_error_message);
+
 // Undoes archive_files() by moving archived files back to their original paths. On partial
 // failure, leaves unrestored entries in in_out_archived.moved_files and the bundle directory
 // intact, populates out_error_message, and returns false. On true return, out_error_message

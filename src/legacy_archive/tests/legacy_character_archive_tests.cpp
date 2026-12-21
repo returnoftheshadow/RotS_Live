@@ -406,19 +406,70 @@ TEST(LegacyCharacterArchive, RestoreRefusesForeignBasenamesAndDuplicateDecodedTa
     EXPECT_FALSE(path_exists(root / "plrobjs/A-E/con.obj"));
 }
 
-TEST(LegacyCharacterArchive, RestoreDetectsLiveVersionedPlayerWithNegativeFlags)
+TEST(LegacyCharacterArchive, RestoreDetectsLiveVersionedPlayerAndIgnoresNegativeFlags)
 {
     ScopedTempDir temp;
     const fs::path root = temp.path();
     const fs::path char_dir = legacy_archive::character_archive_directory(root, "aragorn");
     write_file(char_dir / "1000-42/players/aragorn.20.1.42.1000.0", "archived");
-    write_file(root / "players/A-E/aragorn.20.1.42.1000.-1", "live-negative-flags");
 
+    // Negative flags do not match the server's digits-only versioned filename check.
+    write_file(root / "players/A-E/aragorn.20.1.42.1000.-1", "non-versioned");
     legacy_archive::RestoreResult result;
     std::string error_message;
+    EXPECT_TRUE(legacy_archive::restore_bundle(root, "aragorn", "1000-42", result, error_message))
+        << error_message;
+    EXPECT_EQ(read_file(root / "players/A-E/aragorn.20.1.42.1000.0"), "archived");
+
+    // A valid live versioned file (digits-only flags) refuses restoring a different version.
+    std::error_code remove_error;
+    fs::remove(root / "players/A-E/aragorn.20.1.42.1000.0", remove_error);
+    ASSERT_FALSE(remove_error) << remove_error.message();
+    write_file(root / "players/A-E/aragorn.20.1.42.1000.1", "live-other-version");
     EXPECT_FALSE(legacy_archive::restore_bundle(root, "aragorn", "1000-42", result, error_message));
     EXPECT_FALSE(error_message.empty());
     EXPECT_FALSE(path_exists(root / "players/A-E/aragorn.20.1.42.1000.0"));
+}
+
+TEST(LegacyCharacterArchive, ArchiveRemainingFilesReusesExistingBundleWithoutOverwriting)
+{
+    ScopedTempDir temp;
+    const fs::path root = temp.path();
+    const fs::path char_dir = legacy_archive::character_archive_directory(root, "faramir");
+    const fs::path bundle_dir = char_dir / "1000-42";
+    write_file(bundle_dir / "plrobjs/faramir.obj", "stuck-obj");
+
+    const fs::path live_player = root / "players/F-J/faramir.20.1.42.1000.0";
+    const fs::path live_exploits = root / "exploits/F-J/faramir.exploits";
+    write_file(live_player, "live-player");
+    write_file(live_exploits, "live-exploits");
+
+    legacy_archive::ArchivedBundle reused;
+    std::string error_message;
+    ASSERT_TRUE(legacy_archive::archive_remaining_files_into_bundle(
+        bundle_dir, "1000-42", { live_player, {}, {}, live_exploits }, reused, error_message))
+        << error_message;
+    EXPECT_EQ(reused.bundle_id, "1000-42");
+    EXPECT_EQ(reused.moved_files.size(), 2u);
+    EXPECT_EQ(read_file(bundle_dir / "players/faramir.20.1.42.1000.0"), "live-player");
+    EXPECT_EQ(read_file(bundle_dir / "plrobjs/faramir.obj"), "stuck-obj");
+    EXPECT_EQ(read_file(bundle_dir / "exploits/faramir.exploits"), "live-exploits");
+    EXPECT_FALSE(path_exists(live_player));
+    EXPECT_FALSE(path_exists(live_exploits));
+
+    // Second-file collision rolls back earlier moves from this call while keeping pre-existing files.
+    const fs::path rollback_player = root / "other/faramir.20.1.42.1000.1";
+    const fs::path dup_obj = root / "other/faramir.obj";
+    write_file(rollback_player, "rollback-player");
+    write_file(dup_obj, "dup-obj");
+    EXPECT_FALSE(legacy_archive::archive_remaining_files_into_bundle(
+        bundle_dir, "1000-42", { rollback_player, {}, dup_obj, {} }, reused, error_message));
+    EXPECT_TRUE(reused.moved_files.empty());
+    EXPECT_EQ(read_file(rollback_player), "rollback-player");
+    EXPECT_FALSE(path_exists(bundle_dir / "players/faramir.20.1.42.1000.1"));
+    EXPECT_EQ(read_file(bundle_dir / "players/faramir.20.1.42.1000.0"), "live-player");
+    EXPECT_EQ(read_file(bundle_dir / "plrobjs/faramir.obj"), "stuck-obj");
+    EXPECT_EQ(read_file(dup_obj), "dup-obj");
 }
 
 TEST(LegacyCharacterArchive, RefusesSymlinksInArchiveSourcesBundlesAndLiveBuckets)

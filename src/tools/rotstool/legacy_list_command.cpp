@@ -130,7 +130,8 @@ int run_legacy_list(const std::vector<std::string>& arguments, std::ostream& out
     LegacyListOptions options;
     std::string error_message;
     if (!parse_legacy_list_options(arguments, options, error_message)) {
-        err << MESSAGE_PREFIX << error_message << "\n"
+        const std::string safe_error = sanitize_tsv_field(error_message);
+        err << MESSAGE_PREFIX << safe_error << "\n"
             << LEGACY_LIST_USAGE << "\n";
         return EXIT_CODE_USAGE;
     }
@@ -138,7 +139,9 @@ int run_legacy_list(const std::vector<std::string>& arguments, std::ostream& out
     if (const std::optional<rots::account_domain::IdentityError> name_error
             = rots::account_domain::check_character_name(options.character_name);
         name_error.has_value()) {
-        err << MESSAGE_PREFIX << rots::account_domain::describe(*name_error) << "\n";
+        const std::string_view error_text = rots::account_domain::describe(*name_error);
+        const std::string safe_error = sanitize_tsv_field(error_text);
+        err << MESSAGE_PREFIX << safe_error << "\n";
         return EXIT_CODE_FAILURE;
     }
 

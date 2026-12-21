@@ -477,9 +477,14 @@ TEST_F(LegacyMigrationArchiveTest, AdminLinkFailureLeavesLegacyFilesIntactWhenAc
     create_directory_checked(account_tmp_conflict);
 
     std::string error_message;
+    testing::internal::CaptureStderr();
     EXPECT_FALSE(account::admin_link_and_migrate_character(
         ".", ACCOUNT_NAME, "boromir", MIGRATED_AT, nullptr, nullptr, &error_message));
+    const std::string stderr_output = testing::internal::GetCapturedStderr();
     expect_no_private_canaries(error_message);
+    expect_no_private_canaries(stderr_output);
+    EXPECT_NE(error_message.find("ca***@ex***.com"), std::string::npos) << error_message;
+    EXPECT_NE(stderr_output.find("ca***@ex***.com"), std::string::npos) << stderr_output;
 
     account::AccountData reloaded_account;
     ASSERT_TRUE(account::read_account_file(".", ACCOUNT_NAME, &reloaded_account, &error_message))
@@ -502,6 +507,25 @@ TEST_F(LegacyMigrationArchiveTest, AdminLinkFailureLeavesLegacyFilesIntactWhenAc
     std::vector<legacy_archive::BundleSummary> bundles;
     ASSERT_TRUE(legacy_archive::list_bundles(".", "boromir", bundles, error_message)) << error_message;
     EXPECT_TRUE(bundles.empty());
+
+    // Email containing '%' in its local part must obfuscate the whole local part (not leak prefix).
+    constexpr const char* PERCENT_EMAIL = "canary%owner@example.com";
+    ASSERT_TRUE(account::create_account(
+        ".", "pct-admin", PERCENT_EMAIL, ACCOUNT_PASSWORD, CREATED_AT, nullptr, &error_message))
+        << error_message;
+    ASSERT_TRUE(account::admin_verify_email(
+        ".", "pct-admin", "VerifierAdmin", CREATED_AT, nullptr, &error_message))
+        << error_message;
+    const std::string pct_account_path = account::account_file_path(".", PERCENT_EMAIL);
+    create_directory_checked(pct_account_path + ".tmp");
+    testing::internal::CaptureStderr();
+    EXPECT_FALSE(account::admin_link_and_migrate_character(
+        ".", "pct-admin", "boromir", MIGRATED_AT, nullptr, nullptr, &error_message));
+    const std::string pct_stderr = testing::internal::GetCapturedStderr();
+    EXPECT_EQ(error_message.find("canary%"), std::string::npos) << error_message;
+    EXPECT_EQ(pct_stderr.find("canary%"), std::string::npos) << pct_stderr;
+    EXPECT_NE(error_message.find("ca***@ex***.com"), std::string::npos) << error_message;
+    EXPECT_NE(pct_stderr.find("ca***@ex***.com"), std::string::npos) << pct_stderr;
 }
 
 TEST_F(LegacyMigrationArchiveTest, SecondLinkAfterConversionIsRefusedWithoutNewBundle)
