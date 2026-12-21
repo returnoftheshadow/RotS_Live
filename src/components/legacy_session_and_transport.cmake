@@ -157,6 +157,7 @@ rots_component(
         tests/rotstool_catalog_objects_tests.cpp
         tests/rotstool_operational_import_tests.cpp
         tests/rotstool_operational_publish_tests.cpp
+        tests/rotstool_operational_roundtrip_tests.cpp
         tests/rotstool_path_boundary_tests.cpp
         tests/rotstool_fixture_spec_tests.cpp
         tests/rotstool_fixture_maker_tests.cpp
