@@ -636,9 +636,9 @@ TEST_F(RangerProgTest, RememberedMasterIsForgotten)
     EXPECT_EQ(m_mob.specials.memory, nullptr);
 }
 
-TEST_F(RangerProgTest, HunterStepsTowardItsRememberedEnemy)
+TEST_F(RangerProgTest, ChaserStepsTowardItsRememberedEnemy)
 {
-    m_mob.specials2.act |= MOB_MEMORY | MOB_HUNTER | MOB_SENTINEL;
+    m_mob.specials2.act |= MOB_MEMORY | MOB_CHASE | MOB_SENTINEL;
     remember(&m_mob, &m_player);
     place(&m_player, kRoomB);
     turn();
@@ -718,7 +718,7 @@ TEST_F(RangerProgTest, TrackOutOfItsZoneIsNotChosenForAStayZoneMob)
 
 TEST_F(RangerProgTest, TheStepCheckRefusesWhatTheMoveWouldRefuse)
 {
-    /* The check the hunt and track steps make before trying a step. */
+    /* The check the chase and track steps make before trying a step. */
     EXPECT_TRUE(ranger_can_step(&m_mob, NORTH));
     EXPECT_FALSE(ranger_can_step(&m_mob, EAST)) << "no exit";
     world[kRoomB].zone = 1;
@@ -803,7 +803,7 @@ TEST_F(RangerProgTest, RiddenMountDoesNotFollowTracks)
 
 TEST_F(RangerProgTest, RiddenMountDoesNotHunt)
 {
-    m_mob.specials2.act |= MOB_MEMORY | MOB_HUNTER | MOB_SENTINEL;
+    m_mob.specials2.act |= MOB_MEMORY | MOB_CHASE | MOB_SENTINEL;
     remember(&m_mob, &m_player);
     place(&m_player, kRoomB);
     make_mob(&m_ally, kAllySlot, m_ally_name);
@@ -822,9 +822,9 @@ TEST_F(RangerProgTest, StandardTurnMountWandersWhenNotRidden)
     EXPECT_TRUE(standard_turn_wanders_within(2000));
 }
 
-TEST_F(RangerProgTest, StandardTurnHunterStepsWhenNotRidden)
+TEST_F(RangerProgTest, StandardTurnChaserStepsWhenNotRidden)
 {
-    m_mob.specials2.act = MOB_ISNPC | MOB_MEMORY | MOB_HUNTER | MOB_SENTINEL;
+    m_mob.specials2.act = MOB_ISNPC | MOB_MEMORY | MOB_CHASE | MOB_SENTINEL;
     m_mob.specials.store_prog_number = 0;
     remember(&m_mob, &m_player);
     place(&m_player, kRoomB);
@@ -834,7 +834,7 @@ TEST_F(RangerProgTest, StandardTurnHunterStepsWhenNotRidden)
 
 TEST_F(RangerProgTest, StandardTurnRiddenMountDoesNotHunt)
 {
-    m_mob.specials2.act = MOB_ISNPC | MOB_MEMORY | MOB_HUNTER | MOB_SENTINEL;
+    m_mob.specials2.act = MOB_ISNPC | MOB_MEMORY | MOB_CHASE | MOB_SENTINEL;
     m_mob.specials.store_prog_number = 0;
     remember(&m_mob, &m_player);
     place(&m_player, kRoomB);
@@ -1105,7 +1105,7 @@ TEST_F(RangerProgTest, TheAfterSneakBonusNeedsSneak)
 TEST_F(RangerProgTest, AChaserDoesNotStopToHideAfterSneakingIn)
 {
     set_options("hide=yes");
-    m_mob.specials2.act |= MOB_MEMORY | MOB_HUNTER | MOB_SENTINEL;
+    m_mob.specials2.act |= MOB_MEMORY | MOB_CHASE | MOB_SENTINEL;
     make_room_c(); /* no way there, so no step either */
     remember(&m_mob, &m_player);
     place(&m_player, kRoomC);
@@ -1137,7 +1137,7 @@ TEST_F(RangerProgTest, ATrackerDoesNotStopToHideAfterSneakingIn)
 TEST_F(RangerProgTest, AChaserHidesAfterSneakingInWhenATargetIsHere)
 {
     set_options("hide=yes");
-    m_mob.specials2.act |= MOB_MEMORY | MOB_HUNTER | MOB_SENTINEL;
+    m_mob.specials2.act |= MOB_MEMORY | MOB_CHASE | MOB_SENTINEL;
     m_mob.specials2.pref = 1 << RACE_ORC;
     make_room_c();
     remember(&m_mob, &m_player);
@@ -1442,12 +1442,12 @@ TEST_F(RangerProgTest, ACharmedMobDoesNotAttackItsMaster)
     EXPECT_EQ(std::string(m_descriptor.output).find("attacks"), std::string::npos) << m_descriptor.output;
 }
 
-TEST_F(RangerProgTest, AHunterWhoseStepIsRefusedGoesOnInTheSameTurn)
+TEST_F(RangerProgTest, AChaserWhoseStepIsRefusedGoesOnInTheSameTurn)
 {
     /* The enemy is out of the mob's zone: the step toward them is refused,
      * so the same turn goes on to the track east instead of ending. */
     make_room_c();
-    m_mob.specials2.act |= MOB_MEMORY | MOB_HUNTER | MOB_STAY_ZONE | MOB_AGGRESSIVE | MOB_SENTINEL;
+    m_mob.specials2.act |= MOB_MEMORY | MOB_CHASE | MOB_STAY_ZONE | MOB_AGGRESSIVE | MOB_SENTINEL;
     set_options("track=yes");
     remember(&m_mob, &m_player);
     place(&m_player, kRoomB);
@@ -1473,7 +1473,7 @@ TEST_F(RangerProgTest, AHuntStepIntoWaterItCannotSwimGoesOnInTheSameTurn)
     /* The checks before the step do not know about water; the step is
      * refused, the mob has not moved, so the turn goes on to the track. */
     make_room_c();
-    m_mob.specials2.act |= MOB_MEMORY | MOB_HUNTER | MOB_AGGRESSIVE | MOB_SENTINEL;
+    m_mob.specials2.act |= MOB_MEMORY | MOB_CHASE | MOB_AGGRESSIVE | MOB_SENTINEL;
     set_options("track=yes");
     remember(&m_mob, &m_player);
     place(&m_player, kRoomB);

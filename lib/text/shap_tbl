@@ -115,7 +115,10 @@ is bumped as /22 'b' does; a new object gets 0. A new number appears in
 game after the next reboot.
 A skin always has its base's version, so copy can't bump it: when live
 already has that version, or the base has none, the prompt says to bump
-the base (/22 b) so live players' copies refresh.
+the base (/22 b) so live players' copies refresh. They refresh only to a
+version they do not already have. So when the base has none, and one bump
+would give it just the number live's copies hold, the prompt says to bump
+it twice (/22 b, /22 b).
 An object's skins change with it, and the prompt names them. An object
 that has skins can't be replaced by a skin, a key or a note.
 
@@ -221,30 +224,18 @@ Dig]P<n>      - (Plus) to add a flag number n (for experts: to add 1 << n )
 dig]M<n>      - (Minus) to remove the flag number n
 Dig]P1 P7 M2  - several P/M changes in one answer, left to right
  
-Example: you want to make a mob which is sentinel and wimpy.
-Flag:      Flag number:     Flag value:
-SENTINEL   1                2 
-NPC        3                8
-WIMPY      7                128          (see MAN SHAPE MOB 5 for details).   
-
-You can do in 3 different ways:
-  1) Add up flags by yourself: 2+8+128 = 138.  Then enter the flag value:
-Shape>/5
-Dig]138
-
-  2) By default, the mob will have NPC flag. All you need to do is
-add values of SENTINEL and WIMPY flag:
-Shape>/5
-Dig]+2
-Shape>/5
-Dig]+128
-
-  3) Same as 2, but you add flag numbers not values:
+Example: you want to make a mob which is sentinel and wimpy. MAN SHAPE
+MOB 5 gives their flag numbers, 1 and 7:
 Shape>/5
 Dig]P1 P7
 
-Look for flag numbers and flag values (do not confuse them!!!)
-in the corresponding man folders.
+To take wimpy off again:
+Shape>/5
+Dig]M7
+
+A flag's value is not its number (do not confuse them!!!): flag number n
+has the value 1 << n, so number 1 is 2 and number 7 is 128. A plain
+number, +<n> and -<n> use values; P and M use flag numbers.
 
 See Also: man shape mob 5, man shape mob 6, man shape mob 11.
 #
@@ -1505,68 +1496,73 @@ The input uses the standard editor.
 #
 "MOB 5" "MOB2 5" "MOB FLAGS" "MOB FLAGS"
 
-/5 assigns the mob flags. It is a BITVECTOR; the prompt lists all bits.
+/5 assigns the mob flags. It is a BITVECTOR; set with p<number>, clear
+with m<number>, several at once: p11 p22. See MAN SHAPE BITVECTOR
 
   Flag          Flag
   meaning       number
-  SPEC             0  Run the special procedure. See MAN SHAPE MOB2 29
-  SENTINEL         1  Mob will stay in one room.
-  SCAVENGER        2  Mob will pick up items lying around.
-  ISNPC            3  Always set; the editor forces it on.
-  NOBASH           4  Noone can bash the mob
-  AGGR             5  It will attack players it sees
-  STAY-ZONE        6  Mob will stay in zone
-  WIMPY            7  Flees if badly hurt; if AGGR, attacks only sleepers.
-  STAY-TYPE        8  Stays in rooms of its sector type (water, forest...).
-  MOUNT            9  It can be ridden; while ridden it never walks off
-                      on its own (no wandering or hunting)
-  CAN_SWIM        10  Mob doesn't need a boat to swim
-  MEMORY          11  Mob will remember attackers, and be agg to them.
-  HELPER          12  Attacks characters fighting a PC in the room.
-  AGGR_EVIL       13  With AGGR: attacks only evil players.
-  AGGR_NEUT       14  With AGGR: attacks only neutral players.
-  AGGR_GOOD       15  With AGGR: attacks only good players.
-  BODYGUARD       16  Assists and rescues his master, if any
-  WRAITH          17  A ghost, a spirit; perception is always 100.
-  SWITCH          18  Mob will not switch opponents.
-  NORECALC        19  Skipped by the global recalc. SET ON CUSTOMIZED MOBS.
-                      (The per-mob /recalculate ignores it.)
-  ACTIVE          20  Acts when someone enters the room.
-  IS_PET          21  Not to be used - the flag means this mobile was tamed
-  HUNTER          22  Hunts down the attackers it remembers; set
-                      MEMORY too, or it remembers none
-  ORC_FRIEND      23  This mob can be recruited by common orcs.
-  RACE_GUARD      24  Will not let players of a different race into the room.
-  ASSISTANT       25  Assists its master in combat.
-  GUARDIAN        26  Guardian mob.
+  SPEC             0  Runs the special procedure set in /29.
+                      See MAN SHAPE MOB2 29
+  SENTINEL         1  Does not wander; with CHASE (p22) it still chases
+  SCAVENGER        2  Picks up items lying around
+  NOBASH           4  Cannot be bashed
+  AGGR             5  Attacks players it sees; p13 p14 p15 limit it to
+                      an alignment
+  STAY-ZONE        6  Does not leave its zone, even to chase
+  WIMPY            7  Flees below a fifth of its health; with AGGR (p5)
+                      it attacks only sleepers
+  STAY-TYPE        8  Stays in rooms of its sector type (water, forest...)
+  MOUNT            9  Can be ridden, and ignores AGGR; while ridden it does
+                      not wander or chase
+  CAN_SWIM        10  Crosses water without a boat
+  MEMORY          11  Remembers players who attack it, and attacks them when
+                      it sees them; add CHASE (p22) to go after them
+  HELPER          12  Joins other mobs' fights in the room: against races it
+                      is aggressive to (/11, extended /20), or beside a mob
+                      of its own alignment (not neutral) that is not itself
+                      aggressive to its foe's race
+  AGGR_EVIL       13  Use with AGGR (p5): attacks evil players
+  AGGR_NEUT       14  Use with AGGR (p5): attacks neutral players
+  AGGR_GOOD       15  Use with AGGR (p5): attacks good players
+  BODYGUARD       16  Rescues its master and its followers, and joins its
+                      master's fights
+  WRAITH          17  A spirit: normal weapons pass through it. Hiding and
+                      darkness do not matter to it; it notices players by
+                      their perception (low is rarely noticed)
+  SWITCH          18  In a fight, may turn to another of its attackers
+  NORECALC        19  Keeps hand-set stats: /recalculate will not change them
+  ACTIVE          20  Acts every 3 seconds instead of about every 24: an AGGR
+                      mob attacks almost at once, a wanderer or chaser moves
+                      much faster
+  CHASE           22  Use with MEMORY (p11): goes after the attackers it
+                      remembers
+  ORC_FRIEND      23  Can be recruited by common orcs
+  RACE_GUARD      24  Keeps players of other races out of its room
+  ASSISTANT       25  Joins its master's fights; does not rescue
 
-If you set flag number 5 check /11 about race specific aggression.
+For race specific aggression see /11 (extended /20).
 
-The default value of this command is 8. The input is a sum of flag values
-(which you don't want to do), or P/M<flag number>, e.g. p1 p7 m2.
-See MAN SHAPE BITVECTOR
+8 is the default, empty setting; it only means npc.
 #
 "MOB 6" "MOB2 6"
 
-/6 assigns permanent affects to a mobile. Builders are advised against
-using most of them. It is a BITVECTOR; the prompt lists bits 0-31:
-  Flag           Flag  Flag
-  meaning       number value
-  SENSE           0     1      Mob will sense hidden characters.
-  INFRA           1     2      Allows mob to see in the dark.
-  SNEAK           2     4      No "The xxx leaves direction" messages.
-  HIDE            3     8      The mob starts hidden.
-  DET-MAGIC       4     16     RESERVED PLAYERS
-  CHARM           5     32     Acts as charmed. DO NOT USE
-  CURSE           6     64     DO NOT USE
-  SANCT           7     128    The mob has sanctuary.
-  TWO-HANDED      8     256    Wields its weapon two-handed.
-  INVIS           9     512    The mob is invisible.
-  BREATHE        13    8192    Allows a mob to breathe underwater.
-  FLYING         18  262144    The mob flies and leaves no tracks.
+/6 assigns permanent affects to a mobile. It is a BITVECTOR; set with
+p<number>, clear with m<number>. See MAN SHAPE BITVECTOR
 
-The default value is 0, the input is a BITVECTOR.
-See MAN SHAPE BITVECTOR for details.
+  Flag          Flag
+  meaning       number
+  INFRA            1  Sees in the dark; without it, it cannot see players in
+                      a dark room
+  SNEAK            2  Often leaves and arrives unnoticed
+  TWO-HANDED       8  Holds its weapon in both hands, and hits harder
+  INVIS            9  No mortal can see it, and no spell helps
+  MOONVISION      10  Sees outdoors at night when there is moonlight
+  BREATHE         13  Breathes underwater
+  FLYING          18  Leaves no tracks, and crosses water without a boat
+  EVASION         25  Harder to hit; more so the higher its level
+  CONCENTR        29  Stronger in mental fights, the higher its level
+
+The default value is 0.
 #
 "MOB2 7"
 
@@ -1600,7 +1596,8 @@ If in doubt, don't change them.
   /9  OB PARRY DODGE, three numbers. Shows Current; blank keeps.
   /10 MIN_HIT MAX_HIT; each copy rolls between them. Blank keeps.
   /11 damage, added x10 to each hit.
-  /12 energy regen: higher = faster attacks.
+  /12 attack speed (energy regen): higher = faster attacks. Divided by 5
+      it is the attack speed players see on themselves.
 #
 "MOB2 13"
 
@@ -1780,7 +1777,7 @@ Special procedures:
     Important Note:  This spec_prog will NOT work with MEMORY flag (#11).
 29: postmaster          30: dragon
 31: mage. Casts by its types and its health (MAN SHAPE MAGE).
-32: ranger. Hides, ambushes, follows tracks and hunts (MAN SHAPE RANGER).
+32: ranger. Hides, ambushes, follows tracks and chases (MAN SHAPE RANGER).
 33: barter vendor. Sells items for other items (MAN SHAPE SHOPKEEPER).
 34: banker. Keeps the players' vaults (MAN SHAPE BANKER).
 
@@ -1938,7 +1935,7 @@ bounded  Wanders as usual but never steps into a room that is not
   never takes a step.
 - Off its list (it fled, was summoned) it wanders until it steps onto
   a listed room, then carries on from there.
-- STAY-ZONE and STAY-TYPE still stop a step. HUNTER lets a player lead
+- STAY-ZONE and STAY-TYPE still stop a step. CHASE lets a player lead
   it off its route.
 - /save and /implement report bad settings and route rooms that are
   not joined by an exit. Nothing is checked at boot.
@@ -1985,8 +1982,8 @@ list: no list line, or an empty one, shows "What would you like to
 trade?". Keep it to one line of 78 columns or less.
 
 attacks: yes or no; left out means yes. With no, the vendor never
-attacks, assists, hunts, wanders or picks things up, whatever its flags;
-/implement warns about SCAVENGER, AGGR, MEMORY, HELPER, BODYGUARD, HUNTER
+attacks, assists, chases, wanders or picks things up, whatever its flags;
+/implement warns about SCAVENGER, AGGR, MEMORY, HELPER, BODYGUARD, CHASE
 and ASSISTANT on it, as they then do nothing. SENTINEL is not affected.
 
 A price line is the cost of one <item>: 1-4 currencies, each <qty>
@@ -2034,8 +2031,9 @@ line is too long (it is still shown).
 
 /49 leads you through the mob creation sequence: /1, /2, /3, /4, level,
 the list, then /recalculate. The stats are reset from the level BEFORE it
-asks "Edit them now?" - answering N does not undo it, so don't run /49 on
-a finished mob. On Y it goes on with /23-/28, /9, /10 and /29.
+asks "Edit them now?" - answering N does not undo it. On a finished mob,
+set NORECALC first (/5 p19) to keep its stats. On Y it goes on with
+/23-/28, /9, /10 and /29.
 #
 "MOB 50" "MOB2 50"
 
@@ -2408,7 +2406,7 @@ the deleted object is logged.
 "RANGER" "RANGERS" "PROGRAM 32"
 
 The ranger program (program 32) runs the mob's own turn: it hides,
-ambushes, follows tracks and hunts the ones it remembers. It does nothing
+ambushes, follows tracks and chases the ones it remembers. It does nothing
 when someone walks in; like any mob, it acts on its turn.
 
 Setting one up (extended mode, see MAN SHAPE MOB2 42):
@@ -2444,7 +2442,7 @@ Hiding and sneaking:
                  hide=yes it then hides once more, as a player can
                  after sneaking in, with a small sneak bonus: level/3
                  (10 at level 30). The cover comes when that hide
-                 finishes. While chasing (HUNTER, or track=yes on a
+                 finishes. While chasing (CHASE, or track=yes on a
                  track) or following a leader in the room, with no one
                  here to go for, it skips that hide and sneaks on.
   SNEAK alone, without hide=yes, does the same on each step; the mob
@@ -2456,11 +2454,11 @@ The mob flags it acts on:
   HELPER        joins the fight of another mob in the room
   SWITCHING     may turn to another of its attackers
   MEMORY        attacks someone it remembers when it sees them
-  HUNTER        walks toward someone it remembers; needs MEMORY,
+  CHASE         walks toward someone it remembers; needs MEMORY,
                 which is what makes a mob remember its attackers
-  SENTINEL      does not wander; still follows tracks and hunts
+  SENTINEL      does not wander; still follows tracks and chases
   WIMPY         at a fifth of its health or less it starts nothing: no
-                attack, no help, no hunting, no tracks. It still hides
+                attack, no help, no chasing, no tracks. It still hides
                 and wanders
 Race aggression works as on any mob.
 
@@ -2469,7 +2467,7 @@ remembers, ambush someone new (ambush=yes), help an ally, hit someone
 new, switch targets, walk toward someone it remembers, follow tracks,
 wander. It tries to wander on every turn it has nothing else to do.
 A mob that follows a leader, or is ridden, neither wanders nor follows
-tracks; a ridden one does not hunt either.
+tracks; a ridden one does not chase either.
 Walker settings work (MAN SHAPE WALKER); lower walker_move_chance to
 slow it down along its route.
 

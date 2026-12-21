@@ -373,7 +373,7 @@ void walker_remove_finished()
         if (char_exists(gone.abs_number) && gone.ch->in_room != NOWHERE) {
             /* What it wears and carries goes with it: extract_char would
              * leave it all in the room, free to pick up, at every zone reset. */
-            if (extract_worn_gear(gone.ch)) {
+            if (extract_worn_gear(gone.ch, gear_change::quiet)) {
                 extract_carried_objects(gone.ch);
                 extract_char(gone.ch);
             }

@@ -10,6 +10,7 @@
 
 #include "comm.h"
 #include "game_boot_options.h"
+#include "input_command_list.h"
 #include "interpre.h"
 #include "rots_net.h"
 #include "signal_requests.h"
@@ -22,8 +23,8 @@
 #include <chrono>
 #include <csignal>
 #include <cstdio>
+#include <iterator>
 
-extern const char* command[];
 extern struct descriptor_data* descriptor_list;
 extern int has_proxy;
 extern long boot_time;
@@ -545,10 +546,11 @@ void perf_stuck_alarm(int)
 //============================================================================
 const char* perf_command_name(int command_number)
 {
-    // The table ends with an entry that is a line break; its real length is not published.
-    for (int i = 0; i < MAX_CMD_LIST && command[i][0] != '\n'; ++i) {
+    // Entry 0 is command 1; the list ends with an entry that is a line break.
+    const int count = static_cast<int>(std::size(COMMAND_NAMES));
+    for (int i = 0; i < count && COMMAND_NAMES[i][0] != '\n'; ++i) {
         if (i + 1 == command_number) {
-            return command[i][0] == '\0' ? nullptr : command[i];
+            return COMMAND_NAMES[i][0] == '\0' ? nullptr : COMMAND_NAMES[i];
         }
     }
     return nullptr;

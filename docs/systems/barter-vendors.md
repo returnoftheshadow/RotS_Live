@@ -97,14 +97,14 @@ reaches. The player gets one answer.
 - The **roleplay flag** (`rp_flag`, /39) is the second check: allowed races, 0 = everyone.
   Anyone else gets "Sorry, I can't serve you!". It only refuses.
 - **`attacks=yes|no`** (left out = yes). Race aggression also makes a mob attack those races
-  on sight, and so do the AGGR, MEMORY, HELPER and HUNTER flags. With `attacks=yes` a vendor
+  on sight, and so do the AGGR, MEMORY, HELPER and CHASE flags. With `attacks=yes` a vendor
   behaves like an old shopkeeper: it attacks, and once it has started a fight that player's
   hits land (`damage()` only asks the program while the victim is not already fighting the
   attacker, `fight.cpp`). With `attacks=no` the program answers the mob AI's own turn
   (`SPECIAL_SELF`) with TRUE, so the turn ends there: the vendor never attacks, assists,
-  hunts, wanders or picks things up, race aggression is access control only, and it is never
+  chases, wanders or picks things up, race aggression is access control only, and it is never
   hurt. (Only its own turn is stopped: an immortal's `force` or a script can still make it
-  attack. No player can: recruiting a mob removes its program, and only animals are tamed.) `/implement` warns about SCAVENGER, AGGR, MEMORY, HELPER, BODYGUARD, HUNTER and
+  attack. No player can: recruiting a mob removes its program, and only animals are tamed.) `/implement` warns about SCAVENGER, AGGR, MEMORY, HELPER, BODYGUARD, CHASE and
   ASSISTANT on such a mob (`<flag> flag with attacks=no`), since they can do nothing; SENTINEL
   is unaffected, a keeper that stays put still stays put. The banker has the same option.
 - **Mental attacks are refused like physical ones.** Before it engages, `do_mental`

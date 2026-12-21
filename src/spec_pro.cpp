@@ -595,9 +595,16 @@ SPECIAL(pet_shops)
             return (TRUE);
         }
 
+        // A pet that cannot be copied is not sold, so nothing is charged.
+        char_data* bought = read_mobile(pet->nr, REAL);
+        if (!bought) {
+            send_to_char("There is no such pet!\n\r", ch);
+            return (TRUE);
+        }
+
         GET_GOLD(ch) -= GET_EXP(pet) * 3;
 
-        pet = read_mobile(pet->nr, REAL);
+        pet = bought;
         GET_EXP(pet) = 0;
         SET_BIT(MOB_FLAGS(pet), MOB_PET);
 
@@ -2350,7 +2357,7 @@ bool ranger_low_health(const char_data* host)
     return IS_SET(host->specials2.act, MOB_WIMPY) && GET_HIT(host) <= GET_MAX_HIT(host) / 5;
 }
 
-/* A step toward someone is coming: HUNTER with a remembered enemy elsewhere
+/* A step toward someone is coming: CHASE with a remembered enemy elsewhere
  * (where they are, not whether a path leads there), or track=yes with a
  * track here to follow. As in the turn, a low-health WIMPY mob or a ridden
  * one does neither. */
@@ -2358,7 +2365,7 @@ bool ranger_chasing(const char_data* host, const ranger_config& opts)
 {
     if (ranger_low_health(host) || IS_RIDDEN(host))
         return false;
-    if ((IS_SET(host->specials2.act, MOB_HUNTER) || IS_AFFECTED(host, AFF_HUNT)) && !MOB_FLAGGED(host, MOB_PET))
+    if ((IS_SET(host->specials2.act, MOB_CHASE) || IS_AFFECTED(host, AFF_HUNT)) && !MOB_FLAGGED(host, MOB_PET))
         for (struct memory_rec* names = host->specials.memory; names; names = names->next_on_mob)
             if (names->enemy && char_exists(names->enemy_number) && names->enemy->in_room != NOWHERE
                 && names->enemy->in_room != host->in_room)
@@ -2531,7 +2538,7 @@ ranger_step_result ranger_take_step(char_data* host, int dir, const ranger_confi
 }
 
 /* Whether a step that way would go through, by the shared mob step checks
- * (mob_walker.h), so a track or hunt step that cannot be taken is not chosen
+ * (mob_walker.h), so a track or chase step that cannot be taken is not chosen
  * over and over. A door the mob can open does not stop it. */
 bool ranger_can_step(const char_data* host, int dir)
 {
@@ -2568,11 +2575,11 @@ int ranger_track_direction(const char_data* host)
     return best_dir;
 }
 
-// Returns true if host is eligible for memory/hunter actions this turn (standing, non-pet, not
+// Returns true if host is eligible for memory/chase actions this turn (standing, non-pet, not
 // fighting, not low-health, has memory entries).
-bool prog_do_hunter(const char_data* host, bool low_health)
+bool prog_do_chase(const char_data* host, bool low_health)
 {
-    return ((IS_SET(host->specials2.act, MOB_MEMORY) || IS_SET(host->specials2.act, MOB_HUNTER) || (IS_AFFECTED(host, AFF_HUNT))) && (GET_POS(host) == POSITION_STANDING) && !low_health && !(MOB_FLAGGED(host, MOB_PET)) && host->specials.memory && !host->specials.fighting);
+    return ((IS_SET(host->specials2.act, MOB_MEMORY) || IS_SET(host->specials2.act, MOB_CHASE) || (IS_AFFECTED(host, AFF_HUNT))) && (GET_POS(host) == POSITION_STANDING) && !low_health && !(MOB_FLAGGED(host, MOB_PET)) && host->specials.memory && !host->specials.fighting);
 }
 
 /* A remembered enemy in the mob's room that it can see; nullptr if none. */
@@ -2589,7 +2596,7 @@ char_data* ranger_remembered_here(char_data* host)
  * the standard mob turn never acts a second time after it. Settings come from
  * the mob options: hide, ambush, track, riposte (mob_progs/ranger_prog.h).
  * Supported flags: AGGRESSIVE (+ _EVIL/_GOOD/_NEUTRAL), race aggression,
- * HELPER, SWITCHING, MEMORY, HUNTER, SENTINEL, WIMPY; walker settings. */
+ * HELPER, SWITCHING, MEMORY, CHASE, SENTINEL, WIMPY; walker settings. */
 SPECIAL(mob_ranger_new)
 {
     char_data* tmpch;
@@ -2625,7 +2632,7 @@ SPECIAL(mob_ranger_new)
     ranger_sneak_cleanup(host, opts);
 
     // A WIMPY mob at a fifth of its health or less starts nothing: no attack,
-    // no help, no switching, no hunting, no tracks. It still hides and wanders.
+    // no help, no switching, no chasing, no tracks. It still hides and wanders.
     const bool low_health = ranger_low_health(host);
     if (low_health) {
         sprintf(buf, "WIMPY --> health: %d, wimpy: %d", GET_HIT(host), GET_MAX_HIT(host) / 5);
@@ -2645,7 +2652,7 @@ SPECIAL(mob_ranger_new)
 
         if (!low_health) {
             // 1. A remembered enemy in the room, even one it is not otherwise aggressive to.
-            if (prog_do_hunter(host, false)) {
+            if (prog_do_chase(host, false)) {
                 char_data* enemy = ranger_remembered_here(host);
                 if (enemy && host->master == enemy) {
                     forget(host, enemy);
@@ -2693,9 +2700,9 @@ SPECIAL(mob_ranger_new)
         }
     }
 
-    // HUNTER: a step toward a remembered enemy who is not here (one who is was dealt with above)
-    if (prog_do_hunter(host, low_health) && !ranger_remembered_here(host) && !IS_RIDDEN(host)) {
-        if (IS_SET(host->specials2.act, MOB_HUNTER) || IS_AFFECTED(host, AFF_HUNT)) {
+    // CHASE: a step toward a remembered enemy who is not here (one who is was dealt with above)
+    if (prog_do_chase(host, low_health) && !ranger_remembered_here(host) && !IS_RIDDEN(host)) {
+        if (IS_SET(host->specials2.act, MOB_CHASE) || IS_AFFECTED(host, AFF_HUNT)) {
             int modifier = 0;
             if (IS_AFFECTED(host, AFF_CONFUSE)) {
                 modifier = get_confuse_modifier(host);
@@ -2711,7 +2718,7 @@ SPECIAL(mob_ranger_new)
                     return 1;
             }
         }
-    } /* mob memory/hunter */
+    } /* mob memory/chase */
 
     if (host->delay.wait_value == 0 && is_not_engaged) {
         // TRACKING
@@ -3411,7 +3418,7 @@ SPECIAL(ghoul)
             if (mob && !mob->followers) {
                 act("$n seems to fade away into the ground.", TRUE, host, 0, 0, TO_ROOM);
                 // What it carries falls to the ground (extract_char).
-                if (extract_worn_gear(mob)) {
+                if (extract_worn_gear(mob, gear_change::quiet)) {
                     extract_char(mob);
                 }
             }
@@ -3433,6 +3440,10 @@ SPECIAL(ghoul)
             return 0;
         }
         mob = read_mobile(ghoul_number, REAL);
+        if (!mob) {
+            mudlog("ghoul: the risen ghoul could not be read!", BRF, LEVEL_GOD, TRUE);
+            return 0;
+        }
         char_to_room(mob, host->in_room);
         add_follower(mob, host, FOLLOW_MOVE);
     }
@@ -3721,7 +3732,7 @@ SPECIAL(vampire_huntress)
         act("$n flaps her great wings, and flies away.", FALSE, host, 0, 0, TO_ROOM);
         char_from_room(host);
         char_to_room(host, real_room(15379));
-        if (!extract_worn_gear(host)) {
+        if (!extract_worn_gear(host, gear_change::quiet)) {
             return 1;
         }
         extract_carried_objects(host);
@@ -3732,6 +3743,11 @@ SPECIAL(vampire_huntress)
             return 1;
         }
         mob = read_mobile(human_form_number, REAL);
+        if (!mob) {
+            vmudlog(BRF, "vampire_huntress: her human form, mob %d, could not be read!",
+                THURINGWETHIL_HUMAN_VNUM);
+            return 1;
+        }
         GET_HIT(mob) = GET_HIT(host) * 3;
         extract_char(host);
         char_to_room(mob, real_room(15379));
@@ -3803,7 +3819,7 @@ SPECIAL(thuringwethil)
         act("$n melts away into the shadows.", FALSE, host, 0, 0, TO_ROOM);
         char_from_room(host);
         char_to_room(host, real_room(15379));
-        if (!extract_worn_gear(host)) {
+        if (!extract_worn_gear(host, gear_change::quiet)) {
             return 1;
         }
         extract_carried_objects(host);
@@ -3815,6 +3831,11 @@ SPECIAL(thuringwethil)
             return 1;
         }
         victim = read_mobile(bat_form_number, REAL);
+        if (!victim) {
+            vmudlog(BRF, "thuringwethil: her bat form, mob %d, could not be read!",
+                THURINGWETHIL_BAT_VNUM);
+            return 1;
+        }
         char_to_room(victim, real_room(15379));
         /*    tmpwtl.cmd = 6;
           tmpwtl.subcmd = 0;
@@ -4087,6 +4108,11 @@ SPECIAL(wolf_summoner)
             return 0;
         }
         wolf = read_mobile(helper_number, REAL);
+        if (!wolf) {
+            mudlog("wolf_summoner: follower could not be read!", BRF, LEVEL_GOD, TRUE);
+            return 0;
+        }
+
         if (!wolf->player.death_cry2) {
             mudlog("wolf_summoner: follower has no death cry ", BRF, LEVEL_GOD, TRUE);
             extract_char(wolf);

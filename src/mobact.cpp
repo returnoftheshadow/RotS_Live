@@ -171,7 +171,7 @@ void mobile_activity(void)
 
 // Executes one autonomous turn for NPC ch: interrupt decay, default position enforcement,
 // specproc/mudlle dispatch, helper/bodyguard/assistant/guardian actions, target switching,
-// scavenging, wandering, race/flag aggression, and memory-based hunting.
+// scavenging, wandering, race/flag aggression, and memory-based chasing.
 void one_mobile_activity(char_data* ch)
 {
     int door, found, max, tmp, is_passive;
@@ -534,8 +534,8 @@ void one_mobile_activity(char_data* ch)
                 }
             } /* if aggressive */
 
-            if ((IS_SET(ch->specials2.act, MOB_MEMORY) || IS_SET(ch->specials2.act, MOB_HUNTER) || (IS_AFFECTED(ch, AFF_HUNT))) && ch->specials.memory) {
-                /* we assume pets do not hunt by themselves */
+            if ((IS_SET(ch->specials2.act, MOB_MEMORY) || IS_SET(ch->specials2.act, MOB_CHASE) || (IS_AFFECTED(ch, AFF_HUNT))) && ch->specials.memory) {
+                /* we assume pets do not chase by themselves */
                 if (MOB_FLAGGED(ch, MOB_PET) && (GET_POS(ch) == POSITION_FIGHTING)) {
                     do_flee(ch, "", 0, 0, 0);
                     if (mob_watch.freed()) {
@@ -545,7 +545,7 @@ void one_mobile_activity(char_data* ch)
 
                 /* checking memory */
                 if (!IS_SET(ch->specials2.act, MOB_SENTINEL) && (GET_POS(ch) == POSITION_STANDING)) {
-                    /* hunting the victim */
+                    /* chasing the victim */
                 }
 
                 vict = 0;
@@ -570,7 +570,7 @@ void one_mobile_activity(char_data* ch)
                         wtl.cmd = CMD_HIT;
                         do_hit(ch, buf, &wtl, 0, 0);
                     }
-                } else if ((IS_SET(ch->specials2.act, MOB_HUNTER) || IS_AFFECTED(ch, AFF_HUNT)) && !IS_RIDDEN(ch)) {
+                } else if ((IS_SET(ch->specials2.act, MOB_CHASE) || IS_AFFECTED(ch, AFF_HUNT)) && !IS_RIDDEN(ch)) {
                     int modifier = 0;
 
                     if (IS_AFFECTED(ch, AFF_CONFUSE))

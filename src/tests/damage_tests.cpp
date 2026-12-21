@@ -163,6 +163,8 @@ TEST_F(DamageMethodTest, ShieldAbsorptionConsumesManaAndReducesDamage) {
     context.add_victim_affect(context.victim_primary_affect, SPELL_SHIELD, 5);
 
     push_test_random_value(0.0);
+    // The shield's mana roll: any roll above 0 spends the rounded-up mana point.
+    push_test_random_value(0.5);
 
     damage(&context.attacker, &context.victim, 50, SPELL_MAGIC_MISSILE, 2);
 

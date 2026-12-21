@@ -12,6 +12,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <cstring>
+#include <string>
+#include <vector>
+
 #include "big_brother.h"
 #include "char_utils.h"
 #include "color.h"
@@ -36,16 +40,13 @@ ACMD(do_petitio)
     send_to_char("You must type 'petition' - no less - to petition.\r\n", ch);
 }
 
-// Formats and sends a spoken line from speaker to aud via act(), garbling text when speaker uses
-// a non-zero language and speaker/aud knowledge is below 100%. Uses $K when force_visible is set,
-// otherwise $N.
-// Bug: speech[600] uses unbounded strcpy/strcat; when strlen(text) > 499, text + 499 is appended
-// ungarbled after strcpy_lang(..., 499) and duplicated after the freq >= 100 strcpy().
+// Formats and sends a spoken line from speaker to aud via act(), garbling the whole of text when
+// speaker uses a non-zero language and speaker/aud knowledge is below 100%. Uses $K when
+// force_visible is set, otherwise $N.
 void say_to_char(struct char_data* speaker, struct char_data* aud,
     const char* color, const char* action,
     const char* end, const char* text, int force_visible)
 {
-    char speech[600];
     int freq, l;
 
     l = speaker->player.language;
@@ -61,28 +62,23 @@ void say_to_char(struct char_data* speaker, struct char_data* aud,
     } else
         freq = 100;
 
-    sprintf(speech, "%s%s %ss '",
-        color,
-        force_visible ? "$K" : "$N",
-        action);
+    std::string speech = color;
+    speech += force_visible ? "$K" : "$N";
+    speech += ' ';
+    speech += action;
+    speech += "s '";
 
-    if (strlen(speech) > 100) {
-        mudlog("SYSERR: say_to_char header overflow",
-            NRM, LEVEL_IMMORT, FALSE);
-        speech[99] = 0;
+    if (freq >= 100) {
+        speech += text;
+    } else {
+        std::vector<char> garbled(std::strlen(text) + 1);
+        strcpy_lang(garbled.data(), text, freq, static_cast<int>(garbled.size() - 1));
+        speech += garbled.data();
     }
 
-    if (freq >= 100)
-        strcpy(speech + strlen(speech), text);
-    else
-        strcpy_lang(speech + strlen(speech), text, freq, 499);
-
-    if (strlen(text) > 499)
-        strcpy(speech + strlen(speech), text + 499);
-
-    strcat(speech, "'");
-    strcat(speech, end);
-    act(speech, FALSE, aud, 0, speaker, TO_CHAR);
+    speech += '\'';
+    speech += end;
+    act(speech.c_str(), FALSE, aud, 0, speaker, TO_CHAR);
 }
 
 ACMD(do_say)
