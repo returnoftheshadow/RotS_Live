@@ -21,10 +21,12 @@ rots_leaf(persistence_codec
         character.cpp
         character_direct.cpp
         character_schema_rules.cpp
+        claim.cpp
         document.cpp
         identity.cpp
         inventory_direct.cpp
         legacy_binary.cpp
+        legacy_password.cpp
         legacy_player.cpp
         object_schema_rules.cpp
         objects.cpp
@@ -39,6 +41,9 @@ rots_leaf(persistence_codec
         tests/kill_codec_tests.cpp
         tests/operational_json_tests.cpp
         tests/player_codec_tests.cpp
+        tests/claim_codec_tests.cpp
+        tests/legacy_password_tests.cpp
+        tests/rescued_inventory_tests.cpp
 )
 
 if(TARGET rots_persistence_codec_test_objects)

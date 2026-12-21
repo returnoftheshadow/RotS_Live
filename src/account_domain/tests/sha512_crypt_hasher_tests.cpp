@@ -156,6 +156,27 @@ TEST(Sha512CryptHasher, HashProducesUniqueVerifiedSaltedHashes)
     EXPECT_FALSE(hasher.matches("WrongPassword", first->hash));
 }
 
+TEST(Sha512CryptHasher, WritesTheChosenRoundsIntoTheVerifier)
+{
+    Sha512CryptHasher costly(20'000);
+    const auto made = costly.hash("secret");
+    ASSERT_TRUE(made);
+    EXPECT_EQ(made->hash.find("$6$rounds=20000$" + made->salt + "$"), 0u) << made->hash;
+    Sha512CryptHasher standard;
+    EXPECT_TRUE(standard.matches("secret", made->hash));
+    EXPECT_FALSE(standard.matches("Secret", made->hash));
+    const auto plain = standard.hash("secret");
+    ASSERT_TRUE(plain);
+    EXPECT_EQ(plain->hash.find("rounds="), std::string::npos);
+}
+
+TEST(Sha512CryptHasher, RefusesRoundsItCouldNotVerify)
+{
+    EXPECT_FALSE(Sha512CryptHasher(999).hash("secret"));
+    EXPECT_TRUE(Sha512CryptHasher(1'000).hash("secret"));
+    EXPECT_FALSE(Sha512CryptHasher(1'000'001).hash("secret"));
+}
+
 TEST(Sha512CryptHasher, RejectsNulBytesMalformedSaltsAndNonCanonicalStoredHashes)
 {
     Sha512CryptHasher hasher;

@@ -21,6 +21,7 @@ enum class ColorOwner {
 [[nodiscard]] bool schema(Fields fields, persistence_dto::InventoryBundleRecord& in_out_record);
 [[nodiscard]] bool schema(Fields fields, persistence_dto::BankVaultRecord& in_out_record);
 [[nodiscard]] bool schema(Fields fields, persistence_dto::ExploitHistory& in_out_record);
+[[nodiscard]] bool schema(Fields fields, persistence_dto::ClaimRecord& in_out_record);
 } // namespace rots::persistence_codec::detail
 
 #endif

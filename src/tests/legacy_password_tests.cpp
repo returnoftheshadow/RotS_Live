@@ -2,6 +2,8 @@
 #include "../interpre.h"
 #include "../structs.h"
 #include "../utils.h"
+#include "rots/account_domain/sha512_crypt_hasher.h"
+#include "rots/persistence_codec/legacy_password.h"
 #include "temporary_working_directory.h"
 #include "test_cleanup.h"
 
@@ -128,5 +130,41 @@ TEST_F(LegacyPassword, MenuComparesOnlyTheFirstTenTypedBytes)
     EXPECT_TRUE(menu_accepts(nine, "abcdefghi"));
     EXPECT_FALSE(menu_accepts(nine, "abcdefghij"));
     EXPECT_FALSE(menu_accepts(nine, "ABCDEFGHI"));
+}
+
+TEST_F(LegacyPassword, OfflineRecoveryReturnsWhatTheServerLoads)
+{
+    std::mt19937 random_source(577);
+    for (int round = 0; round < 2000; ++round) {
+        const std::size_t length = 1 + round % MAX_PWD_LENGTH;
+        const std::string password = random_password(random_source, length);
+        const std::string text = player_text(saved_password(password));
+        const auto recovered = rots::persistence_codec::recover_legacy_password(text);
+        ASSERT_TRUE(recovered) << "round " << round;
+        ASSERT_EQ(*recovered, loaded_password(text)) << "round " << round;
+    }
+}
+
+TEST_F(LegacyPassword, TheNewHashAcceptsExactlyWhatTheMenuAccepts)
+{
+    rots::account_domain::Sha512CryptHasher hasher(1'000);
+    std::mt19937 random_source(94);
+    for (std::size_t length = 1; length <= MAX_PWD_LENGTH; ++length) {
+        const std::string password = random_password(random_source, length);
+        const std::string text = player_text(saved_password(password));
+        const auto recovered = rots::persistence_codec::recover_legacy_password(text);
+        ASSERT_TRUE(recovered);
+        const auto secret = hasher.hash(*recovered);
+        ASSERT_TRUE(secret);
+        const std::string shorter = password.substr(0, length - 1);
+        for (const std::string& typed : { password, password + "x", "x" + password, shorter }) {
+            if (typed.empty()) {
+                continue; // The menu treats an empty line as cancelling.
+            }
+            const auto compared = rots::persistence_codec::significant_legacy_password(typed);
+            EXPECT_EQ(hasher.matches(compared, secret->hash), menu_accepts(text, typed))
+                << "length " << length << ", typed " << typed.size() << " bytes";
+        }
+    }
 }
 } // namespace

@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -189,47 +190,94 @@ namespace {
 
         return false;
     }
+
+    // Reads the rent header and the character's own objects, and advances past them. Returns
+    // false when either is incomplete.
+    [[nodiscard]] bool read_belongings(
+        std::string_view& in_out_bytes, InventoryBundleRecord& out_record)
+    {
+        if (in_out_bytes.size() < RENT_HEADER_SIZE) {
+            return false;
+        }
+
+        // First login infers enchantments only on converted schema 1 saves.
+        out_record.schema_version = 1;
+        out_record.saved_at = integer(in_out_bytes, 0);
+        out_record.rent_code = integer(in_out_bytes, 4);
+        out_record.net_cost_per_hour = integer(in_out_bytes, 8);
+        out_record.gold = integer(in_out_bytes, 12);
+        out_record.item_count = integer(in_out_bytes, 16);
+        // The first three spare fields are 16 bits wide; the rest are 32.
+        for (std::size_t index = 0; index < 3; ++index) {
+            out_record.spare[index] = integer(in_out_bytes, 20 + 2 * index, 2);
+        }
+
+        for (std::size_t index = 3; index < out_record.spare.size(); ++index) {
+            out_record.spare[index] = integer(in_out_bytes, 28 + 4 * (index - 3));
+        }
+
+        in_out_bytes.remove_prefix(RENT_HEADER_SIZE);
+        return objects(in_out_bytes, out_record.objects);
+    }
+
+    // Reads everything after the character's own objects. Returns false at the first damaged
+    // section, names it in out_damaged and leaves nothing of it in out_record. A save may end
+    // after its aliases.
+    [[nodiscard]] bool read_extras(std::string_view bytes, InventoryBundleRecord& out_record,
+        std::optional<InventorySection>& out_damaged)
+    {
+        if (bytes.size() < out_record.board_points.size() * 2) {
+            out_damaged = InventorySection::BOARD_POINTS;
+            return false;
+        }
+
+        for (auto& point : out_record.board_points) {
+            point = integer(bytes, 0, 2);
+            bytes.remove_prefix(2);
+        }
+
+        if (!aliases(bytes, out_record)) {
+            out_record.aliases.clear();
+            out_damaged = InventorySection::ALIASES;
+            return false;
+        }
+
+        if (!bytes.empty() && !followers(bytes, out_record)) {
+            out_record.followers.clear();
+            out_damaged = InventorySection::FOLLOWERS;
+            return false;
+        }
+
+        return true;
+    }
 } // namespace
 
 Result<InventoryBundleRecord> LegacyMigrationAdapter::inventory(std::string_view bytes)
 {
-    using Response = Result<InventoryBundleRecord>;
-    if (bytes.size() < RENT_HEADER_SIZE) {
-        return Response::failure(CodecError::MALFORMED);
-    }
-
     InventoryBundleRecord record;
-    // First login infers enchantments only on converted schema 1 saves.
-    record.schema_version = 1;
-    record.saved_at = integer(bytes, 0);
-    record.rent_code = integer(bytes, 4);
-    record.net_cost_per_hour = integer(bytes, 8);
-    record.gold = integer(bytes, 12);
-    record.item_count = integer(bytes, 16);
-    // The first three spare fields are 16 bits wide; the rest are 32.
-    for (std::size_t index = 0; index < 3; ++index) {
-        record.spare[index] = integer(bytes, 20 + 2 * index, 2);
+    std::optional<InventorySection> damaged;
+    if (!read_belongings(bytes, record) || !read_extras(bytes, record, damaged)) {
+        return Result<InventoryBundleRecord>::failure(CodecError::MALFORMED);
     }
 
-    for (std::size_t index = 3; index < record.spare.size(); ++index) {
-        record.spare[index] = integer(bytes, 28 + 4 * (index - 3));
-    }
+    return Result<InventoryBundleRecord>::success(std::move(record));
+}
 
-    bytes.remove_prefix(RENT_HEADER_SIZE);
-    if (!objects(bytes, record.objects) || bytes.size() < record.board_points.size() * 2) {
+Result<RescuedInventory> LegacyMigrationAdapter::rescue_inventory(std::string_view bytes)
+{
+    using Response = Result<RescuedInventory>;
+    RescuedInventory rescued;
+    if (!read_belongings(bytes, rescued.record)) {
         return Response::failure(CodecError::MALFORMED);
     }
 
-    for (auto& point : record.board_points) {
-        point = integer(bytes, 0, 2);
-        bytes.remove_prefix(2);
+    std::optional<InventorySection> damaged;
+    if (read_extras(bytes, rescued.record, damaged)) {
+        return Response::failure(CodecError::INVALID_RECORD);
     }
 
-    if (!aliases(bytes, record) || (!bytes.empty() && !followers(bytes, record))) {
-        return Response::failure(CodecError::MALFORMED);
-    }
-
-    return Response::success(std::move(record));
+    rescued.first_lost = *damaged;
+    return Response::success(std::move(rescued));
 }
 
 Result<ExploitHistory> LegacyMigrationAdapter::exploits(std::string_view bytes)

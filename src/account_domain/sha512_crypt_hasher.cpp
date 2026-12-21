@@ -21,7 +21,7 @@ constexpr std::size_t MAX_SALT_LENGTH = 16;
 constexpr std::size_t ENCODED_DIGEST_LENGTH = 86;
 constexpr std::size_t SHA512_BLOCK_BYTES = 128;
 constexpr std::size_t SHA512_DIGEST_BYTES = 64;
-constexpr std::uint64_t ROUNDS_DEFAULT = 5'000;
+constexpr std::uint64_t ROUNDS_DEFAULT = Sha512CryptHasher::DEFAULT_ROUNDS;
 constexpr std::uint64_t ROUNDS_MIN = 1'000;
 constexpr std::uint64_t ROUNDS_MAX = 999'999'999;
 constexpr std::uint64_t MAX_VERIFY_ROUNDS = 1'000'000;
@@ -609,7 +609,8 @@ std::optional<std::string> Sha512CryptHasher::compute_verifier(std::string_view 
 
 std::optional<HashedSecret> Sha512CryptHasher::hash(std::string_view secret)
 {
-    if (secret.size() > MAX_SECRET_BYTES || secret.find('\0') != std::string_view::npos) {
+    if (secret.size() > MAX_SECRET_BYTES || secret.find('\0') != std::string_view::npos
+        || hash_rounds < ROUNDS_MIN || hash_rounds > MAX_VERIFY_ROUNDS) {
         return std::nullopt;
     }
     std::string salt;
@@ -624,7 +625,11 @@ std::optional<HashedSecret> Sha512CryptHasher::hash(std::string_view secret)
     } catch (...) {
         return std::nullopt;
     }
-    const std::string salt_spec = std::string(SHA512_CRYPT_PREFIX) + salt + "$";
+    std::string salt_spec(SHA512_CRYPT_PREFIX);
+    if (hash_rounds != DEFAULT_ROUNDS) {
+        salt_spec += std::string(ROUNDS_PREFIX) + std::to_string(hash_rounds) + "$";
+    }
+    salt_spec += salt + "$";
     auto verifier = compute_verifier(secret, salt_spec);
     if (!verifier) {
         return std::nullopt;
