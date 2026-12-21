@@ -19,6 +19,8 @@ set(ROTSTOOL_COMMAND_SOURCES
     "${ROTS_SRC_ROOT}/tools/rotstool/fixture_character_maker.cpp"
     "${ROTS_SRC_ROOT}/tools/rotstool/fixture_lib_writer.cpp"
     "${ROTS_SRC_ROOT}/tools/rotstool/fixtures_write_command.cpp"
+    "${ROTS_SRC_ROOT}/tools/rotstool/legacy_list_command.cpp"
+    "${ROTS_SRC_ROOT}/tools/rotstool/legacy_restore_command.cpp"
     "${ROTS_SRC_ROOT}/tools/rotstool/private_publication.cpp"
 )
 
@@ -33,6 +35,7 @@ set(ROTSTOOL_LIBRARIES
     RotS::dice
     RotS::domain_ids
     RotS::json
+    RotS::legacy_archive
     RotS::outcome
     RotS::persistence_codec
     RotS::persistence_dto
@@ -56,6 +59,7 @@ set(ROTSTOOL_ALLOWED_TARGETS
     rots_dice
     rots_domain_ids
     rots_json
+    rots_legacy_archive
     rots_outcome
     rots_persistence_codec
     rots_persistence_dto

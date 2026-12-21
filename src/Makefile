@@ -131,6 +131,7 @@ include boot_options/component.mk
 include outcome/component.mk
 include diagnostic_log/component.mk
 include domain_ids/component.mk
+include legacy_archive/component.mk
 include text_formatting/component.mk
 include bit_flags/component.mk
 include intrusive_lists/component.mk

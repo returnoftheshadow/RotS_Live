@@ -163,6 +163,8 @@ rots_component(
         tests/rotstool_fixture_lib_writer_tests.cpp
         tests/rotstool_fixtures_write_tests.cpp
         tests/rotstool_private_publication_tests.cpp
+        tests/rotstool_legacy_commands_tests.cpp
+        tests/legacy_migration_archive_tests.cpp
     DEPENDS
         catalog_exporters
         color_palette
@@ -175,6 +177,7 @@ rots_component(
         roster_order
         account_domain
         diagnostic_log
+        legacy_archive
         outcome
         boot_options
         json

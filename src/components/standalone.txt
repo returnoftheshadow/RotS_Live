@@ -4,6 +4,7 @@ boot_options
 outcome
 diagnostic_log
 domain_ids
+legacy_archive
 text_formatting
 bit_flags
 intrusive_lists
