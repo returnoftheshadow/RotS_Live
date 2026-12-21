@@ -14,7 +14,6 @@ namespace rots::storage_fs {
 [[nodiscard]] std::string game_account_folder(std::string_view normalized_email);
 
 // One file of a converted character that no account owns. extension includes its first dot.
-// The game does not read this folder yet.
 [[nodiscard]] std::string unclaimed_file(
     std::string_view normalized_name, std::string_view extension);
 

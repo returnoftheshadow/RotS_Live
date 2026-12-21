@@ -191,7 +191,8 @@ namespace {
         const auto result = plan_player_import(
             { { player_key("frodo", 42), player_text("Frodo", 42, "hunter2abc") } }, real_hasher);
         ASSERT_TRUE(result);
-        for (const auto& output : result.value()->outputs) {
+        const auto& plan = *result.value();
+        for (const auto& output : plan.outputs) {
             EXPECT_EQ(output.second.find("hunter2abc"), std::string::npos) << output.first;
             EXPECT_EQ(output.second.find(scrambled("hunter2abc")), std::string::npos) << output.first;
         }
@@ -223,6 +224,7 @@ namespace {
 
     TEST(PlayerImportPlan, HoldsOnlyTheDamagedCharacterAndPublishesNoneOfItsFiles)
     {
+        // One kind of damage and the held entry it must produce.
         struct Case {
             SnapshotFile damage; // Added at position 3, or replacing the player file at 2.
             std::size_t position; // Where the problem is expected.
@@ -277,7 +279,6 @@ namespace {
             { folder + "account.json", account_json(R"("frodo")") },
             { folder + "vault_light.json", R"({"version":1,"coins":2,"slots":[]})" },
             { folder + "frodo.character.json", character_json("Frodo", 42) },
-            { folder + "frodo.migration.json", "{}" },
         };
         const auto plan = planned(snapshot);
         EXPECT_TRUE(plan.held.empty());
@@ -363,6 +364,175 @@ namespace {
         const auto plan = planned({ { folder + "account.json", account_json("") },
             { folder + "lost.character.json", character_json("Lost", 9) } });
         expect_held(plan, 2, HoldReason::UNEXPECTED_FILE);
+    }
+
+    TEST(PlayerImportPlan, NeverMakesACharacterClaimableWhenAnAccountFolderHasItsName)
+    {
+        const std::string folder(ACCOUNT_FOLDER);
+        for (const std::string file : { "frodo.character.json", "frodo.objects.json.tmp" }) {
+            const auto plan = planned({ { folder + "account.json", account_json("") },
+                { folder + file, "anything" },
+                { player_key("frodo", 42), player_text("Frodo", 42) },
+                { player_key("sam", 43), player_text("Sam", 43) } });
+            ASSERT_EQ(plan.held.size(), 2u);
+            EXPECT_EQ(plan.held[0].reason, HoldReason::UNEXPECTED_FILE);
+            EXPECT_EQ(plan.held[1].reason, HoldReason::POSSIBLY_OWNED);
+            EXPECT_EQ(plan.held[1].character, "frodo");
+            EXPECT_EQ(plan.counts.unclaimed, 1u);
+            EXPECT_EQ(plan.outputs.count("unclaimed/F-J/frodo.claim.json"), 0u);
+        }
+    }
+
+    TEST(PlayerImportPlan, HoldsAnAccountCharacterWhoseInventoryLiesInTheWrongPlace)
+    {
+        const std::string folder(ACCOUNT_FOLDER);
+        const auto record = R"({"version":1,"account_name":"tester","normalized_email":)"
+                            R"("tester@example.com","characters":["frodo"],"character_links":)"
+                            R"([{"character_name":"frodo","object_path":"old/frodo.objects.json"}]})";
+        const Snapshot snapshot { { folder + "account.json", record },
+            { folder + "frodo.character.json", character_json("Frodo", 42) },
+            { folder + "frodo.objects.json", "misplaced" } };
+        const auto plan = planned(snapshot);
+        ASSERT_EQ(plan.held.size(), 2u);
+        EXPECT_EQ(plan.held[1].reason, HoldReason::STRAY_FILE);
+        EXPECT_EQ(plan.counts.owned, 0u);
+    }
+
+    TEST(PlayerImportPlan, ReadsAnInventoryFromTheSubfolderItsLinkNames)
+    {
+        const std::string folder(ACCOUNT_FOLDER);
+        const auto record = R"({"version":1,"account_name":"tester","normalized_email":)"
+                            R"("tester@example.com","characters":["frodo"],"character_links":)"
+                            R"([{"character_name":"frodo","object_path":"old/frodo.objects.json"}]})";
+        const auto inventory = encode_inventory({ });
+        ASSERT_TRUE(inventory);
+        const auto plan = planned({ { folder + "account.json", record },
+            { folder + "frodo.character.json", character_json("Frodo", 42) },
+            { folder + "old/frodo.objects.json", *inventory.value() } });
+        EXPECT_TRUE(plan.held.empty());
+        EXPECT_EQ(plan.outputs.count(folder + "old/frodo.objects.json"), 1u);
+        EXPECT_EQ(plan.counts.without_inventory, 0u);
+        EXPECT_EQ(plan.counts.without_history, 1u);
+    }
+
+    TEST(PlayerImportPlan, RefusesAnAccountFolderWithoutItsRecord)
+    {
+        const SnapshotFile frodo { player_key("frodo", 42), player_text("Frodo", 42) };
+        const std::string folder(ACCOUNT_FOLDER);
+        expect_refused(
+            { frodo, { folder + "vault_light.json", "{}" } }, 2, Reason::MISSING_ACCOUNT);
+    }
+
+    TEST(PlayerImportPlan, NeverPublishesAConversionBackupThatMayHoldAPassword)
+    {
+        const std::string folder(ACCOUNT_FOLDER);
+        const auto plan = planned({ { folder + "account.json", account_json(R"("frodo")") },
+            { folder + "frodo.character.json", character_json("Frodo", 42) },
+            { folder + "frodo.migration.json", player_text("Frodo", 42) } });
+        EXPECT_TRUE(plan.held.empty());
+        EXPECT_EQ(plan.counts.owned, 1u);
+        EXPECT_EQ(plan.counts.leftovers, 1u);
+        EXPECT_EQ(plan.outputs.count(folder + "frodo.migration.json"), 0u);
+    }
+
+    TEST(PlayerImportPlan, NeverRestoresOldGearOverADamagedAccountFile)
+    {
+        const std::string folder(ACCOUNT_FOLDER);
+        // Which JSON file is damaged and why that must hold the character.
+        const std::pair<std::string, HoldReason> cases[] = {
+            { "frodo.character.json", HoldReason::INVALID_PLAYER },
+            { "frodo.objects.json", HoldReason::INVALID_INVENTORY },
+            { "frodo.exploits.json", HoldReason::INVALID_EXPLOITS },
+        };
+        for (const auto& damage : cases) {
+            Snapshot snapshot { { folder + "account.json", account_json(R"("frodo")") },
+                { folder + damage.first, "damaged" },
+                { player_key("frodo", 42), player_text("Frodo", 42) },
+                { "plrobjs/F-J/frodo.obj", object_save(101) },
+                { "exploits/F-J/frodo.exploits", std::string(80, '\0') } };
+            if (damage.first != "frodo.character.json") {
+                snapshot.push_back(
+                    { folder + "frodo.character.json", character_json("Frodo", 42) });
+            }
+            const auto plan = planned(snapshot);
+            expect_held(plan, 2, damage.second);
+            EXPECT_EQ(plan.held.front().character, "frodo");
+            EXPECT_EQ(plan.counts.owned, 0u);
+        }
+    }
+
+    TEST(PlayerImportPlan, RescuesAnAccountCharactersInventoryToo)
+    {
+        const std::string folder(ACCOUNT_FOLDER);
+        const auto plan = planned({ { folder + "account.json", account_json(R"("frodo")") },
+            { player_key("frodo", 42), player_text("Frodo", 42) },
+            { "plrobjs/F-J/frodo.obj", owned_objects(101) } });
+        EXPECT_EQ(plan.rescued.size(), 1u);
+        EXPECT_EQ(plan.counts.owned, 1u);
+    }
+
+    TEST(PlayerImportPlan, HoldsBothAccountCharactersThatShareAnId)
+    {
+        const std::string folder(ACCOUNT_FOLDER);
+        const auto plan = planned({ { folder + "account.json", account_json(R"("frodo","sam")") },
+            { folder + "frodo.character.json", character_json("Frodo", 42) },
+            { folder + "sam.character.json", character_json("Sam", 42) } });
+        ASSERT_EQ(plan.held.size(), 2u);
+        EXPECT_EQ(plan.held[0].reason, HoldReason::ID_CONFLICT);
+        EXPECT_EQ(plan.held[1].reason, HoldReason::ID_CONFLICT);
+    }
+
+    TEST(PlayerImportPlan, CountsTheIdInAFileNameWhenTheFileItselfIsDamaged)
+    {
+        const std::string folder(ACCOUNT_FOLDER);
+        const auto plan = planned({ { folder + "account.json", account_json(R"("frodo")") },
+            { player_key("frodo", 42), "damaged" },
+            { player_key("bilbo", 42), player_text("Bilbo", 42) } });
+        ASSERT_EQ(plan.held.size(), 2u);
+        EXPECT_EQ(plan.held[0].reason, HoldReason::INVALID_PLAYER);
+        EXPECT_EQ(plan.held[1].reason, HoldReason::ID_CONFLICT);
+        EXPECT_EQ(plan.held[1].character, "bilbo");
+    }
+
+    TEST(PlayerImportPlan, NamesEveryMissingCharacterOfAnAccount)
+    {
+        const std::string folder(ACCOUNT_FOLDER);
+        const auto plan
+            = planned({ { folder + "account.json", account_json(R"("frodo","sam")") } });
+        ASSERT_EQ(plan.held.size(), 2u);
+        EXPECT_EQ(plan.held[0].character, "frodo");
+        EXPECT_EQ(plan.held[1].character, "sam");
+    }
+
+    TEST(PlayerImportPlan, HandlesAccountsAndNamesThatStartWithADigit)
+    {
+        const std::string folder = "accounts/ZZZ/1st@example.com/";
+        const auto record = R"({"version":1,"account_name":"tester","normalized_email":)"
+                            R"("1st@example.com","characters":["9lives"]})";
+        const auto plan = planned({ { folder + "account.json", record },
+            { folder + "9lives.character.json", character_json("9lives", 42) },
+            { "players/ZZZ/9lives", "a deleted character" } });
+        EXPECT_TRUE(plan.held.empty());
+        EXPECT_EQ(plan.counts.owned, 1u);
+        EXPECT_EQ(plan.counts.archived, 1u);
+    }
+
+    TEST(PlayerImportPlan, IgnoresHiddenFilesAsTheServerDoes)
+    {
+        const auto plan = planned({ { "accounts/A-E/.DS_Store", "x" },
+            { std::string(ACCOUNT_FOLDER) + ".swp", "x" }, { "players/A-E/.DS_Store", "x" } });
+        EXPECT_TRUE(plan.held.empty());
+        EXPECT_EQ(plan.counts.unrelated, 3u);
+    }
+
+    TEST(PlayerImportPlan, ReadsOnlyWhatItConverts)
+    {
+        EXPECT_TRUE(import_reads("accounts/ZZZ/1st@example.com/account.json"));
+        EXPECT_TRUE(import_reads("players/A-E/bilbo"));
+        EXPECT_TRUE(import_reads("plrobjs/U-Z/zed.obj"));
+        EXPECT_FALSE(import_reads("players/ZZZ/gone"));
+        EXPECT_FALSE(import_reads("players/temp"));
+        EXPECT_FALSE(import_reads("legacy_archive/A-E/bilbo"));
     }
 
     TEST(PlayerImportPlan, RefusesDamagedAccountsBecauseTheirCharactersCouldLookUnowned)

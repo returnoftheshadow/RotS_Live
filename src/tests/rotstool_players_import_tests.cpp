@@ -58,6 +58,7 @@ protected:
         write("players/A-E/bilbo.20.1.43.1700000000.0", player_text("Bilbo", 43));
         write("plrobjs/A-E/bilbo.obj", "damaged");
         write("players/ZZZ/gone", "deleted");
+        write("exploits/F-J/frodo.exploits", std::string(80, '\0'));
         write("accounts/P-T/tester@example.com/account.json",
             R"({"version":1,"account_name":"tester","normalized_email":"tester@example.com","characters":[]})");
     }
@@ -93,9 +94,10 @@ protected:
     {
         std::map<std::string, std::string> result;
         std::error_code error;
-        for (const auto& entry : disk::recursive_directory_iterator(root / folder, error)) {
-            if (entry.is_regular_file(error)) {
-                const auto key = entry.path().lexically_relative(root).generic_string();
+        disk::recursive_directory_iterator entry(root / folder, error);
+        for (; !error && entry != disk::recursive_directory_iterator(); entry.increment(error)) {
+            if (entry->is_regular_file(error)) {
+                const auto key = entry->path().lexically_relative(root).generic_string();
                 result[key] = bytes(key);
             }
         }
@@ -108,7 +110,7 @@ TEST_F(PlayersImport, NamesHeldFilesAndPublishesNothingUntilTheirCountIsAccepted
 {
     const auto refused = run();
     EXPECT_EQ(refused.code, 1);
-    EXPECT_NE(refused.report.find("HELD players file=plrobjs/A-E/bilbo.obj reason=INVALID_INVENTORY"),
+    EXPECT_NE(refused.report.find("HELD players file=plrobjs/A-E/bilbo.obj character=bilbo reason=INVALID_INVENTORY"),
         std::string::npos)
         << refused.report;
     EXPECT_NE(refused.report.find("REVIEW_HELD_ENTRIES"), std::string::npos);
@@ -124,7 +126,7 @@ TEST_F(PlayersImport, NamesHeldFilesAndPublishesNothingUntilTheirCountIsAccepted
     EXPECT_NE(accepted.summary.find("publication=complete cleanup=clean verification=passed"),
         std::string::npos);
     EXPECT_NE(accepted.summary.find("files=5 accounts=1 vaults=0 owned=0 unclaimed=1 staff_only=0 "
-                                    "held=1 rescued=0 leftovers=0 orphans=0 archived=1 unrelated=0"),
+                                    "without_inventory=1 without_history=0 held=1 rescued=0 leftovers=0 orphans=0 archived=1 unrelated=0"),
         std::string::npos)
         << accepted.summary;
     EXPECT_EQ(files("lib"), before);
@@ -210,6 +212,40 @@ TEST_F(PlayersImport, RefusesASnapshotWithLinksOrWithoutPlayers)
     EXPECT_NE(missing.report.find("REQUIRED_SOURCE_DIRECTORY_MISSING"), std::string::npos);
 }
 
+TEST_F(PlayersImport, NeedsConfirmationForEveryFolderTheCopyLeavesOut)
+{
+    for (const std::string folder : { "accounts", "plrobjs", "exploits" }) {
+        std::error_code error;
+        const auto aside = root / ("aside-" + folder);
+        disk::rename(root / "lib" / folder, aside, error);
+        ASSERT_FALSE(error) << error.message();
+        const auto refused = run({ "--accept-held", "1" });
+        EXPECT_EQ(refused.code, 1);
+        EXPECT_NE(refused.report.find(
+                      "file=" + folder + " reason=REQUIRED_SOURCE_DIRECTORY_MISSING"),
+            std::string::npos)
+            << refused.report;
+        const auto confirmed = run({ "--without", folder });
+        EXPECT_NE(confirmed.summary.find(" unclaimed="), std::string::npos) << confirmed.report;
+        EXPECT_EQ(confirmed.report.find("DIRECTORY"), std::string::npos) << confirmed.report;
+        if (folder == "plrobjs") {
+            EXPECT_EQ(confirmed.code, 0) << confirmed.report;
+            EXPECT_NE(confirmed.summary.find("without_inventory=2 "), std::string::npos);
+        }
+        disk::rename(aside, root / "lib" / folder, error);
+        ASSERT_FALSE(error) << error.message();
+        disk::remove_all(root / "result", error);
+        ASSERT_TRUE(disk::create_directory(root / "result", error));
+        disk::permissions(root / "result", disk::perms::owner_all, error);
+    }
+
+    const auto present = run({ "--without", "accounts" });
+    EXPECT_EQ(present.code, 1);
+    EXPECT_NE(present.report.find("CONFIRMED_ABSENT_DIRECTORY_EXISTS"), std::string::npos);
+    EXPECT_EQ(run({ "--without", "players" }).code, 2);
+    EXPECT_EQ(run({ "--without", "accounts", "--without", "accounts" }).code, 2);
+}
+
 TEST_F(PlayersImport, ReportsBadUsageAndAnUnconfirmedProducer)
 {
     EXPECT_EQ(run({ "--accept-held" }).code, 2);
@@ -231,7 +267,7 @@ TEST_F(PlayersImport, ReaderNoticesAnyChangeToTheSnapshot)
     PlayerSnapshotReader reader(root / "lib");
     std::vector<SnapshotFile> snapshot;
     ASSERT_TRUE(reader.read(snapshot));
-    ASSERT_EQ(snapshot.size(), 5u);
+    ASSERT_EQ(snapshot.size(), 6u);
     EXPECT_TRUE(snapshot.back().bytes == "damaged");
     for (const auto& file : snapshot) {
         EXPECT_EQ(file.bytes.empty(), file.key == "players/ZZZ/gone") << file.key;

@@ -23,8 +23,8 @@ public:
     }
 
     // Hashes secret with a fresh 16-character crypt salt and the constructor's rounds.
-    // Returns std::nullopt if rounds is outside 1000..1000000, secret exceeds 511 bytes (libxcrypt CRYPT_MAX_PASSPHRASE_SIZE - 1),
-    // contains NUL, or salt generation fails.
+    // Returns std::nullopt if rounds is outside 1000..1000000, secret exceeds 511 bytes
+    // (libxcrypt CRYPT_MAX_PASSPHRASE_SIZE - 1) or contains NUL, or salt generation fails.
     [[nodiscard]] std::optional<HashedSecret> hash(std::string_view secret) override;
 
     // Verifies secret against a canonical stored $6$ verifier (default 5,000 rounds or explicit

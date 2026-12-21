@@ -2,16 +2,10 @@
 #define ROTS_STORAGE_FS_PLAYER_MIGRATION_H
 #include "rots/domain_ids/domain_ids.h"
 #include "rots/storage_fs/atomic_file_store.h"
+#include "rots/storage_fs/snapshot_file.h"
 #include <cstddef>
 
 namespace rots::storage_fs {
-// One file of a trusted offline export. The key is a lib-relative path with '/' separators
-// and may hold names the host file system rejects.
-struct SnapshotFile {
-    std::string key; // Original path including the account or legacy character bucket.
-    std::string bytes; // Complete original file, potentially sensitive.
-};
-
 // Diagnostic for an input rejection. Never includes names, paths or record bytes.
 struct MigrationIssue {
     // Why an input was rejected.
@@ -30,6 +24,7 @@ struct MigrationIssue {
     Reason reason = Reason::NONE; // None unless an input caused the failure.
 };
 
+// Offline imports use plan_player_import instead; this older importer fills PlayerFiles' own layout.
 // Import a complete set of accounts and owned assets into an exclusive empty scratch root.
 // A legacy character must be assigned to exactly one roster. Unowned, ambiguous or
 // malformed inputs abort the whole import. An identical completed import changes nothing.

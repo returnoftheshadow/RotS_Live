@@ -15,9 +15,12 @@ namespace {
     {
         std::optional<std::string_view> found;
         while (!text.empty()) {
-            const auto line = text.substr(0, text.find_first_of("\r\n"));
-            text.remove_prefix(std::min(line.size() + 1, text.size()));
-            const auto key = line.substr(0, line.find_first_of(" \t\v\f"));
+            const auto line_end = text.find_first_of("\r\n");
+            const auto line = text.substr(0, line_end);
+            const auto consumed = std::min(line.size() + 1, text.size());
+            text.remove_prefix(consumed);
+            const auto key_end = line.find_first_of(" \t\v\f");
+            const auto key = line.substr(0, key_end);
             if (key == "description") {
                 const auto length = text.find('~');
                 if (length == text.npos) {
@@ -47,7 +50,8 @@ namespace {
         }
 
         const auto terminator = password.find('\0');
-        password.resize(std::min(terminator, password.size()));
+        const auto length = std::min(terminator, password.size());
+        password.resize(length);
         return password;
     }
 
@@ -70,7 +74,8 @@ std::optional<std::string> recover_legacy_password(std::string_view player_text)
         return std::nullopt;
     }
 
-    auto password = unscramble(saved->substr(0, LEGACY_PASSWORD_LENGTH));
+    const auto stored = saved->substr(0, LEGACY_PASSWORD_LENGTH);
+    auto password = unscramble(stored);
     if (!password || !typeable(*password) || *password == ACCOUNT_PLACEHOLDER) {
         return std::nullopt;
     }

@@ -29,7 +29,7 @@ private:
     // Append one unit, or mark the path truncated when the storage is full.
     void push(std::filesystem::path::value_type unit) noexcept;
 
-    // "boards/" and one name of at most 255 units, the longest path the import reads.
+    // "boards/" and one name of at most 255 units. Every path the game itself writes fits.
     static constexpr std::size_t CAPACITY = 262;
 
     std::array<std::filesystem::path::value_type, CAPACITY> units { }; // Unescaped native path.

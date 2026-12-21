@@ -379,8 +379,17 @@ take one of their names.
 | Read from the snapshot | Notes |
 | --- | --- |
 | `players/` | Required. Current characters in the letter folders. |
-| `plrobjs/`, `exploits/`, `accounts/` | Optional. A damaged account or vault refuses the whole import, because its characters could look unowned. |
+| `accounts/` | Required. A damaged account, a damaged vault or a folder without its `account.json` refuses the whole import, because its characters could look unowned. |
+| `plrobjs/`, `exploits/` | Required. Without them every character would lose its belongings or history. |
 | `players/ZZZ/`, `legacy_archive/` | Counted, never opened. |
+
+If the copy leaves out one of the last three folders on purpose, confirm it with
+`--without accounts`, `--without plrobjs` or `--without exploits`, one flag per
+folder. **Use `--without accounts` only for a rehearsal.** Characters that belong
+to an account can then be exported as unowned, and anyone who knows such a
+character's old password could later claim it.
+
+Run the tool as the user who owns the destination, never as root.
 
 ```sh
 umask 077
@@ -403,12 +412,13 @@ A character with a damaged file is held out whole. If any is held, the first
 run publishes nothing, exits 1 and names each file:
 
 ```text
-HELD players file=plrobjs/A-E/bilbo.obj reason=INVALID_INVENTORY
+HELD players file=plrobjs/A-E/bilbo.obj character=bilbo reason=INVALID_INVENTORY
 ```
 
 Inspect them, then repeat the run with `--accept-held` and the exact number
 from `held=` in the summary. Any other number is refused, so a new problem
-cannot pass unnoticed. Held characters exist only in the snapshot, so keep it.
+cannot pass unnoticed. Held characters exist only in the snapshot, so keep it. An
+account's published list still names its held characters.
 
 | Reason | Meaning |
 | --- | --- |
@@ -417,8 +427,10 @@ cannot pass unnoticed. Held characters exist only in the snapshot, so keep it.
 | `NAME_CONFLICT` | The file names another character. |
 | `ID_CONFLICT` | The player ID differs from the file name's, or another character has it. |
 | `MISSING_PLAYER` | An account lists a character with no player file. |
+| `POSSIBLY_OWNED` | No account lists the character, but a file in an account's folder has its name. Find its owner before anyone can claim it. |
+| `STRAY_FILE` | An account lists the character, and an unused file in an account's folder has its name. Its belongings may be in the wrong place. |
 | `UNPORTABLE_NAME` | The name is reserved on some systems, such as `con`. |
-| `UNEXPECTED_FILE` | The game would not have written this file there. |
+| `UNEXPECTED_FILE` | The game would not have written this file there. In an account's folder, it may be a character that lost its place on the list. |
 
 A line that starts with `RESCUED` is a published character whose own items were
 complete but whose later data was cut off. `lost=` names what is missing:
@@ -441,9 +453,13 @@ had a blank, damaged or placeholder password, so an immortal must link that
 character.
 
 In the summary, `owned` and `unclaimed` count published characters, and
-`staff_only` the unclaimed ones without a password. `leftovers` are older files
-of a character published from newer ones, `orphans` object or exploit files of
-no current character, and `unrelated` files outside the letter folders.
+`staff_only` the unclaimed ones without a password. `without_inventory` and
+`without_history` count published characters that had no object or exploit file.
+`leftovers` are older files of a character published from newer ones, and old
+`.migration.json` backups, which are never published because they can hold a
+password. `orphans` are object or exploit files of
+no current character, and `unrelated` are hidden files and files outside the
+letter folders.
 `owned`, `unclaimed` and the held characters must add up to the characters in
 your snapshot. Exit codes and recovery are the same as for the
 [operational import](#decide-what-to-do-next).

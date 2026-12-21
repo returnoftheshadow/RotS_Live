@@ -37,7 +37,7 @@ public:
     // Print the details to err and one summary line to out. A broken stream changes nothing.
     void print(int code, std::ostream& out, std::ostream& err) const noexcept;
 
-    bool complete = true; // False after an exception during verification.
+    bool complete = true; // False after an exception cut the import short.
 
 private:
     // One failure.
@@ -53,6 +53,7 @@ private:
     struct Notice {
         InputName input; // Snapshot file.
         std::string_view detail; // Reason, or the first section lost.
+        InputName character; // Name of the held character, empty for a file or a rescue.
     };
 
     // Keep a failure while there is room, and count it always.
@@ -62,8 +63,8 @@ private:
     std::array<Failure, 20> failures { }; // First failures, in order.
     std::size_t used = 0; // Entries of failures in use.
     std::size_t observed = 0; // All failures.
-    std::vector<Notice> held; // In snapshot order.
-    std::vector<Notice> rescued; // In snapshot order.
+    std::vector<Notice> held; // Held characters and files to print, in snapshot order.
+    std::vector<Notice> rescued; // Rescued object files to print, in snapshot order.
     rots::storage_fs::PlayerImportCounts counts; // Totals of the plan.
     std::size_t files = 0; // Files the plan publishes.
     bool planned = false; // True once describe() ran, so the totals mean something.

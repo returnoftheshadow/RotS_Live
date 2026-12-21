@@ -36,13 +36,22 @@ namespace {
         bool versioned = false; // True for the five-field form.
     };
 
+    // Which of a character's player files the import converts.
+    enum class PlayerSource {
+        JSON, // The account's own copy.
+        LEGACY // The old text file.
+    };
+
     // One character on its way into the plan.
     struct Candidate {
         std::string name; // Normalized.
         std::size_t position = 0; // Snapshot position of its player file, or of its account.
         bool owned = false; // An account lists it.
         bool staff_only = false; // Unowned and without a usable password.
+        bool without_inventory = false; // It had no object file.
+        bool without_history = false; // It had no exploit file.
         std::uint64_t id = 0; // Player ID; 0 until its player file has been read.
+        std::set<std::uint64_t> all_ids; // That ID and any its legacy file names carry.
         std::map<std::filesystem::path, std::string> outputs; // Published only if nothing holds it.
         std::optional<HeldEntry> held; // First problem.
         std::optional<RescuedEntry> rescued; // Set when its inventory lost its end.
@@ -54,7 +63,8 @@ namespace {
         std::vector<std::string> result;
         while (true) {
             const auto slash = key.find('/');
-            result.emplace_back(key.substr(0, slash));
+            const auto part = key.substr(0, slash);
+            result.emplace_back(part);
             if (slash == key.npos) {
                 return result;
             }
@@ -69,7 +79,8 @@ namespace {
         constexpr std::size_t FIELD_COUNT = 5; // Fields after the name.
         constexpr std::size_t ID_FIELD = 2; // Position of the ID among them.
         LegacyName result;
-        result.name = file.substr(0, file.find('.'));
+        const auto name_end = file.find('.');
+        result.name = file.substr(0, name_end);
         if (file.size() > INDEXED_LENGTH || !valid_name(result.name)) {
             return std::nullopt;
         }
@@ -115,6 +126,22 @@ namespace {
         return components.back() == file && std::all_of(components.begin(), components.end(), plain);
     }
 
+    // True for <root>/<bucket>/<file> in a folder the server reads characters from.
+    bool holds_characters(const std::vector<std::string>& components)
+    {
+        constexpr std::array<std::string_view, 5> BUCKETS { "A-E", "F-J", "K-O", "P-T", "U-Z" };
+        return components.size() == 3
+            && std::find(BUCKETS.begin(), BUCKETS.end(), components[1]) != BUCKETS.end();
+    }
+
+    // True for a hidden file, which the server skips everywhere.
+    bool hidden(const std::string& file) { return !file.empty() && file.front() == '.'; }
+
+    bool ends_with(std::string_view text, std::string_view ending)
+    {
+        return text.size() > ending.size() && text.substr(text.size() - ending.size()) == ending;
+    }
+
     // Consumes a snapshot file by file. Whatever is left at the end belongs to no character.
     class Planner {
     public:
@@ -133,7 +160,7 @@ namespace {
                 }
             }
 
-            if (!accounts() || !unowned_characters()) {
+            if (!accounts() || !stray_account_files() || !unowned_characters()) {
                 return false;
             }
             count_remaining();
@@ -157,7 +184,7 @@ namespace {
         static void hold(Candidate& in_out_character, std::size_t position, HoldReason reason)
         {
             if (!in_out_character.held) {
-                in_out_character.held = HeldEntry { position, reason };
+                in_out_character.held = HeldEntry { position, reason, in_out_character.name };
             }
         }
 
@@ -182,8 +209,11 @@ namespace {
             std::vector<std::string> keys;
             for (const auto& source : sources) {
                 const auto components = parts(source.first);
-                const bool record = components.front() == "accounts"
-                    && (components.size() == 3 || components.back() == "account.json");
+                const auto& file = components.back();
+                const bool flat_record
+                    = components.size() == 3 && ends_with(file, ".json") && !hidden(file);
+                const bool record
+                    = components.front() == "accounts" && (flat_record || file == "account.json");
                 if (record) {
                     keys.push_back(source.first);
                 }
@@ -208,7 +238,9 @@ namespace {
                     return refuse(input.position, Refusal::Reason::INVALID_ACCOUNT);
                 }
 
-                if (!names.insert(name).second || !emails.insert(account.normalized_email).second) {
+                const bool new_name = names.insert(name).second;
+                const bool new_email = emails.insert(account.normalized_email).second;
+                if (!new_name || !new_email) {
                     return refuse(input.position, Refusal::Reason::SHARED_ACCOUNT);
                 }
 
@@ -218,12 +250,13 @@ namespace {
                 }
                 plan.outputs.emplace(destination, input.bytes);
                 ++plan.counts.accounts;
+                account_folders.insert(folder);
                 owners.emplace_back(account, input.position);
             }
 
             for (const auto& owner : owners) {
-                if (!owned_characters(owner.first, owner.second)
-                    || !vaults(game_account_folder(owner.first.normalized_email))) {
+                const auto folder = game_account_folder(owner.first.normalized_email);
+                if (!owned_characters(owner.first, owner.second) || !vaults(folder)) {
                     return false;
                 }
             }
@@ -249,16 +282,18 @@ namespace {
                     return refuse(position, Refusal::Reason::SHARED_CHARACTER);
                 }
 
-                const bool converted = sources.count(folder + link.character_path) != 0;
-                const auto legacy = legacy_player(character, converted);
-                player(character, folder + link.character_path, legacy);
-                inventory(character, folder + link.object_path, legacy.has_value());
-                exploits(character, folder + link.exploits_path, legacy.has_value());
-                // An older conversion's backup travels with the character unread.
-                const auto backup = folder + character.name + ".migration.json";
-                if (const auto input = take_source(backup)) {
-                    publish(character, backup, *input, std::string(input->bytes));
+                auto source = PlayerSource::LEGACY;
+                if (sources.count(folder + link.character_path)) {
+                    source = PlayerSource::JSON;
                 }
+                const auto legacy = legacy_player(character, source);
+                player(character, folder + link.character_path, legacy);
+                inventory(character, folder + link.object_path, source);
+                exploits(character, folder + link.exploits_path, source);
+                // An early conversion's backup can hold the whole legacy file, with its
+                // recoverable password, so it is never published.
+                const auto backup = take_source(folder + character.name + ".migration.json");
+                plan.counts.leftovers += backup.has_value();
                 characters.push_back(std::move(character));
             }
             return true;
@@ -288,6 +323,62 @@ namespace {
             return true;
         }
 
+        // Deal with what the accounts left in their folders. Returns false for a folder without
+        // an account record, whose lost list could make its characters look unowned.
+        bool stray_account_files()
+        {
+            std::vector<std::string> keys;
+            for (const auto& source : sources) {
+                if (parts(source.first).front() == "accounts") {
+                    keys.push_back(source.first);
+                }
+            }
+
+            for (const auto& key : keys) {
+                const auto input = *take_source(key);
+                const auto components = parts(key);
+                const auto& file = components.back();
+                if (hidden(file)) {
+                    ++plan.counts.unrelated;
+                    continue;
+                }
+
+                if (components.size() > 3) {
+                    const auto folder
+                        = components[0] + "/" + components[1] + "/" + components[2] + "/";
+                    if (!account_folders.count(folder)) {
+                        return refuse(input.position, Refusal::Reason::MISSING_ACCOUNT);
+                    }
+                }
+
+                plan.held.push_back({ input.position, HoldReason::UNEXPECTED_FILE });
+                const auto name_end = file.find('.');
+                const auto name = normalize(file.substr(0, name_end));
+                strays.emplace(name, input.position);
+            }
+
+            for (auto& character : characters) {
+                const auto stray = strays.find(character.name);
+                if (stray != strays.end()) {
+                    hold(character, stray->second, HoldReason::STRAY_FILE);
+                }
+            }
+            return true;
+        }
+
+        // Remove and return <folder>/<bucket>/<name><extension>, or nullopt when there is none.
+        // A name that does not start with a letter has no legacy files of its own: its folder is
+        // the one for deleted characters.
+        std::optional<Input> take_legacy(
+            const std::string& folder, const std::string& name, const std::string& extension)
+        {
+            const auto bucket = game_bucket(name);
+            if (bucket == "ZZZ") {
+                return std::nullopt;
+            }
+            return take_source(folder + "/" + bucket + "/" + name + extension);
+        }
+
         // A character's legacy player file and the ID its name carries.
         struct LegacyPlayer {
             Input input; // The file the server's index prefers.
@@ -296,25 +387,35 @@ namespace {
 
         // Take the character's legacy player files and return the one to convert: the versioned
         // file, or a flat one without it. The others are leftovers, and so are all of them when
-        // converted says the character's JSON exists. Holds a character with several versions.
-        std::optional<LegacyPlayer> legacy_player(Candidate& in_out_character, bool converted)
+        // source is JSON. Holds a character with several versions.
+        std::optional<LegacyPlayer> legacy_player(Candidate& in_out_character, PlayerSource source)
         {
+            const bool superseded = source == PlayerSource::JSON;
             const auto flat = "players/" + game_bucket(in_out_character.name) + "/"
                 + in_out_character.name;
             std::vector<std::string> keys;
             const auto prefix = flat + ".";
-            for (auto entry = sources.lower_bound(prefix);
-                entry != sources.end() && entry->first.find(prefix) == 0; ++entry) {
-                keys.push_back(entry->first);
+            if (game_bucket(in_out_character.name) != "ZZZ") {
+                auto entry = sources.lower_bound(prefix);
+                while (entry != sources.end() && entry->first.find(prefix) == 0) {
+                    keys.push_back(entry->first);
+                    ++entry;
+                }
             }
 
             std::optional<LegacyPlayer> versioned;
             for (const auto& key : keys) {
                 const auto input = *take_source(key);
-                const auto name = legacy_name(key.substr(key.rfind('/') + 1));
+                const auto file_start = key.rfind('/') + 1;
+                const auto file = key.substr(file_start);
+                const auto name = legacy_name(file);
+                if (name && !superseded) {
+                    in_out_character.all_ids.insert(name->indexed_id);
+                }
+
                 if (!name) {
                     plan.held.push_back({ input.position, HoldReason::UNEXPECTED_FILE });
-                } else if (converted) {
+                } else if (superseded) {
                     ++plan.counts.leftovers;
                 } else if (versioned) {
                     hold(in_out_character, input.position, HoldReason::AMBIGUOUS_VERSION);
@@ -323,8 +424,8 @@ namespace {
                 }
             }
 
-            const auto unversioned = take_source(flat);
-            if (unversioned && !converted && !versioned) {
+            const auto unversioned = take_legacy("players", in_out_character.name, "");
+            if (unversioned && !superseded && !versioned) {
                 return LegacyPlayer { *unversioned, 0 };
             }
             plan.counts.leftovers += unversioned.has_value();
@@ -374,6 +475,7 @@ namespace {
 
             const auto& record = *parsed.value();
             in_out_character.id = record.persistent_id.value();
+            in_out_character.all_ids.insert(in_out_character.id);
             if (normalize(record.name) != in_out_character.name) {
                 hold(in_out_character, input.position, HoldReason::NAME_CONFLICT);
                 return;
@@ -393,14 +495,13 @@ namespace {
         }
 
         // Publish the inventory from its JSON, or else from the legacy file, rescuing one whose
-        // own objects are whole. from_legacy is true when the player file was a legacy one; such a
-        // character gets the empty crash save the game's own conversion writes.
+        // own objects are whole. A character from a legacy player file that has neither gets the
+        // empty crash save the game's own conversion writes.
         void inventory(
-            Candidate& in_out_character, const std::string& destination, bool from_legacy)
+            Candidate& in_out_character, const std::string& destination, PlayerSource source)
         {
             constexpr std::int32_t CRASH_SAVE = 1; // RENT_CRASH in structs.h.
-            const auto legacy = take_source("plrobjs/" + game_bucket(in_out_character.name) + "/"
-                + in_out_character.name + ".obj");
+            const auto legacy = take_legacy("plrobjs", in_out_character.name, ".obj");
             if (const auto current = take_source(destination)) {
                 plan.counts.leftovers += legacy.has_value();
                 const auto parsed = decode_inventory(current->bytes);
@@ -426,10 +527,12 @@ namespace {
                     in_out_character.rescued
                         = RescuedEntry { input.position, rescued.value()->first_lost };
                 }
-            } else if (from_legacy) {
-                record.rent_code = CRASH_SAVE;
             } else {
-                return;
+                in_out_character.without_inventory = true;
+                if (source == PlayerSource::JSON) {
+                    return; // The game reads the missing file as empty.
+                }
+                record.rent_code = CRASH_SAVE;
             }
 
             const auto encoded = encode_inventory(record);
@@ -440,13 +543,12 @@ namespace {
             publish(in_out_character, destination, input, *encoded.value());
         }
 
-        // Publish the exploit history from its JSON, or else from the legacy file. from_legacy is
-        // as for inventory(); such a character gets an empty history.
+        // Publish the exploit history from its JSON, or else from the legacy file. A character
+        // from a legacy player file that has neither gets an empty history.
         void exploits(
-            Candidate& in_out_character, const std::string& destination, bool from_legacy)
+            Candidate& in_out_character, const std::string& destination, PlayerSource source)
         {
-            const auto legacy = take_source("exploits/" + game_bucket(in_out_character.name) + "/"
-                + in_out_character.name + ".exploits");
+            const auto legacy = take_legacy("exploits", in_out_character.name, ".exploits");
             if (const auto current = take_source(destination)) {
                 plan.counts.leftovers += legacy.has_value();
                 const auto parsed = decode_exploits(current->bytes);
@@ -465,8 +567,11 @@ namespace {
                     return;
                 }
                 history = *parsed.value();
-            } else if (!from_legacy) {
-                return;
+            } else {
+                in_out_character.without_history = true;
+                if (source == PlayerSource::JSON) {
+                    return; // The game reads the missing file as empty.
+                }
             }
 
             const auto encoded = encode_exploits(history);
@@ -503,7 +608,8 @@ namespace {
             std::vector<std::string> unexpected;
             for (const auto& source : sources) {
                 const auto components = parts(source.first);
-                if (components.front() != "players" || !holds_characters(components)) {
+                if (components.front() != "players" || !holds_characters(components)
+                    || hidden(components[2])) {
                     continue;
                 }
 
@@ -523,10 +629,18 @@ namespace {
             for (const auto& name : names) {
                 Candidate character;
                 character.name = name;
-                const auto legacy = legacy_player(character, false);
-                player(character, unclaimed_file(name, PLAYER), legacy);
-                inventory(character, unclaimed_file(name, INVENTORY), true);
-                exploits(character, unclaimed_file(name, EXPLOITS), true);
+                const auto legacy = legacy_player(character, PlayerSource::LEGACY);
+                const auto player_path = unclaimed_file(name, PLAYER);
+                const auto inventory_path = unclaimed_file(name, INVENTORY);
+                const auto exploits_path = unclaimed_file(name, EXPLOITS);
+                player(character, player_path, legacy);
+                inventory(character, inventory_path, PlayerSource::LEGACY);
+                exploits(character, exploits_path, PlayerSource::LEGACY);
+                const auto stray = strays.find(name);
+                if (stray != strays.end()) {
+                    hold(character, stray->second, HoldReason::POSSIBLY_OWNED);
+                }
+
                 if (!character.held && !claim(character, legacy->input)) {
                     return false;
                 }
@@ -556,17 +670,9 @@ namespace {
             if (!encoded) {
                 return refuse(player_file.position, Refusal::Reason::HASH_FAILED);
             }
-            publish(in_out_character, unclaimed_file(in_out_character.name, CLAIM), player_file,
-                *encoded.value());
+            const auto destination = unclaimed_file(in_out_character.name, CLAIM);
+            publish(in_out_character, destination, player_file, *encoded.value());
             return true;
-        }
-
-        // True for <root>/<bucket>/<file> in a folder the server reads characters from.
-        static bool holds_characters(const std::vector<std::string>& components)
-        {
-            constexpr std::array<std::string_view, 5> BUCKETS { "A-E", "F-J", "K-O", "P-T", "U-Z" };
-            return components.size() == 3
-                && std::find(BUCKETS.begin(), BUCKETS.end(), components[1]) != BUCKETS.end();
         }
 
         // Account for every file no character used.
@@ -576,20 +682,12 @@ namespace {
                 const auto components = parts(source.first);
                 const auto& top = components.front();
                 const auto& file = components.back();
-                const auto ends_with = [&file](std::string_view extension) -> bool {
-                    return file.size() > extension.size()
-                        && file.compare(file.size() - extension.size(), extension.size(), extension)
-                        == 0;
-                };
-                if (top == "accounts") {
-                    // Possibly a character that lost its place on an account's list.
-                    plan.held.push_back({ source.second.position, HoldReason::UNEXPECTED_FILE });
-                } else if (top == "legacy_archive"
+                if (top == "legacy_archive"
                     || (components.size() == 3 && components[1] == "ZZZ")) {
                     ++plan.counts.archived;
                 } else if (holds_characters(components)
-                    && ((top == "plrobjs" && ends_with(".obj"))
-                        || (top == "exploits" && ends_with(".exploits")))) {
+                    && ((top == "plrobjs" && ends_with(file, ".obj"))
+                        || (top == "exploits" && ends_with(file, ".exploits")))) {
                     ++plan.counts.orphans;
                 } else {
                     ++plan.counts.unrelated;
@@ -598,7 +696,8 @@ namespace {
         }
 
         // Hold characters that share a player ID. An owned one keeps its place against unowned
-        // ones. Characters held for another reason still count.
+        // ones. Characters held for another reason still count, by the ID in their file name when
+        // the file itself cannot be read.
         void hold_shared_ids()
         {
             // How many characters use one ID.
@@ -608,22 +707,29 @@ namespace {
             };
             std::map<std::uint64_t, Uses> uses;
             for (const auto& character : characters) {
-                if (character.id) {
-                    auto& entry = uses[character.id];
+                for (const auto id : character.all_ids) {
+                    auto& entry = uses[id];
                     entry.owned += character.owned;
                     ++entry.all;
                 }
             }
+            uses.erase(0); // A flat file name carries no ID.
 
             for (auto& character : characters) {
-                if (character.id == 0) {
-                    continue;
-                }
-                const auto& entry = uses[character.id];
-                const bool conflict
-                    = (character.owned && entry.owned > 1) || (!character.owned && entry.all > 1);
-                if (conflict) {
-                    hold(character, character.position, HoldReason::ID_CONFLICT);
+                for (const auto id : character.all_ids) {
+                    const auto entry = uses.find(id);
+                    if (entry == uses.end()) {
+                        continue;
+                    }
+
+                    auto rivals = entry->second.all;
+                    if (character.owned) {
+                        rivals = entry->second.owned;
+                    }
+
+                    if (rivals > 1) {
+                        hold(character, character.position, HoldReason::ID_CONFLICT);
+                    }
                 }
             }
         }
@@ -640,6 +746,8 @@ namespace {
                 plan.counts.owned += character.owned;
                 plan.counts.unclaimed += !character.owned;
                 plan.counts.staff_only += character.staff_only;
+                plan.counts.without_inventory += character.without_inventory;
+                plan.counts.without_history += character.without_history;
                 if (character.rescued) {
                     plan.rescued.push_back(*character.rescued);
                 }
@@ -656,10 +764,23 @@ namespace {
         Sources sources; // Files no step has used yet.
         std::vector<Candidate> characters; // Every character found, held or not.
         std::set<std::string> owned; // Names on any account's list.
+        std::set<std::string> account_folders; // Folders of the accounts read.
+        std::map<std::string, std::size_t> strays; // Unused account files by character name.
         PlayerImportPlan plan; // The result so far.
         Refusal problem; // Why run() returned false.
     };
 } // namespace
+
+bool import_reads(std::string_view key)
+{
+    const auto components = parts(key);
+    const auto& top = components.front();
+    if (top == "accounts") {
+        return true;
+    }
+    return holds_characters(components)
+        && (top == "players" || top == "plrobjs" || top == "exploits");
+}
 
 outcome::Outcome<PlayerImportPlan, PlayerImportRefusal> plan_player_import(
     const std::vector<SnapshotFile>& snapshot, const ClaimHasher& hash_password)

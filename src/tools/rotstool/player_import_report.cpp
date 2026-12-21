@@ -22,6 +22,10 @@ namespace {
             return "NAME_CONFLICT";
         case HoldReason::ID_CONFLICT:
             return "ID_CONFLICT";
+        case HoldReason::POSSIBLY_OWNED:
+            return "POSSIBLY_OWNED";
+        case HoldReason::STRAY_FILE:
+            return "STRAY_FILE";
         case HoldReason::UNPORTABLE_NAME:
             return "UNPORTABLE_NAME";
         case HoldReason::UNEXPECTED_FILE:
@@ -38,6 +42,8 @@ namespace {
             return "DUPLICATE_KEY";
         case Reason::INVALID_ACCOUNT:
             return "INVALID_ACCOUNT";
+        case Reason::MISSING_ACCOUNT:
+            return "MISSING_ACCOUNT";
         case Reason::SHARED_ACCOUNT:
             return "SHARED_ACCOUNT";
         case Reason::SHARED_CHARACTER:
@@ -88,7 +94,8 @@ void PlayerImportReport::append(const Failure& failure) noexcept
 void PlayerImportReport::record(const FileIssue& issue) noexcept
 {
     // Output names repeat character names and emails, so only the operation is kept.
-    append({ current, rotstool::label(issue.reason), { }, issue.action, issue.platform_error });
+    const auto reason = rotstool::label(issue.reason);
+    append({ current, reason, { }, issue.action, issue.platform_error });
 }
 
 void PlayerImportReport::reject(std::string_view reason) noexcept
@@ -106,18 +113,27 @@ void PlayerImportReport::reject(const PlayerSnapshotReader::Problem& problem) no
 void PlayerImportReport::reject(
     const PlayerImportRefusal& refusal, const std::vector<SnapshotFile>& snapshot) noexcept
 {
-    append({ current, label(refusal.reason), name_at(snapshot, refusal.position), { }, 0 });
+    const auto reason = label(refusal.reason);
+    const auto name = name_at(snapshot, refusal.position);
+    append({ current, reason, name, { }, 0 });
 }
 
 void PlayerImportReport::describe(
     const PlayerImportPlan& plan, const std::vector<SnapshotFile>& snapshot)
 {
     for (const auto& entry : plan.held) {
-        held.push_back({ name_at(snapshot, entry.position), label(entry.reason) });
+        Notice notice;
+        notice.input = name_at(snapshot, entry.position);
+        notice.detail = label(entry.reason);
+        notice.character.assign(entry.character);
+        held.push_back(notice);
     }
 
     for (const auto& entry : plan.rescued) {
-        rescued.push_back({ name_at(snapshot, entry.position), label(entry.first_lost) });
+        Notice notice;
+        notice.input = name_at(snapshot, entry.position);
+        notice.detail = label(entry.first_lost);
+        rescued.push_back(notice);
     }
     counts = plan.counts;
     files = plan.outputs.size();
@@ -135,6 +151,10 @@ void PlayerImportReport::print(int code, std::ostream& out, std::ostream& err) c
         for (const auto& notice : held) {
             err << "HELD players file=";
             notice.input.print(err);
+            if (!notice.character.empty()) {
+                err << " character=";
+                notice.character.print(err);
+            }
             err << " reason=" << notice.detail << '\n';
         }
 
@@ -173,7 +193,8 @@ void PlayerImportReport::print(int code, std::ostream& out, std::ostream& err) c
             out << " files=" << files << " accounts=" << counts.accounts
                 << " vaults=" << counts.vaults << " owned=" << counts.owned
                 << " unclaimed=" << counts.unclaimed << " staff_only=" << counts.staff_only
-                << " held=" << held.size() << " rescued=" << rescued.size()
+                << " without_inventory=" << counts.without_inventory
+                << " without_history=" << counts.without_history << " held=" << held.size() << " rescued=" << rescued.size()
                 << " leftovers=" << counts.leftovers << " orphans=" << counts.orphans
                 << " archived=" << counts.archived << " unrelated=" << counts.unrelated;
         }

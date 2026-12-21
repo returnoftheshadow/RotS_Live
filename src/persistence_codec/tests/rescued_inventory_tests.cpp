@@ -90,7 +90,11 @@ namespace {
             }
             EXPECT_EQ(rescued.value()->first_lost, expected) << length;
             EXPECT_EQ(record.board_points[0] == 9, length >= points_end) << length;
-            EXPECT_EQ(record.aliases.size(), length > aliases_end ? 1u : 0u) << length;
+            std::size_t expected_aliases = 0;
+            if (length > aliases_end) {
+                expected_aliases = 1;
+            }
+            EXPECT_EQ(record.aliases.size(), expected_aliases) << length;
         }
     }
 

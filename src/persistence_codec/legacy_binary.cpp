@@ -221,8 +221,8 @@ namespace {
     }
 
     // Reads everything after the character's own objects. Returns false at the first damaged
-    // section, names it in out_damaged and leaves nothing of it in out_record. A save may end
-    // after its aliases.
+    // section, names it in out_damaged and leaves nothing of it in out_record, because a reader
+    // that lost its place cannot tell real data from noise. A save may end after its aliases.
     [[nodiscard]] bool read_extras(std::string_view bytes, InventoryBundleRecord& out_record,
         std::optional<InventorySection>& out_damaged)
     {

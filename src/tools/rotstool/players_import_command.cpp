@@ -28,6 +28,7 @@ namespace {
         std::string_view destination; // Absolute private scratch root.
         std::string_view producer; // Operator's independent layout confirmation.
         std::optional<std::size_t> accepted_held; // Held entries the operator has reviewed.
+        std::set<std::string> absent; // Folders the operator confirms the copy leaves out.
     };
 
     bool parse_count(std::string_view text, std::optional<std::size_t>& out_count)
@@ -41,7 +42,14 @@ namespace {
         return true;
     }
 
-    bool parse(const std::vector<std::string>& arguments, Request& out_request)
+    // Adds a folder the copy may leave out. Returns false for any other, or a repeated one.
+    bool parse_absent(const std::string& folder, std::set<std::string>& in_out_absent)
+    {
+        const bool optional = folder == "accounts" || folder == "plrobjs" || folder == "exploits";
+        return optional && in_out_absent.insert(folder).second;
+    }
+
+    bool parse(const std::vector<std::string>& arguments, Request& in_out_request)
     {
         if (arguments.size() % 2 != 0) {
             return false;
@@ -54,18 +62,22 @@ namespace {
                 return false;
             }
 
-            if (flag == "--source" && out_request.source.empty()) {
-                out_request.source = value;
-            } else if (flag == "--destination" && out_request.destination.empty()) {
-                out_request.destination = value;
-            } else if (flag == "--producer" && out_request.producer.empty()) {
-                out_request.producer = value;
-            } else if (flag != "--accept-held" || out_request.accepted_held
-                || !parse_count(value, out_request.accepted_held)) {
+            if (flag == "--source" && in_out_request.source.empty()) {
+                in_out_request.source = value;
+            } else if (flag == "--destination" && in_out_request.destination.empty()) {
+                in_out_request.destination = value;
+            } else if (flag == "--producer" && in_out_request.producer.empty()) {
+                in_out_request.producer = value;
+            } else if (flag == "--without") {
+                if (!parse_absent(value, in_out_request.absent)) {
+                    return false;
+                }
+            } else if (flag != "--accept-held" || in_out_request.accepted_held
+                || !parse_count(value, in_out_request.accepted_held)) {
                 return false;
             }
         }
-        return !out_request.source.empty() && !out_request.destination.empty();
+        return !in_out_request.source.empty() && !in_out_request.destination.empty();
     }
 
     // Returns the checked physical path of a root, or nullopt after reporting why not.
@@ -196,7 +208,7 @@ namespace {
         }
 
         report.enter(Phase::SOURCE);
-        PlayerSnapshotReader reader(*source);
+        PlayerSnapshotReader reader(*source, request.absent);
         std::vector<SnapshotFile> snapshot;
         if (!reader.read(snapshot)) {
             report.reject(reader.problem());

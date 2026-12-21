@@ -1,4 +1,5 @@
 #include "../account_management_identity.h"
+#include "../account_management_storage.h"
 #include "../exploits_json.h"
 #include "../objects_json.h"
 #include "../structs.h"
@@ -25,6 +26,11 @@ namespace disk = std::filesystem;
 
 constexpr char EMAIL[] = "tester@example.com";
 constexpr long LINKED_AT = 1700010000;
+
+// Ways the two conversions can agree.
+constexpr char SAME[] = "same content"; // Both converted the character.
+constexpr char REFUSED[] = "refused by both"; // Neither did.
+constexpr char RESCUED[] = "rescued"; // Only the import did, without the damaged end.
 
 // One character's legacy files.
 using Snapshot = std::vector<SnapshotFile>;
@@ -101,7 +107,7 @@ bool game_converts(const std::string& name)
 }
 
 // Converts one character both ways in the current directory, which must be empty. Returns an
-// empty string when the results agree, else a label without any saved text.
+// one of the three agreements below, else a label without any saved text.
 std::string compare(const std::string& name, const Snapshot& files)
 {
     for (const std::string folder : { "accounts", "players", "plrobjs", "exploits" }) {
@@ -119,7 +125,10 @@ std::string compare(const std::string& name, const Snapshot& files)
     const auto unowned = plan_player_import(files, fixed_hash);
     if (!rots::persistence_codec::valid_name(name)) {
         // No account can list it, so the game cannot convert it.
-        return unowned && !unowned.value()->held.empty() ? "" : "converted an impossible name";
+        if (unowned && !unowned.value()->held.empty()) {
+            return REFUSED;
+        }
+        return "converted an impossible name";
     }
     auto linked = files;
     linked.push_back({ folder + "account.json", account_json("\"" + name + "\"") });
@@ -129,12 +138,18 @@ std::string compare(const std::string& name, const Snapshot& files)
     }
 
     const bool converted = game_converts(name);
-    if (!unowned.value()->rescued.empty()) {
-        return converted ? "rescued what the game converts" : "";
+    const bool rescued = !unowned.value()->rescued.empty();
+    const bool held = !unowned.value()->held.empty() || !owned.value()->held.empty();
+    if (converted && (rescued || held)) {
+        return "left out what the game converts";
     }
 
-    if (!unowned.value()->held.empty() || !owned.value()->held.empty()) {
-        return converted ? "held what the game converts" : "";
+    if (rescued) {
+        return RESCUED;
+    }
+
+    if (held) {
+        return REFUSED;
     }
 
     if (!converted) {
@@ -155,7 +170,7 @@ std::string compare(const std::string& name, const Snapshot& files)
             return "unclaimed" + extension;
         }
     }
-    return { };
+    return SAME;
 }
 
 // Runs each comparison in a fresh folder with an empty player index.
@@ -183,6 +198,18 @@ std::string aragorn()
     return text;
 }
 
+TEST(PlayerImportParity, UsesTheGamesFoldersForEveryFirstCharacter)
+{
+    for (const char* name : { "", "9lives", "_x" }) {
+        EXPECT_EQ(game_bucket(name), account::account_bucket_for_name(name)) << name;
+    }
+
+    for (char letter = 'a'; letter <= 'z'; ++letter) {
+        const std::string name(1, letter);
+        EXPECT_EQ(game_bucket(name), account::account_bucket_for_name(name)) << name;
+    }
+}
+
 TEST(PlayerImportParity, WritesTheSameContentAsTheGameForACharacterWithBelongings)
 {
     objects_json::ObjectSaveData objects;
@@ -207,22 +234,22 @@ TEST(PlayerImportParity, WritesTheSameContentAsTheGameForACharacterWithBelonging
     EXPECT_EQ(compare_alone("aragorn",
                   { { PLAYER_KEY, aragorn() }, { "plrobjs/A-E/aragorn.obj", inventory },
                       { "exploits/A-E/aragorn.exploits", history } }),
-        "");
+        SAME);
 }
 
 TEST(PlayerImportParity, WritesTheSameEmptyRecordsAsTheGameForACharacterWithNothing)
 {
-    EXPECT_EQ(compare_alone("aragorn", { { PLAYER_KEY, aragorn() } }), "");
+    EXPECT_EQ(compare_alone("aragorn", { { PLAYER_KEY, aragorn() } }), SAME);
 }
 
 TEST(PlayerImportParity, HoldsWhatTheGameRefuses)
 {
     EXPECT_EQ(compare_alone("aragorn",
                   { { PLAYER_KEY, aragorn() }, { "plrobjs/A-E/aragorn.obj", "damaged" } }),
-        "");
+        REFUSED);
     EXPECT_EQ(compare_alone("aragorn",
                   { { PLAYER_KEY, aragorn() }, { "exploits/A-E/aragorn.exploits", "damaged" } }),
-        "");
+        REFUSED);
 }
 
 // Runs only when ROTS_PLAYER_SNAPSHOT names an absolute copy of lib with legacy players. Prints
@@ -242,18 +269,21 @@ TEST_P(PlayerImportSnapshotParity, AgreesWithTheGameOnEveryCharacter)
     const std::string first(1, GetParam());
     const auto bucket = game_bucket(first);
     std::error_code error;
-    for (const auto& entry : disk::directory_iterator(root / "players" / bucket, error)) {
-        const auto file = entry.path().filename().string();
+    disk::directory_iterator entry(root / "players" / bucket, error);
+    for (; !error && entry != disk::directory_iterator(); entry.increment(error)) {
+        const auto file = entry->path().filename().string();
         if (file.compare(0, 1, first) != 0) {
             continue;
         }
 
-        const auto name = file.substr(0, file.find('.'));
-        Snapshot files { { "players/" + bucket + "/" + file, read(entry.path()) } };
+        const auto name_end = file.find('.');
+        const auto name = file.substr(0, name_end);
+        Snapshot files { { "players/" + bucket + "/" + file, read(entry->path()) } };
         const std::string inventory = "plrobjs/" + bucket + "/" + name + ".obj";
         const std::string history = "exploits/" + bucket + "/" + name + ".exploits";
         for (const auto& key : { inventory, history }) {
-            if (disk::exists(root / key, error)) {
+            std::error_code missing;
+            if (disk::exists(root / key, missing)) {
                 files.push_back({ key, read(root / key) });
             }
         }
@@ -261,13 +291,17 @@ TEST_P(PlayerImportSnapshotParity, AgreesWithTheGameOnEveryCharacter)
     }
     ASSERT_FALSE(error) << error.message();
 
-    for (const auto& result : results) {
-        if (result.first.empty()) {
-            std::cout << "characters in agreement: " << result.second << '\n';
-        } else {
-            ADD_FAILURE() << result.first << ": " << result.second;
-        }
+    int agreed = 0;
+    for (const std::string outcome : { SAME, RESCUED, REFUSED }) {
+        std::cout << outcome << ": " << results[outcome] << '\n';
+        agreed += results[outcome];
+        results.erase(outcome);
     }
+
+    for (const auto& difference : results) {
+        ADD_FAILURE() << difference.first << ": " << difference.second;
+    }
+    std::cout << "characters in agreement: " << agreed << '\n';
 }
 
 INSTANTIATE_TEST_SUITE_P(Letters, PlayerImportSnapshotParity, testing::Range('a', '{'));

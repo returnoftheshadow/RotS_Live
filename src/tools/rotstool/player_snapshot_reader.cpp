@@ -1,8 +1,8 @@
 #include "player_snapshot_reader.h"
+#include "rots/storage_fs/player_import_plan.h"
 #include <algorithm>
 #include <cerrno>
 #include <fstream>
-#include <iterator>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -10,26 +10,9 @@
 namespace rotstool {
 namespace disk = std::filesystem;
 using rots::storage_fs::SnapshotFile;
-namespace {
-    constexpr std::string_view ACCOUNTS = "accounts/";
-
-    // True for a file the import reads. The rest are deleted characters, the legacy archive and
-    // files outside the folders the game keeps characters in, which it only counts.
-    bool needs_bytes(std::string_view key)
-    {
-        if (key.compare(0, ACCOUNTS.size(), ACCOUNTS) == 0) {
-            return true;
-        }
-        const auto folder = key.find('/');
-        const auto file = key.find('/', folder + 1);
-        const auto bucket = key.substr(folder + 1, file - folder - 1);
-        return file != key.npos && bucket != "ZZZ" && key.substr(0, folder) != "legacy_archive"
-            && key.find('/', file + 1) == key.npos;
-    }
-} // namespace
-
-PlayerSnapshotReader::PlayerSnapshotReader(disk::path root)
+PlayerSnapshotReader::PlayerSnapshotReader(disk::path root, std::set<std::string> absent)
     : snapshot_root(std::move(root))
+    , absent_folders(std::move(absent))
 {
 }
 
@@ -41,6 +24,7 @@ bool PlayerSnapshotReader::fail(std::string_view reason, const disk::path& file,
 
 bool PlayerSnapshotReader::list(std::vector<SnapshotFile>& out_files)
 {
+    out_files.clear();
     std::error_code error;
     const auto root = disk::symlink_status(snapshot_root, error);
     if (!disk::is_directory(root)) {
@@ -51,11 +35,18 @@ bool PlayerSnapshotReader::list(std::vector<SnapshotFile>& out_files)
         { "accounts", "players", "plrobjs", "exploits", "legacy_archive" }) {
         const auto top = snapshot_root / folder;
         const auto status = disk::symlink_status(top, error);
+        const bool confirmed_absent = absent_folders.count(folder) != 0;
         if (status.type() == disk::file_type::not_found) {
-            if (folder == "players") {
+            // Without accounts, owned characters would look unowned. Without the other two,
+            // characters would lose their belongings or history unseen.
+            if (!confirmed_absent && folder != "legacy_archive") {
                 return fail("REQUIRED_SOURCE_DIRECTORY_MISSING", folder);
             }
-            continue; // Older copies have no accounts, and most no archive.
+            continue;
+        }
+
+        if (confirmed_absent) {
+            return fail("CONFIRMED_ABSENT_DIRECTORY_EXISTS", folder);
         }
 
         if (!disk::is_directory(status)) {
@@ -98,12 +89,18 @@ bool PlayerSnapshotReader::list(std::vector<SnapshotFile>& out_files)
 
 bool PlayerSnapshotReader::load(SnapshotFile& in_out_file, std::size_t& in_out_total)
 {
-    if (!needs_bytes(in_out_file.key)) {
+    if (!rots::storage_fs::import_reads(in_out_file.key)) {
         return true;
     }
 
+    // Look again right before opening, in case a link took the listed file's place.
     std::error_code error;
     const auto path = snapshot_root / in_out_file.key;
+    const auto status = disk::symlink_status(path, error);
+    if (error || !disk::is_regular_file(status)) {
+        return fail("UNREADABLE_FILE", in_out_file.key, error.value());
+    }
+
     const auto size = disk::file_size(path, error);
     if (error) {
         return fail("UNREADABLE_FILE", in_out_file.key, error.value());
@@ -112,16 +109,21 @@ bool PlayerSnapshotReader::load(SnapshotFile& in_out_file, std::size_t& in_out_t
     if (size > MAX_FILE_BYTES) {
         return fail("FILE_TOO_LARGE", in_out_file.key);
     }
-    in_out_total += static_cast<std::size_t>(size);
+
+    const auto expected = static_cast<std::size_t>(size);
+    in_out_total += expected;
     if (in_out_total > MAX_TOTAL_BYTES) {
         return fail("SNAPSHOT_TOO_LARGE", in_out_file.key);
     }
 
+    // Ask for one byte more than expected, so a growing file is noticed and never followed.
     errno = 0;
     std::ifstream input(path, std::ios::binary);
-    in_out_file.bytes.assign(
-        std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
-    if (!input || in_out_file.bytes.size() != size) {
+    in_out_file.bytes.resize(expected + 1);
+    input.read(in_out_file.bytes.data(), static_cast<std::streamsize>(expected + 1));
+    const auto count = static_cast<std::size_t>(input.gcount());
+    in_out_file.bytes.resize(count);
+    if (!input.eof() || count != expected) {
         return fail("UNREADABLE_FILE", in_out_file.key, errno);
     }
     return true;
@@ -130,7 +132,6 @@ bool PlayerSnapshotReader::load(SnapshotFile& in_out_file, std::size_t& in_out_t
 bool PlayerSnapshotReader::read(std::vector<SnapshotFile>& out_files)
 {
     failure = { };
-    out_files.clear();
     if (!list(out_files)) {
         return false;
     }

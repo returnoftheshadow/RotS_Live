@@ -308,6 +308,12 @@ updated together. Keep its public headers under `include/rots/<component>/`.
 
 ### Phase 3B — player saves on scratch storage
 
+For an offline conversion, use `storage_fs::plan_player_import` through
+`rotstool players import` (see the [operator guide](../../docs/rotstool.md)). It writes the
+game's own folders and holds damaged characters out one by one. `migrate_players`
+below fills the separate layout `PlayerFiles` uses, and stays until that store
+adopts the game's folders.
+
 The server still owns all live writes. `persistence_codec` reads account,
 character, equipment, vault and exploit JSON. `LegacyMigrationAdapter` reads
 version 1 player **text** and the little-endian 32-bit inventory and exploit
@@ -520,8 +526,9 @@ libraries. Two of them also offer services for saved records on a scratch tree.
   `index_current()` before using it. Changes refuse a stale snapshot with
   `INDEX_STALE`, which a rebuild cures, and with `RECOVERY_REQUIRED` after a
   partial commit, when the stored files need inspection first. Other writers of
-  accounts and characters commit through the same coordinator. The initial
-  player import uses `commit_character_change`. `AccountService` never changes a
+  accounts and characters commit through the same coordinator. `migrate_players`
+  uses `commit_character_change`; `rotstool players import` publishes to an
+  empty tree with no index and commits plainly. `AccountService` never changes a
   roster, so it uses `commit_unindexed_change`, which invalidates snapshots only
   when it stops halfway.
 
