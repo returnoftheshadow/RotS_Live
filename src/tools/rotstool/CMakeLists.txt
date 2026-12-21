@@ -41,6 +41,7 @@ set(ROTSTOOL_LEAF_LIST
     dice
     domain_ids
     json
+    legacy_archive
     outcome
     persistence_codec
     persistence_dto
@@ -66,6 +67,7 @@ if(BUILD_TESTING)
         ${ROTSTOOL_COMMAND_SOURCES}
         "${ROTS_SRC_ROOT}/tests/rotstool_command_tests.cpp"
         "${ROTS_SRC_ROOT}/tests/rotstool_catalog_objects_tests.cpp"
+        "${ROTS_SRC_ROOT}/tests/rotstool_legacy_commands_tests.cpp"
         "${ROTS_SRC_ROOT}/tests/rotstool_operational_import_tests.cpp"
         "${ROTS_SRC_ROOT}/tests/rotstool_operational_publish_tests.cpp"
         "${ROTS_SRC_ROOT}/tests/rotstool_path_boundary_tests.cpp"

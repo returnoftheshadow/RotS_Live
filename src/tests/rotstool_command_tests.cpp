@@ -48,7 +48,9 @@ TEST(RotstoolCommand, ListsCommandsInOrderAndDistinguishesDispatchFromHelpErrors
                                 "  help  Lists the commands, or prints one command's usage.\n"
                                 "  fixtures write  Writes a test account and characters into a lib from a fixture spec.\n"
                                 "  operational import  Converts an offline snapshot into a verified private copy.\n"
-                                "  catalog objects  Writes an offline object catalogue.\n";
+                                "  catalog objects  Writes an offline object catalogue.\n"
+                                "  legacy list  Lists archived legacy character bundles under a lib.\n"
+                                "  legacy restore  Copies an archived legacy bundle back into legacy directories.\n";
     std::ostringstream out;
     std::ostringstream err;
     const int status = rotstool::run_rotstool({ "help" }, out, err);
@@ -62,6 +64,8 @@ TEST(RotstoolCommand, ListsCommandsInOrderAndDistinguishesDispatchFromHelpErrors
         { { }, "" },
         { { "fixtures" }, "rotstool: unknown command 'fixtures'.\n" },
         { { "operational", "impor" }, "rotstool: unknown command 'operational'.\n" },
+        { { "legacy" }, "rotstool: unknown command 'legacy'.\n" },
+        { { "help", "legacy" }, "rotstool help: no command named 'legacy'.\n" },
         { { "help", "fixtures" }, unknown_topic },
         { { "help", "fixtures", "write", "extra" }, unknown_topic },
     };

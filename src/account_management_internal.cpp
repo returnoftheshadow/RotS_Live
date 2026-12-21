@@ -459,81 +459,6 @@ namespace {
         return true;
     }
 
-    void append_restore_failure(std::string* error_message, const std::string& restore_error)
-    {
-        if (restore_error.empty())
-            return;
-
-        if (error_message == nullptr)
-            return;
-
-        if (error_message->empty())
-            *error_message = restore_error;
-        else
-            *error_message += " Restore also failed: " + restore_error;
-    }
-
-    // Best-effort rollback of already-retired legacy files from snapshot_data; appends any restore
-    // failure messages onto error_message.
-    void restore_retired_legacy_files(const std::string& player_file_path, const std::string& object_file_path, const std::string& exploits_file_path, const CharacterMigrationData& snapshot_data, bool restore_player, bool restore_object, bool restore_exploits, std::string* error_message)
-    {
-        if (restore_player) {
-            std::string restore_error;
-            if (!write_snapshot_bytes(player_file_path, snapshot_data.player_file, true, &restore_error))
-                append_restore_failure(error_message, restore_error);
-        }
-
-        if (restore_object) {
-            std::string restore_error;
-            if (!write_snapshot_bytes(object_file_path, snapshot_data.object_file, false, &restore_error))
-                append_restore_failure(error_message, restore_error);
-        }
-
-        if (restore_exploits) {
-            std::string restore_error;
-            if (!write_snapshot_bytes(exploits_file_path, snapshot_data.exploits_file, false, &restore_error))
-                append_restore_failure(error_message, restore_error);
-        }
-    }
-
-    // Removes legacy player, object, exploit, and optional stale flat player files after migration,
-    // attempting rollback via restore_retired_legacy_files if a later removal fails.
-    bool retire_legacy_character_files_after_migration(const std::string& player_file_path, const std::string& stale_flat_player_file_path, const std::string& object_file_path, const std::string& exploits_file_path, const CharacterMigrationData& snapshot_data, std::string* error_message)
-    {
-        const bool had_player_file = path_exists(player_file_path);
-        const bool had_object_file = path_exists(object_file_path);
-        bool retired_player = false;
-        bool retired_object = false;
-
-        if (std::remove(player_file_path.c_str()) != 0 && errno != ENOENT) {
-            set_error(error_message, "Failed to retire legacy player file '" + player_file_path + "': " + std::strerror(errno));
-            return false;
-        }
-        retired_player = had_player_file;
-
-        if (std::remove(object_file_path.c_str()) != 0 && errno != ENOENT) {
-            set_error(error_message, "Failed to retire legacy object file '" + object_file_path + "': " + std::strerror(errno));
-            restore_retired_legacy_files(player_file_path, object_file_path, exploits_file_path, snapshot_data, retired_player, false, false, error_message);
-            return false;
-        }
-        retired_object = had_object_file;
-
-        if (std::remove(exploits_file_path.c_str()) != 0 && errno != ENOENT) {
-            set_error(error_message, "Failed to retire legacy exploit file '" + exploits_file_path + "': " + std::strerror(errno));
-            restore_retired_legacy_files(player_file_path, object_file_path, exploits_file_path, snapshot_data, retired_player, retired_object, false, error_message);
-            return false;
-        }
-
-        if (!stale_flat_player_file_path.empty() && std::remove(stale_flat_player_file_path.c_str()) != 0 && errno != ENOENT) {
-            set_error(error_message, "Failed to retire stale legacy player file '" + stale_flat_player_file_path + "': " + std::strerror(errno));
-            restore_retired_legacy_files(player_file_path, object_file_path, exploits_file_path, snapshot_data, retired_player, retired_object, true, error_message);
-            return false;
-        }
-
-        set_error(error_message, "");
-        return true;
-    }
-
     // Removes generated account-native character, object, exploit, and snapshot files on rollback.
     void cleanup_account_native_migration_outputs(const std::string& root_directory, const std::string& account_name, const std::string& character_name)
     {
@@ -543,14 +468,129 @@ namespace {
         std::remove(account_character_snapshot_path(root_directory, account_name, character_name).c_str());
     }
 
-    // Returns true if every legacy file still matches snapshot_data's presence flags.
-    // Rollback cleanup is safe only while legacy originals remain intact on disk; once retired,
-    // the account-native files are the only copy of the character.
-    bool legacy_originals_are_intact(const CharacterMigrationData& snapshot_data, const std::string& player_file_path, const std::string& object_file_path, const std::string& exploits_file_path)
+    // Holds verified account-native migration outputs and a reserved archive bundle awaiting move.
+    struct StagedLegacyMigration {
+        // Captured snapshot metadata returned to callers on completion.
+        CharacterMigrationData snapshot;
+        // Source legacy files to archive after account link commit.
+        legacy_archive::LegacyFileSet sources;
+        // Whether stale_flat_player_file existed before archiving.
+        bool stale_flat_present = false;
+        // Player idnum captured during conversion, reused for fallback archive reservations.
+        long idnum = 0;
+        // Reserved write-once archive bundle directory for this conversion.
+        legacy_archive::ReservedBundle reserved_bundle;
+        // Populated when a partial archive rollback leaves files stuck in this bundle.
+        std::filesystem::path partial_bundle_dir;
+        // Bundle ID corresponding to partial_bundle_dir.
+        std::string partial_bundle_id;
+    };
+
+    // Keeps up to 2 leading chars of the local part and domain label plus the TLD
+    // (e.g., "player@example.com" -> "pl***@ex***.com") for operator diagnosis without raw PII.
+    std::string obfuscate_email_token(std::string_view token)
     {
-        return path_exists(player_file_path) == snapshot_data.player_file.present
-            && path_exists(object_file_path) == snapshot_data.object_file.present
-            && path_exists(exploits_file_path) == snapshot_data.exploits_file.present;
+        const std::size_t at_pos = token.find('@');
+        if (at_pos == std::string_view::npos) {
+            return std::string(token);
+        }
+
+        const bool has_multiple_ats = token.find('@', at_pos + 1) != std::string_view::npos;
+        if (at_pos == 0 || at_pos + 1 >= token.size() || has_multiple_ats) {
+            return "***@***";
+        }
+
+        const std::string_view local = token.substr(0, at_pos);
+        const std::string_view domain = token.substr(at_pos + 1);
+        std::size_t local_keep = 1;
+        if (local.size() >= 3) {
+            local_keep = 2;
+        }
+
+        const std::string_view local_prefix = local.substr(0, local_keep);
+        std::string result(local_prefix);
+        result += "***@";
+
+        const std::size_t last_dot = domain.rfind('.');
+        if (last_dot == std::string_view::npos || last_dot == 0 || last_dot + 1 >= domain.size()) {
+            result += domain.substr(0, 1);
+            result += "***";
+            return result;
+        }
+
+        const std::string_view host = domain.substr(0, last_dot);
+        const std::string_view tld = domain.substr(last_dot);
+        std::size_t host_keep = 1;
+        if (host.size() >= 3) {
+            host_keep = 2;
+        }
+
+        result += host.substr(0, host_keep);
+        result += "***";
+        result += tld;
+        return result;
+    }
+
+    // Returns true for characters that can appear inside an email token in filesystem paths.
+    bool is_email_token_char(char character)
+    {
+        const unsigned char value = static_cast<unsigned char>(character);
+        const bool is_alpha = (value >= 'a' && value <= 'z') || (value >= 'A' && value <= 'Z');
+        const bool is_digit = (value >= '0' && value <= '9');
+        if (is_alpha || is_digit) {
+            return true;
+        }
+
+        return value == '.' || value == '_' || value == '-' || value == '+' || value == '%' || value == '@';
+    }
+
+    // Obfuscates every email-shaped token inside error_text while preserving paths and OS causes.
+    std::string obfuscate_account_emails_in_error(std::string_view error_text)
+    {
+        std::string result;
+        result.reserve(error_text.size());
+        std::size_t index = 0;
+        while (index < error_text.size()) {
+            if (!is_email_token_char(error_text[index])) {
+                result.push_back(error_text[index]);
+                ++index;
+                continue;
+            }
+
+            const std::size_t token_start = index;
+            while (index < error_text.size() && is_email_token_char(error_text[index])) {
+                ++index;
+            }
+
+            const std::string_view token = error_text.substr(token_start, index - token_start);
+            if (token.find('@') != std::string_view::npos) {
+                result += obfuscate_email_token(token);
+            } else {
+                result += token;
+            }
+        }
+
+        return result;
+    }
+
+    // Returns true if every legacy file still matches the staged presence flags.
+    // Rollback cleanup is safe only while legacy originals remain intact on disk; once archived,
+    // the account-native files are the only active copy of the character.
+    bool legacy_originals_are_intact(const StagedLegacyMigration& staged)
+    {
+        const std::string player_path = staged.sources.player_file.string();
+        const std::string stale_flat_path = staged.sources.stale_flat_player_file.string();
+        const std::string object_path = staged.sources.object_file.string();
+        const std::string exploits_path = staged.sources.exploits_file.string();
+        const bool stale_flat_intact = stale_flat_path.empty()
+            || path_exists(stale_flat_path) == staged.stale_flat_present;
+        const bool player_exists = path_exists(player_path);
+        const bool object_exists = path_exists(object_path);
+        const bool exploits_exists = path_exists(exploits_path);
+        return player_exists == staged.snapshot.player_file.present
+            && stale_flat_intact
+            && object_exists == staged.snapshot.object_file.present
+            && exploits_exists == staged.snapshot.exploits_file.present;
     }
 
     // --- Conversion loss guard ---
@@ -783,82 +823,331 @@ namespace {
         return true;
     }
 
-    // Reads legacy files into a snapshot, writes and verifies account-native character, object, and
-    // exploit JSON files, retires legacy originals, and cleans up any transitional snapshot file.
-    bool migrate_legacy_character_files_internal(const std::string& root_directory, const std::string& account_name, const std::string& character_name, const std::string& player_file_path, const std::string& stale_flat_player_file_path, const std::string& object_file_path, const std::string& exploits_file_path, long migrated_at, CharacterMigrationData* migration, std::string* error_message)
+    // Rolls back staged account-native outputs only while every legacy original remains intact.
+    void roll_back_account_native_outputs_if_safe(const std::string& root_directory,
+        const std::string& account_name, const std::string& character_name,
+        const StagedLegacyMigration& staged)
     {
-        CharacterMigrationData snapshot_data;
+        if (legacy_originals_are_intact(staged)) {
+            cleanup_account_native_migration_outputs(root_directory, account_name, character_name);
+            return;
+        }
+
+        std::fprintf(stderr,
+            "SYSERR: Conversion of '%s' for account '%s' failed after its legacy files were moved; keeping the account-native files because they may be the only complete copy of the character.\n",
+            character_name.c_str(),
+            account_name.c_str());
+    }
+
+    // Reads legacy files, writes and verifies account-native JSON files, and reserves an archive
+    // bundle directory without moving or deleting any legacy files. Cleans up outputs on failure.
+    bool stage_and_verify_legacy_migration(const std::string& root_directory,
+        const std::string& account_name, const std::string& character_name,
+        const std::string& player_file_path, const std::string& stale_flat_player_file_path,
+        const std::string& object_file_path, const std::string& exploits_file_path,
+        long migrated_at, StagedLegacyMigration& out_staged, std::string* out_error_message)
+    {
+        out_staged = StagedLegacyMigration {};
+        CharacterMigrationData& snapshot_data = out_staged.snapshot;
         snapshot_data.account_name = normalize_account_name(account_name);
         snapshot_data.character_name = normalize_account_name(character_name);
         snapshot_data.migrated_at = migrated_at;
 
-        if (!read_file_bytes(player_file_path, true, &snapshot_data.player_file, error_message))
-            return false;
-        if (!read_file_bytes(object_file_path, false, &snapshot_data.object_file, error_message))
-            return false;
-        if (!read_file_bytes(exploits_file_path, false, &snapshot_data.exploits_file, error_message))
-            return false;
-        char_file_u converted_source {};
-        if (!hydrate_account_native_character_file_from_migration(root_directory, account_name, character_name, snapshot_data, error_message, &converted_source))
-            return false;
+        out_staged.sources.player_file = player_file_path;
+        out_staged.sources.stale_flat_player_file = stale_flat_player_file_path;
+        out_staged.sources.object_file = object_file_path;
+        out_staged.sources.exploits_file = exploits_file_path;
+        out_staged.stale_flat_present = !stale_flat_player_file_path.empty() && path_exists(stale_flat_player_file_path);
 
-        // Every abandonment below goes through here rather than calling cleanup directly: rollback
-        // only deletes account-native outputs while legacy originals remain intact (after
-        // retirement they are the only copy). On refusal before retirement, legacy files stay
-        // intact and admin_link_and_migrate_character never reaches add_character_to_account.
-        const auto roll_back_account_native_outputs = [&]() {
-            if (legacy_originals_are_intact(snapshot_data, player_file_path, object_file_path, exploits_file_path)) {
-                cleanup_account_native_migration_outputs(root_directory, account_name, character_name);
-                return;
+        if (!read_file_bytes(player_file_path, true, &snapshot_data.player_file, out_error_message)) {
+            return false;
+        }
+
+        if (!read_file_bytes(object_file_path, false, &snapshot_data.object_file, out_error_message)) {
+            return false;
+        }
+
+        if (!read_file_bytes(exploits_file_path, false, &snapshot_data.exploits_file, out_error_message)) {
+            return false;
+        }
+
+        char_file_u converted_source {};
+        if (!hydrate_account_native_character_file_from_migration(root_directory, account_name, character_name, snapshot_data, out_error_message, &converted_source)) {
+            return false;
+        }
+
+        if (!verify_converted_character_file(root_directory, account_name, character_name, converted_source, out_error_message)) {
+            roll_back_account_native_outputs_if_safe(root_directory, account_name, character_name, out_staged);
+            return false;
+        }
+
+        objects_json::ObjectSaveData converted_objects;
+        if (!hydrate_account_native_object_file_from_migration(root_directory, account_name, character_name, snapshot_data, out_error_message, &converted_objects)) {
+            roll_back_account_native_outputs_if_safe(root_directory, account_name, character_name, out_staged);
+            return false;
+        }
+
+        bool object_file_verified = false;
+        if (snapshot_data.object_file.present) {
+            object_file_verified = verify_converted_object_file(root_directory, account_name, character_name, converted_objects, out_error_message);
+        } else {
+            object_file_verified = verify_default_object_file_reads_back(root_directory, account_name, character_name, out_error_message);
+        }
+
+        if (!object_file_verified) {
+            roll_back_account_native_outputs_if_safe(root_directory, account_name, character_name, out_staged);
+            return false;
+        }
+
+        std::vector<exploit_record> converted_exploits;
+        if (!hydrate_account_native_exploit_file_from_migration(root_directory, account_name, character_name, snapshot_data, out_error_message, &converted_exploits)) {
+            roll_back_account_native_outputs_if_safe(root_directory, account_name, character_name, out_staged);
+            return false;
+        }
+
+        bool exploit_file_verified = false;
+        if (snapshot_data.exploits_file.present) {
+            exploit_file_verified = verify_converted_exploit_file(root_directory, account_name, character_name, converted_exploits, out_error_message);
+        } else {
+            exploit_file_verified = verify_default_exploit_file_reads_back_empty(root_directory, account_name, character_name, out_error_message);
+        }
+
+        if (!exploit_file_verified) {
+            roll_back_account_native_outputs_if_safe(root_directory, account_name, character_name, out_staged);
+            return false;
+        }
+
+        out_staged.idnum = converted_source.specials2.idnum;
+        std::string archive_error;
+        if (!legacy_archive::reserve_bundle(root_directory, character_name, migrated_at,
+                out_staged.idnum, out_staged.reserved_bundle, archive_error)) {
+            set_error(out_error_message, archive_error);
+            roll_back_account_native_outputs_if_safe(root_directory, account_name, character_name, out_staged);
+            return false;
+        }
+
+        return true;
+    }
+
+    // Moves staged legacy files into the reserved archive bundle and best-effort cleans up any
+    // transitional .migration.json sidecar. When out_archive_rolled_back_cleanly is non-null,
+    // sets it to true iff no moved file remained stuck inside the archive bundle on failure.
+    bool finalize_staged_legacy_migration(const std::string& root_directory,
+        const std::string& account_name, const std::string& character_name,
+        StagedLegacyMigration& in_out_staged, std::string* out_error_message,
+        bool* out_archive_rolled_back_cleanly = nullptr)
+    {
+        if (out_archive_rolled_back_cleanly != nullptr) {
+            *out_archive_rolled_back_cleanly = true;
+        }
+
+        legacy_archive::ArchivedBundle archived;
+        std::string archive_error;
+        if (!legacy_archive::archive_files(in_out_staged.reserved_bundle, in_out_staged.sources, archived, archive_error)) {
+            const bool rolled_back_cleanly = archived.moved_files.empty();
+            if (out_archive_rolled_back_cleanly != nullptr) {
+                *out_archive_rolled_back_cleanly = rolled_back_cleanly;
             }
 
-            std::fprintf(stderr, "SYSERR: Conversion of '%s' failed after its legacy files were retired; keeping the account-native files at '%s' because they are now the only copy of the character.\n",
-                character_name.c_str(), account_character_directory(root_directory, account_name, character_name).c_str());
-        };
+            if (!rolled_back_cleanly) {
+                in_out_staged.partial_bundle_dir = archived.bundle_dir;
+                in_out_staged.partial_bundle_id = archived.bundle_id;
+                const std::string bundle_dir_text = archived.bundle_dir.string();
+                std::fprintf(stderr,
+                    "SYSERR: Archive rollback for '%s' (account '%s') left %zu file(s) in '%s': %s\n",
+                    character_name.c_str(), account_name.c_str(),
+                    archived.moved_files.size(), bundle_dir_text.c_str(),
+                    archive_error.c_str());
+            }
 
-        if (!verify_converted_character_file(root_directory, account_name, character_name, converted_source, error_message)) {
-            roll_back_account_native_outputs();
-            return false;
-        }
-        objects_json::ObjectSaveData converted_objects;
-        if (!hydrate_account_native_object_file_from_migration(root_directory, account_name, character_name, snapshot_data, error_message, &converted_objects)) {
-            roll_back_account_native_outputs();
-            return false;
-        }
-        const bool object_file_verified = snapshot_data.object_file.present
-            ? verify_converted_object_file(root_directory, account_name, character_name, converted_objects, error_message)
-            : verify_default_object_file_reads_back(root_directory, account_name, character_name, error_message);
-        if (!object_file_verified) {
-            roll_back_account_native_outputs();
-            return false;
-        }
-        std::vector<exploit_record> converted_exploits;
-        if (!hydrate_account_native_exploit_file_from_migration(root_directory, account_name, character_name, snapshot_data, error_message, &converted_exploits)) {
-            roll_back_account_native_outputs();
-            return false;
-        }
-        const bool exploit_file_verified = snapshot_data.exploits_file.present
-            ? verify_converted_exploit_file(root_directory, account_name, character_name, converted_exploits, error_message)
-            : verify_default_exploit_file_reads_back_empty(root_directory, account_name, character_name, error_message);
-        if (!exploit_file_verified) {
-            roll_back_account_native_outputs();
-            return false;
-        }
-        if (!retire_legacy_character_files_after_migration(player_file_path, stale_flat_player_file_path, object_file_path, exploits_file_path, snapshot_data, error_message)) {
-            roll_back_account_native_outputs();
+            set_error(out_error_message, archive_error);
             return false;
         }
 
-        // Best-effort cleanup: legacy originals are already gone, so failing to unlink a leftover
-        // transitional .migration.json must not fail the completed migration.
+        if (!archive_error.empty()) {
+            std::fprintf(stderr,
+                "SYSERR: Legacy archive for '%s' (account '%s') completed with warning: %s\n",
+                character_name.c_str(), account_name.c_str(), archive_error.c_str());
+        }
+
+        // Best-effort cleanup: legacy originals are safely archived, so failing to unlink a
+        // leftover transitional .migration.json must not fail the completed migration.
         std::string snapshot_retirement_error;
         if (!retire_character_migration_snapshot_file(root_directory, account_name, character_name, &snapshot_retirement_error)) {
-            std::fprintf(stderr, "SYSERR: Converted '%s' but could not retire its transitional migration file: %s\n",
-                character_name.c_str(), snapshot_retirement_error.c_str());
+            const std::string redacted_error = obfuscate_account_emails_in_error(snapshot_retirement_error);
+            std::fprintf(stderr,
+                "SYSERR: Converted '%s' for account '%s' but could not retire its transitional migration file: %s\n",
+                character_name.c_str(), account_name.c_str(), redacted_error.c_str());
         }
 
-        if (migration)
-            *migration = snapshot_data;
+        return true;
+    }
+
+    // Tri-state result for inspecting a legacy file during retained-link fallback quarantine.
+    enum class FallbackPathPresence {
+        Missing,
+        Present,
+        InspectFailed
+    };
+
+    // Inspects path without following symlinks; logs unexpected inspection errors.
+    FallbackPathPresence inspect_fallback_path(const std::filesystem::path& path,
+        const std::string& character_name, const std::string& account_name, const char* label)
+    {
+        if (path.empty()) {
+            return FallbackPathPresence::Missing;
+        }
+
+        std::error_code status_error;
+        const std::filesystem::file_status status = std::filesystem::symlink_status(path, status_error);
+        if (status_error && status_error != std::errc::no_such_file_or_directory) {
+            const std::string error_text = status_error.message();
+            std::fprintf(stderr,
+                "SYSERR: Failed to inspect %s for retained link '%s' (account '%s'): %s\n",
+                label, character_name.c_str(), account_name.c_str(), error_text.c_str());
+            return FallbackPathPresence::InspectFailed;
+        }
+
+        if (status_error || status.type() == std::filesystem::file_type::not_found) {
+            return FallbackPathPresence::Missing;
+        }
+
+        return FallbackPathPresence::Present;
+    }
+
+    // Fallback for retained-link failures: moves any remaining live legacy player file (and stale
+    // flat copy or remaining sidecars) aside into a fresh archive bundle so boot indexing cannot
+    // fail closed on duplicate entries against the retained account-native character.
+    // Returns early when neither player file exists (boot indexing only reads players/).
+    // Returns a brief operator-facing summary note to append to error_message.
+    std::string retire_remaining_legacy_files_for_retained_link(const std::string& root_directory,
+        const std::string& account_name, const std::string& character_name,
+        long migrated_at, const StagedLegacyMigration& staged)
+    {
+        const FallbackPathPresence player_presence = inspect_fallback_path(
+            staged.sources.player_file, character_name, account_name, "legacy player file");
+        const FallbackPathPresence stale_flat_presence = inspect_fallback_path(
+            staged.sources.stale_flat_player_file, character_name, account_name, "stale flat player file");
+        if (player_presence == FallbackPathPresence::InspectFailed
+            || stale_flat_presence == FallbackPathPresence::InspectFailed) {
+            return " Failed to inspect remaining live legacy files; operator intervention is required.";
+        }
+
+        const bool player_exists = player_presence == FallbackPathPresence::Present;
+        const bool stale_flat_exists = stale_flat_presence == FallbackPathPresence::Present;
+        if (!player_exists && !stale_flat_exists) {
+            return "";
+        }
+
+        legacy_archive::LegacyFileSet remaining;
+        if (player_exists) {
+            remaining.player_file = staged.sources.player_file;
+            if (stale_flat_exists) {
+                remaining.stale_flat_player_file = staged.sources.stale_flat_player_file;
+            }
+        } else {
+            remaining.player_file = staged.sources.stale_flat_player_file;
+        }
+
+        const FallbackPathPresence object_presence = inspect_fallback_path(
+            staged.sources.object_file, character_name, account_name, "legacy object file");
+        if (object_presence == FallbackPathPresence::Present) {
+            remaining.object_file = staged.sources.object_file;
+        }
+
+        const FallbackPathPresence exploits_presence = inspect_fallback_path(
+            staged.sources.exploits_file, character_name, account_name, "legacy exploits file");
+        if (exploits_presence == FallbackPathPresence::Present) {
+            remaining.exploits_file = staged.sources.exploits_file;
+        }
+
+        if (!staged.partial_bundle_dir.empty()) {
+            legacy_archive::ArchivedBundle reused_archived;
+            std::string reuse_error;
+            if (legacy_archive::archive_remaining_files_into_bundle(
+                    staged.partial_bundle_dir, staged.partial_bundle_id, remaining,
+                    reused_archived, reuse_error)) {
+                if (!reuse_error.empty()) {
+                    std::fprintf(stderr,
+                        "SYSERR: Fallback archive '%s' for retained link '%s' (account '%s') completed with warning: %s\n",
+                        reused_archived.bundle_id.c_str(), character_name.c_str(), account_name.c_str(),
+                        reuse_error.c_str());
+                }
+
+                std::fprintf(stderr,
+                    "SYSERR: Moved remaining legacy files for retained link '%s' (account '%s') into existing partial archive bundle '%s' to keep the bundle complete.\n",
+                    character_name.c_str(), account_name.c_str(), reused_archived.bundle_id.c_str());
+                return " Remaining live legacy files were moved to archive bundle '" + reused_archived.bundle_id + "'.";
+            }
+
+            std::fprintf(stderr,
+                "SYSERR: Could not reuse partial archive bundle '%s' for retained link '%s' (account '%s'): %s; reserving a new fallback bundle.\n",
+                staged.partial_bundle_id.c_str(), character_name.c_str(), account_name.c_str(),
+                reuse_error.c_str());
+        }
+
+        legacy_archive::ReservedBundle fallback_bundle;
+        std::string reserve_error;
+        if (!legacy_archive::reserve_bundle(root_directory, character_name, migrated_at,
+                staged.idnum, fallback_bundle, reserve_error)) {
+            std::fprintf(stderr,
+                "SYSERR: Failed to reserve fallback archive bundle for retained link '%s' (account '%s'): %s. Operator intervention is required to avoid duplicate boot-index entries.\n",
+                character_name.c_str(), account_name.c_str(), reserve_error.c_str());
+            return " Failed to quarantine remaining live legacy files; operator intervention is required.";
+        }
+
+        legacy_archive::ArchivedBundle fallback_archived;
+        std::string fallback_error;
+        if (!legacy_archive::archive_files(fallback_bundle, remaining, fallback_archived, fallback_error)) {
+            std::fprintf(stderr,
+                "SYSERR: Failed to move remaining legacy files aside for retained link '%s' (account '%s'): %s. Operator intervention is required to avoid duplicate boot-index entries.\n",
+                character_name.c_str(), account_name.c_str(), fallback_error.c_str());
+            return " Failed to quarantine remaining live legacy files; operator intervention is required.";
+        }
+
+        if (!fallback_error.empty()) {
+            std::fprintf(stderr,
+                "SYSERR: Fallback archive '%s' for retained link '%s' (account '%s') completed with warning: %s\n",
+                fallback_archived.bundle_id.c_str(), character_name.c_str(), account_name.c_str(), fallback_error.c_str());
+        }
+
+        std::fprintf(stderr,
+            "SYSERR: Moved remaining legacy files for retained link '%s' (account '%s') into fallback archive bundle '%s' to prevent duplicate boot-index entries.\n",
+            character_name.c_str(), account_name.c_str(), fallback_archived.bundle_id.c_str());
+        return " Remaining live legacy files were moved to archive bundle '" + fallback_archived.bundle_id + "'.";
+    }
+
+    // Stages, verifies, archives legacy originals into a write-once bundle, and cleans up any
+    // transitional snapshot file for a character whose account link already exists.
+    bool migrate_legacy_character_files_internal(const std::string& root_directory, const std::string& account_name, const std::string& character_name, const std::string& player_file_path, const std::string& stale_flat_player_file_path, const std::string& object_file_path, const std::string& exploits_file_path, long migrated_at, CharacterMigrationData* migration, std::string* error_message)
+    {
+        StagedLegacyMigration staged;
+        if (!stage_and_verify_legacy_migration(root_directory, account_name, character_name,
+                player_file_path, stale_flat_player_file_path, object_file_path, exploits_file_path,
+                migrated_at, staged, error_message)) {
+            return false;
+        }
+
+        bool archive_rolled_back_cleanly = true;
+        if (!finalize_staged_legacy_migration(root_directory, account_name, character_name, staged, error_message, &archive_rolled_back_cleanly)) {
+            if (archive_rolled_back_cleanly && legacy_originals_are_intact(staged)) {
+                roll_back_account_native_outputs_if_safe(root_directory, account_name, character_name, staged);
+            } else {
+                std::fprintf(stderr,
+                    "SYSERR: Keeping account-native files for '%s' (account '%s') because archive rollback did not complete.\n",
+                    character_name.c_str(), account_name.c_str());
+                const std::string fallback_note = retire_remaining_legacy_files_for_retained_link(
+                    root_directory, account_name, character_name, migrated_at, staged);
+                if (error_message != nullptr && !fallback_note.empty()) {
+                    *error_message += fallback_note;
+                }
+            }
+            return false;
+        }
+
+        if (migration) {
+            *migration = staged.snapshot;
+        }
 
         return true;
     }

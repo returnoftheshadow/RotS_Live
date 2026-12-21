@@ -2,6 +2,8 @@
 
 #include "catalog_objects_command.h"
 #include "fixtures_write_command.h"
+#include "legacy_list_command.h"
+#include "legacy_restore_command.h"
 #include "operational_import_command.h"
 
 #include <cstddef>
@@ -93,6 +95,10 @@ const std::vector<RotstoolCommand>& rotstool_commands()
             OPERATIONAL_IMPORT_USAGE, run_operational_import },
         { "catalog objects", "Writes an offline object catalogue.",
             CATALOG_OBJECTS_USAGE, run_catalog_objects },
+        { "legacy list", "Lists archived legacy character bundles under a lib.",
+            LEGACY_LIST_USAGE, run_legacy_list },
+        { "legacy restore", "Copies an archived legacy bundle back into legacy directories.",
+            LEGACY_RESTORE_USAGE, run_legacy_restore },
     };
     return commands;
 }

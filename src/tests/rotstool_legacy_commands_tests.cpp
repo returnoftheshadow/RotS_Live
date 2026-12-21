@@ -1,0 +1,584 @@
+#include "rotstool_command.h"
+
+#include "rots/legacy_archive/legacy_character_archive.h"
+#include "rots/persistence_codec/player_codec.h"
+#include "rots/persistence_dto/character_record.h"
+
+#include <gtest/gtest.h>
+
+#include <atomic>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <system_error>
+
+namespace {
+
+namespace fs = std::filesystem;
+
+// Creates and removes an isolated temporary directory for one test case.
+class ScopedTempDir {
+public:
+    ScopedTempDir()
+    {
+        static std::atomic<unsigned long long> counter { 0 };
+        const auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
+        const unsigned long long sequence = counter.fetch_add(1);
+        std::error_code temp_error;
+        const fs::path base = fs::temp_directory_path(temp_error);
+        EXPECT_FALSE(temp_error) << temp_error.message();
+        const std::string tick_text = std::to_string(tick);
+        const std::string sequence_text = std::to_string(sequence);
+        path_ = base / ("rots-rotstool-legacy-test-" + tick_text + "-" + sequence_text);
+        std::error_code create_error;
+        fs::create_directories(path_, create_error);
+        EXPECT_FALSE(create_error) << create_error.message();
+    }
+
+    ~ScopedTempDir()
+    {
+        std::error_code remove_error;
+        fs::remove_all(path_, remove_error);
+        EXPECT_FALSE(remove_error) << remove_error.message();
+    }
+
+    ScopedTempDir(const ScopedTempDir&) = delete;
+    ScopedTempDir& operator=(const ScopedTempDir&) = delete;
+
+    // Returns the owned temporary directory path.
+    const fs::path& path() const noexcept { return path_; }
+
+private:
+    // Owned scratch directory removed on destruction.
+    fs::path path_;
+};
+
+// Returns true when path exists according to non-following symlink_status.
+bool path_exists(const fs::path& path)
+{
+    std::error_code error;
+    const fs::file_status status = fs::symlink_status(path, error);
+    if (error == std::errc::no_such_file_or_directory) {
+        return false;
+    }
+
+    EXPECT_FALSE(error) << "Failed to inspect " << path << ": " << error.message();
+    return status.type() != fs::file_type::not_found;
+}
+
+// Writes content to path, creating parent directories as needed.
+void write_file(const fs::path& path, std::string_view content)
+{
+    std::error_code error;
+    const fs::path parent = path.parent_path();
+    fs::create_directories(parent, error);
+    ASSERT_FALSE(error) << error.message();
+    std::ofstream output(path, std::ios::binary | std::ios::trunc);
+    ASSERT_TRUE(output.is_open()) << "Failed to open " << path;
+    output.write(content.data(), static_cast<std::streamsize>(content.size()));
+    output.close();
+    ASSERT_TRUE(output.good()) << "Failed to write " << path;
+}
+
+// Reads the full byte contents of path.
+std::string read_file(const fs::path& path)
+{
+    std::ifstream input(path, std::ios::binary);
+    EXPECT_TRUE(input.is_open()) << "Failed to open " << path;
+    return std::string(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+}
+
+// Builds a minimal account JSON document with one optional character link.
+std::string make_account_json(std::string_view account_name, std::string_view email,
+    std::string_view character_name, std::string_view object_path = "",
+    std::string_view last_played = "", std::string_view extra_field = "")
+{
+    std::ostringstream output;
+    output << "{\n"
+           << "  \"version\": 1,\n"
+           << "  \"account_name\": \"" << account_name << "\",\n"
+           << "  \"normalized_email\": \"" << email << "\",\n";
+    if (!character_name.empty()) {
+        std::string resolved_object;
+        if (object_path.empty()) {
+            resolved_object = std::string(character_name) + ".objects.json";
+        } else {
+            resolved_object = std::string(object_path);
+        }
+
+        output << "  \"characters\": [\"" << character_name << "\"],\n"
+               << "  \"character_links\": [{\"character_name\": \"" << character_name
+               << "\", \"character_path\": \"" << character_name << ".character.json"
+               << "\", \"object_path\": \"" << resolved_object
+               << "\", \"exploits_path\": \"" << character_name << ".exploits.json\"}],\n";
+    } else {
+        output << "  \"characters\": [],\n"
+               << "  \"character_links\": [],\n";
+    }
+
+    if (!last_played.empty()) {
+        output << "  \"last_played_character\": \"" << last_played << "\",\n";
+    }
+
+    if (!extra_field.empty()) {
+        output << "  \"custom_meta\": \"" << extra_field << "\",\n";
+    }
+
+    output << "  \"updated_at\": 1700000000\n"
+           << "}\n";
+    return output.str();
+}
+
+// Encodes a valid schema-1 character JSON document using persistence_codec.
+std::string make_character_json(std::string_view name, std::uint64_t persistent_id)
+{
+    rots::persistence_dto::CharacterRecord record;
+    record.name = std::string(name);
+    record.persistent_id = rots::domain_ids::PersistentId { persistent_id };
+    const auto encoded = rots::persistence_codec::encode_character(record);
+    EXPECT_TRUE(encoded);
+    if (!encoded) {
+        return {};
+    }
+
+    return *encoded.value();
+}
+
+// Formats a minimal legacy text player file with an optional multiline description.
+std::string make_legacy_player_text(
+    std::string_view name, long idnum, std::string_view description = "")
+{
+    std::ostringstream output;
+    output << "#player\n"
+           << "name        " << name << "\n";
+    if (!description.empty()) {
+        if (description.back() == '~' && description.find('\n') != std::string_view::npos
+            && description.rfind("TRIMMED:", 0) == 0) {
+            const std::string_view trimmed = description.substr(8);
+            output << "description\n"
+                   << trimmed << "\n";
+        } else {
+            output << "description " << description << "\n";
+        }
+    }
+
+    output << "idnum       " << idnum << "\n"
+           << "end\n";
+    return output.str();
+}
+
+TEST(RotstoolLegacyCommands, ListAndRestoreWithUnlinkBackUpAndPreserveSiblingCharacter)
+{
+    ScopedTempDir temp;
+    const fs::path lib = temp.path();
+    const std::string lib_text = lib.string();
+    const fs::path char_archive = legacy_archive::character_archive_directory(lib, "aragorn");
+    const std::string aragorn_legacy = make_legacy_player_text("Aragorn", 42);
+    write_file(char_archive / "1700000000-42/players/aragorn.20.1.42.1700000000.0", aragorn_legacy);
+    write_file(char_archive / "1700000000-42/plrobjs/aragorn.obj", "obj-bytes");
+    write_file(char_archive / "1700000000-42/exploits/aragorn.exploits", "exploit-bytes");
+
+    const fs::path account_dir = lib / "accounts/P-T/player@example.com";
+    const fs::path account_file = account_dir / "account.json";
+    const std::string account_json = R"({
+  "version": 1,
+  "account_name": "alpha",
+  "normalized_email": "player@example.com",
+  "characters": ["aragorn", "boromir"],
+  "character_links": [
+    {"character_name": "aragorn", "character_path": "aragorn.character.json", "object_path": "aragorn.objects.json", "exploits_path": "aragorn.exploits.json"},
+    {"character_name": "boromir", "character_path": "boromir.character.json", "object_path": "boromir.objects.json", "exploits_path": "boromir.exploits.json"}
+  ],
+  "last_played_character": "aragorn",
+  "custom_meta": "keep-me",
+  "updated_at": 1700000000
+}
+)";
+    const std::string aragorn_json = make_character_json("Aragorn", 42);
+    const std::string boromir_json = make_character_json("Boromir", 43);
+    write_file(account_file, account_json);
+    write_file(account_dir / "aragorn.character.json", aragorn_json);
+    write_file(account_dir / "aragorn.objects.json", "{\"objs\":42}");
+    write_file(account_dir / "aragorn.exploits.json", "{\"exploits\":42}");
+    write_file(account_dir / "boromir.character.json", boromir_json);
+
+    std::ostringstream list_out;
+    std::ostringstream list_err;
+    const int list_status = rotstool::run_rotstool(
+        { "legacy", "list", "--lib", lib_text, "--", "aragorn" }, list_out, list_err);
+    EXPECT_EQ(list_status, rotstool::EXIT_CODE_SUCCESS);
+    EXPECT_TRUE(list_err.str().empty()) << list_err.str();
+    EXPECT_EQ(list_out.str(),
+        "1700000000-42\texploits/aragorn.exploits\t"
+        "players/aragorn.20.1.42.1700000000.0\tplrobjs/aragorn.obj\n");
+
+    // Without --unlink, active account links are refused without leaking email or touching disk.
+    std::ostringstream refuse_out;
+    std::ostringstream refuse_err;
+    const int refuse_status = rotstool::run_rotstool(
+        { "legacy", "restore", "--lib", lib_text, "aragorn" }, refuse_out, refuse_err);
+    EXPECT_EQ(refuse_status, rotstool::EXIT_CODE_FAILURE);
+    EXPECT_NE(refuse_err.str().find("--unlink"), std::string::npos) << refuse_err.str();
+    EXPECT_EQ(refuse_err.str().find("player@example.com"), std::string::npos) << refuse_err.str();
+    EXPECT_FALSE(path_exists(lib / "players/A-E/aragorn.20.1.42.1700000000.0"));
+
+    // With --unlink, originals are restored, account JSON is backed up, and boromir stays intact.
+    std::ostringstream restore_out;
+    std::ostringstream restore_err;
+    const int restore_status = rotstool::run_rotstool(
+        { "legacy", "restore", "--lib", lib_text, "--unlink", "aragorn" },
+        restore_out, restore_err);
+    EXPECT_EQ(restore_status, rotstool::EXIT_CODE_SUCCESS) << restore_err.str();
+    const std::string restore_line = restore_out.str();
+    const std::string backup_marker = "\tbackup=";
+    const std::size_t backup_pos = restore_line.find(backup_marker);
+    ASSERT_NE(backup_pos, std::string::npos) << restore_line;
+    std::string backup_id = restore_line.substr(backup_pos + backup_marker.size());
+    if (!backup_id.empty() && backup_id.back() == '\n') {
+        backup_id.pop_back();
+    }
+
+    EXPECT_NE(restore_line.find("\tunlinked\t3 file(s)\tbackup=replaced-account-"),
+        std::string::npos)
+        << restore_line;
+    EXPECT_EQ(read_file(lib / "players/A-E/aragorn.20.1.42.1700000000.0"), aragorn_legacy);
+    EXPECT_EQ(read_file(lib / "plrobjs/A-E/aragorn.obj"), "obj-bytes");
+    EXPECT_EQ(read_file(lib / "exploits/A-E/aragorn.exploits"), "exploit-bytes");
+    EXPECT_FALSE(path_exists(account_dir / "aragorn.character.json"));
+    EXPECT_FALSE(path_exists(account_dir / "aragorn.objects.json"));
+    EXPECT_FALSE(path_exists(account_dir / "aragorn.exploits.json"));
+    EXPECT_EQ(read_file(account_dir / "boromir.character.json"), boromir_json);
+    EXPECT_EQ(read_file(char_archive / "1700000000-42/players/aragorn.20.1.42.1700000000.0"),
+        aragorn_legacy);
+
+    // Backed-up JSON files hold the original bytes and stay hidden from legacy list.
+    const fs::path backup_dir = char_archive / backup_id;
+    EXPECT_EQ(read_file(backup_dir / "aragorn.character.json"), aragorn_json);
+    EXPECT_EQ(read_file(backup_dir / "aragorn.objects.json"), "{\"objs\":42}");
+    EXPECT_EQ(read_file(backup_dir / "aragorn.exploits.json"), "{\"exploits\":42}");
+    std::ostringstream relist_out;
+    std::ostringstream relist_err;
+    EXPECT_EQ(rotstool::run_rotstool(
+                  { "legacy", "list", "--lib", lib_text, "aragorn" }, relist_out, relist_err),
+        rotstool::EXIT_CODE_SUCCESS);
+    EXPECT_EQ(relist_out.str().find("replaced-account-"), std::string::npos);
+
+    const std::string updated_account_json = read_file(account_file);
+    EXPECT_NE(updated_account_json.find("\"custom_meta\": \"keep-me\""), std::string::npos)
+        << updated_account_json;
+    const auto decoded = rots::persistence_codec::decode_account(updated_account_json);
+    ASSERT_TRUE(decoded);
+    const rots::persistence_dto::AccountRecord& record = *decoded.value();
+    ASSERT_EQ(record.characters.size(), 1u);
+    EXPECT_EQ(record.characters[0], "boromir");
+    ASSERT_EQ(record.character_links.size(), 1u);
+    EXPECT_EQ(record.character_links[0].character_name, "boromir");
+    EXPECT_TRUE(record.last_played_character.empty());
+}
+
+TEST(RotstoolLegacyCommands, RestoreRefusesAccountIdnumCollisionWithoutEmailLeak)
+{
+    ScopedTempDir temp;
+    const fs::path lib = temp.path();
+    const std::string lib_text = lib.string();
+    const fs::path char_archive = legacy_archive::character_archive_directory(lib, "aragorn");
+    const std::string aragorn_legacy = make_legacy_player_text("Aragorn", 99);
+    write_file(char_archive / "1700000000-99/players/aragorn.20.1.99.1700000000.0", aragorn_legacy);
+
+    const fs::path other_account_dir = lib / "accounts/K-O/other@example.com";
+    const std::string other_account_json = make_account_json("beta", "other@example.com", "legolas");
+    const std::string legolas_json = make_character_json("Legolas", 99);
+    write_file(other_account_dir / "account.json", other_account_json);
+    write_file(other_account_dir / "legolas.character.json", legolas_json);
+
+    std::ostringstream out;
+    std::ostringstream err;
+    const int status = rotstool::run_rotstool(
+        { "legacy", "restore", "--lib", lib_text, "aragorn" }, out, err);
+    EXPECT_EQ(status, rotstool::EXIT_CODE_FAILURE);
+    EXPECT_NE(err.str().find("account-native character 'legolas'"), std::string::npos) << err.str();
+    EXPECT_EQ(err.str().find("other@example.com"), std::string::npos) << err.str();
+    EXPECT_FALSE(path_exists(lib / "players/A-E/aragorn.20.1.99.1700000000.0"));
+}
+
+TEST(RotstoolLegacyCommands, RestoreRefusesLegacyZzzAndMalformedAccountAndMultilineIdnum)
+{
+    ScopedTempDir temp;
+    const fs::path lib = temp.path();
+    const std::string lib_text = lib.string();
+    const fs::path char_archive = legacy_archive::character_archive_directory(lib, "aragorn");
+    const std::string aragorn_legacy = make_legacy_player_text("Aragorn", 99);
+    write_file(char_archive / "1700000000-99/players/aragorn.20.1.99.1700000000.0", aragorn_legacy);
+
+    // Embedded padded "idnum       1" and lowercase "end" inside a trimmed 11-char description
+    // must not hide the real idnum 99.
+    const std::string gimli_legacy = make_legacy_player_text(
+        "Gimli", 99, "TRIMMED:Line one\nidnum       1\nend\nClosing~");
+    write_file(lib / "players/ZZZ/gimli.20.1.99.1700000000.0", gimli_legacy);
+    std::ostringstream out;
+    std::ostringstream err;
+    const int zzz_status = rotstool::run_rotstool(
+        { "legacy", "restore", "--lib", lib_text, "aragorn" }, out, err);
+    EXPECT_EQ(zzz_status, rotstool::EXIT_CODE_FAILURE);
+    EXPECT_NE(err.str().find("live legacy character 'gimli'"), std::string::npos) << err.str();
+    EXPECT_FALSE(path_exists(lib / "players/A-E/aragorn.20.1.99.1700000000.0"));
+
+    // Inline padded "description Line one..." must also keep skipping until '~'.
+    const std::string gimli_padded = make_legacy_player_text(
+        "Gimli", 99, "Line one\nidnum       1\nend\nClosing~");
+    write_file(lib / "players/ZZZ/gimli.20.1.99.1700000000.0", gimli_padded);
+    out.str("");
+    err.str("");
+    const int padded_status = rotstool::run_rotstool(
+        { "legacy", "restore", "--lib", lib_text, "aragorn" }, out, err);
+    EXPECT_EQ(padded_status, rotstool::EXIT_CODE_FAILURE);
+    EXPECT_NE(err.str().find("live legacy character 'gimli'"), std::string::npos) << err.str();
+    EXPECT_FALSE(path_exists(lib / "players/A-E/aragorn.20.1.99.1700000000.0"));
+
+    // Remove gimli cleanly and test malformed account file.
+    std::error_code remove_error;
+    fs::remove(lib / "players/ZZZ/gimli.20.1.99.1700000000.0", remove_error);
+    ASSERT_FALSE(remove_error) << remove_error.message();
+    write_file(lib / "accounts/K-O/other@example.com/account.json", "{not valid json");
+    out.str("");
+    err.str("");
+    const int malformed_status = rotstool::run_rotstool(
+        { "legacy", "restore", "--lib", lib_text, "aragorn" }, out, err);
+    EXPECT_EQ(malformed_status, rotstool::EXIT_CODE_FAILURE);
+    EXPECT_NE(err.str().find("failed to parse an account record"), std::string::npos) << err.str();
+    EXPECT_FALSE(path_exists(lib / "players/A-E/aragorn.20.1.99.1700000000.0"));
+}
+
+TEST(RotstoolLegacyCommands, RestoreRefusesEmailDirectoryMismatchAndEmptyEmailFlatUnlink)
+{
+    ScopedTempDir temp;
+    const fs::path lib = temp.path();
+    const std::string lib_text = lib.string();
+    const fs::path char_archive = legacy_archive::character_archive_directory(lib, "frodo");
+    const std::string frodo_legacy = make_legacy_player_text("Frodo", 10);
+    write_file(char_archive / "1000-10/players/frodo.20.1.10.1000.0", frodo_legacy);
+
+    // Mismatched directory email vs account.json normalized_email must fail closed.
+    const std::string mismatched_json = make_account_json("alpha", "other@example.com", "frodo");
+    write_file(lib / "accounts/A-E/actual@example.com/account.json", mismatched_json);
+    std::ostringstream out;
+    std::ostringstream err;
+    const int mismatch_status = rotstool::run_rotstool(
+        { "legacy", "restore", "--lib", lib_text, "--unlink", "frodo" }, out, err);
+    EXPECT_EQ(mismatch_status, rotstool::EXIT_CODE_FAILURE);
+    EXPECT_NE(err.str().find("does not match its directory path"), std::string::npos) << err.str();
+    EXPECT_FALSE(path_exists(lib / "players/F-J/frodo.20.1.10.1000.0"));
+
+    // Replace with flat account lacking normalized_email: must not treat bucket root as asset_dir.
+    std::error_code remove_error;
+    fs::remove(lib / "accounts/A-E/actual@example.com/account.json", remove_error);
+    ASSERT_FALSE(remove_error) << remove_error.message();
+    const std::string flat_json = make_account_json("alpha", "", "frodo");
+    write_file(lib / "accounts/A-E/alpha.json", flat_json);
+    out.str("");
+    err.str("");
+    const int flat_status = rotstool::run_rotstool(
+        { "legacy", "restore", "--lib", lib_text, "--unlink", "frodo" }, out, err);
+    EXPECT_EQ(flat_status, rotstool::EXIT_CODE_FAILURE);
+    EXPECT_NE(err.str().find("no resolvable asset directory"), std::string::npos) << err.str();
+    EXPECT_FALSE(path_exists(lib / "players/F-J/frodo.20.1.10.1000.0"));
+}
+
+TEST(RotstoolLegacyCommands, RestoreRollsBackOnPreCommitSymlinkTempFailure)
+{
+    ScopedTempDir temp;
+    const fs::path lib = temp.path();
+    const std::string lib_text = lib.string();
+    const fs::path char_archive = legacy_archive::character_archive_directory(lib, "pippin");
+    const std::string pippin_legacy = make_legacy_player_text("Pippin", 55);
+    write_file(char_archive / "1000-55/players/pippin.20.1.55.1000.0", pippin_legacy);
+
+    const fs::path account_dir = lib / "accounts/P-T/player@example.com";
+    const std::string account_json = make_account_json("alpha", "player@example.com", "pippin");
+    const std::string pippin_json = make_character_json("Pippin", 55);
+    write_file(account_dir / "account.json", account_json);
+    write_file(account_dir / "pippin.character.json", pippin_json);
+
+    // Place a symlink at account.json.tmp so write_file_atomic fails pre-commit.
+    const fs::path decoy = lib / "decoy.json";
+    write_file(decoy, "decoy");
+    std::error_code sym_error;
+    fs::create_symlink(decoy, account_dir / "account.json.tmp", sym_error);
+    if (sym_error) {
+        GTEST_SKIP() << "Host filesystem denied symlink creation: " << sym_error.message();
+    }
+
+    std::ostringstream out;
+    std::ostringstream err;
+    const int status = rotstool::run_rotstool(
+        { "legacy", "restore", "--lib", lib_text, "--unlink", "pippin" }, out, err);
+    EXPECT_EQ(status, rotstool::EXIT_CODE_FAILURE);
+    EXPECT_NE(err.str().find("restored files removed"), std::string::npos) << err.str();
+    EXPECT_FALSE(path_exists(lib / "players/P-T/pippin.20.1.55.1000.0"));
+    EXPECT_EQ(read_file(account_dir / "pippin.character.json"), pippin_json);
+    EXPECT_EQ(read_file(account_dir / "account.json"), account_json);
+    EXPECT_EQ(read_file(decoy), "decoy");
+}
+
+TEST(RotstoolLegacyCommands, RestoreRefusesUnsafeObjectPathAndMultipleBundlesWithoutFlag)
+{
+    ScopedTempDir temp;
+    const fs::path lib = temp.path();
+    const std::string lib_text = lib.string();
+    const fs::path char_archive = legacy_archive::character_archive_directory(lib, "frodo");
+    const std::string frodo_legacy = make_legacy_player_text("Frodo", 10);
+    write_file(char_archive / "1000-10/players/frodo.20.1.10.1000.0", frodo_legacy);
+    write_file(char_archive / "2000-10/players/frodo.20.1.10.2000.0", frodo_legacy);
+
+    std::ostringstream out;
+    std::ostringstream err;
+    const int multi_status = rotstool::run_rotstool(
+        { "legacy", "restore", "--lib", lib_text, "frodo" }, out, err);
+    EXPECT_EQ(multi_status, rotstool::EXIT_CODE_FAILURE);
+    EXPECT_NE(err.str().find("--bundle"), std::string::npos) << err.str();
+
+    // Unlinked character with explicit --bundle restores cleanly with status "kept".
+    out.str("");
+    err.str("");
+    const int kept_status = rotstool::run_rotstool(
+        { "legacy", "restore", "--lib", lib_text, "--bundle=1000-10", "frodo" }, out, err);
+    EXPECT_EQ(kept_status, rotstool::EXIT_CODE_SUCCESS) << err.str();
+    EXPECT_EQ(out.str(), "frodo\t1000-10\tkept\t1 file(s)\n");
+
+    const fs::path account_dir = lib / "accounts/P-T/player@example.com";
+    const std::string bad_account_json = make_account_json(
+        "gamma", "player@example.com", "frodo", "../escape/frodo.objects.json");
+    write_file(account_dir / "account.json", bad_account_json);
+    out.str("");
+    err.str("");
+    const int unsafe_status = rotstool::run_rotstool(
+        { "legacy", "restore", "--lib", lib_text, "--bundle", "2000-10", "--unlink", "frodo" },
+        out, err);
+    EXPECT_EQ(unsafe_status, rotstool::EXIT_CODE_FAILURE);
+    EXPECT_NE(err.str().find("safe canonical paths"), std::string::npos) << err.str();
+}
+
+TEST(RotstoolLegacyCommands, ListValidatesUsageAndReturnsEmptyForNoBundles)
+{
+    ScopedTempDir temp;
+    const fs::path lib = temp.path();
+    const std::string lib_text = lib.string();
+    std::ostringstream out;
+    std::ostringstream err;
+    EXPECT_EQ(rotstool::run_rotstool({ "legacy", "list", "aragorn" }, out, err),
+        rotstool::EXIT_CODE_USAGE);
+    out.str("");
+    err.str("");
+    EXPECT_EQ(rotstool::run_rotstool({ "legacy", "list", "--lib=", "aragorn" }, out, err),
+        rotstool::EXIT_CODE_USAGE);
+    out.str("");
+    err.str("");
+    EXPECT_EQ(rotstool::run_rotstool({ "legacy", "list", "--lib=" + lib_text, "aragorn" }, out, err),
+        rotstool::EXIT_CODE_SUCCESS);
+    EXPECT_TRUE(out.str().empty());
+    EXPECT_TRUE(err.str().empty());
+}
+
+TEST(RotstoolLegacyCommands, RestoreUnlinkRefusesMismatchedIdnumAndUnownedCharacter)
+{
+    ScopedTempDir temp;
+    const fs::path lib = temp.path();
+    const std::string lib_text = lib.string();
+    const fs::path char_archive = legacy_archive::character_archive_directory(lib, "arwen");
+    const std::string arwen_legacy = make_legacy_player_text("Arwen", 42);
+    write_file(char_archive / "1000-42/players/arwen.20.1.42.1000.0", arwen_legacy);
+
+    // 1. --unlink with no owning account must fail cleanly without writing live legacy files.
+    std::ostringstream out;
+    std::ostringstream err;
+    const int unowned_status = rotstool::run_rotstool(
+        { "legacy", "restore", "--lib", lib_text, "--unlink", "arwen" }, out, err);
+    EXPECT_EQ(unowned_status, rotstool::EXIT_CODE_FAILURE);
+    EXPECT_NE(err.str().find("not linked to any account"), std::string::npos) << err.str();
+    EXPECT_FALSE(path_exists(lib / "players/A-E/arwen.20.1.42.1000.0"));
+
+    // 2. --unlink with a different character sharing the same name (idnum 900 vs archive 42)
+    // must refuse without deleting the new player's character or creating a backup.
+    const fs::path other_account_dir = lib / "accounts/P-T/other@example.com";
+    const std::string other_account_json = make_account_json("beta", "other@example.com", "arwen");
+    const std::string new_arwen_json = make_character_json("Arwen", 900);
+    write_file(other_account_dir / "account.json", other_account_json);
+    write_file(other_account_dir / "arwen.character.json", new_arwen_json);
+
+    out.str("");
+    err.str("");
+    const int mismatch_status = rotstool::run_rotstool(
+        { "legacy", "restore", "--lib", lib_text, "--unlink", "arwen" }, out, err);
+    EXPECT_EQ(mismatch_status, rotstool::EXIT_CODE_FAILURE);
+    EXPECT_NE(err.str().find("does not match"), std::string::npos) << err.str();
+    EXPECT_EQ(err.str().find("other@example.com"), std::string::npos) << err.str();
+    EXPECT_FALSE(path_exists(lib / "players/A-E/arwen.20.1.42.1000.0"));
+    EXPECT_EQ(read_file(other_account_dir / "arwen.character.json"), new_arwen_json);
+    std::error_code backup_iter_error;
+    const fs::directory_iterator backup_end;
+    fs::directory_iterator backup_it(char_archive, backup_iter_error);
+    while (!backup_iter_error && backup_it != backup_end) {
+        const fs::path entry_path = backup_it->path();
+        const fs::path entry_filename = entry_path.filename();
+        const std::string entry_name = entry_filename.string();
+        EXPECT_NE(entry_name.rfind("replaced-account-", 0), 0u) << entry_name;
+        backup_it.increment(backup_iter_error);
+    }
+    ASSERT_FALSE(backup_iter_error) << backup_iter_error.message();
+}
+
+TEST(RotstoolLegacyCommands, RestoreUnlinkTightensReplacedTempAndSanitizesEarlyErrors)
+{
+    ScopedTempDir temp;
+    const fs::path lib = temp.path();
+    const std::string lib_text = lib.string();
+
+    // Early --lib error must sanitize ASCII C0 and C1 control bytes before emitting to stderr.
+    std::ostringstream out;
+    std::ostringstream err;
+    const std::string bad_lib = lib_text + "/missing\x1b\r\x9b" "dir";
+    const int bad_status = rotstool::run_rotstool(
+        { "legacy", "restore", "--lib", bad_lib, "arwen" }, out, err);
+    EXPECT_EQ(bad_status, rotstool::EXIT_CODE_FAILURE);
+    EXPECT_EQ(err.str().find('\x1b'), std::string::npos) << err.str();
+    EXPECT_EQ(err.str().find('\r'), std::string::npos) << err.str();
+    EXPECT_EQ(err.str().find('\x9b'), std::string::npos) << err.str();
+    EXPECT_NE(err.str().find("missing???dir"), std::string::npos) << err.str();
+
+    // Pre-existing loose-mode account.json.tmp must not leak permissions onto the replaced file.
+    const fs::path char_archive = legacy_archive::character_archive_directory(lib, "sam");
+    const std::string sam_legacy = make_legacy_player_text("Sam", 77);
+    write_file(char_archive / "1000-77/players/sam.20.1.77.1000.0", sam_legacy);
+    const fs::path account_dir = lib / "accounts/P-T/player@example.com";
+    const fs::path account_file = account_dir / "account.json";
+    const std::string account_json = make_account_json("alpha", "player@example.com", "sam");
+    const std::string sam_json = make_character_json("Sam", 77);
+    write_file(account_file, account_json);
+    write_file(account_dir / "sam.character.json", sam_json);
+    const fs::path stale_tmp = account_dir / "account.json.tmp";
+    write_file(stale_tmp, "stale");
+    std::error_code perm_error;
+    fs::permissions(stale_tmp,
+        fs::perms::owner_read | fs::perms::owner_write | fs::perms::group_read | fs::perms::others_read,
+        fs::perm_options::replace, perm_error);
+    ASSERT_FALSE(perm_error) << perm_error.message();
+
+    out.str("");
+    err.str("");
+    const int restore_status = rotstool::run_rotstool(
+        { "legacy", "restore", "--lib", lib_text, "--unlink", "sam" }, out, err);
+    EXPECT_EQ(restore_status, rotstool::EXIT_CODE_SUCCESS) << err.str();
+    const fs::file_status final_status = fs::symlink_status(account_file, perm_error);
+    ASSERT_FALSE(perm_error) << perm_error.message();
+    const fs::perms group_other = fs::perms::group_all | fs::perms::others_all;
+    EXPECT_EQ(final_status.permissions() & group_other, fs::perms::none);
+    EXPECT_FALSE(path_exists(account_dir / "sam.character.json"));
+    const std::string updated_account_json = read_file(account_file);
+    EXPECT_EQ(updated_account_json.find("\"sam\""), std::string::npos) << updated_account_json;
+}
+
+} // namespace

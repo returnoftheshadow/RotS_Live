@@ -39,6 +39,7 @@ lib/world/
 lib/players/
 lib/plrobjs/
 lib/exploits/
+lib/legacy_archive/
 lib/misc/pklist
 lib/core
 lib/boards
