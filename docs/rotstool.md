@@ -95,7 +95,7 @@ The separate `fixtures write` command creates test characters for the
 
 | Required input under the snapshot | What to check |
 | --- | --- |
-| `boards/` | A directory, possibly empty. Supply catalogued `*.boa` files with exact case, including `Alkar.boa` when present. A missing board is reported and skipped. A zero-byte board is truncated. Existing board projections are ignored. The separate `mail.boa` is excluded. Any other file or subdirectory here fails validation. |
+| `boards/` | A directory, possibly empty. Supply catalogued `*.boa` files with exact case, including `Alkar.boa` when present. A missing board is reported and skipped. A zero-byte board is truncated. Existing board projections are ignored. The separate `mail.boa` and its `mail.html` and `mail.index` projections are excluded. Any other regular file, such as a `.bak` copy, is skipped and reported, and its data is not converted. A name that differs from a catalogued or excluded name only in case, such as `general.BOA`, and any subdirectory fail validation. |
 | `misc/plrmail` | A regular file containing whole 100-byte blocks. An empty file means no letters. A block whose tag is not a header, deleted, last or link marker is skipped with a warning when no letter links to it, as the server skips it at boot. A letter that links to such a block fails validation. |
 | `misc/pklist` | A regular file containing whole 24-byte kill rows. Both player IDs must be positive. An empty file means no kills. |
 | `misc/badsites` | A regular file containing groups of four whitespace-separated tokens. Each group has a level (`new`, `select` or `all`), site, signed decimal timestamp and issuer. An empty file means no bans. |
@@ -104,7 +104,7 @@ The importer inventories the root, `boards` and `misc` before reading the four
 stores. Even unrelated entries there must have portable names. Non-ASCII
 names, names containing `~`, special files, symlinks, case collisions and
 transaction reservations cause refusal. The importer leaves unrelated files
-alone and never opens `misc/crimelist`.
+alone and never opens `misc/crimelist` or a skipped board file.
 Do not create placeholders for missing required input or trim a damaged file
 to make it pass.
 
@@ -155,7 +155,10 @@ investigate before using it.
 Each mailbox, the kill history and the ban list run oldest first. Equal dates
 keep source order, using ascending header offsets for mail. Counts refer to
 posts, delivered letters, kill rows and restrictions. Missing boards and
-excluded files add no entries. `wide_references` counts positive player IDs
+excluded or skipped files add no entries. `skipped_files` counts the
+uncatalogued files in `boards/`, each named on a
+`SKIP ... reason=UNCATALOGUED_BOARD_FILE` line. Their data is not in the
+result, so check each one before you rely on it. `wide_references` counts positive player IDs
 above the old unindexed limit of 2147483645. `wide_rows` counts affected kill
 rows once each. These IDs survive conversion.
 
@@ -181,6 +184,7 @@ for name in ("good", "bad"):
     boards.mkdir(parents=True)
     misc.mkdir()
     (boards / "general.boa").write_bytes(pack("<ii", 0, 8))
+    (boards / "general.bak").write_bytes(pack("<ii", 0, 4))
     letter = pack("<ii16s16si56s", -1, -2, b"Ada", b"Bob", 42, b"Hi")
     (misc / "plrmail").write_bytes(letter)
     victim = 12
@@ -198,6 +202,12 @@ bin/rotstool operational import --source "$demo/good" \
 ```
 
 Expect exit 0, 23 absent boards, zero posts, one letter, one kill and two bans.
+The report skips the leftover copy and the summary ends in `skipped_files=1`:
+
+```text
+SKIP boards file=boards/general.bak reason=UNCATALOGUED_BOARD_FILE
+```
+
 The six files are the three board outputs for number 1104 (`general`),
 `mail/name-626f62.json`, `pklist.json` and `badsites.json`. The empty board
 retains counter 8. The ban dated 10 precedes the one dated 30.
@@ -294,12 +304,13 @@ start at 0.
   summary name no input file.
 
   ```text
-  ERROR source boards file=boards/immort.bak reason=UNKNOWN_BOARD_FILE
+  ERROR source boards file=boards/General.boa reason=BOARD_NAME_CASE_MISMATCH
   ERROR source boards file=boards/archive reason=UNEXPECTED_BOARD_DIRECTORY
   ERROR source boards file=boards/odd\x1b[31m\x20\xc3\xa9 child=1 operation=list_name reason=INVALID_ARGUMENT
   ERROR source mail file=misc/plrmail operation=target system=2 reason=NOT_FOUND
   ERROR validate mail file=misc/plrmail block=100 field=file_size reason=TRUNCATED
   SKIP boards file=boards/Alkar.boa vnum=1135 reason=ABSENT
+  SKIP boards file=boards/immort.bak reason=UNCATALOGUED_BOARD_FILE
   ```
 
 - For boards, `vnum` identifies the object and `post` is the input position,

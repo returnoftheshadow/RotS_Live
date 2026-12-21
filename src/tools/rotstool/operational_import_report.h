@@ -102,7 +102,8 @@ public:
     std::vector<Location> targets; // Fixed stage order. Only cleanup flags change after opening.
     std::array<std::optional<std::size_t>, 4> counts { }; // Posts, letters, kills, bans. Absent when unchecked.
     std::vector<std::int32_t> absent; // Catalog vnums with no input.
-    bool excluded_mail_board = false; // The unrelated board mail file was present.
+    std::vector<std::filesystem::path> excluded; // Board-format mail files present, in key order.
+    std::vector<std::filesystem::path> uncatalogued; // Board files outside the catalogue, skipped and reported, in key order.
     bool complete = true; // False after incomplete framing, unsafe roots or resource exhaustion.
 
 private:

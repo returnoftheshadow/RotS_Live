@@ -49,6 +49,13 @@ SOURCES = {
     "boards/general.index": b"PRIVATE_STALE",
     "boards/general.html": b"PRIVATE_STALE",
     "boards/mail.boa": b"PRIVATE_EXCLUDED",
+    # Board leftovers the importer reports and skips without reading.
+    "boards/mail.html": b"PRIVATE_EXCLUDED",
+    "boards/mail.index": b"PRIVATE_EXCLUDED",
+    "boards/immort.bak": BOARD + b"PRIVATE_BACKUP",
+    "boards/mail_bugged.boa": b"PRIVATE_BUGGED",
+    "boards/mail_bugged.html": b"PRIVATE_BUGGED",
+    "boards/mail_bugged.index": b"PRIVATE_BUGGED",
     "misc/plrmail": MAIL,
     "misc/pklist": HISTORY,
     "misc/badsites": b"all Late 30 Ada\nnew Zebra 10 Eve\nselect Alpha 10 Bob\n",
@@ -111,15 +118,29 @@ def contents(root: Path) -> dict[str, bytes | None]:
     return result
 
 
+# Inputs the importer must never open: an unused misc file and every skipped or excluded board file.
+UNREAD = (
+    "misc/crimelist",
+    "boards/mail.boa",
+    "boards/mail.html",
+    "boards/mail.index",
+    "boards/immort.bak",
+    "boards/mail_bugged.boa",
+    "boards/mail_bugged.html",
+    "boards/mail_bugged.index",
+)
+
+
 @contextmanager
-def forbid_open(path: Path) -> Iterator[None]:
-    """Verify Linux open detection with a control read, then watch the importer only."""
-    if not path.exists():
+def forbid_open(paths: list[Path]) -> Iterator[None]:
+    """Verify Linux open detection with a control read of each file, then watch the importer only."""
+    present = [path for path in paths if path.exists()]
+    if not present:
         yield
         return
 
     if sys.platform != "linux":
-        print("Skipping Linux inotify check for the retired file")
+        print("Skipping Linux inotify check for unread files")
         yield
         return
 
@@ -128,13 +149,14 @@ def forbid_open(path: Path) -> Iterator[None]:
     assert descriptor >= 0, "inotify initialization failed"
     with os.fdopen(descriptor, "rb", buffering=0) as events:
         open_mask = 0x20  # IN_OPEN
-        encoded = os.fsencode(path)
-        watch = libc.inotify_add_watch(descriptor, encoded, open_mask)
-        assert watch >= 0, "cannot watch the retired file"
-        path.read_bytes()
-        assert bool(events.read(4096)), "control read escaped detection"
+        for path in present:
+            encoded = os.fsencode(path)
+            watch = libc.inotify_add_watch(descriptor, encoded, open_mask)
+            assert watch >= 0, "cannot watch an unread file"
+            path.read_bytes()
+            assert bool(events.read(4096)), "control read escaped detection"
         yield
-        assert not events.read(4096), "import opened the retired file"
+        assert not events.read(4096), "import opened an unread file"
 
 
 def invoke(tool: Path, source: Path, destination: Path, expected_exit: int) -> bytes:
@@ -143,7 +165,7 @@ def invoke(tool: Path, source: Path, destination: Path, expected_exit: int) -> b
                "--source", source, "--destination", destination]
     before = contents(source)
     previous = contents(destination)
-    with forbid_open(source / "misc/crimelist"):
+    with forbid_open([source / name for name in UNREAD]):
         result = subprocess.run(command, cwd=source.parent, capture_output=True, timeout=180)
 
     assert contents(source) == before, "source changed"
@@ -182,7 +204,20 @@ def mixed(tool: Path, root: Path) -> None:
 
         report = invoke(tool, source, destination, 0)
         assert b"posts=2 letters=3 kills=4 bans=3" in report, "wrong record counts"
-        assert b"boards/mail.boa" in report, "missing excluded board notice"
+        skips = b"".join(
+            b"SKIP boards file=boards/" + name + b" reason=" + reason + b"\n"
+            for name, reason in (
+                (b"mail.boa", b"EXCLUDED"),
+                (b"mail.html", b"EXCLUDED"),
+                (b"mail.index", b"EXCLUDED"),
+                (b"immort.bak", b"UNCATALOGUED_BOARD_FILE"),
+                (b"mail_bugged.boa", b"UNCATALOGUED_BOARD_FILE"),
+                (b"mail_bugged.html", b"UNCATALOGUED_BOARD_FILE"),
+                (b"mail_bugged.index", b"UNCATALOGUED_BOARD_FILE"),
+            )
+        )
+        assert skips in report, "wrong skipped board notices"
+        assert b" drafts=0 ignored_blocks=0 skipped_files=4\n" in report, "wrong skipped file count"
         assert report.count(b"reason=ABSENT") == 23, "wrong absent board count"
         actual = contents(destination)
         assert actual.keys() == EXPECTED.keys(), "wrong output inventory"
@@ -215,11 +250,12 @@ def mixed(tool: Path, root: Path) -> None:
 
 def refused_files(tool: Path, source: Path, destination: Path) -> None:
     """Verify the report names each refused input by its escaped snapshot path and never prints its contents."""
-    stray = source / "boards/stray.bak"
-    stray.write_bytes(b"PRIVATE_STRAY")
+    # No catalogued immort.boa exists here, so a case-insensitive volume cannot merge the two.
+    variant = source / "boards/Immort.boa"
+    variant.write_bytes(b"PRIVATE_VARIANT")
     report = invoke(tool, source, destination, 1)
-    stray.unlink()
-    assert b"ERROR source boards file=boards/stray.bak reason=UNKNOWN_BOARD_FILE\n" in report
+    variant.unlink()
+    assert b"ERROR source boards file=boards/Immort.boa reason=BOARD_NAME_CASE_MISMATCH\n" in report
     lines = report.splitlines()
     summary = next(line for line in lines if line.startswith(b"exit="))
     assert b"file=" not in summary, "summary names a file"
@@ -244,7 +280,7 @@ def unknown_mail_block(tool: Path, root: Path) -> None:
     with limit_case(root) as (source, destination):
         (source / "misc/plrmail").write_bytes(relic + letter)
         report = invoke(tool, source, destination, 0)
-        assert b"letters=1 " in report and b" ignored_blocks=1\n" in report, "relic not counted"
+        assert b"letters=1 " in report and b" ignored_blocks=1 skipped_files=0\n" in report, "relic not counted"
         assert report.count(b"WARN ") == 1, "wrong warning count"
         assert b"WARN mail file=misc/plrmail block=0 reason=UNKNOWN_BLOCK_IGNORED\n" in report, "relic not located"
 
