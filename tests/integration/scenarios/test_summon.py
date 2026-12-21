@@ -339,29 +339,29 @@ def test_a_mage_summons_a_player_standing_in_a_dark_room(server) -> None:
     caster_inputs, victim_inputs = setup_caster_and_victim(implementor, DARK_VICTIM)
 
     # Dark case, Testlost in the dark cell (1133, DARK, zone 11), caster in Arena Centre (zone 11):
-    #   dist       = (int)sqrt(delta_x * delta_x + delta_y * delta_y)   (spell_summon, mage.cpp)
-    #              = (int)sqrt((0 - 0) * (0 - 0) + (0 - 0) * (0 - 0))  (zone 11's map square (0, 0))
-    #              = (int)sqrt(0) = 0
-    #   save_bonus = dist = 0                (the NPC level bonus does not apply to a player)
+    #   dist       = ((ch_x - v_x) ^ 2) + ((ch_y - v_y) ^ 2)        (spell_summon, mage.cpp)
+    #              = ((0 - 0) ^ 2) + ((0 - 0) ^ 2)                  (zone 11's map square (0, 0))
+    #              = 2 + 2 = 4                                      (^ is exclusive or: 0 ^ 2 = 2)
+    #   save_bonus = dist = 4                (the NPC level bonus does not apply to a player)
     #   save_value = get_character_saving_throw(victim) + save_bonus    (spell_pa.cpp)
     #              = Mag / 3 + (Int - 8) / 4 + 0 + save_bonus           (0: not a hobbit)
-    #              = 3 / 3   + (0 - 8) / 4   + 0 + 0                    (Mag:3, Int:[0/0/0])
-    #              = 1 + -2 + 0 + 0 = -1
+    #              = 3 / 3   + (0 - 8) / 4   + 0 + 4                    (Mag:3, Int:[0/0/0])
+    #              = 1 + -2 + 0 + 4 = 3
     #   casting_dc = 10 + Mag / 3 + (Int - 8) / 4 + Spell_Pen           (get_saving_throw_dc)
     #              = 10 + 30 / 3  + (40 - 8) / 4  + 0
     #                (Mag:30, Int:[40/40/40], Spell_Pen: 0)
     #              = 10 + 10 + 8 + 0 = 28
     #   saved      = roll + save_value > casting_dc, roll = number(1, 20)  (new_saves_spell)
-    #              = at most 20 + -1 = 19, never above 28: never saves.
+    #              = at most 20 + 3 = 23, never above 28: never saves.
     assert caster_inputs == (CASTER_MAGE_LEVEL, CASTER_INTELLIGENCE, 0), caster_inputs
     assert victim_inputs == (3, VICTIM_INTELLIGENCE, 0), victim_inputs
     caster_square = zone_map_square(11)
     assert caster_square == (0, 0), caster_square
-    distance = straight_line_distance(caster_square, caster_square)
+    distance = exclusive_or_distance(caster_square, caster_square)
     victim_save_value = save_value(victim_inputs, distance)
     caster_dc = casting_dc(caster_inputs)
     margin = (distance, victim_save_value, caster_dc)
-    assert margin == (0, -1, 28), margin
+    assert margin == (4, 3, 28), margin
     assert 20 + victim_save_value <= caster_dc, margin
 
     reply = cast_summon(caster, DARK_VICTIM.name)
@@ -380,7 +380,7 @@ def test_a_player_five_map_squares_away_is_summoned(server) -> None:
     victim's save. From zone 11 at (0, 0) to zone 12 at (3, 4) the exclusive-or arithmetic gives
     -3 and the straight-line distance gives 5. With this caster and victim neither bonus lets any
     roll pass the caster's DC, so the summon lands under either arithmetic: a control for the
-    twenty-square pins below.
+    twenty-square pin below.
     The one draw left that can change the outcome is the concentration roll in do_cast, which
     cast_summon repeats; the affect-hours schedule keeps everything else from drawing.
     """
@@ -436,11 +436,6 @@ def test_a_player_five_map_squares_away_is_summoned(server) -> None:
     assert world.ROOM_ARENA_CENTRE_NAME in summoned, summoned
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="summon's distance bonus is the straight-line distance, the same in every direction",
-)
 @pytest.mark.schedule("affect-hours")
 @pytest.mark.characters(IMPLEMENTOR, TWENTY_SQUARES_CASTER, ARENA_VICTIM, CORNER_VICTIM)
 def test_summon_reaches_a_player_twenty_squares_away_in_one_direction_but_never_the_same_distance_in_another(
@@ -452,7 +447,8 @@ def test_summon_reaches_a_player_twenty_squares_away_in_one_direction_but_never_
     to the victim's save, where `^` is C's exclusive or. From zone 90 at (20, 0), zone 91 at
     (20, 20) and zone 11 at (0, 0) are both twenty squares away, but the bonus is -16 for zone 91,
     so a weak victim there never saves, and 24 for zone 11, past new_saves_spell's forced save, so
-    that victim always saves.
+    that victim always saves. When the distance arithmetic changes, this test becomes a strict
+    xfail.
     """
     implementor = server.login(IMPLEMENTOR.name)
     caster = server.login(TWENTY_SQUARES_CASTER.name)
@@ -511,69 +507,6 @@ def test_summon_reaches_a_player_twenty_squares_away_in_one_direction_but_never_
     summoned_line = SUMMONED_FORMAT.format(CASTER.name)
     summoned = settled_expect(corner_victim, [summoned_line])
     assert ROOM_PLUS_TWENTY_CELL_NAME in summoned, summoned
-
-    # restore leaves the save inputs read above as they were.
-    caster_keyword = CASTER.name.lower()
-    restore(implementor, caster_keyword)
-    arena_reply = cast_summon(caster, ARENA_VICTIM.name)
-    assert FAILED_REPLY in arena_reply, arena_reply
-    arena_stayed = arena_victim.command("look")
-    assert arena_stayed.room_name() == world.ROOM_ARENA_WEST_NAME, arena_stayed.text
-
-
-@pytest.mark.schedule("affect-hours")
-@pytest.mark.characters(IMPLEMENTOR, TWENTY_SQUARES_CASTER, ARENA_VICTIM, CORNER_VICTIM)
-def test_a_player_twenty_map_squares_away_always_resists_in_either_direction(server) -> None:
-    """Fix pin (#413): a summon across twenty map squares always fails, whichever direction.
-
-    spell_summon (mage.cpp) adds the straight-line distance between the two zones' map squares,
-    rounded down, to the victim's save: 20 from zone 90 at (20, 0) to zone 91 at (20, 20), and 20
-    to zone 11 at (0, 0). new_saves_spell (spell_pa.cpp) returns a save whatever the roll once
-    the bonus reaches FORCED_SAVE_BONUS, so the caster reads "You failed." both times and neither
-    victim moves. The caster and the victims are set up as in the legacy twenty-square pin.
-    """
-    implementor = server.login(IMPLEMENTOR.name)
-    caster = server.login(TWENTY_SQUARES_CASTER.name)
-    arena_victim = server.login(ARENA_VICTIM.name)
-    corner_victim = server.login(CORNER_VICTIM.name)
-
-    caster_looked = caster.command("look")
-    assert caster_looked.room_name() == ROOM_PLUS_TWENTY_CELL_NAME, caster_looked.text
-    corner_looked = corner_victim.command("look")
-    assert corner_looked.room_name() == ROOM_CORNER_CELL_NAME, corner_looked.text
-    caster_inputs, corner_inputs = setup_caster_and_victim(implementor, CORNER_VICTIM)
-    arena_inputs = save_inputs(implementor, ARENA_VICTIM.name)
-
-    # Zone 91 case, caster in the Plus Twenty Cell (zone 90), Testcorner in the Corner Cell (zone 91):
-    #   dist       = (int)sqrt(delta_x * delta_x + delta_y * delta_y)        (spell_summon, mage.cpp)
-    #              = (int)sqrt((20 - 20) * (20 - 20) + (0 - 20) * (0 - 20)) (zone 90 (20, 0), zone 91 (20, 20))
-    #              = (int)sqrt(400) = 20
-    # Zone 11 case, Testwest in Arena West (zone 11):
-    #   dist       = (int)sqrt((20 - 0) * (20 - 0) + (0 - 0) * (0 - 0))     (zone 11 (0, 0))
-    #              = (int)sqrt(400) = 20
-    # Both cases:
-    #   save_bonus = dist = 20               (the NPC level bonus does not apply to a player)
-    #   saved      = save_bonus >= 20: true  (new_saves_spell, spell_pa.cpp: it returns a save for
-    #                any save_bonus of 20 or more, whatever the roll; roll + save_value against
-    #                casting_dc, at most 20 + (1 + -2 + 0 + 20) = 39 against 28, is not consulted)
-    assert caster_inputs == (CASTER_MAGE_LEVEL, CASTER_INTELLIGENCE, 0), caster_inputs
-    assert corner_inputs == (3, VICTIM_INTELLIGENCE, 0), corner_inputs
-    assert arena_inputs == (3, VICTIM_INTELLIGENCE, 0), arena_inputs
-    caster_square = zone_map_square(90)
-    corner_square = zone_map_square(91)
-    arena_square = zone_map_square(11)
-    squares = (caster_square, corner_square, arena_square)
-    assert squares == ((20, 0), (20, 20), (0, 0)), squares
-    corner_distance = straight_line_distance(caster_square, corner_square)
-    arena_distance = straight_line_distance(caster_square, arena_square)
-    distances = (corner_distance, arena_distance)
-    assert distances == (20, 20), distances
-    assert min(distances) >= FORCED_SAVE_BONUS, distances
-
-    corner_reply = cast_summon(caster, CORNER_VICTIM.name)
-    assert FAILED_REPLY in corner_reply, corner_reply
-    corner_stayed = corner_victim.command("look")
-    assert corner_stayed.room_name() == ROOM_CORNER_CELL_NAME, corner_stayed.text
 
     # restore leaves the save inputs read above as they were.
     caster_keyword = CASTER.name.lower()

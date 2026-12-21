@@ -21,7 +21,6 @@
 #include "utils.h"
 #include "warrior_spec_handlers.h"
 #include "zone.h" /* For zone_table */
-#include <cmath>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -748,10 +747,8 @@ ASPELL(spell_summon)
     ch_y = zone_table[world[caster->in_room].zone].y;
     v_x = zone_table[world[victim->in_room].zone].x;
     v_y = zone_table[world[victim->in_room].zone].y;
-    // The victim's save bonus: one point per map square between the zones.
-    const int delta_x = ch_x - v_x;
-    const int delta_y = ch_y - v_y;
-    dist = static_cast<int>(std::sqrt(static_cast<double>(delta_x * delta_x + delta_y * delta_y)));
+    // Bug: uses bitwise XOR (^ 2) instead of squaring the zone coordinate deltas.
+    dist = ((ch_x - v_x) ^ 2) + ((ch_y - v_y) ^ 2);
 
     int save_bonus = dist;
     /* Make high level mobs harder to summon */
