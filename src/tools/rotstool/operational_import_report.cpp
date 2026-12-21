@@ -208,6 +208,13 @@ namespace {
         }
     }
 
+    // True for the steps that read or check one input file. Destination and verification
+    // listings refuse output entries, whose names may encode private keys.
+    bool reads_input(Phase phase) noexcept
+    {
+        return phase == Phase::SOURCE || phase == Phase::VALIDATE;
+    }
+
     // One SKIP line for a board input the import leaves unread.
     void describe_skip(const std::filesystem::path& file, std::string_view reason, std::ostream& err)
     {
@@ -287,7 +294,7 @@ void ImportReport::bind(Phase phase, Location location, const std::filesystem::p
     active_file.assign(file);
 }
 
-void ImportReport::append(Detail detail) noexcept
+void ImportReport::append(const Detail& detail) noexcept
 {
     ++observed;
     ++failures[static_cast<std::size_t>(detail.location.store)];
@@ -325,8 +332,9 @@ void ImportReport::record(const FileIssue& issue) noexcept
 {
     auto location = active;
     auto input = active_file;
-    if (issue.scope == FileScope::ROOT || issue.scope == FileScope::BATCH) {
-        // A store root or a staged output is not an input file.
+    const bool spans_files = issue.scope == FileScope::ROOT || issue.scope == FileScope::BATCH;
+    if (!reads_input(current) || spans_files) {
+        // A store root, an output entry or a staged output is not an input file.
         input = { };
     } else if (issue.scope == FileScope::LISTING && !issue.child.empty()) {
         input.append(issue.child);
@@ -353,6 +361,10 @@ void ImportReport::collect(Location location, const DecodeIssues& issues)
     wide_rows += issues.wide_rows;
     for (const auto& draft : issues.drafts) {
         drafts.push_back({ location.number, draft });
+    }
+
+    for (const auto block : issues.ignored_blocks) {
+        ignored_blocks.push_back({ active_file, block });
     }
 
     for (const auto& issue : issues.details) {
@@ -511,6 +523,12 @@ void ImportReport::print(int code, std::ostream& out, std::ostream& err) const n
                 << " message=" << warning.draft.message_number << " reason=DRAFT_AS_EMPTY\n";
         }
 
+        for (const auto block : ignored_blocks) {
+            err << "WARN mail file=";
+            block.input.print(err);
+            err << " block=" << block.byte << " reason=UNKNOWN_BLOCK_IGNORED\n";
+        }
+
         for (std::size_t index = 0; index < used; ++index) {
             describe(details[index], err);
         }
@@ -547,7 +565,8 @@ void ImportReport::print(int code, std::ostream& out, std::ostream& err) const n
             out << ' ' << label(store) << "_errors=" << failures[static_cast<std::size_t>(store)];
         }
         out << " wide_references=" << wide_references << " wide_rows=" << wide_rows
-            << " drafts=" << drafts.size() << " skipped_files=" << uncatalogued.size() << '\n';
+            << " drafts=" << drafts.size() << " ignored_blocks=" << ignored_blocks.size()
+            << " skipped_files=" << uncatalogued.size() << '\n';
     } catch (...) {
         // Reporting cannot cause publication to be retried.
     }

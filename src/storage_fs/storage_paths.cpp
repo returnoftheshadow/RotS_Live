@@ -312,13 +312,15 @@ namespace {
         std::error_code error;
         disk::directory_iterator cursor(root / directory, error);
         const disk::directory_iterator end;
+        // Outlives the loop so operation.child never refers to a destroyed name.
+        disk::path name;
         for (; !error && cursor != end; cursor.increment(error)) {
             ++operation.item;
             operation.child = { };
             if (max_children && operation.item > *max_children) {
                 return report_failure<Listing>(operation, "list_limit", StoreError::CORRUPT_DATA);
             }
-            const auto name = cursor->path().filename();
+            name = cursor->path().filename();
             const auto& native = name.native();
             operation.child = native;
             const bool non_ascii = std::any_of(native.begin(), native.end(),

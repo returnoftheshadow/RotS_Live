@@ -69,8 +69,8 @@ private:
     // Append one unit, or mark the path truncated when the storage is full.
     void push(std::filesystem::path::value_type unit) noexcept;
 
-    // Two components of at most 255 units each, the longest path the import reads.
-    static constexpr std::size_t CAPACITY = 512;
+    // "boards/" and one name of at most 255 units, the longest path the import reads.
+    static constexpr std::size_t CAPACITY = 262;
 
     std::array<std::filesystem::path::value_type, CAPACITY> units { }; // Unescaped native path.
     std::size_t length = 0; // Units in use.
@@ -87,9 +87,8 @@ public:
     void bind(Phase phase, Location location, const std::filesystem::path& file = { }) noexcept;
     // Capture a backend issue without allocation, stream I/O or exceptions.
     void record(const rots::storage_fs::FileIssue& issue) noexcept override;
-    // Collect during preflight only, attributed to the bound input file. Retain every draft
-    // outside the error allowance. Copying the draft coordinates may allocate before a
-    // transaction exists.
+    // Collect during preflight only, attributed to the bound input file. Retain every warning
+    // outside the error allowance. Copying warnings may allocate before a transaction exists.
     void collect(Location location, const rots::persistence_codec::DecodeIssues& issues);
     // Record a fixed, non-sensitive reason with static lifetime in the active scope.
     void reject(std::string_view reason) noexcept;
@@ -126,13 +125,20 @@ private:
         rots::persistence_codec::SourcePosition original = { }; // Pre-sort coordinates of that entry.
     };
 
-    void append(Detail detail) noexcept;
+    // One unknown block the decoder skipped.
+    struct IgnoredBlock {
+        InputName input; // File holding the block.
+        std::size_t byte = 0; // Offset from DecodeIssues::ignored_blocks.
+    };
+
+    void append(const Detail& detail) noexcept;
     static void describe(const Detail& detail, std::ostream& err);
 
     Phase current = Phase::VALIDATE; // Active step.
     Location active; // Explicit context for single reads.
     InputName active_file; // Input bound with that context.
     std::vector<DraftWarning> drafts; // In catalog order, then display order.
+    std::vector<IgnoredBlock> ignored_blocks; // In file order; one warning each.
     std::array<Detail, 100> details { }; // Shared validation and verification allowance.
     std::array<std::optional<Detail>, 4> critical { }; // First publication, rollback, cleanup and verification failures.
     std::size_t used = 0; // Populated ordinary slots.

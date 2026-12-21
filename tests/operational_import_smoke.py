@@ -217,7 +217,7 @@ def mixed(tool: Path, root: Path) -> None:
             )
         )
         assert skips in report, "wrong skipped board notices"
-        assert b" drafts=0 skipped_files=4\n" in report, "wrong skipped file count"
+        assert b" drafts=0 ignored_blocks=0 skipped_files=4\n" in report, "wrong skipped file count"
         assert report.count(b"reason=ABSENT") == 23, "wrong absent board count"
         actual = contents(destination)
         assert actual.keys() == EXPECTED.keys(), "wrong output inventory"
@@ -270,6 +270,27 @@ def refused_files(tool: Path, source: Path, destination: Path) -> None:
     hostile.unlink()
     assert b"file=boards/odd\\x1b[2J\\x20\\xc3\\xa9.boa child=" in report, "hostile name not escaped"
     assert b"\x1b" not in report, "raw control byte in importer report"
+
+
+def unknown_mail_block(tool: Path, root: Path) -> None:
+    """Skip an unlinked block with an unknown tag, as the server does, but refuse a link to it."""
+    # A deleted then last marker written big-endian by an old host, then private text.
+    relic = struct.pack(">ii", -3, -2) + b"PRIVATE_RELIC".ljust(92, b"\0")
+    letter = HEADER.pack(-1, -2, b"Ada", b"Bob", 42, b"Hi")
+    with limit_case(root) as (source, destination):
+        (source / "misc/plrmail").write_bytes(relic + letter)
+        report = invoke(tool, source, destination, 0)
+        assert b"letters=1 " in report and b" ignored_blocks=1 skipped_files=0\n" in report, "relic not counted"
+        assert report.count(b"WARN ") == 1, "wrong warning count"
+        assert b"WARN mail file=misc/plrmail block=0 reason=UNKNOWN_BLOCK_IGNORED\n" in report, "relic not located"
+
+        linked = HEADER.pack(-1, 100, b"Ada", b"Bob", 42, b"Hi")
+        (source / "misc/plrmail").write_bytes(linked + relic)
+        refused = source.parent / "linked"
+        refused.mkdir(mode=0o700)
+        report = invoke(tool, source, refused, 1)
+        assert b"ERROR validate mail file=misc/plrmail byte=0 block=100 field=mail_link reason=INVALID_VALUE" in report, "link not refused"
+        assert b"WARN " not in report, "linked relic reported as skipped"
 
 
 def closed_pipe(tool: Path, root: Path) -> None:
@@ -463,6 +484,7 @@ def main() -> None:
         scratch = Path(temporary)
         root = scratch.resolve()
         mixed(tool, root)
+        unknown_mail_block(tool, root)
         closed_pipe(tool, root)
         if arguments.large:
             input_limit(tool, root)

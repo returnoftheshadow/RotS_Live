@@ -2,6 +2,7 @@
 #include "operational_import_report.h"
 #include "rots/persistence_codec/operational_limits.h"
 #include "rotstool_command.h"
+#include <cstdint>
 #include <fstream>
 #include <gtest/gtest.h>
 #include <initializer_list>
@@ -113,13 +114,27 @@ namespace {
         report.targets.push_back({ Store::MAIL, 1 });
         report.bind(Phase::STAGE, report.targets.front());
         report.record({ FileScope::BATCH, 1, "write", StoreError::IO_FAILURE, 5 });
+        const disk::path output(".rots-txn-name-626f62.json");
+        const FileIssue refused { FileScope::LISTING, 2, "list_name", StoreError::INVALID_ARGUMENT,
+            0, output.native() };
+        for (const auto phase : { Phase::DESTINATION, Phase::VERIFY }) {
+            report.bind(phase, { });
+            report.record(refused);
+        }
         std::ostringstream out;
         std::ostringstream err;
         report.print(1, out, err);
-        const auto kept = "file=boards/" + std::string(505, 'a') + "... child=1 ";
+        const auto kept = "file=boards/" + std::string(255, 'a') + "... child=1 ";
         EXPECT_NE(err.str().find(kept), std::string::npos) << err.str();
         EXPECT_NE(err.str().find("ERROR source boards operation=root"), std::string::npos);
         EXPECT_NE(err.str().find("ERROR stage mail mailbox=1 target=1 operation=write"), std::string::npos);
+        const auto lines = err.str();
+        EXPECT_NE(lines.find("ERROR destination command child=2 operation=list_name"),
+            std::string::npos)
+            << lines;
+        EXPECT_NE(lines.find("ERROR verify command child=2 operation=list_name"),
+            std::string::npos);
+        EXPECT_EQ(lines.find("626f62"), std::string::npos);
     }
 
     // Run the real command against a fresh offline snapshot and isolated scratch root.
@@ -329,6 +344,119 @@ namespace {
         EXPECT_TRUE(disk::is_empty(root / "output"));
     }
 
+    // One header block addressed to Bob, linking to next (-2 ends the letter).
+    std::string mail_header(std::int32_t next)
+    {
+        std::string block(100, '\0');
+        block.replace(0, 4, "\xff\xff\xff\xff", 4);
+        for (std::size_t index = 0; index < 4; ++index) {
+            block[4 + index] = static_cast<char>((static_cast<std::uint32_t>(next) >> (8 * index)) & 0xff);
+        }
+        block.replace(8, 3, "Ada");
+        block.replace(24, 3, "Bob");
+        block.replace(44, 2, "Hi");
+        return block;
+    }
+
+    // A deleted then last marker written big-endian, followed by private text.
+    std::string big_endian_relic()
+    {
+        std::string relic(100, '\0');
+        relic.replace(0, 8, "\xff\xff\xff\xfd\xff\xff\xff\xfe", 8);
+        relic.replace(8, 13, "PRIVATE_RELIC");
+        return relic;
+    }
+
+    TEST_F(OperationalImport, WarnsForAnUnlinkedUnknownMailBlockWithoutPrintingItsPayload)
+    {
+        const auto relic = big_endian_relic();
+        const auto input = root / "input/misc/plrmail";
+        const auto unlinked_letter = mail_header(-2);
+        const auto unlinked = relic + unlinked_letter;
+        std::ofstream(input, std::ios::binary) << unlinked;
+        const auto skipped_exit = run();
+        ASSERT_EQ(skipped_exit, 0) << errors.str();
+        const auto status = summary.str();
+        EXPECT_NE(status.find("verification=passed scan=complete errors=0 omitted=0 posts=0 letters=1"), std::string::npos);
+        EXPECT_NE(status.find("drafts=0 ignored_blocks=1 skipped_files=0\n"), std::string::npos);
+        const auto diagnostics = errors.str();
+        const auto warnings = warning_lines(diagnostics);
+        EXPECT_EQ(warnings, "WARN mail file=misc/plrmail block=0 reason=UNKNOWN_BLOCK_IGNORED\n");
+        EXPECT_EQ(diagnostics.find("PRIVATE"), std::string::npos);
+        EXPECT_EQ(status.find("PRIVATE"), std::string::npos);
+
+        const auto linking_letter = mail_header(100);
+        const auto linked = linking_letter + relic;
+        std::ofstream(input, std::ios::binary) << linked;
+        const auto output = root / "output";
+        const auto imported = root / "imported";
+        disk::rename(output, imported);
+        disk::create_directory(output);
+        disk::permissions(output, disk::perms::owner_all);
+        summary.str("");
+        errors.str("");
+        const auto refused_exit = run();
+        ASSERT_EQ(refused_exit, 1);
+        const auto refusal = errors.str();
+        const auto link_refusal = "ERROR validate mail file=misc/plrmail byte=0 block=100 field=mail_link";
+        EXPECT_NE(refusal.find(link_refusal), std::string::npos) << refusal;
+        const auto refusal_warnings = warning_lines(refusal);
+        EXPECT_EQ(refusal_warnings, "");
+        const auto refusal_status = summary.str();
+        EXPECT_NE(refusal_status.find("mail_errors=1 "), std::string::npos);
+        EXPECT_NE(refusal_status.find("ignored_blocks=0 skipped_files=0\n"), std::string::npos);
+        EXPECT_EQ(refusal.find("PRIVATE"), std::string::npos);
+        EXPECT_TRUE(disk::is_empty(output));
+    }
+
+    TEST_F(OperationalImport, ReportsEverySkippedMailBlockWithoutConsumingErrorDetails)
+    {
+        const auto relic = big_endian_relic();
+        const auto letter = mail_header(-2);
+        const auto mail = relic + letter + relic;
+        std::ofstream(root / "input/misc/plrmail", std::ios::binary) << mail;
+        std::ofstream bans(root / "input/misc/badsites");
+        for (int group = 0; group < 101; ++group) {
+            bans << "bad PRIVATE_SITE 4 Ada\n";
+        }
+        bans.close();
+        const auto exit_code = run();
+        ASSERT_EQ(exit_code, 1);
+        const auto status = summary.str();
+        EXPECT_NE(status.find("errors=101 omitted=1"), std::string::npos);
+        EXPECT_NE(status.find("letters=1 "), std::string::npos);
+        EXPECT_NE(status.find("ignored_blocks=2 skipped_files=0\n"), std::string::npos);
+        const auto diagnostics = errors.str();
+        const auto warnings = warning_lines(diagnostics);
+        EXPECT_EQ(warnings,
+            "WARN mail file=misc/plrmail block=0 reason=UNKNOWN_BLOCK_IGNORED\n"
+            "WARN mail file=misc/plrmail block=200 reason=UNKNOWN_BLOCK_IGNORED\n");
+        EXPECT_NE(diagnostics.find("bans file=misc/badsites group=100 "), std::string::npos) << diagnostics;
+        EXPECT_EQ(diagnostics.find("PRIVATE"), std::string::npos);
+        const auto output = root / "output";
+        EXPECT_TRUE(disk::is_empty(output));
+    }
+
+    TEST_F(OperationalImport, WarnsForNoSkippedMailBlockWhenTheMailFileIsRefused)
+    {
+        const auto relic = big_endian_relic();
+        auto letter = mail_header(-2);
+        // Zero the body's first bytes so the letter has an empty body.
+        letter.replace(44, 2, 2, '\0');
+        const auto mail = relic + letter;
+        std::ofstream(root / "input/misc/plrmail", std::ios::binary) << mail;
+        const auto exit_code = run();
+        ASSERT_EQ(exit_code, 1);
+        const auto diagnostics = errors.str();
+        const auto body_refusal = "ERROR validate mail file=misc/plrmail byte=100 block=100 field=mail_body";
+        EXPECT_NE(diagnostics.find(body_refusal), std::string::npos) << diagnostics;
+        const auto warnings = warning_lines(diagnostics);
+        EXPECT_EQ(warnings, "");
+        const auto status = summary.str();
+        EXPECT_NE(status.find("ignored_blocks=0 skipped_files=0\n"), std::string::npos);
+        EXPECT_EQ(diagnostics.find("PRIVATE"), std::string::npos);
+    }
+
     TEST_F(OperationalImport, ContinuesIndependentStoresAndProtectsBothTrees)
     {
         std::ofstream(root / "input/misc/pklist", std::ios::binary) << std::string(72, '\0');
@@ -410,7 +538,7 @@ namespace {
         EXPECT_NE(status.find("verification=passed scan=complete errors=0 omitted=0 posts=1 "), std::string::npos)
             << status;
         EXPECT_NE(status.find(" boards_errors=0 "), std::string::npos);
-        EXPECT_NE(status.find(" drafts=0 skipped_files=5\n"), std::string::npos) << status;
+        EXPECT_NE(status.find(" drafts=0 ignored_blocks=0 skipped_files=5\n"), std::string::npos) << status;
         EXPECT_EQ(tree(root / "output"), tree(root / "baseline"));
     }
 
@@ -452,7 +580,13 @@ namespace {
     {
         const auto reservation = root / "output/.rots-txn-leftover";
         ASSERT_TRUE(disk::create_directory(reservation));
+        errors.str("");
         EXPECT_EQ(run(), 1);
+        EXPECT_NE(errors.str().find("ERROR destination command child=1 operation=list_reservation"),
+            std::string::npos)
+            << errors.str();
+        EXPECT_EQ(errors.str().find("file="), std::string::npos) << errors.str();
+        EXPECT_EQ(errors.str().find("leftover"), std::string::npos);
         ASSERT_TRUE(disk::remove(reservation));
         for (const auto* name : { "plrmail", "pklist", "badsites" }) {
             const auto file = root / "input/misc" / name;
