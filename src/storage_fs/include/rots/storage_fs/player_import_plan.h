@@ -1,0 +1,93 @@
+#ifndef ROTS_STORAGE_FS_PLAYER_IMPORT_PLAN_H
+#define ROTS_STORAGE_FS_PLAYER_IMPORT_PLAN_H
+
+#include "rots/outcome/outcome.h"
+#include "rots/persistence_codec/legacy_migration_adapter.h"
+#include "rots/storage_fs/player_migration.h"
+#include <cstddef>
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace rots::storage_fs {
+
+// Why one character or file was left out of an import.
+enum class HoldReason {
+    MISSING_PLAYER, // An account lists the character, but it has no player file.
+    INVALID_PLAYER, // The player file cannot be converted without loss.
+    INVALID_INVENTORY, // The object file cannot be converted or rescued.
+    INVALID_EXPLOITS, // The exploit history cannot be converted without loss.
+    AMBIGUOUS_VERSION, // More than one versioned player file.
+    NAME_CONFLICT, // The player file names another character.
+    ID_CONFLICT, // Its player ID differs from the file name's or is another character's.
+    UNPORTABLE_NAME, // The name is reserved on some systems, so it cannot be published.
+    UNEXPECTED_FILE // Not a file the game would have written there.
+};
+
+// One character held out whole, or one unexpected file.
+struct HeldEntry {
+    std::size_t position = 0; // One-based snapshot position of the file at fault.
+    HoldReason reason = HoldReason::INVALID_PLAYER; // First problem found.
+};
+
+// One character published without the damaged end of its object file.
+struct RescuedEntry {
+    std::size_t position = 0; // One-based snapshot position of the object file.
+    // This section and every later one are missing from the published inventory.
+    persistence_codec::InventorySection first_lost = persistence_codec::InventorySection::FOLLOWERS;
+};
+
+// Totals of one import. Each input file or published character counts once.
+struct PlayerImportCounts {
+    std::size_t accounts = 0; // Accounts checked and copied.
+    std::size_t vaults = 0; // Vault files checked and copied.
+    std::size_t owned = 0; // Characters published under an account.
+    std::size_t unclaimed = 0; // Characters published without an account.
+    std::size_t staff_only = 0; // Unclaimed characters without a usable password.
+    std::size_t leftovers = 0; // Older legacy files of a character published from newer ones.
+    std::size_t orphans = 0; // Object and exploit files of no current character.
+    std::size_t archived = 0; // Files of deleted characters and in the legacy archive.
+    std::size_t unrelated = 0; // Files outside the folders the game keeps characters in.
+};
+
+// Everything one import will publish, decided before anything is written.
+struct PlayerImportPlan {
+    std::map<std::filesystem::path, std::string> outputs; // Complete files by destination key.
+    std::vector<HeldEntry> held; // By snapshot position.
+    std::vector<RescuedEntry> rescued; // By snapshot position.
+    PlayerImportCounts counts; // Totals for the report.
+};
+
+// Why no plan could be made.
+struct PlayerImportRefusal {
+    enum class Reason {
+        DUPLICATE_KEY, // A later input repeats a path.
+        INVALID_ACCOUNT, // An account record is damaged, misplaced or lists an impossible path.
+        SHARED_ACCOUNT, // Two records claim one account name or email.
+        SHARED_CHARACTER, // Two accounts, or one twice, list the same character.
+        INVALID_VAULT, // A vault cannot be read without loss.
+        UNPORTABLE_NAME, // An account's folder name is reserved on some systems.
+        HASH_FAILED // A recovered password could not be hashed.
+    };
+    std::size_t position = 0; // One-based snapshot position of the file at fault.
+    Reason reason = Reason::DUPLICATE_KEY; // First problem found.
+};
+
+// Returns a salted $6$ verifier for a recovered password, or nullopt when none could be made.
+using ClaimHasher = std::function<std::optional<std::string>(std::string_view password)>;
+
+// Plans the import of one complete, frozen copy of the game's player data into the folders the
+// game uses. Characters no account owns go to unclaimed/ with a claim file.
+//
+// A damaged character is held out whole and does not stop the others. A damaged account refuses
+// the plan, because its characters could otherwise look unowned and be claimed by a stranger.
+[[nodiscard]] outcome::Outcome<PlayerImportPlan, PlayerImportRefusal> plan_player_import(
+    const std::vector<SnapshotFile>& snapshot, const ClaimHasher& hash_password);
+
+} // namespace rots::storage_fs
+
+#endif

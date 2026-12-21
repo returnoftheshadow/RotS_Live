@@ -1,0 +1,435 @@
+#include "rots/persistence_codec/player_codec.h"
+#include "rots/storage_fs/game_player_paths.h"
+#include "rots/storage_fs/player_import_plan.h"
+#include <algorithm>
+#include <cstddef>
+#include <gtest/gtest.h>
+#include <string>
+
+namespace rots::storage_fs {
+namespace {
+    using namespace persistence_codec;
+    using Reason = PlayerImportRefusal::Reason;
+    using Snapshot = std::vector<SnapshotFile>;
+
+    constexpr std::string_view ACCOUNT_FOLDER = "accounts/P-T/tester@example.com/";
+    constexpr std::size_t RENT_HEADER_SIZE = 48;
+    constexpr std::size_t OBJECT_SIZE = 56;
+    constexpr std::size_t BOARD_POINTS_SIZE = 44;
+    constexpr std::size_t ALIAS_KEYWORD_SIZE = 20;
+
+    // Scrambles a password of at most 10 characters as the server saves it.
+    std::string scrambled(std::string password)
+    {
+        password.resize(10, '\0');
+        std::string saved;
+        for (std::size_t index = 0; index < password.size(); ++index) {
+            const int next = password[(index + 1) % password.size()];
+            saved.push_back(static_cast<char>(((password[index] * 16 + next / 8) & 127) + 32));
+        }
+        return saved;
+    }
+
+    // Returns a legacy player file. An empty password leaves the line out.
+    std::string player_text(
+        const std::string& name, int number, const std::string& password = "secret")
+    {
+        std::string text = "#player\nversion     1\nname        " + name
+            + "\nlevel       20\nidnum       " + std::to_string(number) + "\n";
+        if (!password.empty()) {
+            text += "password    " + scrambled(password) + "\n";
+        }
+        return text + "end\n";
+    }
+
+    // Returns the versioned key of a legacy player file.
+    std::string player_key(const std::string& name, int number)
+    {
+        return "players/" + game_bucket(name) + "/" + name + ".20.1." + std::to_string(number)
+            + ".1700000000.0";
+    }
+
+    // Returns an object save holding one object, complete up to and including its end marker.
+    std::string owned_objects(int item)
+    {
+        std::string bytes(RENT_HEADER_SIZE + 2 * OBJECT_SIZE, '\0');
+        bytes[RENT_HEADER_SIZE] = static_cast<char>(item);
+        bytes[RENT_HEADER_SIZE + OBJECT_SIZE] = static_cast<char>(-17);
+        bytes[RENT_HEADER_SIZE + OBJECT_SIZE + 1] = static_cast<char>(-1);
+        return bytes;
+    }
+
+    // Returns a complete object save holding one object.
+    std::string object_save(int item)
+    {
+        return owned_objects(item) + std::string(BOARD_POINTS_SIZE + ALIAS_KEYWORD_SIZE, '\0');
+    }
+
+    // Returns the record of the account tester@example.com listing the given characters.
+    std::string account_json(const std::string& characters)
+    {
+        return R"({"version":1,"account_name":"tester","normalized_email":"tester@example.com","characters":[)"
+            + characters + "]}";
+    }
+
+    // Returns the JSON of one character.
+    std::string character_json(const std::string& name, unsigned number)
+    {
+        persistence_dto::CharacterRecord record;
+        record.name = name;
+        record.persistent_id = domain_ids::PersistentId { number };
+        const auto encoded = encode_character(record);
+        EXPECT_TRUE(encoded);
+        return *encoded.value();
+    }
+
+    // Stands in for the real hasher so tests can see which password was hashed.
+    std::optional<std::string> visible_hash(std::string_view password)
+    {
+        return "$6$test$" + std::string(password);
+    }
+
+    // Plans snapshot and returns the plan, failing the test when it is refused.
+    PlayerImportPlan planned(const Snapshot& snapshot)
+    {
+        const auto result = plan_player_import(snapshot, visible_hash);
+        if (!result) {
+            ADD_FAILURE() << "refused at " << result.error()->position;
+            return { };
+        }
+        return *result.value();
+    }
+
+    // Expects snapshot to be refused at position for reason.
+    void expect_refused(const Snapshot& snapshot, std::size_t position, Reason reason)
+    {
+        const auto result = plan_player_import(snapshot, visible_hash);
+        ASSERT_FALSE(result);
+        EXPECT_EQ(result.error()->position, position);
+        EXPECT_EQ(result.error()->reason, reason);
+    }
+
+    // Expects exactly one held entry.
+    void expect_held(const PlayerImportPlan& plan, std::size_t position, HoldReason reason)
+    {
+        ASSERT_EQ(plan.held.size(), 1u);
+        EXPECT_EQ(plan.held.front().position, position);
+        EXPECT_EQ(plan.held.front().reason, reason);
+    }
+
+    TEST(GamePlayerPaths, FollowTheGamesFolders)
+    {
+        EXPECT_EQ(game_bucket("aragorn"), "A-E");
+        EXPECT_EQ(game_bucket("frodo"), "F-J");
+        EXPECT_EQ(game_bucket("olog"), "K-O");
+        EXPECT_EQ(game_bucket("tom"), "P-T");
+        EXPECT_EQ(game_bucket("zed"), "U-Z");
+        EXPECT_EQ(game_bucket("9lives"), "ZZZ");
+        EXPECT_EQ(game_bucket(""), "ZZZ");
+        EXPECT_EQ(game_account_folder("tester@example.com"), ACCOUNT_FOLDER);
+        EXPECT_EQ(unclaimed_file("frodo", ".claim.json"), "unclaimed/F-J/frodo.claim.json");
+    }
+
+    TEST(PlayerImportPlan, ConvertsACharacterNoAccountOwnsWithItsBelongingsAndAClaim)
+    {
+        const auto plan = planned({ { player_key("frodo", 42), player_text("Frodo", 42) },
+            { "plrobjs/F-J/frodo.obj", object_save(101) },
+            { "exploits/F-J/frodo.exploits", std::string(80, '\0') } });
+        EXPECT_TRUE(plan.held.empty());
+        EXPECT_EQ(plan.counts.unclaimed, 1u);
+        EXPECT_EQ(plan.counts.staff_only, 0u);
+        ASSERT_EQ(plan.outputs.size(), 4u);
+
+        const auto character = decode_character(plan.outputs.at("unclaimed/F-J/frodo.character.json"));
+        ASSERT_TRUE(character);
+        EXPECT_EQ(character.value()->name, "Frodo");
+        EXPECT_EQ(character.value()->persistent_id.value(), 42u);
+        const auto inventory = decode_inventory(plan.outputs.at("unclaimed/F-J/frodo.objects.json"));
+        ASSERT_TRUE(inventory);
+        ASSERT_EQ(inventory.value()->objects.size(), 1u);
+        EXPECT_EQ(inventory.value()->objects.front().prototype.value(), 101);
+        const auto history = decode_exploits(plan.outputs.at("unclaimed/F-J/frodo.exploits.json"));
+        ASSERT_TRUE(history);
+        EXPECT_EQ(history.value()->entries.size(), 1u);
+        const auto claim = decode_claim(plan.outputs.at("unclaimed/F-J/frodo.claim.json"));
+        ASSERT_TRUE(claim);
+        EXPECT_EQ(claim.value()->persistent_id.value(), 42u);
+        EXPECT_EQ(claim.value()->method, persistence_dto::ClaimRecord::Method::LEGACY_PASSWORD);
+        EXPECT_EQ(claim.value()->password_hash, "$6$test$secret");
+    }
+
+    TEST(PlayerImportPlan, GivesACharacterWithoutBelongingsAnEmptyCrashSaveAndHistory)
+    {
+        const auto plan = planned({ { "players/F-J/frodo", player_text("Frodo", 42) } });
+        const auto inventory = decode_inventory(plan.outputs.at("unclaimed/F-J/frodo.objects.json"));
+        ASSERT_TRUE(inventory);
+        EXPECT_EQ(inventory.value()->rent_code, 1);
+        EXPECT_TRUE(inventory.value()->objects.empty());
+        const auto history = decode_exploits(plan.outputs.at("unclaimed/F-J/frodo.exploits.json"));
+        ASSERT_TRUE(history);
+        EXPECT_TRUE(history.value()->entries.empty());
+    }
+
+    TEST(PlayerImportPlan, MarksCharactersWithoutAUsablePasswordForStaff)
+    {
+        for (const std::string password : { "", "*ACCOUNT*" }) {
+            const auto plan
+                = planned({ { player_key("frodo", 42), player_text("Frodo", 42, password) } });
+            EXPECT_EQ(plan.counts.unclaimed, 1u);
+            EXPECT_EQ(plan.counts.staff_only, 1u);
+            const auto claim = decode_claim(plan.outputs.at("unclaimed/F-J/frodo.claim.json"));
+            ASSERT_TRUE(claim);
+            EXPECT_EQ(claim.value()->method, persistence_dto::ClaimRecord::Method::STAFF_ONLY);
+        }
+    }
+
+    TEST(PlayerImportPlan, NeverPublishesTheSavedPassword)
+    {
+        const auto real_hasher = [](std::string_view) -> std::optional<std::string> {
+            return "$6$salt$verifier";
+        };
+        const auto result = plan_player_import(
+            { { player_key("frodo", 42), player_text("Frodo", 42, "hunter2abc") } }, real_hasher);
+        ASSERT_TRUE(result);
+        for (const auto& output : result.value()->outputs) {
+            EXPECT_EQ(output.second.find("hunter2abc"), std::string::npos) << output.first;
+            EXPECT_EQ(output.second.find(scrambled("hunter2abc")), std::string::npos) << output.first;
+        }
+    }
+
+    TEST(PlayerImportPlan, RefusesToContinueWhenAUsablePasswordCannotBeHashed)
+    {
+        const auto broken = [](std::string_view) -> std::optional<std::string> {
+            return std::nullopt;
+        };
+        const auto result
+            = plan_player_import({ { player_key("frodo", 42), player_text("Frodo", 42) } }, broken);
+        ASSERT_FALSE(result);
+        EXPECT_EQ(result.error()->reason, Reason::HASH_FAILED);
+    }
+
+    TEST(PlayerImportPlan, RescuesAnInventoryWhoseOwnObjectsAreWhole)
+    {
+        const auto plan = planned({ { player_key("frodo", 42), player_text("Frodo", 42) },
+            { "plrobjs/F-J/frodo.obj", owned_objects(101) } });
+        EXPECT_TRUE(plan.held.empty());
+        ASSERT_EQ(plan.rescued.size(), 1u);
+        EXPECT_EQ(plan.rescued.front().position, 2u);
+        EXPECT_EQ(plan.rescued.front().first_lost, InventorySection::BOARD_POINTS);
+        const auto inventory = decode_inventory(plan.outputs.at("unclaimed/F-J/frodo.objects.json"));
+        ASSERT_TRUE(inventory);
+        EXPECT_EQ(inventory.value()->objects.size(), 1u);
+    }
+
+    TEST(PlayerImportPlan, HoldsOnlyTheDamagedCharacterAndPublishesNoneOfItsFiles)
+    {
+        struct Case {
+            SnapshotFile damage; // Added at position 3, or replacing the player file at 2.
+            std::size_t position; // Where the problem is expected.
+            HoldReason reason; // Why.
+        };
+        const auto cut = owned_objects(101).substr(0, 60);
+        const Case cases[] = {
+            { { "plrobjs/A-E/bilbo.obj", cut }, 3, HoldReason::INVALID_INVENTORY },
+            { { "plrobjs/A-E/bilbo.obj", "" }, 3, HoldReason::INVALID_INVENTORY },
+            { { "exploits/A-E/bilbo.exploits", "short" }, 3, HoldReason::INVALID_EXPLOITS },
+            { { "players/A-E/bilbo.21.1.7.1700000001.0", player_text("Bilbo", 7) }, 3,
+                HoldReason::AMBIGUOUS_VERSION },
+            { { player_key("bilbo", 7), "damaged" }, 2, HoldReason::INVALID_PLAYER },
+            { { player_key("bilbo", 7), player_text("Other", 7) }, 2, HoldReason::NAME_CONFLICT },
+            { { player_key("bilbo", 7), player_text("Bilbo", 8) }, 2, HoldReason::ID_CONFLICT },
+        };
+        for (const auto& item : cases) {
+            Snapshot snapshot { { player_key("frodo", 42), player_text("Frodo", 42) },
+                { player_key("bilbo", 7), player_text("Bilbo", 7) } };
+            if (item.position == 2) {
+                snapshot.back() = item.damage;
+            } else {
+                snapshot.push_back(item.damage);
+            }
+            SCOPED_TRACE(static_cast<int>(item.reason));
+            const auto plan = planned(snapshot);
+            expect_held(plan, item.position, item.reason);
+            EXPECT_EQ(plan.counts.unclaimed, 1u);
+            EXPECT_EQ(plan.counts.orphans, 0u);
+            EXPECT_EQ(plan.outputs.size(), 4u);
+            for (const auto& output : plan.outputs) {
+                EXPECT_EQ(output.first.string().find("bilbo"), std::string::npos) << output.first;
+            }
+        }
+    }
+
+    TEST(PlayerImportPlan, HoldsBothUnownedCharactersThatShareAnId)
+    {
+        const auto plan = planned({ { player_key("frodo", 42), player_text("Frodo", 42) },
+            { player_key("sam", 42), player_text("Sam", 42) },
+            { player_key("merry", 43), player_text("Merry", 43) } });
+        ASSERT_EQ(plan.held.size(), 2u);
+        EXPECT_EQ(plan.held[0].reason, HoldReason::ID_CONFLICT);
+        EXPECT_EQ(plan.held[1].reason, HoldReason::ID_CONFLICT);
+        EXPECT_EQ(plan.counts.unclaimed, 1u);
+    }
+
+    TEST(PlayerImportPlan, CopiesAnAccountAndItsPlayedCharacterUnchangedToTheSamePlaces)
+    {
+        const std::string folder(ACCOUNT_FOLDER);
+        const Snapshot snapshot {
+            { folder + "account.json", account_json(R"("frodo")") },
+            { folder + "vault_light.json", R"({"version":1,"coins":2,"slots":[]})" },
+            { folder + "frodo.character.json", character_json("Frodo", 42) },
+            { folder + "frodo.migration.json", "{}" },
+        };
+        const auto plan = planned(snapshot);
+        EXPECT_TRUE(plan.held.empty());
+        EXPECT_EQ(plan.counts.accounts, 1u);
+        EXPECT_EQ(plan.counts.vaults, 1u);
+        EXPECT_EQ(plan.counts.owned, 1u);
+        EXPECT_EQ(plan.counts.unclaimed, 0u);
+        ASSERT_EQ(plan.outputs.size(), snapshot.size());
+        for (const auto& file : snapshot) {
+            EXPECT_EQ(plan.outputs.at(file.key), file.bytes) << file.key;
+        }
+    }
+
+    TEST(PlayerImportPlan, ConvertsALinkedCharacterThatNeverPlayedIntoItsAccountWithoutAClaim)
+    {
+        const std::string folder(ACCOUNT_FOLDER);
+        const auto plan = planned({ { folder + "account.json", account_json(R"("frodo")") },
+            { player_key("frodo", 42), player_text("Frodo", 42) },
+            { "plrobjs/F-J/frodo.obj", object_save(101) } });
+        EXPECT_TRUE(plan.held.empty());
+        EXPECT_EQ(plan.counts.owned, 1u);
+        EXPECT_EQ(plan.counts.unclaimed, 0u);
+        EXPECT_EQ(plan.outputs.size(), 4u);
+        EXPECT_EQ(plan.outputs.count(folder + "frodo.character.json"), 1u);
+        EXPECT_EQ(plan.outputs.count(folder + "frodo.objects.json"), 1u);
+        EXPECT_EQ(plan.outputs.count(folder + "frodo.exploits.json"), 1u);
+    }
+
+    TEST(PlayerImportPlan, MovesAFlatAccountRecordToTheAccountsFolder)
+    {
+        const auto record = account_json("");
+        const auto plan = planned({ { "accounts/P-T/tester.json", record } });
+        ASSERT_EQ(plan.outputs.size(), 1u);
+        EXPECT_EQ(plan.outputs.at(std::string(ACCOUNT_FOLDER) + "account.json"), record);
+    }
+
+    TEST(PlayerImportPlan, PrefersTheAccountsCopyAndCountsEveryOlderFile)
+    {
+        const std::string folder(ACCOUNT_FOLDER);
+        const auto current = character_json("Frodo", 42);
+        const auto plan = planned({ { folder + "account.json", account_json(R"("frodo")") },
+            { folder + "frodo.character.json", current },
+            { folder + "frodo.exploits.json", R"({"version":1,"records":[]})" },
+            { "players/F-J/frodo", player_text("Frodo", 42) },
+            { player_key("frodo", 42), player_text("Frodo", 42) },
+            { "players/F-J/frodo.21.1.42.1700000001.0", player_text("Frodo", 42) },
+            { "exploits/F-J/frodo.exploits", std::string(80, '\0') } });
+        EXPECT_TRUE(plan.held.empty());
+        EXPECT_EQ(plan.counts.leftovers, 4u);
+        EXPECT_EQ(plan.counts.owned, 1u);
+        EXPECT_EQ(plan.outputs.at(folder + "frodo.character.json"), current);
+        EXPECT_EQ(plan.outputs.count(folder + "frodo.objects.json"), 0u);
+    }
+
+    TEST(PlayerImportPlan, HoldsAnAccountCharacterWithoutTurningItIntoAClaimableOne)
+    {
+        const std::string folder(ACCOUNT_FOLDER);
+        const auto plan = planned({ { folder + "account.json", account_json(R"("frodo","sam")") },
+            { player_key("frodo", 42), "damaged" },
+            { player_key("bilbo", 43), player_text("Bilbo", 43) } });
+        ASSERT_EQ(plan.held.size(), 2u);
+        EXPECT_EQ(plan.held[0].position, 1u);
+        EXPECT_EQ(plan.held[0].reason, HoldReason::MISSING_PLAYER);
+        EXPECT_EQ(plan.held[1].position, 2u);
+        EXPECT_EQ(plan.held[1].reason, HoldReason::INVALID_PLAYER);
+        EXPECT_EQ(plan.counts.unclaimed, 1u);
+        EXPECT_EQ(plan.outputs.count("unclaimed/F-J/frodo.character.json"), 0u);
+    }
+
+    TEST(PlayerImportPlan, KeepsAnAccountCharacterAndHoldsTheUnownedOneWithItsId)
+    {
+        const std::string folder(ACCOUNT_FOLDER);
+        const auto plan = planned({ { folder + "account.json", account_json(R"("frodo")") },
+            { folder + "frodo.character.json", character_json("Frodo", 42) },
+            { player_key("bilbo", 42), player_text("Bilbo", 42) } });
+        expect_held(plan, 3, HoldReason::ID_CONFLICT);
+        EXPECT_EQ(plan.counts.owned, 1u);
+    }
+
+    TEST(PlayerImportPlan, HoldsAccountFilesNoListExplains)
+    {
+        const std::string folder(ACCOUNT_FOLDER);
+        const auto plan = planned({ { folder + "account.json", account_json("") },
+            { folder + "lost.character.json", character_json("Lost", 9) } });
+        expect_held(plan, 2, HoldReason::UNEXPECTED_FILE);
+    }
+
+    TEST(PlayerImportPlan, RefusesDamagedAccountsBecauseTheirCharactersCouldLookUnowned)
+    {
+        const std::string folder(ACCOUNT_FOLDER);
+        const SnapshotFile frodo { player_key("frodo", 42), player_text("Frodo", 42) };
+        expect_refused({ frodo, { folder + "account.json", "{" } }, 2, Reason::INVALID_ACCOUNT);
+        expect_refused({ frodo, { "accounts/A-E/other@example.com/account.json", account_json("") } },
+            2, Reason::INVALID_ACCOUNT);
+        expect_refused({ { folder + "account.json", account_json("") },
+                           { "accounts/P-T/tester.json", account_json("") } },
+            1, Reason::SHARED_ACCOUNT);
+        expect_refused({ { folder + "account.json", account_json("") },
+                           { folder + "vault_dark.json", "bad" } },
+            2, Reason::INVALID_VAULT);
+        expect_refused({ frodo, frodo }, 2, Reason::DUPLICATE_KEY);
+    }
+
+    TEST(PlayerImportPlan, RefusesACharacterOnTwoAccounts)
+    {
+        const auto other = R"({"version":1,"account_name":"other","normalized_email":)"
+                           R"("other@example.com","characters":["frodo"]})";
+        const auto result = plan_player_import(
+            { { std::string(ACCOUNT_FOLDER) + "account.json", account_json(R"("frodo")") },
+                { "accounts/K-O/other@example.com/account.json", other },
+                { player_key("frodo", 42), player_text("Frodo", 42) } },
+            visible_hash);
+        ASSERT_FALSE(result);
+        EXPECT_EQ(result.error()->reason, Reason::SHARED_CHARACTER);
+    }
+
+    TEST(PlayerImportPlan, ReportsNamesNotEverySystemCanStore)
+    {
+        const auto plan = planned({ { player_key("con", 42), player_text("Con", 42) } });
+        expect_held(plan, 1, HoldReason::UNPORTABLE_NAME);
+        const auto record = R"({"version":1,"account_name":"smith","normalized_email":)"
+                            R"("con.smith@example.com","characters":[]})";
+        expect_refused({ { "accounts/A-E/con.smith@example.com/account.json", record } }, 1,
+            Reason::UNPORTABLE_NAME);
+    }
+
+    TEST(PlayerImportPlan, AccountsForEveryOtherFile)
+    {
+        const auto plan = planned({ { "players/ZZZ/gone", "deleted" },
+            { "exploits/ZZZ/gone.exploits", "deleted" },
+            { "legacy_archive/F-J/frodo/1-42/players/frodo", "archived" },
+            { "plrobjs/F-J/nobody.obj", object_save(1) },
+            { "exploits/F-J/nobody.exploits", "" },
+            { "players/temp", "scratch" },
+            { "plrobjs/F-J/notes.txt", "text" },
+            { "players/F-J/frodo.bak", "copy" } });
+        EXPECT_EQ(plan.counts.archived, 3u);
+        EXPECT_EQ(plan.counts.orphans, 2u);
+        EXPECT_EQ(plan.counts.unrelated, 2u);
+        expect_held(plan, 8, HoldReason::UNEXPECTED_FILE);
+        EXPECT_TRUE(plan.outputs.empty());
+    }
+
+    TEST(PlayerImportPlan, HoldsPlayerFilesInTheWrongFolder)
+    {
+        const auto plan = planned({ { "players/A-E/frodo", player_text("Frodo", 42) } });
+        expect_held(plan, 1, HoldReason::UNEXPECTED_FILE);
+    }
+
+    TEST(PlayerImportPlan, AcceptsASnapshotWithoutAccountsOrCharacters)
+    {
+        EXPECT_TRUE(planned({ }).outputs.empty());
+    }
+} // namespace
+} // namespace rots::storage_fs
