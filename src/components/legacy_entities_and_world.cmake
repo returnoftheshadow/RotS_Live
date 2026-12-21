@@ -48,6 +48,7 @@ rots_component(
         zone.h
     TEST_SOURCES
         tests/legacy_ordinal_tests.cpp
+        tests/legacy_password_tests.cpp
         tests/big_brother_tests.cpp
         tests/CharPlayerDataBuilder.cpp
         tests/char_utils_tests.cpp
