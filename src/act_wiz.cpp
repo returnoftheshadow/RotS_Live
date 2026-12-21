@@ -1489,6 +1489,10 @@ ACMD(do_load)
             return;
         }
         mob = read_mobile(r_num, REAL);
+        if (!mob) {
+            send_to_char("There is no monster with that number.\n\r", ch);
+            return;
+        }
         //      printf("mob created %p, %s\n",mob, GET_NAME(mob));
         char_to_room(mob, ch->in_room);
         act("$n makes a quaint, magical gesture with one hand.", TRUE, ch,
@@ -1542,6 +1546,10 @@ ACMD(do_vstat)
             return;
         }
         mob = read_mobile(r_num, REAL);
+        if (!mob) {
+            send_to_char("There is no monster with that number.\n\r", ch);
+            return;
+        }
         mob->in_room = ch->in_room;
         do_stat_character(ch, mob);
         mob->in_room = NOWHERE;

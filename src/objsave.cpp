@@ -1264,6 +1264,13 @@ static void read_followers(char_data* leader, FILE* object_file,
             break;
         }
         char_data* follower = read_mobile(prototype_number, REAL);
+        if (!follower) {
+            sprintf(buf,
+                "SYSERR: follower vnum %d of %s could not be read; later followers are not loaded.",
+                follower_record.fol_vnum, GET_NAME(leader));
+            log(buf);
+            break;
+        }
         out_followers.push_back(held_follower { follower, { }, follower_record, false,
             poison_before_gear::absent });
         held_follower& held = out_followers.back();
@@ -1399,6 +1406,12 @@ static void finish_follower(char_data* leader, const held_follower& held)
     const int mount_number = real_mobile(held.record.mount_vnum);
     if (mount_number > 0) {
         char_data* mount = read_mobile(mount_number, REAL);
+        if (!mount) {
+            sprintf(buf, "SYSERR: mount vnum %d of %s could not be read.", held.record.mount_vnum,
+                GET_NAME(leader));
+            log(buf);
+            return;
+        }
         char_to_room(mount, leader->in_room);
         add_follower(mount, follower, FOLLOW_MOVE);
     }

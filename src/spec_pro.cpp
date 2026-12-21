@@ -595,9 +595,16 @@ SPECIAL(pet_shops)
             return (TRUE);
         }
 
+        // A pet that cannot be copied is not sold, so nothing is charged.
+        char_data* bought = read_mobile(pet->nr, REAL);
+        if (!bought) {
+            send_to_char("There is no such pet!\n\r", ch);
+            return (TRUE);
+        }
+
         GET_GOLD(ch) -= GET_EXP(pet) * 3;
 
-        pet = read_mobile(pet->nr, REAL);
+        pet = bought;
         GET_EXP(pet) = 0;
         SET_BIT(MOB_FLAGS(pet), MOB_PET);
 
@@ -3433,6 +3440,10 @@ SPECIAL(ghoul)
             return 0;
         }
         mob = read_mobile(ghoul_number, REAL);
+        if (!mob) {
+            mudlog("ghoul: the risen ghoul could not be read!", BRF, LEVEL_GOD, TRUE);
+            return 0;
+        }
         char_to_room(mob, host->in_room);
         add_follower(mob, host, FOLLOW_MOVE);
     }
@@ -3732,6 +3743,11 @@ SPECIAL(vampire_huntress)
             return 1;
         }
         mob = read_mobile(human_form_number, REAL);
+        if (!mob) {
+            vmudlog(BRF, "vampire_huntress: her human form, mob %d, could not be read!",
+                THURINGWETHIL_HUMAN_VNUM);
+            return 1;
+        }
         GET_HIT(mob) = GET_HIT(host) * 3;
         extract_char(host);
         char_to_room(mob, real_room(15379));
@@ -3815,6 +3831,11 @@ SPECIAL(thuringwethil)
             return 1;
         }
         victim = read_mobile(bat_form_number, REAL);
+        if (!victim) {
+            vmudlog(BRF, "thuringwethil: her bat form, mob %d, could not be read!",
+                THURINGWETHIL_BAT_VNUM);
+            return 1;
+        }
         char_to_room(victim, real_room(15379));
         /*    tmpwtl.cmd = 6;
           tmpwtl.subcmd = 0;
@@ -4087,6 +4108,11 @@ SPECIAL(wolf_summoner)
             return 0;
         }
         wolf = read_mobile(helper_number, REAL);
+        if (!wolf) {
+            mudlog("wolf_summoner: follower could not be read!", BRF, LEVEL_GOD, TRUE);
+            return 0;
+        }
+
         if (!wolf->player.death_cry2) {
             mudlog("wolf_summoner: follower has no death cry ", BRF, LEVEL_GOD, TRUE);
             extract_char(wolf);
