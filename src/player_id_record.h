@@ -13,9 +13,9 @@ inline constexpr char FILE_PATH[] = "misc/highest_player_id";
 // Returns the recorded ID, or 0 when there is no record or it is damaged.
 [[nodiscard]] long recall(const std::filesystem::path& record_path);
 
-// Records player_id unless the record already holds a higher one. Returns false when the record
-// could not be written, or when player_id is so high that no ID could follow it; the old one is
-// then unchanged.
+// Records player_id unless the record already holds it or a higher one. Returns false, leaving any
+// earlier record as it was, when the record could not be written or player_id is so high that no
+// ID could follow it.
 [[nodiscard]] bool remember(const std::filesystem::path& record_path, long player_id);
 
 } // namespace player_id_record

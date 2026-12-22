@@ -3,6 +3,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -11,12 +12,14 @@
 
 namespace {
 
+// The record's file name, in the test's own folder.
 constexpr char RECORD[] = "record";
 
 // Gives each test an empty folder of its own as the working directory.
 class PlayerIdRecord : public testing::Test {
 private:
-    rots_tests::TemporaryWorkingDirectory m_directory; // Holds the record.
+    // Holds the record.
+    rots_tests::TemporaryWorkingDirectory m_directory;
 };
 
 } // namespace
@@ -45,7 +48,7 @@ TEST_F(PlayerIdRecord, KeepsTheOldRecordWhenTheNewIdLeavesNoneToFollow)
 {
     ASSERT_TRUE(player_id_record::remember(RECORD, 900));
 
-    EXPECT_FALSE(player_id_record::remember(RECORD, std::numeric_limits<int>::max()));
+    EXPECT_FALSE(player_id_record::remember(RECORD, std::numeric_limits<std::int32_t>::max()));
 
     EXPECT_EQ(player_id_record::recall(RECORD), 900);
 }

@@ -19,6 +19,7 @@
 #include "../spells.h" /* SPELL_RESIST_* for the affect-persistence tests */
 #include "../utils.h"
 #include "AccountRecordOnDiskBuilder.h"
+#include "scoped_global.h"
 #include "temporary_working_directory.h"
 #include "test_cleanup.h"
 
@@ -1382,6 +1383,7 @@ TEST_F(DbLoader, BuildPlayerIndexWarnsAboutEverySharedPlayerIdAndKeepsTheCharact
         std::filesystem::create_directories("players/" + folder, error);
         ASSERT_FALSE(error) << error.message();
     }
+
     for (const std::string& player_file : player_files) {
         std::ofstream created(player_file);
         ASSERT_TRUE(created) << player_file;
@@ -1423,7 +1425,7 @@ TEST_F(DbLoader, BuildPlayerIndexUsesTheNameTheAccountListsForARenamedCharacter)
 
 TEST_F(DbLoader, IndexingARepairedCharacterRaisesTheHighestPlayerId)
 {
-    top_idnum = 42;
+    const rots_tests::ScopedGlobal<long> highest_id { top_idnum, 42 };
     char_file_u repaired_character = make_stored_character("boromir");
     repaired_character.specials2.idnum = 900;
 

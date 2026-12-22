@@ -1,5 +1,6 @@
 #include "player_id_record.h"
 
+#include <cstdint>
 #include <fstream>
 #include <limits>
 #include <string>
@@ -9,15 +10,19 @@ namespace player_id_record {
 namespace {
     // Saved characters hold their ID in 32 bits. A record at this limit is damaged: no ID could
     // follow it.
-    constexpr long HIGHEST_POSSIBLE_ID = std::numeric_limits<int>::max();
+    constexpr std::int32_t HIGHEST_POSSIBLE_ID = std::numeric_limits<std::int32_t>::max();
 } // namespace
 
 long recall(const std::filesystem::path& record_path)
 {
     std::ifstream record(record_path);
     long player_id = 0;
+    record >> player_id;
+    const bool has_id = !record.fail();
     std::string rest;
-    if (!(record >> player_id) || record >> rest || player_id < 0 || player_id >= HIGHEST_POSSIBLE_ID) {
+    record >> rest;
+    const bool in_range = player_id >= 0 && player_id < HIGHEST_POSSIBLE_ID;
+    if (!has_id || !rest.empty() || !in_range) {
         return 0;
     }
     return player_id;

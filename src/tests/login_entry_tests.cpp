@@ -69,6 +69,19 @@ bool ends_with(std::string_view output, std::string_view text)
     return output.size() >= text.size() && output.substr(output.size() - text.size()) == text;
 }
 
+// A mob for an immortal to be switched into, in no room yet. The test frees it, or leaves it to the
+// connection that holds it.
+char_data* create_mob()
+{
+    char_data* mob = nullptr;
+    CREATE(mob, struct char_data, 1);
+    clear_char(mob, MOB_ISNPC);
+    SET_BIT(mob->specials2.act, MOB_ISNPC);
+    mob->nr = -1;
+    mob->player.name = copy_for_game("mob");
+    return mob;
+}
+
 // One connection at the account roster, for driving the login from character selection into the
 // game.
 class LoginEntryTest : public LoginWorldTest {
@@ -285,12 +298,7 @@ TEST_F(LoginEntryTest, SelectingASwitchedImmortalReconnectsToTheOriginalBody)
     // Gandalf's player is switched into a mob; the original body waits in the load room.
     char_data* original_body = create_character_in_game("gandalf", 95, 9595);
     place_in_room(*original_body, LOAD_ROOM_RNUM);
-    char_data* mob = nullptr;
-    CREATE(mob, struct char_data, 1);
-    clear_char(mob, MOB_ISNPC);
-    SET_BIT(mob->specials2.act, MOB_ISNPC);
-    mob->nr = -1;
-    mob->player.name = copy_for_game("mob");
+    char_data* mob = create_mob();
     place_in_room(*mob, LOAD_ROOM_RNUM);
     TestConnection switched_connection(CON_PLYNG);
     switched_connection.descriptor().descriptor = OTHER_PLAYER_SOCKET;
@@ -323,12 +331,7 @@ TEST_F(LoginEntryTest, ReconnectingToASwitchedBodyRemovesItsLinkDeadConnection)
     ASSERT_TRUE(link_character(make_stored_character("gandalf", 95, 9595)));
     char_data* original_body = create_character_in_game("gandalf", 95, 9595);
     place_in_room(*original_body, LOAD_ROOM_RNUM);
-    char_data* mob = nullptr;
-    CREATE(mob, struct char_data, 1);
-    clear_char(mob, MOB_ISNPC);
-    SET_BIT(mob->specials2.act, MOB_ISNPC);
-    mob->nr = -1;
-    mob->player.name = copy_for_game("mob");
+    char_data* mob = create_mob();
     place_in_room(*mob, LOAD_ROOM_RNUM);
     // The switched player lost the link: no socket, but the mob keeps the connection.
     descriptor_data* link_dead = nullptr;
@@ -443,7 +446,10 @@ TEST_F(LoginEntryTest, ACharacterWhoseFileHoldsAnOldNameLoadsUnderTheAccountsNam
     EXPECT_STREQ(saved.name, "Mithrandir");
 }
 
-// Two connections at once for legolas, whose saved objects carry one alias to tell them apart by.
+namespace {
+
+// Legolas, whose files or body change after a connection has selected him. His saved objects carry
+// one alias, to tell the saves apart.
 class SecondConnectionTest : public LoginEntryTest {
 protected:
     void SetUp() override
@@ -457,13 +463,27 @@ protected:
     // Saves legolas's objects with one alias, named keyword.
     ::testing::AssertionResult save_alias(const std::string& keyword)
     {
+        std::string object_bytes;
+        const ::testing::AssertionResult built = build_objects_with_alias(keyword, object_bytes);
+        if (!built) {
+            return built;
+        }
+
+        std::string error_message;
+        if (!account::write_account_object_file(".", ACCOUNT_NAME, "legolas", object_bytes, &error_message)) {
+            return ::testing::AssertionFailure() << error_message;
+        }
+        return ::testing::AssertionSuccess();
+    }
+
+    // Sets out_object_bytes to an object save holding one alias, named keyword.
+    static ::testing::AssertionResult build_objects_with_alias(const std::string& keyword, std::string& out_object_bytes)
+    {
         objects_json::ObjectSaveData object_data;
         object_data.rent.rentcode = RENT_CRASH;
         object_data.aliases.push_back({ keyword, "look" });
-        std::string object_bytes;
         std::string error_message;
-        if (!objects_json::object_save_data_to_binary(object_data, &object_bytes, &error_message)
-            || !account::write_account_object_file(".", ACCOUNT_NAME, "legolas", object_bytes, &error_message)) {
+        if (!objects_json::object_save_data_to_binary(object_data, &out_object_bytes, &error_message)) {
             return ::testing::AssertionFailure() << error_message;
         }
         return ::testing::AssertionSuccess();
@@ -478,6 +498,8 @@ protected:
         return character->specials.alias->keyword;
     }
 };
+
+} // namespace
 
 TEST_F(SecondConnectionTest, ClosingOneAtTheMenuLeavesTheOthersObjectsToLoad)
 {
@@ -563,15 +585,24 @@ TEST_F(SecondConnectionTest, EnteringIsRefusedWhenTheAccountsCharacterIsANewOne)
     EXPECT_FALSE(game_holds(connection.character()));
 }
 
+TEST_F(SecondConnectionTest, EnteringLogsThatTheSavedPlayerIdCouldNotBeChecked)
+{
+    select_from_roster(connection, "legolas");
+    const std::string character_path = account::account_character_player_path(".", ACCOUNT_NAME, "legolas");
+    std::ofstream(character_path, std::ios::trunc) << "damaged";
+
+    testing::internal::CaptureStderr();
+    connection.send("1");
+    const std::string log_text = testing::internal::GetCapturedStderr();
+
+    EXPECT_NE(position_of(log_text, "SYSERR: could not check the player ID saved for "), std::string::npos) << log_text;
+}
+
 TEST_F(SecondConnectionTest, EnteringPrefersTheObjectFileTheLastSaveWrote)
 {
     select_from_roster(connection, "legolas");
-    objects_json::ObjectSaveData object_data;
-    object_data.rent.rentcode = RENT_CRASH;
-    object_data.aliases.push_back({ "newest", "look" });
     std::string object_bytes;
-    std::string error_message;
-    ASSERT_TRUE(objects_json::object_save_data_to_binary(object_data, &object_bytes, &error_message)) << error_message;
+    ASSERT_TRUE(build_objects_with_alias("newest", object_bytes));
     std::error_code error;
     std::filesystem::create_directories("plrobjs/K-O", error);
     ASSERT_FALSE(error) << error.message();
@@ -588,12 +619,7 @@ TEST_F(SecondConnectionTest, EnteringEndsASwitchMadeSinceTheSelection)
     // Legolas entered the game on another connection and switched into a mob.
     char_data* original_body = create_character_in_game("legolas", 95, 5252);
     place_in_room(*original_body, LOAD_ROOM_RNUM);
-    char_data* mob = nullptr;
-    CREATE(mob, struct char_data, 1);
-    clear_char(mob, MOB_ISNPC);
-    SET_BIT(mob->specials2.act, MOB_ISNPC);
-    mob->nr = -1;
-    mob->player.name = copy_for_game("mob");
+    char_data* mob = create_mob();
     place_in_room(*mob, LOAD_ROOM_RNUM);
     TestConnection switched_connection(CON_PLYNG);
     switched_connection.descriptor().descriptor = OTHER_PLAYER_SOCKET;
@@ -615,6 +641,8 @@ TEST_F(SecondConnectionTest, EnteringEndsASwitchMadeSinceTheSelection)
     free_char(mob);
 }
 
+namespace {
+
 // Legolas is saved with the player ID of boromir, who is already in the game.
 class SharedPlayerIdTest : public LoginEntryTest {
 protected:
@@ -632,6 +660,7 @@ protected:
 
     void TearDown() override
     {
+        // First: it takes boromir out of the rooms and the character list, so he can be freed.
         LoginEntryTest::TearDown();
         if (!boromir_has_a_player) {
             free_char(boromir);
@@ -665,6 +694,8 @@ protected:
     bool boromir_has_a_player = false;
 };
 
+} // namespace
+
 TEST_F(SharedPlayerIdTest, ALoginIsRefusedWhileALinkDeadStrangerHasItsId)
 {
     connection.send("legolas");
@@ -690,12 +721,7 @@ TEST_F(SharedPlayerIdTest, ALoginLeavesAStrangerWithItsIdPlaying)
 
 TEST_F(SharedPlayerIdTest, ALoginLeavesAStrangerSwitchedIntoAMobSwitched)
 {
-    char_data* mob = nullptr;
-    CREATE(mob, struct char_data, 1);
-    clear_char(mob, MOB_ISNPC);
-    SET_BIT(mob->specials2.act, MOB_ISNPC);
-    mob->nr = -1;
-    mob->player.name = copy_for_game("mob");
+    char_data* mob = create_mob();
     place_in_room(*mob, LOAD_ROOM_RNUM);
     TestConnection switched_connection(CON_PLYNG);
     switched_connection.descriptor().descriptor = OTHER_PLAYER_SOCKET;
@@ -754,11 +780,7 @@ TEST_F(SharedPlayerIdTest, TheLogHidesARefusedLoginFromStaffWhoCouldNotSeeIt)
 
 TEST_F(SharedPlayerIdTest, WhoisNeverAnswersWithASwitchedImmortalsMob)
 {
-    char_data* mob = nullptr;
-    CREATE(mob, struct char_data, 1);
-    clear_char(mob, MOB_ISNPC);
-    SET_BIT(mob->specials2.act, MOB_ISNPC);
-    mob->nr = -1;
+    char_data* mob = create_mob();
     mob->specials2.idnum = SHARED_ID;
     mob->player.short_descr = copy_for_game("legolas");
     TestConnection switched_connection(CON_PLYNG);

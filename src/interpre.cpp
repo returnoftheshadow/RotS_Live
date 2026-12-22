@@ -2937,40 +2937,45 @@ static bool refuse_shared_player_id(descriptor_data& connection)
 // Joins the connection to its selected character's body when an immortal left that body to switch
 // into a mob; the switched connection is closed. Returns true when joined, as
 // reconnect_to_body_in_game does.
-static bool reconnect_to_switched_body(struct descriptor_data* d)
+static bool reconnect_to_switched_body(descriptor_data& connection)
 {
-    struct char_data* tmp_ch;
-
-    for (tmp_ch = character_list; tmp_ch; tmp_ch = tmp_ch->next) {
-        if (IS_NPC(tmp_ch) && tmp_ch->desc && tmp_ch->desc->original && is_own_body(*d->character, *tmp_ch->desc->original)) {
-            descriptor_data* switched_connection = tmp_ch->desc;
-            SEND_TO_Q("Disconnecting.", switched_connection);
-            free_char(d->character);
-            d->character = switched_connection->original;
-            d->character->desc = d;
-            switched_connection->character = nullptr;
-            switched_connection->original = nullptr;
-            STATE(switched_connection) = CON_CLOSE;
-            // The connection is freed as it closes; the mob stays in the game.
-            tmp_ch->desc = nullptr;
-            if (!switched_connection->descriptor) {
-                // Link-dead: the game loop closes only connections that still have a socket.
-                close_socket(switched_connection, TRUE);
-            }
-            d->character->specials.timer = 0;
-            SEND_TO_Q("Reconnecting to unswitched char.", d);
-            REMOVE_BIT(PLR_FLAGS(d->character), PLR_MAILING | PLR_WRITING);
-            clear_account_backed_object_bytes_for_character(d->character);
-            ppc_apply_account_to_character(d->account_name, d->character);
-            STATE(d) = CON_PLYNG;
-            if (!d->pProtocol)
-                d->pProtocol = ProtocolCreate();
-            ProtocolNegotiate(d);
-            MSDPNoteGameEntry(d);
-            msdp_room_update(d->character);
-            vmudlog(NRM, "%s [%s] has reconnected.", GET_NAME(d->character), d->host);
-            return true;
+    for (char_data* mob = character_list; mob != nullptr; mob = mob->next) {
+        if (!IS_NPC(mob) || mob->desc == nullptr || mob->desc->original == nullptr) {
+            continue;
         }
+
+        descriptor_data* switched_connection = mob->desc;
+        if (!is_own_body(*connection.character, *switched_connection->original)) {
+            continue;
+        }
+
+        SEND_TO_Q("Disconnecting.", switched_connection);
+        free_char(connection.character);
+        connection.character = switched_connection->original;
+        connection.character->desc = &connection;
+        switched_connection->character = nullptr;
+        switched_connection->original = nullptr;
+        STATE(switched_connection) = CON_CLOSE;
+        // The connection is freed as it closes; the mob stays in the game.
+        mob->desc = nullptr;
+        if (!switched_connection->descriptor) {
+            // Link-dead: the game loop closes only connections that still have a socket.
+            close_socket(switched_connection, TRUE);
+        }
+        connection.character->specials.timer = 0;
+        SEND_TO_Q("Reconnecting to unswitched char.", &connection);
+        REMOVE_BIT(PLR_FLAGS(connection.character), PLR_MAILING | PLR_WRITING);
+        clear_account_backed_object_bytes_for_character(connection.character);
+        ppc_apply_account_to_character(connection.account_name, connection.character);
+        STATE(&connection) = CON_PLYNG;
+        if (!connection.pProtocol) {
+            connection.pProtocol = ProtocolCreate();
+        }
+        ProtocolNegotiate(&connection);
+        MSDPNoteGameEntry(&connection);
+        msdp_room_update(connection.character);
+        vmudlog(NRM, "%s [%s] has reconnected.", GET_NAME(connection.character), connection.host);
+        return true;
     }
 
     return false;
@@ -2984,8 +2989,8 @@ static bool reconnect_to_body_in_game(struct descriptor_data* d)
 {
     struct char_data* tmp_ch;
 
-    // First, so that no other connection still holds the body as the one to return to.
-    if (reconnect_to_switched_body(d)) {
+    // First: a switched connection must let go of the body before another takes it.
+    if (reconnect_to_switched_body(*d)) {
         return true;
     }
 
@@ -3060,17 +3065,18 @@ void bind_connection_to_account(descriptor_data& connection, const account::Acco
 static void record_player_id(long player_id)
 {
     if (!player_id_record::remember(player_id_record::FILE_PATH, player_id)) {
-        log("SYSERR: could not record the highest player ID; a later character could be given it again.");
+        vmudlog(BRF, "SYSERR: could not record player ID %ld in %s; a later character could be given it again.",
+            player_id, player_id_record::FILE_PATH);
     }
 }
 
-// Brings the player index up to date with a character read from character_path. Returns false, with
-// out_error saying why, when the index cannot hold it.
-static bool index_selected_character(char_file_u& stored_character, const std::string& character_path,
+// Brings the player index up to date with a character read from character_path, and sets the
+// character's player_index. Returns false, with out_error saying why, when the index cannot hold it.
+static bool index_selected_character(char_file_u& in_out_stored_character, const std::string& character_path,
     std::string& out_error)
 {
     const long highest_id = top_idnum;
-    if (!update_player_index_entry_from_store(&stored_character, character_path.c_str(), &out_error)) {
+    if (!update_player_index_entry_from_store(&in_out_stored_character, character_path.c_str(), &out_error)) {
         return false;
     }
 
@@ -3229,17 +3235,25 @@ static bool still_owns_selected_character(const descriptor_data& connection)
     const std::string name = GET_NAME(connection.character);
     std::string owner_account;
     std::string error_message;
-    if (!account::find_linked_character_owner_account(kAccountStorageRoot, name, &owner_account, &error_message)
-        || !ascii::equals_ignoring_case(owner_account, connection.account_name)) {
+    if (!account::find_linked_character_owner_account(kAccountStorageRoot, name, &owner_account, &error_message)) {
+        vmudlog(NRM, "SYSERR: could not find the account that owns %s: %s", name.c_str(), error_message.c_str());
         return false;
     }
 
-    // A file that cannot be read says nothing about a new character, and the player may only be
-    // reconnecting to a body already in the game.
-    char_file_u stored_character {};
+    if (!ascii::equals_ignoring_case(owner_account, connection.account_name)) {
+        return false;
+    }
+
+    char_file_u stored_character { };
     const bool was_read = account::read_account_character_file(
         kAccountStorageRoot, owner_account, name, &stored_character, &error_message);
-    return !was_read || stored_character.specials2.idnum == GET_IDNUM(connection.character);
+    if (!was_read) {
+        // This says nothing about a new character, and the player may only be reconnecting to a
+        // body already in the game.
+        vmudlog(NRM, "SYSERR: could not check the player ID saved for %s: %s", name.c_str(), error_message.c_str());
+        return true;
+    }
+    return stored_character.specials2.idnum == GET_IDNUM(connection.character);
 }
 
 // Stages an account character's objects as they are saved now. The ones staged at selection may be
@@ -3285,7 +3299,11 @@ void enter_game(descriptor_data& connection)
         return;
     }
 
-    if (reconnect_to_body_in_game(d) || refuse_shared_player_id(connection)) {
+    if (reconnect_to_body_in_game(d)) {
+        return;
+    }
+
+    if (refuse_shared_player_id(connection)) {
         return;
     }
 
