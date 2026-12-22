@@ -87,6 +87,9 @@ TEST_NAME_FILE = "test-id.txt"
 GAME_LOGS_PATTERN = "game*.log"
 # The line AddressSanitizer starts each report with.
 SANITIZER_ERROR_PART = "ERROR: AddressSanitizer"
+# How far before since a log written after it may be stamped: the kernel stamps files with the time
+# of its last tick, up to 10 ms behind the clock time.time() reads.
+FILE_TIME_LAG_SECONDS = 0.02
 # The artifact the workflow uploads a shard's kept run directories as.
 RUNS_ARTIFACT_FORMAT = "asan-runs-shard-{number}"
 # The most report lines a scenario summary quotes.
@@ -616,7 +619,7 @@ def checked_scenario_inputs(environ: Mapping[str, str], repo_root: Path) -> tupl
 def sanitizer_report_lines(runs_root: Path, since: float) -> list[str]:
     """Return the SANITIZER_ERROR_PART lines of the recent server logs under runs_root.
 
-    A log counts when it changed at or after since; each line follows its test's id.
+    A log counts when it changed at or after since, give or take FILE_TIME_LAG_SECONDS; each line follows its test's id.
 
     Unreadable files are skipped; the lines are made echo-safe.
     """
@@ -624,7 +627,7 @@ def sanitizer_report_lines(runs_root: Path, since: float) -> list[str]:
     log_paths = sorted(runs_root.glob(f"*/{GAME_LOGS_PATTERN}"))
     for log_path in log_paths:
         try:
-            if log_path.stat().st_mtime < since:
+            if log_path.stat().st_mtime < since - FILE_TIME_LAG_SECONDS:
                 continue
             log_text = log_path.read_bytes().decode("latin-1")
             test_id_path = log_path.parent / TEST_NAME_FILE

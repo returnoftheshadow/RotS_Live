@@ -38,6 +38,7 @@
 #include "mail.h"
 #include "mob_progs/banker.h"
 #include "mob_csv_extract.h"
+#include "perf_monitor.h"
 #include "pkill.h"
 #include "profession_points.h"
 #include "profs.h"
@@ -1183,6 +1184,7 @@ void command_interpreter(struct char_data* ch, char* argument_chr,
 
     /* now we execute the function */
     if (cmd > 0 && (cmd_info[cmd].command_pointer)) {
+        const PerfCommandScope perf_command(cmd);
         /* are we in the right position? */
         if (GET_POS(ch) < cmd_info[cmd].minimum_position)
             report_wrong_position(ch);
@@ -2134,6 +2136,8 @@ void assign_command_pointers(void)
     COMMANDO(254, POSITION_DEAD, do_gameoptions, LEVEL_IMPL, FALSE, 0,
         FULL_TARGET, FULL_TARGET, 0);
     COMMANDO(255, POSITION_DEAD, do_restyle, LEVEL_GRGOD, FALSE, 0,
+        FULL_TARGET, FULL_TARGET, 0);
+    COMMANDO(256, POSITION_DEAD, do_perf, LEVEL_IMMORT, TRUE, 0,
         FULL_TARGET, FULL_TARGET, 0);
 }
 

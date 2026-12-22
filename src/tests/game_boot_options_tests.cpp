@@ -127,7 +127,7 @@ TEST_F(BootOptions, EveryOtherSettingTakesEffectWhenSet)
     std::string path = temp_file();
     boot_options_load(path.c_str());
     std::string error;
-    const int values[] = { 30, 2000, 0, 1 };
+    const int values[] = { 30, 2000, 0, 1, 0 };
     for (int index = 0; index < BOOT_OPTION_COUNT; ++index) {
         if (index == BOOT_DAILY_REBOOT_HOUR_UTC)
             continue;

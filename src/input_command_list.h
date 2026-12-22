@@ -260,6 +260,7 @@ inline constexpr const char* COMMAND_NAMES[] = {
     "vault",
     "gameoptions", // 254
     "restyle", // 255
+    "perf", // 256
     "\n"
 };
 

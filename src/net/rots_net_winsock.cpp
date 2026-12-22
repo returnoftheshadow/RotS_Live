@@ -66,6 +66,14 @@ ssize_type write_socket(SocketType socket_handle, const void* buffer, size_t len
     return ::send(socket_handle, static_cast<const char*>(buffer), request_length, 0);
 }
 
+bool read_connection_quality(SocketType, ConnectionQuality* out_quality)
+{
+    if (out_quality != nullptr) {
+        *out_quality = ConnectionQuality {};
+    }
+    return false;
+}
+
 int last_error()
 {
     return WSAGetLastError();

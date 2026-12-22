@@ -23,6 +23,7 @@ const boot_option_def BOOT_OPTION_DEFS[BOOT_OPTION_COUNT] = {
     /* Mid-run it could skip the reboot warnings, and move the bank's fee day under stored items. */
     { "daily_reboot_hour_utc", 10, 0, 23, "hour (UTC) of the daily reboot and of the bank's fee day", true },
     { "shape_copy", 0, 0, 1, "1: builders may use shape copy and shape reset here", false },
+    { "perf_timer", 1, 0, 1, "1: time each pulse and log slow ones (see perf)", false },
 };
 
 const boot_text_option_def BOOT_TEXT_OPTION_DEFS[BOOT_TEXT_OPTION_COUNT] = {

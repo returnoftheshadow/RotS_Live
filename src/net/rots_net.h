@@ -65,6 +65,21 @@ void set_nonblocking(SocketType socket_handle);
 bool set_tcp_nodelay(SocketType socket_handle);
 bool set_keepalive(SocketType socket_handle);
 
+// How well a TCP connection is doing, as the system already measures it.
+struct ConnectionQuality {
+    // The smoothed time for data to reach the peer and be acknowledged, in microseconds.
+    uint32_t round_trip_us;
+    // Packets sent again since the connection opened.
+    uint32_t total_resent;
+    // True when the peer is on this machine.
+    bool same_machine;
+};
+
+// Reads a connection's quality into `out_quality`, sending nothing to the peer. Returns false,
+// with `*out_quality` all zero, for a handle that is not an open TCP connection and on systems
+// that cannot say (only Linux can); also for a null `out_quality`.
+bool read_connection_quality(SocketType socket_handle, ConnectionQuality* out_quality);
+
 // Read up to `length` bytes into `out_buffer`, or write up to `length` bytes from `buffer`.
 // Return the number of bytes moved, 0 when a read finds the peer has closed the connection,
 // or -1 with last_error() set. Fewer bytes than `length` can move, so callers loop; on Windows

@@ -260,6 +260,7 @@ TEST_F(CommandInterpreterParsingTest, FindsCommandsByTheirFullNamesAtTheirNumber
         { "vault", 253 },
         { "gameoptions", 254 },
         { "restyle", 255 },
+        { "perf", 256 },
     };
     for (const typed_word_case& command : commands) {
         install(command.number);

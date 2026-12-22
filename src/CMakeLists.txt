@@ -143,6 +143,9 @@ set(ROTS_SERVER_SOURCES
     objsave.cpp
     olog_hai.cpp
     owned_character.cpp
+    perf_monitor.cpp
+    perf_stats.cpp
+    perf_text.cpp
     pkill.cpp
     player_file_finalize.cpp
     profession_points.cpp
@@ -234,6 +237,9 @@ set(ROTS_TEST_SOURCES
     tests/json_utils_tests.cpp
     tests/kill_experience_tests.cpp
     tests/lap_timer_tests.cpp
+    tests/perf_monitor_tests.cpp
+    tests/perf_stats_tests.cpp
+    tests/perf_text_tests.cpp
     tests/limits_tests.cpp
     tests/log_once_tests.cpp
     tests/affect_join_tests.cpp

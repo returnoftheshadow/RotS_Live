@@ -1,12 +1,15 @@
 /* The value stack, the target list and the subprogram call of a mob running a mudlle program:
  * none reaches outside the memory the mob was given for them. */
 #include "../comm.h"
+#include "../interpre.h"
 #include "../mudlle.h"
+#include "../perf_monitor.h"
 #include "../structs.h"
 #include "../utils.h"
 
 #include <gtest/gtest.h>
 
+#include <csignal>
 #include <string>
 #include <vector>
 
@@ -22,6 +25,12 @@ void DOWN_LIST(char_data* host);
 
 extern char** mobile_program;
 extern int num_of_programs;
+extern int* mobile_program_zone;
+extern int no_specials;
+extern struct index_data* mob_index;
+extern int top_of_mobt;
+extern struct command_info cmd_info[MAX_CMD_LIST];
+void assign_command_pointers(void);
 extern txt_block* txt_block_pool;
 
 namespace {
@@ -231,6 +240,116 @@ TEST_F(MudlleStackTest, ACallOfProgramZeroIsRefused)
     intelligent(&m_host, &m_host, 0, no_argument, SPECIAL_DELAY, nullptr);
 
     EXPECT_EQ(0, m_host.specials.tactics);
+}
+
+/* Stands in for a command that never ends: the hang alarm goes off while it runs. */
+static ACMD(stuck_command)
+{
+    perf_stuck_alarm(SIGALRM);
+}
+
+/* A program that hangs is named by its own number, the last one loaded included, with the command
+ * it was running. */
+TEST_F(MudlleStackTest, AHangInAProgramNamesTheProgramAndItsCommand)
+{
+    constexpr int PERF_COMMAND = 256;
+    load_programs({ "256 0c;" });
+    const int saved_count = num_of_programs;
+    num_of_programs = 1; /* as the boot leaves it: the number of the last program */
+    int vnums[] = { 0, 1103 };
+    int* const saved_zone = mobile_program_zone;
+    mobile_program_zone = vnums;
+    const int saved_no_specials = no_specials;
+    no_specials = 1;
+    assign_command_pointers();
+    cmd_info[PERF_COMMAND].command_pointer = stuck_command;
+    cmd_info[PERF_COMMAND].minimum_level = 0;
+    m_host.specials.position = POSITION_STANDING;
+    char no_argument[] = "";
+
+    testing::internal::CaptureStderr();
+    perf_reset_for_tests();
+    perf_begin_pulse();
+    perf_enter_step(PerfStep::Mobs);
+    intelligent(&m_host, &m_host, 0, no_argument, SPECIAL_DELAY, nullptr);
+    perf_end_pulse();
+    perf_reset_for_tests();
+    const std::string logged = testing::internal::GetCapturedStderr();
+
+    assign_command_pointers();
+    no_specials = saved_no_specials;
+    mobile_program_zone = saved_zone;
+    num_of_programs = saved_count;
+    EXPECT_NE(logged.find("command perf, mob -1 program 1103, in step: mobs"), std::string::npos) << logged;
+}
+
+/* Runs <host>'s first program in a timed pulse in which command 256 never ends, the programs'
+ * vnums being 1101, 1102 and 1103 in order; returns what was logged. */
+static std::string run_until_stuck(char_data& host)
+{
+    constexpr int PERF_COMMAND = 256;
+    int vnums[] = { 0, 1101, 1102, 1103 };
+    int* const saved_zone = mobile_program_zone;
+    mobile_program_zone = vnums;
+    const int saved_no_specials = no_specials;
+    no_specials = 1;
+    assign_command_pointers();
+    cmd_info[PERF_COMMAND].command_pointer = stuck_command;
+    cmd_info[PERF_COMMAND].minimum_level = 0;
+    host.specials.position = POSITION_STANDING;
+    char no_argument[] = "";
+
+    testing::internal::CaptureStderr();
+    perf_reset_for_tests();
+    perf_begin_pulse();
+    perf_enter_step(PerfStep::Mobs);
+    intelligent(&host, &host, 0, no_argument, SPECIAL_DELAY, nullptr);
+    perf_end_pulse();
+    perf_reset_for_tests();
+    const std::string logged = testing::internal::GetCapturedStderr();
+
+    assign_command_pointers();
+    no_specials = saved_no_specials;
+    mobile_program_zone = saved_zone;
+    return logged;
+}
+
+/* A hang in a program another program called names the called one. */
+TEST_F(MudlleStackTest, AHangInACalledProgramNamesTheCalledProgram)
+{
+    load_programs({ "2K256 0c;", "256 0c;", ";" });
+
+    const std::string logged = run_until_stuck(m_host);
+
+    EXPECT_NE(logged.find("mob -1 program 1102,"), std::string::npos) << logged;
+}
+
+/* A hang after a called program returned names the caller again. */
+TEST_F(MudlleStackTest, AHangAfterAReturnNamesTheCaller)
+{
+    load_programs({ "2K256 0c;", "r", ";" });
+
+    const std::string logged = run_until_stuck(m_host);
+
+    EXPECT_NE(logged.find("mob -1 program 1101,"), std::string::npos) << logged;
+}
+
+/* A mob whose number is past the mob table is named -1, not looked up. */
+TEST_F(MudlleStackTest, AHangNamesAMobOutsideTheTableAsMinusOne)
+{
+    load_programs({ "256 0c;" });
+    SET_BIT(m_host.specials2.act, MOB_ISNPC);
+    m_host.nr = 5;
+    index_data* const saved_index = mob_index;
+    const int saved_top = top_of_mobt;
+    mob_index = nullptr;
+    top_of_mobt = 0;
+
+    const std::string logged = run_until_stuck(m_host);
+
+    mob_index = saved_index;
+    top_of_mobt = saved_top;
+    EXPECT_NE(logged.find("mob -1 program 1101,"), std::string::npos) << logged;
 }
 
 using MudlleListTest = MudlleStackTest;
