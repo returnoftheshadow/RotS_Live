@@ -46,7 +46,8 @@ double number();
 // Returns a random double in [0.0, max].
 double number(double max);
 
-// Returns a random double in [from, to].
+// Orders the arguments, then adds the smaller value to a random draw scaled by the larger.
+// For example, number_d(2, 5) can return values up to 7.
 double number_d(double from, double to);
 
 // Converts elapsed real seconds (t2 - t1) into MUD calendar time.
@@ -101,7 +102,7 @@ int dice(int number, int size);
 // Formats set bits of 32-bit vektor into result using "\n"-terminated names[] (var selects
 // formatting mode: 0 compact, 1 newline-separated identify, 2 "and"-joined).
 void sprintbit(long vektor, char* names[], char* result, int var);
-// Copies names[type] into result, or "UNDEFINED" if type is out of range.
+// Requires type >= 0. Copies names[type] into result, or "UNDEFINED" at or past the sentinel.
 void sprinttype(int type, char* names[], char* result);
 // Copies str into result with all occurrences of patern stripped.
 void remove_pattern(const char* str, char* result, const char* patern);

@@ -134,6 +134,20 @@ TEST(FillWord, MatchesInAnyCaseAndLowersTheWordInPlace)
     EXPECT_STREQ("from", filler);
 }
 
+TEST(FillWord, AgreesWithTheReadOnlyTestInAnyCase)
+{
+    for (const char* filler : { "in", "from", "with", "the", "on", "at", "to", "THE" }) {
+        std::string writable = filler;
+        EXPECT_TRUE(is_fill_word(filler)) << filler;
+        EXPECT_TRUE(fill_word(writable.data())) << filler;
+    }
+    for (const char* other : { "then", "th", "" }) {
+        std::string writable = other;
+        EXPECT_FALSE(is_fill_word(other)) << other;
+        EXPECT_FALSE(fill_word(writable.data())) << other;
+    }
+}
+
 TEST(GetNumber, SplitsOnlyTheFirstDotEvenWithAnEmptyOrdinal)
 {
     char empty[] = ".sword";

@@ -138,8 +138,8 @@ bool complete_email_verification(const std::string& root_directory, const std::s
 // empty and returns true if unlinked; returns false on error.
 bool find_linked_character_owner_account(const std::string& root_directory, const std::string& character_name, std::string* owner_account_name, std::string* error_message = nullptr);
 
-// Uncached owner resolution (the real scan). find_linked_character_owner_account delegates here
-// when the cache is disabled, and it is the owner cache's backing resolver on a miss.
+// Bypasses the owner cache. An authoritative index can resolve the owner without
+// verifying that the account file still exists or parses.
 bool find_linked_character_owner_account_uncached(const std::string& root_directory, const std::string& character_name, std::string* owner_account_name, std::string* error_message = nullptr);
 
 // Links character_name to account_name and persists the change, failing if another account owns
@@ -169,8 +169,10 @@ bool admin_unblock_account(const std::string& root_directory, const std::string&
 // when non-null.
 bool admin_reset_password(const std::string& root_directory, const std::string& account_name, const std::string& new_password, const std::string& reset_by, long reset_at, AccountData* account, std::string* error_message = nullptr);
 
-// Atomically removes character_name from account_name and deletes its account-owned files,
-// rolling back on failure. Populates *account when non-null.
+// Stages the character, object, and exploit files for deletion and removes the character
+// from the roster. On success, writes the updated account to *account when non-null.
+// Before the account update commits, failure triggers an attempt to restore staged files.
+// After commit, cleanup failures are logged and deletion still succeeds.
 bool admin_delete_linked_character(const std::string& root_directory, const std::string& account_name, const std::string& character_name, long updated_at, AccountData* account, std::string* error_message = nullptr);
 
 // Renames a character the account owns: moves its three account-owned files and rewrites both the

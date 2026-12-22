@@ -142,10 +142,12 @@ int room_move_cost(char_data* character, const room_data* new_room)
     return std::max(move_cost, 1);
 }
 
-// Validates a single-character move in direction cmd and writes the movement cost to *mv_cost.
+// Checks whether ch can move in direction cmd. On success, *mv_cost holds the cost.
+// Early failures may leave *mv_cost unchanged. A special procedure or ON_BEFORE_ENTER
+// can remove ch. After a return of 1, verify ch still exists before using it.
 // Return codes:
 // - 0: move allowed.
-// - 1: blocked by special, posture/writing/delay, invalid exit, or ON_BEFORE_ENTER (may free ch).
+// - 1: blocked by a special, posture, writing, delay, invalid exit, or ON_BEFORE_ENTER.
 // - 2: water room requires swimming or a boat.
 // - 3: insufficient movement points.
 // - 5: uncharmed NPC blocked by NO_MOB, MOB_STAY_ZONE, or MOB_STAY_TYPE.

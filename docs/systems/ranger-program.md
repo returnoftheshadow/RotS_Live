@@ -1,7 +1,7 @@
 # Ranger program (program 32)
 
 Program 32, `mob_ranger_new`, gives a mob the ranger's habits: it hides, ambushes, follows tracks
-and hunts the ones it remembers. Code: `src/spec_pro.cpp:2061-2430`; its settings live in the
+and chases the ones it remembers. Code: `src/spec_pro.cpp:2061-2430`; its settings live in the
 mob options and are read by `src/mob_progs/ranger_prog.cpp`. Builder help: `MAN SHAPE RANGER`
 (`lib/text/shap_tbl`). Design notes: issue #253 and PRs #224, #242, #254, #264.
 
@@ -55,7 +55,7 @@ program back, `ranger_finish_hide`); until then the mob keeps the cover it snuck
 broken wind-up gives no new cover. It skips that hide while chasing, or following a leader
 in its room (a delayed follower cannot follow, `act_move.cpp` 1059; one whose leader went on
 without it hides, as a wanderer), with no one in the room to go for
-(`ranger_chasing`: HUNTER with a remembered enemy in another room, or `track=yes` with a
+(`ranger_chasing`: CHASE with a remembered enemy in another room, or `track=yes` with a
 track here; `ranger_target_here`: a remembered enemy or someone it is aggressive to, by
 presence, no see roll), so a chaser or follower sneaks room to room and hides where it finds
 a target; a wanderer hides after each sneak-in. With `hide=no` the mark is cleared on arrival, and at
@@ -93,7 +93,7 @@ The WIMPY rule: a mob with the WIMPY flag at a fifth of its health or less skips
 still hides and wanders. A mob without WIMPY never skips anything for health.
 
 1. **Hide** (`hide=yes`). If a hide starts, the turn ends there.
-2. **Remembered enemy here** (MEMORY or HUNTER, standing, not a pet): an enemy in the room it can
+2. **Remembered enemy here** (MEMORY or CHASE, standing, not a pet): an enemy in the room it can
    see is attacked even if the mob is not otherwise aggressive to them, the hidden roll and not a
    nohassle immortal (its master is forgotten instead). An ambush if `ambush=yes` and they are
    not fighting, otherwise a hit.
@@ -117,8 +117,8 @@ still hides and wanders. A mob without WIMPY never skips anything for health.
    shown only for an attack that starts. Against sanctuary the mob does try: each try wears the
    sanctuary down ("aura flickers") until it breaks.
 6. **Switch** (SWITCHING, fighting): one in four, to another character attacking it.
-7. **Walk toward a remembered enemy** (HUNTER, none of them here, not ridden; only MEMORY makes a mob
-   remember its attackers, so HUNTER needs MEMORY, short of a player ranger's hunt mark): one step by the shortest way,
+7. **Walk toward a remembered enemy** (CHASE, none of them here, not ridden; only MEMORY makes a mob
+   remember its attackers, so CHASE needs MEMORY, short of a player ranger's hunt mark): one step by the shortest way,
    if that step would go through (`ranger_can_step`, below); otherwise the next enemy, and if
    none, the turn goes on.
 8. **Tracks** (`track=yes`, standing and not fighting, no master, not ridden, nothing pending): a step along the chosen track.
@@ -131,7 +131,7 @@ Every move ends the turn; the mob looks for targets in its new room on its next 
 After any move the program checks the mob still exists, and stops if it was removed (an arrival
 script, for example).
 
-Tracks and hunt steps are only taken if the step would go through (`ranger_can_step`), by the
+Tracks and chase steps are only taken if the step would go through (`ranger_can_step`), by the
 shared mob step checks in `src/mob_walker.h`: `exit_is_usable` (open, not NO_MOB, not a death
 room) and `stay_flags_allow` (STAY_ZONE, STAY_TYPE). A closed door that is neither locked, hidden
 nor a lever door does not stop a track: the mob opens it on its way, by the move code's own
@@ -139,19 +139,19 @@ rule (`mob_opens_door_on_move`, `src/act_move.cpp`); a shadow opens no door, but
 any that is not heavy. Wander, like the standard turn, takes open exits
 only.
 
-Those checks only rule out the steps that can be foreseen. Whether a hunt or track step went
+Those checks only rule out the steps that can be foreseen. Whether a chase or track step went
 through is read off the mob's room afterwards (`ranger_take_step`): a step the move refused
 (water it cannot swim, a room script, a no-walk exit, too few move points) lets the turn go on
 to the next enemy, then tracks, then wander. Each exit is tried at most once per turn
 (`refused_exits`), so a refusal's scripts and costs (a before-enter script, Power of Arda)
 happen once. A refused step that still opened a door on the way ends the turn: opening it was
 the mob's action. SENTINEL stops wandering only; a SENTINEL mob still follows tracks and
-hunts. A mob with a master (a zone-file follower, say) neither wanders nor tracks, and does both
+chases. A mob with a master (a zone-file follower, say) neither wanders nor tracks, and does both
 again from the turn it loses its master. Tame and recruit take the program off the mob for good.
 A ridden mount has no master while it is ridden (`do_ride` takes it off its follow, and
 `do_dismount` puts it back), so being ridden is checked on its own: a ridden mount never
-wanders, tracks or hunts, since its rider steers it. The standard turn applies the same rule to
-its wander and HUNTER steps (`src/mobact.cpp`).
+wanders, tracks or chases, since its rider steers it. The standard turn applies the same rule to
+its wander and CHASE steps (`src/mobact.cpp`).
 
 ## Hidden roll
 
@@ -166,7 +166,7 @@ the value.
 ## Cost
 
 The settings are read once per mob prototype (boot, `/implement`) and kept in one table
-by rnum: one small entry per program-32 prototype, shared by all its loaded mobs. The HUNTER step
+by rnum: one small entry per program-32 prototype, shared by all its loaded mobs. The CHASE step
 runs a whole-world path search per remembered enemy, as the standard turn does: issue #394.
 
 ## Not supported

@@ -1,28 +1,61 @@
 #include "rots/boot_options/boot_options.h"
+#include "rots/json/json_text.h"
 #include "rots/json/json_utils.h"
+
+#include <algorithm>
+#include <iterator>
+#include <utility>
 
 namespace rots::boot_options {
 namespace {
     // One entry per OptionId, in enum order.
     constexpr OptionSpec SCHEMA[] = {
-        { "bank_slots", 10, 1, 100, "item slots in each bank vault" },
-        { "bank_coin_limit_gold", 1000, 0, 100000, "most gold a bank vault holds" },
+        // The bank reads its two when used, and a vault already over a lowered limit still works.
+        { "bank_slots", 10, 1, 100, "item slots in each bank vault", false },
+        { "bank_coin_limit_gold", 1000, 0, 100000, "most gold a bank vault holds", false },
+        // Mid-run it could skip the reboot warnings, and move the bank's fee day under stored items.
         { "daily_reboot_hour_utc", 10, 0, 23,
-            "hour (UTC) of the daily reboot and of the bank's new fee day" },
+            "hour (UTC) of the daily reboot and of the bank's fee day", true },
+        { "shape_copy", 0, 0, 1, "1: builders may use shape copy and shape reset here", false },
+        { "perf_timer", 1, 0, 1, "1: time each pulse and log slow ones (see perf)", false },
     };
     static_assert(std::size(SCHEMA) == static_cast<std::size_t>(OptionId::COUNT));
 
-    // An out-of-range entry. Its warning names the value used instead, which another entry for the
-    // same key can set, so the warning is finished after the whole file is read.
+    // One entry per TextOptionId, in enum order.
+    constexpr TextOptionSpec TEXT_SCHEMA[] = {
+        { "live_lib", "live's lib directory, for object versions in shape copy and reset", false },
+    };
+    static_assert(std::size(TEXT_SCHEMA) == static_cast<std::size_t>(TextOptionId::COUNT));
+
+    // An entry whose value was refused. Its warning says what is used instead, which another entry
+    // for the same key can set, so the warning is finished after the whole file is read.
+    template <class Id>
     struct RejectedEntry {
         std::size_t warning; // Index in ParseResult::warnings.
-        OptionId option; // The option whose value was rejected.
+        Id option; // The option whose value was rejected.
     };
+
+    // The position in schema of the entry called name, as its Id; nullopt when there is none.
+    template <class Id, class Spec, std::size_t SIZE>
+    std::optional<Id> find_in(const Spec (&schema)[SIZE], std::string_view name)
+    {
+        for (std::size_t index = 0; index < SIZE; ++index) {
+            if (name == schema[index].name) {
+                return static_cast<Id>(index);
+            }
+        }
+        return std::nullopt;
+    }
 }
 
 const OptionSpec& spec_for(OptionId option)
 {
     return SCHEMA[static_cast<std::size_t>(option)];
+}
+
+const TextOptionSpec& spec_for(TextOptionId option)
+{
+    return TEXT_SCHEMA[static_cast<std::size_t>(option)];
 }
 
 Values defaults()
@@ -36,18 +69,34 @@ Values defaults()
 
 std::optional<OptionId> find_option(std::string_view name)
 {
-    for (std::size_t index = 0; index < std::size(SCHEMA); ++index) {
-        if (name == SCHEMA[index].name) {
-            return static_cast<OptionId>(index);
-        }
-    }
-    return std::nullopt;
+    return find_in<OptionId>(SCHEMA, name);
+}
+
+std::optional<TextOptionId> find_text_option(std::string_view name)
+{
+    return find_in<TextOptionId>(TEXT_SCHEMA, name);
 }
 
 bool is_in_range(OptionId option, std::int64_t value)
 {
     const auto& spec = spec_for(option);
     return value >= spec.min_value && value <= spec.max_value;
+}
+
+std::string text_problem(std::string_view text)
+{
+    if (text.size() > MAX_TEXT_VALUE_LENGTH) {
+        return "is longer than " + std::to_string(MAX_TEXT_VALUE_LENGTH) + " characters";
+    }
+
+    const auto is_control = [](char character) -> bool {
+        const auto byte = static_cast<unsigned char>(character);
+        return byte < 0x20 || byte == 0x7f;
+    };
+    if (std::any_of(text.begin(), text.end(), is_control)) {
+        return "has a control character";
+    }
+    return "";
 }
 
 ParseResult parse(std::string_view text)
@@ -57,10 +106,28 @@ ParseResult parse(std::string_view text)
         return result;
     }
 
-    std::vector<RejectedEntry> rejected;
+    std::vector<RejectedEntry<OptionId>> rejected;
+    std::vector<RejectedEntry<TextOptionId>> rejected_texts;
     json::JsonReader reader(text);
-    const auto read_entry = [&result, &rejected](const std::string& key, json::JsonReader* nested,
-                                std::string* out_error) -> bool {
+    const auto read_entry = [&result, &rejected, &rejected_texts](const std::string& key,
+                                json::JsonReader* nested, std::string* out_error) -> bool {
+        const auto text_option = find_text_option(key);
+        if (text_option) {
+            std::string value;
+            if (!nested->parse_string(&value, out_error)) {
+                return false;
+            }
+
+            const std::string problem = text_problem(value);
+            if (problem.empty()) {
+                result.values[*text_option] = std::move(value);
+            } else {
+                rejected_texts.push_back({ result.warnings.size(), *text_option });
+                result.warnings.push_back("BOOT OPTIONS: " + key + ": value " + problem);
+            }
+            return true;
+        }
+
         const auto option = find_option(key);
         if (!option) {
             result.warnings.push_back("BOOT OPTIONS: " + key + ": unknown setting - ignored");
@@ -96,6 +163,15 @@ ParseResult parse(std::string_view text)
         }
         warning += std::to_string(used) + " used";
     }
+    for (const auto& entry : rejected_texts) {
+        const std::string& used = result.values[entry.option];
+        auto& warning = result.warnings[entry.warning];
+        if (used.empty()) {
+            warning += " - left empty";
+        } else {
+            warning += " - " + used + " used";
+        }
+    }
     return result;
 }
 
@@ -110,6 +186,12 @@ std::string serialize(const Values& values)
         text += SCHEMA[index].name;
         text += "\": ";
         text += std::to_string(values.entries[index]);
+    }
+    for (std::size_t index = 0; index < values.texts.size(); ++index) {
+        text += ",\n  \"";
+        text += TEXT_SCHEMA[index].name;
+        text += "\": ";
+        json::append_quoted_json(text, values.texts[index]);
     }
     return text + "\n}\n";
 }

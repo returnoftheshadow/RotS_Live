@@ -53,16 +53,21 @@ int find_all_dots(char* in_out_argument)
     return FIND_ALLDOT;
 }
 
+bool is_fill_word(std::string_view word)
+{
+    constexpr std::string_view fillers[] = { "in", "from", "with", "the", "on", "at", "to" };
+    for (const auto filler : fillers) {
+        if (ascii::equals_ignoring_case(word, filler)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 int fill_word(char* in_out_word)
 {
     ascii::to_lower_in_place(in_out_word);
-    constexpr std::string_view fillers[] = { "in", "from", "with", "the", "on", "at", "to" };
-    for (const auto word : fillers) {
-        if (word == in_out_word) {
-            return 1;
-        }
-    }
-    return 0;
+    return is_fill_word(in_out_word) ? 1 : 0;
 }
 
 namespace {

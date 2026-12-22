@@ -1402,7 +1402,7 @@ TEST_F(BankerTest, RaceAggressionIsNotReportedButFightFlagsAreWithAttacksOff)
     banker_config_rebuild(0, &m_player);
     EXPECT_EQ(output(), "") << "race aggression is how keepers choose who they serve";
 
-    m_mob_proto[0].specials2.act |= MOB_NOBASH | MOB_SENTINEL | MOB_SCAVENGER | MOB_AGGRESSIVE | MOB_HUNTER;
+    m_mob_proto[0].specials2.act |= MOB_NOBASH | MOB_SENTINEL | MOB_SCAVENGER | MOB_AGGRESSIVE | MOB_CHASE;
     banker_implement_check(0, &m_player);
     EXPECT_EQ(output(), "") << "a banker that attacks may carry them";
     options("attacks=no");
@@ -1410,7 +1410,7 @@ TEST_F(BankerTest, RaceAggressionIsNotReportedButFightFlagsAreWithAttacksOff)
     banker_implement_check(0, &m_player);
     EXPECT_EQ(output(), "MOB WARNING: mobile #7100: SCAVENGER flag with attacks=no\n\r"
                         "MOB WARNING: mobile #7100: AGGR flag with attacks=no\n\r"
-                        "MOB WARNING: mobile #7100: HUNTER flag with attacks=no\n\r")
+                        "MOB WARNING: mobile #7100: CHASE flag with attacks=no\n\r")
         << "SENTINEL is not one of them";
     m_mob_proto[0].specials2.pref = 0;
 }

@@ -941,6 +941,12 @@ void reset_zone(int zone)
             case 'M': /* read a mobile */
                 if ((!ZCMD.arg3 || mob_index[ZCMD.arg1].number < ZCMD.arg3) && (!ZCMD.arg6 || ZCMD.existing < ZCMD.arg6) && (ZCMD.arg4 == 100 || ZCMD.arg4 > number(0, 99))) {
                     mob = read_mobile(ZCMD.arg1, REAL);
+                    if (!mob) {
+                        // The G, E and K that follow see no mob and load nothing.
+                        report_zone_cmd_failure("mob not found - nothing loaded");
+                        last_mob = last_cmd = 0;
+                        break;
+                    }
                     ZCMD.existing++;
                     GET_DIFFICULTY(mob) = ZCMD.arg5;
                     GET_LOADLINE(mob) = (cmd_no + 1);

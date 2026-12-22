@@ -19,6 +19,7 @@ extern skill_teach_data guildmasters[];
 void clear_char(struct char_data* ch, int mode);
 void parse_practice_args(const char* arg, int* times, std::string* skill);
 SPECIAL(guild);
+ACMD(do_pracreset);
 
 namespace {
 
@@ -496,6 +497,39 @@ TEST_F(GuildPracticeTest, StopMessagesHaveNoBlankLineAfterThem)
     EXPECT_NE(out.find("You have no practice sessions left now.\n\r"), std::string::npos) << out;
     EXPECT_EQ(out.find("You have no practice sessions left now.\n\r\n\r"), std::string::npos) << out;
     disconnect(&m_first);
+}
+
+// ---- Resetting a pupil's practice ----
+
+// The pupil's own learning, which a login's session recount reads.
+constexpr int OWN_LEARNING = 40;
+// The pupil's current learning, below its own, as a death can leave it.
+constexpr int LOWERED_CURRENT_LEARNING = 20;
+// The kick sessions the pupil has spent before the reset.
+constexpr int SPENT_KICK_SESSIONS = 3;
+
+// A reset gives back every session the pupil's level and own learning have earned, as a login's
+// recount does, even while its current learning is lower.
+TEST_F(GuildPracticeTest, APracticeResetCountsSessionsFromThePupilsOwnLearning)
+{
+    char immortal_name[] = "Resetter";
+    m_second.player.name = immortal_name;
+    m_second.player.level = LEVEL_IMPL;
+    // Lets the immortal see the pupil in the unlit test room.
+    SET_BIT(PRF_FLAGS(&m_second), PRF_HOLYLIGHT);
+    m_first.constabilities.lea = OWN_LEARNING;
+    m_first.abilities.lea = OWN_LEARNING;
+    m_first.tmpabilities.lea = LOWERED_CURRENT_LEARNING;
+    m_first.skills[SKILL_KICK] = SPENT_KICK_SESSIONS;
+    m_first.knowledge[SKILL_KICK] = 50;
+
+    char target[] = "pupil";
+    do_pracreset(&m_second, target, nullptr, CMD_PRACRESET, 0);
+
+    EXPECT_EQ(m_first.skills[SKILL_KICK], 0);
+    EXPECT_EQ(m_first.knowledge[SKILL_KICK], 0);
+    // Level 20 earns 20 * 3 + 20 * 40 / 5 + 10 = 230; the current learning would give only 150.
+    EXPECT_EQ(m_first.specials2.spells_to_learn, 230);
 }
 
 } // namespace

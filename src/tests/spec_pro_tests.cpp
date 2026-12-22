@@ -6,6 +6,7 @@
 #include "../spells.h"
 #include "test_cleanup.h"
 
+#include <cstddef>
 #include <memory>
 #include <string>
 
@@ -828,4 +829,64 @@ TEST_F(SpecialProcTest, TheHeraldKeepsAThirdPlaceholderAsWritten)
     run_set_off_by(herald, herald_mob, &m_player);
 
     EXPECT_TRUE(output_has("Hail Tester, the Brave! Beware %s.")) << output();
+}
+
+namespace {
+
+// The most of an announcement the herald says: HERALD_LEN less two.
+constexpr std::size_t HERALD_ANNOUNCEMENT_LIMIT = 1022;
+// An announcement that runs past that, once its name and title are filled in.
+constexpr std::size_t OVERLONG_ANNOUNCEMENT_LENGTH = 1100;
+// How an announcement opens, as the builder writes it and as the player Tester, the Brave hears it.
+const std::string HERALD_GREETING = "Hail %s, %s! ";
+const std::string HERALD_GREETING_FILLED_IN = "Hail Tester, the Brave! ";
+
+// The letters a to z over and over, <length> of them, so that a cut in the wrong place changes
+// how an announcement ends.
+std::string cycling_letters(std::size_t length)
+{
+    std::string letters;
+    letters.reserve(length);
+    for (std::size_t index = 0; index < length; ++index) {
+        letters += static_cast<char>('a' + index % 26);
+    }
+    return letters;
+}
+
+} // namespace
+
+// An announcement past 1022 characters, once its name and title are filled in, is cut to its
+// first 1022.
+TEST_F(SpecialProcTest, TheHeraldCutsALongAnnouncementTo1022Characters)
+{
+    const std::string filler
+        = cycling_letters(OVERLONG_ANNOUNCEMENT_LENGTH - HERALD_GREETING_FILLED_IN.size());
+    std::string announcement = HERALD_GREETING + filler;
+    char title[] = "the Brave";
+    char_data* herald_mob = make_mob("herald", 0);
+    herald_mob->player.death_cry2 = &announcement[0];
+    m_player.player.title = title;
+
+    run_set_off_by(herald, herald_mob, &m_player);
+
+    const std::string heard = HERALD_GREETING_FILLED_IN + filler;
+    EXPECT_EQ("Herald says '" + heard.substr(0, HERALD_ANNOUNCEMENT_LIMIT) + "'\n\r", output());
+    herald_mob->player.death_cry2 = nullptr;
+}
+
+// An announcement of exactly 1022 characters is said whole.
+TEST_F(SpecialProcTest, TheHeraldSaysAnAnnouncementOf1022CharactersWhole)
+{
+    const std::string filler
+        = cycling_letters(HERALD_ANNOUNCEMENT_LIMIT - HERALD_GREETING_FILLED_IN.size());
+    std::string announcement = HERALD_GREETING + filler;
+    char title[] = "the Brave";
+    char_data* herald_mob = make_mob("herald", 0);
+    herald_mob->player.death_cry2 = &announcement[0];
+    m_player.player.title = title;
+
+    run_set_off_by(herald, herald_mob, &m_player);
+
+    EXPECT_EQ("Herald says '" + HERALD_GREETING_FILLED_IN + filler + "'\n\r", output());
+    herald_mob->player.death_cry2 = nullptr;
 }

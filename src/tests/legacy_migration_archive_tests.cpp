@@ -958,6 +958,8 @@ TEST_F(LegacyMigrationArchiveTest, SuccessLoggingCoversAllThreeEntryPointsWithou
     nanny(&select_descriptor, select_name);
     const std::string select_log = testing::internal::GetCapturedStderr();
     const std::string migration_line = extract_line_containing(select_log, "Migrated legacy character");
+    EXPECT_EQ(select_log.find("on first selection"), select_log.rfind("on first selection"))
+        << "one migration logs one line: " << select_log;
     ASSERT_FALSE(migration_line.empty()) << select_log;
     EXPECT_NE(migration_line.find("glorfindel"), std::string::npos) << migration_line;
     EXPECT_NE(migration_line.find(ACCOUNT_NAME), std::string::npos) << migration_line;

@@ -253,6 +253,12 @@ void affect_modify_room(struct room_data* room, byte loc, int mod,
     }
 }
 
+bool item_spell_handles_removal(int spell_number)
+{
+    // SPELL_CONFUSE handles SPELL_TYPE_ANTI without recasting, though it is not a worn affect.
+    return item_spell_is_worn_affect(spell_number) || spell_number == SPELL_CONFUSE;
+}
+
 void affect_modify(struct char_data* ch, byte loc, int mod, long bitv, char add, sh_int counter)
 {
     int maxabil, tmp, tmp2;
@@ -457,6 +463,11 @@ void affect_modify(struct char_data* ch, byte loc, int mod, long bitv, char add,
             break;
         }
 
+        if (!add && !item_spell_handles_removal(tmp)) {
+            eff_mod = 0;
+            break;
+        }
+
         skills[tmp].spell_pointer(ch, "", add ? SPELL_TYPE_SPELL : SPELL_TYPE_ANTI, ch, 0, 0, 1);
         eff_mod = 0;
         break;
@@ -517,8 +528,8 @@ void affect_naked(char_data* ch)
     GET_WILLPOWER(ch) = get_naked_willpower(ch);
     ch->specials.affected_by |= race_affect[GET_RACE(ch)];
 
-    // Reset masks to intrinsic defaults: 0 for PCs, prototype masks for NPCs (when mob_proto
-    // is loaded and ch->nr > -1).
+    // Removing a temporary resistance can also clear a mob's innate resistance to
+    // the same element. Restore the prototype masks before reapplying effects.
     if (!IS_NPC(ch)) {
         GET_RESISTANCES(ch) = 0;
         GET_VULNERABILITIES(ch) = 0;
@@ -1589,12 +1600,11 @@ struct obj_data* unequip_char(struct char_data* ch, int pos, gear_change change)
         }
     }
 
-    /* Taking off an item that casts a spell (APPLY_SPELL) casts it again, and a harmful one can
-     * kill the wearer or set off a script that removes it. The item is then nobody's. A spell a
-     * quiet change passes over still takes the item's bitvector away, as every affect does. */
+    // An affect removal (spell handler or poison damage) can free the wearer, leaving obj unowned.
     freed_watch wearer_watch(ch);
     for (j = 0; j < MAX_OBJ_AFFECT; j++) {
         if (!changes_wearer_through_affect(obj, j, change)) {
+            // A skipped spell still strips the item's bitvector.
             affect_modify(ch, APPLY_NONE, 0, obj->obj_flags.bitvector, AFFECT_MODIFY_REMOVE, 0);
             continue;
         }
@@ -2185,15 +2195,19 @@ void extract_char(struct char_data* ch, int new_room)
 
         /* clear equipment_list */
         for (l = 0; l < MAX_WEAR; l++)
-            if (ch->equipment[l])
-                obj_to_room(unequip_char(ch, l), was_in);
+            if (ch->equipment[l]) {
+                obj_data* removed = unequip_char(ch, l, gear_change::quiet);
+                obj_to_room(removed, was_in);
+            }
 
         recount_light_room(was_in);
     } else {
         was_in = NOWHERE;
         for (l = 0; l < MAX_WEAR; l++)
-            if (ch->equipment[l])
-                extract_obj(unequip_char(ch, l));
+            if (ch->equipment[l]) {
+                obj_data* removed = unequip_char(ch, l, gear_change::quiet);
+                extract_obj(removed);
+            }
     }
     for (l = 0; l < MAX_WEAR; l++)
         ch->equipment[l] = 0;

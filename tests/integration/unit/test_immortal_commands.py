@@ -13,12 +13,14 @@ from rots_harness.immortal_commands import (
     CREATED_FORMAT,
     GIVEN_FORMAT,
     HOLYLIGHT_SET_FORMAT,
+    RESTORE_DONE_REPLY,
     SYSLOG_SET_FORMAT,
     WIZSET_FORMAT,
     give_new_object,
     goto,
     load_mob,
     load_object,
+    restore,
     set_holylight,
     set_syslog,
     where_lines,
@@ -210,6 +212,13 @@ def test_set_holylight_checks_the_setting_it_made() -> None:
         set_holylight(session, "on")
 
 
+def test_restore_sends_restore_and_checks_it_is_done() -> None:
+    session = RecordingSession(command_replies={"restore testcaster": "Done.\n\r"})
+    restore(session, "testcaster")
+    with pytest.raises(AssertionError, match="no 'Done.' in the reply to restore"):
+        restore(session, "testother")
+
+
 def test_a_timeout_passes_through() -> None:
     session = RecordingSession(time_out_commands=True)
     with pytest.raises(SessionTimeout):
@@ -229,6 +238,7 @@ def test_a_timeout_passes_through() -> None:
         ("act_othe.cpp", '"Your syslog is now %s.\\n\\r"', SYSLOG_SET_FORMAT),
         ("act_othe.cpp", '"Holylight mode is now on.\\n\\r"', HOLYLIGHT_SET_FORMAT),
         ("act_othe.cpp", '"Holylight mode is now off.\\n\\r"', HOLYLIGHT_SET_FORMAT),
+        ("act_wiz.cpp", '"Done.\\n\\r"', RESTORE_DONE_REPLY),
     ],
 )
 def test_each_reply_format_matches_the_games_format_string(

@@ -429,7 +429,7 @@ void vendor_fight_flag_warnings(int mob_rnum, const struct char_data* builder)
     if (!builder || mob_rnum < 0 || mob_rnum > top_of_mobt)
         return;
     const std::pair<long, const char*> flags[] = { { MOB_SCAVENGER, "SCAVENGER" }, { MOB_AGGRESSIVE, "AGGR" },
-        { MOB_MEMORY, "MEMORY" }, { MOB_HELPER, "HELPER" }, { MOB_BODYGUARD, "BODYGUARD" }, { MOB_HUNTER, "HUNTER" },
+        { MOB_MEMORY, "MEMORY" }, { MOB_HELPER, "HELPER" }, { MOB_BODYGUARD, "BODYGUARD" }, { MOB_CHASE, "CHASE" },
         { MOB_ASSISTANT, "ASSISTANT" } };
     char buf[128];
     for (const auto& flag : flags) {

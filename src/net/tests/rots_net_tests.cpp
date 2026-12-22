@@ -13,6 +13,10 @@
 #if defined(PREDEF_PLATFORM_POSIX)
 #include <fcntl.h>
 #endif
+#if defined(__linux__)
+#include <arpa/inet.h>
+#include <unistd.h>
+#endif
 
 namespace {
 
@@ -298,6 +302,81 @@ TEST(RotsNet, ResolveHostNameFailsWhenTheNameLeavesNoRoomForItsTerminator)
     // Room for every character of the name, but not the null after it.
     std::string short_buffer(name_length, 'x');
     EXPECT_FALSE(rots_net::resolve_host_name(address, short_buffer.data(), short_buffer.size()));
+}
+
+TEST(RotsNetQuality, AConnectionToThisMachineIsReadAndMarked)
+{
+    LoopbackConnection connection;
+    ASSERT_TRUE(connection.is_open());
+
+    rots_net::ConnectionQuality quality;
+    const bool was_read = rots_net::read_connection_quality(connection.accepted(), &quality);
+
+#if defined(__linux__)
+    ASSERT_TRUE(was_read);
+    EXPECT_TRUE(quality.same_machine);
+    EXPECT_LT(quality.round_trip_us, 1000000u);
+    EXPECT_EQ(quality.total_resent, 0u);
+#else
+    EXPECT_FALSE(was_read);
+#endif
+}
+
+#if defined(__linux__)
+// Every 127.x.x.x address is this machine, not only the one at the other end.
+TEST(RotsNetQuality, AnyLoopbackAddressIsThisMachine)
+{
+    uint16_t port = 0;
+    const SocketType listener = socket_test_support::open_loopback_listener(port);
+    ASSERT_TRUE(rots_net::is_valid_socket(listener));
+    const int client = socket(AF_INET, SOCK_STREAM, 0);
+    ASSERT_GE(client, 0);
+    sockaddr_in from = {};
+    from.sin_family = AF_INET;
+    from.sin_addr.s_addr = inet_addr("127.0.0.2");
+    ASSERT_EQ(bind(client, reinterpret_cast<sockaddr*>(&from), sizeof(from)), 0);
+    sockaddr_in to = {};
+    to.sin_family = AF_INET;
+    to.sin_port = htons(port);
+    to.sin_addr.s_addr = loopback_address();
+    ASSERT_EQ(connect(client, reinterpret_cast<sockaddr*>(&to), sizeof(to)), 0);
+    const int accepted = accept(listener, nullptr, nullptr);
+    ASSERT_GE(accepted, 0);
+
+    rots_net::ConnectionQuality quality;
+    EXPECT_TRUE(rots_net::read_connection_quality(accepted, &quality));
+    EXPECT_TRUE(quality.same_machine);
+
+    close(accepted);
+    close(client);
+    rots_net::close_socket(listener);
+}
+#endif
+
+TEST(RotsNetQuality, WhatIsNotAnOpenConnectionReadsFalseAndZero)
+{
+    uint16_t port = 0;
+    const SocketType listener = socket_test_support::open_loopback_listener(port);
+    LoopbackConnection connection;
+    ASSERT_TRUE(connection.is_open());
+    const SocketType closed = connection.accepted();
+    connection.close_accepted();
+
+    for (const SocketType handle : { rots_net::INVALID_SOCKET_HANDLE, closed, listener }) {
+        rots_net::ConnectionQuality quality = { 7, 7, true };
+        EXPECT_FALSE(rots_net::read_connection_quality(handle, &quality)) << handle;
+        EXPECT_EQ(quality.round_trip_us, 0u);
+        EXPECT_EQ(quality.total_resent, 0u);
+        EXPECT_FALSE(quality.same_machine);
+    }
+    rots_net::close_socket(listener);
+}
+
+TEST(RotsNetQuality, AMissingResultIsRefused)
+{
+    LoopbackConnection connection;
+    ASSERT_TRUE(connection.is_open());
+    EXPECT_FALSE(rots_net::read_connection_quality(connection.accepted(), nullptr));
 }
 
 } // namespace

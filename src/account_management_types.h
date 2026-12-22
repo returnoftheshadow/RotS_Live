@@ -130,7 +130,8 @@ struct AccountData {
     std::string failed_login_last_host;
     // Hash of the active password-reset code, if any.
     std::string password_reset_code_hash;
-    // Unix timestamp when the active password-reset code was sent, or 0.
+    // Last reset code issuance time (Unix seconds), or 0. Retained at the attempt limit
+    // so the resend cooldown still applies.
     long password_reset_code_sent_at = 0;
     // Unix timestamp when the active password-reset code expires, or 0.
     long password_reset_code_expires_at = 0;

@@ -41,6 +41,11 @@ int shape_help_asked(const char* arg);
 void shape_prompt_help(struct char_data* ch, const char* chapter, const char* keyword, int position);
 void shape_prompt_hint(const struct char_data* ch);
 
+int bumped_object_version(int current)
+{
+    return (current < 0 ? -current : current) + 1;
+}
+
 // Allocates and initializes a default "gizmo" object prototype in SHAPE_OBJECT(ch)->object.
 void new_obj(const struct char_data* ch)
 {
@@ -196,32 +201,33 @@ void write_object(FILE* f, const struct obj_data* obj, int num)
     }
 }
 
-static void send_has_skins(const struct char_data* ch, int vnum, int rnum, const char* what);
+void send_has_skins(const struct char_data* ch, int vnum, int rnum, const char* what);
 
 // Applies ch's shaped object to obj_proto[rnum] (and, for a skin base, to its skins' prototypes).
-// Copies already in the game keep their old text and stats.
-void implement_object(const struct char_data* ch)
+// Copies already in the game keep their old text and stats. False when it refuses (the builder is
+// told why) and the game keeps the old prototype.
+bool implement_object(const struct char_data* ch)
 {
     struct obj_data *real, *curr;
     int rnum, i;
     // int tmp;
     if (!SHAPE_OBJECT(ch)->object) {
         send_to_char("You have nothing to implement\n\r", ch);
-        return;
+        return false;
     }
     if (!IS_SET(SHAPE_OBJECT(ch)->flags, SHAPE_OBJECT_LOADED)) {
         send_to_char("You have nothing to implement\n\r", ch);
-        return;
+        return false;
     }
     if (SHAPE_OBJECT(ch)->permission == 0) {
         send_to_char("You're not authorized to do this.\n\r", ch);
-        return;
+        return false;
     }
     rnum = real_object(SHAPE_OBJECT(ch)->basenum);
     if (rnum < 0) {
         send_to_char("This object does not exist (yet). Maybe reboot will help.\n\r",
             ch);
-        return;
+        return false;
     }
     real = &(obj_proto[rnum]);
     curr = SHAPE_OBJECT(ch)->object;
@@ -230,7 +236,7 @@ void implement_object(const struct char_data* ch)
     if ((type == ITEM_KEY || type == ITEM_NOTE) && !skin_rnums_of(rnum).empty()) {
         send_has_skins(ch, SHAPE_OBJECT(ch)->basenum, rnum, type == ITEM_KEY ? "a key" : "a note");
         send_to_char("Not implemented.\n\r", ch);
-        return;
+        return false;
     }
     /* Copies already in the game keep showing the text they were made with. Removed or renamed
      * extra descriptions go away for copies loaded from now on; the working copy keeps them in
@@ -278,6 +284,7 @@ void implement_object(const struct char_data* ch)
     if (!obj_is_skin(*real))
         refresh_skins_of_base(rnum);
     send_to_char("Object implemented\n\r", ch);
+    return true;
 }
 
 #undef SUBST
@@ -405,7 +412,7 @@ static const char* obj_value_names(int type)
 
 /* The skins of base_rnum as "4513, 4514", cut short with ", ..." when the line it goes in, with
  * `used` other columns, would pass 78 columns. */
-static std::string skin_vnum_list(int base_rnum, size_t used)
+std::string skin_vnum_list(int base_rnum, size_t used)
 {
     std::vector<std::string> vnums;
     std::string all;
@@ -426,7 +433,7 @@ static std::string skin_vnum_list(int base_rnum, size_t used)
 }
 
 /* "Obj 4512 has skins (4513, 4514); it can't become <what>." */
-static void send_has_skins(const struct char_data* ch, int vnum, int rnum, const char* what)
+void send_has_skins(const struct char_data* ch, int vnum, int rnum, const char* what)
 {
     char head[40], tail[40];
     snprintf(head, sizeof(head), "Obj %d has skins (", vnum);
@@ -1246,7 +1253,7 @@ void shape_center_obj(struct char_data* ch, char* arg)
             const int current = obj->obj_flags.version;
             const int last = current < 0 ? -current : current;
             if (!IS_SET(SHAPE_OBJECT(ch)->flags, SHAPE_DIGIT_ACTIVE)) {
-                sprintf(tmpstr, "   b   bump to %d (players' copies refresh at their next login)\n\r", last + 1);
+                sprintf(tmpstr, "   b   bump to %d (players' copies refresh at their next login)\n\r", bumped_object_version(current));
                 send_to_char(tmpstr, ch);
                 if (current > 0) {
                     sprintf(tmpstr, "   o   turn off (keeps %d for the next bump)\n\r", last);
@@ -1270,7 +1277,7 @@ void shape_center_obj(struct char_data* ch, char* arg)
                 answer_end--;
             const char choice = answer_end - answer == 1 ? LOWER(*answer) : '\0';
             if (choice == 'b') {
-                obj->obj_flags.version = last + 1;
+                obj->obj_flags.version = bumped_object_version(current);
                 sprintf(tmpstr, "Version is now %s.\n\r", object_version_text(obj->obj_flags.version).c_str());
                 send_to_char(tmpstr, ch);
             } else if (choice == 'o' && current > 0) {
@@ -1589,14 +1596,7 @@ int load_object(struct char_data* ch, const char* arg)
     SET_BIT(SHAPE_OBJECT(ch)->flags, SHAPE_FILENAME);
 
     sprintf(SHAPE_OBJECT(ch)->f_old, SHAPE_OBJ_BACKDIR, fname);
-    if (GET_IDNUM(ch) == object_master_idnum || GET_IDNUM(ch) == object_master2_idnum)
-        SHAPE_OBJECT(ch)
-            ->permission
-            = 1;
-    else
-        SHAPE_OBJECT(ch)
-            ->permission
-            = get_permission(number / 100, ch);
+    SHAPE_OBJECT(ch)->permission = shape_target_permission(ch, SHAPE_OBJECTS, number);
 
     tmp = find_obj(f, number);
     if (tmp == -1) {

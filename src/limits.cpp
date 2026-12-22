@@ -421,14 +421,18 @@ void gain_exp_regardless(char_data* character, int gain)
     if (gain < 0) {
         GET_EXP(character) += gain;
         is_altered = true;
+        const int starting_level = GET_LEVEL(character);
 
         /* Each loop loses one level, with tolerance of 20,000 exp */
         while (xp_to_level(GET_LEVEL(character)) - 20000 > GET_EXP(character)) {
             GET_LEVEL(character) = GET_LEVEL(character) - 1;
             GET_MINI_LEVEL(character) = 100 * GET_LEVEL(character);
-            SPELLS_TO_LEARN(character) -= PRACS_PER_LEVEL + GET_LEA_BASE(character) / LEA_PRAC_FACTOR;
 
             send_to_char("You lose a level!\n\r", character);
+        }
+
+        if (GET_LEVEL(character) < starting_level) {
+            character->update_available_practice_sessions();
         }
     }
 
@@ -538,7 +542,7 @@ int check_idling(char_data* character)
             save_char(character, world[character->specials.was_in_room].number, 0);
             character->specials.was_in_room = NOWHERE;
         }
-        // Gear coming off can cast spells or poison; a death frees an idler with no connection.
+        // Guard in case Crash_idlesave frees the idler.
         freed_watch idler_watch(character);
         Crash_idlesave(character);
         if (idler_watch.freed()) {
@@ -548,7 +552,7 @@ int check_idling(char_data* character)
         sprintf(buf, "%s force-rented and extracted (idle).", GET_NAME(character));
         mudlog(buf, NRM, LEVEL_GOD, TRUE);
 
-        if (!extract_worn_gear(character)) {
+        if (!extract_worn_gear(character, gear_change::quiet)) {
             return 1;
         }
         extract_carried_objects(character);

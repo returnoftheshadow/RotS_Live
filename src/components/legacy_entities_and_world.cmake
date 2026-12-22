@@ -36,6 +36,7 @@ rots_component(
         object_text.h
         object_utils.h
         owned_character.h
+        professions.h
         protos.h
         room_exits.h
         room_lists.h

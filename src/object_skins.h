@@ -29,6 +29,10 @@ enum class skin_base_rule { ok,
 /* Which rule, if any, base_vnum breaks as the base of skin_vnum. */
 skin_base_rule check_skin_base(int skin_vnum, int base_vnum);
 
+/* The same rules for a base that exists but is not this game's prototype (one read from live's
+ * files): its item type and its own skin_base. */
+skin_base_rule check_skin_base_record(int skin_vnum, int base_vnum, int base_type, int base_skin_base);
+
 /* "" if base_vnum is a valid base for skin_vnum, otherwise the problem (for the logs). */
 std::string skin_base_problem(int skin_vnum, int base_vnum);
 
@@ -49,6 +53,9 @@ void refresh_skins_of_base(int base_rnum);
  * Skips leading whitespace, consumes the rest of the line only, returns how many integers were
  * read (0-7); the others are set to 0. */
 int read_object_level_line(FILE* f, int nums[7]);
+
+/* The integers of one such line already in memory; same counts and zeros. */
+int parse_object_level_line(const char* line, int nums[7]);
 
 // Outcome of restyle_object().
 enum class restyle_result { ok,

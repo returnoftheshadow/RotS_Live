@@ -81,6 +81,11 @@ inline constexpr int SPECIAL_DEATH = 64;  // Triggered when a character dies.
 
 // Parses and dispatches a typed command (arg_chr) or a completed delay (arg_wtl) for ch.
 void command_interpreter(struct char_data* ch, char* arg_chr, struct waiting_type* arg_wtl = 0);
+// Re-checks a delayed command's stored targets when its delay ends, telling character what is
+// wrong when they fail; a cast also accepts a target in the dark when its spell's targets carry
+// TAR_DARK_OK. Returns 1 when the targets pass, otherwise 0; a null character or delayed_command
+// is logged and returns 0. Declared here for its unit tests.
+int delayed_command_target_check(char_data* character, const waiting_type* delayed_command);
 // Lowercases arg in place and searches the "\n"-terminated list for an exact (exact != 0) or
 // prefix match. Returns the 0-based index, or -1 if not found.
 int search_block(char* arg, char** list, char exact);

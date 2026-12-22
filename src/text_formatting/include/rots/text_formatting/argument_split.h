@@ -1,6 +1,8 @@
 #ifndef ROTS_TEXT_FORMATTING_ARGUMENT_SPLIT_H
 #define ROTS_TEXT_FORMATTING_ARGUMENT_SPLIT_H
 
+#include <string_view>
+
 // Results of classifying the all prefix.
 inline constexpr int FIND_INDIV = 0; // One named target.
 inline constexpr int FIND_ALL = 1; // All targets.
@@ -12,6 +14,8 @@ inline constexpr int FIND_ALLDOT = 2; // Every target matching a keyword.
 int get_number(char** in_out_name);
 // Strip a lowercase "all." prefix in place and return the matching FIND_* value.
 int find_all_dots(char* in_out_argument);
+// Whether word is an ignored preposition or article, ignoring letter case.
+bool is_fill_word(std::string_view word);
 // Lowercase a writable word and return nonzero for an ignored preposition or article.
 int fill_word(char* in_out_word);
 

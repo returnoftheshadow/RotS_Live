@@ -5,7 +5,8 @@ To find what each component is for and what to reuse, read [the catalogue](CATAL
 The server still has five transitional object libraries. Each owns complete translation
 units, any source fragments included as text, legacy headers and server-only tests.
 The portable libraries listed in `standalone.txt` build independently. Within Layer 0
-only boot options depend on JSON and only the color palette depends on text formatting.
+only boot options depend on JSON, and only the color palette and typed commands depend on
+text formatting.
 
 ### `json` (Layer 0)
 
@@ -91,7 +92,9 @@ Compiler-generated symbols vary with the toolchain, so CI measures them on the
 Ubuntu 22.04 development image. Git compares baseline contents on the checkout
 runner, where the base commit is available.
 
-The initial inventory had 1,522 legacy exceptions. After Layer 0 it has 1,470.
+The initial inventory had 1,522 legacy exceptions. After Layer 0 it had 1,470. It has 1,299
+since `legacy_olc_authoring` declares the game and session groups it edits through, and
+`professions.h` belongs to the group that owns `structs.h`, which includes it.
 The remaining entries describe specific debt, including upward references in the
 old gameplay cycle. This check cannot prove runtime independence or see calls
 made only through function pointers. A new or changed standalone edge needs a
@@ -145,7 +148,7 @@ checks actual dependencies against the complete current inventory.
 | Area | Decision and reconciliation |
 | --- | --- |
 | Build | Concrete implementations are static libraries. The value types, logger contracts and intrusive lists use interface targets to avoid empty archives. Each leaf declares its tests once for native and server builds. |
-| JSON and options | Readers borrow bounded input and reject temporary strings. Signed 64-bit parsing handles options and skipped values. Existing `parse_long` consumers retain platform width and cursor behavior. Integer conversion avoids a temporary string. Decoded strings, callbacks, warning lists and growing output can still allocate. The host owns disk replacement, running and pending snapshots, diagnostics and the staff command. As a safety exception, a read failure or unknown file status now blocks replacement. A missing file and clean EOF on an empty file still permit edits. |
+| JSON and options | Readers borrow bounded input and reject temporary strings. Signed 64-bit parsing handles options and skipped values. Existing `parse_long` consumers retain platform width and cursor behavior. Integer conversion avoids a temporary string. Decoded strings, callbacks, warning lists and growing output can still allocate. The host owns disk replacement, running and pending snapshots, diagnostics and the staff command. The schema says which options wait for a reboot; the host applies the others at once. As a safety exception, a read failure or unknown file status now blocks replacement. A missing file and clean EOF on an empty file still permit edits. |
 | Outcomes, diagnostics and IDs | The options host uses a typed write result and a synchronous diagnostic sink. Immortal notices stay in the game. Fixture room numbers are typed through parsing and unwrapped when stored. Allocation of connection and persistent IDs, changes to saved fields and migration of entity layouts belong to the transport and repository work. |
 | Text, flags and lists | Existing decimal and ordinal wording, quote handling, fill words and flag punctuation are preserved. The English cardinal formatter is opt-in because existing callers expect digits. The deployed 32-bit ordinal overflow behavior is explicit. The game owns its cached time strings. The pointer-bearing object flags and existing singly linked entity layout stay in the host. Separate hooks support doubly linked membership without changing saved layouts. |
 | Clocks and dice | The entry points supply the clock and seed source. The heartbeat samples steady time every pass and wall time every fourth pass. Both server variants use real time by default. The legacy random adapter preserves the process stream, draw counts, double scaling and linker interception. The seeded generator owns its own state. Wide interval arithmetic avoids signed overflow and a possible zero divisor. The production adapter still consumes a single draw and retains the range limits of `rand()`. |

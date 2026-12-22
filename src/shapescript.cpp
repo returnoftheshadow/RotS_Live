@@ -53,6 +53,8 @@ char* get_param_text(int param);
    If the script should be implemented/saved, then this should
    already have happened */
 
+void free_script_list(script_data* root);
+
 void free_script(struct char_data* ch)
 {
 
@@ -63,6 +65,9 @@ void free_script(struct char_data* ch)
 
         RELEASE(SHAPE_SCRIPT(ch)->name);
         RELEASE(SHAPE_SCRIPT(ch)->description);
+        /* The rows are the session's own: implement_script copies them into the game. */
+        free_script_list(SHAPE_SCRIPT(ch)->root);
+        SHAPE_SCRIPT(ch)->root = 0;
 
         SHAPE_SCRIPT(ch)
             ->script
@@ -91,6 +96,26 @@ void free_script_list(script_data* root)
         RELEASE(tmpscript2->text);
         RELEASE(tmpscript2);
     }
+}
+
+void new_script(struct char_data* ch, int number)
+{
+    SHAPE_SCRIPT(ch)->name = 0;
+    SHAPE_SCRIPT(ch)->description = 0;
+    SHAPE_SCRIPT(ch)->number = number;
+    SHAPE_SCRIPT(ch)->index_pos = -1;
+    script_data* newscript = 0;
+    CREATE1(newscript, script_data);
+    newscript->room = 0;
+    newscript->number = 1;
+    newscript->next = 0;
+    newscript->prev = 0;
+    newscript->text = 0;
+    newscript->command_type = SCRIPT_COMMAND_NONE;
+    for (int tmp = 0; tmp < 6; tmp++)
+        newscript->param[tmp] = 0;
+    SHAPE_SCRIPT(ch)->root = newscript;
+    SHAPE_SCRIPT(ch)->script = newscript;
 }
 
 // Copies script `number` from in-memory script_table into SHAPE_SCRIPT(ch) (after checking that
@@ -136,33 +161,7 @@ int load_script(struct char_data* ch, const char* arg)
     if ((index = find_script_by_number(number)) == -1) {
         sprintf(str, " could not find script #%d, created it.\n\r", number);
         send_to_char(str, ch);
-        SHAPE_SCRIPT(ch)
-            ->name
-            = 0;
-        SHAPE_SCRIPT(ch)
-            ->description
-            = 0;
-        SHAPE_SCRIPT(ch)
-            ->number
-            = number;
-        SHAPE_SCRIPT(ch)
-            ->index_pos
-            = -1;
-        CREATE1(newscript, script_data);
-        newscript->room = 0;
-        newscript->number = 1;
-        newscript->next = 0;
-        newscript->prev = 0;
-        newscript->text = 0;
-        newscript->command_type = SCRIPT_COMMAND_NONE;
-        for (tmp = 0; tmp < 6; tmp++)
-            newscript->param[tmp] = 0;
-        SHAPE_SCRIPT(ch)
-            ->root
-            = newscript;
-        SHAPE_SCRIPT(ch)
-            ->script
-            = newscript;
+        new_script(ch, number);
     } else {
 
         SHAPE_SCRIPT(ch)
@@ -231,9 +230,7 @@ int load_script(struct char_data* ch, const char* arg)
     }
     ch->specials.prompt_value = number;
     SET_BIT(SHAPE_SCRIPT(ch)->flags, SHAPE_SCRIPT_LOADED);
-    SHAPE_SCRIPT(ch)
-        ->permission
-        = get_permission(number / 100, ch);
+    SHAPE_SCRIPT(ch)->permission = shape_target_permission(ch, SHAPE_SCRIPTS, number);
     return number;
 }
 
@@ -497,8 +494,9 @@ int replace_script(struct char_data* ch, char* arg)
 }
 
 // Replaces the live script_table entry with ch's shaped copy, clears paused DO_WAIT cursors on
-// mobs running the old rows, and checks vnum references via check_script_vnums().
-void implement_script(struct char_data* ch)
+// mobs running the old rows, and checks vnum references via check_script_vnums(). False when the
+// game does not run the script yet (the builder is told).
+bool implement_script(struct char_data* ch)
 {
     script_data* tmpscript;
     script_data* newscript;
@@ -511,7 +509,7 @@ void implement_script(struct char_data* ch)
 
     if (SHAPE_SCRIPT(ch)->index_pos == -1) {
         send_to_char("Cannot implement yet - maybe reboot will help... (imp script)\n\r", ch);
-        return;
+        return false;
     }
 
     if (SHAPE_SCRIPT(ch)->name) {
@@ -563,6 +561,7 @@ void implement_script(struct char_data* ch)
 
     /* Tell the builder about any vnum in the script that names nothing. */
     check_script_vnums(SHAPE_SCRIPT(ch)->index_pos, ch);
+    return true;
 }
 
 /* Writes one command's listing line into the global buf. */

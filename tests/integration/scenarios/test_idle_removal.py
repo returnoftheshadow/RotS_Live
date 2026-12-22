@@ -1,4 +1,4 @@
-"""Idle removal of a link-dead player: the gear that poisons as it comes off, survived or fatal."""
+"""Idle removal of a link-dead player: gear that poisons its wearer comes off without a blow."""
 
 from __future__ import annotations
 
@@ -47,11 +47,14 @@ SASH_HIT_PENALTY = 72
 SASHED_MAXIMUM_HIT = IDLER_MAXIMUM_HIT - SASH_HIT_PENALTY
 # The wear position a saved object records for the neck (WEAR_NECK_1, src/structs.h).
 NECK_WEAR_POSITION = 3
+# The wear position a saved object records for the sash, worn about the body (WEAR_ABOUT,
+# src/structs.h).
+ABOUT_WEAR_POSITION = 12
 
 # check_idling (limits.cpp) removes an idler in the hourly update that takes its idle timer past
 # 28; the timer counts the hours since the idler last sent anything.
 HOURS_BEFORE_REMOVAL = 28
-# The poison blow gear deals as it goes on or comes off (unequip_char, handler.cpp).
+# The poison blow gear deals as it goes on (deal_gear_poison_blow, handler.cpp).
 GEAR_POISON_DAMAGE = 5
 
 # What the room reads when the idler's connection closes (close_socket, comm.cpp).
@@ -64,8 +67,6 @@ IDLER_WRITHES = f"{IDLER.name} writhes in pain as the poison takes hold."
 IDLER_IS_DEAD = IS_DEAD_FORMAT.format(IDLER.name)
 # What the room reads of the dying idler's cry.
 IDLER_DEATH_CRY = DEATH_CRY_FORMAT.format(IDLER.name)
-# How look shows a human's corpse after a poison death (get_corpse_desc, fight.cpp).
-HUMAN_CORPSE = "The rancid corpse of *a Human* is lying here."
 # The part of any line that shows a corpse.
 CORPSE_PART = "corpse"
 # What the idler reads at its first command after logging back in: the AFK flag the idle hours
@@ -73,12 +74,8 @@ CORPSE_PART = "corpse"
 BACK_FROM_AFK_REPLY = "You return to your keyboard."
 # What stat player answers for a character not in the game (do_stat, act_info.cpp).
 NO_SUCH_PLAYER_REPLY = "No such player around."
-# What equipment answers when nothing is worn (show_equipment_to_char, act_info.cpp).
-NOTHING_WORN_REPLY = "Nothing."
 # What the server logs when check_idling removes the idler.
 IDLE_REMOVAL_LOG = f"{IDLER.name} force-rented and extracted (idle)."
-# What the server logs when the idler dies of its own gear's poison (die, fight.cpp).
-DEATH_LOG = f"{IDLER.name} killed by {IDLER.name} at {ROOM_IDLE_HALL_NAME}"
 # The part of every death the server logs.
 KILLED_BY_PART = "killed by"
 
@@ -86,8 +83,6 @@ KILLED_BY_PART = "killed by"
 STAT_ROOM_PATTERN = re.compile(r"In room \[\s*(\d+)\]")
 # The stat line with the idle timer, in game hours.
 STAT_TIMER_PATTERN = re.compile(r"Idle Timer \(in tics\) \[(\d+)\]")
-# The score line with current and maximum hit points.
-SCORE_HIT_POINTS_PATTERN = re.compile(r"You have (-?\d+)/(\d+) hit,")
 
 
 def hand_object(implementor: GameSession, vnum: int, keyword: str) -> None:
@@ -147,42 +142,8 @@ def idle_the_idler_for_28_hours(server, implementor: GameSession, idler: GameSes
     assert idle_stat == expected_stat, idle_stat
 
 
-@pytest.mark.schedule("affect-hours")
-@pytest.mark.characters(IMPLEMENTOR, IDLER)
-def test_an_idler_whose_gear_poisons_them_as_it_comes_off_is_removed_and_returns_with_it(server) -> None:
-    """Pins the idle removal of a link-dead player whom the gear's poison does not kill.
-
-    The idler wears a cap, carries a bag and the sickly amulet, and closes its connection without
-    quitting. After 28 idle hours (pulled into the void after 8) it is made to put the amulet on,
-    whose poison blow takes 5 hit points, and in the next hour check_idling removes it: it is
-    brought back to the idle hall, its gear is saved to its objects file, and the amulet's poison
-    blow as it comes off is all the hall reads. The server logs the removal, and the idler logs
-    back in, still flagged AFK, to the hall wearing the amulet and cap and carrying the bag, the
-    amulet's blow greeting it again as it goes back on. Nothing on this path draws a number that
-    changes the outcome: regeneration only raises hit points, so it cannot bring the blow nearer a
-    death.
-    """
-    implementor = server.login(IMPLEMENTOR.name)
-    idler = server.login(IDLER.name)
-    idle_the_idler_for_28_hours(server, implementor, idler, with_sash=False)
-
-    force_idler(implementor, "wear amulet")
-    room, hit, maximum_hit, timer, affects = idler_stat(implementor)
-    # Control case, Testidler poisoned by the amulet going on, before the removal hour:
-    #   hit at the removal blow = hit + regeneration over the hour's passes    (fast_update)
-    #                           >= 69 + 0                    (HP :[69/74], hit_gain is positive)
-    #   after the blow          = 69 - GEAR_POISON_DAMAGE    (unequip_char's damage(ch, ch, 5))
-    #                           >= 69 - 5 = 64, above 0: the idler survives whatever
-    #                              regeneration adds.
-    stat_values = (room, hit, maximum_hit, timer, affects)
-    assert stat_values == (
-        ROOM_MORTAL_IDLE, IDLER_MAXIMUM_HIT - GEAR_POISON_DAMAGE, IDLER_MAXIMUM_HIT, HOURS_BEFORE_REMOVAL, "POISON.",
-    ), stat_values
-    assert hit - GEAR_POISON_DAMAGE == 64, stat_values
-
-    removal_hour = server.text_after_hours(implementor)
-    assert removal_hour.count(IDLER_WRITHES) == 1, removal_hour
-    assert IDLER_IS_DEAD not in removal_hour, removal_hour
+def check_idler_removed_alive(server, implementor: GameSession) -> None:
+    """Check the idler left the game with no corpse in the hall, one logged removal and no death."""
     hall = implementor.command("look")
     assert IDLER.name not in hall.text and CORPSE_PART not in hall.text, hall.text
     gone = implementor.command(f"stat player {IDLER.name.lower()}")
@@ -191,6 +152,36 @@ def test_an_idler_whose_gear_poisons_them_as_it_comes_off_is_removed_and_returns
     assert removals == 1, f"{IDLE_REMOVAL_LOG!r} logged {removals} times"
     deaths = count_in_log(server.handle.log_path, KILLED_BY_PART)
     assert deaths == 0, f"{KILLED_BY_PART!r} logged {deaths} times"
+
+
+@pytest.mark.schedule("affect-hours")
+@pytest.mark.characters(IMPLEMENTOR, IDLER)
+def test_an_idler_in_poisonous_gear_is_removed_quietly_and_returns_with_it(server) -> None:
+    """Pins the idle removal of a link-dead player in poisonous gear, which comes off quietly.
+
+    The idler wears a cap, carries a bag and the sickly amulet, and closes its connection without
+    quitting. After 28 idle hours (pulled into the void after 8) it is made to put the amulet on,
+    whose poison blow takes 5 hit points, and in the next hour check_idling removes it: it is
+    brought back to the idle hall and its gear is saved to its objects file, and the hall reads no
+    poison blow. The server logs the removal, and the idler logs back in, still flagged AFK, to
+    the hall wearing the amulet and cap and carrying the bag, the amulet's blow greeting it as it
+    goes back on. Nothing on this path draws a number that changes the outcome.
+    """
+    implementor = server.login(IMPLEMENTOR.name)
+    idler = server.login(IDLER.name)
+    idle_the_idler_for_28_hours(server, implementor, idler, with_sash=False)
+
+    force_idler(implementor, "wear amulet")
+    room, hit, maximum_hit, timer, affects = idler_stat(implementor)
+    stat_values = (room, hit, maximum_hit, timer, affects)
+    assert stat_values == (
+        ROOM_MORTAL_IDLE, IDLER_MAXIMUM_HIT - GEAR_POISON_DAMAGE, IDLER_MAXIMUM_HIT, HOURS_BEFORE_REMOVAL, "POISON.",
+    ), stat_values
+
+    removal_hour = server.text_after_hours(implementor)
+    assert IDLER_WRITHES not in removal_hour, removal_hour
+    assert IDLER_IS_DEAD not in removal_hour, removal_hour
+    check_idler_removed_alive(server, implementor)
     saved_positions = saved_wear_positions(server.lib_dir, IDLER.name)
     assert saved_positions == {
         world.OBJECT_SICKLY_AMULET: NECK_WEAR_POSITION,
@@ -213,17 +204,13 @@ def test_an_idler_whose_gear_poisons_them_as_it_comes_off_is_removed_and_returns
 
 @pytest.mark.schedule("affect-hours")
 @pytest.mark.characters(IMPLEMENTOR, IDLER)
-def test_an_idler_whose_gear_kills_them_as_it_comes_off_dies_once_and_the_server_stays_up(server) -> None:
-    """Fix pin (#561): idle removal stops once the gear coming off kills a link-dead idler.
+def test_an_idler_a_poison_blow_would_kill_is_removed_alive_with_its_gear_saved(server) -> None:
+    """Pins the idle removal of a link-dead player with fewer hit points than a poison blow takes.
 
-    As the survived removal, with the draining sash put on after the amulet, which holds the
-    idler at 2 hit points. In the removal hour the amulet comes off first (neck, slot 3, before
-    the sash's slot 12), and its poison blow kills the idler. The hall reads the blow, the death
-    and the death cry, and keeps the corpse with the cap and sash the idler still wore; the server
-    logs the removal and the death once each and stays up; and the idler logs back in at the
-    human start with nothing, at a quarter of its hit points. #561 made check_idling stop with the
-    freed idler; before it, check_idling went on and extracted it a second time, a crash or a
-    heap-use-after-free. Nothing on this path draws a number that changes the outcome.
+    As the removal above, with the draining sash put on after the amulet, which holds the idler
+    at 2 hit points. In the removal hour the hall reads no blow, no death and no death cry, and
+    holds no corpse; the server logs the removal and no death, and the idler's objects file holds
+    everything it wore and carried. Nothing on this path draws a number that changes the outcome.
     """
     implementor = server.login(IMPLEMENTOR.name)
     idler = server.login(IDLER.name)
@@ -232,14 +219,9 @@ def test_an_idler_whose_gear_kills_them_as_it_comes_off_dies_once_and_the_server
     force_idler(implementor, "wear amulet")
     force_idler(implementor, "wear sash")
     room, hit, maximum_hit, timer, affects = idler_stat(implementor)
-    # Fatal case, Testidler poisoned and sashed, before the removal hour:
-    #   hit at the removal blow = min(hit + regeneration, maximum)            (fast_update)
-    #                           <= 2                                          (HP :[2/2])
-    #   after the blow          = 2 - GEAR_POISON_DAMAGE = -3, below 0, and the blow's attacker,
-    #                             the idler, is a player, so damage (fight.cpp) sets hit to
-    #                             min(-3, -20) = -20
-    #   update_pos              : -20 <= -Con / 2 = -0 / 2 = 0                (Con: [0/0/0])
-    #                           = POSITION_DEAD, and damage calls die.
+    # Margin check, Testidler poisoned and sashed, before the removal hour:
+    #   hit at the removal = min(hit + regeneration, maximum) <= 2       (fast_update; HP :[2/2])
+    #   after a blow       = 2 - GEAR_POISON_DAMAGE = -3, below 0: a blow would kill the idler.
     stat_values = (room, hit, maximum_hit, timer, affects)
     assert stat_values == (
         ROOM_MORTAL_IDLE, SASHED_MAXIMUM_HIT, SASHED_MAXIMUM_HIT, HOURS_BEFORE_REMOVAL, "POISON.",
@@ -247,36 +229,14 @@ def test_an_idler_whose_gear_kills_them_as_it_comes_off_dies_once_and_the_server
     assert SASHED_MAXIMUM_HIT - GEAR_POISON_DAMAGE == -3, stat_values
 
     removal_hour = server.text_after_hours(implementor)
-    assert removal_hour.count(IDLER_WRITHES) == 1, removal_hour
-    assert removal_hour.count(IDLER_IS_DEAD) == 1, removal_hour
-    assert removal_hour.count(IDLER_DEATH_CRY) == 1, removal_hour
-    hall = implementor.command("look")
-    assert hall.contains(HUMAN_CORPSE), hall.text
-    corpse = implementor.command("look in corpse")
-    assert corpse.contains(world.OBJECT_LEATHER_CAP_SHORT_DESCRIPTION), corpse.text
-    assert corpse.contains(world.OBJECT_GREY_SASH_SHORT_DESCRIPTION), corpse.text
-    assert world.OBJECT_SICKLY_AMULET_SHORT_DESCRIPTION not in corpse.text, corpse.text
-    assert world.OBJECT_LEATHER_BAG_SHORT_DESCRIPTION not in corpse.text, corpse.text
-    gone = implementor.command(f"stat player {IDLER.name.lower()}")
-    assert gone.contains(NO_SUCH_PLAYER_REPLY), gone.text
-    removals = count_in_log(server.handle.log_path, IDLE_REMOVAL_LOG)
-    assert removals == 1, f"{IDLE_REMOVAL_LOG!r} logged {removals} times"
-    deaths = count_in_log(server.handle.log_path, DEATH_LOG)
-    assert deaths == 1, f"{DEATH_LOG!r} logged {deaths} times"
+    assert IDLER_WRITHES not in removal_hour, removal_hour
+    assert IDLER_IS_DEAD not in removal_hour, removal_hour
+    assert IDLER_DEATH_CRY not in removal_hour, removal_hour
+    check_idler_removed_alive(server, implementor)
     saved_positions = saved_wear_positions(server.lib_dir, IDLER.name)
-    assert saved_positions == {}, saved_positions
-
-    returned = server.login(IDLER.name)
-    looked = returned.command("look")
-    assert looked.contains(BACK_FROM_AFK_REPLY), looked.text
-    looked_again = returned.command("look")
-    assert looked_again.room_name() == world.ROOM_HUMAN_START_NAME, looked_again.text
-    equipment = returned.command("equipment")
-    assert equipment.contains(NOTHING_WORN_REPLY), equipment.text
-    score = returned.command("score")
-    hit_points = SCORE_HIT_POINTS_PATTERN.search(score.text)
-    assert hit_points is not None, score.text
-    current_hit = int(hit_points.group(1))
-    maximum_hit_after = int(hit_points.group(2))
-    # raw_kill (fight.cpp) counts a poison death as a death to a player: a quarter of the maximum.
-    assert (current_hit, maximum_hit_after) == (IDLER_MAXIMUM_HIT // 4, IDLER_MAXIMUM_HIT), score.text
+    assert saved_positions == {
+        world.OBJECT_SICKLY_AMULET: NECK_WEAR_POSITION,
+        world.OBJECT_LEATHER_CAP: HEAD_WEAR_POSITION,
+        world.OBJECT_GREY_SASH: ABOUT_WEAR_POSITION,
+        world.OBJECT_LEATHER_BAG: CARRIED_WEAR_POSITION,
+    }, saved_positions

@@ -49,6 +49,10 @@ FIRE_SPECIALIZATION_NAME = "fire"
 FIRE_SPECIALIZATION = 1
 # The pupil stored with LEARNING, so its sessions are known from its first login.
 LEARNED_PUPIL = dataclasses.replace(PUPIL, stored=StoredValues(lea=LEARNING))
+# Learning that is not a multiple of LEA_PRAC_FACTOR (5), so a level's share has a fraction.
+FRACTIONAL_LEARNING = 37
+# The pupil stored with FRACTIONAL_LEARNING.
+FRACTIONAL_PUPIL = dataclasses.replace(PUPIL, stored=StoredValues(lea=FRACTIONAL_LEARNING))
 # The learned pupil, also specialized in fire.
 FIRE_PUPIL = dataclasses.replace(PUPIL, stored=StoredValues(lea=LEARNING, specialization=FIRE_SPECIALIZATION_NAME))
 
@@ -128,7 +132,7 @@ def test_telling_the_angel_pracreset_resets_knowledge_sessions_and_specializatio
     It also clears the specialization. SPECIAL(resetter) calls do_pracreset (spec_pro.cpp). The
     pupil reads the angel's two reset lines before its own tell. Blink leaves the plain list, the
     race's language comes back with recalc_skills, and the sessions are the full count from the
-    current learning. Nothing on the way draws a random number.
+    pupil's own learning. Nothing on the way draws a random number.
     """
     implementor = server.login(IMPLEMENTOR.name)
     pupil = server.login(PUPIL.name)
@@ -151,10 +155,10 @@ def test_telling_the_angel_pracreset_resets_knowledge_sessions_and_specializatio
     listed = plain_list(pupil)
     assert plain_row(listed, "blink") is None, listed
     assert plain_row(listed, "human language") == "Mastered", listed
-    # do_pracreset:
-    #   spells_to_learn = GET_LEVEL * PRACS_PER_LEVEL + GET_LEVEL * GET_LEA / LEA_PRAC_FACTOR + 10
-    #                   = 30 * 3 + 30 * 40 / 5 + 10      (Lev: [30]; Lea current 40, as stored)
-    #                   = 90 + 240 + 10 = 340
+    # do_pracreset, through update_available_practice_sessions:
+    #   level * PRACS_PER_LEVEL + level * constabilities.lea / LEA_PRAC_FACTOR + 10 - spent
+    #   = 30 * 3 + 30 * 40 / 5 + 10 - 0        (Lev: [30]; Lea 40, as stored; skills cleared)
+    #   = 90 + 240 + 10 = 340
     assert plain_sessions(listed) == 340, listed
     after = read_stat(implementor, f"player {PUPIL_KEYWORD}")
     assert stat_value(SPECIALIZATION_PATTERN, after) == (0,), after
@@ -229,8 +233,43 @@ def test_the_pracreset_command_resets_the_named_player(server) -> None:
 
     listed = plain_list(pupil)
     assert plain_row(listed, "blink") is None, listed
-    # do_pracreset: 30 * 3 + 30 * 40 / 5 + 10 = 90 + 240 + 10 = 340 (Lev: [30]; Lea current 40).
+    # do_pracreset: 30 * 3 + 30 * 40 / 5 + 10 = 90 + 240 + 10 = 340 (Lev: [30]; Lea 40, as stored).
     assert plain_sessions(listed) == 340, listed
+
+
+@pytest.mark.schedule("affect-hours")
+@pytest.mark.characters(IMPLEMENTOR, PUPIL)
+def test_pracreset_counts_the_sessions_from_the_pupils_own_learning(server) -> None:
+    """Pins that pracreset leaves the session count the next login computes, from base learning.
+
+    do_pracreset recounts with update_available_practice_sessions, as the login does, so a
+    current learning below the base does not cut the count. The implementor raises the pupil's
+    constant learning to 40 without a restore: the base follows, the current value stays at the
+    rolled one, below the base, as a death or a drained learning leaves it. Nothing on the way draws
+    a random number.
+    """
+    implementor = server.login(IMPLEMENTOR.name)
+    pupil = server.login(PUPIL.name)
+    wizset(implementor, f"player {PUPIL_KEYWORD}", "lea", LEARNING, shown_name=PUPIL.name)
+    before = read_stat(implementor, f"player {PUPIL_KEYWORD}")
+    current_learning, base_learning, constant_learning = stat_value(LEARNING_PATTERN, before)
+    assert (base_learning, constant_learning) == (LEARNING, LEARNING), before
+    assert current_learning < LEARNING, before
+    assert stat_value(LEVEL_PATTERN, before) == (30,), before
+
+    reply = implementor.command(f"pracreset {PUPIL_KEYWORD}")
+    assert reply.contains(RESET_REPORT_REPLY), reply.text
+    pupil.expect([RESET_DONE])
+    # get_max_practice_count - get_spent_practice_count (char_utils.cpp):
+    #   level * PRACS_PER_LEVEL + level * constabilities.lea / LEA_PRAC_FACTOR + 10 - spent
+    #   = 30 * 3 + 30 * 40 / 5 + 10 - 0        (Lev: [30]; Lea base 40; nothing spent since)
+    #   = 90 + 240 + 10 = 340
+    after_reset = plain_sessions(plain_list(pupil))
+    assert after_reset == 340, after_reset
+
+    pupil = server.relog(pupil)
+    after_relog = plain_sessions(plain_list(pupil))
+    assert after_relog == 340, after_relog
 
 
 @pytest.mark.schedule("affect-hours")
@@ -301,15 +340,12 @@ def test_a_relog_leaves_knowledge_spent_and_remaining_sessions_unchanged(server)
 @pytest.mark.schedule("affect-hours")
 @pytest.mark.characters(IMPLEMENTOR, LEARNED_PUPIL)
 def test_advancing_down_and_back_up_moves_the_sessions_by_the_formula(server) -> None:
-    """Pins that `advance` to a lower level takes each level's sessions off, and back recounts them.
+    """Pins that `advance` to a lower level and back recounts the sessions at each level.
 
-    do_advance (act_wiz.cpp) lowers the sessions by adv * PRACS_PER_LEVEL +
-    adv * base learning / LEA_PRAC_FACTOR; each level gained runs advance_level (profs.cpp),
-    whose last step is the recount. The pupil was level 30 before, so the way back up rolls no
-    hit points, rerolls no abilities and raises no stat (those need a mini-level above its
-    highest, mml in `stat`). Learning 40 makes each level's share, 40 / 5, a whole number, so
-    the subtraction going down and the recount agree here; for learning that is not a multiple
-    of 5 they differ by the dropped fractions.
+    do_advance (act_wiz.cpp) recounts with update_available_practice_sessions on the way down;
+    each level gained runs advance_level (profs.cpp), whose last step is the same recount. The
+    pupil was level 30 before, so the way back up rolls no hit points, rerolls no abilities and
+    raises no stat (those need a mini-level above its highest, mml in `stat`).
     """
     implementor = server.login(IMPLEMENTOR.name)
     server.login(PUPIL.name)
@@ -323,9 +359,7 @@ def test_advancing_down_and_back_up_moves_the_sessions_by_the_formula(server) ->
     lowered = read_stat(implementor, f"player {PUPIL_KEYWORD}")
     assert stat_value(LEVEL_PATTERN, lowered) == (20,), lowered
     assert stat_value(LEARNING_PATTERN, lowered)[1] == LEARNING, lowered
-    # do_advance, adv = 20 - 30 = -10:
-    #   spells_to_learn += adv * PRACS_PER_LEVEL + (adv * GET_LEA_BASE) / LEA_PRAC_FACTOR
-    #                    = -10 * 3 + (-10 * 40) / 5 = -30 - 80 = -110, so 337 - 110 = 227
+    # The recount at level 20: 20 * 3 + 20 * 40 / 5 + 10 - 3 = 60 + 160 + 10 - 3 = 227.
     assert stat_value(PRACTICE_SESSIONS_PATTERN, lowered) == (227,), lowered
 
     reply = implementor.command(f"advance {PUPIL_KEYWORD} 30")
@@ -335,3 +369,28 @@ def test_advancing_down_and_back_up_moves_the_sessions_by_the_formula(server) ->
     assert stat_value(LEARNING_PATTERN, raised)[1] == LEARNING, raised
     # advance_level's recount at level 30: 30 * 3 + 30 * 40 / 5 + 10 - 3 = 337.
     assert stat_value(PRACTICE_SESSIONS_PATTERN, raised) == (337,), raised
+
+
+@pytest.mark.schedule("affect-hours")
+@pytest.mark.characters(IMPLEMENTOR, FRACTIONAL_PUPIL)
+def test_advancing_down_leaves_the_count_the_login_recount_gives(server) -> None:
+    """Pins that `advance` down three levels at learning 37 leaves the login recount's 287.
+
+    do_advance (act_wiz.cpp) recounts with update_available_practice_sessions, as the login does,
+    so the fraction level * learning / LEA_PRAC_FACTOR drops is the login's. Nothing on the way
+    draws a random number.
+    """
+    implementor = server.login(IMPLEMENTOR.name)
+    server.login(PUPIL.name)
+    # Recount at login: 30 * 3 + 30 * 37 / 5 + 10 - 3 = 90 + 222 + 10 - 3 = 319
+    # (Lev: [30]; Lea base 37; 3 blink sessions spent).
+    at_login = read_stat(implementor, f"player {PUPIL_KEYWORD}")
+    assert stat_value(PRACTICE_SESSIONS_PATTERN, at_login) == (319,), at_login
+
+    reply = implementor.command(f"advance {PUPIL_KEYWORD} 27")
+    assert reply.contains("Ok."), reply.text
+    lowered = read_stat(implementor, f"player {PUPIL_KEYWORD}")
+    assert stat_value(LEVEL_PATTERN, lowered) == (27,), lowered
+    assert stat_value(LEARNING_PATTERN, lowered)[1] == FRACTIONAL_LEARNING, lowered
+    # The recount at level 27: 27 * 3 + 27 * 37 / 5 + 10 - 3 = 81 + 199 + 10 - 3 = 287.
+    assert stat_value(PRACTICE_SESSIONS_PATTERN, lowered) == (287,), lowered

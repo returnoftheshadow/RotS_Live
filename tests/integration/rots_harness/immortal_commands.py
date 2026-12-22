@@ -32,6 +32,8 @@ SYSLOG_SET_FORMAT = "Your syslog is now {}."
 # What `set holylight on` and `set holylight off` answer (tog_messages, act_othe.cpp); format
 # with "on" or "off".
 HOLYLIGHT_SET_FORMAT = "Holylight mode is now {}."
+# What restore answers once it has healed its target (do_restore, act_wiz.cpp).
+RESTORE_DONE_REPLY = "Done."
 # The start of a numbered line of an implementor's `where` (perform_immort_where, act_info.cpp).
 WHERE_ROW_PATTERN = re.compile(r"^\s*\d+\. ")
 
@@ -161,6 +163,17 @@ def set_holylight(implementor: GameSession, setting: str) -> Transcript:
     reply = implementor.command(f"set holylight {setting}")
     expected = HOLYLIGHT_SET_FORMAT.format(setting)
     assert reply.contains(expected), f"no {expected!r} in the reply to set holylight:\n{reply.text}"
+    return reply
+
+
+def restore(implementor: GameSession, keyword: str) -> Transcript:
+    """Send `restore <keyword>` and return the reply.
+
+    restore puts the character's current abilities, mana, moves and hit points among them, back at
+    their base, the stored ones. Asserts the reply holds RESTORE_DONE_REPLY.
+    """
+    reply = implementor.command(f"restore {keyword}")
+    assert reply.contains(RESTORE_DONE_REPLY), f"no {RESTORE_DONE_REPLY!r} in the reply to restore:\n{reply.text}"
     return reply
 
 

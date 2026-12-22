@@ -779,6 +779,15 @@ def test_sanitizer_report_lines_skip_logs_older_than_the_run(repo_root: Path) ->
     assert asan_selection.sanitizer_report_lines(repo_root / asan_selection.RUNS_RELATIVE, 2000.0) == []
 
 
+def test_sanitizer_report_lines_read_a_log_stamped_just_before_the_clock(repo_root: Path) -> None:
+    write_run(repo_root, "new", "scenarios/test_bank.py::test_a", "ERROR: AddressSanitizer: new report\n")
+    new_log = repo_root / asan_selection.RUNS_RELATIVE / "new" / "game.log"
+    os.utime(new_log, (1999.99, 1999.99))
+    assert asan_selection.sanitizer_report_lines(repo_root / asan_selection.RUNS_RELATIVE, 2000.0) == [
+        "scenarios/test_bank.py::test_a: ERROR: AddressSanitizer: new report",
+    ]
+
+
 def test_sanitizer_report_lines_read_the_log_a_restart_set_aside(repo_root: Path) -> None:
     write_run(repo_root, "abc", "scenarios/test_service_stop.py::test_a", "Entering game loop.\n")
     set_aside = repo_root / asan_selection.RUNS_RELATIVE / "abc" / "game.boot-1.log"

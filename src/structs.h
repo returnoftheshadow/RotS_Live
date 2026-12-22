@@ -967,17 +967,17 @@ inline constexpr int MOB_STAY_TYPE = (1 << 8); /* MOB will move in rooms of the 
 inline constexpr int MOB_MOUNT = (1 << 9); /* MOB can be ridden	*/
 inline constexpr int MOB_CAN_SWIM = (1 << 10); /* MOB doesn't need a boat to swim. If GATEKEEPER, he wont' respond to knock/say */
 inline constexpr int MOB_MEMORY = (1 << 11); /* remember attackers if struck first */
-inline constexpr int MOB_HELPER = (1 << 12); /* attack chars attacking a PC in room */
+inline constexpr int MOB_HELPER = (1 << 12); /* joins the fights of mobs on its side */
 inline constexpr int MOB_AGGRESSIVE_EVIL = (1 << 13);
 inline constexpr int MOB_AGGRESSIVE_NEUTRAL = (1 << 14);
 inline constexpr int MOB_AGGRESSIVE_GOOD = (1 << 15);
 inline constexpr int MOB_BODYGUARD = (1 << 16); /* rescues his master, if any */
 inline constexpr int MOB_SHADOW = (1 << 17); /* a ghost, a spirit, all that stuff */
-inline constexpr int MOB_SWITCHING = (1 << 18); /* is stupid - won't switch opponents */
+inline constexpr int MOB_SWITCHING = (1 << 18); /* may turn to another of its attackers */
 inline constexpr int MOB_NORECALC = (1 << 19);
-inline constexpr int MOB_FAST = (1 << 20); /* will mob_act when somebody enters... */
+inline constexpr int MOB_FAST = (1 << 20); /* takes its turn every 3 seconds instead of about every 24 */
 inline constexpr int MOB_PET = (1 << 21); /* pet of a player */
-inline constexpr int MOB_HUNTER = (1 << 22); /* memory + hunts his enemies         */
+inline constexpr int MOB_CHASE = (1 << 22); /* chases enemies it remembers (MEMORY) */
 inline constexpr int MOB_ORC_FRIEND = (1 << 23); /* can be recruited by common orcs */
 inline constexpr int MOB_RACE_GUARD = (1 << 24); /* will not allow players of different race into the room */
 inline constexpr int MOB_ASSISTANT = (1 << 25); /* will assist his master if his master is in combat */
@@ -1795,14 +1795,12 @@ private:
 // Runtime representation of a player character (PC) or mobile (NPC).
 struct char_data {
 public:
-    // Current (tmpabilities) and base-max (abilities) stat accessors.
+    // Current (tmpabilities) stat accessors.
     int get_cur_str() const { return tmpabilities.str; }
     int get_cur_int() const { return tmpabilities.intel; }
     int get_cur_wil() const { return tmpabilities.wil; }
     int get_cur_dex() const { return tmpabilities.dex; }
     int get_cur_con() const { return tmpabilities.con; }
-
-    int get_max_lea() const { return abilities.lea; }
 
     // Returns player.level.
     int get_level() const { return player.level; }
@@ -1814,7 +1812,7 @@ public:
 
     // Returns the total practice sessions spent on skills (0 if skills is null).
     int get_spent_practice_count() const;
-    // Returns the total lifetime practice sessions earned by this character.
+    // Returns total lifetime practice sessions earned from level and rolled learning.
     int get_max_practice_count() const;
     // Recomputes specials2.spells_to_learn from earned minus spent practice sessions.
     void update_available_practice_sessions();
@@ -2179,6 +2177,11 @@ struct descriptor_data {
     struct snoop_data snoop; /* to snoop people			*/
     struct descriptor_data* next; /* link to next descriptor		*/
     protocol_t* pProtocol; // Telnet/MSDP/MSSP protocol state (protocol.h).
+    // The performance timer's readings of this connection (perf_monitor.h): its usual round trip
+    // in milliseconds, how many readings that comes from, and the resent packets already counted.
+    int perf_usual_ms = 0;
+    int perf_readings = 0;
+    uint32_t perf_resent_seen = 0;
 };
 
 // Perspective-specific combat message triple (attacker, victim, room).

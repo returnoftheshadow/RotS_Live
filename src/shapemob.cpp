@@ -378,20 +378,24 @@ int proto_chain[51] = {
 };
 
 // Recomputes standard combat, stat, hit/mana/move, exp, and language defaults from mob level and
-// race for ch's currently shaped mobile prototype.
-void recalculate_mob(const struct char_data* ch)
+// race for ch's currently shaped mobile prototype. A mob with MOB_NORECALC keeps its hand-set
+// stats. Returns whether the stats were reset.
+bool recalculate_mob(const struct char_data* ch)
 {
     struct char_data* mob;
     int level;
     if (!SHAPE_PROTO(ch)) {
         send_to_char("Shaping alarmed, orders mixed. Notify implementors.\n\r", ch);
-        return;
+        return false;
     }
     mob = SHAPE_PROTO(ch)->proto;
     if (!mob) {
         send_to_char("No mob to recalculate. No good :( \n\r", ch);
-        return;
+        return false;
     }
+    if (IS_SET(mob->specials2.act, MOB_NORECALC))
+        return false;
+
     level = mob->player.level;
     /* Here goes calculation of the simple mob's parameters... */
 
@@ -451,6 +455,7 @@ void recalculate_mob(const struct char_data* ch)
         mob->points.exp = 100;
         mob->tmpabilities.hit = 3;
     }
+    return true;
 }
 
 // Maps a simple-mode mob editor field number to the corresponding extended-mode field number.
@@ -1191,14 +1196,14 @@ void shape_center_proto(struct char_data* ch, char* arg)
 
         case 5:
             if (!IS_SET(SHAPE_PROTO(ch)->flags, SHAPE_DIGIT_ACTIVE))
-                send_to_char("   0 SPEC         6 STAY-ZONE   12 HELPER      18 SWITCH       24 RACE_GUARD\n\r"
-                             "   1 SENTINEL     7 WIMPY       13 AGGR_EVIL   19 NORECALC     25 ASSISTANT\n\r"
-                             "   2 SCAVENGER    8 STAY-TYPE   14 AGGR_NEUT   20 ACTIVE       26 GUARDIAN\n\r"
-                             "   3 ISNPC        9 MOUNT       15 AGGR_GOOD   21 IS_PET\n\r"
-                             "   4 NOBASH      10 CAN_SWIM    16 BODYGUARD   22 HUNTER\n\r"
-                             "   5 AGGR        11 MEMORY      17 WRAITH      23 ORC_FRIEND\n\r\n\r",
+                send_to_char("   0 SPEC           7 WIMPY         13 AGGR_EVIL     19 NORECALC\n\r"
+                             "   1 SENTINEL       8 STAY-TYPE     14 AGGR_NEUT     20 ACTIVE\n\r"
+                             "   2 SCAVENGER      9 MOUNT         15 AGGR_GOOD     22 CHASE\n\r"
+                             "   4 NOBASH        10 CAN_SWIM      16 BODYGUARD     23 ORC_FRIEND\n\r"
+                             "   5 AGGR          11 MEMORY        17 WRAITH        24 RACE_GUARD\n\r"
+                             "   6 STAY-ZONE     12 HELPER        18 SWITCH        25 ASSISTANT\n\r\n\r",
                     ch);
-            DIGITCHANGEL("MOB FLAGS: pN sets bit N, mN clears it, e.g. p1 p7 m2\n\r  (bit 3 ISNPC is always on)", mob->specials2.act)
+            DIGITCHANGEL("MOB FLAGS: pN sets bit N, mN clears it, e.g. p1 p7 m2", mob->specials2.act)
             mob->specials2.act |= MOB_ISNPC;
             if (IS_SET(SHAPE_PROTO(ch)->flags, SHAPE_CHAIN))
                 SHAPE_PROTO(ch)
@@ -1207,13 +1212,9 @@ void shape_center_proto(struct char_data* ch, char* arg)
             break;
         case 6:
             if (!IS_SET(SHAPE_PROTO(ch)->flags, SHAPE_DIGIT_ACTIVE))
-                send_to_char("   0 SENSE        7 SANCT        14 GROUP       21 BLIND       28 (unused)\n\r"
-                             "   1 INFRA        8 TWO-HANDED   15 CONFUSE     22 FOLLOW      29 CONCENTR\n\r"
-                             "   2 SNEAK        9 INVIS        16 SLEEP       23 SWIM        30 HAZE\n\r"
-                             "   3 HIDE        10 MOONVISION   17 BASH        24 HUNT        31 HALLU\n\r"
-                             "   4 DET-MAGIC   11 POISON       18 FLYING      25 EVASION\n\r"
-                             "   5 CHARM       12 SHIELD       19 DET_INVIS   26 CASTING\n\r"
-                             "   6 CURSE       13 BREATHE      20 FEAR        27 WAITWHEEL\n\r\n\r",
+                send_to_char("   1 INFRA          9 INVIS         18 FLYING\n\r"
+                             "   2 SNEAK         10 MOONVISION    25 EVASION\n\r"
+                             "   8 TWO-HANDED    13 BREATHE       29 CONCENTR\n\r\n\r",
                     ch);
             DIGITCHANGEL("AFFECTS: pN sets bit N, mN clears it, e.g. p1 p7 m2", mob->specials.affected_by);
             if (IS_SET(SHAPE_PROTO(ch)->flags, SHAPE_CHAIN))
@@ -1679,7 +1680,10 @@ void shape_center_proto(struct char_data* ch, char* arg)
             if (!IS_SET(SHAPE_PROTO(ch)->flags, SHAPE_DIGIT_ACTIVE)) {
                 if (!help_reshow) /* %h shows the question again, no second reset */
                     recalculate_mob(ch);
-                send_to_char("Stats were reset from level. Edit them now?\n\r", ch);
+                if (IS_SET(mob->specials2.act, MOB_NORECALC))
+                    send_to_char("This mobile has NORECALC, so its stats were kept. Edit them now?\n\r", ch);
+                else
+                    send_to_char("Stats were reset from level. Edit them now?\n\r", ch);
             }
             //      tmpptr=(char *)calloc(2,1);
             CREATE(tmpptr, char, 2);
@@ -1763,7 +1767,7 @@ void list_help(const struct char_data* ch)
     send_to_char("9 - OB, parry, dodge;\n\r", ch);
     send_to_char("10 - min_hit, max_hit;\n\r", ch);
     send_to_char("11 - damage;\n\r", ch);
-    send_to_char("12 - energy regen;\n\r", ch);
+    send_to_char("12 - attack speed (energy regen);\n\r", ch);
     send_to_char("13 - gold;\n\r", ch);
     send_to_char("14 - exp;\n\r", ch);
     send_to_char("16 - position;\n\r", ch);
@@ -1872,7 +1876,7 @@ void list_proto(const struct char_data* ch, const struct char_data* mob)
     send_to_char(str, ch);
     sprintf(str, "(11) damage       :%d\n\r", mob->points.damage);
     send_to_char(str, ch);
-    sprintf(str, "(12) energy regen :%d\n\r", mob->points.ENE_regen);
+    sprintf(str, "(12) attack speed (energy regen) :%d\n\r", mob->points.ENE_regen);
     send_to_char(str, ch);
     sprintf(str, "(13) gold         :%d\n\r", mob->points.gold);
     send_to_char(str, ch);
@@ -2000,15 +2004,7 @@ int load_proto(struct char_data* ch, const char* arg)
     SET_BIT(SHAPE_PROTO(ch)->flags, SHAPE_FILENAME);
     sprintf(SHAPE_PROTO(ch)->f_old, SHAPE_MOB_BACKDIR, fname);
 
-    if (GET_IDNUM(ch) == mobile_master_idnum) {
-        SHAPE_PROTO(ch)
-            ->permission
-            = 1;
-    } else {
-        SHAPE_PROTO(ch)
-            ->permission
-            = get_permission(number / 100, ch);
-    }
+    SHAPE_PROTO(ch)->permission = shape_target_permission(ch, SHAPE_PROTOS, number);
     tmp = find_mob(file, number);
     if (tmp == -1) {
         send_to_char("No such mob or file corrupted.\n\r", ch);
@@ -2285,6 +2281,17 @@ static bool has_options_program(const struct char_data* proto, int rnum)
 {
     return is_vendor_candidate(proto, rnum) || is_banker_candidate(proto, rnum) || is_ranger_candidate(proto, rnum)
         || is_mage_candidate(proto, rnum);
+}
+
+static options_program_block options_program_blocked(const struct char_data* proto, int rnum);
+
+/* Whether saving the editor's mob reports its vendor, banker, ranger or mage problems (the same
+ * tests replace_proto makes), so an implement right after it should not repeat them. */
+bool proto_save_reports_options(const struct char_data* ch)
+{
+    const struct char_data* proto = SHAPE_PROTO(ch)->proto;
+    return has_options_program(proto, proto->nr)
+        || options_program_blocked(proto, proto->nr) == options_program_block::after_implement;
 }
 
 /* A spec proc slot that holds what the game copy's /29 put there: /implement
@@ -2615,29 +2622,30 @@ int append_proto(struct char_data* ch, char* arg)
 */
 
 /* report_vendor false: the caller already reported the vendor's problems
- * (the /save half of /done), so the registry is rebuilt silently. */
-void implement_proto(const struct char_data* ch, bool report_vendor = true, bool report_walker = true)
+ * (the /save half of /done), so the registry is rebuilt silently.
+ * False when it refuses (the builder is told why) and the game keeps the old prototype. */
+bool implement_proto(const struct char_data* ch, bool report_vendor = true, bool report_walker = true)
 {
     int number;
     struct char_data* proto;
     char *t1, *t2, *t3, *t4;
     if (!IS_SET(SHAPE_PROTO(ch)->flags, SHAPE_PROTO_LOADED)) {
         send_to_char("You have no mob to implement.\n\r", ch);
-        return;
+        return false;
     }
     if (SHAPE_PROTO(ch)->proto->nr == -1) {
         send_to_char("You can't implement fresh created mob. Wait for reboot.\n\r",
             ch);
-        return;
+        return false;
     }
     number = SHAPE_PROTO(ch)->proto->nr;
     if (number == -1) {
         send_to_char("Weird mobile number... Aborted.\n\r", ch);
-        return;
+        return false;
     }
     if (SHAPE_PROTO(ch)->permission == 0) {
         send_to_char("You're not authorized to do this.\n\r", ch);
-        return;
+        return false;
     }
 
     proto = mob_proto + number;
@@ -2676,6 +2684,13 @@ void implement_proto(const struct char_data* ch, bool report_vendor = true, bool
     proto->specials.mob_options = SHAPE_PROTO(ch)->proto->specials.mob_options
         ? str_dup(SHAPE_PROTO(ch)->proto->specials.mob_options)
         : 0;
+    /* The same for the death cries: the game gets its own, as free_proto frees the editor's. */
+    proto->player.death_cry = SHAPE_PROTO(ch)->proto->player.death_cry
+        ? str_dup(SHAPE_PROTO(ch)->proto->player.death_cry)
+        : 0;
+    proto->player.death_cry2 = SHAPE_PROTO(ch)->proto->player.death_cry2
+        ? str_dup(SHAPE_PROTO(ch)->proto->player.death_cry2)
+        : 0;
     /*   printf("desc:%s.\b",proto->player.description); */
 
     if (SHAPE_PROTO(ch)->proto->player.language > 0
@@ -2702,6 +2717,7 @@ void implement_proto(const struct char_data* ch, bool report_vendor = true, bool
         const bool blocked = report_blocked_program(ch, SHAPE_PROTO(ch)->proto, number, mob_index[number].virt);
         walker_config_check(mob_proto + number, mob_index[number].virt, has_options_program(mob_proto + number, number) || blocked, ch);
     }
+    return true;
 }
 // Entry point for the `shape` OLC command (mobile, object, room, zone, program, script, and
 // master_* admin subcommands).
@@ -2720,6 +2736,15 @@ ACMD(do_shape)
         key = 0;
     else {
         stlen += i = strlen(str);
+        /* `copy` from its first letter; `reset` from "re", as "r" and "ro" mean room. */
+        if (!strncmp("copy", str, i)) {
+            shape_copy_command(ch, argument + stlen);
+            return;
+        }
+        if (i >= 2 && !strncmp("reset", str, i)) {
+            shape_reset_command(ch, argument + stlen);
+            return;
+        }
         if (!strncmp("mobile", str, i))
             key = SHAPE_PROTOS;
         else if (!strncmp("object", str, i))
@@ -3025,6 +3050,8 @@ void free_proto(struct char_data* ch)
         RELEASE(SHAPE_PROTO(ch)->proto->player.long_descr);
         RELEASE(SHAPE_PROTO(ch)->proto->player.description);
         RELEASE(SHAPE_PROTO(ch)->proto->specials.mob_options);
+        RELEASE(SHAPE_PROTO(ch)->proto->player.death_cry);
+        RELEASE(SHAPE_PROTO(ch)->proto->player.death_cry2);
         RELEASE(SHAPE_PROTO(ch)->proto);
         SHAPE_PROTO(ch)
             ->proto
@@ -3176,11 +3203,15 @@ void extra_coms_proto(struct char_data* ch, char* argument)
         append_proto(ch, argument);
         break;
     case SHAPE_RECALCULATE:
-        recalculate_mob(ch);
+        if (recalculate_mob(ch))
+            send_to_char("You set parameters of your mobile to standard.\n\r", ch);
+        else if (SHAPE_PROTO(ch)->proto)
+            send_to_char("This mobile has NORECALC (/5, flag 19), so its stats were not changed.\n\r"
+                         "To recalculate it anyway, clear the flag with m19 first.\n\r",
+                ch);
         SHAPE_PROTO(ch)
             ->procedure
             = SHAPE_EDIT;
-        send_to_char("You set parameters of your mobile to standard.\n\r", ch);
         break;
     case SHAPE_DELETE:
         /* Rewrote the zone file to drop the mob; a never-saved mob got
@@ -3235,11 +3266,7 @@ void extra_coms_proto(struct char_data* ch, char* argument)
             = SHAPE_EDIT;
         break;
     case SHAPE_DONE: {
-        /* The save reports vendor, banker, ranger or mage problems exactly when this is
-         * true (the same tests replace_proto makes), so implement doesn't repeat them. */
-        struct char_data* proto = SHAPE_PROTO(ch)->proto;
-        bool save_reports = has_options_program(proto, proto->nr)
-            || options_program_blocked(proto, proto->nr) == options_program_block::after_implement;
+        const bool save_reports = proto_save_reports_options(ch);
         /* A failed save must not throw the edits away. */
         if (replace_proto(ch, argument) < 0) {
             send_to_char("Not saved - still shaping. Fix the problem and /done again,\n\r"
@@ -3261,6 +3288,10 @@ void extra_coms_proto(struct char_data* ch, char* argument)
 void shape_center(struct char_data* ch, char* argument)
 {
 
+    if (shape_copy_pending(ch)) {
+        shape_copy_answer(ch, argument);
+        return;
+    }
     if (ch->temp)
         switch (*(sh_int*)ch->temp) {
         case SHAPE_PROTOS:

@@ -79,5 +79,7 @@ rots_component(
         boot_options
         json
         net
+        pulse_timing
+        typed_commands
         legacy_entities_and_world
 )

@@ -37,6 +37,7 @@
 #include "log_once.h"
 #include "mob_progs/banker.h"
 #include "note_writing.h"
+#include "perf_monitor.h"
 #include "prompt_marker.h"
 #include "protocol.h"
 #include "rots/net/rots_net.h"
@@ -1141,6 +1142,7 @@ static void run_typed_commands(ConnectionEntryPolicy& entry_policy)
                 tmpflag = 1;
 
             if (tmpflag && (get_from_q(&point->input, comm))) {
+                perf_begin_command();
                 if (point->character && !IS_NPC(point->character) && point->connected == CON_PLYNG && point->character->specials.was_in_room != NOWHERE) {
                     if (point->character->in_room != NOWHERE) {
                         char_from_room(point->character);
@@ -1186,6 +1188,8 @@ static void run_typed_commands(ConnectionEntryPolicy& entry_policy)
                         nanny(point, comm);
                     }
                 }
+                // The line may have freed its character or closed its connection.
+                perf_end_command();
             }
         }
     }
@@ -1445,21 +1449,38 @@ void game_loop(SocketType s, const GameRunSettings& settings)
         if (!wait_for_next_pulse(s, signal_mask, pulse_start, input_set, output_set, exception_set)) {
             return;
         }
+        perf_begin_pulse();
+        perf_enter_step(PerfStep::Connections);
         accept_new_connection(s, input_set);
         close_failed_connections(input_set, output_set, exception_set);
+        perf_end_step(PerfStep::Connections);
+        perf_enter_step(PerfStep::Input);
         read_typed_input(input_set);
+        perf_end_step(PerfStep::Input);
         /* Delayed actions that finish this pulse run before anything typed this pulse. */
+        perf_enter_step(PerfStep::Delayed);
         process_waiting_list();
+        perf_end_step(PerfStep::Delayed);
+        perf_enter_step(PerfStep::Commands);
         run_typed_commands(settings.entry_policy);
+        perf_end_step(PerfStep::Commands);
+        perf_enter_step(PerfStep::Output);
         send_buffered_output(output_set);
+        perf_end_step(PerfStep::Output);
+        perf_enter_step(PerfStep::Connections);
         close_finished_connections();
+        perf_end_step(PerfStep::Connections);
+        perf_enter_step(PerfStep::Prompts);
         send_prompts();
+        perf_end_step(PerfStep::Prompts);
         heartbeat.run_pass();
+        perf_end_pulse();
 
         tics++; /* tics since last checkpoint signal */
 
         if (circle_shutdown || circle_reboot) {
             save_players_before_shutdown();
+            perf_finish(); // After the saves, so nothing here can cost one.
         }
     }
 }

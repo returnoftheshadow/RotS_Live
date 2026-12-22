@@ -92,6 +92,7 @@ SOURCES := \
     objsave.cpp \
     olog_hai.cpp \
     owned_character.cpp \
+    perf_monitor.cpp \
     pkill.cpp \
     player_file_finalize.cpp \
     profession_points.cpp \
@@ -111,6 +112,7 @@ SOURCES := \
     shaperom.cpp \
     shapezon.cpp \
     shapescript.cpp \
+    shape_copy.cpp \
     shop.cpp \
     signal_requests.cpp \
     signals.cpp \
@@ -128,11 +130,13 @@ SOURCES := \
 include net/component.mk
 include json/component.mk
 include boot_options/component.mk
+include pulse_timing/component.mk
 include outcome/component.mk
 include diagnostic_log/component.mk
 include domain_ids/component.mk
 include legacy_archive/component.mk
 include text_formatting/component.mk
+include typed_commands/component.mk
 include bit_flags/component.mk
 include intrusive_lists/component.mk
 include clocks/component.mk
