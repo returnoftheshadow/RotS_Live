@@ -306,6 +306,8 @@ TEST_F(LoginEntryTest, SelectingASwitchedImmortalReconnectsToTheOriginalBody)
     EXPECT_EQ(switched_connection.character(), nullptr);
     EXPECT_EQ(switched_connection.descriptor().original, nullptr);
     EXPECT_EQ(std::string(switched_connection.descriptor().output), "Disconnecting.");
+    // The old connection is freed as it closes, so the mob must not still point at it.
+    EXPECT_EQ(mob->desc, nullptr);
 
     // The game leaves the mob in the world; free it here once the old connection let it go.
     if (switched_connection.character() == nullptr) {
@@ -383,6 +385,12 @@ TEST_F(LoginEntryTest, ACharacterWhoseFileHoldsAnOldNameLoadsUnderTheAccountsNam
     select_from_roster(connection, "mithrandir");
 
     EXPECT_STREQ(GET_NAME(connection.character()), "Mithrandir");
+    // Saving finds the character by name in the player index, so the index must have the new one.
+    EXPECT_EQ(top_of_p_table, 0);
+    EXPECT_STRCASEEQ(player_table[0].name, "mithrandir");
+    char_file_u saved { };
+    ASSERT_TRUE(read_stored_character("mithrandir", saved));
+    EXPECT_STREQ(saved.name, "Mithrandir");
 }
 
 // Two connections at once for legolas, whose saved objects carry one alias to tell them apart by.
@@ -458,6 +466,72 @@ TEST_F(SecondConnectionTest, EnteringIsRefusedWhenTheSavedObjectsCannotBeRead)
     EXPECT_FALSE(game_holds(connection.character()));
 }
 
+TEST_F(SecondConnectionTest, EnteringIsRefusedWhenTheCharacterHasLeftTheAccount)
+{
+    select_from_roster(connection, "legolas");
+    std::string error_message;
+    ASSERT_TRUE(account::admin_delete_linked_character(".", ACCOUNT_NAME, "legolas", CHARACTER_LINKED_AT, nullptr, &error_message))
+        << error_message;
+
+    connection.send("1");
+
+    EXPECT_EQ(connection.state(), CON_CLOSE);
+    EXPECT_FALSE(game_holds(connection.character()));
+}
+
+TEST_F(SecondConnectionTest, EnteringIsRefusedWhenTheNameBelongsToANewCharacter)
+{
+    // Legolas is deleted and another account makes a character of the same name, with gear.
+    select_from_roster(connection, "legolas");
+    std::string error_message;
+    ASSERT_TRUE(account::admin_delete_linked_character(".", ACCOUNT_NAME, "legolas", CHARACTER_LINKED_AT, nullptr, &error_message))
+        << error_message;
+    ASSERT_TRUE(account::create_account(".", "other", "other@example.com", ACCOUNT_PASSWORD, ACCOUNT_CREATED_AT, nullptr, &error_message))
+        << error_message;
+    const char_file_u new_legolas = make_stored_character("legolas", 1, 6000);
+    ASSERT_TRUE(account::write_account_character_file(".", "other", new_legolas, &error_message)) << error_message;
+    ASSERT_TRUE(account::write_default_account_object_file(".", "other", "legolas", &error_message)) << error_message;
+    ASSERT_TRUE(account::write_default_account_exploit_file(".", "other", "legolas", &error_message)) << error_message;
+    ASSERT_TRUE(account::admin_link_character(".", "other", "legolas", CHARACTER_LINKED_AT, nullptr, &error_message)) << error_message;
+
+    connection.send("1");
+
+    EXPECT_EQ(connection.state(), CON_CLOSE);
+    EXPECT_FALSE(game_holds(connection.character()));
+}
+
+TEST_F(SecondConnectionTest, EnteringIsRefusedWhenTheAccountsCharacterIsANewOne)
+{
+    select_from_roster(connection, "legolas");
+    const char_file_u new_legolas = make_stored_character("legolas", 1, 6000);
+    std::string error_message;
+    ASSERT_TRUE(account::write_account_character_file(".", ACCOUNT_NAME, new_legolas, &error_message)) << error_message;
+
+    connection.send("1");
+
+    EXPECT_EQ(connection.state(), CON_CLOSE);
+    EXPECT_FALSE(game_holds(connection.character()));
+}
+
+TEST_F(SecondConnectionTest, EnteringPrefersTheObjectFileTheLastSaveWrote)
+{
+    select_from_roster(connection, "legolas");
+    objects_json::ObjectSaveData object_data;
+    object_data.rent.rentcode = RENT_CRASH;
+    object_data.aliases.push_back({ "newest", "look" });
+    std::string object_bytes;
+    std::string error_message;
+    ASSERT_TRUE(objects_json::object_save_data_to_binary(object_data, &object_bytes, &error_message)) << error_message;
+    std::error_code error;
+    std::filesystem::create_directories("plrobjs/K-O", error);
+    ASSERT_FALSE(error) << error.message();
+    std::ofstream("plrobjs/K-O/legolas.obj", std::ios::binary) << object_bytes;
+
+    connection.send("1");
+
+    EXPECT_EQ(loaded_alias(connection.character()), "newest");
+}
+
 TEST_F(SecondConnectionTest, EnteringEndsASwitchMadeSinceTheSelection)
 {
     select_from_roster(connection, "legolas");
@@ -483,6 +557,7 @@ TEST_F(SecondConnectionTest, EnteringEndsASwitchMadeSinceTheSelection)
     EXPECT_EQ(switched_connection.state(), CON_CLOSE);
     // Two connections holding one body would free it twice.
     EXPECT_EQ(switched_connection.descriptor().original, nullptr);
+    EXPECT_EQ(mob->desc, nullptr);
 
     switched_connection.descriptor().character = nullptr;
     switched_connection.descriptor().original = nullptr;

@@ -684,7 +684,7 @@ bool directory_has_versioned_legacy_player_entry(const char* directory_path, con
     return found;
 }
 
-// Adds an account-native character to player_table and updates top_idnum; exits on duplicate/error.
+// Adds an account-native character to player_table; exits on duplicate/error.
 void populate_player_index_entry_from_store(const char_file_u& stored_character, const std::string& character_path)
 {
     if (find_player_table_index_by_name(stored_character.name) >= 0)
@@ -699,7 +699,6 @@ void populate_player_index_entry_from_store(const char_file_u& stored_character,
         exit(1);
     }
 
-    top_idnum = MAX(top_idnum, indexed_character.specials2.idnum);
 }
 
 namespace {
@@ -812,6 +811,7 @@ namespace {
                 continue;
             }
 
+            use_listed_name(stored_character, character_name);
             populate_player_index_entry_from_store(stored_character, character_path);
         }
     }
@@ -1198,6 +1198,10 @@ void build_player_index(void)
     log_shared_player_ids();
 
     const long recorded_id = player_id_record::recall(player_id_record::FILE_PATH);
+    std::error_code inspect_error;
+    if (recorded_id == 0 && std::filesystem::exists(player_id_record::FILE_PATH, inspect_error)) {
+        log("SYSERR: the record of the highest player ID is damaged and will be replaced.");
+    }
     top_idnum = MAX(top_idnum, recorded_id);
     if (!player_id_record::remember(player_id_record::FILE_PATH, top_idnum)) {
         log("SYSERR: could not record the highest player ID; a later character could be given it again.");
@@ -3113,6 +3117,16 @@ int ensure_player_index_entry(const char* name)
     return create_entry(normalized_name);
 }
 
+void use_listed_name(char_file_u& in_out_stored_character, const std::string& listed_name)
+{
+    if (listed_name.empty() || ascii::equals_ignoring_case(in_out_stored_character.name, listed_name)) {
+        return;
+    }
+
+    std::snprintf(in_out_stored_character.name, sizeof(in_out_stored_character.name), "%s", listed_name.c_str());
+    in_out_stored_character.name[0] = ascii::to_upper(in_out_stored_character.name[0]);
+}
+
 bool update_player_index_entry_from_store(
     struct char_file_u* stored_character, const char* character_path, std::string* error_message)
 {
@@ -3143,6 +3157,7 @@ bool update_player_index_entry_from_store(
         return false;
     }
 
+    top_idnum = MAX(top_idnum, stored_character->specials2.idnum);
     stored_character->player_index = player_index;
     player_table[player_index].level = stored_character->level;
     player_table[player_index].race = stored_character->race;

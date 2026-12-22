@@ -1400,6 +1400,38 @@ TEST_F(DbLoader, BuildPlayerIndexWarnsAboutEverySharedPlayerIdAndKeepsTheCharact
     EXPECT_EQ(log_text.find(", 43."), std::string::npos) << log_text;
 }
 
+TEST_F(DbLoader, BuildPlayerIndexUsesTheNameTheAccountListsForARenamedCharacter)
+{
+    const rots_tests::TemporaryWorkingDirectory working_directory;
+    account_index::clear();
+    std::string error_message;
+    ASSERT_TRUE(account::create_account(".", "acct", "player@example.com", "ValidPass1", 1700010101, nullptr, &error_message)) << error_message;
+    // The rename moved the file, but the character could not be saved under its new name yet.
+    char_file_u stored_character = make_stored_character("gandalf");
+    ASSERT_TRUE(account::write_account_character_file(".", "acct", stored_character, &error_message)) << error_message;
+    ASSERT_TRUE(account::write_default_account_object_file(".", "acct", "gandalf", &error_message)) << error_message;
+    ASSERT_TRUE(account::write_default_account_exploit_file(".", "acct", "gandalf", &error_message)) << error_message;
+    ASSERT_TRUE(account::admin_link_character(".", "acct", "gandalf", 1700010102, nullptr, &error_message)) << error_message;
+    ASSERT_TRUE(account::admin_rename_linked_character(".", "acct", "gandalf", "mithrandir", 1700010103, nullptr, &error_message)) << error_message;
+    account_index::clear();
+
+    build_player_index();
+
+    ASSERT_EQ(top_of_p_table, 0);
+    EXPECT_STRCASEEQ(player_table[0].name, "mithrandir");
+}
+
+TEST_F(DbLoader, IndexingARepairedCharacterRaisesTheHighestPlayerId)
+{
+    top_idnum = 42;
+    char_file_u repaired_character = make_stored_character("boromir");
+    repaired_character.specials2.idnum = 900;
+
+    ASSERT_TRUE(update_player_index_entry_from_store(&repaired_character, "boromir.character.json", nullptr));
+
+    EXPECT_EQ(top_idnum, 900);
+}
+
 TEST_F(DbLoader, APlayerIdIsNeverGivenAgainAfterItsCharactersFileIsGone)
 {
     const rots_tests::TemporaryWorkingDirectory working_directory;

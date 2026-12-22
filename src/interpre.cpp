@@ -2949,6 +2949,8 @@ static bool reconnect_to_switched_body(struct descriptor_data* d)
             tmp_ch->desc->character = 0;
             tmp_ch->desc->original = 0;
             STATE(tmp_ch->desc) = CON_CLOSE;
+            // The connection is freed as it closes; the mob stays in the game.
+            tmp_ch->desc = 0;
             d->character->specials.timer = 0;
             SEND_TO_Q("Reconnecting to unswitched char.", d);
             REMOVE_BIT(PLR_FLAGS(d->character), PLR_MAILING | PLR_WRITING);
@@ -3048,20 +3050,6 @@ void bind_connection_to_account(descriptor_data& connection, const account::Acco
     connection.bad_pws = 0;
 }
 
-// Gives character the name its account lists it under. A rename made while the character could not
-// be saved, such as a switched immortal's, leaves the old name in its file.
-static void use_listed_name(char_data& character, const std::string& listed_name)
-{
-    if (listed_name.empty() || ascii::equals_ignoring_case(GET_NAME(&character), listed_name)) {
-        return;
-    }
-
-    RELEASE(character.player.name);
-    CREATE(character.player.name, char, listed_name.size() + 1);
-    listed_name.copy(character.player.name, listed_name.size());
-    character.player.name[0] = ascii::to_upper(character.player.name[0]);
-}
-
 AccountCharacterSelection select_account_character(descriptor_data& connection,
     const account::AccountData& account_data, std::string_view character_name)
 {
@@ -3081,6 +3069,7 @@ AccountCharacterSelection select_account_character(descriptor_data& connection,
         if (!load_object_save_bytes_for_character(kAccountStorageRoot, selected_character_name, &object_file_bytes, &error_message)) {
             return refused_selection("That linked character is missing required object-save data in account storage.", error_message);
         }
+        use_listed_name(tmp_store, selected_character_name);
         const std::string character_path = account::account_character_player_path(kAccountStorageRoot, d->account_name, selected_character_name);
         if (!update_player_index_entry_from_store(&tmp_store, character_path.c_str(), &error_message)) {
             return refused_selection("That linked character cannot be loaded from account storage.", error_message);
@@ -3110,6 +3099,7 @@ AccountCharacterSelection select_account_character(descriptor_data& connection,
         if (!account::read_account_character_file(kAccountStorageRoot, d->account_name, selected_character_name, &tmp_store, &error_message)) {
             return refused_selection("That linked character could not be loaded from account storage.", error_message);
         }
+        use_listed_name(tmp_store, selected_character_name);
         const std::string character_path = account::account_character_player_path(kAccountStorageRoot, d->account_name, selected_character_name);
         if (!update_player_index_entry_from_store(&tmp_store, character_path.c_str(), &error_message)) {
             return refused_selection("That linked character cannot be loaded from account storage.", error_message);
@@ -3128,7 +3118,6 @@ AccountCharacterSelection select_account_character(descriptor_data& connection,
     d->pos = player_i;
     const bool created_selection_character = ensure_descriptor_character_for_account_selection(d);
     store_to_char(&tmp_store, d->character);
-    use_listed_name(*d->character, selected_character_name);
     strncpy(d->pwd, tmp_store.pwd, MAX_PWD_LENGTH);
     d->pwd[MAX_PWD_LENGTH] = '\0';
 
@@ -3197,6 +3186,31 @@ bool claim_account_session(descriptor_data& connection,
     return true;
 }
 
+// True while the connection's account still owns its selected character. Another connection can
+// delete, rename or move the character while this one waits at the menu, and the name can then
+// belong to a new character, so the player ID has to match too.
+static bool still_owns_selected_character(const descriptor_data& connection)
+{
+    if (connection.account_name[0] == '\0') {
+        return true;
+    }
+
+    const std::string name = GET_NAME(connection.character);
+    std::string owner_account;
+    std::string error_message;
+    if (!account::find_linked_character_owner_account(kAccountStorageRoot, name, &owner_account, &error_message)
+        || !ascii::equals_ignoring_case(owner_account, connection.account_name)) {
+        return false;
+    }
+
+    // A file that cannot be read says nothing about a new character, and the player may only be
+    // reconnecting to a body already in the game.
+    char_file_u stored_character {};
+    const bool was_read = account::read_account_character_file(
+        kAccountStorageRoot, owner_account, name, &stored_character, &error_message);
+    return !was_read || stored_character.specials2.idnum == GET_IDNUM(connection.character);
+}
+
 // Stages an account character's objects as they are saved now. The ones staged at selection may be
 // out of date, or gone: another connection's login of the same character uses them up. Returns
 // false when they cannot be read; the connection has then been told and is closing.
@@ -3211,7 +3225,7 @@ static bool stage_saved_objects(descriptor_data& connection)
     std::string error_message;
     if (!load_object_save_bytes_for_character(kAccountStorageRoot, name, &object_bytes, &error_message)) {
         clear_account_backed_object_bytes_for_character(connection.character);
-        SEND_TO_Q("Your saved equipment could not be read, so you have not entered the game. Please contact an immortal.\n\r", &connection);
+        SEND_TO_Q("This character's saved belongings could not be read, so it has not entered the game. Please contact an immortal.\n\r", &connection);
         STATE(&connection) = CON_CLOSE;
         vmudlog(NRM, "SYSERR: %s was kept out of the game: saved objects could not be read: %s",
             name.c_str(), error_message.c_str());
@@ -3230,6 +3244,15 @@ void enter_game(descriptor_data& connection)
     long s;
 
     extern long secs_to_unretire(const struct char_data*);
+
+    if (!still_owns_selected_character(connection)) {
+        clear_account_backed_object_bytes_for_character(d->character);
+        SEND_TO_Q("This character is no longer available on your account. Please log in again.\n\r", d);
+        STATE(d) = CON_CLOSE;
+        vmudlog(NRM, "%s [%s] was kept out of the game: account %s no longer owns that character.",
+            GET_NAME(d->character), d->host, d->account_name);
+        return;
+    }
 
     if (reconnect_to_body_in_game(d) || refuse_shared_player_id(connection)) {
         return;

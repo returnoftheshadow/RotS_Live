@@ -7,7 +7,8 @@
 
 namespace player_id_record {
 namespace {
-    // Saved characters hold their ID in 32 bits.
+    // Saved characters hold their ID in 32 bits. A record at this limit is damaged: no ID could
+    // follow it.
     constexpr long HIGHEST_POSSIBLE_ID = std::numeric_limits<int>::max();
 } // namespace
 
@@ -16,7 +17,7 @@ long recall(const std::filesystem::path& record_path)
     std::ifstream record(record_path);
     long player_id = 0;
     std::string rest;
-    if (!(record >> player_id) || record >> rest || player_id < 0 || player_id > HIGHEST_POSSIBLE_ID) {
+    if (!(record >> player_id) || record >> rest || player_id < 0 || player_id >= HIGHEST_POSSIBLE_ID) {
         return 0;
     }
     return player_id;

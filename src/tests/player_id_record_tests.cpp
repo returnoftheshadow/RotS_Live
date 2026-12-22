@@ -32,7 +32,7 @@ TEST_F(PlayerIdRecord, RemembersTheHighestIdAndNeverALowerOne)
 
 TEST_F(PlayerIdRecord, TreatsADamagedRecordAsNone)
 {
-    for (const std::string text : { "", "abc", "-5", "12x", "12 13", "99999999999" }) {
+    for (const std::string text : { "", "abc", "-5", "12x", "12 13", "2147483647", "99999999999" }) {
         std::ofstream(RECORD, std::ios::trunc) << text;
         EXPECT_EQ(player_id_record::recall(RECORD), 0) << text;
         EXPECT_TRUE(player_id_record::remember(RECORD, 7)) << text;
