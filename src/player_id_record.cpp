@@ -25,6 +25,10 @@ long recall(const std::filesystem::path& record_path)
 
 bool remember(const std::filesystem::path& record_path, long player_id)
 {
+    if (player_id >= HIGHEST_POSSIBLE_ID) {
+        return false;
+    }
+
     if (player_id <= recall(record_path)) {
         return true;
     }

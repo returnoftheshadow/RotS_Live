@@ -1884,6 +1884,11 @@ char_data* find_playing_char(int idnum, std::string_view name)
             continue;
         }
 
+        // A switched immortal plays a mob, which is nobody's character.
+        if (IS_NPC(character)) {
+            continue;
+        }
+
         const char* playing_name = GET_NAME(character);
         if (ascii::equals_ignoring_case(playing_name, name)) {
             return character;

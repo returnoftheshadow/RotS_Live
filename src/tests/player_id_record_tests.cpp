@@ -5,6 +5,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <string>
 #include <system_error>
 
@@ -38,6 +39,15 @@ TEST_F(PlayerIdRecord, TreatsADamagedRecordAsNone)
         EXPECT_TRUE(player_id_record::remember(RECORD, 7)) << text;
         EXPECT_EQ(player_id_record::recall(RECORD), 7) << text;
     }
+}
+
+TEST_F(PlayerIdRecord, KeepsTheOldRecordWhenTheNewIdLeavesNoneToFollow)
+{
+    ASSERT_TRUE(player_id_record::remember(RECORD, 900));
+
+    EXPECT_FALSE(player_id_record::remember(RECORD, std::numeric_limits<int>::max()));
+
+    EXPECT_EQ(player_id_record::recall(RECORD), 900);
 }
 
 TEST_F(PlayerIdRecord, ReportsARecordItCannotWriteAndLeavesNothingBehind)

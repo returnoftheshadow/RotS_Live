@@ -7,6 +7,7 @@
 #include "interpre.h"
 #include "objects_json.h"
 #include "pkill.h"
+#include "player_id_record.h"
 #include "spells.h"
 #include "structs.h"
 #include "utils.h"
@@ -24,6 +25,7 @@
 ACMD(do_whois);
 extern PKILL* pkill_tab;
 extern int pkill_tab_len;
+extern long top_idnum;
 
 namespace {
 
@@ -319,6 +321,57 @@ TEST_F(LoginEntryTest, SelectingASwitchedImmortalReconnectsToTheOriginalBody)
         mob->desc = nullptr;
         free_char(mob);
     }
+}
+
+TEST_F(LoginEntryTest, ReconnectingToASwitchedBodyRemovesItsLinkDeadConnection)
+{
+    ASSERT_TRUE(link_character(make_stored_character("gandalf", 95, 9595)));
+    char_data* original_body = create_character_in_game("gandalf", 95, 9595);
+    place_in_room(*original_body, LOAD_ROOM_RNUM);
+    char_data* mob = nullptr;
+    CREATE(mob, struct char_data, 1);
+    clear_char(mob, MOB_ISNPC);
+    SET_BIT(mob->specials2.act, MOB_ISNPC);
+    mob->nr = -1;
+    mob->player.name = copy_for_game("mob");
+    place_in_room(*mob, LOAD_ROOM_RNUM);
+    // The switched player lost the link: no socket, but the mob keeps the connection.
+    descriptor_data* link_dead = nullptr;
+    CREATE(link_dead, descriptor_data, 1);
+    link_dead->connected = CON_LINKLS;
+    link_dead->output = link_dead->small_outbuf;
+    link_dead->bufspace = SMALL_BUFSIZE - 1;
+    link_dead->character = mob;
+    link_dead->original = original_body;
+    mob->desc = link_dead;
+    const rots_tests::ScopedGlobal<descriptor_data*> connections { descriptor_list, link_dead };
+
+    connection.send("gandalf");
+
+    EXPECT_EQ(connection.state(), CON_PLYNG);
+    EXPECT_EQ(connection.character(), original_body);
+    EXPECT_EQ(mob->desc, nullptr);
+    // The game loop closes only connections with a socket, so this one has to go now.
+    EXPECT_EQ(descriptor_list, nullptr);
+
+    mob->desc = nullptr;
+    free_char(mob);
+}
+
+TEST_F(LoginEntryTest, SelectingACharacterRecordsAnIdHigherThanAnyGivenOut)
+{
+    // Its file could not be read when the game started, and has been repaired since.
+    ASSERT_TRUE(link_character(make_stored_character("legolas", 45, 5252)));
+    std::error_code error;
+    std::filesystem::create_directories("misc", error);
+    ASSERT_FALSE(error) << error.message();
+    ASSERT_TRUE(player_id_record::remember(player_id_record::FILE_PATH, 42));
+    const rots_tests::ScopedGlobal<long> highest_id { top_idnum, 42 };
+
+    connection.send("legolas");
+
+    ASSERT_EQ(connection.state(), CON_SLCT) << connection.output();
+    EXPECT_EQ(player_id_record::recall(player_id_record::FILE_PATH), 5252);
 }
 
 TEST_F(LoginEntryTest, SelectingALinkDeadCharacterReconnectsToItsBody)
@@ -812,12 +865,21 @@ protected:
         place_in_room(*boromir, LOAD_ROOM_RNUM);
     }
 
+    void TearDown() override
+    {
+        LoginEntryTest::TearDown();
+        if (!boromir_has_a_player) {
+            free_char(boromir);
+        }
+    }
+
     // Puts boromir under the control of player_connection.
     void play_boromir(TestConnection& player_connection)
     {
         player_connection.descriptor().descriptor = OTHER_PLAYER_SOCKET;
         player_connection.descriptor().character = boromir;
         boromir->desc = &player_connection.descriptor();
+        boromir_has_a_player = true;
     }
 
     // Expects legolas's login to have been turned away without touching boromir.
@@ -834,6 +896,8 @@ protected:
 
     // The other player's body, waiting in the load room without a connection.
     char_data* boromir = nullptr;
+    // Whether a connection plays boromir, and so has freed him by the end of the test.
+    bool boromir_has_a_player = false;
 };
 
 TEST_F(SharedPlayerIdTest, ALoginIsRefusedWhileALinkDeadStrangerHasItsId)
@@ -901,6 +965,43 @@ TEST_F(SharedPlayerIdTest, EnteringIsRefusedWhenTheStrangerArrivedAfterTheSelect
     EXPECT_NE(connection.character(), boromir);
     EXPECT_EQ(connection.state(), CON_CLOSE);
     EXPECT_NE(position_of(connection.output(), REFUSAL), std::string::npos) << connection.output();
+}
+
+TEST_F(SharedPlayerIdTest, TheLogHidesARefusedLoginFromStaffWhoCouldNotSeeIt)
+{
+    TestConnection watcher(CON_PLYNG);
+    char_data* watching_immortal = create_character_in_game("gandalf", 95, 9595);
+    watcher.descriptor().character = watching_immortal;
+    watching_immortal->desc = &watcher.descriptor();
+    SET_BIT(PRF_FLAGS(watching_immortal), PRF_LOG1 | PRF_LOG2);
+    world[LOAD_ROOM_RNUM].people = nullptr;
+    character_list = nullptr;
+    select_from_roster(connection, "legolas");
+    place_in_room(*boromir, LOAD_ROOM_RNUM);
+    connection.character()->specials.invis_level = 96;
+    const rots_tests::ScopedGlobal<descriptor_data*> playing { descriptor_list, &watcher.descriptor() };
+
+    connection.send("1");
+
+    ASSERT_EQ(connection.state(), CON_CLOSE);
+    EXPECT_EQ(watcher.output(), "");
+}
+
+TEST_F(SharedPlayerIdTest, WhoisNeverAnswersWithASwitchedImmortalsMob)
+{
+    char_data* mob = nullptr;
+    CREATE(mob, struct char_data, 1);
+    clear_char(mob, MOB_ISNPC);
+    SET_BIT(mob->specials2.act, MOB_ISNPC);
+    mob->nr = -1;
+    mob->specials2.idnum = SHARED_ID;
+    mob->player.short_descr = copy_for_game("legolas");
+    TestConnection switched_connection(CON_PLYNG);
+    switched_connection.descriptor().character = mob;
+    mob->desc = &switched_connection.descriptor();
+    const rots_tests::ScopedGlobal<descriptor_data*> playing { descriptor_list, &switched_connection.descriptor() };
+
+    EXPECT_EQ(find_playing_char(SHARED_ID, "legolas"), nullptr);
 }
 
 TEST_F(SharedPlayerIdTest, WhoisDescribesTheCharacterItWasAskedAbout)

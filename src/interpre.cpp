@@ -85,6 +85,7 @@ extern struct skill_data skills[MAX_SKILLS];
 extern int social_command_number;
 extern char* wizlock_default;
 extern char* wizlock_msg;
+extern long top_idnum;
 extern int top_of_p_table;
 extern char* START_MESSG;
 extern char* WELC_MESSG;
@@ -2920,13 +2921,13 @@ static bool refuse_shared_player_id(descriptor_data& connection)
 
         clear_account_backed_object_bytes_for_character(connection.character);
         // The other character may be hidden, so only the log says that it is in the game, and only
-        // to staff who could see it.
+        // to staff who could see both.
         SEND_TO_Q("This character cannot enter the game right now. Please contact an immortal.\n\r", &connection);
         STATE(&connection) = CON_CLOSE;
         const std::string player_id = std::to_string(GET_IDNUM(other));
         const std::string report = std::string("Refused login of ") + GET_NAME(&selected) + " [" + connection.host
             + "]: " + GET_NAME(other) + " is in the game with the same player ID, " + player_id + ".";
-        const int least_level = std::max<int>(LEVEL_GOD, GET_INVIS_LEV(other));
+        const int least_level = std::max<int>({ LEVEL_GOD, GET_INVIS_LEV(other), GET_INVIS_LEV(&selected) });
         mudlog(report.c_str(), NRM, least_level, TRUE);
         return true;
     }
@@ -2942,15 +2943,20 @@ static bool reconnect_to_switched_body(struct descriptor_data* d)
 
     for (tmp_ch = character_list; tmp_ch; tmp_ch = tmp_ch->next) {
         if (IS_NPC(tmp_ch) && tmp_ch->desc && tmp_ch->desc->original && is_own_body(*d->character, *tmp_ch->desc->original)) {
-            SEND_TO_Q("Disconnecting.", tmp_ch->desc);
+            descriptor_data* switched_connection = tmp_ch->desc;
+            SEND_TO_Q("Disconnecting.", switched_connection);
             free_char(d->character);
-            d->character = tmp_ch->desc->original;
+            d->character = switched_connection->original;
             d->character->desc = d;
-            tmp_ch->desc->character = 0;
-            tmp_ch->desc->original = 0;
-            STATE(tmp_ch->desc) = CON_CLOSE;
+            switched_connection->character = nullptr;
+            switched_connection->original = nullptr;
+            STATE(switched_connection) = CON_CLOSE;
             // The connection is freed as it closes; the mob stays in the game.
-            tmp_ch->desc = 0;
+            tmp_ch->desc = nullptr;
+            if (!switched_connection->descriptor) {
+                // Link-dead: the game loop closes only connections that still have a socket.
+                close_socket(switched_connection, TRUE);
+            }
             d->character->specials.timer = 0;
             SEND_TO_Q("Reconnecting to unswitched char.", d);
             REMOVE_BIT(PLR_FLAGS(d->character), PLR_MAILING | PLR_WRITING);
@@ -3050,6 +3056,31 @@ void bind_connection_to_account(descriptor_data& connection, const account::Acco
     connection.bad_pws = 0;
 }
 
+// Records player_id as given out, for the next boot. Logs a SYSERR when it could not be recorded.
+static void record_player_id(long player_id)
+{
+    if (!player_id_record::remember(player_id_record::FILE_PATH, player_id)) {
+        log("SYSERR: could not record the highest player ID; a later character could be given it again.");
+    }
+}
+
+// Brings the player index up to date with a character read from character_path. Returns false, with
+// out_error saying why, when the index cannot hold it.
+static bool index_selected_character(char_file_u& stored_character, const std::string& character_path,
+    std::string& out_error)
+{
+    const long highest_id = top_idnum;
+    if (!update_player_index_entry_from_store(&stored_character, character_path.c_str(), &out_error)) {
+        return false;
+    }
+
+    // A file repaired since the boot can hold an ID the record has never seen.
+    if (top_idnum > highest_id) {
+        record_player_id(top_idnum);
+    }
+    return true;
+}
+
 AccountCharacterSelection select_account_character(descriptor_data& connection,
     const account::AccountData& account_data, std::string_view character_name)
 {
@@ -3071,7 +3102,7 @@ AccountCharacterSelection select_account_character(descriptor_data& connection,
         }
         use_listed_name(tmp_store, selected_character_name);
         const std::string character_path = account::account_character_player_path(kAccountStorageRoot, d->account_name, selected_character_name);
-        if (!update_player_index_entry_from_store(&tmp_store, character_path.c_str(), &error_message)) {
+        if (!index_selected_character(tmp_store, character_path, error_message)) {
             return refused_selection("That linked character cannot be loaded from account storage.", error_message);
         }
         player_i = tmp_store.player_index;
@@ -3101,7 +3132,7 @@ AccountCharacterSelection select_account_character(descriptor_data& connection,
         }
         use_listed_name(tmp_store, selected_character_name);
         const std::string character_path = account::account_character_player_path(kAccountStorageRoot, d->account_name, selected_character_name);
-        if (!update_player_index_entry_from_store(&tmp_store, character_path.c_str(), &error_message)) {
+        if (!index_selected_character(tmp_store, character_path, error_message)) {
             return refused_selection("That linked character cannot be loaded from account storage.", error_message);
         }
         player_i = tmp_store.player_index;
@@ -5077,9 +5108,7 @@ void introduce_char(struct descriptor_data* d)
     sprintf(buf, "Char created: %s, idnum = %ld", GET_NAME(d->character),
         GET_IDNUM(d->character));
     log(buf);
-    if (!player_id_record::remember(player_id_record::FILE_PATH, GET_IDNUM(d->character))) {
-        log("SYSERR: could not record the highest player ID; a later character could be given it again.");
-    }
+    record_player_id(GET_IDNUM(d->character));
 
     SET_SHOOTING(d->character, SHOOTING_NORMAL);
     utils::set_specialization(*d->character, game_types::PS_None);
