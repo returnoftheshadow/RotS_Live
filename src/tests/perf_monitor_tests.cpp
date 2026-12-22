@@ -892,7 +892,7 @@ TEST_F(PerfMonitor, PerfShowsTheNumbers)
 
     type_perf(viewer.character);
 
-    EXPECT_NE(viewer.screen().find("worst 182ms"), std::string::npos) << viewer.screen();
+    EXPECT_NE(viewer.screen().find("182ms worst"), std::string::npos) << viewer.screen();
     EXPECT_NE(viewer.screen().find("autosave"), std::string::npos) << viewer.screen();
 }
 
