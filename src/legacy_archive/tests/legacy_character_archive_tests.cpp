@@ -123,6 +123,34 @@ TEST(LegacyCharacterArchive, PortableSegmentEncodingRoundTripsReservedAndPrefixe
     EXPECT_EQ(legacy_archive::encode_portable_segment("com0"), "com0");
 }
 
+TEST(LegacyCharacterArchive, FoldsOnlyAsciiCapitalsInNamesAndPrefixes)
+{
+    EXPECT_EQ(legacy_archive::encode_portable_segment("COM1"), "u-COM1");
+    EXPECT_EQ(legacy_archive::encode_portable_segment("U-Con"), "u-U-Con");
+    EXPECT_EQ(legacy_archive::encode_portable_segment("u"), "u");
+    // The bytes of a capital E with an acute accent are not ASCII capitals.
+    EXPECT_EQ(legacy_archive::encode_portable_segment("\xC3\x89owyn"), "\xC3\x89owyn");
+
+    const fs::path root = "lib";
+    const fs::path expected = root / "legacy_archive" / "A-E" / "aragorn";
+    EXPECT_EQ(legacy_archive::character_archive_directory(root, " \t\v\fARAgorn\r\n "), expected);
+    const fs::path accented = root / "legacy_archive" / "ZZZ" / "\xC3\x89owyn";
+    EXPECT_EQ(legacy_archive::character_archive_directory(root, "\xC3\x89OWYN"), accented);
+}
+
+TEST(LegacyCharacterArchive, RestoreRefusesALiveFileWhoseNameDiffersOnlyInCase)
+{
+    ScopedTempDir temp;
+    const fs::path root = temp.path();
+    write_file(root / "legacy_archive/A-E/aragorn/1000-1/players/aragorn", "archived");
+    write_file(root / "players/A-E/ARAGORN.20.1.42.1000.0", "live");
+
+    legacy_archive::RestoreResult result;
+    std::string error_message;
+    EXPECT_FALSE(legacy_archive::restore_bundle(root, "aragorn", "1000-1", result, error_message));
+    EXPECT_NE(error_message.find("live legacy player file"), std::string::npos) << error_message;
+}
+
 TEST(LegacyCharacterArchive, ReserveArchiveListRestoreAndRollbackPreserveBytes)
 {
     ScopedTempDir temp;

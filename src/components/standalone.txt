@@ -4,7 +4,6 @@ boot_options
 outcome
 diagnostic_log
 domain_ids
-legacy_archive
 pulse_timing
 text_formatting
 typed_commands
@@ -21,6 +20,7 @@ world_codecs
 world_catalog
 class_catalog
 catalog_exporters
+legacy_archive
 roster_order
 character_creation
 character_repository

@@ -1,8 +1,8 @@
 #include "rots/legacy_archive/legacy_character_archive.h"
+#include "rots/text_formatting/ascii.h"
 
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <cstdint>
 #include <limits>
 #include <system_error>
@@ -61,12 +61,6 @@ namespace {
         }
     }
 
-    // Returns true for ASCII decimal digits without locale dependence.
-    bool is_ascii_digit(char character)
-    {
-        return character >= '0' && character <= '9';
-    }
-
     // Returns true for ASCII whitespace without locale dependence.
     bool is_ascii_space(char character)
     {
@@ -93,22 +87,6 @@ namespace {
         return result;
     }
 
-    // Lowercases one ASCII string without locale dependence.
-    std::string to_lower_ascii(std::string_view value)
-    {
-        std::string result;
-        result.reserve(value.size());
-        for (const char character : value) {
-            if (character >= 'A' && character <= 'Z') {
-                result.push_back(static_cast<char>(character - 'A' + 'a'));
-            } else {
-                result.push_back(character);
-            }
-        }
-
-        return result;
-    }
-
     // Trims leading and trailing ASCII whitespace and lowercases the result.
     std::string normalize_character_name(std::string_view name)
     {
@@ -123,7 +101,7 @@ namespace {
         }
 
         const std::string_view trimmed = name.substr(start, end - start);
-        return to_lower_ascii(trimmed);
+        return ascii::to_lower_copy(trimmed);
     }
 
     // Maps a normalized character name to its legacy bucket directory.
@@ -184,13 +162,7 @@ namespace {
     // Returns true when segment begins with "u-" in any ASCII letter case.
     bool starts_with_portable_prefix(std::string_view segment)
     {
-        if (segment.size() < PORTABLE_PREFIX.size()) {
-            return false;
-        }
-
-        const std::string_view prefix = segment.substr(0, PORTABLE_PREFIX.size());
-        const std::string lower_prefix = to_lower_ascii(prefix);
-        return lower_prefix == PORTABLE_PREFIX;
+        return ascii::starts_with_ignoring_case(segment, PORTABLE_PREFIX);
     }
 
     // Returns true when lower_stem matches a Windows reserved device name.
@@ -303,7 +275,7 @@ namespace {
 
             const std::size_t field_start = position;
             while (position < suffix.size() && suffix[position] != '.') {
-                if (!is_ascii_digit(suffix[position])) {
+                if (!ascii::is_digit(suffix[position])) {
                     return false;
                 }
                 ++position;
@@ -773,7 +745,7 @@ namespace {
             const std::filesystem::path entry_path = iterator->path();
             const std::filesystem::path entry_filename = entry_path.filename();
             const std::string entry_name = entry_filename.string();
-            const std::string lower_entry_name = to_lower_ascii(entry_name);
+            const std::string lower_entry_name = ascii::to_lower_copy(entry_name);
             if (lower_entry_name == normalized_name
                 || is_versioned_player_entry(lower_entry_name, normalized_name)) {
                 const std::string entry_path_text = entry_path.string();
@@ -926,7 +898,7 @@ std::string encode_portable_segment(std::string_view segment)
         stem.remove_suffix(1);
     }
 
-    const std::string lower_stem = to_lower_ascii(stem);
+    const std::string lower_stem = ascii::to_lower_copy(stem);
     const bool has_prefix = starts_with_portable_prefix(segment);
     const bool is_reserved = is_windows_reserved_stem(lower_stem);
     if (has_prefix || is_reserved) {

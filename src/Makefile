@@ -134,7 +134,6 @@ include pulse_timing/component.mk
 include outcome/component.mk
 include diagnostic_log/component.mk
 include domain_ids/component.mk
-include legacy_archive/component.mk
 include text_formatting/component.mk
 include typed_commands/component.mk
 include bit_flags/component.mk
@@ -150,6 +149,7 @@ include world_codecs/component.mk
 include world_catalog/component.mk
 include class_catalog/component.mk
 include catalog_exporters/component.mk
+include legacy_archive/component.mk
 include roster_order/component.mk
 include character_creation/component.mk
 include character_repository/component.mk

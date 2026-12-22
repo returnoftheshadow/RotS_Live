@@ -7,7 +7,8 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
 endif()
 include(../cmake/RotsLeaf.cmake)
 rots_leaf(legacy_archive
-    LAYER 0
+    LAYER 2
+    PRIVATE_DEPENDS text_formatting
     SOURCES legacy_character_archive.cpp
     TESTS tests/legacy_character_archive_tests.cpp
 )
