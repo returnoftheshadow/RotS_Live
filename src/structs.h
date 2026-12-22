@@ -1795,14 +1795,12 @@ private:
 // Runtime representation of a player character (PC) or mobile (NPC).
 struct char_data {
 public:
-    // Current (tmpabilities) and base-max (abilities) stat accessors.
+    // Current (tmpabilities) stat accessors.
     int get_cur_str() const { return tmpabilities.str; }
     int get_cur_int() const { return tmpabilities.intel; }
     int get_cur_wil() const { return tmpabilities.wil; }
     int get_cur_dex() const { return tmpabilities.dex; }
     int get_cur_con() const { return tmpabilities.con; }
-
-    int get_max_lea() const { return abilities.lea; }
 
     // Returns player.level.
     int get_level() const { return player.level; }
@@ -1814,7 +1812,7 @@ public:
 
     // Returns the total practice sessions spent on skills (0 if skills is null).
     int get_spent_practice_count() const;
-    // Returns the total lifetime practice sessions earned by this character.
+    // Returns total lifetime practice sessions earned from level and rolled learning.
     int get_max_practice_count() const;
     // Recomputes specials2.spells_to_learn from earned minus spent practice sessions.
     void update_available_practice_sessions();

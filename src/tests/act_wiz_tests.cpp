@@ -6,6 +6,7 @@
 #include "../handler.h"
 #include "../input_command_list.h"
 #include "../interpre.h"
+#include "../limits.h"
 #include "../obj2html.h"
 #include "../objects_json.h"
 #include "../owned_character.h"
@@ -29,6 +30,7 @@
 #include <unistd.h>
 
 ACMD(do_account);
+ACMD(do_advance);
 ACMD(do_shutdown);
 ACMD(do_whoacct);
 ACMD(do_obj2html);
@@ -1884,3 +1886,80 @@ TEST(ActWiz, Obj2htmlHidesGizmoSkins)
         EXPECT_EQ(page.find("gizmo"), std::string::npos) << page;
     }
 }
+
+namespace {
+
+// Learning not divisible by LEA_PRAC_FACTOR so per-level subtraction drifts from recounting.
+constexpr int LOWERED_LEARNING = 11;
+// Practice sessions already spent before demotion, to verify recounting subtracts them.
+constexpr int LOWERED_SPENT_SESSIONS = 4;
+
+// Puts a level-10 player in room 0's occupant list with an implementor in room 0, restoring the
+// list on destruction.
+class AdvanceToALowerLevel {
+public:
+    AdvanceToALowerLevel()
+    {
+        if (room_data::BASE_WORLD == nullptr) {
+            world.create_bulk(1);
+        }
+        m_saved_people = world[0].people;
+
+        implementor->player.name = str_dup("Aragorn");
+        implementor->player.level = LEVEL_IMPL;
+        // Allow the implementor to see the target in the unlit test room.
+        SET_BIT(PRF_FLAGS(implementor.get()), PRF_HOLYLIGHT);
+
+        player->player.name = str_dup("Learner");
+        player->player.level = 10;
+        player->player.race = RACE_HUMAN;
+        GET_EXP(player.get()) = xp_to_level(10);
+        GET_MINI_LEVEL(player.get()) = 1000;
+        GET_MAX_MINI_LEVEL(player.get()) = 1000;
+        for (char_ability_data* abilities : { &player->constabilities, &player->abilities, &player->tmpabilities }) {
+            abilities->lea = LOWERED_LEARNING;
+        }
+        player->skills[1] = LOWERED_SPENT_SESSIONS;
+        player->update_available_practice_sessions();
+
+        implementor->in_room = 0;
+        player->in_room = 0;
+        player->next_in_room = nullptr;
+        world[0].people = player.get();
+    }
+
+    ~AdvanceToALowerLevel()
+    {
+        world[0].people = m_saved_people;
+        implementor->in_room = NOWHERE;
+        player->in_room = NOWHERE;
+    }
+
+    AdvanceToALowerLevel(const AdvanceToALowerLevel&) = delete;
+    AdvanceToALowerLevel& operator=(const AdvanceToALowerLevel&) = delete;
+
+    // Immortal running the advance command.
+    owned_character implementor;
+    // Level-10 player being demoted by do_advance.
+    owned_character player;
+
+private:
+    // Room 0's previous occupant list.
+    char_data* m_saved_people = nullptr;
+};
+
+// Demoting a player with do_advance must recompute available practice sessions from the new level
+// rather than subtracting a fixed per-level amount.
+TEST(ActWiz, AdvanceToALowerLevelRecountsTheSessionsEarnedThere)
+{
+    AdvanceToALowerLevel scene;
+
+    char command[] = "learner 9";
+    do_advance(scene.implementor, command, nullptr, 0, 0);
+
+    ASSERT_EQ(GET_LEVEL(scene.player.get()), 9);
+    // Level 9 earns 56 sessions (down from 62); subtracting 3 + 11 / 5 = 5 gives 57 earned.
+    EXPECT_EQ(scene.player->specials2.spells_to_learn, 56 - LOWERED_SPENT_SESSIONS);
+}
+
+} // namespace

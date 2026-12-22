@@ -1754,7 +1754,7 @@ ACMD(do_advance)
                 GET_LEVEL(victim) = newlevel;
                 GET_MINI_LEVEL(victim) = 100 * newlevel;
                 GET_EXP(victim) = xp_to_level(GET_LEVEL(victim));
-                SPELLS_TO_LEARN(victim) += adv * PRACS_PER_LEVEL + (adv * GET_LEA_BASE(victim)) / LEA_PRAC_FACTOR;
+                victim->update_available_practice_sessions();
                 for (n = 1; n <= MAX_PROFS; n++)
                     SET_PROF_LEVEL(n, victim, ((int)(GET_PROF_COOF(n, victim) * MIN(GET_MINI_LEVEL(victim), 3000)) / 100000));
             }
