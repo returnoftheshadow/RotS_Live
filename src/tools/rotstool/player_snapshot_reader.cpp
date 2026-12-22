@@ -35,6 +35,10 @@ bool PlayerSnapshotReader::list(std::vector<SnapshotFile>& out_files)
         { "accounts", "players", "plrobjs", "exploits", "legacy_archive" }) {
         const auto top = snapshot_root / folder;
         const auto status = disk::symlink_status(top, error);
+        if (status.type() == disk::file_type::none) {
+            return fail("UNREADABLE_ENTRY", folder, error.value());
+        }
+
         const bool confirmed_absent = absent_folders.count(folder) != 0;
         if (status.type() == disk::file_type::not_found) {
             // Without accounts, owned characters would look unowned. Without the other two,

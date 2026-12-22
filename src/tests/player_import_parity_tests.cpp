@@ -144,12 +144,23 @@ std::string compare(const std::string& name, const Snapshot& files)
         return "left out what the game converts";
     }
 
-    if (rescued) {
-        return RESCUED;
-    }
-
     if (held) {
         return REFUSED;
+    }
+
+    if (rescued) {
+        // The game has no result to compare, so both ways into the import must agree.
+        if (owned.value()->rescued.size() != 1) {
+            return "rescued only without an account";
+        }
+
+        for (const std::string extension : { ".character.json", ".objects.json", ".exploits.json" }) {
+            const auto& linked_copy = owned.value()->outputs.at(folder + name + extension);
+            if (unowned.value()->outputs.at(unclaimed_file(name, extension)) != linked_copy) {
+                return "rescued differently" + extension;
+            }
+        }
+        return RESCUED;
     }
 
     if (!converted) {

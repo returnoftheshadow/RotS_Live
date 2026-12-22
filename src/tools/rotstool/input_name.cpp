@@ -30,6 +30,17 @@ void InputName::assign(const std::filesystem::path& relative) noexcept
     }
 }
 
+void InputName::assign_key(std::string_view key) noexcept
+{
+    length = 0;
+    truncated = false;
+    for (const auto character : key) {
+        // Through unsigned char, so a byte above 0x7F keeps its value where units are wider.
+        const auto octet = static_cast<unsigned char>(character);
+        push(static_cast<std::filesystem::path::value_type>(octet));
+    }
+}
+
 void InputName::append(EntryName child) noexcept
 {
     if (!empty()) {

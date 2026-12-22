@@ -383,9 +383,9 @@ take one of their names.
 | `plrobjs/`, `exploits/` | Required. Without them every character would lose its belongings or history. |
 | `players/ZZZ/`, `legacy_archive/` | Counted, never opened. |
 
-If the copy leaves out one of the last three folders on purpose, confirm it with
-`--without accounts`, `--without plrobjs` or `--without exploits`, one flag per
-folder. **Use `--without accounts` only for a rehearsal.** Characters that belong
+If the copy leaves out `accounts/`, `plrobjs/` or `exploits/` on purpose, confirm it
+with `--without accounts`, `--without plrobjs` or `--without exploits`, one flag per
+folder. The other folders have no such flag. **Use `--without accounts` only for a rehearsal.** Characters that belong
 to an account can then be exported as unowned, and anyone who knows such a
 character's old password could later claim it.
 

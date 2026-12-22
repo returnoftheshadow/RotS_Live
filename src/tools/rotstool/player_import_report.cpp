@@ -73,11 +73,11 @@ namespace {
     }
 
     // Returns the name of the snapshot file at a one-based position, or an empty one.
-    InputName name_at(const std::vector<SnapshotFile>& snapshot, std::size_t position)
+    InputName name_at(const std::vector<SnapshotFile>& snapshot, std::size_t position) noexcept
     {
         InputName name;
         if (position > 0 && position <= snapshot.size()) {
-            name.assign(snapshot[position - 1].key);
+            name.assign_key(snapshot[position - 1].key);
         }
         return name;
     }
@@ -125,7 +125,7 @@ void PlayerImportReport::describe(
         Notice notice;
         notice.input = name_at(snapshot, entry.position);
         notice.detail = label(entry.reason);
-        notice.character.assign(entry.character);
+        notice.character.assign_key(entry.character);
         held.push_back(notice);
     }
 

@@ -284,6 +284,30 @@ TEST_F(PlayersImport, ReaderNoticesAnyChangeToTheSnapshot)
     EXPECT_FALSE(reader.still_holds(snapshot));
 }
 
+TEST_F(PlayersImport, ReaderTellsAnUnreadableFolderFromAConfirmedMissingOne)
+{
+    // Without search permission the folders below can be neither seen nor ruled out.
+    std::error_code error;
+    disk::permissions(root / "lib", disk::perms::owner_read, error);
+    ASSERT_FALSE(error) << error.message();
+    const auto below = disk::symlink_status(root / "lib" / "accounts", error);
+    const bool enforced = below.type() == disk::file_type::none;
+    PlayerSnapshotReader reader(root / "lib", { "accounts" });
+    std::vector<SnapshotFile> snapshot;
+    const bool readable = reader.read(snapshot);
+    const auto problem = reader.problem();
+    disk::permissions(root / "lib", disk::perms::owner_all, error);
+    ASSERT_FALSE(error) << error.message();
+    if (!enforced) {
+        GTEST_SKIP() << "This user or system ignores directory permissions";
+    }
+
+    EXPECT_FALSE(readable);
+    EXPECT_EQ(problem.reason, "UNREADABLE_ENTRY");
+    EXPECT_EQ(problem.file, disk::path("accounts"));
+    EXPECT_NE(problem.system, 0);
+}
+
 TEST(PlayerImportReport, EscapesHostileNamesAndSurvivesABrokenStream)
 {
     PlayerImportReport report;

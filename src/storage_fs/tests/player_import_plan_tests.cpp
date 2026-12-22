@@ -591,6 +591,18 @@ namespace {
         EXPECT_TRUE(plan.outputs.empty());
     }
 
+    TEST(PlayerImportPlan, IgnoresFilesInsideAFolderNamedLikeAPlayerFile)
+    {
+        const auto plan = planned({ { "players/F-J/frodo", player_text("Frodo", 42) },
+            { player_key("sam", 43), player_text("Sam", 43) },
+            // Unread by the snapshot reader, so without bytes. Its ID is Sam's.
+            { "players/F-J/frodo.bak/sam.20.1.43.1700000000.0", "" },
+            { "players/F-J/frodo.old/notes.txt", "" } });
+        EXPECT_TRUE(plan.held.empty());
+        EXPECT_EQ(plan.counts.unclaimed, 2u);
+        EXPECT_EQ(plan.counts.unrelated, 2u);
+    }
+
     TEST(PlayerImportPlan, HoldsPlayerFilesInTheWrongFolder)
     {
         const auto plan = planned({ { "players/A-E/frodo", player_text("Frodo", 42) } });

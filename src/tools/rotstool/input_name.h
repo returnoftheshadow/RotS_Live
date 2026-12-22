@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <iosfwd>
+#include <string_view>
 
 namespace rotstool {
 
@@ -15,6 +16,8 @@ class InputName {
 public:
     // Replace the stored path with relative.
     void assign(const std::filesystem::path& relative) noexcept;
+    // Replace the stored path with a relative key that already uses '/' separators.
+    void assign_key(std::string_view key) noexcept;
     // Add child as one more component of the stored path.
     void append(rots::storage_fs::EntryName child) noexcept;
     // True when no path is stored.

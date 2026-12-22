@@ -37,7 +37,9 @@ public:
     // Print the details to err and one summary line to out. A broken stream changes nothing.
     void print(int code, std::ostream& out, std::ostream& err) const noexcept;
 
-    bool complete = true; // False after an exception cut the import short.
+    // publish_once clears this when an exception cuts the check short. print() has no use for it:
+    // the exception is one of the failures it lists.
+    bool complete = true;
 
 private:
     // One failure.

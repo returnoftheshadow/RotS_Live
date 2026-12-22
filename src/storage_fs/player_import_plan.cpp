@@ -398,7 +398,10 @@ namespace {
             if (game_bucket(in_out_character.name) != "ZZZ") {
                 auto entry = sources.lower_bound(prefix);
                 while (entry != sources.end() && entry->first.find(prefix) == 0) {
-                    keys.push_back(entry->first);
+                    // A file inside a folder named like a player file is not one of its versions.
+                    if (entry->first.find('/', prefix.size()) == std::string::npos) {
+                        keys.push_back(entry->first);
+                    }
                     ++entry;
                 }
             }

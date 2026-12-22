@@ -138,10 +138,12 @@ namespace {
             }
         }
 
+        // No folder holds more entries than the plan has files, plus one leftover scratch folder
+        // for each when cleanup is pending.
+        const auto most_children = std::max<std::size_t>(2 * plan.outputs.size(), 1);
         std::size_t published = 0;
         for (const auto& folder : folders) {
-            const auto entries
-                = store.list_bounded(folder, PlayerSnapshotReader::MAX_FILES, policy);
+            const auto entries = store.list_bounded(folder, most_children, policy);
             if (!entries) {
                 report.reject("INVENTORY_FAILED");
                 return false;
