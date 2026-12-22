@@ -195,6 +195,11 @@ int square_root_coefficient(int points)
     return SQUARE_ROOT_COEFFICIENTS[std::clamp(points, 0, MAX_COEFFICIENT_POINTS)];
 }
 
+int doubled_square_root_coefficient(int value)
+{
+    return static_cast<int>(std::sqrt(value) * 200.0);
+}
+
 int profession_coefficient(int points, int profession, int race)
 {
     const int coefficient = square_root_coefficient(points);

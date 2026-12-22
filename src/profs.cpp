@@ -61,14 +61,6 @@ bool should_defer_account_backed_birth_persistence(const char_data* character)
 
 }
 
-/*
- * This function returns 200 * sqrt(i).
- */
-inline int do_squareroot(int i, char_data* character)
-{
-    return int(std::sqrt(i) * 200.0);
-}
-
 namespace {
 // Returns character's points in the four professions, with slot 0 zero.
 rots::class_catalog::ProfessionPoints::Split get_profession_split(const char_data& character)
@@ -488,7 +480,7 @@ void recalc_abilities(char_data* character)
             tmp /= 1000000 / character->specials.str_speed + 1000000 / (character->specials.null_speed * character->specials.null_speed);
 
             game_types::weapon_type w_type = weapon->get_weapon_type();
-            GET_ENE_REGEN(character) = do_squareroot(tmp / 100, character) / 20;
+            GET_ENE_REGEN(character) = rots::class_catalog::doubled_square_root_coefficient(tmp / 100) / 20;
 
             // Custom energy regen based on race, etc.
             if (GET_RACE(character) == RACE_DWARF && weapon_skill_num(w_type) == SKILL_AXE) {

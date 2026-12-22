@@ -620,16 +620,8 @@ namespace {
         if (tmp < 0) {
             return false;
         }
-        // Matches utility.cpp do_squareroot() table interpolation (clamped safely before index 171).
-        const std::int64_t scaled = tmp / 100;
-        if (scaled >= 170 * 4) {
-            return false;
-        }
-        const int index = static_cast<int>(scaled / 4);
-        const int remainder = static_cast<int>(scaled % 4);
-        const int sqrt_scaled = (4 - remainder) * class_catalog::square_root_coefficient(index)
-            + remainder * class_catalog::square_root_coefficient(index + 1);
-        const std::int64_t ene_regen = sqrt_scaled / 20;
+        const std::int64_t ene_regen
+            = class_catalog::doubled_square_root_coefficient(static_cast<int>(tmp / 100)) / 20;
         if (ene_regen <= 0) {
             return false;
         }
