@@ -363,9 +363,6 @@ TEST_F(LoginEntryTest, SelectingACharacterRecordsAnIdHigherThanAnyGivenOut)
 {
     // Its file could not be read when the game started, and has been repaired since.
     ASSERT_TRUE(link_character(make_stored_character("legolas", 45, 5252)));
-    std::error_code error;
-    std::filesystem::create_directories("misc", error);
-    ASSERT_FALSE(error) << error.message();
     ASSERT_TRUE(player_id_record::remember(player_id_record::FILE_PATH, 42));
     const rots_tests::ScopedGlobal<long> highest_id { top_idnum, 42 };
 
