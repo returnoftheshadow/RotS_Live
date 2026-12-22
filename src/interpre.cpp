@@ -41,6 +41,7 @@
 #include "mob_csv_extract.h"
 #include "perf_monitor.h"
 #include "pkill.h"
+#include "player_id_record.h"
 #include "profession_points.h"
 #include "profs.h"
 #include "protos.h"
@@ -2932,12 +2933,53 @@ static bool refuse_shared_player_id(descriptor_data& connection)
     return false;
 }
 
-// Joins the connection to its selected character's body when that body is already in the game,
-// link-dead or played by another connection, which is told its body has been usurped. Returns
-// true when joined; the selected character is then freed and the connection is playing.
+// Joins the connection to its selected character's body when an immortal left that body to switch
+// into a mob; the switched connection is closed. Returns true when joined, as
+// reconnect_to_body_in_game does.
+static bool reconnect_to_switched_body(struct descriptor_data* d)
+{
+    struct char_data* tmp_ch;
+
+    for (tmp_ch = character_list; tmp_ch; tmp_ch = tmp_ch->next) {
+        if (IS_NPC(tmp_ch) && tmp_ch->desc && tmp_ch->desc->original && is_own_body(*d->character, *tmp_ch->desc->original)) {
+            SEND_TO_Q("Disconnecting.", tmp_ch->desc);
+            free_char(d->character);
+            d->character = tmp_ch->desc->original;
+            d->character->desc = d;
+            tmp_ch->desc->character = 0;
+            tmp_ch->desc->original = 0;
+            STATE(tmp_ch->desc) = CON_CLOSE;
+            d->character->specials.timer = 0;
+            SEND_TO_Q("Reconnecting to unswitched char.", d);
+            REMOVE_BIT(PLR_FLAGS(d->character), PLR_MAILING | PLR_WRITING);
+            clear_account_backed_object_bytes_for_character(d->character);
+            ppc_apply_account_to_character(d->account_name, d->character);
+            STATE(d) = CON_PLYNG;
+            if (!d->pProtocol)
+                d->pProtocol = ProtocolCreate();
+            ProtocolNegotiate(d);
+            MSDPNoteGameEntry(d);
+            msdp_room_update(d->character);
+            vmudlog(NRM, "%s [%s] has reconnected.", GET_NAME(d->character), d->host);
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// Joins the connection to its selected character's body when that body is already in the game:
+// left by a switch, link-dead, or played by another connection, which is told its body has been
+// usurped. Returns true when joined; the selected character is then freed and the connection is
+// playing.
 static bool reconnect_to_body_in_game(struct descriptor_data* d)
 {
     struct char_data* tmp_ch;
+
+    // First, so that no other connection still holds the body as the one to return to.
+    if (reconnect_to_switched_body(d)) {
+        return true;
+    }
 
     for (tmp_ch = character_list; tmp_ch; tmp_ch = tmp_ch->next) {
         if (!IS_NPC(tmp_ch) && is_own_body(*d->character, *tmp_ch)) {
@@ -3113,7 +3155,6 @@ AccountCharacterSelection select_account_character(descriptor_data& connection,
 Admission admit_selected_character(descriptor_data& connection)
 {
     struct descriptor_data* d = &connection;
-    struct char_data* tmp_ch;
 
     if (isbanned(d->host) == BAN_SELECT && !PLR_FLAGGED(d->character, PLR_SITEOK)) {
         clear_account_backed_object_bytes_for_character(d->character);
@@ -3131,31 +3172,6 @@ Admission admit_selected_character(descriptor_data& connection)
         STATE(d) = CON_CLOSE;
         vmudlog(NRM, "Request for login denied for %s [%s] (wizlock)", GET_NAME(d->character), d->host);
         return Admission::Refused;
-    }
-
-    for (tmp_ch = character_list; tmp_ch; tmp_ch = tmp_ch->next) {
-        if (IS_NPC(tmp_ch) && tmp_ch->desc && tmp_ch->desc->original && is_own_body(*d->character, *tmp_ch->desc->original)) {
-            SEND_TO_Q("Disconnecting.", tmp_ch->desc);
-            free_char(d->character);
-            d->character = tmp_ch->desc->original;
-            d->character->desc = d;
-            tmp_ch->desc->character = 0;
-            tmp_ch->desc->original = 0;
-            STATE(tmp_ch->desc) = CON_CLOSE;
-            d->character->specials.timer = 0;
-            SEND_TO_Q("Reconnecting to unswitched char.", d);
-            REMOVE_BIT(PLR_FLAGS(d->character), PLR_MAILING | PLR_WRITING);
-            clear_account_backed_object_bytes_for_character(d->character);
-            ppc_apply_account_to_character(d->account_name, d->character);
-            STATE(d) = CON_PLYNG;
-            if (!d->pProtocol)
-                d->pProtocol = ProtocolCreate();
-            ProtocolNegotiate(d);
-            MSDPNoteGameEntry(d);
-            msdp_room_update(d->character);
-            vmudlog(NRM, "%s [%s] has reconnected.", GET_NAME(d->character), d->host);
-            return Admission::Reconnected;
-        }
     }
 
     if (reconnect_to_body_in_game(d)) {
@@ -3181,6 +3197,31 @@ bool claim_account_session(descriptor_data& connection,
     return true;
 }
 
+// Stages an account character's objects as they are saved now. The ones staged at selection may be
+// out of date, or gone: another connection's login of the same character uses them up. Returns
+// false when they cannot be read; the connection has then been told and is closing.
+static bool stage_saved_objects(descriptor_data& connection)
+{
+    if (connection.account_name[0] == '\0') {
+        return true;
+    }
+
+    const std::string name = GET_NAME(connection.character);
+    std::string object_bytes;
+    std::string error_message;
+    if (!load_object_save_bytes_for_character(kAccountStorageRoot, name, &object_bytes, &error_message)) {
+        clear_account_backed_object_bytes_for_character(connection.character);
+        SEND_TO_Q("Your saved equipment could not be read, so you have not entered the game. Please contact an immortal.\n\r", &connection);
+        STATE(&connection) = CON_CLOSE;
+        vmudlog(NRM, "SYSERR: %s was kept out of the game: saved objects could not be read: %s",
+            name.c_str(), error_message.c_str());
+        return false;
+    }
+
+    stage_account_backed_object_bytes_for_character(connection.character, object_bytes.data(), object_bytes.size());
+    return true;
+}
+
 void enter_game(descriptor_data& connection)
 {
     struct descriptor_data* d = &connection;
@@ -3191,6 +3232,10 @@ void enter_game(descriptor_data& connection)
     extern long secs_to_unretire(const struct char_data*);
 
     if (reconnect_to_body_in_game(d) || refuse_shared_player_id(connection)) {
+        return;
+    }
+
+    if (!stage_saved_objects(connection)) {
         return;
     }
 
@@ -4903,6 +4948,9 @@ void introduce_char(struct descriptor_data* d)
     sprintf(buf, "Char created: %s, idnum = %ld", GET_NAME(d->character),
         GET_IDNUM(d->character));
     log(buf);
+    if (!player_id_record::remember(player_id_record::FILE_PATH, GET_IDNUM(d->character))) {
+        log("SYSERR: could not record the highest player ID; a later character could be given it again.");
+    }
 
     SET_SHOOTING(d->character, SHOOTING_NORMAL);
     utils::set_specialization(*d->character, game_types::PS_None);

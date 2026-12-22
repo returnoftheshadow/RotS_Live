@@ -53,6 +53,7 @@
 #include "mob_progs/ranger_prog.h"
 #include "mob_progs/shopkeeper.h"
 #include "player_file_finalize.h"
+#include "player_id_record.h"
 #include "roster_cache.h"
 #include "skill_timer.h"
 #include <algorithm>
@@ -111,7 +112,7 @@ int num_of_programs;
 struct player_index_element* player_table = 0; /* index to player file	*/
 int top_of_p_table = 0; /* ref to top of table		*/
 int top_of_p_file = 0; /* ref of size of p file	*/
-long top_idnum = 0; /* highest idnum in use		*/
+long top_idnum = 0; /* highest idnum ever given out (player_id_record) */
 
 struct crime_record_type* crime_record = 0;
 FILE* crime_file = 0;
@@ -1195,6 +1196,12 @@ void build_player_index(void)
     }
 
     log_shared_player_ids();
+
+    const long recorded_id = player_id_record::recall(player_id_record::FILE_PATH);
+    top_idnum = MAX(top_idnum, recorded_id);
+    if (!player_id_record::remember(player_id_record::FILE_PATH, top_idnum)) {
+        log("SYSERR: could not record the highest player ID; a later character could be given it again.");
+    }
 }
 
 /* function to count how many hash-mark delimited records exist in a file */

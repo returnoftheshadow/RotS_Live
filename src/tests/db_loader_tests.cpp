@@ -63,6 +63,7 @@ extern struct index_data* mob_index;
 extern int top_of_mobt;
 extern struct char_data* character_list;
 void build_player_index(void);
+extern long top_idnum;
 void save_player(struct char_data* ch, int load_room, int index_pos);
 void store_to_char(const struct char_file_u* st, struct char_data* ch);
 int Crash_alias_load(struct char_data* ch, FILE* fp);
@@ -1397,6 +1398,30 @@ TEST_F(DbLoader, BuildPlayerIndexWarnsAboutEverySharedPlayerIdAndKeepsTheCharact
     EXPECT_NE(log_text.find("WARNING: gollum and wormtongue have the same player ID, 0."), std::string::npos) << log_text;
     // Bilbo is deleted, so sam shares his ID with nobody.
     EXPECT_EQ(log_text.find(", 43."), std::string::npos) << log_text;
+}
+
+TEST_F(DbLoader, APlayerIdIsNeverGivenAgainAfterItsCharactersFileIsGone)
+{
+    const rots_tests::TemporaryWorkingDirectory working_directory;
+    account_index::clear();
+    for (const std::string folder : { "players/A-E", "players/F-J", "players/K-O", "players/P-T", "players/U-Z", "misc" }) {
+        std::error_code error;
+        std::filesystem::create_directories(folder, error);
+        ASSERT_FALSE(error) << error.message();
+    }
+    const std::string newest_file = "players/A-E/boromir.20.1.900.1700000000.0";
+    std::ofstream(newest_file) << "";
+    std::ofstream("players/F-J/frodo.20.1.42.1700000000.0") << "";
+    build_player_index();
+    ASSERT_EQ(top_idnum, 900);
+
+    // Boromir is deleted, or his file cannot be indexed, and the game boots again.
+    std::error_code error;
+    std::filesystem::remove(newest_file, error);
+    ASSERT_FALSE(error) << error.message();
+    build_player_index();
+
+    EXPECT_EQ(top_idnum, 900);
 }
 
 TEST_F(DbLoader, BuildPlayerIndexKeepsTheAccountUsableWhenOneCharacterFileIsUnreadable)

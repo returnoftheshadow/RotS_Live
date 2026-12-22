@@ -149,6 +149,7 @@ set(ROTS_SERVER_SOURCES
     perf_text.cpp
     pkill.cpp
     player_file_finalize.cpp
+    player_id_record.cpp
     profession_points.cpp
     profs.cpp
     prompt_marker.cpp
@@ -224,6 +225,7 @@ set(ROTS_TEST_SOURCES
     tests/input_command_parser_tests.cpp
     tests/interpre_account_menu_tests.cpp
     tests/login_entry_tests.cpp
+    tests/player_id_record_tests.cpp
     tests/msdp_autoexits_bit_tests.cpp
     tests/intrusive_list_tests.cpp
     tests/room_lists_tests.cpp

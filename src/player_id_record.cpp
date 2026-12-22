@@ -1,0 +1,51 @@
+#include "player_id_record.h"
+
+#include <fstream>
+#include <limits>
+#include <string>
+#include <system_error>
+
+namespace player_id_record {
+namespace {
+    // Saved characters hold their ID in 32 bits.
+    constexpr long HIGHEST_POSSIBLE_ID = std::numeric_limits<int>::max();
+} // namespace
+
+long recall(const std::filesystem::path& record_path)
+{
+    std::ifstream record(record_path);
+    long player_id = 0;
+    std::string rest;
+    if (!(record >> player_id) || record >> rest || player_id < 0 || player_id > HIGHEST_POSSIBLE_ID) {
+        return 0;
+    }
+    return player_id;
+}
+
+bool remember(const std::filesystem::path& record_path, long player_id)
+{
+    if (player_id <= recall(record_path)) {
+        return true;
+    }
+
+    // Replace the record in one step, so a crash while writing leaves the old one.
+    std::filesystem::path new_path = record_path;
+    new_path += ".tmp";
+    std::ofstream record(new_path, std::ios::trunc);
+    record << player_id << '\n';
+    record.close();
+    bool replaced = false;
+    if (record) {
+        std::error_code rename_error;
+        std::filesystem::rename(new_path, record_path, rename_error);
+        replaced = !rename_error;
+    }
+
+    if (!replaced) {
+        std::error_code ignored;
+        std::filesystem::remove(new_path, ignored);
+    }
+    return replaced;
+}
+
+} // namespace player_id_record
