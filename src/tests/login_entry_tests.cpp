@@ -6,6 +6,7 @@
 #include "account_management.h"
 #include "interpre.h"
 #include "objects_json.h"
+#include "pkill.h"
 #include "spells.h"
 #include "structs.h"
 #include "utils.h"
@@ -18,8 +19,11 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 
 ACMD(do_whois);
+extern PKILL* pkill_tab;
+extern int pkill_tab_len;
 
 namespace {
 
@@ -488,6 +492,33 @@ TEST_F(SecondConnectionTest, EnteringUsesTheCharacterAsItWasLastSaved)
     EXPECT_EQ(legolas->affected->type, SPELL_ARMOR);
 }
 
+TEST_F(SecondConnectionTest, EnteringAgainAfterLeavingKeepsWhatIsNeverSaved)
+{
+    select_from_roster(connection, "legolas");
+    connection.send("1");
+    ASSERT_EQ(connection.state(), CON_PLYNG) << connection.output();
+    char_data* playing = connection.character();
+    const int number_in_play = playing->abs_number;
+    playing->specials.invis_level = 95;
+    playing->specials.poofIn = copy_for_game("arrives in a puff of smoke.");
+    GET_GOLD(playing) = 500;
+    // Leaving the game saves the character and returns the connection to the character menu.
+    extract_char(playing);
+    ASSERT_EQ(connection.state(), CON_SLCT);
+
+    connection.send("1");
+
+    ASSERT_EQ(connection.state(), CON_PLYNG) << connection.output();
+    const char_data* entered = connection.character();
+    EXPECT_EQ(GET_GOLD(entered), 500);
+    EXPECT_EQ(entered->specials.invis_level, 95);
+    EXPECT_STREQ(entered->specials.poofIn, "arrives in a puff of smoke.");
+    // Looting protection and other records in memory go by this number.
+    EXPECT_EQ(entered->abs_number, number_in_play);
+    ASSERT_GE(connection.descriptor().pos, 0);
+    EXPECT_STRCASEEQ(player_table[connection.descriptor().pos].name, "legolas");
+}
+
 TEST_F(SecondConnectionTest, EnteringIsRefusedWhenTheCharacterWasDeletedMeanwhile)
 {
     select_from_roster(connection, "legolas");
@@ -634,6 +665,136 @@ TEST_F(SecondConnectionTest, EnteringEndsASwitchMadeSinceTheSelection)
     switched_connection.descriptor().original = nullptr;
     mob->desc = nullptr;
     free_char(mob);
+}
+
+// A connection that waits at legolas's character menu and then asks to delete him.
+class MenuDeletionTest : public SecondConnectionTest {
+protected:
+    void SetUp() override
+    {
+        SecondConnectionTest::SetUp();
+        std::string error_message;
+        ASSERT_TRUE(account::admin_verify_email(".", ACCOUNT_NAME, "test", ACCOUNT_CREATED_AT, nullptr, &error_message))
+            << error_message;
+        ASSERT_TRUE(save_legolas(10, 5252, 0));
+        select_from_roster(connection, "legolas");
+    }
+
+    // Saves legolas with this level, player ID and extra player flags.
+    ::testing::AssertionResult save_legolas(int level, long idnum, long flags)
+    {
+        char_file_u legolas = make_stored_character("legolas", level, idnum);
+        legolas.specials2.act |= flags;
+        std::string error_message;
+        if (!account::write_account_character_file(".", ACCOUNT_NAME, legolas, &error_message)) {
+            return ::testing::AssertionFailure() << error_message;
+        }
+        return ::testing::AssertionSuccess();
+    }
+
+    // Goes from the menu choice to the last confirmation.
+    void ask_to_delete()
+    {
+        connection.send("5");
+        ASSERT_EQ(connection.state(), CON_ACCTDELCNF1) << connection.output();
+        connection.send(ACCOUNT_PASSWORD);
+        ASSERT_EQ(connection.state(), CON_DELCNF2) << connection.output();
+    }
+
+    // Whether the account still lists legolas.
+    static bool still_listed()
+    {
+        account::AccountData account_data;
+        std::string error_message;
+        EXPECT_TRUE(account::read_account_file(".", ACCOUNT_NAME, &account_data, &error_message)) << error_message;
+        return account::account_has_character(account_data, "legolas");
+    }
+};
+
+TEST_F(MenuDeletionTest, DeletesALowLevelCharacter)
+{
+    ask_to_delete();
+    connection.send("yes");
+
+    EXPECT_FALSE(still_listed());
+}
+
+TEST_F(MenuDeletionTest, UsesTheLevelTheCharacterHasNow)
+{
+    ask_to_delete();
+    ASSERT_TRUE(save_legolas(30, 5252, 0));
+
+    connection.send("yes");
+
+    EXPECT_EQ(connection.state(), CON_SLCT);
+    EXPECT_NE(position_of(connection.output(), "Please ask an Arata or higher to delete you."), std::string::npos)
+        << connection.output();
+    EXPECT_TRUE(still_listed());
+}
+
+TEST_F(MenuDeletionTest, KeepsACharacterThatWasFrozenMeanwhile)
+{
+    ask_to_delete();
+    ASSERT_TRUE(save_legolas(10, 5252, PLR_FROZEN));
+
+    connection.send("yes");
+
+    EXPECT_NE(position_of(connection.output(), "the ice stops you"), std::string::npos) << connection.output();
+    EXPECT_TRUE(still_listed());
+}
+
+TEST_F(MenuDeletionTest, NeverDeletesANewCharacterOfTheSameName)
+{
+    ask_to_delete();
+    ASSERT_TRUE(save_legolas(1, 6000, 0));
+
+    connection.send("yes");
+
+    EXPECT_EQ(connection.state(), CON_CLOSE);
+    EXPECT_TRUE(still_listed());
+}
+
+TEST_F(MenuDeletionTest, ClearsOnlyItsOwnPlayerKillRecords)
+{
+    // Boromir shares legolas's player ID and comes first in the player index.
+    player_table[0].idnum = 1;
+    const int boromir_index = create_entry("boromir");
+    std::swap(player_table[0], player_table[boromir_index]);
+    player_table[0].idnum = 5252;
+    player_table[boromir_index].idnum = 5252;
+    for (int index = 0; index <= boromir_index; ++index) {
+        player_table[index].rank = PKILL_UNRANKED;
+        player_table[index].totalrank = PKILL_UNRANKED;
+    }
+    PKILL kill { };
+    kill.killer = boromir_index;
+    kill.victim = 0;
+    const rots_tests::ScopedGlobal<PKILL*> only_kill { pkill_tab, &kill };
+    const rots_tests::ScopedGlobal<int> one_kill { pkill_tab_len, 1 };
+    ask_to_delete();
+
+    connection.send("yes");
+
+    ASSERT_FALSE(still_listed());
+    EXPECT_EQ(kill.killer, -1);
+    EXPECT_EQ(kill.victim, 0);
+}
+
+TEST_F(MenuDeletionTest, NeverDeletesACharacterThatIsInTheGame)
+{
+    ask_to_delete();
+    char_data* playing_body = create_character_in_game("legolas", 10, 5252);
+    place_in_room(*playing_body, LOAD_ROOM_RNUM);
+
+    connection.send("yes");
+
+    EXPECT_EQ(connection.state(), CON_SLCT);
+    EXPECT_TRUE(still_listed());
+    EXPECT_TRUE(game_holds(playing_body));
+
+    world[LOAD_ROOM_RNUM].people = nullptr;
+    character_list = nullptr;
+    free_char(playing_body);
 }
 
 // Legolas is saved with the player ID of boromir, who is already in the game.

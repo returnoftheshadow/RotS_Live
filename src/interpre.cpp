@@ -3211,10 +3211,28 @@ static bool still_owns_selected_character(const descriptor_data& connection)
     return !was_read || stored_character.specials2.idnum == GET_IDNUM(connection.character);
 }
 
-// Replaces the connection's selected account character with the character as it is saved now. The
-// connection may have waited at the menu for any length of time while another one played the same
-// character. Returns false when the saved character cannot be used; the connection has then been
-// told and is closing.
+// Gives character every saved value of stored_character. What is never saved stays: an immortal's
+// invisibility and arrival texts, and the number that looting protection goes by.
+static void replace_saved_values(char_data& character, const char_file_u& stored_character)
+{
+    // store_to_char adds the saved affects and allocates these texts without releasing the old ones.
+    while (character.affected != nullptr) {
+        affect_remove(&character, character.affected);
+    }
+    stop_editing_text({ &character.player.name, &character.player.title, &character.player.short_descr,
+        &character.player.long_descr, &character.player.description });
+    RELEASE(character.player.name);
+    RELEASE(character.player.title);
+    RELEASE(character.player.short_descr);
+    RELEASE(character.player.long_descr);
+    RELEASE(character.player.description);
+    store_to_char(&stored_character, &character);
+}
+
+// Brings the connection's selected account character up to date with the character as it is saved
+// now. The connection may have waited at the menu for any length of time while another one played
+// the same character. Returns false when the saved character cannot be used; the connection has
+// then been told and is closing.
 static bool reload_saved_character(descriptor_data& connection)
 {
     if (connection.account_name[0] == '\0') {
@@ -3243,9 +3261,8 @@ static bool reload_saved_character(descriptor_data& connection)
     use_listed_name(stored_character, name);
     const int player_index = ensure_player_index_entry(name.c_str());
     stored_character.player_index = player_index;
-    ensure_descriptor_character_for_account_selection(&connection);
     connection.pos = player_index;
-    store_to_char(&stored_character, connection.character);
+    replace_saved_values(*connection.character, stored_character);
     return true;
 }
 
@@ -3274,6 +3291,56 @@ static bool stage_saved_objects(descriptor_data& connection)
     return true;
 }
 
+// Turns the connection away when its account no longer owns the selected character. Returns true
+// when refused; the connection has been told and is closing.
+static bool refuse_unowned_character(descriptor_data& connection)
+{
+    if (still_owns_selected_character(connection)) {
+        return false;
+    }
+
+    clear_account_backed_object_bytes_for_character(connection.character);
+    SEND_TO_Q("This character is no longer available on your account. Please log in again.\n\r", &connection);
+    STATE(&connection) = CON_CLOSE;
+    vmudlog(NRM, "%s [%s] was turned away: account %s no longer owns that character.",
+        GET_NAME(connection.character), connection.host, connection.account_name);
+    return true;
+}
+
+// True when the selected character may be deleted from the menu, judged by the character as it is
+// saved now. Otherwise tells the player why and leaves the connection at the character menu or
+// closing.
+static bool may_delete_selected_character(descriptor_data& connection)
+{
+    if (refuse_unowned_character(connection) || !reload_saved_character(connection)) {
+        return false;
+    }
+
+    const char_data& selected = *connection.character;
+    bool in_game = false;
+    for (const char_data* other = character_list; other != nullptr && !in_game; other = other->next) {
+        in_game = !IS_NPC(other) && is_own_body(selected, *other);
+    }
+
+    const char* refusal = nullptr;
+    if (in_game) {
+        refusal = "\n\rThat character is in the game. Quit there first.\n\r";
+    } else if (GET_LEVEL(&selected) >= LEVEL_GOD) {
+        refusal = "\n\rYou are immortal. Forget it.\n\r";
+    } else if (GET_LEVEL(&selected) > 20) {
+        refusal = "\n\rPlease ask an Arata or higher to delete you.\n\r";
+    }
+
+    if (refusal == nullptr) {
+        return true;
+    }
+
+    SEND_TO_Q(refusal, &connection);
+    show_character_menu(&connection);
+    STATE(&connection) = CON_SLCT;
+    return false;
+}
+
 void enter_game(descriptor_data& connection)
 {
     struct descriptor_data* d = &connection;
@@ -3283,12 +3350,7 @@ void enter_game(descriptor_data& connection)
 
     extern long secs_to_unretire(const struct char_data*);
 
-    if (!still_owns_selected_character(connection)) {
-        clear_account_backed_object_bytes_for_character(d->character);
-        SEND_TO_Q("This character is no longer available on your account. Please log in again.\n\r", d);
-        STATE(d) = CON_CLOSE;
-        vmudlog(NRM, "%s [%s] was kept out of the game: account %s no longer owns that character.",
-            GET_NAME(d->character), d->host, d->account_name);
+    if (refuse_unowned_character(connection)) {
         return;
     }
 
@@ -4751,6 +4813,11 @@ void nanny(struct descriptor_data* d, char* arg)
         break;
     case CON_DELCNF2:
         if (!strcmp(arg, "yes") || !strcmp(arg, "YES")) {
+            // The character can have changed since it was selected.
+            if (!may_delete_selected_character(*d)) {
+                return;
+            }
+
             if (PLR_FLAGGED(d->character, PLR_FROZEN)) {
                 SEND_TO_Q("You try to kill yourself, but the ice stops you.\n\r", d);
                 SEND_TO_Q("Character not deleted.\n\r\n\r", d);
@@ -4759,8 +4826,6 @@ void nanny(struct descriptor_data* d, char* arg)
             }
 
             SET_BIT(PLR_FLAGS(d->character), PLR_DELETED);
-
-            pkill_unref_character(d->character);
 
             account::AccountData account_data;
             if (*d->account_name) {
@@ -4774,11 +4839,14 @@ void nanny(struct descriptor_data* d, char* arg)
                     return;
                 }
 
+                // By position in the index, because another character can have the same player ID.
+                pkill_unref_character_by_index(d->pos);
                 if (d->pos >= 0 && d->pos <= top_of_p_table) {
                     player_table[d->pos].flags |= PLR_DELETED;
                     player_table[d->pos].ch_file[0] = '\0';
                 }
             } else {
+                pkill_unref_character(d->character);
                 save_char(d->character, NOWHERE, 0);
                 Crash_delete_file(GET_NAME(d->character));
                 delete_exploits_file(GET_NAME(d->character));

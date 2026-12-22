@@ -58,12 +58,11 @@ void bind_connection_to_account(descriptor_data& connection, const account::Acco
 // arrival text and a prompt. A body of the character already in the game is taken over
 // instead, and a character whose player ID another one in the game has is refused, both as
 // admit_selected_character does. An account character enters as it was last saved, however long
-// the connection waited: connection.character is replaced, so do not keep a pointer to it. When
-// the saved character or its objects cannot be read, or the account no longer owns it, the
-// connection is told and closing. A connection logged in to an account claims its session with
-// claim_account_session first. When the login's casts free the character, the connection is left
-// with no character and closing; when they extract it with no room to go to, it is left at the
-// character menu.
+// the connection waited. When the saved character or its objects cannot be read, or the account no
+// longer owns it, the connection is told and closing. A connection logged in to an account claims
+// its session with claim_account_session first. When the login's casts free the character, the
+// connection is left with no character and closing; when they extract it with no room to go to, it
+// is left at the character menu.
 void enter_game(descriptor_data& connection);
 
 #endif /* LOGIN_STEPS_H */
