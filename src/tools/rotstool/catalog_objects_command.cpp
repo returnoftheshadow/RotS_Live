@@ -1,5 +1,6 @@
 #include "catalog_objects_command.h"
 
+#include "import_roots.h"
 #include "path_boundary.h"
 #include "rots/catalog_exporters/object_catalog.h"
 #include "rots/diagnostic_log/null_logger.h"
@@ -8,23 +9,21 @@
 #include "rots/world_catalog/world_compiler.h"
 #include "rotstool_command.h"
 
-#include <algorithm>
-#include <cstdint>
 #include <filesystem>
 #include <fstream>
-#include <iomanip>
-#include <iterator>
-#include <random>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <system_error>
+#include <utility>
 
 namespace rotstool {
 namespace {
 
     namespace disk = std::filesystem;
 
-    constexpr int MAX_STAGING_ATTEMPTS = 16;
+    // docs/rotstool.md tells operators to look for this name after a failed cleanup.
+    constexpr std::string_view STAGING_PREFIX = ".rots-catalog-";
     constexpr const char* STAGED_FILENAME = "objects.html";
 
     void report_failure(std::ostream& err, const char* stage, const std::string& item,
@@ -89,117 +88,50 @@ namespace {
         return true;
     }
 
-    // True when child is neither equal to ancestor nor nested beneath it (using physical identity).
-    bool excludes_ancestor(disk::path child, const disk::path& ancestor)
+    std::string staging_advice(const publication::CleanupReport& report)
     {
-        for (;;) {
-            std::error_code error;
-            if (disk::equivalent(child, ancestor, error) || error) {
-                return false;
-            }
-            const auto parent = child.parent_path();
-            if (child == parent) {
-                return true;
-            }
-            child = parent;
-        }
+        return report.staging_left ? "remove " + report.safe_locator + " manually" : "";
     }
 
-    bool is_private_directory(const disk::path& directory)
+    // Writes, flushes and closes the page. Returns the failure reason, or nullptr.
+    const char* write_page(const disk::path& staged_file, const std::string& html)
     {
-#ifndef _WIN32
-        std::error_code error;
-        const auto status = disk::symlink_status(directory, error);
-        if (error || !disk::is_directory(status) || disk::is_symlink(status)) {
-            return false;
+        std::ofstream stream(staged_file, std::ios::binary | std::ios::trunc);
+        if (!stream.is_open()) {
+            return "STAGING_OPEN_FAILED";
         }
-        constexpr auto exposed = disk::perms::group_all | disk::perms::others_all;
-        return (status.permissions() & exposed) == disk::perms::none;
-#else
-        // std::filesystem permissions cannot establish Windows ACL privacy.
-        static_cast<void>(directory);
-        return false;
-#endif
+        stream.write(html.data(), static_cast<std::streamsize>(html.size()));
+        stream.flush();
+        stream.close();
+        return stream.fail() ? "OUTPUT_CLOSE_FAILED" : nullptr;
     }
 
-    std::string generate_staging_name()
+    // Stages the page as a closed, owner-only file. Returns the failure reason, or nullptr.
+    const char* stage_page(publication::PrivateStaging& staging, const std::string& html)
     {
-        std::random_device device;
-        const std::uint64_t high = static_cast<std::uint64_t>(device());
-        const std::uint64_t low = static_cast<std::uint64_t>(device());
-        std::ostringstream name;
-        name << ".rots-catalog-" << std::hex << std::setfill('0')
-             << std::setw(8) << high << std::setw(8) << low;
-        return name.str();
+        const auto staged_file = staging.prepare_file(STAGED_FILENAME);
+        if (!staged_file) {
+            return "STAGING_OPEN_FAILED";
+        }
+        if (const char* reason = write_page(*staged_file.value(), html)) {
+            return reason;
+        }
+        return staging.seal_file(STAGED_FILENAME) ? nullptr : "STAGING_PERMISSION_FAILED";
     }
 
-    bool reserve_staging_dir(const disk::path& parent, disk::path& out_dir, std::string& out_name)
+    // What the operator must do after a page that failed verification was rolled back.
+    std::string rollback_advice(const publication::CleanupReport& report)
     {
-        for (int attempt = 0; attempt < MAX_STAGING_ATTEMPTS; ++attempt) {
-            const std::string name = generate_staging_name();
-            const disk::path candidate = parent / name;
-            std::error_code error;
-            const bool created = disk::create_directory(candidate, error);
-            if (created && !error) {
-                disk::permissions(candidate, disk::perms::owner_all, error);
-                if (error) {
-                    std::error_code cleanup_error;
-                    disk::remove(candidate, cleanup_error);
-                    return false;
-                }
-                out_dir = candidate;
-                out_name = name;
-                return true;
-            }
-            if (error && error != std::errc::file_exists) {
-                return false;
-            }
+        std::string advice;
+        if (report.output_not_ours) {
+            advice = "output_changed_leave_for_manual_recovery";
+        } else if (report.output_left) {
+            advice = "partial_output_remains_inspect_manually";
         }
-        return false;
-    }
-
-    bool remove_entry(const disk::path& path, const CatalogObjectsHooks& hooks,
-        std::error_code& out_error)
-    {
-        out_error.clear();
-        const auto status = disk::symlink_status(path, out_error);
-        if (out_error == std::errc::no_such_file_or_directory) {
-            out_error.clear();
-            return true;
+        if (!advice.empty() && report.staging_left) {
+            advice += "; ";
         }
-        if (out_error || disk::is_symlink(status)) {
-            if (!out_error) {
-                out_error = std::make_error_code(std::errc::too_many_symbolic_link_levels);
-            }
-            return false;
-        }
-        if (hooks.remove_staging_entry) {
-            return hooks.remove_staging_entry(path, out_error);
-        }
-        return disk::remove(path, out_error) && !out_error;
-    }
-
-    // Cleans staged file and staging directory; returns false if either could not be removed.
-    bool cleanup_staging(const disk::path& staging_dir, const disk::path& staged_file,
-        const CatalogObjectsHooks& hooks)
-    {
-        std::error_code file_error;
-        const bool file_ok = remove_entry(staged_file, hooks, file_error);
-        std::error_code dir_error;
-        const bool dir_ok = remove_entry(staging_dir, hooks, dir_error);
-        return file_ok && dir_ok;
-    }
-
-    bool file_matches_bytes(const disk::path& file_path, const std::string& expected)
-    {
-        std::ifstream input(file_path, std::ios::binary);
-        if (!input.is_open()) {
-            return false;
-        }
-        const std::istreambuf_iterator<char> input_begin(input);
-        const std::istreambuf_iterator<char> input_end;
-        const bool equal = std::equal(input_begin, input_end, expected.begin(), expected.end());
-        return equal && !input.bad();
+        return advice + staging_advice(report);
     }
 
 } // namespace
@@ -207,11 +139,12 @@ namespace {
 int run_catalog_objects(const std::vector<std::string>& arguments,
     std::ostream& out, std::ostream& err)
 {
-    return run_catalog_objects_with_hooks(arguments, out, err, CatalogObjectsHooks { });
+    return run_catalog_objects_with_ops(
+        arguments, out, err, publication::PublicationOps::system());
 }
 
-int run_catalog_objects_with_hooks(const std::vector<std::string>& arguments,
-    std::ostream& out, std::ostream& err, const CatalogObjectsHooks& hooks)
+int run_catalog_objects_with_ops(const std::vector<std::string>& arguments,
+    std::ostream& out, std::ostream& err, const publication::PublicationOps& ops)
 {
     Request request;
     if (!parse_arguments(arguments, request)) {
@@ -243,6 +176,10 @@ int run_catalog_objects_with_hooks(const std::vector<std::string>& arguments,
         err << CATALOG_OBJECTS_USAGE << '\n';
         return EXIT_CODE_USAGE;
     }
+    if (!publication::is_safe_single_name(leaf.string())) {
+        report_failure(err, "preflight", "path", "UNSAFE_OR_SYMLINK_PATH");
+        return EXIT_CODE_FAILURE;
+    }
 
     const paths::BoundaryOptions boundary_options {
         paths::RelativePathPolicy::REQUIRE_ABSOLUTE,
@@ -271,14 +208,13 @@ int run_catalog_objects_with_hooks(const std::vector<std::string>& arguments,
         return EXIT_CODE_FAILURE;
     }
 
-    if (!excludes_ancestor(output_parent, lib_root)) {
+    if (!is_outside(output_parent, lib_root)) {
         report_failure(err, "preflight", "output", "OUTPUT_INSIDE_SOURCE");
         return EXIT_CODE_FAILURE;
     }
 
-    status_error.clear();
-    const auto output_status = disk::symlink_status(output_path, status_error);
-    if (status_error != std::errc::no_such_file_or_directory || disk::exists(output_status)) {
+    const auto output_status = ops.symlink_status(output_path, status_error);
+    if (output_status.type() != disk::file_type::not_found) {
         report_failure(err, "preflight", "output", "OUTPUT_ALREADY_EXISTS");
         return EXIT_CODE_FAILURE;
     }
@@ -314,104 +250,30 @@ int run_catalog_objects_with_hooks(const std::vector<std::string>& arguments,
     }
 
     const std::string expected_html = rendered_buffer.str();
-    disk::path staging_dir;
-    std::string staging_name;
-    if (!reserve_staging_dir(output_parent, staging_dir, staging_name)) {
+    publication::PrivateStaging staging;
+    if (!staging.reserve(output_parent, ops, STAGING_PREFIX)) {
         report_failure(err, "stage", "directory", "STAGING_CREATE_FAILED");
         return EXIT_CODE_FAILURE;
     }
 
-    const disk::path staged_file = staging_dir / STAGED_FILENAME;
-    std::ofstream stream(staged_file, std::ios::binary | std::ios::trunc);
-    if (!stream.is_open()) {
-        const bool clean = cleanup_staging(staging_dir, staged_file, hooks);
-        report_failure(err, "stage", "file", "STAGING_OPEN_FAILED",
-            clean ? "" : ("remove " + staging_name + " manually"));
+    if (const char* reason = stage_page(staging, expected_html)) {
+        report_failure(err, "stage", "file", reason, staging_advice(staging.rollback()));
         return EXIT_CODE_FAILURE;
     }
 
-    stream.write(expected_html.data(), static_cast<std::streamsize>(expected_html.size()));
-    stream.flush();
-    stream.close();
-
-    if (stream.fail()) {
-        const bool clean = cleanup_staging(staging_dir, staged_file, hooks);
-        report_failure(err, "stage", "file", "OUTPUT_CLOSE_FAILED",
-            clean ? "" : ("remove " + staging_name + " manually"));
-        return EXIT_CODE_FAILURE;
-    }
-
-    std::error_code perm_error;
-    disk::permissions(staged_file, disk::perms::owner_read | disk::perms::owner_write, perm_error);
-    if (perm_error) {
-        const bool clean = cleanup_staging(staging_dir, staged_file, hooks);
-        report_failure(err, "stage", "file", "STAGING_PERMISSION_FAILED",
-            clean ? "" : ("remove " + staging_name + " manually"));
-        return EXIT_CODE_FAILURE;
-    }
-
-    if (hooks.before_link) {
-        hooks.before_link(output_path);
-    }
-
-    std::error_code link_error;
-    if (hooks.create_link) {
-        hooks.create_link(staged_file, output_path, link_error);
-    } else {
-        disk::create_hard_link(staged_file, output_path, link_error);
-    }
-    if (link_error) {
-        const bool clean = cleanup_staging(staging_dir, staged_file, hooks);
-        const char* reason = (link_error == std::errc::file_exists)
+    const auto published = staging.publish_file(STAGED_FILENAME, output_path);
+    if (!published) {
+        const char* reason = published.error()->code == std::errc::file_exists
             ? "OUTPUT_ALREADY_EXISTS"
             : "HARD_LINK_FAILED";
-        report_failure(err, "publish", "output", reason,
-            clean ? "" : ("remove " + staging_name + " manually"));
+        report_failure(err, "publish", "output", reason, staging_advice(staging.rollback()));
         return EXIT_CODE_FAILURE;
     }
 
-    if (hooks.after_link_before_verify) {
-        hooks.after_link_before_verify(output_path);
-    }
-
-    std::error_code verify_error;
-    const auto published_status = disk::symlink_status(output_path, verify_error);
-    const bool same_identity = !verify_error && disk::is_regular_file(published_status)
-        && !disk::is_symlink(published_status)
-        && disk::equivalent(staged_file, output_path, verify_error) && !verify_error;
-    const bool content_ok = same_identity
-        && (hooks.verify_content
-                ? hooks.verify_content(staged_file, output_path)
-                : file_matches_bytes(output_path, expected_html));
-
-    if (!content_ok) {
-        // Only remove output_path when proven to be a non-symlink matching our staged file.
-        std::error_code rollback_status_error;
-        const auto rollback_status = disk::symlink_status(output_path, rollback_status_error);
-        const bool owned_leaf = !rollback_status_error
-            && !disk::is_symlink(rollback_status)
-            && disk::is_regular_file(rollback_status)
-            && disk::equivalent(staged_file, output_path, rollback_status_error)
-            && !rollback_status_error;
-        bool leaf_removed = false;
-        if (owned_leaf) {
-            std::error_code unlink_error;
-            leaf_removed = disk::remove(output_path, unlink_error) && !unlink_error;
-        }
-        const bool staging_clean = cleanup_staging(staging_dir, staged_file, hooks);
-        std::string recovery;
-        if (!owned_leaf) {
-            recovery = "output_changed_leave_for_manual_recovery";
-        } else if (!leaf_removed) {
-            recovery = "partial_output_remains_inspect_manually";
-        }
-        if (!staging_clean) {
-            if (!recovery.empty()) {
-                recovery += "; ";
-            }
-            recovery += "remove " + staging_name + " manually";
-        }
-        report_failure(err, "verify", "output", "READBACK_VERIFICATION_FAILED", recovery);
+    const auto read_back = staging.read_back(output_path);
+    if (!read_back || *read_back.value() != expected_html) {
+        report_failure(err, "verify", "output", "READBACK_VERIFICATION_FAILED",
+            rollback_advice(staging.rollback()));
         return EXIT_CODE_FAILURE;
     }
 
@@ -421,10 +283,11 @@ int run_catalog_objects_with_hooks(const std::vector<std::string>& arguments,
         << " problems=" << report.problems.size()
         << " matches=" << selection.value()->matches << '\n';
 
-    if (!cleanup_staging(staging_dir, staged_file, hooks)) {
-        err << "WARNING catalog objects stage=cleanup item=" << staging_name
+    const auto cleaned = staging.cleanup_staging();
+    if (cleaned.staging_left) {
+        err << "WARNING catalog objects stage=cleanup item=" << cleaned.safe_locator
             << " reason=STAGING_CLEANUP_FAILED"
-            << " recovery=Verified output kept; remove " << staging_name
+            << " recovery=Verified output kept; remove " << cleaned.safe_locator
             << " manually without retrying.\n";
     }
     return EXIT_CODE_SUCCESS;

@@ -3,36 +3,38 @@
 
 namespace rotstool {
 namespace disk = std::filesystem;
-namespace {
-    // Compare physical identities to catch aliases even on case-insensitive filesystems.
-    bool excludes_ancestor(disk::path child, const disk::path& ancestor)
-    {
-        for (;;) {
-            std::error_code error;
-            if (disk::equivalent(child, ancestor, error) || error) {
-                return false;
-            }
-            const auto parent = child.parent_path();
-            if (child == parent) {
-                return true;
-            }
-            child = parent;
+
+bool is_outside(const disk::path& child, const disk::path& ancestor)
+{
+    disk::path current = child;
+    for (;;) {
+        std::error_code error;
+        if (disk::equivalent(current, ancestor, error) || error) {
+            return false;
         }
+        const auto parent = current.parent_path();
+        if (current == parent) {
+            return true;
+        }
+        current = parent;
     }
-} // namespace
+}
 
 bool are_separate_trees(const disk::path& first, const disk::path& second)
 {
-    return excludes_ancestor(first, second) && excludes_ancestor(second, first);
+    return is_outside(first, second) && is_outside(second, first);
 }
 
 bool is_private_directory(const disk::path& directory)
 {
 #ifndef _WIN32
     std::error_code error;
-    const auto status = disk::status(directory, error);
+    const auto status = disk::symlink_status(directory, error);
+    if (error || !disk::is_directory(status)) {
+        return false;
+    }
     constexpr auto exposed = disk::perms::group_all | disk::perms::others_all;
-    return !error && (status.permissions() & exposed) == disk::perms::none;
+    return (status.permissions() & exposed) == disk::perms::none;
 #else
     // std::filesystem permissions do not establish Windows ACL privacy.
     static_cast<void>(directory);
