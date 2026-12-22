@@ -3639,6 +3639,7 @@ void free_char(struct char_data* ch)
 
     RELEASE(ch->specials.poofIn);
     RELEASE(ch->specials.poofOut);
+    free_aliases(*ch);
 
     while (ch->affected)
         affect_remove(ch, ch->affected);

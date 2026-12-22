@@ -54,13 +54,14 @@ void bind_connection_to_account(descriptor_data& connection, const account::Acco
 [[nodiscard]] bool claim_account_session(descriptor_data& connection,
     const account::AccountData& account_data, std::string& out_refusal);
 
-// Puts the connection's admitted character into the game, in its load room, with its objects as
-// they are saved now, and sends the arrival text and a prompt. A body already in the game and a
-// shared player ID are handled as admit_selected_character does. A connection logged in to an
-// account claims its session with claim_account_session first. When the account no longer owns the
-// character, or its objects cannot be read, the connection is told and closing. When the login's
-// casts free the character, the connection is left with no character and closing; when they
-// extract it with no room to go to, it is left at the character menu.
+// Puts the connection's admitted character into the game, in its load room, and sends the arrival
+// text and a prompt. A body already in the game and a shared player ID are handled as
+// admit_selected_character does. An account character enters as it was last saved; when it is
+// deleted, it or its objects cannot be read, or the account no longer owns it, the connection is
+// told and closing. A connection logged in to an account claims its session with
+// claim_account_session first. When the login's casts free the character, the connection is left
+// with no character and closing; when they extract it with no room to go to, it is left at the
+// character menu.
 void enter_game(descriptor_data& connection);
 
 #endif /* LOGIN_STEPS_H */

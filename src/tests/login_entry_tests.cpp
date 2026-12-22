@@ -1,3 +1,4 @@
+#include "allocated_bytes.h"
 #include "login_test_fixtures.h"
 #include "login_world_test.h"
 #include "scoped_global.h"
@@ -6,7 +7,9 @@
 #include "account_management.h"
 #include "interpre.h"
 #include "objects_json.h"
+#include "pkill.h"
 #include "player_id_record.h"
+#include "spells.h"
 #include "structs.h"
 #include "utils.h"
 
@@ -18,8 +21,11 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 
 ACMD(do_whois);
+extern PKILL* pkill_tab;
+extern int pkill_tab_len;
 extern long top_idnum;
 
 namespace {
@@ -516,6 +522,176 @@ TEST_F(SecondConnectionTest, ClosingOneAtTheMenuLeavesTheOthersObjectsToLoad)
     EXPECT_EQ(position_of(connection.output(), "Your equipment was lost!"), std::string::npos);
 }
 
+TEST_F(SecondConnectionTest, EnteringUsesTheCharacterAsItWasLastSaved)
+{
+    select_from_roster(connection, "legolas");
+    // The same character played on another connection meanwhile, and was saved.
+    char_file_u saved { };
+    ASSERT_TRUE(read_stored_character("legolas", saved));
+    saved.level = 94;
+    saved.points.gold = 777;
+    saved.points.exp = 123456;
+    saved.points.spirit = 55;
+    saved.skills[SKILL_KICK] = 40;
+    saved.constabilities.str = 17;
+    saved.specials2.alignment = -300;
+    saved.specials2.mini_level = 9450;
+    saved.specials2.act |= PLR_FROZEN;
+    saved.specials2.freeze_level = 96;
+    saved.specials2.conditions[FULL] = 3;
+    std::snprintf(saved.title, sizeof(saved.title), "%s", "the Changed");
+    saved.affected[0].type = SPELL_ARMOR;
+    saved.affected[0].duration = 12;
+    std::string error_message;
+    ASSERT_TRUE(account::write_account_character_file(".", ACCOUNT_NAME, saved, &error_message)) << error_message;
+
+    connection.send("1");
+
+    ASSERT_EQ(connection.state(), CON_PLYNG) << connection.output();
+    const char_data* legolas = connection.character();
+    EXPECT_EQ(GET_LEVEL(legolas), 94);
+    EXPECT_EQ(GET_GOLD(legolas), 777);
+    EXPECT_EQ(GET_EXP(legolas), 123456);
+    EXPECT_EQ(legolas->points.spirit, 55);
+    EXPECT_EQ(legolas->skills[SKILL_KICK], 40);
+    EXPECT_EQ(legolas->constabilities.str, 17);
+    EXPECT_EQ(legolas->specials2.alignment, -300);
+    EXPECT_EQ(legolas->specials2.mini_level, 9450);
+    EXPECT_TRUE(PLR_FLAGGED(legolas, PLR_FROZEN));
+    EXPECT_EQ(legolas->specials2.freeze_level, 96);
+    EXPECT_EQ(legolas->specials2.conditions[FULL], 3);
+    EXPECT_STREQ(legolas->player.title, "the Changed");
+    ASSERT_NE(legolas->affected, nullptr);
+    EXPECT_EQ(legolas->affected->type, SPELL_ARMOR);
+}
+
+TEST_F(SecondConnectionTest, EnteringAgainAfterLeavingKeepsWhatIsNeverSaved)
+{
+    select_from_roster(connection, "legolas");
+    connection.send("1");
+    ASSERT_EQ(connection.state(), CON_PLYNG) << connection.output();
+    char_data* playing = connection.character();
+    const int number_in_play = playing->abs_number;
+    playing->specials.invis_level = 95;
+    playing->specials.poofIn = copy_for_game("arrives in a puff of smoke.");
+    GET_GOLD(playing) = 500;
+    // Leaving the game saves the character and returns the connection to the character menu.
+    extract_char(playing);
+    ASSERT_EQ(connection.state(), CON_SLCT);
+
+    connection.send("1");
+
+    ASSERT_EQ(connection.state(), CON_PLYNG) << connection.output();
+    const char_data* entered = connection.character();
+    EXPECT_EQ(GET_GOLD(entered), 500);
+    EXPECT_EQ(entered->specials.invis_level, 95);
+    EXPECT_STREQ(entered->specials.poofIn, "arrives in a puff of smoke.");
+    // Looting protection and other records in memory go by this number.
+    EXPECT_EQ(entered->abs_number, number_in_play);
+    ASSERT_GE(connection.descriptor().pos, 0);
+    EXPECT_STRCASEEQ(player_table[connection.descriptor().pos].name, "legolas");
+}
+
+TEST_F(SecondConnectionTest, EnteringAgainEndsHidingAndSneaking)
+{
+    select_from_roster(connection, "legolas");
+    connection.send("1");
+    ASSERT_EQ(connection.state(), CON_PLYNG) << connection.output();
+    char_data* playing = connection.character();
+    SET_BIT(playing->specials.affected_by, AFF_HIDE | AFF_SNEAK);
+    GET_HIDING(playing) = 40;
+    extract_char(playing);
+    ASSERT_EQ(connection.state(), CON_SLCT);
+
+    connection.send("1");
+
+    ASSERT_EQ(connection.state(), CON_PLYNG) << connection.output();
+    EXPECT_FALSE(IS_AFFECTED(connection.character(), AFF_HIDE | AFF_SNEAK));
+    EXPECT_EQ(GET_HIDING(connection.character()), 0);
+}
+
+TEST_F(SecondConnectionTest, EnteringKeepsNoSensesOfARaceTheCharacterNoLongerIs)
+{
+    char_file_u legolas = make_stored_character("legolas", 95, 5252);
+    legolas.race = RACE_ORC;
+    std::string error_message;
+    ASSERT_TRUE(account::write_account_character_file(".", ACCOUNT_NAME, legolas, &error_message)) << error_message;
+    select_from_roster(connection, "legolas");
+    ASSERT_TRUE(IS_AFFECTED(connection.character(), AFF_INFRARED));
+    legolas.race = RACE_HUMAN;
+    ASSERT_TRUE(account::write_account_character_file(".", ACCOUNT_NAME, legolas, &error_message)) << error_message;
+
+    connection.send("1");
+
+    ASSERT_EQ(connection.state(), CON_PLYNG) << connection.output();
+    EXPECT_FALSE(IS_AFFECTED(connection.character(), AFF_INFRARED));
+}
+
+// Not portable: standard C++ cannot observe a free, so this counts the allocator's bytes in use.
+TEST_F(SecondConnectionTest, EnteringAgainGivesBackTheOldAliases)
+{
+    if (!allocated_bytes()) {
+        GTEST_SKIP() << "this allocator cannot report the bytes in use";
+    }
+    // Far larger than anything else a round could keep.
+    constexpr std::size_t ALIAS_LENGTH = 4000;
+    // Rounds before measuring, so what the allocator caches or the game allocates once is not counted.
+    constexpr int WARM_UP_ROUNDS = 8;
+    constexpr int ROUNDS = 16;
+    // A quarter of what leaking every round's alias would keep.
+    constexpr std::size_t ALLOWED_GROWTH = ROUNDS * ALIAS_LENGTH / 4;
+    select_from_roster(connection, "legolas");
+    const auto play_and_leave = [this]() -> void {
+        connection.send("1");
+        ASSERT_EQ(connection.state(), CON_PLYNG) << connection.output();
+        char_data* playing = connection.character();
+        ASSERT_NE(playing->specials.alias, nullptr);
+        RELEASE(playing->specials.alias->command);
+        CREATE(playing->specials.alias->command, char, ALIAS_LENGTH);
+        extract_char(playing);
+        ASSERT_EQ(connection.state(), CON_SLCT);
+        connection.clear_output();
+    };
+    for (int round = 0; round < WARM_UP_ROUNDS; ++round) {
+        ASSERT_NO_FATAL_FAILURE(play_and_leave());
+    }
+    const std::size_t before = *allocated_bytes();
+
+    for (int round = 0; round < ROUNDS; ++round) {
+        ASSERT_NO_FATAL_FAILURE(play_and_leave());
+    }
+
+    const std::size_t after = *allocated_bytes();
+    EXPECT_LT(after, before + ALLOWED_GROWTH);
+}
+
+TEST_F(SecondConnectionTest, EnteringIsRefusedWhenTheCharacterWasDeletedMeanwhile)
+{
+    select_from_roster(connection, "legolas");
+    char_file_u saved { };
+    ASSERT_TRUE(read_stored_character("legolas", saved));
+    saved.specials2.act |= PLR_DELETED;
+    std::string error_message;
+    ASSERT_TRUE(account::write_account_character_file(".", ACCOUNT_NAME, saved, &error_message)) << error_message;
+
+    connection.send("1");
+
+    EXPECT_EQ(connection.state(), CON_CLOSE);
+    EXPECT_FALSE(game_holds(connection.character()));
+}
+
+TEST_F(SecondConnectionTest, EnteringIsRefusedWhenTheSavedCharacterCannotBeRead)
+{
+    select_from_roster(connection, "legolas");
+    const std::string character_path = account::account_character_player_path(".", ACCOUNT_NAME, "legolas");
+    std::ofstream(character_path) << "damaged";
+
+    connection.send("1");
+
+    EXPECT_EQ(connection.state(), CON_CLOSE);
+    EXPECT_FALSE(game_holds(connection.character()));
+}
+
 TEST_F(SecondConnectionTest, EnteringLoadsTheObjectsSavedSinceTheSelection)
 {
     select_from_roster(connection, "legolas");
@@ -639,6 +815,182 @@ TEST_F(SecondConnectionTest, EnteringEndsASwitchMadeSinceTheSelection)
     switched_connection.descriptor().original = nullptr;
     mob->desc = nullptr;
     free_char(mob);
+}
+
+namespace {
+
+// A connection that waits at legolas's character menu and then asks to delete him.
+class MenuDeletionTest : public SecondConnectionTest {
+protected:
+    void SetUp() override
+    {
+        SecondConnectionTest::SetUp();
+        std::string error_message;
+        ASSERT_TRUE(account::admin_verify_email(".", ACCOUNT_NAME, "test", ACCOUNT_CREATED_AT, nullptr, &error_message))
+            << error_message;
+        ASSERT_TRUE(save_legolas(10, 5252, 0));
+        select_from_roster(connection, "legolas");
+    }
+
+    // Saves legolas with this level, player ID and extra player flags.
+    ::testing::AssertionResult save_legolas(int level, long idnum, long flags)
+    {
+        char_file_u legolas = make_stored_character("legolas", level, idnum);
+        legolas.specials2.act |= flags;
+        std::string error_message;
+        if (!account::write_account_character_file(".", ACCOUNT_NAME, legolas, &error_message)) {
+            return ::testing::AssertionFailure() << error_message;
+        }
+        return ::testing::AssertionSuccess();
+    }
+
+    // Goes from the menu choice to the last confirmation.
+    void ask_to_delete()
+    {
+        connection.send("5");
+        ASSERT_EQ(connection.state(), CON_ACCTDELCNF1) << connection.output();
+        connection.send(ACCOUNT_PASSWORD);
+        ASSERT_EQ(connection.state(), CON_DELCNF2) << connection.output();
+    }
+
+    // Whether the account still lists legolas.
+    static bool still_listed()
+    {
+        account::AccountData account_data;
+        std::string error_message;
+        EXPECT_TRUE(account::read_account_file(".", ACCOUNT_NAME, &account_data, &error_message)) << error_message;
+        return account::account_has_character(account_data, "legolas");
+    }
+};
+
+} // namespace
+
+TEST_F(MenuDeletionTest, DeletesALowLevelCharacter)
+{
+    ask_to_delete();
+    connection.send("yes");
+
+    EXPECT_FALSE(still_listed());
+}
+
+TEST_F(MenuDeletionTest, UsesTheLevelTheCharacterHasNow)
+{
+    ask_to_delete();
+    ASSERT_TRUE(save_legolas(30, 5252, 0));
+
+    connection.send("yes");
+
+    EXPECT_EQ(connection.state(), CON_SLCT);
+    EXPECT_NE(position_of(connection.output(), "Please ask an Arata or higher to delete you."), std::string::npos)
+        << connection.output();
+    EXPECT_TRUE(still_listed());
+}
+
+TEST_F(MenuDeletionTest, KeepsACharacterThatWasFrozenMeanwhile)
+{
+    ask_to_delete();
+    ASSERT_TRUE(save_legolas(10, 5252, PLR_FROZEN));
+
+    connection.send("yes");
+
+    EXPECT_NE(position_of(connection.output(), "the ice stops you"), std::string::npos) << connection.output();
+    EXPECT_TRUE(still_listed());
+}
+
+TEST_F(MenuDeletionTest, NeverDeletesANewCharacterOfTheSameName)
+{
+    ask_to_delete();
+    ASSERT_TRUE(save_legolas(1, 6000, 0));
+
+    connection.send("yes");
+
+    EXPECT_EQ(connection.state(), CON_CLOSE);
+    EXPECT_TRUE(still_listed());
+}
+
+TEST_F(MenuDeletionTest, ClearsOnlyItsOwnPlayerKillRecords)
+{
+    // Boromir shares legolas's player ID. The swap puts him first in the player index.
+    constexpr int BOROMIR_INDEX = 0;
+    const int legolas_index = create_entry("boromir");
+    std::swap(player_table[BOROMIR_INDEX], player_table[legolas_index]);
+    player_table[BOROMIR_INDEX].idnum = 5252;
+    player_table[legolas_index].idnum = 5252;
+    for (int index = 0; index <= legolas_index; ++index) {
+        player_table[index].rank = PKILL_UNRANKED;
+        player_table[index].totalrank = PKILL_UNRANKED;
+    }
+    PKILL kill { };
+    kill.killer = legolas_index;
+    kill.victim = BOROMIR_INDEX;
+    const rots_tests::ScopedGlobal<PKILL*> only_kill { pkill_tab, &kill };
+    const rots_tests::ScopedGlobal<int> one_kill { pkill_tab_len, 1 };
+    ask_to_delete();
+
+    connection.send("yes");
+
+    ASSERT_FALSE(still_listed());
+    EXPECT_EQ(kill.killer, -1);
+    EXPECT_EQ(kill.victim, BOROMIR_INDEX);
+}
+
+TEST_F(MenuDeletionTest, AFailedDeletionKeepsTheCharacterAndItsPlayerKillRecords)
+{
+    const int legolas_index = connection.descriptor().pos;
+    ASSERT_GE(legolas_index, 0);
+    player_table[legolas_index].rank = PKILL_UNRANKED;
+    player_table[legolas_index].totalrank = PKILL_UNRANKED;
+    PKILL kill { };
+    kill.killer = legolas_index;
+    kill.victim = -1;
+    const rots_tests::ScopedGlobal<PKILL*> only_kill { pkill_tab, &kill };
+    const rots_tests::ScopedGlobal<int> one_kill { pkill_tab_len, 1 };
+    // A folder where the deletion sets a file aside, which it cannot replace.
+    const std::filesystem::path in_the_way
+        = account::account_character_exploits_path(".", ACCOUNT_NAME, "legolas") + ".delete-pending/inside";
+    std::error_code error;
+    std::filesystem::create_directories(in_the_way, error);
+    ASSERT_FALSE(error) << error.message();
+    ask_to_delete();
+
+    connection.send("yes");
+
+    EXPECT_EQ(connection.state(), CON_SLCT);
+    EXPECT_NE(position_of(connection.output(), "Character not deleted."), std::string::npos) << connection.output();
+    EXPECT_TRUE(still_listed());
+    EXPECT_EQ(kill.killer, legolas_index);
+    EXPECT_FALSE(PLR_FLAGGED(connection.character(), PLR_DELETED));
+}
+
+TEST_F(MenuDeletionTest, SaysTheCharacterWasNotDeletedWhenItCannotBeRead)
+{
+    ask_to_delete();
+    const std::string character_path = account::account_character_player_path(".", ACCOUNT_NAME, "legolas");
+    std::ofstream(character_path, std::ios::trunc) << "not a character";
+
+    connection.send("yes");
+
+    EXPECT_EQ(connection.state(), CON_CLOSE);
+    EXPECT_NE(position_of(connection.output(), "could not be loaded, so it has not been deleted."), std::string::npos)
+        << connection.output();
+    EXPECT_TRUE(still_listed());
+}
+
+TEST_F(MenuDeletionTest, NeverDeletesACharacterThatIsInTheGame)
+{
+    ask_to_delete();
+    char_data* playing_body = create_character_in_game("legolas", 10, 5252);
+    place_in_room(*playing_body, LOAD_ROOM_RNUM);
+
+    connection.send("yes");
+
+    EXPECT_EQ(connection.state(), CON_SLCT);
+    EXPECT_TRUE(still_listed());
+    EXPECT_TRUE(game_holds(playing_body));
+
+    world[LOAD_ROOM_RNUM].people = nullptr;
+    character_list = nullptr;
+    free_char(playing_body);
 }
 
 namespace {
@@ -827,12 +1179,12 @@ TEST_F(LoginEntryTest, EnteringTheGamePutsTheCharacterInItsLoadRoomAndPlaying)
 {
     ASSERT_TRUE(link_character(make_stored_character("legolas", 45, 5252)));
     select_from_roster(connection, "legolas");
-    char_data* legolas = connection.character();
 
     connection.send("1");
 
     EXPECT_EQ(connection.state(), CON_PLYNG);
-    ASSERT_EQ(connection.character(), legolas);
+    const char_data* legolas = connection.character();
+    ASSERT_NE(legolas, nullptr);
     EXPECT_EQ(legolas->in_room, LOAD_ROOM_RNUM);
     EXPECT_TRUE(room_holds(LOAD_ROOM_RNUM, legolas));
     EXPECT_TRUE(game_holds(legolas));
@@ -845,11 +1197,12 @@ TEST_F(LoginEntryTest, EnteringTheGameAppliesTheAccountPreferences)
     ASSERT_TRUE(link_character(make_stored_character("legolas", 45, 5252)));
     ASSERT_TRUE(set_account_preferences(PRF_COMPACT | PRF_WRAP));
     select_from_roster(connection, "legolas");
-    char_data* legolas = connection.character();
-    ASSERT_FALSE(PRF_FLAGGED(legolas, PRF_COMPACT));
-    ASSERT_FALSE(PRF_FLAGGED(legolas, PRF_WRAP));
+    ASSERT_FALSE(PRF_FLAGGED(connection.character(), PRF_COMPACT));
+    ASSERT_FALSE(PRF_FLAGGED(connection.character(), PRF_WRAP));
 
     connection.send("1");
+
+    const char_data* legolas = connection.character();
 
     EXPECT_TRUE(PRF_FLAGGED(legolas, PRF_COMPACT));
     EXPECT_TRUE(PRF_FLAGGED(legolas, PRF_WRAP));
@@ -867,14 +1220,11 @@ TEST_F(LoginEntryTest, EnteringTheGameLoadsTheAliasesSavedWithTheCharactersObjec
     ASSERT_TRUE(account::write_account_object_file(".", ACCOUNT_NAME, "legolas", object_bytes, &error_message))
         << error_message;
     select_from_roster(connection, "legolas");
-    char_data* legolas = connection.character();
-    ASSERT_EQ(legolas->specials.alias, nullptr);
+    ASSERT_EQ(connection.character()->specials.alias, nullptr);
 
-    // Selection holds the object file's contents for the character; entering the game reads the
-    // aliases from them.
     connection.send("1");
 
-    const alias_list* alias = legolas->specials.alias;
+    const alias_list* alias = connection.character()->specials.alias;
     ASSERT_NE(alias, nullptr);
     EXPECT_STREQ(alias->keyword, "gg");
     EXPECT_STREQ(alias->command, "get all corpse");

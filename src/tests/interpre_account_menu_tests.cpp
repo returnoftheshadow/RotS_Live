@@ -3886,6 +3886,7 @@ TEST(InterpreAccountMenu, ConfirmedAccountBackedDeleteReturnsToUsableAccountMenu
     register_pc_char(descriptor.character);
     descriptor.character->player.level = 10;
     descriptor.character->player.name = strdup("aragorn");
+    descriptor.character->specials2.idnum = 4242;
     descriptor.pos = create_entry(descriptor.character->player.name);
     ASSERT_GE(descriptor.pos, 0);
     const int deleted_player_index = descriptor.pos;
@@ -3995,6 +3996,7 @@ TEST(InterpreAccountMenu, SelectingAnotherLinkedCharacterAfterDeleteRecreatesDes
     descriptor.character->desc = &descriptor;
     descriptor.character->player.level = 10;
     descriptor.character->player.name = strdup("aragorn");
+    descriptor.character->specials2.idnum = 4242;
     descriptor.pos = create_entry(descriptor.character->player.name);
     ASSERT_GE(descriptor.pos, 0);
     player_table[descriptor.pos].flags = 0;
@@ -4091,6 +4093,7 @@ TEST(InterpreAccountMenu, FailedSelectionAfterDeleteDoesNotLeaveReplacementDescr
     descriptor.character->desc = &descriptor;
     descriptor.character->player.level = 10;
     descriptor.character->player.name = strdup("aragorn");
+    descriptor.character->specials2.idnum = 4242;
     descriptor.pos = create_entry(descriptor.character->player.name);
     ASSERT_GE(descriptor.pos, 0);
     player_table[descriptor.pos].flags = 0;
@@ -4167,6 +4170,7 @@ TEST(InterpreAccountMenu, CreatingNewCharacterAfterDeleteRecreatesDescriptorChar
     descriptor.character->desc = &descriptor;
     descriptor.character->player.level = 10;
     descriptor.character->player.name = strdup("aragorn");
+    descriptor.character->specials2.idnum = 4242;
     descriptor.pos = create_entry(descriptor.character->player.name);
     ASSERT_GE(descriptor.pos, 0);
     player_table[descriptor.pos].flags = 0;
@@ -4661,6 +4665,14 @@ TEST(InterpreAccountMenu, IntroduceCharForAccountBackedCharactersAvoidsLegacyFil
 
     EXPECT_EQ(player_id_record::recall(player_id_record::FILE_PATH), GET_IDNUM(descriptor.character))
         << "A new character's ID must be remembered, or it could be given out again.";
+
+    // Entering the game loads the saved character, so what was rolled must be in the file already.
+    char_file_u saved_character {};
+    ASSERT_TRUE(account::read_account_character_file(".", "acct", "aragorn", &saved_character, &error_message)) << error_message;
+    EXPECT_EQ(saved_character.weight, GET_WEIGHT(descriptor.character));
+    EXPECT_EQ(saved_character.height, GET_HEIGHT(descriptor.character));
+    EXPECT_EQ(saved_character.constabilities.str, descriptor.character->constabilities.str);
+    EXPECT_EQ(saved_character.level, GET_LEVEL(descriptor.character));
 
     struct stat file_info {};
     EXPECT_NE(stat("players", &file_info), 0)
