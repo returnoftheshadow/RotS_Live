@@ -3242,14 +3242,19 @@ static bool still_owns_selected_character(const descriptor_data& connection)
     return !was_read || stored_character.specials2.idnum == GET_IDNUM(connection.character);
 }
 
-// Gives character every saved value of stored_character. What is never saved stays: an immortal's
-// invisibility and arrival texts, and the number that looting protection goes by.
+// Gives character every saved value of stored_character. An immortal's invisibility and arrival
+// texts, and the number that looting protection goes by, are never saved and stay as they are.
 static void replace_saved_values(char_data& character, const char_file_u& stored_character)
 {
-    // store_to_char adds the saved affects and allocates these texts without releasing the old ones.
+    // store_to_char expects an empty character: it adds the saved affects and allocates new texts
+    // and aliases without releasing the old ones.
     while (character.affected != nullptr) {
         affect_remove(&character, character.affected);
     }
+    // Hiding, sneaking and an old race's senses are not affects, so nothing above ends them.
+    character.specials.affected_by = 0;
+    GET_HIDING(&character) = 0;
+    free_aliases(character);
     stop_editing_text({ &character.player.name, &character.player.title, &character.player.short_descr,
         &character.player.long_descr, &character.player.description });
     RELEASE(character.player.name);
@@ -3263,8 +3268,9 @@ static void replace_saved_values(char_data& character, const char_file_u& stored
 // Brings the connection's selected account character up to date with the character as it is saved
 // now. The connection may have waited at the menu for any length of time while another one played
 // the same character. Returns false when the saved character cannot be used; the connection has
-// then been told and is closing.
-static bool reload_saved_character(descriptor_data& connection)
+// then been told and is closing. not_done says what that kept from happening, for the player and
+// the log: "has not entered the game".
+static bool reload_saved_character(descriptor_data& connection, const std::string& not_done)
 {
     if (connection.account_name[0] == '\0') {
         return true;
@@ -3282,10 +3288,12 @@ static bool reload_saved_character(descriptor_data& connection)
 
     if (!usable) {
         clear_account_backed_object_bytes_for_character(connection.character);
-        SEND_TO_Q("This character could not be loaded, so it has not entered the game. Please contact an immortal.\n\r", &connection);
+        const std::string message = "This character could not be loaded, so it " + not_done
+            + ". Please contact an immortal.\n\r";
+        SEND_TO_Q(message.c_str(), &connection);
         STATE(&connection) = CON_CLOSE;
-        vmudlog(NRM, "SYSERR: %s was kept out of the game: the saved character could not be used: %s",
-            name.c_str(), error_message.c_str());
+        vmudlog(NRM, "SYSERR: %s %s: the saved character could not be used: %s",
+            name.c_str(), not_done.c_str(), error_message.c_str());
         return false;
     }
 
@@ -3343,7 +3351,7 @@ static bool refuse_unowned_character(descriptor_data& connection)
 // closing.
 static bool may_delete_selected_character(descriptor_data& connection)
 {
-    if (refuse_unowned_character(connection) || !reload_saved_character(connection)) {
+    if (refuse_unowned_character(connection) || !reload_saved_character(connection, "has not been deleted")) {
         return false;
     }
 
@@ -3389,7 +3397,7 @@ void enter_game(descriptor_data& connection)
         return;
     }
 
-    if (!reload_saved_character(connection) || !stage_saved_objects(connection)) {
+    if (!reload_saved_character(connection, "has not entered the game") || !stage_saved_objects(connection)) {
         return;
     }
 
@@ -4877,7 +4885,7 @@ void nanny(struct descriptor_data* d, char* arg)
                     player_table[d->pos].ch_file[0] = '\0';
                 }
             } else {
-                pkill_unref_character(d->character);
+                pkill_unref_character_by_index(d->pos);
                 save_char(d->character, NOWHERE, 0);
                 Crash_delete_file(GET_NAME(d->character));
                 delete_exploits_file(GET_NAME(d->character));

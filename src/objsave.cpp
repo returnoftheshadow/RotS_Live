@@ -1589,6 +1589,16 @@ static void extract_rented_npc(char_data* npc)
     return true;
 }
 
+void free_aliases(char_data& character)
+{
+    while (character.specials.alias != nullptr) {
+        alias_list* first = character.specials.alias;
+        character.specials.alias = first->next;
+        RELEASE(first->command);
+        RELEASE(first);
+    }
+}
+
 // Reads board read pointers and null-terminated aliases (up to MAX_ALIAS + 1) from fp into ch;
 // returns TRUE at terminator, FALSE on I/O error or non-positive command length.
 int Crash_alias_load(struct char_data* ch, FILE* fp)

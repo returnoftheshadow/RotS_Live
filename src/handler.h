@@ -317,6 +317,8 @@ void Crash_save_all(void);
 FILE* Crash_get_file_by_name(const char* name, const char* mode);
 // Loads ch's saved items and returns the open FILE* positioned past them, or NULL on failure.
 FILE* Crash_load(struct char_data* ch);
+// Frees every alias of character, leaving it none.
+void free_aliases(char_data& character);
 // Brings <ch>, just read from its player file, into its room with its gear, aliases and followers,
 // then casts what the quiet dressing passed over (cast_quietly_worn_gear): <ch>'s gear first, then
 // each follower's as it comes in. Nothing more is cast once <ch> dies. Returns false when a cast

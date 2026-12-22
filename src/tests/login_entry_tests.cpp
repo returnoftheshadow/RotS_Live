@@ -1,3 +1,4 @@
+#include "allocated_bytes.h"
 #include "login_test_fixtures.h"
 #include "login_world_test.h"
 #include "scoped_global.h"
@@ -572,6 +573,76 @@ TEST_F(SecondConnectionTest, EnteringAgainAfterLeavingKeepsWhatIsNeverSaved)
     EXPECT_STRCASEEQ(player_table[connection.descriptor().pos].name, "legolas");
 }
 
+TEST_F(SecondConnectionTest, EnteringAgainEndsHidingAndSneaking)
+{
+    select_from_roster(connection, "legolas");
+    connection.send("1");
+    ASSERT_EQ(connection.state(), CON_PLYNG) << connection.output();
+    char_data* playing = connection.character();
+    SET_BIT(playing->specials.affected_by, AFF_HIDE | AFF_SNEAK);
+    GET_HIDING(playing) = 40;
+    extract_char(playing);
+    ASSERT_EQ(connection.state(), CON_SLCT);
+
+    connection.send("1");
+
+    ASSERT_EQ(connection.state(), CON_PLYNG) << connection.output();
+    EXPECT_FALSE(IS_AFFECTED(connection.character(), AFF_HIDE | AFF_SNEAK));
+    EXPECT_EQ(GET_HIDING(connection.character()), 0);
+}
+
+TEST_F(SecondConnectionTest, EnteringKeepsNoSensesOfARaceTheCharacterNoLongerIs)
+{
+    char_file_u legolas = make_stored_character("legolas", 95, 5252);
+    legolas.race = RACE_ORC;
+    std::string error_message;
+    ASSERT_TRUE(account::write_account_character_file(".", ACCOUNT_NAME, legolas, &error_message)) << error_message;
+    select_from_roster(connection, "legolas");
+    ASSERT_TRUE(IS_AFFECTED(connection.character(), AFF_INFRARED));
+    legolas.race = RACE_HUMAN;
+    ASSERT_TRUE(account::write_account_character_file(".", ACCOUNT_NAME, legolas, &error_message)) << error_message;
+
+    connection.send("1");
+
+    ASSERT_EQ(connection.state(), CON_PLYNG) << connection.output();
+    EXPECT_FALSE(IS_AFFECTED(connection.character(), AFF_INFRARED));
+}
+
+// Not portable: standard C++ cannot observe a free, so this counts the allocator's bytes in use.
+TEST_F(SecondConnectionTest, EnteringAgainGivesBackTheOldAliases)
+{
+    if (!allocated_bytes()) {
+        GTEST_SKIP() << "this allocator cannot report the bytes in use";
+    }
+    // Far larger than anything else a round could keep.
+    constexpr std::size_t ALIAS_LENGTH = 4000;
+    constexpr int WARM_UP_ROUNDS = 8;
+    constexpr int ROUNDS = 16;
+    select_from_roster(connection, "legolas");
+    const auto play_and_leave = [this]() -> void {
+        connection.send("1");
+        ASSERT_EQ(connection.state(), CON_PLYNG) << connection.output();
+        char_data* playing = connection.character();
+        ASSERT_NE(playing->specials.alias, nullptr);
+        RELEASE(playing->specials.alias->command);
+        CREATE(playing->specials.alias->command, char, ALIAS_LENGTH);
+        extract_char(playing);
+        ASSERT_EQ(connection.state(), CON_SLCT);
+        connection.clear_output();
+    };
+    for (int round = 0; round < WARM_UP_ROUNDS; ++round) {
+        ASSERT_NO_FATAL_FAILURE(play_and_leave());
+    }
+    const std::size_t before = *allocated_bytes();
+
+    for (int round = 0; round < ROUNDS; ++round) {
+        ASSERT_NO_FATAL_FAILURE(play_and_leave());
+    }
+
+    const std::size_t after = *allocated_bytes();
+    EXPECT_LT(after, before + ROUNDS * ALIAS_LENGTH / 4);
+}
+
 TEST_F(SecondConnectionTest, EnteringIsRefusedWhenTheCharacterWasDeletedMeanwhile)
 {
     select_from_roster(connection, "legolas");
@@ -811,17 +882,18 @@ TEST_F(MenuDeletionTest, ClearsOnlyItsOwnPlayerKillRecords)
 {
     // Boromir shares legolas's player ID and comes first in the player index.
     player_table[0].idnum = 1;
-    const int boromir_index = create_entry("boromir");
-    std::swap(player_table[0], player_table[boromir_index]);
-    player_table[0].idnum = 5252;
-    player_table[boromir_index].idnum = 5252;
-    for (int index = 0; index <= boromir_index; ++index) {
+    const int legolas_index = create_entry("boromir");
+    constexpr int BOROMIR_INDEX = 0;
+    std::swap(player_table[BOROMIR_INDEX], player_table[legolas_index]);
+    player_table[BOROMIR_INDEX].idnum = 5252;
+    player_table[legolas_index].idnum = 5252;
+    for (int index = 0; index <= legolas_index; ++index) {
         player_table[index].rank = PKILL_UNRANKED;
         player_table[index].totalrank = PKILL_UNRANKED;
     }
     PKILL kill { };
-    kill.killer = boromir_index;
-    kill.victim = 0;
+    kill.killer = legolas_index;
+    kill.victim = BOROMIR_INDEX;
     const rots_tests::ScopedGlobal<PKILL*> only_kill { pkill_tab, &kill };
     const rots_tests::ScopedGlobal<int> one_kill { pkill_tab_len, 1 };
     ask_to_delete();
@@ -830,7 +902,49 @@ TEST_F(MenuDeletionTest, ClearsOnlyItsOwnPlayerKillRecords)
 
     ASSERT_FALSE(still_listed());
     EXPECT_EQ(kill.killer, -1);
-    EXPECT_EQ(kill.victim, 0);
+    EXPECT_EQ(kill.victim, BOROMIR_INDEX);
+}
+
+TEST_F(MenuDeletionTest, AFailedDeletionKeepsTheCharacterAndItsPlayerKillRecords)
+{
+    const int legolas_index = connection.descriptor().pos;
+    ASSERT_GE(legolas_index, 0);
+    player_table[legolas_index].rank = PKILL_UNRANKED;
+    player_table[legolas_index].totalrank = PKILL_UNRANKED;
+    PKILL kill { };
+    kill.killer = legolas_index;
+    kill.victim = -1;
+    const rots_tests::ScopedGlobal<PKILL*> only_kill { pkill_tab, &kill };
+    const rots_tests::ScopedGlobal<int> one_kill { pkill_tab_len, 1 };
+    // A folder where the deletion sets a file aside, which it cannot replace.
+    const std::filesystem::path in_the_way
+        = account::account_character_exploits_path(".", ACCOUNT_NAME, "legolas") + ".delete-pending/inside";
+    std::error_code error;
+    std::filesystem::create_directories(in_the_way, error);
+    ASSERT_FALSE(error) << error.message();
+    ask_to_delete();
+
+    connection.send("yes");
+
+    EXPECT_EQ(connection.state(), CON_SLCT);
+    EXPECT_NE(position_of(connection.output(), "Character not deleted."), std::string::npos) << connection.output();
+    EXPECT_TRUE(still_listed());
+    EXPECT_EQ(kill.killer, legolas_index);
+    EXPECT_FALSE(PLR_FLAGGED(connection.character(), PLR_DELETED));
+}
+
+TEST_F(MenuDeletionTest, SaysTheCharacterWasNotDeletedWhenItCannotBeRead)
+{
+    ask_to_delete();
+    std::ofstream(account::account_character_player_path(".", ACCOUNT_NAME, "legolas"), std::ios::trunc)
+        << "not a character";
+
+    connection.send("yes");
+
+    EXPECT_EQ(connection.state(), CON_CLOSE);
+    EXPECT_NE(position_of(connection.output(), "could not be loaded, so it has not been deleted."), std::string::npos)
+        << connection.output();
+    EXPECT_TRUE(still_listed());
 }
 
 TEST_F(MenuDeletionTest, NeverDeletesACharacterThatIsInTheGame)
