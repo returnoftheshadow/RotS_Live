@@ -1139,15 +1139,16 @@ static void release_player_table()
     top_of_p_table = -1;
 }
 
-// Logs every pair of current characters that has the same player ID. Only one of them can be in the
-// game at a time (admit_selected_character), and records that name a player by ID may mean either.
+// Logs each current character whose player ID an earlier one in the index has, with that one's name.
+// Only one of them can be in the game at a time (admit_selected_character), and records that name a
+// player by ID may mean either.
 static void log_shared_player_ids()
 {
     std::unordered_map<int, const char*> first_names;
     for (int index = 0; index <= top_of_p_table; ++index) {
         const player_index_element& entry = player_table[index];
         const bool current = entry.name != nullptr && entry.name[0] != '\0' && !IS_SET(entry.flags, PLR_DELETED);
-        if (!current || entry.idnum <= 0) {
+        if (!current) {
             continue;
         }
 

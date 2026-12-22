@@ -350,6 +350,39 @@ TEST_F(LoginEntryTest, SelectingACharacterPlayedElsewhereTakesOverThatBody)
     EXPECT_EQ(std::string(other_connection.descriptor().output), "This body has been usurped!\n\r");
 }
 
+TEST_F(LoginEntryTest, AnImmortalRenamedWhileSwitchedReconnectsToTheOriginalBody)
+{
+    // The rename moved gandalf's files, but a switched immortal's body has no connection and is not
+    // saved, so the file still holds the old name.
+    const char_file_u gandalf = make_stored_character("gandalf", 95, 9595);
+    ASSERT_TRUE(link_character(gandalf));
+    std::string error_message;
+    ASSERT_TRUE(account::admin_rename_linked_character(".", ACCOUNT_NAME, "gandalf", "mithrandir",
+        CHARACTER_LINKED_AT, nullptr, &error_message))
+        << error_message;
+    char_data* original_body = create_character_in_game("Mithrandir", 95, 9595);
+    place_in_room(*original_body, LOAD_ROOM_RNUM);
+
+    connection.send("mithrandir");
+
+    EXPECT_EQ(connection.state(), CON_PLYNG) << connection.output();
+    EXPECT_EQ(connection.character(), original_body);
+}
+
+TEST_F(LoginEntryTest, ACharacterWhoseFileHoldsAnOldNameLoadsUnderTheAccountsName)
+{
+    const char_file_u gandalf = make_stored_character("gandalf", 95, 9595);
+    ASSERT_TRUE(link_character(gandalf));
+    std::string error_message;
+    ASSERT_TRUE(account::admin_rename_linked_character(".", ACCOUNT_NAME, "gandalf", "mithrandir",
+        CHARACTER_LINKED_AT, nullptr, &error_message))
+        << error_message;
+
+    select_from_roster(connection, "mithrandir");
+
+    EXPECT_STREQ(GET_NAME(connection.character()), "Mithrandir");
+}
+
 // Legolas is saved with the player ID of boromir, who is already in the game.
 class SharedPlayerIdTest : public LoginEntryTest {
 protected:
@@ -383,8 +416,7 @@ protected:
 
     // What the refused login reads.
     static constexpr std::string_view REFUSAL
-        = "Another character in the game has this character's player number, so it cannot enter.\n\r"
-          "Please contact an immortal.\n\r";
+        = "This character cannot enter the game right now. Please contact an immortal.\n\r";
 
     // The other player's body, waiting in the load room without a connection.
     char_data* boromir = nullptr;

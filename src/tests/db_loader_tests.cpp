@@ -1372,6 +1372,9 @@ TEST_F(DbLoader, BuildPlayerIndexWarnsAboutEverySharedPlayerIdAndKeepsTheCharact
         "players/F-J/frodo.20.1.42.1700000000.0",
         "players/K-O/legolas.20.1.42.1700000000.0",
         "players/P-T/sam.20.1.43.1700000000.0",
+        "players/A-E/bilbo.20.1.43.1700000000." + std::to_string(PLR_DELETED),
+        "players/U-Z/wormtongue.20.1.0.1700000000.0",
+        "players/F-J/gollum.20.1.0.1700000000.0",
     };
     for (const std::string folder : { "A-E", "F-J", "K-O", "P-T", "U-Z" }) {
         std::error_code error;
@@ -1387,9 +1390,12 @@ TEST_F(DbLoader, BuildPlayerIndexWarnsAboutEverySharedPlayerIdAndKeepsTheCharact
     build_player_index();
     const std::string log_text = testing::internal::GetCapturedStderr();
 
-    EXPECT_EQ(top_of_p_table, 3);
+    EXPECT_EQ(top_of_p_table, 6);
     EXPECT_NE(log_text.find("WARNING: boromir and frodo have the same player ID, 42."), std::string::npos) << log_text;
     EXPECT_NE(log_text.find("WARNING: boromir and legolas have the same player ID, 42."), std::string::npos) << log_text;
+    // Two characters without an ID keep each other out as well.
+    EXPECT_NE(log_text.find("WARNING: gollum and wormtongue have the same player ID, 0."), std::string::npos) << log_text;
+    // Bilbo is deleted, so sam shares his ID with nobody.
     EXPECT_EQ(log_text.find(", 43."), std::string::npos) << log_text;
 }
 

@@ -2918,12 +2918,15 @@ static bool refuse_shared_player_id(descriptor_data& connection)
         }
 
         clear_account_backed_object_bytes_for_character(connection.character);
-        SEND_TO_Q("Another character in the game has this character's player number, so it cannot enter.\n\r"
-                  "Please contact an immortal.\n\r",
-            &connection);
+        // The other character may be hidden, so only the log says that it is in the game, and only
+        // to staff who could see it.
+        SEND_TO_Q("This character cannot enter the game right now. Please contact an immortal.\n\r", &connection);
         STATE(&connection) = CON_CLOSE;
-        vmudlog(NRM, "Refused login of %s [%s]: %s is in the game with the same player ID, %ld.",
-            GET_NAME(&selected), connection.host, GET_NAME(other), GET_IDNUM(other));
+        const std::string player_id = std::to_string(GET_IDNUM(other));
+        const std::string report = std::string("Refused login of ") + GET_NAME(&selected) + " [" + connection.host
+            + "]: " + GET_NAME(other) + " is in the game with the same player ID, " + player_id + ".";
+        const int least_level = std::max<int>(LEVEL_GOD, GET_INVIS_LEV(other));
+        mudlog(report.c_str(), NRM, least_level, TRUE);
         return true;
     }
     return false;
@@ -3003,6 +3006,20 @@ void bind_connection_to_account(descriptor_data& connection, const account::Acco
     connection.bad_pws = 0;
 }
 
+// Gives character the name its account lists it under. A rename made while the character could not
+// be saved, such as a switched immortal's, leaves the old name in its file.
+static void use_listed_name(char_data& character, const std::string& listed_name)
+{
+    if (listed_name.empty() || ascii::equals_ignoring_case(GET_NAME(&character), listed_name)) {
+        return;
+    }
+
+    RELEASE(character.player.name);
+    CREATE(character.player.name, char, listed_name.size() + 1);
+    listed_name.copy(character.player.name, listed_name.size());
+    character.player.name[0] = ascii::to_upper(character.player.name[0]);
+}
+
 AccountCharacterSelection select_account_character(descriptor_data& connection,
     const account::AccountData& account_data, std::string_view character_name)
 {
@@ -3069,6 +3086,7 @@ AccountCharacterSelection select_account_character(descriptor_data& connection,
     d->pos = player_i;
     const bool created_selection_character = ensure_descriptor_character_for_account_selection(d);
     store_to_char(&tmp_store, d->character);
+    use_listed_name(*d->character, selected_character_name);
     strncpy(d->pwd, tmp_store.pwd, MAX_PWD_LENGTH);
     d->pwd[MAX_PWD_LENGTH] = '\0';
 
