@@ -25,6 +25,29 @@ std::string temp_file()
     return path;
 }
 
+/* A lib directory with one object file, removed afterwards. */
+class TempLib {
+public:
+    TempLib()
+    {
+        char path[] = "/tmp/bootopts_lib_XXXXXX";
+        EXPECT_NE(mkdtemp(path), nullptr);
+        m_path = path;
+        std::filesystem::create_directories(objects());
+        std::ofstream(objects() + "/1.obj") << "#99999\n";
+    }
+    ~TempLib()
+    {
+        std::error_code ignored;
+        std::filesystem::remove_all(m_path, ignored);
+    }
+    const std::string& path() const { return m_path; }
+    std::string objects() const { return m_path + "/world/obj"; }
+
+private:
+    std::string m_path;
+};
+
 /* The running values are one table for the whole test program: each test
  * leaves the defaults behind, whatever it loaded or set and in any order. */
 class BootOptions : public ::testing::Test {
@@ -220,16 +243,17 @@ TEST_F(BootOptions, TextWithAControlCharacterIsLeftEmptyAndWarns)
 
 TEST_F(BootOptions, TextSetTakesEffectAndWritesTheFile)
 {
+    const TempLib live;
     std::string path = temp_file();
     boot_options_load(path.c_str());
     std::string error;
     ASSERT_TRUE(boot_option_set(BOOT_BANK_SLOTS, 30, &error, path.c_str())) << error;
-    ASSERT_TRUE(boot_text_option_set(BOOT_TEXT_LIVE_LIB, "/rots/live-default3791/lib", &error, path.c_str()))
+    ASSERT_TRUE(boot_text_option_set(BOOT_TEXT_LIVE_LIB, live.path(), &error, path.c_str()))
         << error;
-    EXPECT_EQ(boot_text_option(BOOT_TEXT_LIVE_LIB), "/rots/live-default3791/lib") << "takes effect when set";
-    EXPECT_EQ(boot_text_option_pending(BOOT_TEXT_LIVE_LIB), "/rots/live-default3791/lib");
+    EXPECT_EQ(boot_text_option(BOOT_TEXT_LIVE_LIB), live.path()) << "takes effect when set";
+    EXPECT_EQ(boot_text_option_pending(BOOT_TEXT_LIVE_LIB), live.path());
     boot_options_load(path.c_str()); /* "reboot" */
-    EXPECT_EQ(boot_text_option(BOOT_TEXT_LIVE_LIB), "/rots/live-default3791/lib");
+    EXPECT_EQ(boot_text_option(BOOT_TEXT_LIVE_LIB), live.path());
     EXPECT_EQ(boot_option(BOOT_BANK_SLOTS), 30) << "setting text keeps the numbers";
 
     ASSERT_TRUE(boot_text_option_set(BOOT_TEXT_LIVE_LIB, "", &error, path.c_str())) << error;
@@ -240,6 +264,7 @@ TEST_F(BootOptions, TextSetTakesEffectAndWritesTheFile)
 
 TEST_F(BootOptions, TextSetRefusesBadValuesAndAnUnreadableFile)
 {
+    const TempLib live;
     std::string path = temp_file();
     boot_options_load(path.c_str());
     std::string error;
@@ -247,7 +272,9 @@ TEST_F(BootOptions, TextSetRefusesBadValuesAndAnUnreadableFile)
     EXPECT_EQ(error, "live_lib: the value has a control character.");
     EXPECT_FALSE(boot_text_option_set(BOOT_TEXT_LIVE_LIB, std::string(BOOT_TEXT_OPTION_MAX + 1, 'a'), &error,
         path.c_str()));
-    EXPECT_TRUE(boot_text_option_set(BOOT_TEXT_LIVE_LIB, std::string(BOOT_TEXT_OPTION_MAX, 'a'), &error,
+    /* Extra slashes make a real path as long as a value may be. */
+    const std::string longest = live.path() + std::string(BOOT_TEXT_OPTION_MAX - live.path().size(), '/');
+    EXPECT_TRUE(boot_text_option_set(BOOT_TEXT_LIVE_LIB, longest, &error,
         path.c_str()))
         << error;
     std::remove(path.c_str());
@@ -261,6 +288,53 @@ TEST_F(BootOptions, TextSetRefusesBadValuesAndAnUnreadableFile)
     EXPECT_FALSE(boot_text_option_set(BOOT_TEXT_LIVE_LIB, "/x", &error, path.c_str()));
     EXPECT_EQ(error, "The settings file was unreadable at boot. Fix or remove it first.");
     std::remove(path.c_str());
+}
+
+TEST_F(BootOptions, LiveLibRefusesAFolderWithoutObjectFiles)
+{
+    const TempLib live;
+    const std::string path = temp_file();
+    boot_options_load(path.c_str());
+    std::string error;
+    ASSERT_TRUE(boot_text_option_set(BOOT_TEXT_LIVE_LIB, live.path(), &error, path.c_str())) << error;
+
+    EXPECT_FALSE(boot_text_option_set(BOOT_TEXT_LIVE_LIB, "/no/such/lib", &error, path.c_str()));
+    EXPECT_EQ(error, "live_lib: no object files can be read in\n\r  /no/such/lib/world/obj");
+
+    const TempLib empty;
+    std::filesystem::remove(empty.objects() + "/1.obj");
+    EXPECT_FALSE(boot_text_option_set(BOOT_TEXT_LIVE_LIB, empty.path(), &error, path.c_str())) << "an empty folder";
+    std::filesystem::create_directory(empty.objects() + "/2.obj");
+    std::ofstream(empty.objects() + "/index") << "1.obj\n";
+    EXPECT_FALSE(boot_text_option_set(BOOT_TEXT_LIVE_LIB, empty.path(), &error, path.c_str()))
+        << "a folder named like an object file, and another kind of file";
+
+    EXPECT_EQ(boot_text_option(BOOT_TEXT_LIVE_LIB), live.path()) << "a refused value changes nothing";
+    boot_options_load(path.c_str());
+    EXPECT_EQ(boot_text_option(BOOT_TEXT_LIVE_LIB), live.path()) << "nor the file";
+    std::remove(path.c_str());
+}
+
+TEST_F(BootOptions, LiveLibRefusesThisPortsOwnLib)
+{
+    const TempLib own;
+    const TempLib live;
+    const std::string path = temp_file();
+    boot_options_load(path.c_str());
+    const std::filesystem::path before = std::filesystem::current_path();
+    std::filesystem::current_path(own.path()); /* the game runs inside its lib */
+    std::string own_error, link_error, live_error;
+    const bool own_set = boot_text_option_set(BOOT_TEXT_LIVE_LIB, own.path(), &own_error, path.c_str());
+    std::filesystem::create_directory_symlink(own.path(), live.path() + "/link");
+    const bool link_set = boot_text_option_set(BOOT_TEXT_LIVE_LIB, live.path() + "/link", &link_error, path.c_str());
+    const bool live_set = boot_text_option_set(BOOT_TEXT_LIVE_LIB, live.path(), &live_error, path.c_str());
+    std::filesystem::current_path(before);
+    std::remove(path.c_str());
+
+    EXPECT_FALSE(own_set);
+    EXPECT_EQ(own_error, "live_lib: that is this port's own lib, not live's.");
+    EXPECT_FALSE(link_set) << "the same folder by another name";
+    EXPECT_TRUE(live_set) << live_error;
 }
 
 /* The reboot hour used to be written into limits.cpp as 10. */
@@ -300,12 +374,13 @@ TEST_F(BootOptions, ListShowsEachSettingOnOneLine)
 
 TEST_F(BootOptions, ListShowsAWaitingChangeUnderItsSettingOnly)
 {
+    const TempLib live;
     std::string path = temp_file();
     boot_options_load(path.c_str());
     std::string error;
     ASSERT_TRUE(boot_option_set(BOOT_DAILY_REBOOT_HOUR_UTC, 11, &error, path.c_str())) << error;
     ASSERT_TRUE(boot_option_set(BOOT_BANK_SLOTS, 12, &error, path.c_str())) << error;
-    ASSERT_TRUE(boot_text_option_set(BOOT_TEXT_LIVE_LIB, "/rots/live-default3791/lib", &error, path.c_str()))
+    ASSERT_TRUE(boot_text_option_set(BOOT_TEXT_LIVE_LIB, live.path(), &error, path.c_str()))
         << error;
     const std::string screen = gameoptions_screen();
     std::remove(path.c_str());
@@ -313,7 +388,7 @@ TEST_F(BootOptions, ListShowsAWaitingChangeUnderItsSettingOnly)
     EXPECT_NE(screen.find("Reboot/fee hour (at reboot)\n  After reboot: 11\nshape_copy "), std::string::npos) << screen;
     EXPECT_EQ(screen.find("After reboot"), screen.rfind("After reboot")) << screen;
     EXPECT_NE(screen.find("\nbank_slots                12       10  1-100 "), std::string::npos) << screen;
-    EXPECT_NE(screen.find("\nlive_lib: /rots/live-default3791/lib\n"), std::string::npos) << screen;
+    EXPECT_NE(screen.find("\nlive_lib: " + live.path() + "\n"), std::string::npos) << screen;
 }
 
 TEST_F(BootOptions, ListFitsTheScreenWithTheWidestValues)

@@ -12,8 +12,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <dirent.h>
 #include <fstream>
 #include <sstream>
+#include <sys/stat.h>
 #include <unistd.h>
 
 const boot_option_def BOOT_OPTION_DEFS[BOOT_OPTION_COUNT] = {
@@ -48,6 +50,41 @@ std::string text_value_problem(const std::string& value)
     for (unsigned char c : value)
         if (c < 32 || c == 127)
             return "has a control character";
+    return "";
+}
+
+/* True when `dir` holds at least one object file (*.obj) this game can read. */
+bool has_readable_object_file(const std::string& dir)
+{
+    DIR* objects = opendir(dir.c_str());
+    if (!objects)
+        return false;
+    bool found = false;
+    while (const dirent* entry = found ? nullptr : readdir(objects)) {
+        const std::string name = entry->d_name;
+        if (name.size() <= 4 || name.compare(name.size() - 4, 4, ".obj") != 0)
+            continue;
+        FILE* file = fopen((dir + "/" + name).c_str(), "r");
+        if (!file)
+            continue;
+        found = fgetc(file) != EOF; /* a folder opens but does not read */
+        fclose(file);
+    }
+    closedir(objects);
+    return found;
+}
+
+/* Why `lib` can't be live's lib directory, or empty when it can. This port's own lib would
+ * compare each object with itself, and nothing shape copy says would show it. */
+std::string live_lib_problem(const std::string& lib)
+{
+    const std::string objects = lib + "/world/obj";
+    struct stat theirs, ours;
+    if (stat(objects.c_str(), &theirs) == 0 && stat("world/obj", &ours) == 0 && theirs.st_dev == ours.st_dev
+        && theirs.st_ino == ours.st_ino)
+        return "that is this port's own lib, not live's.";
+    if (!has_readable_object_file(objects))
+        return "no object files can be read in\n\r  " + objects;
     return "";
 }
 } // namespace
@@ -230,6 +267,13 @@ bool boot_text_option_set(int index, const std::string& value, std::string* erro
     if (!problem.empty()) {
         *error = std::string(BOOT_TEXT_OPTION_DEFS[index].name) + ": the value " + problem + ".";
         return false;
+    }
+    if (index == BOOT_TEXT_LIVE_LIB && !value.empty()) {
+        const std::string lib_problem = live_lib_problem(value);
+        if (!lib_problem.empty()) {
+            *error = std::string(BOOT_TEXT_OPTION_DEFS[index].name) + ": " + lib_problem;
+            return false;
+        }
     }
     boot_options_values next = g_pending;
     next.text[index] = value;

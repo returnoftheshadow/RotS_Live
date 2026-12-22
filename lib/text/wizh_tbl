@@ -373,6 +373,8 @@ only the pulses in which it ran.
 Every hour one line of numbers is added to lib/perf_history, which
 survives reboots. Implementors can switch the timer off and on at once
 with 'gameoptions perf_timer 0' and 'gameoptions perf_timer 1'.
+
+Needs level 93, the same as shaping scripts.
 #
 GAMEOPTIONS
 
@@ -410,8 +412,9 @@ Settings:
                         ones (see perf); 0 switches the timer off.
   live_lib              text: live's lib directory as this port sees
                         it. Shape copy and shape reset read object
-                        versions from live's files there. Empty: live
-                        is not checked.
+                        versions from live's files there. Refused if no
+                        object files can be read there, or if it is this
+                        port's own lib. Empty: live is not checked.
 
 Examples:
 > gameoptions bank_slots 12

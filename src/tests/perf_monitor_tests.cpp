@@ -876,13 +876,13 @@ void type_perf(char_data& typist)
 }
 } // namespace
 
-TEST_F(PerfMonitor, PerfIsCommand256ForImmortals)
+TEST_F(PerfMonitor, PerfIsCommand256ForThoseWhoMayShapeScripts)
 {
     assign_command_pointers();
     EXPECT_STREQ(perf_command_name(256), "perf");
     EXPECT_EQ(number_of_command("restyle"), 255);
     EXPECT_EQ(cmd_info[256].command_pointer, do_perf);
-    EXPECT_EQ(cmd_info[256].minimum_level, LEVEL_IMMORT);
+    EXPECT_EQ(cmd_info[256].minimum_level, LEVEL_GOD);
 }
 
 TEST_F(PerfMonitor, PerfShowsTheNumbers)

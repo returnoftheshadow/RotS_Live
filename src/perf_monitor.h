@@ -105,7 +105,7 @@ bool perf_network_is_slow(const PerfNetwork& network);
 // The latest reading, taken once a minute.
 const PerfNetwork& perf_network_now();
 
-// The perf command: shows immortals the numbers since boot.
+// The perf command (LEVEL_GOD and up): shows the numbers since boot.
 ACMD(do_perf);
 
 // Every pulse timed since boot.

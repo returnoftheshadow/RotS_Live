@@ -2174,7 +2174,8 @@ void assign_command_pointers(void)
         FULL_TARGET, FULL_TARGET, 0);
     COMMANDO(255, POSITION_DEAD, do_restyle, LEVEL_GRGOD, FALSE, 0,
         FULL_TARGET, FULL_TARGET, 0);
-    COMMANDO(256, POSITION_DEAD, do_perf, LEVEL_IMMORT, TRUE, 0,
+    /* The level shape script asks for (do_shape): scripts can slow the game. */
+    COMMANDO(256, POSITION_DEAD, do_perf, LEVEL_GOD, TRUE, 0,
         FULL_TARGET, FULL_TARGET, 0);
 }
 

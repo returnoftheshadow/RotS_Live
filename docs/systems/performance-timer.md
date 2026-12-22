@@ -8,7 +8,7 @@ once, `1` switches it back on.
 |---|---|
 | `src/perf_stats.*` | The counters |
 | `src/perf_text.*` | Log lines, history rows and the `perf` screen |
-| `src/perf_monitor.*` | The live timer: clock, log, file, players and network; `do_perf` |
+| `src/perf_monitor.*` | The live timer: clock, log, file, players and network; `do_perf` (level 93, as for shaping scripts) |
 
 ## What is timed
 
