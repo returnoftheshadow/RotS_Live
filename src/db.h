@@ -126,8 +126,12 @@ void save_char(struct char_data*, int, int);
 int create_entry(const char*);
 // Returns the case-insensitive player_table index for name, creating one if absent, or -1 if empty.
 int ensure_player_index_entry(const char*);
-// Same as above, also recording character_path in ch_file; returns false (setting error_message)
-// on an empty character name or a path that does not fit in ch_file.
+// Gives in_out_stored_character the name its account lists it under. Leaves it alone when
+// listed_name is empty or differs only in case.
+void use_listed_name(char_file_u& in_out_stored_character, const std::string& listed_name);
+// As ensure_player_index_entry, also recording character_path in ch_file and raising top_idnum to
+// the character's player ID; returns false (setting error_message) on an empty character name or a
+// path that does not fit in ch_file.
 bool update_player_index_entry_from_store(
     struct char_file_u*, const char*, std::string* error_message = nullptr);
 // Initializes a newly created player character with starting defaults.

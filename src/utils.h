@@ -17,6 +17,7 @@
 
 #include <initializer_list>
 #include <string>
+#include <string_view>
 
 extern struct weather_data weather_info;
 extern sh_int square_root[];
@@ -54,8 +55,9 @@ char* PERS(struct char_data*, struct char_data*, int, int);
 void retire(struct char_data*);
 // Reverses retirement for character ch.
 void unretire(struct char_data*);
-// Returns the currently playing character with the given player idnum, or NULL if offline.
-struct char_data* find_playing_char(int);
+// Returns the character with this player ID and name, whatever the name's case, if someone is
+// playing it; else null.
+struct char_data* find_playing_char(int idnum, std::string_view name);
 // Applies post-move feedback after ch sneaks out of a room.
 void snuck_out(struct char_data*);
 // Applies post-move stealth state, feedback, and wait after ch sneaks into a room.

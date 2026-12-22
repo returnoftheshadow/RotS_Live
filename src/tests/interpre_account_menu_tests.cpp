@@ -8,6 +8,7 @@
 #include "../limits.h"
 #include "../objects_json.h"
 #include "../owned_character.h"
+#include "../player_id_record.h"
 #include "../profs.h"
 #include "../spells.h"
 #include "../structs.h"
@@ -4627,6 +4628,7 @@ TEST(InterpreAccountMenu, IntroduceCharForAccountBackedCharactersAvoidsLegacyFil
 
     ASSERT_EQ(mkdir("accounts", 0700), 0);
     ASSERT_EQ(mkdir("accounts/A-E", 0700), 0);
+    ASSERT_EQ(mkdir("misc", 0700), 0);
     ensure_test_world_room(1200);
     create_entry(const_cast<char*>("existingplayer"));
     create_entry(const_cast<char*>("secondplayer"));
@@ -4656,6 +4658,9 @@ TEST(InterpreAccountMenu, IntroduceCharForAccountBackedCharactersAvoidsLegacyFil
         const std::string stderr_output = stderr_redirect.read_contents();
         EXPECT_EQ(stderr_output.find("cannot remove"), std::string::npos) << stderr_output;
     }
+
+    EXPECT_EQ(player_id_record::recall(player_id_record::FILE_PATH), GET_IDNUM(descriptor.character))
+        << "A new character's ID must be remembered, or it could be given out again.";
 
     struct stat file_info {};
     EXPECT_NE(stat("players", &file_info), 0)

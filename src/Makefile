@@ -104,6 +104,7 @@ SOURCES := \
     perf_text.cpp \
     pkill.cpp \
     player_file_finalize.cpp \
+    player_id_record.cpp \
     profession_points.cpp \
     profs.cpp \
     prompt_marker.cpp \

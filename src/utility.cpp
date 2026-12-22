@@ -1872,23 +1872,29 @@ int find_player_in_table(const char* name, int idnum)
     return i;
 }
 
-/*
- * Return a pointer to the character structure associated with
- * `idnum'; this is possible ONLY if a character is playing!
- * find_playing_char will return NULL if no such player was
- * found.
- */
-struct char_data*
-find_playing_char(int idnum)
+// The ID alone is not enough: a few old characters share one.
+char_data* find_playing_char(int idnum, std::string_view name)
 {
-    struct descriptor_data* d;
-    extern struct descriptor_data* descriptor_list;
+    extern descriptor_data* descriptor_list;
 
-    for (d = descriptor_list; d; d = d->next)
-        if ((d->character && d->connected == CON_PLYNG) && (d->character->specials2.idnum == idnum))
-            return d->character;
+    for (const descriptor_data* connection = descriptor_list; connection != nullptr; connection = connection->next) {
+        char_data* character = connection->character;
+        if (character == nullptr || connection->connected != CON_PLYNG || character->specials2.idnum != idnum) {
+            continue;
+        }
 
-    return NULL;
+        // A switched immortal plays a mob, which is nobody's character.
+        if (IS_NPC(character)) {
+            continue;
+        }
+
+        const char* playing_name = GET_NAME(character);
+        if (ascii::equals_ignoring_case(playing_name, name)) {
+            return character;
+        }
+    }
+
+    return nullptr;
 }
 
 void set_mental_delay(struct char_data* ch, int value)

@@ -29,6 +29,7 @@ from rots_harness.accounts import (
 from rots_harness.characters import HARNESS_EMAIL, HARNESS_PASSWORD, IMPLEMENTOR, Character
 from rots_harness.game_log import log_lines_holding, read_game_log
 from rots_harness.game_text import QUIT_DROP_REPLY
+from rots_harness.immortal_commands import give_new_object, goto
 from rots_harness.launcher import LOGIN_EMAIL_PROMPT
 from rots_harness.saved_files import CHARACTER_FILE_KINDS, HARNESS_ACCOUNT_FILE, stored_account
 from rots_harness.session import (
@@ -66,6 +67,9 @@ MISMATCHED_PASSWORD = "Newpass88x"
 ACCOUNT_MENU_LOG_OUT = "0"
 # The character menu's back-to-the-account-menu choice (show_character_menu_impl, interpre.cpp).
 CHARACTER_MENU_BACK = "0"
+# What a character whose saved objects are missing reads as it enters the game (Crash_load,
+# objsave.cpp).
+EQUIPMENT_LOST = "Your equipment was lost!"
 # The reset menu's reset choice (CON_ACCTPWDFAIL in nanny, interpre.cpp).
 RESET_MENU_RESET = "1"
 # Wrong passwords before the reset menu, and wrong reset codes before the connection closes
@@ -303,6 +307,15 @@ def start_new_character(connection: GameSession) -> None:
     connection.expect([NEW_CHARACTER_NAME_PROMPT])
 
 
+def select_leaver(connection: GameSession) -> None:
+    """Sign in and select LEAVER, up to its character menu."""
+    sign_in(connection)
+    connection.send_line(ACCOUNT_MENU_PLAY)
+    connection.expect([CHARACTER_CHOICE_PROMPT])
+    connection.send_line(LEAVER.name)
+    connection.expect([CHARACTER_MENU_PROMPT])
+
+
 def exhaust_passwords(connection: GameSession) -> list[str]:
     """Enter the harness email, then wrong passwords until none are left; return each reply."""
     enter_email(connection)
@@ -332,6 +345,41 @@ def test_logging_out_of_the_account_menu_says_goodbye_and_closes_the_connection(
         assert closes_within(connection, CLOSE_TIMEOUT_SECONDS), (
             f"the connection stayed open after {GOODBYE_REPLY!r}"
         )
+
+
+@pytest.mark.account_menu_sessions
+@pytest.mark.characters(LEAVER, IMPLEMENTOR)
+def test_a_character_keeps_its_gear_when_its_other_login_ends_at_the_menu(server) -> None:
+    """Pins that two logins of one character do not cost it its gear.
+
+    Both wait at the character menu; one goes back to the account menu, then the other enters the
+    game.
+    """
+    leaver = server.login(LEAVER.name)
+    implementor = server.login(IMPLEMENTOR.name)
+    goto(implementor, world.ROOM_ARENA_CENTRE)
+    give_new_object(
+        implementor,
+        world.OBJECT_LEATHER_CAP,
+        "cap",
+        LEAVER.name.lower(),
+        short_description=world.OBJECT_LEATHER_CAP_SHORT_DESCRIPTION,
+    )
+    leaver.expect([world.OBJECT_LEATHER_CAP_SHORT_DESCRIPTION])
+    # The stop saves the character with the cap; quitting would drop it.
+    server.restart()
+
+    with account_connection(server.handle, server.run_dir, "waiting") as waiting:
+        select_leaver(waiting)
+        with account_connection(server.handle, server.run_dir, "leaving") as leaving:
+            select_leaver(leaving)
+            leaving.send_line(CHARACTER_MENU_BACK)
+            leaving.expect([ACCOUNT_MENU_PROMPT])
+        waiting.send_line(CHARACTER_MENU_ENTER)
+        entered = waiting.expect([ENTER_GAME_REPLY, EQUIPMENT_LOST])
+        assert EQUIPMENT_LOST not in entered, entered
+        carried = waiting.command("inventory")
+        assert carried.contains(world.OBJECT_LEATHER_CAP_SHORT_DESCRIPTION), carried.text
 
 
 @pytest.mark.account_menu_sessions
