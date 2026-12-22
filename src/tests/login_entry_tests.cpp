@@ -350,6 +350,87 @@ TEST_F(LoginEntryTest, SelectingACharacterPlayedElsewhereTakesOverThatBody)
     EXPECT_EQ(std::string(other_connection.descriptor().output), "This body has been usurped!\n\r");
 }
 
+// Legolas is saved with the player ID of boromir, who is already in the game.
+class SharedPlayerIdTest : public LoginEntryTest {
+protected:
+    // Boromir's ID, which legolas shares.
+    static constexpr long SHARED_ID = 5252;
+
+    void SetUp() override
+    {
+        LoginEntryTest::SetUp();
+        const char_file_u legolas = make_stored_character("legolas", 45, SHARED_ID);
+        ASSERT_TRUE(link_character(legolas));
+        boromir = create_character_in_game("boromir", 60, SHARED_ID);
+        place_in_room(*boromir, LOAD_ROOM_RNUM);
+    }
+
+    // Puts boromir under the control of player_connection.
+    void play_boromir(TestConnection& player_connection)
+    {
+        player_connection.descriptor().descriptor = OTHER_PLAYER_SOCKET;
+        player_connection.descriptor().character = boromir;
+        boromir->desc = &player_connection.descriptor();
+    }
+
+    // The other player's body, waiting in the load room without a connection.
+    char_data* boromir = nullptr;
+};
+
+// Legacy pin: a login takes over another character that has the same player ID.
+TEST_F(SharedPlayerIdTest, ALoginJoinsALinkDeadStrangersBody)
+{
+    connection.send("legolas");
+
+    EXPECT_EQ(connection.state(), CON_PLYNG);
+    EXPECT_EQ(connection.character(), boromir);
+    EXPECT_EQ(connection.output(), "Reconnecting.\n\r");
+}
+
+// Legacy pin: the player of the other character is disconnected.
+TEST_F(SharedPlayerIdTest, ALoginTakesOverAStrangerWhoIsPlaying)
+{
+    TestConnection boromirs_player(CON_PLYNG);
+    play_boromir(boromirs_player);
+
+    connection.send("legolas");
+
+    EXPECT_EQ(connection.character(), boromir);
+    EXPECT_EQ(connection.output(), "You take over your own body, already in use!\n\r");
+    EXPECT_EQ(boromirs_player.state(), CON_CLOSE);
+    EXPECT_EQ(boromirs_player.character(), nullptr);
+}
+
+// Legacy pin: a login takes the body of an immortal who is switched into a mob.
+TEST_F(SharedPlayerIdTest, ALoginJoinsTheBodyOfAStrangerSwitchedIntoAMob)
+{
+    char_data* mob = nullptr;
+    CREATE(mob, struct char_data, 1);
+    clear_char(mob, MOB_ISNPC);
+    SET_BIT(mob->specials2.act, MOB_ISNPC);
+    mob->nr = -1;
+    mob->player.name = copy_for_game("mob");
+    place_in_room(*mob, LOAD_ROOM_RNUM);
+    TestConnection switched_connection(CON_PLYNG);
+    switched_connection.descriptor().descriptor = OTHER_PLAYER_SOCKET;
+    switched_connection.descriptor().character = mob;
+    switched_connection.descriptor().original = boromir;
+    mob->desc = &switched_connection.descriptor();
+
+    connection.send("legolas");
+
+    EXPECT_EQ(connection.state(), CON_PLYNG);
+    EXPECT_EQ(connection.character(), boromir);
+    EXPECT_EQ(connection.output(), "Reconnecting to unswitched char.");
+    EXPECT_EQ(switched_connection.state(), CON_CLOSE);
+
+    // The game leaves the mob in the world; free it here once the old connection let it go.
+    if (switched_connection.character() == nullptr) {
+        mob->desc = nullptr;
+        free_char(mob);
+    }
+}
+
 TEST_F(LoginEntryTest, EnteringTheGamePutsTheCharacterInItsLoadRoomAndPlaying)
 {
     ASSERT_TRUE(link_character(make_stored_character("legolas", 45, 5252)));
