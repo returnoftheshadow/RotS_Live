@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -208,6 +209,50 @@ class ComponentBuildTest(unittest.TestCase):
         self.assertTrue(names)
         fragments = source.glob("*/component.mk")
         self.assertCountEqual(names, [fragment.parent.name for fragment in fragments])
+
+    def test_catalogue_describes_each_component_once(self) -> None:
+        names, rows = self.catalogue()
+        self.assertCountEqual(names, [row[0] for row in rows],
+            "give each component in standalone.txt exactly one row in CATALOG.md")
+        for name, responsibility, _, _ in rows:
+            with self.subTest(component=name):
+                self.assertRegex(responsibility, r"^Decides [^.]+\.$",
+                    "a responsibility is one sentence naming what the component decides")
+
+    def test_catalogue_says_which_components_the_server_uses(self) -> None:
+        source = Path(__file__).resolve().parents[1] / "src"
+        included: dict[str, set[str]] = {}
+        server_files = [*source.glob("*.cpp"), *source.glob("*.h"), *source.glob("mob_progs/*.cpp"),
+            *source.glob("mob_progs/*.h")]
+        for path in server_files:
+            text = path.read_text(encoding="utf-8", errors="replace")
+            for component, header in re.findall(r'#\s*include "rots/(\w+)/(\w+\.h)"', text):
+                included.setdefault(component, set()).add(header)
+        _, rows = self.catalogue()
+        for name, _, _, live in rows:
+            used = included.get(name, set())
+            named = set(re.findall(r"`(\w+\.h)`", live))
+            public = {path.name for path in (source / name / "include").rglob("*.h")}
+            with self.subTest(component=name):
+                if live in ("Offline", "Types"):
+                    self.assertEqual(set(), used, "the server includes this component")
+                elif live == "Yes":
+                    self.assertTrue(used, "no server file includes this component")
+                elif live.startswith("Partly: all but "):
+                    self.assertEqual(public - named, used)
+                else:
+                    self.assertTrue(live.startswith("Partly: "), f"unknown value: {live}")
+                    self.assertEqual(named, used)
+
+    @staticmethod
+    def catalogue() -> tuple[list[str], list[list[str]]]:
+        """Return the component names and the four cells of every CATALOG.md table row."""
+        folder = Path(__file__).resolve().parents[1] / "src/components"
+        names = (folder / "standalone.txt").read_text(encoding="utf-8").splitlines()
+        lines = (folder / "CATALOG.md").read_text(encoding="utf-8").splitlines()
+        rows = [[cell.strip() for cell in line.strip("|").split("|")] for line in lines
+            if line.startswith("|") and not line.startswith(("| Component ", "| --- "))]
+        return names, [[row[0].strip("`"), *row[1:]] for row in rows]
 
     def test_header_only_dependencies_cannot_escape_standalone_checks(self) -> None:
         components, owners, _ = self.manifest("first|0|A|||\nsecond|2|B|||private.h")

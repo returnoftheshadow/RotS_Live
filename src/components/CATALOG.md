@@ -1,0 +1,86 @@
+# Component catalogue
+
+Look here before writing a helper, type or constant anywhere in `src/`. Each component hides one
+design decision, and its row names that decision. Public headers are in
+`src/<component>/include/rots/<component>/`. Its `CMakeLists.txt` declares its layer and
+dependencies.
+
+**Live server** says what the running game may call today:
+
+- **Yes**: the game uses it.
+- **Partly**: the game uses only the headers named.
+- **Types**: plain values the game meets through other components.
+- **Offline**: only `rotstool` and tests use it. Do not call it from the game. Connecting it is a
+  migration step of its own, described in [the migration notes](README.md).
+
+## Text, values and results
+
+| Component | Responsibility | Look here for | Live server |
+| --- | --- | --- | --- |
+| `text_formatting` | Decides how ASCII text is classified and compared, how typed words are split, and how numbers and times are worded. | Letter case, digit tests and case-blind comparison (`ascii.h`), `N.keyword` and `all.` arguments, ordinals, the `time` report | Yes |
+| `json` | Decides which JSON the game's files may contain and how it is read and written. | `JsonReader`, `JsonReaderV2`, `JsonWriter`, escaping, hex digits | Yes |
+| `bit_flags` | Decides how flag bits are tested, changed and named as text. | `is_set`, `set_bit`, `format_bitflags` | Yes |
+| `color_palette` | Decides how colour codes and colour settings become escape sequences. | Shorthand and cube codes, colour slots, nearest ANSI colour | Yes |
+| `domain_ids` | Decides which record numbers may be mixed, by giving each kind its own type. | `PersistentId`, `ConnectionId`, `RoomVnum` | Types |
+| `outcome` | Decides how an operation reports success or failure without exceptions. | `Outcome`, `Status`, `ErrorCategory` | Yes |
+| `intrusive_lists` | Decides how linked game structs are walked, linked and unlinked safely. | `each`, `each_removable`, `IntrusiveList` | Yes |
+
+## Time, chance and the outside world
+
+| Component | Responsibility | Look here for | Live server |
+| --- | --- | --- | --- |
+| `clocks` | Decides how time is read and measured, and how often the crash-save runs. | `Clock`, `WorldClock`, `LapTimer`, the crash-save timer | Yes |
+| `dice` | Decides where random draws come from, so game rules can run from a fixed seed. | `RandomSource`, seeded and `std::rand` streams | Yes |
+| `net` | Decides how each platform's sockets behave the same to the game. | Listening, reading, writing, socket errors | Yes |
+| `diagnostic_log` | Decides how a library reports a problem without knowing where logs go. | `DiagnosticLogger`, `NullLogger`, `ScopedLogOnce` | Yes |
+| `boot_options` | Decides which boot options exist, their limits and defaults, and when the daily reboot they set is due. | Option keys, ranges, parsing the options file, minutes until the reboot | Yes |
+
+## Game rules
+
+| Component | Responsibility | Look here for | Live server |
+| --- | --- | --- | --- |
+| `class_catalog` | Decides the facts and formulas for races, classes and profession points, and holds a tested copy of the server's skill table. | Race numbers and traits, creation points, standard classes, skill names and levels | Partly: all but `skill_catalog.h` |
+| `character_creation` | Decides how abilities are rolled, and reproduces the server's starting records and level gains outside the server. | Ability rolls, starting records, level gains | Partly: `ability_rolls.h` |
+| `roster_order` | Decides which of an account's characters a roster shows, and in what order. | Roster sorting, filters, a race's side | Yes |
+| `account_domain` | Decides the rules of accounts: acceptable names and passwords, mailed codes, record changes, mail wording and password hashing. | Identity rules, code limits, account mails, `AccountService`, `PasswordHasher` | Partly: `account_changes.h`, `account_emails.h`, `code_answers.h`, `identity_rules.h`, `mailed_code.h` |
+
+## Saved data
+
+| Component | Responsibility | Look here for | Live server |
+| --- | --- | --- | --- |
+| `persistence_dto` | Decides which fields each saved record holds, whatever the file format. | Account, character, object, board, mail and world records | Types |
+| `persistence_codec` | Decides how player and operational records become file bytes and back, including old formats and what can be rescued from them. | JSON codecs, legacy binary and text readers, old enchantments, legacy passwords, stored-key checks, the board list and its web pages | Partly: `old_enchantments.h` |
+| `world_codecs` | Decides how authored world files become records and back without losing a byte. | Parsing and editing rooms, mobiles, objects, zones, shops, scripts and programs | Offline |
+| `storage_ports` | Decides what callers may ask of saved data, whatever stores it. | Store interfaces, `TransactionCoordinator`, `StoreError` | Offline |
+| `storage_fs` | Decides how records are kept on disk: where they live, how a batch is published or undone, and how old player data is imported and numbered. | `AtomicFileStore`, file paths, player import planning, `allocate_player_id` | Offline |
+| `character_repository` | Decides how a player's roster, character, belongings, vault and history stay in agreement. | Loading and committing a whole player, lookup by name, unique IDs | Offline |
+| `world_catalog` | Decides how authored world records become one compiled world under the server's boot rules. | `WorldCompiler`, `WorldCatalog`, `PrototypeCatalog` | Offline |
+| `catalog_exporters` | Decides how objects are chosen, grouped into catalogue tables and written as web pages. | Object tables, their selection and progress | Yes |
+| `legacy_archive` | Decides how a character's retired or replaced files are kept and brought back. | Archive bundles, restoring them | Yes |
+
+## Easily confused
+
+- **Rules the game still runs itself:** skills (`skills[]` in `consts.cpp`), level gains
+  (`profs.cpp`, `limits.cpp`), new-character setup (`db.cpp`, `limits.cpp`) and boards
+  (`boards.cpp`). `skill_catalog.h`, `character_progression.h`, `character_initializer.h` and
+  `board_catalog()` are copies, so change the server and the copy together. A new skill also needs
+  its saved name in `persistence_codec`.
+- **Secrets:** never draw a mailed code, reset code, salt or token from `dice`, `rand()` or a
+  `<random>` engine such as `std::mt19937`, because their output can be predicted. The game's codes
+  and salts come from the operating system in `account_management.cpp`. A service takes codes
+  through `account_domain::SecretSource`.
+- **Randomness and time in game rules:** take a `dice::RandomSource&` for draws and the current
+  time as a parameter in Unix seconds. Use a `clocks::Clock&` to measure elapsed time. Do not call
+  `rand()` or read the system clock inside a rule.
+- **Names and emails:** `account_domain/identity_rules.h` checks account names, emails, passwords
+  and the names of existing characters. A new character's name must also pass `valid_name` in
+  `ban.cpp`, which sets shorter limits and refuses banned names. `persistence_codec/identity.h`
+  checks stored keys inside the storage components.
+- **Flag tests:** `utils::is_set` is true only when every bit of the mask is set. The game's
+  `IS_SET` is true when any bit is, so they are not interchangeable.
+- **Letter case and digits:** use `text_formatting/ascii.h`. `json` does not depend on
+  `text_formatting`, so it has its own digit test.
+- **Whitespace:** `ascii.h` has no test for it yet. The two in `json_text.h` are JSON's own rules.
+  Add one to `ascii.h` rather than a new local copy.
+- **Failures:** return an `outcome::Outcome`. Stores report a `StoreError`, the player and
+  operational codecs a `CodecError`, and `world_codecs` a `Problem` with a byte offset.
