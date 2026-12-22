@@ -18,16 +18,16 @@
 
 const boot_option_def BOOT_OPTION_DEFS[BOOT_OPTION_COUNT] = {
     /* The bank reads these when used, and a vault already over a lowered limit still works. */
-    { "bank_slots", 10, 1, 100, "item slots in each bank vault", false },
-    { "bank_coin_limit_gold", 1000, 0, 100000, "most gold a bank vault holds", false },
+    { "bank_slots", 10, 1, 100, "Item slots in each vault", false },
+    { "bank_coin_limit_gold", 1000, 0, 100000, "Most gold a vault holds", false },
     /* Mid-run it could skip the reboot warnings, and move the bank's fee day under stored items. */
-    { "daily_reboot_hour_utc", 10, 0, 23, "hour (UTC) of the daily reboot and of the bank's fee day", true },
-    { "shape_copy", 0, 0, 1, "1: builders may use shape copy and shape reset here", false },
-    { "perf_timer", 1, 0, 1, "1: time each pulse and log slow ones (see perf)", false },
+    { "daily_reboot_hour_utc", 10, 0, 23, "Reboot/fee hour", true },
+    { "shape_copy", 0, 0, 1, "1 = shape copy/reset allowed", false },
+    { "perf_timer", 1, 0, 1, "1 = time pulses (see perf)", false },
 };
 
 const boot_text_option_def BOOT_TEXT_OPTION_DEFS[BOOT_TEXT_OPTION_COUNT] = {
-    { "live_lib", "live's lib directory, for object versions in shape copy and reset", false },
+    { "live_lib", "Live's lib directory, for object versions in shape copy and reset", false },
 };
 
 namespace {
@@ -263,28 +263,30 @@ ACMD(do_gameoptions)
             send_to_char("The settings file was unreadable at boot: defaults are in use, and no\n\r"
                          "setting can be changed until the file is fixed or removed.\n\r\n\r",
                 ch);
-        send_to_char("Setting                   Now  After reboot  Default  Range\n\r", ch);
+        send_to_char("Setting                  Now  Default  Range     What it does\n\r"
+                     "-----------------------------------------------------------------------------\n\r",
+            ch);
         for (int i = 0; i < BOOT_OPTION_COUNT; ++i) {
             const boot_option_def& def = BOOT_OPTION_DEFS[i];
-            char pending[16] = "";
-            if (boot_option_pending(i) != boot_option(i))
-                snprintf(pending, sizeof(pending), "%d", boot_option_pending(i));
-            snprintf(line, sizeof(line), "%-22s %6d  %12s  %7d  %d-%d\n\r", def.name, boot_option(i), pending,
-                def.def, def.min, def.max);
+            char range[32];
+            snprintf(range, sizeof(range), "%d-%d", def.min, def.max);
+            snprintf(line, sizeof(line), "%-21s %6d  %7d  %-8s  %s%s\n\r", def.name, boot_option(i), def.def,
+                range, def.what, def.reboot ? " (at reboot)" : "");
             send_to_char(line, ch);
-            snprintf(line, sizeof(line), "  %s%s\n\r", def.what, def.reboot ? " (at reboot)" : "");
-            send_to_char(line, ch);
+            if (boot_option_pending(i) != boot_option(i)) {
+                snprintf(line, sizeof(line), "  After reboot: %d\n\r", boot_option_pending(i));
+                send_to_char(line, ch);
+            }
         }
         for (int i = 0; i < BOOT_TEXT_OPTION_COUNT; ++i) {
             const boot_text_option_def& def = BOOT_TEXT_OPTION_DEFS[i];
             const std::string& now = boot_text_option(i);
             const std::string& next = boot_text_option_pending(i);
-            snprintf(line, sizeof(line), "\n\r%s (text, default empty)\n\r  %s%s\n\r", def.name, def.what,
-                def.reboot ? " (at reboot)" : "");
-            send_to_char(line, ch);
-            send_to_char(("  Now: " + (now.empty() ? std::string("(empty)") : now) + "\n\r").c_str(), ch);
+            send_to_char((std::string("\n\r") + def.name + ": " + (now.empty() ? "(empty)" : now) + "\n\r").c_str(), ch);
             if (next != now)
                 send_to_char(("  After reboot: " + (next.empty() ? std::string("(empty)") : next) + "\n\r").c_str(), ch);
+            snprintf(line, sizeof(line), "  %s%s\n\r", def.what, def.reboot ? " (at reboot)" : "");
+            send_to_char(line, ch);
         }
         return;
     }

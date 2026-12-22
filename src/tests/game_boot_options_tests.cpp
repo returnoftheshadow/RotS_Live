@@ -1,12 +1,15 @@
 #include "../game_boot_options.h"
+#include "../structs.h"
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <random>
+#include <sstream>
 #include <string>
 #include <system_error>
 #include <unistd.h>
@@ -261,6 +264,71 @@ TEST_F(BootOptions, TextSetRefusesBadValuesAndAnUnreadableFile)
 }
 
 /* The reboot hour used to be written into limits.cpp as 10. */
+namespace {
+/* What an implementor reads after typing `gameoptions`, without the carriage returns. */
+std::string gameoptions_screen()
+{
+    char_data character {};
+    descriptor_data connection {};
+    character.desc = &connection;
+    connection.character = &character;
+    connection.output = connection.small_outbuf;
+    connection.bufspace = SMALL_BUFSIZE - 1;
+    char no_argument[] = "";
+    do_gameoptions(&character, no_argument, nullptr, 0, 0);
+    std::string screen = connection.output;
+    screen.erase(std::remove(screen.begin(), screen.end(), '\r'), screen.end());
+    return screen;
+}
+} // namespace
+
+TEST_F(BootOptions, ListShowsEachSettingOnOneLine)
+{
+    boot_options_load(temp_file().c_str());
+    EXPECT_EQ(gameoptions_screen(),
+        "Setting                  Now  Default  Range     What it does\n"
+        "-----------------------------------------------------------------------------\n"
+        "bank_slots                10       10  1-100     Item slots in each vault\n"
+        "bank_coin_limit_gold    1000     1000  0-100000  Most gold a vault holds\n"
+        "daily_reboot_hour_utc     10       10  0-23      Reboot/fee hour (at reboot)\n"
+        "shape_copy                 0        0  0-1       1 = shape copy/reset allowed\n"
+        "perf_timer                 1        1  0-1       1 = time pulses (see perf)\n"
+        "\n"
+        "live_lib: (empty)\n"
+        "  Live's lib directory, for object versions in shape copy and reset\n");
+}
+
+TEST_F(BootOptions, ListShowsAWaitingChangeUnderItsSettingOnly)
+{
+    std::string path = temp_file();
+    boot_options_load(path.c_str());
+    std::string error;
+    ASSERT_TRUE(boot_option_set(BOOT_DAILY_REBOOT_HOUR_UTC, 11, &error, path.c_str())) << error;
+    ASSERT_TRUE(boot_option_set(BOOT_BANK_SLOTS, 12, &error, path.c_str())) << error;
+    ASSERT_TRUE(boot_text_option_set(BOOT_TEXT_LIVE_LIB, "/rots/live-default3791/lib", &error, path.c_str()))
+        << error;
+    const std::string screen = gameoptions_screen();
+    std::remove(path.c_str());
+
+    EXPECT_NE(screen.find("Reboot/fee hour (at reboot)\n  After reboot: 11\nshape_copy "), std::string::npos) << screen;
+    EXPECT_EQ(screen.find("After reboot"), screen.rfind("After reboot")) << screen;
+    EXPECT_NE(screen.find("\nbank_slots                12       10  1-100 "), std::string::npos) << screen;
+    EXPECT_NE(screen.find("\nlive_lib: /rots/live-default3791/lib\n"), std::string::npos) << screen;
+}
+
+TEST_F(BootOptions, ListFitsTheScreenWithTheWidestValues)
+{
+    std::string path = temp_file();
+    boot_options_load(path.c_str());
+    std::string error;
+    for (int i = 0; i < BOOT_OPTION_COUNT; ++i)
+        ASSERT_TRUE(boot_option_set(i, BOOT_OPTION_DEFS[i].max, &error, path.c_str())) << error;
+    std::istringstream lines(gameoptions_screen());
+    std::remove(path.c_str());
+    for (std::string line; std::getline(lines, line);)
+        EXPECT_LE(line.size(), 78u) << line;
+}
+
 TEST(DailyReboot, NoticesAndTheRebootFollowTheSetHourInUtc)
 {
     const time_t day = 1790812800; /* 2026-10-01 00:00:00 UTC */

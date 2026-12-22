@@ -1048,9 +1048,9 @@ def test_gameoptions_sets_bank_slots_at_once_and_the_reboot_hour_for_the_next_re
     """Pins when `gameoptions` settings take effect.
 
     bank_slots is written to lib/misc/game_boot_options.json and takes effect at once: the
-    `gameoptions` list shows 5 in use with nothing pending, and the depositor's `balance` counts
-    5 slots. daily_reboot_hour_utc still waits for the reboot: the reply says so, and the list
-    keeps the running hour with the new one under "After reboot". Nothing on this path draws.
+    `gameoptions` list shows 5 in use, and the depositor's `balance` counts 5 slots.
+    daily_reboot_hour_utc still waits for the reboot: the reply says so, and the list keeps the
+    running hour with the new one on an "After reboot" line below it. Nothing on this path draws.
     """
     implementor = server.login(IMPLEMENTOR.name)
     depositor = server.login(DEPOSITOR.name)
@@ -1061,7 +1061,7 @@ def test_gameoptions_sets_bank_slots_at_once_and_the_reboot_hour_for_the_next_re
     assert settings["bank_slots"] == 5, settings
     listing_reply = reply_to(implementor, "gameoptions", ["daily_reboot_hour_utc"], settle=STAFF_SETTLE_SECONDS)
     listing = listing_reply.replace("\r", "")
-    assert re.search(r"^bank_slots +5 +10 +1-100$", listing, re.MULTILINE), listing
+    assert re.search(r"^bank_slots +5 +10 +1-100 +Item slots in each vault$", listing, re.MULTILINE), listing
     balance = depositor.command("balance")
     assert balance.contains(slots_line(0, 5)), balance.text
 
@@ -1071,8 +1071,11 @@ def test_gameoptions_sets_bank_slots_at_once_and_the_reboot_hour_for_the_next_re
     staff_view = staff_reply(implementor, f"gameoptions daily_reboot_hour_utc {hour}")
     assert REBOOT_HOUR_SET_FORMAT.format(hour) in staff_view, staff_view
     listing = reply_to(implementor, "gameoptions", ["daily_reboot_hour_utc"], settle=STAFF_SETTLE_SECONDS).replace("\r", "")
-    assert re.search(rf"^daily_reboot_hour_utc +{running.group(1)} +{hour} +10 +0-23$", listing, re.MULTILINE), listing
-    assert "(at reboot)" in listing, listing
+    assert re.search(
+        rf"^daily_reboot_hour_utc +{running.group(1)} +10 +0-23 .*\(at reboot\)\n  After reboot: {hour}$",
+        listing,
+        re.MULTILINE,
+    ), listing
 
 
 @pytest.mark.bank_staff
