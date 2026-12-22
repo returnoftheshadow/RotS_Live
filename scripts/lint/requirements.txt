@@ -1,0 +1,3 @@
+# The C++ parser the declaration and comment checks read. Install with: make lint-setup
+tree-sitter==0.26.0
+tree-sitter-cpp==0.23.4

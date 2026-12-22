@@ -171,7 +171,7 @@ clean:
 
 # See the warning above the root Makefile's format target before running this.
 format:
-	clang-format -i -style=WebKit *.cpp *.h intrusive/*.h
+	clang-format -i -style=file $(shell find . -name '*.cpp' -o -name '*.h' | grep -v '^./protocol\.')
 
 # The unit tests are built by CMake only.
 test:

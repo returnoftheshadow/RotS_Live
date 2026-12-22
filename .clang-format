@@ -1,4 +1,8 @@
-BasedOnStyle: LLVM
-IndentWidth: 4
 Language: Cpp
-ColumnLimit: 100
+BasedOnStyle: WebKit
+IndentWidth: 4
+InsertBraces: true
+ColumnLimit: 0
+LineEnding: DeriveLF
+# account_management.cpp includes .cpp fragments in an order that compiles only as written.
+SortIncludes: Never

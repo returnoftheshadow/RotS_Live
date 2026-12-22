@@ -14,8 +14,11 @@ JOBS ?= $(shell getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)
 INTEGRATION_JOBS = $(if $(filter file,$(origin JOBS)),1,$(JOBS))
 # Extra ctest arguments, e.g. CTEST_ARGS='-R JsonUtils'.
 CTEST_ARGS ?=
-# Python used for the integration harness; point it at a virtual environment's python.
+# Python used for the integration harness and to create the linter's .venv; point it at a
+# virtual environment's python.
 PYTHON ?= python3
+# Python that runs the C++ linter: the .venv from make lint-setup when it exists, else PYTHON.
+LINT_PYTHON ?= $(if $(wildcard .venv/bin/python),.venv/bin/python,$(PYTHON))
 # Scenario group for make integration, e.g. GROUP=boot; empty runs every scenario.
 GROUP ?=
 # Groups make integration leaves out, separated by spaces or commas, e.g. SKIP_GROUPS="poison summon".
@@ -38,7 +41,7 @@ INTEGRATION_CHANGED_BASE := origin/release-frodo
 endif
 
 .DEFAULT_GOAL := help
-.PHONY: help configure setup build test run smoke-account integration-unit integration world-catalogue format clean
+.PHONY: help configure setup build test run smoke-account integration-unit integration world-catalogue lint-setup lint lint-deep lint-test format clean
 .PHONY: integration-build integration-changed integration-plan integration-shard-durations
 
 help:
@@ -60,11 +63,15 @@ help:
 	@printf "                         (BASE=<branch>, default origin/release-frodo)\n"
 	@printf "  make integration-shard-durations  Refresh the times CI's shards are balanced by\n"
 	@printf "                         from downloaded CI results (RESULTS=<folder>)\n"
-	@printf "  make format            clang-format the WHOLE tree -- see the warning above the target;\n"
-	@printf "                         format only your changed files instead\n"
+	@printf "  make lint-setup        Create .venv and install the C++ linter's Python packages\n"
+	@printf "  make lint              Check the C++ lines changed since the base branch against the style reference\n"
+	@printf "  make lint-deep         Also run clang-tidy on those lines, using the compile database in BUILD_DIR\n"
+	@printf "  make lint-test         Run the C++ linter's own unit tests\n"
+	@printf "  make format            clang-format the WHOLE tree with .clang-format -- see the warning above the target\n"
+	@printf "                         use git clang-format on your changes instead\n"
 	@printf "  make run               Build and start the server in the foreground\n"
 	@printf "  make clean             Clean the configured CMake build tree\n"
-	@printf "\nVariables: BUILD_DIR (%s), JOBS (%s), CMAKE_CONFIGURE_ARGS, CTEST_ARGS, PYTHON, GROUP, SKIP_GROUPS, CONFIRM, ZONE, CATEGORY, BASE, RESULTS\n" "$(BUILD_DIR)" "$(JOBS)"
+	@printf "\nVariables: BUILD_DIR (%s), JOBS (%s), CMAKE_CONFIGURE_ARGS, CTEST_ARGS, PYTHON, LINT_PYTHON, GROUP, SKIP_GROUPS, CONFIRM, ZONE, CATEGORY, BASE, RESULTS\n" "$(BUILD_DIR)" "$(JOBS)"
 	@printf "Changing CMAKE_CONFIGURE_ARGS needs a fresh BUILD_DIR; an existing tree keeps its cache.\n"
 
 $(CMAKE_CACHE):
@@ -129,13 +136,26 @@ integration-shard-durations:
 	@test -n "$$ROTS_IT_SHARD_RESULTS" || { echo "make integration-shard-durations needs RESULTS=<folder of downloaded CI results>" >&2; exit 2; }
 	PYTHONPATH="tests/integration$${PYTHONPATH:+:$$PYTHONPATH}" $(PYTHON) -m rots_harness.shard_durations -- "$$ROTS_IT_SHARD_RESULTS"
 
+# The linter's tree-sitter checks need these packages; the other checks run without them.
+lint-setup:
+	$(PYTHON) -m venv .venv && .venv/bin/pip install -r scripts/lint/requirements.txt
+
+lint:
+	$(LINT_PYTHON) -m scripts.lint.lint_changed
+
+# clang-tidy reads the compile database, so configure BUILD_DIR first (make configure).
+lint-deep:
+	$(LINT_PYTHON) -m scripts.lint.lint_changed --deep --build-dir $(BUILD_DIR)
+
+lint-test:
+	$(LINT_PYTHON) -m unittest discover -s scripts/lint -p '*_tests.py' -t .
+
 # DO NOT RUN THIS on a change you are about to commit. It is clang-format over the WHOLE
-# tree: ~1200 lines nobody touched get rewritten (db.cpp and act_wiz.cpp worst), and the
-# fragment #includes in account_management.cpp get reordered into something that does not
-# compile. Format only what you changed:
-#     cd src && clang-format -i -style=WebKit <files you changed>
-# (-style=WebKit is passed on the command line here too, which overrides the repo-root
-# .clang-format, so that file is effectively unused -- match WebKit.)
+# tree: thousands of lines nobody touched get rewritten, with braces added across the tree.
+# Include order is kept as written (.clang-format sets SortIncludes: Never). Format only your
+# changes:
+#     git clang-format $(git merge-base HEAD origin/release-frodo)
+# The repo-root .clang-format is the authority for both.
 format: $(CMAKE_CACHE)
 	+$(CMAKE) --build $(BUILD_DIR) --target format
 
