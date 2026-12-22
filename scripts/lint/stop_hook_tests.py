@@ -9,12 +9,12 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import List, Optional, Tuple
 from unittest import mock
 
 from scripts.lint import stop_hook
 from scripts.lint.changed_lines import BASE_ENVIRONMENT_VARIABLE
-from scripts.lint.changed_lines_tests import make_repository
+from scripts.lint.changed_lines_tests import make_repository, run_git, write_file
 from scripts.lint.findings import Finding, Severity, guide_section
 from scripts.lint.stop_hook import MAX_STOPS_WITHOUT_PROGRESS, StopState, decide_stop
 
@@ -70,7 +70,9 @@ class DecideStopTest(unittest.TestCase):
         self.assertTrue(output["reason"].startswith(stop_hook.BLOCK_LEAD))
         self.assertIn("src/compute.cpp:3: [blocking] missing-braces:", output["reason"])
         self.assertNotIn(stop_hook.ADVISORY_HEADING, output["reason"])
-        self.assertEqual(new_state, StopState(blocked_stops=1, last_blocking_count=1, advisory_shown=False))
+        self.assertEqual((new_state.blocked_stops, new_state.last_blocking_count), (1, 1))
+        self.assertFalse(new_state.advisory_shown)
+        self.assertEqual(len(new_state.last_blocking_keys), 1)
 
     def test_a_block_limits_the_agent_to_lines_it_wrote(self) -> None:
         output, _ = decide_stop([make_finding(3)], StopState())
@@ -165,7 +167,7 @@ class MainTest(unittest.TestCase):
     def test_a_clean_stop_keeps_the_base_message_shown(self) -> None:
         run_main(stop_payload(self.repo_root))
         os.environ[BASE_ENVIRONMENT_VARIABLE] = "HEAD"
-        with mock.patch.object(stop_hook, "run_fast_tier", return_value=[]):
+        with mock.patch.object(stop_hook, "fast_tier_findings", return_value=[]):
             run_main(stop_payload(self.repo_root))
         del os.environ[BASE_ENVIRONMENT_VARIABLE]
         _, stdout_text, _ = run_main(stop_payload(self.repo_root))
@@ -174,7 +176,7 @@ class MainTest(unittest.TestCase):
     def test_the_skip_variable_lets_the_agent_stop_silently(self) -> None:
         os.environ[BASE_ENVIRONMENT_VARIABLE] = "HEAD"
         os.environ[stop_hook.SKIP_ENVIRONMENT_VARIABLE] = "1"
-        with mock.patch.object(stop_hook, "run_fast_tier", return_value=[make_finding(3)]) as fast_tier:
+        with mock.patch.object(stop_hook, "fast_tier_findings", return_value=[make_finding(3)]) as fast_tier:
             exit_code, stdout_text, stderr_text = run_main(stop_payload(self.repo_root))
         self.assertEqual((exit_code, stdout_text, stderr_text), (0, "", ""))
         fast_tier.assert_not_called()
@@ -182,13 +184,13 @@ class MainTest(unittest.TestCase):
     def test_another_skip_value_still_checks(self) -> None:
         os.environ[BASE_ENVIRONMENT_VARIABLE] = "HEAD"
         os.environ[stop_hook.SKIP_ENVIRONMENT_VARIABLE] = "0"
-        with mock.patch.object(stop_hook, "run_fast_tier", return_value=[make_finding(3)]):
+        with mock.patch.object(stop_hook, "fast_tier_findings", return_value=[make_finding(3)]):
             _, stdout_text, _ = run_main(stop_payload(self.repo_root))
         self.assertEqual(hook_output(stdout_text)["decision"], "block")
 
     def test_a_crash_inside_the_linter_lets_the_agent_stop(self) -> None:
         os.environ[BASE_ENVIRONMENT_VARIABLE] = "HEAD"
-        with mock.patch.object(stop_hook, "run_fast_tier", side_effect=RuntimeError("linter exploded")):
+        with mock.patch.object(stop_hook, "fast_tier_findings", side_effect=RuntimeError("linter exploded")):
             exit_code, stdout_text, stderr_text = run_main(stop_payload(self.repo_root))
         self.assertEqual(exit_code, 0)
         self.assertEqual(stdout_text, "")
@@ -197,7 +199,7 @@ class MainTest(unittest.TestCase):
     def test_a_fresh_stop_starts_a_new_count_and_a_continuation_keeps_it(self) -> None:
         os.environ[BASE_ENVIRONMENT_VARIABLE] = "HEAD"
         exhausted_state = {"blocked_stops": MAX_STOPS_WITHOUT_PROGRESS, "last_blocking_count": 1, "advisory_shown": False}
-        with mock.patch.object(stop_hook, "run_fast_tier", return_value=[make_finding(3)]):
+        with mock.patch.object(stop_hook, "fast_tier_findings", return_value=[make_finding(3)]):
             self.state_file().parent.mkdir(parents=True, exist_ok=True)
             self.state_file().write_text(json.dumps(exhausted_state), encoding="utf-8")
             _, continuation_stdout, _ = run_main(stop_payload(self.repo_root, stop_hook_active=True))
@@ -207,12 +209,55 @@ class MainTest(unittest.TestCase):
         self.assertEqual(hook_output(fresh_stdout)["decision"], "block")
         self.assertEqual(json.loads(self.state_file().read_text(encoding="utf-8"))["blocked_stops"], 1)
 
+    def stops_after_each_message(self, findings_by_message: List[List[Finding]]) -> List[int]:
+        """How often each user message's agent is sent back, when it never fixes anything."""
+        blocked_counts = []
+        for findings in findings_by_message:
+            blocked = 0
+            with mock.patch.object(stop_hook, "fast_tier_findings", return_value=findings):
+                _, stdout_text, _ = run_main(stop_payload(self.repo_root, stop_hook_active=False))
+                while "decision" in (hook_output(stdout_text) or {}):
+                    blocked += 1
+                    _, stdout_text, _ = run_main(stop_payload(self.repo_root, stop_hook_active=True))
+            blocked_counts.append(blocked)
+        return blocked_counts
+
+    def test_a_finding_the_agent_gave_up_on_does_not_cost_turns_again(self) -> None:
+        os.environ[BASE_ENVIRONMENT_VARIABLE] = "HEAD"
+        # The line moves between messages, as it does when code above it is edited.
+        same_finding = [[make_finding(3)], [make_finding(3)], [make_finding(9)]]
+        self.assertEqual(self.stops_after_each_message(same_finding), [MAX_STOPS_WITHOUT_PROGRESS, 0, 0])
+
+    def test_a_new_finding_starts_a_new_count(self) -> None:
+        os.environ[BASE_ENVIRONMENT_VARIABLE] = "HEAD"
+        another_kind = [[make_finding(3)], [make_finding(3), make_finding(5, rule="short-name")]]
+        one_more = [[make_finding(3)], [make_finding(3), make_finding(5)]]
+        for messages in (another_kind, one_more):
+            with self.subTest(messages=messages):
+                self.state_file().unlink(missing_ok=True)
+                expected = [MAX_STOPS_WITHOUT_PROGRESS, MAX_STOPS_WITHOUT_PROGRESS]
+                self.assertEqual(self.stops_after_each_message(messages), expected)
+
+    def test_an_unedited_checkout_ahead_of_its_base_is_not_blocked(self) -> None:
+        run_git(self.repo_root, "tag", "stale")
+        write_file(self.repo_root, "src/compute.cpp", BASE_SOURCE + "int merged(int a) { return a; }\n")
+        run_git(self.repo_root, "commit", "--quiet", "--all", "-m", "someone else's merged change")
+        run_git(self.repo_root, "update-ref", "refs/remotes/origin/someone", "HEAD")
+        os.environ[BASE_ENVIRONMENT_VARIABLE] = "stale"
+        seen = []
+        with mock.patch.object(
+            stop_hook, "fast_tier_findings", side_effect=lambda _root, _base, _staged, changed: seen.append(changed) or []
+        ):
+            _, stdout_text, _ = run_main(stop_payload(self.repo_root))
+        self.assertEqual(stdout_text, "")
+        self.assertEqual(seen, [{}])
+
     def test_a_clean_stop_deletes_the_state(self) -> None:
         os.environ[BASE_ENVIRONMENT_VARIABLE] = "HEAD"
-        with mock.patch.object(stop_hook, "run_fast_tier", return_value=[make_finding(3)]):
+        with mock.patch.object(stop_hook, "fast_tier_findings", return_value=[make_finding(3)]):
             run_main(stop_payload(self.repo_root))
         self.assertTrue(self.state_file().is_file())
-        with mock.patch.object(stop_hook, "run_fast_tier", return_value=[]):
+        with mock.patch.object(stop_hook, "fast_tier_findings", return_value=[]):
             exit_code, stdout_text, _ = run_main(stop_payload(self.repo_root, stop_hook_active=True))
         self.assertEqual(exit_code, 0)
         self.assertEqual(stdout_text, "")

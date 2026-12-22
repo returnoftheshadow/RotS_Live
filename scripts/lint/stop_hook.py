@@ -1,11 +1,13 @@
 """The Stop hook for Claude Code and Codex: keep an agent working until its changed C++ lines pass the blocking checks.
 
 The agent's tool runs it when the agent tries to finish, with the hook payload on stdin. It runs
-the linter's fast tier on the working tree and prints one line of hook JSON, or nothing:
+the linter's fast tier on the working tree's lines that are not pushed yet, and prints one line of
+hook JSON, or nothing:
 
 - blocking findings make the agent continue, with the findings as its next prompt;
 - after MAX_STOPS_WITHOUT_PROGRESS blocked stops without fewer blocking findings, the agent may
-  stop, and is told what remains;
+  stop, and is told what remains; a new user message starts a new count only when it brings a
+  finding the last count did not have;
 - advisory findings alone are shown once;
 - a base that does not resolve, or anything that breaks, never blocks; the missing base is
   reported once per session;
@@ -22,13 +24,14 @@ import os
 import re
 import subprocess
 import sys
-from dataclasses import asdict, dataclass
+from collections import Counter
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-from scripts.lint.changed_lines import BASE_ENVIRONMENT_VARIABLE, INTEGRATION_BRANCH, default_base
+from scripts.lint.changed_lines import BASE_ENVIRONMENT_VARIABLE, INTEGRATION_BRANCH, default_base, own_changes
 from scripts.lint.findings import Finding, Severity, blocking, format_text
-from scripts.lint.lint_changed import run_fast_tier
+from scripts.lint.lint_changed import fast_tier_findings
 
 # How many blocked stops in a row without fewer blocking findings before the agent may stop anyway.
 MAX_STOPS_WITHOUT_PROGRESS = 3
@@ -87,6 +90,8 @@ class StopState:
     advisory_shown: bool = False
     # Whether this session has been told that the base does not resolve.
     base_message_shown: bool = False
+    # What the last blocked stop found, as _finding_keys gives it.
+    last_blocking_keys: List[str] = field(default_factory=list)
 
 
 def _listed(findings: List[Finding], budget: int) -> Tuple[List[Finding], int]:
@@ -115,6 +120,16 @@ def _findings_text(blocking_findings: List[Finding], advisory_findings: List[Fin
     return "\n".join(lines)
 
 
+def _finding_keys(findings: List[Finding]) -> List[str]:
+    """One text per finding that stays the same when lines above it are added or removed."""
+    return sorted(f"{finding.path}: {finding.rule}: {finding.message}" for finding in findings)
+
+
+def _brings_new_findings(findings: List[Finding], known_keys: List[str]) -> bool:
+    """Whether findings has a blocking finding, or one more of the same kind, that known_keys lacks."""
+    return bool(Counter(_finding_keys(blocking(findings))) - Counter(known_keys))
+
+
 def decide_stop(findings: List[Finding], state: StopState) -> Tuple[Optional[dict], StopState]:
     """The hook's JSON output for a stop with findings (None for silence) and the state to remember.
 
@@ -129,7 +144,12 @@ def decide_stop(findings: List[Finding], state: StopState) -> Tuple[Optional[dic
             blocked_stops = state.blocked_stops + 1
         else:
             blocked_stops = 1
-        new_state = StopState(blocked_stops, blocking_count, state.advisory_shown)
+        new_state = StopState(
+            blocked_stops,
+            blocking_count,
+            state.advisory_shown,
+            last_blocking_keys=_finding_keys(blocking_findings),
+        )
         if blocked_stops > MAX_STOPS_WITHOUT_PROGRESS:
             remaining = _findings_text(blocking_findings, [], advisory_heading=False)
             message = f"Style findings remain after {MAX_STOPS_WITHOUT_PROGRESS} attempts: {blocking_count} blocking.\n{remaining}"
@@ -160,6 +180,7 @@ def _load_state(state_path: Path) -> StopState:
             last_blocking_count=int(saved["last_blocking_count"]),
             advisory_shown=bool(saved["advisory_shown"]),
             base_message_shown=bool(saved.get("base_message_shown", False)),
+            last_blocking_keys=[str(key) for key in saved.get("last_blocking_keys", [])],
         )
     except (OSError, ValueError, TypeError, KeyError):
         return StopState()
@@ -220,12 +241,13 @@ def _hook_output(payload: dict) -> Optional[dict]:
         state.base_message_shown = True
         _save_state(state_path, state)
         return {"systemMessage": UNRESOLVABLE_BASE_MESSAGE}
-    if payload.get("stop_hook_active") is not True:
-        # A fresh stop, not one the hook caused, starts a new count.
-        state.blocked_stops = 0
     # Only the hook JSON may reach stdout; anything the linter prints goes to stderr.
     with contextlib.redirect_stdout(sys.stderr):
-        findings = run_fast_tier(repo_root, base, False)
+        findings = fast_tier_findings(repo_root, base, False, own_changes(repo_root, base))
+    # A stop the hook did not cause follows a user message. Findings the agent already gave up on
+    # keep their count, or every message would cost another MAX_STOPS_WITHOUT_PROGRESS turns.
+    if payload.get("stop_hook_active") is not True and _brings_new_findings(findings, state.last_blocking_keys):
+        state.blocked_stops = 0
     output, new_state = decide_stop(findings, state)
     new_state.base_message_shown = state.base_message_shown
     if findings or new_state.base_message_shown:

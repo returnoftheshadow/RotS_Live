@@ -14,6 +14,7 @@ from scripts.lint.changed_lines import (
     C_PLUS_PLUS_SUFFIXES,
     EXCLUDED_PATHS,
     default_base,
+    own_changes,
     parse_zero_context_diff,
     staged_changes,
     working_tree_changes,
@@ -174,6 +175,54 @@ class DefaultBaseTest(unittest.TestCase):
             with mock.patch.dict(os.environ, {}):
                 os.environ.pop("ROTS_LINT_BASE", None)
                 self.assertEqual(default_base(repo_root), expected)
+
+
+class OwnChangesTest(unittest.TestCase):
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        # A clone whose integration branch ref stays at the first commit, tagged "stale".
+        self.repo_root = Path(folder.name)
+        make_repository(self.repo_root, {"src/a.cpp": "int a;\n"})
+        run_git(self.repo_root, "tag", "stale")
+
+    def commit(self, content: str, pushed: bool) -> None:
+        """Commits content as src/a.cpp, and gives it to a remote-tracking branch when pushed."""
+        write_file(self.repo_root, "src/a.cpp", content)
+        run_git(self.repo_root, "commit", "--quiet", "--all", "-m", "change")
+        if pushed:
+            run_git(self.repo_root, "update-ref", "refs/remotes/origin/topic", "HEAD")
+
+    def test_pushed_lines_are_not_the_agents_even_with_a_stale_base(self) -> None:
+        self.commit("int a;\nint merged;\n", pushed=True)
+        self.assertEqual(working_tree_changes(self.repo_root, "stale"), {"src/a.cpp": {2}})
+        self.assertEqual(own_changes(self.repo_root, "stale"), {})
+
+    def test_uncommitted_and_unpushed_lines_are_the_agents(self) -> None:
+        self.commit("int a;\nint merged;\n", pushed=True)
+        self.commit("int a;\nint merged;\nint committed;\n", pushed=False)
+        write_file(self.repo_root, "src/a.cpp", "int a;\nint merged;\nint committed;\nint edited;\n")
+        write_file(self.repo_root, "src/new.cpp", "int fresh;\n")
+        self.assertEqual(own_changes(self.repo_root, "stale"), {"src/a.cpp": {3, 4}, "src/new.cpp": {1}})
+
+    def test_lines_an_unpushed_merge_brings_from_the_base_are_not_the_agents(self) -> None:
+        self.commit("int a;\nint own;\n", pushed=False)
+        run_git(self.repo_root, "branch", "mine")
+        run_git(self.repo_root, "checkout", "--quiet", "-b", "integration", "stale")
+        write_file(self.repo_root, "src/b.cpp", "int from_integration;\n")
+        run_git(self.repo_root, "add", "src/b.cpp")
+        run_git(self.repo_root, "commit", "--quiet", "-m", "integration change")
+        run_git(self.repo_root, "update-ref", "refs/remotes/origin/release-frodo", "HEAD")
+        run_git(self.repo_root, "checkout", "--quiet", "mine")
+        run_git(self.repo_root, "merge", "--quiet", "--no-edit", "integration")
+        with mock.patch.dict(os.environ, {}):
+            os.environ.pop("ROTS_LINT_BASE", None)
+            base = default_base(self.repo_root)
+        self.assertEqual(own_changes(self.repo_root, base), {"src/a.cpp": {2}})
+
+    def test_a_clone_without_a_remote_keeps_every_change(self) -> None:
+        self.commit("int a;\nint local;\n", pushed=False)
+        self.assertEqual(own_changes(self.repo_root, "stale"), {"src/a.cpp": {2}})
 
 
 class WorkingTreeChangesTest(unittest.TestCase):

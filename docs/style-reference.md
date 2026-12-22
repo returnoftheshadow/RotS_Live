@@ -610,11 +610,15 @@ changes. Each finding names the file and line, the rule, and the section of this
 - The Stop hook is in the repository's tracked settings, so it runs for every Claude Code and
   Codex user of the repository. Set `ROTS_LINT_SKIP=1` in the agent's environment to turn it
   off.
+- The Stop hook checks only lines that no remote branch has yet: uncommitted edits and unpushed
+  commits. Merged lines, and the lines of a pull request you only checked out, never hold an
+  agent back. `make lint` and CI still check every line changed since the base, pushed or not.
 - While a blocking finding remains, the Stop hook sends the agent back to fix it. The agent
   fixes only lines it wrote or changed, and names any other writer's lines it left. Advisory
   findings are shown once and never block.
 - After three blocked stops in a row with no fewer blocking findings, the hook lets the agent
-  stop and reports what is left.
+  stop and reports what is left. A later message doesn't start the count again unless it brings
+  a finding that wasn't there before.
 - When the base does not resolve, the hook says so once per session and lets the agent stop.
 - A blocking finding rejects a commit. `git commit --no-verify` skips the hook for one
   commit. When the linter cannot run at all, the hook warns and lets the commit through.

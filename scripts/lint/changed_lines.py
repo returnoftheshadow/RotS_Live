@@ -175,6 +175,39 @@ def default_base(repo_root: Path) -> Optional[str]:
     return merge_base
 
 
+def last_shared_commit(repo_root: Path) -> Optional[str]:
+    """The newest commit on HEAD's own line of history that a remote-tracking branch already has.
+
+    Everything after it exists only in this clone. Returns None when no commit is shared, such as
+    in a clone without a remote.
+    """
+    unshared = _git_output(repo_root, ["rev-list", "--first-parent", "HEAD", "--not", "--remotes"]).split()
+    if not unshared:
+        return "HEAD"
+    parent = _run_git(repo_root, ["rev-parse", "--verify", "--quiet", f"{unshared[-1]}^"])
+    return parent.stdout.strip() or None
+
+
+def own_changes(repo_root: Path, base: str) -> ChangedLines:
+    """The lines working_tree_changes reports for base that no remote-tracking branch has either.
+
+    A stale base, or a checkout of someone else's branch, makes other people's merged and pushed
+    lines count as changed since base. Those lines are shared, so they are left out here.
+    Raises RuntimeError if git fails.
+    """
+    changed = working_tree_changes(repo_root, base)
+    shared = last_shared_commit(repo_root)
+    if shared is None:
+        return changed
+    unshared = working_tree_changes(repo_root, shared)
+    own: ChangedLines = {}
+    for path, lines in changed.items():
+        kept = lines & unshared.get(path, set())
+        if kept:
+            own[path] = kept
+    return own
+
+
 def working_tree_changes(repo_root: Path, base: str) -> ChangedLines:
     """The checked C++ lines the working tree adds or edits since base, plus every line of untracked C++ files.
 
