@@ -104,7 +104,7 @@ bool keeper_protection(struct char_data* host, struct char_data* ch, int cmd, in
     const struct waiting_type* wtl, bool attacks, int* answer);
 /* "attacks=no": the answer a keeper program gives the mob AI on its own turn
  * (SPECIAL_SELF). TRUE ends the turn there, so the keeper never attacks,
- * assists, hunts, wanders or picks things up; a mob that never starts a
+ * assists, chases, wanders or picks things up; a mob that never starts a
  * fight is never left open to one (damage() only asks the program while the
  * victim is not already fighting the attacker). */
 int vendor_takes_no_turn(bool attacks);

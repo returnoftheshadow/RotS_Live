@@ -1489,6 +1489,10 @@ ACMD(do_load)
             return;
         }
         mob = read_mobile(r_num, REAL);
+        if (!mob) {
+            send_to_char("There is no monster with that number.\n\r", ch);
+            return;
+        }
         //      printf("mob created %p, %s\n",mob, GET_NAME(mob));
         char_to_room(mob, ch->in_room);
         act("$n makes a quaint, magical gesture with one hand.", TRUE, ch,
@@ -1542,6 +1546,10 @@ ACMD(do_vstat)
             return;
         }
         mob = read_mobile(r_num, REAL);
+        if (!mob) {
+            send_to_char("There is no monster with that number.\n\r", ch);
+            return;
+        }
         mob->in_room = ch->in_room;
         do_stat_character(ch, mob);
         mob->in_room = NOWHERE;
@@ -1603,7 +1611,7 @@ ACMD(do_purge)
 
             act("$n disintegrates $N.", FALSE, ch, 0, vict, TO_NOTVICT);
 
-            if (!extract_worn_gear(vict)) {
+            if (!extract_worn_gear(vict, gear_change::quiet)) {
                 return;
             }
             extract_carried_objects(vict);
@@ -1746,7 +1754,7 @@ ACMD(do_advance)
                 GET_LEVEL(victim) = newlevel;
                 GET_MINI_LEVEL(victim) = 100 * newlevel;
                 GET_EXP(victim) = xp_to_level(GET_LEVEL(victim));
-                SPELLS_TO_LEARN(victim) += adv * PRACS_PER_LEVEL + (adv * GET_LEA_BASE(victim)) / LEA_PRAC_FACTOR;
+                victim->update_available_practice_sessions();
                 for (n = 1; n <= MAX_PROFS; n++)
                     SET_PROF_LEVEL(n, victim, ((int)(GET_PROF_COOF(n, victim) * MIN(GET_MINI_LEVEL(victim), 3000)) / 100000));
             }

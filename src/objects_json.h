@@ -11,10 +11,10 @@
 
 namespace objects_json {
 
-// Current schema version written by serialize_objects_to_json.
+// Default schema for new saves. Serialization preserves ObjectSaveData::version.
 static constexpr int OBJECTS_SCHEMA_VERSION = 2;
-// Legacy schema version from before ObjectRecord::enchants existed; still accepted on read
-// (enchants are inferred on load), while saves always write OBJECTS_SCHEMA_VERSION.
+// Migration writes version 1 for saves without recorded enchants. The game infers
+// them when the character loads for play.
 static constexpr int OBJECTS_SCHEMA_VERSION_UNRECORDED_ENCHANTS = 1;
 
 // One item affect slot (mirrors obj_affected_type).
@@ -30,8 +30,8 @@ struct ObjectEnchantData {
     int amount = 0; // signed enchant magnitude
 };
 
-// Returns true when this build has JSON names for both enchant codes; unnamed enchants cannot be
-// written to JSON and are omitted on save.
+// Returns true if both codes have JSON names. Filter unknown entries before
+// serialization to avoid writing empty names that the loader rejects.
 bool enchant_is_known(int type, int align);
 
 // One persisted object entry (inventory, worn, container contents, or bank vault),

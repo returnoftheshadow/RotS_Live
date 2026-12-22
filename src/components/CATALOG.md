@@ -17,7 +17,8 @@ dependencies.
 
 | Component | Responsibility | Look here for | Live server |
 | --- | --- | --- | --- |
-| `text_formatting` | Decides how ASCII text is classified and compared, how typed words are split, and how numbers and times are worded. | Letter case, digit tests and case-blind comparison (`ascii.h`), `N.keyword` and `all.` arguments, ordinals, the `time` report | Yes |
+| `text_formatting` | Decides how ASCII text is classified and compared, how typed words are split, and how numbers and times are worded. | Letter case, digit tests and case-blind comparison (`ascii.h`), `N.keyword` and `all.` arguments, fill words, ordinals, the `time` report | Yes |
+| `typed_commands` | Decides how a typed line becomes a command number and the text its handler gets. | The game's command names, splitting a typed line, the `'` `;` `,` `/` shortcuts, the word a social is looked up by | Yes |
 | `json` | Decides which JSON the game's files may contain and how it is read and written. | `JsonReader`, `JsonReaderV2`, `JsonWriter`, escaping, hex digits | Yes |
 | `bit_flags` | Decides how flag bits are tested, changed and named as text. | `is_set`, `set_bit`, `format_bitflags` | Yes |
 | `color_palette` | Decides how colour codes and colour settings become escape sequences. | Shorthand and cube codes, colour slots, nearest ANSI colour | Yes |
@@ -30,10 +31,11 @@ dependencies.
 | Component | Responsibility | Look here for | Live server |
 | --- | --- | --- | --- |
 | `clocks` | Decides how time is read and measured, and how often the crash-save runs. | `Clock`, `WorldClock`, `LapTimer`, the crash-save timer | Yes |
+| `pulse_timing` | Decides how the time a game pulse takes is counted, what makes it slow or a hang, and how the performance timer's figures are worded. | Pulse steps and totals, the 99% figure, `PERF:` lines for pulses and the network, history rows, the `perf` screen, which script is running | Yes |
 | `dice` | Decides where random draws come from, so game rules can run from a fixed seed. | `RandomSource`, seeded and `std::rand` streams | Yes |
-| `net` | Decides how each platform's sockets behave the same to the game. | Listening, reading, writing, socket errors | Yes |
+| `net` | Decides how each platform's sockets behave the same to the game. | Listening, reading, writing, socket errors, a connection's round-trip time | Yes |
 | `diagnostic_log` | Decides how a library reports a problem without knowing where logs go. | `DiagnosticLogger`, `NullLogger`, `ScopedLogOnce` | Yes |
-| `boot_options` | Decides which boot options exist, their limits and defaults, and when the daily reboot they set is due. | Option keys, ranges, parsing the options file, minutes until the reboot | Yes |
+| `boot_options` | Decides which boot options exist, their limits and defaults, and when the daily reboot they set is due. | Number and text option keys, ranges, which changes wait for a reboot, parsing the options file, minutes until the reboot | Yes |
 
 ## Game rules
 
@@ -65,6 +67,8 @@ dependencies.
   (`boards.cpp`). `skill_catalog.h`, `character_progression.h`, `character_initializer.h` and
   `board_catalog()` are copies, so change the server and the copy together. A new skill also needs
   its saved name in `persistence_codec`.
+- **Commands:** a new command needs its name in `typed_commands/input_command_list.h` and its
+  `COMMANDO` row, with the same number, in `interpre.cpp`.
 - **Secrets:** never draw a mailed code, reset code, salt or token from `dice`, `rand()` or a
   `<random>` engine such as `std::mt19937`, because their output can be predicted. The game's codes
   and salts come from the operating system in `account_management.cpp`. A service takes codes

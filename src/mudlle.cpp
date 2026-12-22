@@ -12,6 +12,7 @@
 #include "limits.h"
 #include "mudlle.h"
 #include "protos.h"
+#include "rots/pulse_timing/script_place.h"
 #include "structs.h"
 #include "utils.h"
 
@@ -24,6 +25,8 @@ extern struct room_data world;
 extern char** mobile_program;
 extern int* mobile_program_zone;
 extern int num_of_programs;
+extern struct index_data* mob_index;
+extern int top_of_mobt;
 extern struct char_data* waiting_list;
 extern struct char_data* character_list;
 extern int top_of_world;
@@ -638,6 +641,14 @@ void int_fromstack(struct char_data* host, const char* arg, int cmd,
         }                         \
     }
 
+// Tells the hang tracker which program host is in now, when its number names one.
+static void note_running_program(rots::pulse_timing::PerfScriptScope& hang_place, const char_data* host)
+{
+    if (mobile_program_zone != nullptr && PROG_NUMBER(host) >= 0 && PROG_NUMBER(host) <= num_of_programs) {
+        hang_place.at_line(mobile_program_zone[PROG_NUMBER(host)]);
+    }
+}
+
 // Runs up to 100 instructions of host's compiled mudlle bytecode starting at PROG_POINT(host),
 // pausing on ',' (returns FALSE) or ';' (returns TRUE).
 SPECIAL(intelligent)
@@ -659,6 +670,11 @@ SPECIAL(intelligent)
      */
     if (!IS_SET(CALL_MASK(host), callflag) && (callflag != SPECIAL_DELAY))
         return FALSE;
+
+    // Names the mob and the program it is in, should it never finish.
+    rots::pulse_timing::PerfScriptScope hang_place(rots::pulse_timing::PerfScriptKind::MobProgram,
+        IS_MOB(host) && mob_index != nullptr && host->nr <= top_of_mobt ? mob_index[host->nr].virt : -1);
+    note_running_program(hang_place, host);
 
     cmd_line = SPECIAL_PROGRAM(host);
     cmd_leng = strlen(cmd_line);
@@ -1117,6 +1133,7 @@ SPECIAL(intelligent)
             cmd_line = SPECIAL_PROGRAM(host);
             cmd_leng = strlen(cmd_line);
             cmd_count = 0;
+            note_running_program(hang_place, host);
             break;
 
         case 'r':
@@ -1126,6 +1143,7 @@ SPECIAL(intelligent)
             cmd_line = SPECIAL_PROGRAM(host);
             cmd_leng = strlen(cmd_line);
             cmd_count = 0;
+            note_running_program(hang_place, host);
             break;
 
         case 'g': /* unconditional goto */

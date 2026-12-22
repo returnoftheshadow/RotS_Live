@@ -22,7 +22,6 @@ rots_component(
         damage_meters.h
         limits.h
         pkill.h
-        professions.h
         profs.h
         spells.h
         warrior_spec_handlers.h

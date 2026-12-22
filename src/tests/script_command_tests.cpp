@@ -28,6 +28,8 @@ void clear_char(struct char_data* ch, int mode);
 extern struct room_data world;
 extern int top_of_world;
 extern struct descriptor_data* descriptor_list;
+extern struct script_head* script_table;
+extern int top_of_script_table;
 extern int rev_dir[];
 extern struct index_data* obj_index;
 extern struct obj_data* obj_proto;
@@ -123,6 +125,23 @@ info_script make_info()
     info_script info {};
     info.index = -1; // not in script_table; reports print script #-1
     return info;
+}
+
+/* A script run before any script table is loaded is named -1 by the timer, not looked up. */
+TEST(ScriptRun, WithNoScriptTableTheScriptStillRuns)
+{
+    script_head* const saved_table = script_table;
+    const int saved_top = top_of_script_table;
+    script_table = nullptr;
+    top_of_script_table = 0;
+    info_script info = make_info();
+    info.index = 0;
+    Script script;
+
+    EXPECT_EQ(1, script.run(info));
+
+    script_table = saved_table;
+    top_of_script_table = saved_top;
 }
 
 /* ---- CHANGE_EXIT_TO: RM1's exit <dir> now leads to <vnum> ---- */
@@ -633,9 +652,6 @@ TEST(ScriptSection, EveryKindOfIfLooksPastASection)
 } // namespace
 
 /* ---- ON_PATH_END: a walker mob's end-of-route trigger (mob_walker.cpp) ---- */
-
-extern struct script_head* script_table;
-extern int top_of_script_table;
 
 namespace {
 

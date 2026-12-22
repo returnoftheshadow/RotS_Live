@@ -22,6 +22,7 @@ rots_component(
         msdp_mode.cpp
         obj2html.cpp
         objsave.cpp
+        perf_monitor.cpp
         player_file_finalize.cpp
         profession_points.cpp
         prompt_marker.cpp
@@ -71,6 +72,7 @@ rots_component(
         obj2html.h
         objects_json.h
         password_login_only.h
+        perf_monitor.h
         platdef.h
         player_file_finalize.h
         profession_points.h
@@ -116,6 +118,9 @@ rots_component(
         tests/msdp_autoexits_bit_tests.cpp
         tests/game_heartbeat_tests.cpp
         tests/command_interpreter_callback_tests.cpp
+        tests/command_interpreter_parsing_tests.cpp
+        tests/delayed_command_target_check_tests.cpp
+        tests/perf_monitor_tests.cpp
         tests/string_value_tests.cpp
         tests/zone_loader_tests.cpp
         tests/signal_requests_tests.cpp
@@ -185,5 +190,7 @@ rots_component(
         boot_options
         json
         net
+        pulse_timing
+        typed_commands
         legacy_entities_and_world
 )

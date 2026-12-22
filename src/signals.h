@@ -8,8 +8,10 @@ class SignalRequestSteps;
 // Installs the server's signal handlers.
 void signal_setup(void);
 
-// The handlers for SIGHUP, SIGINT and SIGTERM (a stop), SIGUSR1, SIGUSR2 and SIGALRM. Each only
+// The handlers for SIGHUP, SIGINT and SIGTERM (a stop), SIGUSR1 and SIGUSR2. Each only
 // records its request (signal_requests.h); the game loop performs it through game_signal_steps().
+// logsig records a signal to be noted and ignored. SIGALRM is perf_stuck_alarm()'s
+// (perf_monitor.h), which reports a hang.
 void hupsig(int signal_number);
 void reread_wizlists(int signal_number);
 void unrestrict_game(int signal_number);

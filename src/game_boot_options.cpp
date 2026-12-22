@@ -1,3 +1,4 @@
+#include <cctype>
 #include <cerrno>
 #include <cstring>
 #include <filesystem>
@@ -12,6 +13,7 @@
 #include "utils.h"
 
 using rots::boot_options::OptionId;
+using rots::boot_options::TextOptionId;
 
 namespace {
 // Keeps the server's log-line limit and synchronous delivery.
@@ -108,20 +110,17 @@ void BootOptionsHostAdapter::load(const char* path)
     }
 }
 
-bool BootOptionsHostAdapter::set_pending(OptionId option, int value, std::string* out_error, const char* path)
+bool BootOptionsHostAdapter::allows_writing(std::string* out_error) const
 {
     if (unreadable) {
         *out_error = "The settings file was unreadable at boot. Fix or remove it first.";
         return false;
     }
-    if (!is_in_range(option, value)) {
-        const auto& spec = spec_for(option);
-        *out_error = std::string(spec.name) + " must be " + std::to_string(spec.min_value)
-            + "-" + std::to_string(spec.max_value) + ".";
-        return false;
-    }
-    auto next = scheduled;
-    next[option] = value;
+    return true;
+}
+
+bool BootOptionsHostAdapter::save(const rots::boot_options::Values& next, std::string* out_error, const char* path)
+{
     const auto text = serialize(next);
     const auto result = save_options(path, text);
     if (!result) {
@@ -131,6 +130,104 @@ bool BootOptionsHostAdapter::set_pending(OptionId option, int value, std::string
     scheduled = next;
     return true;
 }
+
+bool BootOptionsHostAdapter::set(OptionId option, int value, std::string* out_error, const char* path)
+{
+    if (!allows_writing(out_error)) {
+        return false;
+    }
+    const auto& spec = spec_for(option);
+    if (!is_in_range(option, value)) {
+        *out_error = std::string(spec.name) + " must be " + std::to_string(spec.min_value)
+            + "-" + std::to_string(spec.max_value) + ".";
+        return false;
+    }
+    auto next = scheduled;
+    next[option] = value;
+    if (!save(next, out_error, path)) {
+        return false;
+    }
+    if (!spec.waits_for_reboot) {
+        active[option] = value;
+    }
+    return true;
+}
+
+bool BootOptionsHostAdapter::set(TextOptionId option, std::string_view value, std::string* out_error, const char* path)
+{
+    if (!allows_writing(out_error)) {
+        return false;
+    }
+    const auto& spec = spec_for(option);
+    const std::string problem = rots::boot_options::text_problem(value);
+    if (!problem.empty()) {
+        *out_error = std::string(spec.name) + ": the value " + problem + ".";
+        return false;
+    }
+    auto next = scheduled;
+    next[option] = value;
+    if (!save(next, out_error, path)) {
+        return false;
+    }
+    if (!spec.waits_for_reboot) {
+        active[option] = value;
+    }
+    return true;
+}
+
+namespace {
+// The mark the listing puts after the description of a setting that waits for the reboot.
+const char* reboot_mark(bool waits_for_reboot)
+{
+    return waits_for_reboot ? " (at reboot)" : "";
+}
+
+// Tells ch the running and scheduled text of option.
+void show_text_option(char_data* ch, TextOptionId option)
+{
+    const auto& spec = spec_for(option);
+    const auto shown = [](const std::string& text) -> std::string {
+        return text.empty() ? "(empty)" : text;
+    };
+    std::string text = std::string("\n\r") + spec.name + " (text, default empty)\n\r  " + spec.description
+        + reboot_mark(spec.waits_for_reboot) + "\n\r";
+    text += "  Now: " + shown(game_boot_options.running(option)) + "\n\r";
+    if (game_boot_options.pending(option) != game_boot_options.running(option)) {
+        text += "  After reboot: " + shown(game_boot_options.pending(option)) + "\n\r";
+    }
+    send_to_char(text.c_str(), ch);
+}
+
+// Runs `gameoptions <text option> <typed_value>` for ch. The word none empties the option.
+void change_text_option(char_data* ch, TextOptionId option, const char* typed_value)
+{
+    if (!*typed_value) {
+        send_to_char("Usage: gameoptions <name> <text>, or 'none' to empty it\n\r", ch);
+        return;
+    }
+    std::string text = typed_value;
+    while (!text.empty() && isspace(static_cast<unsigned char>(text.back()))) {
+        text.pop_back();
+    }
+    if (text == "none") {
+        text.clear();
+    }
+
+    std::string error;
+    if (!game_boot_options.set(option, text, &error)) {
+        send_to_char((error + "\n\r").c_str(), ch);
+        return;
+    }
+    const auto& spec = spec_for(option);
+    const std::string shown = text.empty() ? "empty" : text;
+    const std::string reply = std::string(spec.name) + " set to " + shown + ".\n\r"
+        + (spec.waits_for_reboot ? "It takes effect at the next reboot.\n\r" : "It takes effect now.\n\r");
+    send_to_char(reply.c_str(), ch);
+    char line[MAX_STRING_LENGTH];
+    snprintf(line, sizeof(line), "(GC) %s set boot option %s to %s.", GET_NAME(ch), spec.name, shown.c_str());
+    mudlog(line, BRF, LEVEL_IMPL, TRUE);
+}
+} // namespace
 
 ACMD(do_gameoptions)
 {
@@ -154,9 +251,17 @@ ACMD(do_gameoptions)
             snprintf(line, sizeof(line), "%-22s %6d  %12s  %7d  %d-%d\n\r", def.name, game_boot_options.running(option), pending,
                 def.default_value, def.min_value, def.max_value);
             send_to_char(line, ch);
-            snprintf(line, sizeof(line), "  %s\n\r", def.description);
+            snprintf(line, sizeof(line), "  %s%s\n\r", def.description, reboot_mark(def.waits_for_reboot));
             send_to_char(line, ch);
         }
+        for (std::size_t index = 0; index < static_cast<std::size_t>(TextOptionId::COUNT); ++index) {
+            show_text_option(ch, static_cast<TextOptionId>(index));
+        }
+        return;
+    }
+    const auto text_option = rots::boot_options::find_text_option(name);
+    if (text_option) {
+        change_text_option(ch, *text_option, value);
         return;
     }
     const auto option = rots::boot_options::find_option(name);
@@ -171,12 +276,14 @@ ACMD(do_gameoptions)
         return;
     }
     std::string error;
-    if (!game_boot_options.set_pending(*option, (int)number, &error)) {
+    if (!game_boot_options.set(*option, (int)number, &error)) {
         send_to_char((error + "\n\r").c_str(), ch);
         return;
     }
-    const auto* setting = spec_for(*option).name;
-    snprintf(line, sizeof(line), "%s set to %ld. It takes effect at the next reboot.\n\r", setting, number);
+    const auto& spec = spec_for(*option);
+    const auto* setting = spec.name;
+    snprintf(line, sizeof(line), "%s set to %ld. It takes effect %s.\n\r", setting, number,
+        spec.waits_for_reboot ? "at the next reboot" : "now");
     send_to_char(line, ch);
     snprintf(line, sizeof(line), "(GC) %s set boot option %s to %ld.", GET_NAME(ch), setting, number);
     mudlog(line, BRF, LEVEL_IMPL, TRUE);

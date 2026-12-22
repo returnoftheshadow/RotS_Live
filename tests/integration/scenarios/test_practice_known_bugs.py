@@ -1,25 +1,23 @@
 """Known practice bugs, each pinned as a strict xfail of the behaviour the game should have.
 
-The session counts pracreset, advance and the angel's reroll leave, a bare pracreset, the spoken
+The session count the angel's reroll leaves, a bare pracreset, the spoken
 language a recount resets, a guildmaster's refusal text and gear bonuses a session drops.
 """
 
 from __future__ import annotations
 
-import dataclasses
 import re
 
 import pytest
 
 from rots_harness import world
-from rots_harness.characters import IMPLEMENTOR, Character, StoredValues
-from rots_harness.immortal_commands import GIVEN_START, goto, load_mob, load_object, wizset
+from rots_harness.characters import IMPLEMENTOR, Character
+from rots_harness.immortal_commands import GIVEN_START, goto, load_mob, load_object
 from rots_harness.replies import reply_to
 from rots_harness.session import GameSession
 from rots_harness.stat_reading import (
     LEARNING_PATTERN,
     LEVEL_PATTERN,
-    PRACTICE_SESSIONS_PATTERN,
     STRENGTH_PATTERN,
     read_stat,
 )
@@ -27,15 +25,11 @@ from rots_harness.text_lines import first_number
 from rots_harness.world_resets import MobReset
 from test_practice import GO_AWAY_SPEECH, PRACTICED_REPLY, PUPIL, STARTING_SESSIONS, TRAVELLER, give_sessions
 from test_practice_sessions import (
-    LEARNING,
     PLAIN_SESSIONS_PATTERN,
-    RESET_DONE,
     RESET_REPORT_REPLY,
     stat_value,
     tell_angel,
 )
-from test_practice_sessions import PUPIL as RESET_PUPIL
-from test_practice_sessions import PUPIL_KEYWORD as RESET_PUPIL_KEYWORD
 
 pytestmark = [pytest.mark.scenario, pytest.mark.practice]
 
@@ -64,11 +58,6 @@ CIRCLET_SHORT_DESCRIPTION = "an iron circlet"
 CIRCLET_WORN_REPLY = "You wear an iron circlet on your head."
 # The strength the circlet's affect adds.
 CIRCLET_STRENGTH_BONUS = 2
-
-# Learning that is not a multiple of LEA_PRAC_FACTOR (5), so a level's share has a fraction.
-FRACTIONAL_LEARNING = 37
-# The reset pupil stored with FRACTIONAL_LEARNING.
-FRACTIONAL_PUPIL = dataclasses.replace(RESET_PUPIL, stored=StoredValues(lea=FRACTIONAL_LEARNING))
 
 # The immortal command's refusal without a name (do_pracreset).
 WHOM_REPLY = "Whom do you want to reset?"
@@ -115,49 +104,6 @@ def practice_once(pupil: GameSession, skill: str) -> str:
 
 @pytest.mark.practice_sessions
 @pytest.mark.schedule("affect-hours")
-@pytest.mark.characters(IMPLEMENTOR, RESET_PUPIL)
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="pracreset should leave the session count the next login computes, from base learning",
-)
-def test_pracreset_leaves_the_session_count_the_next_login_computes(server) -> None:
-    """Bug: pracreset counts the sessions from the current learning, not the base.
-
-    After a pracreset, the sessions should be what the next login's recount gives. do_pracreset
-    (spec_pro.cpp:545) counts from the current learning, GET_LEA, while the login recount,
-    get_max_practice_count (char_utils.cpp:1433), reads the base. The implementor raises the pupil's
-    constant learning to 40 without a restore: the base follows, the current value stays at the
-    rolled one, below the base, as a death or a drained learning leaves it. Nothing on the way draws
-    a random number.
-    """
-    implementor = server.login(IMPLEMENTOR.name)
-    pupil = server.login(RESET_PUPIL.name)
-    wizset(implementor, f"player {RESET_PUPIL_KEYWORD}", "lea", LEARNING, shown_name=RESET_PUPIL.name)
-    before = read_stat(implementor, f"player {RESET_PUPIL_KEYWORD}")
-    current_learning, base_learning, constant_learning = stat_value(LEARNING_PATTERN, before)
-    assert (base_learning, constant_learning) == (LEARNING, LEARNING), before
-    assert current_learning < LEARNING, before
-    assert stat_value(LEVEL_PATTERN, before) == (30,), before
-
-    reply = implementor.command(f"pracreset {RESET_PUPIL_KEYWORD}")
-    assert reply.contains(RESET_REPORT_REPLY), reply.text
-    pupil.expect([RESET_DONE])
-    # get_max_practice_count - get_spent_practice_count, as the next login computes it:
-    #   level * PRACS_PER_LEVEL + level * abilities.lea / LEA_PRAC_FACTOR + 10 - spent
-    #   = 30 * 3 + 30 * 40 / 5 + 10 - 0        (Lev: [30]; Lea base 40; nothing spent since)
-    #   = 90 + 240 + 10 = 340
-    # pracreset today gives 30 * 3 + 30 * current / 5 + 10, from the rolled current learning.
-    after_reset = practice_list_sessions(pupil)
-    assert after_reset == 340, after_reset
-
-    pupil = server.relog(pupil)
-    after_relog = practice_list_sessions(pupil)
-    assert after_relog == 340, after_relog
-
-
-@pytest.mark.practice_sessions
-@pytest.mark.schedule("affect-hours")
 @pytest.mark.characters(IMPLEMENTOR)
 @pytest.mark.xfail(
     strict=True,
@@ -177,41 +123,6 @@ def test_the_pracreset_command_asks_whom_without_a_name(server) -> None:
     reply = implementor.command("pracreset")
     assert not reply.contains(RESET_REPORT_REPLY), reply.text
     assert reply.contains(WHOM_REPLY), reply.text
-
-
-@pytest.mark.practice_sessions
-@pytest.mark.schedule("affect-hours")
-@pytest.mark.characters(IMPLEMENTOR, FRACTIONAL_PUPIL)
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="advancing down should leave the session count the login recount gives at the new level",
-)
-def test_advancing_down_leaves_the_count_the_login_recount_gives(server) -> None:
-    """Bug: `advance` down three levels at learning 37 leaves 288, not the recount's 287.
-
-    It should leave what the login recount gives at the new level. do_advance (act_wiz.cpp:1620)
-    subtracts adv * PRACS_PER_LEVEL + (adv * base learning) / LEA_PRAC_FACTOR, whose integer
-    division drops a different fraction from the recount's level * learning / LEA_PRAC_FACTOR
-    (get_max_practice_count, char_utils.cpp:1433), so the count is off until the next login. The
-    exp-loss level drop (limits.cpp:469) subtracts per level the same way. Nothing on the way draws
-    a random number.
-    """
-    implementor = server.login(IMPLEMENTOR.name)
-    server.login(RESET_PUPIL.name)
-    # Recount at login: 30 * 3 + 30 * 37 / 5 + 10 - 3 = 90 + 222 + 10 - 3 = 319
-    # (Lev: [30]; Lea base 37; 3 blink sessions spent).
-    at_login = read_stat(implementor, f"player {RESET_PUPIL_KEYWORD}")
-    assert stat_value(PRACTICE_SESSIONS_PATTERN, at_login) == (319,), at_login
-
-    reply = implementor.command(f"advance {RESET_PUPIL_KEYWORD} 27")
-    assert reply.contains("Ok."), reply.text
-    lowered = read_stat(implementor, f"player {RESET_PUPIL_KEYWORD}")
-    assert stat_value(LEVEL_PATTERN, lowered) == (27,), lowered
-    assert stat_value(LEARNING_PATTERN, lowered)[1] == FRACTIONAL_LEARNING, lowered
-    # The recount at level 27: 27 * 3 + 27 * 37 / 5 + 10 - 3 = 81 + 199 + 10 - 3 = 287.
-    # do_advance today, adv = -3: 319 + (-3 * 3) + (-3 * 37) / 5 = 319 - 9 - 22 = 288.
-    assert stat_value(PRACTICE_SESSIONS_PATTERN, lowered) == (287,), lowered
 
 
 @pytest.mark.practice_sessions

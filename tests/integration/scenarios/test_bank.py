@@ -143,7 +143,7 @@ COPPER_IN_GOLD = 1000
 PURSED_DEPOSITOR = dataclasses.replace(DEPOSITOR, stored=StoredValues(gold=PURSE_COPPER))
 # The depositor stored with 1500 gold, more than a vault holds.
 RICH_DEPOSITOR = dataclasses.replace(DEPOSITOR, stored=StoredValues(gold=1500 * COPPER_IN_GOLD))
-# The vault's slots in game_boot_options.cpp's defaults; the harness lib's
+# The vault's slots in boot_options/boot_options.cpp's defaults; the harness lib's
 # lib/misc/game_boot_options.json sets only daily_reboot_hour_utc.
 VAULT_SLOTS = 10
 # The vault's coin limit in gold, from the same defaults.
@@ -271,7 +271,7 @@ ACCOUNT_FILE_NAME = "account.json"
 BOOT_OPTIONS_FILE = Path("misc") / "game_boot_options.json"
 
 # Staff replies: `vault` (vault_change, banker.cpp) and `gameoptions` (do_gameoptions and
-# boot_option_set, game_boot_options.cpp). What `vault take` answers; format with what it took.
+# BootOptionsHostAdapter::set, game_boot_options.cpp). What `vault take` answers; format with what it took.
 VAULT_TAKE_FORMAT = "You take {} from the vault."
 # What `vault put` answers; format with what it put.
 VAULT_PUT_FORMAT = "You put {} into the vault."
@@ -286,7 +286,8 @@ STAFF_VAULT_FULL_REPLY = "That vault is full."
 # The start of `vault <name>`'s view.
 ACCOUNT_VIEW_START = "Account: "
 # What `gameoptions bank_slots <n>` answers; format with n.
-BANK_SLOTS_SET_FORMAT = "bank_slots set to {}. It takes effect at the next reboot."
+BANK_SLOTS_SET_FORMAT = "bank_slots set to {}. It takes effect now."
+REBOOT_HOUR_SET_FORMAT = "daily_reboot_hour_utc set to {}. It takes effect at the next reboot."
 # What `gameoptions bank_slots` answers for a value out of range.
 BANK_SLOTS_RANGE_REPLY = "bank_slots must be 1-100."
 # What `gameoptions` answers for an unknown setting.
@@ -1043,12 +1044,13 @@ def test_vault_take_refuses_a_missing_slot_a_bad_amount_and_an_email(server) -> 
 @pytest.mark.bank_staff
 @pytest.mark.schedule("affect-hours")
 @pytest.mark.characters(IMPLEMENTOR, DEPOSITOR)
-def test_gameoptions_writes_bank_slots_for_the_next_reboot_only(server) -> None:
-    """Pins `gameoptions bank_slots`.
+def test_gameoptions_sets_bank_slots_at_once_and_the_reboot_hour_for_the_next_reboot(server) -> None:
+    """Pins when `gameoptions` settings take effect.
 
-    The setting is written to lib/misc/game_boot_options.json and takes effect at the next
-    reboot: the `gameoptions` list shows 10 now and 5 after the reboot, and the depositor's
-    `balance` still counts the running limit of 10 slots. Nothing on this path draws.
+    bank_slots is written to lib/misc/game_boot_options.json and takes effect at once: the
+    `gameoptions` list shows 5 in use with nothing pending, and the depositor's `balance` counts
+    5 slots. daily_reboot_hour_utc still waits for the reboot: the reply says so, and the list
+    keeps the running hour with the new one under "After reboot". Nothing on this path draws.
     """
     implementor = server.login(IMPLEMENTOR.name)
     depositor = server.login(DEPOSITOR.name)
@@ -1059,9 +1061,18 @@ def test_gameoptions_writes_bank_slots_for_the_next_reboot_only(server) -> None:
     assert settings["bank_slots"] == 5, settings
     listing_reply = reply_to(implementor, "gameoptions", ["daily_reboot_hour_utc"], settle=STAFF_SETTLE_SECONDS)
     listing = listing_reply.replace("\r", "")
-    assert re.search(r"^bank_slots +10 +5 +10 +1-100$", listing, re.MULTILINE), listing
+    assert re.search(r"^bank_slots +5 +10 +1-100$", listing, re.MULTILINE), listing
     balance = depositor.command("balance")
-    assert balance.contains(slots_line(0, VAULT_SLOTS)), balance.text
+    assert balance.contains(slots_line(0, 5)), balance.text
+
+    running = re.search(r"^daily_reboot_hour_utc +(\d+) ", listing, re.MULTILINE)
+    assert running, listing
+    hour = (int(running.group(1)) + 12) % 24
+    staff_view = staff_reply(implementor, f"gameoptions daily_reboot_hour_utc {hour}")
+    assert REBOOT_HOUR_SET_FORMAT.format(hour) in staff_view, staff_view
+    listing = reply_to(implementor, "gameoptions", ["daily_reboot_hour_utc"], settle=STAFF_SETTLE_SECONDS).replace("\r", "")
+    assert re.search(rf"^daily_reboot_hour_utc +{running.group(1)} +{hour} +10 +0-23$", listing, re.MULTILINE), listing
+    assert "(at reboot)" in listing, listing
 
 
 @pytest.mark.bank_staff

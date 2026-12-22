@@ -42,7 +42,7 @@ A room appears at most once in a list. The options field keeps its 4000-characte
    path and loop mobs while they follow the route. It still applies to bounded mobs, to
    off-route wandering, and after `continue_wandering`.
 6. Normal flags still apply: SENTINEL, STAY-ZONE, STAY-TYPE, NO_MOB and DEATH rooms, a master.
-   ACTIVE makes a walker much faster. HUNTER can be used by a player to lead it off its route.
+   ACTIVE makes a walker much faster. CHASE can be used by a player to lead it off its route.
 
 ## End of route
 

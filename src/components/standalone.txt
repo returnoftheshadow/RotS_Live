@@ -5,7 +5,9 @@ outcome
 diagnostic_log
 domain_ids
 legacy_archive
+pulse_timing
 text_formatting
+typed_commands
 bit_flags
 intrusive_lists
 clocks

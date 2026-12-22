@@ -224,7 +224,8 @@ TEST(BootOptionRules, KeepsLastAcceptedDuplicateAndSerializesCanonicalBytes)
     ASSERT_EQ(1u, warnings.size());
     EXPECT_EQ("BOOT OPTIONS: bank_slots: 101 out of range 1-100 - 21 used", warnings[0]);
     EXPECT_EQ("{\n  \"bank_slots\": 21,\n  \"bank_coin_limit_gold\": 1000,\n"
-              "  \"daily_reboot_hour_utc\": 10\n}\n",
+              "  \"daily_reboot_hour_utc\": 10,\n  \"shape_copy\": 0,\n  \"perf_timer\": 1,\n"
+              "  \"live_lib\": \"\"\n}\n",
         serialize(values));
 }
 
@@ -239,4 +240,81 @@ TEST(BootOptionRules, NamesTheValueUsedWhenALaterDuplicateIsAccepted)
     EXPECT_EQ("BOOT OPTIONS: bogus: unknown setting - ignored", warnings[1]);
     EXPECT_EQ("BOOT OPTIONS: daily_reboot_hour_utc: 24 out of range 0-23 - default 10 used",
         warnings[2]);
+}
+
+TEST(BootOptionRules, OnlyTheRebootHourWaitsForAReboot)
+{
+    for (std::size_t index = 0; index < static_cast<std::size_t>(OptionId::COUNT); ++index) {
+        const auto option = static_cast<OptionId>(index);
+        const auto& spec = spec_for(option);
+        EXPECT_EQ(spec.waits_for_reboot, option == OptionId::DAILY_REBOOT_HOUR_UTC) << spec.name;
+    }
+    EXPECT_FALSE(spec_for(TextOptionId::LIVE_LIB).waits_for_reboot);
+}
+
+TEST(BootOptionRules, ShapeCopyIsOffAndThePerformanceTimerOnByDefault)
+{
+    const Values values = defaults();
+    EXPECT_EQ(values[OptionId::SHAPE_COPY], 0);
+    EXPECT_EQ(values[OptionId::PERF_TIMER], 1);
+}
+
+TEST(BootOptionRules, TextOptionDefaultsToEmptyAndRoundTrips)
+{
+    Values values = defaults();
+    EXPECT_EQ(values[TextOptionId::LIVE_LIB], "");
+    EXPECT_EQ(find_text_option("live_lib"), TextOptionId::LIVE_LIB);
+    EXPECT_EQ(find_text_option("bank_slots"), std::nullopt);
+    EXPECT_EQ(find_option("live_lib"), std::nullopt);
+
+    values[OptionId::BANK_SLOTS] = 25;
+    values[TextOptionId::LIVE_LIB] = "/rots/live \"x\"\\lib";
+    const std::string text = serialize(values);
+    const auto decoded = parse(text);
+    EXPECT_TRUE(decoded.warnings.empty());
+    EXPECT_EQ(decoded.values[OptionId::BANK_SLOTS], 25);
+    EXPECT_EQ(decoded.values[TextOptionId::LIVE_LIB], "/rots/live \"x\"\\lib");
+}
+
+TEST(BootOptionRules, AFileFromBeforeTheTextOptionKeepsItsNumbers)
+{
+    const auto decoded = parse("{\"bank_slots\": 20}");
+    EXPECT_TRUE(decoded.warnings.empty());
+    EXPECT_EQ(decoded.values[OptionId::BANK_SLOTS], 20);
+    EXPECT_EQ(decoded.values[TextOptionId::LIVE_LIB], "");
+}
+
+TEST(BootOptionRules, UnacceptableTextIsLeftEmptyWithAWarning)
+{
+    const auto control = parse(R"({"bank_slots": 20, "live_lib": "a\nb"})");
+    ASSERT_EQ(control.warnings.size(), 1u);
+    EXPECT_EQ(control.warnings[0], "BOOT OPTIONS: live_lib: value has a control character - left empty");
+    EXPECT_EQ(control.values[TextOptionId::LIVE_LIB], "");
+    EXPECT_EQ(control.values[OptionId::BANK_SLOTS], 20);
+
+    const std::string longest(MAX_TEXT_VALUE_LENGTH, 'a');
+    EXPECT_EQ(text_problem(longest), "");
+    const std::string document = "{\"live_lib\": \"" + longest + "a\"}";
+    const auto too_long = parse(document);
+    ASSERT_EQ(too_long.warnings.size(), 1u);
+    EXPECT_EQ(too_long.warnings[0],
+        "BOOT OPTIONS: live_lib: value is longer than 200 characters - left empty");
+}
+
+TEST(BootOptionRules, RefusedTextNamesTheAcceptedDuplicate)
+{
+    const auto decoded = parse(R"({"live_lib": "/live", "live_lib": "a\tb"})");
+    EXPECT_EQ(decoded.values[TextOptionId::LIVE_LIB], "/live");
+    ASSERT_EQ(decoded.warnings.size(), 1u);
+    EXPECT_EQ(decoded.warnings[0], "BOOT OPTIONS: live_lib: value has a control character - /live used");
+}
+
+TEST(BootOptionRules, AValueOfTheWrongKindMakesTheFileUnreadable)
+{
+    for (const char* text : { R"({"live_lib": 5})", R"({"shape_copy": "1"})" }) {
+        const auto decoded = parse(text);
+        EXPECT_TRUE(decoded.malformed) << text;
+        ASSERT_EQ(decoded.warnings.size(), 1u) << text;
+        EXPECT_EQ(decoded.warnings[0], "BOOT OPTIONS: file unreadable - defaults used") << text;
+    }
 }

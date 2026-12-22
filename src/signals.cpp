@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include "perf_monitor.h"
 #include "rots/net/rots_net.h"
 #include "signal_requests.h"
 #include "signals.h"
@@ -54,7 +55,7 @@ void signal_setup(void)
     /*   signal(SIGIOT, diesig);  */
     signal(SIGPIPE, SIG_IGN);
     signal(SIGINT, hupsig);
-    signal(SIGALRM, logsig);
+    signal(SIGALRM, perf_stuck_alarm);
     signal(SIGTERM, hupsig);
     //   signal(SIGSEGV, badcrash);
     //   signal(SIGBUS, badcrash);   This line and above commented out 11 Jan 00.  Put back in one day :-)
@@ -133,6 +134,7 @@ public:
         // Connections are not closed one by one: closing a playing connection saves the character
         // again without their gear; exit closes the connections without saving.
         save_everything_for_stop();
+        perf_finish(); // After the saves, so nothing here can cost one.
         rots_net::close_socket(mother_desc);
         exit(0);
     }

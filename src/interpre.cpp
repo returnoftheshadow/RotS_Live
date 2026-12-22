@@ -16,6 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -35,11 +36,14 @@
 #include "mail.h"
 #include "mob_progs/banker.h"
 #include "mob_csv_extract.h"
+#include "perf_monitor.h"
 #include "pkill.h"
 #include "profession_points.h"
 #include "profs.h"
 #include "protos.h"
 #include "rots/class_catalog/playable_races.h"
+#include "rots/typed_commands/input_command_list.h"
+#include "rots/typed_commands/input_command_parser.h"
 #include "savebench.h"
 #include "script.h"
 #include "spells.h"
@@ -75,6 +79,7 @@ extern struct index_data* mob_index;
 extern int top_of_mobt;
 extern struct index_data* obj_index;
 extern struct room_data world;
+extern struct skill_data skills[MAX_SKILLS];
 
 extern int social_command_number;
 extern char* wizlock_default;
@@ -315,267 +320,6 @@ void do_details(char_data* character, char* argument, waiting_type* wait_list, i
 void do_renounce(char_data* character, char* argument, waiting_type* wait_list, int command, int sub_command);
 
 void do_unprotect(char_data* character, char* argument, waiting_type* wait_list, int command, int sub_command);
-
-const char* command[] = {
-    "north", /* 1 */
-    "east",
-    "south",
-    "west",
-    "up",
-    "down",
-    "enter",
-    "exits",
-    "flee",
-    "get",
-    "drink", /* 11 */
-    "eat",
-    "wear",
-    "wield",
-    "look",
-    "score",
-    "say", /* 17, do not shift */
-    "yell", /* shout */
-    "tell",
-    "inventory",
-    "qui", /* 21 */
-    "", /* bounce */
-    "kill",
-    "insult",
-    "help",
-    "who",
-    "emote",
-    "echo",
-    "stand",
-    "sit",
-    "rest", /* 31 */
-    "sleep",
-    "wake",
-    "force",
-    "transfer",
-    "news",
-    "equipment",
-    "buy",
-    "sell",
-    "value",
-    "list", /* 41 */
-    "drop",
-    "goto",
-    "weather",
-    "read",
-    "pour",
-    "grab",
-    "remove",
-    "put",
-    "shutdow",
-    "save", /* 51 */
-    "hit",
-    "petitio", /* string */
-    "give",
-    "quit",
-    "stat",
-    "rank", /* skillset */
-    "time",
-    "load",
-    "purge",
-    "shutdown", /* 61 */
-    "compare", /* idea */
-    "wiztrack", /* typo */
-    "sing", /* bug */
-    "whisper",
-    "cast",
-    "at",
-    "ask",
-    "order",
-    "sip",
-    "taste", /* 71 */
-    "snoop",
-    "follow",
-    "rent",
-    "offer",
-    "advance",
-    "open",
-    "close",
-    "lock",
-    "unlock",
-    "leave", /* 81 */
-    "write",
-    "hold",
-    "hold", /* never used */ /* 84 */
-    "sneak",
-    "hide",
-    "ambush",
-    "pick",
-    "behead", /* steal */
-    "bash",
-    "rescue", /* 91 */
-    "kick",
-    "practice",
-    "examine",
-    "take",
-    "info",
-    "'",
-    "practise",
-    "use",
-    "where",
-    "levels", /* 101 */
-    "wizutil", /* reroll */
-    ":",
-    "wizset",
-    "wizlist",
-    "consider",
-    "group",
-    "restore",
-    "return",
-    "switch",
-    "", /* quaff */ /* 111 */
-    "", /* recite */
-    "users",
-    "", /* immlist */
-    "afk", /* noshout */
-    "wizhelp",
-    "credits",
-    "petition", /* compact */
-    "pracreset", /* display */
-    "poofin",
-    "poofout", /* 121 */
-    "teleport",
-    "gecho",
-    "wiznet", /* don't move */
-    "search", /* holylight */
-    "invis",
-    "specialize",
-    "set",
-    "ungroup",
-    "pray", /* notell */
-    "wizlock", /* 131 */
-    "jig", /* junk */
-    "", /* gsay */
-    "hunt", /* pardon */
-    "disengage", /* murder */
-    "alias", /* title */
-    ";", /* wiznet */
-    "balance",
-    "deposit",
-    "withdraw",
-    "", /* visible */ /* 141 */
-    "twohanded", /* quest */
-    "concentrate", /* freeze */
-    "dc",
-    "butcher",
-    "assist",
-    "split",
-    "gtell",
-    "reply",
-    "onehanded", /* norepeat */
-    "knock", /* toggle */ /* 151 */
-    "map",
-    "check",
-    "receive",
-    "mail",
-    "register", /* holler */
-    "vnum",
-    "whois", /* fill */
-    "uptime",
-    "commands",
-    "socials", /* 161 */
-    "ban",
-    "unban",
-    "date",
-    "zreset",
-    "colour",
-    "show",
-    "next", /* prompt */
-    "handbook",
-    "policy",
-    "color", /* 171 */
-    "manual", /* nogossip */
-    "findzone", /* noauction */
-    "setfree", /* nograts */
-    "ride", /* roomflags */
-    "noshout",
-    "dismount", /* nowiz */
-    "pull", /* notitle */
-    "whistle", /* thaw */
-    "swing", /* unaffect */
-    "cls", /* 181 */
-    "clear",
-    "version",
-    "chat", /* gossip */
-    "narrate", /* auction */
-    "affections", /* grats */
-    "", /* donate */
-    "page",
-    "report",
-    "diagnose",
-    "reload", /* 191 */
-    "syslog",
-    "last",
-    "slowns",
-    "track",
-    "whoami",
-    "vstat",
-    "beep",
-    "lose",
-    "shape",
-    "zone", /* 201 */
-    "slay",
-    "gather",
-    "will",
-    "prepare",
-    "light",
-    "blowout",
-    "fame",
-    "trash", /* reserved for orc delay */
-    "tame",
-    "calm", /* 211 */
-    "fish",
-    "recruit",
-    "refollow",
-    "stalk",
-    "cover",
-    "lead",
-    "exploits",
-    "trophy",
-    "trap", /* "trap",   */
-    "account", /* 221 */
-    "", /* 222: was linkaccount, removed (no way into the game without an account) */
-    "whoacct",
-    "obj2html",
-    "delete",
-    "world",
-    "top",
-    "groll",
-    "shoot",
-    "recover", // 230
-    "retrieve",
-    "scan",
-    "details",
-    "bite",
-    "rend", // 235
-    "maul",
-    "mark",
-    "blind",
-    "bend",
-    "windblast", // 240
-    "smash",
-    "frenzy",
-    "stomp",
-    "cleave",
-    "overrun", // 245
-    "defend",
-    "renounce",
-    "mob2csv",
-    "savebench", // 249
-    "", /* 250: reserved for harness, PR #309 */
-    "debug",
-    "unprotect", // 252
-    "vault",
-    "gameoptions", // 254
-    "restyle", // 255
-    "\n"
-};
-
-/* CEND: search for me when you're looking for the end of the cmd list! :) */
 
 /* these words are effectively ignored */
 int search_block(char* arg, char** list, char exact)
@@ -1135,10 +879,11 @@ char* target_from_word(struct char_data* ch, char* argument, int mask, struct ta
     return 0;
 }
 
-// Re-validates pre-parsed delayed-command targets t1 and t2 against cmd_info[cmd].
-// Reports a target error and returns 0 if no mask entry matches, else returns 1.
-int target_check(struct char_data* ch, int cmd, const struct target_data* t1,
-    const struct target_data* t2)
+// Re-validates pre-parsed delayed-command targets t1 and t2 against cmd_info[cmd] as
+// target_check() does, with extra_second_target_mask added to every second-target mask
+// the command tries.
+static int target_check_with_extra_second_target_mask(struct char_data* ch, int cmd,
+    const struct target_data* t1, const struct target_data* t2, int extra_second_target_mask)
 {
     struct command_info* this_command;
     int tmp, tc, res, last_tc, check, last_check;
@@ -1151,7 +896,9 @@ int target_check(struct char_data* ch, int cmd, const struct target_data* t1,
             check = target_check_one(ch, 1 << tc, t1);
 
             if (check) {
-                res = target_check_one(ch, cmd_info[cmd].target_mask[tc], t2) != 0;
+                const int second_target_mask
+                    = cmd_info[cmd].target_mask[tc] | extra_second_target_mask;
+                res = target_check_one(ch, second_target_mask, t2) != 0;
                 last_check = check;
                 last_tc = tc;
             } else
@@ -1181,6 +928,35 @@ int target_check(struct char_data* ch, int cmd, const struct target_data* t1,
     }
 
     return 0;
+}
+
+// Re-validates pre-parsed delayed-command targets t1 and t2 against cmd_info[cmd].
+// Reports a target error and returns 0 if no mask entry matches, else returns 1.
+int target_check(struct char_data* ch, int cmd, const struct target_data* t1,
+    const struct target_data* t2)
+{
+    return target_check_with_extra_second_target_mask(ch, cmd, t1, t2, 0);
+}
+
+int delayed_command_target_check(char_data* character, const waiting_type* delayed_command)
+{
+    if (character == nullptr || delayed_command == nullptr) {
+        log("SYSERR: delayed_command_target_check called with a null character or delayed "
+            "command.");
+        return 0;
+    }
+
+    int extra_second_target_mask = 0;
+    const int spell_index = delayed_command->subcmd;
+    const bool is_spell_cast
+        = delayed_command->cmd == CMD_CAST && spell_index > 0 && spell_index < MAX_SKILLS;
+    if (is_spell_cast) {
+        // Only sight carries over: do_cast re-checks location rules and names its own reason.
+        extra_second_target_mask = skills[spell_index].targets & TAR_DARK_OK;
+    }
+
+    return target_check_with_extra_second_target_mask(character, delayed_command->cmd,
+        &delayed_command->targ1, &delayed_command->targ2, extra_second_target_mask);
 }
 
 // Parses argument into t1 and t2 according to cmd_info[cmd].target_mask.
@@ -1265,6 +1041,18 @@ void replace_aliases(const struct char_data* ch, char* line)
     strcpy(line, new_line);
 }
 
+// Copies text into out_buffer with only A-Z lowercased, cut to fit with room for the terminator.
+static void copy_lowercased(std::string_view text, char (&out_buffer)[MAX_INPUT_LENGTH])
+{
+    const std::size_t copied_length
+        = std::min(text.size(), static_cast<std::size_t>(MAX_INPUT_LENGTH - 1));
+    std::transform(text.begin(), text.begin() + copied_length, out_buffer,
+        [](char character) -> char { return static_cast<char>(LOWER(character)); });
+    out_buffer[copied_length] = '\0';
+}
+
+namespace typed_commands = rots::typed_commands;
+
 void command_interpreter(struct char_data* ch, char* argument_chr,
     struct waiting_type* argument_wtl)
 {
@@ -1289,6 +1077,12 @@ void command_interpreter(struct char_data* ch, char* argument_chr,
         argument_raw = "";
         mode = 1;
     } else {
+        if (argument_chr == nullptr) {
+            const std::string message
+                = std::string("SYSERR: ") + __func__ + ": called with a null command line";
+            log(message.c_str());
+            return;
+        }
         argument_raw = argument_chr;
         argument_info = &interp_argument_info;
         mode = 0;
@@ -1305,17 +1099,18 @@ void command_interpreter(struct char_data* ch, char* argument_chr,
 
     /* there's nothing special going on with this guy */
     if (!mode) {
-        bzero(argument, MAX_INPUT_LENGTH);
+        const std::string_view raw_line = typed_commands::view_terminated_text(argument_raw, MAX_INPUT_LENGTH);
+        const typed_commands::typed_line parsed = typed_commands::parse_typed_line(raw_line);
 
-        /* Find first non blank */
-        for (begin = 0; (*(argument_raw + begin) == ' '); begin++)
-            ;
-        strcpy(argument, argument_raw + begin);
-        begin = 0;
+        // Handlers receive a pointer into this copy of the line, so it stays a terminated buffer.
+        bzero(argument, MAX_INPUT_LENGTH);
+        const std::size_t copied_length
+            = std::min(parsed.text.size(), static_cast<std::size_t>(MAX_INPUT_LENGTH - 1));
+        std::copy_n(parsed.text.begin(), copied_length, argument);
 
         /* Use do_shape level */
-        if ((*(argument + begin) == '/') && (GET_LEVEL(ch) >= cmd_info[CMD_SHAPE].minimum_level) && !(RETIRED(ch))) {
-            shape_center(ch, argument + begin + 1);
+        if (parsed.starts_with_shape_marker && (GET_LEVEL(ch) >= cmd_info[CMD_SHAPE].minimum_level) && !(RETIRED(ch))) {
+            shape_center(ch, argument + 1);
             return;
         }
 
@@ -1328,29 +1123,22 @@ void command_interpreter(struct char_data* ch, char* argument_chr,
             return;
         }
 
-        /* special checks required for shortcut tokenized commands */
-        if (*(argument + begin) == '\'') {
-            cmd = CMD_SAY;
-            *(argument + begin) = ' ';
-            look_at = 0;
-        } else if (*(argument + begin) == ';') {
-            cmd = CMD_WIZNET;
-            *(argument + begin) = ' ';
-            look_at = 0;
-        } else if (*(argument + begin) == ',') {
-            cmd = CMD_EMOTE;
-            *(argument + begin) = ' ';
-            look_at = 0;
-        }
-        /* they entered a blank line */
-        else if (*(argument + begin) == 0)
+        // A shortcut's handler receives the whole line with the shortcut character replaced by a
+        // space; a word's handler receives the text after the word.
+        if (parsed.kind == typed_commands::typed_line_kind::BLANK) {
             return;
-        else {
-            /* get lower case letters and length */
-            for (look_at = 0; *(argument + begin + look_at) > ' '; look_at++)
-                *(argument + begin + look_at) = LOWER(*(argument + begin + look_at));
-
-            cmd = old_search_block(argument, begin, look_at, command, 0);
+        } else if (parsed.kind == typed_commands::typed_line_kind::SAY_SHORTCUT) {
+            cmd = CMD_SAY;
+            argument[0] = ' ';
+        } else if (parsed.kind == typed_commands::typed_line_kind::WIZNET_SHORTCUT) {
+            cmd = CMD_WIZNET;
+            argument[0] = ' ';
+        } else if (parsed.kind == typed_commands::typed_line_kind::EMOTE_SHORTCUT) {
+            cmd = CMD_EMOTE;
+            argument[0] = ' ';
+        } else {
+            cmd = typed_commands::find_command_number(parsed.command_word, typed_commands::COMMAND_NAMES);
+            look_at = static_cast<int>(std::min(parsed.command_word.size(), copied_length));
         }
     } else {
         /* A delayed or program-called command has no typed text: its specials and handler are
@@ -1366,8 +1154,9 @@ void command_interpreter(struct char_data* ch, char* argument_chr,
 
         cmd = argument_info->cmd;
         subcmd = argument_info->subcmd;
-        if (!target_check(ch, cmd, &argument_info->targ1, &argument_info->targ2))
+        if (!delayed_command_target_check(ch, argument_info)) {
             return;
+        }
     }
 
     /* lacking minimum level requirement */
@@ -1383,7 +1172,8 @@ void command_interpreter(struct char_data* ch, char* argument_chr,
          * social it tries first). */
         subcmd = -1;
         if (!mode) {
-            one_argument(argument + begin, local_buf);
+            const std::string_view social_word = typed_commands::read_social_word(argument + begin);
+            copy_lowercased(social_word, local_buf);
             subcmd = find_action(local_buf);
         }
         if (subcmd >= 0)
@@ -1420,6 +1210,7 @@ void command_interpreter(struct char_data* ch, char* argument_chr,
 
     /* now we execute the function */
     if (cmd > 0 && (cmd_info[cmd].command_pointer)) {
+        const PerfCommandScope perf_command(cmd);
         /* are we in the right position? */
         if (GET_POS(ch) < cmd_info[cmd].minimum_position)
             report_wrong_position(ch);
@@ -2273,6 +2064,8 @@ void assign_command_pointers(void)
     COMMANDO(254, POSITION_DEAD, do_gameoptions, LEVEL_IMPL, FALSE, 0,
         FULL_TARGET, FULL_TARGET, 0);
     COMMANDO(255, POSITION_DEAD, do_restyle, LEVEL_GRGOD, FALSE, 0,
+        FULL_TARGET, FULL_TARGET, 0);
+    COMMANDO(256, POSITION_DEAD, do_perf, LEVEL_IMMORT, TRUE, 0,
         FULL_TARGET, FULL_TARGET, 0);
 }
 

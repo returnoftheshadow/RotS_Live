@@ -563,9 +563,10 @@ def test_tainted_bread_poisons_a_mortal_once_per_game_hour_then_wears_off(server
   character until the delay ends, and the outcome can arrive after the reply `command()`
   returns. `expect` the outcome.
 - When the delay ends, `command_interpreter` (`interpre.cpp`) checks the command's target again
-  (`target_check`, `target_check_one`), so a target test such as `CAN_SEE` can gate a
-  behaviour twice: once when the command is typed and once when it completes. A bite check or
-  a fix must open both.
+  (`delayed_command_target_check`, `target_check_one`), so a target test such as `CAN_SEE` can
+  gate a behaviour twice: once when the command is typed and once when it completes. A cast's
+  re-check also takes `TAR_DARK_OK` from its spell's targets. A bite check or a fix must open
+  both.
 - After `advance_hours` returns, the server has run the passes, so reading on collects text
   already sent: `server.text_after_hours(session, hours, expected_marker)` advances and reads in
   one call, waiting for the hour's own text when it is given.

@@ -8,6 +8,7 @@
 #include "damage_meters.h"
 #include "handler.h"
 #include "limits.h"
+#include "perf_monitor.h"
 #include "skill_timer.h"
 #include "structs.h"
 #include "utils.h"
@@ -76,47 +77,64 @@ void GameHeartbeat::run_pass()
     }
 
     was_updated = 0;
+    perf_end_step(PerfStep::Other);
 
     if (world_pass.run_zone_update) {
+        perf_enter_step(PerfStep::Zones);
         zone_update();
+        perf_end_step(PerfStep::Zones);
     }
     if (world_pass.run_mobile_activity) {
+        perf_enter_step(PerfStep::Mobs);
         mobile_activity();
         was_updated = 1;
+        perf_end_step(PerfStep::Mobs);
     }
     const float combat_seconds = combat_timer.get_elapsed_seconds();
     // The meters run before combat, so a character killed during this pass is still
     // credited with it.
     tick_damage_meters(combat_seconds);
+    perf_end_step(PerfStep::Other);
     if (world_pass.run_violence) {
+        perf_enter_step(PerfStep::Combat);
         perform_violence();
+        perf_end_step(PerfStep::Combat);
     }
 
     if (world_pass.run_hourly_update) {
+        perf_enter_step(PerfStep::Hourly);
         weather_and_time(1);
         point_update(); // Also recalculates each character's affect totals.
         stat_update();
         was_updated = 1;
+        perf_end_step(PerfStep::Hourly);
     }
     if (world_pass.run_fast_update) {
+        perf_enter_step(PerfStep::Fast);
         // fast_update() regenerates hit points, mana and moves.
         fast_update();
         affect_update();
 
         clean_expose_elements();
+        perf_end_step(PerfStep::Fast);
     }
 
+    perf_enter_step(PerfStep::Msdp);
     msdp_update();
+    perf_end_step(PerfStep::Msdp);
 
     if (!(pulse % (60 * 4))) /* one minute */
     {
         check_pre_login_idle();
     }
+    perf_end_step(PerfStep::Other);
 
     // Saves every connected player each time the configured interval, autosave_time,
     // elapses.
     if (autosave_timer.tick(autosave_interval_pulses(autosave_time, TICS_PER_SECOND))) {
+        perf_enter_step(PerfStep::Autosave);
         Crash_save_all();
+        perf_end_step(PerfStep::Autosave);
     }
 
     if (world_pass.run_skill_timer) {
@@ -160,4 +178,5 @@ void GameHeartbeat::run_pass()
 
     if (pulse >= 2400)
         pulse = 0;
+    perf_end_step(PerfStep::Other);
 }

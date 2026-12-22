@@ -12,6 +12,7 @@
 #include "../big_brother.h"
 #include "../char_utils.h"
 #include "../comm.h" /* complete_delay */
+#include "../freed_watch.h"
 #include "../mob_walker.h"
 #include "../skill_timer.h"
 #include "../spells.h"
@@ -27,6 +28,7 @@ ACMD(do_knock);
 ACMD(do_order);
 void assign_command_pointers(void);
 void raw_kill(char_data* dead_man, const char_data* killer, int attack_type);
+void die(char_data* dead_man, char_data* killer, int attack_type);
 void fast_update();
 SPECIAL(ghoul);
 SPECIAL(vampire_huntress);
@@ -437,10 +439,9 @@ TEST_F(DeathAndDamagePathsTest, AnNpcOlogHaiCleaveHurtsItsVictim)
 
 // ---- a death ----
 
-// Taking off the dying mob's gear casts the earthquake an item holds, and the killer's damage
-// script removes the killer when the tremor hurts it: the death goes on with no killer, and the
-// corpse holds the gear.
-TEST_F(DeathAndDamagePathsTest, AKillerRemovedAsTheDyingOnesGearComesOffIsNoKiller)
+// Taking off a dying mob's earthquake ring as the corpse takes it does not cast earthquake:
+// the killer stays alive and unhurt in the room, and the corpse holds the ring.
+TEST_F(DeathAndDamagePathsTest, ADyingMobsEarthquakeGearDoesNotCastOnDeath)
 {
     take_player_out_of_the_room();
     char_data* dying = make_mob("dying", 0);
@@ -455,10 +456,35 @@ TEST_F(DeathAndDamagePathsTest, AKillerRemovedAsTheDyingOnesGearComesOffIsNoKill
 
     raw_kill(dying, killer, 0);
 
-    EXPECT_FALSE(is_in_game(killer)) << "the tremor did not remove the killer";
+    EXPECT_TRUE(is_in_game(killer)) << "removing the earthquake ring on death must not trigger it";
+    EXPECT_EQ(MOB_HIT_POINTS, GET_HIT(killer));
     EXPECT_FALSE(is_in_game(dying));
     ASSERT_EQ(1, count_corpses_in_room());
-    EXPECT_NE(nullptr, ring->in_obj);
+    ASSERT_NE(nullptr, ring->in_obj);
+    EXPECT_TRUE(is_corpse(ring->in_obj));
+}
+
+// When a victim's ON_DIE script triggers removal of the killer (via ON_HEAR_SAY), die() treats the
+// killer as gone and still finishes killing the victim into one corpse.
+TEST_F(DeathAndDamagePathsTest, AKillerRemovedByVictimsOnDieScriptIsHandledSafely)
+{
+    install_scripts({ { SCRIPT_VNUM,
+                          { { ON_DIE, { { SCRIPT_DO_SAY, "vanish", { SCRIPT_PARAM_CH1 } } } } } },
+        { OTHER_SCRIPT_VNUM,
+            { { ON_HEAR_SAY,
+                { { SCRIPT_IF_STR_CONTAINS, "VANISH", { SCRIPT_PARAM_STR1 } },
+                    { SCRIPT_BEGIN, nullptr, {} },
+                    { SCRIPT_EXTRACT_CHAR, nullptr, { SCRIPT_PARAM_CH1 } },
+                    { SCRIPT_END, nullptr, {} } } } } } });
+    char_data* killer = make_mob("killer", OTHER_SCRIPT_VNUM);
+    char_data* dying = make_mob("dying", SCRIPT_VNUM);
+    dying->points.exp = 1000;
+
+    die(dying, killer, TYPE_HIT);
+
+    EXPECT_FALSE(is_in_game(killer));
+    EXPECT_FALSE(is_in_game(dying));
+    EXPECT_EQ(1, count_corpses_in_room());
 }
 
 /* ---- a summons ---- */
@@ -974,40 +1000,48 @@ TEST_F(DeathAndDamagePathsTest, AWalkerAtTheEndOfItsRouteLeavesWithItsGear)
     EXPECT_EQ(0, count_objects_of(RING_VNUM));
 }
 
-/* The poison of the ring coming off a walker removed at the end of its route kills it: it dies
- * there, leaving its corpse, and is not removed a second time. */
-TEST_F(DeathAndDamagePathsTest, AWalkerItsGearKillsAsItLeavesAtTheEndOfItsRouteIsLetGo)
+// A walker removed at the end of its route drops its poisonous ring quietly: it leaves no corpse,
+// triggers no damage script, and the ring is destroyed.
+TEST_F(DeathAndDamagePathsTest, AWalkerWearingAPoisonousRingLeavesQuietlyAtTheEndOfItsRoute)
 {
     link_second_room();
     make_ring_and_sword_poisonous();
-    char_data* walker = make_mob_wearing_poisonous_ring("walker", 0);
+    install_script(ON_DAMAGE,
+        { { SCRIPT_SEND_TO_ROOM, SCRIPT_RAN_MESSAGE, { SCRIPT_PARAM_CH1_ROOM } } });
+    char_data* walker = make_mob_wearing_poisonous_ring("walker", SCRIPT_VNUM);
     walker->tmpabilities.hit = FEWER_HIT_POINTS_THAN_THE_POISON;
     finish_walker_route(walker);
 
     walker_remove_finished();
 
     EXPECT_FALSE(is_in_game(walker));
-    EXPECT_EQ(1, count_corpses_in_room());
+    EXPECT_EQ(0, count_corpses_in_room());
     EXPECT_EQ(0, count_objects_of(RING_VNUM));
+    EXPECT_FALSE(output_has(SCRIPT_RAN_MESSAGE)) << "quiet removal must not trigger ON_DAMAGE";
 }
 
 // ---- a ghoul sinking back into the ground ----
 
-// A dismissed ghoul that the poison of the gear it loses kills dies there: it is not removed a
-// second time, and its body is left.
-TEST_F(DeathAndDamagePathsTest, ADismissedGhoulThePoisonOfItsGearKillsIsLetGo)
+// A dismissed ghoul removes its poisonous gear quietly: it leaves no corpse, triggers no damage
+// script, and its gear is destroyed.
+TEST_F(DeathAndDamagePathsTest, ADismissedGhoulWearingAPoisonousRingLeavesQuietly)
 {
     make_ring_and_sword_poisonous();
+    install_script(ON_DAMAGE,
+        { { SCRIPT_SEND_TO_ROOM, SCRIPT_RAN_MESSAGE, { SCRIPT_PARAM_CH1_ROOM } } });
     char_data* summoner = make_mob("ghoul", 0);
     char_data* risen = make_mob("risen", 0);
     make_into_risen_ghoul(risen);
     add_follower(risen, summoner, FOLLOW_MOVE);
-    obj_to_char(make_object(RING_VNUM, 0), risen);
-    obj_to_char(make_object(SWORD_VNUM, 0), risen);
+    obj_data* ring = make_object(RING_VNUM, 0);
+    obj_data* sword = make_object(SWORD_VNUM, 0);
+    obj_to_char(ring, risen);
+    obj_to_char(sword, risen);
     run_command_as(risen, do_wear, "ring");
     run_command_as(risen, do_wield, "sword");
     ASSERT_NE(nullptr, risen->equipment[WEAR_FINGER_R]);
     ASSERT_NE(nullptr, risen->equipment[WIELD]);
+    risen->specials.script_number = SCRIPT_VNUM;
     risen->tmpabilities.hit = FEWER_HIT_POINTS_THAN_THE_POISON;
     push_test_random_value(LOWEST_ROLL); // the idle follower is dismissed
     char no_argument[1] = "";
@@ -1017,15 +1051,20 @@ TEST_F(DeathAndDamagePathsTest, ADismissedGhoulThePoisonOfItsGearKillsIsLetGo)
     EXPECT_FALSE(is_in_game(risen));
     EXPECT_TRUE(is_in_game(summoner));
     EXPECT_EQ(nullptr, summoner->followers);
-    EXPECT_EQ(1, count_corpses_in_room());
+    EXPECT_EQ(0, count_corpses_in_room());
+    EXPECT_FALSE(is_in_object_list(ring));
+    EXPECT_FALSE(is_in_object_list(sword));
+    EXPECT_FALSE(output_has(SCRIPT_RAN_MESSAGE)) << "quiet removal must not trigger ON_DAMAGE";
 }
 
-// A ghoul fading away is removed by its damage script as its ring comes off: the fading stops
-// there. The ring goes as the rest of its gear does.
-TEST_F(DeathAndDamagePathsTest, AFadingGhoulItsGearRemovesLeavesTheRing)
+// A ghoul fading away removes its ring quietly without triggering its ON_DAMAGE script, and the
+// ring is destroyed cleanly.
+TEST_F(DeathAndDamagePathsTest, AFadingGhoulRemovesItsGearQuietlyWithoutRunningDamageScript)
 {
     make_ring_and_sword_poisonous();
-    install_script(ON_DAMAGE, { { SCRIPT_EXTRACT_CHAR, nullptr, { SCRIPT_PARAM_CH1 } } });
+    install_script(ON_DAMAGE,
+        { { SCRIPT_SEND_TO_ROOM, SCRIPT_RAN_MESSAGE, { SCRIPT_PARAM_CH1_ROOM } },
+            { SCRIPT_EXTRACT_CHAR, nullptr, { SCRIPT_PARAM_CH1 } } });
     char_data* summoner = make_mob("ghoul", 0);
     char_data* risen = make_mob_wearing_poisonous_ring("risen", SCRIPT_VNUM);
     make_into_risen_ghoul(risen);
@@ -1039,6 +1078,8 @@ TEST_F(DeathAndDamagePathsTest, AFadingGhoulItsGearRemovesLeavesTheRing)
     EXPECT_FALSE(is_in_game(risen));
     EXPECT_TRUE(is_in_game(summoner));
     EXPECT_FALSE(is_in_object_list(ring));
+    EXPECT_EQ(0, count_corpses_in_room());
+    EXPECT_FALSE(output_has(SCRIPT_RAN_MESSAGE)) << "quiet removal must not trigger ON_DAMAGE";
 }
 
 // A dismissed ghoul that survives losing its gear sinks into the ground as before: the gear is
@@ -1106,52 +1147,93 @@ TEST_F(DeathAndDamagePathsTest, APlayerFollowingAGhoulKeepsTheirGearAndStays)
 
 // ---- Thuringwethil flying back to her tower ----
 
-// The Vampire Huntress, badly hurt in a fight, flies to her tower and destroys her gear there: the
-// poison of her ring kills her as it comes off, and she is let go, leaving her body in the tower
-// and no human form behind.
-TEST_F(DeathAndDamagePathsTest, AFleeingVampireHuntressThePoisonOfHerGearKillsIsLetGo)
+// The Vampire Huntress, badly hurt in a fight, flies to her tower and strips her poisonous gear
+// quietly: no corpse is left, no damage script fires, her ring is destroyed, and her human form
+// spawns in the tower with the expected hit points.
+TEST_F(DeathAndDamagePathsTest, AFleeingVampireHuntressRemovesHerGearQuietlyAndSpawnsHumanForm)
 {
     link_second_room();
     world[SECOND_ROOM].number = VAMPIRE_TOWER_VNUM;
+    make_mob_table_her_human_form();
     make_ring_and_sword_poisonous();
-    char_data* huntress = make_mob_wearing_poisonous_ring("huntress", 0);
+    install_script(ON_DAMAGE,
+        { { SCRIPT_SEND_TO_ROOM, SCRIPT_RAN_MESSAGE, { SCRIPT_PARAM_CH1_ROOM } } });
+    char_data* huntress = make_mob_wearing_poisonous_ring("huntress", SCRIPT_VNUM);
+    freed_watch huntress_watch(huntress);
     obj_data* ring = huntress->equipment[WEAR_FINGER_R];
     huntress->specials.position = POSITION_FIGHTING;
     huntress->tmpabilities.hit = FEWER_HIT_POINTS_THAN_THE_POISON;
+    // Place the listening player in the tower so SCRIPT_RAN_MESSAGE is observed if ON_DAMAGE fires.
+    char_from_room(&m_player);
+    char_to_room(&m_player, SECOND_ROOM);
     char no_argument[1] = "";
 
     EXPECT_EQ(1, vampire_huntress(huntress, huntress, 0, no_argument, SPECIAL_SELF, nullptr));
 
-    EXPECT_FALSE(is_in_game(huntress));
+    EXPECT_TRUE(huntress_watch.freed());
     EXPECT_FALSE(is_in_object_list(ring));
-    EXPECT_EQ(nullptr, world[SECOND_ROOM].people);
-    const obj_data* body = world[SECOND_ROOM].contents;
-    ASSERT_NE(nullptr, body);
-    EXPECT_EQ(ITEM_CONTAINER, GET_ITEM_TYPE(body));
-    EXPECT_EQ(nullptr, body->next_content);
+    EXPECT_EQ(nullptr, world[SECOND_ROOM].contents);
+    char_data* spawned = nullptr;
+    int npc_count = 0;
+    for (char_data* person = world[SECOND_ROOM].people; person; person = person->next_in_room) {
+        if (IS_NPC(person)) {
+            spawned = person;
+            ++npc_count;
+        }
+    }
+    ASSERT_EQ(1, npc_count);
+    ASSERT_NE(nullptr, spawned);
+    EXPECT_EQ(0, spawned->nr);
+    EXPECT_EQ(3 * FEWER_HIT_POINTS_THAN_THE_POISON, GET_HIT(spawned));
+    EXPECT_FALSE(output_has(SCRIPT_RAN_MESSAGE)) << "quiet removal must not trigger ON_DAMAGE";
 }
 
-// Thuringwethil, fully healed, melts away to her tower and destroys her gear there: the poison
-// of her ring sets off her damage script, which removes her, and she is let go with no bat form
-// behind. Being at full health, she always outlives the poison itself.
-TEST_F(DeathAndDamagePathsTest, AHealedThuringwethilHerGearRemovesIsLetGo)
+// Thuringwethil, fully healed, melts away to her tower and strips her poisonous gear quietly: no
+// corpse is left, no damage script fires, her ring is destroyed, and her bat form spawns in the
+// tower.
+TEST_F(DeathAndDamagePathsTest, AHealedThuringwethilRemovesHerGearQuietlyAndSpawnsBatForm)
 {
+    constexpr int THURINGWETHIL_BAT_VNUM = 15301;
     link_second_room();
     world[SECOND_ROOM].number = VAMPIRE_TOWER_VNUM;
+    m_mob_index[1].virt = THURINGWETHIL_BAT_VNUM;
+    m_risen_ghoul_prototype.nr = 0;
+    m_risen_ghoul_prototype.specials2.act = MOB_ISNPC;
+    m_risen_ghoul_prototype.player.name = m_risen_ghoul_keywords;
+    m_risen_ghoul_prototype.player.short_descr = m_risen_ghoul_keywords;
+    m_risen_ghoul_prototype.profs = &m_risen_ghoul_proficiencies;
+    m_risen_ghoul_prototype.specials.position = POSITION_STANDING;
     make_ring_and_sword_poisonous();
-    install_script(ON_DAMAGE, { { SCRIPT_EXTRACT_CHAR, nullptr, { SCRIPT_PARAM_CH1 } } });
+    install_script(ON_DAMAGE,
+        { { SCRIPT_SEND_TO_ROOM, SCRIPT_RAN_MESSAGE, { SCRIPT_PARAM_CH1_ROOM } },
+            { SCRIPT_EXTRACT_CHAR, nullptr, { SCRIPT_PARAM_CH1 } } });
     char_data* vampire = make_mob_wearing_poisonous_ring("thuringwethil", SCRIPT_VNUM);
+    freed_watch vampire_watch(vampire);
     obj_data* ring = vampire->equipment[WEAR_FINGER_R];
     vampire->abilities.hit = 2 * THURINGWETHIL_BEATEN_HIT_POINTS;
     vampire->tmpabilities.hit = 2 * THURINGWETHIL_BEATEN_HIT_POINTS;
+    // Place the listening player in the tower so SCRIPT_RAN_MESSAGE is observed if ON_DAMAGE fires.
+    char_from_room(&m_player);
+    char_to_room(&m_player, SECOND_ROOM);
     char no_argument[1] = "";
 
     EXPECT_EQ(1, thuringwethil(vampire, vampire, 0, no_argument, SPECIAL_SELF, nullptr));
 
-    EXPECT_FALSE(is_in_game(vampire));
+    EXPECT_TRUE(vampire_watch.freed());
     EXPECT_FALSE(is_in_object_list(ring));
-    EXPECT_EQ(nullptr, world[SECOND_ROOM].people);
     EXPECT_EQ(nullptr, world[SECOND_ROOM].contents);
+    char_data* spawned = nullptr;
+    int npc_count = 0;
+    for (char_data* person = world[SECOND_ROOM].people; person; person = person->next_in_room) {
+        if (IS_NPC(person)) {
+            spawned = person;
+            ++npc_count;
+        }
+    }
+    ASSERT_EQ(1, npc_count);
+    ASSERT_NE(nullptr, spawned);
+    EXPECT_EQ(0, spawned->nr);
+    EXPECT_FALSE(output_has(SCRIPT_RAN_MESSAGE)) << "quiet removal must not trigger ON_DAMAGE";
 }
 
 // The Vampire Huntress, badly hurt, becomes a woman in her tower, and her human form dies of the

@@ -26,6 +26,7 @@
 #include "object_text.h"
 #include "pkill.h"
 #include "protos.h"
+#include "rots/pulse_timing/script_place.h"
 #include "script.h"
 #include "structs.h"
 #include "utils.h"
@@ -1533,6 +1534,10 @@ static int run_script(struct info_script* info, struct script_data* position,
 
     running_script_guard script_context;
     running_script_frame frame(info);
+    rots::pulse_timing::PerfScriptScope hang_place(rots::pulse_timing::PerfScriptKind::Script,
+        script_table != nullptr && info->index >= 0 && info->index <= top_of_script_table
+            ? script_table[info->index].number
+            : -1);
 
     curr = position;
     if (!position)
@@ -1540,6 +1545,7 @@ static int run_script(struct info_script* info, struct script_data* position,
     while (!exit) {
         running_script_index = info->index;
         running_script_cmd = curr;
+        hang_place.at_line(curr->number);
 
         switch (curr->command_type) {
 

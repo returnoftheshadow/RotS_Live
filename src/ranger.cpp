@@ -2879,7 +2879,7 @@ int mark_calculate_damage(const char_data* marker, const char_data* victim)
     int ranger_level = utils::get_prof_level(PROF_RANGER, *marker);
     int str_factor = marker->tmpabilities.str / 5;
     int dex_factor = marker->tmpabilities.dex / 3;
-    // Bug: checks dex_factor % 5 instead of dex % 3 or dex % 5.
+    // The chance of an extra point drops back to zero every 15 dexterity points.
     if (number(0, dex_factor % 5) > 0) {
         ++dex_factor;
     }
