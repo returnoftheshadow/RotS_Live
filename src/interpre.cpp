@@ -3211,6 +3211,44 @@ static bool still_owns_selected_character(const descriptor_data& connection)
     return !was_read || stored_character.specials2.idnum == GET_IDNUM(connection.character);
 }
 
+// Replaces the connection's selected account character with the character as it is saved now. The
+// connection may have waited at the menu for any length of time while another one played the same
+// character. Returns false when the saved character cannot be used; the connection has then been
+// told and is closing.
+static bool reload_saved_character(descriptor_data& connection)
+{
+    if (connection.account_name[0] == '\0') {
+        return true;
+    }
+
+    const std::string name = GET_NAME(connection.character);
+    char_file_u stored_character {};
+    std::string error_message;
+    bool usable = account::read_account_character_file(
+        kAccountStorageRoot, connection.account_name, name, &stored_character, &error_message);
+    if (usable && IS_SET(stored_character.specials2.act, PLR_DELETED)) {
+        usable = false;
+        error_message = "it is deleted.";
+    }
+
+    if (!usable) {
+        clear_account_backed_object_bytes_for_character(connection.character);
+        SEND_TO_Q("This character could not be loaded, so it has not entered the game. Please contact an immortal.\n\r", &connection);
+        STATE(&connection) = CON_CLOSE;
+        vmudlog(NRM, "SYSERR: %s was kept out of the game: the saved character could not be used: %s",
+            name.c_str(), error_message.c_str());
+        return false;
+    }
+
+    use_listed_name(stored_character, name);
+    const int player_index = ensure_player_index_entry(name.c_str());
+    stored_character.player_index = player_index;
+    ensure_descriptor_character_for_account_selection(&connection);
+    connection.pos = player_index;
+    store_to_char(&stored_character, connection.character);
+    return true;
+}
+
 // Stages an account character's objects as they are saved now. The ones staged at selection may be
 // out of date, or gone: another connection's login of the same character uses them up. Returns
 // false when they cannot be read; the connection has then been told and is closing.
@@ -3258,7 +3296,7 @@ void enter_game(descriptor_data& connection)
         return;
     }
 
-    if (!stage_saved_objects(connection)) {
+    if (!reload_saved_character(connection) || !stage_saved_objects(connection)) {
         return;
     }
 
