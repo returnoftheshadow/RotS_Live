@@ -1207,44 +1207,192 @@ bool admin_rename_linked_character(const std::string& root_directory, const std:
 
 bool admin_link_and_migrate_character(const std::string& root_directory, const std::string& account_name, const std::string& character_name, long updated_at, AccountData* account, CharacterMigrationData* migration, std::string* error_message)
 {
-    if (!validate_identifier_for_path(account_name, "Account name", error_message))
+    if (!validate_identifier_for_path(account_name, "Account name", error_message)) {
         return false;
-    if (!is_valid_character_name(character_name, error_message))
+    }
+
+    if (!is_valid_character_name(character_name, error_message)) {
         return false;
+    }
 
     AccountData stored_account;
-    if (!read_account_file(root_directory, account_name, &stored_account, error_message))
+    if (!read_account_file(root_directory, account_name, &stored_account, error_message)) {
         return false;
+    }
 
     const bool already_linked = account_has_character(stored_account, character_name);
+    const bool newly_linked = !already_linked;
 
-    if (!already_linked) {
+    // Refuse overwriting an existing account-native character file (even if orphaned while unlinked).
+    bool account_character_exists = false;
+    if (!inspect_account_character_file(root_directory, account_name, character_name, &account_character_exists, error_message)) {
+        return false;
+    }
+
+    if (account_character_exists) {
+        set_error(error_message, "Character is already migrated to account storage.");
+        return false;
+    }
+
+    if (newly_linked) {
         std::string owner_account_name;
-        if (!find_character_owner_account(root_directory, character_name, &owner_account_name, error_message))
+        if (!find_character_owner_account(root_directory, character_name, &owner_account_name, error_message)) {
             return false;
+        }
+
         if (!owner_account_name.empty() && normalize_account_name(owner_account_name) != normalize_account_name(account_name)) {
             set_error(error_message, "Character is already linked to account '" + owner_account_name + "'.");
             return false;
         }
     }
 
-    CharacterMigrationData migrated_character;
-    if (!migrate_legacy_character_by_name(root_directory, account_name, character_name, updated_at, &migrated_character, error_message))
+    std::string player_file_path;
+    if (!resolve_legacy_player_file_path(root_directory, character_name, &player_file_path, error_message)) {
         return false;
-
-    if (!already_linked) {
-        if (!add_character_to_account(&stored_account, character_name, error_message))
-            return false;
-
-        stored_account.updated_at = updated_at;
-        if (!write_account_file(root_directory, stored_account, error_message))
-            return false;
     }
 
-    if (account)
-        *account = stored_account;
-    if (migration)
-        *migration = migrated_character;
+    std::string stale_flat_player_file_path;
+    const std::string canonical_player_file_path = legacy_player_file_path(root_directory, character_name);
+    if (player_file_path != canonical_player_file_path && path_exists(canonical_player_file_path)) {
+        stale_flat_player_file_path = canonical_player_file_path;
+    }
+
+    StagedLegacyMigration staged;
+    const std::string object_file_path = legacy_object_file_path(root_directory, character_name);
+    const std::string exploits_file_path = legacy_exploits_file_path(root_directory, character_name);
+    if (!stage_and_verify_legacy_migration(root_directory, account_name, character_name,
+            player_file_path, stale_flat_player_file_path,
+            object_file_path, exploits_file_path,
+            updated_at, staged, error_message)) {
+        return false;
+    }
+
+    AccountData committed_account = stored_account;
+    if (newly_linked) {
+        if (!add_character_to_account(&committed_account, character_name, error_message)) {
+            std::string release_error;
+            legacy_archive::release_reserved_bundle(staged.reserved_bundle, &release_error);
+            if (!release_error.empty()) {
+                std::fprintf(stderr,
+                    "SYSERR: Failed to release reserved archive bundle for '%s' (account '%s').\n",
+                    character_name.c_str(), account_name.c_str());
+            }
+            roll_back_account_native_outputs_if_safe(root_directory, account_name, character_name, staged);
+            return false;
+        }
+
+        committed_account.updated_at = updated_at;
+        bool record_committed = false;
+        std::string write_error;
+        if (!write_account_file(root_directory, committed_account, &write_error, &record_committed)) {
+            const std::string redacted_write_error = obfuscate_account_emails_in_error(write_error);
+            if (!record_committed) {
+                if (redacted_write_error.empty()) {
+                    set_error(error_message, "Failed to save account record before archiving legacy files.");
+                    std::fprintf(stderr,
+                        "SYSERR: Failed to write account '%s' before archiving '%s'; aborting migration with legacy files intact.\n",
+                        account_name.c_str(), character_name.c_str());
+                } else {
+                    set_error(error_message,
+                        "Failed to save account record before archiving legacy files: " + redacted_write_error);
+                    std::fprintf(stderr,
+                        "SYSERR: Failed to write account '%s' before archiving '%s' (%s); aborting migration with legacy files intact.\n",
+                        account_name.c_str(), character_name.c_str(), redacted_write_error.c_str());
+                }
+
+                std::string release_error;
+                legacy_archive::release_reserved_bundle(staged.reserved_bundle, &release_error);
+                if (!release_error.empty()) {
+                    const std::string redacted_release = obfuscate_account_emails_in_error(release_error);
+                    std::fprintf(stderr,
+                        "SYSERR: Failed to release reserved archive bundle for '%s' (account '%s'): %s\n",
+                        character_name.c_str(), account_name.c_str(), redacted_release.c_str());
+                }
+                roll_back_account_native_outputs_if_safe(root_directory, account_name, character_name, staged);
+                return false;
+            }
+
+            if (redacted_write_error.empty()) {
+                std::fprintf(stderr, "SYSERR: Linked character '%s' on account '%s', but post-commit account cleanup did not finish cleanly.\n",
+                    character_name.c_str(), account_name.c_str());
+            } else {
+                std::fprintf(stderr, "SYSERR: Linked character '%s' on account '%s', but post-commit account cleanup did not finish cleanly: %s\n",
+                    character_name.c_str(), account_name.c_str(), redacted_write_error.c_str());
+            }
+        }
+    }
+
+    bool archive_rolled_back_cleanly = true;
+    std::string archive_error;
+    if (!finalize_staged_legacy_migration(root_directory, account_name, character_name, staged, &archive_error, &archive_rolled_back_cleanly)) {
+        if (!archive_rolled_back_cleanly || !legacy_originals_are_intact(staged)) {
+            // Never unlink the account copy while any legacy original is missing or stuck in the archive.
+            std::fprintf(stderr,
+                "SYSERR: Keeping account link and account-native files for '%s' (account '%s') because legacy archive rollback did not complete.\n",
+                character_name.c_str(), account_name.c_str());
+            const std::string fallback_note = retire_remaining_legacy_files_for_retained_link(
+                root_directory, account_name, character_name, updated_at, staged);
+            set_error(error_message,
+                archive_error + " Account link and account-native files were retained because archive rollback did not complete." + fallback_note);
+            return false;
+        }
+
+        if (newly_linked) {
+            bool revert_committed = false;
+            std::string revert_error;
+            const bool reverted = write_account_file(root_directory, stored_account, &revert_error, &revert_committed);
+            const std::string redacted_revert_error = obfuscate_account_emails_in_error(revert_error);
+            if (reverted || revert_committed) {
+                if (!reverted && revert_committed) {
+                    if (redacted_revert_error.empty()) {
+                        std::fprintf(stderr,
+                            "SYSERR: Reverted account '%s' after archive failure for '%s', but post-commit account cleanup did not finish cleanly.\n",
+                            account_name.c_str(), character_name.c_str());
+                    } else {
+                        std::fprintf(stderr,
+                            "SYSERR: Reverted account '%s' after archive failure for '%s', but post-commit account cleanup did not finish cleanly: %s\n",
+                            account_name.c_str(), character_name.c_str(), redacted_revert_error.c_str());
+                    }
+                }
+
+                roll_back_account_native_outputs_if_safe(root_directory, account_name, character_name, staged);
+                set_error(error_message, archive_error);
+            } else {
+                if (redacted_revert_error.empty()) {
+                    std::fprintf(stderr,
+                        "SYSERR: Failed to revert account '%s' after archive failure for '%s'; keeping account-native files so the character is not stranded.\n",
+                        account_name.c_str(), character_name.c_str());
+                } else {
+                    std::fprintf(stderr,
+                        "SYSERR: Failed to revert account '%s' after archive failure for '%s' (%s); keeping account-native files so the character is not stranded.\n",
+                        account_name.c_str(), character_name.c_str(), redacted_revert_error.c_str());
+                }
+
+                const std::string fallback_note = retire_remaining_legacy_files_for_retained_link(
+                    root_directory, account_name, character_name, updated_at, staged);
+                if (redacted_revert_error.empty()) {
+                    set_error(error_message,
+                        archive_error + " Failed to revert the account link; account-native files were retained." + fallback_note);
+                } else {
+                    set_error(error_message,
+                        archive_error + " Failed to revert the account link (" + redacted_revert_error + "); account-native files were retained." + fallback_note);
+                }
+            }
+        } else {
+            roll_back_account_native_outputs_if_safe(root_directory, account_name, character_name, staged);
+            set_error(error_message, archive_error);
+        }
+
+        return false;
+    }
+
+    if (account) {
+        *account = committed_account;
+    }
+
+    if (migration) {
+        *migration = staged.snapshot;
+    }
 
     set_error(error_message, "");
     return true;
@@ -1479,4 +1627,3 @@ bool admin_delete_linked_character(const std::string& root_directory, const std:
     set_error(error_message, "");
     return true;
 }
-

@@ -115,6 +115,7 @@ set(ROTS_SERVER_SOURCES
     input_command_parser.cpp
     interpre.cpp
     lap_timer.cpp
+    legacy_character_archive.cpp
     limits.cpp
     log_once.cpp
     mage.cpp
@@ -335,6 +336,7 @@ set(ROTS_TEST_SOURCES
     tests/rotstool_fixture_maker_tests.cpp
     tests/rotstool_fixture_lib_writer_tests.cpp
     tests/rotstool_fixtures_write_tests.cpp
+    tests/legacy_migration_archive_tests.cpp
 )
 
 # The socket layer, its own project in net/ so it also builds on its own on any platform. Inside
@@ -381,6 +383,8 @@ set(ROTSTOOL_COMMAND_SOURCES
     tools/rotstool/fixture_character_maker.cpp
     tools/rotstool/fixture_lib_writer.cpp
     tools/rotstool/fixtures_write_command.cpp
+    tools/rotstool/legacy_list_command.cpp
+    tools/rotstool/legacy_restore_command.cpp
 )
 
 # A command-line tool for offline work on a lib, built from the server's own code.

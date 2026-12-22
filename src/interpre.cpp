@@ -3006,6 +3006,11 @@ AccountCharacterSelection select_account_character(descriptor_data& connection,
             return refused_selection("That linked character is not ready for account-backed play yet.", error_message);
         }
 
+        if (migration.player_file.present) {
+            vmudlog(BRF, "Migrated legacy character %s into account %s on first selection",
+                migration.character_name.c_str(), d->account_name);
+        }
+
         if (!account::read_account_character_file(kAccountStorageRoot, d->account_name, selected_character_name, &tmp_store, &error_message)) {
             return refused_selection("That linked character could not be loaded from account storage.", error_message);
         }
@@ -3992,13 +3997,16 @@ void nanny(struct descriptor_data* d, char* arg)
                 // visible to admins, not only reported to the player.
                 account_errors::record(account_errors::Source::Migration, d->account_name,
                     legacy_name, error_message);
-                SEND_TO_Q((error_message + "\n\r").c_str(), d);
+                SEND_TO_Q("That character could not be linked right now. Please contact an immortal.\n\r", d);
                 *d->account_character_name = '\0';
                 if (account::read_account_file(kAccountStorageRoot, d->account_name, &account_data, nullptr))
                     show_account_menu(d, account_data);
                 STATE(d) = CON_ACCTMENU;
                 return;
             }
+
+            vmudlog(BRF, "Migrated legacy character %s into account %s via account menu link",
+                migration.character_name.c_str(), account_data.account_name.c_str());
 
             const std::string success_message = "Successfully added "
                 + format_account_character_name_for_display(legacy_name)

@@ -69,6 +69,7 @@ SOURCES := \
     json_utils.cpp \
     objects_json.cpp \
     lap_timer.cpp \
+    legacy_character_archive.cpp \
     limits.cpp \
     log_once.cpp \
     main.cpp \

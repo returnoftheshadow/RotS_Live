@@ -312,6 +312,56 @@ bool remove_account_exploit_file(const std::string& root_directory, const std::s
     return true;
 }
 
+bool resolve_account_character_asset_paths(const std::string& root_directory, const std::string& account_name, const std::string& character_name, std::vector<std::string>* out_paths, std::string* error_message)
+{
+    if (out_paths == nullptr) {
+        set_error(error_message, "Asset-paths output parameter must not be null.");
+        return false;
+    }
+
+    out_paths->clear();
+    if (!validate_identifier_for_path(account_name, "Account name", error_message)) {
+        return false;
+    }
+
+    if (!is_valid_character_name(character_name, error_message)) {
+        return false;
+    }
+
+    AccountData stored_account;
+    if (!read_account_file(root_directory, account_name, &stored_account, error_message)) {
+        return false;
+    }
+
+    const std::string normalized_character_name = normalize_account_name(character_name);
+    if (!account_has_character(stored_account, normalized_character_name)) {
+        set_error(error_message, "Character is not linked to this account.");
+        return false;
+    }
+
+    if (!validate_account_owned_character_path(stored_account, normalized_character_name, error_message)) {
+        return false;
+    }
+
+    if (!validate_account_owned_object_path(stored_account, normalized_character_name, error_message)) {
+        return false;
+    }
+
+    if (!validate_account_owned_exploits_path(stored_account, normalized_character_name, error_message)) {
+        return false;
+    }
+
+    out_paths->reserve(3);
+    std::string character_path = resolved_character_path(stored_account, root_directory, normalized_character_name);
+    out_paths->push_back(std::move(character_path));
+    std::string object_path = resolved_object_path(stored_account, root_directory, normalized_character_name);
+    out_paths->push_back(std::move(object_path));
+    std::string exploits_path = resolved_exploits_path(stored_account, root_directory, normalized_character_name);
+    out_paths->push_back(std::move(exploits_path));
+    set_error(error_message, "");
+    return true;
+}
+
 bool clear_account_character_runtime_support_files(const std::string& root_directory, const std::string& character_name, std::string* error_message)
 {
     if (!is_valid_character_name(character_name, error_message))
