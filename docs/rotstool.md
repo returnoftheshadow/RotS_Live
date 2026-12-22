@@ -70,6 +70,8 @@ and `rotstool_private_publication_tests.cpp`) remain in the 32-bit Linux
 
 The separate `fixtures write` command creates test characters for the
 [integration harness](../tests/integration/README.md). Keep it away from real snapshots.
+In its messages and printed file paths, a backslash and any byte outside
+printable ASCII appear as `\xHH`; spaces stay as they are.
 
 1. Use a consistent, offline copy of the game's `lib` directory. Keep the original
    backup intact. Nobody may write to the snapshot or use the destination during
@@ -139,7 +141,8 @@ printf 'rotstool exit %s\n' "$status"
 cat "$run/summary" "$run/report"
 ```
 
-Use the process exit code even if output capture fails. On exit 0 look for
+Use the process exit code even if output capture fails. Every `rotstool` command
+keeps its code when the reader of its output goes away. On exit 0 look for
 `publication=complete cleanup=clean verification=passed`. Check skips and
 counts against your snapshot inventory before releasing the private result
 for review. If the report is missing or inconsistent, preserve the result and
@@ -326,7 +329,8 @@ start at 0.
 `unchecked` means a count is unavailable. A reported zero means an inspected
 collection contained no entries. `scan=incomplete` means some data could not
 be inspected safely. Even a complete scan may omit details. The normal detail
-limit is 100. `errors` includes observed issues beyond that limit and
+limit is 100, plus the first later commit, rollback, cleanup and verification
+failure. `errors` includes observed issues beyond that limit and
 `omitted` counts suppressed details. Neither counts unknown problems in
 unscanned data. Use the per-store counts such as `bans_errors` to find affected
 stores. For limit failures, look for the threshold and unit, such as
@@ -463,6 +467,10 @@ letter folders.
 `owned`, `unclaimed` and the held characters must add up to the characters in
 your snapshot. Exit codes and recovery are the same as for the
 [operational import](#decide-what-to-do-next).
+
+`errors` counts every failure. The report prints the first 20, then the first
+later commit, rollback, cleanup and verification failure, so many cleanup
+failures cannot hide a failed verification. `omitted` counts the rest.
 
 ## Export an offline object catalogue
 

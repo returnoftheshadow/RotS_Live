@@ -1,6 +1,7 @@
 #ifndef ROTS_OPERATIONAL_IMPORT_REPORT_H
 #define ROTS_OPERATIONAL_IMPORT_REPORT_H
 
+#include "failure_log.h"
 #include "import_outcome.h"
 #include "input_name.h"
 #include "rots/persistence_codec/decode_issues.h"
@@ -63,7 +64,7 @@ public:
     // Link a one-based output mismatch to its original source position.
     void mismatch(std::size_t output, const rots::persistence_codec::SourcePosition& source) noexcept;
     // Number of errors observed, regardless of retained detail.
-    [[nodiscard]] std::size_t errors() const noexcept { return observed; }
+    [[nodiscard]] std::size_t errors() const noexcept { return details.observed(); }
     // Output after publication decisions. A broken stream cannot change the exit.
     void print(int code, std::ostream& out, std::ostream& err) const noexcept;
 
@@ -99,6 +100,7 @@ private:
         std::size_t byte = 0; // Offset from DecodeIssues::ignored_blocks.
     };
 
+    // Keep a failure and count it for its store.
     void append(const Detail& detail) noexcept;
     static void describe(const Detail& detail, std::ostream& err);
 
@@ -107,10 +109,7 @@ private:
     InputName active_file; // Input bound with that context.
     std::vector<DraftWarning> drafts; // In catalog order, then display order.
     std::vector<IgnoredBlock> ignored_blocks; // In file order; one warning each.
-    std::array<Detail, 100> details { }; // Shared validation and verification allowance.
-    std::array<std::optional<Detail>, 4> critical { }; // First publication, rollback, cleanup and verification failures.
-    std::size_t used = 0; // Populated ordinary slots.
-    std::size_t observed = 0; // Total including suppressed diagnostics.
+    FailureLog<Detail, 100> details; // Failures to print, and the count of all.
     std::array<std::size_t, 5> failures { }; // Command, boards, mail, kills and bans, including omissions.
     std::size_t wide_references = 0; // References beyond the legacy unindexed range.
     std::size_t wide_rows = 0; // Distinct rows containing those references.

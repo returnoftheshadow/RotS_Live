@@ -4,6 +4,7 @@
 #include "fixture_lib_writer.h"
 #include "fixture_spec.h"
 #include "fixture_spec_parser.h"
+#include "input_name.h"
 #include "rots/class_catalog/skill_catalog.h"
 #include "rots/clocks/clock.h"
 #include "rots/dice/stdlib_random_source.h"
@@ -182,8 +183,9 @@ void print_written_characters(const FixtureSpec &spec,
                               std::ostream &out) {
     for (std::size_t character_index = 0; character_index < written.size(); ++character_index) {
         const WrittenFixtureCharacter &character = written[character_index];
+        const std::string character_path = character.character_file.string();
         out << character.name << '\t' << character.idnum << '\t'
-            << character.character_file.string() << '\n';
+            << printable(character_path) << '\n';
         if (!verbose) {
             continue;
         }
@@ -200,10 +202,10 @@ void print_written_characters(const FixtureSpec &spec,
 }
 
 void report_fixture_failure(const FixtureFailure &failure, std::ostream &err) {
-    err << MESSAGE_PREFIX << failure.stage << " (" << failure.item << "): " << failure.reason
-        << '\n';
+    err << MESSAGE_PREFIX << failure.stage << " (" << printable(failure.item)
+        << "): " << printable(failure.reason) << '\n';
     if (!failure.recovery.empty()) {
-        err << MESSAGE_PREFIX << "recovery: " << failure.recovery << '\n';
+        err << MESSAGE_PREFIX << "recovery: " << printable(failure.recovery) << '\n';
     }
 }
 
@@ -214,18 +216,18 @@ int run_fixtures_write(const std::vector<std::string> &arguments, std::ostream &
     FixturesWriteOptions options;
     std::string error_message;
     if (!parse_fixtures_write_options(arguments, options, error_message)) {
-        err << MESSAGE_PREFIX << error_message << "\n" << FIXTURES_WRITE_USAGE << "\n";
+        err << MESSAGE_PREFIX << printable(error_message) << "\n" << FIXTURES_WRITE_USAGE << "\n";
         return EXIT_CODE_USAGE;
     }
 
     std::string spec_text;
     if (!read_fixture_spec_file(options.spec_path, spec_text, error_message)) {
-        err << MESSAGE_PREFIX << error_message << "\n";
+        err << MESSAGE_PREFIX << printable(error_message) << "\n";
         return EXIT_CODE_FAILURE;
     }
     FixtureSpec spec;
     if (!parse_fixture_spec(spec_text, spec, error_message)) {
-        err << MESSAGE_PREFIX << error_message << "\n";
+        err << MESSAGE_PREFIX << printable(error_message) << "\n";
         return EXIT_CODE_FAILURE;
     }
 
@@ -243,7 +245,7 @@ int run_fixtures_write(const std::vector<std::string> &arguments, std::ostream &
     const auto &publication = *written.value();
     print_written_characters(spec, publication.characters, options.verbose, out);
     if (publication.cleanup_warning.has_value()) {
-        err << *publication.cleanup_warning << '\n';
+        err << printable(*publication.cleanup_warning) << '\n';
     }
     return EXIT_CODE_SUCCESS;
 }

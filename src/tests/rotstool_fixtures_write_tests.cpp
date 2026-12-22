@@ -220,6 +220,23 @@ TEST_F(RotstoolFixturesWrite, VerboseAddsAKnowledgeLinePerSkill)
     EXPECT_EQ(fields_of(lines[2])[0], "Testwarrior");
 }
 
+TEST_F(RotstoolFixturesWrite, EscapesATabInThePublishedPathAndKeepsItsSpaces)
+{
+    // Windows refuses a tab in a name, but only a tab can split the line's fields.
+    const std::filesystem::path odd_lib = work_directory / "odd\tlib dir";
+    std::error_code error;
+    ASSERT_TRUE(std::filesystem::create_directory(odd_lib, error)) << error.message();
+
+    const RunResult result = run_tool({ "fixtures", "write", "--lib", odd_lib.string(), spec_path.string() });
+
+    ASSERT_EQ(result.exit_code, rotstool::EXIT_CODE_SUCCESS) << result.err;
+    const std::vector<std::string> lines = lines_of(result.out);
+    ASSERT_EQ(lines.size(), 2u) << result.out;
+    const std::vector<std::string> fields = fields_of(lines[0]);
+    ASSERT_EQ(fields.size(), 3u) << lines[0];
+    EXPECT_NE(fields[2].find("odd\\x09lib dir"), std::string::npos) << fields[2];
+}
+
 TEST_F(RotstoolFixturesWrite, AcceptsBothOptionForms)
 {
     const RunResult separate = run_tool(

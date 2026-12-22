@@ -9,6 +9,9 @@
 #include <map>
 #include <sstream>
 #include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 namespace {
 using namespace rotstool;
@@ -326,5 +329,102 @@ TEST(PlayerImportReport, EscapesHostileNamesAndSurvivesABrokenStream)
     std::ostringstream summary;
     report.print(1, summary, broken);
     EXPECT_NE(summary.str().find("exit=1 publication=none"), std::string::npos);
+}
+
+// Counts the lines of text that start with prefix.
+int count_lines(const std::string& text, const std::string& prefix)
+{
+    std::istringstream stream(text);
+    std::string line;
+    int count = 0;
+    while (std::getline(stream, line)) {
+        if (line.rfind(prefix, 0) == 0) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+TEST(PlayerImportReport, ShowsTheVerificationFailureAfterManyCleanupFailures)
+{
+    PlayerImportReport report;
+    report.enter(Phase::COMMIT);
+    const rots::storage_fs::FileIssue cleanup { rots::storage_fs::FileScope::SINGLE, 0, "remove",
+        rots::storage_ports::StoreError::CLEANUP_FAILED, 0 };
+    for (int issue_index = 0; issue_index < 25; ++issue_index) {
+        report.record(cleanup);
+    }
+    report.enter(Phase::VERIFY);
+    report.reject("BYTE_MISMATCH");
+
+    std::ostringstream out;
+    std::ostringstream err;
+    report.print(publication_exit::UNVERIFIED_CLEANUP, out, err);
+    EXPECT_EQ(count_lines(err.str(), "ERROR verify players reason=BYTE_MISMATCH"), 1) << err.str();
+    EXPECT_EQ(count_lines(err.str(), "ERROR commit players operation=remove reason=CLEANUP_FAILED"), 21);
+    EXPECT_NE(out.str().find(" errors=26 omitted=4\n"), std::string::npos) << out.str();
+}
+
+TEST(PlayerImportReport, ShowsTheFirstFailureOfEachPublicationStepOnceFull)
+{
+    using rots::storage_ports::StoreError;
+    PlayerImportReport report;
+    for (int problem_index = 0; problem_index < 20; ++problem_index) {
+        report.reject("EARLIER_PROBLEM");
+    }
+    report.enter(Phase::COMMIT);
+    const std::vector<std::pair<StoreError, std::string_view>> failures {
+        { StoreError::IO_FAILURE, "first_commit" },
+        { StoreError::IO_FAILURE, "second_commit" },
+        { StoreError::RECOVERY_REQUIRED, "first_rollback" },
+        { StoreError::RECOVERY_REQUIRED, "second_rollback" },
+        { StoreError::CLEANUP_FAILED, "first_cleanup" },
+        { StoreError::CLEANUP_FAILED, "second_cleanup" },
+    };
+    for (const auto& failure : failures) {
+        report.record({ rots::storage_fs::FileScope::SINGLE, 0, failure.second, failure.first, 0 });
+    }
+    report.enter(Phase::VERIFY);
+    report.reject("FIRST_MISMATCH");
+    report.reject("SECOND_MISMATCH");
+
+    std::ostringstream out;
+    std::ostringstream err;
+    report.print(publication_exit::UNVERIFIED_CLEANUP, out, err);
+    EXPECT_EQ(count_lines(err.str(), "ERROR source players reason=EARLIER_PROBLEM"), 20);
+    std::size_t previous_position = 0;
+    for (const std::string shown : { "first_commit", "first_rollback", "first_cleanup", "FIRST_MISMATCH" }) {
+        const std::size_t position = err.str().find(shown);
+        ASSERT_NE(position, std::string::npos) << shown;
+        EXPECT_GT(position, previous_position) << shown << " is out of order";
+        previous_position = position;
+    }
+    EXPECT_EQ(err.str().find("second_"), std::string::npos) << err.str();
+    EXPECT_EQ(err.str().find("SECOND_"), std::string::npos) << err.str();
+    EXPECT_NE(out.str().find(" errors=28 omitted=4\n"), std::string::npos) << out.str();
+}
+
+TEST(PlayerImportReport, KeepsAnOpenOrStageFailureInTheCommitPlaceOnceFull)
+{
+    for (const auto phase : { Phase::OPEN, Phase::STAGE }) {
+        PlayerImportReport report;
+        for (int problem_index = 0; problem_index < 20; ++problem_index) {
+            report.reject("EARLIER_PROBLEM");
+        }
+        report.reject("LATER_PROBLEM");
+        report.enter(phase);
+        report.reject("FIRST_REFUSAL");
+        report.enter(Phase::COMMIT);
+        report.reject("SECOND_REFUSAL");
+
+        std::ostringstream out;
+        std::ostringstream err;
+        report.print(publication_exit::REFUSED, out, err);
+        const std::string details = err.str();
+        EXPECT_NE(details.find("reason=FIRST_REFUSAL"), std::string::npos) << details;
+        EXPECT_EQ(details.find("SECOND_REFUSAL"), std::string::npos) << details;
+        EXPECT_EQ(details.find("LATER_PROBLEM"), std::string::npos) << details;
+        EXPECT_NE(out.str().find(" errors=23 omitted=2\n"), std::string::npos) << out.str();
+    }
 }
 } // namespace
