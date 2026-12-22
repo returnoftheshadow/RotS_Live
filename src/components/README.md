@@ -1,5 +1,7 @@
 # Component builds and migration decisions
 
+To find what each component is for and what to reuse, read [the catalogue](CATALOG.md).
+
 The server still has five transitional object libraries. Each owns complete translation
 units, any source fragments included as text, legacy headers and server-only tests.
 The portable libraries listed in `standalone.txt` build independently. Within Layer 0
@@ -98,8 +100,9 @@ declaration. Only legacy-to-legacy exceptions can have a baseline.
 ### Adding a standalone component
 
 List the component directory once in `src/components/standalone.txt` after its
-dependencies. The server and native CI jobs read the same list. Add the component's
-`component.mk` to `src/Makefile`. In the component's CMake project, declare `LAYER`
+dependencies. The server and native CI jobs read the same list. Give it one row in
+[the catalogue](CATALOG.md). Its sentence starts with "Decides" and names the design decision
+the component hides. Add the component's `component.mk` to `src/Makefile`. In the component's CMake project, declare `LAYER`
 (0 through 5), `TESTS`, and `SOURCES` for compiled libraries. Use `PUBLIC_DEPENDS`
 for dependencies required by public headers and `PRIVATE_DEPENDS` for implementation
 details. Header-only components can only export public requirements.
