@@ -39,7 +39,8 @@ struct boot_option_def {
     int min;
     // Maximum allowed integer value (inclusive).
     int max;
-    // Human-readable description shown by do_gameoptions.
+    // Human-readable description shown by do_gameoptions: 29 characters at most,
+    // " (at reboot)" included, to keep the line within 78.
     const char* what;
     // True when a change waits for the next reboot; false when it takes effect when set.
     bool reboot;
