@@ -23,6 +23,7 @@
 #include "account_errors.h"
 #include "account_management.h"
 #include "account_ppc.h"
+#include "ascii.h"
 #include "class_menu.h"
 #include "color.h"
 #include "comm.h"
@@ -2892,6 +2893,42 @@ static bool ensure_descriptor_character_for_account_selection(struct descriptor_
     return true;
 }
 
+// True when body is the selected character itself, already in the game. A few old characters share
+// a player ID, so the ID alone would put one player in control of another's character.
+static bool is_own_body(const char_data& selected, const char_data& body)
+{
+    if (GET_IDNUM(&selected) != GET_IDNUM(&body)) {
+        return false;
+    }
+    const char* selected_name = GET_NAME(&selected);
+    const char* body_name = GET_NAME(&body);
+    return ascii::equals_ignoring_case(selected_name, body_name);
+}
+
+// Turns the connection away when another character with its selected character's player ID is in
+// the game. Code that finds players by ID, such as player-kill fame, could not tell the two
+// apart. Returns true when refused; the connection has been told and is closing.
+static bool refuse_shared_player_id(descriptor_data& connection)
+{
+    const char_data& selected = *connection.character;
+    for (const char_data* other = character_list; other != nullptr; other = other->next) {
+        const bool shared = !IS_NPC(other) && other != &selected && GET_IDNUM(other) == GET_IDNUM(&selected);
+        if (!shared || is_own_body(selected, *other)) {
+            continue;
+        }
+
+        clear_account_backed_object_bytes_for_character(connection.character);
+        SEND_TO_Q("Another character in the game has this character's player number, so it cannot enter.\n\r"
+                  "Please contact an immortal.\n\r",
+            &connection);
+        STATE(&connection) = CON_CLOSE;
+        vmudlog(NRM, "Refused login of %s [%s]: %s is in the game with the same player ID, %ld.",
+            GET_NAME(&selected), connection.host, GET_NAME(other), GET_IDNUM(other));
+        return true;
+    }
+    return false;
+}
+
 // Joins the connection to its selected character's body when that body is already in the game,
 // link-dead or played by another connection, which is told its body has been usurped. Returns
 // true when joined; the selected character is then freed and the connection is playing.
@@ -2900,7 +2937,7 @@ static bool reconnect_to_body_in_game(struct descriptor_data* d)
     struct char_data* tmp_ch;
 
     for (tmp_ch = character_list; tmp_ch; tmp_ch = tmp_ch->next) {
-        if (!IS_NPC(tmp_ch) && GET_IDNUM(d->character) == GET_IDNUM(tmp_ch)) {
+        if (!IS_NPC(tmp_ch) && is_own_body(*d->character, *tmp_ch)) {
             if (!tmp_ch->desc || (!tmp_ch->desc->descriptor)) {
                 SEND_TO_Q("Reconnecting.\n\r", d);
                 act("$n has reconnected.", TRUE, tmp_ch, 0, 0, TO_ROOM);
@@ -3079,7 +3116,7 @@ Admission admit_selected_character(descriptor_data& connection)
     }
 
     for (tmp_ch = character_list; tmp_ch; tmp_ch = tmp_ch->next) {
-        if (IS_NPC(tmp_ch) && tmp_ch->desc && tmp_ch->desc->original && GET_IDNUM(tmp_ch->desc->original) == GET_IDNUM(d->character)) {
+        if (IS_NPC(tmp_ch) && tmp_ch->desc && tmp_ch->desc->original && is_own_body(*d->character, *tmp_ch->desc->original)) {
             SEND_TO_Q("Disconnecting.", tmp_ch->desc);
             free_char(d->character);
             d->character = tmp_ch->desc->original;
@@ -3107,6 +3144,10 @@ Admission admit_selected_character(descriptor_data& connection)
         return Admission::Reconnected;
     }
 
+    if (refuse_shared_player_id(*d)) {
+        return Admission::Refused;
+    }
+
     return Admission::Admitted;
 }
 
@@ -3131,7 +3172,7 @@ void enter_game(descriptor_data& connection)
 
     extern long secs_to_unretire(const struct char_data*);
 
-    if (reconnect_to_body_in_game(d)) {
+    if (reconnect_to_body_in_game(d) || refuse_shared_player_id(connection)) {
         return;
     }
 

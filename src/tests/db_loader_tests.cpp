@@ -1362,6 +1362,37 @@ TEST_F(DbLoader, TheLongestPermittedEmailAndCharacterNameStillFitThePlayerIndexF
     EXPECT_EQ(loaded_character.specials2.idnum, 333);
 }
 
+TEST_F(DbLoader, BuildPlayerIndexWarnsAboutEverySharedPlayerIdAndKeepsTheCharacters)
+{
+    const rots_tests::TemporaryWorkingDirectory working_directory;
+    account_index::clear();
+    // Name, level, race, player ID, last login and flags; level 20 is never deleted at boot.
+    const std::vector<std::string> player_files = {
+        "players/A-E/boromir.20.1.42.1700000000.0",
+        "players/F-J/frodo.20.1.42.1700000000.0",
+        "players/K-O/legolas.20.1.42.1700000000.0",
+        "players/P-T/sam.20.1.43.1700000000.0",
+    };
+    for (const std::string folder : { "A-E", "F-J", "K-O", "P-T", "U-Z" }) {
+        std::error_code error;
+        std::filesystem::create_directories("players/" + folder, error);
+        ASSERT_FALSE(error) << error.message();
+    }
+    for (const std::string& player_file : player_files) {
+        std::ofstream created(player_file);
+        ASSERT_TRUE(created) << player_file;
+    }
+
+    testing::internal::CaptureStderr();
+    build_player_index();
+    const std::string log_text = testing::internal::GetCapturedStderr();
+
+    EXPECT_EQ(top_of_p_table, 3);
+    EXPECT_NE(log_text.find("WARNING: boromir and frodo have the same player ID, 42."), std::string::npos) << log_text;
+    EXPECT_NE(log_text.find("WARNING: boromir and legolas have the same player ID, 42."), std::string::npos) << log_text;
+    EXPECT_EQ(log_text.find(", 43."), std::string::npos) << log_text;
+}
+
 TEST_F(DbLoader, BuildPlayerIndexKeepsTheAccountUsableWhenOneCharacterFileIsUnreadable)
 {
     // One unreadable <name>.character.json must not quarantine the whole account or reserve its

@@ -67,6 +67,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -1138,6 +1139,26 @@ static void release_player_table()
     top_of_p_table = -1;
 }
 
+// Logs every pair of current characters that has the same player ID. Only one of them can be in the
+// game at a time (admit_selected_character), and records that name a player by ID may mean either.
+static void log_shared_player_ids()
+{
+    std::unordered_map<int, const char*> first_names;
+    for (int index = 0; index <= top_of_p_table; ++index) {
+        const player_index_element& entry = player_table[index];
+        const bool current = entry.name != nullptr && entry.name[0] != '\0' && !IS_SET(entry.flags, PLR_DELETED);
+        if (!current || entry.idnum <= 0) {
+            continue;
+        }
+
+        const auto added = first_names.emplace(entry.idnum, entry.name);
+        if (!added.second) {
+            vmudlog(BRF, "WARNING: %s and %s have the same player ID, %d.",
+                added.first->second, entry.name, entry.idnum);
+        }
+    }
+}
+
 void build_player_index(void)
 {
     int nr, tt;
@@ -1171,6 +1192,8 @@ void build_player_index(void)
             vmudlog(BRF, "%s, len=%d", player_table[nr].name,
                 strlen(player_table[nr].name));
     }
+
+    log_shared_player_ids();
 }
 
 /* function to count how many hash-mark delimited records exist in a file */

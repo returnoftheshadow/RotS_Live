@@ -373,36 +373,47 @@ protected:
         boromir->desc = &player_connection.descriptor();
     }
 
+    // Expects legolas's login to have been turned away without touching boromir.
+    void expect_refused()
+    {
+        EXPECT_EQ(connection.state(), CON_CLOSE);
+        EXPECT_NE(connection.character(), boromir);
+        EXPECT_EQ(connection.output(), REFUSAL);
+    }
+
+    // What the refused login reads.
+    static constexpr std::string_view REFUSAL
+        = "Another character in the game has this character's player number, so it cannot enter.\n\r"
+          "Please contact an immortal.\n\r";
+
     // The other player's body, waiting in the load room without a connection.
     char_data* boromir = nullptr;
 };
 
-// Legacy pin: a login takes over another character that has the same player ID.
-TEST_F(SharedPlayerIdTest, ALoginJoinsALinkDeadStrangersBody)
+TEST_F(SharedPlayerIdTest, ALoginIsRefusedWhileALinkDeadStrangerHasItsId)
 {
     connection.send("legolas");
 
-    EXPECT_EQ(connection.state(), CON_PLYNG);
-    EXPECT_EQ(connection.character(), boromir);
-    EXPECT_EQ(connection.output(), "Reconnecting.\n\r");
+    expect_refused();
+    EXPECT_EQ(boromir->desc, nullptr);
+    EXPECT_TRUE(room_holds(LOAD_ROOM_RNUM, boromir));
 }
 
-// Legacy pin: the player of the other character is disconnected.
-TEST_F(SharedPlayerIdTest, ALoginTakesOverAStrangerWhoIsPlaying)
+TEST_F(SharedPlayerIdTest, ALoginLeavesAStrangerWithItsIdPlaying)
 {
     TestConnection boromirs_player(CON_PLYNG);
     play_boromir(boromirs_player);
 
     connection.send("legolas");
 
-    EXPECT_EQ(connection.character(), boromir);
-    EXPECT_EQ(connection.output(), "You take over your own body, already in use!\n\r");
-    EXPECT_EQ(boromirs_player.state(), CON_CLOSE);
-    EXPECT_EQ(boromirs_player.character(), nullptr);
+    expect_refused();
+    EXPECT_EQ(boromirs_player.state(), CON_PLYNG);
+    EXPECT_EQ(boromirs_player.character(), boromir);
+    EXPECT_EQ(boromir->desc, &boromirs_player.descriptor());
+    EXPECT_EQ(boromirs_player.output(), "");
 }
 
-// Legacy pin: a login takes the body of an immortal who is switched into a mob.
-TEST_F(SharedPlayerIdTest, ALoginJoinsTheBodyOfAStrangerSwitchedIntoAMob)
+TEST_F(SharedPlayerIdTest, ALoginLeavesAStrangerSwitchedIntoAMobSwitched)
 {
     char_data* mob = nullptr;
     CREATE(mob, struct char_data, 1);
@@ -419,16 +430,45 @@ TEST_F(SharedPlayerIdTest, ALoginJoinsTheBodyOfAStrangerSwitchedIntoAMob)
 
     connection.send("legolas");
 
-    EXPECT_EQ(connection.state(), CON_PLYNG);
-    EXPECT_EQ(connection.character(), boromir);
-    EXPECT_EQ(connection.output(), "Reconnecting to unswitched char.");
-    EXPECT_EQ(switched_connection.state(), CON_CLOSE);
+    expect_refused();
+    EXPECT_EQ(switched_connection.state(), CON_PLYNG);
+    EXPECT_EQ(switched_connection.character(), mob);
+    EXPECT_EQ(switched_connection.descriptor().original, boromir);
 
-    // The game leaves the mob in the world; free it here once the old connection let it go.
-    if (switched_connection.character() == nullptr) {
-        mob->desc = nullptr;
-        free_char(mob);
-    }
+    // Let the mob go before the connections and rooms are taken down.
+    switched_connection.descriptor().character = nullptr;
+    switched_connection.descriptor().original = nullptr;
+    mob->desc = nullptr;
+    free_char(mob);
+}
+
+TEST_F(SharedPlayerIdTest, EnteringIsRefusedWhenTheStrangerArrivedAfterTheSelection)
+{
+    // Boromir is not in the game yet when legolas is selected.
+    world[LOAD_ROOM_RNUM].people = nullptr;
+    character_list = nullptr;
+    select_from_roster(connection, "legolas");
+    place_in_room(*boromir, LOAD_ROOM_RNUM);
+
+    connection.send("1");
+
+    EXPECT_NE(connection.character(), boromir);
+    EXPECT_EQ(connection.state(), CON_CLOSE);
+    EXPECT_NE(position_of(connection.output(), REFUSAL), std::string::npos) << connection.output();
+}
+
+TEST_F(SharedPlayerIdTest, ALoginStillJoinsItsOwnBodyWhateverTheNamesCase)
+{
+    // A renamed character's name starts with a capital; a stored one may not. Boromir is further
+    // down the list of characters than legolas's own body.
+    char_data* own_body = create_character_in_game("Legolas", 45, SHARED_ID);
+    place_in_room(*own_body, LOAD_ROOM_RNUM);
+
+    connection.send("legolas");
+
+    EXPECT_EQ(connection.state(), CON_PLYNG);
+    EXPECT_EQ(connection.character(), own_body);
+    EXPECT_EQ(connection.output(), "Reconnecting.\n\r");
 }
 
 TEST_F(LoginEntryTest, EnteringTheGamePutsTheCharacterInItsLoadRoomAndPlaying)
