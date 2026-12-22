@@ -1872,8 +1872,7 @@ int find_player_in_table(const char* name, int idnum)
     return i;
 }
 
-// Returns the character with this player ID and name, whatever the name's case, if someone is
-// playing it; else null. The ID alone is not enough: a few old characters share one.
+// The ID alone is not enough: a few old characters share one.
 char_data* find_playing_char(int idnum, std::string_view name)
 {
     extern descriptor_data* descriptor_list;

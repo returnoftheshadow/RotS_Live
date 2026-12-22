@@ -2937,40 +2937,45 @@ static bool refuse_shared_player_id(descriptor_data& connection)
 // Joins the connection to its selected character's body when an immortal left that body to switch
 // into a mob; the switched connection is closed. Returns true when joined, as
 // reconnect_to_body_in_game does.
-static bool reconnect_to_switched_body(struct descriptor_data* d)
+static bool reconnect_to_switched_body(descriptor_data& connection)
 {
-    struct char_data* tmp_ch;
-
-    for (tmp_ch = character_list; tmp_ch; tmp_ch = tmp_ch->next) {
-        if (IS_NPC(tmp_ch) && tmp_ch->desc && tmp_ch->desc->original && is_own_body(*d->character, *tmp_ch->desc->original)) {
-            descriptor_data* switched_connection = tmp_ch->desc;
-            SEND_TO_Q("Disconnecting.", switched_connection);
-            free_char(d->character);
-            d->character = switched_connection->original;
-            d->character->desc = d;
-            switched_connection->character = nullptr;
-            switched_connection->original = nullptr;
-            STATE(switched_connection) = CON_CLOSE;
-            // The connection is freed as it closes; the mob stays in the game.
-            tmp_ch->desc = nullptr;
-            if (!switched_connection->descriptor) {
-                // Link-dead: the game loop closes only connections that still have a socket.
-                close_socket(switched_connection, TRUE);
-            }
-            d->character->specials.timer = 0;
-            SEND_TO_Q("Reconnecting to unswitched char.", d);
-            REMOVE_BIT(PLR_FLAGS(d->character), PLR_MAILING | PLR_WRITING);
-            clear_account_backed_object_bytes_for_character(d->character);
-            ppc_apply_account_to_character(d->account_name, d->character);
-            STATE(d) = CON_PLYNG;
-            if (!d->pProtocol)
-                d->pProtocol = ProtocolCreate();
-            ProtocolNegotiate(d);
-            MSDPNoteGameEntry(d);
-            msdp_room_update(d->character);
-            vmudlog(NRM, "%s [%s] has reconnected.", GET_NAME(d->character), d->host);
-            return true;
+    for (char_data* mob = character_list; mob != nullptr; mob = mob->next) {
+        if (!IS_NPC(mob) || mob->desc == nullptr || mob->desc->original == nullptr) {
+            continue;
         }
+
+        descriptor_data* switched_connection = mob->desc;
+        if (!is_own_body(*connection.character, *switched_connection->original)) {
+            continue;
+        }
+
+        SEND_TO_Q("Disconnecting.", switched_connection);
+        free_char(connection.character);
+        connection.character = switched_connection->original;
+        connection.character->desc = &connection;
+        switched_connection->character = nullptr;
+        switched_connection->original = nullptr;
+        STATE(switched_connection) = CON_CLOSE;
+        // The connection is freed as it closes; the mob stays in the game.
+        mob->desc = nullptr;
+        if (!switched_connection->descriptor) {
+            // Link-dead: the game loop closes only connections that still have a socket.
+            close_socket(switched_connection, TRUE);
+        }
+        connection.character->specials.timer = 0;
+        SEND_TO_Q("Reconnecting to unswitched char.", &connection);
+        REMOVE_BIT(PLR_FLAGS(connection.character), PLR_MAILING | PLR_WRITING);
+        clear_account_backed_object_bytes_for_character(connection.character);
+        ppc_apply_account_to_character(connection.account_name, connection.character);
+        STATE(&connection) = CON_PLYNG;
+        if (!connection.pProtocol) {
+            connection.pProtocol = ProtocolCreate();
+        }
+        ProtocolNegotiate(&connection);
+        MSDPNoteGameEntry(&connection);
+        msdp_room_update(connection.character);
+        vmudlog(NRM, "%s [%s] has reconnected.", GET_NAME(connection.character), connection.host);
+        return true;
     }
 
     return false;
@@ -2984,8 +2989,8 @@ static bool reconnect_to_body_in_game(struct descriptor_data* d)
 {
     struct char_data* tmp_ch;
 
-    // First, so that no other connection still holds the body as the one to return to.
-    if (reconnect_to_switched_body(d)) {
+    // First: a switched connection must let go of the body before another takes it.
+    if (reconnect_to_switched_body(*d)) {
         return true;
     }
 
@@ -3060,17 +3065,18 @@ void bind_connection_to_account(descriptor_data& connection, const account::Acco
 static void record_player_id(long player_id)
 {
     if (!player_id_record::remember(player_id_record::FILE_PATH, player_id)) {
-        log("SYSERR: could not record the highest player ID; a later character could be given it again.");
+        vmudlog(BRF, "SYSERR: could not record player ID %ld in %s; a later character could be given it again.",
+            player_id, player_id_record::FILE_PATH);
     }
 }
 
-// Brings the player index up to date with a character read from character_path. Returns false, with
-// out_error saying why, when the index cannot hold it.
-static bool index_selected_character(char_file_u& stored_character, const std::string& character_path,
+// Brings the player index up to date with a character read from character_path, and sets the
+// character's player_index. Returns false, with out_error saying why, when the index cannot hold it.
+static bool index_selected_character(char_file_u& in_out_stored_character, const std::string& character_path,
     std::string& out_error)
 {
     const long highest_id = top_idnum;
-    if (!update_player_index_entry_from_store(&stored_character, character_path.c_str(), &out_error)) {
+    if (!update_player_index_entry_from_store(&in_out_stored_character, character_path.c_str(), &out_error)) {
         return false;
     }
 
@@ -3229,25 +3235,34 @@ static bool still_owns_selected_character(const descriptor_data& connection)
     const std::string name = GET_NAME(connection.character);
     std::string owner_account;
     std::string error_message;
-    if (!account::find_linked_character_owner_account(kAccountStorageRoot, name, &owner_account, &error_message)
-        || !ascii::equals_ignoring_case(owner_account, connection.account_name)) {
+    if (!account::find_linked_character_owner_account(kAccountStorageRoot, name, &owner_account, &error_message)) {
+        vmudlog(NRM, "SYSERR: could not find the account that owns %s: %s", name.c_str(), error_message.c_str());
         return false;
     }
 
-    // A file that cannot be read says nothing about a new character, and the player may only be
-    // reconnecting to a body already in the game.
-    char_file_u stored_character {};
+    if (!ascii::equals_ignoring_case(owner_account, connection.account_name)) {
+        return false;
+    }
+
+    char_file_u stored_character { };
     const bool was_read = account::read_account_character_file(
         kAccountStorageRoot, owner_account, name, &stored_character, &error_message);
-    return !was_read || stored_character.specials2.idnum == GET_IDNUM(connection.character);
+    if (!was_read) {
+        // This says nothing about a new character, and the player may only be reconnecting to a
+        // body already in the game.
+        vmudlog(NRM, "SYSERR: could not check the player ID saved for %s: %s", name.c_str(), error_message.c_str());
+        return true;
+    }
+    return stored_character.specials2.idnum == GET_IDNUM(connection.character);
 }
 
-// Gives character every saved value of stored_character. An immortal's invisibility and arrival
-// texts, and the number that looting protection goes by, are never saved and stay as they are.
+// Gives character every saved value of stored_character, and ends its hiding, sneaking and race
+// senses. Other values that are never saved stay, such as an immortal's invisibility and arrival
+// texts, and abs_number, which looting protection goes by.
 static void replace_saved_values(char_data& character, const char_file_u& stored_character)
 {
-    // store_to_char expects an empty character: it adds the saved affects and allocates new texts
-    // and aliases without releasing the old ones.
+    // store_to_char adds the saved affects to the old ones, and drops the old texts and aliases
+    // without freeing them.
     while (character.affected != nullptr) {
         affect_remove(&character, character.affected);
     }
@@ -3265,11 +3280,10 @@ static void replace_saved_values(char_data& character, const char_file_u& stored
     store_to_char(&stored_character, &character);
 }
 
-// Brings the connection's selected account character up to date with the character as it is saved
-// now. The connection may have waited at the menu for any length of time while another one played
-// the same character. Returns false when the saved character cannot be used; the connection has
-// then been told and is closing. not_done says what that kept from happening, for the player and
-// the log: "has not entered the game".
+// Gives the connection's selected account character the values it is saved with now, and points
+// connection.pos at its player index entry. Returns false when the saved character cannot be used;
+// the connection has then been told and is closing. not_done completes "it ..." in the player's
+// message and the log, such as "has not entered the game".
 static bool reload_saved_character(descriptor_data& connection, const std::string& not_done)
 {
     if (connection.account_name[0] == '\0') {
@@ -3277,7 +3291,7 @@ static bool reload_saved_character(descriptor_data& connection, const std::strin
     }
 
     const std::string name = GET_NAME(connection.character);
-    char_file_u stored_character {};
+    char_file_u stored_character { };
     std::string error_message;
     bool usable = account::read_account_character_file(
         kAccountStorageRoot, connection.account_name, name, &stored_character, &error_message);
@@ -3346,12 +3360,16 @@ static bool refuse_unowned_character(descriptor_data& connection)
     return true;
 }
 
-// True when the selected character may be deleted from the menu, judged by the character as it is
-// saved now. Otherwise tells the player why and leaves the connection at the character menu or
-// closing.
+// Brings the selected character up to date (reload_saved_character) and returns true when it may
+// be deleted from the menu. Otherwise tells the player why and leaves the connection at the
+// character menu or closing.
 static bool may_delete_selected_character(descriptor_data& connection)
 {
-    if (refuse_unowned_character(connection) || !reload_saved_character(connection, "has not been deleted")) {
+    if (refuse_unowned_character(connection)) {
+        return false;
+    }
+
+    if (!reload_saved_character(connection, "has not been deleted")) {
         return false;
     }
 
@@ -3393,11 +3411,19 @@ void enter_game(descriptor_data& connection)
         return;
     }
 
-    if (reconnect_to_body_in_game(d) || refuse_shared_player_id(connection)) {
+    if (reconnect_to_body_in_game(d)) {
         return;
     }
 
-    if (!reload_saved_character(connection, "has not entered the game") || !stage_saved_objects(connection)) {
+    if (refuse_shared_player_id(connection)) {
+        return;
+    }
+
+    if (!reload_saved_character(connection, "has not entered the game")) {
+        return;
+    }
+
+    if (!stage_saved_objects(connection)) {
         return;
     }
 
@@ -4852,7 +4878,6 @@ void nanny(struct descriptor_data* d, char* arg)
         break;
     case CON_DELCNF2:
         if (!strcmp(arg, "yes") || !strcmp(arg, "YES")) {
-            // The character can have changed since it was selected.
             if (!may_delete_selected_character(*d)) {
                 return;
             }

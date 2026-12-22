@@ -698,7 +698,6 @@ void populate_player_index_entry_from_store(const char_file_u& stored_character,
         log(buf);
         exit(1);
     }
-
 }
 
 namespace {
@@ -1140,9 +1139,8 @@ static void release_player_table()
     top_of_p_table = -1;
 }
 
-// Logs each current character whose player ID an earlier one in the index has, with that one's name.
-// Only one of them can be in the game at a time (admit_selected_character), and records that name a
-// player by ID may mean either.
+// Logs each current character whose player ID an earlier one in the index already has, naming both.
+// Only one of them can be in the game at a time (admit_selected_character).
 static void log_shared_player_ids()
 {
     std::unordered_map<int, const char*> first_names;
@@ -1153,11 +1151,27 @@ static void log_shared_player_ids()
             continue;
         }
 
-        const auto added = first_names.emplace(entry.idnum, entry.name);
-        if (!added.second) {
+        const auto [earlier, is_first] = first_names.try_emplace(entry.idnum, entry.name);
+        if (!is_first) {
             vmudlog(BRF, "WARNING: %s and %s have the same player ID, %d.",
-                added.first->second, entry.name, entry.idnum);
+                earlier->second, entry.name, entry.idnum);
         }
+    }
+}
+
+// Raises top_idnum to the highest player ID on record, and brings the record up to date with it.
+static void restore_highest_player_id()
+{
+    const long recorded_id = player_id_record::recall(player_id_record::FILE_PATH);
+    std::error_code inspect_error;
+    if (recorded_id == 0 && std::filesystem::exists(player_id_record::FILE_PATH, inspect_error)) {
+        log("SYSERR: the record of the highest player ID is damaged and will be replaced.");
+    }
+
+    top_idnum = MAX(top_idnum, recorded_id);
+    if (!player_id_record::remember(player_id_record::FILE_PATH, top_idnum)) {
+        vmudlog(BRF, "SYSERR: could not record player ID %ld in %s; a later character could be given it again.",
+            top_idnum, player_id_record::FILE_PATH);
     }
 }
 
@@ -1196,16 +1210,7 @@ void build_player_index(void)
     }
 
     log_shared_player_ids();
-
-    const long recorded_id = player_id_record::recall(player_id_record::FILE_PATH);
-    std::error_code inspect_error;
-    if (recorded_id == 0 && std::filesystem::exists(player_id_record::FILE_PATH, inspect_error)) {
-        log("SYSERR: the record of the highest player ID is damaged and will be replaced.");
-    }
-    top_idnum = MAX(top_idnum, recorded_id);
-    if (!player_id_record::remember(player_id_record::FILE_PATH, top_idnum)) {
-        log("SYSERR: could not record the highest player ID; a later character could be given it again.");
-    }
+    restore_highest_player_id();
 }
 
 /* function to count how many hash-mark delimited records exist in a file */
@@ -3117,6 +3122,8 @@ int ensure_player_index_entry(const char* name)
     return create_entry(normalized_name);
 }
 
+// A rename made while the character could not be saved, such as a switched immortal's, leaves the old
+// name in its file.
 void use_listed_name(char_file_u& in_out_stored_character, const std::string& listed_name)
 {
     if (listed_name.empty() || ascii::equals_ignoring_case(in_out_stored_character.name, listed_name)) {

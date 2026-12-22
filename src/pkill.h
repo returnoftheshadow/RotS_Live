@@ -28,7 +28,7 @@ void boot_pkills();
 void pkill_create(const struct char_data*);
 
 // Clears in-memory pkill references to player_table index idx and removes it from rankings.
-void pkill_unref_character_by_index(int);
+void pkill_unref_character_by_index(int idx);
 
 // Returns the number of pkill records currently loaded in memory.
 int pkill_get_total();

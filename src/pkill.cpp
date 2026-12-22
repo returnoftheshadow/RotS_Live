@@ -581,11 +581,6 @@ void pkill_create(const struct char_data* victim)
     pkill_update_file(PKILL_FILE, &pkill_tab[start], opponents);
 }
 
-/*
- * Remove all references to the character at index 'idx' of the
- * player table in the pkill table.  Leave the character table
- * untouched.
- */
 void pkill_unref_character_by_index(int idx)
 {
     int i;

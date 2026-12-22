@@ -19,6 +19,7 @@
 #include "../spells.h" /* SPELL_RESIST_* for the affect-persistence tests */
 #include "../utils.h"
 #include "AccountRecordOnDiskBuilder.h"
+#include "scoped_global.h"
 #include "temporary_working_directory.h"
 #include "test_cleanup.h"
 
@@ -243,17 +244,16 @@ private:
     int m_redirect_fd = -1;
 };
 
-// A player character the tests load, store and save. Loading gives it aliases and an
-// object-refresh entry that free_char leaves behind; this object clears both, then its
-// owned_character frees the character. The teardown stays here rather than in owned_character
-// because the game's login and logout clear them already: only a test stops in between.
+// A player character the tests load, store and save. Loading gives it an object-refresh entry that
+// free_char leaves behind; this object clears it, then its owned_character frees the character. The
+// teardown stays here rather than in owned_character because the game's login clears the entry
+// already: only a test stops in between.
 class LoadedCharacter {
 public:
     LoadedCharacter() = default;
 
     ~LoadedCharacter()
     {
-        release_aliases();
         // A descriptor set by the test is the test's own, and the refresh report below writes to
         // whatever descriptor the character still has.
         m_character->desc = nullptr;
@@ -273,19 +273,6 @@ public:
     char_data& operator*() const { return *m_character; }
 
 private:
-    // free_char leaves the alias list, so each alias is released the way do_alias removes one.
-    void release_aliases()
-    {
-        alias_list* alias = GET_ALIAS(m_character);
-        while (alias != nullptr) {
-            alias_list* next_alias = alias->next;
-            RELEASE(alias->command);
-            RELEASE(alias);
-            alias = next_alias;
-        }
-        GET_ALIAS(m_character) = nullptr;
-    }
-
     // The character under test, freed with free_char after this object's teardown has run.
     owned_character m_character;
 };
@@ -1382,6 +1369,7 @@ TEST_F(DbLoader, BuildPlayerIndexWarnsAboutEverySharedPlayerIdAndKeepsTheCharact
         std::filesystem::create_directories("players/" + folder, error);
         ASSERT_FALSE(error) << error.message();
     }
+
     for (const std::string& player_file : player_files) {
         std::ofstream created(player_file);
         ASSERT_TRUE(created) << player_file;
@@ -1423,7 +1411,7 @@ TEST_F(DbLoader, BuildPlayerIndexUsesTheNameTheAccountListsForARenamedCharacter)
 
 TEST_F(DbLoader, IndexingARepairedCharacterRaisesTheHighestPlayerId)
 {
-    top_idnum = 42;
+    const rots_tests::ScopedGlobal<long> highest_id { top_idnum, 42 };
     char_file_u repaired_character = make_stored_character("boromir");
     repaired_character.specials2.idnum = 900;
 

@@ -29,6 +29,7 @@ from rots_harness.session import (
     GameSession,
 )
 
+# Scenario group markers: the real-login account menu tests with several connections at once.
 pytestmark = [pytest.mark.scenario, pytest.mark.account_menu, pytest.mark.account_menu_sessions, pytest.mark.real_login]
 
 # The character already in the game, a level-20 human warrior.
@@ -40,7 +41,8 @@ VICTIM = Character(
 DOUBLE = Character(
     name="Testdouble", race="human", sex="female", level=15, load_room=world.ROOM_ARENA_WEST, class_name="warrior"
 )
-# What a login that joins a body another connection plays reads (reconnect_to_body_in_game, interpre.cpp).
+# What a login that joins a body another connection plays reads (reconnect_to_body_in_game,
+# interpre.cpp).
 TAKEOVER_REPLY = "You take over your own body, already in use!"
 # What a login refused for its player ID reads last (refuse_shared_player_id, interpre.cpp).
 REFUSAL_REPLY = "Please contact an immortal."
@@ -50,16 +52,20 @@ CLOSE_TIMEOUT_SECONDS = 5.0
 
 def stored_player_id(server: HarnessServer, character_name: str) -> int:
     """Return the player ID in the character's saved file."""
-    saved = json.loads(account_file(server.lib_dir, character_name, "character").read_text(encoding="latin-1"))
+    path = account_file(server.lib_dir, character_name, "character")
+    saved_text = path.read_text(encoding="latin-1")
+    saved = json.loads(saved_text)
     return saved["identity"]["idnum"]
 
 
 def store_player_id(server: HarnessServer, character_name: str, player_id: int) -> None:
     """Write player_id into the character's saved file; the server reads it at its next boot."""
     path = account_file(server.lib_dir, character_name, "character")
-    saved = json.loads(path.read_text(encoding="latin-1"))
+    saved_text = path.read_text(encoding="latin-1")
+    saved = json.loads(saved_text)
     saved["identity"]["idnum"] = player_id
-    path.write_text(json.dumps(saved), encoding="latin-1")
+    changed_text = json.dumps(saved)
+    path.write_text(changed_text, encoding="latin-1")
 
 
 def share_player_id(server: HarnessServer) -> None:

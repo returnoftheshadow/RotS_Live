@@ -70,8 +70,9 @@ CHARACTER_MENU_BACK = "0"
 # What a character whose saved objects are missing reads as it enters the game (Crash_load,
 # objsave.cpp).
 EQUIPMENT_LOST = "Your equipment was lost!"
-# The gold, in copper, and the experience LEAVER is given while another login of it waits.
+# The gold, in copper, LEAVER is given while another login of it waits.
 CHANGED_COPPER = 7000
+# The experience LEAVER is given with it.
 CHANGED_EXPERIENCE = 650000
 # The reset menu's reset choice (CON_ACCTPWDFAIL in nanny, interpre.cpp).
 RESET_MENU_RESET = "1"
@@ -407,7 +408,8 @@ def test_a_character_enters_the_game_as_it_was_last_saved(server) -> None:
         # The save rewrites the character's file with the values it is playing with.
         waiting.command("save")
         saved_path = account_file(server.lib_dir, LEAVER.name, "character")
-        points = json.loads(saved_path.read_text(encoding="utf-8"))["points"]
+        saved_text = saved_path.read_text(encoding="utf-8")
+        points = json.loads(saved_text)["points"]
         assert points["gold"] == CHANGED_COPPER, points
         assert points["experience"] == CHANGED_EXPERIENCE, points
 
