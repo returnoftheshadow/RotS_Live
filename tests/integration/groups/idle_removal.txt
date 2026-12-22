@@ -1,1 +1,1 @@
-idle removal of a link-dead player, whose gear casts and poisons as it comes off
+idle removal of a link-dead player, whose poisonous gear comes off quietly
