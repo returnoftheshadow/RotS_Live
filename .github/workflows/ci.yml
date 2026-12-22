@@ -51,6 +51,18 @@ jobs:
             python3 \
             rustc
 
+      # Reads the sources only, so a copied function is reported before the long build.
+      - name: Check for copied functions
+        env:
+          BASE_REVISION: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          python3 scripts/copied_functions_tests.py
+          options=()
+          if [[ -n "$BASE_REVISION" && ! "$BASE_REVISION" =~ ^0+$ ]]; then
+            options=(--base "$BASE_REVISION")
+          fi
+          python3 scripts/copied_functions.py "${options[@]}"
+
       - name: Configure build tree
         run: make configure
 
@@ -125,6 +137,12 @@ jobs:
         run: >-
           docker run --rm --user "$(id -u):$(id -g)" --volume "$PWD:/rots" --workdir /rots
           rots-dev:ci python3 scripts/component_graph.py build
+
+      - name: Check inline functions that share a name
+        run: >-
+          docker run --rm --user "$(id -u):$(id -g)" --volume "$PWD:/rots" --workdir /rots
+          rots-dev:ci bash -c
+          'python3 scripts/inline_functions_tests.py && python3 scripts/inline_functions.py build'
 
   native-components:
     name: Standalone C++ libraries on ${{ matrix.os }}
