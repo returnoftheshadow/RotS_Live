@@ -5,6 +5,7 @@
 #include "legacy_list_command.h"
 #include "legacy_restore_command.h"
 #include "operational_import_command.h"
+#include "players_import_command.h"
 
 #include <cstddef>
 #include <ostream>
@@ -93,6 +94,8 @@ const std::vector<RotstoolCommand>& rotstool_commands()
             FIXTURES_WRITE_USAGE, run_fixtures_write },
         { "operational import", "Converts an offline snapshot into a verified private copy.",
             OPERATIONAL_IMPORT_USAGE, run_operational_import },
+        { "players import", "Converts an offline copy of the player data into a verified private copy.",
+            PLAYERS_IMPORT_USAGE, run_players_import },
         { "catalog objects", "Writes an offline object catalogue.",
             CATALOG_OBJECTS_USAGE, run_catalog_objects },
         { "legacy list", "Lists archived legacy character bundles under a lib.",

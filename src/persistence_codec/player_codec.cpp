@@ -213,4 +213,14 @@ Result<std::string> encode_exploits(const persistence_dto::ExploitHistory& recor
     return encode(record);
 }
 
+Result<persistence_dto::ClaimRecord> decode_claim(std::string_view input)
+{
+    return decode<persistence_dto::ClaimRecord>(input);
+}
+
+Result<std::string> encode_claim(const persistence_dto::ClaimRecord& record)
+{
+    return encode(record);
+}
+
 } // namespace rots::persistence_codec

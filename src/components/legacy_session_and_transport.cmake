@@ -104,6 +104,7 @@ rots_component(
         tests/account_management_types_header_compile.cpp
         tests/character_json_tests.cpp
         tests/player_persistence_parity_tests.cpp
+        tests/player_import_parity_tests.cpp
         tests/character_creation_parity_tests.cpp
         tests/character_repository_parity_tests.cpp
         tests/color_tests.cpp
@@ -159,6 +160,7 @@ rots_component(
         tests/rotstool_operational_publish_tests.cpp
         tests/rotstool_operational_roundtrip_tests.cpp
         tests/rotstool_path_boundary_tests.cpp
+        tests/rotstool_players_import_tests.cpp
         tests/rotstool_fixture_spec_tests.cpp
         tests/rotstool_fixture_maker_tests.cpp
         tests/rotstool_fixture_lib_writer_tests.cpp

@@ -8,11 +8,13 @@ endif()
 include(../cmake/RotsLeaf.cmake)
 rots_leaf(storage_fs
     LAYER 2
-    PUBLIC_DEPENDS storage_ports diagnostic_log
-    PRIVATE_DEPENDS persistence_codec world_codecs
+    PUBLIC_DEPENDS storage_ports diagnostic_log persistence_codec outcome
+    PRIVATE_DEPENDS world_codecs
     SOURCES
         world_files.cpp
         player_files.cpp
+        game_player_paths.cpp
+        player_import_plan.cpp
         player_migration.cpp
         atomic_file_store.cpp
         ban_files.cpp
@@ -28,4 +30,5 @@ rots_leaf(storage_fs
         tests/world_files_tests.cpp
         tests/storage_fs_tests.cpp
         tests/player_files_tests.cpp
+        tests/player_import_plan_tests.cpp
 )

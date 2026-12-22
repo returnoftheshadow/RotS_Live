@@ -1,6 +1,8 @@
 #ifndef ROTS_OPERATIONAL_IMPORT_REPORT_H
 #define ROTS_OPERATIONAL_IMPORT_REPORT_H
 
+#include "import_outcome.h"
+#include "input_name.h"
 #include "rots/persistence_codec/decode_issues.h"
 #include "rots/storage_fs/file_issue_sink.h"
 #include <array>
@@ -13,6 +15,8 @@
 #include <vector>
 
 namespace rotstool::operational {
+using rotstool::InputName;
+using rotstool::Phase;
 
 // The collection a problem belongs to. The input file is reported separately.
 enum class Store {
@@ -21,16 +25,6 @@ enum class Store {
     MAIL, // Letters or mailbox groups.
     KILLS, // Complete kill history.
     BANS // Site restrictions.
-};
-// The step active when the failure was observed.
-enum class Phase {
-    SOURCE, // Snapshot inventory or read.
-    DESTINATION, // Scratch root inspection.
-    VALIDATE, // Layout, values and budgets.
-    OPEN, // Begin a single batch.
-    STAGE, // Queue one output artifact.
-    COMMIT, // Publish or roll back the batch.
-    VERIFY // Reopen and compare the result.
 };
 // Distinguish all outputs of a single board.
 enum class Artifact {
@@ -49,34 +43,6 @@ struct Location {
     bool cleanup_failed = false; // This batch item left scratch to inspect.
 };
 
-// One input path relative to the snapshot root, in fixed storage that never allocates. A path
-// longer than the storage keeps its leading code units.
-class InputName {
-public:
-    // Replace the stored path with relative.
-    void assign(const std::filesystem::path& relative) noexcept;
-    // Add child as one more component of the stored path.
-    void append(rots::storage_fs::EntryName child) noexcept;
-    // True when no path is stored.
-    [[nodiscard]] bool empty() const noexcept { return length == 0; }
-    // Write the path with '/' separators. Space, backslash and every code unit outside
-    // printable ASCII are written as \xHH (\uHHHH for a wide unit above 0xFF), so a hostile
-    // name cannot split a field, start a line or send a terminal control sequence. A truncated
-    // path ends in "...".
-    void print(std::ostream& out) const;
-
-private:
-    // Append one unit, or mark the path truncated when the storage is full.
-    void push(std::filesystem::path::value_type unit) noexcept;
-
-    // "boards/" and one name of at most 255 units, the longest path the import reads.
-    static constexpr std::size_t CAPACITY = 262;
-
-    std::array<std::filesystem::path::value_type, CAPACITY> units { }; // Unescaped native path.
-    std::size_t length = 0; // Units in use.
-    bool truncated = false; // Units were dropped; see print().
-};
-
 // Collect one command's diagnostics synchronously. Outlive the source and destination.
 // Only fixed labels, numeric positions and input paths relative to the snapshot root may
 // cross this boundary.
@@ -85,6 +51,8 @@ public:
     // Select context before calling the filesystem or a codec. file is the input being read
     // or validated, relative to the snapshot root; empty for output and command-wide steps.
     void bind(Phase phase, Location location, const std::filesystem::path& file = { }) noexcept;
+    // Select a command-wide step.
+    void enter(Phase phase) noexcept { bind(phase, { }); }
     // Capture a backend issue without allocation, stream I/O or exceptions.
     void record(const rots::storage_fs::FileIssue& issue) noexcept override;
     // Collect during preflight only, attributed to the bound input file. Retain every warning

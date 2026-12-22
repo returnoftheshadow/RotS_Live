@@ -1,6 +1,7 @@
 #include "rots/storage_fs/player_migration.h"
 #include "player_paths.h"
 #include "rots/persistence_codec/legacy_migration_adapter.h"
+#include "rots/storage_fs/game_player_paths.h"
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -37,32 +38,12 @@ namespace {
         return std::to_string(number) + " " + std::to_string(~number) + "\n";
     }
 
-    // Server directory that groups names by first letter, or "ZZZ" when it is not a letter.
-    std::string bucket(std::string_view name)
-    {
-        if (name.empty() || name.front() < 'a' || name.front() > 'z') {
-            return "ZZZ";
-        }
-        constexpr std::array<std::string_view, 6> ranges {
-            "A-E", "F-J", "K-O", "P-T", "U-Z", "U-Z"
-        };
-        const auto letter = static_cast<std::size_t>(name.front() - 'a');
-        return std::string(ranges[letter / 5]);
-    }
-
-    // Server directory of an account's files, with a trailing '/'.
-    std::string account_prefix(const AccountRecord& account)
-    {
-        return "accounts/" + bucket(account.normalized_email) + "/" + account.normalized_email
-            + "/";
-    }
-
     // True when key is either of the two places the server stores this account.
     bool account_key(std::string_view key, const AccountRecord& account)
     {
         const auto& name = account.account_name;
-        return key == account_prefix(account) + "account.json"
-            || key == "accounts/" + bucket(name) + "/" + name + ".json";
+        return key == game_account_folder(account.normalized_email) + "account.json"
+            || key == "accounts/" + game_bucket(name) + "/" + name + ".json";
     }
 
     // True when path is basename, optionally below plain subdirectories.
@@ -241,8 +222,8 @@ namespace {
                 return fail(issue.position, Reason::INVALID_LINK);
             }
             const CharacterKey key { owner.normalized_email, name };
-            const auto prefix = account_prefix(owner);
-            const auto tail = "/" + bucket(name) + "/" + name;
+            const auto prefix = game_account_folder(owner.normalized_email);
+            const auto tail = "/" + game_bucket(name) + "/" + name;
             std::uint64_t indexed_id = 0;
             if (!resolve_version("players" + tail, indexed_id)) {
                 return false;
@@ -322,7 +303,7 @@ namespace {
                     return false;
                 }
             }
-            const auto prefix = account_prefix(owner);
+            const auto prefix = game_account_folder(owner.normalized_email);
             for (const std::string side :
                 { "vault_light.json", "vault_dark.json", "vault_third.json" }) {
                 const auto vault = sources.find(prefix + side);

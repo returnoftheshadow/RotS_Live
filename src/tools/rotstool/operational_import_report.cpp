@@ -9,6 +9,7 @@ using namespace rots::persistence_codec;
 using namespace rots::storage_fs;
 using rots::storage_ports::StoreError;
 namespace {
+    using rotstool::label;
     std::string_view label(Store value)
     {
         switch (value) {
@@ -22,27 +23,6 @@ namespace {
             return "kills";
         case Store::BANS:
             return "bans";
-        }
-        return "unknown";
-    }
-
-    std::string_view label(Phase value)
-    {
-        switch (value) {
-        case Phase::SOURCE:
-            return "source";
-        case Phase::DESTINATION:
-            return "destination";
-        case Phase::VALIDATE:
-            return "validate";
-        case Phase::OPEN:
-            return "open";
-        case Phase::STAGE:
-            return "stage";
-        case Phase::COMMIT:
-            return "commit";
-        case Phase::VERIFY:
-            return "verify";
         }
         return "unknown";
     }
@@ -111,37 +91,6 @@ namespace {
         return "unknown";
     }
 
-    std::string_view label(StoreError value)
-    {
-        switch (value) {
-        case StoreError::NOT_FOUND:
-            return "NOT_FOUND";
-        case StoreError::ALREADY_EXISTS:
-            return "ALREADY_EXISTS";
-        case StoreError::CONFLICT:
-            return "CONFLICT";
-        case StoreError::CORRUPT_DATA:
-            return "CORRUPT_DATA";
-        case StoreError::INVALID_ARGUMENT:
-            return "INVALID_ARGUMENT";
-        case StoreError::IO_FAILURE:
-            return "IO_FAILURE";
-        case StoreError::TRANSACTION_CLOSED:
-            return "TRANSACTION_CLOSED";
-        case StoreError::ABORTED:
-            return "ABORTED";
-        case StoreError::CLEANUP_FAILED:
-            return "CLEANUP_FAILED";
-        case StoreError::RECOVERY_REQUIRED:
-            return "RECOVERY_REQUIRED";
-        case StoreError::INDEX_STALE:
-            return "INDEX_STALE";
-        case StoreError::COMMITTED_CLEANUP_FAILED:
-            return "COMMITTED_CLEANUP_FAILED";
-        }
-        return "unknown";
-    }
-
     void describe_limit(DecodeField field, Location location, std::ostream& err)
     {
         switch (field) {
@@ -182,23 +131,6 @@ namespace {
         }
     }
 
-    // The summary and the recovery instruction must describe the same outcome.
-    struct Decision {
-        std::string_view states; // Publication, cleanup and readback results.
-        std::string_view advice; // Action safe for this combination.
-    };
-
-    constexpr Decision DECISIONS[] = {
-        { "publication=complete cleanup=clean verification=passed", "Keep the verified result private for review." },
-        { "publication=none cleanup=clean verification=not_run", "No files were published. Correct the input or environment and retry with an empty destination." },
-        { "publication=none cleanup=not_needed verification=not_run", "Check command usage." },
-        { "publication=none cleanup=pending verification=not_run", "Inspect the remaining scratch files before any further action." },
-        { "publication=uncertain cleanup=unknown verification=not_run", "Preserve the entire destination for recovery. Do not retry." },
-        { "publication=complete cleanup=pending verification=passed", "Inspect remaining scratch files. Do not retry." },
-        { "publication=complete cleanup=clean verification=failed", "Quarantine the result for comparison. Do not use or retry." },
-        { "publication=complete cleanup=pending verification=failed", "Quarantine the result and inspect remaining scratch files. Do not use or retry." }
-    };
-
     // Name the legacy file a catalog board is read from. Catalog names are fixed ASCII, and
     // every vnum the report holds comes from the catalog.
     void describe_board_file(std::int32_t vnum, std::ostream& err)
@@ -225,67 +157,6 @@ namespace {
         err << " reason=" << reason << '\n';
     }
 } // namespace
-
-void InputName::push(std::filesystem::path::value_type unit) noexcept
-{
-    if (length == units.size()) {
-        truncated = true;
-        return;
-    }
-    units[length++] = unit;
-}
-
-void InputName::assign(const std::filesystem::path& relative) noexcept
-{
-    length = 0;
-    truncated = false;
-    const EntryName native = relative.native();
-    for (const auto unit : native) {
-        if (unit == std::filesystem::path::preferred_separator) {
-            push('/');
-        } else {
-            push(unit);
-        }
-    }
-}
-
-void InputName::append(EntryName child) noexcept
-{
-    if (!empty()) {
-        push('/');
-    }
-
-    for (const auto unit : child) {
-        push(unit);
-    }
-}
-
-void InputName::print(std::ostream& out) const
-{
-    using Unit = std::make_unsigned_t<std::filesystem::path::value_type>;
-    constexpr std::string_view DIGITS = "0123456789abcdef";
-    for (std::size_t index = 0; index < length; ++index) {
-        const auto code = static_cast<std::uint32_t>(static_cast<Unit>(units[index]));
-        if (code > ' ' && code <= '~' && code != '\\') {
-            out << static_cast<char>(code);
-            continue;
-        }
-        int digits = 2;
-        char marker = 'x';
-        if (code > 0xFF) {
-            digits = 4;
-            marker = 'u';
-        }
-        out << '\\' << marker;
-        for (int shift = (digits - 1) * 4; shift >= 0; shift -= 4) {
-            out << DIGITS[(code >> shift) & 0xF];
-        }
-    }
-
-    if (truncated) {
-        out << "...";
-    }
-}
 
 void ImportReport::bind(Phase phase, Location location, const std::filesystem::path& file) noexcept
 {
@@ -490,10 +361,11 @@ void ImportReport::describe(const Detail& detail, std::ostream& err)
 
 void ImportReport::print(int code, std::ostream& out, std::ostream& err) const noexcept
 {
-    if (code < 0 || static_cast<std::size_t>(code) >= std::size(DECISIONS)) {
+    const auto* outcome = publication_decision(code);
+    if (!outcome) {
         return;
     }
-    const auto& decision = DECISIONS[code];
+    const auto& decision = *outcome;
     std::size_t retained = used;
     for (const auto& detail : critical) {
         if (detail) {
