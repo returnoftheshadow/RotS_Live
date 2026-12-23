@@ -42,6 +42,7 @@ rots_component(
         tests/limits_tests.cpp
         tests/new_character_start_tests.cpp
         tests/class_catalog_parity_tests.cpp
+        tests/maximum_pools_tests.cpp
         tests/affect_join_tests.cpp
         tests/affect_tick_tests.cpp
         tests/raw_kill_kit_flag_tests.cpp
