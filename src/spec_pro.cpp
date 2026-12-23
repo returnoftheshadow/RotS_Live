@@ -121,7 +121,8 @@ char* how_good(int percent)
 
 // Recomputes ch->knowledge[] from practiced skill counts (ch->skills[]), profession coefficients,
 // racial spoken languages, and innate racial starter skills (Magus blink, Beorning natural attack).
-// learn_diff is practices-for-perfection x 10 (a missing one is set to 10 in skills[]).
+// learn_diff is twice the practices full knowledge takes at best (a missing one is set to 10 in
+// skills[]).
 // History: history/spec_pro.md#recalc-skills-guild-notes
 void recalc_skills(struct char_data* ch)
 {

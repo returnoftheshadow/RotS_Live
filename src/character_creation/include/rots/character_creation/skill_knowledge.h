@@ -13,7 +13,7 @@ struct PracticedSkill {
     int mastery_practices = 0; // Practice sessions spent on weapon mastery.
     int profession = 0; // Owning profession, a PROFESSION_ number.
     int level = 0; // The skill's level in that profession.
-    int difficulty = 0; // Ten times the sessions for full knowledge; 0 counts as 10.
+    int difficulty = 0; // Twice the sessions full knowledge takes at best; 0 counts as 10.
     int coefficient = 0; // The character's coefficient in that profession, 1000 for the general one.
 };
 
