@@ -77,6 +77,77 @@ TEST(JsonUtils, ParsesTypedObjectProperties)
     EXPECT_EQ(aliases, (std::vector<std::string> { "strider", "king" }));
 }
 
+TEST(JsonUtils, DecodesEveryValueTypeInOneDocument)
+{
+    const std::string json = R"JSON({
+        "name": "Frodo \"the\" Brave\n\tBaggins",
+        "level": 42,
+        "big": 2147483000,
+        "flag_true": true,
+        "flag_false": false,
+        "tags": ["alpha", "beta", "gamma"],
+        "nested": { "x": -5, "y": 10 },
+        "ignored": [1, 2, {"z": 3}]
+    })JSON";
+
+    std::string name;
+    int level = 0;
+    long big = 0;
+    bool flag_true = false;
+    bool flag_false = true;
+    std::vector<std::string> tags;
+    int nested_x = 0;
+    int nested_y = 0;
+    const auto parse_nested = [&](const std::string& key, rots::json::JsonReader* reader,
+                                  std::string* out_error) -> bool {
+        if (key == "x") {
+            return reader->parse_integer(&nested_x, out_error);
+        }
+        if (key == "y") {
+            return reader->parse_integer(&nested_y, out_error);
+        }
+        return reader->skip_value(out_error);
+    };
+    const auto parse_property = [&](const std::string& key, rots::json::JsonReader* reader,
+                                    std::string* out_error) -> bool {
+        if (key == "name") {
+            return reader->parse_string(&name, out_error);
+        }
+        if (key == "level") {
+            return reader->parse_integer(&level, out_error);
+        }
+        if (key == "big") {
+            return reader->parse_long(&big, out_error);
+        }
+        if (key == "flag_true") {
+            return reader->parse_bool(&flag_true, out_error);
+        }
+        if (key == "flag_false") {
+            return reader->parse_bool(&flag_false, out_error);
+        }
+        if (key == "tags") {
+            return reader->parse_string_array(&tags, out_error);
+        }
+        if (key == "nested") {
+            return reader->parse_object(parse_nested, out_error);
+        }
+        return reader->skip_value(out_error);
+    };
+
+    rots::json::JsonReader reader(json);
+    std::string error_message;
+    ASSERT_TRUE(reader.parse_root_object(parse_property, &error_message)) << error_message;
+
+    EXPECT_EQ("Frodo \"the\" Brave\n\tBaggins", name);
+    EXPECT_EQ(42, level);
+    EXPECT_EQ(2147483000L, big);
+    EXPECT_TRUE(flag_true);
+    EXPECT_FALSE(flag_false);
+    EXPECT_EQ((std::vector<std::string> { "alpha", "beta", "gamma" }), tags);
+    EXPECT_EQ(-5, nested_x);
+    EXPECT_EQ(10, nested_y);
+}
+
 TEST(JsonUtils, SkipsUnknownNestedValuesWithoutBreakingKnownFields)
 {
     const std::string json = R"({
