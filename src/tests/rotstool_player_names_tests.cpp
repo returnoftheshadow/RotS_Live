@@ -1,6 +1,7 @@
 /* rotstool_player_names_tests.cpp: which names rotstool's commands find in a lib. */
 
 #include "rots/persistence_codec/player_codec.h"
+#include "rots/persistence_dto/account_record.h"
 #include "rots/persistence_dto/character_record.h"
 #include "rotstool_command.h"
 #include "temporary_working_directory.h"
@@ -331,5 +332,259 @@ TEST(RotstoolPlayerNames, FixturesFileAnAccountUnderItsFirstCharacter)
 
         // The restore command looks for the account's files in the same folder.
         EXPECT_EQ(restore_aragorn(scratch, "99"), "") << name_case.first;
+    }
+}
+
+namespace {
+
+// One entry of a lib under test.
+struct LibEntry {
+    enum class Type { FILE,
+        FOLDER,
+        LINK, // To a legacy player file for Gimli that holds ID_IN_USE.
+        FOLDER_LINK, // To a folder holding a file called gimli like that one.
+        HUGE_FILE }; // One byte over the size limit, all of them zero.
+    std::string path; // Relative to the lib.
+    std::string text; // Contents of a FILE.
+    Type type = Type::FILE;
+};
+
+// The ID that the restored character has. A lib that uses it already must refuse the restore.
+const std::string ID_IN_USE = "9000042";
+const std::string RESTORED = "restored";
+
+// Writes the entries of one case. Returns false when the host does not allow links.
+bool build_lib(const ScratchLib& scratch, const std::vector<LibEntry>& entries)
+{
+    for (const LibEntry& entry : entries) {
+        const fs::path path = scratch.root / entry.path;
+        std::error_code error;
+        fs::create_directories(path.parent_path(), error);
+        EXPECT_FALSE(error) << error.message();
+        switch (entry.type) {
+        case LibEntry::Type::FILE:
+            scratch.write(entry.path, entry.text);
+            break;
+        case LibEntry::Type::FOLDER:
+            fs::create_directory(path, error);
+            EXPECT_FALSE(error) << error.message();
+            break;
+        case LibEntry::Type::LINK:
+        case LibEntry::Type::FOLDER_LINK:
+            scratch.write("elsewhere/gimli", player_text("Gimli", ID_IN_USE));
+            if (entry.type == LibEntry::Type::LINK) {
+                fs::create_symlink(scratch.root / "elsewhere/gimli", path, error);
+            } else {
+                fs::create_directory_symlink(scratch.root / "elsewhere", path, error);
+            }
+            if (error) {
+                return false;
+            }
+            break;
+        case LibEntry::Type::HUGE_FILE:
+            scratch.write(entry.path, "");
+            fs::resize_file(path, 8 * 1024 * 1024 + 1, error);
+            EXPECT_FALSE(error) << error.message();
+            break;
+        }
+    }
+    return true;
+}
+
+// Returns a character's JSON file.
+std::string character_json(const std::string& name, std::uint64_t idnum)
+{
+    rots::persistence_dto::CharacterRecord record;
+    record.name = name;
+    record.persistent_id = rots::domain_ids::PersistentId { idnum };
+    const auto encoded = rots::persistence_codec::encode_character(record);
+    EXPECT_TRUE(encoded);
+    if (!encoded) {
+        return { };
+    }
+    return *encoded.value();
+}
+
+// Returns the record of the account other@example.com, or of one without an email, that lists gimli
+// and stores the character at character_path.
+std::string gimli_account(const std::string& character_path,
+    const std::string& email = "other@example.com")
+{
+    rots::persistence_dto::AccountRecord record;
+    record.schema_version = 1;
+    record.account_name = "other";
+    record.normalized_email = email;
+    record.characters = { "gimli" };
+    record.character_links.push_back(
+        { "gimli", character_path, "gimli.objects.json", "gimli.exploits.json" });
+    const auto encoded = rots::persistence_codec::encode_account(record);
+    EXPECT_TRUE(encoded);
+    if (!encoded) {
+        return { };
+    }
+    return *encoded.value();
+}
+
+} // namespace
+
+// What both commands do with one odd lib. fixtures write must give a new character an ID that is
+// not in use, and legacy restore must refuse to bring back a character whose ID is.
+TEST(RotstoolPlayerRoster, BothCommandsFindTheNamesAndIdsInUse)
+{
+    using Type = LibEntry::Type;
+    struct RosterCase {
+        std::string description;
+        std::vector<LibEntry> entries;
+        std::string fixture; // The new character's ID, or part of the refusal.
+        std::string restore; // RESTORED, or part of the refusal.
+    };
+    const std::string unused = "9000001";
+    const std::string counted = "9000043";
+    const std::string in_use = "is already in use by";
+    const std::string account = "accounts/K-O/other@example.com/";
+    const std::string holds_id = player_text("Gimli", ID_IN_USE);
+    const std::string no_id = "#player\nname        Gimli\nend\n";
+    const std::string json = character_json("Gimli", 9000042);
+    const std::string plain_link = "gimli.character.json";
+    const std::vector<RosterCase> cases = {
+        { "an account's character",
+            { { account + "account.json", gimli_account(plain_link) },
+                { account + plain_link, json } },
+            counted, in_use },
+        { "an account's character without a file",
+            { { account + "account.json", gimli_account(plain_link) } },
+            "A linked character file could not be read.", RESTORED },
+        { "an account's character in a subfolder",
+            { { account + "account.json", gimli_account("old/" + plain_link) },
+                { account + "old/" + plain_link, json } },
+            "A linked character file could not be read.", in_use },
+        { "an account's character with a path of another name",
+            { { account + "account.json", gimli_account("wrong.character.json") },
+                { account + plain_link, json } },
+            counted, "unsafe character path" },
+        { "an account's damaged character",
+            { { account + "account.json", gimli_account(plain_link) },
+                { account + plain_link, "{" } },
+            "A linked character file is malformed", "failed to parse an account-native character" },
+        { "an account's character that is a link",
+            { { account + "account.json", gimli_account(plain_link) },
+                { account + plain_link, "", Type::LINK } },
+            "A linked character file could not be read.", "symlink encountered" },
+        { "a huge character file of an account",
+            { { account + "account.json", gimli_account(plain_link) },
+                { account + plain_link, "", Type::HUGE_FILE } },
+            "A linked character file is malformed", "failed to parse an account-native character" },
+        { "an account in the folder of another email",
+            { { "accounts/A-E/actual@example.com/account.json", gimli_account(plain_link) },
+                { "accounts/A-E/actual@example.com/" + plain_link, json },
+                { account + plain_link, json } },
+            counted, "does not match its directory path" },
+        { "an old account record outside any folder",
+            { { "accounts/K-O/other.json", gimli_account(plain_link) },
+                { account + plain_link, json } },
+            counted, in_use },
+        { "an old account record without an email",
+            { { "accounts/K-O/other.json", gimli_account(plain_link, "") } },
+            "An account record has an invalid email.", RESTORED },
+        { "a damaged account", { { account + "account.json", "{" } },
+            "An account record is malformed", "failed to parse an account record" },
+        { "a huge account record", { { account + "account.json", "", Type::HUGE_FILE } },
+            "An account record is malformed", "failed to parse an account record" },
+        { "accounts/ being a link", { { "accounts", "", Type::FOLDER_LINK } },
+            "is not a real directory", "is not a regular directory" },
+
+        { "a deleted character's JSON copy", { { "players/ZZZ/gimli", json } }, counted, RESTORED },
+        { "a deleted character's damaged JSON copy", { { "players/ZZZ/gimli", "{" } },
+            "The idnum in a legacy player file could not be read.", RESTORED },
+        { "an unclaimed character", { { "unclaimed/F-J/gimli.character.json", json } }, unused,
+            RESTORED },
+        { "a damaged unclaimed character", { { "unclaimed/F-J/gimli.character.json", "{" } }, unused,
+            RESTORED },
+        { "an unclaimed character that is a link",
+            { { "unclaimed/F-J/gimli.character.json", "", Type::LINK } }, unused, RESTORED },
+        { "an unclaimed character's other files",
+            { { "unclaimed/F-J/gimli.claim.json", "{" }, { "unclaimed/F-J/gimli.objects.json", "{" } },
+            unused, RESTORED },
+
+        { "an ID in a file name", { { "players/F-J/gimli.1.2.9000042.4.5", "" } }, counted, in_use },
+        { "a damaged ID in a versioned file",
+            { { "players/F-J/gimli.1.2.7.4.5", player_text("Gimli", "unknown") } }, unused,
+            "failed to parse idnum" },
+        { "a versioned file without an ID inside", { { "players/F-J/gimli.1.2.7.4.5", no_id } },
+            unused, RESTORED },
+        { "a versioned file without any ID", { { "players/F-J/gimli.1.2.0.4.5", no_id } }, unused,
+            RESTORED },
+        { "a flat file without an ID", { { "players/F-J/gimli", no_id } },
+            "The idnum in a legacy player file could not be read.", RESTORED },
+        { "an empty flat file", { { "players/F-J/gimli", "" } }, unused, RESTORED },
+        { "a flat file of blank lines", { { "players/F-J/gimli", " \t\r\n\n" } },
+            "The idnum in a legacy player file could not be read.", RESTORED },
+        { "a flat file that is a link", { { "players/F-J/gimli", "", Type::LINK } },
+            "A legacy player file could not be read.", "symlink encountered" },
+        { "a versioned file that is a link",
+            { { "players/F-J/gimli.1.2.7.4.5", "", Type::LINK } }, unused, "symlink encountered" },
+        { "a backup that is a link", { { "players/F-J/gimli.bak", "", Type::LINK } }, unused,
+            "symlink encountered" },
+        { "players/ being a link", { { "players", "", Type::FOLDER_LINK } }, unused,
+            "is not a regular directory" },
+        { "a folder of players/ being a link", { { "players/F-J", "", Type::FOLDER_LINK } },
+            "is not a real directory", "is not a regular directory" },
+        { "a huge flat file", { { "players/F-J/gimli", "", Type::HUGE_FILE } },
+            "The idnum in a legacy player file could not be read.", RESTORED },
+        { "a huge versioned file", { { "players/F-J/gimli.1.2.7.4.5", "", Type::HUGE_FILE } },
+            unused, RESTORED },
+
+        { "a backup with an ID", { { "players/F-J/gimli.bak", holds_id } }, counted, RESTORED },
+        { "a backup without an ID", { { "players/F-J/gimli.bak", "notes" } }, unused, RESTORED },
+        { "an empty backup", { { "players/F-J/gimli.bak", "" } }, unused, RESTORED },
+        { "a file name with letters for numbers",
+            { { "players/F-J/gimli.x.y.9000042.z.w", player_text("Gimli", "7") } }, counted,
+            RESTORED },
+        { "an ID inside a file name with letters for numbers",
+            { { "players/F-J/gimli.x.y.7.z.w", holds_id } }, counted, RESTORED },
+        { "a damaged ID in a file name with letters for numbers",
+            { { "players/F-J/gimli.x.y.7.z.w", player_text("Gimli", "unknown") } }, unused,
+            RESTORED },
+        { "no ID in a file name with a letter for its ID",
+            { { "players/F-J/gimli.1.2.x.4.5", no_id } }, unused, RESTORED },
+        { "two idnum lines, the first in use",
+            { { "players/F-J/gimli", "idnum       9000042\nidnum       7\nend\n" } }, counted,
+            in_use },
+        { "two idnum lines, the last in use",
+            { { "players/F-J/gimli", "idnum       7\nidnum       9000042\nend\n" } }, unused,
+            RESTORED },
+        { "a folder named like a player file",
+            { { "players/F-J/gimli.1.2.9000042.4.5", "", Type::FOLDER } }, counted, RESTORED },
+        { "a CVS file, which the game's index skips",
+            { { "players/F-J/CVSgimli.1.2.9000042.4.5", "" } }, unused, in_use },
+        { "a hidden file", { { "players/F-J/.gimli.1.2.9000042.4.5", "" } }, unused, RESTORED },
+
+        { "a damaged file of the restored character",
+            { { "players/A-E/aragorn.bak", player_text("Aragorn", "unknown") } }, unused, RESTORED },
+        { "an unclaimed copy of the restored character",
+            { { "unclaimed/A-E/aragorn.character.json", character_json("Aragorn", 9000042) } },
+            unused, RESTORED },
+        { "a deleted copy of the restored character",
+            { { "players/ZZZ/aragorn", character_json("Aragorn", 9000042) } }, counted, RESTORED },
+    };
+    for (const RosterCase& roster_case : cases) {
+        SCOPED_TRACE(roster_case.description);
+        const ScratchLib fixture_lib;
+        const bool built = build_lib(fixture_lib, roster_case.entries);
+        if (!built) {
+            continue; // This host does not allow links.
+        }
+
+        const std::string fixture = fixture_idnum(fixture_lib, "writer@example.com", "Zed");
+        EXPECT_NE(fixture.find(roster_case.fixture), std::string::npos) << fixture;
+
+        const ScratchLib restore_lib;
+        build_lib(restore_lib, roster_case.entries);
+        std::string restore = restore_aragorn(restore_lib, ID_IN_USE);
+        if (restore.empty()) {
+            restore = RESTORED;
+        }
+        EXPECT_NE(restore.find(roster_case.restore), std::string::npos) << restore;
+        EXPECT_EQ(restore.find("other@example.com"), std::string::npos) << restore;
     }
 }
