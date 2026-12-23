@@ -6,7 +6,7 @@
 #   scripts/rots-docker.sh compile    Run `make setup` + `make all` in the container.
 #   scripts/rots-docker.sh test       Run the CMake build + gtest suite (`make test`).
 #   scripts/rots-docker.sh boot       Compile (if needed) and start the server on :1024.
-#                                     Runs WITHOUT -p, so you can connect by plain telnet.
+#                                     Runs without -x, so you can connect by plain telnet.
 #   scripts/rots-docker.sh shell      Drop into an interactive shell in the container.
 #
 # Connect to a running server from the host with:  telnet localhost 1024
@@ -56,7 +56,7 @@ case "$cmd" in
       echo "See docs/BUILD.md (\"World files\")." >&2
       exit 1
     fi
-    # -p is intentionally omitted so raw telnet connections work (no proxy IP header).
+    # -x is intentionally omitted so raw telnet connections work (no proxy IP header).
     docker compose run --rm --service-ports rots bash -lc \
       'cd /rots/src && make setup && make all && cd /rots && exec ./bin/ageland'
     ;;
