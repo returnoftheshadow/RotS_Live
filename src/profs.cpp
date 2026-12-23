@@ -147,12 +147,9 @@ sh_int get_lea_mod(int race)
     return race_modifiers[race][mod_index];
 }
 
-/*
- * This function returns 200 * sqrt(i).
- */
-inline int do_squareroot(int i, char_data* character)
+int do_squareroot(int value)
 {
-    return int(std::sqrt(i) * 200.0);
+    return int(std::sqrt(value) * 200.0);
 }
 
 // Computes weighted profession HP base (scaled by 4/7 for RACE_ORC).
@@ -775,7 +772,7 @@ void recalc_abilities(char_data* character)
             tmp = combined_swing_speed(character->specials.str_speed, character->specials.null_speed);
 
             game_types::weapon_type w_type = weapon->get_weapon_type();
-            GET_ENE_REGEN(character) = do_squareroot(tmp / 100, character) / 20;
+            GET_ENE_REGEN(character) = do_squareroot(tmp / 100) / 20;
 
             // Custom energy regen based on race, etc.
             if (GET_RACE(character) == RACE_DWARF && weapon_skill_num(w_type) == SKILL_AXE) {

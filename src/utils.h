@@ -40,6 +40,9 @@ int weapon_swing_speed(int ability, int weight, int bulk);
 // positive combination, meaning the weapon cannot be swung.
 int combined_swing_speed(int swing_speed, int null_speed);
 
+// Returns 200 * sqrt(value), rounded down. value must not be negative.
+int do_squareroot(int value);
+
 // Public utility functions
 
 // Recomputes ch's derived abilities from its base stats and level.

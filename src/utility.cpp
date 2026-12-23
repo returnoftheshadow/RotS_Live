@@ -138,18 +138,6 @@ char unaccent(char c)
     return 255;
 }
 
-// Returns about 200 * sqrt(i) by interpolating square_root[] (ch is unused).
-// Bug: square_root[] has 171 elements, so any i >= 680 reads square_root[171] out of bounds
-// (unreachable from get_weapon_damage today).
-inline int
-do_squareroot(int i, struct char_data* ch)
-{
-    if (i / 4 > 170)
-        i = 170 * 4;
-
-    return ((4 - i % 4) * square_root[i / 4] + (i % 4) * square_root[i / 4 + 1]);
-}
-
 namespace {
 // The game hour's fast-update phase last published through set_current_time_phase(); 0 until
 // the first one.
@@ -594,7 +582,7 @@ int get_weapon_damage(struct obj_data* obj)
     tmp = combined_swing_speed(str_speed, null_speed);
 
     // Typical weapons yield an ene_regen around 100; unswingable weapons yield 0.
-    ene_regen = do_squareroot(tmp / 100, NULL) / 20;
+    ene_regen = do_squareroot(tmp / 100) / 20;
     if (ene_regen == 0) {
         return 0;
     }
