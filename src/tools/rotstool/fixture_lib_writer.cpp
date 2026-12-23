@@ -113,8 +113,9 @@ void raise_to_legacy_idnum(std::string_view file_name, std::int64_t &out_highest
     out_highest_idnum = std::max(out_highest_idnum, static_cast<std::int64_t>(parsed->indexed_id));
 }
 
-// Raises out_highest_idnum to the idnum saved inside a legacy player file. players/ZZZ also keeps copies of deleted characters' JSON files. Returns false when the file
-// has contents but no idnum can be read from them.
+// Raises out_highest_idnum to the idnum saved inside a legacy player file. players/ZZZ also keeps
+// copies of deleted characters' JSON files. Returns false when the file has contents but no
+// readable idnum.
 bool raise_to_saved_idnum(std::string_view file_bytes, std::int64_t &out_highest_idnum) {
     if (file_bytes.empty()) {
         return true;
@@ -407,9 +408,10 @@ bool scan_account_records(const fs::path &root, const PublicationOps &ops,
     return true;
 }
 
-// Counts the idnum inside a legacy player file, which a character takes when it is loaded. Refuses a
-// flat file whose idnum cannot be read, because a new character could then be given the same one. The
-// name of any other file already gave the idnum the game's index uses, so its contents only add to it.
+// Counts the idnum inside a legacy player file, which a character takes when it is loaded. Returns
+// false for a flat file that cannot be read, or that has contents but no readable idnum, because a
+// new character could then be given the same one. Passes over any other file with these problems, a
+// link included, even when its name gives no idnum either, as in bob.bak or bob.1.2.0.4.5.
 bool count_saved_idnum(const fs::path &path, std::string_view file_name, const PublicationOps &ops,
                        FixtureLibInventory &in_out_inventory, FixtureFailure &out_failure,
                        std::string *out_legacy_detail) {

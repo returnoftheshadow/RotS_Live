@@ -31,6 +31,7 @@ void expect_ids(const std::vector<TextCase>& cases)
 TEST(LegacyPlayerId, ReadsTheFirstNumberOnTheFirstIdLine)
 {
     const auto largest = std::numeric_limits<std::int64_t>::max();
+    const auto smallest = std::numeric_limits<std::int64_t>::min();
     expect_ids({ { "#player\nname        Bob\nidnum       42\nend\n", FOUND, 42 },
         { "idnum       42", FOUND, 42 },
         { "idnum       42\r\nend\r\n", FOUND, 42 },
@@ -41,7 +42,8 @@ TEST(LegacyPlayerId, ReadsTheFirstNumberOnTheFirstIdLine)
         { "idnum       42x\n", FOUND, 42 },
         { "idnum\t      42\n", FOUND, 42 },
         { "idnum       1\nidnum       2\n", FOUND, 1 },
-        { "idnum       " + std::to_string(largest) + "\n", FOUND, largest } });
+        { "idnum       " + std::to_string(largest) + "\n", FOUND, largest },
+        { "idnum       " + std::to_string(smallest) + "\n", FOUND, smallest } });
 }
 
 TEST(LegacyPlayerId, TellsADamagedIdFromAMissingOne)
@@ -50,9 +52,14 @@ TEST(LegacyPlayerId, TellsADamagedIdFromAMissingOne)
         { "end\nidnum       42\n", MISSING },
         { "idnum 42\n", MISSING }, // Too short to hold a padded key.
         { "idnumber    42\n", MISSING },
+        { "idnumidnumid 42\n", MISSING }, // The key fills its whole width.
         { "idnum       \n", DAMAGED }, { "idnum       x\n", DAMAGED },
         { "idnum       +-42\n", DAMAGED }, { "idnum       +\n", DAMAGED },
-        { "idnum       9223372036854775808\n", DAMAGED } });
+        { "idnum       9223372036854775808\n", DAMAGED },
+        { "idnum       9223372036854775808x\n", DAMAGED },
+        { "idnum       -9223372036854775809\n", DAMAGED },
+        // A later line is not trusted in its place.
+        { "idnum       x\nidnum       42\n", DAMAGED } });
 }
 
 TEST(LegacyPlayerId, IgnoresLinesInsideADescription)

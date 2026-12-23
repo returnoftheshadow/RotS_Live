@@ -195,7 +195,10 @@ TEST(RotstoolPlayerNames, FixturesNeverReuseTheIdInsideAPlayerFile)
         std::string file; // Path under the lib.
         std::string text; // Contents.
         std::string idnum; // ID a new character must get, or empty for a refusal.
+        std::string refusal; // Part of the refusal's message.
     };
+    const std::string unreadable = "The idnum in a legacy player file could not be read.";
+    const std::string exhausted = "ID range is exhausted";
     const std::vector<FileCase> cases = {
         { "players/A-E/bob", player_text("Bob", "9000001"), "9000002" },
         { "players/A-E/bob", player_text("Bob", "9000042"), "9000043" },
@@ -210,12 +213,14 @@ TEST(RotstoolPlayerNames, FixturesNeverReuseTheIdInsideAPlayerFile)
         { "players/A-E/bob.bak", player_text("Bob", "9000042"), "9000043" },
         { "players/A-E/bob.1.2.9000042.4.5", player_text("Bob", "unknown"), "9000043" },
         { "players/A-E/bob.bak", "notes", "9000001" },
-        { "players/A-E/bob", player_text("Bob", "unknown"), "" },
-        { "players/A-E/bob", "#player\nname        Bob\nend\n", "" },
-        { "players/A-E/bob", "description\nnever closed\nidnum       9000001\nend\n", "" },
-        { "players/A-E/bob", player_text("Bob", "2147483647"), "" },
-        { "players/A-E/bob", player_text("Bob", "99999999999999999999"), "" },
-        { "players/ZZZ/bob", "{ damaged", "" },
+        { "players/A-E/bob", player_text("Bob", "unknown"), "", unreadable },
+        { "players/A-E/bob", "#player\nname        Bob\nend\n", "", unreadable },
+        { "players/A-E/bob", " \t\r\n\n", "", unreadable },
+        { "players/A-E/bob", "description\nnever closed\nidnum       9000001\nend\n", "", unreadable },
+        { "players/A-E/bob", player_text("Bob", "99999999999999999999"), "", unreadable },
+        { "players/ZZZ/bob", "{ damaged", "", unreadable },
+        { "players/A-E/bob", player_text("Bob", "2147483647"), "", exhausted },
+        { "players/A-E/bob", player_text("Bob", "9223372036854775807"), "", exhausted },
     };
     for (const FileCase& file_case : cases) {
         const ScratchLib scratch;
@@ -224,9 +229,8 @@ TEST(RotstoolPlayerNames, FixturesNeverReuseTheIdInsideAPlayerFile)
         std::error_code error;
         const bool written = fs::exists(scratch.root / "accounts", error);
         if (file_case.idnum.empty()) {
-            const bool named_problem = idnum.find("The idnum in a legacy") != std::string::npos
-                || idnum.find("ID range") != std::string::npos;
-            EXPECT_TRUE(named_problem) << file_case.text << ": " << idnum;
+            EXPECT_NE(idnum.find(file_case.refusal), std::string::npos)
+                << file_case.text << ": " << idnum;
             EXPECT_FALSE(written) << file_case.text;
         } else {
             EXPECT_EQ(idnum, file_case.idnum) << file_case.file << ": " << file_case.text;
