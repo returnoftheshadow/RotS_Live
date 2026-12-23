@@ -59,7 +59,7 @@ Either way:
 These rules cover new code, new tests and the test helpers they use. Do not convert existing code in passing.
 - Write standard C++17. Linux is the supported platform, and nobody needs a macOS or Windows build to contribute.
 - If a portable or cross-platform option is available without additional cost, prefer it, such as `std::filesystem`, `std::chrono` or `<fstream>` over a POSIX call. Do not make cross-platform concerns a blocker: Linux-specific code is fine when it is the better choice. Component libraries keep the stricter rule in "Component Libraries" above.
-- Give every variable, parameter and function a name that says what it holds or does, such as `remaining_hours` or `variable_index`. Do not use one- or two-letter names, loop counters included, or vague ones such as `tmp` and `data`.
+- Give every variable, parameter and function a name that says what it holds or does, such as `remaining_hours` or `variable_index`. `i` is fine as the counter of a short loop; otherwise avoid one- and two-letter names, and vague ones such as `tmp` and `data`.
 - Prefer standard types (`std::string`, `std::string_view`, `std::array`, `std::vector`, `std::optional`) to raw buffers, and named constants to magic numbers.
 - Brace every block and put one statement on a line.
 - Example: `src/protocol.h`, `src/protocol.cpp` and their tests.

@@ -168,7 +168,7 @@ To run a scenario against an AddressSanitizer build, such as one that proves a m
 it in the description as `@asan-test-scenario=scenarios/test_<file>.py::<test>`, or its group as
 `@asan-test-<name>` (integration README, "Memory checks on request (ASan)").
 
-## 9. Run it repeatedly
+## 9. Run it
 
 - While writing, run one test (reference, "Running"); run `make integration-unit` when the
   harness changed.
@@ -180,26 +180,20 @@ it in the description as `@asan-test-scenario=scenarios/test_<file>.py::<test>`,
   (<group>)" <node ids>` must list every one of your node ids. One it leaves out lacks
   `pytest.mark.scenario` or its group marker, so no `make integration` run would select it,
   yet a run by node id still passes.
-- Repeat a new scenario, or one whose timing, randomness, waits, characters, world or other
-  setup you changed. Select them by node id (reference, "Running"). Each scenario boots its own
-  server, so repeating the rest of its group adds no evidence about them:
-  - three times through the Docker launcher (on Linux, with `ROTS_IT_LAUNCHER=docker`), and
-    three times through the local launcher (on a Mac, inside a container). Between runs, the
-    starting game hour, month and moon follow the wall clock at boot, commands from different
-    connections arrive in any order, asynchronous text can land before or after a prompt, a
-    real-time server's mobs and combat draw on the wall clock, and the two launchers time a
-    server differently, so one pass can be luck;
-  - once each with `ROTS_IT_SEED=1` and `ROTS_IT_SEED=987654`, which proves the seed is not
-    why they pass (step 4).
+- Run a new scenario, or one whose timing, randomness, waits, characters, world or other setup
+  you changed, twice by node id (reference, "Running"): once with `ROTS_IT_SEED=1` and once with
+  `ROTS_IT_SEED=987654`. The two seeds show that the seed is not why it passes (step 4), and the
+  second run can catch a timing problem the first missed. Then do the group run below, with the
+  default seed.
 - A smaller edit, such as a message's wording, a docstring or one assertion on text the scenario
-  already read, needs one run through each launcher. When unsure, do the repeats.
+  already read, needs only the group run.
+- Use your machine's normal launcher (`docker` on a Mac, `local` on Linux). No second round on the
+  other is needed.
 - A game hour is one real minute, so back-to-back runs start within a few game hours of each
-  other. When an outcome can depend on the time of day (sunlight, the moon, a banker's
-  hours), start the runs on each launcher at least 8 minutes apart, so they begin in
-  different thirds of the game day.
-- The repeats prove a scenario is stable. Do them when you write or change it,
-  not again for each rebase or rebuild of the same scenario.
-- Then run every group your scenarios belong to once, `make integration
+  other. When an outcome can depend on the time of day (sunlight, the moon, a banker's hours),
+  start the two runs at least 8 minutes apart, so they begin in different parts of the game day.
+- Do the two runs when you write or change the scenario, not again for each rebase or rebuild.
+- Run every group your scenarios belong to once, `make integration
   PYTHON=.venv/bin/python GROUP=<name>`, which catches a change that breaks a neighbour in the
   same file. A change under `tests/integration/world/`, or to a scenario module that is not a
   `test_*.py`, can break any group: run every scenario once (`make integration
@@ -222,6 +216,9 @@ For each pin, break the behaviour it pins with an uncommitted edit in `src/`, re
 your scenarios. The pin must fail on an assertion about that behaviour, not on a timeout or
 setup error. Then undo the edit with `git restore <files>`, rebuild and see it pass. Never
 commit the break.
+
+A reviewer of a new scenario checks the same two things: that luck or timing cannot decide the
+result, and that the test would fail if the behaviour broke.
 
 Commit only after the bite checks and the required runs. The commit message's `Tests:` list
 (each run and its result) names only what ran; amend it if a later run changes the result.
