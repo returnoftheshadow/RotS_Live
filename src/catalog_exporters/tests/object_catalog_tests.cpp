@@ -366,6 +366,18 @@ namespace {
         EXPECT_NE(weapon_out.str().find("ok"), std::string::npos);
         EXPECT_NE(weapon_out.str().find("weapon weight -100 is not positive"), std::string::npos);
 
+        // The server rates this weapon 3.3, but the page lists it as a problem.
+        WorldObjDef negative_bulk = make_item(3, 5, "negative bulk");
+        negative_bulk.level = 20;
+        negative_bulk.values[2] = -4;
+        negative_bulk.values[3] = 10;
+        negative_bulk.weight = 100;
+        std::ostringstream bulk_out;
+        const auto bulk_res = render_objects({ negative_bulk }, *all.value(), bulk_out, nullptr);
+        ASSERT_TRUE(bulk_res);
+        EXPECT_EQ(bulk_res.value()->problems.size(), 1u);
+        EXPECT_NE(bulk_out.str().find("bulk -4 "), std::string::npos);
+
         WorldObjDef overflow_bow = make_item(3, 5, "overflow bow");
         overflow_bow.values[0] = std::numeric_limits<std::int32_t>::max();
         overflow_bow.values[2] = 5;
