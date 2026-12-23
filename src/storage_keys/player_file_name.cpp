@@ -69,4 +69,15 @@ std::optional<LegacyPlayerFileName> parse_player_file_name(std::string_view file
     return result;
 }
 
+bool is_saved_version(std::string_view file_name, std::string_view name)
+{
+    const auto parsed = parse_player_file_name(file_name);
+    if (!parsed || parsed->name != name) {
+        return false;
+    }
+
+    return parsed->fields == PlayerFileFields::NUMBERS
+        || (parsed->fields == PlayerFileFields::NUMBERS_WITH_GAPS && file_name.back() != '.');
+}
+
 } // namespace rots::storage_keys

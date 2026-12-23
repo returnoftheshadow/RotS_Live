@@ -72,4 +72,19 @@ TEST(StorageKeysPlayerFileName, RefusesNamesOfNeitherForm)
     }
 }
 
+TEST(StorageKeysPlayerFileName, TheGameTakesEmptyNumbersExceptTheLast)
+{
+    for (const std::string file : { "bob.30.1.500.1700000000.0", "bob..5.3.77.12", "bob.1..3.4.5",
+             "bob.1.2..4.5", "bob.1.2.3..5", "bob.....5" }) {
+        EXPECT_TRUE(is_saved_version(file, "bob")) << file;
+        EXPECT_FALSE(is_saved_version(file, "bo")) << file;
+        EXPECT_FALSE(is_saved_version(file, "Bob")) << file;
+    }
+
+    for (const std::string file : { "", "bob", "bob.", "bob.1.2.3.4.", "bob.....", "bob.1.2.3.4",
+             "bob.1.2.3.4.5.6", "bob.x.2.3.4.5", "bob.1.2.3.4.-5", "bob.bak" }) {
+        EXPECT_FALSE(is_saved_version(file, "bob")) << file;
+    }
+}
+
 } // namespace

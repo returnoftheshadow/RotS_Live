@@ -966,9 +966,9 @@ bool admin_rename_linked_character(const std::string& root_directory, const std:
         if (normalize_account_name(link.character_name) != normalized_character_name)
             continue;
         link.character_name = normalized_new_name;
-        link.character_path = normalized_new_name + ".character.json";
-        link.object_path = normalized_new_name + ".objects.json";
-        link.exploits_path = normalized_new_name + ".exploits.json";
+        link.character_path = normalized_new_name + rots::storage_keys::CHARACTER_SUFFIX;
+        link.object_path = normalized_new_name + rots::storage_keys::INVENTORY_SUFFIX;
+        link.exploits_path = normalized_new_name + rots::storage_keys::EXPLOITS_SUFFIX;
     }
     updated_account.updated_at = updated_at;
 

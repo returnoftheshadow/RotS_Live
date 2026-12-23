@@ -31,6 +31,10 @@ struct LegacyPlayerFileName {
 [[nodiscard]] std::optional<LegacyPlayerFileName> parse_player_file_name(
     std::string_view file_name);
 
+// Returns whether the running game takes file_name for a versioned save of name. Unlike the offline
+// importers, it accepts a file name with an empty number, except the last.
+[[nodiscard]] bool is_saved_version(std::string_view file_name, std::string_view name);
+
 } // namespace rots::storage_keys
 
 #endif

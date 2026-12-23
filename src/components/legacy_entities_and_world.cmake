@@ -85,6 +85,7 @@ rots_component(
         class_catalog
         persistence_codec
         account_domain
+        storage_keys
         boot_options
         json
         net

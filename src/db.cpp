@@ -13,6 +13,8 @@
 #include <unistd.h>
 
 #include "rots/persistence_codec/old_enchantments.h"
+#include "rots/storage_keys/player_file_name.h"
+#include "rots/storage_keys/player_paths.h"
 #include "rots/text_formatting/ascii.h"
 #include "color.h"
 #include "comm.h"
@@ -624,37 +626,6 @@ bool has_suffix(const std::string& value, const std::string& suffix)
     return value.size() >= suffix.size() && value.compare(value.size() - suffix.size(), suffix.size(), suffix) == 0;
 }
 
-// Returns true if entry_name matches "<normalized_name>.<n>.<n>.<n>.<n>.<n>" (5 numeric fields).
-bool is_versioned_legacy_player_entry_name(const char* entry_name, const char* normalized_name)
-{
-    if (entry_name == nullptr || normalized_name == nullptr)
-        return false;
-
-    const size_t normalized_length = strlen(normalized_name);
-    if (strncmp(entry_name, normalized_name, normalized_length) != 0 || entry_name[normalized_length] != '.')
-        return false;
-
-    const char* suffix = entry_name + normalized_length + 1;
-    for (int field_index = 0; field_index < 5; ++field_index) {
-        if (*suffix == '\0')
-            return false;
-
-        while (*suffix != '\0' && *suffix != '.') {
-            if (!std::isdigit(static_cast<unsigned char>(*suffix)))
-                return false;
-            ++suffix;
-        }
-
-        if (field_index < 4) {
-            if (*suffix != '.')
-                return false;
-            ++suffix;
-        }
-    }
-
-    return *suffix == '\0';
-}
-
 // Returns true if directory_path contains a versioned legacy player file for normalized_name.
 bool directory_has_versioned_legacy_player_entry(const char* directory_path, const char* normalized_name)
 {
@@ -666,7 +637,7 @@ bool directory_has_versioned_legacy_player_entry(const char* directory_path, con
     while (dirent* entry = readdir(directory)) {
         if (entry->d_name[0] == '.')
             continue;
-        if (is_versioned_legacy_player_entry_name(entry->d_name, normalized_name)) {
+        if (rots::storage_keys::is_saved_version(entry->d_name, normalized_name)) {
             found = true;
             break;
         }
@@ -960,7 +931,7 @@ void build_directory(const char* TheDir)
 
         i = read_filename_field(0, tmpch, dentry->d_name);
         tmpch[i] = 0;
-        if (!is_versioned_legacy_player_entry_name(dentry->d_name, tmpch)
+        if (!rots::storage_keys::is_saved_version(dentry->d_name, tmpch)
             && directory_has_versioned_legacy_player_entry(TheDir, tmpch)) {
             dentry = readdir(dp);
             continue;
@@ -3318,47 +3289,8 @@ void save_player(struct char_data* ch, int load_room, int index_pos)
     for (tmpchar = name; *tmpchar; tmpchar++)
         *tmpchar = ascii::to_lower(*tmpchar);
 
-    switch (ascii::to_lower(*name)) {
-    case 'a':
-    case 'b':
-    case 'c':
-    case 'd':
-    case 'e':
-        sprintf(playerfname, "players/A-E/%s", name);
-        break;
-    case 'f':
-    case 'g':
-    case 'h':
-    case 'i':
-    case 'j':
-        sprintf(playerfname, "players/F-J/%s", name);
-        break;
-    case 'k':
-    case 'l':
-    case 'm':
-    case 'n':
-    case 'o':
-        sprintf(playerfname, "players/K-O/%s", name);
-        break;
-    case 'p':
-    case 'q':
-    case 'r':
-    case 's':
-    case 't':
-        sprintf(playerfname, "players/P-T/%s", name);
-        break;
-    case 'u':
-    case 'v':
-    case 'w':
-    case 'x':
-    case 'y':
-    case 'z':
-        sprintf(playerfname, "players/U-Z/%s", name);
-        break;
-    default:
-        sprintf(playerfname, "players/ZZZ/%s", name);
-        break;
-    }
+    const std::string folder(rots::storage_keys::player_folder(name));
+    sprintf(playerfname, "players/%s/%s", folder.c_str(), name);
 
     // If serialization fails, do NOT finalize: a failed finalize must never destroy the
     // live file. Leave the existing save intact and retry next cycle.
@@ -3816,56 +3748,11 @@ int file_to_string_alloc(const char* name, char** buf)
 
 int get_char_directory(const char* orig_name, char* filename)
 {
-    char *ptr, name[30];
-
     if (!*orig_name)
         return 0;
 
-    strcpy(name, orig_name);
-    for (ptr = name; *ptr; ptr++)
-        *ptr = ascii::to_lower(*ptr);
-
-    switch (ascii::to_lower(*name)) {
-    case 'a':
-    case 'b':
-    case 'c':
-    case 'd':
-    case 'e':
-        sprintf(filename, "/A-E/");
-        break;
-    case 'f':
-    case 'g':
-    case 'h':
-    case 'i':
-    case 'j':
-        sprintf(filename, "/F-J/");
-        break;
-    case 'k':
-    case 'l':
-    case 'm':
-    case 'n':
-    case 'o':
-        sprintf(filename, "/K-O/");
-        break;
-    case 'p':
-    case 'q':
-    case 'r':
-    case 's':
-    case 't':
-        sprintf(filename, "/P-T/");
-        break;
-    case 'u':
-    case 'v':
-    case 'w':
-    case 'x':
-    case 'y':
-    case 'z':
-        sprintf(filename, "/U-Z/");
-        break;
-    default:
-        sprintf(filename, "/ZZZ/");
-        break;
-    }
+    const std::string folder(rots::storage_keys::player_folder(orig_name));
+    sprintf(filename, "/%s/", folder.c_str());
 
     return 1;
 }
@@ -5034,47 +4921,8 @@ int delete_exploits_file(const char* name)
     for (tmpchar = tname; *tmpchar; tmpchar++)
         *tmpchar = ascii::to_lower(*tmpchar);
 
-    switch (ascii::to_lower(*tname)) {
-    case 'a':
-    case 'b':
-    case 'c':
-    case 'd':
-    case 'e':
-        sprintf(filename, "exploits/A-E/%s.exploits", tname);
-        break;
-    case 'f':
-    case 'g':
-    case 'h':
-    case 'i':
-    case 'j':
-        sprintf(filename, "exploits/F-J/%s.exploits", tname);
-        break;
-    case 'k':
-    case 'l':
-    case 'm':
-    case 'n':
-    case 'o':
-        sprintf(filename, "exploits/K-O/%s.exploits", tname);
-        break;
-    case 'p':
-    case 'q':
-    case 'r':
-    case 's':
-    case 't':
-        sprintf(filename, "exploits/P-T/%s.exploits", tname);
-        break;
-    case 'u':
-    case 'v':
-    case 'w':
-    case 'x':
-    case 'y':
-    case 'z':
-        sprintf(filename, "exploits/U-Z/%s.exploits", tname);
-        break;
-    default:
-        sprintf(filename, "exploits/ZZZ/%s.exploits", tname);
-        break;
-    }
+    const std::string folder(rots::storage_keys::player_folder(tname));
+    sprintf(filename, "exploits/%s/%s%s", folder.c_str(), tname, rots::storage_keys::LEGACY_EXPLOITS_SUFFIX);
     sprintf(temp, "Deleting trophy file: %s", tname);
     mudlog(temp, NRM, LEVEL_IMMORT, TRUE);
 

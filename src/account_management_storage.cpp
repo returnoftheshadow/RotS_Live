@@ -1,44 +1,7 @@
 std::string account_bucket_for_name(const std::string& name)
 {
     const std::string normalized_name = normalize_account_name(name);
-    if (normalized_name.empty())
-        return "ZZZ";
-
-    switch (normalized_name[0]) {
-    case 'a':
-    case 'b':
-    case 'c':
-    case 'd':
-    case 'e':
-        return "A-E";
-    case 'f':
-    case 'g':
-    case 'h':
-    case 'i':
-    case 'j':
-        return "F-J";
-    case 'k':
-    case 'l':
-    case 'm':
-    case 'n':
-    case 'o':
-        return "K-O";
-    case 'p':
-    case 'q':
-    case 'r':
-    case 's':
-    case 't':
-        return "P-T";
-    case 'u':
-    case 'v':
-    case 'w':
-    case 'x':
-    case 'y':
-    case 'z':
-        return "U-Z";
-    default:
-        return "ZZZ";
-    }
+    return std::string(rots::storage_keys::player_folder(normalized_name));
 }
 
 std::string account_file_path(const std::string& root_directory, const std::string& account_name)
@@ -55,13 +18,13 @@ std::string legacy_player_file_path(const std::string& root_directory, const std
 std::string legacy_object_file_path(const std::string& root_directory, const std::string& character_name)
 {
     const std::string normalized_name = normalize_account_name(character_name);
-    return root_directory + "/plrobjs/" + account_bucket_for_name(normalized_name) + "/" + normalized_name + ".obj";
+    return root_directory + "/plrobjs/" + account_bucket_for_name(normalized_name) + "/" + normalized_name + rots::storage_keys::LEGACY_INVENTORY_SUFFIX;
 }
 
 std::string legacy_exploits_file_path(const std::string& root_directory, const std::string& character_name)
 {
     const std::string normalized_name = normalize_account_name(character_name);
-    return root_directory + "/exploits/" + account_bucket_for_name(normalized_name) + "/" + normalized_name + ".exploits";
+    return root_directory + "/exploits/" + account_bucket_for_name(normalized_name) + "/" + normalized_name + rots::storage_keys::LEGACY_EXPLOITS_SUFFIX;
 }
 
 std::string serialize_account_to_json(const AccountData& account)
@@ -524,7 +487,7 @@ bool is_invalid_account_storage_directory(const std::string& directory_path)
 
 std::string account_character_snapshot_path(const std::string& root_directory, const std::string& account_name, const std::string& character_name)
 {
-    return account_character_directory(root_directory, account_name, character_name) + "/" + character_asset_slug(character_name) + ".migration.json";
+    return account_character_directory(root_directory, account_name, character_name) + "/" + character_asset_slug(character_name) + rots::storage_keys::MIGRATION_SUFFIX;
 }
 
 std::string account_character_player_path(const std::string& root_directory, const std::string& account_name, const std::string& character_name)
