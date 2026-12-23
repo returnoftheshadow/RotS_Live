@@ -161,6 +161,7 @@ TEST(RotstoolPlayerNames, FixturesCountTheIdOfEverySixPartName)
         { "bob.1.2.0.4.5", first },
         { "bob.1.2.-9000042.4.5", first },
         { "bob.1.2.9000042x.4.5", first },
+        { "bob.1.2.9223372036854775808x.4.5", first },
         { "bob.1.2..4.5", first },
         { "bob.1.2.9000042.4", first },
         { "bob.1.2.9000042.4.5.6", first },
@@ -175,10 +176,14 @@ TEST(RotstoolPlayerNames, FixturesCountTheIdOfEverySixPartName)
             << name_case.first << ": " << taken;
     }
 
-    const ScratchLib scratch;
-    scratch.write("players/A-E/bob.1.2.99999999999999999999.4.5", "");
-    const std::string refusal = fixture_idnum(scratch, "writer@example.com", "Zed");
-    EXPECT_NE(refusal.find("ID range"), std::string::npos) << refusal;
+    for (const std::string idnum : { "2147483647", "9223372036854775807", "9223372036854775808",
+             "99999999999999999999" }) {
+        const ScratchLib scratch;
+        scratch.write("players/A-E/bob.1.2." + idnum + ".4.5", "");
+        const std::string refusal = fixture_idnum(scratch, "writer@example.com", "Zed");
+        EXPECT_NE(refusal.find("ID range is exhausted"), std::string::npos)
+            << idnum << ": " << refusal;
+    }
 }
 
 TEST(RotstoolPlayerNames, FixturesFileAnAccountUnderItsFirstCharacter)

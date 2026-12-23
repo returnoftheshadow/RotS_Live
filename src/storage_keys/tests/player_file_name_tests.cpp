@@ -29,6 +29,8 @@ TEST(StorageKeysPlayerFileName, ReportsTheFactsOfEachForm)
         { "bob.1.2.0042.4.5", numbers, 42 },
         { "bob.1.2.0.4.5", numbers, 0 },
         { "bob.1.2.3000000000.4.5", numbers, 3000000000u },
+        { "bob.1.2.9223372036854775807.4.5", numbers, 9223372036854775807u },
+        { "bob.1.2.9223372036854775808.4.5", numbers, 9223372036854775808u },
         { "bob.1.2." + std::to_string(LARGEST_ID) + ".4.5", numbers, LARGEST_ID },
         { "bob.1.2.18446744073709551616.4.5", numbers, 0, true },
         { "bob..5.3.77.12", gaps, 3 },
@@ -42,6 +44,8 @@ TEST(StorageKeysPlayerFileName, ReportsTheFactsOfEachForm)
         { "bob.1.2.+42.4.5", other, 0 },
         { "bob.1.2.42x.4.5", other, 0 },
         { "bob.1.2. 42.4.5", other, 0 },
+        // The number alone would fit, so this is not an overflow.
+        { "bob.1.2.9223372036854775808x.4.5", other, 0 },
         { "bob.1.2.99999999999999999999x.4.5", other, 0, true },
     };
     for (const auto& name_case : cases) {
