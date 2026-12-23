@@ -650,7 +650,7 @@ namespace {
                 const auto& top = components.front();
                 const auto& file = components.back();
                 if (top == "legacy_archive"
-                    || (components.size() == 3 && components[1] == "ZZZ")) {
+                    || (components.size() == 3 && components[1] == OTHER_FOLDER)) {
                     ++plan.counts.archived;
                 } else if (holds_characters(components)
                     && ((top == "plrobjs" && ends_with(file, LEGACY_INVENTORY_SUFFIX))
