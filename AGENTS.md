@@ -55,6 +55,16 @@ Either way:
 - C/C++: functions/variables lower_snake_case; constants UPPER_SNAKE_CASE; types TitleCase where applicable.
 - Rust (proxy): follow `rustfmt` defaults; module/file lowercase with underscores.
 
+### New C++ code
+These rules cover new code, new tests and the test helpers they use. Do not convert existing code in passing.
+- Write standard C++17 that could build on Linux, macOS and Windows, even though the server itself is still a 32-bit Linux program. Use no compiler extensions, and do not assume the size of `long` or a pointer; use fixed-width types where the size matters.
+- Use the standard library instead of POSIX or Linux calls: `std::filesystem` (the overloads that take a `std::error_code`), `std::chrono` and `<fstream>`, not `opendir`, `gettimeofday` or `system`. Socket calls that differ between platforms go through `src/net`.
+- Tests make temporary folders under `std::filesystem::temp_directory_path()`. When a test cannot be portable, say why in a comment beside it.
+- Give every variable, parameter and function a name that says what it holds or does, such as `remaining_hours` or `variable_index`. Do not use one- or two-letter names, loop counters included, or vague ones such as `tmp` and `data`.
+- Prefer standard types (`std::string`, `std::string_view`, `std::array`, `std::vector`, `std::optional`) to raw buffers, and named constants to magic numbers.
+- Brace every block and put one statement on a line.
+- Example: `src/protocol.h`, `src/protocol.cpp` and their tests. The exception there is `<arpa/telnet.h>`, which is not portable; do not copy it.
+
 ## Testing Guidelines
 - Component libraries keep their tests in `src/<component>/tests/`, listed under `TESTS` in the component's `CMakeLists.txt` (`net` lists its own in `src/net/tests/CMakeLists.txt`).
 - Bug fixes, in this order. If someone only wants to discuss a bug, investigate and report without changing code.
