@@ -1,8 +1,9 @@
-"""Reads the inline functions out of 32-bit x86 ELF object files."""
+"""Reads the functions that other files can see out of 32-bit x86 ELF object files."""
 
 import struct
+from bisect import bisect_left
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 # Identification bytes of a 32-bit little-endian ELF file.
@@ -32,6 +33,9 @@ SYMBOL_TABLE = 2
 # Section type of a relocation table.
 RELOCATIONS = 9
 
+# Symbol binding of an ordinary function, which only one object file may define.
+GLOBAL_BINDING = 1
+
 # Symbol binding of an inline function, which other object files may also define.
 WEAK_BINDING = 2
 
@@ -46,8 +50,8 @@ RELOCATED_BYTES = 4
 
 
 @dataclass(frozen=True)
-class InlineFunction:
-    """The compiled body of one inline function in one object file."""
+class CompiledFunction:
+    """The compiled body of one function in one object file."""
 
     # Machine code, with every address the linker fills in set to zero.
     code: bytes
@@ -57,6 +61,9 @@ class InlineFunction:
     section: str
     # Where the function starts in that section, in bytes.
     offset: int
+    # Whether other files may define it too, as for an inline or template function. Two bodies are
+    # equal whichever way each was declared.
+    inline: bool = field(compare=False)
 
 
 @dataclass(frozen=True)
@@ -106,8 +113,8 @@ def read_sections(path: Path) -> list[Section]:
     return sections
 
 
-def read_inline_functions(path: Path) -> dict[str, InlineFunction]:
-    """Return path's inline and template functions by mangled name.
+def read_functions(path: Path) -> dict[str, CompiledFunction]:
+    """Return path's functions by mangled name, without those private to its source file.
 
     Raise ValueError unless path is a 32-bit x86 object file.
     """
@@ -125,9 +132,13 @@ def read_inline_functions(path: Path) -> dict[str, InlineFunction]:
             entries = RELOCATION_LAYOUT.iter_unpack(section.data)
             relocations[section.target].extend(entries)
 
+    for entries in relocations.values():
+        entries.sort()
+
     functions = {}
     for name, value, size, info, owner in symbols:
-        if info >> 4 != WEAK_BINDING or info & 15 != FUNCTION_TYPE:
+        binding = info >> 4
+        if binding not in (GLOBAL_BINDING, WEAK_BINDING) or info & 15 != FUNCTION_TYPE:
             continue
 
         if not 0 < owner < RESERVED_SECTIONS:
@@ -135,14 +146,17 @@ def read_inline_functions(path: Path) -> dict[str, InlineFunction]:
 
         code = bytearray(sections[owner].data[value:value + size])
         references = []
-        for place, detail in relocations[owner]:
-            if value <= place < value + size:
-                start = place - value
-                code[start:start + RELOCATED_BYTES] = bytes(RELOCATED_BYTES)
-                # The low byte is the relocation's type and the rest its symbol number.
-                references.append(symbols[detail >> 8][0])
+        # Ordinary functions share one section, so go straight to this one's relocations.
+        entries = relocations[owner]
+        first = bisect_left(entries, (value, 0))
+        last = bisect_left(entries, (value + size, 0))
+        for place, detail in entries[first:last]:
+            start = place - value
+            code[start:start + RELOCATED_BYTES] = bytes(RELOCATED_BYTES)
+            # The low byte is the relocation's type and the rest its symbol number.
+            references.append(symbols[detail >> 8][0])
 
-        functions[name] = InlineFunction(
-            bytes(code), tuple(references), sections[owner].name, value)
+        functions[name] = CompiledFunction(bytes(code), tuple(references), sections[owner].name,
+                                           value, binding == WEAK_BINDING)
 
     return functions
