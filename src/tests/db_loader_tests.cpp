@@ -5057,6 +5057,42 @@ TEST_F(DbLoader, RecordsTheNamechangeExploitForAnAccountNativeCharacter)
         << "recorded as: " << records[0].chVictimName;
 }
 
+TEST_F(DbLoader, RenamingACharacterNoAccountOwnsMovesItsExploitsToTheNewNamesFolder)
+{
+    const rots_tests::TemporaryWorkingDirectory working_directory;
+    ScopedPlayerTableEntry player_table_entry("aragorn");
+    ensure_test_world_room(3001);
+    for (const char* folder : { "players/A-E", "plrobjs/A-E", "exploits/A-E", "exploits/P-T" }) {
+        std::error_code error;
+        std::filesystem::create_directories(folder, error);
+        ASSERT_FALSE(error) << error.message();
+    }
+    const std::string old_player_file = "players/A-E/aragorn.12.1.1234.1700000000.0";
+    std::ofstream(old_player_file) << "saved";
+    const std::string old_object_file = "plrobjs/A-E/aragorn.obj";
+    std::ofstream(old_object_file) << "belongings";
+    std::snprintf(player_table[0].ch_file, sizeof(player_table[0].ch_file), "%s",
+        old_player_file.c_str());
+
+    char_file_u stored_character = make_stored_character("aragorn");
+    LoadedCharacter character;
+    store_to_char(&stored_character, character);
+    descriptor_data descriptor { };
+    // Outside the test world, a log line would overwrite the shared buffer the rename still needs.
+    character->in_room = 0;
+    character->desc = &descriptor;
+
+    char new_name[] = "Strider";
+    ASSERT_EQ(rename_char(character, new_name), 1);
+
+    // The rename records itself under the old name first, so there is always a file to move.
+    std::error_code error;
+    EXPECT_FALSE(std::filesystem::exists("exploits/A-E/aragorn.exploits", error));
+    EXPECT_TRUE(std::filesystem::is_regular_file("exploits/P-T/strider.exploits", error));
+    EXPECT_FALSE(std::filesystem::exists(old_player_file, error));
+    EXPECT_FALSE(std::filesystem::exists(old_object_file, error));
+}
+
 TEST_F(DbLoader, RefusesARenameWhoseAccountNativePathWouldNotFitThePlayerIndex)
 {
     // rename_char must reject a new account-native path that does not fit player_table[].ch_file

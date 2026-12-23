@@ -94,7 +94,7 @@ def test_the_wear_positions_are_the_headers() -> None:
 
 
 @pytest.mark.parametrize("kind", CHARACTER_FILE_KINDS)
-def test_each_character_file_kind_is_a_file_account_storage_names(kind: str) -> None:
-    storage_path = SOURCE_DIRECTORY / "account_management.cpp"
-    storage_source = storage_path.read_text(encoding="latin-1")
-    assert f'".{kind}.json"' in storage_source, f"no .{kind}.json in {storage_path}"
+def test_each_character_file_kind_is_a_saved_file_ending(kind: str) -> None:
+    endings_path = SOURCE_DIRECTORY / "storage_keys" / "include" / "rots" / "storage_keys" / "player_paths.h"
+    endings_source = endings_path.read_text(encoding="utf-8")
+    assert f'_SUFFIX[] = ".{kind}.json";' in endings_source, f"no .{kind}.json in {endings_path}"

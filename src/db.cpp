@@ -13,6 +13,8 @@
 #include <unistd.h>
 
 #include "rots/persistence_codec/old_enchantments.h"
+#include "rots/storage_keys/player_file_name.h"
+#include "rots/storage_keys/player_paths.h"
 #include "rots/text_formatting/ascii.h"
 #include "color.h"
 #include "comm.h"
@@ -624,37 +626,6 @@ bool has_suffix(const std::string& value, const std::string& suffix)
     return value.size() >= suffix.size() && value.compare(value.size() - suffix.size(), suffix.size(), suffix) == 0;
 }
 
-// Returns true if entry_name matches "<normalized_name>.<n>.<n>.<n>.<n>.<n>" (5 numeric fields).
-bool is_versioned_legacy_player_entry_name(const char* entry_name, const char* normalized_name)
-{
-    if (entry_name == nullptr || normalized_name == nullptr)
-        return false;
-
-    const size_t normalized_length = strlen(normalized_name);
-    if (strncmp(entry_name, normalized_name, normalized_length) != 0 || entry_name[normalized_length] != '.')
-        return false;
-
-    const char* suffix = entry_name + normalized_length + 1;
-    for (int field_index = 0; field_index < 5; ++field_index) {
-        if (*suffix == '\0')
-            return false;
-
-        while (*suffix != '\0' && *suffix != '.') {
-            if (!std::isdigit(static_cast<unsigned char>(*suffix)))
-                return false;
-            ++suffix;
-        }
-
-        if (field_index < 4) {
-            if (*suffix != '.')
-                return false;
-            ++suffix;
-        }
-    }
-
-    return *suffix == '\0';
-}
-
 // Returns true if directory_path contains a versioned legacy player file for normalized_name.
 bool directory_has_versioned_legacy_player_entry(const char* directory_path, const char* normalized_name)
 {
@@ -666,7 +637,7 @@ bool directory_has_versioned_legacy_player_entry(const char* directory_path, con
     while (dirent* entry = readdir(directory)) {
         if (entry->d_name[0] == '.')
             continue;
-        if (is_versioned_legacy_player_entry_name(entry->d_name, normalized_name)) {
+        if (rots::storage_keys::is_saved_version(entry->d_name, normalized_name)) {
             found = true;
             break;
         }
@@ -772,7 +743,7 @@ namespace {
             // Use *_from_record reads so boot indexing does not query the index while building it.
             // Mirrors account_management's "<normalize_account_name>.character.json" naming.
             const std::string character_path = account_directory + "/"
-                + account::normalize_account_name(character_name) + ".character.json";
+                + account::normalize_account_name(character_name) + rots::storage_keys::CHARACTER_SUFFIX;
 
             char_file_u stored_character {};
             std::string error_message;
@@ -960,7 +931,7 @@ void build_directory(const char* TheDir)
 
         i = read_filename_field(0, tmpch, dentry->d_name);
         tmpch[i] = 0;
-        if (!is_versioned_legacy_player_entry_name(dentry->d_name, tmpch)
+        if (!rots::storage_keys::is_saved_version(dentry->d_name, tmpch)
             && directory_has_versioned_legacy_player_entry(TheDir, tmpch)) {
             dentry = readdir(dp);
             continue;
@@ -1050,7 +1021,7 @@ bool delete_player_character_by_index(int index)
     char character_name[MAX_NAME_LENGTH + 1];
     std::snprintf(character_name, sizeof(character_name), "%s", player_table[index].name);
 
-    const bool account_native_entry = has_suffix(player_table[index].ch_file, ".character.json");
+    const bool account_native_entry = has_suffix(player_table[index].ch_file, rots::storage_keys::CHARACTER_SUFFIX);
 
     // A name the account layer refuses cannot be linked to an account at all (linking validates the
     // same way), so there is nothing to unlink and the legacy path stays correct for it. Two-letter
@@ -1141,11 +1112,15 @@ void build_player_index(void)
     top_of_p_file = -1;
     top_idnum = 1;
 
-    build_directory("players/A-E/");
-    build_directory("players/F-J/");
-    build_directory("players/K-O/");
-    build_directory("players/P-T/");
-    build_directory("players/U-Z/");
+    for (const std::string_view folder : rots::storage_keys::PLAYER_FOLDERS) {
+        // Its files belong to deleted characters.
+        if (folder == rots::storage_keys::OTHER_FOLDER) {
+            continue;
+        }
+
+        const std::string directory = "players/" + std::string(folder) + "/";
+        build_directory(directory.c_str());
+    }
     build_account_native_player_index();
 
     top_of_p_file = top_of_p_table;
@@ -2771,7 +2746,7 @@ int load_player(char* name, struct char_file_u* char_element)
     }
 
     snprintf(playerfname, sizeof(playerfname), "%s", (player_table + tmp)->ch_file);
-    if (has_suffix(playerfname, ".character.json"))
+    if (has_suffix(playerfname, rots::storage_keys::CHARACTER_SUFFIX))
         return load_player_from_account_json_path(name, playerfname, char_element);
 
     file_to_string_alloc(playerfname, &pf);
@@ -3318,47 +3293,8 @@ void save_player(struct char_data* ch, int load_room, int index_pos)
     for (tmpchar = name; *tmpchar; tmpchar++)
         *tmpchar = ascii::to_lower(*tmpchar);
 
-    switch (ascii::to_lower(*name)) {
-    case 'a':
-    case 'b':
-    case 'c':
-    case 'd':
-    case 'e':
-        sprintf(playerfname, "players/A-E/%s", name);
-        break;
-    case 'f':
-    case 'g':
-    case 'h':
-    case 'i':
-    case 'j':
-        sprintf(playerfname, "players/F-J/%s", name);
-        break;
-    case 'k':
-    case 'l':
-    case 'm':
-    case 'n':
-    case 'o':
-        sprintf(playerfname, "players/K-O/%s", name);
-        break;
-    case 'p':
-    case 'q':
-    case 'r':
-    case 's':
-    case 't':
-        sprintf(playerfname, "players/P-T/%s", name);
-        break;
-    case 'u':
-    case 'v':
-    case 'w':
-    case 'x':
-    case 'y':
-    case 'z':
-        sprintf(playerfname, "players/U-Z/%s", name);
-        break;
-    default:
-        sprintf(playerfname, "players/ZZZ/%s", name);
-        break;
-    }
+    const std::string folder(rots::storage_keys::player_folder(name));
+    sprintf(playerfname, "players/%s/%s", folder.c_str(), name);
 
     // If serialization fails, do NOT finalize: a failed finalize must never destroy the
     // live file. Leave the existing save intact and retry next cycle.
@@ -3434,7 +3370,7 @@ void save_char(struct char_data* ch, int load_room, int notify_char)
 
     std::string owner_account_name;
     std::string account_error;
-    const bool account_native_player_entry = has_suffix((player_table + tmp)->ch_file, ".character.json");
+    const bool account_native_player_entry = has_suffix((player_table + tmp)->ch_file, rots::storage_keys::CHARACTER_SUFFIX);
     const bool linked_character = account::find_linked_character_owner_account(".", GET_NAME(ch), &owner_account_name, &account_error) && !owner_account_name.empty();
     if (linked_character) {
         // Refuse to save if the account's storage key does not resolve, so saves never land in
@@ -3816,56 +3752,11 @@ int file_to_string_alloc(const char* name, char** buf)
 
 int get_char_directory(const char* orig_name, char* filename)
 {
-    char *ptr, name[30];
-
     if (!*orig_name)
         return 0;
 
-    strcpy(name, orig_name);
-    for (ptr = name; *ptr; ptr++)
-        *ptr = ascii::to_lower(*ptr);
-
-    switch (ascii::to_lower(*name)) {
-    case 'a':
-    case 'b':
-    case 'c':
-    case 'd':
-    case 'e':
-        sprintf(filename, "/A-E/");
-        break;
-    case 'f':
-    case 'g':
-    case 'h':
-    case 'i':
-    case 'j':
-        sprintf(filename, "/F-J/");
-        break;
-    case 'k':
-    case 'l':
-    case 'm':
-    case 'n':
-    case 'o':
-        sprintf(filename, "/K-O/");
-        break;
-    case 'p':
-    case 'q':
-    case 'r':
-    case 's':
-    case 't':
-        sprintf(filename, "/P-T/");
-        break;
-    case 'u':
-    case 'v':
-    case 'w':
-    case 'x':
-    case 'y':
-    case 'z':
-        sprintf(filename, "/U-Z/");
-        break;
-    default:
-        sprintf(filename, "/ZZZ/");
-        break;
-    }
+    const std::string folder(rots::storage_keys::player_folder(orig_name));
+    sprintf(filename, "/%s/", folder.c_str());
 
     return 1;
 }
@@ -5034,47 +4925,8 @@ int delete_exploits_file(const char* name)
     for (tmpchar = tname; *tmpchar; tmpchar++)
         *tmpchar = ascii::to_lower(*tmpchar);
 
-    switch (ascii::to_lower(*tname)) {
-    case 'a':
-    case 'b':
-    case 'c':
-    case 'd':
-    case 'e':
-        sprintf(filename, "exploits/A-E/%s.exploits", tname);
-        break;
-    case 'f':
-    case 'g':
-    case 'h':
-    case 'i':
-    case 'j':
-        sprintf(filename, "exploits/F-J/%s.exploits", tname);
-        break;
-    case 'k':
-    case 'l':
-    case 'm':
-    case 'n':
-    case 'o':
-        sprintf(filename, "exploits/K-O/%s.exploits", tname);
-        break;
-    case 'p':
-    case 'q':
-    case 'r':
-    case 's':
-    case 't':
-        sprintf(filename, "exploits/P-T/%s.exploits", tname);
-        break;
-    case 'u':
-    case 'v':
-    case 'w':
-    case 'x':
-    case 'y':
-    case 'z':
-        sprintf(filename, "exploits/U-Z/%s.exploits", tname);
-        break;
-    default:
-        sprintf(filename, "exploits/ZZZ/%s.exploits", tname);
-        break;
-    }
+    const std::string folder(rots::storage_keys::player_folder(tname));
+    sprintf(filename, "exploits/%s/%s%s", folder.c_str(), tname, rots::storage_keys::LEGACY_EXPLOITS_SUFFIX);
     sprintf(temp, "Deleting trophy file: %s", tname);
     mudlog(temp, NRM, LEVEL_IMMORT, TRUE);
 
@@ -5113,7 +4965,7 @@ static bool plan_account_native_rename(const struct char_data* ch, int player_i,
     account_native_rename* plan, std::string* error_message)
 {
     *plan = account_native_rename();
-    if (!has_suffix(player_table[player_i].ch_file, ".character.json"))
+    if (!has_suffix(player_table[player_i].ch_file, rots::storage_keys::CHARACTER_SUFFIX))
         return true;
 
     plan->old_name = GET_NAME(ch);
@@ -5241,7 +5093,7 @@ int rename_char(struct char_data* ch, char* newname, std::string* error_message)
     if (!renamed_in_account_storage) {
         /* get the name of the new exploit file */
         get_char_directory(newname, namebuf);
-        sprintf(new_exploit_file, "exploits%s%s.exploits", namebuf, newname);
+        sprintf(new_exploit_file, "exploits%s%s%s", namebuf, newname, rots::storage_keys::LEGACY_EXPLOITS_SUFFIX);
 
         /* get the name of the old exploit file */
         get_char_directory(GET_NAME(ch), namebuf);
@@ -5251,7 +5103,7 @@ int rename_char(struct char_data* ch, char* newname, std::string* error_message)
             *c = ascii::to_lower(plain_character);
         }
 
-        sprintf(old_exploit_file, "exploits%s%s.exploits", namebuf, buf);
+        sprintf(old_exploit_file, "exploits%s%s%s", namebuf, buf, rots::storage_keys::LEGACY_EXPLOITS_SUFFIX);
 
         /* now move the exploits */
         sprintf(buf, "mv %s %s", old_exploit_file, new_exploit_file);

@@ -15,6 +15,8 @@
 #include "rots/account_domain/identity_rules.h"
 #include "rots/account_domain/mailed_code.h"
 #include "rots/roster_order/roster_order.h"
+#include "rots/storage_keys/player_file_name.h"
+#include "rots/storage_keys/player_paths.h"
 #include "utils.h"
 
 #include <cerrno>
@@ -93,17 +95,17 @@ namespace {
 
     std::string character_json_file_name(const std::string& character_name)
     {
-        return character_asset_slug(character_name) + ".character.json";
+        return character_asset_slug(character_name) + rots::storage_keys::CHARACTER_SUFFIX;
     }
 
     std::string objects_json_file_name(const std::string& character_name)
     {
-        return character_asset_slug(character_name) + ".objects.json";
+        return character_asset_slug(character_name) + rots::storage_keys::INVENTORY_SUFFIX;
     }
 
     std::string exploits_json_file_name(const std::string& character_name)
     {
-        return character_asset_slug(character_name) + ".exploits.json";
+        return character_asset_slug(character_name) + rots::storage_keys::EXPLOITS_SUFFIX;
     }
 
     // Returns the race abbreviation for race, or "??" if out of bounds or null.
@@ -1380,7 +1382,6 @@ namespace {
             return false;
         }
 
-        const std::string required_prefix = normalized_name + ".";
         std::string matched_path;
         while (dirent* entry = readdir(directory)) {
             const char* entry_name = entry->d_name;
@@ -1388,40 +1389,7 @@ namespace {
                 continue;
             if (entry_name[0] == '.')
                 continue;
-            if (std::strncmp(entry_name, required_prefix.c_str(), required_prefix.length()) != 0)
-                continue;
-            if (std::strchr(entry_name + required_prefix.length(), '.') == nullptr)
-                continue;
-
-            const char* suffix = entry_name + required_prefix.length();
-            bool valid_versioned_name = true;
-            for (int field_index = 0; field_index < 5; ++field_index) {
-                if (*suffix == '\0') {
-                    valid_versioned_name = false;
-                    break;
-                }
-
-                while (*suffix != '\0' && *suffix != '.') {
-                    if (!std::isdigit(static_cast<unsigned char>(*suffix))) {
-                        valid_versioned_name = false;
-                        break;
-                    }
-                    ++suffix;
-                }
-
-                if (!valid_versioned_name)
-                    break;
-
-                if (field_index < 4) {
-                    if (*suffix != '.') {
-                        valid_versioned_name = false;
-                        break;
-                    }
-                    ++suffix;
-                }
-            }
-
-            if (!valid_versioned_name || *suffix != '\0')
+            if (!rots::storage_keys::is_saved_version(entry_name, normalized_name))
                 continue;
 
             const std::string candidate_path = directory_path + "/" + entry_name;

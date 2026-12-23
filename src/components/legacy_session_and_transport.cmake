@@ -184,6 +184,7 @@ rots_component(
         class_catalog
         roster_order
         account_domain
+        storage_keys
         diagnostic_log
         legacy_archive
         outcome
