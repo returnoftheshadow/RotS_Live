@@ -178,8 +178,9 @@ it in the description as `@asan-test-scenario=scenarios/test_<file>.py::<test>`,
   (<group>)" <node ids>` must list every one of your node ids. One it leaves out lacks
   `pytest.mark.scenario` or its group marker, so no `make integration` run would select it,
   yet a run by node id still passes.
-- Repeat your scenarios, selected by node id (reference, "Running"). Each scenario boots its
-  own server, so repeating the rest of its group adds no evidence about them:
+- Repeat a new scenario, or one whose timing, randomness, waits, characters, world or other
+  setup you changed. Select them by node id (reference, "Running"). Each scenario boots its own
+  server, so repeating the rest of its group adds no evidence about them:
   - three times through the Docker launcher (on Linux, with `ROTS_IT_LAUNCHER=docker`), and
     three times through the local launcher (on a Mac, inside a container). Between runs, the
     starting game hour, month and moon follow the wall clock at boot, commands from different
@@ -188,11 +189,13 @@ it in the description as `@asan-test-scenario=scenarios/test_<file>.py::<test>`,
     server differently, so one pass can be luck;
   - once each with `ROTS_IT_SEED=1` and `ROTS_IT_SEED=987654`, which proves the seed is not
     why they pass (step 4).
+- A smaller edit, such as a message's wording, a docstring or one assertion on text the scenario
+  already read, needs one run through each launcher. When unsure, do the repeats.
 - A game hour is one real minute, so back-to-back runs start within a few game hours of each
   other. When an outcome can depend on the time of day (sunlight, the moon, a banker's
   hours), start the runs on each launcher at least 8 minutes apart, so they begin in
   different thirds of the game day.
-- The repeats prove a new or changed scenario is stable. Do them when you write or change it,
+- The repeats prove a scenario is stable. Do them when you write or change it,
   not again for each rebase or rebuild of the same scenario.
 - Then run every group your scenarios belong to once, `make integration
   PYTHON=.venv/bin/python GROUP=<name>`, which catches a change that breaks a neighbour in the

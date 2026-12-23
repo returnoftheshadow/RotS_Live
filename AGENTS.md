@@ -8,58 +8,72 @@
 - proxy/: Rust workspace member (`cargo` crate) for proxy/CLI utilities.
 - release-notes/, game design docs/, code documentation/: Docs and release history.
 
-## Planning Workflow
-- Before starting feature work, always read `FEATURES.md` and `WIP.md` if they exist.
-- Treat `FEATURES.md` as the current feature scope, breakdown, and implementation checklist.
-- Treat `WIP.md` as the current execution log and update it during feature work with the current task, recent progress, and next step.
-- If feature scope changes during discussion, update `FEATURES.md` before implementing.
-- If active work changes during implementation, update `WIP.md` before continuing.
+## Planning & Scope
+- When a GitHub issue exists for the work, it holds the scope: read it and its comments first, and link it from the pull request. If the scope changes, say so on the issue.
+- Small changes need no issue; the pull request description is the record.
+- Do not keep a shared status or feature-list file in the repository.
 
 ## Build, Test, and Development Commands
+The game and its unit tests are 32-bit Linux programs, so pick the route that fits your machine.
+
+Native, on Linux with the 32-bit packages from the README's prerequisites (`make configure` stops with an error without them):
 - Configure: `make configure` — generates the CMake build tree in `build/`. The first configure downloads GoogleTest; without network access, see README.md prerequisite 6.
 - Bootstrap data: `make setup` — creates required runtime directories/files under `lib/`, `log/`, and `bin/`.
 - Build: `make build` — compiles C/C++ sources to `bin/ageland`.
 - Test: `make test` — builds and runs the GoogleTest-based C++ unit tests.
-- Manual smoke: `make smoke-account` — builds the game/proxy and runs the proxy-backed account smoke flow.
-  Use this as a required separate validation step for account/login/authentication changes because `make test` is intentionally unit-test-only.
-- Run: `make run` — builds and starts the server in the foreground on port `3791`.
+- Run: `make run` — builds and starts the server in the foreground on port 3791. Use any free port with `make run PORT=<n>`.
+- Account smoke test: `make smoke-account` — builds the game and proxy and runs the account flow through the proxy. It needs world files and Rust. See "Testing Guidelines" for when to run it.
 - Clean: `make clean` — removes build outputs from the configured tree.
 - Raw CMake fallback: `cmake -S src -B build -DCMAKE_CXX_COMPILER=g++ && cmake --build build --target ageland`
+
+Docker, on a Mac or any machine without 32-bit support (details in `docs/BUILD.md`):
+- `scripts/rots-docker.sh build` — builds the toolchain image, once and after a `Dockerfile` change.
+- `scripts/rots-docker.sh compile` — compiles the server.
+- `scripts/rots-docker.sh test` — builds and runs the unit tests; it passes GoogleTest flags through, such as `--gtest_filter=PlayerFinalize.*`.
+- `scripts/rots-docker.sh boot` — compiles and starts the server on port 1024.
+
+Either way:
+- Starting the server needs world files in `lib/world/`, which are not in this repository. Compiling, unit tests and integration scenarios do not.
+- Integration scenarios: `make integration PYTHON=.venv/bin/python GROUP=<name>` runs one group. Name the groups that cover your change: a change to a game `.cpp` file selects none by itself, in `make integration-changed` or in CI. To have CI run a group, put `@integration-test-<group>` in the pull request description. Setup and full syntax are in `tests/integration/README.md`.
 - Rust proxy: `cargo build -p proxy` | `cargo test -p proxy` | `cargo run -p proxy -- --help`.
 
 ## Coding Style & Naming Conventions
-- Formatter: run `cmake --build build --target format` (or `cd src && make format`) using WebKit style. Prefer the repo-provided target over local defaults; CI expects formatted diffs.
-- .clang-format: present for IDEs; indentation 4 spaces; column limit ~100.
+- Formatter: `.clang-format` is the authority: WebKit style, 4-space indentation, no column limit. Format only the lines you changed: stage or commit them, then run `git clang-format $(git merge-base HEAD origin/<base branch>)`.
+- Do not run `make format` or the `format` target on a change you will commit. They reformat thousands of lines you did not touch. CI does not check formatting.
 - Filenames: lower_snake_case for `.cpp`/`.h` (e.g., `act_comm.cpp`, `protocol.h`).
 - C/C++: functions/variables lower_snake_case; constants UPPER_SNAKE_CASE; types TitleCase where applicable.
 - Rust (proxy): follow `rustfmt` defaults; module/file lowercase with underscores.
 
 ## Testing Guidelines
-- C/C++: add or update unit tests in `src/tests/` when working in covered areas, run them via `make test`, and also perform smoke tests manually by building and running locally, typically via `make smoke-account` for the account flow. For account/login/authentication changes, treat that smoke run as a required separate validation step before finalizing. Verify server boots, accepts connections, and changed features behave as expected.
-- When the user reports a bug or finding, default to adding a focused unit/regression test for it first whenever the affected area is unit-testable. If a meaningful unit test is not practical, say so explicitly and add the next-best automated coverage you can.
+- Bug fixes, in this order. If someone only wants to discuss a bug, investigate and report without changing code.
+  1. Find the cause, and confirm that a fix is wanted if nobody has asked for one.
+  2. Write a unit or integration test that fails because of the bug, and see it fail.
+  3. Fix the bug and see the test pass.
+- Changes to current gameplay, or to anything else a player, builder or client can observe:
+  1. Before the change, write a test that passes on today's behaviour, unless one already exists. This is the legacy test.
+  2. Make the change, and add a test for the new behaviour.
+  3. Keep the legacy test as the record of the old behaviour. In an integration scenario, mark it as a strict expected failure (the `rots-integration-scenario` skill, "Decide the pin"). In GoogleTest, turn it into a check that the old result no longer happens, with a name that says what it was, such as `SummonDistanceBonusIsNotTheXorFormula`. Never use `DISABLED_`.
+- Crash and memory-safety fixes, and refactors with no visible change, need no legacy test. When a test is not practical, say why in the pull request and add the next-best automated coverage.
+- Unit or integration: a rule inside one function, on state a fixture can build, is a GoogleTest test in `src/tests/`. Behaviour that needs a running server (commands, messages, several characters online, game time) is a scenario under `tests/integration/`; follow the `rots-integration-scenario` skill (`.agents/skills/rots-integration-scenario/SKILL.md`), which also covers extending the harness.
+- Run the unit tests before opening a pull request, by either route above, and list what you ran.
+- New code: add tests when the surrounding module supports them. Look past the happy path: malformed input, rollback and error paths, unproven assumptions, and assertions too weak to catch a realistic regression.
+- Account, login or authentication changes: also run `make smoke-account`. CI has no world files, so it skips this step, and a green run does not mean it passed. Without world files or Rust, or on the Docker route, run the account scenarios instead (`make integration PYTHON=.venv/bin/python GROUP="account_login or account_menu"`). They use the shipped server but not the proxy, so say in the pull request that the proxy was not tested.
+- Changes players can see: also try them on a running server when you can. Other changes need no manual server check.
 - C/C++ test style: prefer behavior-oriented GoogleTest names that read clearly in CTest output, such as `ReturnsConfiguredWeaponType` instead of terse names like `WeaponType`. Use readable assertions like `EXPECT_TRUE` when appropriate, and add concise failure messages that explain the expectation and include important domain values when a failure would otherwise be cryptic.
 - Do not modify production code solely to accommodate tests. Prefer test fixtures, helper builders, dependency-free coverage, and existing public behavior. Only introduce a production seam for testability when it is also a legitimate design improvement, and call that out explicitly.
-- New code: add unit tests for newly written code when the surrounding module supports them, and document any gaps when tests are not practical.
-- When writing or expanding unit tests for non-trivial code paths, maintain a constructively adversarial test-design partner named `Bazarat`. Use `Bazarat` to challenge assumptions, look for missing edge cases, identify weak assertions, and pressure-test whether the tests would catch realistic regressions instead of only happy paths.
 - Rust: write unit/integration tests in `proxy/`; run with `cargo test -p proxy` and keep coverage reasonable.
-- Integration scenarios: when a behaviour can only be verified against a running server (commands, messages, several characters online, game time), add a scenario under `tests/integration/` and follow the `rots-integration-scenario` skill (`.agents/skills/rots-integration-scenario/SKILL.md`); it also covers pinning today's behaviour first and extending the harness.
 - Memory checks: a pull request that fixes a memory error, or changes how memory is owned or freed (`free_char`/`free_obj`/`extract_*`, `new`/`delete`, containers keyed by pointer, buffer or string copies), names the tests that prove it in its description so the `ASan` workflow runs them under AddressSanitizer: `@asan-test-unit=<gtest filter>` for unit tests and `@asan-test-scenario=<file>::<test>` for scenarios, each repeatable. Many of these tests only fail under ASan. Do not write the token syntax anywhere else in a description, even in backticks: every token outside an HTML comment is read as a real one. Use `@asan-test-all` only when asked, since it uses about 9 runners on every push. Full syntax: `tests/integration/README.md`, "Memory checks on request (ASan)".
 
 ## Review Workflow
-- Before finalizing any non-trivial change set, maintain two review subagents in parallel: `Magus` as the quality engineer reviewer and `Vincent` as the security engineer reviewer.
-- When the change set includes meaningful unit-test work, keep `Bazarat` engaged during test design and test review as a constructively adversarial pairing partner in addition to the normal reviewer pair. `Bazarat` is not a replacement for `Magus` or `Vincent`; the role is to pressure-test test intent, edge coverage, and failure realism while the code is still being written.
-- Reuse the same reviewer pair across successive changes by sending them updated diff context, instead of spawning a fresh pair for every round. Only replace a reviewer when it has been closed, becomes unavailable, or its context is no longer reliable. If either reviewer must be replaced, assign the replacement the same role name so the workflow stays consistent.
-- In user-facing updates, always refer to the reviewer roles as `Magus` and `Vincent`, and the test-design partner role as `Bazarat`, even if the underlying subagent identity has changed, so the review trail stays clear and consistent.
-- The quality engineer should focus on regressions, correctness, maintainability, test quality, developer ergonomics, and documentation gaps.
-- The security engineer should focus on trust boundaries, unsafe execution paths, secrets or data exposure, command safety, and build/test workflow risks.
-- `Bazarat` should focus on adversarial test questions such as: what assumption is unproven, what malformed input is untested, what rollback path is uncovered, what assertion is too weak, and what realistic regression would still slip through the current tests.
-- Give both reviewers the relevant changed files or diff context, ask for findings first with severity, file references, and concrete recommendations, and do not treat the work as complete until their feedback has been reviewed.
-- Address their findings in code or docs when appropriate, or explicitly document why a recommendation is being deferred.
+- Get one independent review, from a person or a separate agent, before finalizing a change to login or accounts, saved files, memory ownership, or how input from the network is handled. Other changes need none beyond the normal pull request review.
+- Give the reviewer the diff and its context. Ask for findings first, with severity, file references and concrete recommendations, covering correctness, regressions, test quality and security.
+- Address each finding, or say in the pull request why it is deferred. Repeat the review only when the fixes change the approach.
+- Which agents or tools you review with, beyond this, is your own choice and belongs in your own settings.
 
 ## Commit & Pull Request Guidelines
 - Commits: concise, imperative subject (<=72 chars). Reference issues/PRs, e.g., "ranger: fix stun timing (#255)".
 - Scope small, logically grouped changes; include short body for context when needed.
-- PRs: describe changes, link issues, list validation steps (build/run commands), and note data/world impacts. Include logs/screens where useful.
+- PRs: follow `.github/pull_request_template.md`. Describe changes, link any issue, list validation steps (build/run commands), and note data/world impacts. Include logs/screens where useful.
 - Do not commit generated binaries or runtime data (`bin/`, `build/`, many `lib/` paths are git-ignored).
 
 ## Security & Configuration
