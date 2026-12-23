@@ -66,7 +66,7 @@ when the test lacks its group marker, so step 9 checks membership with `--collec
 several, it only adds to `N deselected`.
 `-k` is not checked: a name that matches nothing runs nothing and prints only `N deselected`.
 A node id that names nothing is an error (`ERROR: not found`), so node ids are the safer way to
-pick the tests step 9 repeats. `--collect-only -q` prints node ids relative to
+pick the tests step 9 runs. `--collect-only -q` prints node ids relative to
 `tests/integration` (`scenarios/test_bank.py::...`): put `tests/integration/` in front of each
 to run it from the repository root. A parametrized test's node id includes its case in
 brackets; quote it in the shell. Unset `ROTS_IT_SHARD` for these runs: a shard can leave a run
@@ -118,7 +118,8 @@ the optional `timing`. `<checkout>` is the checkout's folder name. The integrati
 
 ### The local launcher on a Mac
 
-The local launcher needs a Linux host that runs i386 binaries, so on a Mac it runs inside a
+A Mac normally uses the Docker launcher, which is enough for step 9. This section is for when you
+need the local one. The local launcher needs a Linux host that runs i386 binaries, so on a Mac it runs inside a
 throwaway container of the compose service's image (Ubuntu 22.04, which has the 32-bit runtime
 and Python). Take a lock by hand first (above) and delete it afterwards. From the
 repository root, with `ROTS_UID` and `ROTS_GID` exported
@@ -128,10 +129,10 @@ repository root, with `ROTS_UID` and `ROTS_GID` exported
 docker compose -f docker-compose.yml run --rm -T rots bash -lc '
   ulimit -c 0
   python3 -m venv /tmp/harness-venv && /tmp/harness-venv/bin/pip install -q -r tests/integration/requirements.txt || exit 1
-  for run in 1 2 3; do ROTS_IT_LAUNCHER=local /tmp/harness-venv/bin/python -m pytest -q -m scenario <node ids> || exit 1; done'
+  for seed in 1 987654; do ROTS_IT_SEED=$seed ROTS_IT_LAUNCHER=local /tmp/harness-venv/bin/python -m pytest -q -m scenario <node ids> || exit 1; done'
 ```
 
-Put the node ids of the scenarios step 9 repeats in place of `<node ids>`, each in double
+Put the node ids of your scenarios in place of `<node ids>`, each in double
 quotes: the whole script is inside single quotes, so a single quote would end it.
 
 The container runs as the host user, so the run directories it writes stay the host user's.
