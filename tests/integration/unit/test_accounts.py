@@ -51,7 +51,7 @@ ACCOUNT_TEXT_SOURCES = [
     (INVALID_CREDENTIALS_REPLY, "interpre.cpp"),
     (SHORT_PASSWORD_REPLY, "account_domain/identity_rules.cpp"),
     (ACCOUNT_SHOW_CHARACTERS_START, "account_management_presentation.cpp"),
-    (UNREADABLE_ROW_PART, "account_management.cpp"),
+    (UNREADABLE_ROW_PART, "account_management_presentation.cpp"),
     (CREATE_ACCOUNT_QUESTION, "interpre.cpp"),
     (NEW_ACCOUNT_PASSWORD_PROMPT, "interpre.cpp"),
     (RETYPE_ACCOUNT_PASSWORD_PROMPT, "interpre.cpp"),

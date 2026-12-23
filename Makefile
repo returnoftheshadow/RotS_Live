@@ -130,9 +130,8 @@ integration-shard-durations:
 	PYTHONPATH="tests/integration$${PYTHONPATH:+:$$PYTHONPATH}" $(PYTHON) -m rots_harness.shard_durations -- "$$ROTS_IT_SHARD_RESULTS"
 
 # DO NOT RUN THIS on a change you are about to commit. It is clang-format over the WHOLE
-# tree: ~1200 lines nobody touched get rewritten (db.cpp and act_wiz.cpp worst), and the
-# fragment #includes in account_management.cpp get reordered into something that does not
-# compile. Format only what you changed:
+# tree: ~1200 lines nobody touched get rewritten (db.cpp and act_wiz.cpp worst). Format only what
+# you changed:
 #     cd src && clang-format -i -style=WebKit <files you changed>
 # (-style=WebKit is passed on the command line here too, which overrides the repo-root
 # .clang-format, so that file is effectively unused -- match WebKit.)

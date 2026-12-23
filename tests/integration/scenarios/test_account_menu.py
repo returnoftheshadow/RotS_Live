@@ -67,7 +67,7 @@ ROOM_URUK_IDLE = 1190
 ROOM_URUK_IDLE_NAME = "Uruk Idle"
 
 # A reset code that can never match: the game's codes are six digits
-# (generate_numeric_verification_code, account_management.cpp).
+# (generate_numeric_verification_code, account_management_identity.cpp).
 WRONG_RESET_CODE = "notacode"
 # The password a completed reset sets; it passes is_valid_password
 # (account_management_identity.cpp).
@@ -132,9 +132,9 @@ MALFORMED_NEW_NAME = "Bad1"
 ROSTER_SELECTION_ERROR_REPLY = "Select a linked character by number or name, or enter 0 to return to the account menu."
 # One roster row, `%zu) [%3d %s] %-12.12s`, or `%zu) [ ?? ???] %-12.12s` for a character whose
 # file cannot be read: row, level, race, name (format_account_character_short_entry,
-# account_management.cpp).
+# account_management_presentation.cpp).
 ROSTER_ROW_PATTERN = re.compile(r"(\d+)\) \[ *(\d+|\?\?) (\w+|\?\?\?)\] (\w+)")
-# The side sort's header for the gods (side_section_label, account_management.cpp).
+# The side sort's header for the gods (side_section_label, account_management_presentation.cpp).
 GODS_SECTION_HEADER = "-- Gods --"
 # The side sort's header for the good side.
 GOOD_SECTION_HEADER = "-- Good --"
@@ -147,7 +147,7 @@ UNAVAILABLE_SECTION_HEADER = "-- Unavailable --"
 # Side names the roster's headers must never use.
 FORBIDDEN_SIDE_WORDS = ("Lights", "Darks")
 # What a filter that matches no linked character prints instead of rows
-# (format_account_character_short_roster, account_management.cpp).
+# (format_account_character_short_roster, account_management_presentation.cpp).
 NO_FILTER_MATCH_REPLY = "No linked characters match that filter."
 # The footer of an unfiltered one-character roster (format_account_character_short_roster).
 ONE_CHARACTER_FOOTER = "1 character displayed."

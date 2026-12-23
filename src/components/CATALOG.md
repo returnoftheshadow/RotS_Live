@@ -72,7 +72,7 @@ dependencies.
   `COMMANDO` row, with the same number, in `interpre.cpp`.
 - **Secrets:** never draw a mailed code, reset code, salt or token from `dice`, `rand()` or a
   `<random>` engine such as `std::mt19937`, because their output can be predicted. The game's codes
-  and salts come from the operating system in `account_management.cpp`. A service takes codes
+  and salts come from the operating system in `account_management_identity.cpp`. A service takes codes
   through `account_domain::SecretSource`.
 - **Randomness and time in game rules:** take a `dice::RandomSource&` for draws and the current
   time as a parameter in Unix seconds. Use a `clocks::Clock&` to measure elapsed time. Do not call

@@ -1,3 +1,248 @@
+#include "account_management_assets.h"
+
+#include "account_errors.h"
+#include "account_management_asset_writing.h"
+#include "account_management_error_message.h"
+#include "account_management_filesystem.h"
+#include "account_management_identity.h"
+#include "account_management_record_lookup.h"
+#include "account_management_storage.h"
+#include "account_management_stored_paths.h"
+#include "character_json.h"
+#include "exploits_json.h"
+#include "objects_json.h"
+#include "roster_cache.h"
+
+#include <cerrno>
+#include <cstdio>
+#include <cstring>
+#include <sys/stat.h>
+#include <sys/types.h>
+
+#include <utility>
+
+namespace account {
+
+namespace {
+    using CharacterLinkReference = AccountData::CharacterLinkReference;
+
+    bool decode_hex_digit(char character, unsigned char* value)
+    {
+        if (character >= '0' && character <= '9') {
+            *value = static_cast<unsigned char>(character - '0');
+            return true;
+        }
+
+        if (character >= 'a' && character <= 'f') {
+            *value = static_cast<unsigned char>(character - 'a' + 10);
+            return true;
+        }
+
+        if (character >= 'A' && character <= 'F') {
+            *value = static_cast<unsigned char>(character - 'A' + 10);
+            return true;
+        }
+
+        return false;
+    }
+
+    bool hex_decode(const std::string& encoded, std::string* bytes, std::string* error_message)
+    {
+        if ((encoded.size() % 2) != 0) {
+            set_error(error_message, "Hex-encoded content must contain an even number of characters.");
+            return false;
+        }
+
+        std::string decoded;
+        decoded.reserve(encoded.size() / 2);
+        for (size_t index = 0; index < encoded.size(); index += 2) {
+            unsigned char high = 0;
+            unsigned char low = 0;
+            if (!decode_hex_digit(encoded[index], &high) || !decode_hex_digit(encoded[index + 1], &low)) {
+                set_error(error_message, "Hex-encoded content contains invalid characters.");
+                return false;
+            }
+
+            decoded += static_cast<char>((high << 4) | low);
+        }
+
+        *bytes = decoded;
+        set_error(error_message, "");
+        return true;
+    }
+
+    bool inspect_path_existence(const std::string& path, const char* description, bool* exists, std::string* error_message)
+    {
+        if (exists == nullptr) {
+            set_error(error_message, std::string(description) + " existence output parameter must not be null.");
+            return false;
+        }
+
+        struct stat file_info { };
+        if (stat(path.c_str(), &file_info) == 0) {
+            *exists = true;
+            set_error(error_message, "");
+            return true;
+        }
+
+        if (errno == ENOENT) {
+            *exists = false;
+            set_error(error_message, "");
+            return true;
+        }
+
+        set_error(error_message, "Failed to inspect " + std::string(description) + " '" + path + "': " + std::strerror(errno));
+        return false;
+    }
+
+    // Removes a prior non-canonical relative object file after writing to the canonical filename.
+    bool retire_previous_account_object_path(const std::string& root_directory, const std::string& account_name, const std::string& character_name, const std::string& previous_object_path, std::string* error_message)
+    {
+        const std::string expected_object_path = objects_json_file_name(character_name);
+        if (previous_object_path.empty() || previous_object_path == expected_object_path) {
+            set_error(error_message, "");
+            return true;
+        }
+
+        const std::string legacy_safe_path = safe_relative_object_path_or_empty(previous_object_path, expected_object_path);
+        if (legacy_safe_path.empty()) {
+            set_error(error_message, "");
+            return true;
+        }
+
+        const std::string final_path = account_character_object_path(root_directory, account_name, character_name);
+        const std::string prior_path = account_character_directory(root_directory, account_name, character_name) + "/" + legacy_safe_path;
+        if (prior_path != final_path && std::remove(prior_path.c_str()) != 0 && errno != ENOENT) {
+            set_error(error_message, "Failed to retire legacy account-owned object file '" + prior_path + "': " + std::strerror(errno));
+            return false;
+        }
+
+        set_error(error_message, "");
+        return true;
+    }
+
+    // Validates account/character names and stored object path, ensures destination directories
+    // exist, and writes the canonical path and any prior link->object_path to the outputs.
+    bool prepare_account_object_file_destination(const std::string& root_directory, const std::string& account_name, const std::string& character_name, std::string* final_path, std::string* previous_object_path, std::string* error_message)
+    {
+        if (final_path == nullptr || previous_object_path == nullptr) {
+            set_error(error_message, "Object-file destination outputs must not be null.");
+            return false;
+        }
+
+        if (!validate_identifier_for_path(account_name, "Account name", error_message))
+            return false;
+        if (!is_valid_character_name(character_name, error_message))
+            return false;
+
+        AccountData account;
+        if (!read_account_file(root_directory, account_name, &account, error_message))
+            return false;
+        if (!validate_account_owned_object_path(account, character_name, error_message))
+            return false;
+
+        CharacterLinkReference* link = find_character_link_reference(&account, character_name);
+        *previous_object_path = "";
+        const std::string expected_object_path = objects_json_file_name(character_name);
+        if (link != nullptr) {
+            *previous_object_path = link->object_path;
+        }
+
+        const std::string account_directory = account_character_directory(root_directory, account_name, character_name);
+        if (refuse_invalid_account_storage_directory(account_directory, account_name, error_message))
+            return false;
+        if (!create_directory_if_missing(root_directory + "/accounts", error_message))
+            return false;
+        if (!create_directory_if_missing(root_directory + "/accounts/" + account_bucket_for_name(resolve_account_storage_key(root_directory, account_name)), error_message))
+            return false;
+        if (!create_directory_if_missing(account_directory, error_message))
+            return false;
+
+        *final_path = account_character_object_path(root_directory, account_name, character_name);
+        set_error(error_message, "");
+        return true;
+    }
+
+    // Rewrites link->object_path in account.json to the canonical filename when a prior write moved
+    // objects from a non-canonical relative path.
+    bool normalize_account_object_path_after_successful_write(const std::string& root_directory, const std::string& account_name, const std::string& character_name, const std::string& previous_object_path, std::string* error_message)
+    {
+        const std::string expected_object_path = objects_json_file_name(character_name);
+        if (previous_object_path.empty() || previous_object_path == expected_object_path) {
+            set_error(error_message, "");
+            return true;
+        }
+
+        AccountData account;
+        if (!read_account_file(root_directory, account_name, &account, error_message))
+            return false;
+        if (!validate_account_owned_object_path(account, character_name, error_message))
+            return false;
+
+        CharacterLinkReference* link = find_character_link_reference(&account, character_name);
+        if (link == nullptr) {
+            set_error(error_message, "Character '" + character_name + "' is not linked to account '" + account_name + "'.");
+            return false;
+        }
+
+        link->object_path = expected_object_path;
+        if (!write_account_file(root_directory, account, error_message))
+            return false;
+
+        set_error(error_message, "");
+        return true;
+    }
+} // namespace
+
+bool write_account_object_json_file(const std::string& root_directory, const std::string& account_name, const std::string& character_name, const objects_json::ObjectSaveData& object_data, std::string* error_message)
+{
+    std::string final_path;
+    std::string previous_object_path;
+    if (!prepare_account_object_file_destination(root_directory, account_name, character_name, &final_path, &previous_object_path, error_message))
+        return false;
+
+    if (!write_text_file_atomically(final_path, objects_json::serialize_objects_to_json(object_data), error_message))
+        return false;
+
+    if (!normalize_account_object_path_after_successful_write(root_directory, account_name, character_name, previous_object_path, error_message))
+        return false;
+
+    if (!retire_previous_account_object_path(root_directory, account_name, character_name, previous_object_path, error_message))
+        return false;
+
+    set_error(error_message, "");
+    return true;
+}
+
+bool write_account_exploits_json_file(const std::string& root_directory, const std::string& account_name, const std::string& character_name, const exploits_json::ExploitHistoryData& exploit_history, std::string* error_message)
+{
+    if (!validate_identifier_for_path(account_name, "Account name", error_message))
+        return false;
+    if (!is_valid_character_name(character_name, error_message))
+        return false;
+
+    AccountData account;
+    if (!read_account_file(root_directory, account_name, &account, error_message))
+        return false;
+    if (!validate_account_owned_exploits_path(account, character_name, error_message))
+        return false;
+
+    const std::string account_directory = account_character_directory(root_directory, account_name, character_name);
+    if (refuse_invalid_account_storage_directory(account_directory, account_name, error_message))
+        return false;
+    // Also guard account_record_directory since the write below resolves from account directly.
+    if (refuse_invalid_account_storage_directory(account_record_directory(root_directory, account), account_name, error_message))
+        return false;
+    if (!create_directory_if_missing(root_directory + "/accounts", error_message))
+        return false;
+    if (!create_directory_if_missing(root_directory + "/accounts/" + account_bucket_for_name(resolve_account_storage_key(root_directory, account_name)), error_message))
+        return false;
+    if (!create_directory_if_missing(account_directory, error_message))
+        return false;
+
+    return write_text_file_atomically(resolved_exploits_path(account, root_directory, character_name), exploits_json::serialize_exploits_to_json(exploit_history), error_message);
+}
+
 bool write_account_character_file(const std::string& root_directory, const std::string& account_name, const char_file_u& stored_character, std::string* error_message)
 {
     if (!validate_identifier_for_path(account_name, "Account name", error_message))
@@ -12,7 +257,7 @@ bool write_account_character_file(const std::string& root_directory, const std::
         return false;
 
     // Composed from the record we just read rather than resolved back from its name -- see
-    // account_record_directory (account_management_internal.cpp).
+    // account_record_directory.
     const std::string account_storage_key = normalize_email(account.normalized_email);
     const std::string account_directory = account_record_directory(root_directory, account);
     // Refuse writing into the invalid-account sentinel; files there are invisible to boot/lookups.
@@ -38,7 +283,7 @@ bool write_account_character_file(const std::string& root_directory, const std::
     // Checked directly against table collisions instead of re-parsing the serialized text.
     const std::string unwritable = character_json::first_unwritable_named_value(character_data);
     if (!unwritable.empty()) {
-        // Matches the migration guard's refusal phrase in account_management_internal.cpp.
+        // Matches the migration guard's refusal phrase in account_management_legacy_conversion.cpp.
         set_error(error_message, "Character file for '" + std::string(stored_character.name)
                 + "' was not written: it cannot be read back (" + unwritable + ").");
         // Record in game-visible error history so save refusals can be queried by staff in game.
@@ -352,3 +597,5 @@ bool decode_snapshot_content(const LegacyAssetSnapshot& snapshot, std::string* c
     set_error(error_message, "Unsupported snapshot encoding '" + snapshot.encoding + "'.");
     return false;
 }
+
+} // namespace account

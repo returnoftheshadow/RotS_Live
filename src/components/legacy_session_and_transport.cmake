@@ -3,6 +3,15 @@ rots_component(
     LAYER 4
     SOURCES
         account_management.cpp
+        account_management_assets.cpp
+        account_management_filesystem.cpp
+        account_management_identity.cpp
+        account_management_legacy_conversion.cpp
+        account_management_migration.cpp
+        account_management_presentation.cpp
+        account_management_record_lookup.cpp
+        account_management_storage.cpp
+        account_management_stored_paths.cpp
         account_cache.cpp
         account_ppc.cpp
         account_index.cpp
@@ -35,23 +44,22 @@ rots_component(
         signals.cpp
         standard_classes.cpp
     HEADERS
-        # account_management.cpp includes these .cpp files as text.
-        account_management_assets.cpp
-        account_management_identity.cpp
-        account_management_internal.cpp
-        account_management_migration.cpp
-        account_management_presentation.cpp
-        account_management_storage.cpp
         account_cache.h
         account_character_selection.h
         account_errors.h
         account_index.h
         account_management.h
+        account_management_asset_writing.h
         account_management_assets.h
+        account_management_error_message.h
+        account_management_filesystem.h
         account_management_identity.h
+        account_management_legacy_conversion.h
         account_management_migration.h
         account_management_presentation.h
+        account_management_record_lookup.h
         account_management_storage.h
+        account_management_stored_paths.h
         account_management_types.h
         account_ppc.h
         character_json.h
@@ -98,11 +106,17 @@ rots_component(
         tests/account_errors_tests.cpp
         tests/roster_cache_tests.cpp
         tests/account_ppc_tests.cpp
+        tests/account_management_asset_writing_header_compile.cpp
         tests/account_management_assets_header_compile.cpp
+        tests/account_management_error_message_header_compile.cpp
+        tests/account_management_filesystem_header_compile.cpp
         tests/account_management_identity_header_compile.cpp
+        tests/account_management_legacy_conversion_header_compile.cpp
         tests/account_management_migration_header_compile.cpp
         tests/account_management_presentation_header_compile.cpp
+        tests/account_management_record_lookup_header_compile.cpp
         tests/account_management_storage_header_compile.cpp
+        tests/account_management_stored_paths_header_compile.cpp
         tests/account_management_types_header_compile.cpp
         tests/character_json_tests.cpp
         tests/player_persistence_parity_tests.cpp

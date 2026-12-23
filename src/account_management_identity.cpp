@@ -1,3 +1,330 @@
+#include "account_management_identity.h"
+
+#include "account_cache.h"
+#include "account_index.h"
+#include "account_management.h"
+#include "account_management_error_message.h"
+#include "account_management_filesystem.h"
+#include "account_management_legacy_conversion.h"
+#include "account_management_record_lookup.h"
+#include "account_management_stored_paths.h"
+#include "rots/account_domain/account_changes.h"
+#include "rots/account_domain/account_emails.h"
+#include "rots/account_domain/code_answers.h"
+#include "rots/account_domain/identity_rules.h"
+#include "rots/account_domain/mailed_code.h"
+#include "rots/storage_keys/player_paths.h"
+#include "rots/text_formatting/ascii.h"
+
+#include <cerrno>
+#include <crypt.h>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <cctype>
+#include <optional>
+#include <sstream>
+#include <string_view>
+#include <utility>
+
+namespace account {
+
+namespace {
+    namespace domain = rots::account_domain;
+
+    // Writes why the text was refused, or "" when it was not. Returns whether it was accepted.
+    bool report_rule(
+        const std::optional<domain::IdentityError>& refusal, std::string* out_error_message)
+    {
+        if (!refusal) {
+            set_error(out_error_message, "");
+            return true;
+        }
+
+        const std::string reason(domain::describe(*refusal));
+        set_error(out_error_message, reason);
+        return false;
+    }
+
+    std::string read_secure_random_bytes(size_t byte_count)
+    {
+        std::string bytes(byte_count, '\0');
+        FILE* file = std::fopen("/dev/urandom", "r");
+        if (file == nullptr)
+            return "";
+
+        const size_t bytes_read = std::fread(bytes.data(), sizeof(char), byte_count, file);
+        std::fclose(file);
+        if (bytes_read != byte_count)
+            return "";
+
+        return bytes;
+    }
+
+    std::string encode_salt(const std::string& random_bytes)
+    {
+        static constexpr char kSaltAlphabet[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789./";
+
+        std::string salt;
+        salt.reserve(random_bytes.size());
+        for (unsigned char value : random_bytes)
+            salt += kSaltAlphabet[value % (sizeof(kSaltAlphabet) - 1)];
+
+        return salt;
+    }
+
+    // Generates a 16-byte random salt and SHA-512 crypt hash into *secret_hash and *secret_salt.
+    bool generate_hash_for_secret(const std::string& secret, std::string* secret_hash, std::string* secret_salt, std::string* error_message)
+    {
+        if (secret_hash == nullptr || secret_salt == nullptr) {
+            set_error(error_message, "Secret hash and salt outputs must not be null.");
+            return false;
+        }
+
+        const std::string random_bytes = read_secure_random_bytes(16);
+        if (random_bytes.empty()) {
+            set_error(error_message, "Failed to read secure random bytes for credential generation.");
+            return false;
+        }
+
+        *secret_salt = encode_salt(random_bytes);
+        const std::string salt_spec = "$6$" + *secret_salt + "$";
+        char* hashed_secret = crypt(secret.c_str(), salt_spec.c_str());
+        if (hashed_secret == nullptr) {
+            set_error(error_message, "Failed to hash credential.");
+            return false;
+        }
+
+        *secret_hash = hashed_secret;
+        set_error(error_message, "");
+        return true;
+    }
+
+    std::string generate_numeric_verification_code()
+    {
+        const std::string random_bytes = read_secure_random_bytes(4);
+        if (random_bytes.size() != 4)
+            return "";
+
+        unsigned int value = 0;
+        for (unsigned char byte : random_bytes)
+            value = (value << 8) | byte;
+
+        char code[7];
+        std::snprintf(code, sizeof(code), "%06u", value % 1000000);
+        return code;
+    }
+
+    std::string configured_sendmail_command()
+    {
+        const char* configured_command = std::getenv("ROTS_SENDMAIL_COMMAND");
+        if (configured_command == nullptr)
+            return "/usr/sbin/sendmail -t -oi";
+
+        const std::string trimmed_command(ascii::trim(configured_command));
+        if (trimmed_command.empty())
+            return "/usr/sbin/sendmail -t -oi";
+
+        return trimmed_command;
+    }
+
+    // Splits a shell-style command string (handling quotes and backslash escapes) into *arguments.
+    bool split_command_arguments(const std::string& command, std::vector<std::string>* arguments, std::string* error_message)
+    {
+        if (arguments == nullptr) {
+            set_error(error_message, "Sendmail command arguments output must not be null.");
+            return false;
+        }
+
+        arguments->clear();
+        std::string current_argument;
+        bool in_single_quotes = false;
+        bool in_double_quotes = false;
+        bool escaping = false;
+
+        for (char character : command) {
+            if (escaping) {
+                current_argument += character;
+                escaping = false;
+                continue;
+            }
+
+            if (character == '\\') {
+                escaping = true;
+                continue;
+            }
+
+            if (in_single_quotes) {
+                if (character == '\'')
+                    in_single_quotes = false;
+                else
+                    current_argument += character;
+                continue;
+            }
+
+            if (in_double_quotes) {
+                if (character == '"')
+                    in_double_quotes = false;
+                else
+                    current_argument += character;
+                continue;
+            }
+
+            if (character == '\'') {
+                in_single_quotes = true;
+                continue;
+            }
+
+            if (character == '"') {
+                in_double_quotes = true;
+                continue;
+            }
+
+            if (std::isspace(static_cast<unsigned char>(character))) {
+                if (!current_argument.empty()) {
+                    arguments->push_back(current_argument);
+                    current_argument.clear();
+                }
+                continue;
+            }
+
+            current_argument += character;
+        }
+
+        if (escaping || in_single_quotes || in_double_quotes) {
+            set_error(error_message, "The configured sendmail command contains unmatched quoting or escaping.");
+            return false;
+        }
+
+        if (!current_argument.empty())
+            arguments->push_back(current_argument);
+
+        if (arguments->empty()) {
+            set_error(error_message, "The configured sendmail command must not be empty.");
+            return false;
+        }
+
+        set_error(error_message, "");
+        return true;
+    }
+
+    // Forks configured_sendmail_command() and pipes an RFC-822 email message to its stdin.
+    bool send_email_message(const std::string& recipient, const std::string& subject, const std::string& body, std::string* error_message)
+    {
+        const std::string sendmail_command = configured_sendmail_command();
+        std::vector<std::string> sendmail_arguments;
+        if (!split_command_arguments(sendmail_command, &sendmail_arguments, error_message))
+            return false;
+
+        int pipe_fds[2];
+        if (pipe(pipe_fds) != 0) {
+            set_error(error_message, "Failed to create an email-delivery pipe.");
+            return false;
+        }
+
+        pid_t child_pid = fork();
+        if (child_pid < 0) {
+            close(pipe_fds[0]);
+            close(pipe_fds[1]);
+            set_error(error_message, "Failed to fork the email-delivery process.");
+            return false;
+        }
+
+        if (child_pid == 0) {
+            if (dup2(pipe_fds[0], STDIN_FILENO) < 0)
+                _exit(127);
+
+            close(pipe_fds[0]);
+            close(pipe_fds[1]);
+            std::vector<char*> sendmail_argv;
+            sendmail_argv.reserve(sendmail_arguments.size() + 1);
+            for (std::string& argument : sendmail_arguments)
+                sendmail_argv.push_back(argument.data());
+            sendmail_argv.push_back(nullptr);
+
+            execvp(sendmail_argv[0], sendmail_argv.data());
+            _exit(127);
+        }
+
+        close(pipe_fds[0]);
+        std::ostringstream message;
+        message << "To: " << recipient << "\n";
+        message << "From: RotS Account Verification <noreply@rotsmud.org>\n";
+        message << "Subject: " << subject << "\n\n";
+        message << body << "\n";
+
+        const std::string message_text = message.str();
+        size_t write_offset = 0;
+        while (write_offset < message_text.size()) {
+            const ssize_t bytes_written = write(pipe_fds[1], message_text.data() + write_offset, message_text.size() - write_offset);
+            if (bytes_written < 0) {
+                if (errno == EINTR)
+                    continue;
+
+                close(pipe_fds[1]);
+                int status = 0;
+                while (waitpid(child_pid, &status, 0) < 0 && errno == EINTR) { }
+                set_error(error_message, "Failed to write the verification email to the delivery process: " + std::string(std::strerror(errno)));
+                return false;
+            }
+
+            write_offset += static_cast<size_t>(bytes_written);
+        }
+
+        if (close(pipe_fds[1]) != 0) {
+            int status = 0;
+            while (waitpid(child_pid, &status, 0) < 0 && errno == EINTR) { }
+            set_error(error_message, "Failed to close the verification email stream cleanly: " + std::string(std::strerror(errno)));
+            return false;
+        }
+
+        int child_status = 0;
+        while (waitpid(child_pid, &child_status, 0) < 0) {
+            if (errno == EINTR)
+                continue;
+
+            set_error(error_message, "Failed to wait for the email-delivery process: " + std::string(std::strerror(errno)));
+            return false;
+        }
+
+        if (!WIFEXITED(child_status) || WEXITSTATUS(child_status) != 0) {
+            if (WIFEXITED(child_status)) {
+                set_error(error_message, "sendmail reported a delivery failure with exit code " + std::to_string(WEXITSTATUS(child_status)) + ".");
+            } else if (WIFSIGNALED(child_status)) {
+                set_error(error_message, "sendmail reported a delivery failure after signal " + std::to_string(WTERMSIG(child_status)) + ".");
+            } else {
+                set_error(error_message, "sendmail reported a delivery failure with unexpected process status.");
+            }
+            return false;
+        }
+
+        set_error(error_message, "");
+        return true;
+    }
+
+    bool send_verification_email(const AccountData& account, const std::string& verification_code, std::string* error_message)
+    {
+        const domain::AccountEmail email
+            = domain::verification_email(account.normalized_email, verification_code);
+        return send_email_message(
+            account.normalized_email, email.subject, email.body, error_message);
+    }
+
+    bool send_password_reset_email(const AccountData& account, const std::string& reset_code, std::string* error_message)
+    {
+        const domain::AccountEmail email
+            = domain::password_reset_email(account.normalized_email, reset_code);
+        return send_email_message(
+            account.normalized_email, email.subject, email.body, error_message);
+    }
+} // namespace
+
 std::string format_character_name_for_display(const std::string& character_name)
 {
     if (character_name.empty())
@@ -209,7 +536,7 @@ bool select_linked_character(const std::string& root_directory, const AccountDat
         return false;
     }
 
-    const std::string trimmed_selection = trim_copy(character_name);
+    const std::string trimmed_selection(ascii::trim(character_name));
     if (trimmed_selection.empty()) {
         set_error(error_message, "Character selection must not be empty.");
         return false;
@@ -1416,3 +1743,5 @@ bool admin_delete_linked_character(const std::string& root_directory, const std:
     set_error(error_message, "");
     return true;
 }
+
+} // namespace account

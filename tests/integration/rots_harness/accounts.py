@@ -35,7 +35,8 @@ SHORT_PASSWORD_REPLY = "Passwords must be at least 8 characters long."
 # account_management_presentation.cpp).
 ACCOUNT_SHOW_CHARACTERS_START = "Characters ("
 # The level and race columns of a roster row whose character file cannot be read, between the
-# row number and the name (format_account_character_short_entry, account_management.cpp).
+# row number and the name (format_account_character_short_entry,
+# account_management_presentation.cpp).
 UNREADABLE_ROW_PART = "[ ?? ???]"
 # The question an address without an account gets at the email prompt (CON_NME in nanny,
 # interpre.cpp).

@@ -1,6 +1,7 @@
 #include "../account_errors.h"
 #include "../account_index.h"
 #include "../account_management.h"
+#include "../account_management_legacy_conversion.h"
 #include "../db.h"
 #include "../exploits_json.h"
 #include "../interpre.h"
@@ -1186,6 +1187,76 @@ TEST_F(LegacyMigrationArchiveTest, ArchiveRollbackDoubleFaultLeavesUnrestoredFil
     EXPECT_EQ(read_bytes_file(fixture.player_file), "new-occupant");
     expect_archived_file_matches(fixture.object_file, fixture.object_bytes, fixture.object_mtime);
     expect_archived_file_matches(fixture.exploits_file, fixture.exploits_bytes, fixture.exploits_mtime);
+}
+
+TEST_F(LegacyMigrationArchiveTest, RetainedLinkMovesRemainingLegacyFilesIntoANewBundle)
+{
+    const char_file_u stored = make_legacy_character("radagast", 8302);
+    const LegacyFixturePaths fixture = write_legacy_character_fixture(stored);
+
+    account::StagedLegacyMigration staged;
+    staged.sources.player_file = fixture.player_file;
+    staged.sources.object_file = fixture.object_file;
+    staged.sources.exploits_file = fixture.exploits_file;
+    staged.idnum = 8302;
+
+    const std::string note = account::retire_remaining_legacy_files_for_retained_link(
+        ".", ACCOUNT_NAME, "radagast", MIGRATED_AT, staged);
+
+    std::vector<legacy_archive::BundleSummary> bundles;
+    std::string error_message;
+    ASSERT_TRUE(legacy_archive::list_bundles(".", "radagast", bundles, error_message)) << error_message;
+    ASSERT_EQ(bundles.size(), 1u);
+    EXPECT_EQ(note, " Remaining live legacy files were moved to archive bundle '" + bundles[0].bundle_id + "'.");
+    EXPECT_EQ(bundles[0].relative_files.size(), 3u);
+    EXPECT_FALSE(path_exists_no_throw(fixture.player_file));
+    EXPECT_FALSE(path_exists_no_throw(fixture.object_file));
+    EXPECT_FALSE(path_exists_no_throw(fixture.exploits_file));
+
+    // With no player file left, boot has nothing to find, so nothing more is done.
+    EXPECT_EQ(account::retire_remaining_legacy_files_for_retained_link(
+                  ".", ACCOUNT_NAME, "radagast", MIGRATED_AT, staged),
+        "");
+}
+
+TEST_F(LegacyMigrationArchiveTest, RetainedLinkCompletesAPartlyFilledBundle)
+{
+    const char_file_u stored = make_legacy_character("radagast", 8303);
+    const LegacyFixturePaths fixture = write_legacy_character_fixture(stored);
+
+    // An earlier failure left the versioned player file in its bundle and the flat copy in place.
+    std::filesystem::path versioned_file = fixture.player_file;
+    versioned_file += ".20.1.1700000500.8303.0";
+    write_bytes_file(versioned_file, fixture.player_bytes);
+    legacy_archive::ReservedBundle reserved;
+    std::string error_message;
+    ASSERT_TRUE(legacy_archive::reserve_bundle(".", "radagast", MIGRATED_AT, 8303, reserved, error_message))
+        << error_message;
+    legacy_archive::LegacyFileSet player_only;
+    player_only.player_file = versioned_file;
+    legacy_archive::ArchivedBundle partial;
+    ASSERT_TRUE(legacy_archive::archive_remaining_files_into_bundle(
+        reserved.bundle_dir, reserved.bundle_id, player_only, partial, error_message))
+        << error_message;
+
+    account::StagedLegacyMigration staged;
+    staged.sources.player_file = versioned_file;
+    staged.sources.stale_flat_player_file = fixture.player_file;
+    staged.sources.object_file = fixture.object_file;
+    staged.sources.exploits_file = fixture.exploits_file;
+    staged.idnum = 8303;
+    staged.partial_bundle_dir = reserved.bundle_dir;
+    staged.partial_bundle_id = reserved.bundle_id;
+
+    const std::string note = account::retire_remaining_legacy_files_for_retained_link(
+        ".", ACCOUNT_NAME, "radagast", MIGRATED_AT, staged);
+    EXPECT_EQ(note, " Remaining live legacy files were moved to archive bundle '" + reserved.bundle_id + "'.");
+
+    std::vector<legacy_archive::BundleSummary> bundles;
+    ASSERT_TRUE(legacy_archive::list_bundles(".", "radagast", bundles, error_message)) << error_message;
+    ASSERT_EQ(bundles.size(), 1u);
+    EXPECT_EQ(bundles[0].relative_files.size(), 4u);
+    EXPECT_FALSE(path_exists_no_throw(fixture.player_file));
 }
 
 TEST_F(LegacyMigrationArchiveTest, RestoreRefusesLiveSidecarCollisionAndSymlinkInsideBundle)

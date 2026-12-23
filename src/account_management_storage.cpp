@@ -1,3 +1,195 @@
+#include "account_management_storage.h"
+
+#include "account_cache.h"
+#include "account_index.h"
+#include "account_management_error_message.h"
+#include "account_management_filesystem.h"
+#include "account_management_identity.h"
+#include "account_management_record_lookup.h"
+#include "account_management_stored_paths.h"
+#include "character_json.h"
+#include "rots/json/json_utils.h"
+#include "rots/storage_keys/player_file_name.h"
+#include "rots/storage_keys/player_paths.h"
+#include "utils.h"
+
+#include <cerrno>
+#include <cstdio>
+#include <cstring>
+#include <dirent.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <unistd.h>
+
+#include <sstream>
+#include <utility>
+
+namespace account {
+
+namespace {
+    using CharacterLinkReference = AccountData::CharacterLinkReference;
+
+    std::string json_path_or_empty(const std::string& path)
+    {
+        return path.empty() ? "" : path;
+    }
+
+    FILE* open_secure_output_file(const std::string& path, std::string* error_message)
+    {
+        const int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        if (fd < 0) {
+            set_error(error_message, "Failed to open output file '" + path + "': " + std::strerror(errno));
+            return nullptr;
+        }
+
+        FILE* file = fdopen(fd, "w");
+        if (file == nullptr) {
+            close(fd);
+            set_error(error_message, "Failed to create stream for output file '" + path + "': " + std::strerror(errno));
+            return nullptr;
+        }
+
+        return file;
+    }
+
+    std::string legacy_account_file_path_from_account_name(const std::string& root_directory, const std::string& account_name)
+    {
+        const std::string normalized_name = normalize_account_name(account_name);
+        return root_directory + "/accounts/" + account_bucket_for_name(normalized_name) + "/" + normalized_name + ".json";
+    }
+
+    bool parse_character_link(rots::json::JsonReader* reader, CharacterLinkReference* link, std::string* error_message)
+    {
+        if (reader == nullptr || link == nullptr) {
+            set_error(error_message, "Character link parser requires reader and output parameters.");
+            return false;
+        }
+
+        return reader->parse_object([link](const std::string& key, rots::json::JsonReader* nested_reader, std::string* nested_error_message) {
+            if (key == "character_name")
+                return nested_reader->parse_string(&link->character_name, nested_error_message);
+            if (key == "character_path" || key == "player_path")
+                return nested_reader->parse_string(&link->character_path, nested_error_message);
+            if (key == "object_path")
+                return nested_reader->parse_string(&link->object_path, nested_error_message);
+            if (key == "exploits_path")
+                return nested_reader->parse_string(&link->exploits_path, nested_error_message);
+            return nested_reader->skip_value(nested_error_message);
+        },
+            error_message);
+    }
+
+    bool parse_character_link_array(rots::json::JsonReader* reader, std::vector<CharacterLinkReference>* links, std::string* error_message)
+    {
+        if (reader == nullptr || links == nullptr) {
+            set_error(error_message, "Character link output parameter must not be null.");
+            return false;
+        }
+
+        links->clear();
+        return reader->parse_array([links](rots::json::JsonReader* nested_reader, std::string* nested_error_message) {
+            CharacterLinkReference link;
+            if (!parse_character_link(nested_reader, &link, nested_error_message))
+                return false;
+            links->push_back(link);
+            return true;
+        },
+            error_message);
+    }
+
+    bool parse_account_property(const std::string& key, rots::json::JsonReader* reader, AccountData* account, std::string* error_message)
+    {
+        if (key == "version")
+            return reader->parse_integer(&account->version, error_message);
+        if (key == "account_name")
+            return reader->parse_string(&account->account_name, error_message);
+        if (key == "normalized_email")
+            return reader->parse_string(&account->normalized_email, error_message);
+        if (key == "password_hash")
+            return reader->parse_string(&account->password_hash, error_message);
+        if (key == "password_salt")
+            return reader->parse_string(&account->password_salt, error_message);
+        if (key == "characters")
+            return reader->parse_string_array(&account->characters, error_message);
+        if (key == "character_links")
+            return parse_character_link_array(reader, &account->character_links, error_message);
+        if (key == "email_verified")
+            return reader->parse_bool(&account->email_verified, error_message);
+        if (key == "email_verified_by")
+            return reader->parse_string(&account->email_verified_by, error_message);
+        if (key == "email_verified_at")
+            return reader->parse_long(&account->email_verified_at, error_message);
+        if (key == "verification_code_hash")
+            return reader->parse_string(&account->verification_code_hash, error_message);
+        if (key == "verification_code_sent_at")
+            return reader->parse_long(&account->verification_code_sent_at, error_message);
+        if (key == "verification_code_expires_at")
+            return reader->parse_long(&account->verification_code_expires_at, error_message);
+        if (key == "verification_attempt_count")
+            return reader->parse_integer(&account->verification_attempt_count, error_message);
+        if (key == "verification_last_attempt_at")
+            return reader->parse_long(&account->verification_last_attempt_at, error_message);
+        if (key == "blocked")
+            return reader->parse_bool(&account->blocked, error_message);
+        if (key == "block_reason")
+            return reader->parse_string(&account->block_reason, error_message);
+        if (key == "blocked_by")
+            return reader->parse_string(&account->blocked_by, error_message);
+        if (key == "blocked_at")
+            return reader->parse_long(&account->blocked_at, error_message);
+        if (key == "created_at")
+            return reader->parse_long(&account->created_at, error_message);
+        if (key == "updated_at")
+            return reader->parse_long(&account->updated_at, error_message);
+        if (key == "password_reset_at")
+            return reader->parse_long(&account->password_reset_at, error_message);
+        if (key == "password_reset_by")
+            return reader->parse_string(&account->password_reset_by, error_message);
+        if (key == "failed_login_count")
+            return reader->parse_integer(&account->failed_login_count, error_message);
+        if (key == "failed_login_last_at")
+            return reader->parse_long(&account->failed_login_last_at, error_message);
+        if (key == "failed_login_last_host")
+            return reader->parse_string(&account->failed_login_last_host, error_message);
+        if (key == "password_reset_code_hash")
+            return reader->parse_string(&account->password_reset_code_hash, error_message);
+        if (key == "password_reset_code_sent_at")
+            return reader->parse_long(&account->password_reset_code_sent_at, error_message);
+        if (key == "password_reset_code_expires_at")
+            return reader->parse_long(&account->password_reset_code_expires_at, error_message);
+        if (key == "password_reset_attempt_count")
+            return reader->parse_integer(&account->password_reset_attempt_count, error_message);
+        if (key == "roster_sort")
+            return reader->parse_string(&account->roster_sort, error_message);
+        if (key == "preferences") {
+            account->preferences.present = true;
+            return reader->parse_object([account](const std::string& nested_key,
+                                            rots::json::JsonReader* nested_reader, std::string* nested_error_message) {
+                if (nested_key == "flags") {
+                    std::vector<std::string> flag_names;
+                    if (!nested_reader->parse_string_array(&flag_names, nested_error_message))
+                        return false;
+                    long flags = 0;
+                    if (!character_json::decode_preference_flags(flag_names, &flags, nested_error_message, /*skip_unknown_names=*/true))
+                        return false;
+                    account->preferences.preference_flags = flags & PPC_PRF_MASK;
+                    return true;
+                }
+                if (nested_key == "colors") {
+                    return character_json::parse_color_slots_object(nested_reader,
+                        account->preferences.colors, account->preferences.color_settings, nested_error_message,
+                        /*skip_unknown_keys=*/true);
+                }
+                return nested_reader->skip_value(nested_error_message);
+            },
+                error_message);
+        }
+
+        return reader->skip_value(error_message);
+    }
+} // namespace
+
 std::string account_bucket_for_name(const std::string& name)
 {
     const std::string normalized_name = normalize_account_name(name);
@@ -505,3 +697,74 @@ std::string account_character_exploits_path(const std::string& root_directory, c
     return account_character_directory(root_directory, account_name, character_name) + "/" + exploits_json_file_name(character_name);
 }
 
+bool read_text_file(const std::string& path, std::string* contents, std::string* error_message)
+{
+    if (contents == nullptr) {
+        set_error(error_message, "Text-file output parameter must not be null.");
+        return false;
+    }
+
+    FILE* file = std::fopen(path.c_str(), "r");
+    if (file == nullptr) {
+        set_error(error_message, "Failed to open file '" + path + "': " + std::strerror(errno));
+        return false;
+    }
+
+    std::string text;
+    char buffer[1024];
+    while (true) {
+        const size_t bytes_read = std::fread(buffer, sizeof(char), sizeof(buffer), file);
+        if (bytes_read > 0)
+            text.append(buffer, bytes_read);
+
+        if (bytes_read < sizeof(buffer)) {
+            if (std::ferror(file)) {
+                std::fclose(file);
+                set_error(error_message, "Failed to read file '" + path + "'.");
+                return false;
+            }
+            break;
+        }
+    }
+
+    std::fclose(file);
+    *contents = std::move(text);
+    set_error(error_message, "");
+    return true;
+}
+
+bool write_text_file_atomically(const std::string& path, const std::string& text, std::string* error_message)
+{
+    const std::string temp_path = path + ".tmp";
+    FILE* file = open_secure_output_file(temp_path, error_message);
+    if (file == nullptr)
+        return false;
+
+    // The reason is read where the call failed: the cleanup below (fclose, remove) sets errno too,
+    // and "no space left on device" is what whoever reads the error needs to see.
+    errno = 0;
+    const size_t written_length = std::fwrite(text.data(), sizeof(char), text.size(), file);
+    int write_errno = written_length != text.size() ? errno : 0;
+    errno = 0;
+    const int close_result = std::fclose(file);
+    if (close_result != 0 && write_errno == 0)
+        write_errno = errno;
+    if (written_length != text.size() || close_result != 0) {
+        std::remove(temp_path.c_str());
+        set_error(error_message, "Failed to write temporary file '" + temp_path + "'"
+            + (write_errno != 0 ? ": " + std::string(std::strerror(write_errno)) : std::string(".")));
+        return false;
+    }
+
+    if (std::rename(temp_path.c_str(), path.c_str()) != 0) {
+        const int rename_errno = errno;
+        std::remove(temp_path.c_str());
+        set_error(error_message, "Failed to move temporary file into place: " + std::string(std::strerror(rename_errno)));
+        return false;
+    }
+
+    set_error(error_message, "");
+    return true;
+}
+
+} // namespace account
