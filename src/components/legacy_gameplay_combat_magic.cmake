@@ -64,6 +64,7 @@ rots_component(
         bit_flags
         text_formatting
         class_catalog
+        equipment_ratings
         character_creation
         account_domain
         boot_options

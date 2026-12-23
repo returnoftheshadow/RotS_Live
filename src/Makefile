@@ -149,6 +149,7 @@ include account_domain/component.mk
 include world_codecs/component.mk
 include world_catalog/component.mk
 include class_catalog/component.mk
+include equipment_ratings/component.mk
 include catalog_exporters/component.mk
 include legacy_archive/component.mk
 include roster_order/component.mk

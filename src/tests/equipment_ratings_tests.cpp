@@ -2,6 +2,8 @@
 
 #include "db.h"
 #include "owned_character.h"
+#include "rots/equipment_ratings/armor_absorb.h"
+#include "rots/equipment_ratings/weapon_hit_type.h"
 #include "spells.h"
 #include "structs.h"
 #include "utils.h"
@@ -16,6 +18,23 @@
 #include <string>
 
 int weapon_hit_type(int weapon_type);
+
+namespace equipment_ratings = rots::equipment_ratings;
+
+// The component's numbers are the server's.
+static_assert(equipment_ratings::HIT_PLAIN == TYPE_HIT);
+static_assert(equipment_ratings::HIT_BLUDGEON == TYPE_BLUDGEON);
+static_assert(equipment_ratings::HIT_PIERCE == TYPE_PIERCE);
+static_assert(equipment_ratings::HIT_SLASH == TYPE_SLASH);
+static_assert(equipment_ratings::HIT_WHIP == TYPE_WHIP);
+static_assert(equipment_ratings::HIT_SPEAR == TYPE_SPEARS);
+static_assert(equipment_ratings::HIT_CLEAVE == TYPE_CLEAVE);
+static_assert(equipment_ratings::HIT_FLAIL == TYPE_FLAIL);
+static_assert(equipment_ratings::HIT_SMITE == TYPE_SMITE);
+static_assert(equipment_ratings::HIT_CRUSH == TYPE_CRUSH);
+static_assert(equipment_ratings::WEAR_BODY == ITEM_WEAR_BODY);
+static_assert(equipment_ratings::WEAR_LEGS == ITEM_WEAR_LEGS);
+static_assert(equipment_ratings::WEAR_ARMS == ITEM_WEAR_ARMS);
 
 namespace {
 
@@ -214,6 +233,27 @@ TEST(WeaponDamageOnTheServer, RatesWeaponsWithANegativeSwingSpeed)
     weapon.bulk = 3;
     weapon.weight = -100;
     EXPECT_EQ(damage_on_server(weapon), 42);
+}
+
+// Each of these once divided by zero and stopped the server.
+// The log line comes once in a run of the program, so --gtest_repeat fails from the second pass.
+TEST(WeaponDamageOnTheServer, LogsAWeaponWithoutARatingAndGivesItNoDamage)
+{
+    WeaponCase weapon;
+    weapon.bulk = -3;
+    testing::internal::CaptureStderr();
+    EXPECT_EQ(damage_on_server(weapon), 0);
+    EXPECT_NE(testing::internal::GetCapturedStderr().find("has no damage rating (weight 500, bulk -3)"), std::string::npos);
+
+    weapon.bulk = 3;
+    weapon.weight = 165017;
+    EXPECT_EQ(damage_on_server(weapon), 0);
+    weapon.bulk = 8;
+    weapon.weight = 90010;
+    EXPECT_EQ(damage_on_server(weapon), 0);
+    weapon.bulk = -4;
+    weapon.weight = 1900;
+    EXPECT_EQ(damage_on_server(weapon), 0);
 }
 
 TEST(WeaponDamageOnTheServer, StoresAWeightOfOneInAWeightlessWeapon)

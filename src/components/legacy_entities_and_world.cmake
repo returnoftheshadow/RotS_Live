@@ -83,6 +83,7 @@ rots_component(
         bit_flags
         text_formatting
         class_catalog
+        equipment_ratings
         character_creation
         persistence_codec
         account_domain
