@@ -37,8 +37,8 @@ struct PipelineReport {
 // end-to-end total; writes ONLY to scratch_path (a throwaway). Never touches live files.
 // Returns false (and sets *error) if the data-transform/IO stage (S5) fails; an S2
 // account-read miss is non-fatal (still timed) and does NOT cause a false return.
-// When `compare` is non-null, a SEPARATE A/B report is also populated (cache + serialize v1-vs-v2
-// variants), leaving the canonical `out` breakdown untouched; default nullptr skips it.
+// When `compare` is non-null, a SEPARATE report times the account read with and without its cache,
+// leaving the canonical `out` breakdown untouched; default nullptr skips it.
 bool profile_save(const char_file_u& chd, const std::string& root,
                   const std::string& account_name, const std::string& character_name,
                   const std::string& scratch_path, int iterations,

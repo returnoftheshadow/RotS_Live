@@ -13,8 +13,8 @@ text formatting.
 Reads and writes the restricted JSON subset the server's own files use: objects, arrays, strings,
 booleans, and base-10 integers (no `null` and no floating point). It also provides the shared text
 functions for escaping, quoting, integer formatting, and string unescaping. **Offers:** `JsonReader`
-(callback reader for general use), `JsonReaderV2` (lower-allocation reader for fixed-shape
-documents), `JsonWriter`, and the `json_text.h` functions. **Depends on:** the standard library only.
+(callback reader), `JsonWriter`, and the `json_text.h` functions. **Depends on:** the standard
+library only.
 **Does not:** build document trees or preserve source formatting (`persistence_codec`), know any
 file's fields or limits (each format's codec), or touch files (`storage_fs` and the boot-options
 host).

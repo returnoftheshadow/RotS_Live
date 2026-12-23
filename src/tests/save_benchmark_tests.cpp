@@ -179,10 +179,10 @@ TEST(SaveBenchmark, ProfilesBothDirectionsAndRoundTrips)
 }
 
 // Exercises the opt-in COMPARE report: profile_save/profile_load populate a SEPARATE report with the
-// cache + serialize/deserialize A/B stages (byte-exact labels), leave the canonical breakdown
+// uncached and cached account reads (byte-exact labels), leave the canonical breakdown
 // untouched, and the compare report's own shares reconcile to ~100% because its TOTAL runs each
 // compared item exactly once. Timing is not asserted (QEMU-flaky).
-TEST(SaveBenchmark, CompareReportPopulatesVariantStages)
+TEST(SaveBenchmark, CompareReportTimesTheUncachedAndCachedAccountReads)
 {
     account_cache::clear(); // contract: clear the memo maps for test isolation
     TemporaryDirectory temp;
@@ -213,20 +213,14 @@ TEST(SaveBenchmark, CompareReportPopulatesVariantStages)
     // Canonical report is unaffected by the compare opt-in (still S2,S3,S4,S5).
     EXPECT_EQ(save_report.stages.size(), 4u);
 
-    // Compare reports carry exactly the five A/B stages with the contract's labels.
-    ASSERT_EQ(save_compare.stages.size(), 5u);
-    EXPECT_EQ(save_compare.stages[0].name, "S2  read_account_file        (v1)");
+    // Compare reports carry exactly the two account reads.
+    ASSERT_EQ(save_compare.stages.size(), 2u);
+    EXPECT_EQ(save_compare.stages[0].name, "S2  read_account_file (uncached)");
     EXPECT_EQ(save_compare.stages[1].name, "S2c read_account_file_cached");
-    EXPECT_EQ(save_compare.stages[2].name, "S4  serialize_character_to_json     (v1)");
-    EXPECT_EQ(save_compare.stages[3].name, "S4a serialize_character_to_json_v2a");
-    EXPECT_EQ(save_compare.stages[4].name, "S4b serialize_character_to_json_v2b");
 
-    ASSERT_EQ(load_compare.stages.size(), 5u);
-    EXPECT_EQ(load_compare.stages[0].name, "L1  read_account_file        (v1)");
+    ASSERT_EQ(load_compare.stages.size(), 2u);
+    EXPECT_EQ(load_compare.stages[0].name, "L1  read_account_file (uncached)");
     EXPECT_EQ(load_compare.stages[1].name, "L1c read_account_file_cached");
-    EXPECT_EQ(load_compare.stages[2].name, "L3  deserialize_character_from_json     (v1)");
-    EXPECT_EQ(load_compare.stages[3].name, "L3a deserialize_character_from_json_v2a");
-    EXPECT_EQ(load_compare.stages[4].name, "L3b deserialize_character_from_json_v2b");
 
     // The compare report's per-stage + other shares reconcile to ~100% (its TOTAL runs each once).
     double save_cmp_share = save_compare.other.share;

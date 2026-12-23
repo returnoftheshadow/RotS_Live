@@ -22,8 +22,8 @@ ACMD(do_savebench)
         return;
     }
 
-    // Optional leading "compare" token opts into the v1-vs-v2 A/B report (cache + JSON variants);
-    // it roughly triples the transform work, so the default `savebench N` stays cheap.
+    // Optional leading "compare" token adds a report timing the account read with and without its
+    // cache.
     bool want_compare = false;
     int iterations = 100;
     if (argument && *argument) {
@@ -71,8 +71,8 @@ ACMD(do_savebench)
     report += savebench::format_report("SAVE", save_report);
     report += savebench::format_report("LOAD (L1-L4; L5 offline-only)", load_report);
     if (want_compare) {
-        report += savebench::format_report("COMPARE serialize v1 vs v2a/v2b + cache (NOT in TOTAL above)", save_compare);
-        report += savebench::format_report("COMPARE deserialize v1 vs v2a/v2b + cache (NOT in TOTAL above)", load_compare);
+        report += savebench::format_report("COMPARE SAVE account read, uncached vs cached (NOT in TOTAL above)", save_compare);
+        report += savebench::format_report("COMPARE LOAD account read, uncached vs cached (NOT in TOTAL above)", load_compare);
     }
     page_string(ch->desc, const_cast<char*>(report.c_str()), 1);
 
