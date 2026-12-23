@@ -567,6 +567,29 @@ TEST_F(RotstoolFixtureMaker, MatchesLegacySkillAndSpecializationTablesCompletely
     }
 }
 
+TEST_F(RotstoolFixtureMaker, CountsKnowledgeBelowZeroAsTheServerStoresIt) {
+    // Without ranger points, travelling comes to -5, which the server stores as 251.
+    FixtureSpec::Character spec = make_spec(1);
+    spec.skill_practices = {{SKILL_TRAVELLING, 14}};
+    const auto make = [&spec] {
+        AlternatingRandomSource random;
+        return make_fixture_character(spec, rots::domain_ids::PersistentId{FIXTURE_IDNUM},
+                                      FIXED_TIME, "", random);
+    };
+    const auto made = make();
+    ASSERT_TRUE(static_cast<bool>(made)) << made.error()->reason;
+    EXPECT_EQ(made.value()->knowledge, std::vector<int>{251});
+
+    const auto &record = made.value()->record;
+    const int highest_move = record.rolled_abilities.move +
+                             record.temporary_abilities.constitution + 20 +
+                             record.professions[2].level + 251 / 4;
+    spec.move = highest_move;
+    EXPECT_TRUE(static_cast<bool>(make()));
+    spec.move = highest_move + 1;
+    EXPECT_FALSE(static_cast<bool>(make()));
+}
+
 TEST_F(RotstoolFixtureMaker, MatchesLegacyRecalcSkillsAcrossAll256Slots) {
     AlternatingRandomSource random;
     const auto spec = make_practised_spec(20);
@@ -599,11 +622,8 @@ TEST_F(RotstoolFixtureMaker, MatchesLegacyRecalcSkillsAcrossAll256Slots) {
     legacy->knowledge = nullptr;
     legacy->skills = nullptr;
     for (int slot = 1; slot < MAX_SKILLS; ++slot) {
-        // Legacy stores knowledge into unsigned char (byte), wrapping negative values modulo 256.
-        const int expected_int = static_cast<int>(legacy_knowledge[static_cast<std::size_t>(slot)]);
-        const int actual_byte =
-            static_cast<int>(static_cast<byte>(actual[static_cast<std::size_t>(slot)]));
-        EXPECT_EQ(actual_byte, expected_int) << "slot " << slot;
+        const auto index = static_cast<std::size_t>(slot);
+        EXPECT_EQ(actual[index], static_cast<int>(legacy_knowledge[index])) << "slot " << slot;
     }
 }
 

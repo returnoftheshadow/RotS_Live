@@ -15,6 +15,7 @@ rots_leaf(storage_fs
         player_files.cpp
         game_player_paths.cpp
         player_import_plan.cpp
+        player_roster.cpp
         player_migration.cpp
         atomic_file_store.cpp
         ban_files.cpp
@@ -31,4 +32,5 @@ rots_leaf(storage_fs
         tests/storage_fs_tests.cpp
         tests/player_files_tests.cpp
         tests/player_import_plan_tests.cpp
+        tests/player_roster_tests.cpp
 )

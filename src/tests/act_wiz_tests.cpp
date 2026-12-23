@@ -1882,7 +1882,7 @@ TEST(ActWiz, Obj2htmlHidesGizmoSkins)
 
 namespace {
 
-// Learning not divisible by LEA_PRAC_FACTOR so per-level subtraction drifts from recounting.
+// Learning not divisible by 5 so per-level subtraction drifts from recounting.
 constexpr int LOWERED_LEARNING = 11;
 // Practice sessions already spent before demotion, to verify recounting subtracts them.
 constexpr int LOWERED_SPENT_SESSIONS = 4;

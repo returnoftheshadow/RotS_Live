@@ -42,7 +42,8 @@ dependencies.
 | Component | Responsibility | Look here for | Live server |
 | --- | --- | --- | --- |
 | `class_catalog` | Decides the facts and formulas for races, classes and profession points, and holds a tested copy of the server's skill table. | Race numbers and traits, creation points, standard classes, skill names and levels | Partly: all but `skill_catalog.h` |
-| `character_creation` | Decides how abilities are rolled, and reproduces the server's starting records and level gains outside the server. | Ability rolls, starting records, level gains | Partly: `ability_rolls.h` |
+| `equipment_ratings` | Decides how a weapon's or a piece of armour's numbers become its damage, absorption and kind of hit. | Weapon damage in tenths, armour absorption, a weapon type's attack number | Yes |
+| `character_creation` | Decides how abilities are rolled and raised and what a character's levels, abilities and practice give it, and reproduces the server's starting records and level gains outside the server. | Ability rolls and rises, maximum hit points, mana and moves, practice sessions, skill knowledge, experience per level, starting records, level gains | Partly: `ability_rolls.h`, `experience.h`, `maximum_pools.h`, `practice_sessions.h`, `skill_knowledge.h`, `stat_rise.h` |
 | `roster_order` | Decides which of an account's characters a roster shows, and in what order. | Roster sorting, filters, a race's side | Yes |
 | `account_domain` | Decides the rules of accounts: acceptable names and passwords, mailed codes, record changes, mail wording and password hashing. | Identity rules, code limits, account mails, `AccountService`, `PasswordHasher` | Partly: `account_changes.h`, `account_emails.h`, `code_answers.h`, `identity_rules.h`, `mailed_code.h` |
 
@@ -55,7 +56,7 @@ dependencies.
 | `persistence_codec` | Decides how player and operational records become file bytes and back, including old formats and what can be rescued from them. | JSON codecs, legacy binary and text readers, old enchantments, legacy passwords, the player ID in a damaged legacy save, the board list and its web pages | Partly: `old_enchantments.h` |
 | `world_codecs` | Decides how authored world files become records and back without losing a byte. | Parsing and editing rooms, mobiles, objects, zones, shops, scripts and programs | Offline |
 | `storage_ports` | Decides what callers may ask of saved data, whatever stores it. | Store interfaces, `TransactionCoordinator`, `StoreError` | Offline |
-| `storage_fs` | Decides how records are kept on disk: where they live, how a batch is published or undone, and how old player data is imported and numbered. | `AtomicFileStore`, file paths, player import planning, `allocate_player_id` | Offline |
+| `storage_fs` | Decides how records are kept on disk: where they live, how a batch is published or undone, and how old player data is imported and numbered. | `AtomicFileStore`, file paths, player import planning, `allocate_player_id`, `scan_player_roster` (names and IDs a lib already uses) | Offline |
 | `character_repository` | Decides how a player's roster, character, belongings, vault and history stay in agreement. | Loading and committing a whole player, lookup by name, unique IDs | Offline |
 | `world_catalog` | Decides how authored world records become one compiled world under the server's boot rules. | `WorldCompiler`, `WorldCatalog`, `PrototypeCatalog` | Offline |
 | `catalog_exporters` | Decides how objects are chosen, grouped into catalogue tables and written as web pages. | Object tables, their selection and progress | Yes |
@@ -74,6 +75,8 @@ dependencies.
   `<random>` engine such as `std::mt19937`, because their output can be predicted. The game's codes
   and salts come from the operating system in `account_management_identity.cpp`. A service takes codes
   through `account_domain::SecretSource`.
+- **Skill knowledge:** the server stores it in one byte, so a value below 0 wraps: -5 is 251.
+  `skill_knowledge.h` returns that stored value to every caller.
 - **Randomness and time in game rules:** take a `dice::RandomSource&` for draws and the current
   time as a parameter in Unix seconds. Use a `clocks::Clock&` to measure elapsed time. Do not call
   `rand()` or read the system clock inside a rule.
@@ -87,8 +90,8 @@ dependencies.
   `text_formatting`, so it has its own digit test.
 - **Player file names:** readers differ on purpose. The game accepts `bob..5.3.77.12` and the
   importers refuse it. `parse_player_file_name` reports the facts, and each caller decides.
-- **Device names:** `legacy_archive` still writes `com0`, `lpt0`, `conin$` and `conout$` unescaped,
-  though `storage_keys` counts them as devices and `storage_fs` refuses them.
+- **Device names:** `storage_fs` refuses the names that `storage_keys` counts as devices.
+  `legacy_archive` stores them with a `u-` prefix, and also reads the ones it once stored without it.
 - **Whitespace:** use `is_space` and `trim` in `ascii.h`. The two tests in `json_text.h` are JSON's
   own rules.
 - **Failures:** return an `outcome::Outcome`. Stores report a `StoreError`, the player and

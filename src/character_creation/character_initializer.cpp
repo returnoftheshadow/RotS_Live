@@ -1,6 +1,9 @@
 #include "rots/character_creation/character_initializer.h"
 
 #include "rots/character_creation/ability_rolls.h"
+#include "rots/character_creation/character_progression.h"
+#include "rots/character_creation/maximum_pools.h"
+#include "rots/character_creation/practice_sessions.h"
 #include "rots/class_catalog/playable_races.h"
 #include "rots/class_catalog/profession_coefficient.h"
 #include "rots/class_catalog/race_traits.h"
@@ -38,18 +41,11 @@ namespace {
     // more base hit point.
     constexpr int START_MINI_LEVEL = 141;
     constexpr int LEVEL_ONE_MINI_LEVEL = 100;
-    constexpr double HIT_POINT_CHANCE_THRESHOLD = 0.98;
 
     // Base pools; the maximums follow from these, the abilities and the professions.
     constexpr int BASE_HIT = 10;
     constexpr int BASE_MANA = 40;
     constexpr int BASE_MOVE = 80;
-
-    // Practice sessions: some for everyone, some per level, and one per level for every five
-    // points of learning.
-    constexpr int FREE_PRACTICES = 10;
-    constexpr int PRACTICES_PER_LEVEL = 3;
-    constexpr int LEARNING_PER_PRACTICE = 5;
 
     // Every color slot's name. A saved character lists them all, normal colors included.
     constexpr std::array<const char*, 16> COLOR_SLOTS = { "narrate", "chat", "yell", "tell", "say",
@@ -61,21 +57,20 @@ namespace {
     struct RaceStart {
         int race; // The race number.
         const char* title; // The title shown after the name.
-        int extra_move; // Movement points above other races.
     };
 
     // One entry for each race class_catalog::playable_races() lists.
     constexpr RaceStart RACE_STARTS[] = {
-        { class_catalog::RACE_HUMAN, "the Human", 0 },
-        { class_catalog::RACE_DWARF, "the Dwarf", 0 },
-        { class_catalog::RACE_WOOD_ELF, "the Elf", 15 },
-        { class_catalog::RACE_HOBBIT, "the Hobbit", 0 },
-        { class_catalog::RACE_BEORNING, "the Beorning", 50 },
-        { class_catalog::RACE_URUK_HAI, "the Uruk-hai", 0 },
-        { class_catalog::RACE_ORC, "the Orc", 0 },
-        { class_catalog::RACE_URUK_LHUTH, "the Uruk-lhuth", 0 },
-        { class_catalog::RACE_OLOG_HAI, "the Olog-hai", 0 },
-        { class_catalog::RACE_HARADRIM, "the Haradrim", 0 },
+        { class_catalog::RACE_HUMAN, "the Human" },
+        { class_catalog::RACE_DWARF, "the Dwarf" },
+        { class_catalog::RACE_WOOD_ELF, "the Elf" },
+        { class_catalog::RACE_HOBBIT, "the Hobbit" },
+        { class_catalog::RACE_BEORNING, "the Beorning" },
+        { class_catalog::RACE_URUK_HAI, "the Uruk-hai" },
+        { class_catalog::RACE_ORC, "the Orc" },
+        { class_catalog::RACE_URUK_LHUTH, "the Uruk-lhuth" },
+        { class_catalog::RACE_OLOG_HAI, "the Olog-hai" },
+        { class_catalog::RACE_HARADRIM, "the Haradrim" },
     };
     using PlayableRaces = std::decay_t<decltype(class_catalog::playable_races())>;
     static_assert(std::size(RACE_STARTS) == std::tuple_size_v<PlayableRaces>);
@@ -136,7 +131,7 @@ namespace {
     {
         int lucky_hit_points = 0;
         for (int mini_level = LEVEL_ONE_MINI_LEVEL; mini_level <= START_MINI_LEVEL; ++mini_level) {
-            if (random.unit() >= HIT_POINT_CHANCE_THRESHOLD) {
+            if (random.unit() >= HIT_POINT_DRAW) {
                 ++lucky_hit_points;
             }
         }
@@ -187,16 +182,6 @@ namespace {
         return { start_profession_level(draft, profession), points, points, 0 };
     }
 
-    // Returns the highest hit points the abilities, the professions and base_hit allow.
-    int max_hit_points(const CharacterCreationDraft& draft, int constitution, int base_hit)
-    {
-        const int coefficient
-            = class_catalog::hit_point_coefficient(draft.points.split(), draft.race);
-        const int from_professions
-            = coefficient * (constitution + 20) / 14 * START_MINI_LEVEL / 100000;
-        return 10 + START_LEVEL + base_hit * constitution / 20 + from_professions;
-    }
-
     CharacterRecord::Abilities to_record(const BaseAbilities& scores, int hit, int mana, int move)
     {
         return { scores.strength, scores.learning, scores.intelligence, scores.will,
@@ -214,29 +199,23 @@ namespace {
         return colors;
     }
 
-    // Fills in the abilities, pools and scores that follow from the rolls, the race and the
-    // professions.
-    void fill_scores(const CharacterCreationDraft& draft, const RaceStart& race_start,
-        const StartRolls& rolls, CharacterRecord& out_character)
+    // Fills in the abilities, pools and scores that follow from the rolls. The race, levels and
+    // professions must already be in out_character.
+    void fill_scores(const StartRolls& rolls, CharacterRecord& out_character)
     {
         const BaseAbilities& scores = rolls.scores;
-        const int mage_level = start_profession_level(draft, class_catalog::PROFESSION_MAGE);
-        const int mystic_level = start_profession_level(draft, class_catalog::PROFESSION_MYSTIC);
-        const int ranger_level = start_profession_level(draft, class_catalog::PROFESSION_RANGER);
-
-        const int hit = max_hit_points(draft, scores.constitution, rolls.base_hit);
-        const int mana = BASE_MANA + scores.intelligence + scores.will / 2 + mage_level * 2;
-        const int move
-            = BASE_MOVE + scores.constitution + 20 + ranger_level + race_start.extra_move;
         out_character.rolled_abilities = to_record(scores, rolls.base_hit, BASE_MANA, BASE_MOVE);
-        out_character.temporary_abilities = to_record(scores, hit, mana, move);
+        out_character.temporary_abilities = out_character.rolled_abilities;
 
-        out_character.points.energy_regen = 60 + 5 * scores.dexterity;
-        out_character.points.willpower = mystic_level + scores.will;
-        out_character.perception = class_catalog::base_perception(draft.race) + mystic_level * 2;
-        out_character.raw_perception = out_character.perception;
-        out_character.spells_to_learn = FREE_PRACTICES + START_LEVEL * PRACTICES_PER_LEVEL
-            + START_LEVEL * scores.learning / LEARNING_PER_PRACTICE;
+        const DerivedMaximums maximums = compute_derived_maximums(out_character, SkillKnowledge { });
+        out_character.temporary_abilities.hit = maximums.max_hit;
+        out_character.temporary_abilities.mana = maximums.max_mana;
+        out_character.temporary_abilities.move = maximums.max_move;
+        out_character.points.energy_regen = maximums.energy_regen;
+        out_character.points.willpower = maximums.willpower;
+        out_character.perception = maximums.perception;
+        out_character.raw_perception = maximums.perception;
+        out_character.spells_to_learn = earned_practice_sessions(START_LEVEL, scores.learning);
     }
 
     // Returns the character draft becomes with these rolls, without its ID, room and times.
@@ -265,7 +244,7 @@ namespace {
             start_profession(draft, class_catalog::PROFESSION_MYSTIC),
             start_profession(draft, class_catalog::PROFESSION_RANGER),
             start_profession(draft, class_catalog::PROFESSION_WARRIOR) };
-        fill_scores(draft, race_start, rolls, character);
+        fill_scores(rolls, character);
 
         character.full = START_CONDITION;
         character.thirst = START_CONDITION;

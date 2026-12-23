@@ -74,10 +74,8 @@ In its messages and printed file paths, a backslash and any byte outside
 printable ASCII appear as `\xHH`; spaces stay as they are.
 It refuses a character such as `Con` or an email such as `con.smith@example.com`,
 because `players import` cannot store their files on every system. New characters
-get IDs above those of every linked character and every file under `players/`,
-counting both the ID in a file's name and the one inside it. A flat file such as
-`players/A-E/bob` that has contents but no readable ID stops the command. IDs in
-`unclaimed/` are not counted.
+get IDs above every ID in use:
+see [Names and IDs in use](#names-and-ids-in-use).
 
 1. Use a consistent, offline copy of the game's `lib` directory. Keep the original
    backup intact. Nobody may write to the snapshot or use the destination during
@@ -551,3 +549,49 @@ Re-running with the same `--output` path or with an invalid selector such as
 | 0 | Published and verified (check stderr for cleanup warnings) | Review privately. If stderr reports `STAGING_CLEANUP_FAILED`, keep the verified output and remove the named `.rots-catalog-*` directory manually without retrying. |
 | 1 | Preflight, load, render, publish or verification failed | Inspect the fixed `stage`/`item`/`reason` fields on stderr. If `recovery=` names `output_changed_leave_for_manual_recovery` or a `.rots-catalog-*` directory, clean up manually before retrying with a fresh output path. |
 | 2 | Invalid command usage or selector | Check `bin/rotstool help catalog objects` and supply `--lib`, `--output` and `all` or valid keywords once each. |
+
+## Names and IDs in use
+
+`fixtures write` must not give a new character a name or ID that is taken, and
+`legacy restore` must not bring back a character whose ID another one uses. Both
+look in the same places:
+
+- the characters each account in `accounts/` lists, including one stored in a
+  subfolder of the account's folder. The file the game would use counts too;
+- every file in the lettered folders of `players/` and in `players/ZZZ`, which
+  also keeps JSON copies of deleted characters. Both the ID in a file's name and
+  the one inside it count. Files whose names start with `.` or `CVS` are skipped,
+  as the game skips them;
+- the characters in `unclaimed/`.
+
+Both commands stop, changing nothing, when an ID could be missed:
+
+| Problem | Notes |
+| --- | --- |
+| A symbolic link | Anywhere the scan looks. |
+| An account record that is damaged, or in the folder of another email | An old record outside any account folder is accepted. |
+| A character file that is damaged | For a legacy file, an `idnum` line without a readable number. |
+| A legacy file with contents but no ID, in its name or inside | An empty file is accepted, and so is an ID of 0. A name such as `bob.bak` gives no ID, so such a file needs one inside. |
+| A file over 1 MiB, or one that cannot be read | |
+
+The restored character's archived copy may hold no ID. Then there is nothing to
+compare, and `legacy restore` checks only the account records.
+
+An account may list a character whose file is missing. The commands then print a
+warning, and the name stays reserved.
+
+The commands still differ in a few cases:
+
+- `legacy restore` ignores other files of the character it is restoring, except a
+  link in `players/`.
+- For a name with letters or gaps where its five numbers belong, such as
+  `bob.x.y.42.z.w` or `bob..2.42.4.5`, and for a folder in `players/`,
+  `fixtures write` counts the name and any ID it can read. `legacy restore`
+  ignores all of these, though the game does not.
+- When an account gives a path that cannot be the character's, `legacy restore`
+  stops. `fixtures write` reads the file the game would use.
+- When an account record lists characters but has no email, `fixtures write`
+  stops. `legacy restore` carries on.
+
+If a legacy file has two `idnum` lines, both commands use the first. The game uses
+the last.

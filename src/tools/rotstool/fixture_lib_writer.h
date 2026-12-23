@@ -27,6 +27,8 @@ constexpr long FIRST_FIXTURE_IDNUM = 9000001;
 struct FixturePublication {
     std::vector<WrittenFixtureCharacter> characters; // Verified rows in input order.
     std::optional<std::string> cleanup_warning; // Safe residue locator and manual cleanup advice.
+    // Oddities found in the lib that did not stop the publication. They name no account.
+    std::vector<std::string> warnings;
 };
 
 // One character record ready for offline storage, paired with its ordered skill results.
@@ -58,19 +60,19 @@ struct FixtureStorageOptions {
 // Offline inventory of character names, account names/emails, and highest persistent ID under a
 // lib.
 struct FixtureLibInventory {
-    std::set<std::string> character_names_lower; // Lower-cased names from accounts/ and players/.
+    // Lower-cased names from accounts/, players/ and unclaimed/.
+    std::set<std::string> character_names_lower;
     std::set<std::string> account_names_lower;   // Lower-cased account names from accounts/.
     std::set<std::string> emails_lower;          // Normalized emails from accounts/.
     std::int64_t highest_idnum = 0;              // Highest observed ID, or 0 when none exist.
+    std::vector<std::string> warnings; // As in FixturePublication.
 };
 
-// Scans both account records and legacy players/ buckets under an explicit root without changing
-// the process working directory. Refuses unreadable records, symbolic links, and unreadable
-// buckets. Failure fields are redacted of account identifiers and secrets.
+// Finds the names and IDs in use under an explicit root without changing the process working
+// directory. Refuses anything that may hide one, such as a damaged player file or a symbolic link.
+// Failure fields are redacted of account identifiers and secrets.
 [[nodiscard]] rots::outcome::Outcome<FixtureLibInventory, FixtureFailure>
-scan_fixture_lib(const std::filesystem::path &root,
-                 const rotstool::publication::PublicationOps &ops =
-                     rotstool::publication::PublicationOps::system());
+scan_fixture_lib(const std::filesystem::path& root);
 
 // Reserves count contiguous IDs starting at max(highest_idnum + 1, FIRST_FIXTURE_IDNUM),
 // ensuring the final assigned ID does not exceed INT32_MAX without overflowing 32-bit long.

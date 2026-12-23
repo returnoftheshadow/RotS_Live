@@ -40,6 +40,7 @@ set(ROTSTOOL_LIBRARIES
     RotS::diagnostic_log
     RotS::dice
     RotS::domain_ids
+    RotS::equipment_ratings
     RotS::json
     RotS::legacy_archive
     RotS::outcome
@@ -65,6 +66,7 @@ set(ROTSTOOL_ALLOWED_TARGETS
     rots_diagnostic_log
     rots_dice
     rots_domain_ids
+    rots_equipment_ratings
     rots_json
     rots_legacy_archive
     rots_outcome

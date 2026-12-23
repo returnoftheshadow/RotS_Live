@@ -25,6 +25,10 @@ services:
     working_dir: /rots
     volumes:
       - .:/rots
+    # On some hosts, such as Docker on a Mac, 32-bit programs cannot list folders on the
+    # container's own /tmp (readdir fails with EOVERFLOW), and the account unit tests fail.
+    tmpfs:
+      - /tmp:exec,mode=1777
     ports:
       - "1024:1024"
     stdin_open: true

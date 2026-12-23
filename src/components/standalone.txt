@@ -20,6 +20,7 @@ account_domain
 world_codecs
 world_catalog
 class_catalog
+equipment_ratings
 catalog_exporters
 legacy_archive
 roster_order

@@ -108,7 +108,7 @@ So with the 150-point budget, the **maximum class level in any single profession
 class maluses (§9) reduce `coef` and therefore these class levels — e.g. a Common Orc's
 coefficient is ×≈⅔, so the same points give a proportionally lower class level.
 
-### Points → hit points (`class_HP`, which is `hit_point_coefficient`)
+### Points → hit points (`hit_point_coefficient`, called `class_HP` below)
 ```
 class_HP = √(3·WarriorPts + 2·RangerPts + 1·ClericPts) · 200      (orc ×4/7)
 ```
@@ -158,10 +158,10 @@ Three progression counters:
 **Practice sessions** are recomputed on every `advance_level`
 (`update_available_practice_sessions`, `char_utils.cpp:1392-1404`):
 ```
-max_practices = 10 (free) + level·PRACS_PER_LEVEL + level·max_lea / LEA_PRAC_FACTOR
+max_practices = 10 (free) + level·3 + level·max_lea / 5
 available     = max_practices − practices_already_spent
 ```
-with `PRACS_PER_LEVEL = 3`, `LEA_PRAC_FACTOR = 5` (`structs.h:34-35`) and `max_lea` =
+(`earned_practice_sessions`, `character_creation/practice_sessions.cpp`) with `max_lea` =
 permanent Learning (`abilities.lea`). So **Learning's payoff is bonus practices that scale
 with level**: e.g. at level 30, each point of Learning adds `30/5 = 6` practices — lea 18
 yields +108 practices on top of the `90 + 10` base, roughly doubling the total. Practices are

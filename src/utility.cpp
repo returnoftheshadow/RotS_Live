@@ -22,6 +22,7 @@
 #include <assert.h>
 #include <cstring>
 #include <ctype.h>
+#include <optional>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,14 +31,16 @@
 
 #include "rots/text_formatting/ascii.h"
 #include "rots/bit_flags/bit_flags.h"
-#include "rots/class_catalog/profession_coefficient.h"
 #include "rots/class_catalog/race_traits.h"
 #include "rots/dice/stdlib_random_source.h"
+#include "rots/equipment_ratings/armor_absorb.h"
+#include "rots/equipment_ratings/weapon_damage.h"
 #include "color.h"
 #include "comm.h"
 #include "db.h"
 #include "freed_watch.h"
 #include "handler.h"
+#include "log_once.h"
 #include "interpre.h"
 #include "rots/net/rots_net.h"
 #include "spells.h"
@@ -308,163 +311,74 @@ int string_to_negative_value(const char* arg, int* value)
     return 0;
 }
 
-// Computes bow/crossbow damage from weapon (and owner-capped) level, OB coef, and bulk.
-int get_bow_weapon_damage(const obj_data& weapon)
-{
-    const char_data* owner = weapon.get_owner();
-    int level_factor = 0;
-    if (owner) {
-        level_factor = std::min(weapon.get_level(), owner->get_level()) / 3;
-    } else {
-        level_factor = weapon.get_level() / 3;
-    }
-    return level_factor + weapon.get_ob_coef() + weapon.get_bulk();
-}
-
 //============================================================================
 int get_weapon_damage(struct obj_data* obj)
 {
-    int parry_coef, OB_coef, dam_coef;
-    int tmp, bulk, str_speed, null_speed, ene_regen;
-    int obj_level, skill_type;
-    struct char_data* owner;
-
     if (GET_ITEM_TYPE(obj) != ITEM_WEAPON) {
         mudlog("Calculating damage for non-weapon!", NRM, LEVEL_IMMORT, TRUE);
         return 1;
     }
 
-    game_types::weapon_type w_type = obj->get_weapon_type();
+    rots::equipment_ratings::WeaponStats stats;
+    stats.offense = obj->obj_flags.value[0];
+    stats.parry = obj->obj_flags.value[1];
+    stats.bulk = obj->obj_flags.value[2];
+    stats.weapon_type = obj->obj_flags.value[3];
+    stats.level = obj->obj_flags.level;
+
+    const struct char_data* owner = obj->carried_by;
+    const game_types::weapon_type w_type = obj->get_weapon_type();
     if (w_type == game_types::WT_BOW || w_type == game_types::WT_CROSSBOW) {
-        return get_bow_weapon_damage(*obj);
+        if (owner) {
+            stats.level = std::min(stats.level, GET_LEVEL(owner));
+        }
+    } else {
+        /*
+         * If the weapon is owned by someone (i.e., we aren't just statting
+         * an object), then that person will affect how well the weapon
+         * works.  Currently, there are two maluses:
+         *   (1) If the wielder's level is a good deal lower than the
+         *       object's level, then the level of the object is lowered
+         *       to be closer to the wielder's; thus reducing damage.
+         *   (2) If the wielder has low weapon skill for the object, then
+         *       we reduce the damage.
+         */
+        if (owner) {
+            /* Case (1) */
+            if (stats.level > (GET_LEVEL(owner) * 4 / 3 + 7)) {
+                stats.level -= (stats.level - GET_LEVEL(owner) * 4 / 3 - 7) * 2 / 3;
+            }
+
+            // Case (2): scales the level linearly by owner's weapon skill (0 at skill 0).
+            stats.level = stats.level * GET_SKILL(owner, weapon_skill_num(stats.weapon_type)) / 100;
+        }
+
+        // Bug: mutates GET_OBJ_WEIGHT(obj) in place when weight is 0.
+        if (GET_OBJ_WEIGHT(obj) == 0) {
+            GET_OBJ_WEIGHT(obj) = 1;
+        }
     }
+    stats.weight = GET_OBJ_WEIGHT(obj);
 
-    parry_coef = obj->obj_flags.value[1];
-    OB_coef = obj->obj_flags.value[0];
-    bulk = obj->obj_flags.value[2];
-    skill_type = weapon_skill_num(obj->obj_flags.value[3]);
-    obj_level = obj->obj_flags.level;
-    owner = obj->carried_by;
-
-    /*
-     * If the weapon is owned by someone (i.e., we aren't just statting
-     * an object), then that person will affect how well the weapon
-     * works.  Currently, there are two maluses:
-     *   (1) If the wielder's level is a good deal lower than the
-     *       object's level, then the level of the object is lowered
-     *       to be closer to the wielder's; thus reducing damage.
-     *   (2) If the wielder has low weapon skill for the object, then
-     *       we reduce the damage.
-     */
-    if (owner != NULL) {
-        /* Case (1) */
-        if (obj_level > (GET_LEVEL(owner) * 4 / 3 + 7))
-            obj_level -= (obj_level - GET_LEVEL(owner) * 4 / 3 - 7) * 2 / 3;
-
-        // Case (2): scales obj_level linearly by owner's weapon skill (0 at skill 0).
-        obj_level = obj_level * GET_SKILL(owner, skill_type) / 100;
+    const std::optional<int> damage = rots::equipment_ratings::weapon_damage_tenths(stats);
+    if (!damage) {
+        logMudErrorOnce("%s has no damage rating (weight %d, bulk %d), so it does no damage",
+            obj->short_description ? obj->short_description : "a weapon", stats.weight, stats.bulk);
+        return 0;
     }
-
-    switch (obj->obj_flags.value[3]) {
-    case 2: /* whip */
-        parry_coef += 8;
-        OB_coef -= 5;
-        break;
-
-    case 3:
-    case 4:
-        parry_coef -= 2;
-        break;
-
-    case 6:
-    case 7:
-        parry_coef += 3;
-        break;
-    }
-
-    if (parry_coef < -7)
-        parry_coef = parry_coef / 3 - 1; /* i.e. parry < -7 */
-    else if (parry_coef < 0)
-        parry_coef = parry_coef / 2;
-
-    if (parry_coef > 5)
-        parry_coef = parry_coef * 2 - 5;
-
-    if (OB_coef < -7)
-        OB_coef = OB_coef / 2 - 1;
-    else if (OB_coef < 0)
-        OB_coef = OB_coef * 2 / 3;
-
-    if (OB_coef > 40)
-        OB_coef = 40; /* just against crashes */
-
-    /* dam_coef is about 3000 on avg. low weapon */
-    dam_coef = (40 + obj_level - parry_coef) * (50 - OB_coef) * 4 / 3;
-    dam_coef = dam_coef * (20 - abs(bulk - 3)) / 20;
-
-    null_speed = 225;
-    // Bug: mutates GET_OBJ_WEIGHT(obj) in place when weight is 0.
-    if (GET_OBJ_WEIGHT(obj) == 0)
-        GET_OBJ_WEIGHT(obj) = 1;
-
-    /* all equal damage in 2-hands, with 20 str 20 dex. 100% attack */
-    str_speed = 2 * 20 * 2500000 / (GET_OBJ_WEIGHT(obj) * (bulk + 3));
-
-    tmp = (1000000 / (1000000 / str_speed + 1000000 / (null_speed * null_speed)));
-
-    // ene_regen is about 100 on average.
-    // Bug: divides dam_coef by ene_regen without guarding ene_regen == 0.
-    ene_regen = rots::class_catalog::doubled_square_root_coefficient(tmp / 100) / 20;
-    dam_coef = dam_coef / ene_regen * 3;
-
-    if (dam_coef > 70)
-        dam_coef = 70 + (dam_coef - 70) * 3 / 4;
-
-    if (dam_coef > 90)
-        dam_coef = 90 + (dam_coef - 90) * 3 / 4;
-
-    return dam_coef; /* returning damage * 10 */
-}
-
-// Returns the armor weight divisor for obj's wear slot (3 body, 2 arms/legs, 1 other).
-int weight_coof(const struct obj_data* obj)
-{
-    if (CAN_WEAR(obj, ITEM_WEAR_BODY))
-        return 3;
-    if (CAN_WEAR(obj, ITEM_WEAR_ARMS))
-        return 2;
-    if (CAN_WEAR(obj, ITEM_WEAR_LEGS))
-        return 2;
-
-    return 1;
+    return *damage;
 }
 
 int armor_absorb(const struct obj_data* obj)
 {
-    int absorb, points, encumb_points;
-
-    if (obj->obj_flags.value[0] == -1)
-        return 0;
-
-    encumb_points = obj->obj_flags.value[2] * 6 + GET_OBJ_WEIGHT(obj) / weight_coof(obj) / 20;
-
-    points = obj->obj_flags.level + encumb_points;
-
-    /* bonus of 15 abs. at 30 abs., double at 0 */
-    if (encumb_points < 30)
-        points += encumb_points * (60 - encumb_points) / 90;
-
-    if (obj->obj_flags.value[2]) /* encumb for low encumb */
-        points += 3;
-
-    absorb = points - obj->obj_flags.value[1] * 9;
-    if (absorb < 0)
-        absorb = 0;
-
-    if (absorb > 50)
-        absorb = 100 - 2500 / absorb;
-
-    return (absorb);
+    rots::equipment_ratings::ArmorStats stats;
+    stats.kind = obj->obj_flags.value[0];
+    stats.minimum_absorb = obj->obj_flags.value[1];
+    stats.encumbrance = obj->obj_flags.value[2];
+    stats.level = obj->obj_flags.level;
+    stats.weight = GET_OBJ_WEIGHT(obj);
+    stats.wear = static_cast<std::uint32_t>(obj->obj_flags.wear_flags);
+    return rots::equipment_ratings::armor_absorb_percent(stats).value_or(0);
 }
 
 /*
