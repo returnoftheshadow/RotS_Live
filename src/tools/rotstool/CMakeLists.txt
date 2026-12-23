@@ -40,6 +40,7 @@ set(ROTSTOOL_LEAF_LIST
     diagnostic_log
     dice
     domain_ids
+    equipment_ratings
     json
     legacy_archive
     outcome

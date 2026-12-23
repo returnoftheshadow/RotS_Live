@@ -1,12 +1,13 @@
 #include "rots/catalog_exporters/object_catalog.h"
-#include "rots/class_catalog/profession_coefficient.h"
+#include "rots/equipment_ratings/armor_absorb.h"
+#include "rots/equipment_ratings/weapon_damage.h"
+#include "rots/equipment_ratings/weapon_hit_type.h"
 
 #include <algorithm>
 #include <array>
 #include <cassert>
 #include <cstdint>
 #include <cstdlib>
-#include <limits>
 #include <string>
 #include <tuple>
 #include <unordered_map>
@@ -16,6 +17,16 @@ namespace rots::catalog_exporters {
 namespace {
 
     using domain_ids::ObjVnum;
+    using equipment_ratings::HIT_BLUDGEON;
+    using equipment_ratings::HIT_CLEAVE;
+    using equipment_ratings::HIT_CRUSH;
+    using equipment_ratings::HIT_FLAIL;
+    using equipment_ratings::HIT_PIERCE;
+    using equipment_ratings::HIT_PLAIN;
+    using equipment_ratings::HIT_SLASH;
+    using equipment_ratings::HIT_SMITE;
+    using equipment_ratings::HIT_SPEAR;
+    using equipment_ratings::HIT_WHIP;
     using persistence_dto::WorldObjDef;
 
     // Item types matching src/structs.h.
@@ -60,18 +71,7 @@ namespace {
     constexpr std::uint32_t ITEM_WEAR_WAISTE = 2048;
     constexpr std::uint32_t ITEM_WEAR_WRIST = 4096;
 
-    // Weapon attack type codes matching src/spells.h.
-    constexpr std::int32_t TYPE_HIT = 130;
-    constexpr std::int32_t TYPE_BLUDGEON = 131;
-    constexpr std::int32_t TYPE_PIERCE = 132;
-    constexpr std::int32_t TYPE_SLASH = 133;
-    constexpr std::int32_t TYPE_WHIP = 135;
-    constexpr std::int32_t TYPE_SPEARS = 136;
-    constexpr std::int32_t TYPE_CLEAVE = 140;
-    constexpr std::int32_t TYPE_FLAIL = 141;
-    constexpr std::int32_t TYPE_SMITE = 142;
-    constexpr std::int32_t TYPE_CRUSH = 143;
-
+    // Weapon type numbers of bows, matching src/structs.h.
     constexpr std::int32_t WT_BOW = 13;
     constexpr std::int32_t WT_CROSSBOW = 14;
 
@@ -116,9 +116,9 @@ namespace {
     constexpr std::size_t ARMOR_SLOT_COUNT = 11;
     constexpr std::size_t TOP_TYPE_COUNT = 26;
 
-    // One weapon kind category and its matching bitmask over (weapon_hit_type - TYPE_HIT).
+    // One weapon kind category and its matching bitmask over (weapon_hit_type - HIT_PLAIN).
     struct WeaponKindDef {
-        std::uint32_t mask; // Bitmask of weapon hit types relative to TYPE_HIT.
+        std::uint32_t mask; // Bitmask of weapon hit types relative to HIT_PLAIN.
         std::array<std::string_view, 3> keywords; // Selection keywords, empty unused slots.
         std::array<std::string_view, HANDED_COUNT> titles; // Two-handed then one-handed titles.
     };
@@ -150,23 +150,23 @@ namespace {
     constexpr std::array<std::array<std::string_view, 2>, HANDED_COUNT> HANDED_KEYWORDS = { { { "2h", "two-handed" },
         { "1h", "one-handed" } } };
 
-    constexpr std::array<WeaponKindDef, WEAPON_KIND_COUNT> WEAPON_KINDS = { { { (1u << (TYPE_WHIP - TYPE_HIT)) | (1u << (TYPE_FLAIL - TYPE_HIT)),
+    constexpr std::array<WeaponKindDef, WEAPON_KIND_COUNT> WEAPON_KINDS = { { { (1u << (HIT_WHIP - HIT_PLAIN)) | (1u << (HIT_FLAIL - HIT_PLAIN)),
                                                                                   { "whip", "flail", "" },
                                                                                   { "Two-handed Whips and Flails", "One-handed Whips and Flails" } },
-        { 1u << (TYPE_SLASH - TYPE_HIT),
+        { 1u << (HIT_SLASH - HIT_PLAIN),
             { "slash", "", "" },
             { "Two-handed Slashing Weapons", "One-handed Slashing Weapons" } },
-        { 1u << (TYPE_PIERCE - TYPE_HIT),
+        { 1u << (HIT_PIERCE - HIT_PLAIN),
             { "pierce", "", "" },
             { "Two-handed Piercing Weapons", "One-handed Piercing Weapons" } },
-        { (1u << (TYPE_CRUSH - TYPE_HIT)) | (1u << (TYPE_BLUDGEON - TYPE_HIT))
-                | (1u << (TYPE_SMITE - TYPE_HIT)),
+        { (1u << (HIT_CRUSH - HIT_PLAIN)) | (1u << (HIT_BLUDGEON - HIT_PLAIN))
+                | (1u << (HIT_SMITE - HIT_PLAIN)),
             { "crush", "pound", "smite" },
             { "Two-handed Concussion Weapons", "One-handed Concussion Weapons" } },
-        { 1u << (TYPE_CLEAVE - TYPE_HIT),
+        { 1u << (HIT_CLEAVE - HIT_PLAIN),
             { "cleave", "", "" },
             { "Two-handed Axes", "One-handed Axes" } },
-        { 1u << (TYPE_SPEARS - TYPE_HIT),
+        { 1u << (HIT_SPEAR - HIT_PLAIN),
             { "stab", "", "" },
             { "Two-handed Spears", "One-handed Spears" } } } };
 
@@ -300,40 +300,6 @@ namespace {
         return word;
     }
 
-    // Mirrors weapon_hit_type() in src/fight.cpp, including case 13 fallthrough.
-    std::int32_t weapon_hit_type(std::int32_t weapon_type)
-    {
-        switch (weapon_type) {
-        case 0:
-        case 1:
-        case 2:
-            return TYPE_WHIP;
-        case 3:
-        case 4:
-            return TYPE_SLASH;
-        case 5:
-            return TYPE_FLAIL;
-        case 6:
-            return TYPE_CRUSH;
-        case 7:
-            return TYPE_BLUDGEON;
-        case 8:
-        case 9:
-            return TYPE_CLEAVE;
-        case 10:
-            return TYPE_SPEARS;
-        case 11:
-            return TYPE_PIERCE;
-        case 12:
-            return TYPE_SMITE;
-        case 13:
-        case 14:
-            return TYPE_BLUDGEON;
-        default:
-            return TYPE_HIT;
-        }
-    }
-
     bool weapon_type_ok(std::int32_t weapon_type)
     {
         return weapon_type >= 0 && weapon_type <= 14;
@@ -341,7 +307,7 @@ namespace {
 
     std::uint32_t weapon_typemask(const WorldObjDef& item)
     {
-        const std::int32_t offset = weapon_hit_type(item.values[3]) - TYPE_HIT;
+        const std::int32_t offset = equipment_ratings::weapon_hit_type(item.values[3]) - HIT_PLAIN;
         if (offset < 0 || offset >= 32) {
             return 0u;
         }
@@ -498,213 +464,37 @@ namespace {
         return result;
     }
 
-    // Returns false when a * b would overflow signed 64-bit integer range.
-    bool checked_mul(std::int64_t a, std::int64_t b, std::int64_t& out_product)
+    // Returns the damage of a weapon in tenths, or nothing when it belongs among the problems. A bow
+    // may weigh nothing and have any bulk; any other weapon needs a positive swing speed.
+    std::optional<int> listed_weapon_damage(const WorldObjDef& item)
     {
-        if (a == 0 || b == 0) {
-            out_product = 0;
-            return true;
+        equipment_ratings::WeaponStats weapon;
+        weapon.offense = item.values[0];
+        weapon.parry = item.values[1];
+        weapon.bulk = item.values[2];
+        weapon.weapon_type = item.values[3];
+        weapon.level = item.level;
+        weapon.weight = item.weight;
+        if (item.values[3] != WT_BOW && item.values[3] != WT_CROSSBOW) {
+            if (item.weight < 0 || item.values[2] <= -3) {
+                return std::nullopt;
+            }
+            // The server rates a weightless weapon as if it weighed 1.
+            weapon.weight = std::max(item.weight, 1);
         }
-        if (a > 0) {
-            if (b > 0 && a > std::numeric_limits<std::int64_t>::max() / b) {
-                return false;
-            }
-            if (b < 0 && b < std::numeric_limits<std::int64_t>::min() / a) {
-                return false;
-            }
-        } else {
-            if (b > 0 && a < std::numeric_limits<std::int64_t>::min() / b) {
-                return false;
-            }
-            if (b < 0 && a < std::numeric_limits<std::int64_t>::max() / b) {
-                return false;
-            }
-        }
-        out_product = a * b;
-        return true;
+        return equipment_ratings::weapon_damage_tenths(weapon);
     }
 
-    // Mirrors get_weapon_damage() in src/utility.cpp without mutating the object.
-    // Returns false when a divisor is nonpositive or arithmetic would overflow.
-    bool compute_weapon_damage_tenths(const WorldObjDef& item, std::int32_t& out_tenths)
+    std::optional<int> listed_armor_absorb(const WorldObjDef& item)
     {
-        if (item.values[3] == WT_BOW || item.values[3] == WT_CROSSBOW) {
-            const std::int64_t total = static_cast<std::int64_t>(item.level / 3)
-                + static_cast<std::int64_t>(item.values[0])
-                + static_cast<std::int64_t>(item.values[2]);
-            if (total < std::numeric_limits<std::int32_t>::min()
-                || total > std::numeric_limits<std::int32_t>::max()) {
-                return false;
-            }
-            out_tenths = static_cast<std::int32_t>(total);
-            return true;
-        }
-
-        const std::int64_t bulk = item.values[2];
-        const std::int64_t effective_weight = item.weight == 0 ? 1 : item.weight;
-        const std::int64_t bulk_factor = bulk + 3;
-        if (effective_weight <= 0 || bulk_factor <= 0) {
-            return false;
-        }
-        if (bulk < std::numeric_limits<std::int32_t>::min() + 3) {
-            return false;
-        }
-
-        std::int64_t ob_coef = item.values[0];
-        std::int64_t parry_coef = item.values[1];
-        const std::int64_t obj_level = item.level;
-
-        switch (item.values[3]) {
-        case 2:
-            parry_coef += 8;
-            ob_coef -= 5;
-            break;
-        case 3:
-        case 4:
-            parry_coef -= 2;
-            break;
-        case 6:
-        case 7:
-            parry_coef += 3;
-            break;
-        default:
-            break;
-        }
-
-        if (parry_coef < -7) {
-            parry_coef = parry_coef / 3 - 1;
-        } else if (parry_coef < 0) {
-            parry_coef = parry_coef / 2;
-        }
-        if (parry_coef > 5) {
-            parry_coef = parry_coef * 2 - 5;
-        }
-
-        if (ob_coef < -7) {
-            ob_coef = ob_coef / 2 - 1;
-        } else if (ob_coef < 0) {
-            ob_coef = ob_coef * 2 / 3;
-        }
-        if (ob_coef > 40) {
-            ob_coef = 40;
-        }
-
-        const std::int64_t bulk_delta = bulk >= 3 ? (bulk - 3) : (3 - bulk);
-        const std::int64_t term_a = 40 + obj_level - parry_coef;
-        const std::int64_t term_b = 50 - ob_coef;
-        std::int64_t dam_coef = 0;
-        if (!checked_mul(term_a, term_b, dam_coef)
-            || !checked_mul(dam_coef, 4, dam_coef)) {
-            return false;
-        }
-        dam_coef /= 3;
-        if (!checked_mul(dam_coef, 20 - bulk_delta, dam_coef)) {
-            return false;
-        }
-        dam_coef /= 20;
-
-        std::int64_t denom = 0;
-        if (!checked_mul(effective_weight, bulk_factor, denom) || denom <= 0) {
-            return false;
-        }
-        const std::int64_t str_speed = (2LL * 20LL * 2500000LL) / denom;
-        if (str_speed <= 0) {
-            return false;
-        }
-        constexpr std::int64_t NULL_SPEED_SQ_TERM = 1000000LL / (225LL * 225LL);
-        const std::int64_t speed_denom = (1000000LL / str_speed) + NULL_SPEED_SQ_TERM;
-        if (speed_denom <= 0) {
-            return false;
-        }
-        const std::int64_t tmp = 1000000LL / speed_denom;
-        if (tmp < 0) {
-            return false;
-        }
-        const std::int64_t ene_regen
-            = class_catalog::doubled_square_root_coefficient(static_cast<int>(tmp / 100)) / 20;
-        if (ene_regen <= 0) {
-            return false;
-        }
-
-        if (!checked_mul(dam_coef / ene_regen, 3, dam_coef)) {
-            return false;
-        }
-        if (dam_coef > 70) {
-            std::int64_t bonus = 0;
-            if (!checked_mul(dam_coef - 70, 3, bonus)) {
-                return false;
-            }
-            dam_coef = 70 + bonus / 4;
-        }
-        if (dam_coef > 90) {
-            std::int64_t bonus = 0;
-            if (!checked_mul(dam_coef - 90, 3, bonus)) {
-                return false;
-            }
-            dam_coef = 90 + bonus / 4;
-        }
-        if (dam_coef < std::numeric_limits<std::int32_t>::min()
-            || dam_coef > std::numeric_limits<std::int32_t>::max()) {
-            return false;
-        }
-        out_tenths = static_cast<std::int32_t>(dam_coef);
-        return true;
-    }
-
-    // Mirrors armor_absorb() in src/utility.cpp using checked 64-bit arithmetic.
-    bool compute_armor_absorb(const WorldObjDef& item, std::int32_t& out_absorb)
-    {
-        if (item.values[0] == -1) {
-            out_absorb = 0;
-            return true;
-        }
-        const std::uint32_t wear = static_cast<std::uint32_t>(item.wear);
-        std::int64_t weight_divisor = 1;
-        if ((wear & ITEM_WEAR_BODY) != 0) {
-            weight_divisor = 3;
-        } else if ((wear & ITEM_WEAR_ARMS) != 0 || (wear & ITEM_WEAR_LEGS) != 0) {
-            weight_divisor = 2;
-        }
-        std::int64_t encumb_term = 0;
-        if (!checked_mul(item.values[2], 6, encumb_term)) {
-            return false;
-        }
-        const std::int64_t weight_term = static_cast<std::int64_t>(item.weight) / weight_divisor / 20;
-        if ((weight_term > 0 && encumb_term > std::numeric_limits<std::int64_t>::max() - weight_term)
-            || (weight_term < 0 && encumb_term < std::numeric_limits<std::int64_t>::min() - weight_term)) {
-            return false;
-        }
-        const std::int64_t encumb_points = encumb_term + weight_term;
-        std::int64_t points = static_cast<std::int64_t>(item.level) + encumb_points;
-        if (encumb_points < 30) {
-            std::int64_t curve = 0;
-            if (!checked_mul(encumb_points, 60 - encumb_points, curve)) {
-                return false;
-            }
-            curve /= 90;
-            if ((curve > 0 && points > std::numeric_limits<std::int64_t>::max() - curve)
-                || (curve < 0 && points < std::numeric_limits<std::int64_t>::min() - curve)) {
-                return false;
-            }
-            points += curve;
-        }
-        if (item.values[2] != 0) {
-            points += 3;
-        }
-        const std::int64_t penalty = static_cast<std::int64_t>(item.values[1]) * 9;
-        std::int64_t absorb = points - penalty;
-        if (absorb < 0) {
-            absorb = 0;
-        }
-        if (absorb > 50) {
-            absorb = 100 - 2500 / absorb;
-        }
-        if (absorb < std::numeric_limits<std::int32_t>::min()
-            || absorb > std::numeric_limits<std::int32_t>::max()) {
-            return false;
-        }
-        out_absorb = static_cast<std::int32_t>(absorb);
-        return true;
+        equipment_ratings::ArmorStats armor;
+        armor.kind = item.values[0];
+        armor.minimum_absorb = item.values[1];
+        armor.encumbrance = item.values[2];
+        armor.level = item.level;
+        armor.weight = item.weight;
+        armor.wear = static_cast<std::uint32_t>(item.wear);
+        return equipment_ratings::armor_absorb_percent(armor);
     }
 
     void write_material_cell(std::ostream& out, std::int32_t material)
@@ -805,14 +595,15 @@ namespace {
         const WorldObjDef& item, ValidatedRowData& out_data, std::string& out_problem)
     {
         if (item.type == ITEM_WEAPON) {
-            const std::int32_t hit_index = weapon_hit_type(item.values[3]) - TYPE_HIT;
+            const std::int32_t hit_index = equipment_ratings::weapon_hit_type(item.values[3]) - HIT_PLAIN;
             if (hit_index < 0
                 || static_cast<std::size_t>(hit_index) >= ATTACK_HIT_SINGULAR.size()) {
                 out_problem = "weapon type " + format_int(item.values[3]) + " is not a weapon type";
                 return false;
             }
             out_data.weapon_hit_index = static_cast<std::size_t>(hit_index);
-            if (!compute_weapon_damage_tenths(item, out_data.weapon_damage_tenths)) {
+            const std::optional<int> damage = listed_weapon_damage(item);
+            if (!damage) {
                 if (item.weight < 0) {
                     out_problem = "weapon weight " + format_int(item.weight) + " is not positive";
                 } else {
@@ -820,11 +611,14 @@ namespace {
                 }
                 return false;
             }
+            out_data.weapon_damage_tenths = *damage;
         } else if (item.type == ITEM_ARMOR) {
-            if (!compute_armor_absorb(item, out_data.armor_absorb)) {
+            const std::optional<int> absorb = listed_armor_absorb(item);
+            if (!absorb) {
                 out_problem = "armor absorb cannot be calculated";
                 return false;
             }
+            out_data.armor_absorb = *absorb;
         }
         for (const auto& affect : item.affects) {
             if (affect.modifier == 0
