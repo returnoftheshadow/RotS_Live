@@ -50,7 +50,7 @@ dependencies.
 
 | Component | Responsibility | Look here for | Live server |
 | --- | --- | --- | --- |
-| `storage_keys` | Decides how a player's or account's name becomes a stored key, folder and file name. | Normalized names, the `A-E` to `ZZZ` folders, saved-file endings, reading `name.level.race.id.time.flags`, names every system can store | Yes |
+| `storage_keys` | Decides how a player's or account's name becomes a stored key, folder and file name. | Normalized names, the `A-E` to `ZZZ` folders, saved-file endings, reading `name.level.race.id.time.flags`, names every system can store | Offline |
 | `persistence_dto` | Decides which fields each saved record holds, whatever the file format. | Account, character, object, board, mail and world records | Types |
 | `persistence_codec` | Decides how player and operational records become file bytes and back, including old formats and what can be rescued from them. | JSON codecs, legacy binary and text readers, old enchantments, legacy passwords, the board list and its web pages | Partly: `old_enchantments.h` |
 | `world_codecs` | Decides how authored world files become records and back without losing a byte. | Parsing and editing rooms, mobiles, objects, zones, shops, scripts and programs | Offline |
