@@ -2,6 +2,7 @@
 
 #include "rots/account_domain/identity_rules.h"
 #include "rots/legacy_archive/legacy_character_archive.h"
+#include "rots/persistence_codec/legacy_player_id.h"
 #include "rots/persistence_codec/player_codec.h"
 #include "rots/persistence_dto/account_record.h"
 #include "rots/persistence_dto/character_record.h"
@@ -16,7 +17,6 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
 #include <limits>
 #include <optional>
 #include <ostream>
@@ -35,8 +35,6 @@ namespace {
     constexpr std::string_view MESSAGE_PREFIX = "rotstool legacy restore: ";
     // Prefix length of "players/" inside BundleSummary::relative_files entries.
     constexpr std::size_t PLAYERS_PREFIX_LENGTH = 8;
-    // Maximum key width parsed from legacy text player lines (matches db.cpp:2535).
-    constexpr std::size_t LEGACY_PLAYER_KEY_WIDTH = 12;
     // Added to the name of a live file set aside while --unlink restores over it.
     constexpr std::string_view REPLACED_PENDING_SUFFIX = ".replaced-pending";
     // Account JSON filename inside directory-layout account folders.
@@ -215,57 +213,13 @@ namespace {
             return false;
         }
 
-        out_bytes.assign(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+        out_bytes.clear();
+        std::array<char, 4096> chunk;
+        // read() turns an exception from the stream's buffer into a bad stream; iterators do not.
+        while (input.read(chunk.data(), chunk.size()) || input.gcount() > 0) {
+            out_bytes.append(chunk.data(), static_cast<std::size_t>(input.gcount()));
+        }
         return !input.bad();
-    }
-
-    // Parses a signed base-10 long from the start of text, skipping leading spaces/tabs.
-    bool parse_signed_long(std::string_view text, long& out_value)
-    {
-        while (!text.empty() && (text.front() == ' ' || text.front() == '\t')) {
-            text.remove_prefix(1);
-        }
-
-        if (text.empty()) {
-            return false;
-        }
-
-        bool negative = false;
-        if (text.front() == '-' || text.front() == '+') {
-            negative = (text.front() == '-');
-            text.remove_prefix(1);
-        }
-
-        if (text.empty() || !ascii::is_digit(text.front())) {
-            return false;
-        }
-
-        unsigned long long accumulator = 0;
-        const unsigned long long max_positive = static_cast<unsigned long long>(std::numeric_limits<long>::max());
-        unsigned long long limit = max_positive;
-        if (negative) {
-            limit = max_positive + 1ULL;
-        }
-
-        while (!text.empty() && ascii::is_digit(text.front())) {
-            const unsigned long long digit = static_cast<unsigned long long>(text.front() - '0');
-            if (accumulator > (limit - digit) / 10) {
-                return false;
-            }
-            accumulator = accumulator * 10 + digit;
-            text.remove_prefix(1);
-        }
-
-        if (negative) {
-            if (accumulator == max_positive + 1ULL) {
-                out_value = std::numeric_limits<long>::min();
-            } else {
-                out_value = -static_cast<long>(accumulator);
-            }
-        } else {
-            out_value = static_cast<long>(accumulator);
-        }
-        return true;
     }
 
     // Extracts the character's idnum from a legacy text player file (first "idnum" line).
@@ -276,77 +230,23 @@ namespace {
         out_found = false;
         out_idnum = 0;
 
-        std::ifstream input(file_path, std::ios::binary);
-        if (!input.is_open()) {
-            out_error_message = "failed to open player file while checking idnum collisions.";
-            return false;
-        }
-
-        std::string line;
-        bool in_tilde_string = false;
-        while (std::getline(input, line)) {
-            if (!line.empty() && line.back() == '\r') {
-                line.pop_back();
-            }
-
-            // Skip multiline ~-terminated fields (e.g., description) so embedded "end" or
-            // padded "idnum       1" lines cannot mask or spoof the real idnum record.
-            if (in_tilde_string) {
-                if (line.find('~') != std::string::npos) {
-                    in_tilde_string = false;
-                }
-                continue;
-            }
-
-            if (line == "end") {
-                return true;
-            }
-
-            if (line == "description") {
-                in_tilde_string = true;
-                continue;
-            }
-
-            if (line.size() < LEGACY_PLAYER_KEY_WIDTH) {
-                continue;
-            }
-
-            const std::string_view key_field(line.data(), LEGACY_PLAYER_KEY_WIDTH);
-            const std::size_t key_end = key_field.find_first_of(" \t");
-            std::string_view key = key_field;
-            if (key_end != std::string_view::npos) {
-                key = key_field.substr(0, key_end);
-            }
-
-            const std::string_view value_field(line.data() + LEGACY_PLAYER_KEY_WIDTH,
-                line.size() - LEGACY_PLAYER_KEY_WIDTH);
-            if (key == "description") {
-                if (value_field.find('~') == std::string_view::npos) {
-                    in_tilde_string = true;
-                }
-                continue;
-            }
-
-            if (key != "idnum") {
-                continue;
-            }
-
-            long parsed_idnum = 0;
-            if (!parse_signed_long(value_field, parsed_idnum)) {
-                out_error_message = "failed to parse idnum from player file while checking idnum collisions.";
-                return false;
-            }
-
-            out_found = true;
-            out_idnum = parsed_idnum;
-            return true;
-        }
-
-        if (input.bad()) {
+        std::string player_text;
+        if (!read_file_bytes(file_path, player_text)) {
             out_error_message = "failed to read player file while checking idnum collisions.";
             return false;
         }
 
+        using rots::persistence_codec::LegacyIdStatus;
+        const auto saved = rots::persistence_codec::find_legacy_player_id(player_text);
+        const bool fits = saved.id >= std::numeric_limits<long>::min()
+            && saved.id <= std::numeric_limits<long>::max();
+        if (saved.status == LegacyIdStatus::DAMAGED || !fits) {
+            out_error_message = "failed to parse idnum from player file while checking idnum collisions.";
+            return false;
+        }
+
+        out_found = saved.status == LegacyIdStatus::FOUND;
+        out_idnum = static_cast<long>(saved.id);
         return true;
     }
 
