@@ -9,7 +9,7 @@ include(../cmake/RotsLeaf.cmake)
 rots_leaf(persistence_codec
     LAYER 1
     PUBLIC_DEPENDS persistence_dto outcome bit_flags
-    PRIVATE_DEPENDS json color_palette storage_keys
+    PRIVATE_DEPENDS json color_palette storage_keys text_formatting
     SOURCES
         account.cpp
         ban_codec.cpp
@@ -27,6 +27,7 @@ rots_leaf(persistence_codec
         legacy_binary.cpp
         legacy_password.cpp
         legacy_player.cpp
+        legacy_player_id.cpp
         object_schema_rules.cpp
         objects.cpp
         old_enchantments.cpp
@@ -42,6 +43,7 @@ rots_leaf(persistence_codec
         tests/player_codec_tests.cpp
         tests/claim_codec_tests.cpp
         tests/legacy_password_tests.cpp
+        tests/legacy_player_id_tests.cpp
         tests/rescued_inventory_tests.cpp
 )
 

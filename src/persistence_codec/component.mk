@@ -16,6 +16,7 @@ SOURCES += \
     persistence_codec/legacy_binary.cpp \
     persistence_codec/legacy_password.cpp \
     persistence_codec/legacy_player.cpp \
+    persistence_codec/legacy_player_id.cpp \
     persistence_codec/object_schema_rules.cpp \
     persistence_codec/objects.cpp \
     persistence_codec/old_enchantments.cpp \

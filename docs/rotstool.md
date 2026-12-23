@@ -72,6 +72,12 @@ The separate `fixtures write` command creates test characters for the
 [integration harness](../tests/integration/README.md). Keep it away from real snapshots.
 In its messages and printed file paths, a backslash and any byte outside
 printable ASCII appear as `\xHH`; spaces stay as they are.
+It refuses a character such as `Con` or an email such as `con.smith@example.com`,
+because `players import` cannot store their files on every system. New characters
+get IDs above those of every linked character and every file under `players/`,
+counting both the ID in a file's name and the one inside it. A flat file such as
+`players/A-E/bob` that has contents but no readable ID stops the command. IDs in
+`unclaimed/` are not counted.
 
 1. Use a consistent, offline copy of the game's `lib` directory. Keep the original
    backup intact. Nobody may write to the snapshot or use the destination during

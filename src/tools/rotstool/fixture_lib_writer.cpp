@@ -7,9 +7,11 @@
 #include "rots/account_domain/identity_rules.h"
 #include "rots/account_domain/sha512_crypt_hasher.h"
 #include "rots/dice/stdlib_random_source.h"
+#include "rots/persistence_codec/legacy_player_id.h"
 #include "rots/persistence_codec/player_codec.h"
 #include "rots/storage_keys/player_file_name.h"
 #include "rots/storage_keys/player_paths.h"
+#include "rots/storage_keys/portable_name.h"
 #include "rots/text_formatting/ascii.h"
 
 #include <algorithm>
@@ -109,6 +111,34 @@ void raise_to_legacy_idnum(std::string_view file_name, std::int64_t &out_highest
         return;
     }
     out_highest_idnum = std::max(out_highest_idnum, static_cast<std::int64_t>(parsed->indexed_id));
+}
+
+// Raises out_highest_idnum to the idnum saved inside a legacy player file. players/ZZZ also keeps
+// copies of deleted characters' JSON files. Returns false when the file has contents but no
+// readable idnum.
+bool raise_to_saved_idnum(std::string_view file_bytes, std::int64_t &out_highest_idnum) {
+    if (file_bytes.empty()) {
+        return true;
+    }
+
+    if (file_bytes.front() == '{') {
+        const auto decoded = codec::decode_character(file_bytes);
+        if (!decoded) {
+            return false;
+        }
+        constexpr std::uint64_t LARGEST_COUNTED = std::numeric_limits<std::int64_t>::max();
+        const std::uint64_t idnum = decoded.value()->persistent_id.value();
+        out_highest_idnum =
+            std::max(out_highest_idnum, static_cast<std::int64_t>(std::min(idnum, LARGEST_COUNTED)));
+        return true;
+    }
+
+    const codec::LegacyPlayerId saved = codec::find_legacy_player_id(file_bytes);
+    if (saved.status != codec::LegacyIdStatus::FOUND) {
+        return false;
+    }
+    out_highest_idnum = std::max(out_highest_idnum, saved.id);
+    return true;
 }
 
 // Returns true when file_name ends with ".json" and is not a temp/hidden file.
@@ -378,7 +408,44 @@ bool scan_account_records(const fs::path &root, const PublicationOps &ops,
     return true;
 }
 
-// Scans legacy players/ buckets for indexed names and six-field idnums.
+// Counts the idnum inside a legacy player file, which a character takes when it is loaded. Returns
+// false for a flat file that cannot be read, or that has contents but no readable idnum, because a
+// new character could then be given the same one. Passes over any other file with these problems, a
+// link included, even when its name gives no idnum either, as in bob.bak or bob.1.2.0.4.5.
+bool count_saved_idnum(const fs::path &path, std::string_view file_name, const PublicationOps &ops,
+                       FixtureLibInventory &in_out_inventory, FixtureFailure &out_failure,
+                       std::string *out_legacy_detail) {
+    std::error_code error;
+    const fs::file_status status = ops.symlink_status(path, error);
+    if (!error && status.type() == fs::file_type::directory) {
+        return true;
+    }
+
+    const bool is_flat = file_name.find('.') == std::string_view::npos;
+    std::string bytes;
+    if (!ops.read_regular_file(path, bytes, error)) {
+        if (!is_flat) {
+            return true;
+        }
+        out_failure = inventory_failure("players", "A legacy player file could not be read.");
+        if (out_legacy_detail != nullptr) {
+            *out_legacy_detail = "Could not read '" + path.string() + "': " + error.message();
+        }
+        return false;
+    }
+
+    if (!raise_to_saved_idnum(bytes, in_out_inventory.highest_idnum) && is_flat) {
+        out_failure =
+            inventory_failure("players", "The idnum in a legacy player file could not be read.");
+        if (out_legacy_detail != nullptr) {
+            *out_legacy_detail = "Could not read the idnum in '" + path.string() + "'.";
+        }
+        return false;
+    }
+    return true;
+}
+
+// Scans legacy players/ buckets for indexed names and their idnums.
 bool scan_legacy_players(const fs::path &root, const PublicationOps &ops,
                          FixtureLibInventory &in_out_inventory, FixtureFailure &out_failure,
                          std::string *out_legacy_detail) {
@@ -425,6 +492,10 @@ bool scan_legacy_players(const fs::path &root, const PublicationOps &ops,
             if (!indexed_name.empty()) {
                 in_out_inventory.character_names_lower.insert(ascii::to_lower_copy(indexed_name));
                 raise_to_legacy_idnum(file_name, in_out_inventory.highest_idnum);
+                if (!count_saved_idnum(entry.path(), file_name, ops, in_out_inventory, out_failure,
+                                       out_legacy_detail)) {
+                    return false;
+                }
             }
         }
     }
@@ -831,6 +902,14 @@ publish_fixture_account_internal(const FixtureAccountInput &input, const fs::pat
     }
 
     const std::string normalized_email = domain::normalize_identity(input.email);
+    if (!keys::is_portable_name(normalized_email)) {
+        const std::string detail = "Some systems cannot store a folder named after that email.";
+        if (out_legacy_detail != nullptr) {
+            *out_legacy_detail = detail;
+        }
+        return Result::failure({"input", "email", detail, {}});
+    }
+
     const std::string_view bucket = keys::player_folder(normalized_email);
     const fs::path accounts_dir = resolved_root / "accounts";
     const fs::path bucket_dir = accounts_dir / bucket;
@@ -879,6 +958,14 @@ publish_fixture_account_internal(const FixtureAccountInput &input, const fs::pat
             return Result::failure({"input", item, std::string(domain::describe(*name_error)), {}});
         }
         const std::string lower_name = domain::normalize_identity(raw_name);
+        if (!keys::is_portable_name(lower_name + keys::CHARACTER_SUFFIX)) {
+            const std::string detail = "Some systems cannot store a file with this name.";
+            if (out_legacy_detail != nullptr) {
+                *out_legacy_detail =
+                    "Could not write " + raw_name + "'s character file: " + detail;
+            }
+            return Result::failure({"input", item, detail, {}});
+        }
         if (!batch_names.insert(lower_name).second) {
             if (out_legacy_detail != nullptr) {
                 *out_legacy_detail = "Duplicate character name " + raw_name + " in spec.";

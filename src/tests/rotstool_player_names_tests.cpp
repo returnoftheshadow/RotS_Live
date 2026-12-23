@@ -1,10 +1,13 @@
 /* rotstool_player_names_tests.cpp: which names rotstool's commands find in a lib. */
 
+#include "rots/persistence_codec/player_codec.h"
+#include "rots/persistence_dto/character_record.h"
 #include "rotstool_command.h"
 #include "temporary_working_directory.h"
 
 #include <gtest/gtest.h>
 
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -183,6 +186,131 @@ TEST(RotstoolPlayerNames, FixturesCountTheIdOfEverySixPartName)
         const std::string refusal = fixture_idnum(scratch, "writer@example.com", "Zed");
         EXPECT_NE(refusal.find("ID range is exhausted"), std::string::npos)
             << idnum << ": " << refusal;
+    }
+}
+
+TEST(RotstoolPlayerNames, FixturesNeverReuseTheIdInsideAPlayerFile)
+{
+    struct FileCase {
+        std::string file; // Path under the lib.
+        std::string text; // Contents.
+        std::string idnum; // ID a new character must get, or empty for a refusal.
+        std::string refusal; // Part of the refusal's message.
+    };
+    const std::string unreadable = "The idnum in a legacy player file could not be read.";
+    const std::string exhausted = "ID range is exhausted";
+    const std::vector<FileCase> cases = {
+        { "players/A-E/bob", player_text("Bob", "9000001"), "9000002" },
+        { "players/A-E/bob", player_text("Bob", "9000042"), "9000043" },
+        { "players/ZZZ/bob", player_text("Bob", "9000042"), "9000043" },
+        { "players/A-E/bob", player_text("Bob", "42"), "9000001" },
+        { "players/A-E/bob", player_text("Bob", "-9000042"), "9000001" },
+        { "players/A-E/bob", "", "9000001" },
+        // A character takes the ID in its file when it is loaded, whatever the name says.
+        { "players/A-E/bob.1.2.9000042.4.5", player_text("Bob", "9000050"), "9000051" },
+        { "players/A-E/bob.1.2.9000050.4.5", player_text("Bob", "9000042"), "9000051" },
+        { "players/A-E/bob.1.2.0.4.5", player_text("Bob", "9000042"), "9000043" },
+        { "players/A-E/bob.bak", player_text("Bob", "9000042"), "9000043" },
+        { "players/A-E/bob.1.2.9000042.4.5", player_text("Bob", "unknown"), "9000043" },
+        { "players/A-E/bob.bak", "notes", "9000001" },
+        { "players/A-E/bob", player_text("Bob", "unknown"), "", unreadable },
+        { "players/A-E/bob", "#player\nname        Bob\nend\n", "", unreadable },
+        { "players/A-E/bob", " \t\r\n\n", "", unreadable },
+        { "players/A-E/bob", "description\nnever closed\nidnum       9000001\nend\n", "", unreadable },
+        { "players/A-E/bob", player_text("Bob", "99999999999999999999"), "", unreadable },
+        { "players/ZZZ/bob", "{ damaged", "", unreadable },
+        { "players/A-E/bob", player_text("Bob", "2147483647"), "", exhausted },
+        { "players/A-E/bob", player_text("Bob", "9223372036854775807"), "", exhausted },
+    };
+    for (const FileCase& file_case : cases) {
+        const ScratchLib scratch;
+        scratch.write(file_case.file, file_case.text);
+        const std::string idnum = fixture_idnum(scratch, "writer@example.com", "Zed");
+        std::error_code error;
+        const bool written = fs::exists(scratch.root / "accounts", error);
+        if (file_case.idnum.empty()) {
+            EXPECT_NE(idnum.find(file_case.refusal), std::string::npos)
+                << file_case.text << ": " << idnum;
+            EXPECT_FALSE(written) << file_case.text;
+        } else {
+            EXPECT_EQ(idnum, file_case.idnum) << file_case.file << ": " << file_case.text;
+        }
+    }
+}
+
+TEST(RotstoolPlayerNames, FixturesCountTheIdInADeletedCharactersJsonCopy)
+{
+    rots::persistence_dto::CharacterRecord record;
+    record.name = "Bob";
+    record.persistent_id = rots::domain_ids::PersistentId { std::uint64_t { 9000042 } };
+    const auto encoded = rots::persistence_codec::encode_character(record);
+    ASSERT_TRUE(encoded);
+    const ScratchLib scratch;
+    scratch.write("players/ZZZ/bob", *encoded.value());
+    EXPECT_EQ(fixture_idnum(scratch, "writer@example.com", "Zed"), "9000043");
+}
+
+TEST(RotstoolPlayerNames, FixturesRefuseALinkOnlyWhereItsNameGivesNoId)
+{
+    for (const std::string file : { "bob", "bob.1.2.9000042.4.5" }) {
+        const ScratchLib scratch;
+        scratch.write("elsewhere", player_text("Bob", "9000050"));
+        scratch.write("players/A-E/other", "");
+        std::error_code error;
+        fs::create_symlink(scratch.root / "elsewhere", scratch.root / "players/A-E" / file, error);
+        if (error) {
+            GTEST_SKIP() << "This host does not allow links: " << error.message();
+        }
+
+        const std::string idnum = fixture_idnum(scratch, "writer@example.com", "Zed");
+        if (file == "bob") {
+            EXPECT_NE(idnum.find("could not be read"), std::string::npos) << idnum;
+        } else {
+            EXPECT_EQ(idnum, "9000043");
+        }
+    }
+}
+
+TEST(RotstoolPlayerNames, FixturesTakeOnlyTheNameOfAFolderAmongPlayerFiles)
+{
+    const ScratchLib scratch;
+    std::error_code error;
+    fs::create_directories(scratch.root / "players/A-E/bob", error);
+    ASSERT_FALSE(error) << error.message();
+    EXPECT_EQ(fixture_idnum(scratch, "writer@example.com", "Zed"), "9000001");
+}
+
+TEST(RotstoolPlayerNames, FixturesRefuseNamesAndEmailsThatThePlayerImportRefuses)
+{
+    struct IdentityCase {
+        std::string email;
+        std::string name;
+        bool accepted = false;
+    };
+    const std::vector<IdentityCase> cases = {
+        { "writer@example.com", "Con", false },
+        { "writer@example.com", "aux", false },
+        { "writer@example.com", "Nul", false },
+        { "writer@example.com", "Prn", false },
+        { "con.smith@example.com", "Zed", false },
+        { "NUL.x@example.com", "Zed", false },
+        { "com0.x@example.com", "Zed", false },
+        { "lpt1.x@example.com", "Zed", false },
+        { "writer@example.com", "Conan", true },
+        { "con@example.com", "Zed", true },
+        { "console.x@example.com", "Zed", true },
+    };
+    for (const IdentityCase& identity_case : cases) {
+        SCOPED_TRACE(identity_case.email + " " + identity_case.name);
+        const ScratchLib scratch;
+        const std::string idnum = fixture_idnum(scratch, identity_case.email, identity_case.name);
+        std::error_code error;
+        EXPECT_EQ(fs::exists(scratch.root / "accounts", error), identity_case.accepted);
+        if (identity_case.accepted) {
+            EXPECT_EQ(idnum, "9000001");
+        } else {
+            EXPECT_NE(idnum.find("Some systems cannot store"), std::string::npos) << idnum;
+        }
     }
 }
 
