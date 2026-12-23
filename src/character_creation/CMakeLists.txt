@@ -14,12 +14,18 @@ rots_leaf(character_creation
         ability_rolls.cpp
         character_initializer.cpp
         character_progression.cpp
+        experience.cpp
         maximum_pools.cpp
         practice_sessions.cpp
+        skill_knowledge.cpp
+        stat_rise.cpp
     TESTS
         tests/ability_rolls_tests.cpp
         tests/character_initializer_tests.cpp
         tests/character_progression_tests.cpp
+        tests/experience_tests.cpp
         tests/maximum_pools_tests.cpp
         tests/practice_sessions_tests.cpp
+        tests/skill_knowledge_tests.cpp
+        tests/stat_rise_tests.cpp
 )

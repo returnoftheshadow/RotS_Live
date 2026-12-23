@@ -42,7 +42,7 @@ dependencies.
 | Component | Responsibility | Look here for | Live server |
 | --- | --- | --- | --- |
 | `class_catalog` | Decides the facts and formulas for races, classes and profession points, and holds a tested copy of the server's skill table. | Race numbers and traits, creation points, standard classes, skill names and levels | Partly: all but `skill_catalog.h` |
-| `character_creation` | Decides how abilities are rolled and what a character's levels, abilities and practice give it, and reproduces the server's starting records and level gains outside the server. | Ability rolls, maximum hit points, mana and moves, practice sessions, starting records, level gains | Partly: `ability_rolls.h`, `maximum_pools.h`, `practice_sessions.h` |
+| `character_creation` | Decides how abilities are rolled and raised and what a character's levels, abilities and practice give it, and reproduces the server's starting records and level gains outside the server. | Ability rolls and rises, maximum hit points, mana and moves, practice sessions, skill knowledge, experience per level, starting records, level gains | Partly: `ability_rolls.h`, `experience.h`, `maximum_pools.h`, `practice_sessions.h`, `skill_knowledge.h`, `stat_rise.h` |
 | `roster_order` | Decides which of an account's characters a roster shows, and in what order. | Roster sorting, filters, a race's side | Yes |
 | `account_domain` | Decides the rules of accounts: acceptable names and passwords, mailed codes, record changes, mail wording and password hashing. | Identity rules, code limits, account mails, `AccountService`, `PasswordHasher` | Partly: `account_changes.h`, `account_emails.h`, `code_answers.h`, `identity_rules.h`, `mailed_code.h` |
 
@@ -74,6 +74,8 @@ dependencies.
   `<random>` engine such as `std::mt19937`, because their output can be predicted. The game's codes
   and salts come from the operating system in `account_management.cpp`. A service takes codes
   through `account_domain::SecretSource`.
+- **Skill knowledge:** the server stores it in one byte, so a value below 0 wraps: -5 is 251.
+  `skill_knowledge.h` returns that stored value to every caller.
 - **Randomness and time in game rules:** take a `dice::RandomSource&` for draws and the current
   time as a parameter in Unix seconds. Use a `clocks::Clock&` to measure elapsed time. Do not call
   `rand()` or read the system clock inside a rule.

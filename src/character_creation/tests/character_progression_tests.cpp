@@ -1,6 +1,7 @@
 #include "rots/character_creation/character_progression.h"
 
 #include "rots/character_creation/character_initializer.h"
+#include "rots/character_creation/experience.h"
 #include "rots/class_catalog/profession_points.h"
 #include "rots/class_catalog/race_traits.h"
 #include "rots/class_catalog/skill_catalog.h"
@@ -9,7 +10,6 @@
 
 #include <gtest/gtest.h>
 
-#include <limits>
 #include <string>
 
 namespace rots::character_creation {
@@ -189,14 +189,7 @@ TEST(CharacterProgression, GrantsRacialStarterSkillsAndGodLanguages) {
     EXPECT_EQ(character.language, class_catalog::LANGUAGE_ANIMAL);
 }
 
-TEST(CharacterProgression, ClampsXpToLevelAndHandlesOverflowAndLowerTargets) {
-    EXPECT_EQ(xp_to_level(0), 0);
-    EXPECT_EQ(xp_to_level(-5), 0);
-    EXPECT_EQ(xp_to_level(1), 1500);
-    EXPECT_EQ(xp_to_level(1196), 2'145'624'000);
-    EXPECT_EQ(xp_to_level(1197), std::numeric_limits<int>::max());
-    EXPECT_EQ(xp_to_level(10000), std::numeric_limits<int>::max());
-
+TEST(CharacterProgression, IgnoresTargetsAtOrBelowTheCurrentLevel) {
     AlternatingRandomSource random;
     auto character = create_practised_human(random);
     const int draws_after_create = random.draw_count();

@@ -1,8 +1,11 @@
 #include "rots/character_creation/character_progression.h"
 
 #include "rots/character_creation/ability_rolls.h"
+#include "rots/character_creation/experience.h"
 #include "rots/character_creation/maximum_pools.h"
 #include "rots/character_creation/practice_sessions.h"
+#include "rots/character_creation/skill_knowledge.h"
+#include "rots/character_creation/stat_rise.h"
 #include "rots/class_catalog/profession_coefficient.h"
 #include "rots/class_catalog/profession_points.h"
 #include "rots/class_catalog/race_traits.h"
@@ -16,11 +19,8 @@
 namespace rots::character_creation {
 namespace {
 
-constexpr int MAX_STATSUM = 99;
 constexpr int REROLL_MIN_SUM = 80;
 constexpr int REROLL_MAX_SUM = 93;
-constexpr int STAT_HIKE_BASE_CHANCE = 14;
-constexpr int STAT_HIKE_LEFTOVER_POINTS = 16;
 constexpr int IMMORTAL_CONDITION_OFF = 255; // (unsigned char)-1
 
 int profession_coeff(const persistence_dto::CharacterRecord &character, int profession) {
@@ -51,103 +51,44 @@ int base_ability_sum(const persistence_dto::CharacterRecord::Abilities &abilitie
            abilities.strength + abilities.learning;
 }
 
-int statsum_probability_modifier(int current_statsum) {
-    if (current_statsum > 97) {
-        return 7;
-    }
-    if (current_statsum > 96) {
-        return 10;
-    }
-    if (current_statsum > 95) {
-        return 13;
-    }
-    if (current_statsum > 93) {
-        return 16;
-    }
-    if (current_statsum > 91) {
-        return 19;
-    }
-    if (current_statsum > 86) {
-        return 22;
-    }
-    return 25;
-}
-
-int hike_bonus(const persistence_dto::CharacterRecord &character, int profession) {
-    const int target_coeff = profession_coeff(character, profession);
-    int tied_count = 0;
+void check_stat_increase(persistence_dto::CharacterRecord &character, dice::RandomSource &random) {
+    ProfessionCoefficients coefficients{};
     for (int prof = class_catalog::PROFESSION_MAGE; prof <= class_catalog::PROFESSION_WARRIOR;
          ++prof) {
-        const int candidate = profession_coeff(character, prof);
-        if (candidate > target_coeff) {
-            return 0;
-        }
-        if (candidate == target_coeff) {
-            ++tied_count;
-        }
-    }
-    return tied_count > 0 ? STAT_HIKE_LEFTOVER_POINTS / tied_count : 0;
-}
-
-void check_stat_increase(persistence_dto::CharacterRecord &character, dice::RandomSource &random) {
-    if (character.level <= 6) {
-        return;
+        coefficients[static_cast<std::size_t>(prof)] = profession_coeff(character, prof);
     }
 
-    const int statsum = base_ability_sum(character.rolled_abilities) -
-                        class_catalog::ability_modifiers(character.race).total();
-    if (statsum > MAX_STATSUM) {
-        return;
-    }
-
-    const int statsum_roll = random.next_int(0, 99);
-    const int target_number =
-        (MAX_STATSUM - statsum) * 3 / 2 + statsum_probability_modifier(statsum);
-    if (statsum_roll > target_number) {
-        return;
-    }
-
-    int roll = random.next_int(0, 99);
-
-    roll -= STAT_HIKE_BASE_CHANCE + hike_bonus(character, class_catalog::PROFESSION_WARRIOR);
-    if (roll < 0) {
-        ++character.rolled_abilities.strength;
-        ++character.temporary_abilities.strength;
-        return;
-    }
-
-    roll -= STAT_HIKE_BASE_CHANCE + hike_bonus(character, class_catalog::PROFESSION_RANGER);
-    if (roll < 0) {
-        ++character.rolled_abilities.dexterity;
-        ++character.temporary_abilities.dexterity;
-        return;
-    }
-
-    roll -= STAT_HIKE_BASE_CHANCE + hike_bonus(character, class_catalog::PROFESSION_MYSTIC);
-    if (roll < 0) {
-        ++character.rolled_abilities.will;
-        ++character.temporary_abilities.will;
-        return;
-    }
-
-    roll -= STAT_HIKE_BASE_CHANCE + hike_bonus(character, class_catalog::PROFESSION_MAGE);
-    if (roll < 0) {
-        ++character.rolled_abilities.intelligence;
-        ++character.temporary_abilities.intelligence;
-        return;
-    }
-
-    roll -= STAT_HIKE_BASE_CHANCE;
-    if (roll < 0) {
-        ++character.rolled_abilities.constitution;
-        ++character.temporary_abilities.constitution;
-        return;
-    }
-
-    roll -= STAT_HIKE_BASE_CHANCE;
-    if (roll < 0) {
-        ++character.rolled_abilities.learning;
-        ++character.temporary_abilities.learning;
+    auto &base = character.rolled_abilities;
+    auto &current = character.temporary_abilities;
+    const RaisedAbility raised = roll_stat_rise(random, character.level, base_ability_sum(base),
+                                                character.race, coefficients);
+    switch (raised) {
+    case RaisedAbility::NONE:
+        break;
+    case RaisedAbility::STRENGTH:
+        ++base.strength;
+        ++current.strength;
+        break;
+    case RaisedAbility::DEXTERITY:
+        ++base.dexterity;
+        ++current.dexterity;
+        break;
+    case RaisedAbility::WILL:
+        ++base.will;
+        ++current.will;
+        break;
+    case RaisedAbility::INTELLIGENCE:
+        ++base.intelligence;
+        ++current.intelligence;
+        break;
+    case RaisedAbility::CONSTITUTION:
+        ++base.constitution;
+        ++current.constitution;
+        break;
+    case RaisedAbility::LEARNING:
+        ++base.learning;
+        ++current.learning;
+        break;
     }
 }
 
@@ -215,17 +156,6 @@ void advance_level(persistence_dto::CharacterRecord &character, const SkillKnowl
 
 } // namespace
 
-int xp_to_level(int level) {
-    if (level <= 0) {
-        return 0;
-    }
-    constexpr int MAX_XP_LEVEL = 1196; // 1196^2 * 1500 = 2,145,624,000 <= INT32_MAX.
-    if (level > MAX_XP_LEVEL) {
-        return std::numeric_limits<int>::max();
-    }
-    return level * level * 1500;
-}
-
 void advance_to_level(persistence_dto::CharacterRecord &in_out_character, int target_level,
                       dice::RandomSource &random) {
     if (target_level <= 0 || target_level < in_out_character.level) {
@@ -291,65 +221,34 @@ void advance_to_level(persistence_dto::CharacterRecord &in_out_character, int ta
 
 SkillKnowledge compute_knowledge(const persistence_dto::CharacterRecord &character) {
     SkillKnowledge knowledge{};
-    const auto skill_value = [&character](std::size_t slot) -> int {
+    const auto practices = [&character](std::size_t slot) -> int {
         return slot < character.skills.size() ? character.skills[slot] : 0;
     };
 
-    for (std::size_t skill_no = 1; skill_no < class_catalog::MAX_SKILLS; ++skill_no) {
-        const class_catalog::SkillEntry *entry =
-            class_catalog::skill_at(static_cast<int>(skill_no));
+    for (std::size_t slot = 1; slot < class_catalog::MAX_SKILLS; ++slot) {
+        const int skill = static_cast<int>(slot);
+        const class_catalog::SkillEntry *entry = class_catalog::skill_at(skill);
         if (entry == nullptr) {
             continue;
         }
 
-        std::int64_t pracs_used = static_cast<std::int64_t>(skill_value(skill_no)) * 20;
-        if (skill_no < 10 && skill_no != 8 && skill_no != 7) {
-            pracs_used += static_cast<std::int64_t>(skill_value(
-                              static_cast<std::size_t>(class_catalog::SKILL_WEAPON_MASTERY))) *
-                          20 * 3 / 8;
-        }
+        PracticedSkill practiced;
+        practiced.skill = skill;
+        practiced.practices = practices(slot);
+        practiced.mastery_practices =
+            practices(static_cast<std::size_t>(class_catalog::SKILL_WEAPON_MASTERY));
+        practiced.profession = entry->profession;
+        practiced.level = entry->level;
+        practiced.difficulty = entry->learn_diff;
+        practiced.coefficient = profession_coeff(character, entry->profession);
 
-        const std::int64_t difficulty = entry->learn_diff > 0 ? entry->learn_diff : 10;
-        const int skill_level = entry->level;
-        if (entry->profession != class_catalog::PROFESSION_WARRIOR) {
-            const int coeff = profession_coeff(character, entry->profession);
-            int scaled = coeff - skill_level * (1000 - coeff) / 30;
-            if (skill_level < 20) {
-                scaled = scaled * (80 + skill_level) / 100 + 200 - skill_level * 10;
-            }
-            scaled = std::min(1000, scaled);
-            pracs_used = pracs_used * static_cast<std::int64_t>(scaled) * 10;
-        } else {
-            pracs_used = pracs_used * 10000;
-        }
-
-        const std::int64_t remaining = 1000 - pracs_used / (difficulty * 100);
-        if (remaining < 0) {
-            knowledge[skill_no] = 100;
-        } else {
-            const std::int64_t squared = remaining * remaining;
-            knowledge[skill_no] = static_cast<int>((10000 - squared / 100) / 99);
+        knowledge[slot] = knowledge_percent(practiced);
+        if (is_native_language(character.race, skill)) {
+            knowledge[slot] = FULL_KNOWLEDGE;
+        } else if (knowledge[slot] == 0) {
+            knowledge[slot] = starter_knowledge(character.race, skill);
         }
     }
-
-    const int language = class_catalog::spoken_language(character.race);
-    if (language != class_catalog::LANGUAGE_COMMON) {
-        knowledge[static_cast<std::size_t>(language)] = 100;
-    }
-    if (character.race == class_catalog::RACE_GOD) {
-        knowledge[static_cast<std::size_t>(class_catalog::LANGUAGE_ANIMAL)] = 100;
-        knowledge[static_cast<std::size_t>(class_catalog::LANGUAGE_HUMAN)] = 100;
-        knowledge[static_cast<std::size_t>(class_catalog::LANGUAGE_ORC)] = 100;
-    }
-    if (character.race == class_catalog::RACE_URUK_LHUTH &&
-        knowledge[static_cast<std::size_t>(class_catalog::SPELL_BLINK)] == 0) {
-        knowledge[static_cast<std::size_t>(class_catalog::SPELL_BLINK)] = 10;
-    }
-    if (character.race == class_catalog::RACE_BEORNING &&
-        knowledge[static_cast<std::size_t>(class_catalog::SKILL_NATURAL_ATTACK)] == 0) {
-        knowledge[static_cast<std::size_t>(class_catalog::SKILL_NATURAL_ATTACK)] = 10;
-    }
-
     return knowledge;
 }
 
