@@ -28,13 +28,13 @@ TEST(CapExpGain, LeavesTheCapItselfAlone)
 
 // Starting value for all base stats; low enough that level-ups above 6 roll for a stat gain.
 constexpr int STARTING_STAT = 10;
-// Learning not divisible by LEA_PRAC_FACTOR so per-level subtraction drifts from recounting.
+// Learning not divisible by 5 so per-level subtraction drifts from recounting.
 constexpr int LOSS_LEARNING = 11;
 // Practice sessions already spent before level loss, to verify recounting accounts for them.
 constexpr int SPENT_SESSIONS = 4;
 // Maximum RNG seeds tried when searching for a gain that raises learning (~14% of stat raises).
 constexpr unsigned int MAX_SEED = 500;
-// Baseline practice sessions granted to every character (matches free_pracs in char_utils.cpp).
+// Baseline practice sessions granted to every character.
 constexpr int FREE_SESSIONS = 10;
 
 // Count of "+1 learn" exploit log records captured by the active ScopedLearningRecordCount.
@@ -139,7 +139,7 @@ LevelUpOutcome gain_levels_raising_learning(int starting_level, int target_level
 // Returns total practice sessions earned at 'level' with rolled 'learning'.
 int unspent_sessions(int level, int learning)
 {
-    return level * PRACS_PER_LEVEL + level * learning / LEA_PRAC_FACTOR + FREE_SESSIONS;
+    return level * 3 + level * learning / 5 + FREE_SESSIONS;
 }
 
 // A +1 learning gain on level-up must update available practice sessions immediately rather than

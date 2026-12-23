@@ -42,7 +42,7 @@ dependencies.
 | Component | Responsibility | Look here for | Live server |
 | --- | --- | --- | --- |
 | `class_catalog` | Decides the facts and formulas for races, classes and profession points, and holds a tested copy of the server's skill table. | Race numbers and traits, creation points, standard classes, skill names and levels | Partly: all but `skill_catalog.h` |
-| `character_creation` | Decides how abilities are rolled, and reproduces the server's starting records and level gains outside the server. | Ability rolls, starting records, level gains | Partly: `ability_rolls.h` |
+| `character_creation` | Decides how abilities are rolled and what a character's levels, abilities and practice give it, and reproduces the server's starting records and level gains outside the server. | Ability rolls, maximum hit points, mana and moves, practice sessions, starting records, level gains | Partly: `ability_rolls.h`, `maximum_pools.h`, `practice_sessions.h` |
 | `roster_order` | Decides which of an account's characters a roster shows, and in what order. | Roster sorting, filters, a race's side | Yes |
 | `account_domain` | Decides the rules of accounts: acceptable names and passwords, mailed codes, record changes, mail wording and password hashing. | Identity rules, code limits, account mails, `AccountService`, `PasswordHasher` | Partly: `account_changes.h`, `account_emails.h`, `code_answers.h`, `identity_rules.h`, `mailed_code.h` |
 

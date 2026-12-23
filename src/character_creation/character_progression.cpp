@@ -1,6 +1,8 @@
 #include "rots/character_creation/character_progression.h"
 
 #include "rots/character_creation/ability_rolls.h"
+#include "rots/character_creation/maximum_pools.h"
+#include "rots/character_creation/practice_sessions.h"
 #include "rots/class_catalog/profession_coefficient.h"
 #include "rots/class_catalog/profession_points.h"
 #include "rots/class_catalog/race_traits.h"
@@ -20,10 +22,6 @@ constexpr int REROLL_MAX_SUM = 93;
 constexpr int STAT_HIKE_BASE_CHANCE = 14;
 constexpr int STAT_HIKE_LEFTOVER_POINTS = 16;
 constexpr int IMMORTAL_CONDITION_OFF = 255; // (unsigned char)-1
-constexpr int FREE_PRACTICES = 10;
-constexpr int PRACTICES_PER_LEVEL = 3;
-constexpr int LEARNING_PER_PRACTICE = 5;
-constexpr double HIT_POINT_CHANCE_THRESHOLD = 0.98;
 
 int profession_coeff(const persistence_dto::CharacterRecord &character, int profession) {
     if (profession == class_catalog::PROFESSION_GENERAL) {
@@ -163,9 +161,7 @@ int spent_practice_count(const persistence_dto::CharacterRecord &character) {
 
 void update_available_practice_sessions(persistence_dto::CharacterRecord &character) {
     const int max_practices =
-        character.level * PRACTICES_PER_LEVEL +
-        character.level * character.rolled_abilities.learning / LEARNING_PER_PRACTICE +
-        FREE_PRACTICES;
+        earned_practice_sessions(character.level, character.rolled_abilities.learning);
     character.spells_to_learn = max_practices - spent_practice_count(character);
 }
 
@@ -256,7 +252,7 @@ void advance_to_level(persistence_dto::CharacterRecord &in_out_character, int ta
 
         const int next_mini = ++in_out_character.mini_level;
         if (in_out_character.max_mini_level < in_out_character.mini_level) {
-            if (random.unit() >= HIT_POINT_CHANCE_THRESHOLD) {
+            if (random.unit() >= HIT_POINT_DRAW) {
                 ++in_out_character.rolled_abilities.hit;
             }
         }
@@ -364,50 +360,41 @@ SkillKnowledge recalculate_skills(persistence_dto::CharacterRecord &in_out_chara
 
 DerivedMaximums compute_derived_maximums(const persistence_dto::CharacterRecord &character,
                                          const SkillKnowledge &knowledge) {
-    const int capped_level = std::min(class_catalog::LEVEL_MAX, character.level);
-    const int capped_mini_level = std::min(class_catalog::LEVEL_MAX * 100, character.mini_level);
-    const int con = character.temporary_abilities.constitution;
-    const int intel = character.temporary_abilities.intelligence;
-    const int wil = character.temporary_abilities.will;
-    const int dex = character.temporary_abilities.dexterity;
+    const auto profession_level = [&character](int profession) -> int {
+        return character.professions[static_cast<std::size_t>(profession - 1)].level;
+    };
+    const int mystic_level = profession_level(class_catalog::PROFESSION_MYSTIC);
 
-    const int hp_coeff =
-        class_catalog::hit_point_coefficient(profession_split(character), character.race);
-    int max_hit = 10 + capped_level + character.rolled_abilities.hit * con / 20 +
-                  (hp_coeff * (con + 20) / 14) * capped_mini_level / 100000;
-    if (character.specialization == class_catalog::SPECIALIZATION_DEFENDER) {
-        max_hit += max_hit / 10;
+    PoolSources sources;
+    sources.race = character.race;
+    sources.level = character.level;
+    sources.mini_level = character.mini_level;
+    sources.constitution = character.temporary_abilities.constitution;
+    sources.intelligence = character.temporary_abilities.intelligence;
+    sources.will = character.temporary_abilities.will;
+    sources.base_hit = character.rolled_abilities.hit;
+    sources.base_mana = character.rolled_abilities.mana;
+    sources.base_move = character.rolled_abilities.move;
+    sources.mage_level = profession_level(class_catalog::PROFESSION_MAGE);
+    sources.ranger_level = profession_level(class_catalog::PROFESSION_RANGER);
+    // The server hides stealth, but not travelling, from body type 2.
+    if (character.bodytype != 2) {
+        sources.stealth_knowledge =
+            knowledge[static_cast<std::size_t>(class_catalog::SKILL_STEALTH)];
     }
-    const int stealth = character.bodytype == 2
-                            ? 0
-                            : knowledge[static_cast<std::size_t>(class_catalog::SKILL_STEALTH)];
-    max_hit = std::max(max_hit - (stealth * capped_level + stealth * 3) / 33, 10);
-
-    const int mage_level =
-        character.professions[static_cast<std::size_t>(class_catalog::PROFESSION_MAGE - 1)].level;
-    const int mystic_level =
-        character.professions[static_cast<std::size_t>(class_catalog::PROFESSION_MYSTIC - 1)].level;
-    const int ranger_level =
-        character.professions[static_cast<std::size_t>(class_catalog::PROFESSION_RANGER - 1)].level;
-
-    const int max_mana = character.rolled_abilities.mana + intel + wil / 2 + mage_level * 2;
-    int max_move = character.rolled_abilities.move + con + 20 + ranger_level +
-                   knowledge[static_cast<std::size_t>(class_catalog::SKILL_TRAVELLING)] / 4;
-    if (character.race == class_catalog::RACE_WOOD_ELF ||
-        character.race == class_catalog::RACE_HIGH_ELF) {
-        max_move += 15;
-    }
-    if (character.race == class_catalog::RACE_BEORNING) {
-        max_move += 50;
-    }
+    sources.travelling_knowledge =
+        knowledge[static_cast<std::size_t>(class_catalog::SKILL_TRAVELLING)];
+    sources.is_defender = character.specialization == class_catalog::SPECIALIZATION_DEFENDER;
+    sources.points = profession_split(character);
+    const MaximumPools maximums = maximum_pools(sources);
 
     return {
-        max_hit,
-        max_mana,
-        max_move,
-        60 + 5 * dex,
+        maximums.hit,
+        maximums.mana,
+        maximums.move,
+        60 + 5 * character.temporary_abilities.dexterity,
         class_catalog::base_perception(character.race) + mystic_level * 2,
-        mystic_level + wil,
+        mystic_level + character.temporary_abilities.will,
     };
 }
 
