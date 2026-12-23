@@ -328,6 +328,7 @@ set(ROTS_TEST_SOURCES
     tests/test_random_utils.cpp
     tests/test_random_utils_tests.cpp
     tests/weapon_master_handler_tests.cpp
+    tests/weapon_speed_tests.cpp
     tests/world_clock_tests.cpp
     tests/load_scalp_tests.cpp
     tests/creation_dialogue_tests.cpp

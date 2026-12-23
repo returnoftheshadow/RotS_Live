@@ -485,6 +485,27 @@ int get_bow_weapon_damage(const obj_data& weapon)
     return level_factor + weapon.get_ob_coef() + weapon.get_bulk();
 }
 
+int weapon_swing_speed(int ability, int weight, int bulk)
+{
+    // 64-bit: shaping accepts weights and bulks whose product overflows an int.
+    const long long resistance = static_cast<long long>(weight) * (static_cast<long long>(bulk) + 3);
+    if (resistance == 0) {
+        return 0;
+    }
+    return static_cast<int>(static_cast<long long>(ability) * 2500000 / resistance);
+}
+
+int combined_swing_speed(int swing_speed, int null_speed)
+{
+    if (swing_speed == 0 || null_speed == 0) {
+        return 0;
+    }
+
+    // A bulk below -3 makes swing_speed negative, which can cancel the null_speed term.
+    const int slowness = 1000000 / swing_speed + 1000000 / (null_speed * null_speed);
+    return slowness > 0 ? 1000000 / slowness : 0;
+}
+
 //============================================================================
 int get_weapon_damage(struct obj_data* obj)
 {
@@ -562,23 +583,25 @@ int get_weapon_damage(struct obj_data* obj)
     if (OB_coef > 40)
         OB_coef = 40; /* just against crashes */
 
-    /* dam_coef is about 3000 on avg. low weapon */
-    dam_coef = (40 + obj_level - parry_coef) * (50 - OB_coef) * 4 / 3;
-    dam_coef = dam_coef * (20 - abs(bulk - 3)) / 20;
-
     null_speed = 225;
     // Bug: mutates GET_OBJ_WEIGHT(obj) in place when weight is 0.
     if (GET_OBJ_WEIGHT(obj) == 0)
         GET_OBJ_WEIGHT(obj) = 1;
 
     /* all equal damage in 2-hands, with 20 str 20 dex. 100% attack */
-    str_speed = 2 * 20 * 2500000 / (GET_OBJ_WEIGHT(obj) * (bulk + 3));
+    str_speed = weapon_swing_speed(2 * 20, GET_OBJ_WEIGHT(obj), bulk);
 
-    tmp = (1000000 / (1000000 / str_speed + 1000000 / (null_speed * null_speed)));
+    tmp = combined_swing_speed(str_speed, null_speed);
 
-    // ene_regen is about 100 on average.
-    // Bug: divides dam_coef by ene_regen without guarding ene_regen == 0.
+    // ene_regen is about 100 on average, and 0 for a weapon that cannot be swung.
     ene_regen = do_squareroot(tmp / 100, NULL) / 20;
+    if (ene_regen == 0) {
+        return 0;
+    }
+
+    /* dam_coef is about 3000 on avg. low weapon */
+    dam_coef = (40 + obj_level - parry_coef) * (50 - OB_coef) * 4 / 3;
+    dam_coef = dam_coef * (20 - abs(bulk - 3)) / 20;
     dam_coef = dam_coef / ene_regen * 3;
 
     if (dam_coef > 70)

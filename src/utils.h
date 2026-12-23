@@ -28,8 +28,17 @@ extern char get_current_time_phase(); // returns the portion number of the tick
 void set_current_time_phase(int time_phase);
 // Returns the armor absorption percentage for obj.
 extern int armor_absorb(const struct obj_data* obj);
-// Computes scaled weapon damage for obj.
+// Computes scaled weapon damage for obj; 0 for a weapon too heavy or oddly built to be swung.
 extern int get_weapon_damage(struct obj_data* obj);
+
+// Returns the swing speed that ability (strength or dexterity) gives a weapon of this weight and
+// bulk, or 0 when weight * (bulk + 3) is zero.
+int weapon_swing_speed(int ability, int weight, int bulk);
+
+// Combines a weapon_swing_speed() with the wielder's own limit, null_speed, into the squared speed
+// that attack speed is taken from. Returns 0, never swings, when either is 0 or the two have no
+// positive combination.
+int combined_swing_speed(int swing_speed, int null_speed);
 
 // Public utility functions
 
