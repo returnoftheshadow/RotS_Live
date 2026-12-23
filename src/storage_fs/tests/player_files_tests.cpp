@@ -738,6 +738,22 @@ TEST_F(PlayerStorage, RejectsVersionedIdsThatDisagreeWithTheRecordOrExceedLegacy
     }
 }
 
+TEST_F(PlayerStorage, RejectsVersionedNamesWithoutFiveNumbers)
+{
+    AtomicFileStore scratch(root, *this);
+    for (const std::string version : { "..1.65432.17.0", ".47.1..17.0", ".47.1.65432.17.",
+             ".x.y.65432.z.w", ".47.1.65432.17", ".47.1.65432.17.0.0", ".47.1.65432.17.-1" }) {
+        auto snapshot = fixture();
+        snapshot[2].key += version;
+        EXPECT_FALSE(migrate_players(scratch, snapshot)) << version;
+        EXPECT_FALSE(present("accounts")) << version;
+    }
+
+    auto snapshot = fixture();
+    snapshot[2].key += ".47.1.0065432.17.0";
+    EXPECT_TRUE(migrate_players(scratch, snapshot));
+}
+
 TEST_F(PlayerStorage, PreservesOriginalInventoryWhenAMoveExceedsTheDocumentDepthLimit)
 {
     AtomicFileStore scratch(root, *this);

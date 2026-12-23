@@ -574,6 +574,40 @@ namespace {
             Reason::UNPORTABLE_NAME);
     }
 
+    TEST(PlayerImportPlan, TakesOnlyPlayerFileNamesWithFiveNumbersAndAnId)
+    {
+        struct NameCase {
+            std::string file; // Name in players/A-E.
+            bool taken = false; // The import reads it as a player file.
+        };
+        const std::vector<NameCase> cases {
+            { "bob", true },
+            { "bob.1.2.42.4.5", true },
+            { "bob.1.2.0042.4.5", true },
+            { "bob.1.2.3000000000.4.5", true },
+            { "bob..2.42.4.5", false },
+            { "bob.1.2..4.5", false },
+            { "bob.1.2.42.4.", false },
+            { "bob.x.y.42.z.w", false },
+            { "bob.1.2.42.4.-5", false },
+            { "bob.1.2.42.4", false },
+            { "bob.1.2.42.4.5.6", false },
+            { "bob.", false },
+            { "bob.bak", false },
+            { "bob.1.2.0.4.5", false },
+            { "bob.1.2.99999999999999999999.4.5", false },
+            { "bob.1.2." + std::string(68, '0') + "42.4.5", false }, // 80 bytes.
+            { "Bob.1.2.42.4.5", false },
+        };
+        for (const auto& name_case : cases) {
+            const auto plan
+                = planned({ { "players/A-E/" + name_case.file, player_text("Bob", 42) } });
+            const bool unexpected
+                = !plan.held.empty() && plan.held.front().reason == HoldReason::UNEXPECTED_FILE;
+            EXPECT_EQ(!unexpected, name_case.taken) << name_case.file;
+        }
+    }
+
     TEST(PlayerImportPlan, AccountsForEveryOtherFile)
     {
         const auto plan = planned({ { "players/ZZZ/gone", "deleted" },

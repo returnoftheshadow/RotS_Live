@@ -355,6 +355,38 @@ TEST_F(StorageFs, RejectsAmbiguousKeysAndRelativeRootsWithoutLeakingPayloads)
     EXPECT_EQ(diagnostic.find("secret"), std::string::npos);
 }
 
+TEST_F(StorageFs, RefusesEveryDeviceNameWhateverItsCaseOrExtension)
+{
+    AtomicFileStore store(root, *this);
+    for (const std::string device : { "con", "prn", "aux", "nul", "conin$", "conout$", "com0",
+             "com1", "com9", "lpt0", "lpt1", "lpt9", "CON", "Com0.txt", "con .txt", "ConIn$.a.b" }) {
+        const auto saved = store.replace(device, "data");
+        ASSERT_FALSE(saved) << device;
+        EXPECT_EQ(*saved.error(), StoreError::INVALID_ARGUMENT) << device;
+    }
+
+    for (const std::string name : { "conx", "com", "com10", "lptx", "u-con", "a.con", "con-1" }) {
+        EXPECT_TRUE(store.replace(name, "data")) << name;
+    }
+}
+
+TEST_F(StorageFs, RefusesNamesSomeSystemsCannotStore)
+{
+    AtomicFileStore store(root, *this);
+    for (const char refused : std::string_view("<>:\"\\|?*~\x01\x1f\x7f\x80\xe9")) {
+        const std::string name = std::string("a") + refused + "b";
+        EXPECT_FALSE(store.replace(name, "data")) << static_cast<int>(refused);
+    }
+
+    for (const std::string name : { "a ", "a.", " ", ".rots-txn-", ".ROTS-TXN-a" }) {
+        EXPECT_FALSE(store.replace(name, "data")) << name;
+    }
+
+    for (const std::string name : { " a", ".a", "a b", "a@b.c", "%+-_$!", ".rots-tx" }) {
+        EXPECT_TRUE(store.replace(name, "data")) << name;
+    }
+}
+
 TEST_F(StorageFs, RejectsRedirectedLeavesAndParents)
 {
     std::error_code error;

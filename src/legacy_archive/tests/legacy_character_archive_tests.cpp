@@ -123,6 +123,20 @@ TEST(LegacyCharacterArchive, PortableSegmentEncodingRoundTripsReservedAndPrefixe
     EXPECT_EQ(legacy_archive::encode_portable_segment("com0"), "com0");
 }
 
+TEST(LegacyCharacterArchive, EscapesTheDeviceNamesItAlwaysHasAndNoOthers)
+{
+    for (const std::string device : { "con", "prn", "aux", "nul", "com1", "com5", "com9", "lpt1",
+             "lpt9", "CON", "con.obj", "con .obj", "Aux.1.2.3.4.5" }) {
+        EXPECT_EQ(legacy_archive::encode_portable_segment(device), "u-" + device);
+    }
+
+    // storage_fs refuses the first four as device names. The archive writes them as they are.
+    for (const std::string name : { "com0", "lpt0", "conin$", "conout$", "COM0.obj", "com10",
+             "com", "lptx", "conx", "nul-l" }) {
+        EXPECT_EQ(legacy_archive::encode_portable_segment(name), name);
+    }
+}
+
 TEST(LegacyCharacterArchive, FoldsOnlyAsciiCapitalsInNamesAndPrefixes)
 {
     EXPECT_EQ(legacy_archive::encode_portable_segment("COM1"), "u-COM1");
@@ -457,6 +471,56 @@ TEST(LegacyCharacterArchive, RestoreDetectsLiveVersionedPlayerAndIgnoresNegative
     EXPECT_FALSE(legacy_archive::restore_bundle(root, "aragorn", "1000-42", result, error_message));
     EXPECT_FALSE(error_message.empty());
     EXPECT_FALSE(path_exists(root / "players/A-E/aragorn.20.1.42.1000.0"));
+}
+
+TEST(LegacyCharacterArchive, RestoreCountsOnlyVersionedNamesWithFiveNumbersAsLive)
+{
+    struct NameCase {
+        std::string file; // Name in players/A-E.
+        bool live = false; // It stops a restore of aragorn.
+    };
+    const std::vector<NameCase> cases = {
+        { "aragorn.1.2.42.4.5", true },
+        { "aragorn.1.2.0.4.5", true },
+        { "aragorn.1.2.99999999999999999999.4.5", true },
+        { "aragorn.1.2." + std::string(80, '0') + "42.4.5", true },
+        { "aragorn..2.42.4.5", false },
+        { "aragorn.1.2..4.5", false },
+        { "aragorn.1.2.42.4.", false },
+        { "aragorn.x.y.42.z.w", false },
+        { "aragorn.1.2.42.4", false },
+        { "aragorn.1.2.42.4.5.6", false },
+        { "aragorn.bak", false },
+        { "aragornx.1.2.42.4.5", false },
+    };
+    for (const NameCase& name_case : cases) {
+        ScopedTempDir temp;
+        const fs::path root = temp.path();
+        write_file(root / "legacy_archive/A-E/aragorn/1000-1/players/aragorn", "archived");
+        write_file(root / "players/A-E" / name_case.file, "live");
+
+        legacy_archive::RestoreResult result;
+        std::string error_message;
+        const bool restored
+            = legacy_archive::restore_bundle(root, "aragorn", "1000-1", result, error_message);
+        EXPECT_EQ(restored, !name_case.live) << name_case.file << ": " << error_message;
+    }
+}
+
+TEST(LegacyCharacterArchive, FilesEachNameUnderItsFirstLetter)
+{
+    const fs::path root = "lib";
+    const std::vector<std::pair<std::string, std::string>> cases = {
+        { "Aragorn", "A-E" }, { "eowyn", "A-E" }, { "Frodo", "F-J" }, { "jago", "F-J" },
+        { "kili", "K-O" }, { "Olog", "K-O" }, { "pippin", "P-T" }, { "Tom", "P-T" },
+        { "Ugluk", "U-Z" }, { "zed", "U-Z" }, { " \tBob ", "A-E" }, { "9lives", "ZZZ" },
+        { "_x", "ZZZ" }, { "", "ZZZ" }, { "\xC3\x89owyn", "ZZZ" }, { "@x", "ZZZ" }, { "[x", "ZZZ" }
+    };
+    for (const std::pair<std::string, std::string>& name_case : cases) {
+        const fs::path directory
+            = legacy_archive::character_archive_directory(root, name_case.first);
+        EXPECT_EQ(directory.parent_path().filename(), name_case.second) << name_case.first;
+    }
 }
 
 TEST(LegacyCharacterArchive, ArchiveRemainingFilesReusesExistingBundleWithoutOverwriting)
