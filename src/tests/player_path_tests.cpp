@@ -11,7 +11,7 @@
 
 #include <gtest/gtest.h>
 
-#include <cstdlib>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -21,6 +21,7 @@
 #include <vector>
 
 void build_directory(const char* TheDir);
+void build_player_index(void);
 void save_player(struct char_data* ch, int load_room, int index_pos);
 
 namespace {
@@ -176,6 +177,29 @@ TEST(PlayerPaths, SavingWritesTheVersionedFileInTheNamesFolder)
     }
 }
 
+TEST(PlayerPaths, TheBootIndexesTheLetterFoldersInOrderAndSkipsDeletedCharacters)
+{
+    const rots_tests::TemporaryWorkingDirectory directory;
+    create_folders("players");
+    const std::vector<std::string> names { "bob", "frodo", "kili", "tom", "zed" };
+    for (const std::string& name : names) {
+        // Level 30 keeps the boot from deleting the character as idle.
+        const std::string file = name + ".30.1.77.1700000000.0";
+        write_file("players/" + account::account_bucket_for_name(name) + "/" + file, "saved");
+    }
+    write_file("players/ZZZ/amy.30.1.77.1700000000.0", "deleted");
+
+    const ScopedPlayerTableReset player_table_reset;
+    build_player_index();
+    ASSERT_EQ(top_of_p_table, 4);
+    for (std::size_t index = 0; index < names.size(); ++index) {
+        const std::string folder = account::account_bucket_for_name(names[index]);
+        EXPECT_EQ(player_table[index].name, names[index]);
+        EXPECT_EQ(player_table[index].ch_file,
+            "players/" + folder + "/" + names[index] + ".30.1.77.1700000000.0");
+    }
+}
+
 // The offline importers and the archive refuse a name with an empty number. The game takes it.
 TEST(PlayerPaths, TheBootIndexPrefersAVersionedFileEvenWithEmptyNumbers)
 {
@@ -184,7 +208,8 @@ TEST(PlayerPaths, TheBootIndexPrefersAVersionedFileEvenWithEmptyNumbers)
         int idnum = 0; // ID the index takes from it.
     };
     for (const VersionCase& version_case : std::vector<VersionCase> { { ".30.1.77.1700000000.0", 77 },
-             { "..5.3.77.12", 3 }, { ".1..77.4.5", 77 }, { ".1.2.77..5", 77 }, { ".....5", 0 } }) {
+             { "..2.77.4.5", 77 }, { ".1..77.4.5", 77 }, { ".1.2..4.5", 0 }, { ".1.2.77..5", 77 },
+             { "..5.3.77.12", 3 }, { ".....5", 0 } }) {
         const rots_tests::TemporaryWorkingDirectory directory;
         create_folders("players");
         write_file("players/A-E/bob", "flat");
@@ -215,8 +240,9 @@ TEST(PlayerPaths, MigrationFindsAVersionedFileEvenWithEmptyNumbers)
         bool found = false; // The migration reads the file.
     };
     for (const VersionCase& version_case : std::vector<VersionCase> {
-             { ".30.1.77.1700000000.0", true }, { "..5.3.77.12", true }, { ".1..77.4.5", true },
-             { ".1.2..4.5", true }, { ".....5", true }, { ".1.2.77.4.", false },
+             { ".30.1.77.1700000000.0", true }, { "..2.77.4.5", true }, { ".1..77.4.5", true },
+             { ".1.2..4.5", true }, { ".1.2.77..5", true }, { "..5.3.77.12", true },
+             { ".....5", true }, { ".1.2.77.4.", false },
              { ".x.2.77.4.5", false }, { ".1.2.77.4", false }, { ".1.2.77.4.5.6", false },
              { ".1.2.77.4.-5", false }, { ".bak", false } }) {
         const rots_tests::TemporaryWorkingDirectory directory;
