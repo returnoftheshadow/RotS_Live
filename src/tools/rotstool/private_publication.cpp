@@ -18,18 +18,18 @@ namespace {
 namespace fs = std::filesystem;
 
 constexpr std::size_t MAX_STAGE_RESERVE_ATTEMPTS = 8;
-constexpr std::string_view STAGE_PREFIX = ".rots-stage-";
 constexpr std::array<char, 16> HEX_DIGITS = {'0', '1', '2', '3', '4', '5', '6', '7',
                                              '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'};
 
 // Generates a random opaque staging directory name containing no account identifiers.
-std::string make_stage_name() {
+std::string make_stage_name(std::string_view name_prefix)
+{
     std::random_device random_source;
     std::uint64_t high = static_cast<std::uint64_t>(random_source());
     std::uint64_t low = static_cast<std::uint64_t>(random_source());
     std::uint64_t value = (high << 32) ^ low;
-    std::string name(STAGE_PREFIX);
-    name.reserve(STAGE_PREFIX.size() + 16);
+    std::string name(name_prefix);
+    name.reserve(name_prefix.size() + 16);
     for (int shift = 60; shift >= 0; shift -= 4) {
         name.push_back(HEX_DIGITS[(value >> shift) & 0x0f]);
     }
@@ -403,13 +403,15 @@ PrivateStaging::~PrivateStaging() {
 }
 
 rots::outcome::Outcome<std::monostate, PublicationError>
-PrivateStaging::reserve(const fs::path &parent_dir, const PublicationOps &operations) {
+PrivateStaging::reserve(const fs::path& parent_dir, const PublicationOps& operations,
+    std::string_view name_prefix)
+{
     using Result = rots::outcome::Outcome<std::monostate, PublicationError>;
     if (staging_owned) {
         return Result::failure({"stage_reserve", "Staging instance already reserved.", {}});
     }
     for (std::size_t attempt = 0; attempt < MAX_STAGE_RESERVE_ATTEMPTS; ++attempt) {
-        const std::string name = make_stage_name();
+        const std::string name = make_stage_name(name_prefix);
         const fs::path candidate = parent_dir / name;
         std::error_code error;
         const bool created = operations.create_directory(candidate, error);
@@ -603,6 +605,37 @@ PrivateStaging::publish_file(std::string_view staged_name, const fs::path &final
     return Result::success({});
 }
 
+rots::outcome::Outcome<std::string, PublicationError>
+PrivateStaging::read_back(const fs::path& final_path) const
+{
+    using Result = rots::outcome::Outcome<std::string, PublicationError>;
+    const std::string replaced(READBACK_REPLACED);
+    const auto link = std::find_if(published_links.begin(), published_links.end(),
+        [&final_path](const PublishedLink& published) {
+            return published.final_path == final_path;
+        });
+    if (finished || ops == nullptr || link == published_links.end()) {
+        return Result::failure({ replaced, "File was not published by this run.", { } });
+    }
+
+    std::error_code error;
+    const fs::file_status status = ops->symlink_status(final_path, error);
+    if (error || status.type() != fs::file_type::regular) {
+        return Result::failure({ replaced, "Published file changed type or is gone.", error });
+    }
+    const bool same = ops->equivalent(final_path, link->staged_path, error);
+    if (error || !same) {
+        return Result::failure({ replaced, "Published file no longer matches staged file.", error });
+    }
+
+    std::string bytes;
+    if (!ops->read_regular_file(final_path, bytes, error)) {
+        return Result::failure(
+            { "readback", describe_error("Could not read published file.", error), error });
+    }
+    return Result::success(std::move(bytes));
+}
+
 bool PrivateStaging::remove_staged_and_staging_dir(CleanupReport &in_out_report) {
     bool staged_clean = true;
     for (auto it = staged_files.rbegin(); it != staged_files.rend(); ++it) {
@@ -685,10 +718,12 @@ CleanupReport PrivateStaging::rollback() {
         std::error_code error;
         const fs::file_status status = ops->symlink_status(it->final_path, error);
         if (is_not_found(status, error)) {
+            report.output_not_ours = true;
             continue;
         }
         if (error) {
             report.clean = false;
+            report.output_not_ours = true;
             all_links_removed = false;
             report.residue.push_back(describe_error(
                 "Published file #" + std::to_string(it->ordinal) + " could not be inspected",
@@ -697,6 +732,7 @@ CleanupReport PrivateStaging::rollback() {
         }
         if (status.type() == fs::file_type::symlink || status.type() != fs::file_type::regular) {
             report.clean = false;
+            report.output_not_ours = true;
             all_links_removed = false;
             report.residue.push_back("Published file #" + std::to_string(it->ordinal) +
                                      " changed type and was left untouched");
@@ -705,6 +741,7 @@ CleanupReport PrivateStaging::rollback() {
         const bool same = ops->equivalent(it->final_path, it->staged_path, error);
         if (error || !same) {
             report.clean = false;
+            report.output_not_ours = true;
             all_links_removed = false;
             report.residue.push_back("Published file #" + std::to_string(it->ordinal) +
                                      " no longer matches staged file and was left untouched");
@@ -712,13 +749,14 @@ CleanupReport PrivateStaging::rollback() {
         }
         if (!ops->remove(it->final_path, error) || error) {
             report.clean = false;
+            report.output_left = true;
             all_links_removed = false;
             report.residue.push_back(describe_error(
                 "Published file #" + std::to_string(it->ordinal) + " could not be removed", error));
         }
     }
 
-    (void)remove_staged_and_staging_dir(report);
+    report.staging_left = !remove_staged_and_staging_dir(report);
 
     // Only walk directories upward when nothing blocked removal below them.
     bool stop_dirs = !all_links_removed;
@@ -782,7 +820,7 @@ CleanupReport PrivateStaging::cleanup_staging() {
         return report;
     }
     finished = true;
-    (void)remove_staged_and_staging_dir(report);
+    report.staging_left = !remove_staged_and_staging_dir(report);
     return report;
 }
 

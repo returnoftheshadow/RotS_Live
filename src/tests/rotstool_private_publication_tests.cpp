@@ -456,6 +456,42 @@ TEST(PrivatePublicationTests, StreamPreparedFileSealAndPublishSupportsSingleFile
     EXPECT_EQ(list_names(root.path()), std::set<std::string>{"objects.html"});
 }
 
+TEST(PrivatePublicationTests, ReadBackReturnsBytesOnlyWhileThePublishedFileIsStillOurs)
+{
+    TempDirGuard root("priv-pub-read-back");
+    PrivateStaging staging;
+    ASSERT_TRUE(staging.reserve(root.path(), PublicationOps::system(), ".rots-custom-"));
+    EXPECT_EQ(staging.safe_locator().find(".rots-custom-"), 0u);
+    ASSERT_TRUE(staging.stage_file("entry-1", "owned data"));
+    const fs::path output = root.path() / "output.html";
+
+    const auto unpublished = staging.read_back(output);
+    ASSERT_FALSE(unpublished);
+    EXPECT_EQ(unpublished.error()->action, READBACK_REPLACED);
+
+    ASSERT_TRUE(staging.publish_file("entry-1", output));
+    const auto ours = staging.read_back(output);
+    ASSERT_TRUE(ours) << ours.error()->reason;
+    EXPECT_EQ(*ours.value(), "owned data");
+
+    std::error_code error;
+    ASSERT_TRUE(fs::remove(output, error)) << error.message();
+    const auto gone = staging.read_back(output);
+    ASSERT_FALSE(gone);
+    EXPECT_EQ(gone.error()->action, READBACK_REPLACED);
+
+    write_text(output, "owned data");
+    const auto rival = staging.read_back(output);
+    ASSERT_FALSE(rival);
+    EXPECT_EQ(rival.error()->action, READBACK_REPLACED);
+
+    const CleanupReport rolled = staging.rollback();
+    EXPECT_TRUE(rolled.output_not_ours);
+    EXPECT_FALSE(rolled.output_left);
+    EXPECT_FALSE(rolled.staging_left);
+    EXPECT_EQ(list_names(root.path()), std::set<std::string> { "output.html" });
+}
+
 TEST(PrivatePublicationTests, PublishRefusesRivalAndUnsupportedHardLinksWithoutFallback) {
     TempDirGuard root("priv-pub-rival");
     const fs::path rival = root.path() / "objects.html";
@@ -778,6 +814,40 @@ TEST(FixtureStorageOfflineTests, PublishStopsRollbackAndReportsResidueWhenLeafIs
     EXPECT_FALSE(result.error()->recovery.empty());
     expect_no_secret_leak(result.error()->reason + result.error()->recovery);
     EXPECT_EQ(read_text(replaced_leaf), "replaced before rollback");
+}
+
+TEST(FixtureStorageOfflineTests, ReportsAPublishedFileReplacedBeforeItIsReadBack)
+{
+    const std::pair<const char*, const char*> replaced_files[] = {
+        { "account.json", "Published account file no longer matches staging." },
+        { "alaric.character.json", "Published character file no longer matches staging." },
+        { "alaric.objects.json", "Published objects file no longer matches staging." },
+        { "alaric.exploits.json", "Published exploits file no longer matches staging." },
+    };
+    for (const auto& [file_name, reason] : replaced_files) {
+        TempDirGuard root("fixture-replaced");
+        // Swaps in a different file with the same bytes, so only its identity gives it away.
+        FaultingOps ops;
+        ops.on_create_hard_link = [name = file_name](const fs::path& target,
+                                      const fs::path& link_path, std::error_code& out_error) {
+            PublicationOps::system().create_hard_link(target, link_path, out_error);
+            if (link_path.filename() == name) {
+                std::error_code error;
+                fs::remove(link_path, error);
+                fs::copy_file(target, link_path, error);
+                EXPECT_FALSE(error) << error.message();
+            }
+        };
+        FakePasswordHasher hasher;
+        FixtureStorageOptions options;
+        options.ops = &ops;
+        options.hasher = &hasher;
+        const auto result = publish_fixture_account(make_sample_input(), root.path(), TEST_NOW, options);
+        ASSERT_FALSE(result) << file_name;
+        EXPECT_EQ(result.error()->stage, "verify") << file_name;
+        EXPECT_EQ(result.error()->reason, reason);
+        EXPECT_FALSE(result.error()->recovery.empty()) << file_name;
+    }
 }
 
 TEST(FixtureStorageOfflineTests, PublishRedactsHashFailure) {

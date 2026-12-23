@@ -1,6 +1,8 @@
 #include "../storage_fs/tests/storage_fixture.h"
 #include "catalog_objects_command.h"
 #include "fixtures/obj2html/catalog_html.h"
+#include "import_roots.h"
+#include "private_publication.h"
 #include "rotstool_command.h"
 
 #include <gtest/gtest.h>
@@ -8,6 +10,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <map>
 #include <sstream>
@@ -62,6 +65,86 @@ namespace {
         ASSERT_FALSE(stream.fail()) << path;
     }
 
+    // Failures and races a test can inject into one catalog export. Empty members inject nothing.
+    struct CatalogFaults {
+        std::function<void(const disk::path& output)> before_link; // Just before publishing.
+        std::function<void(const disk::path& output)> after_link; // Published, not yet verified.
+        std::errc link_error { }; // Reported by the hard link when set.
+        bool readback_fails = false; // The published file does not read back as rendered.
+        bool staging_removal_fails = false; // No staged file or staging folder can be removed.
+        bool output_removal_fails = false; // The published file cannot be rolled back.
+    };
+
+    // Injects one CatalogFaults into the publisher's file operations.
+    class FaultingOps final : public publication::PublicationOps {
+    public:
+        explicit FaultingOps(const CatalogFaults& faults)
+            : faults(faults)
+        {
+        }
+
+        void create_hard_link(const disk::path& target, const disk::path& link_path,
+            std::error_code& out_error) const noexcept override
+        {
+            if (faults.before_link) {
+                faults.before_link(link_path);
+            }
+            if (faults.link_error != std::errc { }) {
+                out_error = std::make_error_code(faults.link_error);
+                return;
+            }
+            PublicationOps::create_hard_link(target, link_path, out_error);
+            if (!out_error && faults.after_link) {
+                faults.after_link(link_path);
+            }
+        }
+
+        bool read_regular_file(const disk::path& path, std::string& out_bytes,
+            std::error_code& out_error) const noexcept override
+        {
+            if (faults.readback_fails) {
+                out_error = std::make_error_code(std::errc::io_error);
+                return false;
+            }
+            return PublicationOps::read_regular_file(path, out_bytes, out_error);
+        }
+
+        bool remove(const disk::path& path, std::error_code& out_error) const noexcept override
+        {
+            const bool is_staging = path.string().find(".rots-catalog-") != std::string::npos;
+            if (is_staging ? faults.staging_removal_fails : faults.output_removal_fails) {
+                out_error = std::make_error_code(std::errc::permission_denied);
+                return false;
+            }
+            return PublicationOps::remove(path, out_error);
+        }
+
+    private:
+        const CatalogFaults& faults; // What to inject; outlives this object.
+    };
+
+    int run_with_faults(const std::vector<std::string>& arguments, std::ostream& out,
+        std::ostream& err, const CatalogFaults& faults)
+    {
+        return run_catalog_objects_with_ops(arguments, out, err, FaultingOps(faults));
+    }
+
+    // Replaces the random part of a staging folder name so whole messages can be compared.
+    std::string with_staging_name_masked(std::string text)
+    {
+        const std::string prefix = ".rots-catalog-";
+        constexpr std::size_t RANDOM_DIGITS = 16;
+        auto at = text.find(prefix);
+        while (at != std::string::npos) {
+            const auto digits = at + prefix.size();
+            const auto end = text.find_first_not_of("0123456789abcdef", digits);
+            EXPECT_EQ(end - digits, RANDOM_DIGITS) << text;
+            text.replace(digits, end - digits, "*");
+            at = text.find(prefix, digits);
+        }
+        return text;
+    }
+
     class CatalogObjectsTest : public rots::storage_fs::testing_support::ScratchTree {
     protected:
         void SetUp() override
@@ -84,6 +167,13 @@ namespace {
                 "--lib", (root / "lib").string(),
                 "--output", (root / "output/objects.html").string(),
                 selector };
+        }
+
+        // The arguments after the command's own name, for a file in the output folder.
+        std::vector<std::string> args_for(const std::string& file_name) const
+        {
+            return { "--lib", (root / "lib").string(), "--output",
+                (root / "output" / file_name).string(), "all" };
         }
     };
 
@@ -417,15 +507,16 @@ namespace {
 
         // Late collision right before hard link preserves rival and cleans staging.
         {
-            CatalogObjectsHooks hooks;
-            hooks.before_link = [](const disk::path& target) {
+            CatalogFaults faults;
+            faults.before_link = [](const disk::path& target) {
                 std::ofstream rival(target, std::ios::binary);
                 rival << "rival";
             };
             std::ostringstream out;
             std::ostringstream err;
-            EXPECT_EQ(run_catalog_objects_with_hooks(args, out, err, hooks), EXIT_CODE_FAILURE);
-            EXPECT_NE(err.str().find("OUTPUT_ALREADY_EXISTS"), std::string::npos);
+            EXPECT_EQ(run_with_faults(args, out, err, faults), EXIT_CODE_FAILURE);
+            EXPECT_EQ(with_staging_name_masked(err.str()),
+                "ERROR catalog objects stage=publish item=output reason=OUTPUT_ALREADY_EXISTS\n");
             EXPECT_EQ(bytes("output/objects.html"), "rival");
             EXPECT_FALSE(has_staging_residue(root / "output"));
             ASSERT_TRUE(disk::remove(root / "output/objects.html"));
@@ -433,49 +524,50 @@ namespace {
 
         // Unsupported hard links fail closed with no published output and clean staging.
         {
-            CatalogObjectsHooks hooks;
-            hooks.create_link = [](const disk::path&, const disk::path&, std::error_code& error) {
-                error = std::make_error_code(std::errc::operation_not_supported);
-            };
+            CatalogFaults faults;
+            faults.link_error = std::errc::operation_not_supported;
             std::ostringstream out;
             std::ostringstream err;
-            EXPECT_EQ(run_catalog_objects_with_hooks(args, out, err, hooks), EXIT_CODE_FAILURE);
-            EXPECT_NE(err.str().find("HARD_LINK_FAILED"), std::string::npos);
+            EXPECT_EQ(run_with_faults(args, out, err, faults), EXIT_CODE_FAILURE);
+            EXPECT_EQ(with_staging_name_masked(err.str()),
+                "ERROR catalog objects stage=publish item=output reason=HARD_LINK_FAILED\n");
             EXPECT_FALSE(present("output/objects.html"));
             EXPECT_FALSE(has_staging_residue(root / "output"));
         }
 
         // In-place corruption of the linked inode must be caught against expected bytes.
         {
-            CatalogObjectsHooks hooks;
-            hooks.after_link_before_verify = [](const disk::path& target) {
+            CatalogFaults faults;
+            faults.after_link = [](const disk::path& target) {
                 std::ofstream corrupt(target, std::ios::binary | std::ios::app);
                 corrupt << "corrupt";
             };
             std::ostringstream out;
             std::ostringstream err;
-            EXPECT_EQ(run_catalog_objects_with_hooks(args, out, err, hooks), EXIT_CODE_FAILURE);
-            EXPECT_NE(err.str().find("READBACK_VERIFICATION_FAILED"), std::string::npos);
+            EXPECT_EQ(run_with_faults(args, out, err, faults), EXIT_CODE_FAILURE);
+            EXPECT_EQ(with_staging_name_masked(err.str()),
+                "ERROR catalog objects stage=verify item=output reason=READBACK_VERIFICATION_FAILED\n");
             EXPECT_FALSE(present("output/objects.html"));
             EXPECT_FALSE(has_staging_residue(root / "output"));
         }
 
         // Corrupted readback rolls back only our own matching hard link.
         {
-            CatalogObjectsHooks hooks;
-            hooks.verify_content = [](const disk::path&, const disk::path&) { return false; };
+            CatalogFaults faults;
+            faults.readback_fails = true;
             std::ostringstream out;
             std::ostringstream err;
-            EXPECT_EQ(run_catalog_objects_with_hooks(args, out, err, hooks), EXIT_CODE_FAILURE);
-            EXPECT_NE(err.str().find("READBACK_VERIFICATION_FAILED"), std::string::npos);
+            EXPECT_EQ(run_with_faults(args, out, err, faults), EXIT_CODE_FAILURE);
+            EXPECT_EQ(with_staging_name_masked(err.str()),
+                "ERROR catalog objects stage=verify item=output reason=READBACK_VERIFICATION_FAILED\n");
             EXPECT_FALSE(present("output/objects.html"));
             EXPECT_FALSE(has_staging_residue(root / "output"));
         }
 
         // Rival replacing the published leaf before rollback must NOT be deleted.
         {
-            CatalogObjectsHooks hooks;
-            hooks.after_link_before_verify = [](const disk::path& target) {
+            CatalogFaults faults;
+            faults.after_link = [](const disk::path& target) {
                 std::error_code error;
                 disk::remove(target, error);
                 std::ofstream rival(target, std::ios::binary);
@@ -483,8 +575,10 @@ namespace {
             };
             std::ostringstream out;
             std::ostringstream err;
-            EXPECT_EQ(run_catalog_objects_with_hooks(args, out, err, hooks), EXIT_CODE_FAILURE);
-            EXPECT_NE(err.str().find("output_changed_leave_for_manual_recovery"), std::string::npos);
+            EXPECT_EQ(run_with_faults(args, out, err, faults), EXIT_CODE_FAILURE);
+            EXPECT_EQ(with_staging_name_masked(err.str()),
+                "ERROR catalog objects stage=verify item=output reason=READBACK_VERIFICATION_FAILED"
+                " recovery=output_changed_leave_for_manual_recovery\n");
             EXPECT_EQ(bytes("output/objects.html"), "replacement-rival");
             EXPECT_FALSE(has_staging_residue(root / "output"));
             ASSERT_TRUE(disk::remove(root / "output/objects.html"));
@@ -492,22 +586,20 @@ namespace {
 
         // Dual failure: rival replaces leaf AND staging cleanup fails; both advisories appear.
         {
-            CatalogObjectsHooks hooks;
-            hooks.after_link_before_verify = [](const disk::path& target) {
+            CatalogFaults faults;
+            faults.after_link = [](const disk::path& target) {
                 std::error_code error;
                 disk::remove(target, error);
                 std::ofstream rival(target, std::ios::binary);
                 rival << "replacement-rival";
             };
-            hooks.remove_staging_entry = [](const disk::path&, std::error_code& error) {
-                error = std::make_error_code(std::errc::permission_denied);
-                return false;
-            };
+            faults.staging_removal_fails = true;
             std::ostringstream out;
             std::ostringstream err;
-            EXPECT_EQ(run_catalog_objects_with_hooks(args, out, err, hooks), EXIT_CODE_FAILURE);
-            EXPECT_NE(err.str().find("output_changed_leave_for_manual_recovery; remove .rots-catalog-"),
-                std::string::npos);
+            EXPECT_EQ(run_with_faults(args, out, err, faults), EXIT_CODE_FAILURE);
+            EXPECT_EQ(with_staging_name_masked(err.str()),
+                "ERROR catalog objects stage=verify item=output reason=READBACK_VERIFICATION_FAILED"
+                " recovery=output_changed_leave_for_manual_recovery; remove .rots-catalog-* manually\n");
             EXPECT_EQ(bytes("output/objects.html"), "replacement-rival");
             ASSERT_TRUE(disk::remove(root / "output/objects.html"));
             std::error_code cleanup_err;
@@ -518,21 +610,221 @@ namespace {
 
         // Cleanup failure after verified publication still exits 0 with warning and no-retry advice.
         {
-            CatalogObjectsHooks hooks;
-            hooks.remove_staging_entry = [](const disk::path&, std::error_code& error) {
-                error = std::make_error_code(std::errc::permission_denied);
-                return false;
-            };
+            CatalogFaults faults;
+            faults.staging_removal_fails = true;
             std::ostringstream out;
             std::ostringstream err;
-            EXPECT_EQ(run_catalog_objects_with_hooks(args, out, err, hooks), EXIT_CODE_SUCCESS);
+            EXPECT_EQ(run_with_faults(args, out, err, faults), EXIT_CODE_SUCCESS);
             EXPECT_NE(out.str().find("tables=1 entries=1 problems=0 matches=0"), std::string::npos);
-            EXPECT_NE(err.str().find("WARNING catalog objects stage=cleanup"), std::string::npos);
-            EXPECT_NE(err.str().find("without retrying"), std::string::npos);
+            EXPECT_EQ(with_staging_name_masked(err.str()),
+                "WARNING catalog objects stage=cleanup item=.rots-catalog-*"
+                " reason=STAGING_CLEANUP_FAILED recovery=Verified output kept; remove"
+                " .rots-catalog-* manually without retrying.\n");
             EXPECT_NE(bytes("output/objects.html").find("a brass key"), std::string::npos);
             EXPECT_TRUE(has_staging_residue(root / "output"));
         }
     }
+
+    TEST_F(CatalogObjectsTest, ReportsAnOutputThatVanishedBeforeVerification)
+    {
+        CatalogFaults faults;
+        faults.after_link = [](const disk::path& target) {
+            std::error_code error;
+            disk::remove(target, error);
+        };
+        std::ostringstream out;
+        std::ostringstream err;
+        EXPECT_EQ(run_with_faults({ "--lib", (root / "lib").string(), "--output",
+                                      (root / "output/objects.html").string(), "all" },
+                      out, err, faults),
+            EXIT_CODE_FAILURE);
+        EXPECT_EQ(with_staging_name_masked(err.str()),
+            "ERROR catalog objects stage=verify item=output reason=READBACK_VERIFICATION_FAILED"
+            " recovery=output_changed_leave_for_manual_recovery\n");
+        EXPECT_TRUE(disk::is_empty(root / "output"));
+    }
+
+    TEST_F(CatalogObjectsTest, NamesTheStagingFolderWhenALateCollisionLeavesItBehind)
+    {
+        CatalogFaults faults;
+        faults.link_error = std::errc::file_exists;
+        faults.staging_removal_fails = true;
+        std::ostringstream out;
+        std::ostringstream err;
+        EXPECT_EQ(run_with_faults({ "--lib", (root / "lib").string(), "--output",
+                                      (root / "output/objects.html").string(), "all" },
+                      out, err, faults),
+            EXIT_CODE_FAILURE);
+        EXPECT_EQ(with_staging_name_masked(err.str()),
+            "ERROR catalog objects stage=publish item=output reason=OUTPUT_ALREADY_EXISTS"
+            " recovery=remove .rots-catalog-* manually\n");
+        EXPECT_TRUE(has_staging_residue(root / "output"));
+    }
+
+    TEST_F(CatalogObjectsTest, ReportsAnUnverifiedOutputThatCannotBeRemoved)
+    {
+        CatalogFaults faults;
+        faults.readback_fails = true;
+        faults.output_removal_fails = true;
+        std::ostringstream out;
+        std::ostringstream err;
+        EXPECT_EQ(run_with_faults(args_for("objects.html"), out, err, faults), EXIT_CODE_FAILURE);
+        EXPECT_EQ(err.str(),
+            "ERROR catalog objects stage=verify item=output reason=READBACK_VERIFICATION_FAILED"
+            " recovery=partial_output_remains_inspect_manually\n");
+        EXPECT_TRUE(present("output/objects.html"));
+        EXPECT_FALSE(has_staging_residue(root / "output"));
+    }
+
+    TEST_F(CatalogObjectsTest, NamesTheStagingStepThatFailed)
+    {
+        // Reports no new folder without saying why, as a rival's folder can on some platforms.
+        class UnconfirmedFolder final : public publication::PublicationOps {
+            bool create_directory(const disk::path&, std::error_code& out_error) const noexcept override
+            {
+                out_error.clear();
+                return false;
+            }
+        };
+        // Claims to have made the staging folder, so the staged file cannot be opened.
+        class MissingFolder final : public publication::PublicationOps {
+            bool create_directory(const disk::path&, std::error_code& out_error) const noexcept override
+            {
+                out_error.clear();
+                return true;
+            }
+            void set_permissions(const disk::path&, disk::perms,
+                std::error_code& out_error) const noexcept override
+            {
+                out_error.clear();
+            }
+        };
+        // Refuses to restrict the staged file, but not its folder.
+        class UnrestrictableFile final : public publication::PublicationOps {
+            void set_permissions(const disk::path& path, disk::perms mode,
+                std::error_code& out_error) const noexcept override
+            {
+                if (path.filename() == "objects.html") {
+                    out_error = std::make_error_code(std::errc::operation_not_permitted);
+                    return;
+                }
+                PublicationOps::set_permissions(path, mode, out_error);
+            }
+        };
+        const auto expect_failure = [this](const publication::PublicationOps& ops,
+                                        const std::string& item_and_reason) {
+            std::ostringstream out;
+            std::ostringstream err;
+            EXPECT_EQ(run_catalog_objects_with_ops(args_for("objects.html"), out, err, ops),
+                EXIT_CODE_FAILURE);
+            EXPECT_EQ(err.str(), "ERROR catalog objects stage=stage " + item_and_reason + "\n");
+            EXPECT_TRUE(disk::is_empty(root / "output"));
+        };
+        expect_failure(UnconfirmedFolder(), "item=directory reason=STAGING_CREATE_FAILED");
+        expect_failure(MissingFolder(), "item=file reason=STAGING_OPEN_FAILED");
+        expect_failure(UnrestrictableFile(), "item=file reason=STAGING_PERMISSION_FAILED");
+    }
+
+    TEST_F(CatalogObjectsTest, NamesTheStagingFolderWhenAFailedStageLeavesItBehind)
+    {
+        // Can neither restrict the staged file nor remove anything.
+        class StuckStaging final : public publication::PublicationOps {
+            void set_permissions(const disk::path& path, disk::perms mode,
+                std::error_code& out_error) const noexcept override
+            {
+                if (path.filename() == "objects.html") {
+                    out_error = std::make_error_code(std::errc::operation_not_permitted);
+                    return;
+                }
+                PublicationOps::set_permissions(path, mode, out_error);
+            }
+            bool remove(const disk::path&, std::error_code& out_error) const noexcept override
+            {
+                out_error = std::make_error_code(std::errc::permission_denied);
+                return false;
+            }
+        };
+        std::ostringstream out;
+        std::ostringstream err;
+        EXPECT_EQ(run_catalog_objects_with_ops(args_for("objects.html"), out, err, StuckStaging()),
+            EXIT_CODE_FAILURE);
+        EXPECT_EQ(with_staging_name_masked(err.str()),
+            "ERROR catalog objects stage=stage item=file reason=STAGING_PERMISSION_FAILED"
+            " recovery=remove .rots-catalog-* manually\n");
+        EXPECT_TRUE(has_staging_residue(root / "output"));
+    }
+
+#ifndef _WIN32
+    TEST_F(CatalogObjectsTest, RefusesAnOutputNameThatHoldsABackslash)
+    {
+        std::ostringstream out;
+        std::ostringstream err;
+        EXPECT_EQ(run_catalog_objects(args_for("bad\\name.html"), out, err), EXIT_CODE_FAILURE);
+        EXPECT_EQ(err.str(),
+            "ERROR catalog objects stage=preflight item=path reason=UNSAFE_OR_SYMLINK_PATH\n");
+        EXPECT_TRUE(disk::is_empty(root / "output"));
+
+        // Without a folder it stays a usage error, like any other bare name.
+        std::ostringstream usage;
+        EXPECT_EQ(run_catalog_objects({ "--lib", (root / "lib").string(), "--output",
+                                          "bad\\name.html", "all" },
+                      out, usage),
+            EXIT_CODE_USAGE);
+    }
+
+    TEST_F(CatalogObjectsTest, OnlyARealOwnerOnlyFolderCountsAsPrivate)
+    {
+        std::error_code error;
+        disk::create_directory_symlink(root / "output", root / "output-link", error);
+        ASSERT_FALSE(error) << error.message();
+        write_file_bytes(root / "file", "private");
+        disk::permissions(root / "file", disk::perms::owner_read, error);
+        ASSERT_FALSE(error) << error.message();
+        EXPECT_TRUE(is_private_directory(root / "output"));
+        EXPECT_FALSE(is_private_directory(root / "output-link"));
+        EXPECT_FALSE(is_private_directory(root / "file"));
+        EXPECT_FALSE(is_private_directory(root / "missing"));
+        disk::permissions(root / "output", disk::perms::owner_all | disk::perms::others_exec, error);
+        EXPECT_FALSE(is_private_directory(root / "output"));
+    }
+
+    TEST_F(CatalogObjectsTest, AcceptsAnOutputFolderThatHoldsTheSourceLib)
+    {
+        std::error_code error;
+        disk::permissions(root, disk::perms::owner_all, error);
+        ASSERT_FALSE(error) << error.message();
+        std::ostringstream out;
+        std::ostringstream err;
+        EXPECT_EQ(run_rotstool({ "catalog", "objects", "--lib", (root / "lib").string(),
+                                   "--output", (root / "objects.html").string(), "all" },
+                      out, err),
+            EXIT_CODE_SUCCESS)
+            << err.str();
+        EXPECT_TRUE(present("objects.html"));
+    }
+
+    TEST_F(CatalogObjectsTest, RefusesAnOutputParentThatIsMissingOrIsAPrivateFile)
+    {
+        write_file_bytes(root / "file-parent", "not a folder");
+        std::error_code error;
+        disk::permissions(root / "file-parent",
+            disk::perms::owner_read | disk::perms::owner_write, error);
+        ASSERT_FALSE(error) << error.message();
+        for (const char* parent : { "missing-parent", "file-parent" }) {
+            std::ostringstream out;
+            std::ostringstream err;
+            EXPECT_EQ(run_rotstool({ "catalog", "objects", "--lib", (root / "lib").string(),
+                                       "--output", (root / parent / "objects.html").string(),
+                                       "all" },
+                          out, err),
+                EXIT_CODE_FAILURE);
+            EXPECT_EQ(err.str(),
+                "ERROR catalog objects stage=preflight item=output"
+                " reason=PRIVATE_DIRECTORY_REQUIRED\n")
+                << parent;
+        }
+    }
+#endif
 
 } // namespace
 } // namespace rotstool

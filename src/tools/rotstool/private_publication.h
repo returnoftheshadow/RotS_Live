@@ -24,7 +24,16 @@ struct CleanupReport {
     bool clean = true;        // True only when every owned entry was removed without surprise.
     std::string safe_locator; // Opaque staging locator, free of account identifiers.
     std::vector<std::string> residue; // Safe descriptions of entries left for manual inspection.
+    bool staging_left = false; // The staging directory was not proven removed.
+    bool output_left = false; // A published file of this run could not be removed.
+    bool output_not_ours = false; // A published path no longer proves to hold this run's file.
 };
+
+// Name prefix of a staging directory whose command does not document one of its own.
+inline constexpr std::string_view DEFAULT_STAGE_PREFIX = ".rots-stage-";
+
+// PublicationError::action when a published path no longer holds this run's staged file.
+inline constexpr std::string_view READBACK_REPLACED = "readback_replaced";
 
 // Injectable filesystem boundary using non-throwing std::filesystem operations by default.
 // Virtual methods let tests inject late collisions, unsupported links, replacement before
@@ -116,9 +125,11 @@ class PrivateStaging {
     ~PrivateStaging();
 
     // Reserves a fresh owner-only staging directory directly under parent_dir (same filesystem
-    // as destination). Fails closed if create_directory returns false even with clear error_code.
+    // as destination), named name_prefix plus random digits. Fails closed if create_directory
+    // returns false even with clear error_code.
     [[nodiscard]] rots::outcome::Outcome<std::monostate, PublicationError>
-    reserve(const std::filesystem::path &parent_dir, const PublicationOps &ops);
+    reserve(const std::filesystem::path& parent_dir, const PublicationOps& ops,
+        std::string_view name_prefix = DEFAULT_STAGE_PREFIX);
 
     // Opaque name of the staging directory (contains no account identifiers).
     [[nodiscard]] std::string_view safe_locator() const noexcept { return locator; }
@@ -156,6 +167,11 @@ class PrivateStaging {
     // for identity-checked rollback.
     [[nodiscard]] rots::outcome::Outcome<std::monostate, PublicationError>
     publish_file(std::string_view staged_name, const std::filesystem::path &final_path);
+
+    // Returns the bytes at final_path, once it is proven to still be the staged file that
+    // publish_file() linked there. Fails with action READBACK_REPLACED when it is not.
+    [[nodiscard]] rots::outcome::Outcome<std::string, PublicationError>
+    read_back(const std::filesystem::path& final_path) const;
 
     // Safely rolls back only entries proven to belong to this run:
     //   - rejects symlinks with symlink_status
