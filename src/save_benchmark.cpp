@@ -1,6 +1,5 @@
 #include "save_benchmark.h"
 
-#include "account_cache.h"
 #include "account_management.h"
 #include "character_json.h"
 #include "db.h"
@@ -77,7 +76,7 @@ void finalize_shares(PipelineReport* r) {
 bool profile_save(const char_file_u& chd, const std::string& root,
                   const std::string& account_name, const std::string& character_name,
                   const std::string& scratch_path, int iterations,
-                  PipelineReport* out, std::string* error, PipelineReport* compare) {
+                  PipelineReport* out, std::string* error) {
     if (iterations < 1) iterations = 1;
     std::string err;
     account::AccountData account;
@@ -110,25 +109,6 @@ bool profile_save(const char_file_u& chd, const std::string& root,
         account::write_text_file_atomically(scratch_path, j, &err);
     });
     std::remove(scratch_path.c_str()); // clean up the throwaway
-    // COMPARE (opt-in): time the account read with and without its cache, in a SEPARATE report so
-    // finalize_shares/format_report stay valid on the canonical breakdown above. It only reads.
-    // compare->total runs both reads once so its shares reconcile to ~100%.
-    if (compare) {
-        std::string cmp_err;
-        account::AccountData cmp_account;
-        compare->stages.push_back(time_stage("S2  read_account_file (uncached)", iterations, [&]() {
-            account::read_account_file(root, account_name, &cmp_account, &cmp_err);
-        }));
-        compare->stages.push_back(time_stage("S2c read_account_file_cached", iterations, [&]() {
-            account_cache::read_account_file_cached(root, account_name, &cmp_account, &cmp_err);
-        }));
-        compare->total = time_stage("TOTAL save compare", iterations, [&]() {
-            account::AccountData a;
-            account::read_account_file(root, account_name, &a, &cmp_err);
-            account_cache::read_account_file_cached(root, account_name, &a, &cmp_err);
-        });
-        finalize_shares(compare);
-    }
     finalize_shares(out);
     (void)character_name;
     if (!err_S5.empty()) {
@@ -140,8 +120,7 @@ bool profile_save(const char_file_u& chd, const std::string& root,
 
 bool profile_load(const std::string& root, const std::string& account_name,
                   const std::string& character_name, int iterations,
-                  bool include_store_to_char, PipelineReport* out, std::string* error,
-                  PipelineReport* compare) {
+                  bool include_store_to_char, PipelineReport* out, std::string* error) {
     if (iterations < 1) iterations = 1;
     std::string err;
     account::AccountData account;
@@ -201,23 +180,6 @@ bool profile_load(const std::string& root, const std::string& account_name,
         character_json::apply_character_data_to_store(c, &s, &err);
     });
     finalize_shares(out);
-    // COMPARE (opt-in): the same account-read comparison as profile_save.
-    if (compare) {
-        std::string cmp_err;
-        account::AccountData cmp_account;
-        compare->stages.push_back(time_stage("L1  read_account_file (uncached)", iterations, [&]() {
-            account::read_account_file(root, account_name, &cmp_account, &cmp_err);
-        }));
-        compare->stages.push_back(time_stage("L1c read_account_file_cached", iterations, [&]() {
-            account_cache::read_account_file_cached(root, account_name, &cmp_account, &cmp_err);
-        }));
-        compare->total = time_stage("TOTAL load compare", iterations, [&]() {
-            account::AccountData a;
-            account::read_account_file(root, account_name, &a, &cmp_err);
-            account_cache::read_account_file_cached(root, account_name, &a, &cmp_err);
-        });
-        finalize_shares(compare);
-    }
     if (!err_L2.empty()) {
         if (error) *error = err_L2;
         return false;
