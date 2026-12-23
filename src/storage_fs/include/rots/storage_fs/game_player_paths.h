@@ -19,6 +19,10 @@ namespace rots::storage_fs {
 [[nodiscard]] std::string unclaimed_file(
     std::string_view normalized_name, std::string_view extension);
 
+// True when path, which an account gives for one of its character's files, is file or lies below
+// plain subfolders of the account's folder and ends in file.
+[[nodiscard]] bool owned_asset_path(std::string_view path, std::string_view file);
+
 } // namespace rots::storage_fs
 
 #endif

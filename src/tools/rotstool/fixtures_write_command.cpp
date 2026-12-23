@@ -244,6 +244,10 @@ int run_fixtures_write(const std::vector<std::string> &arguments, std::ostream &
 
     const auto &publication = *written.value();
     print_written_characters(spec, publication.characters, options.verbose, out);
+    for (const std::string& warning : publication.warnings) {
+        err << MESSAGE_PREFIX << "warning: " << printable(warning) << '\n';
+    }
+
     if (publication.cleanup_warning.has_value()) {
         err << printable(*publication.cleanup_warning) << '\n';
     }

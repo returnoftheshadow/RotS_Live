@@ -528,7 +528,7 @@ TEST_F(RotstoolFixtureLibWriter, RefusesAnUnreadableAccountWithoutReplacingItOrA
     expect_unchanged_after_refusal(spec, reason);
 }
 
-TEST_F(RotstoolFixtureLibWriter, RefusesAMissingLinkedCharacterWithoutAlteringItsAccount)
+TEST_F(RotstoolFixtureLibWriter, ReservesTheNameOfALinkedCharacterWithoutAFile)
 {
     const auto initial = make_spec(writer_email, { make_character("First", 5), make_character("Missing", 8) });
     std::vector<WrittenFixtureCharacter> written;
@@ -539,10 +539,13 @@ TEST_F(RotstoolFixtureLibWriter, RefusesAMissingLinkedCharacterWithoutAlteringIt
     std::error_code error;
     ASSERT_TRUE(std::filesystem::remove(directory / "missing.character.json", error)) << error.message();
 
+    const auto taken = make_spec(second_email, { make_character("Missing", 5) });
+    expect_unchanged_after_refusal(taken, "A character named Missing is already in the lib.");
+
     const auto spec = make_spec(second_email, { make_character("Newcomer", 5) });
-    const auto record = directory / "account.json";
-    const auto reason = "The character missing of the account record '" + record.string() + "' cannot be read:";
-    expect_unchanged_after_refusal(spec, reason);
+    ASSERT_TRUE(write_fixtures_to_lib(spec, lib, fixture_now, written, error_message)) << error_message;
+    ASSERT_EQ(written.size(), 1u);
+    EXPECT_EQ(written.front().idnum, FIRST_FIXTURE_IDNUM + 1);
 }
 
 TEST_F(RotstoolFixtureLibWriter, RollsBackASecondCharacterWriteRefusalWithoutChangingTheNeighbouringAccount)

@@ -7,9 +7,8 @@
 #include "rots/account_domain/identity_rules.h"
 #include "rots/account_domain/sha512_crypt_hasher.h"
 #include "rots/dice/stdlib_random_source.h"
-#include "rots/persistence_codec/legacy_player_id.h"
 #include "rots/persistence_codec/player_codec.h"
-#include "rots/storage_keys/player_file_name.h"
+#include "rots/storage_fs/player_roster.h"
 #include "rots/storage_keys/player_paths.h"
 #include "rots/storage_keys/portable_name.h"
 #include "rots/text_formatting/ascii.h"
@@ -33,6 +32,8 @@ namespace domain = rots::account_domain;
 namespace codec = rots::persistence_codec;
 namespace dto = rots::persistence_dto;
 namespace keys = rots::storage_keys;
+using rots::storage_fs::RosterArea;
+using rots::storage_fs::RosterProblem;
 
 // Largest ID the server boot index can hold (signed 32-bit int).
 constexpr std::int64_t LARGEST_IDNUM = std::numeric_limits<std::int32_t>::max();
@@ -89,429 +90,128 @@ std::string capitalize_character_name(std::string_view name) {
     return display;
 }
 
-// Returns the name boot indexes a legacy player entry under, or empty for "." and "CVS*".
-std::string_view legacy_player_entry_name(std::string_view entry_name) {
-    if (entry_name.empty() || entry_name.front() == '.' || entry_name.compare(0, 3, "CVS") == 0) {
-        return {};
+// Returns the words for problem in a failure. They name no account.
+std::string describe_problem(const RosterProblem& problem)
+{
+    using Kind = RosterProblem::Kind;
+    const bool in_accounts = problem.area == RosterArea::ACCOUNTS;
+    switch (problem.kind) {
+    case Kind::LINK:
+        return "Symbolic links are refused.";
+    case Kind::NOT_A_FOLDER:
+        return "This is not a real directory.";
+    case Kind::NOT_A_FILE:
+        return "This is not a regular file.";
+    case Kind::UNREADABLE:
+        return "This file or directory could not be read: " + problem.error.message() + ".";
+    case Kind::TOO_LARGE: {
+        constexpr std::size_t BYTES_PER_MIB = 1024 * 1024;
+        const std::string limit
+            = std::to_string(rots::storage_fs::MAX_PLAYER_FILE_BYTES / BYTES_PER_MIB);
+        return "This file is larger than " + limit
+            + " MiB, the most an account or player file may be.";
     }
-    return entry_name.substr(0, entry_name.find('.'));
-}
-
-// Raises out_highest_idnum to the idnum in a versioned legacy player file name, whatever its other
-// fields hold: the game's index reads it from any of them. An idnum too large for the index becomes
-// INT64_MAX, so range reservation refuses it.
-void raise_to_legacy_idnum(std::string_view file_name, std::int64_t &out_highest_idnum) {
-    constexpr std::int64_t UNUSABLE_IDNUM = std::numeric_limits<std::int64_t>::max();
-    const auto parsed = keys::parse_player_file_name(file_name);
-    if (!parsed) {
-        return;
-    }
-    if (parsed->id_overflowed || parsed->indexed_id > static_cast<std::uint64_t>(UNUSABLE_IDNUM)) {
-        out_highest_idnum = UNUSABLE_IDNUM;
-        return;
-    }
-    out_highest_idnum = std::max(out_highest_idnum, static_cast<std::int64_t>(parsed->indexed_id));
-}
-
-// Raises out_highest_idnum to the idnum saved inside a legacy player file. players/ZZZ also keeps
-// copies of deleted characters' JSON files. Returns false when the file has contents but no
-// readable idnum.
-bool raise_to_saved_idnum(std::string_view file_bytes, std::int64_t &out_highest_idnum) {
-    if (file_bytes.empty()) {
-        return true;
-    }
-
-    if (file_bytes.front() == '{') {
-        const auto decoded = codec::decode_character(file_bytes);
-        if (!decoded) {
-            return false;
+    case Kind::DAMAGED_ACCOUNT:
+        return "An account record is malformed or invalid.";
+    case Kind::MISPLACED_ACCOUNT:
+        return "An account record is in the folder of another email.";
+    case Kind::MISSING_EMAIL:
+        return "An account record has an invalid email.";
+    case Kind::DAMAGED_PLAYER:
+        if (in_accounts) {
+            return "A linked character file is malformed or invalid.";
         }
-        constexpr std::uint64_t LARGEST_COUNTED = std::numeric_limits<std::int64_t>::max();
-        const std::uint64_t idnum = decoded.value()->persistent_id.value();
-        out_highest_idnum =
-            std::max(out_highest_idnum, static_cast<std::int64_t>(std::min(idnum, LARGEST_COUNTED)));
+        if (problem.area == RosterArea::UNCLAIMED) {
+            return "An unclaimed character file is malformed or invalid.";
+        }
+        return "The idnum in a legacy player file could not be read.";
+    case Kind::NO_ID:
+        return "The idnum in a legacy player file could not be read.";
+    case Kind::WRONG_LINK:
+    case Kind::MISSING_CHARACTER:
+        break;
+    }
+    return "The lib could not be checked.";
+}
+
+// Returns which entry problem is about: its path, or its position when the path can hold an email.
+std::string problem_item(const RosterProblem& problem)
+{
+    if (problem.area != RosterArea::ACCOUNTS) {
+        return problem.path.generic_string();
+    }
+
+    if (problem.account == 0) {
+        return "accounts";
+    }
+
+    std::string item = "account #" + std::to_string(problem.account);
+    if (problem.character != 0) {
+        item += " character #" + std::to_string(problem.character);
+    }
+    return item;
+}
+
+// Returns true when problem does not stop this command.
+bool is_ignored(const RosterProblem& problem)
+{
+    // The server ignores the path too, and the scan has read the file the server uses.
+    if (problem.kind == RosterProblem::Kind::WRONG_LINK) {
         return true;
     }
 
-    const codec::LegacyPlayerId saved = codec::find_legacy_player_id(file_bytes);
-    if (saved.status != codec::LegacyIdStatus::FOUND) {
-        return false;
-    }
-    out_highest_idnum = std::max(out_highest_idnum, saved.id);
-    return true;
+    // The game takes the ID from an irregular name, which the scan has counted.
+    return problem.irregular
+        && (problem.kind == RosterProblem::Kind::NO_ID
+            || problem.kind == RosterProblem::Kind::DAMAGED_PLAYER
+            || problem.kind == RosterProblem::Kind::UNREADABLE);
 }
 
-// Returns true when file_name ends with ".json" and is not a temp/hidden file.
-bool is_legacy_flat_account_file(std::string_view file_name) {
-    if (file_name.empty() || file_name.front() == '.') {
-        return false;
-    }
-    constexpr std::string_view suffix = ".json";
-    return file_name.size() > suffix.size() &&
-           file_name.compare(file_name.size() - suffix.size(), suffix.size(), suffix) == 0;
-}
-
-// Builds a redacted FixtureFailure for an account inventory error.
-FixtureFailure inventory_failure(std::string item, std::string reason) {
-    return {"inventory", std::move(item), std::move(reason), {}};
-}
-
-// Reads and decodes one account record and every character file it lists.
-// Always resolves characters at <accounts_dir>/<bucket(email)>/<email>/<lower_name>.character.json,
-// matching the server's account_record_directory / resolved_character_path rules.
+// Scans root for the names and IDs in use, and fails on the first problem that may hide one.
 // Optionally populates out_legacy_detail for the temporary 5-arg bridge.
-bool scan_one_account_record(const fs::path &record_path, const fs::path &accounts_dir,
-                             const PublicationOps &ops, std::size_t account_ordinal,
-                             FixtureLibInventory &in_out_inventory, FixtureFailure &out_failure,
-                             std::string *out_legacy_detail) {
-    std::error_code error;
-    const fs::file_status record_status = ops.symlink_status(record_path, error);
-    if (error || record_status.type() == fs::file_type::symlink ||
-        record_status.type() != fs::file_type::regular) {
-        out_failure = inventory_failure("account #" + std::to_string(account_ordinal),
-                                        "An account record could not be read safely.");
-        if (out_legacy_detail != nullptr) {
-            *out_legacy_detail = "The account record '" + record_path.string() +
-                                 "' cannot be read: not a regular file.";
-        }
-        return false;
-    }
-
-    std::string account_bytes;
-    if (!ops.read_regular_file(record_path, account_bytes, error)) {
-        out_failure = inventory_failure("account #" + std::to_string(account_ordinal),
-                                        "An account record could not be read.");
-        if (out_legacy_detail != nullptr) {
-            *out_legacy_detail = "The account record '" + record_path.string() +
-                                 "' cannot be read: " + error.message();
-        }
-        return false;
-    }
-
-    const auto decoded_account = codec::decode_account(account_bytes);
-    if (!decoded_account) {
-        out_failure = inventory_failure("account #" + std::to_string(account_ordinal),
-                                        "An account record is malformed or invalid.");
-        if (out_legacy_detail != nullptr) {
-            *out_legacy_detail = "The account record '" + record_path.string() +
-                                 "' cannot be read: invalid account record.";
-        }
-        return false;
-    }
-
-    const dto::AccountRecord &account = *decoded_account.value();
-    in_out_inventory.account_names_lower.insert(domain::normalize_identity(account.account_name));
-    const std::string email = domain::normalize_identity(account.normalized_email);
-    if (email.empty() && account.characters.empty()) {
-        return true;
-    }
-    if (email.empty() || !is_safe_single_name(email)) {
-        out_failure = inventory_failure("account #" + std::to_string(account_ordinal),
-                                        "An account record has an invalid email.");
-        if (out_legacy_detail != nullptr) {
-            *out_legacy_detail =
-                "The account record '" + record_path.string() + "' cannot be read: invalid email.";
-        }
-        return false;
-    }
-    in_out_inventory.emails_lower.insert(email);
-    const fs::path resolved_account_dir = accounts_dir / keys::player_folder(email) / email;
-
-    for (std::size_t char_index = 0; char_index < account.characters.size(); ++char_index) {
-        const std::string &raw_name = account.characters[char_index];
-        const std::string lower_name = domain::normalize_identity(raw_name);
-        in_out_inventory.character_names_lower.insert(lower_name);
-
-        const std::string character_file_name = lower_name + keys::CHARACTER_SUFFIX;
-        if (!is_safe_single_name(character_file_name)) {
-            out_failure = inventory_failure("account #" + std::to_string(account_ordinal) +
-                                                " character #" + std::to_string(char_index + 1),
-                                            "A linked character path is invalid.");
-            if (out_legacy_detail != nullptr) {
-                *out_legacy_detail = "The character " + raw_name + " of the account record '" +
-                                     record_path.string() +
-                                     "' cannot be read: invalid character path.";
-            }
-            return false;
-        }
-
-        const fs::path char_path = resolved_account_dir / character_file_name;
-        std::string char_bytes;
-        if (!ops.read_regular_file(char_path, char_bytes, error)) {
-            out_failure = inventory_failure("account #" + std::to_string(account_ordinal) +
-                                                " character #" + std::to_string(char_index + 1),
-                                            "A linked character file could not be read.");
-            if (out_legacy_detail != nullptr) {
-                *out_legacy_detail = "The character " + raw_name + " of the account record '" +
-                                     record_path.string() + "' cannot be read: " + error.message();
-            }
-            return false;
-        }
-
-        const auto decoded_char = codec::decode_character(char_bytes);
-        if (!decoded_char) {
-            out_failure = inventory_failure("account #" + std::to_string(account_ordinal) +
-                                                " character #" + std::to_string(char_index + 1),
-                                            "A linked character file is malformed or invalid.");
-            if (out_legacy_detail != nullptr) {
-                *out_legacy_detail = "The character " + raw_name + " of the account record '" +
-                                     record_path.string() +
-                                     "' cannot be read: invalid character record.";
-            }
-            return false;
-        }
-
-        const std::uint64_t raw_id = decoded_char.value()->persistent_id.value();
-        constexpr std::uint64_t max_signed =
-            static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max());
-        const std::int64_t saturated_id = raw_id > max_signed
-                                              ? std::numeric_limits<std::int64_t>::max()
-                                              : static_cast<std::int64_t>(raw_id);
-        in_out_inventory.highest_idnum = std::max(in_out_inventory.highest_idnum, saturated_id);
-    }
-    return true;
-}
-
-// Scans all account records under <root>/accounts without using legacy account globals or opendir.
-bool scan_account_records(const fs::path &root, const PublicationOps &ops,
-                          FixtureLibInventory &in_out_inventory, FixtureFailure &out_failure,
-                          std::string *out_legacy_detail) {
-    const fs::path accounts_dir = root / "accounts";
-    std::error_code error;
-    const fs::file_status accounts_status = ops.symlink_status(accounts_dir, error);
-    if (error == std::errc::no_such_file_or_directory ||
-        (!error && accounts_status.type() == fs::file_type::not_found)) {
-        return true;
-    }
-    if (error) {
-        out_failure = inventory_failure("accounts", "Could not inspect accounts directory.");
-        if (out_legacy_detail != nullptr) {
-            *out_legacy_detail =
-                "Could not check for '" + accounts_dir.string() + "': " + error.message();
-        }
-        return false;
-    }
-    if (accounts_status.type() == fs::file_type::symlink ||
-        accounts_status.type() != fs::file_type::directory) {
-        out_failure = inventory_failure("accounts", "Accounts path is not a real directory.");
-        if (out_legacy_detail != nullptr) {
-            *out_legacy_detail = "Could not read the lib's accounts: not a directory.";
-        }
-        return false;
-    }
-
-    std::vector<fs::directory_entry> bucket_entries;
-    if (!ops.list_directory(accounts_dir, bucket_entries, error)) {
-        out_failure = inventory_failure("accounts", "Could not list accounts directory.");
-        if (out_legacy_detail != nullptr) {
-            *out_legacy_detail = "Could not read the lib's accounts: " + error.message();
-        }
-        return false;
-    }
-
-    std::size_t account_ordinal = 0;
-    for (const fs::directory_entry &bucket_entry : bucket_entries) {
-        const std::string bucket_name = bucket_entry.path().filename().string();
-        if (bucket_name.empty() || bucket_name.front() == '.') {
-            continue;
-        }
-        const fs::file_status bucket_status = ops.symlink_status(bucket_entry.path(), error);
-        if (error) {
-            out_failure = inventory_failure("accounts", "Could not inspect an account bucket.");
-            if (out_legacy_detail != nullptr) {
-                *out_legacy_detail = "The account record '" + bucket_entry.path().string() +
-                                     "' cannot be read: " + error.message();
-            }
-            return false;
-        }
-        if (bucket_status.type() == fs::file_type::symlink) {
-            out_failure =
-                inventory_failure("accounts", "Symbolic link encountered in accounts directory.");
-            if (out_legacy_detail != nullptr) {
-                *out_legacy_detail = "The account record '" + bucket_entry.path().string() +
-                                     "' cannot be read: symbolic link refused.";
-            }
-            return false;
-        }
-        if (bucket_status.type() != fs::file_type::directory) {
-            continue;
-        }
-
-        std::vector<fs::directory_entry> entries;
-        if (!ops.list_directory(bucket_entry.path(), entries, error)) {
-            out_failure = inventory_failure("accounts", "Could not list an account bucket.");
-            if (out_legacy_detail != nullptr) {
-                *out_legacy_detail = "The account record '" + bucket_entry.path().string() +
-                                     "' cannot be read: " + error.message();
-            }
-            return false;
-        }
-
-        for (const fs::directory_entry &entry : entries) {
-            const std::string leaf = entry.path().filename().string();
-            if (leaf.empty() || leaf.front() == '.') {
-                continue;
-            }
-            const fs::file_status status = ops.symlink_status(entry.path(), error);
-            if (error) {
-                out_failure =
-                    inventory_failure("accounts", "Could not inspect an account directory entry.");
-                if (out_legacy_detail != nullptr) {
-                    *out_legacy_detail = "The account record '" + entry.path().string() +
-                                         "' cannot be read: " + error.message();
-                }
-                return false;
-            }
-            if (status.type() == fs::file_type::symlink) {
-                out_failure =
-                    inventory_failure("accounts", "Symbolic link encountered in account bucket.");
-                if (out_legacy_detail != nullptr) {
-                    *out_legacy_detail = "The account record '" + entry.path().string() +
-                                         "' cannot be read: symbolic link refused.";
-                }
-                return false;
-            }
-
-            if (status.type() == fs::file_type::directory) {
-                const fs::path record_path = entry.path() / "account.json";
-                const fs::file_status record_status = ops.symlink_status(record_path, error);
-                if (error == std::errc::no_such_file_or_directory ||
-                    (!error && record_status.type() == fs::file_type::not_found)) {
-                    // Match server classify_bucket_entry: skip email directories lacking
-                    // account.json.
-                    continue;
-                }
-                ++account_ordinal;
-                if (error) {
-                    out_failure = inventory_failure("account #" + std::to_string(account_ordinal),
-                                                    "An account record could not be read safely.");
-                    if (out_legacy_detail != nullptr) {
-                        *out_legacy_detail = "The account record '" + record_path.string() +
-                                             "' cannot be read: " + error.message();
-                    }
-                    return false;
-                }
-                if (!scan_one_account_record(record_path, accounts_dir, ops, account_ordinal,
-                                             in_out_inventory, out_failure, out_legacy_detail)) {
-                    return false;
-                }
-            } else if (status.type() == fs::file_type::regular &&
-                       is_legacy_flat_account_file(leaf)) {
-                ++account_ordinal;
-                if (!scan_one_account_record(entry.path(), accounts_dir, ops, account_ordinal,
-                                             in_out_inventory, out_failure, out_legacy_detail)) {
-                    return false;
-                }
-            }
-        }
-    }
-    return true;
-}
-
-// Counts the idnum inside a legacy player file, which a character takes when it is loaded. Returns
-// false for a flat file that cannot be read, or that has contents but no readable idnum, because a
-// new character could then be given the same one. Passes over any other file with these problems, a
-// link included, even when its name gives no idnum either, as in bob.bak or bob.1.2.0.4.5.
-bool count_saved_idnum(const fs::path &path, std::string_view file_name, const PublicationOps &ops,
-                       FixtureLibInventory &in_out_inventory, FixtureFailure &out_failure,
-                       std::string *out_legacy_detail) {
-    std::error_code error;
-    const fs::file_status status = ops.symlink_status(path, error);
-    if (!error && status.type() == fs::file_type::directory) {
-        return true;
-    }
-
-    const bool is_flat = file_name.find('.') == std::string_view::npos;
-    std::string bytes;
-    if (!ops.read_regular_file(path, bytes, error)) {
-        if (!is_flat) {
-            return true;
-        }
-        out_failure = inventory_failure("players", "A legacy player file could not be read.");
-        if (out_legacy_detail != nullptr) {
-            *out_legacy_detail = "Could not read '" + path.string() + "': " + error.message();
-        }
-        return false;
-    }
-
-    if (!raise_to_saved_idnum(bytes, in_out_inventory.highest_idnum) && is_flat) {
-        out_failure =
-            inventory_failure("players", "The idnum in a legacy player file could not be read.");
-        if (out_legacy_detail != nullptr) {
-            *out_legacy_detail = "Could not read the idnum in '" + path.string() + "'.";
-        }
-        return false;
-    }
-    return true;
-}
-
-// Scans legacy players/ buckets for indexed names and their idnums.
-bool scan_legacy_players(const fs::path &root, const PublicationOps &ops,
-                         FixtureLibInventory &in_out_inventory, FixtureFailure &out_failure,
-                         std::string *out_legacy_detail) {
-    // Counting ZZZ also reserves archived names and raises the next ID.
-    for (const std::string_view bucket : keys::PLAYER_FOLDERS) {
-        const fs::path bucket_dir = root / "players" / bucket;
-        std::error_code error;
-        const fs::file_status bucket_status = ops.symlink_status(bucket_dir, error);
-        if (error == std::errc::no_such_file_or_directory ||
-            (!error && bucket_status.type() == fs::file_type::not_found)) {
-            continue;
-        }
-        if (error) {
-            out_failure = inventory_failure("players", "Could not inspect legacy player bucket.");
-            if (out_legacy_detail != nullptr) {
-                *out_legacy_detail =
-                    "Could not list '" + bucket_dir.string() + "': " + error.message();
-            }
-            return false;
-        }
-        if (bucket_status.type() == fs::file_type::symlink ||
-            bucket_status.type() != fs::file_type::directory) {
-            out_failure =
-                inventory_failure("players", "Legacy player bucket is not a real directory.");
-            if (out_legacy_detail != nullptr) {
-                *out_legacy_detail =
-                    "Could not list '" + bucket_dir.string() + "': not a directory.";
-            }
-            return false;
-        }
-
-        std::vector<fs::directory_entry> entries;
-        if (!ops.list_directory(bucket_dir, entries, error)) {
-            out_failure = inventory_failure("players", "Could not list legacy player bucket.");
-            if (out_legacy_detail != nullptr) {
-                *out_legacy_detail =
-                    "Could not list '" + bucket_dir.string() + "': " + error.message();
-            }
-            return false;
-        }
-        for (const fs::directory_entry &entry : entries) {
-            const std::string file_name = entry.path().filename().string();
-            const std::string_view indexed_name = legacy_player_entry_name(file_name);
-            if (!indexed_name.empty()) {
-                in_out_inventory.character_names_lower.insert(ascii::to_lower_copy(indexed_name));
-                raise_to_legacy_idnum(file_name, in_out_inventory.highest_idnum);
-                if (!count_saved_idnum(entry.path(), file_name, ops, in_out_inventory, out_failure,
-                                       out_legacy_detail)) {
-                    return false;
-                }
-            }
-        }
-    }
-    return true;
-}
-
-// Internal scan returning both redacted FixtureFailure and optional legacy message.
-rots::outcome::Outcome<FixtureLibInventory, FixtureFailure>
-scan_fixture_lib_internal(const fs::path &root, const PublicationOps &ops,
-                          std::string *out_legacy_detail) {
+rots::outcome::Outcome<FixtureLibInventory, FixtureFailure> scan_fixture_lib_internal(
+    const fs::path& root, std::string* out_legacy_detail)
+{
     using Result = rots::outcome::Outcome<FixtureLibInventory, FixtureFailure>;
+    const rots::storage_fs::PlayerRoster roster = rots::storage_fs::scan_player_roster(root);
     FixtureLibInventory inventory;
-    FixtureFailure failure;
-    if (!scan_account_records(root, ops, inventory, failure, out_legacy_detail) ||
-        !scan_legacy_players(root, ops, inventory, failure, out_legacy_detail)) {
-        return Result::failure(std::move(failure));
+    for (const RosterProblem& problem : roster.problems) {
+        if (is_ignored(problem)) {
+            continue;
+        }
+
+        const std::string item = problem_item(problem);
+        if (problem.kind == RosterProblem::Kind::MISSING_CHARACTER) {
+            inventory.warnings.push_back(
+                item + " (" + problem.name + ") has no character file; the name stays reserved.");
+            continue;
+        }
+
+        const std::string reason = describe_problem(problem);
+        if (out_legacy_detail != nullptr) {
+            const std::string path_text = (root / problem.path).string();
+            if (problem.account != 0 && problem.character == 0) {
+                *out_legacy_detail
+                    = "The account record '" + path_text + "' cannot be read: " + reason;
+            } else {
+                *out_legacy_detail = "'" + path_text + "' cannot be read: " + reason;
+            }
+        }
+        return Result::failure({ "inventory", item, reason, { } });
+    }
+
+    for (const rots::storage_fs::FiledAccount& account : roster.accounts) {
+        inventory.account_names_lower.insert(account.record.account_name);
+        if (!account.record.normalized_email.empty()) {
+            inventory.emails_lower.insert(account.record.normalized_email);
+        }
+    }
+
+    for (const rots::storage_fs::TakenPlayer& player : roster.players) {
+        constexpr std::uint64_t LARGEST_COUNTED = std::numeric_limits<std::int64_t>::max();
+        const auto idnum = static_cast<std::int64_t>(std::min(player.id, LARGEST_COUNTED));
+        inventory.character_names_lower.insert(player.name);
+        inventory.highest_idnum = std::max(inventory.highest_idnum, idnum);
     }
     return Result::success(std::move(inventory));
 }
@@ -934,7 +634,7 @@ publish_fixture_account_internal(const FixtureAccountInput &input, const fs::pat
             {"claim", "account", "Destination account directory already exists.", {}});
     }
 
-    const auto inventory = scan_fixture_lib_internal(resolved_root, ops, out_legacy_detail);
+    const auto inventory = scan_fixture_lib_internal(resolved_root, out_legacy_detail);
     if (!inventory) {
         return Result::failure(*inventory.error());
     }
@@ -1235,6 +935,7 @@ publish_fixture_account_internal(const FixtureAccountInput &input, const fs::pat
     const CleanupReport cleaned = staging.cleanup_staging();
     FixturePublication publication;
     publication.characters = std::move(written);
+    publication.warnings = inventory.value()->warnings;
     if (!cleaned.clean) {
         publication.cleanup_warning = format_cleanup_warning(WARNING_PREFIX, cleaned);
     }
@@ -1244,8 +945,9 @@ publish_fixture_account_internal(const FixtureAccountInput &input, const fs::pat
 } // namespace
 
 rots::outcome::Outcome<FixtureLibInventory, FixtureFailure>
-scan_fixture_lib(const fs::path &root, const PublicationOps &ops) {
-    return scan_fixture_lib_internal(root, ops, nullptr);
+scan_fixture_lib(const fs::path& root)
+{
+    return scan_fixture_lib_internal(root, nullptr);
 }
 
 rots::outcome::Outcome<std::int64_t, FixtureFailure>
@@ -1317,7 +1019,7 @@ write_fixtures_to_lib_internal(const FixtureSpec &spec, const fs::path &lib_dire
     }
 
     // Preflight inventory and ID reservation through the offline implementation.
-    const auto inventory = scan_fixture_lib_internal(resolved_lib, ops, out_legacy_detail);
+    const auto inventory = scan_fixture_lib_internal(resolved_lib, out_legacy_detail);
     if (!inventory) {
         return Result::failure(*inventory.error());
     }
