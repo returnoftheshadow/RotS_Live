@@ -1,7 +1,8 @@
 """Fail when two object files define one inline function with different bodies.
 
-The linker keeps whichever copy it meets first, so the program's behaviour would depend on link
-order. Run this on a finished 32-bit build tree, inside the environment that built it.
+The linker keeps an ordinary function of that name if there is one, and otherwise the first inline
+copy it meets, so the program's behaviour would depend on what is linked and in which order. Run
+this on a finished 32-bit build tree, inside the environment that built it.
 """
 
 import argparse
@@ -23,7 +24,7 @@ KNOWN_DIFFERENCES: frozenset[str] = frozenset()
 COMPILER_REFERENCES = ("_GLOBAL_OFFSET_TABLE_", "__stack_chk_fail", "__x86.get_pc_thunk.")
 
 # The compiled copies of one function that share a body, by that body.
-Variants = dict[elf_objects.InlineFunction, list[Path]]
+Variants = dict[elf_objects.CompiledFunction, list[Path]]
 
 
 def read_objects(build: Path, source: Path) -> dict[Path, str]:
@@ -58,16 +59,23 @@ def read_objects(build: Path, source: Path) -> dict[Path, str]:
 
 
 def find_variants(objects: Iterable[Path]) -> tuple[dict[str, Variants], int]:
-    """Return the functions compiled to more than one body, and how many objects share any."""
+    """Return the inline functions with more than one body, and how many are in several objects.
+
+    An ordinary function counts as a copy of an inline one with its name.
+    """
     variants = defaultdict(lambda: defaultdict(list))
+    inline_names = set()
     for path in objects:
-        functions = elf_objects.read_inline_functions(path)
+        functions = elf_objects.read_functions(path)
         for name, function in functions.items():
             variants[name][function].append(path)
+            if function.inline:
+                inline_names.add(name)
 
     shared = 0
     different = {}
-    for name, bodies in variants.items():
+    for name in inline_names:
+        bodies = variants[name]
         copies = sum(len(paths) for paths in bodies.values())
         if copies > 1:
             shared += 1
@@ -78,7 +86,7 @@ def find_variants(objects: Iterable[Path]) -> tuple[dict[str, Variants], int]:
     return different, shared
 
 
-def source_line(path: Path, function: elf_objects.InlineFunction) -> str:
+def source_line(path: Path, function: elf_objects.CompiledFunction) -> str:
     """Return the file and line that function's code in path was compiled from.
 
     Raise ValueError when path has no debug information.
@@ -93,14 +101,14 @@ def source_line(path: Path, function: elf_objects.InlineFunction) -> str:
     return location
 
 
-def own_references(function: elf_objects.InlineFunction) -> tuple[str, ...]:
+def own_references(function: elf_objects.CompiledFunction) -> tuple[str, ...]:
     """Return the names the function's source refers to, in order."""
     return tuple(name for name in function.references
                  if name and not name.startswith(COMPILER_REFERENCES))
 
 
-def find_definitions(bodies: Variants) -> dict[str, Path]:
-    """Return one object for each distinct definition among bodies, by where it was written.
+def find_definitions(bodies: Variants) -> list[str]:
+    """Return the source line and an object for each definition, or nothing when there is one.
 
     One definition can compile to different code, because the compiler reaches a symbol more
     directly in the file that defines it. Bodies are therefore the same definition when they come
@@ -112,9 +120,9 @@ def find_definitions(bodies: Variants) -> dict[str, Path]:
         definitions.setdefault((location, own_references(function)), paths[0])
 
     if len(definitions) < 2:
-        return {}
+        return []
 
-    return {f"{location} in {path.name}": path for (location, _), path in definitions.items()}
+    return [f"{location} in {path}" for (location, _), path in definitions.items()]
 
 
 def demangle(name: str) -> str:
@@ -130,7 +138,7 @@ def report_differences(differences: Mapping[str, Iterable[str]],
     unexpected = sorted(differences.keys() - known)
     for name in unexpected:
         places = ", ".join(sorted(differences[name]))
-        messages.append(f"{demangle(name)} has different inline bodies: {places}")
+        messages.append(f"{demangle(name)} has different bodies: {places}")
 
     resolved = sorted(known - differences.keys())
     for name in resolved:

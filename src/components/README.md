@@ -301,17 +301,20 @@ recording a new copy. After you remove, move or edit a recorded copy, run
 recorded copy may move, or all copies may change alike, but not both in one pull request.
 
 **Conflicting inline functions.** `scripts/inline_functions.py` fails when two object files define
-one inline function with different bodies. The linker keeps one of them without a warning, so
-behaviour would depend on link order. Run it on a finished build in the 32-bit environment:
+one inline function with different bodies. An ordinary function with the inline one's name counts
+too. The linker keeps one of them without a warning, so behaviour would depend on what is linked
+and in which order. Run it on a finished build in the 32-bit environment:
 
 ```sh
 python3 scripts/inline_functions.py build
 ```
 
 It compares the compiled code of every production object. Where the code differs, it reports a
-conflict if the source lines differ or the code refers to different names. It can miss
-a template that differs only because two files give one class name to different types. The fix is
-one definition in one header, or an anonymous namespace for a helper private to one file.
+conflict if the source lines differ or the code refers to different names. It can miss two
+versions compiled from the same source line, such as one header under two macro settings, that
+differ only in a constant, a string or the layout of a struct. The same goes for a template that
+differs only because two files give one class name to different types. The fix is one definition in
+one header, or an anonymous namespace for a helper private to one file.
 `KNOWN_DIFFERENCES` in the script names temporary exceptions, and the check fails once an entry is
 no longer needed.
 

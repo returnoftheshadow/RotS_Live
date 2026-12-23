@@ -236,6 +236,17 @@ class CopiedFunctionsTest(unittest.TestCase):
         split = {"1" * 12: {first, second}, "2" * 12: {second, third}}
         self.assertEqual(1, len(copies.find_growth(previous, split)))
 
+    def test_an_unchanged_group_leaves_a_larger_groups_allowance(self) -> None:
+        first, second, third = (copies.Location(f"{name}.cpp", "same") for name in "abc")
+        large, small = {first, second, third}, {first, second}
+        previous = [("0" * 12, large), ("1" * 12, small)]
+        for earlier in (previous, previous[::-1]):
+            for smaller_key in ("1" * 12, "2" * 12):
+                current = [("3" * 12, large), (smaller_key, small)]
+                for later in (current, current[::-1]):
+                    with self.subTest(earlier=earlier, later=later):
+                        self.assertEqual([], copies.find_growth(dict(earlier), dict(later)))
+
     def test_a_base_without_a_baseline_allows_the_first_one(self) -> None:
         self.baseline.unlink()
         base = self.commit()

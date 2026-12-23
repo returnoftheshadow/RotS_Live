@@ -160,14 +160,16 @@ def find_growth(previous: Groups, current: Groups) -> list[Location]:
     """
     remaining = {key: len(locations) for key, locations in previous.items()}
     growth = []
-    # Groups that kept their body claim their allowance before edited ones.
-    ordered = sorted(current.items(), key=lambda item: item[0] not in previous)
+    # Groups that kept their body claim their own allowance first. Edited ones follow, largest
+    # first, each taking the smallest allowance that fits, so none takes one a larger group needs.
+    ordered = sorted(current.items(), key=lambda item: (item[0] not in previous, -len(item[1])))
     for key, locations in ordered:
         candidates = [earlier for earlier, members in previous.items()
                       if earlier == key or locations <= members]
         allowed = [earlier for earlier in candidates if remaining[earlier] >= len(locations)]
         if allowed:
-            remaining[allowed[0]] -= len(locations)
+            claimed = min(allowed, key=lambda earlier: (earlier != key, remaining[earlier]))
+            remaining[claimed] -= len(locations)
         else:
             growth.append(min(locations))
 
@@ -180,13 +182,14 @@ def compare_revision(root: Path, revision: str, current: Groups) -> None:
         raise ValueError("Expected a nonzero base commit SHA")
 
     listing = subprocess.check_output(
-        ["git", "-C", root, "ls-tree", "--name-only", revision, "--", BASELINE], text=True)
+        ["git", "-C", root, "ls-tree", "--name-only", revision, "--", BASELINE.as_posix()],
+        text=True)
     if not listing:
         # A base revision without a baseline has nothing to compare against.
         return
 
     content = subprocess.check_output(
-        ["git", "-C", root, "show", f"{revision}:{BASELINE}"], text=True)
+        ["git", "-C", root, "show", f"{revision}:{BASELINE.as_posix()}"], text=True)
     previous = parse_groups(content)
     growth = find_growth(previous, current)
     if growth:

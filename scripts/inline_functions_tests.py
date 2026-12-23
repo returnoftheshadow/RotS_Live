@@ -77,7 +77,7 @@ class InlineFunctionsTest(unittest.TestCase):
         self.compile_two_bodies()
         output, failure = self.run_check()
         self.assertNotEqual("", failure)
-        self.assertIn("twice(int) has different inline bodies", output)
+        self.assertIn("twice(int) has different bodies", output)
         self.assertIn("src/first.cpp:1", output)
         self.assertIn("src/second.cpp:2", output)
 
@@ -103,8 +103,8 @@ class InlineFunctionsTest(unittest.TestCase):
         user = self.compile("user.cpp", '#include "shared.h"\nint user() { Box box; label(); '
                                         "box.names.push_back(label()); return add(2); }\n")
         name = "_Z3addi"
-        self.assertNotEqual(elf_objects.read_inline_functions(owner)[name].code,
-                            elf_objects.read_inline_functions(user)[name].code,
+        self.assertNotEqual(elf_objects.read_functions(owner)[name].code,
+                            elf_objects.read_functions(user)[name].code,
                             "the compiler no longer varies the access, so this test proves nothing")
         self.assertEqual("", self.run_check()[1])
 
@@ -113,14 +113,65 @@ class InlineFunctionsTest(unittest.TestCase):
                                "    return fast();\n#else\n    return slow();\n#endif\n}\n")
         self.compile("first.cpp", '#include "shared.h"\nint first() { return pick(); }\n', "-DFAST")
         self.compile("second.cpp", '#include "shared.h"\nint second() { return pick(); }\n')
-        self.assertIn("pick() has different inline bodies", self.run_check()[0])
+        self.assertIn("pick() has different bodies", self.run_check()[0])
 
     def test_two_classes_with_one_name_fail(self) -> None:
         self.compile("first.cpp", "#include <string>\nstruct Entry { std::string name; };\n"
                                   "void first() { Entry entry; }\n")
         self.compile("second.cpp", "#include <vector>\nstruct Entry { std::vector<int> ids; };\n"
                                    "void second() { Entry entry; }\n")
-        self.assertIn("Entry::~Entry() has different inline bodies", self.run_check()[0])
+        self.assertIn("Entry::~Entry() has different bodies", self.run_check()[0])
+
+    def test_an_ordinary_function_conflicts_with_an_inline_one(self) -> None:
+        self.compile("first.cpp", "int before() { return 1; }\n"
+                                  "int twice(int n) { return n + before(); }\n")
+        self.compile("second.cpp", "inline int twice(int n) { return n + 3; }\n"
+                                   "int second() { return twice(1); }\n")
+        output, failure = self.run_check()
+        self.assertNotEqual("", failure)
+        self.assertIn("twice(int) has different bodies", output)
+        self.assertIn("src/first.cpp:2", output)
+        self.assertIn("src/second.cpp:1", output)
+
+    def test_ordinary_functions_with_one_name_pass(self) -> None:
+        # Each program has its own main(). Within a program the linker rejects a repeated name.
+        self.compile("first.cpp", "int main() { return 1; }\n")
+        self.compile("second.cpp", "int main() { return 2; }\n")
+        self.assertEqual("", self.run_check()[1])
+
+    def test_an_explicit_instantiation_passes(self) -> None:
+        self.write("shared.h", "extern int total;\n"
+                               "template <class T> T add(T n) { total += n; return total; }\n")
+        self.compile("first.cpp", '#include "shared.h"\nint total;\ntemplate int add<int>(int);\n')
+        self.compile("second.cpp", '#include "shared.h"\nint second() { return add(1); }\n')
+        self.compile("third.cpp", '#include "shared.h"\nextern template int add<int>(int);\n'
+                                  "int third() { return add(1); }\n")
+        output, failure = self.run_check()
+        self.assertEqual("", failure)
+        self.assertIn("share 1 inline functions", output)
+
+    def test_an_undeclared_specialization_fails(self) -> None:
+        self.write("shared.h", "template <class T> T add(T n) { return n + 1; }\n")
+        self.compile("first.cpp", '#include "shared.h"\n'
+                                  "template <> int add<int>(int n) { return n + 2; }\n")
+        self.compile("second.cpp", '#include "shared.h"\nint second() { return add(1); }\n')
+        self.assertIn("int add<int>(int) has different bodies", self.run_check()[0])
+
+    def test_names_each_object_when_file_names_repeat(self) -> None:
+        self.write("shared.h", "int fast(); int slow();\ninline int pick()\n{\n#ifdef FAST\n"
+                               "    return fast();\n#else\n    return slow();\n#endif\n}\n")
+        for number, flags in enumerate((["-DFAST"], [])):
+            output = self.compile("unit.cpp", '#include "shared.h"\nint use() { return pick(); }\n',
+                                  *flags)
+            folder = self.build / f"program{number}"
+            folder.mkdir()
+            moved = output.rename(folder / "unit.o")
+            entry = self.entries[-1]
+            entry["command"] = entry["command"].replace(str(output), str(moved))
+
+        output, _ = self.run_check()
+        self.assertIn("program0/unit.o", output)
+        self.assertIn("program1/unit.o", output)
 
     def test_private_helpers_and_test_code_pass(self) -> None:
         self.compile("first.cpp", "namespace { inline int twice(int n) { return n + 2; } }\n"
