@@ -53,7 +53,12 @@ Either way:
   1. Before the change, write a test that passes on today's behaviour, unless one already exists. This is the legacy test.
   2. Make the change, and add a test for the new behaviour.
   3. Keep the legacy test as the record of the old behaviour. In an integration scenario, mark it as a strict expected failure (the `rots-integration-scenario` skill, "Decide the pin"). In GoogleTest, turn it into a check that the old result no longer happens, with a name that says what it was, such as `SummonDistanceBonusIsNotTheXorFormula`. Never use `DISABLED_`.
-- Crash and memory-safety fixes, and refactors with no visible change, need no legacy test. When a test is not practical, say why in the pull request and add the next-best automated coverage.
+- Refactors that should not change behaviour:
+  1. Before the refactor, make sure tests pin what the code does today, odd cases included. Write any that are missing against the unchanged code, see them pass, and commit them first. For a large refactor, give them their own pull request.
+  2. Refactor without editing those tests, and keep them passing on every commit. If one has to change because it checked an internal detail, say which and why in the pull request.
+  3. Leave odd behaviour the tests reveal as it is, and fix it in a separate change.
+  - Example: the `protocol.cpp` rewrite (#606), checked by the tests added before it (#605).
+- Crash and memory-safety fixes need no legacy test. Changes only to comments, formatting or documentation need no test. When a test is not practical, say why in the pull request and add the next-best automated coverage.
 - Unit or integration: a rule inside one function, on state a fixture can build, is a GoogleTest test in `src/tests/`. Behaviour that needs a running server (commands, messages, several characters online, game time) is a scenario under `tests/integration/`; follow the `rots-integration-scenario` skill (`.agents/skills/rots-integration-scenario/SKILL.md`), which also covers extending the harness.
 - Run the unit tests before opening a pull request, by either route above, and list what you ran.
 - New code: add tests when the surrounding module supports them. Look past the happy path: malformed input, rollback and error paths, unproven assumptions, and assertions too weak to catch a realistic regression.

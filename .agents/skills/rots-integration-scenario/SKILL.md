@@ -53,6 +53,8 @@ the harness (extending-the-harness.md); never rely on luck.
   failure. The harness's timeouts are `AssertionError`s, so a pin can still fail by waiting for
   text that never comes. `unit/test_scenario_markers.py` rejects an xfail without both.
 - A **new-behaviour pin** fails before the change and passes after it.
+- A refactor that should not change behaviour gets ordinary behaviour pins, written first against
+  the unchanged code. They pass before and after it, unedited.
 - A crash or memory-safety fix gets no legacy pin.
 - A test's docstring is PEP 257 and imperative, or the pin statement itself: a one-line summary,
   then a blank line and the body. Its summary opens with one of these, and carries no other issue
