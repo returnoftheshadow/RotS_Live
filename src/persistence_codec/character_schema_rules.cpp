@@ -1,6 +1,6 @@
 #include "character_schema_rules.h"
 #include "character_names.h"
-#include "rots/persistence_codec/identity.h"
+#include "rots/storage_keys/identity.h"
 #include "value_rules.h"
 #include <cstddef>
 #include <cstdint>
@@ -12,7 +12,7 @@ namespace {
     [[nodiscard]] bool validate_scalars(const CharacterRecord& record) noexcept
     {
         return record.schema_version == CHARACTER_SCHEMA_VERSION
-            && valid_character_name(record.name) && record.name.size() <= MAX_CHARACTER_NAME_LENGTH
+            && storage_keys::valid_character_name(record.name) && record.name.size() <= MAX_CHARACTER_NAME_LENGTH
             && record.title.size() < TITLE_LIMIT && record.description.size() < DESCRIPTION_LIMIT
             && has_no_null_byte(record.name) && has_no_null_byte(record.title)
             && has_no_null_byte(record.description) && byte_range(record.race)

@@ -46,6 +46,7 @@ set(ROTSTOOL_LEAF_LIST
     persistence_codec
     persistence_dto
     storage_fs
+    storage_keys
     storage_ports
     text_formatting
     world_catalog

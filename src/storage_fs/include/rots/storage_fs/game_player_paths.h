@@ -7,8 +7,10 @@
 // Where the game keeps player data, relative to its lib directory and with '/' separators.
 namespace rots::storage_fs {
 
-// Folder that groups names by first letter, or "ZZZ" when it is not a lower-case letter.
-[[nodiscard]] std::string game_bucket(std::string_view normalized_name);
+// One file in the folder that root keeps for name's first letter. name must be normalized;
+// extension follows it as given.
+[[nodiscard]] std::string filed_path(
+    std::string_view root, std::string_view name, std::string_view extension);
 
 // Folder of one account's files, with a trailing '/'. The email must be normalized.
 [[nodiscard]] std::string game_account_folder(std::string_view normalized_email);

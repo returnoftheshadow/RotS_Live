@@ -1,12 +1,12 @@
 #include "rots/character_repository/player_directory.h"
 
-#include "rots/persistence_codec/identity.h"
+#include "rots/storage_keys/identity.h"
 
 #include <utility>
 
 namespace rots::character_repository {
-using persistence_codec::normalize;
 using persistence_dto::AccountRecord;
+using storage_keys::normalize;
 using storage_ports::StoreError;
 using storage_ports::StoreStatus;
 

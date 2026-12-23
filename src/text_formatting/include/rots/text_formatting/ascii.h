@@ -6,7 +6,7 @@
 #include <string>
 #include <string_view>
 
-// Letter case and character tests for ASCII text. Unlike <cctype>, these give the same answer in
+// Letter case, whitespace and character tests for ASCII text. Unlike <cctype>, these give the same answer in
 // every locale and are defined for every char value, including those negative where char is
 // signed.
 namespace ascii {
@@ -21,6 +21,26 @@ constexpr bool is_alpha(char character)
 constexpr bool is_digit(char character)
 {
     return character >= '0' && character <= '9';
+}
+
+// Whether character is ASCII whitespace: a space, tab, line feed, vertical tab, form feed or
+// carriage return.
+constexpr bool is_space(char character)
+{
+    return character == ' ' || (character >= '\t' && character <= '\r');
+}
+
+// text without the ASCII whitespace at either end. Borrows from text.
+constexpr std::string_view trim(std::string_view text)
+{
+    while (!text.empty() && is_space(text.front())) {
+        text.remove_prefix(1);
+    }
+
+    while (!text.empty() && is_space(text.back())) {
+        text.remove_suffix(1);
+    }
+    return text;
 }
 
 // character in lower case if it is an ASCII capital letter; otherwise character.

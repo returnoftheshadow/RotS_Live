@@ -1,5 +1,7 @@
 #include "rots/world_codecs/world_codec.h"
 
+#include "rots/text_formatting/ascii.h"
+
 #include <algorithm>
 #include <charconv>
 #include <initializer_list>
@@ -8,6 +10,7 @@
 
 namespace rots::world_codecs {
 namespace {
+    using ascii::is_space;
     using namespace persistence_dto;
     // The record number that ends a file. Mobile and object loaders stop at any number this high.
     constexpr int END_NUMBER = 99999;
@@ -21,12 +24,6 @@ namespace {
     constexpr std::int32_t DIRECTION_COUNT = 6;
     // The longest mobile options text the editor accepts, in bytes (MOB_OPTIONS_MAX).
     constexpr std::size_t MOBILE_OPTIONS_LIMIT = 4000;
-
-    // Whether value is a C-locale whitespace character, line breaks included.
-    bool is_space(char value)
-    {
-        return value == ' ' || (value >= '\t' && value <= '\r');
-    }
 
     // Whether the legacy converter can read body: each '@', 'M' and '$' outside quotes and
     // comments has its full operand, and the labels fit the converter's table.

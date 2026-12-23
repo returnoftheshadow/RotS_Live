@@ -2,8 +2,9 @@
 #include "player_paths.h"
 #include "rots/persistence_codec/legacy_migration_adapter.h"
 #include "rots/storage_fs/game_player_paths.h"
+#include "rots/storage_keys/player_file_name.h"
+#include "rots/storage_keys/player_paths.h"
 #include <algorithm>
-#include <array>
 #include <charconv>
 #include <iterator>
 #include <limits>
@@ -16,6 +17,7 @@ namespace rots::storage_fs {
 using namespace storage_ports;
 using namespace persistence_codec;
 using namespace persistence_dto;
+using namespace storage_keys;
 namespace disk = std::filesystem;
 namespace {
     using namespace detail;
@@ -43,7 +45,7 @@ namespace {
     {
         const auto& name = account.account_name;
         return key == game_account_folder(account.normalized_email) + "account.json"
-            || key == "accounts/" + game_bucket(name) + "/" + name + ".json";
+            || key == filed_path("accounts", name, ".json");
     }
 
     // True when path is basename, optionally below plain subdirectories.
@@ -97,7 +99,7 @@ namespace {
             }
 
             if (found == sources.end()) {
-                if (extension != ".character.json") {
+                if (extension != CHARACTER_SUFFIX) {
                     return true;
                 }
                 return fail(issue.position, Reason::MISSING_CHARACTER);
@@ -168,8 +170,6 @@ namespace {
             // The server's player index reads only this many bytes of a filename. Never
             // attribute a longer, partially indexed name to an ID.
             constexpr std::size_t indexed_name_length = 79;
-            constexpr int field_count = 5; // Fields after the name.
-            constexpr int id_field = 2; // Position of <id> among those fields.
             const auto prefix = flat + ".";
             const auto first = sources.lower_bound(prefix);
             if (first == sources.end() || first->first.find(prefix) != 0) {
@@ -179,30 +179,16 @@ namespace {
             if (first->first.size() - basename > indexed_name_length) {
                 return fail(first->second.position, Reason::INVALID_RECORD);
             }
-            auto suffix = std::string_view(first->first).substr(prefix.size());
-            for (int index = 0; index < field_count; ++index) {
-                const auto dot = suffix.find('.');
-                const auto value = suffix.substr(0, dot);
-                const bool last = index == field_count - 1;
-                if (value.empty() || value.find_first_not_of("0123456789") != value.npos
-                    || (last != (dot == suffix.npos))) {
-                    return fail(first->second.position, Reason::INVALID_RECORD);
-                }
-
-                if (index == id_field) {
-                    // The legacy player table takes its identity from the filename.
-                    const auto parsed = std::from_chars(
-                        value.data(), value.data() + value.size(), out_indexed_id);
-                    if (parsed.ec != std::errc() || !out_indexed_id
-                        || out_indexed_id > LEGACY_LIMIT) {
-                        return fail(first->second.position, Reason::INVALID_RECORD);
-                    }
-                }
-
-                if (!last) {
-                    suffix.remove_prefix(dot + 1);
-                }
+            // The legacy player table takes its identity from the filename.
+            // Reading from the player's own name on refuses a file inside a folder named like one.
+            const auto file_start = flat.rfind('/') + 1;
+            const auto name = parse_player_file_name(first->first.substr(file_start));
+            if (!name || name->fields != PlayerFileFields::NUMBERS || name->indexed_id == 0
+                || name->indexed_id > LEGACY_LIMIT) {
+                return fail(first->second.position, Reason::INVALID_RECORD);
             }
+            out_indexed_id = name->indexed_id;
+
             const auto next = std::next(first);
             if (next != sources.end() && next->first.find(prefix) == 0) {
                 return fail(next->second.position, Reason::AMBIGUOUS_VERSION);
@@ -216,31 +202,31 @@ namespace {
         bool character(const AccountRecord& owner, const AccountRecord::Link& link)
         {
             const auto& name = link.character_name;
-            if (link.character_path != name + ".character.json"
-                || link.exploits_path != name + ".exploits.json"
-                || !safe_object_key(link.object_path, name + ".objects.json")) {
+            if (link.character_path != name + CHARACTER_SUFFIX
+                || link.exploits_path != name + EXPLOITS_SUFFIX
+                || !safe_object_key(link.object_path, name + INVENTORY_SUFFIX)) {
                 return fail(issue.position, Reason::INVALID_LINK);
             }
             const CharacterKey key { owner.normalized_email, name };
             const auto prefix = game_account_folder(owner.normalized_email);
-            const auto tail = "/" + game_bucket(name) + "/" + name;
+            const auto player_file = filed_path("players", name, "");
             std::uint64_t indexed_id = 0;
-            if (!resolve_version("players" + tail, indexed_id)) {
+            if (!resolve_version(player_file, indexed_id)) {
                 return false;
             }
-            const bool legacy = sources.count("players" + tail) != 0;
+            const bool legacy = sources.count(player_file) != 0;
             if (!roster.insert(name).second) {
                 return fail(issue.position, Reason::IDENTITY_CONFLICT);
             }
 
-            if (!asset_file(key, prefix + link.character_path, ".character.json",
-                    "players" + tail, decode_character, LegacyMigrationAdapter::player,
+            if (!asset_file(key, prefix + link.character_path, CHARACTER_SUFFIX,
+                    player_file, decode_character, LegacyMigrationAdapter::player,
                     encode_character, indexed_id)
-                || !asset_file(key, prefix + link.object_path, ".objects.json",
-                    "plrobjs" + tail + ".obj", decode_inventory,
+                || !asset_file(key, prefix + link.object_path, INVENTORY_SUFFIX,
+                    filed_path("plrobjs", name, LEGACY_INVENTORY_SUFFIX), decode_inventory,
                     LegacyMigrationAdapter::inventory, encode_inventory)
-                || !asset_file(key, prefix + link.exploits_path, ".exploits.json",
-                    "exploits" + tail + ".exploits", decode_exploits,
+                || !asset_file(key, prefix + link.exploits_path, EXPLOITS_SUFFIX,
+                    filed_path("exploits", name, LEGACY_EXPLOITS_SUFFIX), decode_exploits,
                     LegacyMigrationAdapter::exploits, encode_exploits)) {
                 return false;
             }
@@ -256,14 +242,14 @@ namespace {
                 if (!inventory || !history) {
                     return fail(issue.position, Reason::INVALID_RECORD);
                 }
-                const auto inventory_path = asset(key, ".objects.json");
-                const auto history_path = asset(key, ".exploits.json");
+                const auto inventory_path = asset(key, INVENTORY_SUFFIX);
+                const auto history_path = asset(key, EXPLOITS_SUFFIX);
                 outputs.try_emplace(inventory_path, *inventory.value());
                 outputs.try_emplace(history_path, *history.value());
             }
-            const auto backup = sources.find(prefix + name + ".migration.json");
+            const auto backup = sources.find(prefix + name + MIGRATION_SUFFIX);
             if (backup != sources.end()) {
-                const auto path = asset(key, ".migration.json");
+                const auto path = asset(key, MIGRATION_SUFFIX);
                 outputs.emplace(path, backup->second.bytes);
                 sources.erase(backup);
             }

@@ -1,10 +1,15 @@
 #include "rots/legacy_archive/legacy_character_archive.h"
+#include "rots/storage_keys/identity.h"
+#include "rots/storage_keys/player_file_name.h"
+#include "rots/storage_keys/player_paths.h"
+#include "rots/storage_keys/portable_name.h"
 #include "rots/text_formatting/ascii.h"
 
 #include <algorithm>
 #include <array>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <system_error>
 #include <tuple>
 #include <unordered_set>
@@ -12,6 +17,8 @@
 
 namespace legacy_archive {
 namespace {
+
+    namespace keys = rots::storage_keys;
 
     // Prefix used for reversible escaping of Windows reserved stems and literal "u-" prefixes.
     constexpr std::string_view PORTABLE_PREFIX = "u-";
@@ -21,12 +28,9 @@ namespace {
     constexpr int MAX_BUNDLE_SEQUENCE = 10000;
     // Subdirectories stored inside each bundle and mirrored under the live lib root.
     constexpr std::array<std::string_view, 3> ARCHIVE_SUBDIRECTORIES = { "players", "plrobjs", "exploits" };
-    // Windows reserved device stems that cannot name files or folders on NTFS (even with extensions).
-    constexpr std::array<std::string_view, 22> WINDOWS_RESERVED_STEMS = {
-        "con", "prn", "aux", "nul",
-        "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9",
-        "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9"
-    };
+    // Devices whose names the archive has always written unescaped. Escaping them now would hide the
+    // bundles already filed under these names.
+    constexpr std::array<std::string_view, 4> UNESCAPED_DEVICES = { "com0", "lpt0", "conin$", "conout$" };
 
     // Distinguishes mandatory legacy files from optional sidecar files during archiving.
     enum class FileRequirement {
@@ -61,13 +65,6 @@ namespace {
         }
     }
 
-    // Returns true for ASCII whitespace without locale dependence.
-    bool is_ascii_space(char character)
-    {
-        return character == ' ' || character == '\t' || character == '\n'
-            || character == '\r' || character == '\v' || character == '\f';
-    }
-
     // Replaces ASCII control bytes and C1 control bytes so untrusted filenames cannot spoof
     // diagnostics or terminal output.
     std::string sanitize_diagnostic_text(std::string_view text)
@@ -85,55 +82,6 @@ namespace {
         }
 
         return result;
-    }
-
-    // Trims leading and trailing ASCII whitespace and lowercases the result.
-    std::string normalize_character_name(std::string_view name)
-    {
-        std::size_t start = 0;
-        while (start < name.size() && is_ascii_space(name[start])) {
-            ++start;
-        }
-
-        std::size_t end = name.size();
-        while (end > start && is_ascii_space(name[end - 1])) {
-            --end;
-        }
-
-        const std::string_view trimmed = name.substr(start, end - start);
-        return ascii::to_lower_copy(trimmed);
-    }
-
-    // Maps a normalized character name to its legacy bucket directory.
-    // Must stay in sync with account::account_bucket_for_name().
-    std::string_view bucket_for_name(std::string_view normalized_name)
-    {
-        if (normalized_name.empty()) {
-            return "ZZZ";
-        }
-
-        const char first = normalized_name.front();
-        if (first >= 'a' && first <= 'e') {
-            return "A-E";
-        }
-
-        if (first >= 'f' && first <= 'j') {
-            return "F-J";
-        }
-
-        if (first >= 'k' && first <= 'o') {
-            return "K-O";
-        }
-
-        if (first >= 'p' && first <= 't') {
-            return "P-T";
-        }
-
-        if (first >= 'u' && first <= 'z') {
-            return "U-Z";
-        }
-
-        return "ZZZ";
     }
 
     // Returns true when segment is a safe single filename component across POSIX and Windows.
@@ -165,16 +113,16 @@ namespace {
         return ascii::starts_with_ignoring_case(segment, PORTABLE_PREFIX);
     }
 
-    // Returns true when lower_stem matches a Windows reserved device name.
-    bool is_windows_reserved_stem(std::string_view lower_stem)
+    // Returns true when segment names a device whose name the archive escapes.
+    bool is_escaped_device(std::string_view segment)
     {
-        for (const std::string_view reserved : WINDOWS_RESERVED_STEMS) {
-            if (lower_stem == reserved) {
-                return true;
-            }
+        const std::optional<std::string_view> device = keys::reserved_device_name(segment);
+        if (!device) {
+            return false;
         }
 
-        return false;
+        return std::find(UNESCAPED_DEVICES.begin(), UNESCAPED_DEVICES.end(), *device)
+            == UNESCAPED_DEVICES.end();
     }
 
     // Parses an unsigned base-10 integer strictly without leading/trailing noise.
@@ -249,51 +197,13 @@ namespace {
         return parsed;
     }
 
-    // Returns true when entry_name matches "<normalized_name>.<n>.<n>.<n>.<n>.<n>".
-    // Must stay in sync with find_versioned_legacy_player_file_path() in account_management.cpp.
+    // Returns true when entry_name is normalized_name followed by five numbers.
     bool is_versioned_player_entry(std::string_view entry_name, std::string_view normalized_name)
     {
-        if (entry_name.size() <= normalized_name.size() + 1) {
-            return false;
-        }
-
-        const std::string_view prefix = entry_name.substr(0, normalized_name.size());
-        if (prefix != normalized_name) {
-            return false;
-        }
-
-        if (entry_name[normalized_name.size()] != '.') {
-            return false;
-        }
-
-        const std::string_view suffix = entry_name.substr(normalized_name.size() + 1);
-        std::size_t position = 0;
-        for (int field_index = 0; field_index < 5; ++field_index) {
-            if (position >= suffix.size()) {
-                return false;
-            }
-
-            const std::size_t field_start = position;
-            while (position < suffix.size() && suffix[position] != '.') {
-                if (!ascii::is_digit(suffix[position])) {
-                    return false;
-                }
-                ++position;
-            }
-
-            if (position == field_start) {
-                return false;
-            }
-
-            if (field_index < 4) {
-                if (position >= suffix.size() || suffix[position] != '.') {
-                    return false;
-                }
-                ++position;
-            }
-        }
-
-        return position == suffix.size();
+        const std::optional<keys::LegacyPlayerFileName> parsed
+            = keys::parse_player_file_name(entry_name);
+        return parsed && parsed->name == normalized_name
+            && parsed->fields == keys::PlayerFileFields::NUMBERS;
     }
 
     // Checks non-following symlink_status of path, distinguishing missing from error.
@@ -698,12 +608,12 @@ namespace {
         }
 
         if (subdirectory == "plrobjs") {
-            const std::string expected_object = std::string(normalized_name) + ".obj";
+            const std::string expected_object = std::string(normalized_name) + keys::LEGACY_INVENTORY_SUFFIX;
             return decoded_basename == expected_object;
         }
 
         if (subdirectory == "exploits") {
-            const std::string expected_exploits = std::string(normalized_name) + ".exploits";
+            const std::string expected_exploits = std::string(normalized_name) + keys::LEGACY_EXPLOITS_SUFFIX;
             return decoded_basename == expected_exploits;
         }
 
@@ -888,20 +798,7 @@ std::string encode_portable_segment(std::string_view segment)
         return "";
     }
 
-    const std::size_t dot_position = segment.find('.');
-    std::string_view stem = segment;
-    if (dot_position != std::string_view::npos) {
-        stem = segment.substr(0, dot_position);
-    }
-
-    while (!stem.empty() && (stem.back() == ' ' || stem.back() == '.')) {
-        stem.remove_suffix(1);
-    }
-
-    const std::string lower_stem = ascii::to_lower_copy(stem);
-    const bool has_prefix = starts_with_portable_prefix(segment);
-    const bool is_reserved = is_windows_reserved_stem(lower_stem);
-    if (has_prefix || is_reserved) {
+    if (starts_with_portable_prefix(segment) || is_escaped_device(segment)) {
         std::string encoded(PORTABLE_PREFIX);
         encoded += segment;
         return encoded;
@@ -923,8 +820,8 @@ std::string decode_portable_segment(std::string_view encoded_segment)
 std::filesystem::path character_archive_directory(
     const std::filesystem::path& root_directory, std::string_view character_name)
 {
-    const std::string normalized_name = normalize_character_name(character_name);
-    const std::string_view bucket = bucket_for_name(normalized_name);
+    const std::string normalized_name = keys::normalize(character_name);
+    const std::string_view bucket = keys::player_folder(normalized_name);
     const std::string encoded_name = encode_portable_segment(normalized_name);
     return root_directory / ARCHIVE_ROOT_NAME / bucket / encoded_name;
 }
@@ -934,13 +831,13 @@ bool reserve_bundle(const std::filesystem::path& root_directory,
     ReservedBundle& out_reserved, std::string& out_error_message)
 {
     out_reserved = ReservedBundle { };
-    const std::string normalized_name = normalize_character_name(character_name);
+    const std::string normalized_name = keys::normalize(character_name);
     if (!is_safe_single_segment(normalized_name)) {
         out_error_message = "Invalid character name for legacy archive.";
         return false;
     }
 
-    const std::string_view bucket = bucket_for_name(normalized_name);
+    const std::string_view bucket = keys::player_folder(normalized_name);
     const std::string encoded_name = encode_portable_segment(normalized_name);
     std::filesystem::path char_dir;
     if (!ensure_archive_path_private(root_directory, bucket, encoded_name, char_dir, out_error_message)) {
@@ -1149,13 +1046,13 @@ bool list_bundles(const std::filesystem::path& root_directory,
     std::string& out_error_message)
 {
     out_bundles.clear();
-    const std::string normalized_name = normalize_character_name(character_name);
+    const std::string normalized_name = keys::normalize(character_name);
     if (!is_safe_single_segment(normalized_name)) {
         out_error_message = "Invalid character name for legacy archive.";
         return false;
     }
 
-    const std::string_view bucket = bucket_for_name(normalized_name);
+    const std::string_view bucket = keys::player_folder(normalized_name);
     const std::string encoded_name = encode_portable_segment(normalized_name);
     bool archive_exists = false;
     std::filesystem::path char_dir;
@@ -1241,7 +1138,7 @@ bool restore_bundle(const std::filesystem::path& root_directory,
     RestoreResult& out_result, std::string& out_error_message)
 {
     out_result = RestoreResult { };
-    const std::string normalized_name = normalize_character_name(character_name);
+    const std::string normalized_name = keys::normalize(character_name);
     if (!is_safe_single_segment(normalized_name)) {
         out_error_message = "Invalid character name for legacy restore.";
         return false;
@@ -1258,7 +1155,7 @@ bool restore_bundle(const std::filesystem::path& root_directory,
         return false;
     }
 
-    const std::string_view bucket = bucket_for_name(normalized_name);
+    const std::string_view bucket = keys::player_folder(normalized_name);
     const std::string encoded_name = encode_portable_segment(normalized_name);
     bool archive_exists = false;
     std::filesystem::path char_dir;
@@ -1453,7 +1350,7 @@ bool backup_replaced_account_files(const std::filesystem::path& root_directory,
     out_result = AccountBackupResult { };
     out_error_message.clear();
 
-    const std::string normalized_name = normalize_character_name(character_name);
+    const std::string normalized_name = keys::normalize(character_name);
     if (!is_safe_single_segment(normalized_name)) {
         out_error_message = "Invalid character name for account backup.";
         return false;
@@ -1503,7 +1400,7 @@ bool backup_replaced_account_files(const std::filesystem::path& root_directory,
         return true;
     }
 
-    const std::string_view bucket = bucket_for_name(normalized_name);
+    const std::string_view bucket = keys::player_folder(normalized_name);
     const std::string encoded_character = encode_portable_segment(normalized_name);
     std::filesystem::path char_dir;
     if (!ensure_archive_path_private(root_directory, bucket, encoded_character, char_dir, out_error_message)) {

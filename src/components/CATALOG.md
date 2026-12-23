@@ -17,7 +17,7 @@ dependencies.
 
 | Component | Responsibility | Look here for | Live server |
 | --- | --- | --- | --- |
-| `text_formatting` | Decides how ASCII text is classified and compared, how typed words are split, and how numbers and times are worded. | Letter case, digit tests and case-blind comparison (`ascii.h`), `N.keyword` and `all.` arguments, fill words, ordinals, the `time` report | Yes |
+| `text_formatting` | Decides how ASCII text is classified and compared, how typed words are split, and how numbers and times are worded. | Letter case, digit and whitespace tests, trimming and case-blind comparison (`ascii.h`), `N.keyword` and `all.` arguments, fill words, ordinals, the `time` report | Yes |
 | `typed_commands` | Decides how a typed line becomes a command number and the text its handler gets. | The game's command names, splitting a typed line, the `'` `;` `,` `/` shortcuts, the word a social is looked up by | Yes |
 | `json` | Decides which JSON the game's files may contain and how it is read and written. | `JsonReader`, `JsonReaderV2`, `JsonWriter`, escaping, hex digits | Yes |
 | `bit_flags` | Decides how flag bits are tested, changed and named as text. | `is_set`, `set_bit`, `format_bitflags` | Yes |
@@ -50,8 +50,9 @@ dependencies.
 
 | Component | Responsibility | Look here for | Live server |
 | --- | --- | --- | --- |
+| `storage_keys` | Decides how a player's or account's name becomes a stored key, folder and file name. | Normalized names, the `A-E` to `ZZZ` folders, saved-file endings, reading `name.level.race.id.time.flags`, names every system can store | Yes |
 | `persistence_dto` | Decides which fields each saved record holds, whatever the file format. | Account, character, object, board, mail and world records | Types |
-| `persistence_codec` | Decides how player and operational records become file bytes and back, including old formats and what can be rescued from them. | JSON codecs, legacy binary and text readers, old enchantments, legacy passwords, stored-key checks, the board list and its web pages | Partly: `old_enchantments.h` |
+| `persistence_codec` | Decides how player and operational records become file bytes and back, including old formats and what can be rescued from them. | JSON codecs, legacy binary and text readers, old enchantments, legacy passwords, the board list and its web pages | Partly: `old_enchantments.h` |
 | `world_codecs` | Decides how authored world files become records and back without losing a byte. | Parsing and editing rooms, mobiles, objects, zones, shops, scripts and programs | Offline |
 | `storage_ports` | Decides what callers may ask of saved data, whatever stores it. | Store interfaces, `TransactionCoordinator`, `StoreError` | Offline |
 | `storage_fs` | Decides how records are kept on disk: where they live, how a batch is published or undone, and how old player data is imported and numbered. | `AtomicFileStore`, file paths, player import planning, `allocate_player_id` | Offline |
@@ -78,13 +79,17 @@ dependencies.
   `rand()` or read the system clock inside a rule.
 - **Names and emails:** `account_domain/identity_rules.h` checks account names, emails, passwords
   and the names of existing characters. A new character's name must also pass `valid_name` in
-  `ban.cpp`, which sets shorter limits and refuses banned names. `persistence_codec/identity.h`
-  checks stored keys inside the storage components.
+  `ban.cpp`, which sets shorter limits and refuses banned names. `storage_keys/identity.h`
+  makes and checks stored keys, and gives no reasons.
 - **Flag tests:** `utils::is_set` is true only when every bit of the mask is set. The game's
   `IS_SET` is true when any bit is, so they are not interchangeable.
 - **Letter case and digits:** use `text_formatting/ascii.h`. `json` does not depend on
   `text_formatting`, so it has its own digit test.
-- **Whitespace:** `ascii.h` has no test for it yet. The two in `json_text.h` are JSON's own rules.
-  Add one to `ascii.h` rather than a new local copy.
+- **Player file names:** readers differ on purpose. The game accepts `bob..5.3.77.12` and the
+  importers refuse it. `parse_player_file_name` reports the facts, and each caller decides.
+- **Device names:** `legacy_archive` still writes `com0`, `lpt0`, `conin$` and `conout$` unescaped,
+  though `storage_keys` counts them as devices and `storage_fs` refuses them.
+- **Whitespace:** use `is_space` and `trim` in `ascii.h`. The two tests in `json_text.h` are JSON's
+  own rules.
 - **Failures:** return an `outcome::Outcome`. Stores report a `StoreError`, the player and
   operational codecs a `CodecError`, and `world_codecs` a `Problem` with a byte offset.

@@ -11,8 +11,6 @@
 0f47e44a5879 catalog_exporters/object_catalog.cpp ascii_lower
 0f47e44a5879 text_formatting/include/rots/text_formatting/ascii.h to_lower
 0f47e44a5879 world_catalog/world_compiler.cpp lowercase
-c347502d9608 catalog_exporters/object_catalog.cpp ascii_space
-c347502d9608 legacy_archive/legacy_character_archive.cpp is_ascii_space
 3eb763d86832 character_json.cpp normalize_casting_value
 3eb763d86832 db.cpp normalize_casting_value
 a07735f9c054 character_json.cpp normalize_shooting_value

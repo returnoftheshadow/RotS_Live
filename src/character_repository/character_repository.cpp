@@ -1,15 +1,14 @@
 #include "rots/character_repository/character_repository.h"
 
 #include "rots/bit_flags/bit_flags.h"
-#include "rots/persistence_codec/identity.h"
 #include "rots/persistence_codec/old_enchantments.h"
+#include "rots/storage_keys/identity.h"
 
 #include <algorithm>
 #include <utility>
 
 namespace rots::character_repository {
 using diagnostic_log::Severity;
-using persistence_codec::normalize;
 using persistence_codec::PrototypeLookup;
 using persistence_codec::PrototypeTraits;
 using persistence_codec::SavedObjectTraits;
@@ -23,6 +22,7 @@ using persistence_dto::ObjectRecord;
 using roster_order::RosterFilter;
 using roster_order::RosterRow;
 using roster_order::RosterSort;
+using storage_keys::normalize;
 using storage_ports::CharacterKey;
 using storage_ports::CharacterStore;
 using storage_ports::StoreError;
@@ -299,7 +299,7 @@ StoreStatus CharacterRepository::create_character(std::string_view owner_email,
     }
 
     const CharacterRecord& character = bundle.character;
-    if (!persistence_codec::valid_character_name(character.name)
+    if (!storage_keys::valid_character_name(character.name)
         || character.persistent_id.value() == 0) {
         return StoreStatus::failure(StoreError::INVALID_ARGUMENT);
     }
@@ -432,7 +432,7 @@ StoreStatus CharacterRepository::rename_character(
         return listed;
     }
 
-    if (!persistence_codec::valid_character_name(new_name)) {
+    if (!storage_keys::valid_character_name(new_name)) {
         return StoreStatus::failure(StoreError::INVALID_ARGUMENT);
     }
 

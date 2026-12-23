@@ -1,5 +1,6 @@
 #include "rots/storage_fs/atomic_file_store.h"
 #include "publication.h"
+#include "rots/text_formatting/ascii.h"
 #include "storage_paths.h"
 #include <array>
 #include <cerrno>
@@ -323,11 +324,8 @@ namespace {
             for (const auto& component : key) {
                 const auto& native = component.native();
                 for (const auto unit : native) {
-                    auto lower = static_cast<char>(unit);
-                    if (lower >= 'A' && lower <= 'Z') {
-                        lower = static_cast<char>(lower + ('a' - 'A'));
-                    }
-                    folded.push_back(lower);
+                    const auto character = static_cast<char>(unit);
+                    folded.push_back(ascii::to_lower(character));
                 }
                 folded.push_back('/');
                 if (targets.count(folded)) {

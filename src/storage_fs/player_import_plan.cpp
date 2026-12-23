@@ -1,12 +1,12 @@
 #include "rots/storage_fs/player_import_plan.h"
-#include "rots/persistence_codec/identity.h"
 #include "rots/persistence_codec/legacy_password.h"
 #include "rots/persistence_codec/player_codec.h"
 #include "rots/storage_fs/game_player_paths.h"
+#include "rots/storage_keys/identity.h"
+#include "rots/storage_keys/player_file_name.h"
+#include "rots/storage_keys/player_paths.h"
 #include "storage_paths.h"
 #include <algorithm>
-#include <array>
-#include <charconv>
 #include <cstdint>
 #include <set>
 #include <utility>
@@ -14,12 +14,10 @@
 namespace rots::storage_fs {
 using namespace persistence_codec;
 using namespace persistence_dto;
+using namespace storage_keys;
 namespace {
     using Refusal = PlayerImportRefusal;
 
-    constexpr std::string_view PLAYER = ".character.json";
-    constexpr std::string_view INVENTORY = ".objects.json";
-    constexpr std::string_view EXPLOITS = ".exploits.json";
     constexpr std::string_view CLAIM = ".claim.json";
 
     // One snapshot file.
@@ -28,13 +26,6 @@ namespace {
         std::size_t position = 0; // One-based snapshot position.
     };
     using Sources = std::map<std::string, Input>;
-
-    // A legacy player file name: <name>, or <name>.<level>.<race>.<id>.<login>.<flags>.
-    struct LegacyName {
-        std::string name; // Character name before the first dot.
-        std::uint64_t indexed_id = 0; // ID the server's index takes from the name; 0 for none.
-        bool versioned = false; // True for the five-field form.
-    };
 
     // Which of a character's player files the import converts.
     enum class PlayerSource {
@@ -73,46 +64,20 @@ namespace {
     }
 
     // Reads a legacy player file name. Returns nullopt for one the server would index wrongly.
-    std::optional<LegacyName> legacy_name(std::string_view file)
+    std::optional<LegacyPlayerFileName> legacy_name(std::string_view file)
     {
         constexpr std::size_t INDEXED_LENGTH = 79; // The server's index reads no further.
-        constexpr std::size_t FIELD_COUNT = 5; // Fields after the name.
-        constexpr std::size_t ID_FIELD = 2; // Position of the ID among them.
-        LegacyName result;
-        const auto name_end = file.find('.');
-        result.name = file.substr(0, name_end);
-        if (file.size() > INDEXED_LENGTH || !valid_name(result.name)) {
+        const auto name = parse_player_file_name(file);
+        if (!name || file.size() > INDEXED_LENGTH || !valid_name(name->name)) {
             return std::nullopt;
         }
 
-        if (result.name.size() == file.size()) {
-            return result;
+        const bool flat = name->fields == PlayerFileFields::NONE;
+        const bool versioned = name->fields == PlayerFileFields::NUMBERS && name->indexed_id != 0;
+        if (!flat && !versioned) {
+            return std::nullopt;
         }
-
-        result.versioned = true;
-        file.remove_prefix(result.name.size() + 1);
-        for (std::size_t field = 0; field < FIELD_COUNT; ++field) {
-            const auto dot = file.find('.');
-            const auto value = file.substr(0, dot);
-            const bool last = field + 1 == FIELD_COUNT;
-            if (value.empty() || value.find_first_not_of("0123456789") != value.npos
-                || last != (dot == file.npos)) {
-                return std::nullopt;
-            }
-
-            if (field == ID_FIELD) {
-                const auto parsed = std::from_chars(
-                    value.data(), value.data() + value.size(), result.indexed_id);
-                if (parsed.ec != std::errc() || result.indexed_id == 0) {
-                    return std::nullopt;
-                }
-            }
-
-            if (!last) {
-                file.remove_prefix(dot + 1);
-            }
-        }
-        return result;
+        return name;
     }
 
     // True when path is file, optionally below plain subfolders of the account's folder.
@@ -129,9 +94,9 @@ namespace {
     // True for <root>/<bucket>/<file> in a folder the server reads characters from.
     bool holds_characters(const std::vector<std::string>& components)
     {
-        constexpr std::array<std::string_view, 5> BUCKETS { "A-E", "F-J", "K-O", "P-T", "U-Z" };
-        return components.size() == 3
-            && std::find(BUCKETS.begin(), BUCKETS.end(), components[1]) != BUCKETS.end();
+        return components.size() == 3 && components[1] != OTHER_FOLDER
+            && std::find(PLAYER_FOLDERS.begin(), PLAYER_FOLDERS.end(), components[1])
+            != PLAYER_FOLDERS.end();
     }
 
     // True for a hidden file, which the server skips everywhere.
@@ -230,7 +195,7 @@ namespace {
                 const auto encoded = encode_account(account);
                 const auto folder = game_account_folder(account.normalized_email);
                 const auto& name = account.account_name;
-                const auto flat = "accounts/" + game_bucket(name) + "/" + name + ".json";
+                const auto flat = filed_path("accounts", name, ".json");
                 if (!encoded || *encoded.value() != input.bytes
                     || !valid_email(account.normalized_email)
                     || (key != folder + "account.json" && key != flat)
@@ -272,9 +237,9 @@ namespace {
                 character.name = normalize(link.character_name);
                 character.position = position;
                 character.owned = true;
-                if (link.character_path != character.name + std::string(PLAYER)
-                    || link.exploits_path != character.name + std::string(EXPLOITS)
-                    || !safe_link(link.object_path, character.name + std::string(INVENTORY))) {
+                if (link.character_path != character.name + CHARACTER_SUFFIX
+                    || link.exploits_path != character.name + EXPLOITS_SUFFIX
+                    || !safe_link(link.object_path, character.name + INVENTORY_SUFFIX)) {
                     return refuse(position, Refusal::Reason::INVALID_ACCOUNT);
                 }
 
@@ -292,7 +257,7 @@ namespace {
                 exploits(character, folder + link.exploits_path, source);
                 // An early conversion's backup can hold the whole legacy file, with its
                 // recoverable password, so it is never published.
-                const auto backup = take_source(folder + character.name + ".migration.json");
+                const auto backup = take_source(folder + character.name + MIGRATION_SUFFIX);
                 plan.counts.leftovers += backup.has_value();
                 characters.push_back(std::move(character));
             }
@@ -372,11 +337,11 @@ namespace {
         std::optional<Input> take_legacy(
             const std::string& folder, const std::string& name, const std::string& extension)
         {
-            const auto bucket = game_bucket(name);
-            if (bucket == "ZZZ") {
+            if (player_folder(name) == OTHER_FOLDER) {
                 return std::nullopt;
             }
-            return take_source(folder + "/" + bucket + "/" + name + extension);
+            const auto key = filed_path(folder, name, extension);
+            return take_source(key);
         }
 
         // A character's legacy player file and the ID its name carries.
@@ -391,11 +356,10 @@ namespace {
         std::optional<LegacyPlayer> legacy_player(Candidate& in_out_character, PlayerSource source)
         {
             const bool superseded = source == PlayerSource::JSON;
-            const auto flat = "players/" + game_bucket(in_out_character.name) + "/"
-                + in_out_character.name;
+            const auto flat = filed_path("players", in_out_character.name, "");
             std::vector<std::string> keys;
             const auto prefix = flat + ".";
-            if (game_bucket(in_out_character.name) != "ZZZ") {
+            if (player_folder(in_out_character.name) != OTHER_FOLDER) {
                 auto entry = sources.lower_bound(prefix);
                 while (entry != sources.end() && entry->first.find(prefix) == 0) {
                     // A file inside a folder named like a player file is not one of its versions.
@@ -504,7 +468,7 @@ namespace {
             Candidate& in_out_character, const std::string& destination, PlayerSource source)
         {
             constexpr std::int32_t CRASH_SAVE = 1; // RENT_CRASH in structs.h.
-            const auto legacy = take_legacy("plrobjs", in_out_character.name, ".obj");
+            const auto legacy = take_legacy("plrobjs", in_out_character.name, LEGACY_INVENTORY_SUFFIX);
             if (const auto current = take_source(destination)) {
                 plan.counts.leftovers += legacy.has_value();
                 const auto parsed = decode_inventory(current->bytes);
@@ -551,7 +515,7 @@ namespace {
         void exploits(
             Candidate& in_out_character, const std::string& destination, PlayerSource source)
         {
-            const auto legacy = take_legacy("exploits", in_out_character.name, ".exploits");
+            const auto legacy = take_legacy("exploits", in_out_character.name, LEGACY_EXPLOITS_SUFFIX);
             if (const auto current = take_source(destination)) {
                 plan.counts.leftovers += legacy.has_value();
                 const auto parsed = decode_exploits(current->bytes);
@@ -617,7 +581,7 @@ namespace {
                 }
 
                 const auto name = legacy_name(components[2]);
-                if (name && game_bucket(name->name) == components[1]) {
+                if (name && player_folder(name->name) == components[1]) {
                     names.insert(name->name);
                 } else {
                     unexpected.push_back(source.first);
@@ -633,9 +597,9 @@ namespace {
                 Candidate character;
                 character.name = name;
                 const auto legacy = legacy_player(character, PlayerSource::LEGACY);
-                const auto player_path = unclaimed_file(name, PLAYER);
-                const auto inventory_path = unclaimed_file(name, INVENTORY);
-                const auto exploits_path = unclaimed_file(name, EXPLOITS);
+                const auto player_path = unclaimed_file(name, CHARACTER_SUFFIX);
+                const auto inventory_path = unclaimed_file(name, INVENTORY_SUFFIX);
+                const auto exploits_path = unclaimed_file(name, EXPLOITS_SUFFIX);
                 player(character, player_path, legacy);
                 inventory(character, inventory_path, PlayerSource::LEGACY);
                 exploits(character, exploits_path, PlayerSource::LEGACY);
@@ -689,8 +653,8 @@ namespace {
                     || (components.size() == 3 && components[1] == "ZZZ")) {
                     ++plan.counts.archived;
                 } else if (holds_characters(components)
-                    && ((top == "plrobjs" && ends_with(file, ".obj"))
-                        || (top == "exploits" && ends_with(file, ".exploits")))) {
+                    && ((top == "plrobjs" && ends_with(file, LEGACY_INVENTORY_SUFFIX))
+                        || (top == "exploits" && ends_with(file, LEGACY_EXPLOITS_SUFFIX)))) {
                     ++plan.counts.orphans;
                 } else {
                     ++plan.counts.unrelated;

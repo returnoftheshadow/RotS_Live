@@ -5,6 +5,8 @@
 #include "rots/persistence_codec/player_codec.h"
 #include "rots/persistence_dto/account_record.h"
 #include "rots/persistence_dto/character_record.h"
+#include "rots/storage_keys/player_file_name.h"
+#include "rots/storage_keys/player_paths.h"
 #include "rots/text_formatting/ascii.h"
 #include "rotstool_command.h"
 
@@ -27,13 +29,10 @@
 
 namespace rotstool {
 namespace {
+    namespace keys = rots::storage_keys;
 
     // Prefix of every error line emitted by rotstool legacy restore.
     constexpr std::string_view MESSAGE_PREFIX = "rotstool legacy restore: ";
-    // Standard bucket subdirectories under <lib>/players/. ZZZ holds both non-letter-starting
-    // characters and deleted-character archives; scanning it is intentional conservative fail-closed
-    // behavior (matching fixture_lib_writer.cpp).
-    constexpr std::array<std::string_view, 6> PLAYER_BUCKETS = { "A-E", "F-J", "K-O", "P-T", "U-Z", "ZZZ" };
     // Prefix length of "players/" inside BundleSummary::relative_files entries.
     constexpr std::size_t PLAYERS_PREFIX_LENGTH = 8;
     // Maximum key width parsed from legacy text player lines (matches db.cpp:2535).
@@ -198,86 +197,14 @@ namespace {
         return static_cast<std::int64_t>(seconds.count());
     }
 
-    // Parses a positive base-10 long strictly without locale or whitespace handling.
-    bool parse_positive_long(std::string_view text, long& out_value)
+    // Returns the ID in a versioned player file name, or 0 when a long cannot hold it.
+    long indexed_idnum(const keys::LegacyPlayerFileName& name)
     {
-        if (text.empty()) {
-            return false;
+        constexpr std::uint64_t LARGEST_IDNUM = std::numeric_limits<long>::max();
+        if (name.indexed_id > LARGEST_IDNUM) {
+            return 0;
         }
-
-        unsigned long long accumulator = 0;
-        const unsigned long long max_value = static_cast<unsigned long long>(std::numeric_limits<long>::max());
-        for (const char character : text) {
-            if (!ascii::is_digit(character)) {
-                return false;
-            }
-
-            const unsigned long long digit = static_cast<unsigned long long>(character - '0');
-            if (accumulator > (max_value - digit) / 10) {
-                return false;
-            }
-            accumulator = accumulator * 10 + digit;
-        }
-
-        if (accumulator == 0) {
-            return false;
-        }
-
-        out_value = static_cast<long>(accumulator);
-        return true;
-    }
-
-    // Parses a versioned legacy player filename "<name>.<level>.<race>.<idnum>.<logtime>.<flags>".
-    bool parse_versioned_player_filename(
-        std::string_view filename, std::string& out_base_name, long& out_idnum)
-    {
-        const std::size_t first_dot = filename.find('.');
-        if (first_dot == std::string_view::npos || first_dot == 0) {
-            return false;
-        }
-
-        const std::string_view base_view = filename.substr(0, first_dot);
-        out_base_name = std::string(base_view);
-        std::string_view rest = filename.substr(first_dot + 1);
-        std::array<std::string_view, 5> numeric_parts { };
-        for (std::size_t index = 0; index < numeric_parts.size(); ++index) {
-            const std::size_t dot_position = rest.find('.');
-            const bool is_last = (index + 1 == numeric_parts.size());
-            if (is_last != (dot_position == std::string_view::npos)) {
-                return false;
-            }
-
-            std::string_view part;
-            if (is_last) {
-                part = rest;
-            } else {
-                part = rest.substr(0, dot_position);
-            }
-
-            if (part.empty()) {
-                return false;
-            }
-
-            for (std::size_t position = 0; position < part.size(); ++position) {
-                const char character = part[position];
-                if (!ascii::is_digit(character)) {
-                    return false;
-                }
-            }
-
-            numeric_parts[index] = part;
-            if (!is_last) {
-                rest.remove_prefix(dot_position + 1);
-            }
-        }
-
-        long parsed_idnum = 0;
-        if (parse_positive_long(numeric_parts[2], parsed_idnum)) {
-            out_idnum = parsed_idnum;
-        } else {
-            out_idnum = 0;
-        }
-        return true;
+        return static_cast<long>(name.indexed_id);
     }
 
     // Reads a single regular file into out_bytes without exception propagation.
@@ -449,10 +376,9 @@ namespace {
                 relative_file.size() - PLAYERS_PREFIX_LENGTH);
             const std::string decoded_basename
                 = legacy_archive::decode_portable_segment(encoded_basename);
-            std::string base_name;
-            long versioned_idnum = 0;
-            if (parse_versioned_player_filename(decoded_basename, base_name, versioned_idnum)) {
-                add_unique_positive_idnum(versioned_idnum, out_idnums);
+            const auto file_name = keys::parse_player_file_name(decoded_basename);
+            if (file_name && file_name->fields == keys::PlayerFileFields::NUMBERS) {
+                add_unique_positive_idnum(indexed_idnum(*file_name), out_idnums);
             }
 
             const std::filesystem::path archived_player_path = bundle.bundle_dir / relative_file;
@@ -546,37 +472,6 @@ namespace {
         }
 
         return true;
-    }
-
-    // Returns the account bucket directory matching account_management_storage.cpp.
-    std::string bucket_for_name(std::string_view name)
-    {
-        const std::string normalized = rots::account_domain::normalize_identity(name);
-        if (normalized.empty()) {
-            return "ZZZ";
-        }
-
-        const char first = normalized.front();
-        if (first >= 'a' && first <= 'e') {
-            return "A-E";
-        }
-
-        if (first >= 'f' && first <= 'j') {
-            return "F-J";
-        }
-
-        if (first >= 'k' && first <= 'o') {
-            return "K-O";
-        }
-
-        if (first >= 'p' && first <= 't') {
-            return "P-T";
-        }
-
-        if (first >= 'u' && first <= 'z') {
-            return "U-Z";
-        }
-        return "ZZZ";
     }
 
     // Returns true when relative_path is a safe relative path whose final segment equals basename.
@@ -738,7 +633,7 @@ namespace {
                         = rots::account_domain::normalize_identity(record.normalized_email);
                     std::filesystem::path asset_dir;
                     if (!normalized_email.empty()) {
-                        asset_dir = accounts_dir / bucket_for_name(normalized_email) / normalized_email;
+                        asset_dir = accounts_dir / keys::player_folder(normalized_email) / normalized_email;
                         const std::filesystem::path normalized_asset_dir = asset_dir.lexically_normal();
                         const std::filesystem::path account_parent = account_file.parent_path();
                         const std::filesystem::path normalized_account_parent = account_parent.lexically_normal();
@@ -826,9 +721,9 @@ namespace {
             return false;
         }
 
-        const std::string expected_character = std::string(normalized_char_name) + ".character.json";
-        const std::string expected_objects = std::string(normalized_char_name) + ".objects.json";
-        const std::string expected_exploits = std::string(normalized_char_name) + ".exploits.json";
+        const std::string expected_character = std::string(normalized_char_name) + keys::CHARACTER_SUFFIX;
+        const std::string expected_objects = std::string(normalized_char_name) + keys::INVENTORY_SUFFIX;
+        const std::string expected_exploits = std::string(normalized_char_name) + keys::EXPLOITS_SUFFIX;
 
         std::string character_rel = expected_character;
         std::string object_rel = expected_objects;
@@ -909,7 +804,7 @@ namespace {
                     return true;
                 }
 
-                const std::string expected_character = normalized_other + ".character.json";
+                const std::string expected_character = normalized_other + keys::CHARACTER_SUFFIX;
                 std::string relative_character = expected_character;
                 if (!link_character_path.empty()) {
                     if (!is_safe_asset_relative_path(link_character_path, expected_character)) {
@@ -1003,7 +898,8 @@ namespace {
             return false;
         }
 
-        for (const std::string_view bucket : PLAYER_BUCKETS) {
+        // ZZZ holds deleted characters too. Counting them only refuses more restores.
+        for (const std::string_view bucket : keys::PLAYER_FOLDERS) {
             const std::filesystem::path bucket_dir = players_dir / bucket;
             std::filesystem::file_status bucket_status;
             if (!inspect_path_no_follow(bucket_dir, bucket_status, "players bucket directory", out_error_message)) {
@@ -1051,51 +947,36 @@ namespace {
                 }
 
                 if (entry_status.type() == std::filesystem::file_type::regular) {
-                    std::string base_name;
-                    long versioned_idnum = 0;
-                    const bool is_versioned = parse_versioned_player_filename(entry_name, base_name, versioned_idnum);
-                    if (is_versioned) {
-                        const std::string normalized_other = ascii::to_lower_copy(base_name);
-                        if (normalized_other != normalized_target_name) {
-                            const auto hit = std::find(target_idnums.begin(), target_idnums.end(), versioned_idnum);
-                            if (hit != target_idnums.end()) {
-                                out_error_message = "refusing to restore: idnum " + std::to_string(versioned_idnum)
-                                    + " is already in use by live legacy character '" + normalized_other + "'.";
+                    const auto file_name = keys::parse_player_file_name(entry_name);
+                    const bool is_versioned = file_name && file_name->fields == keys::PlayerFileFields::NUMBERS;
+                    const bool is_flat = file_name && file_name->fields == keys::PlayerFileFields::NONE;
+                    std::string normalized_other;
+                    if (is_versioned || is_flat) {
+                        normalized_other = ascii::to_lower_copy(file_name->name);
+                    }
+
+                    if (!normalized_other.empty() && normalized_other != normalized_target_name) {
+                        const auto is_wanted = [&](long live_idnum) -> bool {
+                            const auto hit = std::find(target_idnums.begin(), target_idnums.end(), live_idnum);
+                            if (hit == target_idnums.end()) {
                                 return false;
                             }
-
-                            bool found = false;
-                            long file_idnum = 0;
-                            if (!parse_idnum_from_player_file(entry_path, found, file_idnum, out_error_message)) {
-                                return false;
-                            }
-
-                            if (found) {
-                                const auto file_hit = std::find(target_idnums.begin(), target_idnums.end(), file_idnum);
-                                if (file_hit != target_idnums.end()) {
-                                    out_error_message = "refusing to restore: idnum " + std::to_string(file_idnum)
-                                        + " is already in use by live legacy character '" + normalized_other + "'.";
-                                    return false;
-                                }
-                            }
+                            out_error_message = "refusing to restore: idnum " + std::to_string(live_idnum)
+                                + " is already in use by live legacy character '" + normalized_other + "'.";
+                            return true;
+                        };
+                        if (is_versioned && is_wanted(indexed_idnum(*file_name))) {
+                            return false;
                         }
-                    } else if (entry_name.find('.') == std::string::npos) {
-                        const std::string normalized_other = ascii::to_lower_copy(entry_name);
-                        if (normalized_other != normalized_target_name) {
-                            bool found = false;
-                            long file_idnum = 0;
-                            if (!parse_idnum_from_player_file(entry_path, found, file_idnum, out_error_message)) {
-                                return false;
-                            }
 
-                            if (found) {
-                                const auto file_hit = std::find(target_idnums.begin(), target_idnums.end(), file_idnum);
-                                if (file_hit != target_idnums.end()) {
-                                    out_error_message = "refusing to restore: idnum " + std::to_string(file_idnum)
-                                        + " is already in use by live legacy character '" + normalized_other + "'.";
-                                    return false;
-                                }
-                            }
+                        bool found = false;
+                        long file_idnum = 0;
+                        if (!parse_idnum_from_player_file(entry_path, found, file_idnum, out_error_message)) {
+                            return false;
+                        }
+
+                        if (found && is_wanted(file_idnum)) {
+                            return false;
                         }
                     }
                 }
@@ -1464,11 +1345,11 @@ namespace {
         std::string& out_error_message)
     {
         out_files.clear();
-        const std::string bucket = bucket_for_name(normalized_char_name);
+        const std::string_view bucket = keys::player_folder(normalized_char_name);
         const std::string name(normalized_char_name);
         const std::array<std::filesystem::path, 2> candidates = {
-            lib / "plrobjs" / bucket / (name + ".obj"),
-            lib / "exploits" / bucket / (name + ".exploits")
+            lib / "plrobjs" / bucket / (name + keys::LEGACY_INVENTORY_SUFFIX),
+            lib / "exploits" / bucket / (name + keys::LEGACY_EXPLOITS_SUFFIX)
         };
         for (const std::filesystem::path& candidate : candidates) {
             const std::string candidate_text = candidate.string();

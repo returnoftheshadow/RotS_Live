@@ -9,7 +9,7 @@ include(../cmake/RotsLeaf.cmake)
 rots_leaf(storage_fs
     LAYER 2
     PUBLIC_DEPENDS storage_ports diagnostic_log persistence_codec outcome
-    PRIVATE_DEPENDS world_codecs
+    PRIVATE_DEPENDS world_codecs storage_keys text_formatting
     SOURCES
         world_files.cpp
         player_files.cpp

@@ -742,7 +742,8 @@ TEST_F(PlayerStorage, RejectsVersionedNamesWithoutFiveNumbers)
 {
     AtomicFileStore scratch(root, *this);
     for (const std::string version : { "..1.65432.17.0", ".47.1..17.0", ".47.1.65432.17.",
-             ".x.y.65432.z.w", ".47.1.65432.17", ".47.1.65432.17.0.0", ".47.1.65432.17.-1" }) {
+             ".x.y.65432.z.w", ".47.1.65432.17", ".47.1.65432.17.0.0", ".47.1.65432.17.-1",
+             ".47/aux.47.1.65432.17.0" }) {
         auto snapshot = fixture();
         snapshot[2].key += version;
         EXPECT_FALSE(migrate_players(scratch, snapshot)) << version;

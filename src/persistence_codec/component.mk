@@ -12,7 +12,6 @@ SOURCES += \
     persistence_codec/character_schema_rules.cpp \
     persistence_codec/claim.cpp \
     persistence_codec/document.cpp \
-    persistence_codec/identity.cpp \
     persistence_codec/inventory_direct.cpp \
     persistence_codec/legacy_binary.cpp \
     persistence_codec/legacy_password.cpp \

@@ -171,13 +171,14 @@ TEST(RotstoolPlayerNames, FixturesCountTheIdOfEverySixPartName)
         EXPECT_EQ(fixture_idnum(scratch, "writer@example.com", "Zed"), name_case.second)
             << name_case.first;
         const std::string taken = fixture_idnum(scratch, "second@example.com", "Bob");
-        EXPECT_NE(taken.find("refused"), std::string::npos) << name_case.first;
+        EXPECT_NE(taken.find("already exists in the lib"), std::string::npos)
+            << name_case.first << ": " << taken;
     }
 
     const ScratchLib scratch;
     scratch.write("players/A-E/bob.1.2.99999999999999999999.4.5", "");
     const std::string refusal = fixture_idnum(scratch, "writer@example.com", "Zed");
-    EXPECT_NE(refusal.find("refused"), std::string::npos) << refusal;
+    EXPECT_NE(refusal.find("ID range"), std::string::npos) << refusal;
 }
 
 TEST(RotstoolPlayerNames, FixturesFileAnAccountUnderItsFirstCharacter)

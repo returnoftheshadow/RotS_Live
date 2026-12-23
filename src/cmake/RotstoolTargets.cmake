@@ -46,6 +46,7 @@ set(ROTSTOOL_LIBRARIES
     RotS::persistence_codec
     RotS::persistence_dto
     RotS::storage_fs
+    RotS::storage_keys
     RotS::storage_ports
     RotS::text_formatting
     RotS::world_catalog
@@ -70,6 +71,7 @@ set(ROTSTOOL_ALLOWED_TARGETS
     rots_persistence_codec
     rots_persistence_dto
     rots_storage_fs
+    rots_storage_keys
     rots_storage_ports
     rots_text_formatting
     rots_world_catalog

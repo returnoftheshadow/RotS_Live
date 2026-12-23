@@ -3,10 +3,11 @@
 #include "../exploits_json.h"
 #include "../objects_json.h"
 #include "../structs.h"
-#include "rots/persistence_codec/identity.h"
 #include "rots/persistence_codec/player_codec.h"
 #include "rots/storage_fs/game_player_paths.h"
 #include "rots/storage_fs/player_import_plan.h"
+#include "rots/storage_keys/identity.h"
+#include "rots/storage_keys/player_paths.h"
 #include "temporary_working_directory.h"
 #include "test_cleanup.h"
 #include <cstdlib>
@@ -22,6 +23,7 @@
 // character is linked to an account.
 namespace {
 using namespace rots::storage_fs;
+using rots::storage_keys::player_folder;
 namespace disk = std::filesystem;
 
 constexpr char EMAIL[] = "tester@example.com";
@@ -123,7 +125,7 @@ std::string compare(const std::string& name, const Snapshot& files)
     }
 
     const auto unowned = plan_player_import(files, fixed_hash);
-    if (!rots::persistence_codec::valid_name(name)) {
+    if (!rots::storage_keys::valid_name(name)) {
         // No account can list it, so the game cannot convert it.
         if (unowned && !unowned.value()->held.empty()) {
             return REFUSED;
@@ -212,12 +214,12 @@ std::string aragorn()
 TEST(PlayerImportParity, UsesTheGamesFoldersForEveryFirstCharacter)
 {
     for (const char* name : { "", "9lives", "_x" }) {
-        EXPECT_EQ(game_bucket(name), account::account_bucket_for_name(name)) << name;
+        EXPECT_EQ(player_folder(name), account::account_bucket_for_name(name)) << name;
     }
 
     for (char letter = 'a'; letter <= 'z'; ++letter) {
         const std::string name(1, letter);
-        EXPECT_EQ(game_bucket(name), account::account_bucket_for_name(name)) << name;
+        EXPECT_EQ(player_folder(name), account::account_bucket_for_name(name)) << name;
     }
 }
 
@@ -278,7 +280,7 @@ TEST_P(PlayerImportSnapshotParity, AgreesWithTheGameOnEveryCharacter)
     const disk::path root(directory);
     std::map<std::string, int> results;
     const std::string first(1, GetParam());
-    const auto bucket = game_bucket(first);
+    const std::string bucket(player_folder(first));
     std::error_code error;
     disk::directory_iterator entry(root / "players" / bucket, error);
     for (; !error && entry != disk::directory_iterator(); entry.increment(error)) {

@@ -45,8 +45,7 @@ namespace {
     // Returns the versioned key of a legacy player file.
     std::string player_key(const std::string& name, int number)
     {
-        return "players/" + game_bucket(name) + "/" + name + ".20.1." + std::to_string(number)
-            + ".1700000000.0";
+        return filed_path("players", name, ".20.1." + std::to_string(number) + ".1700000000.0");
     }
 
     // Returns an object save holding one object, complete up to and including its end marker.
@@ -119,15 +118,10 @@ namespace {
 
     TEST(GamePlayerPaths, FollowTheGamesFolders)
     {
-        EXPECT_EQ(game_bucket("aragorn"), "A-E");
-        EXPECT_EQ(game_bucket("frodo"), "F-J");
-        EXPECT_EQ(game_bucket("olog"), "K-O");
-        EXPECT_EQ(game_bucket("tom"), "P-T");
-        EXPECT_EQ(game_bucket("zed"), "U-Z");
-        EXPECT_EQ(game_bucket("9lives"), "ZZZ");
-        EXPECT_EQ(game_bucket(""), "ZZZ");
         EXPECT_EQ(game_account_folder("tester@example.com"), ACCOUNT_FOLDER);
+        EXPECT_EQ(game_account_folder("9x@example.com"), "accounts/ZZZ/9x@example.com/");
         EXPECT_EQ(unclaimed_file("frodo", ".claim.json"), "unclaimed/F-J/frodo.claim.json");
+        EXPECT_EQ(filed_path("players", "zed", ""), "players/U-Z/zed");
     }
 
     TEST(PlayerImportPlan, ConvertsACharacterNoAccountOwnsWithItsBelongingsAndAClaim)
