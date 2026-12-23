@@ -280,6 +280,41 @@ before a caller switch. Player formats and ID allocation follow in 3B, world
 codecs and compilation in 3C, account and character services in 3D, operational
 stores in 3E and independent offline tools in 3F.
 
+## Copied and conflicting functions
+
+Two CI checks keep each function in one home. [The catalogue](CATALOG.md) lists the homes.
+
+**Copied functions.** `scripts/copied_functions.py` reads all C++ under `src/` except `tests`
+folders and fails when a function's body repeats one in another file. It ignores comments and the
+names of parameters and locals, and passes over bodies shorter than 10 tokens. It finds copied
+code, not the same rule written differently. It needs only Python, so run it anywhere:
+
+```sh
+python3 scripts/copied_functions.py
+```
+
+`copied_functions.txt` records the copies that existed when the check was added, one function per
+line after its group's fingerprint, and may only shrink. Use the existing function instead of
+recording a new copy. After you remove, move or edit a recorded copy, run
+`python3 scripts/copied_functions.py --update` and review the diff. With
+`--base <full-commit-sha>` the script also checks the file against that commit, as CI does. A
+recorded copy may move, or all copies may change alike, but not both in one pull request.
+
+**Conflicting inline functions.** `scripts/inline_functions.py` fails when two object files define
+one inline function with different bodies. The linker keeps one of them without a warning, so
+behaviour would depend on link order. Run it on a finished build in the 32-bit environment:
+
+```sh
+python3 scripts/inline_functions.py build
+```
+
+It compares the compiled code of every production object. Where the code differs, it reports a
+conflict if the source lines differ or the code refers to different names. It can miss
+a template that differs only because two files give one class name to different types. The fix is
+one definition in one header, or an anonymous namespace for a helper private to one file.
+`KNOWN_DIFFERENCES` in the script names temporary exceptions, and the check fails once an entry is
+no longer needed.
+
 ## Verification and maintenance
 
 From the repository root, using the 32-bit Linux development environment and a
@@ -292,6 +327,10 @@ python3 scripts/component_build_tests.py
 python3 scripts/world_corpus_tests.py
 python3 scripts/makefile_parity.py build
 python3 scripts/component_graph.py build
+python3 scripts/copied_functions_tests.py
+python3 scripts/copied_functions.py
+python3 scripts/inline_functions_tests.py
+python3 scripts/inline_functions.py build
 ```
 
 Run the separate deployment build on a disposable source copy with
