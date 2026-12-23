@@ -12,6 +12,7 @@
 #include "mob_walker.h"
 #include "game_boot_options.h"
 #include "rots/character_creation/ability_rolls.h"
+#include "rots/character_creation/maximum_pools.h"
 #include "rots/class_catalog/race_traits.h"
 #include "rots/text_formatting/ascii.h"
 #include "comm.h"
@@ -76,7 +77,7 @@ inline void advance_mini_level(struct char_data* ch)
     i = ++GET_MINI_LEVEL(ch);
     /* add on average 2 HP/level */
     if (GET_MAX_MINI_LEVEL(ch) < GET_MINI_LEVEL(ch)) {
-        if (number() >= 0.98) {
+        if (number() >= rots::character_creation::HIT_POINT_DRAW) {
             ch->constabilities.hit++;
         }
     }

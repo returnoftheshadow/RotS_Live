@@ -5,6 +5,7 @@
 
 #include "db.h" // for get_encumb_table
 #include "handler.h" // for fname and other_side
+#include "rots/character_creation/practice_sessions.h"
 #include "rots/class_catalog/profession_coefficient.h"
 #include "rots/class_catalog/race_traits.h"
 
@@ -994,13 +995,8 @@ int char_data::get_spent_practice_count() const
 //============================================================================
 int char_data::get_max_practice_count() const
 {
-    const int free_pracs = 10;
-
-    int base_pracs = player.level * PRACS_PER_LEVEL;
     // Read constabilities.lea so level-up learning gains count before affect_total() runs.
-    int bonus_lea_pracs = player.level * constabilities.lea / LEA_PRAC_FACTOR;
-
-    return base_pracs + bonus_lea_pracs + free_pracs;
+    return rots::character_creation::earned_practice_sessions(player.level, constabilities.lea);
 }
 
 //============================================================================

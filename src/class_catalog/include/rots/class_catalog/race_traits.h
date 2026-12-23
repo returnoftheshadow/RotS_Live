@@ -66,6 +66,9 @@ struct AbilityModifiers {
 // Returns the perception race gives before mystic levels; 0 for a number no race uses.
 [[nodiscard]] int base_perception(int race);
 
+// Returns the movement points race has above other races; 0 for a number no race uses.
+[[nodiscard]] int move_bonus(int race);
+
 // Returns the language race speaks; LANGUAGE_COMMON for a number no race uses.
 [[nodiscard]] int spoken_language(int race);
 

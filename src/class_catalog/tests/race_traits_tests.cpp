@@ -42,6 +42,18 @@ TEST(ClassCatalogRaceTraits, EachRaceHasItsPerception)
     EXPECT_EQ(class_catalog::base_perception(class_catalog::RACE_HIGH_ELF), 100);
 }
 
+TEST(ClassCatalogRaceTraits, OnlyElvesAndBeorningsHaveExtraMovement)
+{
+    EXPECT_EQ(class_catalog::move_bonus(class_catalog::RACE_WOOD_ELF), 15);
+    EXPECT_EQ(class_catalog::move_bonus(class_catalog::RACE_HIGH_ELF), 15);
+    EXPECT_EQ(class_catalog::move_bonus(class_catalog::RACE_BEORNING), 50);
+    for (int race = -1; race <= 21; ++race) {
+        const bool has_bonus = race == class_catalog::RACE_WOOD_ELF || race == class_catalog::RACE_HIGH_ELF
+            || race == class_catalog::RACE_BEORNING;
+        EXPECT_EQ(class_catalog::move_bonus(race) != 0, has_bonus) << race;
+    }
+}
+
 TEST(ClassCatalogRaceTraits, EachRaceSpeaksItsLanguage)
 {
     EXPECT_EQ(class_catalog::spoken_language(class_catalog::RACE_EASTERLING), 0);

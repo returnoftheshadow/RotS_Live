@@ -22,26 +22,27 @@ namespace {
         int weight; // Hundredths of a pound, before the female reduction.
         int height; // Centimetres, before the female reduction.
         int perception; // Perception before mystic levels.
+        int move; // Movement points above other races.
         int language; // The language spoken.
     };
 
     constexpr std::array<RaceTraits, 16> RACES = { {
-        { RACE_GOD, { 0, 0, 0, 0, 0, 0 }, 100000, 200, 0, LANGUAGE_COMMON },
-        { RACE_HUMAN, { 0, 0, 0, 0, 0, 0 }, 17000, 180, 30, LANGUAGE_HUMAN },
-        { RACE_DWARF, { 2, 0, -2, -3, 4, -1 }, 20000, 130, 0, LANGUAGE_HUMAN },
-        { RACE_WOOD_ELF, { -1, 1, 0, 2, -2, 0 }, 12000, 200, 50, LANGUAGE_HUMAN },
-        { RACE_HOBBIT, { -3, -1, 0, 2, 2, 0 }, 7000, 110, 30, LANGUAGE_HUMAN },
-        { RACE_HIGH_ELF, { 0, 2, 0, 2, -2, 0 }, 13000, 210, 100, LANGUAGE_HUMAN },
-        { RACE_BEORNING, { 4, -4, -2, 0, 4, -2 }, 80000, 225, 30, LANGUAGE_ANIMAL },
-        { RACE_URUK_HAI, { 0, -4, -3, 0, 2, -3 }, 16000, 170, 30, LANGUAGE_ORC },
-        { RACE_HARAD, { 0, 0, -1, 0, 1, 0 }, 17000, 180, 30, LANGUAGE_ORC },
-        { RACE_ORC, { -1, -3, -3, -1, -1, -5 }, 9000, 120, 10, LANGUAGE_ORC },
-        { RACE_EASTERLING, { 0, 0, 0, 0, 0, 0 }, 17000, 180, 30, LANGUAGE_COMMON },
-        { RACE_URUK_LHUTH, { -1, -1, -3, 0, 1, -2 }, 16000, 170, 30, LANGUAGE_ORC },
-        { RACE_UNDEAD, { 0, 0, 0, 0, 0, 0 }, 5000, 180, 60, LANGUAGE_COMMON },
-        { RACE_OLOG_HAI, { 4, -4, -4, -3, 4, -3 }, 40000, 200, 30, LANGUAGE_ORC },
-        { RACE_HARADRIM, { 0, -2, -2, 2, 0, -3 }, 17000, 180, 30, LANGUAGE_ORC },
-        { RACE_TROLL, { 0, 0, 0, 0, 0, 0 }, 80000, 225, 30, LANGUAGE_COMMON },
+        { RACE_GOD, { 0, 0, 0, 0, 0, 0 }, 100000, 200, 0, 0, LANGUAGE_COMMON },
+        { RACE_HUMAN, { 0, 0, 0, 0, 0, 0 }, 17000, 180, 30, 0, LANGUAGE_HUMAN },
+        { RACE_DWARF, { 2, 0, -2, -3, 4, -1 }, 20000, 130, 0, 0, LANGUAGE_HUMAN },
+        { RACE_WOOD_ELF, { -1, 1, 0, 2, -2, 0 }, 12000, 200, 50, 15, LANGUAGE_HUMAN },
+        { RACE_HOBBIT, { -3, -1, 0, 2, 2, 0 }, 7000, 110, 30, 0, LANGUAGE_HUMAN },
+        { RACE_HIGH_ELF, { 0, 2, 0, 2, -2, 0 }, 13000, 210, 100, 15, LANGUAGE_HUMAN },
+        { RACE_BEORNING, { 4, -4, -2, 0, 4, -2 }, 80000, 225, 30, 50, LANGUAGE_ANIMAL },
+        { RACE_URUK_HAI, { 0, -4, -3, 0, 2, -3 }, 16000, 170, 30, 0, LANGUAGE_ORC },
+        { RACE_HARAD, { 0, 0, -1, 0, 1, 0 }, 17000, 180, 30, 0, LANGUAGE_ORC },
+        { RACE_ORC, { -1, -3, -3, -1, -1, -5 }, 9000, 120, 10, 0, LANGUAGE_ORC },
+        { RACE_EASTERLING, { 0, 0, 0, 0, 0, 0 }, 17000, 180, 30, 0, LANGUAGE_COMMON },
+        { RACE_URUK_LHUTH, { -1, -1, -3, 0, 1, -2 }, 16000, 170, 30, 0, LANGUAGE_ORC },
+        { RACE_UNDEAD, { 0, 0, 0, 0, 0, 0 }, 5000, 180, 60, 0, LANGUAGE_COMMON },
+        { RACE_OLOG_HAI, { 4, -4, -4, -3, 4, -3 }, 40000, 200, 30, 0, LANGUAGE_ORC },
+        { RACE_HARADRIM, { 0, -2, -2, 2, 0, -3 }, 17000, 180, 30, 0, LANGUAGE_ORC },
+        { RACE_TROLL, { 0, 0, 0, 0, 0, 0 }, 80000, 225, 30, 0, LANGUAGE_COMMON },
     } };
 
     // Returns race's traits, or null for a number no race uses.
@@ -99,6 +100,15 @@ int base_perception(int race)
         return 0;
     }
     return traits->perception;
+}
+
+int move_bonus(int race)
+{
+    const RaceTraits* const traits = find_race_traits(race);
+    if (traits == nullptr) {
+        return 0;
+    }
+    return traits->move;
 }
 
 int spoken_language(int race)

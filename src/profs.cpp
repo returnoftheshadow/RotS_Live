@@ -12,6 +12,7 @@
 #include "limits.h"
 #include "profs.h"
 #include "rots/character_creation/ability_rolls.h"
+#include "rots/character_creation/maximum_pools.h"
 #include "rots/class_catalog/profession_coefficient.h"
 #include "rots/class_catalog/profession_points.h"
 #include "rots/class_catalog/race_traits.h"
@@ -71,14 +72,30 @@ rots::class_catalog::ProfessionPoints::Split get_profession_split(const char_dat
     }
     return split;
 }
-} // end anonymous helper namespace
 
-// Returns how strongly character's profession points and race favour hit points.
-inline int class_HP(const char_data* character)
+// Returns what character's maximum hit points, mana and movement follow from.
+rots::character_creation::PoolSources get_pool_sources(const char_data& character)
 {
-    const rots::class_catalog::ProfessionPoints::Split points = get_profession_split(*character);
-    return rots::class_catalog::hit_point_coefficient(points, GET_RACE(character));
+    rots::character_creation::PoolSources sources;
+    sources.race = GET_RACE(&character);
+    sources.level = GET_LEVEL(&character);
+    sources.mini_level = GET_MINI_LEVEL(&character);
+    sources.constitution = GET_CON(&character);
+    sources.intelligence = GET_INT(&character);
+    sources.will = GET_WILL(&character);
+    sources.base_hit = character.constabilities.hit;
+    sources.base_mana = character.constabilities.mana;
+    sources.base_move = character.constabilities.move;
+    sources.mage_level = GET_PROF_LEVEL(PROF_MAGE, &character);
+    sources.ranger_level = GET_PROF_LEVEL(PROF_RANGER, &character);
+    // GET_RAW_SKILL reads 0 for body type 2, so only travelling counts there.
+    sources.stealth_knowledge = GET_RAW_SKILL(&character, SKILL_STEALTH);
+    sources.travelling_knowledge = GET_RAW_KNOWLEDGE(&character, SKILL_TRAVELLING);
+    sources.is_defender = utils::get_specialization(character) == game_types::PS_Defender;
+    sources.points = get_profession_split(character);
+    return sources;
 }
+} // end anonymous helper namespace
 
 void draw_line(char* buf, int length)
 {
@@ -421,32 +438,14 @@ void recalc_abilities(char_data* character)
         character->abilities.dex = character->constabilities.dex;
         character->abilities.con = character->constabilities.con;
 
-        character->abilities.hit = 10 + std::min(LEVEL_MAX, GET_LEVEL(character)) + character->constabilities.hit * GET_CON(character) / 20 + (class_HP(character) * (GET_CON(character) + 20) / 14) * std::min(LEVEL_MAX * 100, (int)GET_MINI_LEVEL(character)) / 100000;
-
-        // Characters specialized in defender get 10% bonus HP.
-        if (utils::get_specialization(*character) == game_types::PS_Defender) {
-            character->abilities.hit += character->abilities.hit / 10;
-        }
-
-        // Reduce max HP based on stealth skill (floored at 10 HP).
-        character->abilities.hit = std::max(character->abilities.hit - (GET_RAW_SKILL(character, SKILL_STEALTH) * GET_LEVELA(character) + GET_RAW_SKILL(character, SKILL_STEALTH) * 3) / 33, 10);
+        const rots::character_creation::MaximumPools maximums
+            = rots::character_creation::maximum_pools(get_pool_sources(*character));
+        character->abilities.hit = maximums.hit;
+        character->abilities.mana = static_cast<sh_int>(maximums.mana);
+        character->abilities.move = static_cast<sh_int>(maximums.move);
 
         character->tmpabilities.hit = std::min(character->tmpabilities.hit, character->abilities.hit);
-
-        character->abilities.mana = character->constabilities.mana + GET_INT(character) + GET_WILL(character) / 2 + GET_PROF_LEVEL(PROF_MAGE, character) * 2;
-
         character->tmpabilities.mana = std::min(character->tmpabilities.mana, character->abilities.mana);
-
-        character->abilities.move = character->constabilities.move + GET_CON(character) + 20 + GET_PROF_LEVEL(PROF_RANGER, character) + GET_RAW_KNOWLEDGE(character, SKILL_TRAVELLING) / 4;
-
-        if ((GET_RACE(character) == RACE_WOOD) || GET_RACE(character) == RACE_HIGH)
-            character->abilities.move += 15;
-
-        // Giving the beorning race 50+ moves
-        if (GET_RACE(character) == RACE_BEORNING) {
-            character->abilities.move += 50;
-        }
-
         character->tmpabilities.move = std::min(character->tmpabilities.move, character->abilities.move);
 
         weapon = character->equipment[WIELD];

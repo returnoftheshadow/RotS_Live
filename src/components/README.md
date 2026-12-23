@@ -559,6 +559,9 @@ libraries. Two of them also offer services for saved records on a scratch tree.
   blocked account too.
 * `character_creation` rolls abilities for new characters and live rerolls, and
   builds the complete starting record of a level 1 character from a draft.
+  Its rules for maximum hit points, mana and moves and for practice sessions
+  serve new characters, `rotstool` and the live server alike. The server passes
+  its own readings, such as stealth counting as 0 for body type 2.
   Draw order is part of its contract. The rule that makes the first player ever
   an implementor needs the player table and stays in the server.
 * `roster_order` orders and filters an account's characters for the live roster

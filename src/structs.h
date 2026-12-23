@@ -33,8 +33,6 @@ const int constexpr MAX_SPIRITS = 90000;
 
 const int constexpr ENE_TO_HIT = 1200;
 const int constexpr BAREHANDED_DAMAGE = 2;
-const int constexpr PRACS_PER_LEVEL = 3;
-const int constexpr LEA_PRAC_FACTOR = 5;
 const int constexpr LIGHT_WEAPON_WEIGHT_CUTOFF = 235;
 
 const int constexpr PLAYER_RACE_MAX = 100;
