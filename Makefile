@@ -16,6 +16,8 @@ INTEGRATION_JOBS = $(if $(filter file,$(origin JOBS)),1,$(JOBS))
 CTEST_ARGS ?=
 # Python used for the integration harness; point it at a virtual environment's python.
 PYTHON ?= python3
+# The port make run listens on, e.g. PORT=4000. An exported PORT counts too.
+PORT ?= 3791
 # Scenario group for make integration, e.g. GROUP=boot; empty runs every scenario.
 GROUP ?=
 # Groups make integration leaves out, separated by spaces or commas, e.g. SKIP_GROUPS="poison summon".
@@ -61,10 +63,10 @@ help:
 	@printf "  make integration-shard-durations  Refresh the times CI's shards are balanced by\n"
 	@printf "                         from downloaded CI results (RESULTS=<folder>)\n"
 	@printf "  make format            clang-format the WHOLE tree -- see the warning above the target;\n"
-	@printf "                         format only your changed files instead\n"
-	@printf "  make run               Build and start the server in the foreground\n"
+	@printf "                         format only the lines you changed instead\n"
+	@printf "  make run               Build and start the server in the foreground (PORT=<n>, default 3791)\n"
 	@printf "  make clean             Clean the configured CMake build tree\n"
-	@printf "\nVariables: BUILD_DIR (%s), JOBS (%s), CMAKE_CONFIGURE_ARGS, CTEST_ARGS, PYTHON, GROUP, SKIP_GROUPS, CONFIRM, ZONE, CATEGORY, BASE, RESULTS\n" "$(BUILD_DIR)" "$(JOBS)"
+	@printf "\nVariables: BUILD_DIR (%s), JOBS (%s), CMAKE_CONFIGURE_ARGS, CTEST_ARGS, PYTHON, PORT, GROUP, SKIP_GROUPS, CONFIRM, ZONE, CATEGORY, BASE, RESULTS\n" "$(BUILD_DIR)" "$(JOBS)"
 	@printf "Changing CMAKE_CONFIGURE_ARGS needs a fresh BUILD_DIR; an existing tree keeps its cache.\n"
 
 $(CMAKE_CACHE):
@@ -84,7 +86,7 @@ test: $(CMAKE_CACHE)
 	cd $(BUILD_DIR) && $(CTEST) --output-on-failure $(CTEST_ARGS)
 
 run: build
-	./bin/ageland -p 3791
+	./bin/ageland -p $(PORT)
 
 smoke-account: setup build
 	cargo build -p proxy
@@ -130,12 +132,10 @@ integration-shard-durations:
 	PYTHONPATH="tests/integration$${PYTHONPATH:+:$$PYTHONPATH}" $(PYTHON) -m rots_harness.shard_durations -- "$$ROTS_IT_SHARD_RESULTS"
 
 # DO NOT RUN THIS on a change you are about to commit. It is clang-format over the WHOLE
-# tree: ~1200 lines nobody touched get rewritten (db.cpp and act_wiz.cpp worst), and the
-# fragment #includes in account_management.cpp get reordered into something that does not
-# compile. Format only what you changed:
-#     cd src && clang-format -i -style=WebKit <files you changed>
-# (-style=WebKit is passed on the command line here too, which overrides the repo-root
-# .clang-format, so that file is effectively unused -- match WebKit.)
+# tree: thousands of lines nobody touched get rewritten. Format only the lines you changed,
+# after staging or committing them:
+#     git clang-format $(git merge-base HEAD origin/<base branch>)
+# Both read the style from the repo-root .clang-format.
 format: $(CMAKE_CACHE)
 	+$(CMAKE) --build $(BUILD_DIR) --target format
 
