@@ -112,7 +112,8 @@ const std::string& boot_text_option(int index);
 // Text option value active after the next reboot.
 const std::string& boot_text_option_pending(int index);
 // As boot_option_set, for a text option; empty `value` clears it. Refuses control
-// characters and values longer than BOOT_TEXT_OPTION_MAX.
+// characters and values longer than BOOT_TEXT_OPTION_MAX. For BOOT_TEXT_LIVE_LIB it also
+// refuses this port's own lib and a directory with no object files the game can read.
 bool boot_text_option_set(int index, const std::string& value, std::string* error,
     const char* path = BOOT_OPTIONS_PATH);
 // Overwrites the running text value for `index` in place (test helper).

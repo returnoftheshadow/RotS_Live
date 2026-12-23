@@ -12,7 +12,8 @@
 #include <ctime>
 
 // The performance timer: times each game-loop pulse by step and logs the slow ones. The
-// perf_timer game option switches it on and off at once.
+// perf_timer game option switches it on and off at once. Its log lines go to the game log and, with
+// their date, to lib/perf_log, which the game never deletes.
 //
 // A pulse that takes 5 seconds or more is a hang. It is logged and counted on its own, and left
 // out of every average. While the game is still stuck, an alarm writes one line saying where, so
@@ -76,7 +77,8 @@ private:
 };
 
 // The SIGALRM handler. A pulse sets the alarm when it starts and cancels it when it ends, so it
-// goes off only when the game is stuck. It only reads numbers and writes one line.
+// goes off only when the game is stuck. It only reads numbers and writes one
+// line, to the game log and to lib/perf_log.
 void perf_stuck_alarm(int signal_number);
 
 // The name of the command with this number, or null when there is none.
@@ -105,7 +107,7 @@ bool perf_network_is_slow(const PerfNetwork& network);
 // The latest reading, taken once a minute.
 const PerfNetwork& perf_network_now();
 
-// The perf command: shows immortals the numbers since boot.
+// The perf command (LEVEL_GOD and up): shows the numbers since boot.
 ACMD(do_perf);
 
 // Every pulse timed since boot.
@@ -121,10 +123,10 @@ struct PerfClock {
     time_t (*wall)();
 };
 
-// Test helpers: replace the clock, the connection reader or the history file's path (null
-// restores the real one), and
-// forget everything timed. The path must outlive its use.
+// Test helpers: replace the clock, the connection reader or a file's path (null restores the real
+// one), and forget everything timed. A path must outlive its use.
 void perf_set_history_path_for_tests(const char* path);
+void perf_set_log_path_for_tests(const char* path);
 void perf_set_clock_for_tests(const PerfClock* clock);
 void perf_set_quality_reader_for_tests(bool (*reader)(SocketType, rots_net::ConnectionQuality*));
 void perf_reset_for_tests();

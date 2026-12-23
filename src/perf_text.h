@@ -43,8 +43,8 @@ enum class PerfScriptKind { None,
 
 // Where the game is in its work, for the report of a hang.
 struct PerfPlace {
-    // Seconds since midnight, local time; any value outside a day when unknown.
-    int second_of_day;
+    // Seconds since 1970, moved to local time; negative when unknown.
+    int64_t local_time;
     // The step being run, as a PerfStep's number.
     int step;
     // The command being run, or null.

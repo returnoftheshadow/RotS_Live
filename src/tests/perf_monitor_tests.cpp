@@ -45,6 +45,14 @@ int64_t read_fake_cpu() { return fake_cpu_us; }
 time_t read_fake_wall() { return fake_wall; }
 const PerfClock FAKE_CLOCK = { read_fake_steady, read_fake_cpu, read_fake_wall };
 
+// A time as the timer's own log shows it.
+std::string local_text(time_t when)
+{
+    char text[32];
+    strftime(text, sizeof(text), "%Y-%m-%d %H:%M:%S", localtime(&when));
+    return text;
+}
+
 // Gives each test a monitor with nothing timed yet, a clock it moves by hand, the timer switched
 // on and nobody connected.
 class PerfMonitor : public testing::Test {
@@ -64,6 +72,8 @@ protected:
         history_folder = folder;
         history_path = history_folder + "/perf_history";
         perf_set_history_path_for_tests(history_path.c_str());
+        log_path = history_folder + "/perf_log";
+        perf_set_log_path_for_tests(log_path.c_str());
         fake_steady_us = 1000 * SECOND;
         fake_cpu_us = 0;
         fake_wall = FIVE_IN_THE_MORNING;
@@ -76,8 +86,10 @@ protected:
         perf_reset_for_tests();
         perf_set_clock_for_tests(nullptr);
         perf_set_history_path_for_tests(nullptr);
+        perf_set_log_path_for_tests(nullptr);
         perf_set_quality_reader_for_tests(nullptr);
         remove(history_path.c_str());
+        remove(log_path.c_str());
         rmdir(history_folder.c_str());
         has_proxy = previous_has_proxy;
         boot_options_set_running_for_tests(BOOT_PERF_TIMER, previous_option);
@@ -114,9 +126,11 @@ protected:
     }
 
     // The history file's lines, the header first.
-    std::vector<std::string> history_lines() const
+    std::vector<std::string> history_lines() const { return lines_of(history_path); }
+
+    static std::vector<std::string> lines_of(const std::string& path)
     {
-        std::ifstream file(history_path);
+        std::ifstream file(path);
         std::vector<std::string> lines;
         std::string line;
         while (std::getline(file, line)) {
@@ -146,6 +160,7 @@ protected:
 
     std::string history_folder;
     std::string history_path;
+    std::string log_path;
 
 private:
     int previous_has_proxy = 0;
@@ -616,6 +631,50 @@ TEST_F(PerfMonitor, AHistoryFileThatCannotBeWrittenIsLoggedOnce)
     }
 }
 
+TEST_F(PerfMonitor, SlowAndHungPulsesAreAlsoKeptInTheTimersOwnLog)
+{
+    run_pulse(PerfStep::Mobs, 3 * MS);
+    run_pulse(PerfStep::Autosave, 182 * MS);
+    fake_wall += 24 * 3600;
+    run_pulse(PerfStep::Mobs, 7200 * MS);
+
+    const std::vector<std::string> kept = lines_of(log_path);
+    ASSERT_EQ(kept.size(), 2u);
+    EXPECT_EQ(kept[0].find(local_text(FIVE_IN_THE_MORNING) + " :: PERF: slow pulse 182ms"), 0u) << kept[0];
+    EXPECT_EQ(kept[1].find(local_text(FIVE_IN_THE_MORNING + 24 * 3600) + " :: PERF: game was stuck for 7200ms"), 0u)
+        << kept[1];
+}
+
+TEST_F(PerfMonitor, AStuckLineIsKeptInTheTimersOwnLogWithItsDate)
+{
+    testing::internal::CaptureStderr();
+    const time_t before = time(nullptr);
+    perf_begin_pulse();
+    perf_stuck_alarm(SIGALRM);
+    perf_end_pulse();
+    const std::string logged = testing::internal::GetCapturedStderr();
+
+    const std::vector<std::string> kept = lines_of(log_path);
+    ASSERT_EQ(kept.size(), 1u);
+    EXPECT_EQ(kept[0] + "\n", logged);
+    EXPECT_GE(kept[0].substr(0, 19), local_text(before));
+    EXPECT_LE(kept[0].substr(0, 19), local_text(time(nullptr)));
+}
+
+TEST_F(PerfMonitor, ALogFileThatCannotBeWrittenIsLoggedOnceAndTheGameLogStillHasTheLines)
+{
+    for (const std::string& path : { history_folder + "/missing/perf_log", std::string("/dev/full") }) {
+        perf_reset_for_tests();
+        perf_set_log_path_for_tests(path.c_str());
+        std::string logged;
+        for (int i = 0; i < 3; ++i) {
+            logged += run_pulse(PerfStep::Combat, 6000 * MS);
+        }
+        EXPECT_EQ(count_lines_with(logged, "SYSERR"), 1) << path << ": " << logged;
+        EXPECT_EQ(count_lines_with(logged, "PERF: game was stuck"), 3) << path << ": " << logged;
+    }
+}
+
 TEST_F(PerfMonitor, BuildAndMemoryAreRead)
 {
     EXPECT_STRNE(perf_build_text(), "unknown");
@@ -876,13 +935,13 @@ void type_perf(char_data& typist)
 }
 } // namespace
 
-TEST_F(PerfMonitor, PerfIsCommand256ForImmortals)
+TEST_F(PerfMonitor, PerfIsCommand256ForThoseWhoMayShapeScripts)
 {
     assign_command_pointers();
     EXPECT_STREQ(perf_command_name(256), "perf");
     EXPECT_EQ(number_of_command("restyle"), 255);
     EXPECT_EQ(cmd_info[256].command_pointer, do_perf);
-    EXPECT_EQ(cmd_info[256].minimum_level, LEVEL_IMMORT);
+    EXPECT_EQ(cmd_info[256].minimum_level, LEVEL_GOD);
 }
 
 TEST_F(PerfMonitor, PerfShowsTheNumbers)
@@ -892,7 +951,7 @@ TEST_F(PerfMonitor, PerfShowsTheNumbers)
 
     type_perf(viewer.character);
 
-    EXPECT_NE(viewer.screen().find("worst 182ms"), std::string::npos) << viewer.screen();
+    EXPECT_NE(viewer.screen().find("182ms worst"), std::string::npos) << viewer.screen();
     EXPECT_NE(viewer.screen().find("autosave"), std::string::npos) << viewer.screen();
 }
 

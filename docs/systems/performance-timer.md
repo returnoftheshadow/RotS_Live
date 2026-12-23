@@ -8,7 +8,7 @@ once, `1` switches it back on.
 |---|---|
 | `src/perf_stats.*` | The counters |
 | `src/perf_text.*` | Log lines, history rows and the `perf` screen |
-| `src/perf_monitor.*` | The live timer: clock, log, file, players and network; `do_perf` |
+| `src/perf_monitor.*` | The live timer: clock, log, file, players and network; `do_perf` (level 93, as for shaping scripts) |
 
 ## What is timed
 
@@ -19,6 +19,8 @@ where it was due. The sleep is never counted. The timer's own work, such as read
 once a minute or writing the hourly row, counts as other.
 
 ## Log lines
+
+Each goes to the game log and to `lib/perf_log`.
 
 | Line | When |
 |---|---|
@@ -42,7 +44,8 @@ A pulse of 5 seconds or more is a hang. It is counted only as a hang: the pulse 
 
 The "stuck" line names the script and line (`scr`), or the mob and program number (`mdl`), that was
 running, if any. A mob program that called another names the one it is in at the time. It comes from an alarm (SIGALRM) that each pulse sets and cancels, so it only goes
-off when the game is stuck. Its handler only reads numbers and writes one line.
+off when the game is stuck. Its handler only reads numbers and writes one line,
+to the game log and to `lib/perf_log`.
 
 ## `lib/perf_history`
 
@@ -63,29 +66,19 @@ reboot in it has two rows.
 | `<step>_avg_ms`, `<step>_worst_ms` | Average over the pulses the step ran in |
 
 The 99% figure is never above the worst time. The `perf` screen rounds the 99% and worst pulse
-figures up to what it shows, so "under" stays true; the file keeps three decimals.
+figures up to what it shows, so they stay true limits; the file keeps three decimals.
 
 ## How long the numbers are kept
 
 At least a month of everything must stay readable: a problem may be reported weeks after it happened.
 
-- `lib/perf_history` grows by about 3 MB a year. The game never trims it.
-- The `PERF:` lines (slow pulses, hangs, network) go to the game log. The start script keeps only the
-  last 6 game logs, about 3 days on live, so it must also copy these lines to a file of their own.
+- `lib/perf_history` grows by about 3 MB a year.
+- `lib/perf_log` gets every `PERF:` line (slow pulses, hangs, network) as it is logged, with its full
+  date. The game log has them too, but the start script keeps only the last 6 game logs, about 3 days
+  on live. At worst, a slow pulse every 10 seconds all day, it grows by about 1 MB a day.
 
-Deploy step, once per port: in `autorun<port>`, after the other `fgrep` lines, add
-
-    fgrep "PERF:" $DIR/syslog >> $DIR/log/perf
-    echo "$(LC_ALL=C date '+%a %b %e %H:%M:%S') :: copied at restart" >> $DIR/log/perf
-
-`log/perf` then holds only the timer's lines, added at each restart. Lines since the last restart are
-still in `syslog`. The second line dates the lines above it: a `game is stuck` line has a time but no
-date.
-
-They can be added before the timer is deployed: until then the first finds nothing and the second only
-notes each restart. Swap in an edited copy of the script rather than editing it in place, since it is
-running. It takes effect at the next restart of the port's service; a reboot from in game keeps the old
-script running.
+The game writes both files itself and never trims them, so nothing has to be set up on a port. To see
+one day: `grep ^2026-12-20 lib/perf_log`.
 
 ### Trimming
 
@@ -97,8 +90,9 @@ game adds its row, so a scheduled run should start at about half past. Nothing r
 ### This breaks if the nightly world sync is used
 
 `scripts/nightly_world_sync.py` is not in use. If it ever is, it will overwrite or delete the coding
-port's `lib/perf_history` every night, because it makes that port's `lib/` match the building port's.
-Add `"/perf_history"` to its `LIB_EXCLUDES` first.
+port's `lib/perf_history` and `lib/perf_log` every night, because it makes that port's `lib/` match the
+building port's.
+Add `"/perf_history"` and `"/perf_log"` to its `LIB_EXCLUDES` first.
 
 ## Comparing builds
 
@@ -109,4 +103,5 @@ Let a build run for about a week. After a deploy, compare hours with a similar `
 
 It must never be able to crash the game. Keep no pointer to a character, object or connection: a
 command can free the character who typed it. Allocate nothing. Treat every failure as a reading to
-skip. `perf_stuck_alarm()` runs in a signal handler and may call nothing but `write()`.
+skip. `perf_stuck_alarm()` runs in a signal handler and may call nothing but `open()`,
+`write()` and `close()`.

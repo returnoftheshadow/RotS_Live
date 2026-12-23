@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdarg>
 #include <cstdio>
+#include <cstring>
 
 namespace {
 constexpr int64_t US_PER_MS = 1000;
@@ -15,11 +16,27 @@ constexpr size_t SHORT_TEXT_SIZE = 32;
 // The slow line names at most this many steps.
 constexpr int SLOW_STEPS_SHOWN = 2;
 constexpr int SECONDS_PER_DAY = 24 * 60 * 60;
+// The last second of the year 9999, after which a year has more than four digits.
+constexpr int64_t LAST_TIME_SHOWN = 253402300799;
 
 const char* const STEP_NAMES[] = { "connections", "input", "delayed", "commands", "output",
     "prompts", "zones", "mobs", "combat", "hourly", "fast", "msdp", "autosave", "other" };
 static_assert(sizeof(STEP_NAMES) / sizeof(STEP_NAMES[0]) == PERF_STEP_COUNT,
     "every step needs a name");
+
+// What each step does, for the perf screen. 46 characters at most, to keep its line within 78.
+const char* const STEP_WORK[] = { "Players connecting and leaving", "Reading what players type",
+    "Finishing delayed actions, such as spells", "Commands players type", "Sending text to players",
+    "Sending prompts", "Zone resets", "Mobs moving and acting", "Fighting",
+    "Game hour: weather, hunger, decay", "Healing, spell effects", "Data sent to player clients",
+    "Saving every player", "The rest of the game loop" };
+static_assert(sizeof(STEP_WORK) / sizeof(STEP_WORK[0]) == PERF_STEP_COUNT,
+    "every step needs a description");
+
+// The perf screen only names a step whose worst time stayed below this.
+constexpr int64_t QUIET_STEP_US = 1000;
+// The width the perf screen's list of quiet steps wraps at.
+constexpr size_t SCREEN_WIDTH = 78;
 
 // Adds text to the end of a caller's buffer, never past its size. Once something does not fit,
 // the rest is dropped.
@@ -117,6 +134,35 @@ private:
     size_t used = 0;
 };
 
+int days_in_year(int year)
+{
+    const bool is_leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    return is_leap ? 366 : 365;
+}
+
+// Adds a date such as 2026-12-22, from the days since 1970. localtime() may not be called from a
+// signal handler, so it is counted out here.
+void add_date(HandlerText& line, int days)
+{
+    int year = 1970;
+    while (days >= days_in_year(year)) {
+        days -= days_in_year(year);
+        ++year;
+    }
+    const int february = days_in_year(year) - 337;
+    const int month_days[] = { 31, february, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+    int month = 0;
+    while (days >= month_days[month]) {
+        days -= month_days[month];
+        ++month;
+    }
+    line.add_number(year);
+    line.add("-");
+    line.add_two_digits(month + 1);
+    line.add("-");
+    line.add_two_digits(days + 1);
+}
+
 // Writes when to out_text in local time, or "unknown" if it cannot be shown.
 void format_time(char (&out_text)[SHORT_TEXT_SIZE], time_t when, const char* format)
 {
@@ -133,7 +179,7 @@ enum class Rounding {
 };
 
 // Writes a duration as the screen shows it: "2.7ms", or "182ms" from 10 ms up. Up is for figures
-// that say "under", which rounding down would make untrue.
+// shown as limits, which rounding down would make untrue.
 void format_duration(char (&out_text)[SHORT_TEXT_SIZE], int64_t duration_us, Rounding rounding = Rounding::Down)
 {
     constexpr int64_t US_PER_TENTH = US_PER_MS / 10;
@@ -253,12 +299,15 @@ bool perf_hang_line(char* out, size_t size, const PulseSample& sample, const cha
 size_t perf_stuck_line(char* out, size_t size, const PerfPlace& place)
 {
     HandlerText line(out, size);
-    if (place.second_of_day >= 0 && place.second_of_day < SECONDS_PER_DAY) {
-        line.add_two_digits(place.second_of_day / 3600);
+    if (place.local_time >= 0 && place.local_time <= LAST_TIME_SHOWN) {
+        add_date(line, static_cast<int>(place.local_time / SECONDS_PER_DAY));
+        const int second_of_day = static_cast<int>(place.local_time % SECONDS_PER_DAY);
+        line.add(" ");
+        line.add_two_digits(second_of_day / 3600);
         line.add(":");
-        line.add_two_digits(place.second_of_day / 60 % 60);
+        line.add_two_digits(second_of_day / 60 % 60);
         line.add(":");
-        line.add_two_digits(place.second_of_day % 60);
+        line.add_two_digits(second_of_day % 60);
         line.add(" :: ");
     }
     line.add("PERF: game is stuck, 5 seconds so far: ");
@@ -364,43 +413,44 @@ bool perf_screen(char* out, size_t size, time_t since, const char* build,
     TextBuffer screen(out, size);
 
     format_time(first, since, "%a %b %d %H:%M");
-    screen.add("Server performance since %s (build %s)\n\r", first, known_text(build));
+    screen.add("Server performance since %s (build %s)\n\r\n\r", first, known_text(build));
 
-    screen.add("Playing now: %d     ", playing);
+    screen.add("Players       %d playing\n\r", playing);
     if (memory_kb > 0) {
-        screen.add("Memory: %ld MB\n\r", memory_kb / 1024);
+        screen.add("Memory        %ld MB\n\r", memory_kb / 1024);
     } else {
-        screen.add("Memory: unknown\n\r");
+        screen.add("Memory        unknown\n\r");
+    }
+    if (network.available && network.playing == 0) {
+        screen.add("Network       nobody to read\n\r\n\r");
+    } else if (network.available) {
+        screen.add("Network       %dms typical, %dms worst\n\r\n\r", network.typical_ms,
+            network.worst_ms);
+    } else {
+        screen.add("Network       not available\n\r\n\r");
     }
 
     if (window.pulses() == 0) {
-        screen.add("Pulses: none timed yet\n\r");
+        screen.add("Pulse time    none timed yet\n\r");
     } else {
         char third[SHORT_TEXT_SIZE];
         format_duration(first, window.average_us());
         format_duration(second, window.percentile_99_us(), Rounding::Up);
         format_duration(third, window.worst_us(), Rounding::Up);
-        screen.add("Pulses: average %s, 99%% under %s, worst %s", first, second, third);
+        screen.add("Pulse time    %s average, %s for 99%% of pulses, %s worst\n\r", first, second, third);
         format_time(first, window.worst_when(), "%b %d %H:%M");
-        screen.add(" at %s\n\r", first);
+        screen.add("Worst pulse   %s\n\r", first);
+        screen.add("Slow pulses   %u took %lldms or more, %u took over %lldms\n\r",
+            static_cast<unsigned>(window.slow()), whole_ms(PERF_SLOW_US),
+            static_cast<unsigned>(window.behind()), whole_ms(PERF_BEHIND_US));
     }
-    screen.add("Slow pulses (%lldms or more): %u     Over %lldms: %u\n\r", whole_ms(PERF_SLOW_US),
-        static_cast<unsigned>(window.slow()), whole_ms(PERF_BEHIND_US),
-        static_cast<unsigned>(window.behind()));
     if (window.hangs() > 0) {
         format_duration(first, window.longest_hang_us());
         format_time(second, window.longest_hang_when(), "%b %d %H:%M");
-        screen.add("Hangs (%lld seconds or more): %u, longest %s at %s\n\r",
-            whole_ms(PERF_HANG_US) / 1000, static_cast<unsigned>(window.hangs()), first, second);
-    }
-
-    if (network.available && network.playing == 0) {
-        screen.add("Network now: nobody to read\n\r");
-    } else if (network.available) {
-        screen.add("Network now: typical %dms, worst %dms\n\r", network.typical_ms,
-            network.worst_ms);
+        screen.add("Hangs         %u took %lld seconds or more, longest %s at %s\n\r",
+            static_cast<unsigned>(window.hangs()), whole_ms(PERF_HANG_US) / 1000, first, second);
     } else {
-        screen.add("Network: not available\n\r");
+        screen.add("Hangs         0\n\r");
     }
 
     if (window.pulses() == 0) {
@@ -414,15 +464,42 @@ bool perf_screen(char* out, size_t size, time_t since, const char* build,
     int order[PERF_STEP_COUNT];
     order_steps(order, worst);
 
-    screen.add("\n\r%-15s %8s %8s\n\r", "Step", "Average", "Worst");
+    bool any_row = false;
     for (const int index : order) {
         const PerfStep step = static_cast<PerfStep>(index);
-        if (!window.step_ever_ran(step)) {
+        if (!window.step_ever_ran(step) || worst[index] < QUIET_STEP_US) {
             continue;
+        }
+        if (!any_row) {
+            screen.add("\n\rStep         Average     Worst  What it does\n\r"
+                       "-----------------------------------------------------------------------------\n\r");
+            any_row = true;
         }
         format_duration(first, window.step_average_us(step));
         format_duration(second, window.step_worst_us(step));
-        screen.add("%-15s %8s %8s\n\r", STEP_NAMES[index], first, second);
+        screen.add("%-12s %7s %9s  %s\n\r", STEP_NAMES[index], first, second, STEP_WORK[index]);
+    }
+
+    const char* const label = "Under 1ms: ";
+    size_t column = 0;
+    for (const int index : order) {
+        if (!window.step_ever_ran(static_cast<PerfStep>(index)) || worst[index] >= QUIET_STEP_US) {
+            continue;
+        }
+        const size_t length = strlen(STEP_NAMES[index]);
+        if (column == 0) {
+            screen.add("\n\r%s%s", label, STEP_NAMES[index]);
+            column = strlen(label) + length;
+        } else if (column + 2 + length + 1 > SCREEN_WIDTH) { // the 1 is a comma that may follow
+            screen.add(",\n\r%*s%s", static_cast<int>(strlen(label)), "", STEP_NAMES[index]);
+            column = strlen(label) + length;
+        } else {
+            screen.add(", %s", STEP_NAMES[index]);
+            column += 2 + length;
+        }
+    }
+    if (column > 0) {
+        screen.add("\n\r");
     }
     return screen.whole();
 }
