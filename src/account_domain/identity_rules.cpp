@@ -1,5 +1,5 @@
 #include "rots/account_domain/identity_rules.h"
-#include "rots/persistence_codec/identity.h"
+#include "rots/storage_keys/identity.h"
 #include "rots/text_formatting/ascii.h"
 
 #include <algorithm>
@@ -93,7 +93,7 @@ std::string_view describe(IdentityError error)
 
 std::string normalize_identity(std::string_view text)
 {
-    return persistence_codec::normalize(text);
+    return storage_keys::normalize(text);
 }
 
 std::optional<IdentityError> check_account_name(std::string_view account_name)

@@ -1,6 +1,7 @@
 #include "rots/storage_fs/player_files.h"
 #include "player_paths.h"
 #include "rots/persistence_codec/player_codec.h"
+#include "rots/storage_keys/player_paths.h"
 #include <algorithm>
 #include <set>
 
@@ -8,6 +9,13 @@ namespace rots::storage_fs {
 using namespace storage_ports;
 using namespace persistence_dto;
 using namespace persistence_codec;
+using storage_keys::CHARACTER_SUFFIX;
+using storage_keys::EXPLOITS_SUFFIX;
+using storage_keys::INVENTORY_SUFFIX;
+using storage_keys::MIGRATION_SUFFIX;
+using storage_keys::normalize;
+using storage_keys::valid_email;
+using storage_keys::valid_name;
 namespace disk = std::filesystem;
 namespace {
     using detail::account_directory;
@@ -54,11 +62,10 @@ namespace {
         return StoreResult<Record>::success(*record.value());
     }
 
-    // The character record itself, without which its other files are orphans.
-    constexpr std::string_view CHARACTER_SUFFIX = ".character.json";
-    // Every file owned by a character, including the opaque migration backup.
+    // Every file owned by a character, including the opaque migration backup. Without the first,
+    // the others are orphans.
     constexpr std::string_view CHARACTER_ASSETS[] = {
-        CHARACTER_SUFFIX, ".objects.json", ".exploits.json", ".migration.json"
+        CHARACTER_SUFFIX, INVENTORY_SUFFIX, EXPLOITS_SUFFIX, MIGRATION_SUFFIX
     };
 
     // Load a character, requiring its stored name to match key and its ID to be nonzero.
@@ -69,7 +76,7 @@ namespace {
         if (!valid(key)) {
             return Response::failure(StoreError::INVALID_ARGUMENT);
         }
-        const auto path = asset(key, ".character.json");
+        const auto path = asset(key, CHARACTER_SUFFIX);
         auto loaded = load(files, path, decode_character, batch);
         if (loaded
             && (normalize(loaded.value()->name) != normalize(key.name)
@@ -206,7 +213,7 @@ StoreResult<InventoryBundleRecord> PlayerFiles::load_inventory(CharacterKey key)
     if (!valid(key)) {
         return StoreResult<InventoryBundleRecord>::failure(StoreError::INVALID_ARGUMENT);
     }
-    const auto path = asset(key, ".objects.json");
+    const auto path = asset(key, INVENTORY_SUFFIX);
     return load(files, path, decode_inventory);
 }
 
@@ -248,7 +255,7 @@ StoreStatus PlayerFiles::save_character(
     if (!allowed) {
         return allowed;
     }
-    const auto path = asset(key, ".character.json");
+    const auto path = asset(key, CHARACTER_SUFFIX);
     const auto encoded = encode_character(character);
     return stage(files, batch, path, encoded);
 }
@@ -265,7 +272,7 @@ StoreStatus PlayerFiles::save_inventory(
     if (!allowed) {
         return allowed;
     }
-    const auto path = asset(key, ".objects.json");
+    const auto path = asset(key, INVENTORY_SUFFIX);
     const auto encoded = encode_inventory(inventory);
     return stage(files, batch, path, encoded);
 }
@@ -375,7 +382,7 @@ StoreResult<std::vector<PlayerFiles::Summary>> PlayerFiles::scan_summaries() con
         const auto& assets = *entries.value();
         for (const auto& entry : assets) {
             const auto leaf = entry.key.filename().string();
-            constexpr std::string_view suffix = ".character.json";
+            constexpr std::string_view suffix = CHARACTER_SUFFIX;
             if (leaf.size() < suffix.size()) {
                 continue;
             }
@@ -440,7 +447,7 @@ StoreResult<ExploitHistory> PlayerFiles::load_history(CharacterKey key) const
     if (!valid(key)) {
         return StoreResult<ExploitHistory>::failure(StoreError::INVALID_ARGUMENT);
     }
-    const auto path = asset(key, ".exploits.json");
+    const auto path = asset(key, EXPLOITS_SUFFIX);
     return load(files, path, decode_exploits);
 }
 
@@ -472,7 +479,7 @@ StoreStatus PlayerFiles::append(
     if (!allowed) {
         return allowed;
     }
-    const auto path = asset(key, ".exploits.json");
+    const auto path = asset(key, EXPLOITS_SUFFIX);
     const auto encoded = encode_exploits(history);
     return stage(files, batch, path, encoded);
 }

@@ -46,6 +46,7 @@ set(ROTSTOOL_LEAF_LIST
     persistence_codec
     persistence_dto
     storage_fs
+    storage_keys
     storage_ports
     text_formatting
     world_catalog
@@ -73,6 +74,7 @@ if(BUILD_TESTING)
         "${ROTS_SRC_ROOT}/tests/rotstool_operational_roundtrip_tests.cpp"
         "${ROTS_SRC_ROOT}/tests/rotstool_path_boundary_tests.cpp"
         "${ROTS_SRC_ROOT}/tests/rotstool_players_import_tests.cpp"
+        "${ROTS_SRC_ROOT}/tests/rotstool_player_names_tests.cpp"
     )
     target_include_directories(rotstool_tests PRIVATE
         "${ROTS_SRC_ROOT}/tools/rotstool"

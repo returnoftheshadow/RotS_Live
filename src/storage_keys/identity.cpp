@@ -1,8 +1,9 @@
-#include "rots/persistence_codec/identity.h"
-namespace rots::persistence_codec {
+#include "rots/storage_keys/identity.h"
+
+#include "rots/text_formatting/ascii.h"
+
+namespace rots::storage_keys {
 namespace {
-    // ASCII whitespace.
-    constexpr std::string_view WHITESPACE = " \t\v\r\n\f";
     // Allowed in a normalized account or character key.
     constexpr std::string_view NAME_CHARACTERS = "abcdefghijklmnopqrstuvwxyz0123456789_-";
     // Allowed before the '@' of a normalized email.
@@ -13,20 +14,8 @@ namespace {
 
 std::string normalize(std::string_view input)
 {
-    const auto first = input.find_first_not_of(WHITESPACE);
-    if (first == input.npos) {
-        return { };
-    }
-
-    const auto last = input.find_last_not_of(WHITESPACE);
-    std::string result(input.substr(first, last - first + 1));
-    for (char& letter : result) {
-        if (letter >= 'A' && letter <= 'Z') {
-            letter = static_cast<char>(letter - 'A' + 'a');
-        }
-    }
-
-    return result;
+    const std::string_view trimmed = ascii::trim(input);
+    return ascii::to_lower_copy(trimmed);
 }
 
 bool valid_name(std::string_view name)
@@ -37,11 +26,8 @@ bool valid_name(std::string_view name)
 
 bool valid_character_name(std::string_view name)
 {
-    if (name.find_first_of(WHITESPACE) != name.npos) {
-        return false;
-    }
-
-    const std::string key = normalize(name);
+    // Whitespace is never a name character, so an untrimmed name with any is refused.
+    const std::string key = ascii::to_lower_copy(name);
     return valid_name(key);
 }
 
@@ -60,4 +46,5 @@ bool valid_email(std::string_view email)
         && local.find_first_not_of(EMAIL_LOCAL_CHARACTERS) == local.npos
         && domain.find_first_not_of(EMAIL_DOMAIN_CHARACTERS) == domain.npos;
 }
-} // namespace rots::persistence_codec
+
+} // namespace rots::storage_keys

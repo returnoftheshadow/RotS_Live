@@ -1,6 +1,7 @@
 #include "character_names.h"
 #include "rots/color_palette/color_palette.h"
-#include "rots/persistence_codec/identity.h"
+#include "rots/storage_keys/identity.h"
+#include "rots/storage_keys/player_paths.h"
 #include "schema.h"
 #include <algorithm>
 #include <cstdint>
@@ -12,6 +13,9 @@
 
 namespace rots::persistence_codec::detail {
 using namespace persistence_dto;
+using storage_keys::normalize;
+using storage_keys::valid_email;
+using storage_keys::valid_name;
 namespace {
     // Maps one color channel. An account read resets an unknown mode to default; a character read
     // rejects it.
@@ -210,9 +214,9 @@ namespace {
             return true;
         };
         return fields.field("character_name", in_out_link.character_name)
-            && path("character_path", in_out_link.character_path, ".character.json")
-            && path("object_path", in_out_link.object_path, ".objects.json")
-            && path("exploits_path", in_out_link.exploits_path, ".exploits.json");
+            && path("character_path", in_out_link.character_path, storage_keys::CHARACTER_SUFFIX)
+            && path("object_path", in_out_link.object_path, storage_keys::INVENTORY_SUFFIX)
+            && path("exploits_path", in_out_link.exploits_path, storage_keys::EXPLOITS_SUFFIX);
     }
 
     [[nodiscard]] bool roster_name(Fields entry, std::string& in_out_name)
@@ -252,15 +256,15 @@ namespace {
 
         for (auto& link : in_out_record.character_links) {
             if (link.character_path.empty()) {
-                link.character_path = link.character_name + ".character.json";
+                link.character_path = link.character_name + storage_keys::CHARACTER_SUFFIX;
             }
 
             if (link.object_path.empty()) {
-                link.object_path = link.character_name + ".objects.json";
+                link.object_path = link.character_name + storage_keys::INVENTORY_SUFFIX;
             }
 
             if (link.exploits_path.empty()) {
-                link.exploits_path = link.character_name + ".exploits.json";
+                link.exploits_path = link.character_name + storage_keys::EXPLOITS_SUFFIX;
             }
         }
 

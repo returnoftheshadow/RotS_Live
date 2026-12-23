@@ -45,8 +45,7 @@ namespace {
     // Returns the versioned key of a legacy player file.
     std::string player_key(const std::string& name, int number)
     {
-        return "players/" + game_bucket(name) + "/" + name + ".20.1." + std::to_string(number)
-            + ".1700000000.0";
+        return filed_path("players", name, ".20.1." + std::to_string(number) + ".1700000000.0");
     }
 
     // Returns an object save holding one object, complete up to and including its end marker.
@@ -119,15 +118,10 @@ namespace {
 
     TEST(GamePlayerPaths, FollowTheGamesFolders)
     {
-        EXPECT_EQ(game_bucket("aragorn"), "A-E");
-        EXPECT_EQ(game_bucket("frodo"), "F-J");
-        EXPECT_EQ(game_bucket("olog"), "K-O");
-        EXPECT_EQ(game_bucket("tom"), "P-T");
-        EXPECT_EQ(game_bucket("zed"), "U-Z");
-        EXPECT_EQ(game_bucket("9lives"), "ZZZ");
-        EXPECT_EQ(game_bucket(""), "ZZZ");
         EXPECT_EQ(game_account_folder("tester@example.com"), ACCOUNT_FOLDER);
+        EXPECT_EQ(game_account_folder("9x@example.com"), "accounts/ZZZ/9x@example.com/");
         EXPECT_EQ(unclaimed_file("frodo", ".claim.json"), "unclaimed/F-J/frodo.claim.json");
+        EXPECT_EQ(filed_path("players", "zed", ""), "players/U-Z/zed");
     }
 
     TEST(PlayerImportPlan, ConvertsACharacterNoAccountOwnsWithItsBelongingsAndAClaim)
@@ -572,6 +566,40 @@ namespace {
                             R"("con.smith@example.com","characters":[]})";
         expect_refused({ { "accounts/A-E/con.smith@example.com/account.json", record } }, 1,
             Reason::UNPORTABLE_NAME);
+    }
+
+    TEST(PlayerImportPlan, TakesOnlyPlayerFileNamesWithFiveNumbersAndAnId)
+    {
+        struct NameCase {
+            std::string file; // Name in players/A-E.
+            bool taken = false; // The import reads it as a player file.
+        };
+        const std::vector<NameCase> cases {
+            { "bob", true },
+            { "bob.1.2.42.4.5", true },
+            { "bob.1.2.0042.4.5", true },
+            { "bob.1.2.3000000000.4.5", true },
+            { "bob..2.42.4.5", false },
+            { "bob.1.2..4.5", false },
+            { "bob.1.2.42.4.", false },
+            { "bob.x.y.42.z.w", false },
+            { "bob.1.2.42.4.-5", false },
+            { "bob.1.2.42.4", false },
+            { "bob.1.2.42.4.5.6", false },
+            { "bob.", false },
+            { "bob.bak", false },
+            { "bob.1.2.0.4.5", false },
+            { "bob.1.2.99999999999999999999.4.5", false },
+            { "bob.1.2." + std::string(68, '0') + "42.4.5", false }, // 80 bytes.
+            { "Bob.1.2.42.4.5", false },
+        };
+        for (const auto& name_case : cases) {
+            const auto plan
+                = planned({ { "players/A-E/" + name_case.file, player_text("Bob", 42) } });
+            const bool unexpected
+                = !plan.held.empty() && plan.held.front().reason == HoldReason::UNEXPECTED_FILE;
+            EXPECT_EQ(!unexpected, name_case.taken) << name_case.file;
+        }
     }
 
     TEST(PlayerImportPlan, AccountsForEveryOtherFile)

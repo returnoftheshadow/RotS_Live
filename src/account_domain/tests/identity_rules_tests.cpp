@@ -1,5 +1,5 @@
 #include "rots/account_domain/identity_rules.h"
-#include "rots/persistence_codec/identity.h"
+#include "rots/storage_keys/identity.h"
 
 #include <gtest/gtest.h>
 
@@ -132,9 +132,9 @@ TEST(AccountDomainIdentity, EmailAddressesReportTheFirstRuleTheyBreak)
 }
 
 // An address or name that passes here but not there would be accepted and then fail to be stored.
-TEST(AccountDomainIdentity, TheStorageCodecAcceptsTheSameAddressesAndNames)
+TEST(AccountDomainIdentity, StoredKeysAcceptTheSameAddressesAndNames)
 {
-    namespace codec = rots::persistence_codec;
+    namespace keys = rots::storage_keys;
     const std::string longest_address = std::string(88, 'a') + "@example.com";
     std::vector<std::string> addresses { "", "player", "player@", "@example.com", "@", "a@b.c",
         longest_address, "a" + longest_address, "player@example", "player@example.com.",
@@ -153,16 +153,16 @@ TEST(AccountDomainIdentity, TheStorageCodecAcceptsTheSameAddressesAndNames)
 
     for (const std::string& address : addresses) {
         const std::string key = normalize_identity(address);
-        EXPECT_EQ(codec::normalize(address), key);
-        EXPECT_EQ(codec::valid_email(key), !check_email(address))
+        EXPECT_EQ(keys::normalize(address), key);
+        EXPECT_EQ(keys::valid_email(key), !check_email(address))
             << "address: \"" << address << '"';
     }
 
     for (const std::string& name : names) {
         const std::string key = normalize_identity(name);
-        EXPECT_EQ(codec::valid_name(key), !check_character_name(name)) << "name: \"" << name << '"';
+        EXPECT_EQ(keys::valid_name(key), !check_character_name(name)) << "name: \"" << name << '"';
         const bool long_enough = key.size() >= MIN_ACCOUNT_NAME_LENGTH;
-        EXPECT_EQ(codec::valid_name(key) && long_enough, !check_account_name(name))
+        EXPECT_EQ(keys::valid_name(key) && long_enough, !check_account_name(name))
             << "name: \"" << name << '"';
     }
 }

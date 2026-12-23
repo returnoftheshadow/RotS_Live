@@ -1,4 +1,6 @@
 #include "storage_paths.h"
+#include "rots/storage_keys/portable_name.h"
+#include "rots/text_formatting/ascii.h"
 #include <algorithm>
 #include <cstdio>
 #include <optional>
@@ -13,44 +15,20 @@ namespace detail {
     namespace {
         constexpr std::string_view SCRATCH_PREFIX = ".rots-txn-";
 
-        // False for names that can select devices, alternate streams or recovery directories, and
-        // for anything outside printable ASCII.
+        // False for a name some system cannot store, and for one that would look like a recovery
+        // directory.
         bool valid_component(const disk::path& component)
         {
-            std::string folded;
-            const auto& native = component.native();
-            for (const auto unit : native) {
-                const auto code = static_cast<unsigned int>(unit);
-                if (code < ' ' || code > '~') {
+            std::string name;
+            for (const auto unit : component.native()) {
+                // Narrowing a wide character could turn it into an allowed one.
+                if (static_cast<unsigned int>(unit) > '~') {
                     return false;
                 }
-                char letter = static_cast<char>(unit);
-                if (std::string_view("<>:\"/\\|?*~").find(letter) != std::string_view::npos) {
-                    return false;
-                }
-
-                if (letter >= 'A' && letter <= 'Z') {
-                    letter = static_cast<char>(letter + ('a' - 'A'));
-                }
-                folded.push_back(letter);
+                name.push_back(static_cast<char>(unit));
             }
-
-            if (folded.empty() || folded.back() == '.' || folded.back() == ' '
-                || folded.find(SCRATCH_PREFIX) == 0) {
-                return false;
-            }
-            const auto dot = folded.find('.');
-            auto stem = folded.substr(0, dot);
-            while (!stem.empty() && stem.back() == ' ') {
-                stem.pop_back();
-            }
-
-            if (stem == "nul" || stem == "con" || stem == "aux" || stem == "prn"
-                || stem == "conin$" || stem == "conout$") {
-                return false;
-            }
-            return !(stem.size() == 4 && (stem.find("com") == 0 || stem.find("lpt") == 0)
-                && stem.back() >= '0' && stem.back() <= '9');
+            return storage_keys::is_portable_name(name)
+                && !ascii::starts_with_ignoring_case(name, SCRATCH_PREFIX);
         }
 
         // Succeed only for a real directory. A symbolic link is INVALID_ARGUMENT and a missing
@@ -279,11 +257,7 @@ namespace {
         // Take ownership of an already validated ASCII component.
         [[nodiscard]] bool insert(std::string name)
         {
-            for (auto& letter : name) {
-                if (letter >= 'A' && letter <= 'Z') {
-                    letter = static_cast<char>(letter + ('a' - 'A'));
-                }
-            }
+            ascii::to_lower_in_place(name);
             return names.insert(std::move(name)).second;
         }
     };

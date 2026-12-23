@@ -1,9 +1,9 @@
 #ifndef ROTS_STORAGE_FS_PLAYER_PATHS_H
 #define ROTS_STORAGE_FS_PLAYER_PATHS_H
-#include "rots/persistence_codec/identity.h"
 #include "rots/persistence_dto/bank_vault_record.h"
 #include "rots/persistence_dto/inventory_bundle_record.h"
 #include "rots/storage_fs/atomic_file_store.h"
+#include "rots/storage_keys/identity.h"
 #include "rots/storage_ports/character_key.h"
 #include "rots/storage_ports/store_result.h"
 #include <algorithm>
@@ -70,7 +70,7 @@ inline std::filesystem::path account_directory(std::string_view email)
 // Path of one file of a character. extension includes its leading dot.
 inline std::filesystem::path asset(storage_ports::CharacterKey key, std::string_view extension)
 {
-    const auto name = persistence_codec::normalize(key.name);
+    const auto name = storage_keys::normalize(key.name);
     return account_directory(key.owner_email)
         / (std::string(KEY_PREFIX) + name + std::string(extension));
 }
@@ -85,8 +85,8 @@ inline std::filesystem::path vault_path(std::string_view account, std::string_vi
 // True for a normalized email and a valid character name in any letter case.
 inline bool valid(storage_ports::CharacterKey key)
 {
-    return persistence_codec::valid_email(key.owner_email)
-        && persistence_codec::valid_character_name(key.name);
+    return storage_keys::valid_email(key.owner_email)
+        && storage_keys::valid_character_name(key.name);
 }
 } // namespace rots::storage_fs::detail
 

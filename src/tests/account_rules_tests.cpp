@@ -4,7 +4,7 @@
 #include "../account_index.h"
 #include "../account_management.h"
 #include "../roster_cache.h"
-#include "rots/persistence_codec/identity.h"
+#include "rots/storage_keys/identity.h"
 #include "server_mail_command.h"
 #include "temporary_working_directory.h"
 
@@ -24,7 +24,7 @@
 
 namespace {
 
-namespace codec = rots::persistence_codec;
+namespace keys = rots::storage_keys;
 
 // The storage root: the fixture's temporary working directory.
 const std::string ROOT = ".";
@@ -491,7 +491,7 @@ TEST(AccountIdentityRules, EmailAddressesAreRefusedWithTheFirstRuleTheyBreak)
             { "player\xe9@example.com", unsupported } });
 }
 
-TEST(AccountIdentityRules, TheStorageCodecAgreesWithTheServerOnNormalizedIdentities)
+TEST(AccountIdentityRules, StoredKeysAgreeWithTheServerOnNormalizedIdentities)
 {
     const std::vector<std::string> identities = {
         "", " ", "a", "ab", "abc", "Alpha-Admin", " alpha_1 ", "\talpha\v", "al pha", "a.b", "a/b",
@@ -506,19 +506,19 @@ TEST(AccountIdentityRules, TheStorageCodecAgreesWithTheServerOnNormalizedIdentit
     };
     for (const std::string& identity : identities) {
         SCOPED_TRACE("identity: \"" + identity + "\"");
-        const std::string key = codec::normalize(identity);
-        EXPECT_EQ(account::is_valid_email(identity), codec::valid_email(key));
-        EXPECT_EQ(account::is_valid_character_name(identity), codec::valid_name(key));
-        // The codec has no lower limit of three: one rule serves accounts and characters.
+        const std::string key = keys::normalize(identity);
+        EXPECT_EQ(account::is_valid_email(identity), keys::valid_email(key));
+        EXPECT_EQ(account::is_valid_character_name(identity), keys::valid_name(key));
+        // Stored keys have no lower limit of three: one rule serves accounts and characters.
         EXPECT_EQ(account::is_valid_account_name(identity),
-            codec::valid_name(key) && key.size() >= 3);
+            keys::valid_name(key) && key.size() >= 3);
     }
 
-    // The server accepts text as typed; the codec accepts only the normalized form.
+    // The server accepts text as typed; a stored key must already be normalized.
     EXPECT_TRUE(account::is_valid_email("Player@Example.com"));
-    EXPECT_FALSE(codec::valid_email("Player@Example.com"));
+    EXPECT_FALSE(keys::valid_email("Player@Example.com"));
     EXPECT_TRUE(account::is_valid_account_name(" alpha "));
-    EXPECT_FALSE(codec::valid_name(" alpha "));
+    EXPECT_FALSE(keys::valid_name(" alpha "));
 }
 
 TEST(AccountCredentialRules, PasswordsAreRefusedWithTheFirstRuleTheyBreak)

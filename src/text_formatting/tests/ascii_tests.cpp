@@ -116,3 +116,23 @@ TEST(AsciiCase, InPlaceFormsChangeEveryLetterAndCopyLeavesTheSourceAlone)
     EXPECT_EQ(ascii::to_lower_copy(source), "bilbo");
     EXPECT_EQ(source, "Bilbo");
 }
+
+TEST(AsciiSpace, IsSpaceIsTrueForExactlyTheSixWhitespaceCharacters)
+{
+    const std::string_view whitespace = " \t\n\v\f\r";
+    for (int value = std::numeric_limits<char>::min(); value <= std::numeric_limits<char>::max(); ++value) {
+        const char character = static_cast<char>(value);
+        const bool expected = whitespace.find(character) != std::string_view::npos;
+        EXPECT_EQ(ascii::is_space(character), expected) << "char value " << value;
+    }
+}
+
+TEST(AsciiSpace, TrimRemovesWhitespaceOnlyFromTheEnds)
+{
+    EXPECT_EQ(ascii::trim(" \t\n\v\f\rtwo  words\r\f\v\n\t "), "two  words");
+    EXPECT_EQ(ascii::trim("bare"), "bare");
+    EXPECT_EQ(ascii::trim(" \t "), "");
+    EXPECT_EQ(ascii::trim(""), "");
+    // A no-break space in Latin-1 is not ASCII whitespace.
+    EXPECT_EQ(ascii::trim("\xA0x\xA0"), "\xA0x\xA0");
+}

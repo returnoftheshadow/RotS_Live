@@ -9,7 +9,7 @@ include(../cmake/RotsLeaf.cmake)
 rots_leaf(persistence_codec
     LAYER 1
     PUBLIC_DEPENDS persistence_dto outcome bit_flags
-    PRIVATE_DEPENDS json color_palette
+    PRIVATE_DEPENDS json color_palette storage_keys
     SOURCES
         account.cpp
         ban_codec.cpp
@@ -23,7 +23,6 @@ rots_leaf(persistence_codec
         character_schema_rules.cpp
         claim.cpp
         document.cpp
-        identity.cpp
         inventory_direct.cpp
         legacy_binary.cpp
         legacy_password.cpp

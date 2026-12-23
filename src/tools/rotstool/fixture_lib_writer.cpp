@@ -8,11 +8,11 @@
 #include "rots/account_domain/sha512_crypt_hasher.h"
 #include "rots/dice/stdlib_random_source.h"
 #include "rots/persistence_codec/player_codec.h"
+#include "rots/storage_keys/player_file_name.h"
+#include "rots/storage_keys/player_paths.h"
 #include "rots/text_formatting/ascii.h"
 
 #include <algorithm>
-#include <array>
-#include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -30,14 +30,7 @@ using namespace rotstool::publication;
 namespace domain = rots::account_domain;
 namespace codec = rots::persistence_codec;
 namespace dto = rots::persistence_dto;
-
-// Legacy players/ buckets. Counting ZZZ also reserves archived names and raises the next ID.
-constexpr std::array<std::string_view, 6> LEGACY_PLAYER_BUCKETS = {"A-E", "F-J", "K-O",
-                                                                   "P-T", "U-Z", "ZZZ"};
-
-// Fields in a legacy player file name: name.level.race.idnum.logtime.flags.
-constexpr std::size_t LEGACY_PLAYER_FILE_FIELD_COUNT = 6;
-constexpr std::size_t LEGACY_PLAYER_FILE_IDNUM_FIELD = 3;
+namespace keys = rots::storage_keys;
 
 // Largest ID the server boot index can hold (signed 32-bit int).
 constexpr std::int64_t LARGEST_IDNUM = std::numeric_limits<std::int32_t>::max();
@@ -85,31 +78,6 @@ constexpr std::string_view EMPTY_HISTORY = R"({
 }
 )";
 
-// Returns the bucket directory name matching the server's account/player layout.
-std::string bucket_for_name(std::string_view name) {
-    const std::string normalized = domain::normalize_identity(name);
-    if (normalized.empty()) {
-        return "ZZZ";
-    }
-    const char first = normalized.front();
-    if (first >= 'a' && first <= 'e') {
-        return "A-E";
-    }
-    if (first >= 'f' && first <= 'j') {
-        return "F-J";
-    }
-    if (first >= 'k' && first <= 'o') {
-        return "K-O";
-    }
-    if (first >= 'p' && first <= 't') {
-        return "P-T";
-    }
-    if (first >= 'u' && first <= 'z') {
-        return "U-Z";
-    }
-    return "ZZZ";
-}
-
 // Capitalizes the first character of name to match the server's stored display form.
 std::string capitalize_character_name(std::string_view name) {
     std::string display(name);
@@ -127,46 +95,20 @@ std::string_view legacy_player_entry_name(std::string_view entry_name) {
     return entry_name.substr(0, entry_name.find('.'));
 }
 
-// Splits a legacy player file name into exactly LEGACY_PLAYER_FILE_FIELD_COUNT dot fields.
-bool split_legacy_player_file_name(
-    std::string_view file_name,
-    std::array<std::string_view, LEGACY_PLAYER_FILE_FIELD_COUNT> &out_fields) {
-    std::string_view remaining = file_name;
-    for (std::size_t index = 0; index < LEGACY_PLAYER_FILE_FIELD_COUNT; ++index) {
-        const std::size_t separator = remaining.find('.');
-        const bool is_last = (index + 1 == LEGACY_PLAYER_FILE_FIELD_COUNT);
-        if (is_last != (separator == std::string_view::npos)) {
-            return false;
-        }
-        out_fields[index] = remaining.substr(0, separator);
-        if (!is_last) {
-            remaining.remove_prefix(separator + 1);
-        }
-    }
-    return true;
-}
-
-// Raises out_highest_idnum to the idnum in a six-field legacy player file name.
-// Overflowing positive idnums saturate to INT64_MAX so range reservation refuses them.
+// Raises out_highest_idnum to the idnum in a versioned legacy player file name, whatever its other
+// fields hold: the game's index reads it from any of them. An idnum too large for the index becomes
+// INT64_MAX, so range reservation refuses it.
 void raise_to_legacy_idnum(std::string_view file_name, std::int64_t &out_highest_idnum) {
-    std::array<std::string_view, LEGACY_PLAYER_FILE_FIELD_COUNT> fields;
-    if (!split_legacy_player_file_name(file_name, fields)) {
+    constexpr std::int64_t UNUSABLE_IDNUM = std::numeric_limits<std::int64_t>::max();
+    const auto parsed = keys::parse_player_file_name(file_name);
+    if (!parsed) {
         return;
     }
-    const std::string_view field = fields[LEGACY_PLAYER_FILE_IDNUM_FIELD];
-    if (field.empty()) {
+    if (parsed->id_overflowed || parsed->indexed_id > static_cast<std::uint64_t>(UNUSABLE_IDNUM)) {
+        out_highest_idnum = UNUSABLE_IDNUM;
         return;
     }
-    const char *const end = field.data() + field.size();
-    std::int64_t idnum = 0;
-    const std::from_chars_result parsed = std::from_chars(field.data(), end, idnum);
-    if (parsed.ec == std::errc::result_out_of_range && field.front() != '-') {
-        out_highest_idnum = std::numeric_limits<std::int64_t>::max();
-        return;
-    }
-    if (parsed.ec == std::errc() && parsed.ptr == end) {
-        out_highest_idnum = std::max(out_highest_idnum, idnum);
-    }
+    out_highest_idnum = std::max(out_highest_idnum, static_cast<std::int64_t>(parsed->indexed_id));
 }
 
 // Returns true when file_name ends with ".json" and is not a temp/hidden file.
@@ -243,14 +185,14 @@ bool scan_one_account_record(const fs::path &record_path, const fs::path &accoun
         return false;
     }
     in_out_inventory.emails_lower.insert(email);
-    const fs::path resolved_account_dir = accounts_dir / bucket_for_name(email) / email;
+    const fs::path resolved_account_dir = accounts_dir / keys::player_folder(email) / email;
 
     for (std::size_t char_index = 0; char_index < account.characters.size(); ++char_index) {
         const std::string &raw_name = account.characters[char_index];
         const std::string lower_name = domain::normalize_identity(raw_name);
         in_out_inventory.character_names_lower.insert(lower_name);
 
-        const std::string character_file_name = lower_name + ".character.json";
+        const std::string character_file_name = lower_name + keys::CHARACTER_SUFFIX;
         if (!is_safe_single_name(character_file_name)) {
             out_failure = inventory_failure("account #" + std::to_string(account_ordinal) +
                                                 " character #" + std::to_string(char_index + 1),
@@ -440,7 +382,8 @@ bool scan_account_records(const fs::path &root, const PublicationOps &ops,
 bool scan_legacy_players(const fs::path &root, const PublicationOps &ops,
                          FixtureLibInventory &in_out_inventory, FixtureFailure &out_failure,
                          std::string *out_legacy_detail) {
-    for (const std::string_view bucket : LEGACY_PLAYER_BUCKETS) {
+    // Counting ZZZ also reserves archived names and raises the next ID.
+    for (const std::string_view bucket : keys::PLAYER_FOLDERS) {
         const fs::path bucket_dir = root / "players" / bucket;
         std::error_code error;
         const fs::file_status bucket_status = ops.symlink_status(bucket_dir, error);
@@ -713,7 +656,7 @@ bool verify_publication(const MaterializedAccount& materialized, const fs::path&
             return false;
         }
 
-        const fs::path char_path = account_dir / (expected.stem + ".character.json");
+        const fs::path char_path = account_dir / (expected.stem + keys::CHARACTER_SUFFIX);
         std::string char_bytes;
         const ReadBack char_read = read_published_file(staging, char_path, options, char_bytes, read_error);
         if (char_read == ReadBack::REPLACED) {
@@ -762,7 +705,7 @@ bool verify_publication(const MaterializedAccount& materialized, const fs::path&
             return false;
         }
 
-        const fs::path objects_path = account_dir / (expected.stem + ".objects.json");
+        const fs::path objects_path = account_dir / (expected.stem + keys::INVENTORY_SUFFIX);
         std::string objects_bytes;
         const ReadBack objects_read = read_published_file(staging, objects_path, options, objects_bytes, read_error);
         if (objects_read == ReadBack::REPLACED) {
@@ -798,7 +741,7 @@ bool verify_publication(const MaterializedAccount& materialized, const fs::path&
             return false;
         }
 
-        const fs::path exploits_path = account_dir / (expected.stem + ".exploits.json");
+        const fs::path exploits_path = account_dir / (expected.stem + keys::EXPLOITS_SUFFIX);
         std::string exploits_bytes;
         const ReadBack exploits_read = read_published_file(staging, exploits_path, options, exploits_bytes, read_error);
         if (exploits_read == ReadBack::REPLACED) {
@@ -888,7 +831,7 @@ publish_fixture_account_internal(const FixtureAccountInput &input, const fs::pat
     }
 
     const std::string normalized_email = domain::normalize_identity(input.email);
-    const std::string bucket = bucket_for_name(normalized_email);
+    const std::string_view bucket = keys::player_folder(normalized_email);
     const fs::path accounts_dir = resolved_root / "accounts";
     const fs::path bucket_dir = accounts_dir / bucket;
     const fs::path account_dir = bucket_dir / normalized_email;
@@ -1050,9 +993,9 @@ publish_fixture_account_internal(const FixtureAccountInput &input, const fs::pat
         account_record.characters.push_back(stem);
         dto::AccountRecord::Link link;
         link.character_name = stem;
-        link.character_path = stem + ".character.json";
-        link.object_path = stem + ".objects.json";
-        link.exploits_path = stem + ".exploits.json";
+        link.character_path = stem + keys::CHARACTER_SUFFIX;
+        link.object_path = stem + keys::INVENTORY_SUFFIX;
+        link.exploits_path = stem + keys::EXPLOITS_SUFFIX;
         account_record.character_links.push_back(std::move(link));
     }
 
@@ -1136,10 +1079,10 @@ publish_fixture_account_internal(const FixtureAccountInput &input, const fs::pat
         const MaterializedCharacter &character = materialized.characters[index];
         const std::string label = "character #" + std::to_string(index + 1);
         if (!stage_entry(character.character_json,
-                         account_dir / (character.stem + ".character.json"), label) ||
-            !stage_entry(character.objects_json, account_dir / (character.stem + ".objects.json"),
+                         account_dir / (character.stem + keys::CHARACTER_SUFFIX), label) ||
+            !stage_entry(character.objects_json, account_dir / (character.stem + keys::INVENTORY_SUFFIX),
                          label) ||
-            !stage_entry(character.exploits_json, account_dir / (character.stem + ".exploits.json"),
+            !stage_entry(character.exploits_json, account_dir / (character.stem + keys::EXPLOITS_SUFFIX),
                          label)) {
             if (out_legacy_detail != nullptr) {
                 *out_legacy_detail = failure.reason;
@@ -1276,7 +1219,7 @@ write_fixtures_to_lib_internal(const FixtureSpec &spec, const fs::path &lib_dire
         return fail({"account", "password", detail, {}}, detail);
     }
     const std::string normalized_email = domain::normalize_identity(spec.email);
-    const std::string bucket = bucket_for_name(normalized_email);
+    const std::string_view bucket = keys::player_folder(normalized_email);
     const fs::path account_dir = resolved_lib / "accounts" / bucket / normalized_email;
     std::error_code error;
     const fs::file_status dir_status = ops.symlink_status(account_dir, error);
@@ -1381,7 +1324,7 @@ write_fixtures_to_lib_internal(const FixtureSpec &spec, const fs::path &lib_dire
             return false;
         }
         const std::string file_name = path.filename().string();
-        constexpr std::string_view objects_suffix = ".objects.json";
+        constexpr std::string_view objects_suffix = keys::INVENTORY_SUFFIX;
         if (file_name.size() > objects_suffix.size() &&
             file_name.compare(file_name.size() - objects_suffix.size(), objects_suffix.size(),
                               objects_suffix) == 0) {
