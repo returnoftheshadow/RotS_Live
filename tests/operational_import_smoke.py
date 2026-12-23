@@ -1,4 +1,4 @@
-"""Exercise the real rotstool importer against disposable, synthetic Jammy snapshots."""
+"""Exercise the real rotstool importers against disposable, synthetic Jammy snapshots."""
 
 from __future__ import annotations
 
@@ -293,6 +293,14 @@ def unknown_mail_block(tool: Path, root: Path) -> None:
         assert b"WARN " not in report, "linked relic reported as skipped"
 
 
+def run_with_closed_pipes(command: list[str | Path]) -> int:
+    """Run a command whose output has no reader from the start, and return its exit code."""
+    reader, writer = os.pipe()
+    os.close(reader)
+    with os.fdopen(writer, "wb") as pipe:
+        return subprocess.run(command, stdout=pipe, stderr=pipe, timeout=90).returncode
+
+
 def closed_pipe(tool: Path, root: Path) -> None:
     """Close both report readers before importing. The publication exit must survive."""
     if os.name != "posix":
@@ -307,12 +315,38 @@ def closed_pipe(tool: Path, root: Path) -> None:
     destination.mkdir(mode=0o700)
     command = [tool, "operational", "import", "--producer", "jammy-i386",
                "--source", source, "--destination", destination]
-    reader, writer = os.pipe()
-    os.close(reader)
-    with os.fdopen(writer, "wb") as pipe:
-        result = subprocess.run(command, stdout=pipe, stderr=pipe, timeout=90)
-    assert result.returncode == 0, f"closed pipe changed exit to {result.returncode}"
+    code = run_with_closed_pipes(command)
+    assert code == 0, f"closed pipe changed exit to {code}"
     assert contents(destination) == EXPECTED
+
+
+def closed_pipe_players(tool: Path, root: Path) -> None:
+    """Close both report readers before a player import that publishes one character and holds one."""
+    if os.name != "posix":
+        return
+
+    source = root / "players-pipe-input"
+    players = {
+        "players/F-J/frodo.20.1.42.1700000000.0": (b"Frodo", b"42"),
+        "players/A-E/bilbo.20.1.43.1700000000.0": (b"Bilbo", b"43"),
+    }
+    for name, (character, number) in players.items():
+        path = source / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"#player\nversion     1\nname        " + character
+                         + b"\nlevel       20\nidnum       " + number + b"\nend\n")
+    damaged = source / "plrobjs/A-E/bilbo.obj"
+    damaged.parent.mkdir(parents=True)
+    damaged.write_bytes(b"damaged")
+    destination = root / "players-closed-pipe"
+    destination.mkdir(mode=0o700)
+    command = [tool, "players", "import", "--producer", "jammy-i386",
+               "--source", source, "--destination", destination,
+               "--without", "accounts", "--without", "exploits", "--accept-held", "1"]
+    code = run_with_closed_pipes(command)
+    published = {name for name, data in contents(destination).items() if data is not None}
+    assert "unclaimed/F-J/frodo.character.json" in published, f"nothing published: {published}"
+    assert code == 0, f"closed pipe changed the player import's exit to {code}"
 
 
 def large(tool: Path, root: Path) -> None:
@@ -486,6 +520,7 @@ def main() -> None:
         mixed(tool, root)
         unknown_mail_block(tool, root)
         closed_pipe(tool, root)
+        closed_pipe_players(tool, root)
         if arguments.large:
             input_limit(tool, root)
             record_limit(tool, root)

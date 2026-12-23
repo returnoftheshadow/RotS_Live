@@ -79,3 +79,22 @@ TEST(RotstoolCommand, ListsCommandsInOrderAndDistinguishesDispatchFromHelpErrors
         EXPECT_EQ(errors.str(), refusal.second + listing);
     }
 }
+
+TEST(RotstoolCommand, EscapesControlCharactersInUnknownWordsAndOptions)
+{
+    const std::vector<std::pair<std::vector<std::string>, std::string>> refusals {
+        { { "\x1b[2J" }, "rotstool: unknown command '\\x1b[2J'.\n" },
+        { { "two words\n" }, "rotstool: unknown command 'two words\\x0a'.\n" },
+        { { "help", "a\\b\x7f" }, "rotstool help: no command named 'a\\x5cb\\x7f'.\n" },
+        { { "fixtures", "write", "--\xc3\xa9\t" },
+            "rotstool fixtures write: unknown option --\\xc3\\xa9\\x09.\n" },
+    };
+    for (const auto& refusal : refusals) {
+        std::ostringstream out;
+        std::ostringstream err;
+        const int result = rotstool::run_rotstool(refusal.first, out, err);
+        const std::string message = err.str();
+        EXPECT_EQ(result, rotstool::EXIT_CODE_USAGE);
+        EXPECT_EQ(message.rfind(refusal.second, 0), 0u) << message;
+    }
+}

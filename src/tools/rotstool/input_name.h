@@ -6,9 +6,14 @@
 #include <cstddef>
 #include <filesystem>
 #include <iosfwd>
+#include <string>
 #include <string_view>
 
 namespace rotstool {
+
+// Returns text that is safe inside one terminal line or tab-separated field. A backslash and every
+// byte outside printable ASCII become \xHH, as InputName::print writes them; spaces stay.
+[[nodiscard]] std::string printable(std::string_view text);
 
 // One input path relative to the snapshot root, in fixed storage that never allocates. A path
 // longer than the storage keeps its leading code units.

@@ -154,6 +154,9 @@ def main() -> None:
             duplicate,
             "characters[1]: 'name': 'zElora' is already the name of another character in the spec, regardless of case.",
         )
+        hostile = SPEC.replace('"Borin"', r'"Bo\u001b[2J\nrin"')
+        escaped = re.compile(r"characters\[1\]: 'name': .*Bo\\x1b\[2J\\x0arin.*")
+        _check_failure(tool, root / "hostile", hostile, escaped)
         excessive_hit = SPEC.replace('"hit": 20', '"hit": 32767')
         maximum = r"[0-9]+" if arguments.portable_random else "166"
         refusal = re.compile(
