@@ -4,6 +4,7 @@
 
 #include "platdef.h"
 
+#include <fcntl.h>
 #include <signal.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -23,6 +24,7 @@
 #include <chrono>
 #include <csignal>
 #include <cstdio>
+#include <cstring>
 #include <iterator>
 
 extern struct descriptor_data* descriptor_list;
@@ -39,12 +41,13 @@ static_assert(HANG_SECONDS == 5, "perf_stuck_line() says 5 seconds");
 
 constexpr int64_t MINUTE_US = 60 * US_PER_SECOND;
 constexpr int SECONDS_PER_HOUR = 3600;
-constexpr int SECONDS_PER_DAY = 24 * SECONDS_PER_HOUR;
 // A pulse is a quarter of a second.
 constexpr uint32_t PULSES_PER_MINUTE = 240;
 
 // The history file, in lib/ beside the other data the running game writes.
 constexpr char HISTORY_PATH[] = "perf_history";
+// The timer's log lines, kept here too because the game log is deleted after a few days.
+constexpr char LOG_PATH[] = "perf_log";
 
 // A slow network is logged at most once in this long.
 constexpr int64_t NETWORK_LINE_GAP_US = 10 * MINUTE_US;
@@ -63,6 +66,8 @@ constexpr int MAX_READINGS = 256;
 constexpr size_t STUCK_LINE_SIZE = 256;
 // Room for a build time.
 constexpr size_t BUILD_TEXT_SIZE = 32;
+// Room for a log line's date, time and separator.
+constexpr size_t DATE_TEXT_SIZE = 32;
 
 // Where the game is, for perf_stuck_alarm(): the only state it shares with the game loop. Each is
 // one lock-free atomic number, so the handler can never see half of one, even when it runs on
@@ -101,6 +106,7 @@ time_t read_wall()
 const PerfClock REAL_CLOCK = { read_steady_us, read_cpu_us, read_wall };
 const PerfClock* active_clock = &REAL_CLOCK;
 const char* history_path = HISTORY_PATH;
+const char* log_path = LOG_PATH;
 bool (*read_quality)(SocketType, rots_net::ConnectionQuality*) = rots_net::read_connection_quality;
 
 // Everything the timer remembers. Its size is fixed, so timing a pulse never allocates.
@@ -129,6 +135,7 @@ struct MonitorState {
     PerfWindow this_hour;
     bool finished = false;
     bool history_failure_logged = false;
+    bool log_failure_logged = false;
 
     // Once a minute: the last time, and the hour's sums of what was read.
     bool minute_known = false;
@@ -168,6 +175,37 @@ void format_build_time(char* out_text, size_t size, const char* format)
     }
     if (parts == nullptr || strftime(out_text, size, format, parts) == 0) {
         snprintf(out_text, size, "unknown");
+    }
+}
+
+// Adds one whole line to the end of the timer's log file. Safe to call from a signal handler.
+bool append_to_log_file(const char* line, size_t length)
+{
+    const int file = open(log_path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0666);
+    if (file < 0) {
+        return false;
+    }
+    const bool written = write(file, line, length) == static_cast<ssize_t>(length);
+    const bool closed = close(file) == 0;
+    return written && closed;
+}
+
+// Writes one of the timer's lines to the game log and, with its date, to the timer's own file.
+void log_perf_line(const char* text)
+{
+    log(text);
+
+    const time_t now = active_clock->wall();
+    const struct tm* parts = localtime(&now);
+    char date[DATE_TEXT_SIZE];
+    if (parts == nullptr || strftime(date, sizeof(date), "%Y-%m-%d %H:%M:%S", parts) == 0) {
+        date[0] = '\0';
+    }
+    char line[PERF_TEXT_SIZE + DATE_TEXT_SIZE];
+    snprintf(line, sizeof(line), "%s :: %s\n", date, text);
+    if (!append_to_log_file(line, strlen(line)) && !state.log_failure_logged) {
+        state.log_failure_logged = true;
+        log("SYSERR: perf_log cannot be written; the timer's lines are only in this log.");
     }
 }
 
@@ -295,7 +333,7 @@ void read_network(int64_t now_us)
     if (perf_network_is_slow(state.network) && state.network_lines.allow(now_us, nullptr)) {
         char line[PERF_TEXT_SIZE];
         perf_network_line(line, sizeof(line), state.network);
-        log(line);
+        log_perf_line(line);
     }
 }
 
@@ -343,7 +381,7 @@ void log_hang()
     char line[PERF_TEXT_SIZE];
     perf_hang_line(line, sizeof(line), state.sample,
         perf_command_name(state.slowest_command_number), count_playing());
-    log(line);
+    log_perf_line(line);
 }
 
 void log_slow_pulse(int64_t now_us)
@@ -356,7 +394,7 @@ void log_slow_pulse(int64_t now_us)
     char line[PERF_TEXT_SIZE];
     perf_slow_line(line, sizeof(line), state.sample,
         perf_command_name(state.slowest_command_number), count_playing(), skipped);
-    log(line);
+    log_perf_line(line);
 }
 } // namespace
 
@@ -523,13 +561,7 @@ void perf_stuck_alarm(int)
     // time() is safe here; localtime() is not, so the offset was read earlier. A time that cannot
     // be read is left out of the line.
     const time_t now = time(nullptr);
-    place.second_of_day = -1;
-    if (now >= 0) {
-        const int64_t local = static_cast<int64_t>(now) + place_utc_offset;
-        if (local >= 0) {
-            place.second_of_day = static_cast<int>(local % SECONDS_PER_DAY);
-        }
-    }
+    place.local_time = now < 0 ? -1 : static_cast<int64_t>(now) + place_utc_offset;
     place.step = place_step;
     place.command = perf_command_name(place_command);
     place.kind = static_cast<PerfScriptKind>(static_cast<int>(place_script_kind));
@@ -540,6 +572,7 @@ void perf_stuck_alarm(int)
     // A line that cannot be written is lost; there is nothing more to do from here.
     const ssize_t written = write(STDERR_FILENO, line, length);
     (void)written;
+    append_to_log_file(line, length);
     errno = saved_errno;
 }
 
@@ -665,6 +698,12 @@ void perf_set_clock_for_tests(const PerfClock* clock)
 void perf_set_history_path_for_tests(const char* path)
 {
     history_path = path == nullptr ? HISTORY_PATH : path;
+}
+
+//============================================================================
+void perf_set_log_path_for_tests(const char* path)
+{
+    log_path = path == nullptr ? LOG_PATH : path;
 }
 
 //============================================================================

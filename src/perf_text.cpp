@@ -16,6 +16,8 @@ constexpr size_t SHORT_TEXT_SIZE = 32;
 // The slow line names at most this many steps.
 constexpr int SLOW_STEPS_SHOWN = 2;
 constexpr int SECONDS_PER_DAY = 24 * 60 * 60;
+// The last second of the year 9999, after which a year has more than four digits.
+constexpr int64_t LAST_TIME_SHOWN = 253402300799;
 
 const char* const STEP_NAMES[] = { "connections", "input", "delayed", "commands", "output",
     "prompts", "zones", "mobs", "combat", "hourly", "fast", "msdp", "autosave", "other" };
@@ -131,6 +133,35 @@ private:
     size_t size;
     size_t used = 0;
 };
+
+int days_in_year(int year)
+{
+    const bool is_leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    return is_leap ? 366 : 365;
+}
+
+// Adds a date such as 2026-12-22, from the days since 1970. localtime() may not be called from a
+// signal handler, so it is counted out here.
+void add_date(HandlerText& line, int days)
+{
+    int year = 1970;
+    while (days >= days_in_year(year)) {
+        days -= days_in_year(year);
+        ++year;
+    }
+    const int february = days_in_year(year) - 337;
+    const int month_days[] = { 31, february, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+    int month = 0;
+    while (days >= month_days[month]) {
+        days -= month_days[month];
+        ++month;
+    }
+    line.add_number(year);
+    line.add("-");
+    line.add_two_digits(month + 1);
+    line.add("-");
+    line.add_two_digits(days + 1);
+}
 
 // Writes when to out_text in local time, or "unknown" if it cannot be shown.
 void format_time(char (&out_text)[SHORT_TEXT_SIZE], time_t when, const char* format)
@@ -268,12 +299,15 @@ bool perf_hang_line(char* out, size_t size, const PulseSample& sample, const cha
 size_t perf_stuck_line(char* out, size_t size, const PerfPlace& place)
 {
     HandlerText line(out, size);
-    if (place.second_of_day >= 0 && place.second_of_day < SECONDS_PER_DAY) {
-        line.add_two_digits(place.second_of_day / 3600);
+    if (place.local_time >= 0 && place.local_time <= LAST_TIME_SHOWN) {
+        add_date(line, static_cast<int>(place.local_time / SECONDS_PER_DAY));
+        const int second_of_day = static_cast<int>(place.local_time % SECONDS_PER_DAY);
+        line.add(" ");
+        line.add_two_digits(second_of_day / 3600);
         line.add(":");
-        line.add_two_digits(place.second_of_day / 60 % 60);
+        line.add_two_digits(second_of_day / 60 % 60);
         line.add(":");
-        line.add_two_digits(place.second_of_day % 60);
+        line.add_two_digits(second_of_day % 60);
         line.add(" :: ");
     }
     line.add("PERF: game is stuck, 5 seconds so far: ");

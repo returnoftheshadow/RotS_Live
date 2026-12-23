@@ -332,7 +332,7 @@ TEST_F(PerfText, StuckLineNamesTheCommandAndTheScript)
     PerfPlace place = {};
     place.step = static_cast<int>(PerfStep::Delayed);
     place.command = "force";
-    place.second_of_day = 23 * 3600 + 4 * 60 + 7;
+    place.local_time = FIVE_IN_THE_MORNING + 18 * 3600 + 4 * 60 + 7;
     place.kind = PerfScriptKind::Script;
     place.number = 2709;
     place.line = 12;
@@ -340,7 +340,7 @@ TEST_F(PerfText, StuckLineNamesTheCommandAndTheScript)
     const size_t length = perf_stuck_line(out, sizeof(out), place);
 
     EXPECT_STREQ(out,
-        "23:04:07 :: PERF: game is stuck, 5 seconds so far: command force, script #2709 line 12,"
+        "2026-12-19 23:04:07 :: PERF: game is stuck, 5 seconds so far: command force, script #2709 line 12,"
         " in step: delayed\n");
     EXPECT_EQ(length, strlen(out));
 }
@@ -348,7 +348,7 @@ TEST_F(PerfText, StuckLineNamesTheCommandAndTheScript)
 TEST_F(PerfText, StuckLineNamesAMobProgram)
 {
     PerfPlace place = {};
-    place.second_of_day = -1;
+    place.local_time = -1;
     place.step = static_cast<int>(PerfStep::Zones);
     place.kind = PerfScriptKind::MobProgram;
     place.number = 1540;
@@ -363,12 +363,26 @@ TEST_F(PerfText, StuckLineNamesAMobProgram)
 TEST_F(PerfText, StuckLineWithNothingKnown)
 {
     PerfPlace place = {};
-    place.second_of_day = 100000;
+    place.local_time = INT64_MAX;
     place.step = -1;
 
     perf_stuck_line(out, sizeof(out), place);
 
     EXPECT_STREQ(out, "PERF: game is stuck, 5 seconds so far: in step: unknown\n");
+}
+
+TEST_F(PerfText, StuckLineDatesAgreeWithTheLibrary)
+{
+    PerfPlace place = {};
+    // Every day until the 32-bit clock runs out, at its last second.
+    for (int64_t when = 86399; when <= INT32_MAX; when += 86400) {
+        const time_t library_time = static_cast<time_t>(when);
+        char expected[32];
+        strftime(expected, sizeof(expected), "%Y-%m-%d %H:%M:%S :: ", gmtime(&library_time));
+        place.local_time = when;
+        perf_stuck_line(out, sizeof(out), place);
+        ASSERT_EQ(std::string(out).compare(0, strlen(expected), expected), 0) << expected << out;
+    }
 }
 
 TEST_F(PerfText, StuckLineIsSafeInAnyBufferAndWithAnyNumber)

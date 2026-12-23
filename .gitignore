@@ -35,6 +35,7 @@ bin/
 lib/last_cmds
 lib/crash_cmds
 lib/perf_history
+lib/perf_log
 lib/world/
 lib/players/
 lib/plrobjs/

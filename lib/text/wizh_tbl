@@ -370,8 +370,9 @@ only the pulses in which it ran. Steps that never took 1ms are only named.
    minute. A clean pulse count with a high network time points to the
    network, not the game.
 
-Every hour one line of numbers is added to lib/perf_history, which
-survives reboots. Implementors can switch the timer off and on at once
+Every hour one line of numbers is added to lib/perf_history, and each
+slow pulse, hang or slow network to lib/perf_log with its date. Both
+survive reboots. Implementors can switch the timer off and on at once
 with 'gameoptions perf_timer 0' and 'gameoptions perf_timer 1'.
 
 Needs level 93, the same as shaping scripts.
