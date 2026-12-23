@@ -80,17 +80,6 @@ namespace {
         return name;
     }
 
-    // True when path is file, optionally below plain subfolders of the account's folder.
-    bool safe_link(std::string_view path, std::string_view file)
-    {
-        const auto components = parts(path);
-        const auto plain = [](const std::string& component) -> bool {
-            return !component.empty() && component != "." && component != ".."
-                && component.find_first_of("\\:") == component.npos;
-        };
-        return components.back() == file && std::all_of(components.begin(), components.end(), plain);
-    }
-
     // True for <root>/<bucket>/<file> in a folder the server reads characters from.
     bool holds_characters(const std::vector<std::string>& components)
     {
@@ -239,7 +228,7 @@ namespace {
                 character.owned = true;
                 if (link.character_path != character.name + CHARACTER_SUFFIX
                     || link.exploits_path != character.name + EXPLOITS_SUFFIX
-                    || !safe_link(link.object_path, character.name + INVENTORY_SUFFIX)) {
+                    || !owned_asset_path(link.object_path, character.name + INVENTORY_SUFFIX)) {
                     return refuse(position, Refusal::Reason::INVALID_ACCOUNT);
                 }
 
