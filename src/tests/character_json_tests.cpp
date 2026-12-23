@@ -1201,6 +1201,251 @@ TEST(CharacterJson, ReadsAnAffectWithNoEffectModifierAsZero)
     EXPECT_EQ(parsed.affects[0].type, character.affects[0].type) << "other fields must be untouched";
 }
 
+// Escaped text, every color mode, and affects with and without flags appear in this one file.
+TEST(CharacterJson, WritesASavedCharacterByteForByte)
+{
+    character_json::CharacterData character
+        = character_json::character_data_from_store(make_stored_character());
+    character.description = "Quote: \" Backslash: \\ Newline:\n Tab:\t Bell:\x07 done.";
+    character_json::AffectData plain_affect;
+    plain_affect.type = 9;
+    plain_affect.duration = -1;
+    plain_affect.modifier = -7;
+    plain_affect.location = 1;
+    plain_affect.effect_modifier = 12;
+    character.affects.push_back(plain_affect);
+
+    const std::string expected = R"JSON({
+  "schema_version": 1,
+  "character_name": "aragorn",
+  "title": "the Ranger",
+  "description": "Quote: \" Backslash: \\ Newline:\n Tab:\t Bell:\u0007 done.",
+  "identity": {
+    "idnum": 12345,
+    "race": 1,
+    "sex": 1,
+    "bodytype": 1,
+    "language": 122,
+    "hometown": 12,
+    "weight": 210,
+    "height": 76
+  },
+  "progression": {
+    "level": 40,
+    "alignment": 250,
+    "mini_level": 2,
+    "max_mini_level": 4,
+    "spells_to_learn": 3,
+    "rerolls": 2
+  },
+  "abilities": {
+    "temporary": {
+      "str": 18,
+      "lea": 11,
+      "intel": 12,
+      "wil": 13,
+      "dex": 17,
+      "con": 16,
+      "hit": 420,
+      "mana": 85,
+      "move": 110
+    },
+    "rolled": {
+      "str": 17,
+      "lea": 10,
+      "intel": 11,
+      "wil": 12,
+      "dex": 16,
+      "con": 15,
+      "hit": 400,
+      "mana": 80,
+      "move": 105
+    }
+  },
+  "points": {
+    "bodypart_hit": [100, 95, 90, 0, 0, 0, 0, 0, 0, 0, 0],
+    "gold": 1200,
+    "experience": 1234567,
+    "spirit": 40,
+    "mana_regen": 9,
+    "health_regen": 7,
+    "move_regen": 6,
+    "ob": 95,
+    "damage": 14,
+    "energy_regen": 12,
+    "parry": 33,
+    "dodge": 27,
+    "encumbrance": 18,
+    "willpower": 44,
+    "spell_pen": 5,
+    "spell_power": 8
+  },
+  "professions": {
+    "mage": {
+      "level": 5,
+      "points": 15,
+      "coeff": 15,
+      "experience": 1000
+    },
+    "mystic": {
+      "level": 12,
+      "points": 45,
+      "coeff": 45,
+      "experience": 2000
+    },
+    "ranger": {
+      "level": 8,
+      "points": 30,
+      "coeff": 30,
+      "experience": 3000
+    },
+    "warrior": {
+      "level": 40,
+      "points": 60,
+      "coeff": 60,
+      "experience": 4000
+    }
+  },
+  "flags": {
+    "player": ["writing", "incognito"],
+    "preferences": ["brief", "color", "advanced_view"],
+    "affected": ["detect_magic", "sanctuary", "invisible"],
+    "hide": ["hiding_well", "snuck_in"]
+  },
+  "conditions": {
+    "drunk": 1,
+    "full": 15,
+    "thirst": 19
+  },
+  "color_mask": 1193046,
+  "colors": {"narrate": {"foreground": {"mode": "ansi16", "value": 3}, "background": {"mode": "default"}}, "chat": {"foreground": {"mode": "ansi16", "value": 5}, "background": {"mode": "default"}}, "yell": {"foreground": {"mode": "ansi16", "value": 0}, "background": {"mode": "default"}}, "tell": {"foreground": {"mode": "ansi16", "value": 0}, "background": {"mode": "default"}}, "say": {"foreground": {"mode": "ansi16", "value": 0}, "background": {"mode": "default"}}, "roomname": {"foreground": {"mode": "ansi16", "value": 1}, "background": {"mode": "default"}}, "hit": {"foreground": {"mode": "ansi16", "value": 0}, "background": {"mode": "default"}}, "damage": {"foreground": {"mode": "ansi16", "value": 0}, "background": {"mode": "default"}}, "character": {"foreground": {"mode": "ansi16", "value": 0}, "background": {"mode": "default"}}, "object": {"foreground": {"mode": "ansi16", "value": 0}, "background": {"mode": "default"}}, "enemy": {"foreground": {"mode": "ansi16", "value": 0}, "background": {"mode": "default"}}, "description": {"foreground": {"mode": "ansi16", "value": 2}, "background": {"mode": "default"}}, "group": {"foreground": {"mode": "ansi16", "value": 0}, "background": {"mode": "default"}}, "magic": {"foreground": {"mode": "truecolor", "value": 12, "r": 180, "g": 80, "b": 255}, "background": {"mode": "default"}}, "weather": {"foreground": {"mode": "ansi16", "value": 13}, "background": {"mode": "truecolor", "value": 11, "r": 10, "g": 20, "b": 35}}, "mob": {"foreground": {"mode": "ansi16", "value": 0}, "background": {"mode": "default"}}},
+  "timers": {
+    "birth": 1700000000,
+    "last_logon": 1710000000,
+    "played_seconds": 45678,
+    "retired_on": 1705000000
+  },
+  "perception": {
+    "raw": 81,
+    "current": 87
+  },
+  "state": {
+    "load_room": 3001,
+    "wimp_level": 20,
+    "freeze_level": 5,
+    "morale": 33,
+    "owner": 987,
+    "leg_encumbrance": 8,
+    "rp_flag": 17,
+    "will_teach": 123456,
+    "tactics": 4,
+    "shooting": 3,
+    "casting": 1,
+    "two_handed": true,
+    "specialization": 7
+  },
+  "talks": {"animal_language": 100, "human_language": 75},
+  "skills": {"barehanded": 1, "slashing": 10, "concussion": 95},
+  "affects": [{"type": 77, "duration": 5, "time_phase": 1, "modifier": 2, "location": 18, "counter": 9, "effect_modifier": 0, "flags": ["detect_magic", "invisible"]}, {"type": 88, "duration": 10, "time_phase": 2, "modifier": 3, "location": 4, "counter": 4, "effect_modifier": 0, "flags": ["sanctuary"]}, {"type": 9, "duration": -1, "time_phase": 0, "modifier": -7, "location": 1, "counter": 0, "effect_modifier": 12, "flags": []}]
+}
+)JSON";
+    EXPECT_EQ(expected, character_json::serialize_character_to_json(character));
+}
+
+TEST(CharacterJson, WritesEmptyCollectionsForACharacterWithOnlyAName)
+{
+    char_file_u stored { };
+    std::snprintf(stored.name, sizeof(stored.name), "%s", "frodo");
+    const std::string json = character_json::serialize_character_to_json(
+        character_json::character_data_from_store(stored));
+
+    const std::string expected_end = R"JSON(  "talks": {},
+  "skills": {},
+  "affects": []
+}
+)JSON";
+    ASSERT_GE(json.size(), expected_end.size());
+    EXPECT_EQ(expected_end, json.substr(json.size() - expected_end.size()));
+}
+
+TEST(CharacterJson, LoadsEverySkillKeyIntoTheLowestSlotThatSharesIt)
+{
+    character_json::CharacterData character
+        = character_json::character_data_from_store(make_stored_character());
+    character.talks.assign(MAX_TOUNGE, 0);
+    for (int slot = 0; slot < MAX_SKILLS; ++slot) {
+        SCOPED_TRACE("skill slot " + std::to_string(slot));
+        character.skills.assign(MAX_SKILLS, 0);
+        character.skills[slot] = 7;
+        const std::string json = character_json::serialize_character_to_json(character);
+
+        int expected_slot = slot;
+        for (const character_json::NamedKeyCollision& collision :
+            character_json::named_key_collisions()) {
+            const std::vector<int>& sharing = collision.indices;
+            if (collision.table == "skill"
+                && std::find(sharing.begin(), sharing.end(), slot) != sharing.end()) {
+                expected_slot = sharing.front();
+            }
+        }
+        std::vector<int> expected(MAX_SKILLS, 0);
+        expected[expected_slot] = 7;
+
+        character_json::CharacterData parsed;
+        std::string error_message;
+        ASSERT_TRUE(character_json::deserialize_character_from_json(json, &parsed, &error_message))
+            << error_message;
+        EXPECT_EQ(expected, parsed.skills);
+    }
+}
+
+TEST(CharacterJson, LoadsEveryTalkKeyIntoItsOwnSlot)
+{
+    character_json::CharacterData character
+        = character_json::character_data_from_store(make_stored_character());
+    character.skills.assign(MAX_SKILLS, 0);
+    for (int slot = 0; slot < MAX_TOUNGE; ++slot) {
+        SCOPED_TRACE("talk slot " + std::to_string(slot));
+        character.talks.assign(MAX_TOUNGE, 0);
+        character.talks[slot] = 9;
+        const std::string json = character_json::serialize_character_to_json(character);
+
+        character_json::CharacterData parsed;
+        std::string error_message;
+        ASSERT_TRUE(character_json::deserialize_character_from_json(json, &parsed, &error_message))
+            << error_message;
+        EXPECT_EQ(character.talks, parsed.talks);
+    }
+}
+
+TEST(CharacterJson, RejectsAnUnknownSkillKeyByName)
+{
+    character_json::CharacterData character
+        = character_json::character_data_from_store(make_stored_character());
+    character.skills.assign(MAX_SKILLS, 0);
+    const std::string json
+        = replace_once(character_json::serialize_character_to_json(character), "\"skills\": {}",
+            "\"skills\": {\"totally_not_a_real_skill\": 5}");
+
+    character_json::CharacterData parsed;
+    std::string error_message;
+    EXPECT_FALSE(character_json::deserialize_character_from_json(json, &parsed, &error_message));
+    EXPECT_EQ("Unknown skill key 'totally_not_a_real_skill'.", error_message);
+}
+
+TEST(CharacterJson, RejectsAFileWithEverySkillSetBecauseTwoShareAKey)
+{
+    character_json::CharacterData character
+        = character_json::character_data_from_store(make_stored_character());
+    character.skills.assign(MAX_SKILLS, 1);
+    const std::string json = character_json::serialize_character_to_json(character);
+
+    character_json::CharacterData parsed;
+    std::string error_message;
+    EXPECT_FALSE(character_json::deserialize_character_from_json(json, &parsed, &error_message));
+    EXPECT_EQ("Duplicate skill key 'trash'.", error_message);
+}
+
 } // namespace
 
 TEST(CharacterJsonSkillKeys, FileKeyFindsTheSkillItNames)

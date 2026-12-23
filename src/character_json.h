@@ -176,13 +176,6 @@ std::string serialize_character_to_json(const CharacterData& character);
 // success.
 bool deserialize_character_from_json(const std::string& json, CharacterData* character, std::string* error_message = nullptr);
 
-// Benchmark variants of serialize_character_to_json / deserialize_character_from_json with
-// identical JSON output and validation semantics.
-std::string serialize_character_to_json_v2a(const CharacterData& character);
-std::string serialize_character_to_json_v2b(const CharacterData& character);
-bool deserialize_character_from_json_v2a(const std::string& json, CharacterData* character, std::string* error_message = nullptr);
-bool deserialize_character_from_json_v2b(const std::string& json, CharacterData* character, std::string* error_message = nullptr);
-
 // Two or more entries in a name-keyed table that map to the same JSON key.
 // Used at boot and before saves to report or refuse duplicate JSON keys.
 struct NamedKeyCollision {
