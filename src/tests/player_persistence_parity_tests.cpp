@@ -6,6 +6,7 @@
 #include "../objects_json.h"
 #include "rots/persistence_codec/legacy_migration_adapter.h"
 #include <algorithm>
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -18,6 +19,7 @@
 #include <string_view>
 #include <system_error>
 #include <type_traits>
+#include <vector>
 
 extern struct player_index_element* player_table;
 extern int top_of_p_table;
@@ -546,4 +548,208 @@ TEST(PlayerPersistenceParity, AgreesWithTheServerOnEveryOfflineSnapshotFile)
     EXPECT_GT(compared, 0u);
     EXPECT_TRUE(exceptions.empty()) << "Remove stale snapshot exceptions";
 }
+
+// The codec and the server each hold their own table of saved names. The SavedNames tests compare
+// them slot by slot and bit by bit, so a name added to one side alone fails here.
+
+// Marks the slot under test; valid as a skill, a talk and an ANSI color.
+constexpr int MARKER = 5;
+
+// Reads a text save that holds one extra line through the codec.
+[[nodiscard]] Result<rots::persistence_dto::CharacterRecord> codec_reads_line(
+    const std::string& line)
+{
+    return LegacyMigrationAdapter::player(
+        "#player\nversion     1\nname        Aux\nlevel       19\nidnum       75000\n" + line
+        + "\nend\n");
+}
+
+[[nodiscard]] std::string flag_line(const std::string& padded_key, std::uint32_t mask)
+{
+    return padded_key + std::to_string(static_cast<std::int32_t>(mask));
+}
+
+// A character the server accepts, with nothing set.
+[[nodiscard]] character_json::CharacterData empty_server_character()
+{
+    auto character = character_json::character_data_from_store(char_file_u { });
+    character.character_name = "Aux";
+    character.idnum = 75000;
+    return character;
+}
+
+// The indices of values that are not zero.
+template <typename Values>
+[[nodiscard]] std::vector<std::size_t> used_slots(const Values& values)
+{
+    std::vector<std::size_t> used;
+    for (std::size_t slot = 0; slot < values.size(); ++slot) {
+        if (values[slot] != 0) {
+            used.push_back(slot);
+        }
+    }
+    return used;
+}
+
+// The names of the color slots whose foreground holds MARKER.
+[[nodiscard]] std::vector<std::string> marked_colors(
+    const rots::persistence_dto::CharacterRecord& record)
+{
+    std::vector<std::string> marked;
+    for (const auto& [name, setting] : record.colors) {
+        if (setting.foreground.value == MARKER) {
+            marked.push_back(name);
+        }
+    }
+    return marked;
+}
+
+TEST(SavedNames, EverySkillSlotHasTheSameNameInTheCodecAndTheServer)
+{
+    constexpr std::size_t FIRST_TRASH_SLOT = 125;
+    constexpr std::size_t SECOND_TRASH_SLOT = 126; // Shares the first one's name on the server.
+    for (std::size_t slot = 0; slot < MAX_SKILLS; ++slot) {
+        SCOPED_TRACE("skill slot " + std::to_string(slot));
+        const bool is_second_trash = slot == SECOND_TRASH_SLOT;
+        const std::vector<std::size_t> expected { is_second_trash ? FIRST_TRASH_SLOT : slot };
+
+        auto server = empty_server_character();
+        server.skills[slot] = MARKER;
+        const auto decoded = decode_character(character_json::serialize_character_to_json(server));
+        ASSERT_TRUE(decoded) << "The codec refuses the server's name for this skill.";
+        EXPECT_EQ(used_slots(decoded.value()->skills), expected);
+
+        rots::persistence_dto::CharacterRecord record;
+        record.name = "Aux";
+        record.persistent_id = rots::domain_ids::PersistentId { 75000u };
+        record.skills[slot] = MARKER;
+        const auto encoded = encode_character(record);
+        if (is_second_trash) {
+            EXPECT_FALSE(encoded) << "The second trash slot has no name of its own to save.";
+            continue;
+        }
+        ASSERT_TRUE(encoded);
+        character_json::CharacterData restored;
+        std::string failure;
+        ASSERT_TRUE(character_json::deserialize_character_from_json(
+            *encoded.value(), &restored, &failure))
+            << failure;
+        EXPECT_EQ(used_slots(restored.skills), expected);
+    }
+}
+
+TEST(SavedNames, EveryLanguageHasTheSameNameInTheCodecAndTheServer)
+{
+    for (std::size_t slot = 0; slot < MAX_TOUNGE; ++slot) {
+        SCOPED_TRACE("language " + std::to_string(slot));
+        auto server = empty_server_character();
+        server.talks[slot] = MARKER;
+        const auto decoded = decode_character(character_json::serialize_character_to_json(server));
+        ASSERT_TRUE(decoded) << "The codec refuses the server's name for this language.";
+        EXPECT_EQ(used_slots(decoded.value()->talks), std::vector<std::size_t> { slot });
+    }
+}
+
+TEST(SavedNames, EveryPlayerPreferenceAndAffectBitHasTheSameNameInTheCodecAndTheServer)
+{
+    for (int bit = 0; bit < 32; ++bit) {
+        SCOPED_TRACE("bit " + std::to_string(bit));
+        const std::uint32_t mask = 1u << bit;
+        const long server_mask = static_cast<std::int32_t>(mask);
+
+        const auto player = codec_reads_line(flag_line("act         ", mask));
+        ASSERT_TRUE(player);
+        EXPECT_EQ(player.value()->player_flags, character_json::encode_player_flags(server_mask));
+
+        const auto preference = codec_reads_line(flag_line("pref        ", mask));
+        ASSERT_TRUE(preference);
+        EXPECT_EQ(preference.value()->preference_flags,
+            character_json::encode_preference_flags(server_mask));
+
+        const auto affect_names = character_json::encode_affected_flags(server_mask);
+        const auto affected = codec_reads_line(flag_line("affect      0 5 9 0 0 ", mask));
+        ASSERT_EQ(static_cast<bool>(affected), !affect_names.empty())
+            << "The codec refuses exactly the affect bits that have no saved name.";
+        if (affected) {
+            ASSERT_EQ(affected.value()->affects.size(), 1u);
+            EXPECT_EQ(affected.value()->affects.front().flags, affect_names);
+            EXPECT_EQ(affected.value()->affected_flags, affect_names);
+        }
+    }
+}
+
+// The codec keeps hide flags as names and never as bits, so this checks each name the server
+// writes. It cannot see a name that only the codec knows.
+TEST(SavedNames, TheCodecAcceptsEveryHideFlagNameTheServerWrites)
+{
+    std::size_t named_bits = 0;
+    for (int bit = 0; bit < 32; ++bit) {
+        SCOPED_TRACE("bit " + std::to_string(bit));
+        auto server = empty_server_character();
+        server.hide_flags
+            = character_json::encode_hide_flags(static_cast<std::int32_t>(1u << bit));
+        named_bits += server.hide_flags.size();
+        const auto decoded = decode_character(character_json::serialize_character_to_json(server));
+        ASSERT_TRUE(decoded);
+        EXPECT_EQ(decoded.value()->hide_flags, server.hide_flags);
+    }
+    EXPECT_EQ(named_bits, 2u) << "Hiding well and snuck in are the only saved hide flags.";
+}
+
+TEST(SavedNames, EveryColorSlotHasTheSameNameInTheCodecAndTheServer)
+{
+    for (int slot = 0; slot < MAX_COLOR_FIELDS; ++slot) {
+        SCOPED_TRACE("color slot " + std::to_string(slot));
+        auto server = empty_server_character();
+        server.color_settings[slot].foreground.mode = COLOR_VALUE_ANSI16;
+        server.color_settings[slot].foreground.value = MARKER;
+        const auto json = character_json::serialize_character_to_json(server);
+        const auto from_server = decode_character(json);
+        ASSERT_TRUE(from_server) << "The codec refuses the server's name for this color.";
+
+        const auto from_codec = codec_reads_line(
+            "colorfg     " + std::to_string(slot) + " 1 " + std::to_string(MARKER) + " 0 0 0");
+        ASSERT_TRUE(from_codec);
+        const auto codec_names = marked_colors(*from_codec.value());
+        ASSERT_EQ(codec_names.size(), 1u);
+        EXPECT_EQ(marked_colors(*from_server.value()), codec_names);
+        // The codec also reads an old spelling of slot 15, which would hide a difference.
+        EXPECT_NE(json.find('"' + codec_names.front() + '"'), std::string::npos) << json;
+    }
+}
+
+TEST(SavedNames, AccountsShareTheSamePreferenceBitsInTheCodecAndTheServer)
+{
+    for (int bit = 0; bit < 32; ++bit) {
+        SCOPED_TRACE("bit " + std::to_string(bit));
+        const std::uint32_t mask = 1u << bit;
+        const std::uint32_t shared = mask & static_cast<std::uint32_t>(PPC_PRF_MASK);
+
+        rots::persistence_dto::AccountRecord record;
+        record.account_name = "fixture";
+        record.normalized_email = "fixture@example.com";
+        record.password_hash = "fake";
+        record.preferences_present = true;
+        record.preference_flags = mask;
+        EXPECT_EQ(static_cast<bool>(encode_account(record)), shared != 0)
+            << "The codec saves exactly the shared preferences.";
+
+        const auto names = character_json::encode_preference_flags(static_cast<std::int32_t>(mask));
+        if (names.empty()) {
+            EXPECT_EQ(shared, 0u) << "A shared preference has no saved name.";
+            continue;
+        }
+        const std::string json = R"({"version":1,"account_name":"fixture",)"
+                                 R"("normalized_email":"fixture@example.com",)"
+                                 R"("password_hash":"fake","preferences":{"flags":[")"
+            + names.front() + R"("]}})";
+        const auto decoded = decode_account(json);
+        ASSERT_TRUE(decoded);
+        EXPECT_EQ(static_cast<std::uint32_t>(decoded.value()->preference_flags), shared);
+        account::AccountData restored;
+        ASSERT_TRUE(account::deserialize_account_from_json(json, &restored, nullptr));
+        EXPECT_EQ(static_cast<std::uint32_t>(restored.preferences.preference_flags), shared);
+    }
+}
+
 } // namespace
