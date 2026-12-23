@@ -62,6 +62,7 @@ rots_component(
         tests/object_trigger_extract_tests.cpp
         tests/character_trigger_extract_tests.cpp
         tests/spec_pro_tests.cpp
+        tests/skill_knowledge_tests.cpp
         tests/stay_zone_death_tests.cpp
         tests/special_procedure_extract_tests.cpp
         tests/fish_and_use_tests.cpp
