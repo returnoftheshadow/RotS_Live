@@ -58,7 +58,7 @@ UNKNOWN_PLAYER = "nosuch"
 # The folder delete_player_character_by_index copies a linked character's file into (db.cpp).
 ARCHIVE_FOLDER = "players/ZZZ"
 # One readable roster row, `%zu) [%3d %s] %-12.12s`: row, level, race, name
-# (account_management.cpp).
+# (account_management_presentation.cpp).
 ROSTER_ROW_PATTERN = re.compile(r"(\d+)\) \[ *(\d+) (\w+)\] (\w+)")
 
 # What `account index` reports when the boot indexed the one account cleanly (do_account,

@@ -23,7 +23,7 @@ ROTS_LDFLAGS := -m32 -rdynamic
 CXXFLAGS ?= -g
 LDFLAGS ?= -g
 LDLIBS += -lcrypt
-# Each compile writes a .d file listing the headers (and #included .cpp fragments) it read.
+# Each compile writes a .d file listing the headers it read.
 DEPFLAGS = -MMD -MP
 
 SOURCES := \
@@ -58,6 +58,15 @@ SOURCES := \
     handler.cpp \
     interpre.cpp \
     account_management.cpp \
+    account_management_assets.cpp \
+    account_management_filesystem.cpp \
+    account_management_identity.cpp \
+    account_management_legacy_conversion.cpp \
+    account_management_migration.cpp \
+    account_management_presentation.cpp \
+    account_management_record_lookup.cpp \
+    account_management_storage.cpp \
+    account_management_stored_paths.cpp \
     account_cache.cpp \
     account_ppc.cpp \
     account_index.cpp \

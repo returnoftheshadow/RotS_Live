@@ -791,6 +791,75 @@ void expect_fresh_reset_code(const account::AccountData& record, const std::stri
 
 } // namespace
 
+TEST_F(AccountManagement, MailCommandIsSplitLikeAShellCommand)
+{
+    MailedCodeTest mail(0);
+    const std::string spaced_path = mail.directory.path() + "/mail script.sh";
+    const std::string escaped_path = mail.directory.path() + "/mail\\ script.sh";
+    // The script keeps the mail and the arguments it was given.
+    const std::string arguments_path = mail.directory.path() + "/arguments.txt";
+    write_text_file(spaced_path,
+        "#!/bin/sh\ncat > \"" + mail.capture_path + "\"\nprintf '[%s]' \"$@\" > \"" + arguments_path
+            + "\"\n");
+    make_file_executable(spaced_path);
+
+    const std::vector<std::string> commands = {
+        " \t\"" + spaced_path + "\" -t 'one two' \r\n",
+        "'" + spaced_path + "'  -t  \"one two\"",
+        escaped_path + " -t one\\ two",
+    };
+    long sent_at = 1700002000;
+    for (const std::string& command : commands) {
+        mail.mail_command.set(command);
+        write_text_file(arguments_path, "");
+        std::string error_message;
+        EXPECT_TRUE(account::start_email_verification(
+            mail.directory.path(), "alpha-admin", sent_at, nullptr, &error_message))
+            << command << ": " << error_message;
+        EXPECT_EQ(read_file_contents(arguments_path), "[-t][one two]") << command;
+        sent_at += account_domain::CODE_RESEND_COOLDOWN_SECONDS;
+    }
+}
+
+TEST_F(AccountManagement, MailCommandKeepsAByteAboveAsciiAtItsEnd)
+{
+    // mail.sh fails, so only the program whose name ends in the byte can deliver.
+    MailedCodeTest mail(1);
+    const std::string command = mail.script_path + "\xA0";
+    write_text_file(command, "#!/bin/sh\ncat > /dev/null\n");
+    make_file_executable(command);
+
+    mail.mail_command.set(command);
+    std::string error_message;
+    EXPECT_TRUE(account::start_email_verification(
+        mail.directory.path(), "alpha-admin", 1700002000, nullptr, &error_message))
+        << error_message;
+}
+
+TEST_F(AccountManagement, MailCommandIsTrimmedThenRefusedWhenItCannotBeSplit)
+{
+    MailedCodeTest mail(0);
+    const std::string unmatched = "The configured sendmail command contains unmatched quoting or escaping.";
+    const std::vector<std::pair<std::string, std::string>> refusals = {
+        { "'" + mail.script_path, unmatched },
+        { "\"" + mail.script_path, unmatched },
+        { mail.script_path + " \\", unmatched },
+        // The space is trimmed before the command is split, which leaves the backslash alone.
+        { mail.script_path + " \\ ", unmatched },
+        { "''", "The configured sendmail command must not be empty." },
+    };
+    long sent_at = 1700002000;
+    for (const auto& [command, reason] : refusals) {
+        mail.mail_command.set(command);
+        std::string error_message;
+        EXPECT_FALSE(account::start_email_verification(
+            mail.directory.path(), "alpha-admin", sent_at, nullptr, &error_message))
+            << command;
+        EXPECT_NE(error_message.find(reason), std::string::npos) << command << ": " << error_message;
+        sent_at += account_domain::CODE_RESEND_COOLDOWN_SECONDS;
+    }
+}
+
 TEST_F(AccountManagement, StartingEmailVerificationStoresTheMailedCodeAndReturnsTheRecord)
 {
     const MailedCodeTest mail(0);
@@ -976,6 +1045,26 @@ TEST_F(AccountManagement, SelectsLinkedCharactersByNameIgnoringCaseAndSurroundin
     EXPECT_EQ(selected_character, "legolas");
 }
 
+TEST_F(AccountManagement, SelectionByNumberIgnoresOnlyAsciiWhitespaceAroundIt)
+{
+    const account::AccountData account_data = make_account();
+    const std::string whitespace = " \t\n\v\f\r";
+
+    for (int byte = 0; byte < 256; ++byte) {
+        const std::string edge(1, static_cast<char>(byte));
+        const std::string selection = edge + "2" + edge;
+        std::string selected_character;
+        std::string error_message;
+        const bool selected = account::select_linked_character(".", account_data, selection,
+            account::RosterSort::Account, account::RosterFilter::None, &selected_character,
+            &error_message);
+
+        const bool is_whitespace = whitespace.find(edge) != std::string::npos;
+        EXPECT_EQ(selected, is_whitespace) << "byte " << byte << ": " << error_message;
+        EXPECT_EQ(selected_character, is_whitespace ? "legolas" : "") << "byte " << byte;
+    }
+}
+
 TEST_F(AccountManagement, RejectsCharacterNamesThatAreNotLinkedToTheAccount)
 {
     account::AccountData account_data = make_account();
@@ -1156,6 +1245,57 @@ TEST_F(AccountManagement, SerializesAndDeserializesAccountJsonRoundTrip)
     EXPECT_EQ(parsed_account.password_reset_by, original_account.password_reset_by);
 }
 
+TEST_F(AccountManagement, AccountJsonWithUnknownKeysLoadsWithoutThem)
+{
+    const account::AccountData original_account = make_account();
+    const std::string expected_json = account::serialize_account_to_json(original_account);
+    std::string json = expected_json;
+    const std::string link_start = "{\"character_name\": ";
+    json.insert(json.find('{') + 1, "\"unknown\": {\"nested\": [1, 2]},");
+    json.replace(json.find("\"character_links\": []"), 21,
+        "\"character_links\": [" + link_start + "\"aragorn\", \"unknown\": [true, 2]}]");
+
+    account::AccountData parsed_account;
+    std::string error_message;
+    ASSERT_TRUE(account::deserialize_account_from_json(json, &parsed_account, &error_message)) << error_message;
+    EXPECT_EQ(parsed_account.normalized_email, original_account.normalized_email);
+    ASSERT_EQ(parsed_account.character_links.size(), 2u);
+    EXPECT_EQ(parsed_account.character_links[0].character_name, "aragorn");
+    EXPECT_EQ(parsed_account.character_links[0].object_path, "aragorn.objects.json");
+    EXPECT_EQ(parsed_account.character_links[1].character_name, "legolas");
+}
+
+TEST_F(AccountManagement, DecodesSnapshotHexInEitherCaseAndRefusesOtherContent)
+{
+    account::LegacyAssetSnapshot snapshot;
+    snapshot.encoding = "hex";
+    snapshot.content = "00aFfF7e";
+    snapshot.present = true;
+
+    std::string contents;
+    std::string error_message;
+    ASSERT_TRUE(account::decode_snapshot_content(snapshot, &contents, &error_message)) << error_message;
+    EXPECT_EQ(contents, std::string("\x00\xAF\xFF\x7E", 4));
+
+    snapshot.content = "0g";
+    EXPECT_FALSE(account::decode_snapshot_content(snapshot, &contents, &error_message));
+    EXPECT_EQ(error_message, "Hex-encoded content contains invalid characters.");
+
+    snapshot.content = "abc";
+    EXPECT_FALSE(account::decode_snapshot_content(snapshot, &contents, &error_message));
+    EXPECT_EQ(error_message, "Hex-encoded content must contain an even number of characters.");
+
+    snapshot.encoding = "base64";
+    EXPECT_FALSE(account::decode_snapshot_content(snapshot, &contents, &error_message));
+    EXPECT_EQ(error_message, "Unsupported snapshot encoding 'base64'.");
+
+    snapshot.present = false;
+    contents = "earlier";
+    EXPECT_FALSE(account::decode_snapshot_content(snapshot, &contents, &error_message));
+    EXPECT_EQ(contents, "");
+    EXPECT_EQ(error_message, "Requested snapshot content is not present.");
+}
+
 TEST_F(AccountManagement, PopulatesDefaultCharacterLinkFileNamesDuringAccountJsonRoundTrip)
 {
     account::AccountData original_account = make_account();
@@ -1316,6 +1456,25 @@ TEST_F(AccountManagement, FormatsCharacterNamesForDisplayByOnlyUppercasingTheFir
     EXPECT_EQ(account::format_character_name_for_display(""), "");
     EXPECT_EQ(account::format_character_name_for_display("aragorn"), "Aragorn");
     EXPECT_EQ(account::format_character_name_for_display("mCduck"), "MCduck");
+}
+
+TEST_F(AccountManagement, PromptWithoutLinkedCharactersSaysSo)
+{
+    account::AccountData account_data = make_account();
+    account_data.characters.clear();
+
+    const std::string prompt = account::format_account_character_prompt(
+        ".", account_data, account::RosterSort::Account, account::RosterFilter::None);
+    EXPECT_NE(prompt.find("\n\rNo linked characters yet.\n\r"), std::string::npos) << prompt;
+}
+
+TEST_F(AccountManagement, SummaryShowsAnUnsetTimeAsNever)
+{
+    account::AccountData account_data = make_account();
+    account_data.created_at = 0;
+
+    const std::string summary = account::format_account_summary(account_data);
+    EXPECT_NE(summary.find("Created: Never\n\r"), std::string::npos) << summary;
 }
 
 TEST_F(AccountManagement, FormatsCharacterPromptWithLinkedCharacterList)
@@ -4602,6 +4761,22 @@ TEST_F(RosterOrderTest, FilterKeepsOnlyCharactersWhoseHighestCoefficientMatches)
     // ugluk's only nonzero coefficient is Mystic (Cleric), so it is the sole Mystic match.
     EXPECT_EQ(names_in_order(account_data, account::RosterSort::Account, account::RosterFilter::Mystic),
         (std::vector<std::string> { "ugluk" }));
+}
+
+TEST_F(RosterOrderTest, FilteredRosterNamesItsFilterAndTheKeyThatClearsIt)
+{
+    const account::AccountData account_data = make_sortable_account();
+    const std::vector<std::pair<account::RosterFilter, std::string>> footers = {
+        { account::RosterFilter::Warrior, "(Warrior).  Press W to clear." },
+        { account::RosterFilter::Ranger, "(Ranger).  Press R to clear." },
+        { account::RosterFilter::Mystic, "(Mystic).  Press T to clear." },
+        { account::RosterFilter::Mage, "(Mage).  Press M to clear." },
+    };
+    for (const auto& [filter, footer] : footers) {
+        const std::string prompt = account::format_account_character_prompt(
+            ".", account_data, account::RosterSort::Account, filter);
+        EXPECT_NE(prompt.find("1 of 4 characters shown " + footer), std::string::npos) << prompt;
+    }
 }
 
 TEST_F(RosterOrderTest, FilterAndSortCompose)

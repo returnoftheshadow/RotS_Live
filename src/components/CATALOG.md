@@ -73,7 +73,7 @@ dependencies.
   `COMMANDO` row, with the same number, in `interpre.cpp`.
 - **Secrets:** never draw a mailed code, reset code, salt or token from `dice`, `rand()` or a
   `<random>` engine such as `std::mt19937`, because their output can be predicted. The game's codes
-  and salts come from the operating system in `account_management.cpp`. A service takes codes
+  and salts come from the operating system in `account_management_identity.cpp`. A service takes codes
   through `account_domain::SecretSource`.
 - **Skill knowledge:** the server stores it in one byte, so a value below 0 wraps: -5 is 251.
   `skill_knowledge.h` returns that stored value to every caller.

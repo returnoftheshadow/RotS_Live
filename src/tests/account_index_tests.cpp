@@ -802,7 +802,7 @@ TEST_F(AccountIndexTest, AmbiguousCharacterFailsTheSameWayWithTheIndexOnAsWithTh
     EXPECT_EQ(indexed_ok, scanned_ok);
     EXPECT_EQ(indexed_error, scanned_error);
     // The one deliberate difference: on a duplicate the scan leaves its first match sitting in the
-    // out-parameter (account_management.cpp:975-981) while the index path clears it before
+    // out-parameter (find_character_owner_account) while the index path clears it before
     // answering. Every caller tests the return value first -- save_char's own use is
     // `find_linked_character_owner_account(...) && !owner_account_name.empty()` (db.cpp:3269) -- so
     // nothing reads it either way, and empty is the safer of the two.

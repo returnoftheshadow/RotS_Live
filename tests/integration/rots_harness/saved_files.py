@@ -1,8 +1,8 @@
 """Reads what the test server saved under its lib's accounts folder.
 
 The account layer keeps one folder per account, accounts/<letter range>/<email>, holding the
-account's record and each linked character's files (account_management.cpp). Each reader takes
-the test's lib folder (server.lib_dir) and reads the file as the server last wrote it; nothing
+account's record and each linked character's files (account_management_stored_paths.cpp). Each
+reader takes the test's lib folder (server.lib_dir) and reads the file as the server last wrote it; nothing
 waits for a save.
 """
 
@@ -14,12 +14,12 @@ from pathlib import Path
 from rots_harness.characters import HARNESS_EMAIL
 
 # The harness account's folder in the lib, as rotstool writes it for the account layer
-# (account_file_path_from_email, account_management.cpp).
+# (account_file_path_from_email, account_management_stored_paths.cpp).
 HARNESS_ACCOUNT_FOLDER = f"accounts/F-J/{HARNESS_EMAIL}"
 # The harness account's record in that folder.
 HARNESS_ACCOUNT_FILE = f"{HARNESS_ACCOUNT_FOLDER}/account.json"
 # The kinds of file account storage keeps for each linked character, as account_file's kind
-# (account_management.cpp).
+# (account_management_stored_paths.cpp).
 CHARACTER_FILE_KINDS = ("character", "objects", "exploits")
 # The wear position a saved object records for the head (WEAR_HEAD, src/structs.h).
 HEAD_WEAR_POSITION = 6
