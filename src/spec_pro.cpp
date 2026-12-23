@@ -19,6 +19,7 @@
 #include <strings.h>
 #include <vector>
 
+#include "rots/character_creation/skill_knowledge.h"
 #include "rots/class_catalog/race_traits.h"
 #include "rots/text_formatting/ascii.h"
 #include "comm.h"
@@ -49,8 +50,6 @@ extern char* dirs[];
 extern void raw_kill(char_data* ch, const char_data* killer, int attacktype);
 extern int mark_calculate_wait(const char_data* ch);
 extern int shoot_calculate_wait(const char_data* archer);
-extern byte language_number;
-extern byte language_skills[];
 extern struct char_data* character_list;
 extern struct char_data* combat_list;
 extern struct char_data* waiting_list; /* in db.cpp */
@@ -126,61 +125,33 @@ char* how_good(int percent)
 // History: history/spec_pro.md#recalc-skills-guild-notes
 void recalc_skills(struct char_data* ch)
 {
-
-    int skill_no, pracs_used, tmps, tmp, difficulty, skill_level;
     if (!ch->knowledge || !ch->skills)
         return;
 
-    for (skill_no = 1; skill_no < MAX_SKILLS; skill_no++) {
-        pracs_used = ch->skills[skill_no] * 20;
+    const int race = GET_RACE(ch);
+    ch->player.language = rots::class_catalog::spoken_language(race);
 
-        if (!skills[skill_no].learn_diff)
-            skills[skill_no].learn_diff = 10;
-        skill_level = skills[skill_no].level;
+    for (int skill = 1; skill < MAX_SKILLS; ++skill) {
+        skill_data& entry = skills[skill];
+        if (!entry.learn_diff)
+            entry.learn_diff = 10;
 
-        /* 3 pracs in weapon mastery is same as 1 prac in all weapons */
-        if ((skill_no >= 0) && (skill_no < 10) && (skill_no != 8) && (skill_no != 7))
-            pracs_used += ch->skills[10] * 20 * 3 / 8;
+        rots::character_creation::PracticedSkill practiced;
+        practiced.skill = skill;
+        practiced.practices = ch->skills[skill];
+        practiced.mastery_practices = ch->skills[SKILL_WEAPONS];
+        practiced.profession = entry.type;
+        practiced.level = entry.level;
+        practiced.difficulty = entry.learn_diff;
+        practiced.coefficient = GET_PROF_COOF(entry.type, ch);
 
-        difficulty = skills[skill_no].learn_diff;
-
-        /* pracs /= coof. - (lvl/30)*(1-coof) (where coof 0 to 1) */
-        if (skills[skill_no].type != PROF_WARRIOR) {
-            tmps = GET_PROF_COOF((int)skills[skill_no].type, ch) - skill_level * (1000 - GET_PROF_COOF((int)skills[skill_no].type, ch)) / 30;
-
-            if (skill_level < 20)
-                tmps = tmps * (80 + skill_level) / 100 + 200 - skills[(int)skill_no].level * 10;
-
-            tmps = MIN(1000, tmps);
-
-            pracs_used = pracs_used * tmps * 10;
-        } else
-            pracs_used = pracs_used * 10000;
-
-        // pracs used * 100000 with adjustment
-        tmps = 1000 - pracs_used / (difficulty * 100);
-        ch->knowledge[skill_no] = (10000 - tmps * tmps / 100) / 99;
-        if (tmps < 0)
-            ch->knowledge[skill_no] = 100;
-    }
-
-    tmp = rots::class_catalog::spoken_language(GET_RACE(ch));
-
-    // Set the spoken language.
-    ch->player.language = tmp;
-
-    if (tmp != LANG_BASIC)
-        SET_KNOWLEDGE(ch, tmp, 100);
-
-    if (GET_RACE(ch) == RACE_GOD)
-        for (tmp = 0; tmp < language_number; tmp++)
-            SET_KNOWLEDGE(ch, language_skills[tmp], 100);
-
-    if (!IS_NPC(ch) && (GET_RACE(ch) == RACE_MAGUS) && (GET_RAW_KNOWLEDGE(ch, SPELL_BLINK) == 0))
-        SET_KNOWLEDGE(ch, SPELL_BLINK, 10);
-
-    if (!IS_NPC(ch) && (GET_RACE(ch) == RACE_BEORNING) && (GET_RAW_KNOWLEDGE(ch, SKILL_NATURAL_ATTACK) == 0)) {
-        SET_KNOWLEDGE(ch, SKILL_NATURAL_ATTACK, 10);
+        int knowledge = rots::character_creation::knowledge_percent(practiced);
+        if (rots::character_creation::is_native_language(race, skill)) {
+            knowledge = rots::character_creation::FULL_KNOWLEDGE;
+        } else if (knowledge == 0 && !IS_NPC(ch)) {
+            knowledge = rots::character_creation::starter_knowledge(race, skill);
+        }
+        ch->knowledge[skill] = static_cast<byte>(knowledge);
     }
 }
 

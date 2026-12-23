@@ -76,6 +76,7 @@ rots_component(
         bit_flags
         text_formatting
         class_catalog
+        character_creation
         account_domain
         boot_options
         json

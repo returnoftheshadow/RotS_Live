@@ -13,6 +13,7 @@
 #include "profs.h"
 #include "rots/character_creation/ability_rolls.h"
 #include "rots/character_creation/maximum_pools.h"
+#include "rots/character_creation/stat_rise.h"
 #include "rots/class_catalog/profession_coefficient.h"
 #include "rots/class_catalog/profession_points.h"
 #include "rots/class_catalog/race_traits.h"
@@ -30,8 +31,6 @@
 #include <iostream>
 #include <sstream>
 #include <string>
-
-#define MAX_STATSUM 99
 
 extern struct char_data* character_list;
 extern int max_race_str[];
@@ -181,138 +180,60 @@ int get_statsum(const char_data& character)
     return character.constabilities.con + character.constabilities.intel + character.constabilities.wil + character.constabilities.dex + character.constabilities.str + character.constabilities.lea;
 }
 
-// Returns the base stat-hike chance tier (7..25%) based on current_statsum.
-int get_statsum_probability_modifier(int current_statsum)
+// Draws through number() and dice(), so library rules share the game's random stream.
+class GameRandomSource final : public rots::dice::RandomSource {
+public:
+    int next_int(int from, int to) override { return number(from, to); }
+    int roll_dice(int count, int sides) override { return dice(count, sides); }
+    double unit() override { return number(); }
+};
+
+// Raises one base and current ability of character by one, and tells the player and the exploits.
+void raise_ability(char_data* character, signed char char_ability_data::*ability, const char* message, const char* record)
 {
-    if (current_statsum > 97) {
-        return 7;
-    } else if (current_statsum > 96) {
-        return 10;
-    } else if (current_statsum > 95) {
-        return 13;
-    } else if (current_statsum > 93) {
-        return 16;
-    } else if (current_statsum > 91) {
-        return 19;
-    } else if (current_statsum > 86) {
-        return 22;
-    } else {
-        return 25;
-    }
-}
-
-// Returns bonus stat-hike weight for profession (16 split across tied primary professions).
-int get_hike_bonus(const char_data& character, int profession)
-{
-    const int LEFTOVER_POINTS = 16;
-
-    bool is_primary_prof = true;
-    int num_equal_prof = 0;
-
-    int prof_coofs = utils::get_prof_coof(profession, character);
-    for (int prof_index = PROF_MAGIC_USER; prof_index <= MAX_PROFS; ++prof_index) {
-        int cur_prof_points = utils::get_prof_coof(prof_index, character);
-        if (cur_prof_points > prof_coofs) {
-            is_primary_prof = false;
-            break;
-        } else if (cur_prof_points == prof_coofs) {
-            num_equal_prof++;
-        }
-    }
-
-    // Only our primary profession gets a hike bonus.
-    if (!is_primary_prof)
-        return 0;
-
-    return LEFTOVER_POINTS / num_equal_prof;
+    send_to_char(message, character);
+    add_exploit_record(EXPLOIT_STAT, character, GET_LEVEL(character), record);
+    ++(character->constabilities.*ability);
+    ++(character->tmpabilities.*ability);
 }
 
 // Rolls for a permanent +1 base stat increase on level-up above level 6.
 void check_stat_increase(char_data* character)
 {
+    using rots::character_creation::RaisedAbility;
+
     if (!character)
         return;
 
-    if (character->player.level <= 6)
-        return;
-
-    int statsum = get_statsum(*character);
-    statsum -= rots::class_catalog::ability_modifiers(character->player.race).total();
-
-    // Since this is a > check, and not >=, players can get statsums of MAX_STATSUM + 1
-    if (statsum > MAX_STATSUM)
-        return;
-
-    int statsum_roll = number(0, 99);
-    int statsum_difference = MAX_STATSUM - statsum;
-    int triple_difference = statsum_difference * 3;
-    int target_number = triple_difference / 2;
-
-    target_number += get_statsum_probability_modifier(statsum);
-    if (statsum_roll > target_number)
-        return;
-
-    /* so now decide which stat to add */
-    const int STAT_CHANCE = 14;
-
-    int roll = number(0, 99);
-
-    roll -= STAT_CHANCE;
-    roll -= get_hike_bonus(*character, PROF_WARRIOR);
-    if (roll < 0) {
-        send_to_char("Great strength flows through you!\n", character);
-        add_exploit_record(EXPLOIT_STAT, character, GET_LEVEL(character), "+1 str");
-        character->constabilities.str++;
-        character->tmpabilities.str++;
-        return;
+    rots::character_creation::ProfessionCoefficients coefficients { };
+    for (int profession = PROF_MAGE; profession <= MAX_PROFS; ++profession) {
+        coefficients[profession] = utils::get_prof_coof(profession, *character);
     }
 
-    roll -= STAT_CHANCE;
-    roll -= get_hike_bonus(*character, PROF_RANGER);
-    if (roll < 0) {
-        send_to_char("Your hands feel quicker!\n", character);
-        add_exploit_record(EXPLOIT_STAT, character, GET_LEVEL(character), "+1 dex");
-        character->constabilities.dex++;
-        character->tmpabilities.dex++;
-        return;
-    }
-
-    roll -= STAT_CHANCE;
-    roll -= get_hike_bonus(*character, PROF_CLERIC);
-    if (roll < 0) {
-        send_to_char("You feel your mental resolve harden!\n", character);
-        add_exploit_record(EXPLOIT_STAT, character, GET_LEVEL(character), "+1 will");
-        character->constabilities.wil++;
-        character->tmpabilities.wil++;
-        return;
-    }
-
-    roll -= STAT_CHANCE;
-    roll -= get_hike_bonus(*character, PROF_MAGE);
-    if (roll < 0) {
-        send_to_char("Your intelligence has improved!\n", character);
-        add_exploit_record(EXPLOIT_STAT, character, GET_LEVEL(character), "+1 int");
-        character->constabilities.intel++;
-        character->tmpabilities.intel++;
-        return;
-    }
-
-    roll -= STAT_CHANCE;
-    if (roll < 0) {
-        send_to_char("You feel much more health!\n", character);
-        add_exploit_record(EXPLOIT_STAT, character, GET_LEVEL(character), "+1 con");
-        character->constabilities.con++;
-        character->tmpabilities.con++;
-        return;
-    }
-
-    roll -= STAT_CHANCE;
-    if (roll < 0) {
-        send_to_char("You seem more learned!\n", character);
-        add_exploit_record(EXPLOIT_STAT, character, GET_LEVEL(character), "+1 learn");
-        character->constabilities.lea++;
-        character->tmpabilities.lea++;
-        return;
+    GameRandomSource random;
+    const RaisedAbility raised = rots::character_creation::roll_stat_rise(
+        random, GET_LEVEL(character), get_statsum(*character), GET_RACE(character), coefficients);
+    switch (raised) {
+    case RaisedAbility::NONE:
+        break;
+    case RaisedAbility::STRENGTH:
+        raise_ability(character, &char_ability_data::str, "Great strength flows through you!\n", "+1 str");
+        break;
+    case RaisedAbility::DEXTERITY:
+        raise_ability(character, &char_ability_data::dex, "Your hands feel quicker!\n", "+1 dex");
+        break;
+    case RaisedAbility::WILL:
+        raise_ability(character, &char_ability_data::wil, "You feel your mental resolve harden!\n", "+1 will");
+        break;
+    case RaisedAbility::INTELLIGENCE:
+        raise_ability(character, &char_ability_data::intel, "Your intelligence has improved!\n", "+1 int");
+        break;
+    case RaisedAbility::CONSTITUTION:
+        raise_ability(character, &char_ability_data::con, "You feel much more health!\n", "+1 con");
+        break;
+    case RaisedAbility::LEARNING:
+        raise_ability(character, &char_ability_data::lea, "You seem more learned!\n", "+1 learn");
+        break;
     }
 }
 } // end anonymous helper namespace
@@ -380,16 +301,6 @@ void advance_level(char_data* character)
     if (!defer_account_birth_persistence)
         save_char(character, NOWHERE, 0);
 }
-
-namespace {
-// Draws through number() and dice(), so library rules share the game's random stream.
-class GameRandomSource final : public rots::dice::RandomSource {
-public:
-    int next_int(int from, int to) override { return number(from, to); }
-    int roll_dice(int count, int sides) override { return dice(count, sides); }
-    double unit() override { return number(); }
-};
-} // end anonymous helper namespace
 
 // Rolls character's six base abilities, whose sum before the race's modifiers is from min_sum to
 // max_sum, then recalculates its abilities and refills its current ones.

@@ -12,6 +12,7 @@
 #include "mob_walker.h"
 #include "game_boot_options.h"
 #include "rots/character_creation/ability_rolls.h"
+#include "rots/character_creation/experience.h"
 #include "rots/character_creation/maximum_pools.h"
 #include "rots/class_catalog/race_traits.h"
 #include "rots/text_formatting/ascii.h"
@@ -67,7 +68,7 @@ char saves_spell(const struct char_data* ch, sh_int level, int bonus);
 void stop_riding(struct char_data* ch);
 int get_sun_level(int room);
 
-int xp_to_level(int lvl) { return lvl * lvl * 1500; }
+int xp_to_level(int level) { return rots::character_creation::xp_to_level(level); }
 
 // Increments ch's mini-level, granting random base HP on new highs and advancing character and
 // profession levels when thresholds are met.
