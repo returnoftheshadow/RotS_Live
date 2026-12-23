@@ -1,4 +1,4 @@
-// Tests for the weapon speed formula behind get_weapon_damage() and recalc_abilities().
+// Tests for weapon swing speed, attack energy regen, and melee weapon damage.
 
 #include "../spells.h"
 #include "../structs.h"
@@ -26,7 +26,7 @@ obj_data make_weapon(int weight, int bulk, game_types::weapon_type weapon_type =
     return weapon;
 }
 
-// A level 20 human player with 20 strength and 20 dexterity, wielding one weapon.
+// Test fixture for a level 20 human wielding one weapon (20 STR, 20 DEX, 20 CON).
 class Wielder {
 public:
     explicit Wielder(const obj_data& weapon)
@@ -53,18 +53,19 @@ public:
     }
 
 private:
-    char_data m_character {}; // the player whose attack speed is worked out
-    char_prof_data m_professions {}; // m_character's professions, all at zero
-    obj_data m_weapon; // the weapon in m_character's hand
+    char_data m_character {}; // Character under test whose attack speed is recalculated.
+    char_prof_data m_professions {}; // Zeroed profession data attached to m_character.
+    obj_data m_weapon; // Weapon equipped in m_character's wield slot.
 };
 
+// Weight and bulk pair describing a melee weapon's physical profile.
 struct WeaponShape {
-    int weight; // in 1/100 lb
-    int bulk;
+    int weight; // Weapon weight in 1/100 lb.
+    int bulk; // Weapon bulk rating (value[2]).
 };
 
-// Shapes whose weight * (bulk + 3) is zero, too large to give any speed, or negative enough to
-// cancel the wielder's own speed limit.
+// Unswingable weapon profiles: zero divisor (bulk -3), extreme weight/bulk that zeroes swing
+// speed or overflows 32-bit math, and negative bulk that cancels base speed.
 constexpr WeaponShape UNUSABLE_SHAPES[] = {
     { 500, -3 },
     { 1, -3 },
@@ -76,9 +77,10 @@ constexpr WeaponShape UNUSABLE_SHAPES[] = {
 
 TEST(WeaponDamage, KeepsDamageOfUsableWeapons)
 {
+    // One row in the weapon damage table below.
     struct Case {
-        WeaponShape shape;
-        int damage;
+        WeaponShape shape; // Weapon weight and bulk under test.
+        int damage; // Expected get_weapon_damage() result.
     };
     const Case cases[] = {
         { { 0, 3 }, 51 },
@@ -111,7 +113,7 @@ TEST(WeaponSpeed, LightWeaponUsesDexterityWhenItBeatsStrength)
     EXPECT_EQ(wielder.recalculated_energy_regen(), 166);
 }
 
-// Before the check for a zero speed, each of these divided by zero and stopped the server.
+// Guards against dividing by zero on unswingable weapons.
 TEST(WeaponDamage, GivesNoDamageForWeaponsThatCannotBeSwung)
 {
     for (const WeaponShape& shape : UNUSABLE_SHAPES) {
@@ -132,10 +134,11 @@ TEST(WeaponDamage, GivesNoDamageJustPastTheHeaviestUsableWeight)
 
 TEST(WeaponSpeed, KeepsEnergyRegenOfUsableWeapons)
 {
+    // One row in the attack energy regen table below.
     struct Case {
-        WeaponShape shape;
-        int one_handed;
-        int two_handed;
+        WeaponShape shape; // Weapon weight and bulk under test.
+        int one_handed; // Expected ENE_regen when wielded one-handed.
+        int two_handed; // Expected ENE_regen when wielded two-handed.
     };
     const Case cases[] = {
         { { 0, 3 }, 242, 242 },
@@ -173,7 +176,7 @@ TEST(WeaponSpeed, NeverSwingsWeaponsThatCannotBeSwung)
     }
 }
 
-// Dexterity lowered far enough by worn items brings the wielder's own limit to exactly 0.
+// Heavy dexterity penalties from worn gear can drop a wielder's base speed (null_speed) to 0.
 TEST(WeaponSpeed, NeverSwingsWhenTheWielderHasNoSpeed)
 {
     byte knowledge[MAX_SKILLS] = {};
@@ -189,7 +192,7 @@ TEST(WeaponSpeed, NeverSwingsWhenTheWielderHasNoSpeed)
 
 TEST(WeaponSpeed, CombinedSpeedIsZeroWhenTheTermsCancel)
 {
-    // 1000000 / 225 / 225 is 19, and so is 1000000 / 52000.
+    // Terms cancel at 19: 1000000 / -52000 = -19 and 1000000 / (225 * 225) = 19.
     EXPECT_EQ(combined_swing_speed(-52000, 225), 0);
 }
 

@@ -487,7 +487,7 @@ int get_bow_weapon_damage(const obj_data& weapon)
 
 int weapon_swing_speed(int ability, int weight, int bulk)
 {
-    // 64-bit: shaping accepts weights and bulks whose product overflows an int.
+    // Use 64-bit math because object shaping allows weights and bulks whose product overflows int.
     const long long resistance = static_cast<long long>(weight) * (static_cast<long long>(bulk) + 3);
     if (resistance == 0) {
         return 0;
@@ -501,7 +501,7 @@ int combined_swing_speed(int swing_speed, int null_speed)
         return 0;
     }
 
-    // A bulk below -3 makes swing_speed negative, which can cancel the null_speed term.
+    // A negative swing_speed (such as from bulk < -3) can cancel out or flip the combined slowness.
     const int slowness = 1000000 / swing_speed + 1000000 / (null_speed * null_speed);
     return slowness > 0 ? 1000000 / slowness : 0;
 }
@@ -593,7 +593,7 @@ int get_weapon_damage(struct obj_data* obj)
 
     tmp = combined_swing_speed(str_speed, null_speed);
 
-    // ene_regen is about 100 on average, and 0 for a weapon that cannot be swung.
+    // Typical weapons yield an ene_regen around 100; unswingable weapons yield 0.
     ene_regen = do_squareroot(tmp / 100, NULL) / 20;
     if (ene_regen == 0) {
         return 0;
