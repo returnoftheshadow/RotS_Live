@@ -743,7 +743,7 @@ namespace {
             // Use *_from_record reads so boot indexing does not query the index while building it.
             // Mirrors account_management's "<normalize_account_name>.character.json" naming.
             const std::string character_path = account_directory + "/"
-                + account::normalize_account_name(character_name) + ".character.json";
+                + account::normalize_account_name(character_name) + rots::storage_keys::CHARACTER_SUFFIX;
 
             char_file_u stored_character {};
             std::string error_message;
@@ -1021,7 +1021,7 @@ bool delete_player_character_by_index(int index)
     char character_name[MAX_NAME_LENGTH + 1];
     std::snprintf(character_name, sizeof(character_name), "%s", player_table[index].name);
 
-    const bool account_native_entry = has_suffix(player_table[index].ch_file, ".character.json");
+    const bool account_native_entry = has_suffix(player_table[index].ch_file, rots::storage_keys::CHARACTER_SUFFIX);
 
     // A name the account layer refuses cannot be linked to an account at all (linking validates the
     // same way), so there is nothing to unlink and the legacy path stays correct for it. Two-letter
@@ -1112,11 +1112,15 @@ void build_player_index(void)
     top_of_p_file = -1;
     top_idnum = 1;
 
-    build_directory("players/A-E/");
-    build_directory("players/F-J/");
-    build_directory("players/K-O/");
-    build_directory("players/P-T/");
-    build_directory("players/U-Z/");
+    for (const std::string_view folder : rots::storage_keys::PLAYER_FOLDERS) {
+        // Its files belong to deleted characters.
+        if (folder == rots::storage_keys::OTHER_FOLDER) {
+            continue;
+        }
+
+        const std::string directory = "players/" + std::string(folder) + "/";
+        build_directory(directory.c_str());
+    }
     build_account_native_player_index();
 
     top_of_p_file = top_of_p_table;
@@ -2742,7 +2746,7 @@ int load_player(char* name, struct char_file_u* char_element)
     }
 
     snprintf(playerfname, sizeof(playerfname), "%s", (player_table + tmp)->ch_file);
-    if (has_suffix(playerfname, ".character.json"))
+    if (has_suffix(playerfname, rots::storage_keys::CHARACTER_SUFFIX))
         return load_player_from_account_json_path(name, playerfname, char_element);
 
     file_to_string_alloc(playerfname, &pf);
@@ -3366,7 +3370,7 @@ void save_char(struct char_data* ch, int load_room, int notify_char)
 
     std::string owner_account_name;
     std::string account_error;
-    const bool account_native_player_entry = has_suffix((player_table + tmp)->ch_file, ".character.json");
+    const bool account_native_player_entry = has_suffix((player_table + tmp)->ch_file, rots::storage_keys::CHARACTER_SUFFIX);
     const bool linked_character = account::find_linked_character_owner_account(".", GET_NAME(ch), &owner_account_name, &account_error) && !owner_account_name.empty();
     if (linked_character) {
         // Refuse to save if the account's storage key does not resolve, so saves never land in
@@ -4961,7 +4965,7 @@ static bool plan_account_native_rename(const struct char_data* ch, int player_i,
     account_native_rename* plan, std::string* error_message)
 {
     *plan = account_native_rename();
-    if (!has_suffix(player_table[player_i].ch_file, ".character.json"))
+    if (!has_suffix(player_table[player_i].ch_file, rots::storage_keys::CHARACTER_SUFFIX))
         return true;
 
     plan->old_name = GET_NAME(ch);
@@ -5089,7 +5093,7 @@ int rename_char(struct char_data* ch, char* newname, std::string* error_message)
     if (!renamed_in_account_storage) {
         /* get the name of the new exploit file */
         get_char_directory(newname, namebuf);
-        sprintf(new_exploit_file, "exploits%s%s.exploits", namebuf, newname);
+        sprintf(new_exploit_file, "exploits%s%s%s", namebuf, newname, rots::storage_keys::LEGACY_EXPLOITS_SUFFIX);
 
         /* get the name of the old exploit file */
         get_char_directory(GET_NAME(ch), namebuf);
@@ -5099,7 +5103,7 @@ int rename_char(struct char_data* ch, char* newname, std::string* error_message)
             *c = ascii::to_lower(plain_character);
         }
 
-        sprintf(old_exploit_file, "exploits%s%s.exploits", namebuf, buf);
+        sprintf(old_exploit_file, "exploits%s%s%s", namebuf, buf, rots::storage_keys::LEGACY_EXPLOITS_SUFFIX);
 
         /* now move the exploits */
         sprintf(buf, "mv %s %s", old_exploit_file, new_exploit_file);
