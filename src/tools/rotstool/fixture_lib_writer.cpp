@@ -590,19 +590,31 @@ struct MaterializedAccount {
     std::vector<MaterializedCharacter> characters;
 };
 
-// Reads a published file using the optional override hook or ops.
-bool read_published_file(const fs::path &path, const PublicationOps &ops,
-                         const FixtureStorageOptions &options, std::string &out_bytes,
-                         std::string &out_error) {
+enum class ReadBack {
+    OK,
+    REPLACED, // The published path no longer holds this run's staged file.
+    UNREADABLE,
+};
+
+// Reads back one published file; the optional override hook replaces the bytes it returns.
+ReadBack read_published_file(const PrivateStaging& staging, const fs::path& path,
+    const FixtureStorageOptions& options, std::string& out_bytes,
+    std::string& out_error)
+{
+    const auto published = staging.read_back(path);
+    if (!published && published.error()->action == rotstool::publication::READBACK_REPLACED) {
+        return ReadBack::REPLACED;
+    }
     if (options.read_file_override) {
-        return options.read_file_override(path, out_bytes, out_error);
+        const bool overridden = options.read_file_override(path, out_bytes, out_error);
+        return overridden ? ReadBack::OK : ReadBack::UNREADABLE;
     }
-    std::error_code error;
-    if (!ops.read_regular_file(path, out_bytes, error)) {
-        out_error = error.message();
-        return false;
+    if (!published) {
+        out_error = published.error()->code.message();
+        return ReadBack::UNREADABLE;
     }
-    return true;
+    out_bytes = *published.value();
+    return ReadBack::OK;
 }
 
 // Removes a pre-staging directory created by this run only if it is still a real empty directory.
@@ -628,33 +640,16 @@ std::string remove_owned_empty_directory(const fs::path &path, const Publication
 }
 
 // Verifies the published account and every character's files while staging links remain alive.
-bool verify_publication(const MaterializedAccount &materialized, const fs::path &account_dir,
-                        const fs::path &staging_dir,
-                        const std::vector<std::pair<std::string, fs::path>> &staged_links,
-                        const PublicationOps &ops, const FixtureStorageOptions &options,
-                        std::vector<WrittenFixtureCharacter> &out_written,
-                        FixtureFailure &out_failure, std::string *out_legacy_detail) {
-    const auto verify_link_identity = [&](const fs::path &final_path) -> bool {
-        for (const auto &[staged_name, target_path] : staged_links) {
-            if (target_path != final_path) {
-                continue;
-            }
-            std::error_code error;
-            const fs::file_status final_status = ops.symlink_status(final_path, error);
-            if (error || final_status.type() == fs::file_type::symlink ||
-                final_status.type() != fs::file_type::regular) {
-                return false;
-            }
-            const bool same = ops.equivalent(final_path, staging_dir / staged_name, error);
-            return !error && same;
-        }
-        return false;
-    };
-
+bool verify_publication(const MaterializedAccount& materialized, const fs::path& account_dir,
+    const PrivateStaging& staging, const FixtureStorageOptions& options,
+    std::vector<WrittenFixtureCharacter>& out_written,
+    FixtureFailure& out_failure, std::string* out_legacy_detail)
+{
     std::string read_error;
     std::string account_bytes;
     const fs::path account_file = account_dir / "account.json";
-    if (!verify_link_identity(account_file)) {
+    const ReadBack account_read = read_published_file(staging, account_file, options, account_bytes, read_error);
+    if (account_read == ReadBack::REPLACED) {
         out_failure = {
             "verify", "account", "Published account file no longer matches staging.", {}};
         if (out_legacy_detail != nullptr) {
@@ -662,7 +657,7 @@ bool verify_publication(const MaterializedAccount &materialized, const fs::path 
         }
         return false;
     }
-    if (!read_published_file(account_file, ops, options, account_bytes, read_error)) {
+    if (account_read == ReadBack::UNREADABLE) {
         out_failure = {"verify", "account", "Could not read back account record.", {}};
         if (out_legacy_detail != nullptr) {
             *out_legacy_detail = "Could not read back the account: " + read_error;
@@ -720,7 +715,8 @@ bool verify_publication(const MaterializedAccount &materialized, const fs::path 
 
         const fs::path char_path = account_dir / (expected.stem + ".character.json");
         std::string char_bytes;
-        if (!verify_link_identity(char_path)) {
+        const ReadBack char_read = read_published_file(staging, char_path, options, char_bytes, read_error);
+        if (char_read == ReadBack::REPLACED) {
             out_failure = {
                 "verify", item, "Published character file no longer matches staging.", {}};
             if (out_legacy_detail != nullptr) {
@@ -729,7 +725,7 @@ bool verify_publication(const MaterializedAccount &materialized, const fs::path 
             }
             return false;
         }
-        if (!read_published_file(char_path, ops, options, char_bytes, read_error)) {
+        if (char_read == ReadBack::UNREADABLE) {
             out_failure = {"verify", item, "Could not read back character file.", {}};
             if (out_legacy_detail != nullptr) {
                 *out_legacy_detail = "Could not read back " + expected.display_name +
@@ -768,7 +764,8 @@ bool verify_publication(const MaterializedAccount &materialized, const fs::path 
 
         const fs::path objects_path = account_dir / (expected.stem + ".objects.json");
         std::string objects_bytes;
-        if (!verify_link_identity(objects_path)) {
+        const ReadBack objects_read = read_published_file(staging, objects_path, options, objects_bytes, read_error);
+        if (objects_read == ReadBack::REPLACED) {
             out_failure = {"verify", item, "Published objects file no longer matches staging.", {}};
             if (out_legacy_detail != nullptr) {
                 *out_legacy_detail = "The published objects file for " + expected.display_name +
@@ -776,7 +773,7 @@ bool verify_publication(const MaterializedAccount &materialized, const fs::path 
             }
             return false;
         }
-        if (!read_published_file(objects_path, ops, options, objects_bytes, read_error)) {
+        if (objects_read == ReadBack::UNREADABLE) {
             out_failure = {"verify", item, "Could not read back objects file.", {}};
             if (out_legacy_detail != nullptr) {
                 *out_legacy_detail = "Could not read back " + expected.display_name +
@@ -803,7 +800,8 @@ bool verify_publication(const MaterializedAccount &materialized, const fs::path 
 
         const fs::path exploits_path = account_dir / (expected.stem + ".exploits.json");
         std::string exploits_bytes;
-        if (!verify_link_identity(exploits_path)) {
+        const ReadBack exploits_read = read_published_file(staging, exploits_path, options, exploits_bytes, read_error);
+        if (exploits_read == ReadBack::REPLACED) {
             out_failure = {
                 "verify", item, "Published exploits file no longer matches staging.", {}};
             if (out_legacy_detail != nullptr) {
@@ -812,7 +810,7 @@ bool verify_publication(const MaterializedAccount &materialized, const fs::path 
             }
             return false;
         }
-        if (!read_published_file(exploits_path, ops, options, exploits_bytes, read_error)) {
+        if (exploits_read == ReadBack::UNREADABLE) {
             out_failure = {"verify", item, "Could not read back exploits file.", {}};
             if (out_legacy_detail != nullptr) {
                 *out_legacy_detail = "Could not read back " + expected.display_name +
@@ -1196,15 +1194,9 @@ publish_fixture_account_internal(const FixtureAccountInput &input, const fs::pat
         }
     }
 
-    std::vector<std::pair<std::string, fs::path>> staged_links;
-    staged_links.reserve(pending_links.size());
-    for (const PendingLink &pending : pending_links) {
-        staged_links.emplace_back(pending.staged_name, pending.final_path);
-    }
-
     std::vector<WrittenFixtureCharacter> written;
-    if (!verify_publication(materialized, account_dir, staging.directory(), staged_links, ops,
-                            options, written, failure, out_legacy_detail)) {
+    if (!verify_publication(materialized, account_dir, staging, options, written, failure,
+            out_legacy_detail)) {
         const CleanupReport rolled_back = staging.rollback();
         failure.recovery = format_recovery_advice(rolled_back);
         return Result::failure(std::move(failure));

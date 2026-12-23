@@ -325,14 +325,14 @@ namespace {
         const auto all = select_tables("all");
         ASSERT_TRUE(all);
 
-        // Table-interpolated sqrt counterexample: legacy ene_regen=173 -> damage 3.0 (not 2.7).
-        WorldObjDef sqrt_weapon = make_item(99, 5, "table blade");
+        // An energy regeneration of 174 gives damage 2.7; one point less would give 3.0.
+        WorldObjDef sqrt_weapon = make_item(99, 5, "square root blade");
         sqrt_weapon.values[2] = 10;
         sqrt_weapon.values[3] = 11;
         sqrt_weapon.weight = 108;
         std::ostringstream sqrt_out;
         ASSERT_TRUE(render_objects({ sqrt_weapon }, *all.value(), sqrt_out, nullptr));
-        EXPECT_NE(sqrt_out.str().find("<TD> 3.0 </TD>"), std::string::npos) << sqrt_out.str();
+        EXPECT_NE(sqrt_out.str().find("<TD> 2.7 </TD>"), std::string::npos) << sqrt_out.str();
 
         // Sentinel affect location 40 ("\n") is skipped silently like legacy obj2html.
         WorldObjDef sentinel_aff = make_item(100, 18, "sentinel key");

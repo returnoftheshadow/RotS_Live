@@ -167,36 +167,12 @@ void ImportReport::bind(Phase phase, Location location, const std::filesystem::p
 
 void ImportReport::append(const Detail& detail) noexcept
 {
-    ++observed;
     ++failures[static_cast<std::size_t>(detail.location.store)];
-    if (used < details.size()) {
-        details[used++] = detail;
-        return;
+    std::optional<StoreError> error;
+    if (detail.file) {
+        error = detail.file->reason;
     }
-
-    constexpr std::size_t PRIMARY = 0;
-    constexpr std::size_t ROLLBACK = 1;
-    constexpr std::size_t CLEANUP = 2;
-    constexpr std::size_t VERIFICATION = 3;
-    if (detail.phase == Phase::VERIFY) {
-        if (!critical[VERIFICATION]) {
-            critical[VERIFICATION] = detail;
-        }
-        return;
-    }
-
-    if (detail.phase == Phase::COMMIT || detail.phase == Phase::STAGE || detail.phase == Phase::OPEN) {
-        std::size_t slot = PRIMARY;
-        if (detail.file && detail.file->reason == StoreError::RECOVERY_REQUIRED) {
-            slot = ROLLBACK;
-        } else if (detail.file && detail.file->reason == StoreError::CLEANUP_FAILED) {
-            slot = CLEANUP;
-        }
-
-        if (!critical[slot]) {
-            critical[slot] = detail;
-        }
-    }
+    details.append(detail, error);
 }
 
 void ImportReport::record(const FileIssue& issue) noexcept
@@ -246,7 +222,7 @@ void ImportReport::collect(Location location, const DecodeIssues& issues)
         append({ Phase::VALIDATE, location, active_file, reason, issue });
     }
     const auto suppressed = issues.observed - issues.details.size();
-    observed += suppressed;
+    details.count_omitted(suppressed);
     failures[static_cast<std::size_t>(location.store)] += suppressed;
 }
 
@@ -366,12 +342,6 @@ void ImportReport::print(int code, std::ostream& out, std::ostream& err) const n
         return;
     }
     const auto& decision = *outcome;
-    std::size_t retained = used;
-    for (const auto& detail : critical) {
-        if (detail) {
-            ++retained;
-        }
-    }
 
     try {
         for (const auto vnum : absent) {
@@ -401,15 +371,7 @@ void ImportReport::print(int code, std::ostream& out, std::ostream& err) const n
             err << " block=" << block.byte << " reason=UNKNOWN_BLOCK_IGNORED\n";
         }
 
-        for (std::size_t index = 0; index < used; ++index) {
-            describe(details[index], err);
-        }
-
-        for (const auto& detail : critical) {
-            if (detail) {
-                describe(*detail, err);
-            }
-        }
+        details.each([&err](const Detail& detail) { describe(detail, err); });
         err << decision.advice << '\n';
     } catch (...) {
         // The decision is final. A broken diagnostic stream must not prevent the summary.
@@ -422,7 +384,7 @@ void ImportReport::print(int code, std::ostream& out, std::ostream& err) const n
         } else {
             out << "incomplete";
         }
-        out << " errors=" << observed << " omitted=" << observed - retained;
+        out << " errors=" << details.observed() << " omitted=" << details.omitted();
         constexpr std::string_view NAMES[] = { "posts", "letters", "kills", "bans" };
         for (std::size_t index = 0; index < counts.size(); ++index) {
             out << ' ' << NAMES[index] << '=';

@@ -12,6 +12,9 @@ inline constexpr int MAX_COEFFICIENT_POINTS = 170;
 // points above MAX_COEFFICIENT_POINTS count as that many.
 [[nodiscard]] int square_root_coefficient(int points);
 
+// Returns 200 times the square root of value, rounded down. value must not be negative.
+[[nodiscard]] int doubled_square_root_coefficient(int value);
+
 // Returns how strong points in a profession make a character of race, before any level is applied:
 // the square root coefficient, two thirds of it for an Orc, and 100 less for an Uruk-Hai mage, who
 // can end below 0.

@@ -1110,7 +1110,8 @@ TEST(Obj2html, DisplayTablesAndWeaponMathMatchLegacyDefinitions)
         }
     }
 
-    // Sweep OB, parry, bulk, level and weight corners (including sqrt table boundary weight=108).
+    // Sweep OB, parry, bulk and weight corners. At weight 108 and bulk 10, one point of energy
+    // regeneration changes the damage.
     for (const int ob : { -10, -8, -1, 0, 7, 41 }) {
         for (const int parry : { -10, -8, -1, 0, 6 }) {
             for (const int bulk : { 0, 2, 6, 10 }) {

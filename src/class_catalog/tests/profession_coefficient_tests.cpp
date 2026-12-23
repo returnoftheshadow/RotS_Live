@@ -5,9 +5,11 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdint>
 #include <limits>
 
 namespace class_catalog = rots::class_catalog;
+using class_catalog::doubled_square_root_coefficient;
 using class_catalog::hit_point_coefficient;
 using class_catalog::profession_coefficient;
 using class_catalog::square_root_coefficient;
@@ -39,6 +41,36 @@ TEST(ClassCatalogProfessionCoefficient, PointsOutsideTheTableCountAsItsNearestEn
     EXPECT_EQ(square_root_coefficient(std::numeric_limits<int>::min()), 0);
     EXPECT_EQ(square_root_coefficient(171), 1303);
     EXPECT_EQ(square_root_coefficient(std::numeric_limits<int>::max()), 1303);
+}
+
+TEST(ClassCatalogDoubledSquareRoot, IsTwoHundredTimesTheSquareRootRoundedDown)
+{
+    const auto expect_rounded_down = [](std::int64_t value) {
+        const std::int64_t coefficient = doubled_square_root_coefficient(static_cast<int>(value));
+        EXPECT_LE(coefficient * coefficient, value * 40000) << value;
+        EXPECT_GT((coefficient + 1) * (coefficient + 1), value * 40000) << value;
+    };
+    // Weapon speed and damage never pass more than 10000.
+    for (std::int64_t value = 0; value <= 10000; ++value) {
+        expect_rounded_down(value);
+    }
+
+    // Rounding is hardest to get right beside a perfect square.
+    constexpr std::int64_t LARGEST_ROOT = 46340;
+    for (std::int64_t root = 101; root <= LARGEST_ROOT; ++root) {
+        expect_rounded_down(root * root - 1);
+        expect_rounded_down(root * root);
+        expect_rounded_down(root * root + 1);
+    }
+    expect_rounded_down(std::numeric_limits<int>::max());
+}
+
+TEST(ClassCatalogDoubledSquareRoot, IsExactWhereInterpolatingTheCoefficientTableIsNot)
+{
+    // Interpolating square_root_coefficient at a quarter of the value gives 3479, 5206 and 5212.
+    EXPECT_EQ(doubled_square_root_coefficient(303), 3481);
+    EXPECT_EQ(doubled_square_root_coefficient(678), 5207);
+    EXPECT_EQ(doubled_square_root_coefficient(714), 5344);
 }
 
 TEST(ClassCatalogProfessionCoefficient, AnOrcGetsTwoThirdsRoundedUpInEveryProfession)

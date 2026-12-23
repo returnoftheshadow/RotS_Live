@@ -2,6 +2,7 @@
 
 #include "catalog_objects_command.h"
 #include "fixtures_write_command.h"
+#include "input_name.h"
 #include "legacy_list_command.h"
 #include "legacy_restore_command.h"
 #include "operational_import_command.h"
@@ -75,7 +76,7 @@ int run_help(const std::vector<std::string>& arguments, std::ostream& out, std::
     std::size_t word_count = 0;
     const RotstoolCommand* command = find_command(arguments, word_count);
     if (command == nullptr || word_count != arguments.size()) {
-        err << "rotstool help: no command named '" << arguments.front() << "'.\n";
+        err << "rotstool help: no command named '" << printable(arguments.front()) << "'.\n";
         list_commands(err);
         return EXIT_CODE_USAGE;
     }
@@ -116,7 +117,7 @@ int run_rotstool(const std::vector<std::string>& arguments, std::ostream& out, s
     std::size_t word_count = 0;
     const RotstoolCommand* command = find_command(arguments, word_count);
     if (command == nullptr) {
-        err << "rotstool: unknown command '" << arguments.front() << "'.\n";
+        err << "rotstool: unknown command '" << printable(arguments.front()) << "'.\n";
         list_commands(err);
         return EXIT_CODE_USAGE;
     }

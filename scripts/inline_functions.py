@@ -16,10 +16,7 @@ import elf_objects
 
 # Inline functions known to differ, by mangled name. Each is temporary: the check fails once the
 # difference is gone, so that the entry is removed with it.
-KNOWN_DIFFERENCES = frozenset({
-    # do_squareroot(int, char_data*) in profs.cpp and utility.cpp.
-    "_Z13do_squarerootiP9char_data",
-})
+KNOWN_DIFFERENCES: frozenset[str] = frozenset()
 
 # Names the compiler adds to reach other symbols or guard the stack. Whether it needs them
 # depends on what else the source file defines, not on the function's body.

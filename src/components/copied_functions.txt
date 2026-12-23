@@ -37,9 +37,5 @@ eebd6f354a1b persistence_codec/document.cpp FastParser::skip_whitespace
 eebd6f354a1b persistence_codec/json_stream_reader.h JsonStreamReader::skip_whitespace
 0b7137d24a81 storage_fs/player_files.cpp reject
 0b7137d24a81 storage_fs/world_files.cpp abort_edit
-46f8352269d2 tools/rotstool/catalog_objects_command.cpp excludes_ancestor
-46f8352269d2 tools/rotstool/import_roots.cpp excludes_ancestor
-906c0cd7001e tools/rotstool/catalog_objects_command.cpp is_private_directory
-906c0cd7001e tools/rotstool/import_roots.cpp is_private_directory
 c7cfd66c1743 tools/rotstool/legacy_list_command.cpp split_option
 c7cfd66c1743 tools/rotstool/legacy_restore_command.cpp split_option

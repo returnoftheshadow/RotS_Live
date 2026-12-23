@@ -1,12 +1,12 @@
 #ifndef ROTS_ROTSTOOL_PLAYER_IMPORT_REPORT_H
 #define ROTS_ROTSTOOL_PLAYER_IMPORT_REPORT_H
 
+#include "failure_log.h"
 #include "import_outcome.h"
 #include "input_name.h"
 #include "player_snapshot_reader.h"
 #include "rots/storage_fs/file_issue_sink.h"
 #include "rots/storage_fs/player_import_plan.h"
-#include <array>
 #include <cstddef>
 #include <iosfwd>
 #include <string_view>
@@ -33,7 +33,7 @@ public:
     void describe(const rots::storage_fs::PlayerImportPlan& plan,
         const std::vector<rots::storage_fs::SnapshotFile>& snapshot);
     // Number of failures, printed or not. Held characters are not failures.
-    [[nodiscard]] std::size_t errors() const noexcept { return observed; }
+    [[nodiscard]] std::size_t errors() const noexcept { return failures.observed(); }
     // Print the details to err and one summary line to out. A broken stream changes nothing.
     void print(int code, std::ostream& out, std::ostream& err) const noexcept;
 
@@ -58,13 +58,8 @@ private:
         InputName character; // Name of the held character, empty for a file or a rescue.
     };
 
-    // Keep a failure while there is room, and count it always.
-    void append(const Failure& failure) noexcept;
-
     Phase current = Phase::SOURCE; // Active step.
-    std::array<Failure, 20> failures { }; // First failures, in order.
-    std::size_t used = 0; // Entries of failures in use.
-    std::size_t observed = 0; // All failures.
+    FailureLog<Failure, 20> failures; // Failures to print, and the count of all.
     std::vector<Notice> held; // Held characters and files to print, in snapshot order.
     std::vector<Notice> rescued; // Rescued object files to print, in snapshot order.
     rots::storage_fs::PlayerImportCounts counts; // Totals of the plan.

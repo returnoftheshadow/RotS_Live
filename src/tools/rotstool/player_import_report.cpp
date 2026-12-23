@@ -83,31 +83,23 @@ namespace {
     }
 } // namespace
 
-void PlayerImportReport::append(const Failure& failure) noexcept
-{
-    ++observed;
-    if (used < failures.size()) {
-        failures[used++] = failure;
-    }
-}
-
 void PlayerImportReport::record(const FileIssue& issue) noexcept
 {
     // Output names repeat character names and emails, so only the operation is kept.
     const auto reason = rotstool::label(issue.reason);
-    append({ current, reason, { }, issue.action, issue.platform_error });
+    failures.append({ current, reason, { }, issue.action, issue.platform_error }, issue.reason);
 }
 
 void PlayerImportReport::reject(std::string_view reason) noexcept
 {
-    append({ current, reason, { }, { }, 0 });
+    failures.append({ current, reason, { }, { }, 0 });
 }
 
 void PlayerImportReport::reject(const PlayerSnapshotReader::Problem& problem) noexcept
 {
     InputName name;
     name.assign(problem.file);
-    append({ current, problem.reason, name, { }, problem.system });
+    failures.append({ current, problem.reason, name, { }, problem.system });
 }
 
 void PlayerImportReport::reject(
@@ -115,7 +107,7 @@ void PlayerImportReport::reject(
 {
     const auto reason = label(refusal.reason);
     const auto name = name_at(snapshot, refusal.position);
-    append({ current, reason, name, { }, 0 });
+    failures.append({ current, reason, name, { }, 0 });
 }
 
 void PlayerImportReport::describe(
@@ -164,8 +156,7 @@ void PlayerImportReport::print(int code, std::ostream& out, std::ostream& err) c
             err << " lost=" << notice.detail << '\n';
         }
 
-        for (std::size_t index = 0; index < used; ++index) {
-            const auto& failure = failures[index];
+        failures.each([&err](const Failure& failure) {
             err << "ERROR " << rotstool::label(failure.phase) << " players";
             if (!failure.input.empty()) {
                 err << " file=";
@@ -180,15 +171,15 @@ void PlayerImportReport::print(int code, std::ostream& out, std::ostream& err) c
                 err << " system=" << failure.system;
             }
             err << " reason=" << failure.reason << '\n';
-        }
+        });
         err << decision->advice << '\n';
     } catch (...) {
         // The decision is final. A broken diagnostic stream must not prevent the summary.
     }
 
     try {
-        out << "exit=" << code << ' ' << decision->states << " errors=" << observed
-            << " omitted=" << observed - used;
+        out << "exit=" << code << ' ' << decision->states << " errors=" << failures.observed()
+            << " omitted=" << failures.omitted();
         if (planned) {
             out << " files=" << files << " accounts=" << counts.accounts
                 << " vaults=" << counts.vaults << " owned=" << counts.owned
