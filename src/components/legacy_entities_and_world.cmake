@@ -54,6 +54,7 @@ rots_component(
         tests/CharPlayerDataBuilder.cpp
         tests/char_utils_tests.cpp
         tests/db_loader_tests.cpp
+        tests/player_path_tests.cpp
         tests/world_boot_tests.cpp
         tests/intrusive_list_tests.cpp
         tests/room_lists_tests.cpp
