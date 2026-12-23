@@ -35,7 +35,8 @@ struct MaximumPools {
     int move = 0; // Maximum movement.
 };
 
-// Returns the maximums of a character without equipment or affects.
+// Returns the maximums that follow from sources. What equipment or affects add to a maximum itself
+// is not included.
 [[nodiscard]] MaximumPools maximum_pools(const PoolSources& sources);
 
 } // namespace rots::character_creation

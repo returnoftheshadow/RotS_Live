@@ -1142,7 +1142,7 @@ def test_more_sessions_spent_than_the_formula_gives_leaves_a_negative_count(serv
     learning = LEARNING_PATTERN.search(after_relog)
     assert learning is not None and int(learning.group(2)) == 0, after_relog
     # get_max_practice_count - get_spent_practice_count (char_utils.cpp):
-    #   level * PRACS_PER_LEVEL + level * abilities.lea / LEA_PRAC_FACTOR + 10 - spent
+    #   level * 3 + level * abilities.lea / 5 + 10 - spent
     #   = 30 * 3 + 30 * 0 / 5 + 10 - 153     (level 30; Lea base 0, read above; 3 * 51 spent)
     #   = 90 + 0 + 10 - 153 = -53
     plain = pupil.command("practice")
