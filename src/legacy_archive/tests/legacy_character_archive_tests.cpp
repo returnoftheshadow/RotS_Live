@@ -120,21 +120,167 @@ TEST(LegacyCharacterArchive, PortableSegmentEncodingRoundTripsReservedAndPrefixe
     EXPECT_EQ(legacy_archive::encode_portable_segment("u-arwen"), "u-u-arwen");
     EXPECT_EQ(legacy_archive::encode_portable_segment("console"), "console");
     EXPECT_EQ(legacy_archive::encode_portable_segment("aragorn"), "aragorn");
-    EXPECT_EQ(legacy_archive::encode_portable_segment("com0"), "com0");
+    EXPECT_EQ(legacy_archive::encode_portable_segment("com0"), "u-com0");
 }
 
-TEST(LegacyCharacterArchive, EscapesTheDeviceNamesItAlwaysHasAndNoOthers)
+TEST(LegacyCharacterArchive, EscapesEveryDeviceNameAndNoOthers)
 {
     for (const std::string device : { "con", "prn", "aux", "nul", "com1", "com5", "com9", "lpt1",
-             "lpt9", "CON", "con.obj", "con .obj", "Aux.1.2.3.4.5" }) {
+             "lpt9", "com0", "lpt0", "conin$", "conout$", "CON", "con.obj", "con .obj", "COM0.obj",
+             "Aux.1.2.3.4.5" }) {
         EXPECT_EQ(legacy_archive::encode_portable_segment(device), "u-" + device);
     }
 
-    // storage_fs refuses the first four as device names. The archive writes them as they are.
-    for (const std::string name : { "com0", "lpt0", "conin$", "conout$", "COM0.obj", "com10",
-             "com", "lptx", "conx", "nul-l" }) {
+    for (const std::string name : { "com10", "com", "lptx", "conx", "conin", "nul-l" }) {
         EXPECT_EQ(legacy_archive::encode_portable_segment(name), name);
     }
+}
+
+// Earlier versions stored com0, lpt0, conin$ and conout$ unescaped.
+TEST(LegacyCharacterArchive, StoresNewBundlesEscapedAndRestoresOnesStoredUnescaped)
+{
+    for (const std::string name : { "com0", "lpt0", "conin$", "conout$" }) {
+        SCOPED_TRACE(name);
+        ScopedTempDir temp;
+        const fs::path root = temp.path();
+        const std::string bucket = legacy_archive::character_archive_directory(root, name)
+                                       .parent_path()
+                                       .filename()
+                                       .string();
+        const fs::path old_folder = root / "legacy_archive" / bucket / name;
+        const fs::path new_folder = root / "legacy_archive" / bucket / ("u-" + name);
+        const std::string old_file = name + ".20.1.42.1000.0";
+        const std::string new_file = name + ".21.1.42.1000.0";
+        write_file(old_folder / "1000-42/players" / old_file, "old");
+        write_file(old_folder / "1000-42/plrobjs" / (name + ".obj"), "old-items");
+
+        // The old folder already uses the ID 1000-42.
+        const fs::path live_file = root / "players" / bucket / new_file;
+        write_file(live_file, "new");
+        legacy_archive::ReservedBundle reserved;
+        std::string error_message;
+        ASSERT_TRUE(legacy_archive::reserve_bundle(root, name, 1000, 42, reserved, error_message))
+            << error_message;
+        EXPECT_EQ(reserved.bundle_dir, new_folder / "1000-42-2");
+        legacy_archive::ArchivedBundle archived;
+        ASSERT_TRUE(legacy_archive::archive_files(
+            reserved, { live_file, { }, { }, { } }, archived, error_message))
+            << error_message;
+        EXPECT_EQ(read_file(new_folder / "1000-42-2/players" / ("u-" + new_file)), "new");
+
+        std::vector<legacy_archive::BundleSummary> bundles;
+        ASSERT_TRUE(legacy_archive::list_bundles(root, name, bundles, error_message))
+            << error_message;
+        ASSERT_EQ(bundles.size(), 2u);
+        EXPECT_EQ(bundles[0].bundle_dir, old_folder / "1000-42");
+        EXPECT_EQ(bundles[0].idnum, 42);
+        EXPECT_EQ(bundles[1].bundle_dir, new_folder / "1000-42-2");
+
+        legacy_archive::RestoreResult restored;
+        ASSERT_TRUE(
+            legacy_archive::restore_bundle(root, name, "1000-42", restored, error_message))
+            << error_message;
+        EXPECT_EQ(read_file(root / "players" / bucket / old_file), "old");
+        EXPECT_EQ(read_file(root / "plrobjs" / bucket / (name + ".obj")), "old-items");
+        std::error_code error;
+        ASSERT_TRUE(fs::remove(root / "players" / bucket / old_file, error)) << error.message();
+        ASSERT_TRUE(
+            legacy_archive::restore_bundle(root, name, "1000-42-2", restored, error_message))
+            << error_message;
+        EXPECT_EQ(read_file(live_file), "new");
+    }
+}
+
+TEST(LegacyCharacterArchive, GivesAnAccountBackupAnIdTheUnescapedFolderDoesNotUse)
+{
+    ScopedTempDir temp;
+    const fs::path root = temp.path();
+    write_file(root / "legacy_archive/A-E/com0/replaced-account-1000-42/com0.character.json", "old");
+    const fs::path source = root / "com0.character.json";
+    write_file(source, "new");
+    legacy_archive::AccountBackupResult backup;
+    std::string error_message;
+    ASSERT_TRUE(legacy_archive::backup_replaced_account_files(
+        root, "com0", 1000, 42, { source }, backup, error_message))
+        << error_message;
+    EXPECT_EQ(backup.backup_dir, root / "legacy_archive/A-E/u-com0/replaced-account-1000-42-2");
+    EXPECT_EQ(read_file(backup.backup_dir / "u-com0.character.json"), "new");
+}
+
+TEST(LegacyCharacterArchive, RefusesABundleIdFoundInBothFoldersOfACharacter)
+{
+    ScopedTempDir temp;
+    const fs::path root = temp.path();
+    write_file(root / "legacy_archive/A-E/com0/1000-42/players/com0", "old");
+    write_file(root / "legacy_archive/A-E/u-com0/1000-42/players/u-com0", "new");
+
+    std::vector<legacy_archive::BundleSummary> bundles;
+    std::string error_message;
+    ASSERT_TRUE(legacy_archive::list_bundles(root, "com0", bundles, error_message))
+        << error_message;
+    EXPECT_EQ(bundles.size(), 2u);
+    legacy_archive::RestoreResult result;
+    EXPECT_FALSE(legacy_archive::restore_bundle(root, "com0", "1000-42", result, error_message));
+    EXPECT_NE(error_message.find("exists twice"), std::string::npos) << error_message;
+    EXPECT_FALSE(path_exists(root / "players/A-E/com0"));
+}
+
+TEST(LegacyCharacterArchive, LooksForNoUnescapedFolderUnderANameThatWasAlwaysEscaped)
+{
+    const std::vector<std::pair<std::string, fs::path>> cases
+        = { { "u-com0", "U-Z/u-com0" }, { "aragorn", "A-E/u-aragorn" } };
+    for (const auto& [name, other_folder] : cases) {
+        SCOPED_TRACE(name);
+        ScopedTempDir temp;
+        const fs::path root = temp.path();
+        write_file(root / "legacy_archive" / other_folder / "1000-42/players" / name, "other");
+        std::vector<legacy_archive::BundleSummary> bundles;
+        std::string error_message;
+        ASSERT_TRUE(legacy_archive::list_bundles(root, name, bundles, error_message))
+            << error_message;
+        EXPECT_TRUE(bundles.empty());
+    }
+}
+
+TEST(LegacyCharacterArchive, RefusesALinkInPlaceOfTheUnescapedFolder)
+{
+    ScopedTempDir temp;
+    const fs::path root = temp.path();
+    write_file(root / "elsewhere/1000-42/players/com0", "old");
+    std::error_code error;
+    fs::create_directories(root / "legacy_archive/A-E", error);
+    ASSERT_FALSE(error) << error.message();
+    fs::create_directory_symlink(root / "elsewhere", root / "legacy_archive/A-E/com0", error);
+    if (error) {
+        GTEST_SKIP() << "This host does not allow links: " << error.message();
+    }
+
+    std::vector<legacy_archive::BundleSummary> bundles;
+    std::string error_message;
+    EXPECT_FALSE(legacy_archive::list_bundles(root, "com0", bundles, error_message));
+    legacy_archive::RestoreResult result;
+    EXPECT_FALSE(legacy_archive::restore_bundle(root, "com0", "1000-42", result, error_message));
+    legacy_archive::ReservedBundle reserved;
+    EXPECT_FALSE(legacy_archive::reserve_bundle(root, "com0", 1000, 42, reserved, error_message));
+    EXPECT_FALSE(path_exists(root / "legacy_archive/A-E/u-com0"));
+}
+
+TEST(LegacyCharacterArchive, NeverAddsASecondCopyOfAFileToABundleHoldingItUnescaped)
+{
+    ScopedTempDir temp;
+    const fs::path root = temp.path();
+    const fs::path bundle_dir = root / "legacy_archive/A-E/com0/1000-42";
+    write_file(bundle_dir / "players/com0", "stuck");
+    const fs::path live_player = root / "players/A-E/com0";
+    write_file(live_player, "live");
+    legacy_archive::ArchivedBundle reused;
+    std::string error_message;
+    EXPECT_FALSE(legacy_archive::archive_remaining_files_into_bundle(
+        bundle_dir, "1000-42", { live_player, { }, { }, { } }, reused, error_message));
+    EXPECT_NE(error_message.find("second copy"), std::string::npos) << error_message;
+    EXPECT_EQ(read_file(live_player), "live");
+    EXPECT_EQ(read_file(bundle_dir / "players/com0"), "stuck");
+    EXPECT_FALSE(path_exists(bundle_dir / "players/u-com0"));
 }
 
 TEST(LegacyCharacterArchive, FoldsOnlyAsciiCapitalsInNamesAndPrefixes)

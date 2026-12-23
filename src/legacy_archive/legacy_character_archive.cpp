@@ -28,9 +28,9 @@ namespace {
     constexpr int MAX_BUNDLE_SEQUENCE = 10000;
     // Subdirectories stored inside each bundle and mirrored under the live lib root.
     constexpr std::array<std::string_view, 3> ARCHIVE_SUBDIRECTORIES = { "players", "plrobjs", "exploits" };
-    // Devices whose names the archive has always written unescaped. Escaping them now would hide the
-    // bundles already filed under these names.
-    constexpr std::array<std::string_view, 4> UNESCAPED_DEVICES = { "com0", "lpt0", "conin$", "conout$" };
+
+    // Devices under whose names earlier versions stored folders and files unescaped.
+    constexpr std::array<std::string_view, 4> ONCE_UNESCAPED_DEVICES = { "com0", "lpt0", "conin$", "conout$" };
 
     // Distinguishes mandatory legacy files from optional sidecar files during archiving.
     enum class FileRequirement {
@@ -113,16 +113,14 @@ namespace {
         return ascii::starts_with_ignoring_case(segment, PORTABLE_PREFIX);
     }
 
-    // Returns true when segment names a device whose name the archive escapes.
-    bool is_escaped_device(std::string_view segment)
+    // Returns true when an earlier version may have stored segment unescaped. Only these names are
+    // looked up both ways: opening another device's name can fail on Windows.
+    bool may_be_stored_unescaped(std::string_view segment)
     {
         const std::optional<std::string_view> device = keys::reserved_device_name(segment);
-        if (!device) {
-            return false;
-        }
-
-        return std::find(UNESCAPED_DEVICES.begin(), UNESCAPED_DEVICES.end(), *device)
-            == UNESCAPED_DEVICES.end();
+        return device
+            && std::find(ONCE_UNESCAPED_DEVICES.begin(), ONCE_UNESCAPED_DEVICES.end(), *device)
+            != ONCE_UNESCAPED_DEVICES.end();
     }
 
     // Parses an unsigned base-10 integer strictly without leading/trailing noise.
@@ -289,15 +287,14 @@ namespace {
         return true;
     }
 
-    // Verifies that each component of <root>/legacy_archive/<bucket>/<encoded_name> exists as
-    // a real non-symlink directory. Sets out_exists to false when any component is missing.
-    bool inspect_archive_ancestors_no_symlink(const std::filesystem::path& root_directory,
-        std::string_view bucket, std::string_view encoded_name,
-        bool& out_exists, std::filesystem::path& out_char_dir, std::string& out_error_message)
+    // Appends <root>/legacy_archive/<bucket>/<folder_name> to in_out_folders when it exists.
+    // Refuses it when it or a folder above it is a symlink or not a directory.
+    bool append_existing_folder(const std::filesystem::path& root_directory,
+        std::string_view bucket, std::string_view folder_name,
+        std::vector<std::filesystem::path>& in_out_folders, std::string& out_error_message)
     {
-        out_exists = false;
         std::filesystem::path current = root_directory;
-        const std::array<std::string_view, 3> parts = { ARCHIVE_ROOT_NAME, bucket, encoded_name };
+        const std::array<std::string_view, 3> parts = { ARCHIVE_ROOT_NAME, bucket, folder_name };
         for (const std::string_view part : parts) {
             current /= part;
             std::filesystem::file_status status;
@@ -317,10 +314,28 @@ namespace {
             }
         }
 
-        out_exists = true;
-        out_char_dir = current;
+        in_out_folders.push_back(std::move(current));
         out_error_message.clear();
         return true;
+    }
+
+    // Lists the existing folders that may hold bundles of normalized_name: the one an earlier
+    // version stored unescaped, if any, then the one new bundles go to.
+    bool find_character_folders(const std::filesystem::path& root_directory,
+        std::string_view normalized_name, std::vector<std::filesystem::path>& out_folders,
+        std::string& out_error_message)
+    {
+        out_folders.clear();
+        const std::string_view bucket = keys::player_folder(normalized_name);
+        if (may_be_stored_unescaped(normalized_name)
+            && !append_existing_folder(
+                root_directory, bucket, normalized_name, out_folders, out_error_message)) {
+            return false;
+        }
+
+        const std::string encoded_name = encode_portable_segment(normalized_name);
+        return append_existing_folder(
+            root_directory, bucket, encoded_name, out_folders, out_error_message);
     }
 
     // Ensures target directory exists relative to root_directory without following symlinks.
@@ -520,6 +535,30 @@ namespace {
         return true;
     }
 
+    // Refuses when folder already holds file_name as an earlier version stored it, because a bundle
+    // with both forms of one file cannot be restored.
+    bool check_no_unescaped_copy(const std::filesystem::path& folder, std::string_view file_name,
+        std::string& out_error_message)
+    {
+        if (!may_be_stored_unescaped(file_name)) {
+            return true;
+        }
+
+        const std::filesystem::path unescaped = folder / file_name;
+        std::filesystem::file_status status;
+        if (!inspect_symlink_status(unescaped, status, out_error_message)) {
+            return false;
+        }
+
+        if (status.type() != std::filesystem::file_type::not_found) {
+            const std::string unescaped_text = unescaped.string();
+            out_error_message = "Refusing to store a second copy of '" + unescaped_text + "'.";
+            return false;
+        }
+
+        return true;
+    }
+
     // Moves one regular legacy file into bundle_dir/<subdir>/<encoded_basename> and appends the
     // move record to out_moved. Rejects symlinks and non-regular files.
     // On true return, non-fatal permission or timestamp warnings are appended to out_error_message.
@@ -574,7 +613,9 @@ namespace {
         const std::string encoded_name = encode_portable_segment(filename_text);
         const std::filesystem::path destination = bundle_dir / subdirectory / encoded_name;
         std::string move_error;
-        if (!move_file_preserving_metadata(source, destination, move_error)) {
+        const std::filesystem::path destination_folder = destination.parent_path();
+        if (!check_no_unescaped_copy(destination_folder, filename_text, move_error)
+            || !move_file_preserving_metadata(source, destination, move_error)) {
             const std::string label_text(label);
             const std::string source_text = source.string();
             out_error_message = "Failed to retire " + label_text + " '" + source_text + "': " + move_error;
@@ -743,8 +784,86 @@ namespace {
         return true;
     }
 
-    // Creates a unique owner-only subdirectory under char_dir named <base_id>[-<seq>].
+    // Appends every non-empty bundle in char_dir to in_out_bundles, in directory order.
+    bool append_bundles_in(const std::filesystem::path& char_dir,
+        std::vector<BundleSummary>& in_out_bundles, std::string& out_error_message)
+    {
+        std::error_code error;
+        const std::filesystem::directory_iterator end_iterator;
+        std::filesystem::directory_iterator iterator(char_dir, error);
+        if (error) {
+            const std::string char_dir_text = char_dir.string();
+            const std::string error_text = error.message();
+            out_error_message = "Failed to open archive directory '" + char_dir_text + "': " + error_text;
+            return false;
+        }
+
+        while (iterator != end_iterator) {
+            const std::filesystem::path entry_path = iterator->path();
+            std::filesystem::file_status entry_status;
+            if (!inspect_symlink_status(entry_path, entry_status, out_error_message)) {
+                return false;
+            }
+
+            if (entry_status.type() == std::filesystem::file_type::directory) {
+                const std::filesystem::path entry_filename = entry_path.filename();
+                const std::string bundle_id = entry_filename.string();
+                const ParsedBundleId parsed = parse_bundle_id(bundle_id);
+                if (parsed.valid) {
+                    BundleSummary summary;
+                    summary.bundle_id = bundle_id;
+                    const std::uint64_t max_long = static_cast<std::uint64_t>(std::numeric_limits<long>::max());
+                    if (parsed.idnum <= max_long) {
+                        summary.idnum = static_cast<long>(parsed.idnum);
+                    }
+                    summary.bundle_dir = entry_path;
+                    if (!collect_bundle_files(summary.bundle_dir, summary.relative_files, out_error_message)) {
+                        return false;
+                    }
+
+                    if (!summary.relative_files.empty()) {
+                        in_out_bundles.push_back(std::move(summary));
+                    }
+                }
+            }
+
+            iterator.increment(error);
+            if (error) {
+                const std::string char_dir_text = char_dir.string();
+                const std::string error_text = error.message();
+                out_error_message = "Failed while reading archive directory '" + char_dir_text + "': " + error_text;
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    // Sets out_taken to whether any of folders already holds an entry called candidate_id.
+    bool is_bundle_id_taken(const std::vector<std::filesystem::path>& folders,
+        std::string_view candidate_id, bool& out_taken, std::string& out_error_message)
+    {
+        out_taken = false;
+        for (const std::filesystem::path& folder : folders) {
+            const std::filesystem::path entry = folder / candidate_id;
+            std::filesystem::file_status status;
+            if (!inspect_symlink_status(entry, status, out_error_message)) {
+                return false;
+            }
+
+            if (status.type() != std::filesystem::file_type::not_found) {
+                out_taken = true;
+                return true;
+            }
+        }
+
+        return true;
+    }
+
+    // Creates a unique owner-only subdirectory under char_dir named <base_id>[-<seq>], passing over
+    // names already used in existing_folders.
     bool reserve_unique_private_directory(const std::filesystem::path& char_dir,
+        const std::vector<std::filesystem::path>& existing_folders,
         std::string_view normalized_name, std::string_view base_id,
         std::filesystem::path& out_dir, std::string& out_id, std::string& out_error_message)
     {
@@ -752,6 +871,15 @@ namespace {
             std::string candidate_id(base_id);
             if (sequence > 1) {
                 candidate_id += "-" + std::to_string(sequence);
+            }
+
+            bool is_taken = false;
+            if (!is_bundle_id_taken(existing_folders, candidate_id, is_taken, out_error_message)) {
+                return false;
+            }
+
+            if (is_taken) {
+                continue;
             }
 
             std::filesystem::path candidate_dir = char_dir / candidate_id;
@@ -798,7 +926,7 @@ std::string encode_portable_segment(std::string_view segment)
         return "";
     }
 
-    if (starts_with_portable_prefix(segment) || is_escaped_device(segment)) {
+    if (starts_with_portable_prefix(segment) || keys::reserved_device_name(segment)) {
         std::string encoded(PORTABLE_PREFIX);
         encoded += segment;
         return encoded;
@@ -837,6 +965,11 @@ bool reserve_bundle(const std::filesystem::path& root_directory,
         return false;
     }
 
+    std::vector<std::filesystem::path> existing_folders;
+    if (!find_character_folders(root_directory, normalized_name, existing_folders, out_error_message)) {
+        return false;
+    }
+
     const std::string_view bucket = keys::player_folder(normalized_name);
     const std::string encoded_name = encode_portable_segment(normalized_name);
     std::filesystem::path char_dir;
@@ -852,7 +985,7 @@ bool reserve_bundle(const std::filesystem::path& root_directory,
 
     std::filesystem::path bundle_dir;
     std::string bundle_id;
-    if (!reserve_unique_private_directory(char_dir, normalized_name, base_id, bundle_dir, bundle_id, out_error_message)) {
+    if (!reserve_unique_private_directory(char_dir, existing_folders, normalized_name, base_id, bundle_dir, bundle_id, out_error_message)) {
         return false;
     }
 
@@ -1052,63 +1185,13 @@ bool list_bundles(const std::filesystem::path& root_directory,
         return false;
     }
 
-    const std::string_view bucket = keys::player_folder(normalized_name);
-    const std::string encoded_name = encode_portable_segment(normalized_name);
-    bool archive_exists = false;
-    std::filesystem::path char_dir;
-    if (!inspect_archive_ancestors_no_symlink(
-            root_directory, bucket, encoded_name, archive_exists, char_dir, out_error_message)) {
+    std::vector<std::filesystem::path> folders;
+    if (!find_character_folders(root_directory, normalized_name, folders, out_error_message)) {
         return false;
     }
 
-    if (!archive_exists) {
-        return true;
-    }
-
-    std::error_code error;
-    const std::filesystem::directory_iterator end_iterator;
-    std::filesystem::directory_iterator iterator(char_dir, error);
-    if (error) {
-        const std::string char_dir_text = char_dir.string();
-        const std::string error_text = error.message();
-        out_error_message = "Failed to open archive directory '" + char_dir_text + "': " + error_text;
-        return false;
-    }
-
-    while (iterator != end_iterator) {
-        const std::filesystem::path entry_path = iterator->path();
-        std::filesystem::file_status entry_status;
-        if (!inspect_symlink_status(entry_path, entry_status, out_error_message)) {
-            return false;
-        }
-
-        if (entry_status.type() == std::filesystem::file_type::directory) {
-            const std::filesystem::path entry_filename = entry_path.filename();
-            const std::string bundle_id = entry_filename.string();
-            const ParsedBundleId parsed = parse_bundle_id(bundle_id);
-            if (parsed.valid) {
-                BundleSummary summary;
-                summary.bundle_id = bundle_id;
-                const std::uint64_t max_long = static_cast<std::uint64_t>(std::numeric_limits<long>::max());
-                if (parsed.idnum <= max_long) {
-                    summary.idnum = static_cast<long>(parsed.idnum);
-                }
-                summary.bundle_dir = entry_path;
-                if (!collect_bundle_files(summary.bundle_dir, summary.relative_files, out_error_message)) {
-                    return false;
-                }
-
-                if (!summary.relative_files.empty()) {
-                    out_bundles.push_back(std::move(summary));
-                }
-            }
-        }
-
-        iterator.increment(error);
-        if (error) {
-            const std::string char_dir_text = char_dir.string();
-            const std::string error_text = error.message();
-            out_error_message = "Failed while reading archive directory '" + char_dir_text + "': " + error_text;
+    for (const std::filesystem::path& folder : folders) {
+        if (!append_bundles_in(folder, out_bundles, out_error_message)) {
             return false;
         }
     }
@@ -1122,8 +1205,8 @@ bool list_bundles(const std::filesystem::path& root_directory,
             }
 
             if (left_parsed.valid) {
-                return std::tie(left_parsed.migrated_at, left_parsed.idnum, left_parsed.sequence, left.bundle_id)
-                    < std::tie(right_parsed.migrated_at, right_parsed.idnum, right_parsed.sequence, right.bundle_id);
+                return std::tie(left_parsed.migrated_at, left_parsed.idnum, left_parsed.sequence, left.bundle_id, left.bundle_dir)
+                    < std::tie(right_parsed.migrated_at, right_parsed.idnum, right_parsed.sequence, right.bundle_id, right.bundle_dir);
             }
 
             return left.bundle_id < right.bundle_id;
@@ -1155,28 +1238,36 @@ bool restore_bundle(const std::filesystem::path& root_directory,
         return false;
     }
 
-    const std::string_view bucket = keys::player_folder(normalized_name);
-    const std::string encoded_name = encode_portable_segment(normalized_name);
-    bool archive_exists = false;
-    std::filesystem::path char_dir;
-    if (!inspect_archive_ancestors_no_symlink(
-            root_directory, bucket, encoded_name, archive_exists, char_dir, out_error_message)) {
+    std::vector<std::filesystem::path> folders;
+    if (!find_character_folders(root_directory, normalized_name, folders, out_error_message)) {
         return false;
     }
 
-    if (!archive_exists) {
-        const std::string bundle_id_text(bundle_id);
-        out_error_message = "Archive bundle '" + bundle_id_text + "' was not found for character '" + normalized_name + "'.";
-        return false;
+    std::filesystem::path bundle_dir;
+    for (const std::filesystem::path& folder : folders) {
+        std::filesystem::path candidate_dir = folder / bundle_id;
+        std::filesystem::file_status candidate_status;
+        if (!inspect_symlink_status(candidate_dir, candidate_status, out_error_message)) {
+            return false;
+        }
+
+        if (candidate_status.type() != std::filesystem::file_type::directory) {
+            continue;
+        }
+
+        if (!bundle_dir.empty()) {
+            const std::string bundle_id_text(bundle_id);
+            const std::string first_text = bundle_dir.string();
+            const std::string second_text = candidate_dir.string();
+            out_error_message = "Archive bundle '" + bundle_id_text + "' exists twice, as '" + first_text
+                + "' and '" + second_text + "'; move one aside to restore the other.";
+            return false;
+        }
+
+        bundle_dir = std::move(candidate_dir);
     }
 
-    const std::filesystem::path bundle_dir = char_dir / bundle_id;
-    std::filesystem::file_status bundle_status;
-    if (!inspect_symlink_status(bundle_dir, bundle_status, out_error_message)) {
-        return false;
-    }
-
-    if (bundle_status.type() != std::filesystem::file_type::directory) {
+    if (bundle_dir.empty()) {
         const std::string bundle_id_text(bundle_id);
         out_error_message = "Archive bundle '" + bundle_id_text + "' was not found for character '" + normalized_name + "'.";
         return false;
@@ -1187,6 +1278,7 @@ bool restore_bundle(const std::filesystem::path& root_directory,
         return false;
     }
 
+    const std::string_view bucket = keys::player_folder(normalized_name);
     std::vector<std::pair<std::filesystem::path, std::filesystem::path>> planned_copies;
     planned_copies.reserve(relative_files.size());
     std::unordered_set<std::string> seen_destinations;
@@ -1400,6 +1492,11 @@ bool backup_replaced_account_files(const std::filesystem::path& root_directory,
         return true;
     }
 
+    std::vector<std::filesystem::path> existing_folders;
+    if (!find_character_folders(root_directory, normalized_name, existing_folders, out_error_message)) {
+        return false;
+    }
+
     const std::string_view bucket = keys::player_folder(normalized_name);
     const std::string encoded_character = encode_portable_segment(normalized_name);
     std::filesystem::path char_dir;
@@ -1416,7 +1513,7 @@ bool backup_replaced_account_files(const std::filesystem::path& root_directory,
 
     std::filesystem::path backup_dir;
     std::string backup_id;
-    if (!reserve_unique_private_directory(char_dir, normalized_name, base_id, backup_dir, backup_id, out_error_message)) {
+    if (!reserve_unique_private_directory(char_dir, existing_folders, normalized_name, base_id, backup_dir, backup_id, out_error_message)) {
         return false;
     }
 

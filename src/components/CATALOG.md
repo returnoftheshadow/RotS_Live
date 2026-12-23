@@ -87,8 +87,8 @@ dependencies.
   `text_formatting`, so it has its own digit test.
 - **Player file names:** readers differ on purpose. The game accepts `bob..5.3.77.12` and the
   importers refuse it. `parse_player_file_name` reports the facts, and each caller decides.
-- **Device names:** `legacy_archive` still writes `com0`, `lpt0`, `conin$` and `conout$` unescaped,
-  though `storage_keys` counts them as devices and `storage_fs` refuses them.
+- **Device names:** `storage_fs` refuses the names that `storage_keys` counts as devices.
+  `legacy_archive` stores them with a `u-` prefix, and also reads the ones it once stored without it.
 - **Whitespace:** use `is_space` and `trim` in `ascii.h`. The two tests in `json_text.h` are JSON's
   own rules.
 - **Failures:** return an `outcome::Outcome`. Stores report a `StoreError`, the player and
