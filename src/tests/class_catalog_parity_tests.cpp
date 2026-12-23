@@ -54,7 +54,7 @@ static_assert(class_catalog::LANGUAGE_ORC == LANG_ORC);
 
 namespace {
 
-// Entries in the server's square_root[] table.
+// Profession point totals with a coefficient of their own.
 constexpr int SQUARE_ROOT_ENTRIES = 171;
 static_assert(SQUARE_ROOT_ENTRIES == class_catalog::MAX_COEFFICIENT_POINTS + 1);
 
@@ -70,6 +70,47 @@ constexpr std::array<int, SQUARE_ROOT_ENTRIES> EXPECTED_COEFFICIENTS = { 0, 100,
     1153, 1157, 1161, 1166, 1170, 1174, 1178, 1183, 1187, 1191, 1195, 1200, 1204, 1208, 1212, 1216,
     1220, 1224, 1228, 1232, 1236, 1240, 1244, 1248, 1252, 1256, 1260, 1264, 1268, 1272, 1276, 1280,
     1284, 1288, 1292, 1296, 1300, 1303 };
+
+// A wielder and weapon, and the energy regeneration recalc_abilities gives them.
+struct WieldedSpeed {
+    // The wielder's current abilities.
+    int strength;
+    int dexterity;
+    // The wielder's knowledge of SKILL_ATTACK and SKILL_STEALTH.
+    int attack_skill;
+    int stealth_skill;
+    // The weapon's weight and bulk.
+    int weight;
+    int bulk;
+    // True if the wielder holds the weapon in both hands.
+    bool is_two_handed;
+    // The expected energy regeneration.
+    int energy_regeneration;
+};
+
+// An uncarried weapon and the damage get_weapon_damage gives it.
+struct WeaponDamage {
+    // The weapon's level, offensive bonus, parry bonus, bulk and weight.
+    int level;
+    int offensive_bonus;
+    int parry_bonus;
+    int bulk;
+    int weight;
+    // The expected damage in tenths of a point.
+    int damage_tenths;
+};
+
+// Returns a weapon of a type that neither changes the bonuses nor suits a race.
+obj_data make_stabbing_weapon(int weight, int bulk)
+{
+    obj_data weapon;
+    clear_object(&weapon);
+    weapon.obj_flags.type_flag = ITEM_WEAPON;
+    weapon.obj_flags.value[2] = bulk;
+    weapon.obj_flags.value[3] = game_types::WT_STABBING;
+    weapon.obj_flags.weight = weight;
+    return weapon;
+}
 
 // What the server gives one race.
 struct ExpectedRace {
@@ -310,7 +351,7 @@ TEST(ProfessionCoefficientOnTheServer, EveryRaceProfessionAndPointCountHasItsCoe
         for (int profession = PROF_MAGE; profession <= PROF_WARRIOR; ++profession) {
             for (int points = 0; points < SQUARE_ROOT_ENTRIES; ++points) {
                 GET_PROF_POINTS(profession, character) = points;
-                int expected = square_root[points];
+                int expected = EXPECTED_COEFFICIENTS[points];
                 if (race == RACE_ORC) {
                     expected = (expected * 2 + 2) / 3;
                 } else if (race == RACE_URUK && profession == PROF_MAGE) {
@@ -361,11 +402,56 @@ TEST(ProfessionCoefficientOnTheServer, TheMacroCountsPointsOutsideTheTableAsItsN
     }
 }
 
-// do_squareroot() reads the server's own table.
-TEST(ProfessionCoefficientOnTheServer, TheSquareRootTableEqualsTheCatalog)
+TEST(SquareRootOnTheServer, WieldedEnergyRegenerationUsesTheExactRoot)
 {
-    for (int points = 0; points < SQUARE_ROOT_ENTRIES; ++points) {
-        EXPECT_EQ(square_root[points], class_catalog::square_root_coefficient(points)) << points;
+    // Each comment gives the result of the interpolated table this branch once linked instead.
+    constexpr std::array<WieldedSpeed, 6> SPEEDS = { {
+        { 18, 16, 50, 0, 50, 0, false, 174 }, // 173
+        { 18, 16, 50, 0, 1400, 0, false, 90 }, // 89
+        { 18, 16, 50, 0, 700, 3, false, 90 }, // 89
+        { 18, 16, 50, 0, 2000, 5, false, 50 }, // 49
+        { 18, 16, 50, 0, 275, 5, true, 136 }, // 135
+        { 20, 20, 100, 100, 10, 0, false, 267 }, // 260, the most the table can give
+    } };
+    for (const WieldedSpeed& speed : SPEEDS) {
+        owned_character character;
+        GET_RACE(character) = RACE_HUMAN;
+        GET_LEVEL(character) = 1;
+        character->tmpabilities.str = speed.strength;
+        character->tmpabilities.dex = speed.dexterity;
+        character->tmpabilities.con = 10;
+        character->knowledge[SKILL_ATTACK] = speed.attack_skill;
+        character->knowledge[SKILL_STEALTH] = speed.stealth_skill;
+        if (speed.is_two_handed) {
+            SET_BIT(character->specials.affected_by, AFF_TWOHANDED);
+        }
+
+        obj_data weapon = make_stabbing_weapon(speed.weight, speed.bulk);
+        character->equipment[WIELD] = &weapon;
+        recalc_abilities(character);
+        character->equipment[WIELD] = nullptr;
+
+        EXPECT_EQ(GET_ENE_REGEN(character), speed.energy_regeneration)
+            << "weight " << speed.weight << " bulk " << speed.bulk;
+    }
+}
+
+TEST(SquareRootOnTheServer, WeaponDamageUsesTheExactRoot)
+{
+    // Each comment gives the result of the interpolated table this branch once linked instead.
+    constexpr std::array<WeaponDamage, 4> WEAPONS = { {
+        { 1, 0, 0, 0, 1350, 51 }, // 54
+        { 0, 0, 0, 10, 108, 27 }, // 30
+        { 20, 5, 0, 3, 1050, 89 }, // 90
+        { 40, 10, 2, 5, 2300, 124 }, // 126
+    } };
+    for (const WeaponDamage& expected : WEAPONS) {
+        obj_data weapon = make_stabbing_weapon(expected.weight, expected.bulk);
+        weapon.obj_flags.level = expected.level;
+        weapon.obj_flags.value[0] = expected.offensive_bonus;
+        weapon.obj_flags.value[1] = expected.parry_bonus;
+        EXPECT_EQ(get_weapon_damage(&weapon), expected.damage_tenths)
+            << "weight " << expected.weight << " bulk " << expected.bulk;
     }
 }
 

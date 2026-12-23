@@ -30,6 +30,7 @@
 
 #include "rots/text_formatting/ascii.h"
 #include "rots/bit_flags/bit_flags.h"
+#include "rots/class_catalog/profession_coefficient.h"
 #include "rots/class_catalog/race_traits.h"
 #include "rots/dice/stdlib_random_source.h"
 #include "color.h"
@@ -139,18 +140,6 @@ char unaccent(char c)
 
 #undef B
     return 255;
-}
-
-// Returns about 200 * sqrt(i) by interpolating square_root[] (ch is unused).
-// Bug: square_root[] has 171 elements, so any i >= 680 reads square_root[171] out of bounds
-// (unreachable from get_weapon_damage today).
-inline int
-do_squareroot(int i, struct char_data* ch)
-{
-    if (i / 4 > 170)
-        i = 170 * 4;
-
-    return ((4 - i % 4) * square_root[i / 4] + (i % 4) * square_root[i / 4 + 1]);
 }
 
 namespace {
@@ -425,7 +414,7 @@ int get_weapon_damage(struct obj_data* obj)
 
     // ene_regen is about 100 on average.
     // Bug: divides dam_coef by ene_regen without guarding ene_regen == 0.
-    ene_regen = do_squareroot(tmp / 100, NULL) / 20;
+    ene_regen = rots::class_catalog::doubled_square_root_coefficient(tmp / 100) / 20;
     dam_coef = dam_coef / ene_regen * 3;
 
     if (dam_coef > 70)
