@@ -86,18 +86,21 @@ struct AccountBackupResult {
     std::vector<std::filesystem::path> backed_up_files;
 };
 
-// Encodes one path segment reversibly so Windows reserved stems never collide on NTFS.
+// Encodes one path segment reversibly so that no stored name is one Windows gives to a device.
 [[nodiscard]] std::string encode_portable_segment(std::string_view segment);
 
 // Decodes a path segment previously encoded with encode_portable_segment().
 [[nodiscard]] std::string decode_portable_segment(std::string_view encoded_segment);
 
-// Returns <root>/<ARCHIVE_ROOT_NAME>/<bucket>/<encoded_character_name>.
+// Returns <root>/<ARCHIVE_ROOT_NAME>/<bucket>/<encoded_character_name>, where new bundles go. A
+// character called com0, lpt0, conin$ or conout$ may also have bundles in a folder with that name
+// unescaped, which earlier versions wrote. The functions below read both.
 [[nodiscard]] std::filesystem::path character_archive_directory(
     const std::filesystem::path& root_directory, std::string_view character_name);
 
 // Reserves a fresh write-once bundle directory for one conversion; resets out_reserved first.
-// Negative migrated_at and idnum values are clamped to 0.
+// Negative migrated_at and idnum values are clamped to 0. The bundle ID is unique across every
+// folder the character has.
 [[nodiscard]] bool reserve_bundle(const std::filesystem::path& root_directory,
     std::string_view character_name, long migrated_at, long idnum,
     ReservedBundle& out_reserved, std::string& out_error_message);
@@ -115,7 +118,7 @@ void release_reserved_bundle(ReservedBundle& in_out_reserved,
     ArchivedBundle& out_archived, std::string& out_error_message);
 
 // Moves remaining legacy files into an existing non-symlink bundle directory.
-// Refuses symlinks, unsafe filenames, or overwriting existing files inside bundle_dir.
+// Refuses symlinks, unsafe filenames, or a file that bundle_dir already holds, escaped or not.
 // Callers must pass an internally managed bundle_dir and bundle_id. On failure, rolls back
 // only files moved by this call and leaves any unrestored entries in out_archived.moved_files.
 // On true return, out_error_message may contain non-fatal permission or timestamp warnings.
@@ -141,8 +144,9 @@ void release_reserved_bundle(ReservedBundle& in_out_reserved,
 
 // Copies archived files from bundle_id back into live legacy directories while keeping the
 // archive intact; verifies archived basenames match character_name and refuses duplicate decoded
-// targets, symlinks (including archive/live ancestors), or existing live files. On true return,
-// out_error_message may contain non-fatal permission or timestamp warnings.
+// targets, symlinks (including archive/live ancestors), existing live files, or a bundle ID found
+// in both of the character's folders. On true return, out_error_message may contain non-fatal
+// permission or timestamp warnings.
 [[nodiscard]] bool restore_bundle(const std::filesystem::path& root_directory,
     std::string_view character_name, std::string_view bundle_id,
     RestoreResult& out_result, std::string& out_error_message);
