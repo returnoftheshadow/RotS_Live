@@ -555,7 +555,7 @@ if(CLANG_FORMAT_EXECUTABLE)
         "${CMAKE_CURRENT_SOURCE_DIR}/intrusive/*.h"
     )
     add_custom_target(format
-        COMMAND "${CLANG_FORMAT_EXECUTABLE}" -i -style=WebKit ${ROTS_FORMAT_FILES}
+        COMMAND "${CLANG_FORMAT_EXECUTABLE}" -i -style=file ${ROTS_FORMAT_FILES}
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
         COMMENT "Formatting source files with clang-format"
         VERBATIM

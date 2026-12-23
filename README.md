@@ -16,7 +16,7 @@ On your Unix based system you'll need to install the following packages.
 
 1. gcc (This is needed to create the C files)
 2. g++ (This is needed for the main game compiler)
-3. clang-format (We use  this to format all the code base)
+3. clang-format (Formats the lines you change; see `AGENTS.md`)
 4. make (This is just something you should have in general)
 5. cmake 3.18 or newer (Used by the root Makefile and the direct CMake workflow)
 6. Network access the first time the tests are configured (CMake downloads GoogleTest 1.17.0). Tests are on by default, so this applies to `make configure` too. To build offline, pass `-DFETCHCONTENT_SOURCE_DIR_GOOGLETEST=<unpacked googletest-1.17.0>`, or `-DBUILD_TESTING=OFF` for the server alone; through the root Makefile, put either in `CMAKE_CONFIGURE_ARGS` along with `-DCMAKE_CXX_COMPILER=g++`. If a configure has already failed, use a fresh build directory (delete `build/` or set a new `BUILD_DIR`), because an existing one is not reconfigured
@@ -320,8 +320,10 @@ sending at higher scale:
 ## GitHub Actions
 
 This repository includes a GitHub Actions workflow that runs on pushes to
-`master` and pull requests targeting `master`. It builds the game, runs the C++
-unit tests, and then runs the proxy-backed account smoke flow.
+`master`, `release-frodo` and `release-frodo-next`, and on pull requests
+targeting them. It builds the game and runs the C++ unit tests. It skips the
+proxy-backed account smoke flow, because the world files are not in this
+repository, so run that by hand (Step 4b).
 
 If you want GitHub to block merges until those checks pass, enable branch
 protection for `master` in the repository settings and mark the `Build, Unit
@@ -342,6 +344,9 @@ From the repository root you can run the following command.
 ```bash
 make run
 ```
+
+It listens on port 3791. Choose another free port with `PORT`, such as
+`make run PORT=4000`.
 
 Or if you want you can still run the binary directly from the root directory
 

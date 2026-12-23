@@ -9,6 +9,8 @@ MAKEFLAGS += --no-builtin-rules
 
 BIN_DIR ?= ../bin
 AGELAND := $(BIN_DIR)/ageland
+# The port the run target listens on. An exported PORT counts too.
+PORT ?= 3791
 
 # The live server is 32-bit: its binary player and object files depend on the i386 layout.
 # These flags define the build; CXXFLAGS and LDFLAGS stay free for callers to extend.
@@ -170,7 +172,7 @@ clean:
 
 # See the warning above the root Makefile's format target before running this.
 format:
-	clang-format -i -style=WebKit *.cpp *.h intrusive/*.h
+	clang-format -i -style=file *.cpp *.h intrusive/*.h
 
 # The unit tests are built by CMake only.
 test:
@@ -181,4 +183,4 @@ setup:
 	@touch ../log/lastdeath ../lib/last_cmds ../lib/misc/pklist
 
 run: $(AGELAND) setup
-	cd .. && $(abspath $(AGELAND)) -p 3791
+	cd .. && $(abspath $(AGELAND)) -p $(PORT)
