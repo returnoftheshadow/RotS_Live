@@ -20,87 +20,16 @@ extern struct skill_data skills[];
 
 extern char num_of_sector_types;
 
-int simple_edit(struct char_data* ch, char** str, char* arg);
 int shape_standup(struct char_data* ch, int pos);
+void shape_flag_value(const struct char_data* ch, char* arg, int* value);
+int shape_help_asked(const char* arg);
+void shape_prompt_help(struct char_data* ch, const char* chapter, const char* keyword, int position);
+void shape_prompt_hint(const struct char_data* ch);
 struct affected_type* get_from_affected_type_pool();
 void put_to_affected_type_pool(struct affected_type*);
 
-void list_room(struct char_data* ch, struct room_data* mob); /* forward declaration */
-void list_help_room(struct char_data* ch);
-
-int convert_exit_flag(int tmp, int mode)
-{
-    /* mode 0 means formal code to real flag, mode 1 - real flag to formal */
-    int res;
-    // printf("converting %d.\n",tmp);
-    res = 0;
-    if (!mode) {
-        if (tmp >= 100) {
-            res = EX_NOFLEE;
-            tmp -= 100;
-        }
-        do {
-            if ((tmp >= 10) && (tmp < 20)) {
-                res |= EX_NO_LOOK;
-                tmp -= 10;
-                break;
-            }
-            if ((tmp >= 20) && (tmp < 30)) {
-                res |= EX_DOORISHEAVY;
-                tmp -= 20;
-                break;
-            }
-            if ((tmp >= 30) && (tmp < 40)) {
-                res |= EX_NO_LOOK | EX_DOORISHEAVY;
-                tmp -= 30;
-                break;
-            }
-        } while (0);
-        if (tmp == 0)
-            res |= 0;
-        if (tmp == 1)
-            res |= EX_ISDOOR;
-        if (tmp == 2)
-            res |= EX_ISDOOR | EX_ISHIDDEN;
-        if (tmp == 3)
-            res |= EX_ISDOOR | EX_PICKPROOF;
-        if (tmp == 4)
-            res |= EX_ISDOOR | EX_ISHIDDEN | EX_PICKPROOF;
-        // printf("mode 0, returning %d\n",res);
-        return res;
-    } else {
-        res = 0;
-        if (tmp & EX_NO_LOOK)
-            res = 10;
-        if (tmp & EX_DOORISHEAVY)
-            res = 20;
-        if ((tmp & EX_NO_LOOK) && (tmp & EX_DOORISHEAVY))
-            res = 30;
-        if (tmp & EX_NOFLEE)
-            res += 100;
-        tmp &= ~(EX_NO_LOOK | EX_DOORISHEAVY | EX_LOCKED | EX_CLOSED);
-        switch (tmp) {
-        case EX_ISDOOR:
-            res += 1;
-            break;
-        case EX_ISDOOR | EX_ISHIDDEN:
-            res += 2;
-            break;
-        case EX_ISDOOR | EX_PICKPROOF:
-            res += 3;
-            break;
-        case EX_ISDOOR | EX_ISHIDDEN | EX_PICKPROOF:
-            res += 4;
-            break;
-
-        default:
-            break;
-        }
-        // printf("mode 1, returning %d\n",res);
-        return res;
-    }
-    return 0;
-}
+void list_room(const struct char_data* ch, const struct room_data* mob); /* forward declaration */
+void list_help_room(const struct char_data* ch);
 
 int room_chain[50] = {
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -110,7 +39,9 @@ int room_chain[50] = {
     0, 0, 0, 0, 0, 0, 0, 0, 0, 1
 };
 
-int new_room(struct char_data* ch, int number)
+// Allocates an empty room_data in SHAPE_ROOM(ch)->room with vnum `number`.
+// Returns `number` on success or -1 if a room is already allocated.
+int new_room(const struct char_data* ch, int number)
 {
     int i;
     if (!SHAPE_ROOM(ch)->room) {
@@ -155,11 +86,24 @@ int new_room(struct char_data* ch, int number)
         = 0;
     return number;
 }
-void write_room(FILE* f, struct room_data* m, int num)
+// Sanitizes text fields and serializes room `m` under header `#num` (terminated by 'S') to f.
+void write_room(FILE* f, const struct room_data* m, int num)
 {
     struct extra_descr_data* tmpdescr;
     struct affected_type* tmpaf;
     int i, flg;
+
+    clean_record_name(m->name);
+    clean_record_text(m->description);
+    for (tmpdescr = m->ex_description; tmpdescr; tmpdescr = tmpdescr->next) {
+        clean_record_text(tmpdescr->keyword);
+        clean_record_text(tmpdescr->description);
+    }
+    for (i = 0; i < NUM_OF_DIRS; i++)
+        if (m->dir_option[i]) {
+            clean_record_text(m->dir_option[i]->general_description);
+            clean_record_text(m->dir_option[i]->keyword);
+        }
 
     fprintf(f, "#%-d  \n\r", num);
     fprintf(f, "%s~\n\r", m->name);
@@ -190,22 +134,16 @@ void write_room(FILE* f, struct room_data* m, int num)
     fprintf(f, "S\n\r");
 }
 
-/*
- * This was the previous definition of SUBT that was used
- * when the Windows processing macro was defined.  It's
- * interesting because it releases real->, unless our
- * current SUBST().
- * #define SUBST(x)                              \
- *  if (real->x)                                \
- *    RELEASE(real->x);                         \
- *  CREATE(real->x, char, strlen(curr->x) + 1); \
- *  strcpy(real->x, curr->x);                   \
- */
+/* Copies the editor's text x over the live room's, freeing the text it replaces. */
 #define SUBST(x)                                \
+    RELEASE(real->x);                           \
     CREATE(real->x, char, strlen(curr->x) + 1); \
     strcpy(real->x, curr->x);
 
-void implement_room(struct char_data* ch)
+// Applies ch's shaped room changes live to world[rnum], replacing descriptions, flags, affects,
+// and exits (resolving exit destination vnums to real room numbers). False when it refuses (the
+// builder is told why) and the game keeps the old room.
+bool implement_room(const struct char_data* ch)
 {
     struct room_data *real, *curr;
     int rnum, i, tmp;
@@ -214,33 +152,29 @@ void implement_room(struct char_data* ch)
 
     if (!SHAPE_ROOM(ch)->room) {
         send_to_char("You have nothing to implement\n\r", ch);
-        return;
+        return false;
     }
     if (!IS_SET(SHAPE_ROOM(ch)->flags, SHAPE_ROOM_LOADED)) {
         send_to_char("You have nothing to implement\n\r", ch);
-        return;
+        return false;
     }
     if (SHAPE_ROOM(ch)->permission == 0) {
         send_to_char("You may not do that in this zone.\n\r", ch);
-        return;
+        return false;
     }
 
     rnum = real_room(SHAPE_ROOM(ch)->room->number);
     if (rnum < 0) {
         send_to_char("This room does not exist (yet). Maybe reboot will help.\n\r", ch);
-        return;
+        return false;
     }
     real = &(world[rnum]);
     curr = SHAPE_ROOM(ch)->room;
 
     SUBST(name);
     SUBST(description);
-    real->room_flags = curr->room_flags;
 
-    real->sector_type = curr->sector_type;
-
-    if (real->sector_type >= num_of_sector_types)
-        real->sector_type = num_of_sector_types - 1;
+    real->sector_type = checked_sector_type(curr->sector_type, real->number);
 
     tmpdescr = real->ex_description;
     while (tmpdescr) {
@@ -254,6 +188,11 @@ void implement_room(struct char_data* ch)
 
     while (real->affected)
         affect_remove_room(real, real->affected);
+
+    /* Only now: removing the old affects clears their bits from room_flags,
+     * and boot's base affect holds every flag the room booted with.  The
+     * editor's affects are added back on top below, as at boot. */
+    real->room_flags = curr->room_flags;
 
     tmpdescr = curr->ex_description;
     tmp2descr = 0;
@@ -294,6 +233,7 @@ void implement_room(struct char_data* ch)
                 SUBST(dir_option[i]->general_description);
             } else {
                 //	  real->dir_option[i]->general_description=(char *)calloc(1,1);
+                RELEASE(real->dir_option[i]->general_description);
                 CREATE(real->dir_option[i]->general_description, char, 1);
             }
             SUBST(dir_option[i]->keyword);
@@ -314,6 +254,7 @@ void implement_room(struct char_data* ch)
         }
     }
     send_to_char("Room implemented.\n\r", ch);
+    return true;
 }
 #undef SUBST
 /****************************************************************/
@@ -335,8 +276,10 @@ void implement_room(struct char_data* ch)
             return;                                                   \
         } else {                                                      \
             if (SHAPE_ROOM(ch)->tmpstr) {                             \
+                /* The session owns the text replaced. */             \
+                RELEASE(addr);                                        \
                 addr = SHAPE_ROOM(ch)->tmpstr;                        \
-                clean_text(addr);                                     \
+                clean_record_text(addr);                              \
             }                                                         \
             SHAPE_ROOM(ch)                                            \
                 ->tmpstr                                              \
@@ -351,52 +294,55 @@ void implement_room(struct char_data* ch)
         }                                                             \
     } while (0);
 
-#define LINECHANGE(line, addr)                                                   \
-    if (!IS_SET(SHAPE_ROOM(ch)->flags, SHAPE_DIGIT_ACTIVE)) {                    \
-        sprintf(tmpstr, "Enter line %s:\n\r[%s]\n\r", line, (addr) ? addr : ""); \
-        send_to_char(tmpstr, ch);                                                \
-        SHAPE_ROOM(ch)                                                           \
-            ->position                                                           \
-            = shape_standup(ch, POSITION_SHAPING);                               \
-        ch->specials.prompt_number = 2;                                          \
-        SET_BIT(SHAPE_ROOM(ch)->flags, SHAPE_DIGIT_ACTIVE);                      \
-        return;                                                                  \
-    } else {                                                                     \
-        str[0] = 0;                                                              \
-        if (!sscanf(arg, "%s", str)) {                                           \
-            SHAPE_ROOM(ch)                                                       \
-                ->editflag                                                       \
-                = 0;                                                             \
-            shape_standup(ch, SHAPE_ROOM(ch)->position);                         \
-            ch->specials.prompt_number = 4;                                      \
-            REMOVE_BIT(SHAPE_ROOM(ch)->flags, SHAPE_DIGIT_ACTIVE);               \
-            break;                                                               \
-        }                                                                        \
-    }                                                                            \
-    if (str[0] != 0) {                                                           \
-        if (!strcmp(str, "%q")) {                                                \
-            send_to_char("Empty line set.\n\r", ch);                             \
-            arg[0] = 0;                                                          \
-        }                                                                        \
-        RELEASE(addr);                                                           \
-        /*addr=(char *)calloc(strlen(arg)+1,1);*/                                \
-        CREATE(addr, char, strlen(arg) + 1);                                     \
-        strcpy(addr, arg);                                                       \
-        tmp1 = strlen(addr);                                                     \
-        for (tmp = 0; tmp < tmp1; tmp++) {                                       \
-            if (addr[tmp] == '#')                                                \
-                addr[tmp] = '+';                                                 \
-            if (addr[tmp] == '~')                                                \
-                addr[tmp] = '-';                                                 \
-        }                                                                        \
-    }                                                                            \
-    REMOVE_BIT(SHAPE_ROOM(ch)->flags, SHAPE_DIGIT_ACTIVE);                       \
-    shape_standup(ch, SHAPE_ROOM(ch)->position);                                 \
-    ch->specials.prompt_number = 4;                                              \
-    SHAPE_ROOM(ch)                                                               \
-        ->editflag                                                               \
+#define LINECHANGE(line, addr)                                                    \
+    if (!IS_SET(SHAPE_ROOM(ch)->flags, SHAPE_DIGIT_ACTIVE)) {                     \
+        sprintf(tmpstr, "Enter line %s (blank = keep, %%q = empty):\n\r[%s]\n\r", \
+            line, (addr) ? addr : "");                                            \
+        send_to_char(tmpstr, ch);                                                 \
+        SHAPE_ROOM(ch)                                                            \
+            ->position                                                            \
+            = shape_standup(ch, POSITION_SHAPING);                                \
+        ch->specials.prompt_number = 2;                                           \
+        SET_BIT(SHAPE_ROOM(ch)->flags, SHAPE_DIGIT_ACTIVE);                       \
+        shape_prompt_hint(ch);                                                    \
+        return;                                                                   \
+    } else {                                                                      \
+        str[0] = 0;                                                               \
+        if (!sscanf(arg, "%s", str)) {                                            \
+            SHAPE_ROOM(ch)                                                        \
+                ->editflag                                                        \
+                = 0;                                                              \
+            shape_standup(ch, SHAPE_ROOM(ch)->position);                          \
+            ch->specials.prompt_number = 4;                                       \
+            REMOVE_BIT(SHAPE_ROOM(ch)->flags, SHAPE_DIGIT_ACTIVE);                \
+            break;                                                                \
+        }                                                                         \
+    }                                                                             \
+    if (str[0] != 0) {                                                            \
+        if (!strcmp(str, "%q")) {                                                 \
+            send_to_char("Empty line set.\n\r", ch);                              \
+            arg[0] = 0;                                                           \
+        }                                                                         \
+        RELEASE(addr);                                                            \
+        /*addr=(char *)calloc(strlen(arg)+1,1);*/                                 \
+        CREATE(addr, char, strlen(arg) + 1);                                      \
+        strcpy(addr, arg);                                                        \
+        tmp1 = strlen(addr);                                                      \
+        for (tmp = 0; tmp < tmp1; tmp++) {                                        \
+            if (addr[tmp] == '#')                                                 \
+                addr[tmp] = '+';                                                  \
+            if (addr[tmp] == '~')                                                 \
+                addr[tmp] = '-';                                                  \
+        }                                                                         \
+    }                                                                             \
+    REMOVE_BIT(SHAPE_ROOM(ch)->flags, SHAPE_DIGIT_ACTIVE);                        \
+    shape_standup(ch, SHAPE_ROOM(ch)->position);                                  \
+    ch->specials.prompt_number = 4;                                               \
+    SHAPE_ROOM(ch)                                                                \
+        ->editflag                                                                \
         = 0;
 
+// Returns the uppercase direction name ("NORTH".."DOWN") for exit index i, or "VOID".
 char* exit_convert(int i)
 {
     switch (i) {
@@ -417,14 +363,18 @@ char* exit_convert(int i)
     }
 }
 void extra_coms_room(struct char_data* ch, char* arg);
+void shape_disabled(const struct char_data* ch, const char* prefix, const char* typed);
 
+// Main input handler for room shaping: dispatches numbered field edits and delegates named
+// commands to extra_coms_room().
 void shape_center_room(struct char_data* ch, char* arg)
 {
 
     char str[1000], tmpstr[1000];
-    int tmp, choice, tmp1;
+    int tmp, choice, tmp1, tmp2, tmp3;
     struct room_data* mob;
     struct extra_descr_data* tmpdescr;
+    struct affected_type* tmpaf;
 
     // char key;
     // char * tmppt;
@@ -465,8 +415,20 @@ void shape_center_room(struct char_data* ch, char* arg)
                 = 0;
             return;
         }
+        /* "%h" at a prompt: the field's help, then the same prompt again. */
+        if (IS_SET(SHAPE_ROOM(ch)->flags, SHAPE_DIGIT_ACTIVE) && shape_help_asked(arg)) {
+            char key[40];
+            sprintf(key, "ROOM %d", SHAPE_ROOM(ch)->editflag);
+            shape_prompt_help(ch, "shape", key, SHAPE_ROOM(ch)->position);
+            REMOVE_BIT(SHAPE_ROOM(ch)->flags, SHAPE_DIGIT_ACTIVE);
+        }
         switch (SHAPE_ROOM(ch)->editflag) {
         case 1:
+            if (IS_SET(SHAPE_ROOM(ch)->flags, SHAPE_DIGIT_ACTIVE) && sscanf(arg, "%s", str) == 1
+                && str[0] == '$') {
+                send_to_char("A room name can't start with $.\n\r", ch);
+                arg[0] = 0;
+            }
             LINECHANGE("NAME", SHAPE_ROOM(ch)->room->name)
             if (IS_SET(SHAPE_ROOM(ch)->flags, SHAPE_CHAIN))
                 SHAPE_ROOM(ch)
@@ -494,7 +456,7 @@ void shape_center_room(struct char_data* ch, char* arg)
                     = 0;
                 break;
             }
-            LINECHANGE("EXIT KEYWORD", mob->dir_option[SHAPE_ROOM(ch)->exit_chosen]->keyword);
+            LINECHANGE("EXIT KEYWORDS, first one is shown", mob->dir_option[SHAPE_ROOM(ch)->exit_chosen]->keyword);
             if (IS_SET(SHAPE_ROOM(ch)->flags, SHAPE_CHAIN))
                 SHAPE_ROOM(ch)
                     ->editflag
@@ -528,7 +490,7 @@ void shape_center_room(struct char_data* ch, char* arg)
                     = 0;
                 break;
             }
-            LINECHANGE("EXTRA DESCRIPTION KEYWORD", SHAPE_ROOM(ch)->room->ex_description->keyword);
+            LINECHANGE("EXTRA DESCRIPTION KEYWORDS, for look <word>\n\r ", SHAPE_ROOM(ch)->room->ex_description->keyword);
             if (IS_SET(SHAPE_ROOM(ch)->flags, SHAPE_CHAIN))
                 SHAPE_ROOM(ch)
                     ->editflag
@@ -551,17 +513,18 @@ void shape_center_room(struct char_data* ch, char* arg)
 
 #define DIGITCHANGE(line, addr)                               \
     if (!IS_SET(SHAPE_ROOM(ch)->flags, SHAPE_DIGIT_ACTIVE)) { \
-        sprintf(tmpstr, "enter %s [%d]:\n\r", line, addr);    \
+        sprintf(tmpstr, "Enter %s [%d]:\n\r", line, addr);    \
         send_to_char(tmpstr, ch);                             \
         SHAPE_ROOM(ch)                                        \
             ->position                                        \
             = shape_standup(ch, POSITION_SHAPING);            \
         ch->specials.prompt_number = 3;                       \
         SET_BIT(SHAPE_ROOM(ch)->flags, SHAPE_DIGIT_ACTIVE);   \
+        shape_prompt_hint(ch);                                \
         return;                                               \
     } else {                                                  \
         tmp = addr;                                           \
-        string_to_new_value(arg, &tmp);                       \
+        shape_flag_value(ch, arg, &tmp);                      \
         addr = tmp;                                           \
     }                                                         \
     shape_standup(ch, SHAPE_ROOM(ch)->position);              \
@@ -572,17 +535,18 @@ void shape_center_room(struct char_data* ch, char* arg)
         = 0;
 #define DIGITCHANGEL(line, addr)                              \
     if (!IS_SET(SHAPE_ROOM(ch)->flags, SHAPE_DIGIT_ACTIVE)) { \
-        sprintf(tmpstr, "enter %s [%ld]:\n\r", line, addr);   \
+        sprintf(tmpstr, "Enter %s [%ld]:\n\r", line, addr);   \
         send_to_char(tmpstr, ch);                             \
         SHAPE_ROOM(ch)                                        \
             ->position                                        \
             = shape_standup(ch, POSITION_SHAPING);            \
         ch->specials.prompt_number = 3;                       \
         SET_BIT(SHAPE_ROOM(ch)->flags, SHAPE_DIGIT_ACTIVE);   \
+        shape_prompt_hint(ch);                                \
         return;                                               \
     } else {                                                  \
         tmp = addr;                                           \
-        string_to_new_value(arg, &tmp);                       \
+        shape_flag_value(ch, arg, &tmp);                      \
         addr = tmp;                                           \
     }                                                         \
     shape_standup(ch, SHAPE_ROOM(ch)->position);              \
@@ -593,14 +557,32 @@ void shape_center_room(struct char_data* ch, char* arg)
         = 0;
 
         case 3:
-            DIGITCHANGEL("ROOM FLAG", mob->room_flags);
+            if (!IS_SET(SHAPE_ROOM(ch)->flags, SHAPE_DIGIT_ACTIVE))
+                send_to_char("   0 dark       4 noride        8 tunnel       12 water      16 no_teleport\n\r"
+                             "   1 death      5 (internal)    9 private      13 poison     17 hide_vnum\n\r"
+                             "   2 no_mob     6 shadowy      10 godroom      14 security\n\r"
+                             "   3 indoors    7 no_magic     11 (internal)   15 peace\n\r"
+                             "  N = set all, pN = set bit N, mN = clear bit N, e.g. p1 p7 m2\n\r\n\r",
+                    ch);
+            DIGITCHANGEL("room flags", mob->room_flags);
             if (IS_SET(SHAPE_ROOM(ch)->flags, SHAPE_CHAIN))
                 SHAPE_ROOM(ch)
                     ->editflag
                     = room_chain[3];
             break;
         case 4:
-            DIGITCHANGE("SECTOR TYPE", mob->sector_type);
+            if (!IS_SET(SHAPE_ROOM(ch)->flags, SHAPE_DIGIT_ACTIVE))
+                send_to_char("   0 floor    3 forest      6 water           9 road           12 swamp\n\r"
+                             "   1 city     4 hills       7 water_noswim   10 crack\n\r"
+                             "   2 field    5 mountain    8 underwater     11 dense_forest\n\r\n\r",
+                    ch);
+            tmp3 = mob->sector_type;
+            DIGITCHANGE("sector type 0-12", mob->sector_type);
+            /* Out of range indexes the sector tables past their ends. */
+            if (tmp < 0 || tmp >= num_of_sector_types) {
+                send_to_char("Sector type must be 0-12. dropped.\n\r", ch);
+                mob->sector_type = tmp3;
+            }
             if (IS_SET(SHAPE_ROOM(ch)->flags, SHAPE_CHAIN))
                 SHAPE_ROOM(ch)
                     ->editflag
@@ -609,12 +591,13 @@ void shape_center_room(struct char_data* ch, char* arg)
         /*-----------here go new exit features...----------*/
         case 7:
             if (!IS_SET(SHAPE_ROOM(ch)->flags, SHAPE_DIGIT_ACTIVE)) {
-                send_to_char("Enter EXIT TO REMOVE:\n\r", ch);
+                send_to_char("Enter exit to remove (n e s w u d):\n\r", ch);
                 SHAPE_ROOM(ch)
                     ->position
                     = shape_standup(ch, POSITION_SHAPING);
                 ch->specials.prompt_number = 3;
                 SET_BIT(SHAPE_ROOM(ch)->flags, SHAPE_DIGIT_ACTIVE);
+                shape_prompt_hint(ch);
                 return;
             } else {
                 str[0] = 0;
@@ -644,6 +627,8 @@ void shape_center_room(struct char_data* ch, char* arg)
                 }
             }
             if (SHAPE_ROOM(ch)->room->dir_option[tmp]) {
+                RELEASE(SHAPE_ROOM(ch)->room->dir_option[tmp]->general_description);
+                RELEASE(SHAPE_ROOM(ch)->room->dir_option[tmp]->keyword);
                 RELEASE(SHAPE_ROOM(ch)->room->dir_option[tmp]);
                 SHAPE_ROOM(ch)
                     ->room->dir_option[tmp]
@@ -669,12 +654,13 @@ void shape_center_room(struct char_data* ch, char* arg)
             break;
         case 5:
             if (!IS_SET(SHAPE_ROOM(ch)->flags, SHAPE_DIGIT_ACTIVE)) {
-                send_to_char("Enter EXIT TO EDIT:\n\r", ch);
+                send_to_char("Enter exit to edit (n e s w u d):\n\r", ch);
                 SHAPE_ROOM(ch)
                     ->position
                     = shape_standup(ch, POSITION_SHAPING);
                 ch->specials.prompt_number = 2;
                 SET_BIT(SHAPE_ROOM(ch)->flags, SHAPE_DIGIT_ACTIVE);
+                shape_prompt_hint(ch);
                 return;
             } else {
                 str[0] = 0;
@@ -730,6 +716,9 @@ void shape_center_room(struct char_data* ch, char* arg)
                 mob->dir_option[SHAPE_ROOM(ch)->exit_chosen]->general_description[0] = 0;
                 CREATE(mob->dir_option[SHAPE_ROOM(ch)->exit_chosen]->keyword, char, 1);
                 mob->dir_option[SHAPE_ROOM(ch)->exit_chosen]->keyword[0] = 0;
+                send_to_char("New exit: it leads nowhere until you set its destination with /11.\n\r"
+                             "Use /7 to remove it.\n\r",
+                    ch);
             }
             SHAPE_ROOM(ch)
                 ->editflag
@@ -755,7 +744,13 @@ void shape_center_room(struct char_data* ch, char* arg)
                 break;
             }
             tmp = SHAPE_ROOM(ch)->room->dir_option[SHAPE_ROOM(ch)->exit_chosen]->exit_info;
-            DIGITCHANGE("EXIT FLAG", tmp);
+            if (!IS_SET(SHAPE_ROOM(ch)->flags, SHAPE_DIGIT_ACTIVE))
+                send_to_char("   0 door      3 noflee      6 isheavy    9 hidden   12 noblink\n\r"
+                             "   1 closed    4 (unused)    7 nobreak   10 broken   13 lever\n\r"
+                             "   2 locked    5 nopick      8 nolook    11 noride   14 nowalk\n\r"
+                             "  N = set all, pN = set bit N, mN = clear bit N, e.g. p1 p7 m2\n\r\n\r",
+                    ch);
+            DIGITCHANGE("exit flags", tmp);
             SHAPE_ROOM(ch)
                 ->room->dir_option[SHAPE_ROOM(ch)->exit_chosen]
                 ->exit_info
@@ -790,7 +785,8 @@ void shape_center_room(struct char_data* ch, char* arg)
                     = 0;
                 break;
             }
-            DIGITCHANGE("NUMBER OF KEY", mob->dir_option[SHAPE_ROOM(ch)->exit_chosen]->key);
+            DIGITCHANGE("key object vnum, -1 = no keyhole", mob->dir_option[SHAPE_ROOM(ch)->exit_chosen]->key);
+            string_to_negative_value(arg, &mob->dir_option[SHAPE_ROOM(ch)->exit_chosen]->key);
             if (IS_SET(SHAPE_ROOM(ch)->flags, SHAPE_CHAIN))
                 SHAPE_ROOM(ch)
                     ->editflag
@@ -810,7 +806,8 @@ void shape_center_room(struct char_data* ch, char* arg)
                     = 0;
                 break;
             }
-            DIGITCHANGE("ROOM FOR EXIT", mob->dir_option[SHAPE_ROOM(ch)->exit_chosen]->to_room);
+            DIGITCHANGE("destination room vnum, -1 = nowhere", mob->dir_option[SHAPE_ROOM(ch)->exit_chosen]->to_room);
+            string_to_negative_value(arg, &mob->dir_option[SHAPE_ROOM(ch)->exit_chosen]->to_room);
             if (IS_SET(SHAPE_ROOM(ch)->flags, SHAPE_CHAIN))
                 SHAPE_ROOM(ch)
                     ->editflag
@@ -830,7 +827,13 @@ void shape_center_room(struct char_data* ch, char* arg)
                     = 0;
                 break;
             }
-            DIGITCHANGE("EXIT WIDTH", mob->dir_option[SHAPE_ROOM(ch)->exit_chosen]->exit_width);
+            tmp3 = mob->dir_option[SHAPE_ROOM(ch)->exit_chosen]->exit_width;
+            DIGITCHANGE("exit width 1-6, 0 = sector default", mob->dir_option[SHAPE_ROOM(ch)->exit_chosen]->exit_width);
+            /* exit_width is one byte; anything else would wrap. */
+            if (tmp < 0 || tmp > 255) {
+                send_to_char("Exit width must be 0-255. dropped.\n\r", ch);
+                mob->dir_option[SHAPE_ROOM(ch)->exit_chosen]->exit_width = tmp3;
+            }
             if (IS_SET(SHAPE_ROOM(ch)->flags, SHAPE_CHAIN))
                 SHAPE_ROOM(ch)
                     ->editflag
@@ -893,7 +896,13 @@ void shape_center_room(struct char_data* ch, char* arg)
                     = room_chain[16];
             break;
         case 17:
-            DIGITCHANGE("ROOM LEVEL", mob->level);
+            tmp3 = mob->level;
+            DIGITCHANGE("room level 0-255", mob->level);
+            /* level is one byte; anything else would wrap. */
+            if (tmp < 0 || tmp > 255) {
+                send_to_char("Room level must be 0-255. dropped.\n\r", ch);
+                mob->level = tmp3;
+            }
             if (IS_SET(SHAPE_ROOM(ch)->flags, SHAPE_CHAIN))
                 SHAPE_ROOM(ch)
                     ->editflag
@@ -901,99 +910,84 @@ void shape_center_room(struct char_data* ch, char* arg)
             break;
 
         case 18:
-            send_to_char("Not available at the moment\n\r", ch);
-            SHAPE_ROOM(ch)
-                ->editflag
-                = 0;
+            if (!mob->affected) {
+                send_to_char("No room affections found.\n\r", ch);
+                SHAPE_ROOM(ch)
+                    ->editflag
+                    = 0;
+                break;
+            }
+            if (!IS_SET(SHAPE_ROOM(ch)->flags, SHAPE_DIGIT_ACTIVE)) {
+                sprintf(tmpstr, "Enter room affect: type spell_number level room_flag_bits\n\r"
+                                "  type: 1 = spell\n\r"
+                                "Current: %d %d %d %ld\n\r",
+                    mob->affected->type, mob->affected->location, mob->affected->modifier,
+                    (long)mob->affected->bitvector);
+                send_to_char(tmpstr, ch);
+                SET_BIT(SHAPE_ROOM(ch)->flags, SHAPE_DIGIT_ACTIVE);
+                shape_prompt_hint(ch);
+                SHAPE_ROOM(ch)->position = shape_standup(ch, POSITION_SHAPING);
+                ch->specials.prompt_number = 3;
+                return;
+            } else {
+                if (4 != sscanf(arg, "%d %d %d %d", &tmp, &tmp1, &tmp2, &tmp3)) {
+                    /* Blank keeps the current values without a complaint. */
+                    if (sscanf(arg, "%d", &tmp) == 1)
+                        send_to_char("four numbers required. dropped\n\r", ch);
+                    REMOVE_BIT(SHAPE_ROOM(ch)->flags, SHAPE_DIGIT_ACTIVE);
+                    shape_standup(ch, SHAPE_ROOM(ch)->position);
+                    ch->specials.prompt_number = 4;
+                    SHAPE_ROOM(ch)->editflag = 0;
+                    return;
+                }
+            }
+            mob->affected->type = tmp;
+            mob->affected->location = tmp1;
+            mob->affected->duration = -1;
+            mob->affected->modifier = tmp2;
+            mob->affected->bitvector = tmp3;
+            REMOVE_BIT(SHAPE_ROOM(ch)->flags, SHAPE_DIGIT_ACTIVE);
+            shape_standup(ch, SHAPE_ROOM(ch)->position);
+            ch->specials.prompt_number = 4;
+            SHAPE_ROOM(ch)->editflag = 0;
+            if (IS_SET(SHAPE_ROOM(ch)->flags, SHAPE_CHAIN)) {
+                SHAPE_ROOM(ch)->editflag = room_chain[18];
+            }
             break;
-
-            /*  Code below removed as it is unstable. fingolfin, december 2001
-
-      if(!mob->affected){
-        send_to_char("No room affections found.\n\r",ch);
-        break;
-      }
-      if(!IS_SET(SHAPE_ROOM(ch)->flags,SHAPE_DIGIT_ACTIVE)){
-        send_to_char("Describe room affection (four numbers, without commas):\n\r",ch);
-        SET_BIT(SHAPE_ROOM(ch)->flags,SHAPE_DIGIT_ACTIVE);
-        SHAPE_ROOM(ch)->position=shape_standup(ch,POSITION_SHAPING);
-        ch->specials.prompt_number=3;
-        return;
-      }
-      else{
-        if(4!=sscanf(arg,"%d %d %d %d",
-                     &tmp,&tmp1,&tmp2,&tmp3)){
-          send_to_char("four numbers required. dropped\n\r",ch);
-      REMOVE_BIT(SHAPE_PROTO(ch)->flags,SHAPE_DIGIT_ACTIVE);
-      shape_standup(ch,SHAPE_ROOM(ch)->position);
-        ch->specials.prompt_number=4;
-          SHAPE_ROOM(ch)->editflag=0;
-          return;
-        }
-      }
-      mob->affected->type = tmp;
-      mob->affected->location = tmp1;
-      mob->affected->duration = -1;
-      mob->affected->modifier = tmp2;
-      mob->affected->bitvector = tmp3;
-
-      REMOVE_BIT(SHAPE_ROOM(ch)->flags,SHAPE_DIGIT_ACTIVE);
-      shape_standup(ch,SHAPE_ROOM(ch)->position);
-        ch->specials.prompt_number=4;
-      SHAPE_ROOM(ch)->editflag=0;
-        if(IS_SET(SHAPE_ROOM(ch)->flags,SHAPE_CHAIN))
-          SHAPE_ROOM(ch)->editflag=room_chain[18];
-
-      break;  */
 
         case 19: /* adding new affection */
+            tmpaf = get_from_affected_type_pool();
+            /* A spell affect with no spell: saved as all zeros it would be
+             * type 0, which players see as an unknown room affection. */
+            tmpaf->type = ROOMAFF_SPELL;
+            tmpaf->location = SPELL_NONE;
+            tmpaf->duration = -1;
+            tmpaf->next = SHAPE_ROOM(ch)->room->affected;
+            SHAPE_ROOM(ch)->room->affected = tmpaf;
+            send_to_char("A new affection added.\n\r", ch);
 
-            send_to_char("Not available at the moment\n\r", ch);
-            SHAPE_ROOM(ch)
-                ->editflag
-                = 0;
+            SHAPE_ROOM(ch)->editflag = 0;
+            SET_BIT(SHAPE_ROOM(ch)->flags, SHAPE_CHAIN);
+            if (IS_SET(SHAPE_ROOM(ch)->flags, SHAPE_CHAIN)) {
+                SHAPE_ROOM(ch)->editflag = room_chain[19];
+            }
             break;
-
-            /*  Code below removed as it is unstable. fingolfin, december 2001
-
-      tmpaf = get_from_affected_type_pool();
-      tmpaf->next = SHAPE_ROOM(ch)->room->affected;
-      SHAPE_ROOM(ch)->room->affected = tmpaf;
-      send_to_char("A new affection added.\n\r",ch);
-
-      SHAPE_ROOM(ch)->editflag=0;
-      SET_BIT(SHAPE_ROOM(ch)->flags, SHAPE_CHAIN);
-        if(IS_SET(SHAPE_ROOM(ch)->flags, SHAPE_CHAIN))
-          SHAPE_ROOM(ch)->editflag=room_chain[19];
-
-      break;    */
 
         case 20: /*removing an affection */
-
-            send_to_char("Not available at the moment\n\r", ch);
-            SHAPE_ROOM(ch)
-                ->editflag
-                = 0;
+            if (!SHAPE_ROOM(ch)->room->affected) {
+                send_to_char("No affections exist on this room.\n\r", ch);
+            } else {
+                tmpaf = SHAPE_ROOM(ch)->room->affected->next;
+                put_to_affected_type_pool(SHAPE_ROOM(ch)->room->affected);
+                SHAPE_ROOM(ch)->room->affected = tmpaf;
+                send_to_char("Affection removed.\n\r", ch);
+            }
+            SHAPE_ROOM(ch)->editflag = 0;
+            SET_BIT(SHAPE_ROOM(ch)->flags, SHAPE_CHAIN);
+            if (IS_SET(SHAPE_ROOM(ch)->flags, SHAPE_CHAIN)) {
+                SHAPE_ROOM(ch)->editflag = room_chain[20];
+            }
             break;
-
-            /*  Code below removed as it is unstable. fingolfin, december 2001
-
-      if(!SHAPE_ROOM(ch)->room->affected){
-        send_to_char("No affections exist on this room.\n\r",ch);
-      }
-      else{
-        tmpaf = SHAPE_ROOM(ch)->room->affected->next;
-        put_to_affected_type_pool(SHAPE_ROOM(ch)->room->affected);
-        SHAPE_ROOM(ch)->room->affected = tmpaf;
-
-        send_to_char("Affection removed.\n\r",ch);
-      }
-      SHAPE_ROOM(ch)->editflag=0;
-      SET_BIT(SHAPE_ROOM(ch)->flags, SHAPE_CHAIN);
-      if(IS_SET(SHAPE_ROOM(ch)->flags, SHAPE_CHAIN))
-        SHAPE_ROOM(ch)->editflag=room_chain[20];
-
-      break;              */
 
 #undef DESCRCHANGE
 #undef LINECHANGE
@@ -1015,14 +1009,15 @@ void shape_center_room(struct char_data* ch, char* arg)
     return;
 }
 
-void list_help_room(struct char_data* ch)
+// Lists available numbered fields for the room shaper.
+void list_help_room(const struct char_data* ch)
 {
     send_to_char("possible fields are:\n\r1 - name;\n\r", ch);
     send_to_char("2 - description;\n\r", ch);
     send_to_char("3 - room flag;\n\r", ch);
     send_to_char("4 - sector type;\n\r", ch);
     send_to_char("       EXITS\n\r", ch);
-    send_to_char("5 - select exit;\n\r6 - exit type;\n\r", ch);
+    send_to_char("5 - select exit;\n\r6 - exit flags;\n\r", ch);
     send_to_char("7 - remove exit;\n\r", ch);
     send_to_char("8 - exit keyword;\n\r", ch);
     send_to_char("9 - exit description;\n\r\n\r", ch);
@@ -1041,7 +1036,8 @@ void list_help_room(struct char_data* ch)
     return;
 }
 /*********--------------------------------*********/
-void list_room(struct char_data* ch, struct room_data* mob)
+// Displays all editable fields of room `mob`, including exits, extra descriptions, and affects.
+void list_room(const struct char_data* ch, const struct room_data* mob)
 {
     static char str[MAX_STRING_LENGTH]; // st2[50];
     int i, i2;
@@ -1073,7 +1069,7 @@ void list_room(struct char_data* ch, struct room_data* mob)
         sprintf(str, "(5) exit selected  :%s\n\r", exit_convert(SHAPE_ROOM(ch)->exit_chosen));
         send_to_char(str, ch);
         flg = mob->dir_option[SHAPE_ROOM(ch)->exit_chosen]->exit_info;
-        sprintf(str, "(6) exit type   :%ld\n\r", flg /*convert_exit_flag(flg,1)*/);
+        sprintf(str, "(6) exit flags  :%ld\n\r", flg /*convert_exit_flag(flg,1)*/);
         send_to_char(str, ch);
         sprintf(str, "(8) exit keyword   :%s\n\r", mob->dir_option[SHAPE_ROOM(ch)->exit_chosen]->keyword);
         send_to_char(str, ch);
@@ -1101,6 +1097,7 @@ void list_room(struct char_data* ch, struct room_data* mob)
     }
 
     sprintf(str, "(17) Room level: %d\n\r", mob->level);
+    send_to_char(str, ch);
 
     if (!mob->affected) {
         send_to_char("(18) No affections exist.\n\r", ch);
@@ -1111,6 +1108,10 @@ void list_room(struct char_data* ch, struct room_data* mob)
                 mob->affected->location,
                 mob->affected->modifier,
                 mob->affected->bitvector);
+        else
+            sprintf(str, "(18) Affection type (%d), location %d, level %d, flags %ld\n\r",
+                mob->affected->type, mob->affected->location, mob->affected->modifier,
+                mob->affected->bitvector);
         send_to_char(str, ch);
     }
 }
@@ -1120,7 +1121,9 @@ int get_text(FILE* f, char** line);
 /****************-------------------------------------****************/
 /*extern struct room_data *character_list;
  */
-int load_room(struct char_data* ch, char* arg)
+// Loads a room record from its zone .wld file into SHAPE_ROOM(ch) (or creates a blank room if
+// the vnum is not yet present). Returns the room vnum or -1 on error.
+int load_room(struct char_data* ch, const char* arg)
 {
     char format;
     // int i;
@@ -1147,9 +1150,7 @@ int load_room(struct char_data* ch, char* arg)
     SET_BIT(SHAPE_ROOM(ch)->flags, SHAPE_FILENAME);
     sprintf(SHAPE_ROOM(ch)->f_old, SHAPE_ROM_BACKDIR, fname);
 
-    SHAPE_ROOM(ch)
-        ->permission
-        = get_permission(number / 100, ch);
+    SHAPE_ROOM(ch)->permission = shape_target_permission(ch, SHAPE_ROOMS, number);
 
     tmp = find_mob(f, number);
     /* fseek(f,tmp,SEEK_SET);
@@ -1310,72 +1311,13 @@ int load_room(struct char_data* ch, char* arg)
     return number;
 }
 /*****************----------------------------------******************/
-int append_room(struct char_data* ch, char* arg);
-int create_room(struct char_data* ch, char* arg)
-{
-    int number = 0, tmp; // tmp2,room_number;
-    char str[255], fname[80];
-    FILE* f;
-    //  struct extra_descr_data * tmpdescr;
-    if (2 != sscanf(arg, "%s %s\n\r", str, fname)) {
-        send_to_char("format: create <zone number>\n\r", ch);
-        REMOVE_BIT(SHAPE_ROOM(ch)->flags, SHAPE_ROOM_LOADED);
-        return -1;
-    }
-
-    tmp = atoi(fname);
-    if ((tmp <= 0) || (tmp > MAX_ZONES)) {
-        send_to_char("Weird zone number. Aborted.\n\r", ch);
-        REMOVE_BIT(SHAPE_ROOM(ch)->flags, SHAPE_ROOM_LOADED);
-        return -1;
-    }
-
-    tmp = get_permission(tmp, ch);
-    if (!tmp) {
-        send_to_char("You may not create room here. Aborted.\n\r", ch);
-        REMOVE_BIT(SHAPE_ROOM(ch)->flags, SHAPE_ROOM_LOADED);
-        return -1;
-    }
-
-    sprintf(str, SHAPE_ROM_DIR, fname);
-
-    //  send_to_char(str,ch);
-    f = fopen(str, "r+");
-    if (f == 0) {
-        send_to_char("could not open that file.\n\r", ch);
-        REMOVE_BIT(SHAPE_ROOM(ch)->flags, SHAPE_ROOM_LOADED);
-        return -1;
-    }
-    strcpy(SHAPE_ROOM(ch)->f_from, str);
-    SET_BIT(SHAPE_ROOM(ch)->flags, SHAPE_FILENAME);
-    sprintf(SHAPE_ROOM(ch)->f_old, SHAPE_ROM_BACKDIR, fname);
-
-    tmp = find_mob(f, 99999);
-    if (tmp == -1) {
-        send_to_char("corrupted zone file? dropped.\n\r", ch);
-        fclose(f);
-        return -1;
-    }
-
-    sprintf(str, "creating room at zone %s\n\r", fname);
-    send_to_char(str, ch);
-    new_room(ch, number);
-    SET_BIT(SHAPE_ROOM(ch)->flags, SHAPE_ROOM_LOADED);
-    SHAPE_ROOM(ch)
-        ->exit_chosen
-        = -1;
-    fclose(f);
-    SHAPE_ROOM(ch)
-        ->room->number
-        = append_room(ch, arg);
-    sprintf(str, "causing the eternal order to shiver, you created a room #%d\n\r",
-        SHAPE_ROOM(ch)->room->number);
-    send_to_char(str, ch);
-    return number;
-}
 /*****************----------------------------------******************/
 // #define min(a,b) (((a)<(b))? (a):(b))
-int replace_room(struct char_data* ch, char* arg)
+// Backs up f_from to f_old and rewrites f_from replacing or deleting room #num.
+// Returns num on success or -1 on error.
+// Bug: the backup copy loop writes the final byte twice on EOF; if i == num and EOF occurs
+// before '#', oldnum retains num and writes a trailing #<num>.
+int replace_room(const struct char_data* ch, const char* arg)
 {
     /* copy f1 to f2, replacing mob #num with new mob */
     char str[255];
@@ -1492,115 +1434,8 @@ int replace_room(struct char_data* ch, char* arg)
     fclose(f2);
     return num;
 }
-int append_room(struct char_data* ch, char* arg)
-{
-    /* copy f1 to f2, appending mob #next-in-file with new mob */
-    char str[255], fname[80];
-    char* f_from;
-    char* f_old;
-    char c;
-    int i, i1, check;
-    FILE* f1;
-    FILE* f2;
-    /*  if(3!=sscanf(arg,"%s %s %s",str,f_from,f_old)){
-    send_to_char("format is <file_from> <file_to>\n\r",ch);
-    return -1;
-  }*/
-    if (!IS_SET(SHAPE_ROOM(ch)->flags, SHAPE_FILENAME)) {
-        if (2 != sscanf("%s %s", str, fname)) {
-            if (!IS_SET(SHAPE_ROOM(ch)->flags, SHAPE_FILENAME)) {
-                send_to_char("No file defined to write into. Use 'add <filename>\n\r'",
-                    ch);
-                return -1;
-            }
-        } else {
-            sprintf(SHAPE_ROOM(ch)->f_from, SHAPE_ROM_DIR, fname);
-            sprintf(SHAPE_ROOM(ch)->f_old, SHAPE_ROM_BACKDIR, fname);
-            SET_BIT(SHAPE_ROOM(ch)->flags, SHAPE_FILENAME);
-        }
-    }
-    if (SHAPE_ROOM(ch)->permission == 0) {
-        send_to_char("You may not do that in this zone.\n\r", ch);
-        return -1;
-    }
-
-    sprintf(str, "Adding a new room to zone file %s.\n\r", SHAPE_ROOM(ch)->f_from);
-    send_to_char(str, ch);
-    if (!IS_SET(SHAPE_ROOM(ch)->flags, SHAPE_ROOM_LOADED)) {
-        send_to_char("you have no room to add...\n\r", ch);
-        return -1;
-    }
-
-    f_from = SHAPE_ROOM(ch)->f_from;
-    f_old = SHAPE_ROOM(ch)->f_old;
-
-    /* Here goes file backuping... */
-    f1 = fopen(f_from, "r+");
-    if (!f1) {
-        send_to_char("could not open source file\n\r", ch);
-        return -1;
-    }
-    f2 = fopen(f_old, "w+");
-    if (!f2) {
-        send_to_char("could not open backup file\n\r", ch);
-        fclose(f1);
-        return -1;
-    }
-    do {
-        check = fscanf(f1, "%c", &c);
-        fprintf(f2, "%c", c);
-    } while (check != EOF);
-    fclose(f1);
-    fclose(f2);
-
-    if (!strcmp(f_from, f_old)) {
-        send_to_char("better make source and target files different\n\r", ch);
-        return -1;
-    }
-
-    f1 = fopen(f_old, "r+");
-    if (!f1) {
-        send_to_char("could not open backup file\n\r", ch);
-        return -1;
-    }
-    f2 = fopen(f_from, "w+");
-    if (!f2) {
-        send_to_char("could not open target file\n\r", ch);
-        fclose(f1);
-        return -1;
-    }
-
-    do {
-
-        do {
-            check = fscanf(f1, "%c", &c);
-            fprintf(f2, "%c", c);
-        } while ((c != '#') && (check != EOF));
-        i1 = i;
-        fscanf(f1, "%d", &i);
-        if (i != 99999)
-            fprintf(f2, "%-d", i);
-    } while ((i != 99999) && (check != EOF));
-
-    if (check == EOF) {
-        send_to_char("no final record  in source file\n\r", ch);
-    }
-
-    fseek(f2, -1, SEEK_CUR);
-    write_room(f2, SHAPE_ROOM(ch)->room, i1 + 1);
-    SHAPE_ROOM(ch)
-        ->room->number
-        = i1 + 1;
-    sprintf(str, "The room is added to database. New number is #%d\n\r", i1 + 1);
-    send_to_char(str, ch);
-    ch->specials.prompt_value = i1 + 1;
-
-    fprintf(f2, "#99999\n\r$~\n\r");
-    fclose(f1);
-    fclose(f2);
-    return i1 + 1;
-}
 // #define RELEASE(x) if(x) RELEASE(x)
+// Frees ch's room shaping buffer (exits, extra descriptions, affects, strings) and clears flags.
 void free_room(struct char_data* ch)
 {
     int i;
@@ -1610,12 +1445,20 @@ void free_room(struct char_data* ch)
     if (!SHAPE_ROOM(ch))
         return;
     if (IS_SET(SHAPE_ROOM(ch)->flags, SHAPE_ROOM_LOADED)) {
-        for (i = 0; i < NUM_OF_DIRS; i++)
+        for (i = 0; i < NUM_OF_DIRS; i++) {
+            room_direction_data* const room_exit = SHAPE_ROOM(ch)->room->dir_option[i];
+            if (room_exit) {
+                RELEASE(room_exit->general_description);
+                RELEASE(room_exit->keyword);
+            }
             RELEASE(SHAPE_ROOM(ch)->room->dir_option[i]);
+        }
 
         tmpdescr = SHAPE_ROOM(ch)->room->ex_description;
         while (tmpdescr) {
             tmpdescr2 = tmpdescr->next;
+            RELEASE(tmpdescr->keyword);
+            RELEASE(tmpdescr->description);
             RELEASE(tmpdescr);
             tmpdescr = tmpdescr2;
         }
@@ -1649,13 +1492,14 @@ void free_room(struct char_data* ch)
     if (GET_POS(ch) <= POSITION_SHAPING)
         GET_POS(ch) = POSITION_STANDING;
 }
-/****************************** main() ********************************/
+// Dispatches named room-shaping commands (create/new, load, save, add, free, done, delete,
+// implement).
 void extra_coms_room(struct char_data* ch, char* argument)
 {
 
     /*  extern struct room_data *character_list;*/
     //  extern struct room_data world;
-    int comm_key, room_number;
+    int comm_key, room_number, tmp;
     char str[1000];
 
     room_number = ch->in_room;
@@ -1674,6 +1518,11 @@ void extra_coms_room(struct char_data* ch, char* argument)
                 strcpy(str, "weird");
 
             if (!strncmp(str, "create", strlen(str))) {
+                comm_key = SHAPE_CREATE;
+                break;
+            }
+            /* 'shape room new <zone>' arrives here as "new <zone>". */
+            if (!strncmp(str, "new", strlen(str))) {
                 comm_key = SHAPE_CREATE;
                 break;
             }
@@ -1710,7 +1559,6 @@ void extra_coms_room(struct char_data* ch, char* argument)
             //      send_to_char("load   <room #>;\n\r",ch);
             //      send_to_char("add    <zone #>;\n\r",ch);
             send_to_char("save  - to save changes to the disk database;\n\r", ch);
-            send_to_char("delete - to remove the loaded room from the disk database;\n\r", ch);
             send_to_char("implement - applies changes to the game, leaving disk intact;\n\r", ch);
             send_to_char("done - to save your job, implement it and stop shaping.;\n\r", ch);
             send_to_char("free - to stop shaping.;\n\r", ch);
@@ -1726,8 +1574,8 @@ void extra_coms_room(struct char_data* ch, char* argument)
         send_to_char("You released the room and stopped shaping.\n\r", ch);
         break;
     case SHAPE_CREATE:
-        if (create_room(ch, argument) < 0)
-            free_room(ch);
+        /* World files are made outside the game; new picked last + 1. */
+        shape_disabled(ch, "/", argument);
         break;
 
     case SHAPE_LOAD:
@@ -1746,14 +1594,18 @@ void extra_coms_room(struct char_data* ch, char* argument)
             send_to_char("You have nothing to save.\n\r", ch);
         break;
     case SHAPE_ADD:
-        if (IS_SET(SHAPE_ROOM(ch)->flags, SHAPE_ROOM_LOADED))
-            append_room(ch, argument);
-        else
-            send_to_char("You have nothing to add.\n\r", ch);
+        /* Appended a new room as last + 1 to the zone file. */
+        shape_disabled(ch, "/", argument);
         break;
     case SHAPE_DELETE:
+        /* Rewrote the zone file to drop the room. */
         if (SHAPE_ROOM(ch)->procedure != SHAPE_DELETE) {
-            send_to_char("You are about to remove this room from database.\n\r Are you sure? (type 'yes' to confirm:\n\r", ch);
+            shape_disabled(ch, "/", argument);
+            break;
+        }
+        // Note: dead unreachable code below (procedure is never set to SHAPE_DELETE).
+        if (SHAPE_ROOM(ch)->procedure != SHAPE_DELETE) {
+            send_to_char("You are about to remove this room from database.\n\r Are you sure? (type 'yes' to confirm):\n\r", ch);
             SHAPE_ROOM(ch)
                 ->procedure
                 = SHAPE_DELETE;
@@ -1764,7 +1616,9 @@ void extra_coms_room(struct char_data* ch, char* argument)
         }
         while (*argument && (*argument <= ' '))
             argument++;
-        if (!strcmp("yes", argument)) {
+        for (tmp = strlen(argument); tmp > 0 && argument[tmp - 1] <= ' '; tmp--)
+            argument[tmp - 1] = 0;
+        if (!str_cmp("yes", argument)) {
             SET_BIT(SHAPE_ROOM(ch)->flags, SHAPE_DELETE_ACTIVE);
             replace_room(ch, argument);
             send_to_char("You still continue to shape it, though - take your chance.\n\r", ch);
@@ -1785,7 +1639,13 @@ void extra_coms_room(struct char_data* ch, char* argument)
         break;
     case SHAPE_DONE:
         if (IS_SET(SHAPE_ROOM(ch)->flags, SHAPE_ROOM_LOADED)) {
-            replace_room(ch, argument);
+            /* A failed save must not throw the edits away. */
+            if (replace_room(ch, argument) < 0) {
+                send_to_char("Not saved - still shaping. Fix the problem and /done again,\n\r"
+                             "or /free to discard.\n\r",
+                    ch);
+                break;
+            }
             implement_room(ch);
         } else
             send_to_char("You have nothing to save.\n\r", ch);

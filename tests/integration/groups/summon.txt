@@ -1,0 +1,1 @@
+summon at a player in a dark room, its zone-distance bonus that uses exclusive or, the stay-zone gear a target summoned across zones leaves, and a target who quits mid-cast is not summoned

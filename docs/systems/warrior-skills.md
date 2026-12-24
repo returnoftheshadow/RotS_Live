@@ -4,7 +4,7 @@
 handlers in `act_offe.cpp` (kick/bash/bite/rend/maul/berserk), `fight.cpp` (find-weakness,
 natural attacks, frenzy hooks), `olog_hai.cpp` (smash/cleave/overrun/frenzy),
 `wild_fighting_handler.cpp` (wild-swing multiplier). Damage is applied through the **live**
-`damage()` in `fight.cpp` (not the unused `combat_manager`).
+`damage()` in `fight.cpp`.
 **Status:** ✅ active/passive warrior skills; race-gated combat skills included with their gate.
 
 ## How to read this doc

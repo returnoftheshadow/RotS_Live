@@ -1,6 +1,5 @@
 
 #include "char_utils.h"
-#include "environment_utils.h"
 #include "object_utils.h"
 #include "spells.h"
 
@@ -15,17 +14,20 @@
 #include <cmath>
 
 #include "comm.h" // for send_to_char
+#include <chrono>
 #include <cstring>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <sstream>
 #include <string>
 
 struct race_bodypart_data;
 
 // TODO(dgurley):  Move these tables elsewhere or provide accessors or something.
+// Precomputed 100 * sqrt(n) lookup table (defined in consts.cpp).
 extern sh_int square_root[];
-// extern race_bodypart_data bodyparts[MAX_BODYTYPES]; // Due to where this is located, this currently isn't possible to support here.
+// extern race_bodypart_data bodyparts[MAX_BODYTYPES];
 
 namespace utils {
 //============================================================================
@@ -38,18 +40,6 @@ bool is_pc(const char_data& character)
 bool is_npc(const char_data& character)
 {
     return utils::is_set(character.specials2.act, (long)MOB_ISNPC);
-}
-
-//============================================================================
-bool is_mob(const char_data& character)
-{
-    return is_npc(character) && character.nr >= 0;
-}
-
-//============================================================================
-bool is_retired(const char_data& character)
-{
-    return utils::is_set(character.specials2.act, (long)PLR_RETIRED);
 }
 
 //============================================================================
@@ -71,23 +61,9 @@ bool is_preference_flagged(const char_data& character, long flag)
 }
 
 //============================================================================
-// Apparently this isn't used.
-//============================================================================
-bool is_player_mode_on(const char_data& character, long flag)
-{
-    return false;
-    // there is no character.specials2.mode
-    // return base_utils::is_set(character.specials2.mode, flag);
-}
-
-//============================================================================
 bool is_affected_by(const char_data& character, long skill_id)
 {
     return utils::is_set(character.specials.affected_by, skill_id);
-}
-
-const bool is_fighting(const char_data& character) {
-    return character.specials.fighting;
 }
 
 void add_spirits(char_data* character, int spirits)
@@ -104,24 +80,14 @@ void set_spirits(char_data* character, int spirits)
     }
 }
 
-int get_spirits(char_data* character)
+int get_spirits(const char_data* character)
 {
     return character->points.spirit;
 }
 
-int get_current_moves(char_data* character)
-{
-    return character->tmpabilities.move;
-}
-
-int get_max_moves(char_data* character)
+int get_max_moves(const char_data* character)
 {
     return character->abilities.move;
-}
-
-int get_current_hit(const char_data& character)
-{
-    return character.tmpabilities.hit;
 }
 
 int get_max_hit(const char_data& character)
@@ -141,63 +107,6 @@ affected_type* is_affected_by_spell(char_data& character, int skill_id)
     }
 
     return nullptr;
-}
-
-//============================================================================
-const char* his_or_her(const char_data& character)
-{
-    switch (character.player.sex) {
-    case 0:
-        return "its";
-        break;
-    case 1:
-        return "his";
-        break;
-    case 2:
-        return "her";
-        break;
-    default:
-        return "its";
-        break;
-    }
-}
-
-//============================================================================
-const char* he_or_she(const char_data& character)
-{
-    switch (character.player.sex) {
-    case 0:
-        return "it";
-        break;
-    case 1:
-        return "he";
-        break;
-    case 2:
-        return "she";
-        break;
-    default:
-        return "it";
-        break;
-    }
-}
-
-//============================================================================
-const char* him_or_her(const char_data& character)
-{
-    switch (character.player.sex) {
-    case 0:
-        return "it";
-        break;
-    case 1:
-        return "him";
-        break;
-    case 2:
-        return "her";
-        break;
-    default:
-        return "it";
-        break;
-    }
 }
 
 //============================================================================
@@ -269,23 +178,6 @@ int get_condition(const char_data& character, int index)
 }
 
 //============================================================================
-void set_condition(char_data& character, int index, sh_int value)
-{
-    if (index >= 0 && index <= 2) {
-        character.specials2.conditions[index] = value;
-    }
-}
-
-//============================================================================
-int get_index(const char_data& character)
-{
-    if (is_npc(character))
-        return -1;
-
-    return character.player_index;
-}
-
-//============================================================================
 const char* get_name(const char_data& character)
 {
     if (is_npc(character))
@@ -294,7 +186,49 @@ const char* get_name(const char_data& character)
     return character.player.name;
 }
 
+const char* get_name_or_someone(const char_data& character)
+{
+    const char* const name = get_name(character);
+    if (name == nullptr || *name == '\0') {
+        return UNNAMED_CHARACTER_NAME;
+    }
+    return name;
+}
+
 //============================================================================
+namespace {
+    // The world time that one game hour (tick) lasts.
+    constexpr std::chrono::seconds GAME_HOUR_LENGTH(SECS_PER_MUD_HOUR);
+
+    // GAME_HOUR_LENGTH in WorldClock's own units.
+    constexpr WorldClock::duration GAME_HOUR_IN_WORLD_TIME = GAME_HOUR_LENGTH;
+
+    // The longest WorldClock span, counted in game hours. get_mob_age_in_ticks() narrows ages to
+    // int on the strength of this bound.
+    constexpr WorldClock::rep MOST_GAME_HOURS_IN_A_WORLD_SPAN
+        = std::numeric_limits<WorldClock::rep>::max() / GAME_HOUR_IN_WORLD_TIME.count();
+    static_assert(MOST_GAME_HOURS_IN_A_WORLD_SPAN <= std::numeric_limits<int>::max(),
+        "A WorldClock span counted in game hours must fit in an int.");
+}
+
+//============================================================================
+int get_mob_age_in_ticks(const char_data& mob, WorldClock::time_point now)
+{
+    const WorldClock::duration age = now - mob.spawned_at;
+    const WorldClock::rep age_in_ticks = age / GAME_HOUR_LENGTH;
+    if (age_in_ticks < 0) {
+        return 0;
+    }
+    return static_cast<int>(age_in_ticks);
+}
+
+//============================================================================
+void set_mob_age_in_ticks(char_data& mob, int ticks, WorldClock::time_point now)
+{
+    mob.spawned_at = now - ticks * GAME_HOUR_LENGTH;
+}
+
+// Bug: does not bounds-check skill_id.
 const char* get_skill_name(const int skill_id)
 {
     const skill_data* skills = get_skill_array();
@@ -318,15 +252,7 @@ int get_level_legend_cap(const char_data& character)
 }
 
 //============================================================================
-int get_level_b(const char_data& character)
-{
-    if (is_npc(character))
-        return character.player.level;
-
-    return std::min(character.player.level, character.player.level / 3 + (LEVEL_MAX * 2 / 3));
-}
-
-//============================================================================
+// Bug: checks prof > MAX_PROFS without checking prof < 0 or character.profs == nullptr.
 int get_prof_level(int prof, const char_data& character)
 {
     if (prof == PROF_GENERAL || is_npc(character) || prof > MAX_PROFS)
@@ -336,20 +262,7 @@ int get_prof_level(int prof, const char_data& character)
 }
 
 //============================================================================
-int get_max_race_prof_level(int prof, const char_data& character)
-{
-    int max_prof_level = 30;
-
-    if (character.player.race == RACE_ORC) {
-        max_prof_level = 20;
-    } else if (character.player.race == RACE_URUK && prof == PROF_MAGE) {
-        max_prof_level = 27;
-    }
-
-    return max_prof_level;
-}
-
-//============================================================================
+// Bug: checks prof > MAX_PROFS without checking prof < 0 or character.profs == nullptr.
 void set_prof_level(int prof, char_data& character, sh_int value)
 {
     if (prof == PROF_GENERAL || prof > MAX_PROFS || is_npc(character))
@@ -358,11 +271,11 @@ void set_prof_level(int prof, char_data& character, sh_int value)
     character.profs->prof_level[prof] = value;
 }
 
-//============================================================================
+// Bug: checks prof > MAX_PROFS without checking prof < 0 or character.profs == nullptr.
 int get_prof_coof(int prof, const char_data& character)
 {
     if (prof > MAX_PROFS)
-        return 0; // should add assert functionality for this
+        return 0;
 
     if (prof == PROF_GENERAL)
         return 1000;
@@ -380,14 +293,12 @@ int get_prof_coof(int prof, const char_data& character)
     return return_prof_coof;
 }
 
-//============================================================================
+// Bug: checks prof > MAX_PROFS without checking prof < 0 or character.profs == nullptr.
 int get_prof_points(int prof, const char_data& character)
 {
-    // Added a safety check.
     if (prof > MAX_PROFS)
         return 0;
 
-    // Add is_npc check like above?  Not in the current macro, so I won't be adding new functionality.
     return character.profs->prof_coof[prof];
 }
 
@@ -411,7 +322,8 @@ int get_highest_coeffs(const char_data& character)
     return prof + 1;
 }
 
-//============================================================================
+// Caps strength above the per-race threshold (20 for hobbits, 22 for other races <= 21)
+// by halving the excess.
 int get_bal_strength(const char_data& character)
 {
     // dgurley:  I agree with the intent behind this function, but not it's implementation.
@@ -455,53 +367,6 @@ int get_bal_strength(const char_data& character)
 
     // Otherwise, only even points of strength count.
     int bounded_strength = race_strength_cap + ((character.tmpabilities.str - race_strength_cap) / 2);
-    return bounded_strength;
-}
-
-//============================================================================
-double get_bal_strength_d(const char_data& character)
-{
-    // dgurley:  I agree with the intent behind this function, but not it's implementation.
-    // I don't think that there should be a racial normalization factor.  However, we could
-    // treat all high strength scores with diminishing returns.  This function wouldn't be
-    // the correct place to do that though - it would be in whatever function is using strength.
-
-    static const double max_race_str[] = {
-        22, // IMM
-        22, // HUMAN
-        22, // DWARF
-        22, // WOOD
-        20, // HOBBIT
-        22, // HIGH ELF
-        22,
-        22,
-        22,
-        22,
-        22,
-        22, // URUK
-        22, // HARAD
-        22, // COMMON ORC
-        22, // EASTERLING
-        22, // LHUTH
-        22,
-        22,
-        22,
-        22,
-        22, // TROLL
-        22
-    };
-
-    // If the character's strength is within normal bounds for their race, just return it.
-    int race = character.player.race;
-    if (race > 21)
-        return character.tmpabilities.str;
-
-    double race_strength_cap = max_race_str[race];
-    if (character.tmpabilities.str <= race_strength_cap)
-        return character.tmpabilities.str;
-
-    // Otherwise, only even points of strength count.
-    double bounded_strength = race_strength_cap + ((character.tmpabilities.str - race_strength_cap) * 0.5);
     return bounded_strength;
 }
 
@@ -823,18 +688,6 @@ long get_idnum(const char_data& character)
 }
 
 //============================================================================
-bool is_awake(const char_data& character)
-{
-    return character.specials.position > POSITION_SLEEPING;
-}
-
-//============================================================================
-int get_ranking_tier(const char_data& character)
-{
-    return get_ranking_tier(character.player.ranking);
-}
-
-//============================================================================
 int get_ranking_tier(int ranking)
 {
     if (ranking <= 3)
@@ -843,11 +696,10 @@ int get_ranking_tier(int ranking)
     return 4;
 }
 
-//============================================================================
-// Functions in this namespace do not belong in this file and need to be moved
-// elsewhere.
-//============================================================================
+// Temporary helpers pending relocation to their owning modules.
 namespace TEMPORARY {
+    // Returns the confuse penalty (duration * 2 - 10) from the first SPELL_CONFUSE affect on
+    // character, or 0 if none is found.
     int ch_get_confuse_modifier(const char_data& character)
     {
         int modifier = 0;
@@ -867,7 +719,8 @@ namespace TEMPORARY {
     }
 }
 
-//============================================================================
+// Bug: calls get_knowledge() instead of get_raw_knowledge(), so get_skill() subtracts
+// ch_get_confuse_modifier() twice when AFF_CONFUSE is set.
 int get_raw_skill(const char_data& character, int skill_index)
 {
     if (character.player.bodytype == 2)
@@ -891,14 +744,6 @@ int get_skill(const char_data& character, int skill_index)
 }
 
 //============================================================================
-void set_skill(char_data& character, int skill_index, byte value)
-{
-    if (character.skills) {
-        character.skills[skill_index] = value;
-    }
-}
-
-//============================================================================
 int get_raw_knowledge(const char_data& character, int skill_index)
 {
     if (!character.knowledge)
@@ -917,14 +762,6 @@ int get_knowledge(const char_data& character, int skill_index)
     }
 
     return raw_knowledge;
-}
-
-//============================================================================
-void set_knowledge(char_data& character, int skill_index, byte value)
-{
-    if (character.knowledge) {
-        character.knowledge[skill_index] = value;
-    }
 }
 
 //============================================================================
@@ -951,68 +788,6 @@ bool is_twohanded(const char_data& character)
 }
 
 //============================================================================
-bool can_carry_object(const char_data& character, const obj_data& object)
-{
-    bool can_lift_object = character.specials.carry_weight + object.obj_flags.weight < get_carry_weight_limit(character);
-    bool has_hands_free = character.specials.carry_items + 1 < get_carry_item_limit(character);
-
-    return can_lift_object && has_hands_free;
-}
-
-//============================================================================
-bool can_see(const char_data& character, const weather_data& weather, const room_data& room)
-{
-    if (character.in_room == NOWHERE)
-        return false;
-
-    if (is_affected_by(character, AFF_BLIND))
-        return false;
-
-    if (is_player_flagged(character, PLR_WRITING))
-        return false;
-
-    if (is_shadow(character))
-        return true;
-
-    // need the current room for the character as well.
-    if (utils::is_light(room, weather))
-        return true;
-
-    if (is_affected_by(character, AFF_INFRARED) || is_preference_flagged(character, PRF_HOLYLIGHT))
-        return true;
-
-    if (weather.moonlight > 0 && is_affected_by(character, AFF_MOONVISION) && utils::is_room_outside(room))
-        return true;
-
-    return true;
-}
-
-//============================================================================
-bool can_see_object(const char_data& character, const obj_data& object, const weather_data& weather,
-    const room_data& room)
-{
-    int item_flags = object.obj_flags.extra_flags;
-
-    if (is_shadow(character)) {
-        return utils::is_set(item_flags, ITEM_MAGIC)
-            || utils::is_set(item_flags, ITEM_WILLPOWER);
-    } else {
-        return can_see(character, weather, room)
-            && (!utils::is_set(item_flags, ITEM_INVISIBLE)
-                || is_affected_by(character, AFF_DETECT_INVISIBLE));
-    }
-}
-
-//============================================================================
-bool can_get_object(const char_data& character, const obj_data& object, const weather_data& weather,
-    const room_data& room)
-{
-    return utils::can_wear(object, ITEM_TAKE)
-        && can_carry_object(character, object)
-        && can_see_object(character, object, weather, room);
-}
-
-//============================================================================
 bool is_shadow(const char_data& character)
 {
     if (is_npc(character)) {
@@ -1035,21 +810,9 @@ bool is_race_evil(const char_data& character)
 }
 
 //============================================================================
-bool is_race_easterling(const char_data& character)
-{
-    return is_race_easterling(character.player.race);
-}
-
-//============================================================================
 bool is_race_magi(const char_data& character)
 {
     return is_race_magi(character.player.race);
-}
-
-//============================================================================
-bool is_race_haradrim(const char_data& character)
-{
-    return is_race_haradrim(character.player.race);
 }
 
 //============================================================================
@@ -1070,7 +833,8 @@ bool is_race_easterling(int race)
     return race == 14;
 }
 
-//============================================================================
+// Matches RACE_MAGUS (15) only; unlike the RACE_MAGI macro (15 or 18), Haradrim are tested
+// separately by is_race_haradrim().
 bool is_race_magi(int race)
 {
     return race == 15;
@@ -1083,70 +847,6 @@ bool is_race_haradrim(int race)
 }
 
 //============================================================================
-const char* get_object_string(const char_data& character, const obj_data& object,
-    const weather_data& weather, const room_data& room)
-{
-    if (can_see_object(character, object, weather, room)) {
-        return object.short_description;
-    } else {
-        return "something";
-    }
-}
-
-//============================================================================
-const char* get_object_name(const char_data& character, const obj_data& object,
-    const weather_data& weather, const room_data& room)
-{
-    if (can_see_object(character, object, weather, room)) {
-        // dgurley: fname isn't thread safe
-        return fname(object.name);
-    } else {
-        return "something";
-    }
-}
-
-//============================================================================
-bool is_good(const char_data& character)
-{
-    return character.specials2.alignment >= 100;
-}
-
-//============================================================================
-bool is_evil(const char_data& character)
-{
-    return character.specials2.alignment <= -100;
-}
-
-//============================================================================
-bool is_neutral(const char_data& character)
-{
-    return !is_good(character) && !is_evil(character);
-}
-
-//============================================================================
-bool is_hostile_to(const char_data& character, const char_data& victim)
-{
-    if (!is_npc(character))
-        return false;
-
-    // An NPC from the other side of the race war than the victim will be hostile.
-    if (character.player.race != 0 && !is_npc(victim) && other_side(&character, &victim))
-        return true;
-
-    // An NPC is hostile if it has a preference for the victim's race set.
-    if (is_preference_flagged(character, 1 << victim.player.race))
-        return true;
-
-    return false;
-}
-
-//============================================================================
-bool is_rp_race_check(const char_data& character, const char_data& victim)
-{
-    return (is_npc(character) && character.specials2.rp_flag != 0) || utils::is_set(character.specials2.rp_flag, 1 << victim.player.race);
-}
-
-//============================================================================
 bool is_riding(const char_data& character)
 {
     return character.mount_data.mount && char_exists(character.mount_data.mount_number);
@@ -1156,57 +856,6 @@ bool is_riding(const char_data& character)
 bool is_ridden(const char_data& character)
 {
     return character.mount_data.rider && char_exists(character.mount_data.rider_number);
-}
-
-//============================================================================
-const char* get_prof_abbrev(const char_data& character)
-{
-    if (is_npc(character))
-        return "--";
-
-    static const char* prof_abbrevs[] = {
-        "--", "Mu", "Cl", "Ra", "Wa"
-    };
-
-    int prof = character.player.prof;
-    return prof_abbrevs[prof];
-}
-
-//============================================================================
-const char* get_race_abbrev(const char_data& character)
-{
-    if (is_npc(character))
-        return "--";
-
-    // dgurley:  Unsure the extra padding is necessary.
-    // Just copying the table from consts.
-    const char* race_abbrevs[] = {
-        "Imm",
-        "Hum",
-        "Dwf",
-        "WdE",
-        "Hob",
-        "HiE",
-        "Beo",
-        "??",
-        "??",
-        "??",
-        "??",
-        "Urk",
-        "Har",
-        "Orc",
-        "Eas",
-        "Lhu",
-        "??",
-        "??",
-        "??",
-        "??",
-        "Trl",
-        "??"
-    };
-
-    int race = character.player.race;
-    return race_abbrevs[race];
 }
 
 int get_race(const char_data& character)
@@ -1304,12 +953,6 @@ int get_perception(const char_data& character)
 }
 
 //============================================================================
-bool is_mental(const char_data& character)
-{
-    return is_shadow(character) || (!is_npc(character) && is_preference_flagged(character, PRF_MENTAL));
-}
-
-//============================================================================
 game_types::player_specs get_specialization(const char_data& character)
 {
     if (is_npc(character) || character.profs == NULL)
@@ -1343,12 +986,6 @@ bool is_resistant(const char_data& character, int attack_group)
 }
 
 //============================================================================
-bool is_vulnerable(const char_data& character, int attack_group)
-{
-    return (character.specials.vulnerability & (1 << attack_group)) != 0;
-}
-
-//============================================================================
 bool is_guardian(const char_data& character)
 {
     return is_npc(character) && is_affected_by(character, AFF_CHARM)
@@ -1360,7 +997,7 @@ int get_energy_regen(const char_data& character)
 {
     int regen = character.points.ENE_regen;
 
-    // woah now dre, const_casts are not legit.  leaky abstraction for sure
+    // wild_fighting_handler takes a non-const char_data*.
     player_spec::wild_fighting_handler handler(const_cast<char_data*>(&character));
     regen *= handler.get_attack_speed_multiplier();
 
@@ -1394,7 +1031,8 @@ int char_data::get_max_practice_count() const
     const int free_pracs = 10;
 
     int base_pracs = player.level * PRACS_PER_LEVEL;
-    int bonus_lea_pracs = player.level * get_max_lea() / LEA_PRAC_FACTOR;
+    // Read constabilities.lea so level-up learning gains count before affect_total() runs.
+    int bonus_lea_pracs = player.level * constabilities.lea / LEA_PRAC_FACTOR;
 
     return base_pracs + bonus_lea_pracs + free_pracs;
 }
@@ -1403,20 +1041,6 @@ int char_data::get_max_practice_count() const
 void char_data::update_available_practice_sessions()
 {
     specials2.spells_to_learn = get_max_practice_count() - get_spent_practice_count();
-}
-
-//============================================================================
-void char_data::reset_skills()
-{
-    if (skills == NULL || knowledge == NULL)
-        return;
-
-    for (int index = 0; index < MAX_SKILLS; ++index) {
-        skills[index] = 0;
-        knowledge[index] = 0;
-    }
-
-    specials2.spells_to_learn = get_max_practice_count();
 }
 
 //============================================================================
@@ -1708,10 +1332,22 @@ std::string player_damage_details::get_damage_report(const char_data* character)
         int ability_index = iter->first;
         if (ability_index > 128 && ability_index >= TYPE_HIT && ability_index < 152) {
             const attack_hit_type& hit_text = get_hit_text(ability_index);
+            // Bug: range check admits 145..151, past attack_hit_text[] (TYPE_HIT..TYPE_HIT+14);
+            // SKILL_TRAP (151) reads out of bounds here, and the garbage string is then sprintf'd
+            // without a bound into 25-byte ability_name.
             sprintf(ability_name, "%-24s", hit_text.singular);
         } else {
-            const skill_data& skill = skills[iter->first];
-            sprintf(ability_name, "%-24s", skill.name);
+            // Only skills have names here; other attack types (TYPE_SUFFERING) get a numbered label.
+            const char* skill_name = nullptr;
+            if (ability_index >= 0 && ability_index < MAX_SKILLS) {
+                skill_name = skills[ability_index].name;
+            }
+            char unnamed_label[sizeof(ability_name)];
+            if (skill_name == nullptr || *skill_name == '\0') {
+                snprintf(unnamed_label, sizeof(unnamed_label), "attack type %d", ability_index);
+                skill_name = unnamed_label;
+            }
+            snprintf(ability_name, sizeof(ability_name), "%-24s", skill_name);
         }
 
         const damage_details& details = iter->second;
@@ -1723,6 +1359,7 @@ std::string player_damage_details::get_damage_report(const char_data* character)
         message_writer << std::fixed;
         message_writer.precision(2);
         message_writer << ", Average: " << details.get_average_damage() << "> ";
+        // Bug: divides by total_damage_dealt without guarding total_damage_dealt == 0.
         message_writer << (details.get_total_damage() / double(total_damage_dealt)) * 100;
         message_writer << "% of damage";
         message_writer << std::endl;
@@ -1773,6 +1410,7 @@ std::string group_damaga_data::get_damage_report() const
         message_writer.precision(2);
         message_writer << ", Average: " << details.get_average_damage();
         message_writer << ", DPS: " << details.get_dps() << "> ";
+        // Bug: divides by total_damage_dealt without guarding total_damage_dealt == 0.
         message_writer << (details.get_total_damage() / double(total_damage_dealt)) * 100;
         message_writer << "% of group damage";
         message_writer << std::endl;
@@ -1822,12 +1460,6 @@ bool group_data::remove_member(char_data* member)
 }
 
 //============================================================================
-bool group_data::is_member(struct char_data* character) const
-{
-    return std::find(members.begin(), members.end(), character) != members.end();
-}
-
-//============================================================================
 void group_data::get_pcs_in_room(char_vector& pc_vec, int room_number) const
 {
     for (const_char_iter iter = members.begin(); iter != members.end(); ++iter) {
@@ -1856,9 +1488,9 @@ void group_data::track_combat_time(char_data* character, float elapsed_seconds)
 
 //============================================================================
 namespace string_func {
+// Returns true if C-strings a and b are byte-identical (assumes both are non-null).
 bool equals(const char* a, const char* b) { return strcmp(a, b) == 0; }
 
+// Returns true if a is null or empty.
 bool is_null_or_empty(const char* a) { return !a || a[0] == '\0'; }
-
-bool contains(const char* a, const char* b) { return strstr(a, b) != NULL; }
 }

@@ -9,25 +9,48 @@
  **************************************************************************/
 
 #include "platdef.h"
+#include <algorithm>
 #include <ctype.h>
+#include <optional>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
 
+#include "account_errors.h"
+#include "account_management.h"
+#include "account_ppc.h"
+#include "ascii.h"
+#include "class_menu.h"
 #include "color.h"
 #include "comm.h"
 #include "db.h"
+#include "freed_watch.h"
+#include "game_boot_options.h"
 #include "handler.h"
+#include "input_command_list.h"
+#include "input_command_parser.h"
 #include "interpre.h"
 #include "limits.h"
+#include "login_steps.h"
 #include "mail.h"
+#include "mob_progs/banker.h"
+#include "mob_csv_extract.h"
+#include "perf_monitor.h"
 #include "pkill.h"
+#include "player_id_record.h"
+#include "profession_points.h"
 #include "profs.h"
 #include "protos.h"
+#include "savebench.h"
+#include "script.h"
 #include "spells.h"
+#include "standard_classes.h"
 #include "structs.h"
 #include "utils.h"
-#include "mob_csv_extract.h"
 
 #include "big_brother.h"
 #include "char_utils.h"
@@ -50,16 +73,19 @@
 
 #define FULL_TARGET (131071 & ~TAR_SELF_NONO & ~TAR_IGNORE)
 
-extern struct prof_type existing_profs[DEFAULT_PROFS];
 extern struct player_index_element* player_table;
 extern struct char_data* character_list;
+extern struct descriptor_data* descriptor_list;
 extern struct index_data* mob_index;
+extern int top_of_mobt;
 extern struct index_data* obj_index;
 extern struct room_data world;
+extern struct skill_data skills[MAX_SKILLS];
 
 extern int social_command_number;
 extern char* wizlock_default;
 extern char* wizlock_msg;
+extern long top_idnum;
 extern int top_of_p_table;
 extern char* START_MESSG;
 extern char* WELC_MESSG;
@@ -77,18 +103,21 @@ int new_player_select(struct descriptor_data*, char*);
 void introduce_char(struct descriptor_data*);
 void one_mobile_activity(struct char_data*);
 int update_memory_list(struct char_data*);
+int load_char(char*, struct char_file_u*);
+void Crash_report_object_refreshes(const struct char_data* ch);
+void msdp_room_update(const char_data* ch);
 void stop_hiding(struct char_data*, char);
 int valid_name(char*);
-void report_mail(struct char_data*);
+void report_mail(const struct char_data*);
 void report_news(struct char_data*);
 void init_char(struct char_data*);
 void set_title(struct char_data*);
 void do_start(struct char_data*);
-int create_entry(char*);
-int find_action(char*);
+int create_entry(const char*);
+int find_action(const char*);
 int isbanned(char*);
-int echo_off(int);
-int echo_on(int);
+void echo_off(SocketType);
+void echo_on(SocketType);
 
 SPECIAL(intelligent);
 SPECIAL(gen_board);
@@ -99,7 +128,6 @@ ACMD(do_move);
 ACMD(do_look);
 ACMD(do_read);
 ACMD(do_say);
-ACMD(do_exit);
 ACMD(do_snoop);
 ACMD(do_insult);
 ACMD(do_quit);
@@ -129,10 +157,10 @@ ACMD(do_put);
 ACMD(do_shutdown);
 ACMD(do_save);
 ACMD(do_hit);
-ACMD(do_string);
 ACMD(do_give);
 ACMD(do_stat);
 ACMD(do_wizset);
+ACMD(do_restyle);
 ACMD(do_time);
 ACMD(do_weather);
 ACMD(do_load);
@@ -150,7 +178,6 @@ ACMD(do_order);
 ACMD(do_follow);
 ACMD(do_refollow);
 ACMD(do_rent);
-ACMD(do_offer);
 ACMD(do_advance);
 ACMD(do_close);
 ACMD(do_open);
@@ -180,7 +207,6 @@ ACMD(do_restore);
 ACMD(do_return);
 ACMD(do_switch);
 ACMD(do_use);
-ACMD(do_credits);
 ACMD(do_pracreset);
 ACMD(do_poofset);
 ACMD(do_teleport);
@@ -222,12 +248,10 @@ ACMD(do_shape);
 ACMD(do_zone);
 ACMD(do_slay);
 ACMD(do_set);
-ACMD(do_display);
 ACMD(do_alias);
 ACMD(do_twohand);
 ACMD(do_register);
 ACMD(do_whois);
-ACMD(do_next);
 ACMD(do_knock);
 ACMD(do_gather_food);
 ACMD(do_map);
@@ -269,9 +293,9 @@ ACMD(do_delete);
 ACMD(do_small_map);
 ACMD(do_board);
 ACMD(do_petitio);
-ACMD(do_namechange);
-ACMD(do_retire);
 ACMD(do_top);
+ACMD(do_account);
+ACMD(do_whoacct);
 ACMD(do_grouproll);
 ACMD(do_shoot);
 ACMD(do_rend);
@@ -287,6 +311,7 @@ ACMD(do_overrun);
 ACMD(do_frenzy);
 ACMD(do_stomp);
 ACMD(do_defend);
+ACMD(do_debug);
 
 void do_recover(char_data* character, char* argument, waiting_type* wait_list, int command, int sub_command);
 
@@ -296,259 +321,7 @@ void do_details(char_data* character, char* argument, waiting_type* wait_list, i
 
 void do_renounce(char_data* character, char* argument, waiting_type* wait_list, int command, int sub_command);
 
-const char* command[] = {
-    "north", /* 1 */
-    "east",
-    "south",
-    "west",
-    "up",
-    "down",
-    "enter",
-    "exits",
-    "flee",
-    "get",
-    "drink", /* 11 */
-    "eat",
-    "wear",
-    "wield",
-    "look",
-    "score",
-    "say", /* 17, do not shift */
-    "yell", /* shout */
-    "tell",
-    "inventory",
-    "qui", /* 21 */
-    "", /* bounce */
-    "kill",
-    "insult",
-    "help",
-    "who",
-    "emote",
-    "echo",
-    "stand",
-    "sit",
-    "rest", /* 31 */
-    "sleep",
-    "wake",
-    "force",
-    "transfer",
-    "news",
-    "equipment",
-    "buy",
-    "sell",
-    "value",
-    "list", /* 41 */
-    "drop",
-    "goto",
-    "weather",
-    "read",
-    "pour",
-    "grab",
-    "remove",
-    "put",
-    "shutdow",
-    "save", /* 51 */
-    "hit",
-    "petitio", /* string */
-    "give",
-    "quit",
-    "stat",
-    "rank", /* skillset */
-    "time",
-    "load",
-    "purge",
-    "shutdown", /* 61 */
-    "compare", /* idea */
-    "wiztrack", /* typo */
-    "sing", /* bug */
-    "whisper",
-    "cast",
-    "at",
-    "ask",
-    "order",
-    "sip",
-    "taste", /* 71 */
-    "snoop",
-    "follow",
-    "rent",
-    "offer",
-    "advance",
-    "open",
-    "close",
-    "lock",
-    "unlock",
-    "leave", /* 81 */
-    "write",
-    "hold",
-    "hold", /* never used */ /* 84 */
-    "sneak",
-    "hide",
-    "ambush",
-    "pick",
-    "behead", /* steal */
-    "bash",
-    "rescue", /* 91 */
-    "kick",
-    "practice",
-    "examine",
-    "take",
-    "info",
-    "'",
-    "practise",
-    "use",
-    "where",
-    "levels", /* 101 */
-    "wizutil", /* reroll */
-    ":",
-    "wizset",
-    "wizlist",
-    "consider",
-    "group",
-    "restore",
-    "return",
-    "switch",
-    "", /* quaff */ /* 111 */
-    "", /* recite */
-    "users",
-    "", /* immlist */
-    "afk", /* noshout */
-    "wizhelp",
-    "credits",
-    "petition", /* compact */
-    "pracreset", /* display */
-    "poofin",
-    "poofout", /* 121 */
-    "teleport",
-    "gecho",
-    "wiznet", /* don't move */
-    "search", /* holylight */
-    "invis",
-    "specialize",
-    "set",
-    "ungroup",
-    "pray", /* notell */
-    "wizlock", /* 131 */
-    "jig", /* junk */
-    "", /* gsay */
-    "hunt", /* pardon */
-    "disengage", /* murder */
-    "alias", /* title */
-    ";", /* wiznet */
-    "balance",
-    "deposit",
-    "withdraw",
-    "", /* visible */ /* 141 */
-    "twohanded", /* quest */
-    "concentrate", /* freeze */
-    "dc",
-    "butcher",
-    "assist",
-    "split",
-    "gtell",
-    "reply",
-    "onehanded", /* norepeat */
-    "knock", /* toggle */ /* 151 */
-    "map",
-    "check",
-    "receive",
-    "mail",
-    "register", /* holler */
-    "vnum",
-    "whois", /* fill */
-    "uptime",
-    "commands",
-    "socials", /* 161 */
-    "ban",
-    "unban",
-    "date",
-    "zreset",
-    "colour",
-    "show",
-    "next", /* prompt */
-    "handbook",
-    "policy",
-    "", /* 171 */
-    "manual", /* nogossip */
-    "findzone", /* noauction */
-    "setfree", /* nograts */
-    "ride", /* roomflags */
-    "noshout",
-    "dismount", /* nowiz */
-    "pull", /* notitle */
-    "whistle", /* thaw */
-    "swing", /* unaffect */
-    "cls", /* 181 */
-    "clear",
-    "version",
-    "chat", /* gossip */
-    "narrate", /* auction */
-    "affections", /* grats */
-    "", /* donate */
-    "page",
-    "report",
-    "diagnose",
-    "reload", /* 191 */
-    "syslog",
-    "last",
-    "slowns",
-    "track",
-    "whoami",
-    "vstat",
-    "beep",
-    "lose",
-    "shape",
-    "zone", /* 201 */
-    "slay",
-    "gather",
-    "will",
-    "prepare",
-    "light",
-    "blowout",
-    "fame",
-    "trash", /* reserved for orc delay */
-    "tame",
-    "calm", /* 211 */
-    "fish",
-    "recruit",
-    "refollow",
-    "stalk",
-    "cover",
-    "lead",
-    "exploits",
-    "trophy",
-    "trap", /* "trap",   */
-    "", /* 221 */
-    "",
-    "",
-    "obj2html",
-    "delete",
-    "world",
-    "top",
-    "groll",
-    "shoot",
-    "recover", // 230
-    "retrieve",
-    "scan",
-    "details",
-    "bite",
-    "rend", // 235
-    "maul",
-    "mark",
-    "blind",
-    "bend",
-    "windblast", // 240
-    "smash",
-    "frenzy",
-    "stomp",
-    "cleave",
-    "overrun", // 245
-    "defend",
-    "renounce",
-    "mob2csv",
-    "\n"
-};
-
-/* CEND: search for me when you're looking for the end of the cmd list! :) */
+void do_unprotect(char_data* character, char* argument, waiting_type* wait_list, int command, int sub_command);
 
 /* these words are effectively ignored */
 char* fill[] = {
@@ -585,7 +358,7 @@ int search_block(char* arg, char** list, char exact)
     return -1;
 }
 
-int old_search_block(char* argument, int begin, unsigned int length, const char** list, int mode)
+int old_search_block(const char* argument, int begin, unsigned int length, const char** list, int mode)
 {
     unsigned int guess, found, search;
 
@@ -617,7 +390,9 @@ int old_search_block(char* argument, int begin, unsigned int length, const char*
         return -1;
 }
 
-void report_wrong_position(struct char_data* ch)
+// Sends a position-specific refusal message to ch when GET_POS(ch) is below a command's
+// minimum_position.
+void report_wrong_position(const struct char_data* ch)
 {
     switch (GET_POS(ch)) {
     case POSITION_DEAD:
@@ -650,6 +425,15 @@ void report_wrong_position(struct char_data* ch)
     }
 }
 
+// Sets this target to TARGET_CHAR pointing at ch (recording abs_number, or -1 if null).
+void target_data::set_character(struct char_data* ch)
+{
+    ptr.ch = ch;
+    ch_num = ch ? ch->abs_number : -1;
+    type = TARGET_CHAR;
+}
+
+// Returns any pooled TARGET_TEXT block and resets this target to TARGET_NONE.
 void target_data::cleanup()
 {
     if (type == TARGET_TEXT)
@@ -659,6 +443,7 @@ void target_data::cleanup()
     ch_num = 0;
 }
 
+// Deep-copies t2 (allocating a fresh pooled txt_block for TARGET_TEXT) after cleanup.
 void target_data::operator=(target_data t2)
 {
     cleanup();
@@ -673,6 +458,7 @@ void target_data::operator=(target_data t2)
     choice = t2.choice;
 }
 
+// Returns 1 if type, ptr.other, and ch_num all match t2, else 0.
 int target_data::operator==(target_data t2)
 {
     if ((type == t2.type) && (ptr.other == t2.ptr.other) && (ch_num == t2.ch_num))
@@ -686,7 +472,7 @@ int target_data::operator==(target_data t2)
  * assumes that they are not satisfied, and suggests
  * the correct usage to ch.
  */
-void report_wrong_target(struct char_data* ch, int mask, char has_arg)
+void report_wrong_target(const struct char_data* ch, int mask, char has_arg)
 {
     if (IS_SET(mask, TAR_TEXT_ALL)) {
         send_to_char("Strange. Please report to gods what you just did (1).\n\r",
@@ -705,7 +491,6 @@ void report_wrong_target(struct char_data* ch, int mask, char has_arg)
             send_to_char("You need to do this to \"all\"\n\r", ch);
             return;
         }
-        /* recognizing gold - lame, but who cares */
 
         if (IS_SET(mask, TAR_CHAR_WORLD)) {
             send_to_char("Nobody by that name.\n\r", ch);
@@ -793,7 +578,7 @@ void report_wrong_target(struct char_data* ch, int mask, char has_arg)
     return;
 }
 
-int target_check_one(struct char_data* ch, int mask, struct target_data* t1)
+int target_check_one(struct char_data* ch, int mask, const struct target_data* t1)
 /*
  * mask is the mask of possible targets,
  * t1 carries the target to check,
@@ -956,7 +741,9 @@ char* target_from_word(struct char_data* ch, char* argument, int mask, struct ta
         return 0;
     }
 
-    /* some argument exists. parsing the first argument. */
+    // Parse the first token (optional leading digit prefix, quoted phrase, or word).
+    // Bug: after parsing leading digits for TAR_GOLD, arg_i is not advanced past whitespace,
+    // so inputs like "10 gold" leave word empty and fail to match "gold".
     tmpvalue = 0;
     tmp = arg_i;
     while (isdigit(argument[arg_i])) {
@@ -996,7 +783,7 @@ char* target_from_word(struct char_data* ch, char* argument, int mask, struct ta
         t1->choice = TAR_ALL;
         return argument + arg_i;
     }
-    /* recognizing gold. lame */
+    // Match currency amounts (gold/silver/copper) in copper units.
     if (IS_SET(mask, TAR_GOLD) && tmpvalue && !strcmp(word, "gold")) {
         t1->type = TARGET_GOLD;
         t1->ch_num = tmpvalue * COPP_IN_GOLD;
@@ -1105,8 +892,11 @@ char* target_from_word(struct char_data* ch, char* argument, int mask, struct ta
     return 0;
 }
 
-int target_check(struct char_data* ch, int cmd, struct target_data* t1,
-    struct target_data* t2)
+// Re-validates pre-parsed delayed-command targets t1 and t2 against cmd_info[cmd] as
+// target_check() does, with extra_second_target_mask added to every second-target mask
+// the command tries.
+static int target_check_with_extra_second_target_mask(struct char_data* ch, int cmd,
+    const struct target_data* t1, const struct target_data* t2, int extra_second_target_mask)
 {
     struct command_info* this_command;
     int tmp, tc, res, last_tc, check, last_check;
@@ -1119,7 +909,9 @@ int target_check(struct char_data* ch, int cmd, struct target_data* t1,
             check = target_check_one(ch, 1 << tc, t1);
 
             if (check) {
-                res = target_check_one(ch, cmd_info[cmd].target_mask[tc], t2) != 0;
+                const int second_target_mask
+                    = cmd_info[cmd].target_mask[tc] | extra_second_target_mask;
+                res = target_check_one(ch, second_target_mask, t2) != 0;
                 last_check = check;
                 last_tc = tc;
             } else
@@ -1151,6 +943,37 @@ int target_check(struct char_data* ch, int cmd, struct target_data* t1,
     return 0;
 }
 
+// Re-validates pre-parsed delayed-command targets t1 and t2 against cmd_info[cmd].
+// Reports a target error and returns 0 if no mask entry matches, else returns 1.
+int target_check(struct char_data* ch, int cmd, const struct target_data* t1,
+    const struct target_data* t2)
+{
+    return target_check_with_extra_second_target_mask(ch, cmd, t1, t2, 0);
+}
+
+int delayed_command_target_check(char_data* character, const waiting_type* delayed_command)
+{
+    if (character == nullptr || delayed_command == nullptr) {
+        log("SYSERR: delayed_command_target_check called with a null character or delayed "
+            "command.");
+        return 0;
+    }
+
+    int extra_second_target_mask = 0;
+    const int spell_index = delayed_command->subcmd;
+    const bool is_spell_cast
+        = delayed_command->cmd == CMD_CAST && spell_index > 0 && spell_index < MAX_SKILLS;
+    if (is_spell_cast) {
+        // Only sight carries over: do_cast re-checks location rules and names its own reason.
+        extra_second_target_mask = skills[spell_index].targets & TAR_DARK_OK;
+    }
+
+    return target_check_with_extra_second_target_mask(character, delayed_command->cmd,
+        &delayed_command->targ1, &delayed_command->targ2, extra_second_target_mask);
+}
+
+// Parses argument into t1 and t2 according to cmd_info[cmd].target_mask.
+// Sends a usage hint via report_wrong_target and returns 0 on failure, else returns 1.
 int target_parser(struct char_data* ch, int cmd, char* argument,
     struct target_data* t1, struct target_data* t2)
 {
@@ -1202,7 +1025,9 @@ int target_parser(struct char_data* ch, int cmd, char* argument,
     return 0;
 }
 
-void replace_aliases(struct char_data* ch, char* line)
+// Expands a matching leading alias keyword from ch->specials.alias in line, truncating
+// the result to MAX_INPUT_LENGTH - 1 bytes.
+void replace_aliases(const struct char_data* ch, char* line)
 {
     char new_line[MAX_INPUT_LENGTH * 2];
     int begin, tmp;
@@ -1229,6 +1054,16 @@ void replace_aliases(struct char_data* ch, char* line)
     strcpy(line, new_line);
 }
 
+// Copies text into out_buffer with only A-Z lowercased, cut to fit with room for the terminator.
+static void copy_lowercased(std::string_view text, char (&out_buffer)[MAX_INPUT_LENGTH])
+{
+    const std::size_t copied_length
+        = std::min(text.size(), static_cast<std::size_t>(MAX_INPUT_LENGTH - 1));
+    std::transform(text.begin(), text.begin() + copied_length, out_buffer,
+        [](char character) -> char { return static_cast<char>(LOWER(character)); });
+    out_buffer[copied_length] = '\0';
+}
+
 void command_interpreter(struct char_data* ch, char* argument_chr,
     struct waiting_type* argument_wtl)
 {
@@ -1253,6 +1088,12 @@ void command_interpreter(struct char_data* ch, char* argument_chr,
         argument_raw = "";
         mode = 1;
     } else {
+        if (argument_chr == nullptr) {
+            const std::string message
+                = std::string("SYSERR: ") + __func__ + ": called with a null command line";
+            log(message.c_str());
+            return;
+        }
         argument_raw = argument_chr;
         argument_info = &interp_argument_info;
         mode = 0;
@@ -1269,17 +1110,18 @@ void command_interpreter(struct char_data* ch, char* argument_chr,
 
     /* there's nothing special going on with this guy */
     if (!mode) {
-        bzero(argument, MAX_INPUT_LENGTH);
+        const std::string_view raw_line = view_terminated_text(argument_raw, MAX_INPUT_LENGTH);
+        const typed_line parsed = parse_typed_line(raw_line);
 
-        /* Find first non blank */
-        for (begin = 0; (*(argument_raw + begin) == ' '); begin++)
-            ;
-        strcpy(argument, argument_raw + begin);
-        begin = 0;
+        // Handlers receive a pointer into this copy of the line, so it stays a terminated buffer.
+        bzero(argument, MAX_INPUT_LENGTH);
+        const std::size_t copied_length
+            = std::min(parsed.text.size(), static_cast<std::size_t>(MAX_INPUT_LENGTH - 1));
+        std::copy_n(parsed.text.begin(), copied_length, argument);
 
         /* Use do_shape level */
-        if ((*(argument + begin) == '/') && (GET_LEVEL(ch) >= cmd_info[CMD_SHAPE].minimum_level) && !(RETIRED(ch))) {
-            shape_center(ch, argument + begin + 1);
+        if (parsed.starts_with_shape_marker && (GET_LEVEL(ch) >= cmd_info[CMD_SHAPE].minimum_level) && !(RETIRED(ch))) {
+            shape_center(ch, argument + 1);
             return;
         }
 
@@ -1292,31 +1134,28 @@ void command_interpreter(struct char_data* ch, char* argument_chr,
             return;
         }
 
-        /* special checks required for shortcut tokenized commands */
-        if (*(argument + begin) == '\'') {
-            cmd = CMD_SAY;
-            *(argument + begin) = ' ';
-            look_at = 0;
-        } else if (*(argument + begin) == ';') {
-            cmd = CMD_WIZNET;
-            *(argument + begin) = ' ';
-            look_at = 0;
-        } else if (*(argument + begin) == ',') {
-            cmd = CMD_EMOTE;
-            *(argument + begin) = ' ';
-            look_at = 0;
-        }
-        /* they entered a blank line */
-        else if (*(argument + begin) == 0)
+        // A shortcut's handler receives the whole line with the shortcut character replaced by a
+        // space; a word's handler receives the text after the word.
+        if (parsed.kind == typed_line_kind::BLANK) {
             return;
-        else {
-            /* get lower case letters and length */
-            for (look_at = 0; *(argument + begin + look_at) > ' '; look_at++)
-                *(argument + begin + look_at) = LOWER(*(argument + begin + look_at));
-
-            cmd = old_search_block(argument, begin, look_at, command, 0);
+        } else if (parsed.kind == typed_line_kind::SAY_SHORTCUT) {
+            cmd = CMD_SAY;
+            argument[0] = ' ';
+        } else if (parsed.kind == typed_line_kind::WIZNET_SHORTCUT) {
+            cmd = CMD_WIZNET;
+            argument[0] = ' ';
+        } else if (parsed.kind == typed_line_kind::EMOTE_SHORTCUT) {
+            cmd = CMD_EMOTE;
+            argument[0] = ' ';
+        } else {
+            cmd = find_command_number(parsed.command_word, COMMAND_NAMES);
+            look_at = static_cast<int>(std::min(parsed.command_word.size(), copied_length));
         }
     } else {
+        /* A delayed or program-called command has no typed text: its specials and handler are
+         * given an empty argument. */
+        argument[0] = '\0';
+
         /* if you're hazed, you have a 10% chance of forgetting targ1 */
         if (IS_AFFECTED(ch, AFF_HAZE))
             if (!number(0, 9)) {
@@ -1326,8 +1165,9 @@ void command_interpreter(struct char_data* ch, char* argument_chr,
 
         cmd = argument_info->cmd;
         subcmd = argument_info->subcmd;
-        if (!target_check(ch, cmd, &argument_info->targ1, &argument_info->targ2))
+        if (!delayed_command_target_check(ch, argument_info)) {
             return;
+        }
     }
 
     /* lacking minimum level requirement */
@@ -1339,8 +1179,14 @@ void command_interpreter(struct char_data* ch, char* argument_chr,
         cmd = -1;
 
     if (cmd <= 0) {
-        one_argument(argument + begin, local_buf);
-        subcmd = find_action(local_buf);
+        /* Only a typed word can name a social (find_action takes an empty one for whichever
+         * social it tries first). */
+        subcmd = -1;
+        if (!mode) {
+            const std::string_view social_word = read_social_word(argument + begin);
+            copy_lowercased(social_word, local_buf);
+            subcmd = find_action(local_buf);
+        }
         if (subcmd >= 0)
             cmd = CMD_SOCIAL;
         else
@@ -1375,6 +1221,7 @@ void command_interpreter(struct char_data* ch, char* argument_chr,
 
     /* now we execute the function */
     if (cmd > 0 && (cmd_info[cmd].command_pointer)) {
+        const PerfCommandScope perf_command(cmd);
         /* are we in the right position? */
         if (GET_POS(ch) < cmd_info[cmd].minimum_position)
             report_wrong_position(ch);
@@ -1390,13 +1237,20 @@ void command_interpreter(struct char_data* ch, char* argument_chr,
                 may_not_perform = !may_not_perform;
             }
             if (!no_specials && !may_not_perform) {
+                /* A procedure that frees ch ends the command (special returns 1 for it), and the
+                 * targets' procedures are not asked: argument_info can be ch's own delay. */
+                freed_watch actor_watch(ch);
                 may_not_perform |= special(ch, cmd, argument + begin + look_at,
                     SPECIAL_COMMAND, argument_info, NOWHERE);
-                if (cmd != CMD_SELL) /* TEMPORARY, to keep CMD_SELL from crashing */
-                    may_not_perform |= special(ch, cmd, argument + begin + look_at,
-                        SPECIAL_TARGET, argument_info, NOWHERE);
-                else /* also temp */
-                    may_not_perform = 1;
+                if (!actor_watch.freed()) {
+                    // Skip SPECIAL_TARGET and block execution for CMD_SELL (crash workaround).
+                    if (cmd != CMD_SELL) {
+                        may_not_perform |= special(ch, cmd, argument + begin + look_at,
+                            SPECIAL_TARGET, argument_info, NOWHERE);
+                    } else {
+                        may_not_perform = 1;
+                    }
+                }
             }
 
             /*
@@ -1424,7 +1278,7 @@ void command_interpreter(struct char_data* ch, char* argument_chr,
         send_to_char("Huh?!?\n\r", ch);
 }
 
-void argument_interpreter(char* argument, char* first_arg, char* second_arg)
+void argument_interpreter(const char* argument, char* first_arg, char* second_arg)
 {
     int look_at, found, begin;
 
@@ -1459,7 +1313,7 @@ void argument_interpreter(char* argument, char* first_arg, char* second_arg)
     } while (fill_word(second_arg));
 }
 
-int is_number(char* str)
+int is_number(const char* str)
 {
     int look_at;
 
@@ -1484,18 +1338,16 @@ char* one_argument(char* argument, char* first_arg)
     found = begin = 0;
 
     do {
-        /* Find first non blank */
+        // Bug: passes signed char to isspace (UB on Latin-1 bytes).
         for (; isspace(*(argument + begin)); begin++)
             ;
 
         /* Find length of first word */
         /* Make all letters lower case, AND copy them to first_arg */
         if (*(argument + begin) == '\'') {
-            for (look_at = 0; *(argument + begin + look_at) && (*(argument + begin + look_at) != '\''); look_at++)
-                *(first_arg + look_at) = LOWER(*(argument + begin + look_at));
-
-            if (*(argument + begin + look_at) == '\'')
-                look_at++;
+            /* A word that opens with a quote comes back empty, with only the quote consumed. */
+            *first_arg = '\0';
+            look_at = 1;
         } else {
             for (look_at = 0; *(argument + begin + look_at) > ' '; look_at++)
                 *(first_arg + look_at) = LOWER(*(argument + begin + look_at));
@@ -1513,7 +1365,7 @@ int fill_word(char* argument)
     return (search_block(argument, fill, TRUE) >= 0);
 }
 
-int is_abbrev(char* arg1, char* arg2)
+int is_abbrev(const char* arg1, const char* arg2)
 /* determine if a given string is an abbreviation of another string */
 {
     if (!*arg1)
@@ -1526,9 +1378,9 @@ int is_abbrev(char* arg1, char* arg2)
     return (1);
 }
 
-/* return first 'word' plus trailing substring of input string */
-void half_chop(char* string, char* arg1, char* arg2)
+void half_chop(const char* string, char* arg1, char* arg2)
 {
+    // Bug: passes signed char to isspace (UB on Latin-1 bytes).
     for (; isspace(*string); string++)
         ;
 
@@ -1558,7 +1410,7 @@ int activate_char_special(char_data* character, char_data* victim, int cmd, char
 {
     special_func tmp_func;
 
-    if (IS_MOB(character)) {
+    if (IS_MOB(character) && mob_index && character->nr <= top_of_mobt) { /* a mob with no index entry has no program */
         tmp_func = mob_index[character->nr].func;
         if (tmp_func && (IS_SET(character->specials2.act, MOB_SPEC) && !no_specials)) {
             if (tmp_func(character, victim, cmd, argument, callflag, wait_data)) {
@@ -1586,6 +1438,8 @@ int activate_char_special(char_data* character, char_data* victim, int cmd, char
 
 void* virt_obj_program_number(int);
 
+// Invokes host's object special procedure (obj_index[item_number].func, else
+// obj_flags.prog_number). Returns 1 if handled, 0 otherwise.
 int activate_obj_special(struct obj_data* host, struct char_data* ch, int cmd,
     char* arg, int callflag, struct waiting_type* wtl)
 {
@@ -1605,8 +1459,6 @@ int activate_obj_special(struct obj_data* host, struct char_data* ch, int cmd,
 int special(struct char_data* ch, int cmd, char* arg, int callflag,
     struct waiting_type* wtl, int in_room)
 {
-    register struct obj_data* i;
-    register struct char_data* k;
     int j, remote_mode;
     struct char_data* tmpch;
 
@@ -1623,16 +1475,31 @@ int special(struct char_data* ch, int cmd, char* arg, int callflag,
     if (in_room == NOWHERE)
         return FALSE;
 
+    /* Any procedure can free ch, its own host or anyone or anything else here (a death, a script
+     * it sets off). Once ch is gone no other procedure is offered the command, and wtl, which can
+     * be ch's own delay, is not read again. */
+    freed_watch actor_watch(ch);
+
     if (callflag == SPECIAL_DEATH) {
         /* in this case, specials are called on ch itself */
         if (activate_char_special(ch, ch, cmd, arg, callflag, wtl, in_room))
             return 1;
+        if (actor_watch.freed()) {
+            return 1;
+        }
         return 0;
     }
 
     if ((callflag == SPECIAL_TARGET) || (callflag == SPECIAL_DAMAGE)) { /* instead of room, checking targets */
         if (!wtl)
             return 0;
+
+        /* The first target's procedure can free an object named as the second target. */
+        obj_data* second_target_object = nullptr;
+        if (wtl->targ2.type == TARGET_OBJ) {
+            second_target_object = wtl->targ2.ptr.obj;
+        }
+        freed_watch second_target_object_watch(second_target_object);
 
         switch (wtl->targ1.type) {
         case TARGET_ROOM:
@@ -1644,6 +1511,8 @@ int special(struct char_data* ch, int cmd, char* arg, int callflag,
             break;
 
         case TARGET_OBJ:
+            // Bug: dereferences wtl->targ1.ptr.obj without a null check and omits
+            // obj_flags.prog_number dispatch (unlike activate_obj_special).
             if (wtl->targ1.ptr.obj->item_number < 0)
                 break;
             if ((void*)(obj_index[wtl->targ1.ptr.obj->item_number].func))
@@ -1653,11 +1522,16 @@ int special(struct char_data* ch, int cmd, char* arg, int callflag,
 
         case TARGET_CHAR:
             tmpch = wtl->targ1.ptr.ch;
+            // Verify ch_num before dereferencing tmpch in case the target died since parsing
+            // (callers passing a character must set ch_num; 0 checks character #0).
             if (!char_exists(wtl->targ1.ch_num))
                 break;
             if (activate_char_special(tmpch, ch, cmd, arg, callflag, wtl, in_room))
                 return 1;
             break;
+        }
+        if (actor_watch.freed()) {
+            return 1;
         }
 
         switch (wtl->targ2.type) {
@@ -1670,6 +1544,11 @@ int special(struct char_data* ch, int cmd, char* arg, int callflag,
             break;
 
         case TARGET_OBJ:
+            if (second_target_object_watch.freed()) {
+                break;
+            }
+            // Bug: dereferences wtl->targ2.ptr.obj without a null check and omits
+            // obj_flags.prog_number dispatch (unlike activate_obj_special).
             if (wtl->targ2.ptr.obj->item_number < 0)
                 break;
             if ((void*)(obj_index[wtl->targ2.ptr.obj->item_number].func))
@@ -1685,44 +1564,100 @@ int special(struct char_data* ch, int cmd, char* arg, int callflag,
                 return 1;
             break;
         }
+        if (actor_watch.freed()) {
+            return 1;
+        }
         return 0;
     }
 
+    room_data& room = world[in_room];
+
     /* special in room? */
-    if ((void*)(world[in_room].funct))
-        if ((*world[in_room].funct)(ch, ch, cmd, arg, callflag, 0))
-            return (1);
+    if (room.funct) {
+        if ((*room.funct)(ch, ch, cmd, arg, callflag, 0)) {
+            return 1;
+        }
+        if (actor_watch.freed()) {
+            return 1;
+        }
+    }
 
     if (!remote_mode) {
         /* special in equipment list? */
-        for (j = 0; j <= (MAX_WEAR - 1); j++)
-            if (ch->equipment[j] && ch->equipment[j]->item_number >= 0)
-                if (activate_obj_special(ch->equipment[j], ch, cmd, arg, callflag, wtl))
-                    return (1);
+        for (j = 0; j <= (MAX_WEAR - 1); j++) {
+            obj_data* worn = ch->equipment[j];
+            if (!worn || worn->item_number < 0) {
+                continue;
+            }
+            if (activate_obj_special(worn, ch, cmd, arg, callflag, wtl)) {
+                return 1;
+            }
+            if (actor_watch.freed()) {
+                return 1;
+            }
+        }
 
-        /* special in inventory? */
-        for (i = ch->carrying; i; i = i->next_content)
-            if (i->item_number >= 0)
-                if (activate_obj_special(i, ch, cmd, arg, callflag, wtl))
+        /* special in inventory? While an item is there the offer goes on from it, wherever its
+         * procedure moved it; once it is freed, from the item that came after it, if ch still
+         * carries that one. */
+        obj_data* item = ch->carrying;
+        while (item) {
+            obj_data* following = item->next_content;
+            freed_watch item_watch(item);
+            if (item->item_number >= 0) {
+                if (activate_obj_special(item, ch, cmd, arg, callflag, wtl)) {
                     return 1;
+                }
+                if (actor_watch.freed()) {
+                    return 1;
+                }
+            }
+            if (!item_watch.freed()) {
+                item = item->next_content;
+            } else if (is_on_content_list(ch->carrying, following)) {
+                item = following;
+            } else {
+                item = nullptr;
+            }
+        }
     }
 
     /* special in mobile present? */
-    for (k = world[in_room].people; k; k = k->next_in_room)
-        if (activate_char_special(k, ch, cmd, arg, callflag, wtl, in_room))
+    char_data* person = room.people;
+    while (person) {
+        char_data* following = person->next_in_room;
+        freed_watch person_watch(person);
+        if (activate_char_special(person, ch, cmd, arg, callflag, wtl, in_room)) {
             return 1;
+        }
+        if (actor_watch.freed()) {
+            return 1;
+        }
+        person = next_person_after_trigger(room, person, person_watch.freed(), following);
+    }
 
     /* special in object present? */
-    for (i = world[in_room].contents; i; i = i->next_content)
-        if (i->item_number >= 0)
-            if (obj_index[i->item_number].func)
-                if ((*obj_index[i->item_number].func)((struct char_data*)(i), ch,
-                        cmd, arg, callflag, wtl))
-                    return 1;
+    obj_data* object = room.contents;
+    while (object) {
+        obj_data* following = object->next_content;
+        freed_watch object_watch(object);
+        if (object->item_number >= 0 && obj_index[object->item_number].func) {
+            const special_func object_procedure = obj_index[object->item_number].func;
+            if (object_procedure(reinterpret_cast<char_data*>(object), ch, cmd, arg, callflag, wtl)) {
+                return 1;
+            }
+            if (actor_watch.freed()) {
+                return 1;
+            }
+        }
+        object = next_content_after_trigger(room, object, object_watch.freed(), following);
+    }
 
     return 0;
 }
 
+// Populates cmd_info[] with handler pointers, position/level minimums, subcommands,
+// masks, and target rules during server boot.
 void assign_command_pointers(void)
 {
     int position;
@@ -1917,8 +1852,11 @@ void assign_command_pointers(void)
     COMMANDO(90, POSITION_DEAD, do_bash, 1, TRUE, 0,
         TAR_NONE_OK | TAR_CHAR_ROOM | TAR_FIGHT_VICT | TAR_DIR_NAME,
         TAR_IGNORE, CMD_MASK_MOVE_PENALTY);
+    /* Never TAR_CHAR_WORLD: rescue only works in the room, and a word that names
+     * nobody here has to reach do_rescue as text for 'leader', 'master' and
+     * 'followers' -- any mob of that name elsewhere would otherwise win it. */
     COMMANDO(91, POSITION_FIGHTING, do_rescue, 1, TRUE, 0,
-        FULL_TARGET, FULL_TARGET, 0);
+        FULL_TARGET & ~TAR_CHAR_WORLD, FULL_TARGET, 0);
     COMMANDO(92, POSITION_FIGHTING, do_kick, 1, TRUE, SCMD_KICK,
         TAR_FIGHT_VICT | TAR_CHAR_ROOM, TAR_IGNORE, CMD_MASK_MOVE_PENALTY);
     COMMANDO(93, POSITION_RESTING, do_practice, 1, TRUE, 0,
@@ -1975,7 +1913,7 @@ void assign_command_pointers(void)
         FULL_TARGET, FULL_TARGET, 0);
     COMMANDO(121, POSITION_DEAD, do_poofset, LEVEL_GOD, TRUE, SCMD_POOFOUT,
         FULL_TARGET, FULL_TARGET, 0);
-    COMMANDO(122, POSITION_DEAD, do_teleport, LEVEL_AREAGOD, FALSE, 0,
+    COMMANDO(122, POSITION_DEAD, do_teleport, LEVEL_GOD, FALSE, 0,
         FULL_TARGET, FULL_TARGET, 0);
     COMMANDO(123, POSITION_DEAD, do_gecho, LEVEL_GRGOD, TRUE, 0,
         FULL_TARGET, FULL_TARGET, 0);
@@ -2073,8 +2011,8 @@ void assign_command_pointers(void)
         FULL_TARGET, FULL_TARGET, 0);
     COMMANDO(170, POSITION_DEAD, do_gen_ps, 0, TRUE, SCMD_POLICIES,
         FULL_TARGET, FULL_TARGET, 0);
-    COMMANDO(171, POSITION_DEAD, do_board, 0, TRUE, 0,
-        FULL_TARGET, FULL_TARGET, 0);
+    COMMANDO(171, POSITION_DEAD, do_color, 0, TRUE, 0,
+        FULL_TARGET, FULL_TARGET, CMD_MASK_NO_UNHIDE);
     COMMANDO(172, POSITION_DEAD, do_help, 0, TRUE, 1,
         FULL_TARGET, FULL_TARGET, CMD_MASK_NO_UNHIDE);
     COMMANDO(173, POSITION_DEAD, do_findzone, LEVEL_IMMORT, FALSE, 0,
@@ -2170,6 +2108,10 @@ void assign_command_pointers(void)
     COMMANDO(220, POSITION_STANDING, do_trap, 1, TRUE, 0,
         TAR_TEXT | TAR_NONE_OK, TAR_CHAR_ROOM | TAR_NONE_OK,
         CMD_MASK_NO_UNHIDE);
+    COMMANDO(221, POSITION_DEAD, do_account, LEVEL_GRGOD, FALSE, 0,
+        FULL_TARGET, FULL_TARGET, 0);
+    COMMANDO(223, POSITION_DEAD, do_whoacct, LEVEL_GRGOD, FALSE, 0,
+        FULL_TARGET, FULL_TARGET, 0);
     COMMANDO(224, POSITION_DEAD, do_obj2html, LEVEL_GRGOD, FALSE, 0,
         FULL_TARGET, FULL_TARGET, 0);
     COMMANDO(225, POSITION_DEAD, do_delete, LEVEL_GRGOD, FALSE, 0,
@@ -2220,14 +2162,29 @@ void assign_command_pointers(void)
         FULL_TARGET, TAR_IGNORE, 0);
     COMMANDO(248, POSITION_DEAD, do_mob_csv_extract, LEVEL_IMPL, FALSE, 0,
         FULL_TARGET, FULL_TARGET, 0);
+    COMMANDO(249, POSITION_DEAD, do_savebench, LEVEL_IMPL, FALSE, 0,
+        TAR_IGNORE, TAR_IGNORE, 0);
+    COMMANDO(251, POSITION_DEAD, do_debug, LEVEL_GRGOD, TRUE, 0,
+        TAR_NONE_OK, TAR_IGNORE, 0);
+    COMMANDO(252, POSITION_STANDING, do_unprotect, 0, TRUE, 0,
+        FULL_TARGET, TAR_IGNORE, 0);
+    COMMANDO(253, POSITION_DEAD, do_vault, LEVEL_GRGOD, FALSE, 0,
+        FULL_TARGET, FULL_TARGET, 0);
+    COMMANDO(254, POSITION_DEAD, do_gameoptions, LEVEL_IMPL, FALSE, 0,
+        FULL_TARGET, FULL_TARGET, 0);
+    COMMANDO(255, POSITION_DEAD, do_restyle, LEVEL_GRGOD, FALSE, 0,
+        FULL_TARGET, FULL_TARGET, 0);
+    /* The level shape script asks for (do_shape): scripts can slow the game. */
+    COMMANDO(256, POSITION_DEAD, do_perf, LEVEL_GOD, TRUE, 0,
+        FULL_TARGET, FULL_TARGET, 0);
 }
 
 /* *************************************************************************
  *  Stuff for controlling the non-playing sockets (get name, pwd etc)       *
  ************************************************************************* */
 
-int find_name(char* name)
-/* locate entry in p_table with entry->name == name. -1 mrks failed search */
+// Searches player_table case-insensitively for name; returns its index or -1 if absent.
+int find_name(const char* name)
 {
     int i;
 
@@ -2238,40 +2195,1366 @@ int find_name(char* name)
     return -1;
 }
 
-int _parse_name(char* arg, char* name)
+bool parse_name(std::string_view argument, char* name)
 {
-    int i;
+    size_t name_start = 0;
+    while (name_start < argument.size()
+        && isspace(static_cast<unsigned char>(argument[name_start]))) {
+        ++name_start;
+    }
+    const std::string_view letters = argument.substr(name_start);
 
-    /* skip whitespaces */
-    for (; isspace(*arg); arg++)
-        ;
+    const bool fits = !letters.empty() && letters.size() <= static_cast<size_t>(MAX_PARSED_NAME_LENGTH);
+    const bool accepted = fits
+        && std::all_of(letters.begin(), letters.end(),
+            [](unsigned char letter) -> bool { return isalpha(letter) != 0; });
+    if (!accepted) {
+        name[0] = '\0';
+        return false;
+    }
 
-    for (i = 0; (*name = *arg); arg++, i++, name++)
-        if (!isalpha(*arg) || i > 15)
-            return 1;
-
-    if (!i)
-        return 1;
-    else
-        name[i] = 0;
-
-    return 0;
+    letters.copy(name, letters.size());
+    name[letters.size()] = '\0';
+    return true;
 }
 
+// Returns 0 when 'arg' holds a name, 1 when it is refused; see parse_name.
+int _parse_name(const char* arg, char* name)
+{
+    return parse_name(arg, name) ? 0 : 1;
+}
+
+namespace {
+
+const char* kAccountStorageRoot = ACCOUNT_STORAGE_ROOT;
+const char* kAccountOnlyPasswordMarker = "*ACCOUNT*";
+const int kAccountActiveSessionAlternateCharacterLevel = 91;
+
+struct AccountCharacterSelectionUnlock {
+    std::vector<std::string> restricting_character_names;
+};
+
+std::unordered_map<std::string, AccountCharacterSelectionUnlock> g_account_character_selection_unlocks;
+
+struct ActiveAccountCharacterSession {
+    std::string normalized_character_name;
+    std::string display_character_name;
+    int level = 0;
+    bool linkless = false;
+    bool ownership_ambiguous = false;
+};
+
+// Sends the top-level account email login prompt.
+void show_account_email_prompt(struct descriptor_data* d)
+{
+    SEND_TO_Q("Account email: ", d);
+}
+
+// Sends the email-verification code prompt.
+void show_account_verification_prompt(struct descriptor_data* d)
+{
+    SEND_TO_Q("Verification code (or type RESEND/CANCEL): ", d);
+}
+
+// Clears cached account login strings (name, email, password, character name) on d.
+void clear_account_login_state(struct descriptor_data* d)
+{
+    *d->account_name = '\0';
+    *d->account_email = '\0';
+    *d->account_password = '\0';
+    *d->account_character_name = '\0';
+}
+
+// Copies account_name into d->account_name, NUL-terminated.
+void set_account_login_name(struct descriptor_data* d, const std::string& account_name)
+{
+    strncpy(d->account_name, account_name.c_str(), MAX_INPUT_LENGTH - 1);
+    d->account_name[MAX_INPUT_LENGTH - 1] = '\0';
+}
+
+// Copies email into d->account_email, NUL-terminated.
+void set_account_login_email(struct descriptor_data* d, const std::string& email)
+{
+    strncpy(d->account_email, email.c_str(), MAX_INPUT_LENGTH - 1);
+    d->account_email[MAX_INPUT_LENGTH - 1] = '\0';
+}
+
+// Copies character_name into d->account_character_name, NUL-terminated.
+void set_account_character_name(struct descriptor_data* d, const std::string& character_name)
+{
+    strncpy(d->account_character_name, character_name.c_str(), MAX_INPUT_LENGTH - 1);
+    d->account_character_name[MAX_INPUT_LENGTH - 1] = '\0';
+}
+
+// Stores kAccountOnlyPasswordMarker in d->pwd for account-authenticated new characters.
+void set_account_only_character_password(struct descriptor_data* d)
+{
+    std::snprintf(d->pwd, sizeof(d->pwd), "%s", kAccountOnlyPasswordMarker);
+}
+
+// Formats character_name for display (returns "" if null).
+std::string format_account_character_name_for_display(const char* character_name)
+{
+    if (character_name == nullptr)
+        return "";
+
+    return account::format_character_name_for_display(character_name);
+}
+
+// Returns true if character_name is listed in account_data.characters (normalized match).
+bool account_links_character(const account::AccountData& account_data, const char* character_name)
+{
+    if (character_name == nullptr || !*character_name)
+        return false;
+
+    const std::string normalized_character_name = account::normalize_account_name(character_name);
+    if (normalized_character_name.empty())
+        return false;
+
+    for (const std::string& linked_character : account_data.characters) {
+        if (account::normalize_account_name(linked_character) == normalized_character_name)
+            return true;
+    }
+
+    return false;
+}
+
+// Returns true if descriptor is authenticated as account_data.account_name.
+bool descriptor_matches_account(const descriptor_data* descriptor, const account::AccountData& account_data)
+{
+    if (descriptor == nullptr || !*descriptor->account_name || account_data.account_name.empty())
+        return false;
+
+    return account::normalize_account_name(descriptor->account_name)
+        == account::normalize_account_name(account_data.account_name);
+}
+
+// Returns true when connection_state represents an in-world character (CON_PLYNG or CON_LINKLS).
+bool is_active_account_character_state(int connection_state)
+{
+    return connection_state == CON_PLYNG || connection_state == CON_LINKLS;
+}
+
+// Returns true if on-disk account ownership of character_name matches account_data.
+bool linked_character_owner_matches_account(
+    const account::AccountData& account_data, const std::string& character_name)
+{
+    std::string owner_account_name;
+    if (!account::find_linked_character_owner_account(
+            kAccountStorageRoot, character_name, &owner_account_name, nullptr))
+        return false;
+
+    return !owner_account_name.empty()
+        && account::normalize_account_name(owner_account_name)
+        == account::normalize_account_name(account_data.account_name);
+}
+
+// Outcome of matching an active descriptor/character against an account.
+enum class AccountCharacterSessionMatch {
+    None,
+    Matched,
+    AmbiguousRestriction,
+};
+
+// Classifies whether descriptor/character_name belongs to account_data, returning
+// AmbiguousRestriction when descriptor matches the account but on-disk ownership does not.
+AccountCharacterSessionMatch descriptor_or_character_matches_account(
+    const descriptor_data* descriptor, const account::AccountData& account_data, const char* character_name)
+{
+    if (descriptor_matches_account(descriptor, account_data)) {
+        if (!account_links_character(account_data, character_name))
+            return AccountCharacterSessionMatch::None;
+
+        if (linked_character_owner_matches_account(account_data, character_name))
+            return AccountCharacterSessionMatch::Matched;
+
+        return AccountCharacterSessionMatch::AmbiguousRestriction;
+    }
+
+    if (descriptor != nullptr && *descriptor->account_name)
+        return AccountCharacterSessionMatch::None;
+
+    if (!account_links_character(account_data, character_name))
+        return AccountCharacterSessionMatch::None;
+
+    return linked_character_owner_matches_account(account_data, character_name)
+        ? AccountCharacterSessionMatch::Matched
+        : AccountCharacterSessionMatch::None;
+}
+
+// Collects all other active (CON_PLYNG/CON_LINKLS) sessions belonging to account_data.
+std::vector<ActiveAccountCharacterSession> active_account_character_sessions(
+    const descriptor_data* current_descriptor, const account::AccountData& account_data)
+{
+    std::vector<ActiveAccountCharacterSession> sessions;
+
+    for (descriptor_data* descriptor = descriptor_list; descriptor; descriptor = descriptor->next) {
+        if (descriptor == current_descriptor)
+            continue;
+        if (!is_active_account_character_state(descriptor->connected))
+            continue;
+
+        char_data* character = descriptor->character;
+        if (character == nullptr || IS_NPC(character))
+            continue;
+        if (character->desc != descriptor)
+            continue;
+        if (GET_NAME(character) == nullptr || !*GET_NAME(character))
+            continue;
+        const AccountCharacterSessionMatch session_match
+            = descriptor_or_character_matches_account(descriptor, account_data, GET_NAME(character));
+        if (session_match == AccountCharacterSessionMatch::None)
+            continue;
+
+        ActiveAccountCharacterSession session;
+        session.normalized_character_name = account::normalize_account_name(GET_NAME(character));
+        session.display_character_name = format_account_character_name_for_display(GET_NAME(character));
+        session.level = session_match == AccountCharacterSessionMatch::AmbiguousRestriction
+            ? kAccountActiveSessionAlternateCharacterLevel
+            : GET_LEVEL(character);
+        session.linkless = descriptor->connected == CON_LINKLS;
+        session.ownership_ambiguous = session_match == AccountCharacterSessionMatch::AmbiguousRestriction;
+        sessions.push_back(session);
+    }
+
+    return sessions;
+}
+
+// Returns the first active session at or below level 91, or nullptr if any session exceeds 91.
+const ActiveAccountCharacterSession* first_restricting_active_account_session(
+    const std::vector<ActiveAccountCharacterSession>& sessions)
+{
+    for (const ActiveAccountCharacterSession& session : sessions) {
+        if (session.level > kAccountActiveSessionAlternateCharacterLevel)
+            return nullptr;
+    }
+
+    for (const ActiveAccountCharacterSession& session : sessions) {
+        if (session.level <= kAccountActiveSessionAlternateCharacterLevel)
+            return &session;
+    }
+
+    return nullptr;
+}
+
+// Returns true if account_data owns any non-deleted linked character above level 91.
+bool account_has_high_level_linked_character(const account::AccountData& account_data)
+{
+    for (const std::string& linked_character : account_data.characters) {
+        char_file_u stored_character {};
+        if (!account::read_account_character_file(
+                kAccountStorageRoot, account_data.account_name, linked_character, &stored_character, nullptr))
+            continue;
+
+        if (IS_SET(stored_character.specials2.act, PLR_DELETED))
+            continue;
+
+        if (!linked_character_owner_matches_account(account_data, linked_character))
+            continue;
+
+        if (stored_character.level > kAccountActiveSessionAlternateCharacterLevel)
+            return true;
+    }
+
+    return false;
+}
+
+// Returns an ambiguous-ownership session first, else nullptr if the account owns a high-level
+// character, else the first restricting session from first_restricting_active_account_session.
+const ActiveAccountCharacterSession* first_restricting_active_account_session_for_account(
+    const account::AccountData& account_data, const std::vector<ActiveAccountCharacterSession>& sessions)
+{
+    for (const ActiveAccountCharacterSession& session : sessions) {
+        if (session.ownership_ambiguous)
+            return &session;
+    }
+
+    if (account_has_high_level_linked_character(account_data))
+        return nullptr;
+
+    return first_restricting_active_account_session(sessions);
+}
+
+// Returns true if selected_character_name matches one of the account's active sessions.
+bool selected_character_is_active_account_session(
+    const std::vector<ActiveAccountCharacterSession>& sessions, const std::string& selected_character_name)
+{
+    const std::string normalized_selection = account::normalize_account_name(selected_character_name);
+    for (const ActiveAccountCharacterSession& session : sessions) {
+        if (session.normalized_character_name == normalized_selection)
+            return true;
+    }
+
+    return false;
+}
+
+// Returns true if any session in sessions has ambiguous on-disk ownership.
+bool active_sessions_have_ambiguous_ownership(const std::vector<ActiveAccountCharacterSession>& sessions)
+{
+    for (const ActiveAccountCharacterSession& session : sessions) {
+        if (session.ownership_ambiguous)
+            return true;
+    }
+
+    return false;
+}
+
+// Normalized account name used as key in g_account_character_selection_unlocks.
+std::string account_character_selection_unlock_key(const account::AccountData& account_data)
+{
+    return account::normalize_account_name(account_data.account_name);
+}
+
+// Checks whether a pending unlock for account_data is still valid against sessions,
+// erasing stale or ambiguous unlock entries.
+bool account_has_usable_character_selection_unlock(
+    const account::AccountData& account_data,
+    const std::vector<ActiveAccountCharacterSession>& sessions)
+{
+    const std::string unlock_key = account_character_selection_unlock_key(account_data);
+    const auto unlock = g_account_character_selection_unlocks.find(unlock_key);
+    if (unlock == g_account_character_selection_unlocks.end())
+        return false;
+
+    if (active_sessions_have_ambiguous_ownership(sessions)) {
+        g_account_character_selection_unlocks.erase(unlock);
+        return false;
+    }
+
+    if (first_restricting_active_account_session_for_account(account_data, sessions) == nullptr) {
+        g_account_character_selection_unlocks.erase(unlock);
+        return false;
+    }
+
+    for (const ActiveAccountCharacterSession& session : sessions) {
+        if (session.level > kAccountActiveSessionAlternateCharacterLevel)
+            continue;
+
+        for (const std::string& granted_character_name : unlock->second.restricting_character_names) {
+            if (session.normalized_character_name == granted_character_name)
+                return true;
+        }
+    }
+
+    g_account_character_selection_unlocks.erase(unlock);
+    return false;
+}
+
+// Captures normalized names of current restricting sessions for a one-time unlock.
+AccountCharacterSelectionUnlock build_account_character_selection_unlock(
+    const std::vector<ActiveAccountCharacterSession>& sessions)
+{
+    AccountCharacterSelectionUnlock unlock;
+    for (const ActiveAccountCharacterSession& session : sessions) {
+        if (!session.ownership_ambiguous && session.level <= kAccountActiveSessionAlternateCharacterLevel)
+            unlock.restricting_character_names.push_back(session.normalized_character_name);
+    }
+
+    return unlock;
+}
+
+// Returns true when no session restricts selection or the selected character is already active.
+bool account_session_allows_character_selection(
+    const account::AccountData& account_data,
+    const std::vector<ActiveAccountCharacterSession>& sessions, const std::string& selected_character_name)
+{
+    if (first_restricting_active_account_session_for_account(account_data, sessions) == nullptr)
+        return true;
+
+    return selected_character_is_active_account_session(sessions, selected_character_name);
+}
+
+// Same as account_session_allows_character_selection, also accepting a usable one-time unlock.
+bool account_session_allows_character_selection_with_unlock(
+    const account::AccountData& account_data,
+    const std::vector<ActiveAccountCharacterSession>& sessions,
+    const std::string& selected_character_name)
+{
+    if (account_session_allows_character_selection(account_data, sessions, selected_character_name))
+        return true;
+
+    return account_has_usable_character_selection_unlock(account_data, sessions);
+}
+
+// Checks whether selection is allowed and consumes (erases) any one-time unlock used.
+bool consume_account_character_selection_unlock(
+    const account::AccountData& account_data,
+    const std::vector<ActiveAccountCharacterSession>& sessions,
+    const std::string& selected_character_name)
+{
+    if (account_session_allows_character_selection(account_data, sessions, selected_character_name))
+        return true;
+
+    if (!account_has_usable_character_selection_unlock(account_data, sessions))
+        return false;
+
+    g_account_character_selection_unlocks.erase(account_character_selection_unlock_key(account_data));
+    vmudlog(BRF, "Account linked-character selection unlock consumed for %s selecting %s",
+        account_data.account_name.c_str(), selected_character_name.c_str());
+    return true;
+}
+
+// Formats the restriction notice naming restricting_session (empty string if null).
+std::string active_account_session_restriction_message_for_session(
+    const ActiveAccountCharacterSession* restricting_session)
+{
+    if (restricting_session == nullptr)
+        return "";
+
+    return "You are already connected as " + restricting_session->display_character_name
+        + ". Reconnect to that character or log out before playing another character.\n\r";
+}
+
+// Formats the restriction notice for account_data's first restricting active session.
+std::string active_account_session_restriction_message(
+    const account::AccountData& account_data, const std::vector<ActiveAccountCharacterSession>& sessions)
+{
+    return active_account_session_restriction_message_for_session(
+        first_restricting_active_account_session_for_account(account_data, sessions));
+}
+
+// Appends active-character status lines for sessions to *menu.
+void append_active_account_session_status(std::string* menu, const std::vector<ActiveAccountCharacterSession>& sessions)
+{
+    if (menu == nullptr || sessions.empty())
+        return;
+
+    if (sessions.size() == 1) {
+        const ActiveAccountCharacterSession& session = sessions.front();
+        *menu += "Active character: " + session.display_character_name
+            + " (level " + std::to_string(session.level) + ", "
+            + (session.linkless ? "linkless" : "playing") + ")\n\r";
+    } else {
+        *menu += "Active characters:\n\r";
+        for (const ActiveAccountCharacterSession& session : sessions) {
+            *menu += "- " + session.display_character_name
+                + " (level " + std::to_string(session.level) + ", "
+                + (session.linkless ? "linkless" : "playing") + ")\n\r";
+        }
+    }
+}
+
+// Clears staged account object bytes and frees d->character when cancelling selection.
+void discard_descriptor_character_selection(struct descriptor_data* d)
+{
+    if (d == nullptr || d->character == nullptr)
+        return;
+
+    clear_account_backed_object_bytes_for_character(d->character);
+    d->character->desc = nullptr;
+    free_char(d->character);
+    d->character = nullptr;
+    d->pos = -1;
+}
+
+// Logs an account event with the descriptor's email (or email_override) and host.
+void mudlog_account_event(const struct descriptor_data* d, const char* action, const char* email_override = nullptr)
+{
+    const char* account_email = email_override;
+    if ((account_email == nullptr || !*account_email) && d != nullptr)
+        account_email = d->account_email;
+    if (account_email == nullptr || !*account_email)
+        account_email = "<unknown-account>";
+
+    const char* host = (d != nullptr && *d->host) ? d->host : "<unknown-host>";
+    vmudlog(BRF, "%s for %s [%s]", const_cast<char*>(action), const_cast<char*>(account_email), const_cast<char*>(host));
+}
+
+// Sends the character menu (account-aware variant with "Back to Account Menu" when logged in).
+void show_character_menu_impl(struct descriptor_data* d)
+{
+    if (*d->account_name) {
+        SEND_TO_Q("\n\r"
+                  "Welcome to Arda!\n\r"
+                  "0) Back to Account Menu.\n\r"
+                  "1) Enter the game.\n\r"
+                  "3) Read the background story.\n\r"
+                  "4) Change password.\n\r"
+                  "5) Delete this character.\n\r"
+                  "6) View class powers.\n\r"
+                  "\n\r"
+                  "   Make your choice: ",
+            d);
+        return;
+    }
+
+    SEND_TO_Q(MENU, d);
+}
+
+// Sends the main account menu including linked-character count and active sessions.
+void show_account_menu(struct descriptor_data* d, const account::AccountData& account_data)
+{
+    std::string menu = "\n\rAccount: " + account_data.normalized_email
+        + "\n\rLinked characters: " + std::to_string(static_cast<unsigned long>(account_data.characters.size())) + "\n\r";
+    append_active_account_session_status(&menu, active_account_character_sessions(d, account_data));
+    menu += "\n\r"
+            "1) List linked characters\n\r"
+            "2) Play a linked character\n\r"
+            "3) Add an existing character\n\r"
+            "4) Create a new character\n\r"
+            "5) Reset account password\n\r"
+            "0) Log out\n\r"
+            "\n\r"
+            "Choice: ";
+    SEND_TO_Q(menu.c_str(), d);
+}
+
+// Formats and sends the account's linked-character roster using its saved sort order.
+void show_account_character_list(struct descriptor_data* d, const account::AccountData& account_data)
+{
+    account::RosterSort stored_sort = account::RosterSort::Account;
+    account::roster_sort_from_string(account_data.roster_sort, &stored_sort);
+    const std::string character_list = account::format_account_character_list(
+        kAccountStorageRoot, account_data, stored_sort);
+    SEND_TO_Q(character_list.c_str(), d);
+}
+
+// Logs the connection of the admitted character and shows the MOTD, a notice of load_result
+// failed password attempts when there were any, and the character menu.
+static void show_motd_and_character_menu(struct descriptor_data* d, int load_result)
+{
+    char buf[1000];
+
+    vmudlog(BRF, "%s [%s] has connected.", GET_NAME(d->character), d->host);
+
+    if (GET_LEVEL(d->character) >= LEVEL_IMMORT)
+        SEND_TO_Q(imotd, d);
+    else
+        SEND_TO_Q(motd, d);
+
+    if (load_result) {
+        sprintf(buf, "\n\r\n\r%s%d LOGIN FAILURE%s SINCE LAST SUCCESSFUL LOGIN.%s\n\r",
+            CC_FIX(d->character, CRED), load_result, (load_result > 1) ? "S" : "", CC_NORM(d->character));
+        SEND_TO_Q(buf, d);
+    }
+
+    show_character_menu_impl(d);
+    STATE(d) = CON_SLCT;
+}
+
+// Admits the connection's selected character and, when it is cleared to enter the game, shows
+// the MOTD and the character menu. load_result is the failed password attempts to report.
+void complete_existing_character_login(struct descriptor_data* d, int load_result)
+{
+    if (admit_selected_character(*d) == Admission::Admitted) {
+        show_motd_and_character_menu(d, load_result);
+    }
+}
+
+// Sends the linked-character selection prompt using d's current roster sort and filter.
+void show_account_character_prompt(struct descriptor_data* d, const account::AccountData& account_data)
+{
+    const std::string prompt = account::format_account_character_prompt(kAccountStorageRoot, account_data,
+        static_cast<account::RosterSort>(d->roster_sort),
+        static_cast<account::RosterFilter>(d->roster_filter));
+    SEND_TO_Q(prompt.c_str(), d);
+}
+
+// Persists d->roster_sort to account.json if d->roster_sort_dirty is set, then clears it.
+// - Deferred until leaving the roster ("0" or selection) because write_account_file
+//   invalidates the global account_cache used by save_char.
+// - Reloads the account first so earlier writes (such as migration) are not overwritten
+//   by a stale caller snapshot.
+void persist_roster_sort_if_dirty(struct descriptor_data* d, account::AccountData& account_data)
+{
+    if (!d->roster_sort_dirty)
+        return;
+
+    account::AccountData current_account;
+    std::string read_error;
+    if (!account::read_account_file(kAccountStorageRoot, d->account_name, &current_account, &read_error)) {
+        vmudlog(BRF, "Failed to reload account to persist roster sort for %s: %s",
+            d->account_name, read_error.c_str());
+        d->roster_sort_dirty = false;
+        return;
+    }
+
+    account::RosterSort current_sort = static_cast<account::RosterSort>(d->roster_sort);
+    const std::string current_sort_string = account::roster_sort_to_string(current_sort);
+    if (current_account.roster_sort != current_sort_string) {
+        current_account.roster_sort = current_sort_string;
+        std::string persist_error;
+        if (!account::write_account_file(kAccountStorageRoot, current_account, &persist_error))
+            vmudlog(BRF, "Failed to persist roster sort for %s: %s",
+                d->account_name, persist_error.c_str());
+        else
+            account_data.roster_sort = current_sort_string;
+    }
+    d->roster_sort_dirty = false;
+}
+
+// Binds d to account_data, displays/clears any login failure notice, and enters CON_ACCTMENU.
+void handle_account_authenticated(struct descriptor_data* d, const account::AccountData& account_data)
+{
+    bind_connection_to_account(*d, account_data);
+    mudlog_account_event(d, "Account login", account_data.normalized_email.c_str());
+
+    const std::string login_failure_notice = account::format_account_login_failure_notice(account_data);
+    if (!login_failure_notice.empty()) {
+        SEND_TO_Q(login_failure_notice.c_str(), d);
+        account::clear_account_login_failures(kAccountStorageRoot, account_data.account_name, nullptr);
+    }
+
+    show_account_menu(d, account_data);
+    STATE(d) = CON_ACCTMENU;
+}
+
+// Validates email, stores it normalized on d, disables echo, and enters CON_ACCTPWD.
+void start_account_login(struct descriptor_data* d, const char* email)
+{
+    std::string error_message;
+    if (!account::is_valid_email(email, &error_message)) {
+        SEND_TO_Q((error_message + "\n\rAccount email: ").c_str(), d);
+        clear_account_login_state(d);
+        STATE(d) = CON_NME;
+        return;
+    }
+
+    set_account_login_email(d, account::normalize_email(email));
+    SEND_TO_Q("Account password: ", d);
+    echo_off(d->descriptor);
+    STATE(d) = CON_ACCTPWD;
+}
+
+// Provisional timeout (seconds) the post-lockout password-reset menu stays open before closing.
+static constexpr int ACCOUNT_RESET_MENU_TIMEOUT_SECONDS = 90;
+
+// Sends the post-lockout menu offering a password reset or disconnect.
+void show_account_reset_menu(struct descriptor_data* d)
+{
+    SEND_TO_Q("\n\r"
+              "1) Reset your account password\n\r"
+              "0) Disconnect\n\r"
+              "\n\r"
+              "This menu will close in 90 seconds.\n\r"
+              "Choice: ",
+        d);
+}
+
+} // namespace
+
+bool grant_account_character_selection_unlock(
+    const account::AccountData& account_data, std::string* error_message)
+{
+    const std::vector<ActiveAccountCharacterSession> active_sessions = active_account_character_sessions(nullptr, account_data);
+    const std::string unlock_key = account_character_selection_unlock_key(account_data);
+    if (first_restricting_active_account_session_for_account(account_data, active_sessions) == nullptr) {
+        if (error_message != nullptr)
+            *error_message = "That account does not currently have a restricting active linked character session.";
+        return false;
+    }
+
+    if (active_sessions_have_ambiguous_ownership(active_sessions)) {
+        g_account_character_selection_unlocks.erase(unlock_key);
+        if (error_message != nullptr)
+            *error_message = "That account has an active linked character with ambiguous account ownership.";
+        return false;
+    }
+
+    if (g_account_character_selection_unlocks.find(unlock_key) != g_account_character_selection_unlocks.end()) {
+        if (!account_has_usable_character_selection_unlock(account_data, active_sessions)) {
+            g_account_character_selection_unlocks[unlock_key] = build_account_character_selection_unlock(active_sessions);
+            return true;
+        }
+
+        if (error_message != nullptr)
+            *error_message = "That account already has a pending linked-character selection unlock.";
+        return false;
+    }
+
+    g_account_character_selection_unlocks[unlock_key] = build_account_character_selection_unlock(active_sessions);
+    return true;
+}
+
+void clear_account_character_selection_unlocks_for_testing()
+{
+    g_account_character_selection_unlocks.clear();
+}
+
+void show_character_menu(struct descriptor_data* d)
+{
+    show_character_menu_impl(d);
+}
+
+// Replaces any existing d->character with a freshly allocated and registered char_data
+// for account character selection.
+static bool ensure_descriptor_character_for_account_selection(struct descriptor_data* d)
+{
+    if (d->character) {
+        clear_account_backed_object_bytes_for_character(d->character);
+        d->character->desc = nullptr;
+        free_char(d->character);
+        d->character = nullptr;
+        d->pos = -1;
+    }
+
+    CREATE(d->character, struct char_data, 1);
+    clear_char(d->character, MOB_VOID);
+    register_pc_char(d->character);
+    d->character->desc = d;
+    SET_BIT(PRF_FLAGS(d->character), PRF_LATIN1);
+    return true;
+}
+
+// True when body is the selected character itself, already in the game. A few old characters share
+// a player ID, so the ID alone would put one player in control of another's character.
+static bool is_own_body(const char_data& selected, const char_data& body)
+{
+    if (GET_IDNUM(&selected) != GET_IDNUM(&body)) {
+        return false;
+    }
+    const char* selected_name = GET_NAME(&selected);
+    const char* body_name = GET_NAME(&body);
+    return ascii::equals_ignoring_case(selected_name, body_name);
+}
+
+// Turns the connection away when another character with its selected character's player ID is in
+// the game. Code that finds players by ID, such as player-kill fame, could not tell the two
+// apart. Returns true when refused; the connection has been told and is closing.
+static bool refuse_shared_player_id(descriptor_data& connection)
+{
+    const char_data& selected = *connection.character;
+    for (const char_data* other = character_list; other != nullptr; other = other->next) {
+        const bool shared = !IS_NPC(other) && other != &selected && GET_IDNUM(other) == GET_IDNUM(&selected);
+        if (!shared || is_own_body(selected, *other)) {
+            continue;
+        }
+
+        clear_account_backed_object_bytes_for_character(connection.character);
+        // The other character may be hidden, so only the log says that it is in the game, and only
+        // to staff who could see both.
+        SEND_TO_Q("This character cannot enter the game right now. Please contact an immortal.\n\r", &connection);
+        STATE(&connection) = CON_CLOSE;
+        const std::string player_id = std::to_string(GET_IDNUM(other));
+        const std::string report = std::string("Refused login of ") + GET_NAME(&selected) + " [" + connection.host
+            + "]: " + GET_NAME(other) + " is in the game with the same player ID, " + player_id + ".";
+        const int least_level = std::max<int>({ LEVEL_GOD, GET_INVIS_LEV(other), GET_INVIS_LEV(&selected) });
+        mudlog(report.c_str(), NRM, least_level, TRUE);
+        return true;
+    }
+    return false;
+}
+
+// Joins the connection to its selected character's body when an immortal left that body to switch
+// into a mob; the switched connection is closed. Returns true when joined, as
+// reconnect_to_body_in_game does.
+static bool reconnect_to_switched_body(descriptor_data& connection)
+{
+    for (char_data* mob = character_list; mob != nullptr; mob = mob->next) {
+        if (!IS_NPC(mob) || mob->desc == nullptr || mob->desc->original == nullptr) {
+            continue;
+        }
+
+        descriptor_data* switched_connection = mob->desc;
+        if (!is_own_body(*connection.character, *switched_connection->original)) {
+            continue;
+        }
+
+        SEND_TO_Q("Disconnecting.", switched_connection);
+        free_char(connection.character);
+        connection.character = switched_connection->original;
+        connection.character->desc = &connection;
+        switched_connection->character = nullptr;
+        switched_connection->original = nullptr;
+        STATE(switched_connection) = CON_CLOSE;
+        // The connection is freed as it closes; the mob stays in the game.
+        mob->desc = nullptr;
+        if (!switched_connection->descriptor) {
+            // Link-dead: the game loop closes only connections that still have a socket.
+            close_socket(switched_connection, TRUE);
+        }
+        connection.character->specials.timer = 0;
+        SEND_TO_Q("Reconnecting to unswitched char.", &connection);
+        REMOVE_BIT(PLR_FLAGS(connection.character), PLR_MAILING | PLR_WRITING);
+        clear_account_backed_object_bytes_for_character(connection.character);
+        ppc_apply_account_to_character(connection.account_name, connection.character);
+        STATE(&connection) = CON_PLYNG;
+        if (!connection.pProtocol) {
+            connection.pProtocol = ProtocolCreate();
+        }
+        ProtocolNegotiate(&connection);
+        MSDPNoteGameEntry(&connection);
+        msdp_room_update(connection.character);
+        vmudlog(NRM, "%s [%s] has reconnected.", GET_NAME(connection.character), connection.host);
+        return true;
+    }
+
+    return false;
+}
+
+// Joins the connection to its selected character's body when that body is already in the game:
+// left by a switch, link-dead, or played by another connection, which is told its body has been
+// usurped. Returns true when joined; the selected character is then freed and the connection is
+// playing.
+static bool reconnect_to_body_in_game(struct descriptor_data* d)
+{
+    struct char_data* tmp_ch;
+
+    // First: a switched connection must let go of the body before another takes it.
+    if (reconnect_to_switched_body(*d)) {
+        return true;
+    }
+
+    for (tmp_ch = character_list; tmp_ch; tmp_ch = tmp_ch->next) {
+        if (!IS_NPC(tmp_ch) && is_own_body(*d->character, *tmp_ch)) {
+            if (!tmp_ch->desc || (!tmp_ch->desc->descriptor)) {
+                SEND_TO_Q("Reconnecting.\n\r", d);
+                act("$n has reconnected.", TRUE, tmp_ch, 0, 0, TO_ROOM);
+                vmudlog(NRM, "%s [%s] has reconnected.", GET_NAME(d->character), d->host);
+
+                if (tmp_ch->desc) {
+                    tmp_ch->desc->character = 0;
+                    close_socket(tmp_ch->desc, TRUE);
+                }
+            } else {
+                vmudlog(NRM, "%s [%s] has re-logged in; disconnecting old socket.", GET_NAME(tmp_ch), d->host);
+                SEND_TO_Q("This body has been usurped!\n\r", tmp_ch->desc);
+                STATE(tmp_ch->desc) = CON_CLOSE;
+                tmp_ch->desc->character = 0;
+                tmp_ch->desc = 0;
+                SEND_TO_Q("You take over your own body, already in use!\n\r", d);
+                act("$n has reconnected.\n\r$n's body has been taken over by a new spirit!", TRUE, tmp_ch, 0, 0, TO_ROOM);
+            }
+
+            clear_account_backed_object_bytes_for_character(d->character);
+            free_char(d->character);
+            tmp_ch->desc = d;
+            d->character = tmp_ch;
+            tmp_ch->specials.timer = 0;
+            REMOVE_BIT(PLR_FLAGS(d->character), PLR_MAILING | PLR_WRITING);
+            ppc_apply_account_to_character(d->account_name, d->character);
+            STATE(d) = CON_PLYNG;
+            if (!d->pProtocol)
+                d->pProtocol = ProtocolCreate();
+            ProtocolNegotiate(d);
+            MSDPNoteGameEntry(d);
+            msdp_room_update(d->character);
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// A refused selection whose words are message, which ends in its own line ending.
+static AccountCharacterSelection refused_selection(std::string_view message)
+{
+    AccountCharacterSelection selection;
+    selection.refusal = message;
+    return selection;
+}
+
+// A refused selection whose words are message and then detail, each on a line of its own.
+static AccountCharacterSelection refused_selection(std::string_view message, std::string_view detail)
+{
+    AccountCharacterSelection selection;
+    selection.refusal.append(message);
+    selection.refusal.append("\n\r");
+    selection.refusal.append(detail);
+    selection.refusal.append("\n\r");
+    return selection;
+}
+
+void bind_connection_to_account(descriptor_data& connection, const account::AccountData& account_data)
+{
+    set_account_login_name(&connection, account_data.account_name);
+    set_account_login_email(&connection, account_data.normalized_email);
+    connection.bad_pws = 0;
+}
+
+// Records player_id as given out, for the next boot. Logs a SYSERR when it could not be recorded.
+static void record_player_id(long player_id)
+{
+    if (!player_id_record::remember(player_id_record::FILE_PATH, player_id)) {
+        vmudlog(BRF, "SYSERR: could not record player ID %ld in %s; a later character could be given it again.",
+            player_id, player_id_record::FILE_PATH);
+    }
+}
+
+// Brings the player index up to date with a character read from character_path, and sets the
+// character's player_index. Returns false, with out_error saying why, when the index cannot hold it.
+static bool index_selected_character(char_file_u& in_out_stored_character, const std::string& character_path,
+    std::string& out_error)
+{
+    const long highest_id = top_idnum;
+    if (!update_player_index_entry_from_store(&in_out_stored_character, character_path.c_str(), &out_error)) {
+        return false;
+    }
+
+    // A file repaired since the boot can hold an ID the record has never seen.
+    if (top_idnum > highest_id) {
+        record_player_id(top_idnum);
+    }
+    return true;
+}
+
+AccountCharacterSelection select_account_character(descriptor_data& connection,
+    const account::AccountData& account_data, std::string_view character_name)
+{
+    struct descriptor_data* d = &connection;
+    const std::string selected_character_name(character_name);
+    struct char_file_u tmp_store;
+    int player_i;
+    std::string error_message;
+
+    const std::vector<ActiveAccountCharacterSession> active_sessions = active_account_character_sessions(d, account_data);
+    if (!account_session_allows_character_selection_with_unlock(account_data, active_sessions, selected_character_name)) {
+        return refused_selection(active_account_session_restriction_message(account_data, active_sessions));
+    }
+
+    std::string object_file_bytes;
+    if (account::read_account_character_file(kAccountStorageRoot, d->account_name, selected_character_name, &tmp_store, &error_message)) {
+        if (!load_object_save_bytes_for_character(kAccountStorageRoot, selected_character_name, &object_file_bytes, &error_message)) {
+            return refused_selection("That linked character is missing required object-save data in account storage.", error_message);
+        }
+        use_listed_name(tmp_store, selected_character_name);
+        const std::string character_path = account::account_character_player_path(kAccountStorageRoot, d->account_name, selected_character_name);
+        if (!index_selected_character(tmp_store, character_path, error_message)) {
+            return refused_selection("That linked character cannot be loaded from account storage.", error_message);
+        }
+        player_i = tmp_store.player_index;
+    } else {
+        const std::string read_error = error_message;
+        bool account_character_exists = false;
+        std::string inspect_error;
+        if (!account::inspect_account_character_file(kAccountStorageRoot, d->account_name, selected_character_name, &account_character_exists, &inspect_error)) {
+            return refused_selection("That linked character could not be loaded from account storage.", inspect_error);
+        }
+        if (account_character_exists) {
+            return refused_selection("That linked character could not be loaded from account storage.", read_error);
+        }
+
+        account::CharacterMigrationData migration;
+        if (!account::ensure_character_migration(kAccountStorageRoot, d->account_name, selected_character_name, time(0), &migration, &error_message)) {
+            return refused_selection("That linked character is not ready for account-backed play yet.", error_message);
+        }
+
+        if (migration.player_file.present) {
+            vmudlog(BRF, "Migrated legacy character %s into account %s on first selection",
+                migration.character_name.c_str(), d->account_name);
+        }
+
+        if (!account::read_account_character_file(kAccountStorageRoot, d->account_name, selected_character_name, &tmp_store, &error_message)) {
+            return refused_selection("That linked character could not be loaded from account storage.", error_message);
+        }
+        use_listed_name(tmp_store, selected_character_name);
+        const std::string character_path = account::account_character_player_path(kAccountStorageRoot, d->account_name, selected_character_name);
+        if (!index_selected_character(tmp_store, character_path, error_message)) {
+            return refused_selection("That linked character cannot be loaded from account storage.", error_message);
+        }
+        player_i = tmp_store.player_index;
+
+        if (!load_object_save_bytes_for_character(kAccountStorageRoot, selected_character_name, &object_file_bytes, &error_message)) {
+            return refused_selection("That linked character is missing required object-save data in account storage.", error_message);
+        }
+    }
+
+    if (IS_SET(tmp_store.specials2.act, PLR_DELETED)) {
+        return refused_selection("That linked character is deleted and cannot be selected.\n\r");
+    }
+
+    d->pos = player_i;
+    const bool created_selection_character = ensure_descriptor_character_for_account_selection(d);
+    store_to_char(&tmp_store, d->character);
+    strncpy(d->pwd, tmp_store.pwd, MAX_PWD_LENGTH);
+    d->pwd[MAX_PWD_LENGTH] = '\0';
+
+    AccountCharacterSelection selection;
+    selection.failed_logins = d->character->specials2.bad_pws;
+    d->character->specials2.bad_pws = 0;
+    save_char(d->character, d->character->specials2.load_room, 0);
+    stage_account_backed_object_bytes_for_character(d->character, object_file_bytes.data(), object_file_bytes.size());
+    if (!account::clear_account_character_runtime_support_files(kAccountStorageRoot, selected_character_name, &error_message)) {
+        clear_account_backed_object_bytes_for_character(d->character);
+        if (created_selection_character) {
+            d->character->desc = nullptr;
+            free_char(d->character);
+            d->character = nullptr;
+            d->pos = -1;
+        }
+        return refused_selection("That linked character could not prepare its runtime support files for account-backed play.", error_message);
+    }
+
+    selection.selected = true;
+    return selection;
+}
+
+Admission admit_selected_character(descriptor_data& connection)
+{
+    struct descriptor_data* d = &connection;
+
+    if (isbanned(d->host) == BAN_SELECT && !PLR_FLAGGED(d->character, PLR_SITEOK)) {
+        clear_account_backed_object_bytes_for_character(d->character);
+        SEND_TO_Q("Sorry, this character has not been cleared for login from your site!\n\r", d);
+        STATE(d) = CON_CLOSE;
+        vmudlog(NRM, "Connection attempt for %s denied from %s", GET_NAME(d->character), d->host);
+        return Admission::Refused;
+    }
+
+    if (GET_LEVEL(d->character) < restrict) {
+        clear_account_backed_object_bytes_for_character(d->character);
+        SEND_TO_Q("The game is temporarily restricted.\r\nTry again later.", d);
+        SEND_TO_Q(wizlock_msg, d);
+        SEND_TO_Q("\n\r", d);
+        STATE(d) = CON_CLOSE;
+        vmudlog(NRM, "Request for login denied for %s [%s] (wizlock)", GET_NAME(d->character), d->host);
+        return Admission::Refused;
+    }
+
+    if (reconnect_to_body_in_game(d)) {
+        return Admission::Reconnected;
+    }
+
+    if (refuse_shared_player_id(*d)) {
+        return Admission::Refused;
+    }
+
+    return Admission::Admitted;
+}
+
+bool claim_account_session(descriptor_data& connection,
+    const account::AccountData& account_data, std::string& out_refusal)
+{
+    const std::vector<ActiveAccountCharacterSession> active_sessions = active_account_character_sessions(&connection, account_data);
+    if (!consume_account_character_selection_unlock(account_data, active_sessions, GET_NAME(connection.character))) {
+        out_refusal = active_account_session_restriction_message(account_data, active_sessions);
+        return false;
+    }
+
+    return true;
+}
+
+// True while the connection's account still owns its selected character. Another connection can
+// delete, rename or move the character while this one waits at the menu, and the name can then
+// belong to a new character, so the player ID has to match too.
+static bool still_owns_selected_character(const descriptor_data& connection)
+{
+    if (connection.account_name[0] == '\0') {
+        return true;
+    }
+
+    const std::string name = GET_NAME(connection.character);
+    std::string owner_account;
+    std::string error_message;
+    if (!account::find_linked_character_owner_account(kAccountStorageRoot, name, &owner_account, &error_message)) {
+        vmudlog(NRM, "SYSERR: could not find the account that owns %s: %s", name.c_str(), error_message.c_str());
+        return false;
+    }
+
+    if (!ascii::equals_ignoring_case(owner_account, connection.account_name)) {
+        return false;
+    }
+
+    char_file_u stored_character { };
+    const bool was_read = account::read_account_character_file(
+        kAccountStorageRoot, owner_account, name, &stored_character, &error_message);
+    if (!was_read) {
+        // This says nothing about a new character, and the player may only be reconnecting to a
+        // body already in the game.
+        vmudlog(NRM, "SYSERR: could not check the player ID saved for %s: %s", name.c_str(), error_message.c_str());
+        return true;
+    }
+    return stored_character.specials2.idnum == GET_IDNUM(connection.character);
+}
+
+// Gives character every saved value of stored_character, and ends its hiding, sneaking and race
+// senses. Other values that are never saved stay, such as an immortal's invisibility and arrival
+// texts, and abs_number, which looting protection goes by.
+static void replace_saved_values(char_data& character, const char_file_u& stored_character)
+{
+    // store_to_char adds the saved affects to the old ones, and drops the old texts and aliases
+    // without freeing them.
+    while (character.affected != nullptr) {
+        affect_remove(&character, character.affected);
+    }
+    // Hiding, sneaking and an old race's senses are not affects, so nothing above ends them.
+    character.specials.affected_by = 0;
+    GET_HIDING(&character) = 0;
+    free_aliases(character);
+    stop_editing_text({ &character.player.name, &character.player.title, &character.player.short_descr,
+        &character.player.long_descr, &character.player.description });
+    RELEASE(character.player.name);
+    RELEASE(character.player.title);
+    RELEASE(character.player.short_descr);
+    RELEASE(character.player.long_descr);
+    RELEASE(character.player.description);
+    store_to_char(&stored_character, &character);
+}
+
+// Gives the connection's selected account character the values it is saved with now, and points
+// connection.pos at its player index entry. Returns false when the saved character cannot be used;
+// the connection has then been told and is closing. not_done completes "it ..." in the player's
+// message and the log, such as "has not entered the game".
+static bool reload_saved_character(descriptor_data& connection, const std::string& not_done)
+{
+    if (connection.account_name[0] == '\0') {
+        return true;
+    }
+
+    const std::string name = GET_NAME(connection.character);
+    char_file_u stored_character { };
+    std::string error_message;
+    bool usable = account::read_account_character_file(
+        kAccountStorageRoot, connection.account_name, name, &stored_character, &error_message);
+    if (usable && IS_SET(stored_character.specials2.act, PLR_DELETED)) {
+        usable = false;
+        error_message = "it is deleted.";
+    }
+
+    if (!usable) {
+        clear_account_backed_object_bytes_for_character(connection.character);
+        const std::string message = "This character could not be loaded, so it " + not_done
+            + ". Please contact an immortal.\n\r";
+        SEND_TO_Q(message.c_str(), &connection);
+        STATE(&connection) = CON_CLOSE;
+        vmudlog(NRM, "SYSERR: %s %s: the saved character could not be used: %s",
+            name.c_str(), not_done.c_str(), error_message.c_str());
+        return false;
+    }
+
+    use_listed_name(stored_character, name);
+    const int player_index = ensure_player_index_entry(name.c_str());
+    stored_character.player_index = player_index;
+    connection.pos = player_index;
+    replace_saved_values(*connection.character, stored_character);
+    return true;
+}
+
+// Stages an account character's objects as they are saved now. The ones staged at selection may be
+// out of date, or gone: another connection's login of the same character uses them up. Returns
+// false when they cannot be read; the connection has then been told and is closing.
+static bool stage_saved_objects(descriptor_data& connection)
+{
+    if (connection.account_name[0] == '\0') {
+        return true;
+    }
+
+    const std::string name = GET_NAME(connection.character);
+    std::string object_bytes;
+    std::string error_message;
+    if (!load_object_save_bytes_for_character(kAccountStorageRoot, name, &object_bytes, &error_message)) {
+        clear_account_backed_object_bytes_for_character(connection.character);
+        SEND_TO_Q("This character's saved belongings could not be read, so it has not entered the game. Please contact an immortal.\n\r", &connection);
+        STATE(&connection) = CON_CLOSE;
+        vmudlog(NRM, "SYSERR: %s was kept out of the game: saved objects could not be read: %s",
+            name.c_str(), error_message.c_str());
+        return false;
+    }
+
+    stage_account_backed_object_bytes_for_character(connection.character, object_bytes.data(), object_bytes.size());
+    return true;
+}
+
+// Turns the connection away when its account no longer owns the selected character. Returns true
+// when refused; the connection has been told and is closing.
+static bool refuse_unowned_character(descriptor_data& connection)
+{
+    if (still_owns_selected_character(connection)) {
+        return false;
+    }
+
+    clear_account_backed_object_bytes_for_character(connection.character);
+    SEND_TO_Q("This character is no longer available on your account. Please log in again.\n\r", &connection);
+    STATE(&connection) = CON_CLOSE;
+    vmudlog(NRM, "%s [%s] was turned away: account %s no longer owns that character.",
+        GET_NAME(connection.character), connection.host, connection.account_name);
+    return true;
+}
+
+// Brings the selected character up to date (reload_saved_character) and returns true when it may
+// be deleted from the menu. Otherwise tells the player why and leaves the connection at the
+// character menu or closing.
+static bool may_delete_selected_character(descriptor_data& connection)
+{
+    if (refuse_unowned_character(connection)) {
+        return false;
+    }
+
+    if (!reload_saved_character(connection, "has not been deleted")) {
+        return false;
+    }
+
+    const char_data& selected = *connection.character;
+    bool in_game = false;
+    for (const char_data* other = character_list; other != nullptr && !in_game; other = other->next) {
+        in_game = !IS_NPC(other) && is_own_body(selected, *other);
+    }
+
+    const char* refusal = nullptr;
+    if (in_game) {
+        refusal = "\n\rThat character is in the game. Quit there first.\n\r";
+    } else if (GET_LEVEL(&selected) >= LEVEL_GOD) {
+        refusal = "\n\rYou are immortal. Forget it.\n\r";
+    } else if (GET_LEVEL(&selected) > 20) {
+        refusal = "\n\rPlease ask an Arata or higher to delete you.\n\r";
+    }
+
+    if (refusal == nullptr) {
+        return true;
+    }
+
+    SEND_TO_Q(refusal, &connection);
+    show_character_menu(&connection);
+    STATE(&connection) = CON_SLCT;
+    return false;
+}
+
+void enter_game(descriptor_data& connection)
+{
+    struct descriptor_data* d = &connection;
+    char buf[1000];
+    int tmp;
+    long s;
+
+    extern long secs_to_unretire(const struct char_data*);
+
+    if (refuse_unowned_character(connection)) {
+        return;
+    }
+
+    if (reconnect_to_body_in_game(d)) {
+        return;
+    }
+
+    if (refuse_shared_player_id(connection)) {
+        return;
+    }
+
+    if (!reload_saved_character(connection, "has not entered the game")) {
+        return;
+    }
+
+    if (!stage_saved_objects(connection)) {
+        return;
+    }
+
+    reset_char(d->character);
+    // Only a character with no connection is freed by a login's casts (extract_char).
+    if (!load_character(d->character)) {
+        log("SYSERR: enter_game: the character was freed while logging in; "
+            "closing the connection.");
+        d->character = nullptr;
+        STATE(d) = CON_CLOSE;
+        return;
+    }
+    // extract_char with no room to go to sent the character back to the menu.
+    if (d->character->in_room == NOWHERE) {
+        vmudlog(NRM, "SYSERR: %s left the game while logging in; back to the menu.",
+            GET_NAME(d->character));
+        return;
+    }
+    // Apply account PPC before save_char so the just-loaded copy cannot overwrite a
+    // sibling's newer PPC (also prefers an online sibling's in-memory PPC over disk).
+    ppc_apply_account_to_character(d->account_name, d->character);
+    save_char(d->character, d->character->in_room, 0);
+    STATE(d) = CON_PLYNG;
+    report_news(d->character);
+    report_mail(d->character);
+    send_to_char(WELC_MESSG, d->character);
+
+    send_to_char("\n\r", d->character);
+
+    /* if level 0, start out the new character */
+    if (!GET_LEVEL(d->character)) {
+        do_start(d->character);
+        send_to_char(START_MESSG, d->character);
+    }
+
+    /* set character's energy to full on log-in */
+    d->character->specials.ENERGY = ENE_TO_HIT;
+
+    /* ensure character has correct practice sessions available on log-in */
+    d->character->update_available_practice_sessions();
+
+    if (!d->pProtocol)
+        d->pProtocol = ProtocolCreate();
+    ProtocolNegotiate(d);
+    MSDPNoteGameEntry(d);
+
+    // This look also sends the MSDP room information.
+    do_look(d->character, "", 0, 0, 0);
+    Crash_report_object_refreshes(d->character);
+
+    /* report how long they must wait until unretire */
+    if (IS_SET(PLR_FLAGS(d->character), PLR_RETIRED)) {
+        if ((s = secs_to_unretire(d->character)) > 0) {
+            sprintf(buf, "You may unretire in ");
+            if ((tmp = (int)(s / 86400)))
+                sprintf(buf + strlen(buf), "%d day%s.\r\n", tmp,
+                    tmp == 1 ? "" : "s");
+            else if ((tmp = (int)(s / 3600)))
+                sprintf(buf + strlen(buf), "%d hour%s.\r\n", tmp,
+                    tmp == 1 ? "" : "s");
+            else if ((tmp = (int)(s / 60)))
+                sprintf(buf + strlen(buf), "%d minute%s.\r\n", tmp,
+                    tmp == 1 ? "" : "s");
+            else
+                sprintf(buf + strlen(buf), "%ld second%s.\r\n", s,
+                    s == 1 ? "" : "s");
+        } else {
+            sprintf(buf, "You may unretire now.\r\nType leave to leave the retirement home.\r\n");
+        }
+
+        send_to_char(buf, d->character);
+    }
+    d->prompt_mode = 1;
+    REMOVE_BIT(PRF_FLAGS(d->character), PRF_DISPTEXT);
+    d->character->temp = 0;
+    update_memory_list(d->character);
+}
+
+/* The tail of character creation, shared by the prompted and the skipped path so the two
+   cannot drift apart. */
+static void finish_new_character_creation(struct descriptor_data* d)
+{
+    /* Give them an autowimpy of 10 */
+    WIMP_LEVEL(d->character) = 10;
+    introduce_char(d);
+    show_character_menu(d);
+    STATE(d) = CON_SLCT;
+    vmudlog(NRM, "%s [%s] new player.", GET_NAME(d->character), d->host);
+}
+
+static const char* const kDefaultColourSetPrompt = "\r\n"
+                                                   "On RotS, you are allowed to create your own colour scheme.\r\n"
+                                                   "However, many new players find this burdensome, and prefer\r\n"
+                                                   "a quick way to enable colours; thus, we have made available\r\n"
+                                                   "a default set of colours to satisfy those players who rather\r\n"
+                                                   "dive into the game than muck around in the RotS manual pages.\r\n"
+                                                   "\r\n"
+                                                   "Please note that you may disable ANSI colours at any time by\r\n"
+                                                   "typing 'colour off'; furthermore, we encourage you to read\r\n"
+                                                   "our manual entry on how to define your own, personalized set\r\n"
+                                                   "of colours via the 'help colour' or 'manual general colour'\r\n"
+                                                   "commands.\r\n"
+                                                   "\r\n"
+                                                   "Do you wish to enable the default colour set (Y/N)? ";
+
+/* A player's colour scheme and latin-1 choice live on the account, so ask for them only
+   on the account's first character. On any later character, answering would overwrite a
+   scheme the player already tuned; inherit it silently instead. */
+static int begin_creation_appearance_prompts(struct descriptor_data* d)
+{
+    if (ppc_account_has_preferences(d->account_name)) {
+        ppc_apply_account_to_character(d->account_name, d->character);
+        finish_new_character_creation(d);
+        return CON_SLCT;
+    }
+
+    SEND_TO_Q(kDefaultColourSetPrompt, d);
+    return CON_COLOR;
+}
+
+// Advances the login, account, character-creation, and menu state machine for d.
+// Bug: passes signed char to isspace in multiple states (UB on Latin-1).
 void nanny(struct descriptor_data* d, char* arg)
-/* deal with newcomers and other non-playing sockets */
 {
     char buf[1000];
     int player_i, load_result;
     char tmp_name[20];
     struct char_file_u tmp_store;
-    struct char_data* tmp_ch;
-    int i, tmp;
-    long s;
 
-    extern long secs_to_unretire(struct char_data*);
     int load_char(char* name, struct char_file_u* char_element);
-    void load_character(struct char_data * ch); // new function in objsave
 
     switch (STATE(d)) {
     case CON_NME: /* wait for input of name */
@@ -2287,66 +3570,31 @@ void nanny(struct descriptor_data* d, char* arg)
             continue;
 
         /* blank input = we disconnect you */
-        if (!*arg)
-            close_socket(d);
-
-        if ((_parse_name(arg, tmp_name))) {
-            SEND_TO_Q("Invalid name, please try another.\n\r", d);
-            SEND_TO_Q("Name: ", d);
+        if (!*arg) {
+            STATE(d) = CON_CLOSE;
             return;
         }
 
-        if ((player_i = load_char(tmp_name, &tmp_store)) > -1) {
-            d->pos = player_i;
-            store_to_char(&tmp_store, d->character);
-
-            if (isbanned(d->host) > 0 && !PLR_FLAGGED(d->character, PLR_SITEOK)) {
-                SEND_TO_Q("Sorry, your site has been banned.\r\n", d);
-                close_socket(d);
-                log("(Siteban)");
+        {
+            account::AccountData account_data;
+            std::string error_message;
+            if (account::read_account_file_by_email(kAccountStorageRoot, arg, &account_data, &error_message)) {
+                start_account_login(d, arg);
                 return;
             }
 
-            if (PLR_FLAGGED(d->character, PLR_DELETED)) {
-                free_char(d->character);
-                CREATE(d->character, struct char_data, 1);
-                clear_char(d->character, MOB_VOID);
-                register_pc_char(d->character);
-                d->character->desc = d;
-                CREATE(d->character->player.name, char, strlen(tmp_name) + 1);
-                CAP(tmp_name);
-                strcpy(d->character->player.name, tmp_name);
-                sprintf(buf, "\n\rNot found in the player database.\n\r"
-                             "A new character will be created if you enter 'Y'.\n\r"
-                             "Is %s a suitable name for roleplay in Middle-earth (Y/N)? ",
-                    tmp_name);
-                SEND_TO_Q(buf, d);
-                STATE(d) = CON_NMECNF;
-            } else {
-                strncpy(d->pwd, tmp_store.pwd, MAX_PWD_LENGTH);
-                d->pwd[MAX_PWD_LENGTH] = 0;
-
-                /* undo it just in case they are set */
-                REMOVE_BIT(PLR_FLAGS(d->character), PLR_WRITING | PLR_MAILING);
-
-                SEND_TO_Q("Password: ", d);
-                echo_off(d->descriptor);
-
-                STATE(d) = CON_PWDNRM;
+            if (error_message == "No account exists for that email address.") {
+                std::string normalized_email = account::normalize_email(arg);
+                set_account_login_email(d, normalized_email);
+                SEND_TO_Q("No account exists for that email address.\n\rCreate one? (Y/N): ", d);
+                STATE(d) = CON_ACCTNEWCNF;
+                return;
             }
-        } else {
-            /* player unknown gotta make a new */
-            d->pos = -1;
 
-            CREATE(d->character->player.name, char, strlen(tmp_name) + 1);
-            CAP(tmp_name);
-            strcpy(d->character->player.name, tmp_name);
-            sprintf(buf, "\n\rNot found in the player database.\n\r"
-                         "A new character will be created if you enter 'Y'.\n\r"
-                         "Is %s a suitable name for roleplay in Middle-earth (Y/N)? ",
-                tmp_name);
-            SEND_TO_Q(buf, d);
-            STATE(d) = CON_NMECNF;
+            SEND_TO_Q((error_message + "\n\rAccount email: ").c_str(), d);
+            clear_account_login_state(d);
+            STATE(d) = CON_NME;
+            return;
         }
         break;
     case CON_NMECNF: /* wait for conf. of new name */
@@ -2375,7 +3623,8 @@ void nanny(struct descriptor_data* d, char* arg)
                 return;
             }
 
-            /* is joker trying to pull a dipshit name? */
+            // Bug: when an account-backed new character name fails validation, this sets
+            // STATE(d) = CON_NME (the account email prompt) instead of CON_ACCTNEWCHAR.
             if (fill_word(strcpy(buf, GET_NAME(d->character))) || !valid_name(GET_NAME(d->character))) {
                 SEND_TO_Q("Illegal name, please try another: ", d);
                 RELEASE(GET_NAME(d->character));
@@ -2385,15 +3634,33 @@ void nanny(struct descriptor_data* d, char* arg)
             }
 
             SEND_TO_Q("New character.\n\r", d);
-            sprintf(buf, "Please enter a password for %s: ",
-                GET_NAME(d->character));
-            SEND_TO_Q(buf, d);
-            echo_off(d->descriptor);
-            STATE(d) = CON_PWDGET;
+            if (*d->account_name) {
+                set_account_only_character_password(d);
+                SEND_TO_Q("What is your sex (M/F)? ", d);
+                STATE(d) = CON_QSEX;
+            } else {
+                sprintf(buf, "Please enter a password for %s: ",
+                    GET_NAME(d->character));
+                SEND_TO_Q(buf, d);
+                echo_off(d->descriptor);
+                STATE(d) = CON_PWDGET;
+            }
 
             vmudlog(BRF, "%s [%s] has connected (new character).",
                 GET_NAME(d->character), d->host);
         } else if (is_abbrev(arg, "no")) {
+            if (*d->account_name) {
+                account::AccountData account_data;
+                if (account::read_account_file(kAccountStorageRoot, d->account_name, &account_data, nullptr))
+                    show_account_menu(d, account_data);
+                else
+                    show_account_email_prompt(d);
+                RELEASE(GET_NAME(d->character));
+                d->character->player.name = 0;
+                STATE(d) = *d->account_name ? CON_ACCTMENU : CON_NME;
+                break;
+            }
+
             SEND_TO_Q("\n\rOk, what name would you like to use, then? ", d);
             RELEASE(GET_NAME(d->character));
             d->character->player.name = 0;
@@ -2431,105 +3698,761 @@ void nanny(struct descriptor_data* d, char* arg)
             d->character->specials2.bad_pws = 0;
             save_char(d->character, d->character->specials2.load_room, 0);
 
-            if (isbanned(d->host) == BAN_SELECT && !PLR_FLAGGED(d->character, PLR_SITEOK)) {
-                SEND_TO_Q("Sorry, this character has not been "
-                          "cleared for login from your site!\n\r",
-                    d);
-                STATE(d) = CON_CLOSE;
-                vmudlog(NRM, "Connection attempt for %s denied from %s",
-                    GET_NAME(d->character), d->host);
-                return;
-            }
+            complete_existing_character_login(d, load_result);
+        }
+        break;
+    case CON_ACCTPWD: /* get password for account login */
+        echo_on(d->descriptor);
 
-            if (GET_LEVEL(d->character) < restrict) {
-                SEND_TO_Q("The game is temporarily restricted.\r\n"
-                          "Try again later.",
-                    d);
-                SEND_TO_Q(wizlock_msg, d);
-                SEND_TO_Q("\n\r", d);
-                STATE(d) = CON_CLOSE;
-                vmudlog(NRM, "Request for login denied for %s [%s] (wizlock)",
-                    GET_NAME(d->character), d->host);
-                return;
-            }
+        for (; isspace(*arg); arg++)
+            continue;
 
-            /* first, check for switched characters */
-            for (tmp_ch = character_list; tmp_ch; tmp_ch = tmp_ch->next)
-                if (IS_NPC(tmp_ch) && tmp_ch->desc && tmp_ch->desc->original && GET_IDNUM(tmp_ch->desc->original) == GET_IDNUM(d->character)) {
-                    SEND_TO_Q("Disconnecting.", tmp_ch->desc);
-                    free_char(d->character);
-                    d->character = tmp_ch->desc->original;
-                    d->character->desc = d;
-                    tmp_ch->desc->character = 0;
-                    tmp_ch->desc->original = 0;
-                    STATE(tmp_ch->desc) = CON_CLOSE;
-                    d->character->specials.timer = 0;
-                    SEND_TO_Q("Reconnecting to unswitched char.", d);
-                    REMOVE_BIT(PLR_FLAGS(d->character), PLR_MAILING | PLR_WRITING);
-                    STATE(d) = CON_PLYNG;
-                    vmudlog(NRM, "%s [%s] has reconnected.",
-                        GET_NAME(d->character), d->host);
-                    return;
-                }
+        if (!*arg) {
+            close_socket(d);
+            return;
+        } else {
+            account::AccountData account_data;
+            std::string error_message;
 
-            /* now check for linkless and usurpable */
-            for (tmp_ch = character_list; tmp_ch; tmp_ch = tmp_ch->next)
-                if (!IS_NPC(tmp_ch) && GET_IDNUM(d->character) == GET_IDNUM(tmp_ch)) {
-                    if (!tmp_ch->desc || (!tmp_ch->desc->descriptor)) {
-                        SEND_TO_Q("Reconnecting.\n\r", d);
-                        act("$n has reconnected.", TRUE, tmp_ch, 0, 0, TO_ROOM);
-                        vmudlog(NRM, "%s [%s] has reconnected.",
-                            GET_NAME(d->character), d->host);
-
-                        if (tmp_ch->desc) {
-                            tmp_ch->desc->character = 0;
-                            close_socket(tmp_ch->desc, TRUE);
-                        }
-                    } else {
-                        vmudlog(NRM, "%s [%s] has re-logged in; disconnecting old socket.",
-                            GET_NAME(tmp_ch), d->host);
-                        SEND_TO_Q("This body has been usurped!\n\r", tmp_ch->desc);
-                        STATE(tmp_ch->desc) = CON_CLOSE;
-                        tmp_ch->desc->character = 0;
-                        tmp_ch->desc = 0;
-                        SEND_TO_Q("You take over your own body, already in use!\n\r", d);
-                        act("$n has reconnected.\n\r"
-                            "$n's body has been taken over by a new spirit!",
-                            TRUE, tmp_ch, 0, 0, TO_ROOM);
+            if (!account::authenticate_account_by_email(kAccountStorageRoot, d->account_email, arg, &account_data, &error_message)) {
+                if (error_message == "Account email verification is still pending.") {
+                    if (!account::start_email_verification(kAccountStorageRoot, account_data.account_name, time(0), &account_data, &error_message)) {
+                        SEND_TO_Q((error_message + "\n\rAccount email: ").c_str(), d);
+                        clear_account_login_state(d);
+                        STATE(d) = CON_NME;
+                        return;
                     }
 
-                    free_char(d->character);
-                    tmp_ch->desc = d;
-                    d->character = tmp_ch;
-                    tmp_ch->specials.timer = 0;
-                    REMOVE_BIT(PLR_FLAGS(d->character), PLR_MAILING | PLR_WRITING);
-                    STATE(d) = CON_PLYNG;
-                    d->pProtocol = ProtocolCreate();
-                    ProtocolNegotiate(d);
-                    extern void msdp_room_update(char_data* ch);
-                    msdp_room_update(d->character);
+                    if (account_data.email_verified) {
+                        SEND_TO_Q("Your account was verified while you were logging in.\n\r", d);
+                        handle_account_authenticated(d, account_data);
+                        return;
+                    }
+
+                    set_account_login_name(d, account_data.account_name);
+                    set_account_login_email(d, account_data.normalized_email);
+                    *d->account_password = '\0';
+                    d->bad_pws = 0;
+                    SEND_TO_Q("Your account exists but its email address is still pending verification.\n\rA verification code has been emailed to you and is valid for 15 minutes.\n\r", d);
+                    show_account_verification_prompt(d);
+                    STATE(d) = CON_ACCTVERIFY;
                     return;
                 }
 
-            vmudlog(BRF, "%s [%s] has connected.",
-                GET_NAME(d->character), d->host);
-
-            if (GET_LEVEL(d->character) >= LEVEL_IMMORT)
-                SEND_TO_Q(imotd, d);
-            else
-                SEND_TO_Q(motd, d);
-
-            if (load_result) {
-                sprintf(buf, "\n\r\n\r"
-                             "%s%d LOGIN FAILURE%s SINCE LAST SUCCESSFUL LOGIN.%s\n\r",
-                    CC_FIX(d->character, CRED), load_result,
-                    (load_result > 1) ? "S" : "", CC_NORM(d->character));
-                SEND_TO_Q(buf, d);
+                mudlog_account_event(d, "Bad account password");
+                account::record_account_login_failure(kAccountStorageRoot, d->account_email, d->host, time(0), nullptr);
+                if (++(d->bad_pws) >= 5) {
+                    SEND_TO_Q("Invalid account credentials.\n\r", d);
+                    d->state_deadline = time(0) + ACCOUNT_RESET_MENU_TIMEOUT_SECONDS;
+                    show_account_reset_menu(d);
+                    STATE(d) = CON_ACCTPWDFAIL;
+                } else {
+                    SEND_TO_Q("Invalid account credentials.\n\rAccount password: ", d);
+                    echo_off(d->descriptor);
+                }
+                return;
             }
 
-            SEND_TO_Q(MENU, d);
-            STATE(d) = CON_SLCT;
+            handle_account_authenticated(d, account_data);
         }
+        break;
+    case CON_ACCTVERIFY:
+        for (; isspace(*arg); arg++)
+            continue;
+
+        if (!*arg || is_abbrev(arg, "cancel")) {
+            clear_account_login_state(d);
+            d->bad_pws = 0;
+            show_account_email_prompt(d);
+            STATE(d) = CON_NME;
+            return;
+        }
+
+        if (is_abbrev(arg, "resend")) {
+            account::AccountData account_data;
+            std::string error_message;
+            if (!account::start_email_verification(kAccountStorageRoot, d->account_name, time(0), &account_data, &error_message)) {
+                SEND_TO_Q((error_message + "\n\r").c_str(), d);
+            } else {
+                if (account_data.email_verified) {
+                    SEND_TO_Q("Your account is already verified.\n\r", d);
+                    handle_account_authenticated(d, account_data);
+                    return;
+                }
+
+                set_account_login_name(d, account_data.account_name);
+                set_account_login_email(d, account_data.normalized_email);
+                SEND_TO_Q("A new verification code has been emailed to you. It is valid for 15 minutes.\n\r", d);
+            }
+
+            show_account_verification_prompt(d);
+            STATE(d) = CON_ACCTVERIFY;
+            return;
+        }
+
+        {
+            account::AccountData account_data;
+            std::string error_message;
+            if (!account::complete_email_verification(kAccountStorageRoot, d->account_name, arg, "email-code", time(0), &account_data, &error_message)) {
+                if (++(d->bad_pws) >= 5) {
+                    SEND_TO_Q("Too many invalid verification attempts... disconnecting.\n\r", d);
+                    STATE(d) = CON_CLOSE;
+                    return;
+                }
+
+                SEND_TO_Q((error_message + "\n\r").c_str(), d);
+                show_account_verification_prompt(d);
+                STATE(d) = CON_ACCTVERIFY;
+                return;
+            }
+
+            d->bad_pws = 0;
+            SEND_TO_Q("Email address verified.\n\r", d);
+            handle_account_authenticated(d, account_data);
+        }
+        break;
+    case CON_ACCTPWDFAIL: /* password attempts exhausted -- offer a reset */
+        for (; isspace(*arg); arg++)
+            continue;
+
+        if (*arg == '0') {
+            d->state_deadline = 0;
+            SEND_TO_Q("Goodbye.\n\r", d);
+            STATE(d) = CON_CLOSE;
+            return;
+        }
+
+        if (*arg == '1') {
+            long code_expires_at = 0;
+            // Keep player-visible text, state, and deadline identical across sent, cooldown,
+            // and no-account outcomes to avoid leaking account existence. The log records every
+            // request and singles out only a failed send; no-account and cooldown deliberately
+            // log the same.
+            const bool reset_code_sent = account::start_password_reset(kAccountStorageRoot, d->account_email, time(0), &code_expires_at, nullptr);
+            mudlog_account_event(d,
+                reset_code_sent ? "Account password reset requested"
+                                : "Account password reset send failed");
+
+            d->bad_pws = 0;
+            d->state_deadline = code_expires_at;
+            SEND_TO_Q("\n\rIf an account exists for that address, a reset code has been sent to it.\n\r"
+                      "The code is valid for 15 minutes.\n\r"
+                      "\n\rReset code: ",
+                d);
+            STATE(d) = CON_ACCTFORGOTCODE;
+            return;
+        }
+
+        show_account_reset_menu(d);
+        return;
+    case CON_ACCTFORGOTCODE: /* reset code from the email */
+        echo_on(d->descriptor);
+
+        for (; isspace(*arg); arg++)
+            continue;
+
+        if (!*arg) {
+            d->state_deadline = 0;
+            STATE(d) = CON_CLOSE;
+            return;
+        }
+
+        {
+            // Pre-check without consuming (complete_password_reset verifies again; a correct code
+            // never charges an attempt). Ignore the account layer's specific error text and enforce
+            // a uniform descriptor attempt cap so unknown emails cannot be distinguished from real
+            // accounts. The descriptor cap is only what the player sees; the account layer's
+            // persistent attempt cap is what durably kills the code across reconnects.
+            if (!account::verify_password_reset_code(kAccountStorageRoot, d->account_email, arg, time(0), nullptr)) {
+                *d->account_character_name = '\0';
+
+                if (++(d->bad_pws) >= account::MAX_PASSWORD_RESET_ATTEMPTS) {
+                    d->state_deadline = 0;
+                    SEND_TO_Q("\n\rToo many invalid reset codes.\n\rPlease reconnect and try again.\n\r", d);
+                    STATE(d) = CON_CLOSE;
+                    return;
+                }
+
+                SEND_TO_Q("\n\rThat reset code is invalid.\n\rReset code: ", d);
+                return;
+            }
+        }
+
+        strncpy(d->account_character_name, arg, sizeof(d->account_character_name) - 1);
+        d->account_character_name[sizeof(d->account_character_name) - 1] = '\0';
+
+        SEND_TO_Q("\n\rNew account password: ", d);
+        echo_off(d->descriptor);
+        STATE(d) = CON_ACCTFORGOTNEW;
+        return;
+    case CON_ACCTFORGOTNEW: /* new password after a verified reset code */
+        echo_on(d->descriptor);
+
+        for (; isspace(*arg); arg++)
+            continue;
+
+        if (!*arg || strlen(arg) > MAX_ACCOUNT_PASSWORD_LENGTH) {
+            SEND_TO_Q("\n\rIllegal password.\n\rNew account password: ", d);
+            *d->account_password = '\0';
+            echo_off(d->descriptor);
+            return;
+        }
+
+        {
+            std::string error_message;
+            if (!account::is_valid_password(arg, &error_message)) {
+                SEND_TO_Q(("\n\r" + error_message + "\n\rNew account password: ").c_str(), d);
+                *d->account_password = '\0';
+                echo_off(d->descriptor);
+                return;
+            }
+        }
+
+        strncpy(d->account_password, arg, MAX_ACCOUNT_PASSWORD_LENGTH);
+        d->account_password[MAX_ACCOUNT_PASSWORD_LENGTH] = '\0';
+        SEND_TO_Q("\n\rRetype the new password: ", d);
+        echo_off(d->descriptor);
+        STATE(d) = CON_ACCTFORGOTCNF;
+        return;
+
+    case CON_ACCTFORGOTCNF: /* confirm the new password and apply the reset */
+        echo_on(d->descriptor);
+
+        for (; isspace(*arg); arg++)
+            continue;
+
+        if (strcmp(arg, d->account_password)) {
+            SEND_TO_Q("\n\rPasswords don't match... start over.\n\rNew account password: ", d);
+            *d->account_password = '\0';
+            echo_off(d->descriptor);
+            STATE(d) = CON_ACCTFORGOTNEW;
+            return;
+        }
+
+        {
+            const std::string reset_code = d->account_character_name;
+            const std::string new_password = d->account_password;
+            *d->account_password = '\0';
+            *d->account_character_name = '\0';
+            d->state_deadline = 0;
+
+            account::AccountData account_data;
+            std::string error_message;
+            if (!account::complete_password_reset(kAccountStorageRoot, d->account_email, reset_code,
+                    new_password, time(0), &account_data, &error_message)) {
+                mudlog_account_event(d, "Account password reset failed");
+                SEND_TO_Q("\n\rThat reset code is not valid.\n\rPlease reconnect and try again.\n\r", d);
+                STATE(d) = CON_CLOSE;
+                return;
+            }
+
+            const bool had_active_session
+                = !active_account_character_sessions(d, account_data).empty();
+            mudlog_account_event(d,
+                had_active_session ? "Account password reset completed (session active)"
+                                   : "Account password reset completed",
+                account_data.normalized_email.c_str());
+
+            SEND_TO_Q("\n\rYour password has been updated.\n\r"
+                      "Please log in again with your new password.\n\r",
+                d);
+            STATE(d) = CON_CLOSE;
+            return;
+        }
+    case CON_ACCTSLCT: /* get linked character for authenticated account */
+        for (; isspace(*arg); arg++)
+            continue;
+
+        if (!*arg) {
+            account::AccountData account_data;
+            if (account::read_account_file(kAccountStorageRoot, d->account_name, &account_data, nullptr))
+                show_account_character_prompt(d, account_data);
+            else {
+                SEND_TO_Q("The account could not be reloaded. Returning to the account email prompt.\n\rAccount email: ", d);
+                clear_account_login_state(d);
+                STATE(d) = CON_NME;
+            }
+            return;
+        } else {
+            account::AccountData account_data;
+            std::string error_message;
+            if (!account::read_account_file(kAccountStorageRoot, d->account_name, &account_data, &error_message)) {
+                SEND_TO_Q("The account could not be reloaded. Returning to the account email prompt.\n\rAccount email: ", d);
+                clear_account_login_state(d);
+                STATE(d) = CON_NME;
+                return;
+            }
+
+            // Single-letter sort and filter keys. New names are a minimum of 3 characters (valid_name,
+            // ban.cpp); the shortest linked legacy names in live data are 2, so no name collides. A
+            // one-letter legacy character, were one ever linked, is still selectable by number.
+            if (strlen(arg) == 1) {
+                const char key = LOWER(*arg);
+                account::RosterSort new_sort = static_cast<account::RosterSort>(d->roster_sort);
+                account::RosterFilter new_filter = static_cast<account::RosterFilter>(d->roster_filter);
+                bool handled = true;
+                bool sort_changed = false;
+
+                switch (key) {
+                case 'a':
+                    sort_changed = (new_sort != account::RosterSort::Name);
+                    new_sort = account::RosterSort::Name;
+                    break;
+                case 'l':
+                    sort_changed = (new_sort != account::RosterSort::Level);
+                    new_sort = account::RosterSort::Level;
+                    break;
+                case 'c':
+                    sort_changed = (new_sort != account::RosterSort::Race);
+                    new_sort = account::RosterSort::Race;
+                    break;
+                case 's':
+                    sort_changed = (new_sort != account::RosterSort::Side);
+                    new_sort = account::RosterSort::Side;
+                    break;
+                case 'w':
+                    new_filter = (new_filter == account::RosterFilter::Warrior) ? account::RosterFilter::None : account::RosterFilter::Warrior;
+                    break;
+                case 'r':
+                    new_filter = (new_filter == account::RosterFilter::Ranger) ? account::RosterFilter::None : account::RosterFilter::Ranger;
+                    break;
+                case 't':
+                    new_filter = (new_filter == account::RosterFilter::Mystic) ? account::RosterFilter::None : account::RosterFilter::Mystic;
+                    break;
+                case 'm':
+                    new_filter = (new_filter == account::RosterFilter::Mage) ? account::RosterFilter::None : account::RosterFilter::Mage;
+                    break;
+                default:
+                    handled = false;
+                    break;
+                }
+
+                if (handled) {
+                    d->roster_sort = static_cast<int>(new_sort);
+                    d->roster_filter = static_cast<int>(new_filter);
+                    if (sort_changed)
+                        d->roster_sort_dirty = true;
+                    show_account_character_prompt(d, account_data);
+                    return;
+                }
+            }
+
+            if (!strcmp(arg, "0")) {
+                // Leaving the roster back to the account menu is one of the two places a changed
+                // sort gets persisted (the other is a successful character selection, below).
+                persist_roster_sort_if_dirty(d, account_data);
+                show_account_menu(d, account_data);
+                STATE(d) = CON_ACCTMENU;
+                return;
+            }
+
+            std::string selected_character_name;
+            if (!account::select_linked_character(kAccountStorageRoot, account_data, arg,
+                    static_cast<account::RosterSort>(d->roster_sort), static_cast<account::RosterFilter>(d->roster_filter),
+                    &selected_character_name, &error_message)) {
+                SEND_TO_Q((error_message + "\n\r").c_str(), d);
+                show_account_character_prompt(d, account_data);
+                return;
+            }
+
+            const AccountCharacterSelection selection
+                = select_account_character(*d, account_data, selected_character_name);
+            if (!selection.selected) {
+                SEND_TO_Q(selection.refusal.c_str(), d);
+                show_account_character_prompt(d, account_data);
+                return;
+            }
+
+            // Selecting a character is the other way a player leaves the roster (see the "0"
+            // branch above) -- persist a changed sort here too, or it is silently lost every time
+            // a player actually plays instead of backing out to the account menu first.
+            persist_roster_sort_if_dirty(d, account_data);
+            complete_existing_character_login(d, selection.failed_logins);
+        }
+        break;
+    case CON_ACCTNEWCNF:
+        for (; isspace(*arg); arg++)
+            continue;
+
+        if (is_abbrev(arg, "yes")) {
+            SEND_TO_Q("Create account.\n\rPlease enter a password: ", d);
+            echo_off(d->descriptor);
+            STATE(d) = CON_ACCTNEWPWD;
+        } else if (is_abbrev(arg, "no")) {
+            clear_account_login_state(d);
+            show_account_email_prompt(d);
+            STATE(d) = CON_NME;
+        } else
+            SEND_TO_Q("Please type yes or no: ", d);
+        break;
+    case CON_ACCTNEWPWD:
+        for (; isspace(*arg); arg++)
+            continue;
+
+        if (!*arg || strlen(arg) > MAX_ACCOUNT_PASSWORD_LENGTH) {
+            SEND_TO_Q("\n\rIllegal password.\n\rPlease enter a password: ", d);
+            *d->account_password = '\0';
+            return;
+        }
+
+        {
+            std::string error_message;
+            if (!account::is_valid_password(arg, &error_message)) {
+                SEND_TO_Q(("\n\r" + error_message + "\n\rPlease enter a password: ").c_str(), d);
+                *d->account_password = '\0';
+                return;
+            }
+        }
+
+        strncpy(d->account_password, arg, MAX_ACCOUNT_PASSWORD_LENGTH);
+        d->account_password[MAX_ACCOUNT_PASSWORD_LENGTH] = '\0';
+        SEND_TO_Q("Please retype your password: ", d);
+        STATE(d) = CON_ACCTNEWPWDCNF;
+        break;
+    case CON_ACCTNEWPWDCNF:
+        for (; isspace(*arg); arg++)
+            continue;
+
+        if (strcmp(arg, d->account_password)) {
+            SEND_TO_Q("\n\rPasswords don't match... start over.\n\rPlease enter a password: ", d);
+            *d->account_password = '\0';
+            STATE(d) = CON_ACCTNEWPWD;
+            return;
+        }
+
+        echo_on(d->descriptor);
+        {
+            account::AccountData account_data;
+            std::string error_message;
+            const std::string account_password = d->account_password;
+            *d->account_password = '\0';
+            if (!account::create_account_for_email(kAccountStorageRoot, d->account_email,
+                    account_password.c_str(), time(0), &account_data, &error_message)) {
+                SEND_TO_Q((error_message + "\n\rAccount email: ").c_str(), d);
+                clear_account_login_state(d);
+                STATE(d) = CON_NME;
+                return;
+            }
+
+            if (!account::start_email_verification(kAccountStorageRoot, account_data.account_name, time(0), &account_data, &error_message)) {
+                SEND_TO_Q((error_message + "\n\rAccount email: ").c_str(), d);
+                clear_account_login_state(d);
+                STATE(d) = CON_NME;
+                return;
+            }
+
+            if (account_data.email_verified) {
+                SEND_TO_Q("Account created.\n\rYour account was verified while it was being created.\n\r", d);
+                handle_account_authenticated(d, account_data);
+                return;
+            }
+
+            set_account_login_name(d, account_data.account_name);
+            set_account_login_email(d, account_data.normalized_email);
+            SEND_TO_Q("Account created.\n\rA verification code has been emailed to you and is valid for 15 minutes.\n\r", d);
+            show_account_verification_prompt(d);
+            STATE(d) = CON_ACCTVERIFY;
+        }
+        break;
+    case CON_ACCTMENU:
+        for (; isspace(*arg); arg++)
+            continue;
+
+        {
+            account::AccountData account_data;
+            std::string error_message;
+            if (!account::read_account_file(kAccountStorageRoot, d->account_name, &account_data, &error_message)) {
+                SEND_TO_Q("The account could not be reloaded. Returning to the account email prompt.\n\rAccount email: ", d);
+                clear_account_login_state(d);
+                STATE(d) = CON_NME;
+                return;
+            }
+
+            switch (*arg) {
+            case '0':
+                mudlog_account_event(d, "Account logout");
+                clear_account_login_state(d);
+                // Defer disconnect to the CON_CLOSE sweep in comm.cpp so the farewell flushes;
+                // calling close_socket() here would drop the text and free `d` underneath us.
+                SEND_TO_Q("Goodbye.\n\r", d);
+                STATE(d) = CON_CLOSE;
+                break;
+            case '1':
+                show_account_character_list(d, account_data);
+                show_account_menu(d, account_data);
+                break;
+            case '2':
+                if (account_data.characters.empty()) {
+                    SEND_TO_Q("\n\rNo linked characters are available to play.\n\r", d);
+                    show_account_menu(d, account_data);
+                } else {
+                    account::RosterSort stored_sort = account::RosterSort::Account;
+                    account::roster_sort_from_string(account_data.roster_sort, &stored_sort);
+                    d->roster_sort = static_cast<int>(stored_sort);
+                    d->roster_filter = static_cast<int>(account::RosterFilter::None);
+                    d->roster_sort_dirty = false;
+                    show_account_character_prompt(d, account_data);
+                    STATE(d) = CON_ACCTSLCT;
+                }
+                break;
+            case '3':
+                SEND_TO_Q("Legacy character name: ", d);
+                STATE(d) = CON_ACCTLINKNAME;
+                break;
+            case '4': {
+                const std::vector<ActiveAccountCharacterSession> active_sessions = active_account_character_sessions(d, account_data);
+                if (first_restricting_active_account_session_for_account(account_data, active_sessions) != nullptr) {
+                    SEND_TO_Q(active_account_session_restriction_message(account_data, active_sessions).c_str(), d);
+                    show_account_menu(d, account_data);
+                    break;
+                }
+            }
+                SEND_TO_Q("New character name: ", d);
+                STATE(d) = CON_ACCTNEWCHAR;
+                break;
+            case '5':
+                SEND_TO_Q("Current account password: ", d);
+                echo_off(d->descriptor);
+                STATE(d) = CON_ACCTRESETOLD;
+                break;
+            default:
+                show_account_menu(d, account_data);
+                break;
+            }
+        }
+        break;
+    case CON_ACCTLINKNAME:
+        for (; isspace(*arg); arg++)
+            continue;
+
+        if (!_parse_name(arg, tmp_name)) {
+            if ((player_i = load_char(tmp_name, &tmp_store)) < 0) {
+                SEND_TO_Q("That legacy character could not be found.\n\r", d);
+                account::AccountData account_data;
+                if (account::read_account_file(kAccountStorageRoot, d->account_name, &account_data, nullptr))
+                    show_account_menu(d, account_data);
+                STATE(d) = CON_ACCTMENU;
+                return;
+            }
+
+            set_account_character_name(d, tmp_name);
+            SEND_TO_Q("Legacy character password: ", d);
+            echo_off(d->descriptor);
+            STATE(d) = CON_ACCTLEGPWD;
+        } else {
+            SEND_TO_Q("Invalid character name.\n\rLegacy character name: ", d);
+        }
+        break;
+    case CON_ACCTLEGPWD: /* add existing character via account menu */
+        echo_on(d->descriptor);
+
+        for (; isspace(*arg); arg++)
+            continue;
+
+        if (!*arg) {
+            SEND_TO_Q("Character linking cancelled.\n\r", d);
+            *d->account_character_name = '\0';
+            account::AccountData account_data;
+            if (account::read_account_file(kAccountStorageRoot, d->account_name, &account_data, nullptr))
+                show_account_menu(d, account_data);
+            STATE(d) = CON_ACCTMENU;
+            return;
+        } else {
+            char legacy_name[MAX_INPUT_LENGTH];
+            strncpy(legacy_name, d->account_character_name, sizeof(legacy_name) - 1);
+            legacy_name[sizeof(legacy_name) - 1] = '\0';
+
+            if ((player_i = load_char(legacy_name, &tmp_store)) < 0) {
+                SEND_TO_Q("That legacy character could not be found.\n\r", d);
+                *d->account_character_name = '\0';
+                account::AccountData account_data;
+                if (account::read_account_file(kAccountStorageRoot, d->account_name, &account_data, nullptr))
+                    show_account_menu(d, account_data);
+                STATE(d) = CON_ACCTMENU;
+                return;
+            }
+
+            if (strncmp(CRYPT(arg, tmp_store.pwd), tmp_store.pwd, MAX_PWD_LENGTH)) {
+                SEND_TO_Q("Incorrect legacy character password.\n\r", d);
+                *d->account_character_name = '\0';
+                account::AccountData account_data;
+                if (account::read_account_file(kAccountStorageRoot, d->account_name, &account_data, nullptr))
+                    show_account_menu(d, account_data);
+                STATE(d) = CON_ACCTMENU;
+                return;
+            }
+
+            account::AccountData account_data;
+            account::CharacterMigrationData migration;
+            std::string error_message;
+            if (!account::admin_link_and_migrate_character(kAccountStorageRoot, d->account_name, legacy_name, time(0), &account_data, &migration, &error_message)) {
+                // Record migration failures in account_errors so stuck legacy characters are
+                // visible to admins, not only reported to the player.
+                account_errors::record(account_errors::Source::Migration, d->account_name,
+                    legacy_name, error_message);
+                SEND_TO_Q("That character could not be linked right now. Please contact an immortal.\n\r", d);
+                *d->account_character_name = '\0';
+                if (account::read_account_file(kAccountStorageRoot, d->account_name, &account_data, nullptr))
+                    show_account_menu(d, account_data);
+                STATE(d) = CON_ACCTMENU;
+                return;
+            }
+
+            vmudlog(BRF, "Migrated legacy character %s into account %s via account menu link",
+                migration.character_name.c_str(), account_data.account_name.c_str());
+
+            const std::string success_message = "Successfully added "
+                + format_account_character_name_for_display(legacy_name)
+                + " to your account.\n\r";
+            SEND_TO_Q(success_message.c_str(), d);
+            *d->account_character_name = '\0';
+            show_account_menu(d, account_data);
+            STATE(d) = CON_ACCTMENU;
+        }
+        break;
+    case CON_ACCTRESETOLD:
+        echo_on(d->descriptor);
+
+        for (; isspace(*arg); arg++)
+            continue;
+
+        if (!*arg) {
+            SEND_TO_Q("Password reset cancelled.\n\r", d);
+            *d->account_password = '\0';
+            account::AccountData account_data;
+            if (account::read_account_file(kAccountStorageRoot, d->account_name, &account_data, nullptr))
+                show_account_menu(d, account_data);
+            STATE(d) = CON_ACCTMENU;
+            return;
+        } else {
+            account::AccountData account_data;
+            std::string error_message;
+            if (!account::authenticate_account(kAccountStorageRoot, d->account_name, arg, &account_data, &error_message)) {
+                mudlog_account_event(d, "Bad account password");
+                SEND_TO_Q("Incorrect account password.\n\r", d);
+                if (account::read_account_file(kAccountStorageRoot, d->account_name, &account_data, nullptr))
+                    show_account_menu(d, account_data);
+                else {
+                    clear_account_login_state(d);
+                    show_account_email_prompt(d);
+                    STATE(d) = CON_NME;
+                    return;
+                }
+
+                STATE(d) = CON_ACCTMENU;
+                return;
+            }
+
+            SEND_TO_Q("New account password: ", d);
+            echo_off(d->descriptor);
+            STATE(d) = CON_ACCTRESETNEW;
+        }
+        break;
+    case CON_ACCTRESETNEW:
+        for (; isspace(*arg); arg++)
+            continue;
+
+        if (!*arg || strlen(arg) > MAX_ACCOUNT_PASSWORD_LENGTH) {
+            SEND_TO_Q("\n\rIllegal password.\n\rNew account password: ", d);
+            *d->account_password = '\0';
+            return;
+        }
+
+        {
+            std::string error_message;
+            if (!account::is_valid_password(arg, &error_message)) {
+                SEND_TO_Q(("\n\r" + error_message + "\n\rNew account password: ").c_str(), d);
+                *d->account_password = '\0';
+                return;
+            }
+        }
+
+        strncpy(d->account_password, arg, MAX_ACCOUNT_PASSWORD_LENGTH);
+        d->account_password[MAX_ACCOUNT_PASSWORD_LENGTH] = '\0';
+        SEND_TO_Q("Please retype the new password: ", d);
+        STATE(d) = CON_ACCTRESETCNF;
+        break;
+    case CON_ACCTRESETCNF:
+        for (; isspace(*arg); arg++)
+            continue;
+
+        if (strcmp(arg, d->account_password)) {
+            SEND_TO_Q("\n\rPasswords don't match... start over.\n\rNew account password: ", d);
+            *d->account_password = '\0';
+            STATE(d) = CON_ACCTRESETNEW;
+            return;
+        }
+
+        echo_on(d->descriptor);
+        {
+            account::AccountData account_data;
+            std::string error_message;
+            const std::string account_password = d->account_password;
+            *d->account_password = '\0';
+            if (!account::admin_reset_password(kAccountStorageRoot, d->account_name,
+                    account_password.c_str(), d->account_name, time(0), &account_data,
+                    &error_message)) {
+                SEND_TO_Q((error_message + "\n\r").c_str(), d);
+                if (account::read_account_file(kAccountStorageRoot, d->account_name, &account_data, nullptr)) {
+                    show_account_menu(d, account_data);
+                    STATE(d) = CON_ACCTMENU;
+                } else {
+                    clear_account_login_state(d);
+                    show_account_email_prompt(d);
+                    STATE(d) = CON_NME;
+                }
+            } else {
+                mudlog_account_event(d, "Account password reset", account_data.normalized_email.c_str());
+                SEND_TO_Q("Account password updated.\n\r", d);
+                show_account_menu(d, account_data);
+                STATE(d) = CON_ACCTMENU;
+            }
+        }
+        break;
+    case CON_ACCTNEWCHAR:
+        for (; isspace(*arg); arg++)
+            continue;
+
+        if (_parse_name(arg, tmp_name)) {
+            SEND_TO_Q("Invalid character name.\n\rNew character name: ", d);
+            return;
+        }
+
+        {
+            std::string owner_account_name;
+            std::string error_message;
+            if (!account::find_linked_character_owner_account(kAccountStorageRoot, tmp_name, &owner_account_name, &error_message)) {
+                SEND_TO_Q((error_message + "\n\rNew character name: ").c_str(), d);
+                return;
+            }
+
+            if (!owner_account_name.empty()) {
+                SEND_TO_Q("That character name is already linked to an account.\n\rNew character name: ", d);
+                return;
+            }
+        }
+
+        if ((player_i = load_char(tmp_name, &tmp_store)) > -1 && !IS_SET(tmp_store.specials2.act, PLR_DELETED)) {
+            SEND_TO_Q("That character name is already in use.\n\rNew character name: ", d);
+            return;
+        }
+
+        if (d->character)
+            free_char(d->character);
+        CREATE(d->character, struct char_data, 1);
+        clear_char(d->character, MOB_VOID);
+        register_pc_char(d->character);
+        d->character->desc = d;
+        SET_BIT(PRF_FLAGS(d->character), PRF_LATIN1);
+        d->pos = -1;
+        CREATE(d->character->player.name, char, strlen(tmp_name) + 1);
+        CAP(tmp_name);
+        strcpy(d->character->player.name, tmp_name);
+        sprintf(buf, "\n\rA new character will be created if you enter 'Y'.\n\r"
+                     "Is %s a suitable name for roleplay in Middle-earth (Y/N)? ",
+            tmp_name);
+        SEND_TO_Q(buf, d);
+        STATE(d) = CON_NMECNF;
         break;
     case CON_PWDGET: /* get pwd for new player */
         for (; isspace(*arg); arg++)
@@ -2669,11 +4592,13 @@ void nanny(struct descriptor_data* d, char* arg)
                   "If you wish to create a custom class, enter 'o'. Otherwise,\r\n"
                   "we invite you to choose amongst the following standard\r\n"
                   "classes:\r\n"
-                  "\r\n"
-                  "  Mys[T]ic     [R]anger     [W]arrior     [M]age\r\n"
-                  "  Co[N]jurer   W[I]zard     [H]ealer      [S]washbuckler\r\n"
-                  "  [B]arbarian  [A]dventurer\r\n"
-                  "\r\n"
+                  "\r\n",
+            d);
+        {
+            const std::string class_menu = standard_class_menu();
+            SEND_TO_Q(class_menu.c_str(), d);
+        }
+        SEND_TO_Q("\r\n"
                   "Enter '? <class>' for help on a class\r\n"
                   "\r\n"
                   "Class: ",
@@ -2686,54 +4611,39 @@ void nanny(struct descriptor_data* d, char* arg)
 
         *arg = LOWER(*arg);
 
-        if (*arg != 'm' && *arg != 't' && *arg != 'w' && *arg != 'r' && *arg != 'n' && *arg != 'i' && *arg != 'h' && *arg != 's' && *arg != 'b' && *arg != 'a' && *arg != 'o' && *arg != '?') {
-            SEND_TO_Q("\n\rThat's not a class\n\rClass: ", d);
-            return;
-        }
+        {
+            const StandardClass* const chosen_class = find_standard_class(*arg);
+            if (!chosen_class && *arg != 'o' && *arg != '?') {
+                SEND_TO_Q("\n\rThat's not a class\n\rClass: ", d);
+                return;
+            }
 
-        if (*arg == '?') {
-            do_help(d->character, arg + 1, 0, 0, 0);
-            SEND_TO_Q("\n\rClass: ", d);
-            STATE(d) = CON_QPROF;
-            return;
-        }
+            if (*arg == '?') {
+                do_help(d->character, arg + 1, 0, 0, 0);
+                SEND_TO_Q("\n\rClass: ", d);
+                STATE(d) = CON_QPROF;
+                return;
+            }
 
-        /* chose custom class */
-        if (*arg == 'o') {
-            SEND_TO_Q("\n\r"
-                      "You are given 150 points to work with, and you can split\r\n"
-                      "them however you choose between the four classes.  But be\r\n"
-                      "warned: the more points you spend on any class, the less\r\n"
-                      "each following point will benefit you.\r\n"
-                      "\r\n"
-                      "Enter 'l' to list your choices or '=' to finalize your\r\n"
-                      "class selection\r\n\r\n"
-                      "Your choice: ",
-                d);
-            STATE(d) = CON_CREATE;
-            return;
-        }
+            /* chose custom class */
+            if (*arg == 'o') {
+                SEND_TO_Q("\n\r"
+                          "You are given 150 points to work with, and you can split\r\n"
+                          "them however you choose between the four classes.  But be\r\n"
+                          "warned: the more points you spend on any class, the less\r\n"
+                          "each following point will benefit you.\r\n"
+                          "\r\n"
+                          "Enter 'l' to list your choices or '=' to finalize your\r\n"
+                          "class selection\r\n\r\n"
+                          "Your choice: ",
+                    d);
+                STATE(d) = CON_CREATE;
+                return;
+            }
 
-        for (tmp = 0; tmp < DEFAULT_PROFS; tmp++)
-            if (*arg == existing_profs[tmp].letter)
-                for (i = 0; i < 5; i++)
-                    GET_PROF_POINTS(i, d->character) = existing_profs[tmp].Class_points[i];
-        SEND_TO_Q("\r\n"
-                  "On RotS, you are allowed to create your own colour scheme.\r\n"
-                  "However, many new players find this burdensome, and prefer\r\n"
-                  "a quick way to enable colours; thus, we have made available\r\n"
-                  "a default set of colours to satisfy those players who rather\r\n"
-                  "dive into the game than muck around in the RotS manual pages.\r\n"
-                  "\r\n"
-                  "Please note that you may disable ANSI colours at any time by\r\n"
-                  "typing 'colour off'; furthermore, we encourage you to read\r\n"
-                  "our manual entry on how to define your own, personalized set\r\n"
-                  "of colours via the 'help colour' or 'manual general colour'\r\n"
-                  "commands.\r\n"
-                  "\r\n"
-                  "Do you wish to enable the default colour set (Y/N)? ",
-            d);
-        STATE(d) = CON_COLOR;
+            chosen_class->points.apply_to(*d->character);
+        }
+        STATE(d) = begin_creation_appearance_prompts(d);
         break;
     case CON_COLOR:
         if (is_abbrev(arg, "yes")) {
@@ -2771,20 +4681,14 @@ void nanny(struct descriptor_data* d, char* arg)
         } else
             SEND_TO_Q("\r\nOk, you will use the latin-1 character set.\r\n", d);
 
-        /* Give them an autowimpy of 10 */
-        WIMP_LEVEL(d->character) = 10;
-        introduce_char(d);
-        SEND_TO_Q(MENU, d);
-        STATE(d) = CON_SLCT;
-        vmudlog(NRM, "%s [%s] new player.",
-            GET_NAME(d->character), d->host);
+        finish_new_character_creation(d);
         break;
     case CON_QOWN:
         break;
     case CON_QOWN2:
         break;
     case CON_RMOTD: /* read CR after printing motd	*/
-        SEND_TO_Q(MENU, d);
+        show_character_menu(d);
         STATE(d) = CON_SLCT;
         break;
     case CON_SLCT: /* get selection from main menu */
@@ -2793,99 +4697,45 @@ void nanny(struct descriptor_data* d, char* arg)
 
         switch (*arg) {
         case '0':
-            close_socket(d);
+            if (*d->account_name) {
+                account::AccountData account_data;
+                std::string error_message;
+                if (!account::read_account_file(kAccountStorageRoot, d->account_name, &account_data, &error_message)) {
+                    SEND_TO_Q("The account could not be reloaded. Returning to the account email prompt.\n\rAccount email: ", d);
+                    clear_account_login_state(d);
+                    STATE(d) = CON_NME;
+                    return;
+                }
+
+                show_account_menu(d, account_data);
+                STATE(d) = CON_ACCTMENU;
+            } else {
+                close_socket(d);
+            }
             break;
         case '1':
-            // new
-            for (tmp_ch = character_list; tmp_ch; tmp_ch = tmp_ch->next) {
-                if (!IS_NPC(tmp_ch) && GET_IDNUM(d->character) == GET_IDNUM(tmp_ch)) {
-                    if (!tmp_ch->desc || (!tmp_ch->desc->descriptor)) {
-                        SEND_TO_Q("Reconnecting.\n\r", d);
-                        act("$n has reconnected.", TRUE, tmp_ch, 0, 0, TO_ROOM);
-                        vmudlog(NRM, "%s [%s] has reconnected.", GET_NAME(d->character), d->host);
+            if (*d->account_name && d->character != nullptr) {
+                account::AccountData account_data;
+                std::string error_message;
+                if (!account::read_account_file(kAccountStorageRoot, d->account_name, &account_data, &error_message)) {
+                    discard_descriptor_character_selection(d);
+                    SEND_TO_Q("The account could not be reloaded. Returning to the account email prompt.\n\rAccount email: ", d);
+                    clear_account_login_state(d);
+                    STATE(d) = CON_NME;
+                    return;
+                }
 
-                        if (tmp_ch->desc) {
-                            tmp_ch->desc->character = 0;
-                            close_socket(tmp_ch->desc, TRUE);
-                        }
-                    } else {
-                        vmudlog(NRM, "%s [%s] has re-logged in; disconnecting old socket.", GET_NAME(tmp_ch), d->host);
-                        SEND_TO_Q("This body has been usurped!\n\r", tmp_ch->desc);
-                        STATE(tmp_ch->desc) = CON_CLOSE;
-                        tmp_ch->desc->character = 0;
-                        tmp_ch->desc = 0;
-                        SEND_TO_Q("You take over your own body, already in use!\n\r", d);
-                        act("$n has reconnected.\n\r$n's body has been taken over by a new spirit!", TRUE, tmp_ch, 0, 0, TO_ROOM);
-                    }
-
-                    free_char(d->character);
-                    tmp_ch->desc = d;
-                    d->character = tmp_ch;
-                    tmp_ch->specials.timer = 0;
-                    REMOVE_BIT(PLR_FLAGS(d->character), PLR_MAILING | PLR_WRITING);
-                    STATE(d) = CON_PLYNG;
+                std::string refusal;
+                if (!claim_account_session(*d, account_data, refusal)) {
+                    SEND_TO_Q(refusal.c_str(), d);
+                    discard_descriptor_character_selection(d);
+                    show_account_menu(d, account_data);
+                    STATE(d) = CON_ACCTMENU;
                     return;
                 }
             }
 
-            // endnew
-            reset_char(d->character);
-            load_character(d->character); // new function in objsave
-            save_char(d->character, d->character->in_room, 0);
-            STATE(d) = CON_PLYNG;
-            report_news(d->character);
-            report_mail(d->character);
-            send_to_char(WELC_MESSG, d->character);
-
-            
-            send_to_char("\n\r", d->character);
-
-            /* if level 0, start out the new character */
-            if (!GET_LEVEL(d->character)) {
-                do_start(d->character);
-                send_to_char(START_MESSG, d->character);
-            }
-
-            /* set character's energy to full on log-in */
-            d->character->specials.ENERGY = ENE_TO_HIT;
-
-            /* ensure character has correct practice sessions available on log-in */
-            d->character->update_available_practice_sessions();
-
-            /* update msdp room information */
-            d->pProtocol = ProtocolCreate();
-            ProtocolNegotiate(d);
-            extern void msdp_room_update(char_data* ch);
-            msdp_room_update(d->character);
-
-            do_look(d->character, "", 0, 0, 0);
-
-            /* report how long they must wait until unretire */
-            if (IS_SET(PLR_FLAGS(d->character), PLR_RETIRED)) {
-                if ((s = secs_to_unretire(d->character)) > 0) {
-                    sprintf(buf, "You may unretire in ");
-                    if ((tmp = (int)(s / 86400)))
-                        sprintf(buf + strlen(buf), "%d day%s.\r\n", tmp,
-                            tmp == 1 ? "" : "s");
-                    else if ((tmp = (int)(s / 3600)))
-                        sprintf(buf + strlen(buf), "%d hour%s.\r\n", tmp,
-                            tmp == 1 ? "" : "s");
-                    else if ((tmp = (int)(s / 60)))
-                        sprintf(buf + strlen(buf), "%d minute%s.\r\n", tmp,
-                            tmp == 1 ? "" : "s");
-                    else
-                        sprintf(buf + strlen(buf), "%ld second%s.\r\n", s,
-                            s == 1 ? "" : "s");
-                } else {
-                    sprintf(buf, "You may unretire now.\r\nType leave to leave the retirement home.\r\n");
-                }
-
-                send_to_char(buf, d->character);
-            }
-            d->prompt_mode = 1;
-            REMOVE_BIT(PRF_FLAGS(d->character), PRF_DISPTEXT);
-            d->character->temp = 0;
-            update_memory_list(d->character);
+            enter_game(*d);
             break;
         case '3':
             SEND_TO_Q(background, d);
@@ -2893,9 +4743,15 @@ void nanny(struct descriptor_data* d, char* arg)
             STATE(d) = CON_RMOTD;
             break;
         case '4':
-            SEND_TO_Q("Enter your old password: ", d);
-            echo_off(d->descriptor);
-            STATE(d) = CON_PWDNQO;
+            if (*d->account_name) {
+                SEND_TO_Q("Current account password: ", d);
+                echo_off(d->descriptor);
+                STATE(d) = CON_ACCTRESETOLD;
+            } else {
+                SEND_TO_Q("Enter your old password: ", d);
+                echo_off(d->descriptor);
+                STATE(d) = CON_PWDNQO;
+            }
             break;
         case '5':
             if (GET_LEVEL(d->character) >= LEVEL_GOD) {
@@ -2903,6 +4759,11 @@ void nanny(struct descriptor_data* d, char* arg)
                 break;
             } else if (GET_LEVEL(d->character) > 20) {
                 SEND_TO_Q("\n\rPlease ask an Arata or higher to delete you.\n\r", d);
+                break;
+            } else if (*d->account_name) {
+                SEND_TO_Q("\n\rEnter your account password for verification: ", d);
+                echo_off(d->descriptor);
+                STATE(d) = CON_ACCTDELCNF1;
                 break;
             }
             SEND_TO_Q("\n\rEnter your password for verification: ", d);
@@ -2917,7 +4778,7 @@ void nanny(struct descriptor_data* d, char* arg)
             break;
         default:
             SEND_TO_Q("\n\rThat's not a menu choice!\n\r", d);
-            SEND_TO_Q(MENU, d);
+            show_character_menu(d);
             break;
         }
         break;
@@ -2927,7 +4788,7 @@ void nanny(struct descriptor_data* d, char* arg)
 
         if (strncmp(CRYPT(arg, d->pwd), d->pwd, MAX_PWD_LENGTH)) {
             SEND_TO_Q("\n\rIncorrect password.\n\r", d);
-            SEND_TO_Q(MENU, d);
+            show_character_menu(d);
             STATE(d) = CON_SLCT;
             echo_on(d->descriptor);
             return;
@@ -2966,7 +4827,7 @@ void nanny(struct descriptor_data* d, char* arg)
         SEND_TO_Q("\n\rDone.\r\n"
                   "You must enter the game to make the change final.\n\r",
             d);
-        SEND_TO_Q(MENU, d);
+        show_character_menu(d);
         echo_on(d->descriptor);
         STATE(d) = CON_SLCT;
         break;
@@ -2977,7 +4838,7 @@ void nanny(struct descriptor_data* d, char* arg)
 
         if (strncmp(CRYPT(arg, d->pwd), d->pwd, MAX_PWD_LENGTH)) {
             SEND_TO_Q("\n\rIncorrect password.\n\r", d);
-            SEND_TO_Q(MENU, d);
+            show_character_menu(d);
             STATE(d) = CON_SLCT;
         } else {
             SEND_TO_Q("\n\rYOU ARE ABOUT TO DELETE THIS CHARACTER PERMANENTLY.\n\r"
@@ -2987,8 +4848,41 @@ void nanny(struct descriptor_data* d, char* arg)
             STATE(d) = CON_DELCNF2;
         }
         break;
+    case CON_ACCTDELCNF1:
+        echo_on(d->descriptor);
+        for (; isspace(*arg); arg++)
+            continue;
+
+        if (!*arg) {
+            SEND_TO_Q("\n\rIncorrect account password.\n\r", d);
+            show_character_menu(d);
+            STATE(d) = CON_SLCT;
+            return;
+        }
+
+        {
+            account::AccountData account_data;
+            std::string error_message;
+            if (!account::authenticate_account(kAccountStorageRoot, d->account_name, arg, &account_data, &error_message)) {
+                SEND_TO_Q("\n\rIncorrect account password.\n\r", d);
+                show_character_menu(d);
+                STATE(d) = CON_SLCT;
+                return;
+            }
+        }
+
+        SEND_TO_Q("\n\rYOU ARE ABOUT TO DELETE THIS CHARACTER PERMANENTLY.\n\r"
+                  "ARE YOU ABSOLUTELY SURE?\n\r\n\r"
+                  "Please type \"yes\" to confirm: ",
+            d);
+        STATE(d) = CON_DELCNF2;
+        break;
     case CON_DELCNF2:
         if (!strcmp(arg, "yes") || !strcmp(arg, "YES")) {
+            if (!may_delete_selected_character(*d)) {
+                return;
+            }
+
             if (PLR_FLAGGED(d->character, PLR_FROZEN)) {
                 SEND_TO_Q("You try to kill yourself, but the ice stops you.\n\r", d);
                 SEND_TO_Q("Character not deleted.\n\r\n\r", d);
@@ -2998,22 +4892,55 @@ void nanny(struct descriptor_data* d, char* arg)
 
             SET_BIT(PLR_FLAGS(d->character), PLR_DELETED);
 
-            pkill_unref_character(d->character);
+            account::AccountData account_data;
+            if (*d->account_name) {
+                std::string error_message;
+                if (!account::admin_delete_linked_character(kAccountStorageRoot, d->account_name, GET_NAME(d->character), time(0), &account_data, &error_message)) {
+                    REMOVE_BIT(PLR_FLAGS(d->character), PLR_DELETED);
+                    SEND_TO_Q("Character not deleted.\n\r", d);
+                    SEND_TO_Q((error_message + "\n\r").c_str(), d);
+                    show_character_menu(d);
+                    STATE(d) = CON_SLCT;
+                    return;
+                }
 
-            save_char(d->character, NOWHERE, 0);
-            Crash_delete_file(GET_NAME(d->character));
-            delete_exploits_file(GET_NAME(d->character));
-            delete_character_file(d->character);
-            sprintf(buf, "Character '%s' deleted!\n\rGoodbye.\n\r",
-                GET_NAME(d->character));
+                // By position in the index, because another character can have the same player ID.
+                pkill_unref_character_by_index(d->pos);
+                if (d->pos >= 0 && d->pos <= top_of_p_table) {
+                    player_table[d->pos].flags |= PLR_DELETED;
+                    player_table[d->pos].ch_file[0] = '\0';
+                }
+            } else {
+                pkill_unref_character_by_index(d->pos);
+                save_char(d->character, NOWHERE, 0);
+                Crash_delete_file(GET_NAME(d->character));
+                delete_exploits_file(GET_NAME(d->character));
+                delete_character_file(d->character);
+            }
+            char deleted_character_name[MAX_NAME_LENGTH + 1];
+            std::snprintf(deleted_character_name, sizeof(deleted_character_name), "%s", GET_NAME(d->character));
+            const int deleted_character_level = GET_LEVEL(d->character);
+
+            sprintf(buf, "Character '%s' deleted!\n\r",
+                deleted_character_name);
             SEND_TO_Q(buf, d);
             vmudlog(NRM, "%s (lev %d) has self-deleted.",
-                GET_NAME(d->character), GET_LEVEL(d->character));
+                deleted_character_name, deleted_character_level);
+            if (*d->account_name) {
+                d->character->desc = nullptr;
+                free_char(d->character);
+                d->character = nullptr;
+                d->pos = -1;
+                show_account_menu(d, account_data);
+                STATE(d) = CON_ACCTMENU;
+                return;
+            }
+
             STATE(d) = CON_CLOSE;
             return;
         } else {
             SEND_TO_Q("Character not deleted.\n\r\n\r", d);
-            SEND_TO_Q(MENU, d);
+            show_character_menu(d);
             STATE(d) = CON_SLCT;
         }
         break;
@@ -3036,7 +4963,7 @@ int new_player_select(struct descriptor_data* d, char* arg)
  * returns CON_CREATE to continue creation, CON_SLCT to end
  */
 {
-    int tmp, tmp2, i, classpoints;
+    int tmp2, classpoints;
 
     if (STATE(d) == CON_CREATE) {
         tmp2 = 0;
@@ -3059,20 +4986,21 @@ int new_player_select(struct descriptor_data* d, char* arg)
             return CON_CREATE;
         }
 
-        if (*(arg + 1) == '\0')
-            for (tmp = 0; tmp < DEFAULT_PROFS; tmp++)
-                if (*arg == existing_profs[tmp].letter) {
-                    for (i = 0; i < 5; i++)
-                        GET_PROF_POINTS(i, d->character) = existing_profs[tmp].Class_points[i];
-                    draw_coofs(buf, d->character);
-                    SEND_TO_Q("Ok, your abilities are now as follows:\n\r", d);
-                    SEND_TO_Q(buf, d);
-                    sprintf(buf, "Points remaining: %d\n\r",
-                        150 - points_used(d->character));
-                    SEND_TO_Q(buf, d);
-                    SEND_TO_Q("Your choice: ", d);
-                    return CON_CREATE;
-                }
+        // Bug: when arg is empty (""), *(arg + 1) reads 1 byte past the NUL terminator.
+        if (*(arg + 1) == '\0') {
+            const StandardClass* const standard_class = find_standard_class(*arg);
+            if (standard_class != nullptr) {
+                standard_class->points.apply_to(*d->character);
+                draw_coofs(buf, d->character);
+                SEND_TO_Q("Ok, your abilities are now as follows:\n\r", d);
+                SEND_TO_Q(buf, d);
+                sprintf(buf, "Points remaining: %d\n\r",
+                    CREATION_POINT_BUDGET - points_used(*d->character));
+                SEND_TO_Q(buf, d);
+                SEND_TO_Q("Your choice: ", d);
+                return CON_CREATE;
+            }
+        }
 
         if (isdigit(*arg) || (*arg == '-' && isdigit(*(arg + 1)))) {
             d->character->classpoints = atoi(arg);
@@ -3082,25 +5010,9 @@ int new_player_select(struct descriptor_data* d, char* arg)
         }
 
         if (*arg == '=') {
-            if (points_used(d->character) <= 150) {
-                /* Must sync with message in CON_COLOR above */
-                SEND_TO_Q("\r\n"
-                          "On RotS, you are allowed to create your own colour scheme.\r\n"
-                          "However, many new players find this burdensome, and prefer\r\n"
-                          "a quick way to enable colours; thus, we have made available\r\n"
-                          "a default set of colours to satisfy those players who rather\r\n"
-                          "dive into the game than muck around in the RotS manual pages.\r\n"
-                          "\r\n"
-                          "Please note that you may disable ANSI colours at any time by\r\n"
-                          "typing 'colour off'; furthermore, we encourage you to read\r\n"
-                          "our manual entry on how to define your own, personalized set\r\n"
-                          "of colours via the 'help colour' or 'manual general colour'\r\n"
-                          "commands.\r\n"
-                          "\r\n"
-                          "Do you wish to enable the default colour set (Y/N)? ",
-                    d);
-
-                return CON_COLOR;
+            std::string finish_error;
+            if (ProfessionPoints::from_character(*d->character, finish_error)) {
+                return begin_creation_appearance_prompts(d);
             } else {
                 SEND_TO_Q("You've allocated more than 150 creation points.\r\n"
                           "Please revise your decisions.\r\n"
@@ -3114,7 +5026,7 @@ int new_player_select(struct descriptor_data* d, char* arg)
             SEND_TO_Q("Your current abilities are:\n\r", d);
             draw_coofs(buf, d->character);
             SEND_TO_Q(buf, d);
-            sprintf(buf, "Points remaining: %d\n\r", 150 - points_used(d->character));
+            sprintf(buf, "Points remaining: %d\n\r", CREATION_POINT_BUDGET - points_used(*d->character));
             SEND_TO_Q(buf, d);
             SEND_TO_Q("\n\rYour Choice: ", d);
             return CON_CREATE;
@@ -3126,19 +5038,19 @@ int new_player_select(struct descriptor_data* d, char* arg)
 
         switch (*arg) {
         case 'm':
-            GET_PROF_POINTS(PROF_MAGE, d->character) = MAX(0, MIN(classpoints + GET_PROF_POINTS(PROF_MAGE, d->character), 165));
+            GET_PROF_POINTS(PROF_MAGE, d->character) = MAX(0, MIN(classpoints + GET_PROF_POINTS(PROF_MAGE, d->character), CREATION_POINT_STEP_CAP));
             break;
 
         case 't':
-            GET_PROF_POINTS(PROF_CLERIC, d->character) = MAX(0, MIN(classpoints + GET_PROF_POINTS(PROF_CLERIC, d->character), 165));
+            GET_PROF_POINTS(PROF_CLERIC, d->character) = MAX(0, MIN(classpoints + GET_PROF_POINTS(PROF_CLERIC, d->character), CREATION_POINT_STEP_CAP));
             break;
 
         case 'r':
-            GET_PROF_POINTS(PROF_RANGER, d->character) = MAX(0, MIN(classpoints + GET_PROF_POINTS(PROF_RANGER, d->character), 165));
+            GET_PROF_POINTS(PROF_RANGER, d->character) = MAX(0, MIN(classpoints + GET_PROF_POINTS(PROF_RANGER, d->character), CREATION_POINT_STEP_CAP));
             break;
 
         case 'w':
-            GET_PROF_POINTS(PROF_WARRIOR, d->character) = MAX(0, MIN(classpoints + GET_PROF_POINTS(PROF_WARRIOR, d->character), 165));
+            GET_PROF_POINTS(PROF_WARRIOR, d->character) = MAX(0, MIN(classpoints + GET_PROF_POINTS(PROF_WARRIOR, d->character), CREATION_POINT_STEP_CAP));
             break;
 
         default:
@@ -3148,7 +5060,7 @@ int new_player_select(struct descriptor_data* d, char* arg)
         }
         draw_coofs(buf, d->character);
         SEND_TO_Q(buf, d);
-        sprintf(buf, "Points remaining: %d\n\r", 150 - points_used(d->character));
+        sprintf(buf, "Points remaining: %d\n\r", CREATION_POINT_BUDGET - points_used(*d->character));
         SEND_TO_Q(buf, d);
         SEND_TO_Q("Ok.\n\rYour choice: ", d);
     } else {
@@ -3158,9 +5070,71 @@ int new_player_select(struct descriptor_data* d, char* arg)
     return CON_CREATE;
 }
 
+// Finalizes and persists a newly created character: initializes stats, links account
+// storage (rolling back on failure), applies account PPC before saving, and sends MOTD.
 void introduce_char(struct descriptor_data* d)
 {
     FILE* fp;
+    char_file_u stored_character {};
+    const bool account_backed_character = *d->account_name != '\0';
+    if (account_backed_character) {
+        account::AccountData account_data;
+        std::string error_message;
+        if (!account::read_account_file(kAccountStorageRoot, d->account_name, &account_data, &error_message)) {
+            discard_descriptor_character_selection(d);
+            SEND_TO_Q("The account could not be reloaded. Returning to the account email prompt.\n\rAccount email: ", d);
+            clear_account_login_state(d);
+            STATE(d) = CON_NME;
+            return;
+        }
+
+        const char* new_character_name = d->character != nullptr ? GET_NAME(d->character) : nullptr;
+        if (new_character_name != nullptr && *new_character_name) {
+            std::string owner_account_name;
+            if (!account::find_linked_character_owner_account(kAccountStorageRoot, new_character_name, &owner_account_name, &error_message)) {
+                SEND_TO_Q((error_message + "\n\r").c_str(), d);
+                SEND_TO_Q("New character creation cancelled.\n\r", d);
+                discard_descriptor_character_selection(d);
+                show_account_menu(d, account_data);
+                STATE(d) = CON_ACCTMENU;
+                return;
+            }
+
+            if (!owner_account_name.empty()) {
+                SEND_TO_Q("That character name is already linked to an account.\n\r", d);
+                SEND_TO_Q("New character creation cancelled.\n\r", d);
+                discard_descriptor_character_selection(d);
+                show_account_menu(d, account_data);
+                STATE(d) = CON_ACCTMENU;
+                return;
+            }
+
+            char existing_name[MAX_INPUT_LENGTH];
+            strncpy(existing_name, new_character_name, sizeof(existing_name) - 1);
+            existing_name[sizeof(existing_name) - 1] = '\0';
+            char_file_u existing_character {};
+            if (load_char(existing_name, &existing_character) > -1 && !IS_SET(existing_character.specials2.act, PLR_DELETED)) {
+                SEND_TO_Q("That character already exists.\n\r", d);
+                SEND_TO_Q("New character creation cancelled.\n\r", d);
+                discard_descriptor_character_selection(d);
+                show_account_menu(d, account_data);
+                STATE(d) = CON_ACCTMENU;
+                return;
+            }
+        }
+
+        const std::vector<ActiveAccountCharacterSession> active_sessions = active_account_character_sessions(d, account_data);
+        if (new_character_name != nullptr
+            && first_restricting_active_account_session_for_account(account_data, active_sessions) != nullptr) {
+            SEND_TO_Q(active_account_session_restriction_message(account_data, active_sessions).c_str(), d);
+            SEND_TO_Q("New character creation cancelled.\n\r", d);
+            discard_descriptor_character_selection(d);
+            show_account_menu(d, account_data);
+            STATE(d) = CON_ACCTMENU;
+            return;
+        }
+    }
+
     init_char(d->character);
 
     if (d->pos < 0)
@@ -3168,14 +5142,85 @@ void introduce_char(struct descriptor_data* d)
     sprintf(buf, "Char created: %s, idnum = %ld", GET_NAME(d->character),
         GET_IDNUM(d->character));
     log(buf);
+    record_player_id(GET_IDNUM(d->character));
 
     SET_SHOOTING(d->character, SHOOTING_NORMAL);
     utils::set_specialization(*d->character, game_types::PS_None);
     utils::set_casting(*d->character, CASTING_NORMAL);
+    finalize_new_character_start_state(d->character);
 
-    if ((fp = Crash_get_file_by_name(GET_NAME(d->character), "wb")))
-        fclose(fp);
-    save_char(d->character, NOWHERE, 0);
+    if (!account_backed_character) {
+        if ((fp = Crash_get_file_by_name(GET_NAME(d->character), "wb")))
+            fclose(fp);
+    }
+
+    if (account_backed_character) {
+        account::AccountData account_data;
+        std::string error_message;
+        // A legacy plrobjs/<name>.obj or .exploits file can outlive its character, and the first
+        // login reads the legacy object file before the account-native one (Crash_load). Selection
+        // clears these for an existing character; a new one enters the game straight from here, so
+        // clear them now. Nothing can still own them: the checks above refused a name that is linked
+        // to an account or belongs to a character that still exists.
+        if (!account::clear_account_character_runtime_support_files(kAccountStorageRoot, GET_NAME(d->character), &error_message)) {
+            SET_BIT(PLR_FLAGS(d->character), PLR_DELETED);
+            if (d->pos >= 0 && d->pos <= top_of_p_table) {
+                player_table[d->pos].flags |= PLR_DELETED;
+                player_table[d->pos].ch_file[0] = '\0';
+            }
+            SEND_TO_Q("Old files for that name could not be cleared, so the new character was rolled back. Please reconnect and try again.\n\r", d);
+            vmudlog(NRM, "Rolled back new character %s for account %s: could not clear leftover legacy files: %s",
+                GET_NAME(d->character), d->account_name, error_message.c_str());
+            STATE(d) = CON_CLOSE;
+            return;
+        }
+
+        char_to_store(d->character, &stored_character);
+        const int initial_load_room = d->character->specials2.load_room;
+        stored_character.specials2.load_room = initial_load_room;
+        const std::string account_character_path = account::account_character_player_path(kAccountStorageRoot, d->account_name, GET_NAME(d->character));
+
+        if (!update_player_index_entry_from_store(&stored_character, account_character_path.c_str(), &error_message)) {
+            SET_BIT(PLR_FLAGS(d->character), PLR_DELETED);
+            if (d->pos >= 0 && d->pos <= top_of_p_table) {
+                player_table[d->pos].flags |= PLR_DELETED;
+                player_table[d->pos].ch_file[0] = '\0';
+            }
+            SEND_TO_Q("Account linking failed, so the new character was rolled back. Please reconnect and try again.\n\r", d);
+            vmudlog(NRM, "Rolled back new character %s after account link failure for account %s: %s",
+                GET_NAME(d->character), d->account_name, error_message.c_str());
+            STATE(d) = CON_CLOSE;
+            return;
+        }
+        d->pos = stored_character.player_index;
+
+        if (!account::write_account_character_file(kAccountStorageRoot, d->account_name, stored_character, &error_message)
+            || !account::write_default_account_object_file(kAccountStorageRoot, d->account_name, GET_NAME(d->character), &error_message)
+            || !account::write_default_account_exploit_file(kAccountStorageRoot, d->account_name, GET_NAME(d->character), &error_message)
+            || !account::admin_link_character(kAccountStorageRoot, d->account_name, GET_NAME(d->character), time(0), &account_data, &error_message)) {
+            account::remove_account_character_file(kAccountStorageRoot, d->account_name, GET_NAME(d->character), nullptr);
+            account::remove_account_object_file(kAccountStorageRoot, d->account_name, GET_NAME(d->character), nullptr);
+            account::remove_account_exploit_file(kAccountStorageRoot, d->account_name, GET_NAME(d->character), nullptr);
+            SET_BIT(PLR_FLAGS(d->character), PLR_DELETED);
+            if (d->pos >= 0 && d->pos <= top_of_p_table) {
+                player_table[d->pos].flags |= PLR_DELETED;
+                player_table[d->pos].ch_file[0] = '\0';
+            }
+            SEND_TO_Q("Account linking failed, so the new character was rolled back. Please reconnect and try again.\n\r", d);
+            vmudlog(NRM, "Rolled back new character %s after account link failure for account %s: %s",
+                GET_NAME(d->character), d->account_name, error_message.c_str());
+            STATE(d) = CON_CLOSE;
+            return;
+        }
+        if (GET_LEVEL(d->character) == 1)
+            add_exploit_record(EXPLOIT_BIRTH, d->character, 0, NULL);
+        // Same apply-before-save rule as the enter-game path. On a brand-new account this is
+        // what seeds the account from the colour/latin-1 answers just given; on an account that
+        // already has a scheme it re-applies it, so the save below cannot write anything else.
+        ppc_apply_account_to_character(d->account_name, d->character);
+        save_char(d->character, initial_load_room, 0);
+    } else
+        save_char(d->character, NOWHERE, 0);
 
     SEND_TO_Q(motd, d);
 }

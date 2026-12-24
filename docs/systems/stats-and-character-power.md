@@ -353,13 +353,6 @@ functions of the stats above. The combat loop (→ `systems/combat-loop.md`) *co
 tactics, level 30, no encumbrance**. `points.OB/parry/dodge` are small stored bases
 (stance/gear/affect contributions); treat them as 0 for a clean baseline.
 
-> ⚠️ **Two implementations exist.** `char_utils_combat.cpp` defines a *parallel* set
-> (`get_real_ob`/`get_real_parry`/`get_real_dodge` taking weather/room args) used by the
-> `combat_manager` class — but `combat_manager` is **not called anywhere** (compiled, never
-> instantiated). The authoritative path is `fight.cpp::hit()` → the `utility.cpp` functions
-> above. The two are very close, but where they differ this doc follows the live `utility.cpp`
-> versions.
-
 `bal_str` = `get_bal_strength` (= STR below the racial cap of 22, half-rate above;
 `char_utils.cpp:415`). `war`/`ranger` = per-profession levels (§4). `max_war = 30`
 (20 for orcs, `char_utils.cpp:339`).
@@ -448,8 +441,8 @@ and Berserk additionally halves both your parry-skill factor and your whole dodg
 is the mirror — big parry/dodge, muted OB. One extra wrinkle:
 - **Rush** (Wild-fighting spec) only fires on Normal/Aggressive/Berserk (5/10/15 %), and
   **Berserk** unlocks the Wild-fighting rage/attack-speed/wild-swing effects
-  (`specializations.md`). *(There is no "accurate hit" stance bonus in the live code — that
-  belonged to the unused `combat_manager`; the live guaranteed-hit path is frenzy, combat-loop.)*
+  (`specializations.md`). *(There is no "accurate hit" stance bonus; the guaranteed-hit path is
+  frenzy, combat-loop.)*
 
 In short: **Defensive** = turtle (max PB/DB, weak hits), **Careful** = safe with steadier OB,
 **Normal** = balanced baseline, **Aggressive** = harder hits at some defense cost, **Berserk**
@@ -469,9 +462,7 @@ In short: **Defensive** = turtle (max PB/DB, weak hits), **Careful** = safe with
 (`fight.cpp:2516`). STR helps through **two** channels:
 1. **Direct term:** `bal_str` sits *inside* the random factor `F = 10000 + d100² + 133·bal_str`
    (×266 two-handed). With `d100²` averaging ~3333, `F ≈ 13,333 + 133·bal_str` (≈ 15,993 at
-   STR 20), so each STR point adds `+133/F ≈ +0.8 %` per hit (1H). *(This is the term the dead
-   `combat_manager` placed outside the product, making it look negligible — in the live formula
-   it is not.)*
+   STR 20), so each STR point adds `+133/F ≈ +0.8 %` per hit (1H).
 2. **OB channel:** +1 STR → +1 OB → **+0.875** to the rolled OB → `+0.875/(OB+100)` ≈
    +0.4–0.7 % on `(OB+100)`, plus it lands more borderline swings.
 

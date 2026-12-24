@@ -1,0 +1,8 @@
+#9101
+Corner Cell~
+A bare stone cell at map square (20, 20), 20 squares from zone 90, used to test summon across the map.
+~
+91 0 0 0
+S
+#99999
+$~

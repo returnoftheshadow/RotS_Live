@@ -9,8 +9,12 @@
  ************************************************************************ */
 
 #include "limits.h"
+#include "mob_walker.h"
+#include "game_boot_options.h"
+#include "ascii.h"
 #include "comm.h"
 #include "db.h"
+#include "freed_watch.h"
 #include "handler.h"
 #include "interpre.h"
 #include "pkill.h"
@@ -27,63 +31,45 @@
 
 #include "big_brother.h"
 #include "char_utils.h"
+#include "world_clock.h"
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
-extern char *pc_race_types[];
+extern char* pc_race_types[];
 
 #define READ_TITLE(ch) pc_race_types[GET_RACE(ch)]
 
-extern struct char_data *character_list;
-extern struct obj_data *object_list;
+extern struct char_data* character_list;
+extern struct obj_data* object_list;
 extern struct room_data world;
 extern int top_of_world;
 extern struct time_info_data time_info;
 extern struct skill_data skills[];
-extern char *spell_wear_off_msg[];
-extern struct char_data *fast_update_list;
+extern char* spell_wear_off_msg[];
 extern int circle_shutdown;
-extern struct char_data *death_waiting_list;
+extern int r_mortal_start_room[];
 
-void recalc_skills(struct char_data *ch);
+void recalc_skills(struct char_data* ch);
 
-extern void raw_kill(char_data *ch, char_data *killer, int attacktype);
+extern void raw_kill(char_data *ch, const char_data *killer, int attacktype);
+extern void die(char_data *dead_man, char_data *killer, int attack_type);
 void one_mobile_activity(char_data *ch);
 
 #define MIN_RANK 1
 #define MAX_RANK 10
 
 ACMD(do_flee);
-char saves_spell(struct char_data *ch, sh_int level, int bonus);
-void stop_riding(struct char_data *ch);
-char char_perception_check(struct char_data *ch);
+char saves_spell(const struct char_data* ch, sh_int level, int bonus);
+void stop_riding(struct char_data* ch);
 int get_sun_level(int room);
-
-/* When age < 15 return the value p0 */
-/* When age in 15..29 calculate the line between p1 & p2 */
-/* When age in 30..44 calculate the line between p2 & p3 */
-/* When age in 45..59 calculate the line between p3 & p4 */
-/* When age in 60..79 calculate the line between p4 & p5 */
-/* When age >= 80 return the value p6 */
-int graf(int age, int p0, int p1, int p2, int p3, int p4, int p5, int p6) {
-
-    if (age < 15)
-        return (p0); /* < 15   */
-    else if (age <= 29)
-        return (int)(p1 + (((age - 15) * (p2 - p1)) / 15)); /* 15..29 */
-    else if (age <= 44)
-        return (int)(p2 + (((age - 30) * (p3 - p2)) / 15)); /* 30..44 */
-    else if (age <= 59)
-        return (int)(p3 + (((age - 45) * (p4 - p3)) / 15)); /* 45..59 */
-    else if (age <= 79)
-        return (int)(p4 + (((age - 60) * (p5 - p4)) / 20)); /* 60..79 */
-    else
-        return (p6); /* >= 80 */
-}
 
 int xp_to_level(int lvl) { return lvl * lvl * 1500; }
 
-inline void advance_mini_level(struct char_data *ch) {
+// Increments ch's mini-level, granting random base HP on new highs and advancing character and
+// profession levels when thresholds are met.
+inline void advance_mini_level(struct char_data* ch)
+{
     int i, n;
     i = ++GET_MINI_LEVEL(ch);
     /* add on average 2 HP/level */
@@ -110,7 +96,10 @@ inline void advance_mini_level(struct char_data *ch) {
     GET_MAX_MINI_LEVEL(ch) = std::max(GET_MAX_MINI_LEVEL(ch), GET_MINI_LEVEL(ch));
 }
 
-double adjust_regen_for_level(int character_level, double regen_amount) {
+// Scales regen_amount up for characters at level <= 10 (linearly from 2.0x at level 0 to 1.0x
+// at level 10); returns regen_amount unchanged above level 10.
+double adjust_regen_for_level(int character_level, double regen_amount)
+{
     // No extra regen for characters over level 10.
     if (character_level > 10)
         return regen_amount;
@@ -122,18 +111,18 @@ double adjust_regen_for_level(int character_level, double regen_amount) {
     return adjusted_amount;
 }
 
-float get_bonus_mana_gain(const char_data *character) { return character->points.mana_regen; }
+float get_bonus_mana_gain(const char_data* character) { return character->points.mana_regen; }
 
 /* manapoint gain pr. game hour */
-float mana_gain(const char_data *character) {
+float mana_gain(const char_data* character)
+{
     using namespace utils;
 
     float gain(character->player.level);
     if (is_pc(*character)) {
-        const char_ability_data &abils = character->tmpabilities;
+        const char_ability_data& abils = character->tmpabilities;
         gain = 8.0 + abils.intel / 2.0 + abils.wil / 5.0;
-        gain = gain + get_prof_level(PROF_MAGE, *character) / 5.0 +
-               get_prof_level(PROF_CLERIC, *character) / 5.0;
+        gain = gain + get_prof_level(PROF_MAGE, *character) / 5.0 + get_prof_level(PROF_CLERIC, *character) / 5.0;
 
         switch (character->specials.position) {
         case POSITION_SLEEPING:
@@ -170,7 +159,8 @@ float mana_gain(const char_data *character) {
     return gain;
 }
 
-float get_bonus_hit_gain(const char_data *character) {
+float get_bonus_hit_gain(const char_data* character)
+{
     float perception_modifier = utils::get_perception(*character) / 100.0f;
 
     // Early out if we have no perception.
@@ -179,7 +169,7 @@ float get_bonus_hit_gain(const char_data *character) {
 
     // Iterate through affect list for regeneration spells.
     float bonus_gain = 0.0f;
-    for (affected_type *affect = character->affected; affect != nullptr; affect = affect->next) {
+    for (affected_type* affect = character->affected; affect != nullptr; affect = affect->next) {
         if (affect->type == SPELL_CURING) {
             bonus_gain += affect->modifier;
         }
@@ -197,15 +187,14 @@ float get_bonus_hit_gain(const char_data *character) {
 }
 
 /* Hitpoint gain pr. game hour */
-float hit_gain(const char_data *character) {
+float hit_gain(const char_data* character)
+{
     using namespace utils;
 
     float gain(character->player.level);
 
     if (is_pc(*character)) {
-        gain = 8.0 + character->tmpabilities.con / 2.0 +
-               get_prof_level(PROF_WARRIOR, *character) / 3.0 +
-               get_prof_level(PROF_RANGER, *character) / 5.0;
+        gain = 8.0 + character->tmpabilities.con / 2.0 + get_prof_level(PROF_WARRIOR, *character) / 3.0 + get_prof_level(PROF_RANGER, *character) / 5.0;
 
         switch (character->specials.position) {
         case POSITION_SLEEPING:
@@ -248,7 +237,8 @@ float hit_gain(const char_data *character) {
     return gain;
 }
 
-float get_bonus_move_gain(const char_data *character) {
+float get_bonus_move_gain(const char_data* character)
+{
     float perception_modifier = utils::get_perception(*character) / 100.0f;
 
     // Early out if we have no perception.
@@ -257,7 +247,7 @@ float get_bonus_move_gain(const char_data *character) {
 
     // Iterate through affect list for regeneration spells.
     float bonus_gain = 0.0f;
-    for (affected_type *affect = character->affected; affect != nullptr; affect = affect->next) {
+    for (affected_type* affect = character->affected; affect != nullptr; affect = affect->next) {
         if (affect->type == SPELL_CURING) {
             bonus_gain -= affect->modifier;
         } else if (affect->type == SPELL_RESTLESSNESS) {
@@ -270,16 +260,15 @@ float get_bonus_move_gain(const char_data *character) {
     return (bonus_gain * perception_modifier) + character->points.move_regen;
 }
 
-float move_gain(const char_data *character)
+float move_gain(const char_data* character)
 /* move gain pr. game hour */
 {
     using namespace utils;
 
-    const char_ability_data &stats = character->tmpabilities;
+    const char_ability_data& stats = character->tmpabilities;
     if (is_npc(*character)) {
         if (is_mob_flagged(*character, MOB_MOUNT)) {
-            return 26 + (character->player.level * 2) + stats.con + stats.dex +
-                   get_bonus_move_gain(character);
+            return 26 + (character->player.level * 2) + stats.con + stats.dex + get_bonus_move_gain(character);
         }
     }
 
@@ -294,8 +283,7 @@ float move_gain(const char_data *character)
     gain += (stats.con + stats.dex) / 2.0;
 
     /* Expertise for Rangers and Travelling Skill */
-    float expertise_modifier = (get_prof_level(PROF_RANGER, *character) / 6.0) +
-                               (get_raw_knowledge(*character, SKILL_TRAVELLING) / 40);
+    float expertise_modifier = (get_prof_level(PROF_RANGER, *character) / 6.0) + (get_raw_knowledge(*character, SKILL_TRAVELLING) / 40);
     gain += expertise_modifier;
 
     /* Skill/Spell calculations */
@@ -315,9 +303,9 @@ float move_gain(const char_data *character)
 
     if (is_npc(*character)) {
         // Tames get double move regen (have to be animals).
-        if (affected_by_spell(const_cast<char_data *>(character), SKILL_TAME)) {
+        if (affected_by_spell(const_cast<char_data*>(character), SKILL_TAME)) {
             gain *= 2.0;
-            char_data *master = character->master;
+            char_data* master = character->master;
             if (master && get_specialization(*master) == PLRSPEC_PETS) {
                 // If the tamer is animals spec, double move regen again.
                 gain *= 2.0;
@@ -360,51 +348,36 @@ float move_gain(const char_data *character)
     }
 }
 
-void set_title(char_data *character) {
+void set_title(char_data* character)
+{
     if (GET_TITLE(character))
         RELEASE(GET_TITLE(character));
     CREATE(GET_TITLE(character), char, strlen(READ_TITLE(character)) + 5);
 
     sprintf(GET_TITLE(character), "the %s", READ_TITLE(character));
-    *(GET_TITLE(character) + 4) = toupper(*(GET_TITLE(character) + 4));
-}
-
-void check_autowiz(struct char_data *ch) {
-    char buf[100];
-    extern int min_wizlist_lev;
-
-    if (GET_LEVEL(ch) >= LEVEL_IMMORT) {
-        sprintf(buf, "nice ../bin/autowiz %d %s %d %s %d &", min_wizlist_lev, WIZLIST_FILE,
-                LEVEL_IMMORT, IMMLIST_FILE, getpid());
-        mudlog("Initiating autowiz.", NRM, LEVEL_IMMORT, FALSE);
-        system(buf);
-    }
+    *(GET_TITLE(character) + 4) = ascii::to_upper(*(GET_TITLE(character) + 4));
 }
 
 /* EXP for a level, is level^2 * 1500 */
 /* EXP for a given min_level is xp_to_level(mini_level)/10000 */
 
-/*
- * Gain experience with sanity checking.
- *
- * Add experience to a character.  You can't gain more than 7000
- * experience from any single gain and you cannot lose more than
- * 10,000 experience from any single loss.  Furthermore, characters
- * can only gain experience if they're between levels 1 and
- * LEVEL_IMMORT - 1.
- *
- * NOTE: I can't think of any time when this function is used with
- * a negative gain.  Those cases always use gain_exp_regardless,
- * because I've never seen this 10,000 exp loss minimum come into
- * play.
- */
-void gain_exp(struct char_data *ch, int gain) {
+int cap_exp_gain(int gain)
+{
+    return MIN(MAX_EXP_PER_GAIN, gain);
+}
+
+// Adds or removes experience with per-call caps and immortal guards:
+// - Positive gain is capped at MAX_EXP_PER_GAIN and applies only below LEVEL_IMMORT - 1.
+// - Negative gain is capped at -10000 and applies only below LEVEL_IMMORT.
+// History: history/limits.md#gain-exp-caps-and-negative-gain-note
+void gain_exp(struct char_data* ch, int gain)
+{
     if (GET_LEVEL(ch) < 0)
         return;
 
     /* Don't let LEVEL_IMMORT - 1 chars gain exp, otherwise they'll be imms */
     if (gain > 0 && GET_LEVEL(ch) < LEVEL_IMMORT - 1) {
-        gain = MIN(7000, gain);
+        gain = cap_exp_gain(gain);
         gain_exp_regardless(ch, gain);
     }
 
@@ -421,7 +394,8 @@ void gain_exp(struct char_data *ch, int gain) {
  * when creating new implementors or when a player dies from a
  * mob death.
  */
-void gain_exp_regardless(char_data *character, int gain) {
+void gain_exp_regardless(char_data* character, int gain)
+{
     /* NPCs aren't allowed to gain experience */
     if (IS_NPC(character))
         return;
@@ -445,15 +419,18 @@ void gain_exp_regardless(char_data *character, int gain) {
     if (gain < 0) {
         GET_EXP(character) += gain;
         is_altered = true;
+        const int starting_level = GET_LEVEL(character);
 
         /* Each loop loses one level, with tolerance of 20,000 exp */
         while (xp_to_level(GET_LEVEL(character)) - 20000 > GET_EXP(character)) {
             GET_LEVEL(character) = GET_LEVEL(character) - 1;
             GET_MINI_LEVEL(character) = 100 * GET_LEVEL(character);
-            SPELLS_TO_LEARN(character) -=
-                PRACS_PER_LEVEL + GET_LEA_BASE(character) / LEA_PRAC_FACTOR;
 
             send_to_char("You lose a level!\n\r", character);
+        }
+
+        if (GET_LEVEL(character) < starting_level) {
+            character->update_available_practice_sessions();
         }
     }
 
@@ -469,7 +446,8 @@ void gain_exp_regardless(char_data *character, int gain) {
     }
 }
 
-void gain_condition(struct char_data *ch, int condition, int value) {
+void gain_condition(struct char_data* ch, int condition, int value)
+{
     if (GET_COND(ch, condition) == -1) /* No change */
         return;
 
@@ -502,12 +480,11 @@ void gain_condition(struct char_data *ch, int condition, int value) {
     }
 }
 
-void Crash_extract_objs(obj_data *);
-
 //============================================================================
 // Returns 1 if the char was extracted, 0 otherwise
 //============================================================================
-int check_idling(char_data *character) {
+int check_idling(char_data* character)
+{
     extern int r_mortal_idle_room[];
 
     // Gods get their own checks, and are never auto-disconnected.
@@ -526,8 +503,9 @@ int check_idling(char_data *character) {
             // Mark the character as AFK and give them AFK protection after 3 minute.
             SET_BIT(PLR_FLAGS(character), PLR_ISAFK);
 
-            game_rules::big_brother &bb_instance = game_rules::big_brother::instance();
-            bb_instance.on_character_afked(character);
+            game_rules::big_brother& bb_instance = game_rules::big_brother::instance();
+            const WorldClock::time_point now = WorldClock::now();
+            bb_instance.on_character_afked(character, now);
             if (!was_afk) {
                 send_to_char("You have been idle, and are now flagged as AFK.\r\n", character);
             }
@@ -562,17 +540,20 @@ int check_idling(char_data *character) {
             save_char(character, world[character->specials.was_in_room].number, 0);
             character->specials.was_in_room = NOWHERE;
         }
+        // Guard in case Crash_idlesave frees the idler.
+        freed_watch idler_watch(character);
         Crash_idlesave(character);
+        if (idler_watch.freed()) {
+            return 1;
+        }
+
         sprintf(buf, "%s force-rented and extracted (idle).", GET_NAME(character));
         mudlog(buf, NRM, LEVEL_GOD, TRUE);
 
-        for (int j = 0; j < MAX_WEAR; j++) {
-            if (character->equipment[j]) {
-                Crash_extract_objs(character->equipment[j]);
-                character->equipment[j] = NULL;
-            }
+        if (!extract_worn_gear(character, gear_change::quiet)) {
+            return 1;
         }
-        Crash_extract_objs(character->carrying);
+        extract_carried_objects(character);
 
         if (character->desc && character->desc->descriptor) {
             close_socket(character->desc);
@@ -592,13 +573,47 @@ void update_room_tracks();
 void update_bleed_tracks();
 extern int LOOT_DECAY_TIME;
 
-void point_update(void) {
+/* A decaying object drops what it holds where it was: into its container,
+ * the room of whoever carries it, or its room. A bag, a corpse and a keyring
+ * alike; a decaying corpse tells big brother first. */
+void spill_decayed_contents(obj_data* j)
+{
+    struct obj_data *jj, *next_thing2;
+
+    if (!j->holds_items())
+        return;
+    // If this is a corpse, let big brother know that it is decaying.
+    if (GET_ITEM_TYPE(j) == ITEM_CONTAINER && j->obj_flags.value[3] == 1) {
+        game_rules::big_brother& bb_instance = game_rules::big_brother::instance();
+        bb_instance.on_corpse_decayed(j);
+    }
+
+    for (jj = j->contains; jj; jj = next_thing2) {
+        next_thing2 = jj->next_content; /* Next in inventory */
+        obj_from_obj(jj);
+
+        if (j->in_obj) {
+            obj_to_obj(jj, j->in_obj);
+        } else if (j->carried_by) {
+            obj_to_room(jj, j->carried_by->in_room);
+        } else if (j->in_room != NOWHERE) {
+            obj_to_room(jj, j->in_room);
+        } else {
+            log("SYSERR: OBJ DECAYED IN NOWHERE (limits.c)!!!");
+        }
+
+        jj->obj_flags.timer = LOOT_DECAY_TIME;
+    }
+}
+
+void point_update(void)
+{
     int recalc_flag = 0, full_update, feeling, mytime, tmp;
-    void update_char_objects(struct char_data * ch); /* handler.c */
-    void extract_obj(struct obj_data * obj);         /* handler.c */
+    void update_char_objects(const struct char_data * ch); // handler.cpp
+    void extract_obj(struct obj_data * obj); // handler.cpp
     struct char_data *i, *next_dude;
-    struct obj_data *j, *next_thing, *jj, *next_thing2;
-    struct affected_type *hjp;
+    struct obj_data *j, *next_thing;
+    struct affected_type* hjp;
 
     /* characters */
     recalc_zone_power();
@@ -607,21 +622,25 @@ void point_update(void) {
 
     mytime = time(0);
 
-    if (((mytime / 3600) % 24 == 9) && ((mytime / 60) % 60 == 30)) {
+    /* The routine daily reboot: the hour is the daily_reboot_hour_utc game
+     * option (it was written here as 10), shared with the bank's fee day. */
+    switch (daily_reboot_minutes_left(mytime, boot_option(BOOT_DAILY_REBOOT_HOUR_UTC))) {
+    case 30:
         send_to_all("ROUTINE REBOOT IN 30 MINUTES.\n\r");
-    }
-    if (((mytime / 3600) % 24 == 9) && ((mytime / 60) % 60 == 55)) {
+        break;
+    case 5:
         send_to_all("ROUTINE REBOOT IN 5 MINUTES.\n\r");
-    }
-    if (((mytime / 3600) % 24 == 9) && ((mytime / 60) % 60 == 56)) {
+        break;
+    case 4:
         send_to_all("ROUTINE REBOOT IN 4 MINUTES.\n\r");
-    }
-    if (((mytime / 3600) % 24 == 9) && ((mytime / 60) % 60 == 59)) {
+        break;
+    case 1:
         send_to_all("ROUTINE REBOOT IN 1 MINUTE.\n\r");
-    }
-    if (((mytime / 3600) % 24 == 10) && (((mytime / 60) % 60 == 0) || ((mytime / 60) % 60 == 1))) {
+        break;
+    case 0:
         send_to_all("ROUTINE REBOOT NOW.\n\r");
         circle_shutdown = 1;
+        break;
     }
 
     for (i = character_list; i; i = next_dude) {
@@ -630,8 +649,7 @@ void point_update(void) {
         affect_total(i, AFFECT_TOTAL_TIME);
         feeling = report_zone_power(i);
         // hint/stench messages no longer automatic
-        if ((GET_LEVEL(i) < LEVEL_IMMORT) && (GET_POS(i) > POSITION_SLEEPING) &&
-            !IS_SET(PLR_FLAGS(i), PLR_WRITING)) {
+        if ((GET_LEVEL(i) < LEVEL_IMMORT) && (GET_POS(i) > POSITION_SLEEPING) && !IS_SET(PLR_FLAGS(i), PLR_WRITING)) {
             if ((feeling < 0) && !(number(0, 3))) {
                 send_to_char("You catch a waft of evil stench in the air.\n\r", i);
             }
@@ -716,13 +734,49 @@ void point_update(void) {
                     i->specials.attacked_level -= 2;
             }
 
-            if (!affected_by_spell(i, SPELL_POISON) && IS_AFFECTED(i, AFF_POISON))
+            if (!affected_by_spell(i, SPELL_POISON) && IS_AFFECTED(i, AFF_POISON)) {
+                // A script the blow sets off can remove the next character; the rest wait a tick.
+                freed_watch next_watch(next_dude);
                 damage(i, i, 5, SPELL_POISON, 0);
+                if (next_watch.freed()) {
+                    vmudlog(NRM, "SYSERR: %s: the next character was freed; the rest wait for "
+                                 "the next tick.",
+                        __func__);
+                    break;
+                }
+            }
             //        if (GET_POS(i) == POSITION_STUNNED)
             //  	update_pos(i);
 
-        } else if (GET_POS(i) == POSITION_INCAP)
+        } else if (GET_POS(i) == POSITION_INCAP) {
+            // As for poison.
+            freed_watch next_watch(next_dude);
             damage(i, i, 3, TYPE_SUFFERING, 0);
+            if (next_watch.freed()) {
+                vmudlog(NRM, "SYSERR: %s: the next character was freed; the rest wait for "
+                             "the next tick.",
+                    __func__);
+                break;
+            }
+        } else if (GET_POS(i) == POSITION_DEAD) {
+            // A script write to hit can land a character at POSITION_DEAD without calling die().
+            // Re-derive position first (fast_update() does not call update_pos(), so the character
+            // may have healed above -CON/2); if still dead, finish via die() so ON_DIE triggers
+            // and death bookkeeping still run.
+            update_pos(i);
+            if (GET_POS(i) == POSITION_DEAD) {
+                // As for poison.
+                freed_watch next_watch(next_dude);
+                die(i, NULL, TYPE_UNDEFINED);
+                if (next_watch.freed()) {
+                    vmudlog(NRM, "SYSERR: %s: the next character was freed; the rest wait for "
+                                 "the next tick.",
+                        __func__);
+                    break;
+                }
+                continue;
+            }
+        }
     } /* for */
 
     /* objects */
@@ -744,30 +798,7 @@ void point_update(void) {
                     act("$p decays into dust.", TRUE, world[j->in_room].people, j, 0, TO_CHAR);
                 }
 
-                if (GET_ITEM_TYPE(j) == ITEM_CONTAINER) {
-                    // If this is a corpse, let big brother know that it is decaying.
-                    if (j->obj_flags.value[3] == 1) {
-                        game_rules::big_brother &bb_instance = game_rules::big_brother::instance();
-                        bb_instance.on_corpse_decayed(j);
-                    }
-
-                    for (jj = j->contains; jj; jj = next_thing2) {
-                        next_thing2 = jj->next_content; /* Next in inventory */
-                        obj_from_obj(jj);
-
-                        if (j->in_obj) {
-                            obj_to_obj(jj, j->in_obj);
-                        } else if (j->carried_by) {
-                            obj_to_room(jj, j->carried_by->in_room);
-                        } else if (j->in_room != NOWHERE) {
-                            obj_to_room(jj, j->in_room);
-                        } else {
-                            log("SYSERR: OBJ DECAYED IN NOWHERE (limits.c)!!!");
-                        }
-
-                        jj->obj_flags.timer = LOOT_DECAY_TIME;
-                    }
-                }
+                spill_decayed_contents(j);
 
                 extract_obj(j);
                 continue;
@@ -779,8 +810,7 @@ void point_update(void) {
             //      printf("resetting fountain %s\n",j->name);
             j->obj_flags.value[1] = j->obj_flags.value[0];
         } else if (GET_ITEM_TYPE(j) == ITEM_LIGHT) {
-            if ((j->obj_flags.value[2] > 0) && (j->obj_flags.value[3] > 0) &&
-                !(IS_NPC(j->carried_by)))
+            if ((j->obj_flags.value[2] > 0) && (j->obj_flags.value[3] > 0) && !(IS_NPC(j->carried_by)))
                 j->obj_flags.value[2]--;
             if ((j->obj_flags.value[2] == 0) && (j->obj_flags.value[3] > 0)) {
                 // the torch went out messages
@@ -796,8 +826,7 @@ void point_update(void) {
                     recount_light_room(j->in_room);
                 }
                 extract_obj(j);
-            } else if ((j->obj_flags.value[2] < 3) && (j->obj_flags.value[2] >= 0) &&
-                       (j->obj_flags.value[3] > 0)) {
+            } else if ((j->obj_flags.value[2] < 3) && (j->obj_flags.value[2] >= 0) && (j->obj_flags.value[3] > 0)) {
                 // the torch flickers messages
 
                 if (j->carried_by) {
@@ -810,8 +839,7 @@ void point_update(void) {
                     //	  recount_light_room(j->in_room);
                 }
             }
-        } else if ((GET_ITEM_TYPE(j) == ITEM_CONTAINER) && (!j->obj_flags.value[3]) &&
-                   (!j->carried_by) && (j->in_room != NOWHERE)) {
+        } else if ((GET_ITEM_TYPE(j) == ITEM_CONTAINER) && (!j->obj_flags.value[3]) && (!j->carried_by) && (j->in_room != NOWHERE)) {
             /* the object is not a corpse, and is on the ground... */
             /* restoring its closed/locked state */
             if (!(j->obj_flags.value[1] & CONT_CLOSED) && (j->obj_flags.value[4] & CONT_CLOSED))
@@ -825,8 +853,10 @@ void point_update(void) {
     }
 }
 
-void update_room_tracks() {
-    room_data *tmproom;
+// Clears expired movement tracks whose encoded hour matches time_info.hours across all rooms.
+void update_room_tracks()
+{
+    room_data* tmproom;
     int roomnum, tmp;
 
     for (roomnum = 0; roomnum <= top_of_world; roomnum++) {
@@ -841,8 +871,10 @@ void update_room_tracks() {
     }
 }
 
-void update_bleed_tracks() {
-    room_data *tmproom;
+// Clears expired blood trails whose encoded hour matches time_info.hours across all rooms.
+void update_bleed_tracks()
+{
+    room_data* tmproom;
     int roomnum, tmp;
 
     for (roomnum = 0; roomnum <= top_of_world; roomnum++) {
@@ -861,9 +893,10 @@ void update_bleed_tracks() {
  * Function called when a character chooses "1" from the main
  * menu and the character's level is 0.
  */
-void do_start(struct char_data *ch) {
+void do_start(struct char_data* ch)
+{
     int tmp;
-    extern int top_of_p_table; /* From db.cc */
+    extern int top_of_p_table; // db.cpp
 
     GET_MINI_LEVEL(ch) = 99;
     GET_LEVEL(ch) = 0;
@@ -923,12 +956,31 @@ void do_start(struct char_data *ch) {
     }
 }
 
-// Simply checks that a character can breathe in the room they are in.
-// If not, they are affected by asphyxiation, the effects of which are dealt with elsewhere.
+void finalize_new_character_start_state(struct char_data* ch)
+{
+    if (ch == nullptr || GET_LEVEL(ch) != 0)
+        return;
 
-void check_breathing(char_data *ch) {
-    affected_type newaf;
-    affected_type *tmpaf;
+    do_start(ch);
+    affect_total(ch);
+
+    const int race = GET_RACE(ch);
+    if (race < 0 || race >= MAX_RACES)
+        return;
+
+    const int start_room_rnum = r_mortal_start_room[race];
+    if (start_room_rnum < 0 || start_room_rnum > top_of_world)
+        return;
+
+    ch->specials2.load_room = world[start_room_rnum].number;
+}
+
+// Updates ch's SPELL_ASPHYXIATION affect based on can_breathe(ch), ramping its severity while
+// unable to breathe and decaying or removing it once breathing resumes.
+void check_breathing(char_data* ch)
+{
+    affected_type newaf{};
+    affected_type* tmpaf;
 
     tmpaf = affected_by_spell(ch, SPELL_ASPHYXIATION);
     if (!(can_breathe(ch))) {
@@ -956,11 +1008,15 @@ void check_breathing(char_data *ch) {
     }
 }
 
-bool is_rank_valid(int ranking) {
+// Returns true if ranking is a ranked PK position within [MIN_RANK, MAX_RANK].
+bool is_rank_valid(int ranking)
+{
     return (ranking != PKILL_UNRANKED) && (ranking >= MIN_RANK) && (ranking <= MAX_RANK);
 }
 
-void set_player_moves(struct char_data *ch, int mod, bool mode) {
+// Adds (mode == true) or subtracts (mode == false) mod across ch's move ability fields.
+void set_player_moves(struct char_data* ch, int mod, bool mode)
+{
     if (!mode)
         mod = -mod;
 
@@ -969,14 +1025,18 @@ void set_player_moves(struct char_data *ch, int mod, bool mode) {
     ch->tmpabilities.move += mod;
 }
 
-void set_player_ob(struct char_data *ch, int mod, bool mode) {
+// Adds or subtracts mod from ch's OB according to mode.
+void set_player_ob(struct char_data* ch, int mod, bool mode)
+{
     if (!mode)
         mod = -mod;
 
     SET_OB(ch) += mod;
 }
 
-void set_player_hit(struct char_data *ch, int mod, bool mode) {
+// Adds or subtracts mod across ch's hit point ability fields according to mode.
+void set_player_hit(struct char_data* ch, int mod, bool mode)
+{
     if (mode == false)
         mod = -mod;
 
@@ -985,7 +1045,10 @@ void set_player_hit(struct char_data *ch, int mod, bool mode) {
     ch->tmpabilities.hit += mod;
 }
 
-void set_player_con(struct char_data *ch, int mod, bool mode) {
+// Adds or subtracts mod from ch's rolled (constabilities) and max (abilities) CON; current CON
+// is left unchanged.
+void set_player_con(struct char_data* ch, int mod, bool mode)
+{
     if (mode == false)
         mod = -mod;
 
@@ -993,7 +1056,9 @@ void set_player_con(struct char_data *ch, int mod, bool mode) {
     ch->abilities.con += mod;
 }
 
-void set_player_mana(struct char_data *ch, int mod, bool mode) {
+// Adds or subtracts mod across ch's mana ability fields according to mode.
+void set_player_mana(struct char_data* ch, int mod, bool mode)
+{
     if (mode == false)
         mod = -mod;
 
@@ -1002,23 +1067,17 @@ void set_player_mana(struct char_data *ch, int mod, bool mode) {
     ch->tmpabilities.mana += mod;
 }
 
-void set_player_damage(struct char_data *ch, int mod, bool mode) {
-    if (!mode)
-        mod = -mod;
-
-    if (!mode && ch->points.damage == 0)
-        return;
-
-    ch->points.damage += mod;
-}
-
-void set_player_spell_pen(struct char_data *ch, int mod, bool mode) {
+// Adds or subtracts mod from ch's points.spell_pen according to mode.
+void set_player_spell_pen(struct char_data* ch, int mod, bool mode)
+{
     if (!mode)
         mod = -mod;
     ch->points.spell_pen += mod;
 }
 
-void assign_pk_mage_bonus(struct char_data *ch, int tier, bool mode) {
+// Applies (mode == true) or removes (mode == false) PK rank tier bonuses for mages.
+void assign_pk_mage_bonus(struct char_data* ch, int tier, bool mode)
+{
     switch (tier) {
     case 1:
         set_player_mana(ch, 15, mode);
@@ -1043,7 +1102,9 @@ void assign_pk_mage_bonus(struct char_data *ch, int tier, bool mode) {
     }
 }
 
-void assign_pk_mystic_bonus(struct char_data *ch, int tier, bool mode) {
+// Applies (mode == true) or removes (mode == false) PK rank tier bonuses for clerics/mystics.
+void assign_pk_mystic_bonus(struct char_data* ch, int tier, bool mode)
+{
     switch (tier) {
     case 1:
         set_player_con(ch, 2, mode);
@@ -1060,7 +1121,9 @@ void assign_pk_mystic_bonus(struct char_data *ch, int tier, bool mode) {
     }
 }
 
-void assign_pk_ranger_bonus(struct char_data *ch, int tier, bool mode) {
+// Applies (mode == true) or removes (mode == false) PK rank tier bonuses for rangers.
+void assign_pk_ranger_bonus(struct char_data* ch, int tier, bool mode)
+{
     switch (tier) {
     case 1:
         set_player_con(ch, 2, mode);
@@ -1087,7 +1150,9 @@ void assign_pk_ranger_bonus(struct char_data *ch, int tier, bool mode) {
     }
 }
 
-void assign_pk_warrior_bonus(struct char_data *ch, int tier, bool mode) {
+// Applies (mode == true) or removes (mode == false) PK rank tier bonuses for warriors.
+void assign_pk_warrior_bonus(struct char_data* ch, int tier, bool mode)
+{
     switch (tier) {
     case 1:
         set_player_con(ch, 2, mode);
@@ -1113,7 +1178,9 @@ void assign_pk_warrior_bonus(struct char_data *ch, int tier, bool mode) {
     }
 }
 
-void assign_pk_bonuses(struct char_data *ch, int coeff, int tier, bool mode) {
+// Dispatches PK rank tier bonus application/removal to the profession matching coeff.
+void assign_pk_bonuses(struct char_data* ch, int coeff, int tier, bool mode)
+{
     switch (coeff) {
     case PROF_MAGE:
         assign_pk_mage_bonus(ch, tier, mode);
@@ -1132,19 +1199,25 @@ void assign_pk_bonuses(struct char_data *ch, int coeff, int tier, bool mode) {
     }
 }
 
-void remove_fame_war_bonuses(struct char_data *ch, struct affected_type *pkaff) {
+// Bug: ignores pkaff, so the profession is recomputed with get_highest_coeffs() instead of read
+// from pkaff->counter; if it changed since the bonus was applied, the wrong profession's bonus is
+// removed. Also dereferences aff->modifier without a null check.
+void remove_fame_war_bonuses(struct char_data* ch, const struct affected_type* pkaff)
+{
     int coeff = utils::get_highest_coeffs(*ch);
-    affected_type *aff = affected_by_spell(ch, SPELL_FAME_WAR);
+    affected_type* aff = affected_by_spell(ch, SPELL_FAME_WAR);
     assign_pk_bonuses(ch, coeff, aff->modifier, false);
     recalc_abilities(ch);
 }
 
-void do_fame_war_bonuses(struct char_data *ch) {
+// Reconciles a PC's SPELL_FAME_WAR affect and stat bonuses with their current PK ranking tier.
+void do_fame_war_bonuses(struct char_data* ch)
+{
     if (IS_NPC(ch))
         return;
 
     int ranking = pkill_get_rank_by_character(ch, true) + 1;
-    affected_type *pkaff = affected_by_spell(ch, SPELL_FAME_WAR);
+    affected_type* pkaff = affected_by_spell(ch, SPELL_FAME_WAR);
 
     if (!is_rank_valid(ranking) && !pkaff) {
         ch->player.ranking = ranking;
@@ -1158,16 +1231,20 @@ void do_fame_war_bonuses(struct char_data *ch) {
     {
         remove_fame_war_bonuses(ch, pkaff);
         affect_remove(ch, pkaff);
+        // pkaff is freed, and an unranked player gets no new bonus.
+        ch->player.ranking = ranking;
+        return;
     }
 
     if ((ranking == ch->player.ranking && pkaff) // ranking hasn't changed
-        || ((ranking != ch->player.ranking && pkaff) &&
-            (pkaff->modifier == tier))) // ranking has but tier hasn't
+        || ((ranking != ch->player.ranking && pkaff) && (pkaff->modifier == tier))) // ranking has but tier hasn't
     {
         pkaff->duration = 100;
     }
 
     if (pkaff && pkaff->modifier != tier) {
+        // Bug: uses current coeff instead of pkaff->counter to remove the old tier's bonus (and
+        // leaves pkaff->counter unchanged when applying the new tier).
         assign_pk_bonuses(ch, coeff, pkaff->modifier, false);
         assign_pk_bonuses(ch, coeff, tier, true);
         if (tier < pkaff->modifier)
@@ -1178,7 +1255,7 @@ void do_fame_war_bonuses(struct char_data *ch) {
     }
 
     if (!pkaff) {
-        affected_type newpkaf;
+        affected_type newpkaf{};
         assign_pk_bonuses(ch, coeff, tier, true);
         newpkaf.type = SPELL_FAME_WAR;
         newpkaf.duration = 100;
@@ -1193,9 +1270,11 @@ void do_fame_war_bonuses(struct char_data *ch) {
     ch->player.ranking = ranking;
 }
 
-void do_power_of_arda(char_data *ch) {
-    affected_type *tmpaf;
-    affected_type newaf;
+// Updates sunlight penalty affect SPELL_ARDA on evil-race character ch (skips RACE_HARADRIM).
+void do_power_of_arda(char_data* ch)
+{
+    affected_type* tmpaf;
+    affected_type newaf{};
     int level, maxlevel;
 
     if (GET_RACE(ch) == RACE_HARADRIM) {
@@ -1211,9 +1290,8 @@ void do_power_of_arda(char_data *ch) {
         }
         if (tmpaf) {
             if (tmpaf->modifier > maxlevel)
-                tmpaf->modifier =
-                    MAX(tmpaf->modifier - level,
-                        30); // if you are in a shady room, the affection can never disappear
+                tmpaf->modifier = MAX(tmpaf->modifier - level,
+                    30); // if you are in a shady room, the affection can never disappear
             else
                 tmpaf->modifier = MIN(tmpaf->modifier + level, 400);
             tmpaf->duration = 100; // to keep the affection going
@@ -1241,11 +1319,26 @@ void do_power_of_arda(char_data *ch) {
     }
 }
 
-void affect_update_person(struct char_data *i, int mode) {
-    affected_type *otheraf;
+// The nodes of the list that starts at <first>, in list order. A pass over the copy leaves a node
+// added during it, at the head of the list, for the next pass.
+template <typename Node>
+static std::vector<Node*> copy_list_nodes(Node* first)
+{
+    std::vector<Node*> nodes;
+    for (Node* node = first; node; node = node->next) {
+        nodes.push_back(node);
+    }
+
+    return nodes;
+}
+
+// Ticks active affects on character i (mode != 0 ticks only fast affects; mode == 0 also ticks
+// affects whose time_phase matches the current phase), expiring those at duration 0.
+void affect_update_person(struct char_data* i, int mode)
+{
+    affected_type* otheraf;
     // mode != 0 for fast_update
 
-    static struct affected_type *af, *next_af_dude;
     int tmp, freq, val, time_phase;
 
     if (i->desc && i->desc->connected && (i->desc->connected != CON_LINKLS))
@@ -1253,8 +1346,14 @@ void affect_update_person(struct char_data *i, int mode) {
 
     time_phase = get_current_time_phase();
 
-    for (af = i->affected; af; af = next_af_dude) {
-        next_af_dude = af->next;
+    // A tick can free other affects (a broken sanctuary or shield, a flee); freed_log skips them.
+    freed_log freed_this_pass;
+    const std::vector<affected_type*> pass_affects = copy_list_nodes(i->affected);
+    for (affected_type* af : pass_affects) {
+        if (freed_this_pass.contains(af)) {
+            continue;
+        }
+
         if (skills[af->type].is_fast || (!mode && (time_phase == af->time_phase))) {
             if ((af->duration >= 1) || (af->duration < 0)) {
                 if (af->duration >= 1)
@@ -1276,11 +1375,22 @@ void affect_update_person(struct char_data *i, int mode) {
                 case SPELL_RESTLESSNESS:
                     // handled by hit_gain and move_gain now.
                     break;
-                case SPELL_FEAR:
+                case SPELL_FEAR: {
+                    // Fleeing can remove the character (a script, a death room) and its affects.
+                    freed_watch fleeing_watch(i);
                     do_flee(i, "", 0, 0, 0);
+                    if (fleeing_watch.freed()) {
+                        return;
+                    }
+
+                    if (freed_this_pass.contains(af)) {
+                        break;
+                    }
+
                     if (saves_spell(i, af->modifier -= 2, 0))
                         af->duration = 0;
                     break;
+                }
                 case SPELL_VITALITY:
                     // handled by move_gain now.
                     break;
@@ -1288,8 +1398,20 @@ void affect_update_person(struct char_data *i, int mode) {
                     // handled by hit_gain now.
                     break;
                 case SPELL_ACTIVITY:
-                    if (IS_NPC(i))
+                    if (IS_NPC(i)) {
+                        /* The mob's turn can remove the mob (its script, a death):
+                         * nothing of it, its affects included, is left to update. */
+                        int abs_number = i->abs_number;
                         one_mobile_activity(i);
+                        if (!char_exists(abs_number))
+                            return;
+
+                        if (freed_this_pass.contains(af)) {
+                            break;
+                        }
+                    }
+                    // Activity also takes confusion's concentration check.
+                    [[fallthrough]];
                 case SPELL_CONFUSE:
                     if (IS_AFFECTED(i, AFF_CONCENTRATION) && (af->duration >= 10))
                         af->duration -= 3;
@@ -1305,7 +1427,7 @@ void affect_update_person(struct char_data *i, int mode) {
                         if (af->modifier > death_modifier) {
                             send_to_char("You gasp one final time as your body loses its battle "
                                          "for life...\n\r",
-                                         i);
+                                i);
                             act("$n gasps one last time... and dies.", TRUE, i, nullptr, nullptr,
                                 TO_ROOM);
                             raw_kill(i, nullptr, SPELL_ASPHYXIATION);
@@ -1336,14 +1458,16 @@ void affect_update_person(struct char_data *i, int mode) {
                 if (GET_POS(i) == POSITION_STUNNED)
                     update_pos(i);
             } else {
-                if (af->type > 0 && af->type < MAX_SKILLS)
+                // Removing the affect frees it, so its type is read first.
+                const int expired_type = af->type;
+                if (expired_type > 0 && expired_type < MAX_SKILLS)
                     /* It must be a spell */
-                    if (!af->next || af->next->type != af->type || af->next->duration > 0)
+                    if (!af->next || af->next->type != expired_type || af->next->duration > 0)
                         affect_remove_notify(i, af);
                     else
                         affect_remove(i, af);
 
-                if (af->type == SPELL_ANGER)
+                if (expired_type == SPELL_ANGER)
                     i->specials.attacked_level = 0;
             }
         }
@@ -1352,12 +1476,15 @@ void affect_update_person(struct char_data *i, int mode) {
 
 ASPELL(spell_poison);
 
-void affect_update_room(struct room_data *room) {
+// Ticks room affects on room, applying room spells, drifting SPELL_MIST_OF_BAAZUNGA, and
+// removing expired affects.
+void affect_update_room(struct room_data* room)
+{
     struct affected_type *tmpaf, *next_tmpaf, *checkaf;
-    struct affected_type newaf;
+    struct affected_type newaf{};
     struct char_data *tmpch, *next_tmpch;
     int time_phase, tmp, direction, mod, roomnum, movechance;
-    extern char *dirs[];
+    extern char* dirs[];
 
     time_phase = get_current_time_phase();
 
@@ -1368,8 +1495,7 @@ void affect_update_room(struct room_data *room) {
 
         switch (tmpaf->type) {
         case ROOMAFF_SPELL:
-            if ((tmpaf->location >= 0) && (tmpaf->location < MAX_SKILLS) &&
-                skills[tmpaf->location].spell_pointer) {
+            if ((tmpaf->location >= 0) && (tmpaf->location < MAX_SKILLS) && skills[tmpaf->location].spell_pointer) {
                 if (tmpaf->location == SPELL_MIST_OF_BAAZUNGA)
                     if (!IS_SET(room->room_flags, SHADOWY))
                         SET_BIT(room->room_flags, SHADOWY);
@@ -1377,28 +1503,31 @@ void affect_update_room(struct room_data *room) {
                 if (1 /*skills[tmpaf->location].targets  & TAR_CHAR_ROOM*/) {
                     for (tmpch = room->people; tmpch; tmpch = next_tmpch) {
                         next_tmpch = tmpch->next_in_room;
+                        // A death it causes can free the next occupant, which ends the spell here.
+                        freed_watch next_occupant_watch(next_tmpch);
 
                         /* 1 in 13 chance that a room spell won't do anything */
-                        if (!(tmp = number(0, 12)) ||
-                            (skills[tmpaf->location].is_fast && !number(0, 2))) {
+                        if (!(tmp = number(0, 12)) || (skills[tmpaf->location].is_fast && !number(0, 2))) {
                             (skills[tmpaf->location].spell_pointer)(tmpch, "", SPELL_TYPE_SPELL,
-                                                                    tmpch, 0, 0, 0);
+                                tmpch, 0, 0, 0);
+                        }
+
+                        if (next_occupant_watch.freed()) {
+                            break;
                         }
                     }
                 } else {
                     sprintf(buf2, "Attempt to cast spell %d in room %d", tmpaf->location,
-                            room->number);
+                        room->number);
                     mudlog(buf2, NRM, LEVEL_GOD, FALSE);
                 }
             }
         }
 
-        if (((time_phase == tmpaf->time_phase) ||
-             ((tmpaf->type == ROOMAFF_SPELL) && skills[tmpaf->location].is_fast)) &&
-            (tmpaf->duration > 0))
+        // Bug: indexes skills[tmpaf->location].is_fast without bounds-checking tmpaf->location.
+        if (((time_phase == tmpaf->time_phase) || ((tmpaf->type == ROOMAFF_SPELL) && skills[tmpaf->location].is_fast)) && (tmpaf->duration > 0))
             tmpaf->duration--;
-        if (tmpaf->location == SPELL_MIST_OF_BAAZUNGA && tmpaf->duration > 0 &&
-            time_phase == tmpaf->time_phase) {
+        if (tmpaf->location == SPELL_MIST_OF_BAAZUNGA && tmpaf->duration > 0 && time_phase == tmpaf->time_phase) {
             /* 70% chance of mist thinking about moving */
             sprintf(buf, "check mist movement");
             mudlog(buf, NRM, LEVEL_GOD, FALSE);
@@ -1413,8 +1542,7 @@ void affect_update_room(struct room_data *room) {
                     if (!(room_affected_by_spell(&world[roomnum], SPELL_MIST_OF_BAAZUNGA))) {
                         if (tmpaf->modifier != 1)
                             REMOVE_BIT(room->room_flags, SHADOWY);
-                        if ((checkaf =
-                                 room_affected_by_spell(&world[roomnum], SPELL_MIST_OF_BAAZUNGA))) {
+                        if ((checkaf = room_affected_by_spell(&world[roomnum], SPELL_MIST_OF_BAAZUNGA))) {
                             mod = checkaf->modifier;
                             sprintf(buf, "WARNING LOMAN: Mist already in move to room");
                             mudlog(buf, NRM, LEVEL_GOD, FALSE);
@@ -1430,10 +1558,13 @@ void affect_update_room(struct room_data *room) {
                         newaf.bitvector = 0;
 
                         sprintf(buf, "The mists drift %s.\n\r", dirs[direction]);
+                        // Bug: passes room->number (vnum) to send_to_room() instead of real index.
                         send_to_room(buf, room->number);
 
                         affect_to_room(&world[roomnum], &newaf);
                         affect_remove_room(room, tmpaf);
+                        // Freed: the mist has left this room, so it does not expire here.
+                        tmpaf = nullptr;
                     }
                 }
             }
@@ -1448,18 +1579,22 @@ void affect_update_room(struct room_data *room) {
     }
 }
 
-extern universal_list *affected_list;
+extern universal_list* affected_list;
 
-extern universal_list *affected_list_pool;
+extern universal_list* affected_list_pool;
 
-void affect_update() {
-    universal_list *tmplist, *tmplist2, *tmplist3;
-    ;
+// Sweeps global affected_list, ticking character and room affects and pruning stale entries.
+void affect_update()
+{
     char mybuf[1000];
 
-    tmplist3 = 0;
-    for (tmplist = affected_list; tmplist; tmplist = tmplist2) {
-        tmplist2 = tmplist->next;
+    // A room tick can free an occupant's entry; freed_log skips it.
+    freed_log freed_this_pass;
+    const std::vector<universal_list*> pass_entries = copy_list_nodes(affected_list);
+    for (universal_list* tmplist : pass_entries) {
+        if (freed_this_pass.contains(tmplist)) {
+            continue;
+        }
 
         if (tmplist->type == TARGET_CHAR) {
 
@@ -1476,13 +1611,16 @@ void affect_update() {
         } else if (tmplist->type == TARGET_ROOM) {
             affect_update_room(tmplist->ptr.room);
         }
-        tmplist3 = tmplist; /* prev item */
     }
+    walker_remove_finished(); /* walkers whose route ended during this pass */
 }
 
-void fast_update() {
+// Per-fast-pulse update across character_list: applies fractional HP/mana/move regen,
+// sunlight penalties (evil races), breathing checks, and fame-war bonuses.
+void fast_update()
+{
     int freq = FAST_UPDATE_RATE;
-    for (char_data *character = character_list; character != nullptr; character = character->next) {
+    for (char_data* character = character_list; character != nullptr; character = character->next) {
 
         // Note:  Regen values can be negative, so we can't test if a character is below max as an
         // optimization.
@@ -1510,15 +1648,16 @@ void fast_update() {
         if (GET_HIT(character) < 0 && hitregen < 0) {
             act("$n suddenly collapses on the ground.", TRUE, character, 0, 0, TO_ROOM);
             send_to_char("Your body failed to the magic.\n\r", character);
-            raw_kill(character, NULL, TYPE_UNDEFINED);
+            // Recorded before the death, which frees a mob or a linkless player.
             add_exploit_record(EXPLOIT_REGEN_DEATH, character, 0, NULL);
+            raw_kill(character, nullptr, TYPE_UNDEFINED);
+            // Bug: returns immediately because raw_kill() may free character (making
+            // character->next unsafe), so remaining characters in character_list miss this pulse.
             return;
         }
 
-        GET_MANA(character) =
-            std::min(GET_MANA(character) + manaregen, (int)GET_MAX_MANA(character));
-        GET_MOVE(character) =
-            std::min(GET_MOVE(character) + moveregen, (int)GET_MAX_MOVE(character));
+        GET_MANA(character) = std::min(GET_MANA(character) + manaregen, (int)GET_MAX_MANA(character));
+        GET_MOVE(character) = std::min(GET_MOVE(character) + moveregen, (int)GET_MAX_MOVE(character));
 
         // Make sure characters moves don't drop below zero.
         GET_MOVE(character) = std::max((int)GET_MOVE(character), 0);

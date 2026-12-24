@@ -12,6 +12,7 @@ extern struct index_data* mob_index;
 extern int top_of_mobt;
 extern char_data* mob_proto;
 
+// Snapshot of one mobile's attributes for CSV serialization.
 struct mob_csv_data {
     std::string name;
     int vnum {};
@@ -51,11 +52,12 @@ struct mob_csv_data {
     long script {};
     int special_program_number {};
     int call_mask {};
-    long affected_bits{};
+    long affected_bits {};
     int resistances {};
     int vulnerabilities {};
     int body_type {};
 
+    // Serializes all fields as a single quoted, comma-separated CSV line terminated by newline.
     std::string to_string() const
     {
         std::ostringstream oss;
@@ -106,7 +108,8 @@ struct mob_csv_data {
     }
 };
 
-void mob_csv_extract::create_header(char_data* ch) const
+// Writes the quoted CSV header row matching mob_csv_data::to_string() column order.
+void mob_csv_extract::create_header(const char_data* ch) const
 {
     fprintf(file,
         "\"vnum\",\"name\",\"aliases\",\"title\",\"race\","
@@ -121,7 +124,9 @@ void mob_csv_extract::create_header(char_data* ch) const
         "\"resistances\",\"vulnerabilities\",\"body_type\"\n");
 }
 
-void mob_csv_extract::create_file(char_data* ch)
+// Opens file_location for writing and updates permissions on "../mobs/mob.csv".
+// Bug: when fopen() fails, notifies ch and still falls through to chmod("../mobs/mob.csv", ...).
+void mob_csv_extract::create_file(const char_data* ch)
 {
     file = fopen(file_location.c_str(), "w");
     if (!file) {
@@ -131,17 +136,22 @@ void mob_csv_extract::create_file(char_data* ch)
     chmod("../mobs/mob.csv", S_IRWXU | S_IRWXG | S_IRWXO);
 }
 
-void mob_csv_extract::close_file(char_data* ch) const
+// Closes the active CSV output file.
+void mob_csv_extract::close_file(const char_data* ch) const
 {
     fclose(file);
 }
 
-void mob_csv_extract::write_to_file(char_data* ch, const std::string& mob_data) const
+// Writes one pre-formatted CSV row string to the output file.
+void mob_csv_extract::write_to_file(const char_data* ch, const std::string& mob_data) const
 {
     fprintf(file, "%s", mob_data.c_str());
 }
 
-std::string mob_csv_extract::generate_npc_stat(char_data* mob)
+// Populates a mob_csv_data record from mob and returns its formatted CSV row.
+// Bug: assigns GET_NAME(mob), mob->player.name, and mob->player.title to std::string without null
+// checks.
+std::string mob_csv_extract::generate_npc_stat(const char_data* mob)
 {
     mob_csv_data mob_data;
 
@@ -191,6 +201,8 @@ std::string mob_csv_extract::generate_npc_stat(char_data* mob)
     return mob_data.to_string();
 }
 
+// Implementor command iterating mob_index[] to export non-zero mobile prototypes to CSV.
+// Bug: loops i < top_of_mobt instead of <=, skipping the last prototype (mob_index[top_of_mobt]).
 ACMD(do_mob_csv_extract)
 {
     if (GET_LEVEL(ch) < LEVEL_IMPL) {

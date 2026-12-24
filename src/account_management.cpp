@@ -1,0 +1,1833 @@
+#include "account_management.h"
+#include "account_cache.h"
+#include "account_errors.h"
+#include "account_index.h"
+#include "ascii.h"
+#include "character_json.h"
+#include "exploits_json.h"
+#include "json_utils.h"
+#include "legacy_character_archive.h"
+#include "objects_json.h"
+#include "roster_cache.h"
+#include "utils.h"
+
+#include <cerrno>
+#include <crypt.h>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <dirent.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <cctype>
+#include <filesystem>
+#include <limits>
+#include <sstream>
+#include <system_error>
+#include <utility>
+
+extern char* race_abbrevs[];
+
+namespace account {
+namespace {
+    // Caps both roster rendering and select_linked_character (by number and by name) so displayed
+    // and selectable sets always match. Chosen well below the descriptor LARGE_BUFSIZE overflow
+    // cliff (~585 rows unsectioned, fewer under Side sort) to avoid truncated output and prompts.
+    constexpr size_t kMaxDisplayedAccountCharacters = 200;
+
+    using CharacterLinkReference = AccountData::CharacterLinkReference;
+
+    std::string trim_copy(const std::string& value)
+    {
+        size_t start = 0;
+        while (start < value.size() && std::isspace(static_cast<unsigned char>(value[start])))
+            ++start;
+
+        size_t end = value.size();
+        while (end > start && std::isspace(static_cast<unsigned char>(value[end - 1])))
+            --end;
+
+        return value.substr(start, end - start);
+    }
+
+    void set_error(std::string* error_message, const std::string& message)
+    {
+        if (error_message)
+            *error_message = message;
+    }
+
+    std::string json_path_or_empty(const std::string& path)
+    {
+        return path.empty() ? "" : path;
+    }
+
+    std::string character_asset_slug(const std::string& character_name)
+    {
+        return normalize_account_name(character_name);
+    }
+
+    std::string character_json_file_name(const std::string& character_name)
+    {
+        return character_asset_slug(character_name) + ".character.json";
+    }
+
+    std::string objects_json_file_name(const std::string& character_name)
+    {
+        return character_asset_slug(character_name) + ".objects.json";
+    }
+
+    std::string exploits_json_file_name(const std::string& character_name)
+    {
+        return character_asset_slug(character_name) + ".exploits.json";
+    }
+
+    // Returns the race abbreviation for race, or "??" if out of bounds or null.
+    const char* safe_race_abbrev(int race)
+    {
+        if (race < 0 || race >= MAX_RACES + 40 || ::race_abbrevs[race] == nullptr)
+            return "??";
+        return ::race_abbrevs[race];
+    }
+
+    std::string format_account_character_short_entry(size_t display_row,
+        const std::string& character_name, const roster_cache::RosterSummary& summary)
+    {
+        const std::string display_name = format_character_name_for_display(character_name);
+
+        char line[256];
+        if (!summary.readable) {
+            std::snprintf(line, sizeof(line), "%zu) [ ?? ???] %-12.12s", display_row, display_name.c_str());
+            return line;
+        }
+
+        std::snprintf(line, sizeof(line), "%zu) [%3d %s] %-12.12s", display_row,
+            summary.level, safe_race_abbrev(summary.race), display_name.c_str());
+        return line;
+    }
+
+    // Computes effective profession coefficient from cached raw values (mirroring get_prof_coof).
+    // Applies Orc uniform scaling and the profession-specific Uruk mage -100 penalty so class
+    // filters match the true highest profession.
+    int derived_prof_coof(const roster_cache::RosterSummary& summary, int profession)
+    {
+        const short raw = summary.prof_coof[profession];
+        int derived = square_root[raw];
+        if (summary.race == RACE_ORC)
+            derived = (derived * 2 + 2) / 3;
+        else if (summary.race == RACE_URUK && profession == PROF_MAGE)
+            derived -= 100;
+        return derived;
+    }
+
+    // Side ordering: gods, lights, darks, third side. Derived from race, never stored.
+    int side_rank_for_race(int race)
+    {
+        if (race == RACE_GOD)
+            return 0;
+        if (race >= RACE_HUMAN && race <= RACE_BEORNING)
+            return 1;
+        if (race == RACE_MAGUS || race == RACE_HARADRIM)
+            return 3;
+        return 2;
+    }
+
+    // Side rank reserved for characters whose file could not be read. They have no race and so no
+    // side; ordered_roster_indices already sorts them last, and this keeps them out of a real
+    // side's section rather than silently padding one.
+    constexpr int kUnreadableSideRank = 99;
+
+    const char* side_section_label(int side_rank)
+    {
+        switch (side_rank) {
+        case 0:
+            return "Gods";
+        case 1:
+            return "Good";
+        case 2:
+            return "Evil";
+        case 3:
+            return "Third Side";
+        default:
+            return "Unavailable";
+        }
+    }
+
+    int side_rank_for_summary(const roster_cache::RosterSummary& summary)
+    {
+        return summary.readable ? side_rank_for_race(summary.race) : kUnreadableSideRank;
+    }
+
+    // Returns true if summary's highest derived profession coefficient matches filter (ties match
+    // every tied class; unreadable summaries are excluded by any active filter).
+    bool summary_matches_filter(const roster_cache::RosterSummary& summary, RosterFilter filter)
+    {
+        if (filter == RosterFilter::None)
+            return true;
+        if (!summary.readable)
+            return false; // no coefficients known; spec says unreadable rows are excluded by filters
+
+        int wanted = PROF_WARRIOR;
+        if (filter == RosterFilter::Ranger)
+            wanted = PROF_RANGER;
+        else if (filter == RosterFilter::Mystic)
+            wanted = PROF_CLERIC;
+        else if (filter == RosterFilter::Mage)
+            wanted = PROF_MAGE;
+
+        const int wanted_value = derived_prof_coof(summary, wanted);
+        for (int profession = 1; profession <= MAX_PROFS; ++profession) {
+            if (profession == wanted)
+                continue;
+            if (derived_prof_coof(summary, profession) > wanted_value)
+                return false;
+        }
+        // >= every other profession, so ties match under every tied letter.
+        return true;
+    }
+
+    const char* roster_filter_label(RosterFilter filter)
+    {
+        switch (filter) {
+        case RosterFilter::Warrior:
+            return "Warrior";
+        case RosterFilter::Ranger:
+            return "Ranger";
+        case RosterFilter::Mystic:
+            return "Mystic";
+        case RosterFilter::Mage:
+            return "Mage";
+        default:
+            return "";
+        }
+    }
+
+    char roster_filter_key(RosterFilter filter)
+    {
+        switch (filter) {
+        case RosterFilter::Warrior:
+            return 'W';
+        case RosterFilter::Ranger:
+            return 'R';
+        case RosterFilter::Mystic:
+            return 'T';
+        case RosterFilter::Mage:
+            return 'M';
+        default:
+            return ' ';
+        }
+    }
+
+    // Formats the two-column character roster using ordered_roster_indices, adding side section
+    // headers for RosterSort::Side and a count/filter footer.
+    std::string format_account_character_short_roster(const std::string& root_directory,
+        const AccountData& account, RosterSort sort, RosterFilter filter)
+    {
+        if (account.characters.empty())
+            return "\n\rNo linked characters yet.\n\r";
+
+        const std::vector<size_t> indices = ordered_roster_indices(root_directory, account, sort, filter);
+        if (indices.empty())
+            return "\n\rNo linked characters match that filter.\n\r";
+
+        std::ostringstream output;
+        // Track column per section so odd sections align cleanly; row numbers stay continuous.
+        size_t column = 0;
+        int previous_side_rank = -1;
+        for (size_t row = 0; row < indices.size(); ++row) {
+            roster_cache::RosterSummary summary {};
+            roster_cache::get(root_directory, account.account_name, account.characters[indices[row]], &summary);
+
+            if (sort == RosterSort::Side) {
+                const int side_rank = side_rank_for_summary(summary);
+                if (side_rank != previous_side_rank) {
+                    if (column % 2 != 0)
+                        output << "\n\r";
+                    if (previous_side_rank != -1)
+                        output << "\n\r";
+                    output << "-- " << side_section_label(side_rank) << " --\n\r";
+                    previous_side_rank = side_rank;
+                    column = 0;
+                }
+            }
+
+            output << format_account_character_short_entry(row + 1, account.characters[indices[row]], summary);
+            ++column;
+            if (column % 2 == 0)
+                output << "\n\r";
+        }
+
+        if (column % 2 != 0)
+            output << "\n\r";
+
+        output << "\n\r";
+        if (filter != RosterFilter::None) {
+            // Never let a filtered roster be mistaken for the whole roster.
+            output << indices.size() << " of " << account.characters.size()
+                   << " characters shown (" << roster_filter_label(filter) << ").  Press "
+                   << roster_filter_key(filter) << " to clear.\n\r";
+        } else {
+            if (account.characters.size() > indices.size())
+                output << "... and " << (account.characters.size() - indices.size()) << " more\n\r\n\r";
+            output << indices.size() << " character" << (indices.size() == 1 ? "" : "s") << " displayed.\n\r";
+        }
+        return output.str();
+    }
+
+    std::string read_secure_random_bytes(size_t byte_count)
+    {
+        std::string bytes(byte_count, '\0');
+        FILE* file = std::fopen("/dev/urandom", "r");
+        if (file == nullptr)
+            return "";
+
+        const size_t bytes_read = std::fread(bytes.data(), sizeof(char), byte_count, file);
+        std::fclose(file);
+        if (bytes_read != byte_count)
+            return "";
+
+        return bytes;
+    }
+
+    std::string encode_salt(const std::string& random_bytes)
+    {
+        static constexpr char kSaltAlphabet[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789./";
+
+        std::string salt;
+        salt.reserve(random_bytes.size());
+        for (unsigned char value : random_bytes)
+            salt += kSaltAlphabet[value % (sizeof(kSaltAlphabet) - 1)];
+
+        return salt;
+    }
+
+    // Generates a 16-byte random salt and SHA-512 crypt hash into *secret_hash and *secret_salt.
+    bool generate_hash_for_secret(const std::string& secret, std::string* secret_hash, std::string* secret_salt, std::string* error_message)
+    {
+        if (secret_hash == nullptr || secret_salt == nullptr) {
+            set_error(error_message, "Secret hash and salt outputs must not be null.");
+            return false;
+        }
+
+        const std::string random_bytes = read_secure_random_bytes(16);
+        if (random_bytes.empty()) {
+            set_error(error_message, "Failed to read secure random bytes for credential generation.");
+            return false;
+        }
+
+        *secret_salt = encode_salt(random_bytes);
+        const std::string salt_spec = "$6$" + *secret_salt + "$";
+        char* hashed_secret = crypt(secret.c_str(), salt_spec.c_str());
+        if (hashed_secret == nullptr) {
+            set_error(error_message, "Failed to hash credential.");
+            return false;
+        }
+
+        *secret_hash = hashed_secret;
+        set_error(error_message, "");
+        return true;
+    }
+
+    std::string generate_numeric_verification_code()
+    {
+        const std::string random_bytes = read_secure_random_bytes(4);
+        if (random_bytes.size() != 4)
+            return "";
+
+        unsigned int value = 0;
+        for (unsigned char byte : random_bytes)
+            value = (value << 8) | byte;
+
+        char code[7];
+        std::snprintf(code, sizeof(code), "%06u", value % 1000000);
+        return code;
+    }
+
+    std::string configured_sendmail_command()
+    {
+        const char* configured_command = std::getenv("ROTS_SENDMAIL_COMMAND");
+        if (configured_command == nullptr)
+            return "/usr/sbin/sendmail -t -oi";
+
+        const std::string trimmed_command = trim_copy(configured_command);
+        if (trimmed_command.empty())
+            return "/usr/sbin/sendmail -t -oi";
+
+        return trimmed_command;
+    }
+
+    // Splits a shell-style command string (handling quotes and backslash escapes) into *arguments.
+    bool split_command_arguments(const std::string& command, std::vector<std::string>* arguments, std::string* error_message)
+    {
+        if (arguments == nullptr) {
+            set_error(error_message, "Sendmail command arguments output must not be null.");
+            return false;
+        }
+
+        arguments->clear();
+        std::string current_argument;
+        bool in_single_quotes = false;
+        bool in_double_quotes = false;
+        bool escaping = false;
+
+        for (char character : command) {
+            if (escaping) {
+                current_argument += character;
+                escaping = false;
+                continue;
+            }
+
+            if (character == '\\') {
+                escaping = true;
+                continue;
+            }
+
+            if (in_single_quotes) {
+                if (character == '\'')
+                    in_single_quotes = false;
+                else
+                    current_argument += character;
+                continue;
+            }
+
+            if (in_double_quotes) {
+                if (character == '"')
+                    in_double_quotes = false;
+                else
+                    current_argument += character;
+                continue;
+            }
+
+            if (character == '\'') {
+                in_single_quotes = true;
+                continue;
+            }
+
+            if (character == '"') {
+                in_double_quotes = true;
+                continue;
+            }
+
+            if (std::isspace(static_cast<unsigned char>(character))) {
+                if (!current_argument.empty()) {
+                    arguments->push_back(current_argument);
+                    current_argument.clear();
+                }
+                continue;
+            }
+
+            current_argument += character;
+        }
+
+        if (escaping || in_single_quotes || in_double_quotes) {
+            set_error(error_message, "The configured sendmail command contains unmatched quoting or escaping.");
+            return false;
+        }
+
+        if (!current_argument.empty())
+            arguments->push_back(current_argument);
+
+        if (arguments->empty()) {
+            set_error(error_message, "The configured sendmail command must not be empty.");
+            return false;
+        }
+
+        set_error(error_message, "");
+        return true;
+    }
+
+    // Forks configured_sendmail_command() and pipes an RFC-822 email message to its stdin.
+    bool send_email_message(const std::string& recipient, const std::string& subject, const std::string& body, std::string* error_message)
+    {
+        const std::string sendmail_command = configured_sendmail_command();
+        std::vector<std::string> sendmail_arguments;
+        if (!split_command_arguments(sendmail_command, &sendmail_arguments, error_message))
+            return false;
+
+        int pipe_fds[2];
+        if (pipe(pipe_fds) != 0) {
+            set_error(error_message, "Failed to create an email-delivery pipe.");
+            return false;
+        }
+
+        pid_t child_pid = fork();
+        if (child_pid < 0) {
+            close(pipe_fds[0]);
+            close(pipe_fds[1]);
+            set_error(error_message, "Failed to fork the email-delivery process.");
+            return false;
+        }
+
+        if (child_pid == 0) {
+            if (dup2(pipe_fds[0], STDIN_FILENO) < 0)
+                _exit(127);
+
+            close(pipe_fds[0]);
+            close(pipe_fds[1]);
+            std::vector<char*> sendmail_argv;
+            sendmail_argv.reserve(sendmail_arguments.size() + 1);
+            for (std::string& argument : sendmail_arguments)
+                sendmail_argv.push_back(argument.data());
+            sendmail_argv.push_back(nullptr);
+
+            execvp(sendmail_argv[0], sendmail_argv.data());
+            _exit(127);
+        }
+
+        close(pipe_fds[0]);
+        std::ostringstream message;
+        message << "To: " << recipient << "\n";
+        message << "From: RotS Account Verification <noreply@rotsmud.org>\n";
+        message << "Subject: " << subject << "\n\n";
+        message << body << "\n";
+
+        const std::string message_text = message.str();
+        size_t write_offset = 0;
+        while (write_offset < message_text.size()) {
+            const ssize_t bytes_written = write(pipe_fds[1], message_text.data() + write_offset, message_text.size() - write_offset);
+            if (bytes_written < 0) {
+                if (errno == EINTR)
+                    continue;
+
+                close(pipe_fds[1]);
+                int status = 0;
+                while (waitpid(child_pid, &status, 0) < 0 && errno == EINTR) { }
+                set_error(error_message, "Failed to write the verification email to the delivery process: " + std::string(std::strerror(errno)));
+                return false;
+            }
+
+            write_offset += static_cast<size_t>(bytes_written);
+        }
+
+        if (close(pipe_fds[1]) != 0) {
+            int status = 0;
+            while (waitpid(child_pid, &status, 0) < 0 && errno == EINTR) { }
+            set_error(error_message, "Failed to close the verification email stream cleanly: " + std::string(std::strerror(errno)));
+            return false;
+        }
+
+        int child_status = 0;
+        while (waitpid(child_pid, &child_status, 0) < 0) {
+            if (errno == EINTR)
+                continue;
+
+            set_error(error_message, "Failed to wait for the email-delivery process: " + std::string(std::strerror(errno)));
+            return false;
+        }
+
+        if (!WIFEXITED(child_status) || WEXITSTATUS(child_status) != 0) {
+            if (WIFEXITED(child_status)) {
+                set_error(error_message, "sendmail reported a delivery failure with exit code " + std::to_string(WEXITSTATUS(child_status)) + ".");
+            } else if (WIFSIGNALED(child_status)) {
+                set_error(error_message, "sendmail reported a delivery failure after signal " + std::to_string(WTERMSIG(child_status)) + ".");
+            } else {
+                set_error(error_message, "sendmail reported a delivery failure with unexpected process status.");
+            }
+            return false;
+        }
+
+        set_error(error_message, "");
+        return true;
+    }
+
+    bool send_verification_email(const AccountData& account, const std::string& verification_code, std::string* error_message)
+    {
+        std::ostringstream body;
+        body << "A verification code was requested for your RotS account.\n\n";
+        body << "Email: " << account.normalized_email << "\n";
+        body << "Verification code: " << verification_code << "\n";
+        body << "This code is valid for 15 minutes.\n\n";
+        body << "If you did not request this code, you can ignore this email.";
+
+        return send_email_message(account.normalized_email, "RotS account verification code", body.str(), error_message);
+    }
+
+    bool send_password_reset_email(const AccountData& account, const std::string& reset_code, std::string* error_message)
+    {
+        std::ostringstream body;
+        body << "A password reset was requested for your RotS account.\n\n";
+        body << "Email: " << account.normalized_email << "\n";
+        body << "Password reset code: " << reset_code << "\n";
+        body << "This code is valid for 15 minutes.\n\n";
+        body << "If you did not request this reset, you can ignore this email. Your password has\n";
+        body << "not been changed.";
+
+        return send_email_message(account.normalized_email, "RotS account password reset code", body.str(), error_message);
+    }
+
+    std::string hex_encode(const std::string& bytes)
+    {
+        static constexpr char kHexDigits[] = "0123456789abcdef";
+
+        std::string encoded;
+        encoded.reserve(bytes.size() * 2);
+        for (unsigned char byte : bytes) {
+            encoded += kHexDigits[(byte >> 4) & 0x0F];
+            encoded += kHexDigits[byte & 0x0F];
+        }
+
+        return encoded;
+    }
+
+    bool decode_hex_digit(char character, unsigned char* value)
+    {
+        if (character >= '0' && character <= '9') {
+            *value = static_cast<unsigned char>(character - '0');
+            return true;
+        }
+
+        if (character >= 'a' && character <= 'f') {
+            *value = static_cast<unsigned char>(character - 'a' + 10);
+            return true;
+        }
+
+        if (character >= 'A' && character <= 'F') {
+            *value = static_cast<unsigned char>(character - 'A' + 10);
+            return true;
+        }
+
+        return false;
+    }
+
+    bool hex_decode(const std::string& encoded, std::string* bytes, std::string* error_message)
+    {
+        if ((encoded.size() % 2) != 0) {
+            set_error(error_message, "Hex-encoded content must contain an even number of characters.");
+            return false;
+        }
+
+        std::string decoded;
+        decoded.reserve(encoded.size() / 2);
+        for (size_t index = 0; index < encoded.size(); index += 2) {
+            unsigned char high = 0;
+            unsigned char low = 0;
+            if (!decode_hex_digit(encoded[index], &high) || !decode_hex_digit(encoded[index + 1], &low)) {
+                set_error(error_message, "Hex-encoded content contains invalid characters.");
+                return false;
+            }
+
+            decoded += static_cast<char>((high << 4) | low);
+        }
+
+        *bytes = decoded;
+        set_error(error_message, "");
+        return true;
+    }
+
+    bool create_directory_if_missing(const std::string& path, std::string* error_message)
+    {
+        if (mkdir(path.c_str(), 0700) == 0 || errno == EEXIST)
+            return true;
+
+        set_error(error_message, "Failed to create directory '" + path + "': " + std::strerror(errno));
+        return false;
+    }
+
+    FILE* open_secure_output_file(const std::string& path, std::string* error_message)
+    {
+        const int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        if (fd < 0) {
+            set_error(error_message, "Failed to open output file '" + path + "': " + std::strerror(errno));
+            return nullptr;
+        }
+
+        FILE* file = fdopen(fd, "w");
+        if (file == nullptr) {
+            close(fd);
+            set_error(error_message, "Failed to create stream for output file '" + path + "': " + std::strerror(errno));
+            return nullptr;
+        }
+
+        return file;
+    }
+
+    bool path_exists(const std::string& path)
+    {
+        struct stat file_info { };
+        return stat(path.c_str(), &file_info) == 0;
+    }
+
+    bool inspect_path_existence(const std::string& path, const char* description, bool* exists, std::string* error_message)
+    {
+        if (exists == nullptr) {
+            set_error(error_message, std::string(description) + " existence output parameter must not be null.");
+            return false;
+        }
+
+        struct stat file_info { };
+        if (stat(path.c_str(), &file_info) == 0) {
+            *exists = true;
+            set_error(error_message, "");
+            return true;
+        }
+
+        if (errno == ENOENT) {
+            *exists = false;
+            set_error(error_message, "");
+            return true;
+        }
+
+        set_error(error_message, "Failed to inspect " + std::string(description) + " '" + path + "': " + std::strerror(errno));
+        return false;
+    }
+
+    bool validate_identifier_for_path(const std::string& value, const char* identifier_label, std::string* error_message)
+    {
+        if (!is_valid_account_name(value, error_message)) {
+            if (error_message && !error_message->empty())
+                *error_message = std::string(identifier_label) + " " + *error_message;
+            return false;
+        }
+
+        return true;
+    }
+
+    bool read_account_file_from_path(const std::string& path, AccountData* account, std::string* error_message)
+    {
+        FILE* file = std::fopen(path.c_str(), "r");
+        if (file == nullptr) {
+            set_error(error_message, "Failed to open account file '" + path + "': " + std::strerror(errno));
+            return false;
+        }
+
+        std::string json;
+        char buffer[1024];
+        while (true) {
+            const size_t bytes_read = std::fread(buffer, sizeof(char), sizeof(buffer), file);
+            if (bytes_read > 0)
+                json.append(buffer, bytes_read);
+
+            if (bytes_read < sizeof(buffer)) {
+                if (std::ferror(file)) {
+                    std::fclose(file);
+                    set_error(error_message, "Failed to read account file '" + path + "'.");
+                    return false;
+                }
+                break;
+            }
+        }
+
+        std::fclose(file);
+        return deserialize_account_from_json(json, account, error_message);
+    }
+
+    std::string account_directory_path_from_email(const std::string& root_directory, const std::string& email)
+    {
+        const std::string normalized_email = normalize_email(email);
+        return root_directory + "/accounts/" + account_bucket_for_name(normalized_email) + "/" + normalized_email;
+    }
+
+    std::string account_file_path_from_email(const std::string& root_directory, const std::string& email)
+    {
+        return account_directory_path_from_email(root_directory, email) + "/account.json";
+    }
+
+    std::string legacy_account_file_path_from_account_name(const std::string& root_directory, const std::string& account_name)
+    {
+        const std::string normalized_name = normalize_account_name(account_name);
+        return root_directory + "/accounts/" + account_bucket_for_name(normalized_name) + "/" + normalized_name + ".json";
+    }
+
+    // Resolves an email or account name to its normalized email storage key, or "" if
+    // unresolvable. Emails are validated and normalized without lookup; account names resolve via
+    // account_index when authoritative, else by reading the account file.
+    std::string resolve_account_storage_key(const std::string& root_directory, const std::string& account_identifier)
+    {
+        if (account_identifier.find('@') != std::string::npos) {
+            if (!is_valid_email(account_identifier, nullptr))
+                return "";
+            return normalize_email(account_identifier);
+        }
+
+        if (!validate_identifier_for_path(account_identifier, "Account name", nullptr))
+            return "";
+
+        // Use the authoritative index directly rather than parsing the record path (a legacy flat
+        // record's parent directory is the bucket name, not the email).
+        if (account_index::is_enabled() && account_index::matches_root(root_directory)) {
+            std::string storage_key;
+            if (!account_index::find_email_by_account_name(account_identifier, &storage_key, nullptr))
+                return "";
+            return storage_key;
+        }
+
+        AccountData stored_account;
+        if (read_account_file(root_directory, account_identifier, &stored_account, nullptr))
+            return normalize_email(stored_account.normalized_email);
+
+        return "";
+    }
+
+    // Shared bucket-entry classification used by both for_each_account_record_on_disk (boot
+    // indexing) and account_storage_contains_unreadable_records (creation guard) so both agree on
+    // what counts as a record versus filesystem litter.
+    enum class BucketEntryKind {
+        // Filesystem litter: skipped by boot enumeration and ignored by creation guards.
+        NotARecord,
+        // Directory layout: <bucket>/<email>/account.json.
+        DirectoryRecord,
+        // Legacy flat layout: <bucket>/<name>.json regular file.
+        FlatRecord,
+        // Candidate entry whose stat() failed with a non-ENOENT error (e.g., EACCES, EIO);
+        // treated as an unreadable record rather than litter. ENOENT maps to NotARecord.
+        Unreadable,
+    };
+
+    struct BucketEntryClassification {
+        BucketEntryKind kind = BucketEntryKind::NotARecord;
+        // Record JSON path, or the failing stat() path for Unreadable entries.
+        std::string record_path;
+        // Set only for Unreadable.
+        std::string failure_reason;
+        // True when stat() confirmed a directory (and account.json wasn't ENOENT); false when the
+        // entry itself could not be stat'ed so quarantine keys stay path-shaped.
+        bool directory_layout = false;
+    };
+
+    BucketEntryClassification classify_bucket_entry(const std::string& bucket_path, const char* entry_name)
+    {
+        BucketEntryClassification classification;
+
+        // Skip all dotfiles (".", "..", swap files, AppleDouble "._*" files) as litter.
+        if (entry_name == nullptr || entry_name[0] == '.')
+            return classification;
+
+        const std::string entry_path = bucket_path + "/" + entry_name;
+        struct stat entry_info { };
+        if (stat(entry_path.c_str(), &entry_info) != 0) {
+            // ENOENT (e.g., dangling symlink) is litter.
+            if (errno == ENOENT)
+                return classification;
+
+            classification.kind = BucketEntryKind::Unreadable;
+            classification.record_path = entry_path;
+            classification.failure_reason = "Failed to stat account record '" + entry_path + "': " + std::strerror(errno);
+            return classification;
+        }
+
+        if (S_ISDIR(entry_info.st_mode)) {
+            classification.directory_layout = true;
+            const std::string account_json_path = entry_path + "/account.json";
+            struct stat account_json_info { };
+            if (stat(account_json_path.c_str(), &account_json_info) != 0) {
+                // Directory without account.json is transient litter (e.g., interrupted write).
+                if (errno == ENOENT) {
+                    classification.directory_layout = false;
+                    return classification;
+                }
+
+                // Non-ENOENT stat failure (e.g., EACCES on directory): mark unreadable while
+                // keeping directory_layout true so the email directory name stays quarantined.
+                classification.kind = BucketEntryKind::Unreadable;
+                classification.record_path = account_json_path;
+                classification.failure_reason = "Failed to stat account file '" + account_json_path + "': " + std::strerror(errno);
+                return classification;
+            }
+
+            classification.kind = BucketEntryKind::DirectoryRecord;
+            classification.record_path = account_json_path;
+            return classification;
+        }
+
+        // Require a regular file so FIFOs or device nodes named "*.json" are ignored as litter.
+        if (!S_ISREG(entry_info.st_mode))
+            return classification;
+
+        const std::string file_name = entry_name;
+        if (!(file_name.length() >= 6 && file_name.compare(file_name.length() - 5, 5, ".json") == 0))
+            return classification;
+
+        classification.kind = BucketEntryKind::FlatRecord;
+        classification.record_path = entry_path;
+        return classification;
+    }
+
+    bool read_account_file_from_bucket_entry(const std::string& bucket_path, const dirent& account_entry, AccountData* account, std::string* error_message)
+    {
+        const BucketEntryClassification classification = classify_bucket_entry(bucket_path, account_entry.d_name);
+        switch (classification.kind) {
+        case BucketEntryKind::NotARecord:
+            // Sentinel message checked by callers to skip non-record litter without failing scans.
+            set_error(error_message, "Entry is not an account record.");
+            return false;
+        case BucketEntryKind::Unreadable:
+            set_error(error_message, classification.failure_reason);
+            return false;
+        case BucketEntryKind::DirectoryRecord:
+        case BucketEntryKind::FlatRecord:
+            break;
+        }
+
+        return read_account_file_from_path(classification.record_path, account, error_message);
+    }
+
+    bool is_directory_bucket_entry(const std::string& bucket_path, const dirent& account_entry)
+    {
+        // Delegate to classify_bucket_entry so directory-layout detection stays consistent.
+        return classify_bucket_entry(bucket_path, account_entry.d_name).directory_layout;
+    }
+
+    // Resolves account_name to its on-disk JSON path (preferring directory layout over legacy flat
+    // layout when both match the same account), using account_index when authoritative or scanning
+    // <root>/accounts/. Fails if multiple distinct accounts share account_name.
+    // Bug: the fallback scan's outer accounts/ loop skips only "." and ".." instead of all
+    // dotfiles (d_name[0] == '.'), unlike for_each_account_record_on_disk.
+    bool find_account_file_path_by_account_name(const std::string& root_directory, const std::string& account_name, std::string* account_path, std::string* error_message)
+    {
+        if (account_path == nullptr) {
+            set_error(error_message, "Account-path output parameter must not be null.");
+            return false;
+        }
+
+        // Index fast path for authoritative roots; non-authoritative roots fall through to scan.
+        if (account_index::is_enabled() && account_index::matches_root(root_directory)) {
+            std::string indexed_path;
+            if (!account_index::find_path_by_account_name(account_name, &indexed_path, error_message))
+                return false;
+
+            *account_path = indexed_path;
+            set_error(error_message, "");
+            return true;
+        }
+
+        const std::string normalized_account_name = normalize_account_name(account_name);
+        const std::string accounts_directory = root_directory + "/accounts";
+        DIR* accounts_dir = opendir(accounts_directory.c_str());
+        if (accounts_dir == nullptr) {
+            set_error(error_message, "Failed to open account file for account '" + normalized_account_name + "': " + std::strerror(errno));
+            return false;
+        }
+
+        bool found_match = false;
+        bool matched_is_directory = false;
+        std::string matched_path;
+        while (dirent* bucket_entry = readdir(accounts_dir)) {
+            if (std::strcmp(bucket_entry->d_name, ".") == 0 || std::strcmp(bucket_entry->d_name, "..") == 0)
+                continue;
+
+            const std::string bucket_path = accounts_directory + "/" + bucket_entry->d_name;
+            struct stat bucket_info { };
+            if (stat(bucket_path.c_str(), &bucket_info) != 0 || !S_ISDIR(bucket_info.st_mode))
+                continue;
+
+            DIR* bucket_dir = opendir(bucket_path.c_str());
+            if (bucket_dir == nullptr) {
+                closedir(accounts_dir);
+                set_error(error_message, "Failed to open account bucket directory '" + bucket_path + "': " + std::strerror(errno));
+                return false;
+            }
+
+            while (dirent* account_entry = readdir(bucket_dir)) {
+                if (std::strcmp(account_entry->d_name, ".") == 0 || std::strcmp(account_entry->d_name, "..") == 0)
+                    continue;
+
+                AccountData stored_account;
+                std::string read_error;
+                if (!read_account_file_from_bucket_entry(bucket_path, *account_entry, &stored_account, &read_error))
+                    continue;
+
+                if (stored_account.account_name != normalized_account_name)
+                    continue;
+
+                const std::string entry_path = bucket_path + "/" + account_entry->d_name;
+                const bool candidate_is_directory = is_directory_bucket_entry(bucket_path, *account_entry);
+                const std::string candidate_path = candidate_is_directory ? (entry_path + "/account.json") : entry_path;
+                if (found_match) {
+                    AccountData matched_account;
+                    std::string matched_read_error;
+                    if (!read_account_file_from_path(matched_path, &matched_account, &matched_read_error)) {
+                        closedir(bucket_dir);
+                        closedir(accounts_dir);
+                        set_error(error_message, matched_read_error);
+                        return false;
+                    }
+
+                    if (matched_account.account_name == stored_account.account_name && matched_account.normalized_email == stored_account.normalized_email) {
+                        if (candidate_is_directory && !matched_is_directory) {
+                            matched_path = candidate_path;
+                            matched_is_directory = true;
+                        }
+                        continue;
+                    }
+
+                    closedir(bucket_dir);
+                    closedir(accounts_dir);
+                    set_error(error_message, "Multiple account records exist for account '" + normalized_account_name + "'.");
+                    return false;
+                }
+
+                matched_path = candidate_path;
+                found_match = true;
+                matched_is_directory = candidate_is_directory;
+            }
+
+            closedir(bucket_dir);
+        }
+
+        closedir(accounts_dir);
+        if (!found_match) {
+            set_error(error_message, "Failed to open account file for account '" + normalized_account_name + "': " + std::strerror(ENOENT));
+            return false;
+        }
+
+        *account_path = matched_path;
+        set_error(error_message, "");
+        return true;
+    }
+
+    // Scans <root>/accounts/ to find the unique account owning character_name into
+    // *owner_account_name. Returns true with an empty output if unlinked (or if accounts/ is
+    // absent); returns false on unreadable records, I/O errors, or duplicate ownership claims.
+    // Bug: the outer accounts/ loop skips only "." and ".." instead of all dotfiles
+    // (d_name[0] == '.'), unlike for_each_account_record_on_disk.
+    bool find_character_owner_account(const std::string& root_directory, const std::string& character_name, std::string* owner_account_name, std::string* error_message)
+    {
+        if (owner_account_name == nullptr) {
+            set_error(error_message, "Owner-account output parameter must not be null.");
+            return false;
+        }
+
+        owner_account_name->clear();
+
+        const std::string accounts_directory = root_directory + "/accounts";
+        DIR* accounts_dir = opendir(accounts_directory.c_str());
+        if (accounts_dir == nullptr) {
+            if (errno == ENOENT) {
+                set_error(error_message, "");
+                return true;
+            }
+
+            set_error(error_message, "Failed to open accounts directory '" + accounts_directory + "': " + std::strerror(errno));
+            return false;
+        }
+
+        bool found_match = false;
+        while (dirent* bucket_entry = readdir(accounts_dir)) {
+            if (std::strcmp(bucket_entry->d_name, ".") == 0 || std::strcmp(bucket_entry->d_name, "..") == 0)
+                continue;
+
+            const std::string bucket_path = accounts_directory + "/" + bucket_entry->d_name;
+            struct stat bucket_info { };
+            if (stat(bucket_path.c_str(), &bucket_info) != 0 || !S_ISDIR(bucket_info.st_mode))
+                continue;
+
+            DIR* bucket_dir = opendir(bucket_path.c_str());
+            if (bucket_dir == nullptr) {
+                closedir(accounts_dir);
+                set_error(error_message, "Failed to open account bucket directory '" + bucket_path + "': " + std::strerror(errno));
+                return false;
+            }
+
+            while (dirent* account_entry = readdir(bucket_dir)) {
+                if (std::strcmp(account_entry->d_name, ".") == 0 || std::strcmp(account_entry->d_name, "..") == 0)
+                    continue;
+
+                AccountData stored_account;
+                std::string read_error;
+                if (!read_account_file_from_bucket_entry(bucket_path, *account_entry, &stored_account, &read_error)) {
+                    if (read_error == "Entry is not an account record.")
+                        continue;
+                    closedir(bucket_dir);
+                    closedir(accounts_dir);
+                    set_error(error_message, read_error);
+                    return false;
+                }
+
+                if (account_has_character(stored_account, character_name)) {
+                    if (found_match) {
+                        closedir(bucket_dir);
+                        closedir(accounts_dir);
+                        set_error(error_message, "Multiple account records claim that linked character.");
+                        return false;
+                    }
+
+                    *owner_account_name = stored_account.account_name;
+                    found_match = true;
+                }
+            }
+
+            closedir(bucket_dir);
+        }
+
+        closedir(accounts_dir);
+        set_error(error_message, "");
+        return true;
+    }
+
+    // Marks an indexed record as unreadable at runtime and logs once to log/mudlog (report-only;
+    // does not quarantine). Covers read failures that never reach the write chokepoint.
+    void note_unreadable_record_at_runtime(const std::string& record_key, const std::string& record_path, const std::string& reason)
+    {
+        if (record_key.empty())
+            return;
+        if (!account_index::note_unreadable_at_runtime(record_key, reason.empty() ? "Account record could not be read." : reason))
+            return;
+
+        char log_buffer[MAX_STRING_LENGTH];
+        std::snprintf(log_buffer, sizeof(log_buffer),
+            "Account record '%s' could not be read after boot: %s (the account is still indexed; `account index` lists it)",
+            record_path.c_str(), reason.empty() ? "Account record could not be read." : reason.c_str());
+        log(log_buffer);
+        mudlog(log_buffer, BRF, LEVEL_IMMORT, TRUE);
+    }
+
+    // Loads the account matching email into *account, using account_index when authoritative (with
+    // single-stat adoption of post-boot restored records) or scanning <root>/accounts/ otherwise.
+    // Unreadable records are skipped deliberately so one corrupt file cannot block every email
+    // lookup (pinned by tests); creation fails closed via
+    // account_storage_contains_unreadable_records.
+    // Bug: the fallback scan's outer accounts/ loop skips only "." and ".." instead of all
+    // dotfiles.
+    bool find_account_by_email_internal(const std::string& root_directory, const std::string& email, AccountData* account, std::string* error_message)
+    {
+        if (account == nullptr) {
+            set_error(error_message, "Account output parameter must not be null.");
+            return false;
+        }
+
+        // Index fast path for authoritative roots. The unknown-email text must stay identical to
+        // the fallback scan's: interpre.cpp compares against it to offer account creation.
+        if (account_index::is_enabled() && account_index::matches_root(root_directory)) {
+            std::string indexed_path;
+            if (!account_index::find_path_by_email(email, &indexed_path, error_message)) {
+                // On an index miss for a non-quarantined, non-contested email, probe the
+                // deterministic path once to adopt a record restored on disk after boot.
+                const std::string normalized_email_key = normalize_email(email);
+                if (account_index::is_quarantined(normalized_email_key)
+                    || account_index::is_contested_email(normalized_email_key)) {
+                    // Already answered by the index; do not adopt.
+                    return false;
+                }
+
+                const std::string appeared_path = account_file_path_from_email(root_directory, normalized_email_key);
+                AccountData appeared_account;
+                std::string appeared_error;
+                if (!path_exists(appeared_path)
+                    || !read_account_file_from_path(appeared_path, &appeared_account, &appeared_error)
+                    || normalize_email(appeared_account.normalized_email) != normalized_email_key)
+                    return false;
+
+                // Adopt the restored record into the index so all resolvers see it.
+                account_index::upsert(appeared_account, appeared_path);
+                *account = appeared_account;
+                set_error(error_message, "");
+                return true;
+            }
+            std::string read_error;
+            if (read_account_file_from_path(indexed_path, account, &read_error)) {
+                set_error(error_message, "");
+                return true;
+            }
+            note_unreadable_record_at_runtime(normalize_email(email), indexed_path, read_error);
+            set_error(error_message, read_error);
+            return false;
+        }
+
+        const std::string normalized_email = normalize_email(email);
+        const std::string accounts_directory = root_directory + "/accounts";
+        DIR* accounts_dir = opendir(accounts_directory.c_str());
+        if (accounts_dir == nullptr) {
+            if (errno == ENOENT) {
+                set_error(error_message, "No account exists for that email address.");
+                return false;
+            }
+
+            set_error(error_message, "Failed to open accounts directory '" + accounts_directory + "': " + std::strerror(errno));
+            return false;
+        }
+
+        bool found_match = false;
+        bool matched_is_directory = false;
+        AccountData matched_account;
+        while (dirent* bucket_entry = readdir(accounts_dir)) {
+            if (std::strcmp(bucket_entry->d_name, ".") == 0 || std::strcmp(bucket_entry->d_name, "..") == 0)
+                continue;
+
+            const std::string bucket_path = accounts_directory + "/" + bucket_entry->d_name;
+            struct stat bucket_info { };
+            if (stat(bucket_path.c_str(), &bucket_info) != 0 || !S_ISDIR(bucket_info.st_mode))
+                continue;
+
+            DIR* bucket_dir = opendir(bucket_path.c_str());
+            if (bucket_dir == nullptr) {
+                closedir(accounts_dir);
+                set_error(error_message, "Failed to open account bucket directory '" + bucket_path + "': " + std::strerror(errno));
+                return false;
+            }
+
+            while (dirent* account_entry = readdir(bucket_dir)) {
+                if (std::strcmp(account_entry->d_name, ".") == 0 || std::strcmp(account_entry->d_name, "..") == 0)
+                    continue;
+
+                AccountData stored_account;
+                std::string read_error;
+                if (!read_account_file_from_bucket_entry(bucket_path, *account_entry, &stored_account, &read_error)) {
+                    // Redundant sentinel check: both branches skip. Skipping unreadable records
+                    // here is intended (see function comment).
+                    if (read_error == "Entry is not an account record.")
+                        continue;
+                    continue;
+                }
+
+                if (stored_account.normalized_email == normalized_email) {
+                    if (found_match) {
+                        if (matched_account.account_name == stored_account.account_name && matched_account.normalized_email == stored_account.normalized_email) {
+                            const bool candidate_is_directory = is_directory_bucket_entry(bucket_path, *account_entry);
+                            if (candidate_is_directory && !matched_is_directory) {
+                                matched_account = stored_account;
+                                matched_is_directory = true;
+                            }
+                            continue;
+                        }
+
+                        closedir(bucket_dir);
+                        closedir(accounts_dir);
+                        set_error(error_message, "Multiple account records exist for that email address.");
+                        return false;
+                    }
+
+                    matched_account = stored_account;
+                    found_match = true;
+                    matched_is_directory = is_directory_bucket_entry(bucket_path, *account_entry);
+                }
+            }
+
+            closedir(bucket_dir);
+        }
+
+        closedir(accounts_dir);
+        if (found_match) {
+            *account = matched_account;
+            set_error(error_message, "");
+            return true;
+        }
+
+        set_error(error_message, "No account exists for that email address.");
+        return false;
+    }
+
+    // Derives the quarantine key for an unparsed bucket entry via account_index_quarantine_key
+    // using the shared BucketEntryClassification so keys match for_each_account_record_on_disk.
+    std::string account_index_key_for_unparsed_bucket_entry(const std::string& entry_name,
+        const BucketEntryClassification& classification)
+    {
+        AccountRecordOnDisk record;
+        record.directory_entry_name = entry_name;
+        record.record_path = classification.record_path;
+        record.directory_layout = classification.directory_layout;
+        record.parsed = false;
+        return account_index_quarantine_key(record);
+    }
+
+    // Derives the path-shaped quarantine key for an unreadable bucket via
+    // account_index_quarantine_key.
+    std::string account_index_key_for_unreadable_bucket(const std::string& bucket_path)
+    {
+        AccountRecordOnDisk record;
+        record.record_path = bucket_path;
+        record.directory_layout = false;
+        record.parsed = false;
+        return account_index_quarantine_key(record);
+    }
+
+    // Returns true if the bucket directory for email was quarantined as unreadable (individual
+    // emails inside an unreadable bucket were never enumerated).
+    bool email_bucket_is_quarantined(const std::string& root_directory, const std::string& email)
+    {
+        const std::string bucket_path = root_directory + "/accounts/" + account_bucket_for_name(normalize_email(email));
+        return account_index::is_quarantined_record_key(account_index_key_for_unreadable_bucket(bucket_path));
+    }
+
+    // Returns true when account_index is enabled and built against root_directory.
+    bool account_index_is_authoritative_for(const std::string& root_directory)
+    {
+        return account_index::is_enabled() && account_index::matches_root(root_directory);
+    }
+
+    // Scans <root>/accounts/ and returns true (with error_message) if any non-quarantined bucket
+    // or account record cannot be read. Returns false if accounts/ is absent or all records are
+    // readable (or already quarantined at boot).
+    bool account_storage_contains_unreadable_records(const std::string& root_directory, std::string* error_message)
+    {
+        const std::string accounts_directory = root_directory + "/accounts";
+        DIR* accounts_dir = opendir(accounts_directory.c_str());
+        if (accounts_dir == nullptr) {
+            if (errno == ENOENT) {
+                set_error(error_message, "");
+                return false;
+            }
+
+            set_error(error_message, "Failed to open accounts directory '" + accounts_directory + "': " + std::strerror(errno));
+            return true;
+        }
+
+        while (dirent* bucket_entry = readdir(accounts_dir)) {
+            // Skip all dotfiles (matches for_each_account_record_on_disk).
+            if (bucket_entry->d_name[0] == '.')
+                continue;
+
+            const std::string bucket_path = accounts_directory + "/" + bucket_entry->d_name;
+            struct stat bucket_info { };
+            if (stat(bucket_path.c_str(), &bucket_info) != 0 || !S_ISDIR(bucket_info.st_mode))
+                continue;
+
+            DIR* bucket_dir = opendir(bucket_path.c_str());
+            if (bucket_dir == nullptr) {
+                // Skip buckets already quarantined at boot (not gated on index authority because
+                // an unreadable bucket disables lookups while keeping its quarantine active).
+                if (account_index::is_quarantined_record_key(account_index_key_for_unreadable_bucket(bucket_path)))
+                    continue;
+
+                closedir(accounts_dir);
+                set_error(error_message, "Failed to open account bucket directory '" + bucket_path + "': " + std::strerror(errno));
+                return true;
+            }
+
+            while (dirent* account_entry = readdir(bucket_dir)) {
+                const BucketEntryClassification classification = classify_bucket_entry(bucket_path, account_entry->d_name);
+                if (classification.kind == BucketEntryKind::NotARecord)
+                    continue;
+
+                if (classification.kind != BucketEntryKind::Unreadable) {
+                    AccountData stored_account;
+                    if (read_account_file_from_path(classification.record_path, &stored_account, nullptr))
+                        continue;
+                }
+
+                // Skip records already quarantined at boot (their addresses remain reserved).
+                if (account_index::is_quarantined_record_key(
+                        account_index_key_for_unparsed_bucket_entry(account_entry->d_name, classification)))
+                    continue;
+
+                closedir(bucket_dir);
+                closedir(accounts_dir);
+                set_error(error_message, "Existing account records could not be read safely.");
+                return true;
+            }
+
+            closedir(bucket_dir);
+        }
+
+        closedir(accounts_dir);
+        set_error(error_message, "");
+        return false;
+    }
+
+    // Builds a valid candidate account name from normalized_email's local part (falling back to
+    // "acct") with an optional numeric suffix capped to MAX_ACCOUNT_NAME_LENGTH.
+    std::string make_account_name_candidate_from_email(const std::string& normalized_email, int sequence_number)
+    {
+        std::string local_part = normalized_email;
+        const size_t at_position = normalized_email.find('@');
+        if (at_position != std::string::npos)
+            local_part = normalized_email.substr(0, at_position);
+
+        std::string sanitized_name;
+        sanitized_name.reserve(local_part.size());
+        for (char character : local_part) {
+            if (std::isalnum(static_cast<unsigned char>(character)) || character == '-' || character == '_')
+                sanitized_name += character;
+        }
+
+        if (sanitized_name.length() < MIN_ACCOUNT_NAME_LENGTH)
+            sanitized_name = "acct";
+
+        if (sanitized_name.length() > MAX_ACCOUNT_NAME_LENGTH)
+            sanitized_name.resize(MAX_ACCOUNT_NAME_LENGTH);
+
+        if (sequence_number <= 0)
+            return sanitized_name;
+
+        const std::string suffix = std::to_string(sequence_number);
+        const size_t prefix_length = suffix.length() >= MAX_ACCOUNT_NAME_LENGTH ? 0 : MAX_ACCOUNT_NAME_LENGTH - suffix.length();
+        return sanitized_name.substr(0, prefix_length) + suffix;
+    }
+
+    bool read_file_bytes(const std::string& path, bool required, LegacyAssetSnapshot* snapshot, std::string* error_message)
+    {
+        if (snapshot == nullptr) {
+            set_error(error_message, "Snapshot output parameter must not be null.");
+            return false;
+        }
+
+        FILE* file = std::fopen(path.c_str(), "rb");
+        if (file == nullptr) {
+            if (!required && errno == ENOENT) {
+                snapshot->source_path = path;
+                snapshot->encoding = "hex";
+                snapshot->content.clear();
+                snapshot->present = false;
+                set_error(error_message, "");
+                return true;
+            }
+
+            set_error(error_message, "Failed to open legacy file '" + path + "': " + std::strerror(errno));
+            return false;
+        }
+
+        std::string bytes;
+        char buffer[1024];
+        while (true) {
+            const size_t bytes_read = std::fread(buffer, sizeof(char), sizeof(buffer), file);
+            if (bytes_read > 0)
+                bytes.append(buffer, bytes_read);
+
+            if (bytes_read < sizeof(buffer)) {
+                if (std::ferror(file)) {
+                    std::fclose(file);
+                    set_error(error_message, "Failed to read legacy file '" + path + "'.");
+                    return false;
+                }
+                break;
+            }
+        }
+
+        std::fclose(file);
+        snapshot->source_path = path;
+        snapshot->encoding = "hex";
+        snapshot->content = hex_encode(bytes);
+        snapshot->present = true;
+        set_error(error_message, "");
+        return true;
+    }
+
+    bool file_exists(const std::string& path)
+    {
+        struct stat file_info { };
+        return stat(path.c_str(), &file_info) == 0;
+    }
+
+    // Searches <root>/players/<bucket>/ for a unique versioned player file (<name>.<5 numeric
+    // fields>). Sets *found and *resolved_path on match; fails if multiple files match.
+    bool find_versioned_legacy_player_file_path(const std::string& root_directory, const std::string& character_name, std::string* resolved_path, bool* found, std::string* error_message)
+    {
+        if (resolved_path == nullptr) {
+            set_error(error_message, "Resolved player-file path output must not be null.");
+            return false;
+        }
+        if (found == nullptr) {
+            set_error(error_message, "Versioned player-file presence output must not be null.");
+            return false;
+        }
+
+        *found = false;
+
+        const std::string normalized_name = normalize_account_name(character_name);
+        const std::string directory_path = root_directory + "/players/" + account_bucket_for_name(normalized_name);
+        DIR* directory = opendir(directory_path.c_str());
+        if (directory == nullptr) {
+            if (errno == ENOENT) {
+                set_error(error_message, "");
+                return true;
+            }
+            set_error(error_message, "Failed to open legacy player directory '" + directory_path + "': " + std::string(std::strerror(errno)));
+            return false;
+        }
+
+        const std::string required_prefix = normalized_name + ".";
+        std::string matched_path;
+        while (dirent* entry = readdir(directory)) {
+            const char* entry_name = entry->d_name;
+            if (entry_name == nullptr)
+                continue;
+            if (entry_name[0] == '.')
+                continue;
+            if (std::strncmp(entry_name, required_prefix.c_str(), required_prefix.length()) != 0)
+                continue;
+            if (std::strchr(entry_name + required_prefix.length(), '.') == nullptr)
+                continue;
+
+            const char* suffix = entry_name + required_prefix.length();
+            bool valid_versioned_name = true;
+            for (int field_index = 0; field_index < 5; ++field_index) {
+                if (*suffix == '\0') {
+                    valid_versioned_name = false;
+                    break;
+                }
+
+                while (*suffix != '\0' && *suffix != '.') {
+                    if (!std::isdigit(static_cast<unsigned char>(*suffix))) {
+                        valid_versioned_name = false;
+                        break;
+                    }
+                    ++suffix;
+                }
+
+                if (!valid_versioned_name)
+                    break;
+
+                if (field_index < 4) {
+                    if (*suffix != '.') {
+                        valid_versioned_name = false;
+                        break;
+                    }
+                    ++suffix;
+                }
+            }
+
+            if (!valid_versioned_name || *suffix != '\0')
+                continue;
+
+            const std::string candidate_path = directory_path + "/" + entry_name;
+            if (!matched_path.empty()) {
+                closedir(directory);
+                set_error(error_message, "Multiple versioned legacy player files matched character '" + normalized_name + "'.");
+                return false;
+            }
+
+            matched_path = candidate_path;
+        }
+
+        closedir(directory);
+        if (matched_path.empty()) {
+            set_error(error_message, "");
+            return true;
+        }
+
+        *resolved_path = matched_path;
+        *found = true;
+        set_error(error_message, "");
+        return true;
+    }
+
+    // Resolves a character's legacy player file, preferring a versioned file over the flat path.
+    bool resolve_legacy_player_file_path(const std::string& root_directory, const std::string& character_name, std::string* resolved_path, std::string* error_message)
+    {
+        if (resolved_path == nullptr) {
+            set_error(error_message, "Resolved player-file path output must not be null.");
+            return false;
+        }
+
+        bool found_versioned_path = false;
+        if (!find_versioned_legacy_player_file_path(root_directory, character_name, resolved_path, &found_versioned_path, error_message))
+            return false;
+        if (found_versioned_path) {
+            set_error(error_message, "");
+            return true;
+        }
+
+        const std::string canonical_path = legacy_player_file_path(root_directory, character_name);
+        if (file_exists(canonical_path)) {
+            *resolved_path = canonical_path;
+            set_error(error_message, "");
+            return true;
+        }
+
+        set_error(error_message, "Failed to open legacy file '" + canonical_path + "': " + std::strerror(ENOENT));
+        return false;
+    }
+
+    bool parse_character_link(json_utils::JsonReader* reader, CharacterLinkReference* link, std::string* error_message)
+    {
+        if (reader == nullptr || link == nullptr) {
+            set_error(error_message, "Character link parser requires reader and output parameters.");
+            return false;
+        }
+
+        return reader->parse_object([link](const std::string& key, json_utils::JsonReader* nested_reader, std::string* nested_error_message) {
+            if (key == "character_name")
+                return nested_reader->parse_string(&link->character_name, nested_error_message);
+            if (key == "character_path" || key == "player_path")
+                return nested_reader->parse_string(&link->character_path, nested_error_message);
+            if (key == "object_path")
+                return nested_reader->parse_string(&link->object_path, nested_error_message);
+            if (key == "exploits_path")
+                return nested_reader->parse_string(&link->exploits_path, nested_error_message);
+            return nested_reader->skip_value(nested_error_message);
+        },
+            error_message);
+    }
+
+    bool parse_character_link_array(json_utils::JsonReader* reader, std::vector<CharacterLinkReference>* links, std::string* error_message)
+    {
+        if (reader == nullptr || links == nullptr) {
+            set_error(error_message, "Character link output parameter must not be null.");
+            return false;
+        }
+
+        links->clear();
+        return reader->parse_array([links](json_utils::JsonReader* nested_reader, std::string* nested_error_message) {
+            CharacterLinkReference link;
+            if (!parse_character_link(nested_reader, &link, nested_error_message))
+                return false;
+            links->push_back(link);
+            return true;
+        },
+            error_message);
+    }
+
+    bool parse_account_property(const std::string& key, json_utils::JsonReader* reader, AccountData* account, std::string* error_message)
+    {
+        if (key == "version")
+            return reader->parse_integer(&account->version, error_message);
+        if (key == "account_name")
+            return reader->parse_string(&account->account_name, error_message);
+        if (key == "normalized_email")
+            return reader->parse_string(&account->normalized_email, error_message);
+        if (key == "password_hash")
+            return reader->parse_string(&account->password_hash, error_message);
+        if (key == "password_salt")
+            return reader->parse_string(&account->password_salt, error_message);
+        if (key == "characters")
+            return reader->parse_string_array(&account->characters, error_message);
+        if (key == "character_links")
+            return parse_character_link_array(reader, &account->character_links, error_message);
+        if (key == "email_verified")
+            return reader->parse_bool(&account->email_verified, error_message);
+        if (key == "email_verified_by")
+            return reader->parse_string(&account->email_verified_by, error_message);
+        if (key == "email_verified_at")
+            return reader->parse_long(&account->email_verified_at, error_message);
+        if (key == "verification_code_hash")
+            return reader->parse_string(&account->verification_code_hash, error_message);
+        if (key == "verification_code_sent_at")
+            return reader->parse_long(&account->verification_code_sent_at, error_message);
+        if (key == "verification_code_expires_at")
+            return reader->parse_long(&account->verification_code_expires_at, error_message);
+        if (key == "verification_attempt_count")
+            return reader->parse_integer(&account->verification_attempt_count, error_message);
+        if (key == "verification_last_attempt_at")
+            return reader->parse_long(&account->verification_last_attempt_at, error_message);
+        if (key == "blocked")
+            return reader->parse_bool(&account->blocked, error_message);
+        if (key == "block_reason")
+            return reader->parse_string(&account->block_reason, error_message);
+        if (key == "blocked_by")
+            return reader->parse_string(&account->blocked_by, error_message);
+        if (key == "blocked_at")
+            return reader->parse_long(&account->blocked_at, error_message);
+        if (key == "created_at")
+            return reader->parse_long(&account->created_at, error_message);
+        if (key == "updated_at")
+            return reader->parse_long(&account->updated_at, error_message);
+        if (key == "password_reset_at")
+            return reader->parse_long(&account->password_reset_at, error_message);
+        if (key == "password_reset_by")
+            return reader->parse_string(&account->password_reset_by, error_message);
+        if (key == "failed_login_count")
+            return reader->parse_integer(&account->failed_login_count, error_message);
+        if (key == "failed_login_last_at")
+            return reader->parse_long(&account->failed_login_last_at, error_message);
+        if (key == "failed_login_last_host")
+            return reader->parse_string(&account->failed_login_last_host, error_message);
+        if (key == "password_reset_code_hash")
+            return reader->parse_string(&account->password_reset_code_hash, error_message);
+        if (key == "password_reset_code_sent_at")
+            return reader->parse_long(&account->password_reset_code_sent_at, error_message);
+        if (key == "password_reset_code_expires_at")
+            return reader->parse_long(&account->password_reset_code_expires_at, error_message);
+        if (key == "password_reset_attempt_count")
+            return reader->parse_integer(&account->password_reset_attempt_count, error_message);
+        if (key == "roster_sort")
+            return reader->parse_string(&account->roster_sort, error_message);
+        if (key == "preferences") {
+            account->preferences.present = true;
+            return reader->parse_object([account](const std::string& nested_key,
+                                            json_utils::JsonReader* nested_reader, std::string* nested_error_message) {
+                if (nested_key == "flags") {
+                    std::vector<std::string> flag_names;
+                    if (!nested_reader->parse_string_array(&flag_names, nested_error_message))
+                        return false;
+                    long flags = 0;
+                    if (!character_json::decode_preference_flags(flag_names, &flags, nested_error_message, /*skip_unknown_names=*/true))
+                        return false;
+                    account->preferences.preference_flags = flags & PPC_PRF_MASK;
+                    return true;
+                }
+                if (nested_key == "colors") {
+                    return character_json::parse_color_slots_object(nested_reader,
+                        account->preferences.colors, account->preferences.color_settings, nested_error_message,
+                        /*skip_unknown_keys=*/true);
+                }
+                return nested_reader->skip_value(nested_error_message);
+            },
+                error_message);
+        }
+
+        return reader->skip_value(error_message);
+    }
+
+} // namespace
+
+std::vector<size_t> ordered_roster_indices(const std::string& root_directory,
+    const AccountData& account, RosterSort sort, RosterFilter filter)
+{
+    std::vector<size_t> indices;
+    std::vector<roster_cache::RosterSummary> summaries(account.characters.size());
+
+    for (size_t index = 0; index < account.characters.size(); ++index) {
+        roster_cache::get(root_directory, account.account_name, account.characters[index], &summaries[index]);
+        if (summary_matches_filter(summaries[index], filter))
+            indices.push_back(index);
+    }
+
+    // stable_sort so equal keys keep insertion order and a redraw never reshuffles them.
+    // Unreadable characters have no level/race/coefficients and sort last under every ordering.
+    if (sort != RosterSort::Account) {
+        std::stable_sort(indices.begin(), indices.end(),
+            [&](size_t left, size_t right) {
+                const roster_cache::RosterSummary& a = summaries[left];
+                const roster_cache::RosterSummary& b = summaries[right];
+                if (a.readable != b.readable)
+                    return a.readable;
+                if (!a.readable)
+                    return false;
+
+                if (sort == RosterSort::Name)
+                    return ascii::less_ignoring_case(account.characters[left], account.characters[right]);
+                if (sort == RosterSort::Level)
+                    return a.level > b.level;
+                if (sort == RosterSort::Race)
+                    return a.race < b.race;
+                // Side groups by side, then A-Z within the side. Falling back to insertion order
+                // here would make the side key look inert for any account whose link order already
+                // happens to be side-grouped.
+                const int left_side = side_rank_for_race(a.race);
+                const int right_side = side_rank_for_race(b.race);
+                if (left_side != right_side)
+                    return left_side < right_side;
+                return ascii::less_ignoring_case(account.characters[left], account.characters[right]);
+            });
+    }
+
+    if (indices.size() > kMaxDisplayedAccountCharacters)
+        indices.resize(kMaxDisplayedAccountCharacters);
+    return indices;
+}
+
+const char* roster_sort_to_string(RosterSort sort)
+{
+    switch (sort) {
+    case RosterSort::Name:
+        return "name";
+    case RosterSort::Level:
+        return "level";
+    case RosterSort::Race:
+        return "race";
+    case RosterSort::Side:
+        return "side";
+    default:
+        return "";
+    }
+}
+
+bool roster_sort_from_string(const std::string& value, RosterSort* sort)
+{
+    if (sort == nullptr)
+        return false;
+    if (value.empty()) {
+        *sort = RosterSort::Account;
+        return true;
+    }
+    if (value == "name") {
+        *sort = RosterSort::Name;
+        return true;
+    }
+    if (value == "level") {
+        *sort = RosterSort::Level;
+        return true;
+    }
+    if (value == "race") {
+        *sort = RosterSort::Race;
+        return true;
+    }
+    if (value == "side") {
+        *sort = RosterSort::Side;
+        return true;
+    }
+    return false;
+}
+
+// Read an entire text file into *contents (POSIX-backed). Exposed for stage-timing the
+// LOAD pipeline's file-read step.
+bool read_text_file(const std::string& path, std::string* contents, std::string* error_message)
+{
+    if (contents == nullptr) {
+        set_error(error_message, "Text-file output parameter must not be null.");
+        return false;
+    }
+
+    FILE* file = std::fopen(path.c_str(), "r");
+    if (file == nullptr) {
+        set_error(error_message, "Failed to open file '" + path + "': " + std::strerror(errno));
+        return false;
+    }
+
+    std::string text;
+    char buffer[1024];
+    while (true) {
+        const size_t bytes_read = std::fread(buffer, sizeof(char), sizeof(buffer), file);
+        if (bytes_read > 0)
+            text.append(buffer, bytes_read);
+
+        if (bytes_read < sizeof(buffer)) {
+            if (std::ferror(file)) {
+                std::fclose(file);
+                set_error(error_message, "Failed to read file '" + path + "'.");
+                return false;
+            }
+            break;
+        }
+    }
+
+    std::fclose(file);
+    *contents = std::move(text);
+    set_error(error_message, "");
+    return true;
+}
+
+// Atomic write: temp(path+".tmp") -> fwrite -> rename. Exposed for stage-timing the SAVE
+// pipeline's disk-write step against a throwaway path.
+bool write_text_file_atomically(const std::string& path, const std::string& text, std::string* error_message)
+{
+    const std::string temp_path = path + ".tmp";
+    FILE* file = open_secure_output_file(temp_path, error_message);
+    if (file == nullptr)
+        return false;
+
+    // The reason is read where the call failed: the cleanup below (fclose, remove) sets errno too,
+    // and "no space left on device" is what whoever reads the error needs to see.
+    errno = 0;
+    const size_t written_length = std::fwrite(text.data(), sizeof(char), text.size(), file);
+    int write_errno = written_length != text.size() ? errno : 0;
+    errno = 0;
+    const int close_result = std::fclose(file);
+    if (close_result != 0 && write_errno == 0)
+        write_errno = errno;
+    if (written_length != text.size() || close_result != 0) {
+        std::remove(temp_path.c_str());
+        set_error(error_message, "Failed to write temporary file '" + temp_path + "'"
+            + (write_errno != 0 ? ": " + std::string(std::strerror(write_errno)) : std::string(".")));
+        return false;
+    }
+
+    if (std::rename(temp_path.c_str(), path.c_str()) != 0) {
+        const int rename_errno = errno;
+        std::remove(temp_path.c_str());
+        set_error(error_message, "Failed to move temporary file into place: " + std::string(std::strerror(rename_errno)));
+        return false;
+    }
+
+    set_error(error_message, "");
+    return true;
+}
+
+// Include order is load-bearing: these fragments share one translation unit and depend on helpers
+// defined above them. Keep clang-format from sorting them alphabetically.
+// clang-format off
+#include "account_management_internal.cpp"
+#include "account_management_identity.cpp"
+#include "account_management_storage.cpp"
+#include "account_management_assets.cpp"
+// clang-format on
+
+// clang-format off
+#include "account_management_migration.cpp"
+#include "account_management_presentation.cpp"
+// clang-format on
+
+} // namespace account

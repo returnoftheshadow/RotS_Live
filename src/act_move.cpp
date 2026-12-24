@@ -11,49 +11,62 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "act_move.h"
 #include "char_utils.h"
 #include "comm.h"
 #include "db.h"
+#include "freed_watch.h"
 #include "handler.h"
 #include "interpre.h"
 #include "protocol.h"
+#include "room_exits.h"
 #include "script.h"
 #include "spells.h"
 #include "structs.h"
 #include "utils.h"
 
 #include <assert.h>
+#include <string_view>
+#include <utility>
+#include <vector>
 
-typedef char *string;
+typedef char* string;
 
 extern struct room_data world;
-extern struct char_data *character_list;
-extern struct descriptor_data *descriptor_list;
-extern struct index_data *obj_index;
+extern struct char_data* character_list;
+extern struct descriptor_data* descriptor_list;
+extern struct index_data* obj_index;
 extern int rev_dir[];
-extern char *dirs[];
-extern char *refer_dirs[];
+extern char* dirs[];
+extern char* refer_dirs[];
+extern char* sector_types[];
 extern int movement_loss[];
 extern struct time_info_data time_info;
 extern struct skill_data skills[];
-extern int get_real_stealth(struct char_data *ch);
+extern int get_real_stealth(const struct char_data* ch);
 
-extern void raw_kill(char_data *ch, char_data *killer, int attacktype);
+extern void raw_kill(char_data* ch, const char_data* killer, int attacktype);
 
 ACMD(do_look);
 ACMD(do_open);
 ACMD(do_close);
 ACMD(do_dismount);
 /* external functs */
-void death_cry(struct char_data *ch);
-extern struct char_data *waiting_list;
-void stop_hiding(struct char_data *ch, char);
-void do_power_of_arda(char_data *ch);
+void death_cry(struct char_data* ch);
+extern struct char_data* waiting_list;
+void stop_hiding(struct char_data* ch, char);
+void do_power_of_arda(char_data* ch);
 
 ACMD(do_look);
 
-bool should_double_strength(char_data *character) {
-    char_data *master = NULL;
+// Set by callers (do_flee, on_windblast_hit) that already ran check_simple_move() so the
+// immediately following do_move() skips firing ON_BEFORE_ENTER a second time.
+char_data* g_skip_next_before_enter_for = nullptr;
+
+// Returns true if character (or a mount's primary rider) has Heavy Fighting specialization.
+bool should_double_strength(char_data* character)
+{
+    char_data* master = NULL;
     if (utils::is_pc(*character)) {
         master = character;
     } else {
@@ -69,18 +82,22 @@ bool should_double_strength(char_data *character) {
     return false;
 }
 
-int get_room_move_penalty(const char_data *character, int room_sector) {
+// Returns sector movement penalty for character, halved (min 1) for unmounted Stealth specs.
+int get_room_move_penalty(const char_data* character, int room_sector)
+{
     int room_move_penalty = movement_loss[room_sector];
 
-    if (utils::get_specialization(*character) == game_types::PS_Stealth &&
-        !character->mount_data.mount) {
+    if (utils::get_specialization(*character) == game_types::PS_Stealth && !character->mount_data.mount) {
         room_move_penalty = std::max(1, room_move_penalty / 2);
     }
 
     return room_move_penalty;
 }
 
-int room_move_cost(char_data *character, room_data *new_room) {
+// Computes the randomized movement cost (min 1) for character to traverse new_room, factoring
+// in carry weight, leg encumbrance, sector penalty, mount status, and riding skills.
+int room_move_cost(char_data* character, const room_data* new_room)
+{
     assert(character);
     assert(new_room);
 
@@ -90,12 +107,11 @@ int room_move_cost(char_data *character, room_data *new_room) {
     }
 
     int move_cost = std::max(20 + IS_CARRYING_W(character) / character_strength / 10,
-                             70 + IS_CARRYING_W(character) / character_strength / 20);
+        70 + IS_CARRYING_W(character) / character_strength / 20);
 
     // Now can carry str*6 pounds without penalty, penalty becomes heavy at str*10.
     if (MOB_FLAGGED(character, MOB_MOUNT)) {
-        move_cost =
-            IS_CARRYING_W(character) / GET_STR(character) / 20; // Mounts have less str penalty
+        move_cost = IS_CARRYING_W(character) / GET_STR(character) / 20; // Mounts have less str penalty
     }
 
     if (move_cost < 100) {
@@ -117,9 +133,7 @@ int room_move_cost(char_data *character, room_data *new_room) {
     }
 
     if (IS_RIDING(character)) {
-        move_cost = (move_cost / (120 + GET_RAW_KNOWLEDGE(character, SKILL_RIDE) * 2 +
-                                  GET_RAW_KNOWLEDGE(character, SKILL_ANIMALS) / 2)) *
-                    5 / 4;
+        move_cost = (move_cost / (120 + GET_RAW_KNOWLEDGE(character, SKILL_RIDE) * 2 + GET_RAW_KNOWLEDGE(character, SKILL_ANIMALS) / 2)) * 5 / 4;
     } else {
         move_cost = move_cost / 100;
     }
@@ -128,30 +142,29 @@ int room_move_cost(char_data *character, room_data *new_room) {
     return std::max(move_cost, 1);
 }
 
-//***********************************************************************
-int check_simple_move(struct char_data *ch, int cmd, int *mv_cost, int mode)
-/* Assumes,
-     1. That there is no master and no followers.
-     2. That the direction exists.
-
-     Returns :
-
-     0 : success
-     1 : intercepted by specials, or something like that
-     2 : need a boat
-     3 : not enough move points
-     4 : mount exhausted // obsolete
-     5 : mount would not move // obsolete
-     6 : has no control over mount
-     7 : riders can't go indoors
-     8 : race guard mob is in the room
-
-     Also returns movement cost in mv_cost
-  */
+// Checks whether ch can move in direction cmd. On success, *mv_cost holds the cost.
+// Early failures may leave *mv_cost unchanged. A special procedure or ON_BEFORE_ENTER
+// can remove ch. After a return of 1, verify ch still exists before using it.
+// Return codes:
+// - 0: move allowed.
+// - 1: blocked by a special, posture, writing, delay, invalid exit, or ON_BEFORE_ENTER.
+// - 2: water room requires swimming or a boat.
+// - 3: insufficient movement points.
+// - 5: uncharmed NPC blocked by NO_MOB, MOB_STAY_ZONE, or MOB_STAY_TYPE.
+// - 6: mounted character does not control the mount (mode != SCMD_CARRIED).
+// - 7: mounted entry blocked by EX_NORIDE, INDOORS, or NORIDE.
+// - 8: EX_NOWALK exit or a MOB_RACE_GUARD of another race in the destination room.
+// History: history/act_move.md#check-simple-move-return-codes
+int check_simple_move(struct char_data* ch, int cmd, int* mv_cost, int mode)
 {
     int need_movement;
-    struct char_data *tmpch;
+    struct char_data* tmpch;
     struct room_data *room_to, *room_from;
+
+    // Consume any skip-trigger flag up front so early returns never leave it dangling.
+    bool skip_before_enter = (g_skip_next_before_enter_for == ch);
+    if (skip_before_enter)
+        g_skip_next_before_enter_for = nullptr;
 
     if (mode != SCMD_MOVING)
         /* check for special routines (north = 1) */
@@ -173,8 +186,17 @@ int check_simple_move(struct char_data *ch, int cmd, int *mv_cost, int mode)
     if (!room_to)
         return 1;
 
-    if (call_trigger(ON_BEFORE_ENTER, room_to, ch, 0) == FALSE)
-        return 1; //  Trigger doesn't allow them to enter the new room
+    if (!skip_before_enter) {
+        freed_watch mover_watch(ch);
+        const int before_enter_result = call_trigger(ON_BEFORE_ENTER, room_to, ch, 0);
+        /* A script that removed ch leaves nobody to move. */
+        if (mover_watch.freed()) {
+            return 1;
+        }
+        if (before_enter_result == FALSE) {
+            return 1; //  Trigger doesn't allow them to enter the new room
+        }
+    }
     if (IS_SET(EXIT(ch, cmd)->exit_info, EX_NOWALK))
         return 8;
 
@@ -202,7 +224,7 @@ int check_simple_move(struct char_data *ch, int cmd, int *mv_cost, int mode)
             return 2;
         } else {
             int boat = 0;
-            struct obj_data *tmpobj;
+            struct obj_data* tmpobj;
             int tmp;
 
             for (tmpobj = ch->carrying; tmpobj && !boat; tmpobj = tmpobj->next_content) {
@@ -235,15 +257,12 @@ int check_simple_move(struct char_data *ch, int cmd, int *mv_cost, int mode)
     *mv_cost = need_movement;
 
     if (IS_NPC(ch)) { // checking mob limitations on movement.
-        if ((mode != SCMD_FOLLOW) && (mode != SCMD_MOUNT) && IS_SET(room_to->room_flags, NO_MOB) &&
-            !IS_AFFECTED(ch, AFF_CHARM))
+        if ((mode != SCMD_FOLLOW) && (mode != SCMD_MOUNT) && IS_SET(room_to->room_flags, NO_MOB) && !IS_AFFECTED(ch, AFF_CHARM))
             return 5;
 
-        if ((mode != SCMD_FOLLOW) && MOB_FLAGGED(ch, MOB_STAY_ZONE) &&
-            !IS_AFFECTED(ch, AFF_CHARM) && (room_from->zone != room_to->zone))
+        if ((mode != SCMD_FOLLOW) && MOB_FLAGGED(ch, MOB_STAY_ZONE) && !IS_AFFECTED(ch, AFF_CHARM) && (room_from->zone != room_to->zone))
             return 5;
-        if ((mode != SCMD_FOLLOW) && MOB_FLAGGED(ch, MOB_STAY_TYPE) &&
-            !IS_AFFECTED(ch, AFF_CHARM) && (room_from->sector_type != room_to->sector_type))
+        if ((mode != SCMD_FOLLOW) && MOB_FLAGGED(ch, MOB_STAY_TYPE) && !IS_AFFECTED(ch, AFF_CHARM) && (room_from->sector_type != room_to->sector_type))
             return 5;
     }
 
@@ -277,13 +296,9 @@ int check_simple_move(struct char_data *ch, int cmd, int *mv_cost, int mode)
     return 0;
 }
 
-/*=================================================================================
-   set_blood_trail:
-   Here we are setting the blood trail for the harad ability in rooms.
-   ------------------------------Change Log---------------------------------------
-   slyon: Sept 8, 2017 - Created
-==================================================================================*/
-void set_blood_trail(struct char_data *ch, int dir) {
+// Records a Haradrim bleed-track entry in ch->in_room for direction dir (skips non-NPC gods).
+void set_blood_trail(const struct char_data* ch, int dir)
+{
     int tmp;
     if ((utils::is_npc(*ch) || (utils::get_race(*ch) != RACE_GOD))) {
         tmp = number(0, NUM_OF_BLOOD_TRAILS - 1);
@@ -298,20 +313,26 @@ void set_blood_trail(struct char_data *ch, int dir) {
     }
 }
 
+/* What perform_move_mount returns when a special procedure or script removed the mount or a
+ * rider before anyone moved: the move did not happen. */
+constexpr int MOUNT_MOVE_CALLED_OFF = -1;
+
 /*
  * moves the mount and everybody riding it..
  * performs special() on everybody except the primary rider
  * or the mount itself, depending on who is moving.
- * Returns 1 on success, 0 otherwise
+ * Returns 1 on success, MOUNT_MOVE_CALLED_OFF when someone was removed before anyone moved, and
+ * 0 otherwise
  *
  * assumes the move is legal, e.g. the door is open.
  */
-int perform_move_mount(struct char_data *ch, int dir) {
+int perform_move_mount(struct char_data* ch, int dir)
+{
     char_data *tmpch, *tmpch2, *tmpvict;
     int was_in, new_room, num2, is_death, move_cost, tmp, should_show;
     char buff[1000];
     char buff2[1000];
-    void show_mount_to_char(struct char_data *, struct char_data *, char *, char *, int);
+    void show_mount_to_char(struct char_data*, struct char_data*, const char*, const char*, int);
 
     if (!EXIT(ch, dir) || !ch->mount_data.rider)
         return 0;
@@ -326,9 +347,21 @@ int perform_move_mount(struct char_data *ch, int dir) {
 
     is_death = IS_SET(world[new_room].room_flags, DEATH);
 
+    /* A special procedure, a script or a death below can remove the mount; it is not touched
+     * again once it is gone. */
+    freed_watch mount_watch(ch);
+
     /* supposedly, the primary rider has already passed special() */
     special(ch->mount_data.rider, dir + 1, "", SPECIAL_COMMAND, 0);
+    /* Removing a rider unseats it: with the mount or every rider gone, the move is off. */
+    if (mount_watch.freed() || !ch->mount_data.rider) {
+        return MOUNT_MOVE_CALLED_OFF;
+    }
 
+    // Bug: the step reads ch->mount_data.next_rider_number (the mount's own field, normally 0)
+    // instead of tmpch's, so from the third rider on the loop tests slot 0, not the rider: the
+    // move aborts and unseats everyone when slot 0 is free, and skips the rider check when
+    // slot 0 is in use.
     for (tmpch = ch->mount_data.rider->mount_data.next_rider,
         num2 = ch->mount_data.rider->mount_data.next_rider_number;
          char_exists(num2) && tmpch;
@@ -337,7 +370,22 @@ int perform_move_mount(struct char_data *ch, int dir) {
         if (tmpch->in_room != ch->in_room)
             stop_riding(tmpch);
 
-        if ((tmp = check_simple_move(tmpch, dir, &move_cost, SCMD_CARRIED))) {
+        freed_watch rider_watch(tmpch);
+        freed_watch carrying_mount_watch(ch);
+        tmp = check_simple_move(tmpch, dir, &move_cost, SCMD_CARRIED);
+        /* Something the rider's check set off removed the mount: nobody is left to carry. */
+        if (carrying_mount_watch.freed()) {
+            return MOUNT_MOVE_CALLED_OFF;
+        }
+        if (rider_watch.freed()) {
+            /* An ON_BEFORE_ENTER script removed the rider: the move is off, as below. */
+            stop_riding_all(ch);
+            return MOUNT_MOVE_CALLED_OFF;
+        }
+        // Bug: sends "You are too exhausted!" to ch (the mount) instead of tmpch, the rider who
+        // ran out of moves. The bloodied and power-of-Arda checks below test the mount; the
+        // rider's own were already applied in check_simple_move().
+        if (tmp) {
             if (tmp == 3)
                 send_to_char("You are too exhausted!\n\r", ch);
             stop_riding(tmpch);
@@ -381,13 +429,24 @@ int perform_move_mount(struct char_data *ch, int dir) {
         if (tmpch != ch->mount_data.rider) {
 
             sprintf(buff, "You are carried %s by %s.\n\r", dirs[dir],
-                    PERS(ch, tmpch, FALSE, FALSE));
+                PERS(ch, tmpch, FALSE, FALSE));
             send_to_char(buff, tmpch);
         }
         char_from_room(tmpch);
         char_to_room(tmpch, new_room);
-        if (is_death)
+        if (is_death) {
+            /* The death (its special procedure, the rest of a paused script it runs) can
+             * remove the mount or the next rider: the riders after a removed one are left
+             * where they are. */
+            freed_watch next_rider_watch(tmpch2);
             raw_kill(tmpch, NULL, 0);
+            if (mount_watch.freed()) {
+                return 0;
+            }
+            if (next_rider_watch.freed()) {
+                break;
+            }
+        }
     }
     /* Setting tracks in room */
     if ((IS_NPC(ch) || (GET_RACE(ch) != RACE_GOD)) && !(IS_AFFECTED(ch, AFF_FLYING))) {
@@ -430,8 +489,7 @@ int perform_move_mount(struct char_data *ch, int dir) {
         if ((tmpvict == ch) || (tmpvict->mount_data.mount == ch))
             should_show = 0;
         if (ch->mount_data.rider && !PRF_FLAGGED(tmpvict, PRF_SPAM)) {
-            if ((ch->mount_data.rider->master == tmpvict) ||
-                (tmpvict->master && (ch->mount_data.rider->master == tmpvict->master)))
+            if ((ch->mount_data.rider->master == tmpvict) || (tmpvict->master && (ch->mount_data.rider->master == tmpvict->master)))
                 should_show = 0;
         }
         if (GET_POS(tmpvict) <= POSITION_SLEEPING)
@@ -441,27 +499,41 @@ int perform_move_mount(struct char_data *ch, int dir) {
             show_mount_to_char(ch, tmpvict, buff, buff2, FALSE);
     }
 
+    /* Arriving can remove the mount or a rider (a special, a script). The move has happened, so
+     * the function still returns 1, but nobody removed is used again. */
     for (tmpch = ch->mount_data.rider; tmpch; tmpch = tmpch2) {
         tmpch2 = tmpch->mount_data.next_rider;
+        freed_watch rider_watch(tmpch);
+        freed_watch next_rider_watch(tmpch2);
 
         special(tmpch, rev_dir[dir] + 1, "", SPECIAL_ENTER, 0);
 
-        call_trigger(ON_ENTER, (void *)&world[tmpch->in_room], (void *)tmpch, 0);
+        if (!rider_watch.freed()) {
+            call_trigger(ON_ENTER, (void*)&world[tmpch->in_room], (void*)tmpch, 0);
+        }
+        if (mount_watch.freed()) {
+            return 1;
+        }
+        if (next_rider_watch.freed()) {
+            break;
+        }
     }
     if (special(ch, rev_dir[dir] + 1, "", SPECIAL_ENTER, 0))
         return 0;
 
-    call_trigger(ON_ENTER, (void *)&world[ch->in_room], (void *)ch, 0);
+    call_trigger(ON_ENTER, (void*)&world[ch->in_room], (void*)ch, 0);
 
     return 1;
 }
 
-void parse_container_for_stay_zone(char_data *ch, obj_data *container, const int room) {
-    obj_data *next_item = nullptr;
-    for (obj_data *item = container->contains; item; item = next_item) {
+// Recursively drops any ITEM_STAY_ZONE items inside container (and nested containers) into room.
+void parse_container_for_stay_zone(char_data* ch, const obj_data* container, const int room)
+{
+    obj_data* next_item = nullptr;
+    for (obj_data* item = container->contains; item; item = next_item) {
         next_item = item->next_content;
 
-        if (GET_ITEM_TYPE(item) == ITEM_CONTAINER) {
+        if (item->holds_items()) {
             parse_container_for_stay_zone(ch, item, room);
         }
 
@@ -476,25 +548,39 @@ void parse_container_for_stay_zone(char_data *ch, obj_data *container, const int
     }
 };
 
-void prohibit_item_stay_zone_move(char_data *ch, int room) {
+bool prohibit_item_stay_zone_move(char_data* ch, int room)
+{
+    freed_watch mover_watch(ch);
+    /* A player with a link who dies is not freed: the death moves them to their start room, or
+     * to the character menu in no room. Either way they are no longer where they stood. */
+    const int mover_room = ch->in_room;
     // Check for gear that character is wearing.
     for (int gear_index = 0; gear_index < MAX_WEAR; gear_index++) {
-        obj_data *item = ch->equipment[gear_index];
+        obj_data* item = ch->equipment[gear_index];
         if (item == nullptr) {
             continue;
         }
 
+        /* Keys on a worn keyring drop like keys in a bag; other worn
+         * containers are left as they are. */
+        if (item->is_keyring()) {
+            parse_container_for_stay_zone(ch, item, room);
+        }
+
         if (IS_OBJ_STAT(ch->equipment[gear_index], ITEM_STAY_ZONE)) {
-            obj_data *item = unequip_char(ch, gear_index);
+            obj_data* item = unequip_char(ch, gear_index);
             obj_to_room(item, room);
+            if (mover_watch.freed() || ch->in_room != mover_room) {
+                return false;
+            }
         }
     }
 
     // Check inventory of character.
-    obj_data *next_item = nullptr;
-    for (obj_data *item = ch->carrying; item; item = next_item) {
+    obj_data* next_item = nullptr;
+    for (obj_data* item = ch->carrying; item; item = next_item) {
         next_item = item->next_content;
-        if (GET_ITEM_TYPE(item) == ITEM_CONTAINER) {
+        if (item->holds_items()) {
             parse_container_for_stay_zone(ch, item, room);
         }
 
@@ -507,12 +593,14 @@ void prohibit_item_stay_zone_move(char_data *ch, int room) {
             obj_to_room(item, room);
         }
     }
+    return true;
 }
 
 /*
  * Reduces the movement cost of rooms based on character race and sector type.
  */
-int racial_movement_reduction(const int room_type, const int race, const int movement_cost) {
+int racial_movement_reduction(const int room_type, const int race, const int movement_cost)
+{
     // No love for third side or Olog-Hais
     if (race == RACE_HARADRIM || race == RACE_MAGUS || race == RACE_OLOGHAI) {
         return movement_cost;
@@ -524,8 +612,7 @@ int racial_movement_reduction(const int room_type, const int race, const int mov
     }
 
     // Forests for Elves and Bears of course
-    if ((room_type == SECT_DENSE_FOREST || room_type == SECT_FOREST) &&
-        (race == RACE_WOOD || race == RACE_BEORNING)) {
+    if ((room_type == SECT_DENSE_FOREST || room_type == SECT_FOREST) && (race == RACE_WOOD || race == RACE_BEORNING)) {
         return movement_cost / 2;
     }
 
@@ -547,35 +634,197 @@ int racial_movement_reduction(const int room_type, const int race, const int mov
     return movement_cost;
 }
 
-bool is_exit_valid(const room_direction_data room_direction) {
-    auto to_room = room_direction.to_room;
-    auto exit_info = room_direction.exit_info;
+namespace {
 
-    if (!to_room || to_room == NOWHERE) {
-        return false;
+// The letter MSDP names each direction by, north to down.
+constexpr std::string_view MSDP_DIRECTION_LETTERS[NUM_OF_DIRS] = { "n", "e", "s", "w", "u", "d" };
+
+// The ROOM_EXITS value: an array of the direction letter of each exit in exits.
+std::string msdp_exit_letters(const room_exit_view& exits)
+{
+    std::string letters;
+    for (int direction = 0; direction < NUM_OF_DIRS; ++direction) {
+        if (!exits[direction].to_room) {
+            continue;
+        }
+
+        letters += (char)MSDP_VAL;
+        letters += MSDP_DIRECTION_LETTERS[direction];
     }
 
-    if (exit_info == NOWHERE) {
-        return false;
-    }
-
-    if (IS_SET(exit_info, EX_ISBROKEN)) {
-        return false;
-    }
-
-    if (IS_SET(exit_info, EX_NOWALK)) {
-        return false;
-    }
-
-    if (IS_SET(exit_info, EX_ISHIDDEN)) {
-        return false;
-    }
-
-    return true;
+    return letters;
 }
 
-void msdp_room_update(char_data *ch) {
+// Appends to out_value the number of the room exit leads to when viewer can tell which room that
+// is, and nothing otherwise.
+void append_msdp_destination(std::string& out_value, const char_data& viewer, const room_exit& exit)
+{
+    if (!sees_destination(viewer, exit)) {
+        return;
+    }
+
+    const std::string destination_vnum = std::to_string(world[*exit.to_room].number);
+    out_value += destination_vnum;
+}
+
+// ROOM's EXITS value: a table of each exit's direction letter to the number of the room it leads
+// to, left empty where viewer cannot tell that room.
+std::string msdp_exits_table(const char_data& viewer, const room_exit_view& exits)
+{
+    std::string table;
+    table += (char)MSDP_TABLE_OPEN;
+    for (int direction = 0; direction < NUM_OF_DIRS; ++direction) {
+        const room_exit& exit = exits[direction];
+        if (!exit.to_room) {
+            continue;
+        }
+
+        table += (char)MSDP_VAR;
+        table += MSDP_DIRECTION_LETTERS[direction];
+        table += (char)MSDP_VAL;
+        append_msdp_destination(table, viewer, exit);
+    }
+    table += (char)MSDP_TABLE_CLOSE;
+
+    return table;
+}
+
+// ROOM's EXITS value for a player with legacyexits set: an array of the numbers of the rooms the
+// exits lead to, in ROOM_EXITS' order, each left empty where viewer cannot tell that room.
+std::string msdp_exits_legacy_array(const char_data& viewer, const room_exit_view& exits)
+{
+    std::string array;
+    array += (char)MSDP_ARRAY_OPEN;
+    for (int direction = 0; direction < NUM_OF_DIRS; ++direction) {
+        const room_exit& exit = exits[direction];
+        if (!exit.to_room) {
+            continue;
+        }
+
+        array += (char)MSDP_VAL;
+        append_msdp_destination(array, viewer, exit);
+    }
+    array += (char)MSDP_ARRAY_CLOSE;
+
+    return array;
+}
+
+// Appends VAR name VAL to an MSDP table being built in out_table, then value filtered as
+// MSDPAppendSanitized does; a null value appends nothing after VAL.
+void append_msdp_table_entry(std::string& out_table, std::string_view name, const char* value)
+{
+    out_table += (char)MSDP_VAR;
+    out_table += name;
+    out_table += (char)MSDP_VAL;
+    MSDPAppendSanitized(out_table, value);
+}
+
+// The ROOM table for the room viewer stands in, with exits_value as its EXITS entry: VNUM, NAME,
+// EXITS and TERRAIN when sees_room is true, and EXITS alone otherwise.
+std::string msdp_room_table(const char_data& viewer, bool sees_room, std::string_view exits_value)
+{
+    const room_data& room = world[viewer.in_room];
+
+    std::string table;
+    if (sees_room) {
+        const std::string room_vnum = std::to_string(room.number);
+        append_msdp_table_entry(table, "VNUM", room_vnum.c_str());
+        append_msdp_table_entry(table, "NAME", room.name);
+    }
+
+    // The exits value is already MSDP, with markers of its own, so it is not filtered.
+    table += (char)MSDP_VAR;
+    table += "EXITS";
+    table += (char)MSDP_VAL;
+    table += exits_value;
+
+    if (sees_room) {
+        append_msdp_table_entry(table, "TERRAIN", sector_types[room.sector_type]);
+    }
+
+    return table;
+}
+
+// Stores ROOM_NAME and ROOM_VNUM on desc, ch's connection: the name and number of the room ch
+// stands in when sees_room is true, and an empty name and MSDP_UNSEEN_ROOM_VNUM otherwise.
+void set_msdp_room_identity(const descriptor_data* desc, const char_data& ch, bool sees_room)
+{
+    if (!sees_room) {
+        MSDPSetString(desc, eMSDP_ROOM_NAME, "");
+        MSDPSetNumber(desc, eMSDP_ROOM_VNUM, MSDP_UNSEEN_ROOM_VNUM);
+        return;
+    }
+
+    const room_data& room = world[ch.in_room];
+    MSDPSetString(desc, eMSDP_ROOM_NAME, room.name);
+    MSDPSetNumber(desc, eMSDP_ROOM_VNUM, room.number);
+}
+
+// Packs room and exit visibility into a bitmask (bit 0: sees_room; two bits per direction for
+// exit shown and destination visible). Never equals MSDP_ROOM_SIGHT_UNSENT.
+int msdp_room_sight(const char_data& ch, bool sees_room, const room_exit_view& seen_exits)
+{
+    int sight = 0;
+    if (sees_room) {
+        sight |= 1;
+    }
+
+    for (int direction = 0; direction < NUM_OF_DIRS; ++direction) {
+        const room_exit& exit = seen_exits[direction];
+        const int exit_bits_shift = 1 + 2 * direction;
+        if (exit.to_room) {
+            sight |= 1 << exit_bits_shift;
+        }
+        if (sees_destination(ch, exit)) {
+            sight |= 1 << (exit_bits_shift + 1);
+        }
+    }
+
+    return sight;
+}
+
+// Sends desc, the protocol-capable connection of ch, a player standing in a room of the world,
+// what ch can see of that room, as msdp_room_update() describes, and records that sight on desc.
+void send_msdp_room(const descriptor_data* desc, const char_data& ch)
+{
+    const bool sees_room = can_see_room(ch);
+    set_msdp_room_identity(desc, ch, sees_room);
+
+    const room_exit_view room_view = room_exits(ch.in_room);
+    const room_exit_view seen_exits = exits_seen_by(ch, room_view, exit_view_purpose::protocol);
+    desc->pProtocol->room_sight_sent = msdp_room_sight(ch, sees_room, seen_exits);
+
+    const std::string exit_letters = msdp_exit_letters(seen_exits);
+    std::string exits_value;
+    if (PRF_FLAGGED(&ch, PRF_LEGACY_EXITS)) {
+        exits_value = msdp_exits_legacy_array(ch, seen_exits);
+    } else {
+        exits_value = msdp_exits_table(ch, seen_exits);
+    }
+
+    const std::string msdp_room = msdp_room_table(ch, sees_room, exits_value);
+
+    // Room exits need to be sent first before anything else
+    MSDPSetArray(desc, eMSDP_ROOM_EXITS, exit_letters);
+    MSDPFlush(desc, eMSDP_ROOM_EXITS);
+    MSDPSetTable(desc, eMSDP_ROOM, msdp_room);
+
+    // Not MSDPUpdate(): other variables hold ProtocolCreate()'s placeholders, or the previous
+    // character's values, until msdp_update() computes them.
+    MSDPFlush(desc, eMSDP_ROOM);
+    MSDPFlush(desc, eMSDP_ROOM_NAME);
+    MSDPFlush(desc, eMSDP_ROOM_VNUM);
+}
+
+} // namespace
+
+void msdp_room_update(const char_data* ch)
+{
     if (utils::is_npc(*ch)) {
+        return;
+    }
+
+    if (!ch->desc) {
         return;
     }
 
@@ -583,73 +832,76 @@ void msdp_room_update(char_data *ch) {
         return;
     }
 
-    if (ch->in_room >= 0) {
+    /* Upper bound as well as lower: msdp_update() checks both, this did not, so a
+       stale or vnum-valued in_room indexed world[] out of range. */
+    extern int top_of_world;
+    if (ch->in_room < 0 || ch->in_room > top_of_world) {
         return;
     }
 
-    MSDPSetString(ch->desc, eMSDP_ROOM_NAME, world[ch->desc->character->in_room].name);
-    MSDPSetNumber(ch->desc, eMSDP_ROOM_VNUM, world[ch->desc->character->in_room].number);
+    // A note's writer counts as unable to see, so its client would otherwise lose the room.
+    if (PLR_FLAGGED(ch, PLR_WRITING)) {
+        ch->desc->pProtocol->room_sight_sent = MSDP_ROOM_SIGHT_HELD;
+        return;
+    }
 
-    std::string msdp_room = {};
-    msdp_room += (char)MSDP_VAR;
-    msdp_room += "VNUM";
-    msdp_room += (char)MSDP_VAL;
-    msdp_room += std::to_string(world[ch->in_room].number);
-    msdp_room += (char)MSDP_VAR;
-    msdp_room += "NAME";
-    msdp_room += (char)MSDP_VAL;
-    msdp_room += world[ch->in_room].name;
-    msdp_room += (char)MSDP_VAR;
-    msdp_room += "EXITS";
-    msdp_room += (char)MSDP_VAL;
-    msdp_room += (char)MSDP_ARRAY_OPEN;
-    std::string exits_names = {};
-    const std::string direction[NUM_OF_DIRS] = {"n", "e", "s", "w", "u", "d"};
+    send_msdp_room(ch->desc, *ch);
+}
 
-    for (int exits = 0; exits < NUM_OF_DIRS; exits++) {
-        if (ch->in_room == NOWHERE) {
-            break;
-        }
+void msdp_room_refresh(const descriptor_data* desc, const char_data& ch)
+{
+    if (PLR_FLAGGED(&ch, PLR_WRITING)) {
+        return;
+    }
 
-        if (world[ch->in_room].dir_option[exits] == nullptr) {
-            continue;
-        }
-
-        const room_direction_data room_direction = *world[ch->in_room].dir_option[exits];
-
-        if (is_exit_valid(room_direction)) {
-            msdp_room += (char)MSDP_VAL;
-            msdp_room += std::to_string(world[room_direction.to_room].number);
-            exits_names += (char)MSDP_VAL;
-            exits_names += direction[exits];
+    const bool sees_room = can_see_room(ch);
+    const int sight_sent = desc->pProtocol->room_sight_sent;
+    if (sight_sent != MSDP_ROOM_SIGHT_UNSENT) {
+        const room_exit_view room_view = room_exits(ch.in_room);
+        const room_exit_view seen_exits = exits_seen_by(ch, room_view, exit_view_purpose::protocol);
+        if (msdp_room_sight(ch, sees_room, seen_exits) != sight_sent) {
+            send_msdp_room(desc, ch);
+            return;
         }
     }
-    msdp_room += (char)MSDP_ARRAY_CLOSE;
-    msdp_room += (char)MSDP_VAR;
-    msdp_room += "TERRAIN";
-    msdp_room += (char)MSDP_VAL;
 
-    extern char *sector_types[];
-    msdp_room += sector_types[world[ch->in_room].sector_type];
+    set_msdp_room_identity(desc, ch, sees_room);
+}
 
-    // Room exits need to be sent first before anything else
-    MSDPSetArray(ch->desc, eMSDP_ROOM_EXITS, exits_names.c_str());
-    MSDPSend(ch->desc, eMSDP_ROOM_EXITS);
-    MSDPSetTable(ch->desc, eMSDP_ROOM, msdp_room.c_str());
-
-    MSDPUpdate(ch->desc);
+// Returns true if non-shadow ch can auto-open a closed, unlocked, non-hidden, non-lever door.
+bool mob_opens_door_on_move(const char_data* ch, int dir)
+{
+    const room_direction_data* exit = world[ch->in_room].dir_option[dir];
+    if (!exit || exit->to_room == NOWHERE || IS_SHADOW(ch))
+        return false;
+    return IS_SET(exit->exit_info, EX_ISDOOR) && IS_SET(exit->exit_info, EX_CLOSED)
+        && !IS_SET(exit->exit_info, EX_ISHIDDEN | EX_LOCKED | EX_LEVER);
 }
 
 ACMD(do_move)
 /* do_move is under construction to account for riding... !!!!  */
 {
     int was_in, res_flag, to_room, tmp, need_move, tmp_move;
-    char is_death, is_fol;
-    struct follow_type *k, *next_dude;
-    struct char_data *tmpvict;
-    follow_type fol_people;
+    char is_death;
+    struct char_data* tmpvict;
+    /* The followers as they stand before the move, each with its number:
+     * anything run during the move can remove one of them, or the mover and
+     * with it the whole follower list. */
+    std::vector<std::pair<char_data*, int>> fol_people;
     waiting_type tmpwtl;
     int mounts;
+    bool mover_gone = false;
+    int mover_number = ch->abs_number;
+    /* An ON_BEFORE_ENTER script can remove the mover before it moves: then nothing moves. */
+    freed_watch mover_watch(ch);
+
+    // Consume g_skip_next_before_enter_for at entry so early returns or AFF_HAZE re-rolls never
+    // leave it dangling; re-arm below only if cmd still matches the caller's direction.
+    bool skip_before_enter_requested = (g_skip_next_before_enter_for == ch);
+    if (skip_before_enter_requested) {
+        g_skip_next_before_enter_for = nullptr;
+    }
+    int requested_cmd_before_haze = cmd;
 
     if (IS_AFFECTED(ch, AFF_HAZE) && number(1, 4) == 1) {
         send_to_char("You feel dizzy, and move randomly.\n\r", ch);
@@ -657,15 +909,21 @@ ACMD(do_move)
     }
     --cmd;
 
+    /* Only re-arm the suppression for check_simple_move(ch, cmd, ...) call
+       sites below if AFF_HAZE didn't change the direction out from under the
+       caller's already-validated request. */
+    bool skip_before_enter_direction_intact = skip_before_enter_requested && (cmd == requested_cmd_before_haze - 1);
+
     if ((ch->delay.wait_value > 0) && (ch->delay.priority <= 30)) {
         send_to_char("You could not concentrate anymore.\n\r", ch);
         abort_delay(ch);
     }
 
-    if ((is_fol = (ch->followers != 0)))
-        fol_people = *ch->followers;
+    for (follow_type* fol = ch->followers; fol; fol = fol->next)
+        fol_people.push_back({ fol->follower, fol->follower->abs_number });
 
     if (IS_RIDDEN(ch)) {
+        // Already consumed g_skip_next_before_enter_for above; perform_move_mount checks riders.
         perform_move_mount(ch, cmd);
         return;
     }
@@ -677,9 +935,7 @@ ACMD(do_move)
         send_to_char("You cannot go that way.\n\r", ch);
         return;
     } else { /* Direction is possible */
-        if (IS_NPC(ch) && (subcmd == SCMD_MOVING) &&
-            IS_SET(EXIT(ch, cmd)->exit_info, EX_ISDOOR | EX_CLOSED) &&
-            !IS_SET(EXIT(ch, cmd)->exit_info, EX_ISHIDDEN | EX_LOCKED)) {
+        if (IS_NPC(ch) && (subcmd == SCMD_MOVING) && mob_opens_door_on_move(ch, cmd)) {
             tmpwtl.cmd = CMD_OPEN;
             tmpwtl.targ1.type = TARGET_DIR;
             tmpwtl.targ1.ch_num = cmd;
@@ -694,7 +950,7 @@ ACMD(do_move)
             } else if (EXIT(ch, cmd)->keyword) {
                 if (IS_SHADOW(ch))
                     sprintf(buf2, "You cannot pass through the %s.\n\r",
-                            fname(EXIT(ch, cmd)->keyword));
+                        fname(EXIT(ch, cmd)->keyword));
                 else
                     sprintf(buf2, "The %s seems to be closed.\n\r", fname(EXIT(ch, cmd)->keyword));
                 send_to_char(buf2, ch);
@@ -707,8 +963,7 @@ ACMD(do_move)
             send_to_char("You cannot go that way.\n\r", ch);
             return;
         }
-        if (IS_AFFECTED(ch, AFF_CHARM) && (ch->master) && (ch->in_room == ch->master->in_room) &&
-            (subcmd != SCMD_FOLLOW && subcmd != SCMD_FLEE)) {
+        if (IS_AFFECTED(ch, AFF_CHARM) && (ch->master) && (ch->in_room == ch->master->in_room) && (subcmd != SCMD_FOLLOW && subcmd != SCMD_FLEE)) {
             send_to_char("The thought of leaving your master makes you weep.\n\r", ch);
             act("$n bursts into tears.", FALSE, ch, 0, 0, TO_ROOM);
             return;
@@ -723,9 +978,17 @@ ACMD(do_move)
         bool different_zone = world[was_in].zone != world[to_room].zone;
 
         if (!IS_RIDING(ch)) {
+            if (skip_before_enter_direction_intact) {
+                g_skip_next_before_enter_for = ch;
+            }
             res_flag = check_simple_move(ch, cmd, &need_move, subcmd);
+            if (mover_watch.freed()) {
+                return;
+            }
 
-            if (subcmd == SCMD_FOLLOW) {
+            /* The one followed may be gone by now (removed where it arrived);
+             * the follower still moves, there is just nobody to name. */
+            if (subcmd == SCMD_FOLLOW && ch->master) {
                 if (res_flag != 0) {
                     act("ACK! $n could not follow, you lost $m!", FALSE, ch, 0, ch->master,
                         TO_VICT);
@@ -766,30 +1029,28 @@ ACMD(do_move)
             // At this point, check for common orc "followers" to move before their
             // master does, just for group randomness.
 
-            if (is_fol) {
-                for (k = &fol_people; k; k = next_dude) {
-                    next_dude = k->next;
-                    if ((was_in == k->follower->in_room) &&
-                        (GET_POS(k->follower) >= POSITION_STANDING) &&
-                        (IS_NPC(k->follower) && MOB_FLAGGED(k->follower, MOB_ORC_FRIEND) &&
-                         MOB_FLAGGED(k->follower, MOB_PET)) &&
-                        (number(1, 100) > 50)) {
-                        // act("$n moves ahead of you.", FALSE, k->follower, 0, ch, TO_VICT);
-                        bzero((char *)&tmpwtl, sizeof(waiting_type));
-                        tmpwtl.cmd = cmd + 1;
-                        tmpwtl.subcmd = SCMD_FOLLOW;
-                        command_interpreter(k->follower, argument, &tmpwtl);
-                    }
+            for (const auto& fol : fol_people) {
+                char_data* follower = fol.first;
+                if (!char_exists(fol.second))
+                    continue;
+                if ((was_in == follower->in_room) && (GET_POS(follower) >= POSITION_STANDING) && (IS_NPC(follower) && MOB_FLAGGED(follower, MOB_ORC_FRIEND) && MOB_FLAGGED(follower, MOB_PET)) && (number(1, 100) > 50)) {
+                    // act("$n moves ahead of you.", FALSE, follower, 0, ch, TO_VICT);
+                    bzero((char*)&tmpwtl, sizeof(waiting_type));
+                    tmpwtl.cmd = cmd + 1;
+                    tmpwtl.subcmd = SCMD_FOLLOW;
+                    command_interpreter(follower, argument, &tmpwtl);
                 }
             }
+            /* A follower moving ahead can set off scripts that remove the mover. */
+            if (mover_watch.freed()) {
+                return;
+            }
 
-            if (!IS_AFFECTED(ch, AFF_SNEAK) || (subcmd == SCMD_FLEE) ||
-                number(0, 125) > GET_SKILL(ch, SKILL_SNEAK) + get_real_stealth(ch)) {
+            if (!IS_AFFECTED(ch, AFF_SNEAK) || (subcmd == SCMD_FLEE) || number(0, 125) > GET_SKILL(ch, SKILL_SNEAK) + get_real_stealth(ch)) {
                 sprintf(buf2, " leaves %s.", dirs[cmd]);
                 for (tmpvict = world[ch->in_room].people; tmpvict;
                      tmpvict = tmpvict->next_in_room) {
-                    if ((ch == tmpvict) || !CAN_SEE(tmpvict, ch) ||
-                        ((ch->master == tmpvict) && IS_NPC(ch) && MOB_FLAGGED(ch, MOB_ORC_FRIEND)))
+                    if ((ch == tmpvict) || !CAN_SEE(tmpvict, ch) || ((ch->master == tmpvict) && IS_NPC(ch) && MOB_FLAGGED(ch, MOB_ORC_FRIEND)))
                         continue;
                     show_char_to_char(ch, tmpvict, 0, buf2);
                 }
@@ -805,8 +1066,7 @@ ACMD(do_move)
 
             // Here setting his tracks...
 
-            if ((IS_NPC(ch) || (GET_RACE(ch) != RACE_GOD)) && !IS_SHADOW(ch) &&
-                !IS_AFFECTED(ch, AFF_FLYING)) { // &&
+            if ((IS_NPC(ch) || (GET_RACE(ch) != RACE_GOD)) && !IS_SHADOW(ch) && !IS_AFFECTED(ch, AFF_FLYING)) { // &&
                 //!(world[ch->in_room].sector_type == SECT_WATER_NOSWIM) &&
                 //!(world[ch->in_room].sector_type == SECT_WATER_SWIM) ) now hunt will work in water
 
@@ -833,45 +1093,59 @@ ACMD(do_move)
             }
 
             // Check for item_stay_zone in players inventory and equipment.
-            if (different_zone) {
-                prohibit_item_stay_zone_move(ch, was_in);
+            /* Taking the gear off can kill or remove the mover before it moves, as a failed
+             * check does: then nothing moves. */
+            if (different_zone && !prohibit_item_stay_zone_move(ch, was_in)) {
+                return;
             }
 
             char_from_room(ch);
             char_to_room(ch, to_room);
             do_look(ch, "\0", 0, 0, 0);
             GET_MOVE(ch) -= need_move;
-            if (!IS_AFFECTED(ch, AFF_SNEAK) || (subcmd == SCMD_FLEE) ||
-                number(0, 100) > GET_SKILL(ch, SKILL_SNEAK) + get_real_stealth(ch) - 25) {
+            if (!IS_AFFECTED(ch, AFF_SNEAK) || (subcmd == SCMD_FLEE) || number(0, 100) > GET_SKILL(ch, SKILL_SNEAK) + get_real_stealth(ch) - 25) {
                 sprintf(buf2, " enters from %s.", refer_dirs[rev_dir[cmd]]);
                 for (tmpvict = world[ch->in_room].people; tmpvict;
                      tmpvict = tmpvict->next_in_room) {
                     if ((tmpvict == ch) || !CAN_SEE(tmpvict, ch))
                         continue;
-                    if (!PRF_FLAGGED(ch, PRF_SPAM) && (subcmd == SCMD_FOLLOW) && ch->master &&
-                        ((tmpvict->master == ch->master) || (tmpvict == ch->master)))
+                    // Bug: checks !PRF_FLAGGED(ch, PRF_SPAM) (mover) instead of tmpvict.
+                    if (!PRF_FLAGGED(ch, PRF_SPAM) && (subcmd == SCMD_FOLLOW) && ch->master && ((tmpvict->master == ch->master) || (tmpvict == ch->master)))
                         continue;
                     show_char_to_char(ch, tmpvict, 0, buf2);
                 }
             } else if (IS_AFFECTED(ch, AFF_SNEAK))
                 snuck_in(ch);
 
-            if (!ch->spec_busy) {
-                special(ch, rev_dir[cmd] + 1, "", SPECIAL_ENTER, 0);
+            /* Arriving can remove the mover (a special, a script, the death
+             * room). The move still completes - its followers come after it
+             * as always - but the mover itself is not used again. */
+            special(ch, rev_dir[cmd] + 1, "", SPECIAL_ENTER, 0);
+            mover_gone = !char_exists(mover_number);
+
+            if (!mover_gone) {
+                call_trigger(ON_ENTER, (void*)&world[ch->in_room], (void*)ch, 0);
+                mover_gone = !char_exists(mover_number);
             }
 
-            call_trigger(ON_ENTER, (void *)&world[ch->in_room], (void *)ch, 0);
-
-            if (is_death)
+            if (is_death && !mover_gone) {
                 raw_kill(ch, NULL, 0);
+                mover_gone = !char_exists(mover_number);
+            }
         } else { // riding...
             if ((ch->mount_data.mount)->mount_data.rider != ch) {
                 send_to_char("You do not control your mount.\n\r", ch);
                 return;
             }
+            if (skip_before_enter_direction_intact) {
+                g_skip_next_before_enter_for = ch;
+            }
             res_flag = check_simple_move(ch, cmd, &need_move, subcmd);
+            if (mover_watch.freed()) {
+                return;
+            }
 
-            if (subcmd == SCMD_FOLLOW) {
+            if (subcmd == SCMD_FOLLOW && ch->master) {
                 if (res_flag != 0) {
                     act("ACK! $n could not follow, you lost $m!", TRUE, ch, 0, ch->master, TO_VICT);
                     act("ACK! You could not follow $M!", TRUE, ch, 0, ch->master, TO_CHAR);
@@ -907,8 +1181,11 @@ ACMD(do_move)
             }
             // GET_MOVE(ch) -= need_move;       // This belongs below.
             res_flag = check_simple_move(ch->mount_data.mount, cmd, &tmp_move, SCMD_MOUNT);
+            if (mover_watch.freed()) {
+                return;
+            }
 
-            if (subcmd == SCMD_FOLLOW) {
+            if (subcmd == SCMD_FOLLOW && ch->master) {
                 if (res_flag != 0) {
                     act("ACK! $n could not follow riding, you lost $m!", TRUE, ch, 0, ch->master,
                         TO_VICT);
@@ -946,65 +1223,87 @@ ACMD(do_move)
             // At this point, check for common orc "followers" to move before their
             // master does, just for group randomness.
 
-            if (is_fol) {
-                for (k = &fol_people; k; k = next_dude) {
-                    next_dude = k->next;
-                    if ((was_in == k->follower->in_room) &&
-                        (GET_POS(k->follower) >= POSITION_STANDING) &&
-                        (IS_NPC(k->follower) && MOB_FLAGGED(k->follower, MOB_ORC_FRIEND) &&
-                         MOB_FLAGGED(k->follower, MOB_PET)) &&
-                        (number(1, 100) > 50)) {
-                        // act("$n moves ahead of you.", FALSE, k->follower, 0, ch, TO_VICT);
-                        bzero((char *)&tmpwtl, sizeof(waiting_type));
-                        tmpwtl.cmd = cmd + 1;
-                        tmpwtl.subcmd = SCMD_FOLLOW;
-                        command_interpreter(k->follower, argument, &tmpwtl);
-                    }
+            for (const auto& fol : fol_people) {
+                char_data* follower = fol.first;
+                if (!char_exists(fol.second))
+                    continue;
+                if ((was_in == follower->in_room) && (GET_POS(follower) >= POSITION_STANDING) && (IS_NPC(follower) && MOB_FLAGGED(follower, MOB_ORC_FRIEND) && MOB_FLAGGED(follower, MOB_PET)) && (number(1, 100) > 50)) {
+                    // act("$n moves ahead of you.", FALSE, follower, 0, ch, TO_VICT);
+                    bzero((char*)&tmpwtl, sizeof(waiting_type));
+                    tmpwtl.cmd = cmd + 1;
+                    tmpwtl.subcmd = SCMD_FOLLOW;
+                    command_interpreter(follower, argument, &tmpwtl);
                 }
             }
+            /* A follower moving ahead can set off scripts that remove the mover. */
+            if (mover_watch.freed()) {
+                return;
+            }
 
+            /* ... or that unseat it, or remove its mount (which unseats it too). */
+            if (!IS_RIDING(ch)) {
+                return;
+            }
             GET_MOVE(ch->mount_data.mount) -= tmp_move;
 
             sprintf(buf2, "$N has forced you %s.\n\r", dirs[cmd]);
             act(buf2, FALSE, ch->mount_data.mount, 0, ch, TO_CHAR);
 
             res_flag = perform_move_mount(ch->mount_data.mount, cmd);
+            /* A move called off before anyone moved is a failed move: nobody follows, as when a
+             * walker's check fails above. */
+            if (res_flag == MOUNT_MOVE_CALLED_OFF) {
+                return;
+            }
+            /* Arriving can remove the rider as it can a walker, above. */
+            mover_gone = mover_watch.freed();
         }
 
-        msdp_room_update(ch);
-
         mounts = 0;
-        if (IS_RIDING(ch))
+        if (!mover_gone && IS_RIDING(ch))
             mounts++;
-        if (is_fol) { /* If success move followers */
-            for (k = &fol_people; k; k = next_dude) {
-                next_dude = k->next;
-                if ((was_in == k->follower->in_room) &&
-                    (GET_POS(k->follower) >= POSITION_STANDING)) {
-                    //	  act("You follow $N.\n\r", FALSE, k->follower, 0, ch, TO_CHAR);
-
-                    bzero((char *)&tmpwtl, sizeof(waiting_type));
-                    tmpwtl.cmd = cmd + 1;
-                    tmpwtl.subcmd = SCMD_FOLLOW;
-                    //	  do_move(k->follower, argument, &tmpwtl, cmd + 1, SCMD_FOLLOW);
-                    // Can not lead too many mounts:
-                    if (IS_NPC(k->follower) && (MOB_FLAGGED(k->follower, MOB_MOUNT))) {
-                        mounts++;
-                        if (mounts <= 2 || number(1, 20) != 20)
-                            command_interpreter(k->follower, argument, &tmpwtl);
-                        else
-                            send_to_char("One of your mounts has fallen behind!\r\n", ch);
-                    } else
-                        command_interpreter(k->follower, argument, &tmpwtl);
+        /* If success move followers */
+        for (const auto& fol : fol_people) {
+            char_data* follower = fol.first;
+            if (!char_exists(fol.second))
+                continue;
+            if (was_in != follower->in_room)
+                continue;
+            /* Not standing or still delayed: the follower never gets to try
+               the move, so tell both sides here. */
+            if ((GET_POS(follower) < POSITION_STANDING) || (follower->delay.wait_value > 0)) {
+                if (char_exists(mover_number)) {
+                    /* A player follower the leader cannot see stays unannounced. */
+                    act("ACK! $n could not follow, you lost $m!", !IS_NPC(follower), follower, 0, ch, TO_VICT);
+                    act("ACK! You could not follow $M!", FALSE, follower, 0, ch, TO_CHAR);
                 }
+            } else {
+                //	  act("You follow $N.\n\r", FALSE, follower, 0, ch, TO_CHAR);
+
+                bzero((char*)&tmpwtl, sizeof(waiting_type));
+                tmpwtl.cmd = cmd + 1;
+                tmpwtl.subcmd = SCMD_FOLLOW;
+                //	  do_move(follower, argument, &tmpwtl, cmd + 1, SCMD_FOLLOW);
+                // Can not lead too many mounts:
+                if (IS_NPC(follower) && (MOB_FLAGGED(follower, MOB_MOUNT))) {
+                    mounts++;
+                    if (mounts <= 2 || number(1, 20) != 20)
+                        command_interpreter(follower, argument, &tmpwtl);
+                    else if (char_exists(mover_number))
+                        send_to_char("One of your mounts has fallen behind!\r\n", ch);
+                } else
+                    command_interpreter(follower, argument, &tmpwtl);
             }
         }
     }
 }
 
-int find_door(struct char_data *ch, char *type, char *dir) {
+// Finds a room exit matching door keyword type and optional direction dir; notifies ch and
+// returns -1 if none matches.
+int find_door(const struct char_data* ch, const char* type, char* dir)
+{
     int door;
-    char *dirs[] = {"north", "east", "south", "west", "up", "down", "\n"};
+    char* dirs[] = { "north", "east", "south", "west", "up", "down", "\n" };
 
     if (*dir) /* a direction was specified */ {
         if ((door = search_block(dir, dirs, FALSE)) == -1) /* Partial Match */ {
@@ -1040,12 +1339,13 @@ int find_door(struct char_data *ch, char *type, char *dir) {
     }
 }
 
-ACMD(do_open) {
+ACMD(do_open)
+{
     int door, other_room, d1, d2;
     char type[MAX_INPUT_LENGTH], dir[MAX_INPUT_LENGTH];
-    struct room_direction_data *back;
-    struct obj_data *obj;
-    struct char_data *victim;
+    struct room_direction_data* back;
+    struct obj_data* obj;
+    struct char_data* victim;
 
     if (IS_SHADOW(ch)) {
         send_to_char("You are too insubstantial to do that.\n\r", ch);
@@ -1126,16 +1426,18 @@ ACMD(do_open) {
                         REMOVE_BIT(back->exit_info, EX_CLOSED);
                         if (back->keyword) {
                             sprintf(buf, "The %s is opened from the other side.\n\r",
-                                    fname(back->keyword));
+                                fname(back->keyword));
                             send_to_room(buf, EXIT(ch, door)->to_room);
                         } else
                             send_to_room("The door is opened from the other side.\n\r",
-                                         EXIT(ch, door)->to_room);
+                                EXIT(ch, door)->to_room);
                     }
         }
     }
     if (obj) {
-        if (obj->obj_flags.type_flag != ITEM_CONTAINER)
+        if (refuse_keyring(ch, obj, keyring_action::open_close)) {
+            /* refuse_keyring told ch */
+        } else if (obj->obj_flags.type_flag != ITEM_CONTAINER)
             send_to_char("That's not a container.\n\r", ch);
         else if (!IS_SET(obj->obj_flags.value[1], CONT_CLOSED))
             send_to_char("But it's already open!\n\r", ch);
@@ -1151,12 +1453,13 @@ ACMD(do_open) {
     }
 }
 
-ACMD(do_close) {
+ACMD(do_close)
+{
     int door, other_room, d1, d2;
     char type[MAX_INPUT_LENGTH], dir[MAX_INPUT_LENGTH];
-    struct room_direction_data *back;
-    struct obj_data *obj;
-    struct char_data *victim;
+    struct room_direction_data* back;
+    struct obj_data* obj;
+    struct char_data* victim;
 
     if (IS_SHADOW(ch)) {
         send_to_char("You are too insubstantial to do that.\n\r", ch);
@@ -1243,7 +1546,9 @@ ACMD(do_close) {
         }
     }
     if (obj) {
-        if (obj->obj_flags.type_flag != ITEM_CONTAINER)
+        if (refuse_keyring(ch, obj, keyring_action::open_close)) {
+            /* refuse_keyring told ch */
+        } else if (obj->obj_flags.type_flag != ITEM_CONTAINER)
             send_to_char("That's not a container.\n\r", ch);
         else if (IS_SET(obj->obj_flags.value[1], CONT_CLOSED))
             send_to_char("But it's already closed!\n\r", ch);
@@ -1257,41 +1562,68 @@ ACMD(do_close) {
     }
 }
 
-bool is_key(obj_data *item) { return item->obj_flags.type_flag == ITEM_KEY; }
+// Returns true if item has type ITEM_KEY.
+bool is_key(const obj_data* item) { return item->obj_flags.type_flag == ITEM_KEY; }
+
+/* True for an unbroken key that opens lock number key. */
+static bool is_usable_key(const obj_data* item, int key)
+{
+    return is_key(item) && item->item_number >= 0
+        && obj_index[item->item_number].virt == key
+        && !IS_SET(item->obj_flags.extra_flags, ITEM_BROKEN);
+}
+
+/* The direct contents of a keyring; keyrings inside other containers are not searched. */
+static obj_data* key_on_keyring(obj_data* ring, int key)
+{
+    if (!ring->is_keyring())
+        return NULL;
+    for (obj_data* item = ring->contains; item; item = item->next_content)
+        if (is_usable_key(item, key))
+            return item;
+    return NULL;
+}
 
 /* returns NULL if the character does not have the key (or it is broken),
                    a pointer to the key if the character does have the key  */
-obj_data *has_key(char_data *character, int key) {
-    for (obj_data *item = character->carrying; item; item = item->next_content)
-        if (obj_index[item->item_number].virt == key)
-            if (!(IS_SET(item->obj_flags.extra_flags, ITEM_BROKEN)))
-                if (is_key(item))
-                    return (item);
+obj_data* has_key(const char_data* character, int key)
+{
+    for (obj_data* item = character->carrying; item; item = item->next_content)
+        if (is_usable_key(item, key))
+            return (item);
 
-    if (character->equipment[HOLD])
-        if (obj_index[character->equipment[HOLD]->item_number].virt == key)
-            if (!(IS_SET(character->equipment[HOLD]->obj_flags.extra_flags, ITEM_BROKEN)))
-                if (is_key(character->equipment[HOLD]))
-                    return (character->equipment[HOLD]);
+    if (character->equipment[HOLD] && is_usable_key(character->equipment[HOLD], key))
+        return (character->equipment[HOLD]);
+
+    for (obj_data* item = character->carrying; item; item = item->next_content)
+        if (obj_data* found = key_on_keyring(item, key))
+            return found;
+
+    for (int slot = 0; slot < MAX_WEAR; ++slot)
+        if (character->equipment[slot])
+            if (obj_data* found = key_on_keyring(character->equipment[slot], key))
+                return found;
 
     return NULL;
 }
 
-void check_break_key(struct obj_data *obj, struct char_data *ch) {
-    if (!(IS_SET(obj->obj_flags.extra_flags, ITEM_BREAKABLE)) ||
-        IS_SET(obj->obj_flags.extra_flags, ITEM_BROKEN))
+// Marks an unbroken ITEM_BREAKABLE key as ITEM_BROKEN on use and notifies ch and the room.
+void check_break_key(struct obj_data* obj, struct char_data* ch)
+{
+    if (!(IS_SET(obj->obj_flags.extra_flags, ITEM_BREAKABLE)) || IS_SET(obj->obj_flags.extra_flags, ITEM_BROKEN))
         return;
     act("Unfortunately, $p breaks as $n uses it!", FALSE, ch, obj, 0, TO_ROOM);
     act("Unfortunately, $p breaks as you use it!", FALSE, ch, obj, 0, TO_CHAR);
     SET_BIT(obj->obj_flags.extra_flags, ITEM_BROKEN);
 }
 
-ACMD(do_lock) {
+ACMD(do_lock)
+{
     int door, other_room;
     char type[MAX_INPUT_LENGTH], dir[MAX_INPUT_LENGTH];
-    struct room_direction_data *back;
-    struct obj_data *obj;
-    struct char_data *victim;
+    struct room_direction_data* back;
+    struct obj_data* obj;
+    struct char_data* victim;
 
     if (IS_SHADOW(ch)) {
         send_to_char("You are too insubstantial to do that.\n\r", ch);
@@ -1306,7 +1638,9 @@ ACMD(do_lock) {
 
         /* this is an object */
 
-        if (obj->obj_flags.type_flag != ITEM_CONTAINER)
+        if (refuse_keyring(ch, obj, keyring_action::lock)) {
+            /* refuse_keyring told ch */
+        } else if (obj->obj_flags.type_flag != ITEM_CONTAINER)
             send_to_char("That's not a container.\n\r", ch);
         else if (!IS_SET(obj->obj_flags.value[1], CONT_CLOSED))
             send_to_char("Maybe you should close it first...\n\r", ch);
@@ -1352,12 +1686,13 @@ ACMD(do_lock) {
         }
 }
 
-ACMD(do_unlock) {
+ACMD(do_unlock)
+{
     int door, other_room;
     char type[MAX_INPUT_LENGTH], dir[MAX_INPUT_LENGTH];
-    struct room_direction_data *back;
-    struct obj_data *obj;
-    struct char_data *victim;
+    struct room_direction_data* back;
+    struct obj_data* obj;
+    struct char_data* victim;
 
     if (IS_SHADOW(ch)) {
         send_to_char("You are too insubstantial to do that.\n\r", ch);
@@ -1372,7 +1707,9 @@ ACMD(do_unlock) {
 
         /* this is an object */
 
-        if (obj->obj_flags.type_flag != ITEM_CONTAINER)
+        if (refuse_keyring(ch, obj, keyring_action::lock)) {
+            /* refuse_keyring told ch */
+        } else if (obj->obj_flags.type_flag != ITEM_CONTAINER)
             send_to_char("That's not a container.\n\r", ch);
         else if (!IS_SET(obj->obj_flags.value[1], CONT_CLOSED))
             send_to_char("Silly - it ain't even closed!\n\r", ch);
@@ -1421,7 +1758,8 @@ ACMD(do_unlock) {
 }
 
 ACMD(do_move);
-ACMD(do_enter) {
+ACMD(do_enter)
+{
     int door;
 
     //   ACMD(do_move);
@@ -1445,8 +1783,7 @@ ACMD(do_enter) {
         for (door = 0; door < NUM_OF_DIRS; door++)
             if (EXIT(ch, door))
                 if (EXIT(ch, door)->to_room != NOWHERE)
-                    if (!IS_SET(EXIT(ch, door)->exit_info, EX_CLOSED) &&
-                        IS_SET(world[EXIT(ch, door)->to_room].room_flags, INDOORS)) {
+                    if (!IS_SET(EXIT(ch, door)->exit_info, EX_CLOSED) && IS_SET(world[EXIT(ch, door)->to_room].room_flags, INDOORS)) {
                         do_move(ch, "", wtl, ++door, 0);
                         return;
                     }
@@ -1454,10 +1791,11 @@ ACMD(do_enter) {
     }
 }
 
-ACMD(do_leave) {
+ACMD(do_leave)
+{
     int door;
 
-    extern long secs_to_unretire(struct char_data *);
+    extern long secs_to_unretire(const struct char_data*);
     extern int r_mortal_start_room[];
 
     /* retired characters can 'leave' the retirement home */
@@ -1483,8 +1821,7 @@ ACMD(do_leave) {
         for (door = 0; door < NUM_OF_DIRS; door++)
             if (EXIT(ch, door))
                 if (EXIT(ch, door)->to_room != NOWHERE)
-                    if (!IS_SET(EXIT(ch, door)->exit_info, EX_CLOSED) &&
-                        !IS_SET(world[EXIT(ch, door)->to_room].room_flags, INDOORS)) {
+                    if (!IS_SET(EXIT(ch, door)->exit_info, EX_CLOSED) && !IS_SET(world[EXIT(ch, door)->to_room].room_flags, INDOORS)) {
                         do_move(ch, "", wtl, ++door, 0);
                         return;
                     }
@@ -1492,7 +1829,8 @@ ACMD(do_leave) {
     }
 }
 
-ACMD(do_stand) {
+ACMD(do_stand)
+{
     switch (GET_POS(ch)) {
     case POSITION_STANDING:
         act("You are already standing.", FALSE, ch, 0, 0, TO_CHAR);
@@ -1538,7 +1876,8 @@ ACMD(do_stand) {
     }
 }
 
-ACMD(do_sit) {
+ACMD(do_sit)
+{
     switch (GET_POS(ch)) {
     case POSITION_STANDING:
         act("You sit down.", FALSE, ch, 0, 0, TO_CHAR);
@@ -1568,7 +1907,8 @@ ACMD(do_sit) {
     }
 }
 
-ACMD(do_rest) {
+ACMD(do_rest)
+{
     switch (GET_POS(ch)) {
     case POSITION_STANDING:
         act("You sit down and rest your tired bones.", FALSE, ch, 0, 0, TO_CHAR);
@@ -1593,12 +1933,14 @@ ACMD(do_rest) {
         act("You stop floating around, and stop to rest your tired bones.", FALSE, ch, 0, 0,
             TO_CHAR);
         act("$n stops floating around, and rests.", FALSE, ch, 0, 0, TO_ROOM);
+        // Bug: sets POSITION_SITTING instead of POSITION_RESTING.
         GET_POS(ch) = POSITION_SITTING;
         break;
     }
 }
 
-ACMD(do_sleep) {
+ACMD(do_sleep)
+{
 
     if (IS_RIDING(ch))
         do_dismount(ch, "", 0, 0, 0);
@@ -1625,8 +1967,9 @@ ACMD(do_sleep) {
     }
 }
 
-ACMD(do_wake) {
-    struct char_data *tmp_char;
+ACMD(do_wake)
+{
+    struct char_data* tmp_char;
 
     one_argument(argument, arg);
     if (*arg) {
@@ -1669,9 +2012,10 @@ ACMD(do_wake) {
     }
 }
 
-ACMD(do_lose) {
-    follow_type *tmpfol;
-    char_data *tmpch;
+ACMD(do_lose)
+{
+    follow_type* tmpfol;
+    char_data* tmpch;
 
     one_argument(argument, buf);
 
@@ -1697,11 +2041,12 @@ ACMD(do_lose) {
     }
 }
 
-ACMD(do_follow) {
+ACMD(do_follow)
+{
     if (ch == NULL)
         return;
 
-    char_data *leader = NULL;
+    char_data* leader = NULL;
 
     one_argument(argument, buf);
 
@@ -1721,8 +2066,7 @@ ACMD(do_follow) {
         return;
     }
 
-    if (other_side(ch, leader) ||
-        (IS_NPC(leader) && MOB_FLAGGED(leader, MOB_MOUNT) && IS_AGGR_TO(leader, ch))) {
+    if (other_side(ch, leader) || (IS_NPC(leader) && MOB_FLAGGED(leader, MOB_MOUNT) && IS_AGGR_TO(leader, ch))) {
         sprintf(buf, "It doesn't want you to follow it.\n\r");
         send_to_char(buf, ch);
         return;
@@ -1764,21 +2108,23 @@ ACMD(do_follow) {
     }
 }
 
-ACMD(do_refollow) {
+ACMD(do_refollow)
+{
     if (ch->master == NULL) {
         send_to_char("But, you aren't following anyone!\n\r", ch);
         return;
     }
 
-    char_data *leader = ch->master;
+    char_data* leader = ch->master;
 
     stop_follower(ch, FOLLOW_REFOL);
     add_follower(ch, leader, FOLLOW_MOVE);
 }
 
-ACMD(do_lead) { // Added by Loman.
-    char_data *potential_mount;
-    char_data *mount;
+ACMD(do_lead)
+{ // Added by Loman.
+    char_data* potential_mount;
+    char_data* mount;
 
     while (*argument && (*argument <= ' '))
         argument++;
@@ -1792,8 +2138,7 @@ ACMD(do_lead) { // Added by Loman.
             send_to_char("There is nobody by that name.\n\r", ch);
             return;
         }
-        if (IS_NPC(potential_mount) && !IS_SET(potential_mount->specials2.act, MOB_MOUNT) ||
-            !IS_NPC(potential_mount)) {
+        if (IS_NPC(potential_mount) && !IS_SET(potential_mount->specials2.act, MOB_MOUNT) || !IS_NPC(potential_mount)) {
             send_to_char("You can not lead this.\n\r", ch);
             return;
         }
@@ -1852,13 +2197,14 @@ ACMD(do_lead) { // Added by Loman.
     add_follower(mount, ch, FOLLOW_MOVE);
 }
 
-ACMD(do_pull) {
+ACMD(do_pull)
+{
 
-    obj_data *obj;
+    obj_data* obj;
     int room_num, exit_num, next_room_num;
     int would_open; // 1 if open, 0 is close.
-    room_data *room;
-    room_data *next_room;
+    room_data* room;
+    room_data* next_room;
 
     if (IS_SHADOW(ch)) {
         send_to_char("You are too insubstantial to do that.\n\r", ch);
@@ -1877,8 +2223,13 @@ ACMD(do_pull) {
         return;
     }
 
-    if (!call_trigger(ON_PULL, obj, ch, 0))
+    /* A script that extracted the lever has freed it; the pull ends there, as for false. */
+    freed_watch puller_watch(ch);
+    const object_trigger_result pull_result = call_object_trigger(ON_PULL, obj, ch);
+    /* So does a script that removed the one pulling. */
+    if (pull_result != object_trigger_result::proceed || puller_watch.freed()) {
         return;
+    }
 
     if (obj->obj_flags.type_flag != ITEM_LEVER) {
         if (CAN_WEAR(obj, ITEM_TAKE)) {
@@ -1900,8 +2251,7 @@ ACMD(do_pull) {
     else
         room = 0;
 
-    if (!room || (exit_num < 0) || !room->dir_option[exit_num] ||
-        !room->dir_option[exit_num]->keyword) {
+    if (!room || (exit_num < 0) || !room->dir_option[exit_num] || !room->dir_option[exit_num]->keyword) {
         act("$P seems to be broken.", FALSE, ch, 0, obj, TO_CHAR);
         return;
     }
@@ -1941,8 +2291,7 @@ ACMD(do_pull) {
 
     exit_num = rev_dir[exit_num];
 
-    if (!next_room || (exit_num < 0) || !next_room->dir_option[exit_num] ||
-        !next_room->dir_option[exit_num]->keyword) {
+    if (!next_room || (exit_num < 0) || !next_room->dir_option[exit_num] || !next_room->dir_option[exit_num]->keyword) {
 
         return;
     }
@@ -1950,6 +2299,7 @@ ACMD(do_pull) {
     if (next_room->dir_option[exit_num]->to_room != room_num)
         return;
 
+    // Bug: opens next_room even when would_open == 0 if the two door sides were desynced.
     if (IS_SET(next_room->dir_option[exit_num]->exit_info, EX_CLOSED) || would_open) {
         REMOVE_BIT(next_room->dir_option[exit_num]->exit_info, EX_CLOSED);
         sprintf(buf, "The %s opens slowly.\n\r", next_room->dir_option[exit_num]->keyword);

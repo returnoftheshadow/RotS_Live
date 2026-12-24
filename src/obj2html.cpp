@@ -1,4 +1,4 @@
-/* obj2html.cc */
+// HTML object catalog generator (obj2html command).
 
 #include <sys/stat.h>
 
@@ -11,9 +11,18 @@
 #include "db.h" /* For REAL */
 #include "handler.h" /* For extract_obj() */
 #include "interpre.h" /* For ACMD() */
+#include "obj2html.h"
+#include "object_skins.h" /* For obj_is_skin() */
 #include "spells.h" /* For TYPE_xxx */
 #include "structs.h" /* For ITEM_xxx */
 #include "utils.h" /* For vmudlog() */
+
+#include <algorithm>
+#include <string>
+#include <tuple>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 
 extern struct index_data* obj_index;
 extern struct obj_data* obj_proto;
@@ -26,56 +35,48 @@ int entries; /* The number of entries in the current table so far*/
 int total_entries; /* The number of entries for all tables so far */
 int dump_all; /* If asserted, then we dump /all objects/ */
 
-/*
- * The type structure.
- *   - The 'title' field is displayed as the title of the table
- *     corresponding to this type;
- *   - 'keywords' is a NULL-terminated list of strings that
- *     associate input from the user with this type.
- *   - The 'typemask' stores which values from get_typemask()
- *     correspond to this type.
- *   - get_typemask() returns a bitvector of type-dependent data
- *     when given an object.
- *   - 'subtypes' is the list of subtypes of this type.
- *   - 'to_output' is for RUNTIME use!  During the declarations
- *     here, it should always be NULL.  It is used to hold all
- *     items which have been approved and are to be output as an
- *     item of this type.
- *   - 'num_to_output' is for RUNTIME use!  During these declarations,
- *     this value should be zero.  'num_to_output' is the number of
- *     objects stored in the to_output list.
- *   - 'valid_types' is for RUNTIME use!  During these declarations,
- *     it should always be set to zero.  It contains a bitvector that
- *     is set depending on what arguments the user supplies.  If the
- *     user requested to see a certain type, it will be set in valid_
- *     types.
- */
-/*
- * XXX: rewrite: get_typemask should be compare, anything that uses
- * get_typemask should instead check to see if compare returns 0 to
- * determine whether two items are of the same type mask.  No, this
- * is a different thing completely.  Compare function should be diff-
- * erent.
- */
-struct obj2html_type {
-    char* title; /* Title for a table of this type */
-    char** keywords;
-    unsigned long typemask;
-    unsigned long (*get_typemask)(struct obj_data*);
-    struct obj2html_type* subtypes;
-    struct obj_data** to_output; /* For runtime use */
-    int num_to_output; /* For runtime use */
-    unsigned long valid_types; /* For runtime use */
+/* Objects with data obj2html cannot show, listed in a table at the end. Sorted by parent, so
+ * the skins of a parent that is in no table come right under it. */
+struct obj2html_problem {
+    int parent; /* rnum the row sorts under */
+    int skin; /* 0 for the parent's own row, 1 for a skin of it */
+    int rnum;
+    std::string text;
+    bool operator<(const obj2html_problem& other) const
+    {
+        return std::tie(parent, skin, rnum) < std::tie(other.parent, other.skin, other.rnum);
+    }
 };
+static std::vector<obj2html_problem> obj2html_problems;
 
-/*
- * Weapon subtypes: currently, for every weapon type we only consider
- * an object a subtype depending on how many hands are required to
- * wield it.  This depends on bulk; the formula used in do_wield to
- * cause an automatic two-hand wield is: wield two-handed if bulk is
- * greater than 4.  In order to allow our user to specify multiple
- * bulks, we have to shift this into a bitvector.
- */
+/* Each parent's skins (rnums, in rnum order), found in one pass before the tables are written.
+ * Only parents that have skins get an entry; it is emptied when the command ends. */
+static std::unordered_map<int, std::vector<int>> obj2html_skins;
+
+/* Gives the skins map's memory back (clear() keeps the buckets). */
+static void obj2html_free_skins() { std::unordered_map<int, std::vector<int>>().swap(obj2html_skins); }
+
+/* Weapon types weapon_hit_type() knows; any other maps to TYPE_HIT and fits no weapon table. */
+static bool obj2html_weapon_type_ok(int type) { return type >= 0 && type <= 14; }
+
+/* Directions in dirs[]: NORTH..DOWN. */
+static bool obj2html_dir_ok(int dir) { return dir >= 0 && dir < NUM_OF_DIRS; }
+
+// Returns true if o is an internal "gizmo" placeholder object hidden from HTML tables.
+static bool obj2html_is_gizmo(const struct obj_data* o) { return !strcmp(o->short_description, "gizmo"); }
+
+/* The material's name, or the number in red when it is not a material. */
+static void obj2html_material_cell(FILE* f, int material)
+{
+    if (material >= 0 && material < num_of_object_materials)
+        fprintf(f, "         <TD> %s </TD>\n", object_materials[material]);
+    else
+        fprintf(f, "         <TD> <FONT COLOR=RED> %d </FONT> </TD>\n", material);
+}
+
+// Weapon handedness subtypes split by bulk (value[2]): 0-4 is one-handed, 5-10 is two-handed.
+// See struct obj2html_type in obj2html.h for field contracts.
+// History: history/obj2html.md#type-structure-and-handed-subtypes
 char* handed_keywords[][3] = {
     { "2h", "two-handed", NULL },
     { "1h", "one-handed", NULL }
@@ -85,6 +86,9 @@ char* handed_keywords[][3] = {
 unsigned long thmask = 1 << 5 | 1 << 6 | 1 << 7 | 1 << 8 | 1 << 9 | 1 << 10;
 unsigned long ohmask = 1 << 0 | 1 << 1 | 1 << 2 | 1 << 3 | 1 << 4;
 
+// Returns a single-bit mask for a weapon's bulk (value[2]).
+// Bug: shifts 1 << o->obj_flags.value[2] without range-checking value[2] (reachable for gizmo
+// weapons and for skins of bad-bulk weapons, which problem filtering skips).
 unsigned long
 handed_typemask(struct obj_data* o)
 {
@@ -173,6 +177,7 @@ char* weapon_keywords[][4] = {
     { "stab", NULL }
 };
 
+// Returns a single-bit mask for a weapon's hit type offset from TYPE_HIT.
 unsigned long
 weapon_typemask(struct obj_data* o)
 {
@@ -228,6 +233,7 @@ char* armor_keywords[][2] = {
     { "feet", NULL }
 };
 
+// Returns an armor object's wear_flags bitvector directly.
 unsigned long
 armor_typemask(struct obj_data* o)
 {
@@ -306,9 +312,11 @@ char* type_keywords[][2] = {
     { "boat", NULL },
     { "fountain", NULL },
     { "shield", NULL },
-    { "lever", NULL }
+    { "lever", NULL },
+    { "keyring", NULL }
 };
 
+// Returns a single-bit mask for the object's top-level ITEM_* type.
 unsigned long
 item_typemask(struct obj_data* o)
 {
@@ -395,6 +403,9 @@ struct obj2html_type obj2html_types[] = {
     { "Lever Objects", type_keywords[ITEM_LEVER],
         1 << ITEM_LEVER, item_typemask, NULL,
         NULL, 0, 0 },
+    { "Keyrings", type_keywords[ITEM_KEYRING],
+        1 << ITEM_KEYRING, item_typemask, NULL,
+        NULL, 0, 0 },
     { NULL, NULL, 0, NULL, NULL, NULL, 0, 0 }
 };
 
@@ -408,8 +419,8 @@ struct obj2html_type obj2html_types[] = {
  * function for an item of type ITEM_xxx match the format of
  * data printed in obj2html_xxx().
  */
-void obj2html_newtable(struct char_data* ch, FILE* f,
-    struct obj2html_type* t, int type)
+void obj2html_newtable(const struct char_data* ch, FILE* f,
+    const struct obj2html_type* t, int type)
 {
     vsend_to_char(ch, "Constructing object table '%s':\n",
         t->title);
@@ -459,7 +470,7 @@ void obj2html_newtable(struct char_data* ch, FILE* f,
             "          <TH> Hours Filled </TH>\n"
             "          <TH ALIGN=LEFT> Notes </TH>\n");
         break;
-    case 1 << ITEM_FOUNTAIN:
+    case ITEM_FOUNTAIN:
         fprintf(f,
             "          <TH> Drink Units </TH>\n"
             "          <TH ALIGN=LEFT> Notes </TH>\n");
@@ -475,6 +486,9 @@ void obj2html_newtable(struct char_data* ch, FILE* f,
         fprintf(f,
             "          <TH> Room </TH>\n"
             "          <TH> Direction </TH>\n");
+        break;
+    case ITEM_KEYRING:
+        fprintf(f, "          <TH> Can Carry </TH>\n");
         break;
     }
 
@@ -494,8 +508,8 @@ void obj2html_newtable(struct char_data* ch, FILE* f,
  * Finishes the writing of an HTML table; increments the total
  * number of entries by the entries in this table and sends output.
  */
-void obj2html_endtable(struct char_data* ch, FILE* f,
-    struct obj2html_type* t)
+void obj2html_endtable(const struct char_data* ch, FILE* f,
+    const struct obj2html_type* t)
 {
     vsend_to_char(ch, "\r\nTable '%s' created with %d entries.\r\n",
         t->title, entries);
@@ -506,6 +520,62 @@ void obj2html_endtable(struct char_data* ch, FILE* f,
     entries = 0;
 }
 
+/* The number of type dependent cells obj2html() writes for an item of this type. */
+static int obj2html_type_cells(int type)
+{
+    switch (type) {
+    case ITEM_LIGHT:
+    case ITEM_NOTE:
+    case ITEM_DRINKCON:
+    case ITEM_KEYRING:
+        return 1;
+    case ITEM_CONTAINER:
+    case ITEM_FOOD:
+    case ITEM_FOUNTAIN:
+    case ITEM_LEVER:
+        return 2;
+    case ITEM_ARMOR:
+    case ITEM_SHIELD:
+        return 4;
+    case ITEM_WEAPON:
+        return 5;
+    }
+    return 0;
+}
+
+/* Marks a skin's name under its parent's as "  - name" (HTML drops plain spaces). */
+#define OBJ2HTML_SKIN_INDENT "&nbsp;&nbsp;- "
+
+/*
+ * A row for a skin, written right after its parent's row. Only the cells a
+ * skin can set are filled: vnum, name (marked, with the parent's vnum),
+ * cost and material. Every other stat is the parent's, so its cell is left
+ * blank.
+ */
+int obj2html_skin(FILE* f, const struct obj_data* o, const struct obj_data* parent)
+{
+    int i;
+
+    fprintf(f, "     <TR ALIGN=RIGHT%s>\n",
+        IS_SET(o->obj_flags.extra_flags, ITEM_MAGIC) ? " BGCOLOR=33033" : "");
+    fprintf(f, "         <TD> %d </TD>\n", obj_index[o->item_number].virt);
+    fprintf(f, "         <TD ALIGN=LEFT> " OBJ2HTML_SKIN_INDENT "%s <I>(#%d)</I> </TD>\n",
+        o->short_description, obj_index[parent->item_number].virt);
+    for (i = obj2html_type_cells(GET_ITEM_TYPE(o)); i > 0; --i)
+        fprintf(f, "         <TD> </TD>\n");
+    fprintf(f, "         <TD> </TD>\n"); /* weight */
+    fprintf(f, "         <TD> %d </TD>\n", o->obj_flags.cost);
+    fprintf(f, "         <TD> </TD>\n"); /* level */
+    obj2html_material_cell(f, o->obj_flags.material);
+    fprintf(f, "          <TD ALIGN=LEFT> </TD>\n"); /* affections */
+    fprintf(f, "     </TR>\n");
+    ++entries;
+
+    return obj_index[o->item_number].virt;
+}
+
+// Writes one HTML table row for object o to f, increments entries, and returns o's vnum.
+// Column layout must match obj2html_newtable().
 int obj2html(FILE* f, struct obj_data* o)
 {
     int i, found;
@@ -536,6 +606,7 @@ int obj2html(FILE* f, struct obj_data* o)
         fprintf(f, "          <TD> %d </TD>\n", o->obj_flags.value[0]);
         fprintf(f, "          <TD> %d </TD>\n", o->obj_flags.value[1]);
         fprintf(f, "          <TD> %d </TD>\n", o->obj_flags.value[2]);
+        // Bug: passes struct attack_hit_type by value to fprintf %s instead of a char* field.
         fprintf(f, "          <TD> %s </TD>\n",
             attack_hit_text[weapon_hit_type(o->obj_flags.value[3]) - TYPE_HIT]);
         fprintf(f, "          <TD> %.1f </TD>\n", get_weapon_damage(o) / 10.0);
@@ -582,7 +653,13 @@ int obj2html(FILE* f, struct obj_data* o)
     case ITEM_LEVER:
         extern char* dirs[];
         fprintf(f, "         <TD> %d </TD>\n", o->obj_flags.value[0]);
-        fprintf(f, "         <TD> %s </TD>\n", dirs[o->obj_flags.value[1]]);
+        if (obj2html_dir_ok(o->obj_flags.value[1]))
+            fprintf(f, "         <TD> %s </TD>\n", dirs[o->obj_flags.value[1]]);
+        else /* shown in red here only: the footer is for objects no table lists */
+            fprintf(f, "         <TD> <FONT COLOR=RED> %d </FONT> </TD>\n", o->obj_flags.value[1]);
+        break;
+    case ITEM_KEYRING:
+        fprintf(f, "         <TD> %d </TD>\n", o->obj_flags.value[0]);
         break;
     }
 
@@ -590,9 +667,7 @@ int obj2html(FILE* f, struct obj_data* o)
     fprintf(f, "         <TD> %d </TD>\n", o->obj_flags.weight);
     fprintf(f, "         <TD> %d </TD>\n", o->obj_flags.cost);
     fprintf(f, "         <TD> %d </TD>\n", o->obj_flags.level);
-    if (o->obj_flags.material >= 0 && o->obj_flags.material < num_of_object_materials)
-        fprintf(f, "         <TD> %s </TD>\n",
-            object_materials[o->obj_flags.material]);
+    obj2html_material_cell(f, o->obj_flags.material);
 
     /* Affection list */
     fprintf(f, "          <TD ALIGN=LEFT>");
@@ -617,46 +692,81 @@ int obj2html(FILE* f, struct obj_data* o)
 }
 
 /*
- * Sets ALL matching typemasks; thus if this type 't' has a type
- * matching 'arg', it will be set; and if this 't' additionally
- * has some subtype that matches this arg, that subtype's
- * typemask will also be set.  Returns the number of types and
- * subtypes with matching keywords.
+ * Marks every type or subtype, at any depth, that has 'arg' as a keyword.
+ * Returns the number of types and subtypes that matched.
  */
-int check_keywords(struct obj2html_type* list, char* arg)
+int check_keywords(struct obj2html_type* list, const char* arg)
 {
     int i, j;
-    int types_selected;
-    char* c;
+    int types_selected = 0;
 
-    types_selected = 0;
-
-    /* Make sure to check all types in this list */
     for (i = 0; list[i].title != NULL; ++i) {
-        /* Now check all keywords for this type */
         for (j = 0; list[i].keywords[j] != NULL; ++j)
             if (!strcmp(arg, list[i].keywords[j])) {
-                ++types_selected;
                 SET_BIT(list[i].valid_types, list[i].typemask);
-
-                /* now we need the next keyword */
-                /* If this type matched, then its subtypes may match */
-                if (list[i].subtypes)
-                    types_selected += check_keywords(list[i].subtypes, arg);
+                ++types_selected;
             }
+        if (list[i].subtypes)
+            types_selected += check_keywords(list[i].subtypes, arg);
     }
 
     return types_selected;
 }
 
-void build_output(struct obj2html_type* list, struct obj_data* o)
+/* The index of the first type in list the object belongs to, -1 for none. */
+static int obj2html_subtype_of(const struct obj2html_type* list, struct obj_data* o)
+{
+    for (int i = 0; list[i].title != NULL; ++i)
+        if (IS_SET(list[i].typemask, list[i].get_typemask(o)))
+            return i;
+    return -1;
+}
+
+/* Whether this type or any type below it was named. */
+static int named_at_or_below(const struct obj2html_type* t)
+{
+    if (t->valid_types)
+        return 1;
+    if (t->subtypes)
+        for (int i = 0; t->subtypes[i].title != NULL; ++i)
+            if (named_at_or_below(&t->subtypes[i]))
+                return 1;
+    return 0;
+}
+
+/*
+ * Whether list[i] is taken. Types named here win; failing that, types with a
+ * named type below them ("slash" alone takes the weapons); failing that, all
+ * of them ("weapon" alone takes every weapon table). So "slash 2h" is the
+ * two-handed slashing weapons, not every two-handed weapon.
+ */
+int obj2html_taken(const struct obj2html_type* list, int i)
+{
+    int k, named = 0, below = 0;
+
+    for (k = 0; list[k].title != NULL; ++k) {
+        named |= list[k].valid_types != 0;
+        below |= named_at_or_below(&list[k]);
+    }
+    if (named)
+        return list[i].valid_types != 0;
+    if (below)
+        return named_at_or_below(&list[i]);
+    return 1;
+}
+
+/*
+ * Files the object under every taken leaf type it belongs to (see
+ * obj2html_taken); 'all' ("obj2html all") takes every type.
+ */
+void build_output(struct obj2html_type* list, struct obj_data* o, int all)
 {
     int i, j;
 
     /* Alright, check every type in this list of types */
     for (i = 0; list[i].title != NULL; ++i) {
-        /* Was this item in the bitvector types selected by the user? */
-        if (IS_SET(list[i].valid_types, list[i].get_typemask(o)) || (dump_all && IS_SET(list[i].typemask, list[i].get_typemask(o)))) {
+        /* Is this item of this type, and was the type taken? */
+        if (IS_SET(list[i].typemask, list[i].get_typemask(o)) && (all || obj2html_taken(list, i))) {
 
             /*
              * If there are subtypes, then we have to continue recursing until
@@ -667,21 +777,20 @@ void build_output(struct obj2html_type* list, struct obj_data* o)
              * and it is good for outputting.
              */
             if (list[i].subtypes)
-                build_output(list[i].subtypes, o);
+                build_output(list[i].subtypes, o, all);
             else {
-                if (!strcmp(o->short_description, "gizmo"))
+                if (obj2html_is_gizmo(o))
+                    return;
+                /* A skin is written after its parent (dump_output), not on its own. */
+                if (o->obj_flags.skin_base)
                     return;
 
                 /* First, make the tables bigger so that they can hold it */
                 RECREATE(list[i].to_output, struct obj_data*,
                     list[i].num_to_output + 1, list[i].num_to_output);
 
-                /* Now insert the item into the table in a type-dependent order */
-                /* XXX: Right now, we're just sorting by level.  Once we make
-                 * item-dependent comparison functions, we'll be able to sort
-                 * in item-dependent fashion.
-                 */
-                /* Find where to insert to preserve sorted order */
+                // Insert sorted by descending item level.
+                // History: history/obj2html.md#build-output-sorting-plan
                 for (j = 0; j < list[i].num_to_output; ++j)
                     if (o->obj_flags.level > list[i].to_output[j]->obj_flags.level)
                         break;
@@ -696,12 +805,10 @@ void build_output(struct obj2html_type* list, struct obj_data* o)
     }
 }
 
-/*
- * XXX: The only reason we have a character argument here is to allow
- * per-vnum output.  This can probably be removed once the the whole
- * system is known to be working.
- */
-void dump_output(struct char_data* ch, FILE* f, struct obj2html_type* list)
+// Recursively writes HTML tables for all populated leaf types in list, appending each parent's
+// non-gizmo skins, reporting progress to ch, and freeing each leaf's to_output array.
+// History: history/obj2html.md#dump-output-character-argument
+void dump_output(const struct char_data* ch, FILE* f, struct obj2html_type* list)
 {
     int i, j, vnum;
 
@@ -709,26 +816,50 @@ void dump_output(struct char_data* ch, FILE* f, struct obj2html_type* list)
         if (list[i].subtypes)
             dump_output(ch, f, list[i].subtypes);
         else {
-            /*
-             * XXX: The num_to_output check is only here to protect the
-             * GET_ITEM_TYPE call from operating on a null to_output list.
-             * Once we have per-type headers, we won't need this at all.
-             */
+            // Skip empty leaf tables before dereferencing to_output[0] for GET_ITEM_TYPE.
+            // History: history/obj2html.md#dump-output-empty-table-guard
             if (list[i].num_to_output) {
                 obj2html_newtable(ch, f, &list[i],
                     GET_ITEM_TYPE(list[i].to_output[0]));
                 for (j = 0; j < list[i].num_to_output; ++j) {
-                    vnum = obj2html(f, list[i].to_output[j]);
+                    struct obj_data* parent = list[i].to_output[j];
+                    vnum = obj2html(f, parent);
                     vsend_to_char(ch, " %5d", vnum);
 
                     if (!(entries % 10))
                         vsend_to_char(ch, "\r\n");
+
+                    auto skins = obj2html_skins.find(parent->item_number);
+                    if (skins == obj2html_skins.end())
+                        continue;
+                    for (int skin : skins->second) {
+                        if (obj2html_is_gizmo(&obj_proto[skin]))
+                            continue;
+                        vnum = obj2html_skin(f, &obj_proto[skin], parent);
+                        vsend_to_char(ch, " %5d", vnum);
+
+                        if (!(entries % 10))
+                            vsend_to_char(ch, "\r\n");
+                    }
                 }
                 vsend_to_char(ch, "\r\n");
                 obj2html_endtable(ch, f, &list[i]);
                 RELEASE(list[i].to_output);
             }
         }
+    }
+}
+
+/*
+ * Frees the tables build_output made, for a run that writes no page.
+ */
+static void obj2html_release(struct obj2html_type* list)
+{
+    for (int i = 0; list[i].title != NULL; ++i) {
+        RELEASE(list[i].to_output);
+        list[i].num_to_output = 0;
+        if (list[i].subtypes)
+            obj2html_release(list[i].subtypes);
     }
 }
 
@@ -749,6 +880,43 @@ void obj2html_clear(struct obj2html_type* list)
 }
 
 /*
+ * Writes the table of objects with data obj2html could not show, sorted by
+ * vnum with each parent's skins right under it, the problem in red, and
+ * empties the list. Returns how many problem objects it listed (not their skins).
+ */
+int obj2html_problem_table(FILE* f)
+{
+    if (obj2html_problems.empty())
+        return 0;
+    std::sort(obj2html_problems.begin(), obj2html_problems.end());
+    fprintf(f, "\n"
+               "<BR> <BR>\n"
+               "<CENTER>\n"
+               "<H2> Problem Objects </H2>\n"
+               "<TABLE BORDER=0 CELLPADDING=4 CELLSPACING=1>\n"
+               "     <TR ALIGN=RIGHT>\n"
+               "          <TH> Vnum </TH>\n"
+               "          <TH ALIGN=LEFT> Item Name </TH>\n"
+               "          <TH ALIGN=LEFT> Problem </TH>\n"
+               "     </TR>\n");
+    for (const auto& problem : obj2html_problems) {
+        fprintf(f, "     <TR ALIGN=RIGHT>\n");
+        fprintf(f, "         <TD> %d </TD>\n", obj_index[problem.rnum].virt);
+        fprintf(f, "         <TD ALIGN=LEFT> %s%s </TD>\n", problem.skin ? OBJ2HTML_SKIN_INDENT : "",
+            obj_proto[problem.rnum].short_description);
+        fprintf(f, "         <TD ALIGN=LEFT> <FONT COLOR=RED> %s </FONT> </TD>\n",
+            problem.text.c_str());
+        fprintf(f, "     </TR>\n");
+    }
+    fprintf(f, "</TABLE>\n"
+               "</CENTER>\n");
+    int listed = std::count_if(obj2html_problems.begin(), obj2html_problems.end(),
+        [](const obj2html_problem& problem) { return problem.skin == 0; });
+    std::vector<obj2html_problem>().swap(obj2html_problems); /* written: nothing kept between runs */
+    return listed;
+}
+
+/*
  * Create an html file (named object_dump.html for the moment) and
  * create a nice, tabularly structured output for easy viewing of
  * object data.  Now we expect to be one directory below the rots/
@@ -763,10 +931,12 @@ ACMD(do_obj2html)
     char* c;
     int i, selected;
     FILE* obj2html_start(void);
-    FILE* obj2html_finish(struct char_data*, FILE * f);
+    FILE* obj2html_finish(const struct char_data*, FILE* f);
 
     /* Clear all output lists and valid type masks */
     obj2html_clear(obj2html_types);
+    obj2html_problems.clear();
+    obj2html_free_skins();
 
     /* Parse arguments.  NOTE: one_argument() guarantees lower case */
     selected = dump_all = 0;
@@ -791,20 +961,65 @@ ACMD(do_obj2html)
         vsend_to_char(ch, "Found %d matching types and subtypes.\r\n",
             selected);
 
+    /* Each parent's skins, before any parent is placed. */
+    for (i = 0; i <= top_of_objt; ++i)
+        if (obj_is_skin(obj_proto[i])) {
+            int base = real_object(obj_proto[i].obj_flags.skin_base);
+            if (base >= 0)
+                obj2html_skins[base].push_back(i);
+        }
+
     /* Make the tables */
-    for (i = 0; i < top_of_objt; ++i)
-        build_output(obj2html_types, &obj_proto[i]);
+    for (i = 0; i <= top_of_objt; ++i) {
+        struct obj_data* o = &obj_proto[i];
+        /* A weapon or armor that fits no table of its type is listed as a problem, with its skins
+         * under it (they have its stats). A bad weapon type belongs to no kind, so any weapon run
+         * lists it; a bad bulk only when its kind (whips, slashing...) is in the run. */
+        std::string problem;
+        if (GET_ITEM_TYPE(o) == ITEM_WEAPON && !obj_is_skin(*o)
+            && (dump_all || obj2html_taken(obj2html_types, ITEM_WEAPON - 1))) {
+            int kind = obj2html_subtype_of(weapon_subtypes, o);
+            if (!obj2html_weapon_type_ok(o->obj_flags.value[3]))
+                problem = "weapon type " + std::to_string(o->obj_flags.value[3]) + " is not a weapon type";
+            else if ((o->obj_flags.value[2] < 0 || o->obj_flags.value[2] > 10)
+                && (dump_all || (kind >= 0 && obj2html_taken(weapon_subtypes, kind))))
+                problem = "bulk " + std::to_string(o->obj_flags.value[2]) + " fits no one- or two-handed table";
+        } else if (GET_ITEM_TYPE(o) == ITEM_ARMOR && !obj_is_skin(*o)
+            && (dump_all || obj2html_taken(obj2html_types, ITEM_ARMOR - 1))
+            && obj2html_subtype_of(armor_subtypes, o) < 0)
+            problem = "wear flags " + std::to_string(o->obj_flags.wear_flags) + " fit no armor table";
+        /* A "gizmo" placeholder stays hidden, as build_output hides it. */
+        if (!problem.empty() && !obj2html_is_gizmo(o)) {
+            obj2html_problems.push_back({ i, 0, i, problem });
+            auto skins = obj2html_skins.find(i);
+            if (skins != obj2html_skins.end())
+                for (int skin : skins->second)
+                    if (!obj2html_is_gizmo(&obj_proto[skin]))
+                        obj2html_problems.push_back({ i, 1, skin, "skin of " + std::to_string(obj_index[i].virt) });
+            continue;
+        }
+        build_output(obj2html_types, o, dump_all);
+    }
 
     /* Write the tables */
     f = obj2html_start();
     if (f == NULL) {
         vsend_to_char(ch, "Failed to start the HTML dump.\r\n");
+        obj2html_free_skins();
+        obj2html_release(obj2html_types);
+        obj2html_problems.clear();
         return;
     }
 
     dump_output(ch, f, obj2html_types);
 
+    int problems = obj2html_problem_table(f);
+    if (problems)
+        vsend_to_char(ch, "%d problem object%s listed at the end.\r\n",
+            problems, problems == 1 ? "" : "s");
+
     f = obj2html_finish(ch, f);
+    obj2html_free_skins();
 }
 
 /*
@@ -851,7 +1066,7 @@ FILE* obj2html_start(void)
  * Finishes the entire HTML page.  Closes the file and makes
  * a usage announcement.
  */
-FILE* obj2html_finish(struct char_data* ch, FILE* f)
+FILE* obj2html_finish(const struct char_data* ch, FILE* f)
 {
     fprintf(f, "</BODY>\n"
                "</HTML>\n");

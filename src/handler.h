@@ -14,162 +14,377 @@
 #include "platdef.h" /* For sh_int, ush_int, byte, etc. */
 #include "structs.h" /* For the RENT_CRASH macro */
 
-/* handling the affected-structures */
-#define AFFECT_TOTAL_UPDATE 3
-#define AFFECT_TOTAL_SET 1
-#define AFFECT_TOTAL_REMOVE 2
-#define AFFECT_TOTAL_TIME 4
+// Mode flags for affect_total() / affect_total_room() bitmask passes.
+inline constexpr int AFFECT_TOTAL_UPDATE = 3; // Remove + set (full recalculation).
+inline constexpr int AFFECT_TOTAL_SET = 1; // Re-apply equipment and active affects.
+inline constexpr int AFFECT_TOTAL_REMOVE = 2; // Strip affects and reset base stats.
+inline constexpr int AFFECT_TOTAL_TIME = 4; // Time-tick pass (re-assert race affects).
 
-#define AFFECT_MODIFY_SET 1
-#define AFFECT_MODIFY_REMOVE 0
-#define AFFECT_MODIFY_TIME 2
+// Mode arguments for affect_modify() / affect_modify_room().
+inline constexpr int AFFECT_MODIFY_SET = 1; // Apply modifier and set bitvector bits.
+inline constexpr int AFFECT_MODIFY_REMOVE = 0; // Negate modifier and clear bitvector bits.
+inline constexpr int AFFECT_MODIFY_TIME = 2; // Time-tick pass (re-assert race affects).
 
-void affect_total_room(struct room_data* room, int mode = AFFECT_TOTAL_UPDATE);
+// No-op placeholder for room affect totals.
+void affect_total_room(const struct room_data* room, int mode = AFFECT_TOTAL_UPDATE);
+// Applies or removes affect bitvector flags on room (add: AFFECT_MODIFY_*).
 void affect_modify_room(struct room_data* room, byte loc, int mod, long bitv, char add);
-void affect_to_room(struct room_data* room, struct affected_type* af);
+// Adds a copy of af to room and applies its flags.
+void affect_to_room(struct room_data* room, const struct affected_type* af);
+// Removes af from room, reverses its flags, and frees it.
 void affect_remove_room(struct room_data* room, struct affected_type* af);
-void affect_from_room(struct room_data* room, byte skill);
 
+// Recalculates ch's effective stats and affect bits from equipment and active affects.
 void affect_total(struct char_data* ch, int mode = AFFECT_TOTAL_UPDATE);
+// Applies or removes one affect modifier (loc/mod/bitv/counter) on ch (add: AFFECT_MODIFY_*).
 void affect_modify(struct char_data* ch, byte loc, int mod, long bitv, char add, sh_int counter);
-void affect_to_char(struct char_data* ch, struct affected_type* af);
+// Applies a copy of af to ch and updates ch's stats.
+void affect_to_char(struct char_data* ch, const struct affected_type* af);
+// Returns the wear-off message for spell_number, or NULL if it has no entry
+// (an existing entry may be the empty string).
+const char* spell_wear_off_message(int spell_number);
+
+// Notifies ch that af is wearing off, then removes af from ch.
 void affect_remove_notify(struct char_data*, struct affected_type*);
+// Removes af from ch, reverses its effects, frees it, and updates ch's stats.
+// Precondition: af must be on ch->affected.
 void affect_remove(struct char_data* ch, struct affected_type* af);
-void affect_from_char_notify(struct char_data*, byte);
+// Removes every affect of type skill from ch.
 void affect_from_char(struct char_data* ch, byte skill);
 
+#include <stddef.h>
+
+class death_watch;
+
+// Returns the first affect of type skill on character starting at firstaf (or ch->affected),
+// or NULL if not found.
 affected_type* affected_by_spell(const char_data* character, byte skill, affected_type* firstaf = 0);
+// Returns the first spell affect matching spell on room, or NULL if none.
 affected_type* room_affected_by_spell(const room_data* room, int spell);
 
+// Applies af to ch, merging with any existing affect of the same type (avg_dur and avg_mod
+// are ignored).
 void affect_join(struct char_data* ch, struct affected_type* af,
     char avg_dur, char avg_mod);
 
-/* utility */
+// Utility
+
+// Creates a money object worth amount copper (must be > 0; exits the process otherwise).
 struct obj_data* create_money(int amount);
+// Case-insensitive keyword match of str against namelist (full != 0 requires a whole-word
+// match). Returns 1 on match, 0 otherwise.
 int isname(const char* str, const char* namelist, char full = 1);
-char* fname(char* namelist);
+// Returns the leading alphabetic word of namelist in a shared static buffer (not thread-safe).
+char* fname(const char* namelist);
 
-/* ******** objects *********** */
+// Objects
 
+// Adds object to ch's inventory and updates carry weight and count.
 void obj_to_char(struct obj_data* object, struct char_data* ch);
+// Removes object from its carrier's inventory (unequipping it if worn) and updates carry weight.
 void obj_from_char(struct obj_data* object);
 
-void equip_char(struct char_data* ch, struct obj_data* obj, int pos);
-struct obj_data* unequip_char(struct char_data* ch, int pos);
+// How equip_char and unequip_char treat an item's spells (APPLY_SPELL) and its poison. Its stat
+// affects are given or taken either way.
+enum class gear_change {
+    // Someone puts the item on or takes it off: equip casts its spells; removal follows
+    // unequip_char's removal rule; poison hurts the wearer.
+    cast,
+    // The game dresses or strips someone coming into or leaving the game (login, rent, quit,
+    // removal): only a spell that gives a lasting affect for as long as the item is worn
+    // (item_spell_is_worn_affect) gives or takes it. No other spell is cast and the poison hurts
+    // nobody, so the wearer and the item are never freed. cast_quietly_worn_gear casts the rest.
+    quiet,
+};
 
-struct obj_data* get_obj_in_list(char* name, struct obj_data* list);
+/* Puts <obj>, held by nobody, on <ch> in <pos>. With gear_change::cast, putting it on can hurt
+ * the wearer: a spell the item casts on its wearer, or the poison it gives (5 damage, and death
+ * at 0 hit points or fewer). The blow can kill the wearer or set off a script that removes the
+ * wearer or the item. Returns false when the wearer or the item was freed: the caller must touch
+ * neither again, and one that must know which watches it with a freed_watch. Returns true
+ * otherwise, whether or not the item is worn: an item refused for its alignment or race goes into
+ * the inventory, and one a death stripped off lies in the corpse. */
+bool equip_char(struct char_data* ch, struct obj_data* obj, int pos,
+    gear_change change = gear_change::cast);
+// Takes the item in <pos> off <ch> and returns it; logs and returns null when nothing is worn
+// there. The item is left for the caller to put somewhere. Only item_spell_handles_removal
+// spells run their removal effect (see gear_change::quiet). With gear_change::cast, poison
+// removal damage can hurt and free the wearer unless dead or in no room: a caller that uses
+// the wearer afterwards watches it with a freed_watch, and puts the item where the wearer was
+// if it is gone. The item a freed wearer took off is held by nobody.
+struct obj_data* unequip_char(struct char_data* ch, int pos,
+    gear_change change = gear_change::cast);
+// Takes off every item <wearer> has equipped, as unequip_char does with <change>, and extracts
+// each one. Returns false as soon as taking an item off frees <wearer>; the caller must not
+// touch <wearer> again. Returns true when the wearer is still in the game.
+[[nodiscard]] bool extract_worn_gear(char_data* wearer, gear_change change = gear_change::cast);
+// Extracts every object in <holder>'s inventory, with its contents.
+void extract_carried_objects(char_data* holder);
+// Whether a character was poisoned before its gear went on, for cast_quietly_worn_gear.
+enum class poison_before_gear {
+    absent,
+    present,
+};
+// Casts on <wearer> what putting its gear on quietly (gear_change::quiet) passed over: each item
+// spell that is not a worn affect, then the poison's blow once if <prior_poison> is absent and
+// <wearer> is poisoned now. Call it once, when <wearer> stands in its room. A cast may free or
+// strip any item or kill anyone in the room; nothing more is cast once <stop_at_death> (null for
+// none) reports a death. Returns false when <wearer> was freed: do not touch it again. A null
+// <wearer> is logged and nothing is cast.
+bool cast_quietly_worn_gear(struct char_data* wearer, poison_before_gear prior_poison,
+    const death_watch* stop_at_death = nullptr);
+/* Encumbrance weight an item of this weight adds when worn in this slot. */
+int worn_encumb_weight(int weight, int slot);
+
+// Finds the Nth object in list matching name (supports "N.keyword"), or NULL.
+struct obj_data* get_obj_in_list(const char* name, struct obj_data* list);
+// Finds the first object in list with prototype real number num, or NULL.
 struct obj_data* get_obj_in_list_num(int num, struct obj_data* list);
+// Finds the first object in list with virtual number vnum (returns NULL if vnum == 0).
 struct obj_data* get_obj_in_list_vnum(int vnum, struct obj_data* list);
+// Searches list and nested containers for the first object with real number num, or NULL.
 struct obj_data* get_obj_in_list_num_containers(int num, struct obj_data* list);
+// Counts objects in list with real number num, or all objects in list when num == 0.
 int count_obj_in_list(int num, struct obj_data* list);
-/* returns the number of objects with this virtual number.
-    if num == 0, returns the total number of objects */
 
-struct obj_data* get_obj(char* name);
-struct obj_data* get_obj_num(int nr);
+// Finds the Nth object in the world matching name, or NULL.
+struct obj_data* get_obj(const char* name);
 
+// Places object in room (no-op if object is null).
 void obj_to_room(struct obj_data* object, int room);
+// Removes object from its current room.
 void obj_from_room(struct obj_data* object);
+// Places obj inside container obj_to, updating container weights when change_weight != 0.
 void obj_to_obj(struct obj_data* obj, struct obj_data* obj_to, char change_weight = 1);
+// Removes obj from its enclosing container and updates container weights (aborts if not in one).
 void obj_from_obj(struct obj_data* obj);
+// Recursively sets carried_by = ch on list, its siblings, and all nested contents.
 void object_list_new_owner(struct obj_data* list, struct char_data* ch);
 
+// Removes obj and its nested contents from the world and frees them.
 void extract_obj(struct obj_data* obj);
 
-/* ******* characters ********* */
+// Characters
+
+// Returns 1 if character and other are on opposing sides, 0 otherwise.
 int other_side(const char_data* character, const char_data* other);
+// Returns 1 if ch_race and i_race are on opposing race-war sides, 0 otherwise.
 int other_side_num(int ch_race, int i_race);
 
-struct char_data* get_char_room(char* name, int room);
-struct char_data* get_char_num(int nr);
-struct char_data* get_char(char* name);
+// Finds the Nth character in room matching name (no visibility check), or NULL.
+struct char_data* get_char_room(const char* name, int room);
+// Finds the Nth character in the world matching name (no visibility check), or NULL.
+struct char_data* get_char(const char* name);
 
+// Removes ch from its current room, ending any room_lend and stopping combat.
 void char_from_room(struct char_data* ch);
+// Places ch into room.
 void char_to_room(struct char_data* ch, int room);
+// Removes ch from the world. Frees NPCs and linkless PCs; for connected PCs, moves ch to
+// new_room when >= 0 or returns them to the main menu.
 void extract_char(struct char_data* ch, int new_room = -1);
 
-int in_affected_list(struct char_data* ch);
+/* Lends a character a room it does not stand in, for code that asks where it is (the procedures
+ * on the far side of a door it knocks on), while it stays on its own room's list of people.
+ * char_from_room and extract_char first end any lend of the character they are given, putting it
+ * back where it stands, so that it leaves the right room, and free_char ends any lend of the
+ * character it frees; otherwise the lend puts it back when it goes out of scope. A lend must be a local variable: lends nest, and each ends in the reverse
+ * order of its making. */
+class room_lend {
+public:
+    /* Lends <character>, which stands in a room, the room <lent_room>. */
+    room_lend(char_data* character, int lent_room);
+    ~room_lend();
 
-/* find if character can see */
-int keyword_matches_char(struct char_data*, struct char_data*, char*);
-struct char_data* get_char_room_vis(struct char_data* ch, char* name,
-    int dark_ok = 0);
-struct char_data* get_player_vis(struct char_data* ch, char* name);
-struct char_data* get_char_vis(struct char_data* ch, char* name,
-    int dark_ok = 0);
-struct obj_data* get_obj_in_list_vis(struct char_data* ch, char* name,
-    struct obj_data* list, int num);
-struct obj_data* get_obj_vis(struct char_data* ch, char* name);
-struct obj_data* get_object_in_equip_vis(struct char_data* ch,
-    char* arg, struct obj_data* equipment[], int* j);
+    room_lend(const room_lend&) = delete;
+    room_lend& operator=(const room_lend&) = delete;
 
+    /* Ends every lend of <character>, putting it back in the room it stands in. */
+    static void end_for(char_data* character);
+
+private:
+    // The newest lend still in scope; each points on to the one made before it. Null when nothing
+    // is lent, which is nearly always, so char_from_room pays one test.
+    static room_lend* newest;
+
+    // The character lent the room; null once the lend has ended.
+    char_data* m_character;
+    // The room the character stands in, given back when the lend ends.
+    int m_own_room;
+    // The lend made before this one, which is the newest again once this one goes.
+    room_lend* m_older;
+};
+
+// Returns non-zero if keyword matches vict as perceived by ch.
+int keyword_matches_char(const struct char_data*, const struct char_data*, const char*);
+// Finds the Nth character in ch's room matching name and visible to ch (dark_ok ignores dark).
+struct char_data* get_char_room_vis(struct char_data* ch, const char* name,
+    int dark_ok = 0);
+// Finds a visible PC matching name exactly, or NULL.
+struct char_data* get_player_vis(struct char_data* ch, const char* name);
+// Finds the Nth visible character matching name (ch's room first, then the world), or NULL.
+struct char_data* get_char_vis(struct char_data* ch, const char* name,
+    int dark_ok = 0);
+// Finds an object in list: by 1-based ordinal when num < 9999, or by "N.name" with visibility
+// check when num >= 9999. only_type filters by item type (-1 matches any type).
+struct obj_data* get_obj_in_list_vis(const struct char_data* ch, const char* name,
+    struct obj_data* list, int num, int only_type = -1);
+// Finds the Nth visible object matching name (inventory, room, then world), or NULL.
+struct obj_data* get_obj_vis(const struct char_data* ch, const char* name);
+// Finds the first equipped item visible to ch matching arg, writing its slot index to *j, or NULL.
+struct obj_data* get_object_in_equip_vis(const struct char_data* ch,
+    const char* arg, struct obj_data* equipment[], int* j);
+
+/* Splits "N.name": returns N (1 with no number, 0 if N is not a number)
+ * and leaves just the keyword in *name. */
+int get_number(char** name);
+/* A container named by arg for put, get, look and examine: generic_find
+ * with bits and FIND_OBJ_BELT_KEYRING. */
+int find_container(struct char_data* ch, const char* arg, int bits,
+    struct char_data** tar_ch, struct obj_data** tar_obj);
+/* The keyring on this belt slot if it answers to name by any keyword
+ * (nullptr name: any keyring), else nullptr. */
+struct obj_data* belt_keyring(struct char_data* ch, int slot, const char* name);
+/* A keyring is always open and has no lock: for a keyring, tells ch so and
+ * returns true; false for anything else. */
+enum class keyring_action { open_close,
+    lock };
+bool refuse_keyring(struct char_data* ch, const struct obj_data* obj, keyring_action action);
+
+// Links ch as a follower of leader (check circle_follow() first to prevent cycles).
 void add_follower(struct char_data* ch, struct char_data* leader, int mode);
+// Detaches ch from its master (FOLLOW_MOVE clears charm/tame state; FOLLOW_REFOL only unlinks).
 void stop_follower(struct char_data* ch, int mode);
-char circle_follow(struct char_data* ch, struct char_data* victim, int mode);
+// Returns TRUE if making ch follow victim would create a follow cycle, FALSE otherwise.
+char circle_follow(const struct char_data* ch, struct char_data* victim, int mode);
+// Detaches ch from its master, followers, and group.
 void die_follower(struct char_data* ch);
+// True if <entry> is on <leader>'s follower list and still stands for <follower>. <entry> and
+// <follower> are compared by address until <entry> is found there, so either may have gone (a
+// null one is never found).
+bool is_follower_entry(const char_data* leader, const follow_type* entry, const char_data* follower);
 
-#define FOLLOW_MOVE 1
-#define FOLLOW_GROUP 2
-#define FOLLOW_REFOL 3
+// Follower mode tags for add_follower() / stop_follower().
+inline constexpr int FOLLOW_MOVE = 1;
+inline constexpr int FOLLOW_GROUP = 2;
+inline constexpr int FOLLOW_REFOL = 3;
 
-/* find all dots */
-
+// Parses "all" / "all.<kw>" / "<kw>" in arg (stripping leading "all." in place) and returns
+// FIND_ALL, FIND_ALLDOT, or FIND_INDIV.
 int find_all_dots(char* arg);
 
-#define FIND_INDIV 0
-#define FIND_ALL 1
-#define FIND_ALLDOT 2
+// Return values of find_all_dots().
+inline constexpr int FIND_INDIV = 0;
+inline constexpr int FIND_ALL = 1;
+inline constexpr int FIND_ALLDOT = 2;
 
-/* Generic Find */
-
-int generic_find(char* arg, int bitvector, struct char_data* ch,
+// Searches scopes selected in bitvector (FIND_*) for arg on behalf of ch, writing *tar_ch or
+// *tar_obj and returning the matching FIND_* bit (or 0 if not found).
+int generic_find(const char* arg, int bitvector, struct char_data* ch,
     struct char_data** tar_ch, struct obj_data** tar_obj);
 
-#define FIND_CHAR_ROOM 1
-#define FIND_CHAR_WORLD 2
-#define FIND_OBJ_INV 4
-#define FIND_OBJ_ROOM 8
-#define FIND_OBJ_WORLD 16
+// Scope bitmask flags for generic_find().
+inline constexpr int FIND_CHAR_ROOM = 1;
+inline constexpr int FIND_CHAR_WORLD = 2;
+inline constexpr int FIND_OBJ_INV = 4;
+inline constexpr int FIND_OBJ_ROOM = 8;
+inline constexpr int FIND_OBJ_WORLD = 16;
 
-#define FIND_OBJ_EQUIP 32
+inline constexpr int FIND_OBJ_EQUIP = 32;
+// Belt keyrings come last (put, get, look in, examine): the worn-gear step passes over belt
+// keyrings, then searches them after the room with "N.name" numbering past the longer of the
+// inventory and room match lists. Returns FIND_OBJ_BELT_KEYRING when matched.
+inline constexpr int FIND_OBJ_BELT_KEYRING = 64;
 
-/* prototypes from crash save system */
+// Crash-save system
 
-int Crash_get_filename(char* orig_name, char* filename);
-int Crash_delete_file(char* name);
-int Crash_delete_crashfile(struct char_data* ch);
-int Crash_clean_file(char* name);
-void Crash_listrent(struct char_data* ch, char* name);
+// Writes orig_name's crash-save path into filename; returns 0 if orig_name is empty, else 1.
+int Crash_get_filename(const char* orig_name, char* filename);
+// Deletes name's crash-save file; returns 0 on invalid name, else 1.
+int Crash_delete_file(const char* name);
+// Boot-time check that opens name's crash-save file and reads its header; always returns 0.
+int Crash_clean_file(const char* name);
+// Displays rented objects saved in name's crash-save file to ch.
+void Crash_listrent(const struct char_data* ch, const char* name);
 // int	Crash_load(struct char_data *ch);
+// Saves ch's gear, aliases, and followers to disk with rent_code.
 void Crash_crashsave(struct char_data* ch, int rent_code = RENT_CRASH);
+// Saves an idled-out character's rentable gear with RENT_TIMEDOUT and extracts carried items.
 void Crash_idlesave(struct char_data* ch);
+// Saves every connected PC's gear and player file.
 void Crash_save_all(void);
-FILE* Crash_get_file_by_name(char* name, char* mode);
+// Opens name's crash-save file with fopen mode, or returns NULL on error.
+FILE* Crash_get_file_by_name(const char* name, const char* mode);
+// Loads ch's saved items and returns the open FILE* positioned past them, or NULL on failure.
+FILE* Crash_load(struct char_data* ch);
+// Frees every alias of character, leaving it none.
+void free_aliases(char_data& character);
+// Brings <ch>, just read from its player file, into its room with its gear, aliases and followers,
+// then casts what the quiet dressing passed over (cast_quietly_worn_gear): <ch>'s gear first, then
+// each follower's as it comes in. Nothing more is cast once <ch> dies. Returns false when a cast
+// freed <ch>: the caller must not touch it again.
+[[nodiscard]] bool load_character(struct char_data* ch);
+// What a follower record's flag_config says the follower was when it was saved.
+inline constexpr int FOL_MOUNT = 0;
+inline constexpr int FOL_ORC_FRIEND = 1;
+inline constexpr int FOL_TAMED = 2;
+inline constexpr int FOL_GUARDIAN = 3;
+// Stages raw object-save bytes in memory for ch's next Crash_load() call.
+void stage_account_backed_object_bytes_for_character(const struct char_data* ch, const char* bytes, size_t length);
+// Clears any staged account-backed object-save bytes for ch.
+void clear_account_backed_object_bytes_for_character(const struct char_data* ch);
 
-/* prototypes from fight.c */
+// Combat and mob memory
+
+// Engages ch in combat against victim.
 void set_fighting(struct char_data* ch, struct char_data* victim);
+// Disengages ch from combat.
 void stop_fighting(struct char_data* ch);
+// Legacy 1-arg prototype (use the 2-arg overload above).
 void stop_follower(struct char_data* ch);
+// Executes one melee attack round from ch against victim with weapon/attack type.
 void hit(struct char_data* ch, struct char_data* victim, int type);
-void forget(struct char_data* ch, struct char_data* victim);
+// Removes victim from NPC ch's remembered-enemy list.
+void forget(struct char_data* ch, const struct char_data* victim);
+// Adds victim to NPC ch's remembered-enemy list.
 void remember(struct char_data* ch, struct char_data* victim);
+// Deals dam damage of attacktype to victim at hit_location; returns 1 if victim dies or is freed.
 int damage(struct char_data* ch, struct char_data* victim, int dam, int attacktype, int hit_location);
+// Checks sanctuary protection on victim against ch; returns 1 if attack proceeds, 0 if blocked.
 int check_sanctuary(char_data* ch, char_data* victim);
+// Where the wearable gear in a dead character's containers goes when its corpse is made.
+enum class CorpseGear { LEFT_IN_CONTAINERS, GATHERED };
+// Makes <character>'s corpse, holding its gear, in the room it stands in, and returns it.
+// Declared here for the tests (object_text_tests.cpp).
+obj_data* make_physical_corpse(char_data* character, CorpseGear corpse_gear, int attack_type);
 
+// Formats sum (in copper) as gold/silver/copper text in a shared static buffer (mode != 0 appends
+// " coin"/" coins").
 char* money_message(int sum, int mode = 0);
 
+// Returns non-zero if character slot num is currently active.
 int char_exists(int num);
+// Marks character slot num as active (no-op if out of range).
 void set_char_exists(int num);
+// Marks character slot num as inactive (no-op if out of range).
 void remove_char_exists(int num);
+// Allocates an active character slot for mob and sets mob->abs_number (-1 if null; exits if full).
 int register_npc_char(struct char_data*);
+// Allocates an active character slot for PC ch and sets ch->abs_number.
 int register_pc_char(struct char_data*);
 
-int can_swim(struct char_data* ch);
+// Returns TRUE if ch can traverse water, FALSE otherwise.
+int can_swim(const struct char_data* ch);
 
+// Dismounts ch (and any characters riding ch).
 void stop_riding(struct char_data* ch);
-void stop_riding_all(struct char_data* mount); /*emergency dismount */
+// Dismounts every character currently riding mount.
+void stop_riding_all(const struct char_data* mount);
+// Returns the race-war zone power weight for character level lev.
 int char_power(int lev);
+// Recomputes race-war faction power totals across all zones.
 void recalc_zone_power();
-int report_zone_power(char_data* ch);
+// Returns 1 if good dominates ch's zone, -1 if an opposing evil/magi side dominates, or 0.
+int report_zone_power(const char_data* ch);
 
 #endif /* HANDLER_H */

@@ -1,5 +1,16 @@
 # Repository Guidelines
 
+## Priorities
+The product is the live game server, which runs on Linux. When two goals conflict, the higher one wins:
+1. The live server on Linux: stable, correct and fast for the people playing on it.
+2. A development environment that matches the live server, so that what passes there holds on live.
+3. Everything else: features, tools, cleanup.
+4. Cross-platform support. It is welcome and worth keeping in mind, but the needs of production come first.
+
+Cross-platform can mean two different things, so say which one you mean:
+- Developing on another system: editing, building and testing from a Mac or Windows machine. The Docker setup is the shared way to do this. Other personal setups are fine too; each is looked after by the person who uses it.
+- Hosting on another system: running a game server on something other than Linux, such as a test game on Windows. Improvements that help with this are welcome when they do not get in the way of the priorities above.
+
 ## Project Structure & Module Organization
 - src/: C/C++ game server sources, headers, and build scripts (`Makefile`, `CMakeLists.txt`).
 - bin/: Built server binary (`ageland`) and backup (`ageland~`).
@@ -8,32 +19,88 @@
 - proxy/: Rust workspace member (`cargo` crate) for proxy/CLI utilities.
 - release-notes/, game design docs/, code documentation/: Docs and release history.
 
+## Planning & Scope
+- When a GitHub issue exists for the work, it holds the scope: read it and its comments first, and link it from the pull request. If the scope changes, say so on the issue.
+- Small changes need no issue; the pull request description is the record.
+- Do not keep a shared status or feature-list file in the repository.
+
 ## Build, Test, and Development Commands
-- Bootstrap data: `cd src && make setup` — creates required runtime directories/files under `lib/`, `log/`, and `bin/`.
-- Build (Make): `cd src && make all` — compiles C/C++ sources to `bin/ageland`.
-- Run: `cd src && make run` or `./bin/ageland -p &` — starts server in background.
-- Clean: `cd src && make clean` — removes `*.o` objects.
-- CMake alt build: `cmake -S src -B build && cmake --build build` (C++17).
+The game and its unit tests are 32-bit Linux programs, so pick the route that fits your machine. Native is the default. We recommend Docker when your machine can run it, because its image has the live server's Linux and compiler.
+
+Native, on Linux with the 32-bit packages from the README's prerequisites (`make configure` stops with an error without them):
+- Configure: `make configure` — generates the CMake build tree in `build/`. The first configure downloads GoogleTest; without network access, see README.md prerequisite 6.
+- Bootstrap data: `make setup` — creates required runtime directories/files under `lib/`, `log/`, and `bin/`.
+- Build: `make build` — compiles C/C++ sources to `bin/ageland`.
+- Test: `make test` — builds and runs the GoogleTest-based C++ unit tests.
+- Run: `make run` — builds and starts the server in the foreground on port 3791. Use any free port with `make run PORT=<n>`.
+- Account smoke test: `make smoke-account` — builds the game and proxy and runs the account flow through the proxy. It needs world files and Rust. See "Testing Guidelines" for when to run it.
+- Clean: `make clean` — removes build outputs from the configured tree.
+- Raw CMake fallback: `cmake -S src -B build -DCMAKE_CXX_COMPILER=g++ && cmake --build build --target ageland`
+
+Docker, recommended, and the route for a Mac or any machine without 32-bit support (details in `docs/BUILD.md`):
+- `scripts/rots-docker.sh build` — builds the toolchain image, once and after a `Dockerfile` change.
+- `scripts/rots-docker.sh compile` — compiles the server.
+- `scripts/rots-docker.sh test` — builds and runs the unit tests; it passes GoogleTest flags through, such as `--gtest_filter=PlayerFinalize.*`.
+- `scripts/rots-docker.sh boot` — compiles and starts the server on port 1024.
+
+Either way:
+- Starting the server needs world files in `lib/world/`, which are not in this repository. Compiling, unit tests and integration scenarios do not.
+- Integration scenarios: `make integration PYTHON=.venv/bin/python GROUP=<name>` runs one group. Name the groups that cover your change: a change to a game `.cpp` file selects none by itself, in `make integration-changed` or in CI. To have CI run a group, put `@integration-test-<group>` in the pull request description. Setup and full syntax are in `tests/integration/README.md`.
 - Rust proxy: `cargo build -p proxy` | `cargo test -p proxy` | `cargo run -p proxy -- --help`.
 
 ## Coding Style & Naming Conventions
-- Formatter: run `cd src && make format` (WebKit style). Prefer this over local defaults; CI expects formatted diffs.
-- .clang-format: present for IDEs; indentation 4 spaces; column limit ~100.
+- Formatter: `.clang-format` is the authority: WebKit style, 4-space indentation, no column limit. Format only the lines you changed: stage or commit them, then run `git clang-format $(git merge-base HEAD origin/<base branch>)`.
+- Do not run `make format` or the `format` target on a change you will commit. They reformat thousands of lines you did not touch. CI does not check formatting.
 - Filenames: lower_snake_case for `.cpp`/`.h` (e.g., `act_comm.cpp`, `protocol.h`).
 - C/C++: functions/variables lower_snake_case; constants UPPER_SNAKE_CASE; types TitleCase where applicable.
 - Rust (proxy): follow `rustfmt` defaults; module/file lowercase with underscores.
 
+### New C++ code
+These rules cover new code, new tests and the test helpers they use. Do not convert existing code in passing.
+- Write standard C++17. The live server runs on Linux, and nobody needs a macOS or Windows build to contribute (see "Priorities" above).
+- If a portable or cross-platform option is available without additional cost, prefer it, such as `std::filesystem`, `std::chrono` or `<fstream>` over a POSIX call. Do not make cross-platform concerns a blocker: Linux-specific code is fine when it is the better choice.
+- Give every variable, parameter and function a name that says what it holds or does, such as `remaining_hours` or `variable_index`. `i` is fine as the counter of a short loop; otherwise avoid one- and two-letter names, and vague ones such as `tmp` and `data`.
+- Prefer standard types (`std::string`, `std::string_view`, `std::array`, `std::vector`, `std::optional`) to raw buffers, and named constants to magic numbers.
+- Brace every block and put one statement on a line.
+- Example: `src/protocol.h`, `src/protocol.cpp` and their tests.
+
 ## Testing Guidelines
-- C/C++: no formal unit tests; perform smoke tests by building and running locally. Verify server boots, accepts connections, and changed features behave as expected.
+- Bug fixes, in this order. If someone only wants to discuss a bug, investigate and report without changing code.
+  1. Find the cause, and confirm that a fix is wanted if nobody has asked for one.
+  2. Write a unit or integration test that fails because of the bug, and see it fail.
+  3. Fix the bug and see the test pass.
+- Changes to current gameplay, or to anything else a player, builder or client can observe:
+  1. Before the change, write a test that passes on today's behaviour, unless one already exists. This is the legacy test.
+  2. Make the change, and add a test for the new behaviour.
+  3. Keep the legacy test as the record of the old behaviour. In an integration scenario, mark it as a strict expected failure (the `rots-integration-scenario` skill, "Decide the pin"). In GoogleTest, turn it into a check that the old result no longer happens, with a name that says what it was, such as `SummonDistanceBonusIsNotTheXorFormula`. Never use `DISABLED_`.
+- Refactors that should not change behaviour:
+  1. Before the refactor, make sure tests pin what the code does today, odd cases included. Write any that are missing against the unchanged code, see them pass, and commit them first. For a large refactor, give them their own pull request.
+  2. Refactor without editing those tests, and keep them passing on every commit. If one has to change because it checked an internal detail, say which and why in the pull request.
+  3. Leave odd behaviour the tests reveal as it is, and fix it in a separate change.
+  - Example: the `protocol.cpp` rewrite (#606), checked by the tests added before it (#605).
+- Crash and memory-safety fixes need no legacy test. Changes only to comments, formatting or documentation need no test. When a test is not practical, say why in the pull request and add the next-best automated coverage.
+- Unit or integration: a rule inside one function, on state a fixture can build, is a GoogleTest test in `src/tests/`. Behaviour that needs a running server (commands, messages, several characters online, game time) is a scenario under `tests/integration/`; follow the `rots-integration-scenario` skill (`.agents/skills/rots-integration-scenario/SKILL.md`), which also covers extending the harness.
+- Run the unit tests before opening a pull request, by either route above, and list what you ran.
+- New code: add tests when the surrounding module supports them. Look past the happy path: malformed input, rollback and error paths, unproven assumptions, and assertions too weak to catch a realistic regression.
+- Account, login or authentication changes: also run `make smoke-account`. CI has no world files, so it skips this step, and a green run does not mean it passed. Without world files or Rust, or on the Docker route, run the account scenarios instead (`make integration PYTHON=.venv/bin/python GROUP="account_login or account_menu"`). They use the shipped server but not the proxy, so say in the pull request that the proxy was not tested.
+- Changes players can see: also try them on a running server when you can. Other changes need no manual server check.
+- C/C++ test style: prefer behavior-oriented GoogleTest names that read clearly in CTest output, such as `ReturnsConfiguredWeaponType` instead of terse names like `WeaponType`. Use readable assertions like `EXPECT_TRUE` when appropriate, and add concise failure messages that explain the expectation and include important domain values when a failure would otherwise be cryptic.
+- Do not modify production code solely to accommodate tests. Prefer test fixtures, helper builders, dependency-free coverage, and existing public behavior. Only introduce a production seam for testability when it is also a legitimate design improvement, and call that out explicitly.
 - Rust: write unit/integration tests in `proxy/`; run with `cargo test -p proxy` and keep coverage reasonable.
+- Memory checks: a pull request that fixes a memory error, or changes how memory is owned or freed (`free_char`/`free_obj`/`extract_*`, `new`/`delete`, containers keyed by pointer, buffer or string copies), names the tests that prove it in its description so the `ASan` workflow runs them under AddressSanitizer: `@asan-test-unit=<gtest filter>` for unit tests and `@asan-test-scenario=<file>::<test>` for scenarios, each repeatable. Many of these tests only fail under ASan. Do not write the token syntax anywhere else in a description, even in backticks: every token outside an HTML comment is read as a real one. Use `@asan-test-all` only when asked, since it uses about 9 runners on every push. Full syntax: `tests/integration/README.md`, "Memory checks on request (ASan)".
+
+## Review Workflow
+- Get one independent review, from a person or a separate agent, before finalizing a change to login or accounts, saved files, memory ownership, or how input from the network is handled. Other changes need none beyond the normal pull request review.
+- Give the reviewer the diff and its context. Ask for findings first, with severity, file references and concrete recommendations, covering correctness, regressions, test quality and security.
+- Address each finding, or say in the pull request why it is deferred. Repeat the review only when the fixes change the approach.
+- Which agents or tools you review with, beyond this, is your own choice and belongs in your own settings.
 
 ## Commit & Pull Request Guidelines
 - Commits: concise, imperative subject (<=72 chars). Reference issues/PRs, e.g., "ranger: fix stun timing (#255)".
 - Scope small, logically grouped changes; include short body for context when needed.
-- PRs: describe changes, link issues, list validation steps (build/run commands), and note data/world impacts. Include logs/screens where useful.
+- PRs: follow `.github/pull_request_template.md`. Describe changes, link any issue, list validation steps (build/run commands), and note data/world impacts. Include logs/screens where useful.
 - Do not commit generated binaries or runtime data (`bin/`, `build/`, many `lib/` paths are git-ignored).
 
 ## Security & Configuration
 - World files live in a separate repo; keep `lib/world/` and player data out of commits.
 - Never check in PII or live server logs (`log/`). Use local testing accounts and sanitized samples.
-

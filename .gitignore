@@ -34,10 +34,14 @@ bin/
 .idea/
 lib/last_cmds
 lib/crash_cmds
+lib/perf_history
+lib/perf_log
 lib/world/
 lib/players/
 lib/plrobjs/
 lib/exploits/
+lib/legacy_archive/
+lib/misc/highest_player_id*
 lib/misc/pklist
 lib/core
 lib/boards
@@ -47,14 +51,20 @@ CVS/
 old/
 backup/
 lib/misc/plrmail
+lib/accounts/
 lib/misc/maze.dat
 lib/misc/mdl
 lib/misc/mudlle.keys
 lib/misc/oldcrimelist
 lib/misc/pk*
 lib/misc/repair*
+lib/misc/xnames*
+tools/__pycache__/
+tests/integration/**/__pycache__/
+.venv/
 core/
 *~
+autorun
 autorun4000
 switchserver.sh
 crashes
@@ -77,3 +87,13 @@ target/
 
 # cmake
 .cache
+cmake_test_discovery*.json
+
+# macOS
+.DS_Store
+**/.DS_Store
+
+# make dependency files and the levgen tool binary
+*.d
+levgen/levgen
+scripts/__pycache__/

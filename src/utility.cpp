@@ -8,38 +8,35 @@
  *  CircleMUD is based on DikuMUD, Copyright (C) 1990, 1991.               *
  ************************************************************************ */
 
-/**************************************************************************
- * ROTS Documentation                                                      *
- *                                                                         *
- *                                                                         *
- * Universal list                                                          *
- *   A simple linked list structure which can hold pointers to char_data   *
- *   room_data or obj_data.  The number of universal_list structures are   *
- *   counted with universal_list_counter, and the number actively used in  *
- *   lists is held in used_in_universal_list.  Pool_to_list will add a new *
- *   or existing but unused universal_list structure into a linked list.   *
- **************************************************************************/
+// universal_list nodes hold pointers to char_data, room_data, or obj_data.
+// pool_to_list() allocates or pops a node and prepends it to a list; from_list_to_pool() unlinks
+// and frees a node (note: currently frees directly rather than returning nodes to the pool).
+// History: history/utility.md#universal-list-documentation
 
 #include "platdef.h"
 
-#if defined PREDEF_PLATFORM_LINUX
+#if defined PREDEF_PLATFORM_POSIX
 #include <arpa/telnet.h>
 #endif
 
 #include <assert.h>
+#include <cstring>
 #include <ctype.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-#include <cstring>
 
+#include "ascii.h"
 #include "color.h"
 #include "comm.h"
 #include "db.h"
+#include "freed_watch.h"
 #include "handler.h"
 #include "interpre.h"
+#include "perf_monitor.h"
+#include "rots_net.h"
 #include "spells.h"
 #include "structs.h"
 #include "utils.h"
@@ -50,6 +47,9 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
+#include <limits>
+#include <string>
 
 extern struct time_data time_info;
 extern struct room_data world;
@@ -59,16 +59,10 @@ extern struct char_data* character_list;
 extern struct char_data* mob_proto;
 extern int max_race_str[];
 extern struct char_data* waiting_list;
-int get_power_of_arda(char_data* ch);
+int get_power_of_arda(const char_data* ch);
 
-static void check_container_proto(struct obj_data* obj, struct char_data* ch);
-
-/*
- * Adds data to the char_data structure specifying that
- * `ch' has been retired (the PLR_RETIRED bit), sets the
- * time at which `ch' retired (specials1.retiredon), and
- * appends a retirement exploit to `ch's exploits.
- */
+// Marks ch PLR_RETIRED, stamps specials2.retiredon, and logs a retirement exploit record.
+// History: history/utility.md#retire-character-notes
 void retire(struct char_data* ch)
 {
     SET_BIT(PLR_FLAGS(ch), PLR_RETIRED);
@@ -88,10 +82,10 @@ void unretire(struct char_data* ch)
     ch->specials2.retiredon = 0;
 }
 
-/*
- * Return the 7bit ascii value of an 8bit accented character
- * if we do not support the character, return 0
- */
+// Maps an 8-bit Latin-1 accented character to 7-bit ASCII.
+// Bug: unmapped high bytes (128-191, 253-255) return 255 (0xFF) rather than 0. The c < 128 test
+// relies on the build's -funsigned-char; with a signed char every byte would pass through
+// unchanged.
 char unaccent(char c)
 {
 #define B(bottom, c, top) ((c) >= (bottom) && (c) <= (top))
@@ -145,6 +139,9 @@ char unaccent(char c)
     return 255;
 }
 
+// Returns about 200 * sqrt(i) by interpolating square_root[] (ch is unused).
+// Bug: square_root[] has 171 elements, so any i >= 680 reads square_root[171] out of bounds
+// (unreachable from get_weapon_damage today).
 inline int
 do_squareroot(int i, struct char_data* ch)
 {
@@ -154,11 +151,30 @@ do_squareroot(int i, struct char_data* ch)
     return ((4 - i % 4) * square_root[i / 4] + (i % 4) * square_root[i / 4 + 1]);
 }
 
+namespace {
+// The game hour's fast-update phase last published through set_current_time_phase(); 0 until
+// the first one.
+int current_time_phase = 0;
+} // namespace
+
 char get_current_time_phase()
 {
-    extern int pulse;
+    static_assert(FAST_UPDATE_RATE <= std::numeric_limits<char>::max(),
+        "Every time phase fits in a char.");
+    return static_cast<char>(current_time_phase);
+}
 
-    return (pulse % (SECS_PER_MUD_HOUR * 4)) / PULSE_FAST_UPDATE;
+void set_current_time_phase(int time_phase)
+{
+    if (time_phase < 0 || time_phase >= FAST_UPDATE_RATE) {
+        const std::string message = std::string("SYSERR: ") + __func__ + ": ignoring time phase "
+            + std::to_string(time_phase) + ", outside 0 to " + std::to_string(FAST_UPDATE_RATE - 1)
+            + ".";
+        log(message.c_str());
+        return;
+    }
+
+    current_time_phase = time_phase;
 }
 
 int default_exit_width[] = {
@@ -178,7 +194,7 @@ int default_exit_width[] = {
     0
 };
 
-int get_race_weight(struct char_data* ch)
+int get_race_weight(const struct char_data* ch)
 {
     int gender_mod;
 
@@ -243,7 +259,7 @@ int get_race_weight(struct char_data* ch)
     return 0;
 }
 
-int get_race_height(struct char_data* ch)
+int get_race_height(const struct char_data* ch)
 {
     int gender_mod;
 
@@ -309,7 +325,7 @@ int get_race_height(struct char_data* ch)
 }
 
 sh_int
-get_race_perception(struct char_data* ch)
+get_race_perception(const struct char_data* ch)
 {
     switch (GET_RACE(ch)) {
     case RACE_GOD:
@@ -351,7 +367,7 @@ get_race_perception(struct char_data* ch)
 }
 
 sh_int
-get_naked_perception(struct char_data* ch)
+get_naked_perception(const struct char_data* ch)
 {
     int tmp;
 
@@ -369,12 +385,14 @@ get_naked_perception(struct char_data* ch)
 }
 
 sh_int
-get_naked_willpower(struct char_data* ch)
+get_naked_willpower(const struct char_data* ch)
 {
     return GET_PROF_LEVEL(PROF_CLERIC, ch) + GET_WILL(ch) - (get_confuse_modifier(ch) / 10);
 }
 
-int get_exit_width(struct room_data* room, int dir)
+// Returns the explicit exit_width for room's exit in direction dir, or the sector default
+// (-1 if room is null, dir is out of range, or no exit exists).
+int get_exit_width(const struct room_data* room, int dir)
 {
     if (!room || (dir < 0) || (dir >= NUM_OF_DIRS))
         return -1;
@@ -387,13 +405,45 @@ int get_exit_width(struct room_data* room, int dir)
     return default_exit_width[room->sector_type];
 }
 
-int string_to_new_value(char* arg, int* value)
+/*
+ * A flag answer can hold several changes, "p4 m2 p7", applied left to right.
+ * It stops at the first word that is not p or m plus a bit number 0-31; that
+ * word is left in *stopped (the changes before it stay made).
+ */
+int string_to_new_value(char* arg, int* value, char** stopped)
 {
+    char* p;
+    int bit;
+
+    if (stopped)
+        *stopped = 0;
     while (*arg && (*arg <= ' '))
         arg++;
 
     if (!*arg)
         return *value;
+
+    if (*arg == 'p' || *arg == 'P' || *arg == 'm' || *arg == 'M') {
+        while (*arg) {
+            p = arg + 1;
+            bit = 0;
+            while (isdigit((unsigned char)*p) && bit <= 31)
+                bit = bit * 10 + (*p++ - '0');
+            if ((*arg != 'p' && *arg != 'P' && *arg != 'm' && *arg != 'M')
+                || p == arg + 1 || bit > 31 || (*p && *p > ' ')) {
+                if (stopped)
+                    *stopped = arg;
+                break;
+            }
+            if (*arg == 'p' || *arg == 'P')
+                *value |= (int)(1u << bit);
+            else
+                *value &= ~(int)(1u << bit);
+            for (arg = p; *arg && *arg <= ' '; arg++)
+                ;
+        }
+        return *value;
+    }
 
     if (isdigit(*arg))
         *value = atoi(arg);
@@ -401,15 +451,29 @@ int string_to_new_value(char* arg, int* value)
         *value += atoi(arg + 1);
     if (*arg == '-')
         *value -= atoi(arg + 1);
-    if ((*arg == 'p') || (*arg == 'P'))
-        *value |= 1 << atoi(arg + 1);
-    if ((*arg == 'm') || (*arg == 'M'))
-        *value &= ~(1 << atoi(arg + 1));
 
     return *value;
 }
 
-//============================================================================
+/*
+ * For the few prompts where a negative number is a real value (alignment,
+ * saving throw, an exit's "no keyhole" key or "leads nowhere" room): a typed
+ * "-N" sets -N, where string_to_new_value would subtract N.  Returns 1 if it
+ * set the value, 0 if the input was anything else.
+ */
+int string_to_negative_value(const char* arg, int* value)
+{
+    while (*arg && (*arg <= ' '))
+        arg++;
+
+    if (*arg == '-' && isdigit(arg[1])) {
+        *value = -atoi(arg + 1);
+        return 1;
+    }
+    return 0;
+}
+
+// Computes bow/crossbow damage from weapon (and owner-capped) level, OB coef, and bulk.
 int get_bow_weapon_damage(const obj_data& weapon)
 {
     const char_data* owner = weapon.get_owner();
@@ -462,7 +526,7 @@ int get_weapon_damage(struct obj_data* obj)
         if (obj_level > (GET_LEVEL(owner) * 4 / 3 + 7))
             obj_level -= (obj_level - GET_LEVEL(owner) * 4 / 3 - 7) * 2 / 3;
 
-        /* Case (2): for skill=100, use full obj_level; skill=0, use obj_level/2 */
+        // Case (2): scales obj_level linearly by owner's weapon skill (0 at skill 0).
         obj_level = obj_level * GET_SKILL(owner, skill_type) / 100;
     }
 
@@ -504,6 +568,7 @@ int get_weapon_damage(struct obj_data* obj)
     dam_coef = dam_coef * (20 - abs(bulk - 3)) / 20;
 
     null_speed = 225;
+    // Bug: mutates GET_OBJ_WEIGHT(obj) in place when weight is 0.
     if (GET_OBJ_WEIGHT(obj) == 0)
         GET_OBJ_WEIGHT(obj) = 1;
 
@@ -512,7 +577,8 @@ int get_weapon_damage(struct obj_data* obj)
 
     tmp = (1000000 / (1000000 / str_speed + 1000000 / (null_speed * null_speed)));
 
-    /* ene_regen is about 100 on average */
+    // ene_regen is about 100 on average.
+    // Bug: divides dam_coef by ene_regen without guarding ene_regen == 0.
     ene_regen = do_squareroot(tmp / 100, NULL) / 20;
     dam_coef = dam_coef / ene_regen * 3;
 
@@ -525,7 +591,8 @@ int get_weapon_damage(struct obj_data* obj)
     return dam_coef; /* returning damage * 10 */
 }
 
-int weight_coof(struct obj_data* obj)
+// Returns the armor weight divisor for obj's wear slot (3 body, 2 arms/legs, 1 other).
+int weight_coof(const struct obj_data* obj)
 {
     if (CAN_WEAR(obj, ITEM_WEAR_BODY))
         return 3;
@@ -537,7 +604,7 @@ int weight_coof(struct obj_data* obj)
     return 1;
 }
 
-int armor_absorb(struct obj_data* obj)
+int armor_absorb(const struct obj_data* obj)
 {
     int absorb, points, encumb_points;
 
@@ -571,7 +638,7 @@ int armor_absorb(struct obj_data* obj)
  * into account specialization and sneak in addition to
  * stealth skill, race, sector type and encumbrance.
  */
-int get_real_stealth(struct char_data* ch)
+int get_real_stealth(const struct char_data* ch)
 {
     int percent;
 
@@ -585,6 +652,7 @@ int get_real_stealth(struct char_data* ch)
     /* Now, sneaking helps stealth */
     if (IS_AFFECTED(ch, AFF_SNEAK) && IS_SET(ch->specials2.hide_flags, HIDING_SNUCK_IN)) {
         if (IS_NPC(ch))
+            // Bug: std::max(100, ...) always adds at least 100 for sneaking NPCs.
             percent += std::max(100, 10 * GET_LEVEL(ch) / 30);
         else
             percent += GET_SKILL(ch, SKILL_SNEAK) / 20;
@@ -727,6 +795,7 @@ int get_real_OB(char_data* ch)
         tactics = 10;
         break;
     default:
+        // Bug: leaves tactics uninitialized before multiplying by it below.
         tmpob += ob_bonus + GET_BAL_STR(ch);
         break;
     };
@@ -857,7 +926,7 @@ int get_real_parry(struct char_data* ch)
     return tmpparry;
 }
 
-int get_real_dodge(struct char_data* ch)
+int get_real_dodge(const struct char_data* ch)
 {
     int sun_mod = 0;
 
@@ -909,7 +978,8 @@ int get_real_dodge(struct char_data* ch)
     };
 }
 
-int get_followers_level(char_data* ch) /* summ of levels of mobs/players charmed by ch */
+// Returns the sum of levels (minimum 2 each) of non-guardian charmed followers of ch.
+int get_followers_level(const char_data* ch)
 {
     int levels = 0;
 
@@ -938,7 +1008,8 @@ double number(double max)
     return number() * max;
 }
 
-// returns a random number in interval [from;to] */
+// Returns a random double intended for [from, to].
+// Bug: returns number(to) + from (range [from, from + to]) instead of [from, to].
 double number_d(double from, double to)
 {
     if (from > to) {
@@ -960,6 +1031,7 @@ int number(int from, int to)
     }
 
     int upper_end = to - from + 1;
+    // Bug: sets to = from without updating upper_end, causing std::rand() % 0 below.
     if (upper_end == 0) {
         //       fprintf(stderr, "SYSERR: number(%d, %d)\n",from,to);
         to = from;
@@ -1008,7 +1080,7 @@ char* str_dup(const char* source)
 
 /* returns: 0 if equal, 1 if arg1 > arg2, -1 if arg1 < arg2  */
 /* scan 'till found different or end of both                 */
-int str_cmp(char* arg1, char* arg2)
+int str_cmp(const char* arg1, const char* arg2)
 {
     int chk, i;
 
@@ -1023,7 +1095,7 @@ int str_cmp(char* arg1, char* arg2)
 
 /* returns: 0 if equal, 1 if arg1 > arg2, -1 if arg1 < arg2  */
 /* scan 'till found different, end of both, or n reached     */
-int strn_cmp(char* arg1, char* arg2, int n)
+int strn_cmp(const char* arg1, const char* arg2, int n)
 {
     int chk, i;
 
@@ -1035,17 +1107,6 @@ int strn_cmp(char* arg1, char* arg2, int n)
                 return (1);
 
     return (0);
-}
-
-/* log a death trap hit */
-void log_death_trap(struct char_data* ch)
-{
-    char buf[150];
-    //   extern struct room_data world;
-
-    sprintf(buf, "%s hit death trap #%d (%s)", GET_NAME(ch),
-        world[ch->in_room].number, world[ch->in_room].name);
-    mudlog(buf, BRF, LEVEL_IMMORT, TRUE);
 }
 
 /* writes a string to the log */
@@ -1062,10 +1123,11 @@ void log(const char* str)
     ct = time(0);
     tmstr = asctime(localtime(&ct));
     *(tmstr + strlen(tmstr) - 1) = '\0';
+    const PerfLogWriteScope timed_write;
     fprintf(stderr, "%-19.19s :: %s\n", tmstr, str);
 }
 
-void mudlog(char* str, char type, sh_int level, byte file)
+void mudlog(const char* str, char type, sh_int level, byte file)
 {
     char buf[8000];
     extern struct descriptor_data* descriptor_list;
@@ -1079,8 +1141,10 @@ void mudlog(char* str, char type, sh_int level, byte file)
     // time_t ct(0);
     // char* tmp = asctime(localtime(&ct));
 
-    if (file)
+    if (file) {
+        const PerfLogWriteScope timed_write;
         fprintf(stderr, "%d, %-19.19s :: %s\n", type, tmp, str);
+    }
     if (level < 0)
         return;
 
@@ -1102,17 +1166,44 @@ void mudlog(char* str, char type, sh_int level, byte file)
     return;
 }
 
-void mudlog_debug_mob(char *buf, char_data *ch) {
+/* Whether mudlog(..., type, level, ...) would show a message to ch.  Mirrors
+ * mudlog's own test, so a caller that also tells a builder directly does not
+ * tell them the same thing twice. */
+bool mudlog_reaches(const struct char_data* ch, int level, int type)
+{
+    if (!ch || !ch->desc || ch->desc->connected || PLR_FLAGGED(ch, PLR_WRITING))
+        return false;
+    if (level < LEVEL_AREAGOD)
+        level = LEVEL_AREAGOD;
+    int tp = (PRF_FLAGGED(ch, PRF_LOG1) ? 1 : 0) + (PRF_FLAGGED(ch, PRF_LOG2) ? 2 : 0)
+        + (PRF_FLAGGED(ch, PRF_LOG3) ? 4 : 0);
+    return GET_LEVEL(ch) >= level && tp >= type;
+}
+
+void mudlog_debug_mob(const char* buf, const char_data* ch)
+{
     mudlog_aliased_mob(buf, ch, "debug");
 }
 
-void mudlog_aliased_mob(char *buf, char_data *ch, char *mob_alias) {
-    if(strstr(ch->player.name, mob_alias)) {
+void mudlog_aliased_mob(const char* buf, const char_data* ch, const char* mob_alias)
+{
+    if (strstr(ch->player.name, mob_alias)) {
         mudlog(buf, SPL, LEVEL_GOD, FALSE);
     }
 }
 
-void vmudlog(char type, char* format, ...)
+int has_debug_flag(const char_data* ch)
+{
+    return ch ? ch->debug_flag : 0;
+}
+
+void debug_flag_msg(const char* buf, const char_data* ch)
+{
+    if (has_debug_flag(ch))
+        send_to_char(buf, ch);
+}
+
+void vmudlog(char type, const char* format, ...)
 {
 #define BUFSIZE 2048
     char buf[BUFSIZE];
@@ -1134,16 +1225,14 @@ void sprintbit(long vektor, char* names[], char* result, int var)
 {
     long nr;
     int count;
+    // Flags are 32 bits. Take the low 32 unsigned so bit 31 (e.g. PRF_ADVANCED_PROMPT) neither
+    // sign-extends nor, where long is 64-bit, fills the upper half with extra bits.
+    unsigned long bits = (unsigned long)(unsigned int)vektor;
 
     *result = '\0';
     count = 0;
 
-    if (vektor < 0) {
-        strcpy(result, "SPRINTBIT ERROR!");
-        return;
-    }
-
-    if (vektor == 0) {
+    if (bits == 0) {
         if (var != 0)
             strcpy(result, "has no additional attributes. ");
         else
@@ -1151,43 +1240,42 @@ void sprintbit(long vektor, char* names[], char* result, int var)
         return;
     }
 
-    for (nr = 0; vektor; vektor >>= 1) {
-        if (IS_SET(1, vektor) && (vektor != BFS_MARK)) {
-            if (*names[nr] != '\n') {
-                /*
-                 * Where the variable passed in is not 0
-                 * then identify is using sprintbit
-                 * The block of code contained here is used only
-                 * for identify.
-                 */
-                if (var != 0) {
-                    if (var == 2) {
-                        if (count == 0)
-                            strcat(result, " ");
-                        else
-                            strcat(result, " and ");
-                    } else {
-                        if (count == 0)
-                            strcat(result, "has the following attributes.\r\n");
-                        else
-                            strcat(result, ".\r\n");
-                    }
-                } else /* normal sprintbit resumes here */
-                    strcat(result, " ");
-                strcat(result, names[nr]);
-                count++;
-            } else {
-                strcat(result, "UNDEFINE ");
-            }
+    for (nr = 0; bits; bits >>= 1) {
+        if (IS_SET(1, bits) && (bits != BFS_MARK)) {
+            /*
+             * Where the variable passed in is not 0
+             * then identify is using sprintbit
+             * The block of code contained here is used only
+             * for identify.
+             */
+            if (var != 0) {
+                if (var == 2) {
+                    if (count == 0)
+                        strcat(result, " ");
+                    else
+                        strcat(result, " and ");
+                } else {
+                    if (count == 0)
+                        strcat(result, "has the following attributes:\r\n");
+                    else
+                        strcat(result, "\r\n");
+                }
+            } else /* normal sprintbit resumes here */
+                strcat(result, " ");
+            // A bit past the end of the names list still gets a separator.
+            strcat(result, *names[nr] != '\n' ? names[nr] : "UNDEFINE");
+            count++;
         }
-        if (*names[nr] != '\r\n')
+        if (*names[nr] != '\n')
             nr++;
     }
 
     if (!*result)
         strcat(result, "NOFLAGS");
 
-    strcat(result, ".");
+    // Identify lists one attribute per line, without a closing period.
+    if (var != 1)
+        strcat(result, ".");
 }
 
 void sprinttype(int type, char* names[], char* result)
@@ -1196,10 +1284,72 @@ void sprinttype(int type, char* names[], char* result)
 
     for (nr = 0; (*names[nr] != '\n'); nr++)
         ;
+    // Bug: checks type < nr without checking type < 0, reading before names[] on negative type.
     if (type < nr)
         strcpy(result, names[type]);
     else
         strcpy(result, "UNDEFINED");
+}
+
+/* Copy str into result with every occurrence of patern removed.
+
+   The previous form consumed the pattern and then unconditionally copied the character sitting
+   after it, which at the end of the string was the terminator itself - copied into result, after
+   which the loop's own i++ stepped past it and kept reading past the end of str. Advancing over
+   the match and letting the loop re-test its condition removes that case: the terminator is only
+   ever reached by the guard, never consumed as data. */
+void remove_pattern(const char* str, char* result, const char* patern)
+{
+    const int pattern_length = (int)strlen(patern);
+    int n = 0;
+
+    for (int i = 0; str[i] != '\0';) {
+        if (pattern_length > 0 && strncmp(str + i, patern, pattern_length) == 0) {
+            i += pattern_length;
+            continue;
+        }
+
+        result[n++] = str[i++];
+    }
+
+    result[n] = '\0';
+}
+
+// Formats set bits of vektor into result, one per line with percentages.
+// - When use_affect_magnitudes != 0 (resistances), uses effective_resist_magnitude() (falling
+//   back to default_percent when 0). The physical line uses the melee weighting (flag worth 22%);
+//   archery and wild swings weigh the flag at 33%, so they may resist differently from what is
+//   shown.
+// - When use_affect_magnitudes == 0 (vulnerabilities), always displays default_percent and never
+//   reads affects (APPLY_RESIST says nothing about vulnerability).
+// Bug: increments nr on unset bits before checking the "\n" sentinel, so high bits can walk
+// past the end of names[].
+void sprintbit_resistances(const char_data* ch, long vektor, char* names[], char* result,
+    int default_percent, int use_affect_magnitudes)
+{
+    char tmp[255];
+    int nr = 0;
+
+    *result = '\0';
+    if (vektor < 1)
+        return;
+
+    for (; vektor; vektor >>= 1, nr++) {
+        if (!(vektor & 1))
+            continue;
+        if (*names[nr] == '\n')
+            break;
+        if (!*names[nr])
+            continue;
+
+        remove_pattern(names[nr], tmp, (char*)"V-");
+        ascii::to_lower_in_place(tmp);
+
+        const int magnitude = use_affect_magnitudes ? effective_resist_magnitude(ch, nr, nr == RESIST_PHYS) : 0;
+        const int percent = magnitude > 0 ? magnitude : default_percent;
+
+        sprintf(result, "%s   %s (%d%%)\n\r", result, tmp, percent);
+    }
 }
 
 /* Calculate the REAL time passed over the last t2-t1 centuries (secs) */
@@ -1213,7 +1363,7 @@ struct time_info_data real_time_passed(time_t t2, time_t t1)
     now.hours = (secs / SECS_PER_REAL_HOUR) % 24; /* 0..23 hours */
     secs -= SECS_PER_REAL_HOUR * now.hours;
 
-    now.day = (secs / SECS_PER_REAL_DAY); /* 0..34 days  */
+    now.day = (secs / SECS_PER_REAL_DAY); // Total whole real days.
     secs -= SECS_PER_REAL_DAY * now.day;
 
     now.month = 0;
@@ -1233,11 +1383,11 @@ struct time_info_data mud_time_passed(time_t t2, time_t t1)
     now.hours = (secs / SECS_PER_MUD_HOUR) % 24; /* 0..23 hours */
     secs -= SECS_PER_MUD_HOUR * now.hours;
 
-    now.day = (secs / SECS_PER_MUD_DAY) % 30; /* 0..34 days  */
-    now.moon = (secs / SECS_PER_MUD_DAY) % 28; /* 0..34 days  */
+    now.day = (secs / SECS_PER_MUD_DAY) % 30; // 0..29 days.
+    now.moon = (secs / SECS_PER_MUD_DAY) % 28; // 0..27 lunar days.
     secs -= SECS_PER_MUD_DAY * now.day;
 
-    now.month = (secs / SECS_PER_MUD_MONTH) % 12; /* 0..16 months */
+    now.month = (secs / SECS_PER_MUD_MONTH) % 12; // 0..11 months.
     secs -= SECS_PER_MUD_MONTH * now.month;
 
     now.year = (secs / SECS_PER_MUD_YEAR); /* 0..XX? years */
@@ -1245,7 +1395,7 @@ struct time_info_data mud_time_passed(time_t t2, time_t t1)
     return now;
 }
 
-struct time_info_data age(struct char_data* ch)
+struct time_info_data age(const struct char_data* ch)
 {
     struct time_info_data player_age;
 
@@ -1260,7 +1410,7 @@ struct time_info_data age(struct char_data* ch)
 ** Turn off echoing (specific to telnet client)
 */
 
-void echo_off(int sock)
+void echo_off(SocketType sock)
 {
 
     char off_string[] = //"";
@@ -1270,14 +1420,14 @@ void echo_off(int sock)
             (char)TELOPT_ECHO,
             (char)0,
         };
-    (void)write(sock, off_string, sizeof(off_string));
+    (void)rots_net::write_socket(sock, off_string, sizeof(off_string));
 }
 
 /*
 ** Turn on echoing (specific to telnet client)
 */
 
-void echo_on(int sock)
+void echo_on(SocketType sock)
 {
     char off_string[] = //"";
         {
@@ -1288,7 +1438,7 @@ void echo_on(int sock)
             (char)TELOPT_NAOCRD,
             (char)0,
         };
-    (void)write(sock, off_string, sizeof(off_string));
+    (void)rots_net::write_socket(sock, off_string, sizeof(off_string));
 }
 
 /* This is to work together with CREATE macro, to try fighting
@@ -1332,12 +1482,25 @@ void free_function(void* pnt)
     //  printf("  free\n");
     create_pointer = 0;
 }
+
+std::string take_allocated_string(char* text)
+{
+    std::string value;
+    if (text) {
+        value = text;
+    }
+    RELEASE(text);
+    return value;
+}
+
 void initialize_buffers()
 {
     return;
 }
 
 unsigned char encrypt_line_lp[1000];
+// Obfuscates len bytes of line in place via bit-rotation into bytes 32..159 (input is reduced to
+// 7 bits; max 1000 bytes).
 void encrypt_line(unsigned char* line, int len)
 {
     unsigned char k1, k2;
@@ -1367,6 +1530,7 @@ void encrypt_line(unsigned char* line, int len)
 }
 
 unsigned char decrypt_line_line[1000];
+// Reverses encrypt_line() on len bytes of lp in place (max 1000 bytes).
 void decrypt_line(unsigned char* lp, int len)
 {
     unsigned char k1, k2;
@@ -1389,7 +1553,7 @@ void decrypt_line(unsigned char* lp, int len)
         lp[tmp] = line[tmp];
 }
 
-char* strcpy_lang(char* str1, char* str2, byte freq, int maxlen)
+char* strcpy_lang(char* str1, const char* str2, byte freq, int maxlen)
 {
     int i, len;
 
@@ -1444,20 +1608,30 @@ void reshuffle(int* arr, int len)
 /*
  * Can character see at all?
  */
-int CAN_SEE(struct char_data* sub)
+int CAN_SEE(const struct char_data* sub)
 {
-    if ((sub)->in_room == NOWHERE)
-        return 0;
-    if (IS_AFFECTED((sub), AFF_BLIND) || PLR_FLAGGED(sub, PLR_WRITING))
-        return 0;
+    return can_see_in_room(*sub, sub->in_room);
+}
 
-    if (IS_SHADOW(sub))
-        return 1;
+bool can_see_in_room(const char_data& viewer, int real_room)
+{
+    if (real_room == NOWHERE) {
+        return false;
+    }
+    if (IS_AFFECTED(&viewer, AFF_BLIND) || PLR_FLAGGED(&viewer, PLR_WRITING)) {
+        return false;
+    }
+    if (IS_SHADOW(&viewer)) {
+        return true;
+    }
+    if (IS_LIGHT(real_room)) {
+        return true;
+    }
 
-    if (!IS_LIGHT((sub)->in_room) && (!IS_AFFECTED((sub), AFF_INFRARED) && !PRF_FLAGGED((sub), PRF_HOLYLIGHT) && !(OUTSIDE(sub) && IS_AFFECTED((sub), AFF_MOONVISION) && weather_info.moonlight)))
-        return 0;
-
-    return 1;
+    const bool outdoors = !IS_SET(world[real_room].room_flags, INDOORS);
+    const bool sees_by_moon
+        = outdoors && IS_AFFECTED(&viewer, AFF_MOONVISION) && weather_info.moonlight;
+    return IS_AFFECTED(&viewer, AFF_INFRARED) || PRF_FLAGGED(&viewer, PRF_HOLYLIGHT) || sees_by_moon;
 }
 
 /*
@@ -1543,7 +1717,7 @@ int CAN_SEE(struct char_data* sub, struct char_data* obj, int light_mode)
  * can they sense a hidden character?  Returns 1 if sub
  * can see obj, returns 0 otherwise.
  */
-int can_sense(char_data* sub, char_data* obj)
+int can_sense(const char_data* sub, const char_data* obj)
 {
     if (!IS_AFFECTED((sub), AFF_DETECT_HIDDEN) || GET_PERCEPTION(obj) <= 0)
         return 0;
@@ -1554,7 +1728,7 @@ int can_sense(char_data* sub, char_data* obj)
         return 0;
 }
 
-int CAN_SEE_OBJ(char_data* sub, obj_data* obj)
+int CAN_SEE_OBJ(const char_data* sub, const obj_data* obj)
 {
     if (!sub || !obj)
         return 0;
@@ -1572,7 +1746,7 @@ int CAN_SEE_OBJ(char_data* sub, obj_data* obj)
 }
 
 /* moved from utils.h */
-int CAN_GO(struct char_data* ch, int door)
+int CAN_GO(const struct char_data* ch, int door)
 {
     if ((EXIT(ch, door) && (EXIT(ch, door)->to_room != NOWHERE)) && (!(IS_SHADOW(ch) ? (IS_SET(EXIT(ch, door)->exit_info, EX_DOORISHEAVY) && IS_SET(EXIT(ch, door)->exit_info, EX_CLOSED)) : IS_SET(EXIT(ch, door)->exit_info, EX_CLOSED)) || IS_SET(EXIT(ch, door)->exit_info, EX_ISBROKEN)))
         return 1;
@@ -1580,7 +1754,7 @@ int CAN_GO(struct char_data* ch, int door)
     return 0;
 }
 
-int get_confuse_modifier(struct char_data* ch)
+int get_confuse_modifier(const struct char_data* ch)
 {
     struct affected_type* aff;
     int modifier = 0;
@@ -1593,7 +1767,7 @@ int get_confuse_modifier(struct char_data* ch)
     return modifier;
 }
 
-int get_power_of_arda(struct char_data* ch)
+int get_power_of_arda(const struct char_data* ch)
 {
     struct affected_type* aff;
     int sun_mod;
@@ -1607,7 +1781,9 @@ int get_power_of_arda(struct char_data* ch)
     return sun_mod;
 }
 
-int has_critical_stat_damage(struct char_data* ch)
+// Bug: divides by GET_CON_BASE(ch) with no zero guard; affect_total() clamps abilities.con only
+// to >= 0 (GET_STR_BASE maps 0 to -1, and dex is clamped to >= 1).
+int has_critical_stat_damage(const struct char_data* ch)
 {
     if (((GET_STR(ch) * 100) / GET_STR_BASE(ch) < 30) || ((GET_DEX(ch) * 100) / GET_DEX_BASE(ch) < 30) || ((GET_CON(ch) * 100) / GET_CON_BASE(ch) < 30))
         return 1;
@@ -1615,7 +1791,7 @@ int has_critical_stat_damage(struct char_data* ch)
         return 0;
 }
 
-int can_breathe(struct char_data* ch)
+int can_breathe(const struct char_data* ch)
 {
     int result;
 
@@ -1647,7 +1823,7 @@ char* nth(int n)
     char* third = "rd";
     char* other = "th";
 
-    /* 11, 12 and 13 don't follow the general rule */
+    // Bug: checks n == 11/12/13 instead of n % 100, formatting 111..113 as 111st/112nd/113rd.
     if (n == 11 || n == 12 || n == 13)
         s = other;
     else {
@@ -1671,7 +1847,7 @@ char* nth(int n)
     return r;
 }
 
-void day_to_str(struct time_info_data* loc_time_info, char* str)
+void day_to_str(const struct time_info_data* loc_time_info, char* str)
 {
     char* s;
     int day;
@@ -1686,7 +1862,7 @@ void day_to_str(struct time_info_data* loc_time_info, char* str)
     free(s);
 }
 
-int find_player_in_table(char* name, int idnum)
+int find_player_in_table(const char* name, int idnum)
 {
     int i;
 
@@ -1700,23 +1876,29 @@ int find_player_in_table(char* name, int idnum)
     return i;
 }
 
-/*
- * Return a pointer to the character structure associated with
- * `idnum'; this is possible ONLY if a character is playing!
- * find_playing_char will return NULL if no such player was
- * found.
- */
-struct char_data*
-find_playing_char(int idnum)
+// The ID alone is not enough: a few old characters share one.
+char_data* find_playing_char(int idnum, std::string_view name)
 {
-    struct descriptor_data* d;
-    extern struct descriptor_data* descriptor_list;
+    extern descriptor_data* descriptor_list;
 
-    for (d = descriptor_list; d; d = d->next)
-        if ((d->character && d->connected == CON_PLYNG) && (d->character->specials2.idnum == idnum))
-            return d->character;
+    for (const descriptor_data* connection = descriptor_list; connection != nullptr; connection = connection->next) {
+        char_data* character = connection->character;
+        if (character == nullptr || connection->connected != CON_PLYNG || character->specials2.idnum != idnum) {
+            continue;
+        }
 
-    return NULL;
+        // A switched immortal plays a mob, which is nobody's character.
+        if (IS_NPC(character)) {
+            continue;
+        }
+
+        const char* playing_name = GET_NAME(character);
+        if (ascii::equals_ignoring_case(playing_name, name)) {
+            return character;
+        }
+    }
+
+    return nullptr;
 }
 
 void set_mental_delay(struct char_data* ch, int value)
@@ -1760,11 +1942,8 @@ pool_to_list(struct universal_list** list, struct universal_list** head)
     return tmplist;
 }
 
-/*
- * Takes a list, its associated pool and a member of the list
- * and removes it from the list and adds it to the head of the
- * pool
- */
+// Unlinks body from *list and frees it directly (does not return it to *head).
+// Bug: dereferences (*list)->next if *list == nullptr and frees body even if not found in *list.
 void from_list_to_pool(universal_list** list, universal_list** head, universal_list* body)
 {
     if (*list == body) {
@@ -1786,376 +1965,170 @@ void from_list_to_pool(universal_list** list, universal_list** head, universal_l
     used_in_universal_list--;
     universal_list_counter++; /* added because we are freeing body */
 
+    freed_log::note_freed(body);
     free(body);
 }
 
-int check_resistances(char_data* victim, int attack_type)
+/* The RESIST_* an attack is resisted as. Weapon damage types and archery have no skills[]
+   row of their own and all count as physical. */
+int resist_type_for_attack(int attack_type)
 {
     extern skill_data skills[];
 
-    if ((attack_type < MAX_SKILLS) && IS_RESISTANT(victim, skills[attack_type].skill_spec))
-        return 1;
+    if (((attack_type >= TYPE_HIT) && (attack_type <= TYPE_CRUSH)) || (attack_type == SKILL_ARCHERY))
+        return RESIST_PHYS;
 
-    if ((attack_type < MAX_SKILLS) && IS_VULNERABLE(victim, skills[attack_type].skill_spec))
-        return -1;
+    if ((attack_type >= 0) && (attack_type < MAX_SKILLS))
+        return skills[attack_type].resist;
 
-    if ((attack_type >= TYPE_HIT) && (attack_type <= TYPE_CRUSH) || attack_type == SKILL_ARCHERY) {
-        if (IS_RESISTANT(victim, PLRSPEC_WILD))
-            return 1;
-
-        if (IS_VULNERABLE(victim, PLRSPEC_WILD))
-            return -1;
-    }
-
-    return 0;
+    return RESIST_NONE;
 }
 
-/*
- * Compare `obj' to its prototype; return 0 if the object
- * is altered, and 1 if it's the same.  If no prototype is
- * found, we return -1.
- */
-int compare_obj_to_proto(struct obj_data* obj)
+// Returns true for weapon damage types (TYPE_HIT..TYPE_CRUSH) and SKILL_ARCHERY, which still
+// check their legacy skills[].skill_spec slot before their physical resistance element.
+static bool uses_legacy_weapon_spec(int attack_type)
 {
-    int diff = 0, i;
-    struct obj_data* tmp;
-    struct extra_descr_data *edesc, *tmp_edesc;
-    extern struct obj_data* obj_proto;
-    extern int top_of_objt;
-    int generic_scalp = 19;
-
-    if (!obj) // If there's no object, what in tarnation are you trying?
-        return -2;
-
-    if (!(obj->item_number) || (obj->item_number < 0) || (obj->item_number > top_of_objt))
-        return -2;
-
-    // SPECIAL CASES, such as generic scalps/heads, go here!  Some items DO NOT
-    // have prototypes, and will almost certainly cause the MUD to crash if they
-    // are seen as valid.
-    //
-    // Since scalps, for one, have no value other than as ornaments, they can
-    // be excluded.
-    if (obj->item_number == generic_scalp)
-        return 0;
-
-    // Check if there is a prototype.
-    tmp = &obj_proto[obj->item_number];
-
-    if (!tmp)
-        diff--;
-    else {
-        // Compare the easy stuff.
-        if (str_cmp(obj->name, tmp->name))
-            diff++;
-        if (str_cmp(obj->description, tmp->description))
-            diff++;
-        if (str_cmp(obj->short_description, tmp->short_description))
-            diff++;
-        if (str_cmp(obj->action_description, tmp->action_description))
-            diff++;
-
-        // Compare extra descriptions.
-        edesc = obj->ex_description;
-        tmp_edesc = tmp->ex_description;
-
-        if (edesc && tmp_edesc)
-            do {
-                if (!((edesc->keyword == tmp_edesc->keyword) && (!str_cmp(edesc->description, tmp_edesc->description))))
-                    diff++;
-                edesc = edesc->next;
-                tmp_edesc = tmp_edesc->next;
-            } while (tmp_edesc && edesc);
-
-        // If there is still a description on one object, and not on the other...
-        if ((edesc && !tmp_edesc) || (tmp_edesc && !edesc))
-            diff++;
-
-        // Compare flags.
-        if (obj->obj_flags.value[0] != tmp->obj_flags.value[0])
-            diff++;
-        // See below for values 1, 2 and 3.
-        if (obj->obj_flags.value[4] != tmp->obj_flags.value[4])
-            diff++;
-        if (obj->obj_flags.type_flag != tmp->obj_flags.type_flag)
-            diff++;
-        if (obj->obj_flags.wear_flags != tmp->obj_flags.wear_flags)
-            diff++;
-        if (obj->obj_flags.extra_flags != tmp->obj_flags.extra_flags)
-            diff++;
-        if (obj->obj_flags.cost != tmp->obj_flags.cost)
-            diff++;
-        if (obj->obj_flags.cost_per_day != tmp->obj_flags.cost_per_day)
-            diff++;
-        if (obj->obj_flags.timer != tmp->obj_flags.timer)
-            diff++;
-        if (obj->obj_flags.bitvector != tmp->obj_flags.bitvector)
-            diff++;
-        if (obj->obj_flags.level != tmp->obj_flags.level)
-            diff++;
-        if (obj->obj_flags.rarity != tmp->obj_flags.rarity)
-            diff++;
-        if (obj->obj_flags.material != tmp->obj_flags.material)
-            diff++;
-        if (obj->obj_flags.prog_number != tmp->obj_flags.prog_number)
-            diff++;
-
-        // Weight is special as this might be a container.
-        if ((obj->obj_flags.type_flag != ITEM_CONTAINER) && (obj->obj_flags.type_flag != ITEM_DRINKCON) && (obj->obj_flags.weight != tmp->obj_flags.weight))
-            diff++;
-
-        // Value 1 is special for drink containers.
-        if ((obj->obj_flags.type_flag != ITEM_DRINKCON) && (obj->obj_flags.value[1] != tmp->obj_flags.value[1]))
-            diff++;
-        // Values 2 and 3 are special for light sources.
-        if (obj->obj_flags.type_flag != ITEM_LIGHT) {
-            if (obj->obj_flags.value[2] != tmp->obj_flags.value[2])
-                diff++;
-            if (obj->obj_flags.value[3] != tmp->obj_flags.value[3])
-                diff++;
-        }
-
-        // Compare affections.
-        for (i = 0; i < MAX_OBJ_AFFECT; i++) {
-            if (!((obj->affected[i].location == tmp->affected[i].location) && (obj->affected[i].modifier == tmp->affected[i].modifier)))
-                diff++;
-        }
-
-        // Special check for enchant.  Enchant shouldn't make an object different.
-        // Enchant applies APPLY_OB to an otherwise unaffected object.  It will
-        // also apply one of (or both of) anti-good, anti-evil.
-        if ((obj->obj_flags.type_flag == ITEM_WEAPON) && (tmp->obj_flags.type_flag == ITEM_WEAPON)) {
-            // Any type of enchant.
-            if ((obj->affected[0].location == APPLY_OB) && (tmp->affected[0].location != APPLY_OB))
-                diff--;
-
-            // First check if the object has ANTI_GOOD, ANTI_EVIL, or MAGIC on it in
-            // the prototype.
-            int obj_flags = 0;
-            int tmp_flags = 0;
-
-            if (IS_OBJ_STAT(obj, ITEM_MAGIC))
-                obj_flags += ITEM_MAGIC;
-            if (IS_OBJ_STAT(obj, ITEM_ANTI_GOOD))
-                obj_flags += ITEM_ANTI_GOOD;
-            if (IS_OBJ_STAT(obj, ITEM_ANTI_EVIL))
-                obj_flags += ITEM_ANTI_EVIL;
-
-            if (IS_OBJ_STAT(tmp, ITEM_MAGIC))
-                tmp_flags += ITEM_MAGIC;
-            if (IS_OBJ_STAT(tmp, ITEM_ANTI_GOOD))
-                tmp_flags += ITEM_ANTI_GOOD;
-            if (IS_OBJ_STAT(tmp, ITEM_ANTI_EVIL))
-                tmp_flags += ITEM_ANTI_EVIL;
-
-            // Now check the enchant.
-            if ((obj->obj_flags.extra_flags != tmp->obj_flags.extra_flags) && (obj->obj_flags.extra_flags - obj_flags + tmp_flags == tmp->obj_flags.extra_flags))
-                diff--;
-        }
-    }
-
-    return diff;
+    return ((attack_type >= TYPE_HIT) && (attack_type <= TYPE_CRUSH))
+        || (attack_type == SKILL_ARCHERY);
 }
 
-struct obj_data* obj_to_proto(struct obj_data* obj)
+// Returns 1 if victim resists attack_type, -1 if vulnerable, or 0 if neither.
+// - If matched_resist_type is non-null, writes the RESIST_* bit that decided the result so the
+//   caller reads the magnitude of the matched element.
+// - Weapon types and archery check their legacy skills[].skill_spec bit first, deliberately
+//   (fixing it changes 46 live mobs; see docs/systems/magic-system.md), then check
+//   resist_type_for_attack(). No legacy bit carries a magnitude, so a hit decided by one uses
+//   the flat rule.
+int check_resistances(const char_data* victim, int attack_type, int* matched_resist_type)
 {
-    // Converts an existing object to a copy of its prototype.
-    int i, aff_count = 0;
-    struct obj_data* tmp;
-    struct extra_descr_data *edesc, *tmp_edesc;
-    extern struct obj_data* obj_proto;
-    extern struct index_data* obj_index;
-    struct obj_data* new_obj;
+    extern skill_data skills[];
 
-    CREATE(new_obj, struct obj_data, 1);
-
-    // Get the prototype.
-    tmp = &obj_proto[obj->item_number];
-
-    // Copy everything over.
-    new_obj->item_number = tmp->item_number;
-    new_obj->owner = obj->owner;
-    new_obj->carried_by = obj->carried_by;
-    new_obj->in_obj = obj->in_obj;
-    new_obj->name = str_dup(tmp->name);
-    new_obj->description = str_dup(tmp->description);
-    new_obj->short_description = str_dup(tmp->short_description);
-    new_obj->action_description = str_dup(tmp->action_description);
-
-    // Copy extra descriptions.
-    tmp_edesc = tmp->ex_description;
-
-    if (tmp_edesc) {
-        CREATE1(new_obj->ex_description, extra_descr_data);
-        edesc = new_obj->ex_description;
-
-        do {
-            edesc->keyword = str_dup(tmp_edesc->keyword);
-            edesc->description = str_dup(tmp_edesc->description);
-
-            if (tmp_edesc->next) {
-                tmp_edesc = tmp_edesc->next;
-                CREATE1(edesc->next, extra_descr_data);
-                edesc = edesc->next;
-            }
-        } while (tmp_edesc);
-    }
-
-    // Copy flags.
-    new_obj->obj_flags.value[0] = tmp->obj_flags.value[0];
-    new_obj->obj_flags.value[1] = tmp->obj_flags.value[1];
-    new_obj->obj_flags.value[2] = tmp->obj_flags.value[2];
-    new_obj->obj_flags.value[3] = tmp->obj_flags.value[3];
-    new_obj->obj_flags.value[4] = tmp->obj_flags.value[4];
-    new_obj->obj_flags.type_flag = tmp->obj_flags.type_flag;
-    new_obj->obj_flags.wear_flags = tmp->obj_flags.wear_flags;
-    new_obj->obj_flags.extra_flags = tmp->obj_flags.extra_flags;
-    new_obj->obj_flags.weight = tmp->obj_flags.weight;
-    new_obj->obj_flags.cost = tmp->obj_flags.cost;
-    new_obj->obj_flags.cost_per_day = tmp->obj_flags.cost_per_day;
-    new_obj->obj_flags.timer = tmp->obj_flags.timer;
-    new_obj->obj_flags.bitvector = tmp->obj_flags.bitvector;
-    new_obj->obj_flags.level = tmp->obj_flags.level;
-    new_obj->obj_flags.rarity = tmp->obj_flags.rarity;
-    new_obj->obj_flags.material = tmp->obj_flags.material;
-    new_obj->obj_flags.prog_number = tmp->obj_flags.prog_number;
-
-    // If a prototype has any affections, it doesn't matter if the original
-    // object is enchanted, because enchant will go away.  So, copy all of
-    // the prototype's affections.
-    for (i = 0; i < MAX_OBJ_AFFECT; i++) {
-        new_obj->affected[i].location = tmp->affected[i].location;
-        new_obj->affected[i].modifier = tmp->affected[i].modifier;
-        if (tmp->affected[i].location > 0)
-            aff_count = 1;
-    }
-
-    // Now, if the object was enchanted, and the prototype isn't affected,
-    // restore the enchant.
-    if (!aff_count) {
-        // No affections on the prototype.  Apply away.
-        // Only do this if the apply is APPLY_OB!
-        if (obj->affected[0].location == APPLY_OB) {
-            new_obj->affected[0].location = obj->affected[0].location;
-            new_obj->affected[0].modifier = obj->affected[0].modifier;
-
-            int obj_flags = 0;
-
-            if (IS_OBJ_STAT(obj, ITEM_MAGIC))
-                obj_flags += ITEM_MAGIC;
-            if (IS_OBJ_STAT(obj, ITEM_ANTI_GOOD))
-                obj_flags += ITEM_ANTI_GOOD;
-            if (IS_OBJ_STAT(obj, ITEM_ANTI_EVIL))
-                obj_flags += ITEM_ANTI_EVIL;
-
-            if (IS_OBJ_STAT(new_obj, ITEM_MAGIC))
-                obj_flags -= ITEM_MAGIC;
-            if (IS_OBJ_STAT(new_obj, ITEM_ANTI_GOOD))
-                obj_flags -= ITEM_ANTI_GOOD;
-            if (IS_OBJ_STAT(new_obj, ITEM_ANTI_EVIL))
-                obj_flags -= ITEM_ANTI_EVIL;
-
-            new_obj->obj_flags.extra_flags += obj_flags;
-        }
-    }
-
-    // Now move the contents from the old object to the new.
-    tmp = obj->contains;
-
-    while (tmp) {
-        obj_from_obj(tmp);
-        obj_to_obj(tmp, new_obj);
-        tmp = obj->contains;
-    };
-
-    // The new object must be touched if the old one was touched.
-    if (obj->touched == 1) {
-        new_obj->touched = 1;
-    }
-
-    extract_obj(obj);
-    (obj_index[new_obj->item_number].number)++;
-
-    return new_obj;
-}
-
-void check_inventory_proto(struct char_data* ch)
-{
+    const int resist_type = resist_type_for_attack(attack_type);
+    int matched = resist_type;
     int result = 0;
-    struct obj_data* tmp;
 
-    for (tmp = ch->carrying; tmp; tmp = tmp->next_content) {
-        if (tmp->obj_flags.type_flag == ITEM_CONTAINER)
-            check_container_proto(tmp, ch);
-
-        result = compare_obj_to_proto(tmp);
-        if (result > 0) {
-            char buf[1024];
-
-            sprintf(buf, " - An object in your inventory, %s, was updated.\n\r", tmp->short_description);
-            send_to_char(buf, ch);
-            obj_to_char(obj_to_proto(tmp), ch);
-        } else if (result < 0) {
-            char buf[1024];
-
-            sprintf(buf, " - An object in your inventory, %s, has no prototype.  Please notify imps.\n\r",
-                tmp->short_description);
-        }
-    }
-}
-
-void check_equipment_proto(struct char_data* ch)
-{
-    int i, result = 0;
-    struct obj_data* tmp;
-
-    for (i = 0; i < MAX_WEAR; i++) {
-        tmp = ch->equipment[i];
-
-        if (tmp) {
-            if (tmp->obj_flags.type_flag == ITEM_CONTAINER)
-                check_container_proto(tmp, ch);
-
-            result = compare_obj_to_proto(tmp);
-            if (result > 0) {
-                char buf[1024];
-
-                sprintf(buf, " - An object in your equipment, %s, was updated.\n\r", tmp->short_description);
-                send_to_char(buf, ch);
-                obj_to_char(obj_to_proto(tmp), ch);
-            } else if (result < 0) {
-                char buf[1024];
-
-                sprintf(buf, " - An object in your inventory, %s, has no prototype.  Please notify imps.\n\r",
-                    tmp->short_description);
+    if (uses_legacy_weapon_spec(attack_type)) {
+        const int legacy_spec = skills[attack_type].skill_spec;
+        if (legacy_spec != resist_type) {
+            if (IS_RESISTANT(victim, legacy_spec)) {
+                matched = legacy_spec;
+                result = 1;
+            } else if (IS_VULNERABLE(victim, legacy_spec)) {
+                matched = legacy_spec;
+                result = -1;
             }
         }
     }
+
+    if (result == 0) {
+        if (IS_RESISTANT(victim, resist_type))
+            result = 1;
+        else if (IS_VULNERABLE(victim, resist_type))
+            result = -1;
+    }
+
+    if (matched_resist_type)
+        *matched_resist_type = matched;
+
+    return result;
 }
 
-static void check_container_proto(struct obj_data* obj, struct char_data* ch)
+std::string object_version_text(int version)
 {
-    int result = 0;
-    struct obj_data* tmp;
+    if (version == 0)
+        return "none";
+    return std::to_string(version > 0 ? version : -version) + (version > 0 ? " (on)" : " (off)");
+}
 
-    for (tmp = obj->contains; tmp; tmp = tmp->next_content) {
-        if (tmp->obj_flags.type_flag == ITEM_CONTAINER)
-            check_container_proto(tmp, ch);
+int count_object_enchants(const obj_data* obj)
+{
+    int count = 0;
+    for (int i = 0; i < MAX_OBJ_ENCHANT; i++)
+        if (obj->enchants[i].type != ENCHANT_NONE)
+            count++;
+    return count;
+}
 
-        result = compare_obj_to_proto(tmp);
-        if (result > 0) {
-            char buf[1024];
-
-            sprintf(buf, " - An object in %s, %s, was updated.\n\r", obj->short_description, tmp->short_description);
-            send_to_char(buf, ch);
-            obj_to_char(obj_to_proto(tmp), ch);
-        } else if (result < 0) {
-            char buf[1024];
-
-            sprintf(buf, " - An object in your inventory, %s, has no prototype.  Please notify imps.\n\r",
-                tmp->short_description);
-        }
+std::string object_enchants_text(const obj_data* obj)
+{
+    std::string text;
+    for (int i = 0; i < MAX_OBJ_ENCHANT; i++) {
+        const obj_enchant_type& enchant = obj->enchants[i];
+        if (enchant.type == ENCHANT_NONE)
+            continue;
+        if (!text.empty())
+            text += ", ";
+        text += enchant.type == ENCHANT_OB ? "ob" : "unknown";
+        text += (enchant.amount < 0 ? " " : " +") + std::to_string(enchant.amount);
+        text += enchant.align == ENCHANT_ALIGN_GOOD ? " (good)" : enchant.align == ENCHANT_ALIGN_EVIL ? " (evil)" : " (neutral)";
     }
+    return text.empty() ? "none" : text;
+}
+
+/* ENCHANT_OB is the enchant weapon spell, and this is the spell's own test. */
+bool object_takes_enchant(const obj_data* obj, const obj_enchant_type& enchant)
+{
+    if (enchant.type != ENCHANT_OB)
+        return false;
+    if (obj->obj_flags.type_flag != ITEM_WEAPON || IS_SET(obj->obj_flags.extra_flags, ITEM_MAGIC))
+        return false;
+    for (int i = 0; i < MAX_OBJ_AFFECT; i++)
+        if (obj->affected[i].location != APPLY_NONE)
+            return false;
+    return true;
+}
+
+/* Puts the enchant's effect on the object; the caller has asked object_takes_enchant. */
+void apply_object_enchant(obj_data* obj, const obj_enchant_type& enchant)
+{
+    if (enchant.type != ENCHANT_OB)
+        return;
+    SET_BIT(obj->obj_flags.extra_flags, ITEM_MAGIC);
+    obj->affected[0].location = APPLY_OB;
+    obj->affected[0].modifier = enchant.amount;
+    if (enchant.align == ENCHANT_ALIGN_GOOD)
+        SET_BIT(obj->obj_flags.extra_flags, ITEM_ANTI_EVIL);
+    else if (enchant.align == ENCHANT_ALIGN_EVIL)
+        SET_BIT(obj->obj_flags.extra_flags, ITEM_ANTI_GOOD);
+}
+
+bool record_object_enchant(obj_data* obj, const obj_enchant_type& enchant)
+{
+    for (int i = 0; i < MAX_OBJ_ENCHANT; i++)
+        if (obj->enchants[i].type == ENCHANT_NONE) {
+            obj->enchants[i] = enchant;
+            return true;
+        }
+    return false;
+}
+
+// Refreshes a saved object copy from proto when proto->obj_flags.version > 0 and differs.
+// - Copies extra_flags (preserving ITEM_BROKEN), bitvector, affected[], and version from proto.
+// - Leaves runtime state (contents, timer, loaded_by) untouched.
+// - Re-applies recorded enchants[] that still pass object_takes_enchant(), clearing any that fail.
+// - Returns true if refreshed, false otherwise.
+bool refresh_object_to_prototype_version(obj_data* obj, const obj_data* proto)
+{
+    const int proto_version = proto->obj_flags.version;
+    if (proto_version <= 0 || obj->obj_flags.version == proto_version)
+        return false;
+
+    const long broken = obj->obj_flags.extra_flags & ITEM_BROKEN;
+    obj->obj_flags.extra_flags = proto->obj_flags.extra_flags | broken;
+    obj->obj_flags.bitvector = proto->obj_flags.bitvector;
+    for (int i = 0; i < MAX_OBJ_AFFECT; i++)
+        obj->affected[i] = proto->affected[i];
+    obj->obj_flags.version = proto_version;
+
+    for (int i = 0; i < MAX_OBJ_ENCHANT; i++) {
+        if (obj->enchants[i].type == ENCHANT_NONE)
+            continue;
+        if (object_takes_enchant(obj, obj->enchants[i]))
+            apply_object_enchant(obj, obj->enchants[i]);
+        else
+            obj->enchants[i] = obj_enchant_type {};
+    }
+    return true;
 }
 
 /*
@@ -2196,16 +2169,20 @@ char* PERS(struct char_data* target, struct char_data* observer,
     } else
         sprintf(name, "someone");
 
+    // Note: CAP(name) never changes an enemy name; it starts with the COLOR_ENMY escape for
+    // color users and otherwise with the '*' of pc_star_types[].
     if (capitalize)
         CAP(name);
 
     return name;
 }
 
-int has_alias(char_data* host, char *keyword) {
-    if(strstr(host->player.name, keyword)) {
+int has_alias(const char_data* host, const char* keyword)
+{
+    if (strstr(host->player.name, keyword)) {
         return 1;
     } else {
         return 0;
     }
 }
+

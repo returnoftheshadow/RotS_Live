@@ -35,9 +35,9 @@ int average_mob_life = 40;
 sh_int screen_width = 79; /* for line wrapping, if turned on */
 
 /* RENT/CRASHSAVE OPTIONS */
-/* if auto_save (above) is yes, how often (in minutes) should the MUD
-   Crash-save people's objects? */
-int autosave_time = 4;
+// Interval in seconds between crash-saves of connected players.
+// Passed through autosave_interval_pulses() with a 15-second floor.
+int autosave_time = 30;
 
 /* ROOM NUMBERS */
 
@@ -50,31 +50,14 @@ int immort_start_room = 1101;
 /* virtual number of room that frozen players should enter at */
 int frozen_start_room = 1110;
 
-const char* NOEFFECT = "Nothing seems to happen.\r\n";
-
 /* GAME OPERATION OPTIONS */
 
 /* default directory to use as data directory */
 char* DFLT_DIR = "lib";
 
-/* Some nameservers (such as the one here at JHU) are slow and cause the
-   game to lag terribly every time someone logs in.  The lag is caused by
-   the gethostbyaddr() function -- the function which resolves a numeric
-   IP address (such as 128.220.13.30) into an alphabetic name (such as
-   circle.cs.jhu.edu).
-
-   The nameserver at JHU can get so bad at times that the incredible lag
-   caused by gethostbyaddr() isn't worth the luxury of having names
-   instead of numbers for players' sitenames.
-
-   If your nameserver is fast, set the variable below to NO.  If your
-   nameserver is slow, of it you would simply prefer to have numbers
-   instead of names for some other reason, set the variable to YES.
-
-   You can experiment with the setting of nameserver_is_slow on-line using
-   the SLOWNS command from within the MUD.
-*/
-
+// When YES, skip reverse-DNS lookups (rots_net::resolve_host_name) on login
+// and use numeric IPs instead. Toggleable in-game via the SLOWNS command.
+// History: history/config.md#nameserver-is-slow-rationale
 int nameserver_is_slow = YES;
 
 char* MENU = "\n\r"
@@ -100,6 +83,7 @@ char* GREETINGS = "\n\r"
                   "           Tom Madsen, Michael Seifert, and Sebastian Hammer\n\r"
                   "       Currently maintained by Maga, Lowtheim, Drelidan, and others\n\r\n\r"
                   "                       Webpage: http://www.rotsmud.org\n\r"
+                  "          Log in with your account email address at the prompt.\n\r"
                   "\n\r";
 
 char* WELC_MESSG = "\n\r"
@@ -108,12 +92,6 @@ char* WELC_MESSG = "\n\r"
 
 char* START_MESSG = "Welcome.  This is your new MUD character.\n\r"
                     "Don't forget to role play!\n\r";
-
-/* AUTOWIZ OPTIONS */
-
-/* If yes, what is the lowest level which should be on the wizlist?  (All
-   immort levels below the level you specify will go on the immlist instead. */
-int min_wizlist_lev = LEVEL_GOD;
 
 int mobile_master_idnum = 51566; // Raziel
 int object_master_idnum = 1293; // Erika

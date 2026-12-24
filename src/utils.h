@@ -11,140 +11,258 @@
 #ifndef UTILS_H
 #define UTILS_H
 
+#include "ascii.h"
 #include "platdef.h" /* For byte, sh_int, ush_int, etc. */
 #include "structs.h" /* For time_info_data */
+
+#include <initializer_list>
+#include <string>
+#include <string_view>
 
 extern struct weather_data weather_info;
 extern sh_int square_root[];
 extern char get_current_time_phase(); // returns the portion number of the tick
-extern int armor_absorb(struct obj_data* obj);
+// Publishes the game hour's fast-update phase that get_current_time_phase() returns until
+// the next call. time_phase must be 0 to FAST_UPDATE_RATE - 1; any other value is logged
+// and ignored.
+void set_current_time_phase(int time_phase);
+// Returns the armor absorption percentage for obj.
+extern int armor_absorb(const struct obj_data* obj);
+// Computes scaled weapon damage for obj.
 extern int get_weapon_damage(struct obj_data* obj);
 
-/* public functions */
+// Public utility functions
+
+// Recomputes ch's derived abilities from its base stats and level.
 void recalc_abilities(struct char_data*);
 
-// returns a random number from 0.0 to 1.0
+// Returns a random double in [0.0, 1.0].
 double number();
 
-// returns a random number from 0.0 to max
+// Returns a random double in [0.0, max].
 double number(double max);
 
-// returns a random number in interval [from;to] */
+// Orders the arguments, then adds the smaller value to a random draw scaled by the larger.
+// For example, number_d(2, 5) can return values up to 7.
 double number_d(double from, double to);
 
+// Converts elapsed real seconds (t2 - t1) into MUD calendar time.
 struct time_info_data mud_time_passed(time_t, time_t);
+// Formats target's display name as seen by observer into a static buffer (overwritten on
+// subsequent calls).
 char* PERS(struct char_data*, struct char_data*, int, int);
+// Retires character ch and records the retirement timestamp.
 void retire(struct char_data*);
+// Reverses retirement for character ch.
 void unretire(struct char_data*);
-struct char_data* find_playing_char(int);
+// Returns the character with this player ID and name, whatever the name's case, if someone is
+// playing it; else null.
+struct char_data* find_playing_char(int idnum, std::string_view name);
+// Applies post-move feedback after ch sneaks out of a room.
 void snuck_out(struct char_data*);
+// Applies post-move stealth state, feedback, and wait after ch sneaks into a room.
 void snuck_in(struct char_data*);
-int hide_prof(struct char_data*);
-int see_hiding(struct char_data*);
+// Computes ch's hide proficiency score.
+int hide_prof(const struct char_data*);
+// Computes the cover value of a finished hide given proficiency and well-hidden flag.
+int hide_roll(int prof, bool well);
+// Computes seeker's hide-spotting score.
+int see_hiding(const struct char_data*);
+// Maps a Latin-1 accented byte to its 7-bit ASCII base character, leaving ASCII unchanged.
 char unaccent(char);
+// Allocates a CREATE-managed copy of source, or NULL if source is null.
 char* str_dup(const char* source);
-int str_cmp(char* arg1, char* arg2);
-int strn_cmp(char* arg1, char* arg2, int n);
+// Case-insensitive string comparison returning -1, 0, or 1.
+int str_cmp(const char* arg1, const char* arg2);
+// Case-insensitive string comparison of up to n characters, returning -1, 0, or 1.
+int strn_cmp(const char* arg1, const char* arg2, int n);
+// Writes a timestamped message line to stderr.
 void log(const char* str);
-void mudlog(char* str, char type, sh_int level, byte file);
-void mudlog_debug_mob(char* buf, char_data* ch);
-void mudlog_aliased_mob(char* buf, char_data* ch, char *mob_alias);
-void vmudlog(char type, char* format, ...);
-void log_death_trap(struct char_data* ch);
+// Logs str to stderr (if file != 0) and broadcasts it to eligible immortals at or above level.
+void mudlog(const char* str, char type, sh_int level, byte file);
+// Returns true if mudlog(..., type, level, ...) would currently display a message to ch.
+bool mudlog_reaches(const struct char_data* ch, int level, int type);
+// Logs buf to immortals if ch is a debug mobile.
+void mudlog_debug_mob(const char* buf, const char_data* ch);
+// Logs buf to immortals if ch's name matches mob_alias.
+void mudlog_aliased_mob(const char* buf, const char_data* ch, const char* mob_alias);
+// Returns ch->debug_flag, or 0 if ch is null.
+int has_debug_flag(const char_data* ch);
+// Sends buf to ch if has_debug_flag(ch) is non-zero.
+void debug_flag_msg(const char* buf, const char_data* ch);
+// Printf-formatted wrapper around mudlog().
+void vmudlog(char type, const char* format, ...);
+// Returns a random integer in [from, to] (swapping bounds if from > to).
 int number(int from, int to);
+// Rolls number dice of size sides (returns 0 if size < 1).
 int dice(int number, int size);
+// Formats set bits of 32-bit vektor into result using "\n"-terminated names[] (var selects
+// formatting mode: 0 compact, 1 newline-separated identify, 2 "and"-joined).
 void sprintbit(long vektor, char* names[], char* result, int var);
+// Requires type >= 0. Copies names[type] into result, or "UNDEFINED" at or past the sentinel.
 void sprinttype(int type, char* names[], char* result);
+// Copies str into result with all occurrences of patern stripped.
+void remove_pattern(const char* str, char* result, const char* patern);
+// Formats resistance or vulnerability bits into result with their effective percentages.
+void sprintbit_resistances(const char_data* ch, long vektor, char* names[], char* result,
+    int default_percent, int use_affect_magnitudes);
+// Computes ch's effective offensive bonus (OB).
 int get_real_OB(struct char_data* ch);
-int get_real_dodge(struct char_data* ch);
+// Computes ch's effective dodge score.
+int get_real_dodge(const struct char_data* ch);
+// Computes ch's effective parry score.
 int get_real_parry(struct char_data* ch);
+// Declared only: no definition or callers in src/.
 int CHAR_WEARS_OBJ(struct char_data* ch, struct obj_data* obj);
-char get_colornum(char_data* ch, int col);
-void set_colornum(char_data* ch, int col, int value);
+// Returns ch's configured color index for color category col.
+char get_colornum(const char_data* ch, int col);
+// Sets ch's configured color index for color category col to value.
+void set_colornum(const char_data* ch, int col, int value);
 
+/* Opens the text editor on *str for the descriptor's character.  A non-null *str must be heap
+ * text the caller owns: the editor copies it into its own buffer, frees it, and points *str
+ * at the buffer. */
 void string_add_init(struct descriptor_data*, char**);
+// Commits or closes the active text-editor session on d and restores normal input handling.
 void string_add_finish(struct descriptor_data*);
+/* Ends, unsaved, any edit typing into one of <fields>, which are about to be freed with the
+ * object or character holding them; the writer is told.  Only the text editor is stopped: callers
+ * clear any shape-editor flags, such as SHAPE_SIMPLE_ACTIVE, themselves. */
+void stop_editing_text(std::initializer_list<char**> fields);
+// Processes one input line for d's active text-editor session.
 void string_add(struct descriptor_data*, char*);
-int string_to_new_value(char* arg, int* value);
+// Applies a flag/value edit string ("pN"/"mN", absolute number, or "+N"/"-N") to *value;
+// if stopped is non-null, sets *stopped to the first invalid token.
+int string_to_new_value(char* arg, int* value, char** stopped = 0);
+// Parses a literal "-N" input into *value (returns 1 if parsed, 0 otherwise).
+int string_to_negative_value(const char* arg, int* value);
+// Returns a newly allocated ordinal string ("1st", "2nd", ...) for n (caller must free).
 char* nth(int);
-void day_to_str(time_info_data* loc_time_info, char* str);
-int find_player_in_table(char* name, int idnum);
+// Formats loc_time_info as "the Nth day of <Month>" into str.
+void day_to_str(const time_info_data* loc_time_info, char* str);
+// Searches player_table by idnum (or by name if idnum < 0), returning its index or -1.
+int find_player_in_table(const char* name, int idnum);
 
-char* strcpy_lang(char* targ, char* src, byte freq, int maxlen);
+// Copies up to maxlen chars from src to targ, randomly scrambling letters at rate (100 - freq)%.
+char* strcpy_lang(char* targ, const char* src, byte freq, int maxlen);
+// Randomly permutes the first len elements of arr in place (capped at 254 elements).
 void reshuffle(int* arr, int len);
 
+// Backing allocator for CREATE/CREATE1/RECREATE; zero-initializes memory and exits on OOM.
 void* create_function(int elem_size, int elem_num, int line, const char* file);
+// Backing deallocator for RELEASE; frees pnt if non-null.
 void free_function(void* pnt);
+/* `text`, which CREATE allocated, as a value; frees it as RELEASE does. Null gives an empty string. */
+std::string take_allocated_string(char* text);
 
-int get_total_fame(char_data* ch);
+// Returns ch's confusion penalty from SPELL_CONFUSE, or 0 if unaffected.
+int get_confuse_modifier(const char_data* ch);
+// Maps attack_type (weapon type, archery, or skill index) to its RESIST_* element.
+int resist_type_for_attack(int attack_type);
+// Returns victim's resistance affect magnitude for resist_type, or 0.
+int resist_magnitude_for(const char_data* victim, int resist_type);
+// Returns victim's effective resistance percentage against resist_type.
+int effective_resist_magnitude(const char_data* victim, int resist_type, bool physical_attack);
+// "none", "3 (on)" or "3 (off)" for an obj_flag_data::version value.
+std::string object_version_text(int version);
+// Brings a saved copy up to its prototype's version when the prototype's version is on (> 0) and
+// differs from the copy's. Returns true if it did; see the definition for what is kept.
+bool refresh_object_to_prototype_version(obj_data* obj, const obj_data* proto);
+// Enchants recorded on an object (obj_data::enchants). object_takes_enchant is whether the object
+// as it stands could be given the enchant; apply_object_enchant puts its affect and flags on;
+// record_object_enchant notes it in the first free slot (false when there is none).
+int count_object_enchants(const obj_data* obj);
+std::string object_enchants_text(const obj_data* obj); // "ob +6 (good)", or "none"
+bool object_takes_enchant(const obj_data* obj, const obj_enchant_type& enchant);
+void apply_object_enchant(obj_data* obj, const obj_enchant_type& enchant);
+bool record_object_enchant(obj_data* obj, const obj_enchant_type& enchant);
+// Returns the base racial perception for ch.
+sh_int get_race_perception(const char_data* ch);
+// Returns ch's sunlight penalty from SPELL_ARDA, or 0 if unaffected.
+int get_power_of_arda(const char_data* ch);
+// Returns 1 if ch has critical stat damage (STR, DEX, or CON), 0 otherwise.
+int has_critical_stat_damage(const char_data* ch);
+// Returns 1 if ch can breathe in its current room, 0 otherwise.
+int can_breathe(const char_data* ch);
 
-int get_confuse_modifier(char_data* ch);
-int compare_obj_to_proto(obj_data* obj);
-struct obj_data* obj_to_proto(obj_data* obj);
-void check_inventory_proto(char_data* ch);
-void check_equipment_proto(char_data* ch);
-sh_int get_race_perception(char_data* ch);
-int get_power_of_arda(char_data* ch);
-int has_critical_stat_damage(char_data* ch);
-int can_breathe(char_data* ch);
+// Returns ch's in-game age.
+struct time_info_data age(const struct char_data* ch);
 
-struct time_info_data age(struct char_data* ch);
-
+// Registers mage in the active specialized-mage tracking list.
 void track_specialized_mage(char_data* mage);
-void untrack_specialized_mage(char_data* mage);
+// Removes mage from the active specialized-mage tracking list.
+void untrack_specialized_mage(const char_data* mage);
+/* Clears every specialised mage's expose-elements mark on <target>, which is about to be freed; each
+ * such mage is told at the next clean_expose_elements() sweep, as when a target leaves the room.
+ * free_char calls it for every character it frees. A null <target> is logged and changes nothing. */
+void forget_freed_exposed_target(const char_data* target);
 
-int has_alias(char_data* host, char *keyword);
+// Returns 1 if host->player.name contains substring keyword, 0 otherwise.
+int has_alias(const char_data* host, const char* keyword);
+
+/* Mob aggression and helping as the mob turn applies them (mobact.cpp),
+ * shared with the mob programs that run their own turn. */
+bool mob_race_aggressive_to(const char_data* mob, const char_data* victim);
+bool mob_flag_aggressive_to(const char_data* mob, const char_data* victim);
+bool mob_helper_assist(char_data* ch);
+/* Whether a moving mob opens the closed door that way on its own step
+ * (do_move): a door, closed, not locked, hidden or a lever door, and the
+ * mob not a shadow (do_open refuses those). */
+bool mob_opens_door_on_move(const char_data* ch, int dir);
 
 /* defines for fseek */
 #ifndef SEEK_SET
 #define SEEK_SET 0
-#define SEEK_CUR 1
-#define SEEK_END 2
+inline constexpr int SEEK_CUR = 1;
+inline constexpr int SEEK_END = 2;
 #endif
 
 /* define for tacticss */
 
-#define TACTICS_DEFENSIVE 1
-#define TACTICS_CAREFUL 2
-#define TACTICS_NORMAL 3
-#define TACTICS_AGGRESSIVE 4
-#define TACTICS_BERSERK 5
+inline constexpr int TACTICS_DEFENSIVE = 1;
+inline constexpr int TACTICS_CAREFUL = 2;
+inline constexpr int TACTICS_NORMAL = 3;
+inline constexpr int TACTICS_AGGRESSIVE = 4;
+inline constexpr int TACTICS_BERSERK = 5;
 
 /* defines for shooting speeds*/
-#define SHOOTING_SLOW 1
-#define SHOOTING_NORMAL 2
-#define SHOOTING_FAST 3
+inline constexpr int SHOOTING_SLOW = 1;
+inline constexpr int SHOOTING_NORMAL = 2;
+inline constexpr int SHOOTING_FAST = 3;
 
 /* defines for casting speeds*/
-#define CASTING_SLOW 1
-#define CASTING_NORMAL 2
-#define CASTING_FAST 3
+inline constexpr int CASTING_SLOW = 1;
+inline constexpr int CASTING_NORMAL = 2;
+inline constexpr int CASTING_FAST = 3;
 
 /* defines for mudlog() */
 
-#define OFF 0
-#define BRF 1
-#define NRM 2
-#define SPL 3
-#define CMP 4
+inline constexpr int OFF = 0;
+inline constexpr int BRF = 1;
+inline constexpr int NRM = 2;
+inline constexpr int SPL = 3;
+inline constexpr int CMP = 4;
 
 #define TRUE 1
 
 #define FALSE 0
 
+// Boolean-to-label formatting helpers.
 #define YESNO(a) ((a) ? "YES" : "NO")
 #define ONOFF(a) ((a) ? "ON" : "OFF")
 #define YESNO_INV(a) ((a) ? "NO" : "YES")
 #define ONOFF_INV(a) ((a) ? "OFF" : "ON")
 
-#define LOWER(c) (((c) >= 'A' && (c) <= 'Z') ? ((c) + ('a' - 'A')) : (c))
+// The ascii::to_lower and ascii::to_upper of the char c, for legacy callers.
+#define LOWER(c) (ascii::to_lower(c))
 
-#define UPPER(c) (((c) >= 'a' && (c) <= 'z') ? ((c) + ('A' - 'a')) : (c))
+#define UPPER(c) (ascii::to_upper(c))
 
 /* Functions in utility.c
  #define MAX(a,b) (((a) > (b)) ? (a) : (b))
  #define MIN(a,b) (((a) < (b)) ? (a) : (b)) */
 
+// Character and string helper macros (newline test, null-safe string, in-place capitalize).
 #define ISNEWL(ch) ((ch) == '\n' || (ch) == '\r')
 
 #define IF_STR(st) ((st) ? (st) : "\0")
@@ -155,8 +273,7 @@ int has_alias(char_data* host, char *keyword);
         if (!((result) = (type *) calloc ((number), sizeof(type))))\
                 { perror("malloc failure"); abort(); } } while(0) */
 
-// second thought taken, let's try another variant first
-
+// Heap allocation/deallocation macros backed by create_function() / free_function().
 #define CREATE(result, type, number)                                                   \
     do {                                                                               \
         result = (type*)create_function(sizeof(type) + 1, number, __LINE__, __FILE__); \
@@ -200,11 +317,13 @@ int has_alias(char_data* host, char *keyword);
 
 */
 
+// Bitmask manipulation macros.
 #define IS_SET(flag, bit) ((flag) & (bit))
 #define SET_BIT(var, bit) ((var) |= (bit))
 #define REMOVE_BIT(var, bit) ((var) &= ~(bit))
 #define TOGGLE_BIT(var, bit) ((var) = (var) ^ (bit))
 
+// Character identity and act/preference flag accessors and tests.
 #define IS_NPC(ch) ((ch) && IS_SET((ch)->specials2.act, MOB_ISNPC))
 #define IS_MOB(ch) (IS_NPC(ch) && ((ch)->nr > -1))
 
@@ -225,6 +344,7 @@ int has_alias(char_data* host, char *keyword);
 #define PLR_MODE_ON(ch, flag) (PLR_MODE(ch) & (flag))
 #define PLR_MODE_TOG(ch, flag) (PLR_MODE(ch) ^= (flag))
 
+// XOR-swaps two distinct integer lvalues a and b in place.
 #define SWITCH(a, b) \
     {                \
         (a) ^= (b);  \
@@ -232,8 +352,10 @@ int has_alias(char_data* host, char *keyword);
         (a) ^= (b);  \
     }
 
+// Returns non-zero if character ch has affect bit skill set.
 #define IS_AFFECTED(ch, skill) (IS_SET((ch)->specials.affected_by, (skill)))
 
+// Room lighting checks (world[room] index).
 #define IS_DARK(room) (                                                                                                                                                                          \
     !world[room].light && (IS_SET(world[room].room_flags, DARK) || ((world[room].sector_type != SECT_INSIDE && world[room].sector_type != SECT_CITY) && (/*weather_info.sunlight == SUN_SET ||*/ \
                                                                         weather_info.sunlight == SUN_DARK))))
@@ -258,7 +380,8 @@ int has_alias(char_data* host, char *keyword);
 
 #define SANA(obj) (strchr("aeiouyAEIOUY", *(obj)->name) ? "an" : "a")
 
-/* Appropriately resolve "an" or "a" for a number, `num' */
+// Returns "an" or "a" for integer num.
+// Bug: tests num >= 80 && num < 89, returning "a" instead of "an" for 89.
 #define NANA(num) (num == 8 ? "an" : num == 11 ? "an" \
         : num == 18                            ? "an" \
         : (num >= 80 && num < 89)              ? "an" \
@@ -266,6 +389,7 @@ int has_alias(char_data* host, char *keyword);
         : (num >= 8000 && num < 9000)          ? "an" \
                                                : "a")
 
+// Character stance, position, energy, condition, identity, level, and profession accessors.
 #define GET_TACTICS(ch) ((IS_NPC(ch)) ? 0 : (ch)->specials.tactics)
 #define SET_TACTICS(ch, value)              \
     do {                                    \
@@ -371,6 +495,7 @@ int has_alias(char_data* host, char *keyword);
 #define GET_CON(ch) ((ch)->tmpabilities.con)
 #define GET_CON_BASE(ch) ((ch)->abilities.con)
 #define SET_CON_BASE(ch, val) (ch)->abilities.con = (val)
+// Bug: assigns (ch)->tmpabilities.str instead of (ch)->tmpabilities.con.
 #define SET_CON(ch, val) (ch)->tmpabilities.str = (val)
 
 #define GET_SAVE(ch) ((ch)->specials2.saving_throw)
@@ -444,6 +569,9 @@ extern struct race_bodypart_data bodyparts[MAX_BODYTYPES];
 
 #define GET_AMBUSHED(ch) ((ch)->specials.was_ambushed)
 #define GET_LOADLINE(ch) ((ch)->specials.load_line)
+/* The room a zone 'M' line loaded a mob into (real room + 1).  Not
+ * GET_LOADROOM: that is the player's start room (specials2.load_room). */
+#define GET_MOB_LOADROOM(ch) ((ch)->specials.load_room)
 
 #define GET_LOADZONE(ch) ((ch)->specials.homezone)
 
@@ -453,6 +581,9 @@ extern struct race_bodypart_data bodyparts[MAX_BODYTYPES];
 
 #define AWAKE(ch) (GET_POS(ch) > POSITION_SLEEPING)
 
+// Skill and knowledge accessors: GET_RAW_SKILL/GET_SKILL read computed percentages from
+// ch->knowledge[i] (80 if null, 0 if bodytype == 2), while SET_SKILL writes practice counts
+// to ch->skills[i] (recalc_skills() derives knowledge[] from skills[]).
 #define GET_RAW_SKILL(ch, i) ((ch)->knowledge ? (GET_BODYTYPE(ch) == 2) ? 0 : (((ch)->knowledge)[i]) : 80)
 #define GET_SKILL(ch, i) (IS_AFFECTED(ch, AFF_CONFUSE) ? ((((ch)->knowledge ? (GET_BODYTYPE((ch)) == 2) ? 0 : (((ch)->knowledge)[i]) : 80)) - get_confuse_modifier((ch))) : ((ch)->knowledge ? (GET_BODYTYPE(ch) == 2) ? 0 : (((ch)->knowledge)[i]) : 80))
 
@@ -478,102 +609,49 @@ extern struct race_bodypart_data bodyparts[MAX_BODYTYPES];
 
 #define CALL_MASK(ch) ((ch)->specials2.bad_pws)
 
-#define WAIT_STATE_BRIEF(ch, cycle, commd, subcommd, prir, new_flag)                    \
-    do {                                                                                \
-        char_data* tmpch;                                                               \
-        if (ch->delay.wait_value != 0) {                                                \
-            if (prir >= ch->delay.priority) {                                           \
-                ch->delay.subcmd = -1;                                                  \
-                complete_delay(ch);                                                     \
-                abort_delay(ch);                                                        \
-            } else {                                                                    \
-                send_to_char("Possible bug - double delay. Please notify Imps.\n", ch); \
-                log("double delay?\n");                                                 \
-                break;                                                                  \
-            }                                                                           \
-        }                                                                               \
-        ch->delay.wait_value = cycle;                                                   \
-        ch->delay.cmd = commd;                                                          \
-        ch->delay.targ1.type = ch->delay.targ2.type = TARGET_IGNORE;                    \
-        ch->delay.subcmd = subcommd;                                                    \
-        /*ch->delay.num = ch->abs_number;*/                                             \
-        ch->delay.priority = prir;                                                      \
-        SET_BIT(ch->specials.affected_by, new_flag);                                    \
-        tmpch = waiting_list;                                                           \
-        if (tmpch == ch)                                                                \
-            tmpch = waiting_list = ch->delay.next;                                      \
-        if (!tmpch)                                                                     \
-            waiting_list = ch;                                                          \
-        else {                                                                          \
-            while (tmpch->delay.next) {                                                 \
-                if (tmpch->delay.next == ch)                                            \
-                    tmpch->delay.next = ch->delay.next;                                 \
-                else                                                                    \
-                    tmpch = tmpch->delay.next;                                          \
-            }                                                                           \
-            if (tmpch != ch)                                                            \
-                tmpch->delay.next = ch;                                                 \
-        }                                                                               \
-        ch->delay.next = 0;                                                             \
-    } while (0)
+// Starts a delayed action on character (backing WAIT_STATE_* macros):
+// - Waits cycle pulses (-1 until ended externally) before running command/subcommand at priority
+//   with affect bit new_flag (plus target info in the full form).
+// - If a delay is already active and priority is >= its priority, completes the old delay first;
+//   otherwise, or if completing it starts another delay, refuses with a double-delay message
+//   (returning any TARGET_TEXT block to the text pool).
+// - Returns false only if completing the prior delay freed character (do not touch character
+//   afterward, nor anything it owns); true otherwise, whether or not the new delay started.
+[[nodiscard]] bool start_wait_state_full(struct char_data* character, int cycle, int command,
+    int subcommand, int priority, int flag, int target_number, void* argument, long new_flag,
+    int target_type);
+// Starts a targetless delayed action on character (see start_wait_state_full()).
+[[nodiscard]] bool start_wait_state_brief(struct char_data* character, int cycle, int command,
+    int subcommand, int priority, long new_flag);
+
+#define WAIT_STATE_BRIEF(ch, cycle, commd, subcommd, prir, new_flag) \
+    start_wait_state_brief((ch), (cycle), (commd), (subcommd), (prir), (new_flag))
 
 #define WAIT_STATE_FULL(ch, cycle, commd, subcommd, prir, flag, dgt, argument, new_flag, data_type) \
-    do {                                                                                            \
-        struct char_data* tmpch;                                                                    \
-        if (ch->delay.wait_value != 0) {                                                            \
-            if (prir >= ch->delay.priority) {                                                       \
-                ch->delay.subcmd = -1;                                                              \
-                complete_delay(ch);                                                                 \
-                abort_delay(ch);                                                                    \
-            } else {                                                                                \
-                send_to_char("Possible bug - double delay. Please notify Imps.\n", ch);             \
-                printf("double delay?\n");                                                          \
-                break;                                                                              \
-            }                                                                                       \
-        }                                                                                           \
-        ch->delay.wait_value = cycle;                                                               \
-        ch->delay.cmd = commd;                                                                      \
-        ch->delay.subcmd = subcommd;                                                                \
-        ch->delay.targ1.ptr.other = argument;                                                       \
-        /*ch->delay.num = ch->abs_number;*/                                                         \
-        ch->delay.priority = prir;                                                                  \
-        ch->delay.flg = flag;                                                                       \
-        ch->delay.targ1.ch_num = dgt;                                                               \
-        ch->delay.targ1.type = data_type;                                                           \
-        ch->delay.targ2.type = TARGET_IGNORE;                                                       \
-        SET_BIT(ch->specials.affected_by, new_flag);                                                \
-        tmpch = waiting_list;                                                                       \
-        if (tmpch == ch)                                                                            \
-            tmpch = waiting_list = ch->delay.next;                                                  \
-        if (!tmpch)                                                                                 \
-            waiting_list = ch;                                                                      \
-        else {                                                                                      \
-            while (tmpch->delay.next) {                                                             \
-                if (tmpch->delay.next == ch)                                                        \
-                    tmpch->delay.next = ch->delay.next;                                             \
-                else                                                                                \
-                    tmpch = tmpch->delay.next;                                                      \
-            }                                                                                       \
-            if (tmpch != ch)                                                                        \
-                tmpch->delay.next = ch;                                                             \
-        }                                                                                           \
-        ch->delay.next = 0;                                                                         \
-    } while (0)
+    start_wait_state_full((ch), (cycle), (commd), (subcommd), (prir), (flag), (dgt), (argument), \
+        (new_flag), (data_type))
 
-#define WAIT_STATE(ch, cycle)                                                      \
-    do {                                                                           \
-        WAIT_STATE_FULL(ch, cycle, 0, 0, 50, 0, 0, 0, AFF_WAITING, TARGET_IGNORE); \
-    } while (0)
+#define WAIT_STATE(ch, cycle) WAIT_STATE_FULL(ch, cycle, 0, 0, 50, 0, 0, 0, AFF_WAITING, TARGET_IGNORE)
 
 #define CHECK_WAIT(ch) ((ch) ? ((ch)->wait > 1) : 0)
 
 #define GET_WAIT_PRIORITY(ch) ((ch)->delay.priority)
 
-int CAN_GO(char_data* ch, int door);
-int CAN_SEE(char_data* sub);
+// Returns 1 if ch can traverse exit door from its current room, 0 otherwise.
+int CAN_GO(const char_data* ch, int door);
+// Returns non-zero if sub can see in its current room.
+int CAN_SEE(const char_data* sub);
+// Whether viewer could see in real_room: not blind or writing, and the room lit for it by light,
+// infravision, holylight or, outdoors, moonvision under the moon. A shadow always can, and no one
+// can in NOWHERE. CAN_SEE(sub) asks this of the room sub stands in. Holylight is a player
+// preference; an NPC's preference bits mean something else.
+bool can_see_in_room(const char_data& viewer, int real_room);
+// Returns 1 if sub can see character obj (light_mode != 0 skips darkness check), 0 otherwise.
 int CAN_SEE(char_data* sub, char_data* obj, int light_mode = 0);
-int can_sense(char_data* sub, char_data* obj);
-int CAN_SEE_OBJ(char_data* sub, obj_data* obj);
+// Returns 1 if sub senses hidden character obj, 0 otherwise.
+int can_sense(const char_data* sub, const char_data* obj);
+// Returns 1 if sub can see object obj, 0 otherwise.
+int CAN_SEE_OBJ(const char_data* sub, const obj_data* obj);
 
 /* Object And Carry related macros */
 
@@ -628,6 +706,7 @@ int CAN_SEE_OBJ(char_data* sub, obj_data* obj);
                           && (!IS_SET(EXIT(ch, door)->exit_info, EX_CLOSED) || IS_SET(EXIT(ch, door)->exit_info, EX_ISBROKEN)) )
 */
 
+// Alignment, aggression, and teaching predicate macros.
 #define GET_ALIGNMENT(ch) ((ch)->specials2.alignment)
 #define GET_LAWFULNESS(ch) ((ch)->specials2.lawfulness)
 #define IS_GOOD(ch) (GET_ALIGNMENT(ch) >= 100)
@@ -640,6 +719,7 @@ int CAN_SEE_OBJ(char_data* sub, obj_data* obj);
 #define WILL_TEACH(ch, vict) \
     (IS_NPC(ch) && (((ch)->specials2.will_teach & (1 << GET_RACE(vict))) || ((other_side(ch, vict) && !IS_NPC(vict)) && GET_RACE(ch) != 0)))
 
+// Bug: lacks parentheses around its || clause, so PCs with a matching rp_flag bit evaluate true.
 #define RP_RACE_CHECK(ch, vict) (IS_NPC(ch) && (!(ch)->specials2.rp_flag) || ((ch)->specials2.rp_flag & (1 << GET_RACE(vict))))
 
 #define GET_RP_FLAG(ch) ((ch)->specials2.rp_flag)
@@ -650,19 +730,25 @@ int CAN_SEE_OBJ(char_data* sub, obj_data* obj);
 #define PROF_ABBR(ch) (IS_NPC(ch) ? "--" : prof_abbrevs[(int)GET_PROF(ch)])
 #define RACE_ABBR(ch) (IS_NPC(ch) ? "--" : race_abbrevs[(int)GET_RACE(ch)])
 
-#define MOB_AGE_TICKS(ch, tm) (((tm) - (ch)->player.time.logon) / SECS_PER_MUD_HOUR)
-
+// Pops a universal_list node from *pool (or allocates one) and prepends it to *list.
 universal_list* pool_to_list(universal_list** list, universal_list** pool);
+// Unlinks body from *list and frees it.
 void from_list_to_pool(universal_list** list, universal_list** head,
     universal_list* body);
 
-int get_race_weight(char_data* ch);
-int get_race_height(char_data* ch);
-sh_int get_race_perception(char_data* ch);
-sh_int get_naked_perception(char_data* ch);
-sh_int get_naked_willpower(char_data* ch);
+// Returns default weight (in hundredths of a pound) for ch's race and sex.
+int get_race_weight(const char_data* ch);
+// Returns default height (in cm) for ch's race and sex.
+int get_race_height(const char_data* ch);
+// Returns ch's base racial perception.
+sh_int get_race_perception(const char_data* ch);
+// Returns ch's unequipped perception.
+sh_int get_naked_perception(const char_data* ch);
+// Returns ch's unequipped willpower.
+sh_int get_naked_willpower(const char_data* ch);
 
 // int get_mental_delay(char_data * ch); /* if mental is <= 1, can do it again. */
+// Adds value to ch's mental delay.
 void set_mental_delay(char_data* ch, int value);
 
 #define GET_MENTAL_DELAY(ch) ((ch)->specials.mental_delay)
@@ -695,27 +781,33 @@ void bzero(char*, int);
 #endif
 #define CLEAR(x) bzero((char*)(x), sizeof(x))
 
+// Displays character i to observer ch according to mode (0 short room line, 1 full look, etc.).
 void show_char_to_char(struct char_data* i, struct char_data* ch, int mode,
-    char* pos_line = 0);
+    const char* pos_line = 0);
 
+// Returns true if world[room] is a swim, noswim, or underwater sector.
 #define IS_WATER(room) ((world[(room)].sector_type == SECT_WATER_SWIM) || (world[(room)].sector_type == SECT_WATER_NOSWIM) || (world[(room)].sector_type == SECT_UNDERWATER))
 
-/* Returns the guardian type.  Returns GUARDIAN_INVALID if the mob is not a guardian. */
+// Returns the guardian type (AGGRESSIVE/DEFENSIVE/MYSTIC_GUARDIAN), or INVALID_GUARDIAN if none.
 int get_guardian_type(int race_number, const char_data* in_guardian_mob);
 
-/* Gets the skills array.  It has MAX_SKILLS entries. */
+// Returns the global skills array (length MAX_SKILLS).
 const struct skill_data* get_skill_array();
 
-/* Gets the attack hit type for a given index. */
+// Returns the attack_hit_type entry for weapon/attack index w_type.
 const struct attack_hit_type& get_hit_text(int w_type);
 
+// Adds character to group_leader's group (creating the group if needed).
 void add_character_to_group(struct char_data* character, struct char_data* group_leader);
+// Removes character from group_leader's group (disbanding when only the leader remains).
 void remove_character_from_group(struct char_data* character, struct char_data* group_leader);
 
+// C-string comparison and search helpers.
 namespace string_func {
+// Returns true if a and b are byte-identical (assumes both are non-null).
 bool equals(const char* a, const char* b);
+// Returns true if a is null or empty.
 bool is_null_or_empty(const char* a);
-bool contains(const char* a, const char* b);
 }
 
 #endif /* UTILS_H */

@@ -12,17 +12,24 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <cstring>
+#include <string>
+#include <vector>
+
 #include "big_brother.h"
 #include "char_utils.h"
 #include "color.h"
 #include "comm.h"
 #include "db.h"
+#include "freed_watch.h"
 #include "handler.h"
 #include "interpre.h"
+#include "note_writing.h"
 #include "script.h"
 #include "spells.h"
 #include "structs.h"
 #include "utils.h"
+#include "world_clock.h"
 
 extern struct room_data world;
 extern struct descriptor_data* descriptor_list;
@@ -33,11 +40,13 @@ ACMD(do_petitio)
     send_to_char("You must type 'petition' - no less - to petition.\r\n", ch);
 }
 
+// Formats and sends a spoken line from speaker to aud via act(), garbling the whole of text when
+// speaker uses a non-zero language and speaker/aud knowledge is below 100%. Uses $K when
+// force_visible is set, otherwise $N.
 void say_to_char(struct char_data* speaker, struct char_data* aud,
     const char* color, const char* action,
-    const char* end, char* text, int force_visible)
+    const char* end, const char* text, int force_visible)
 {
-    char speech[600];
     int freq, l;
 
     l = speaker->player.language;
@@ -53,28 +62,23 @@ void say_to_char(struct char_data* speaker, struct char_data* aud,
     } else
         freq = 100;
 
-    sprintf(speech, "%s%s %ss '",
-        color,
-        force_visible ? "$K" : "$N",
-        action);
+    std::string speech = color;
+    speech += force_visible ? "$K" : "$N";
+    speech += ' ';
+    speech += action;
+    speech += "s '";
 
-    if (strlen(speech) > 100) {
-        mudlog("SYSERR: say_to_char header overflow",
-            NRM, LEVEL_IMMORT, FALSE);
-        speech[99] = 0;
+    if (freq >= 100) {
+        speech += text;
+    } else {
+        std::vector<char> garbled(std::strlen(text) + 1);
+        strcpy_lang(garbled.data(), text, freq, static_cast<int>(garbled.size() - 1));
+        speech += garbled.data();
     }
 
-    if (freq >= 100)
-        strcpy(speech + strlen(speech), text);
-    else
-        strcpy_lang(speech + strlen(speech), text, freq, 499);
-
-    if (strlen(text) > 499)
-        strcpy(speech + strlen(speech), text + 499);
-
-    strcat(speech, "'");
-    strcat(speech, end);
-    act(speech, FALSE, aud, 0, speaker, TO_CHAR);
+    speech += '\'';
+    speech += end;
+    act(speech.c_str(), FALSE, aud, 0, speaker, TO_CHAR);
 }
 
 ACMD(do_say)
@@ -109,15 +113,31 @@ ACMD(do_say)
         } else
             send_to_char("Ok.\n\r", ch);
 
-        for (s = world[ch->in_room].people; s; s = s->next_in_room)
-            if (IS_NPC(s) && (s != ch))
-                call_trigger(ON_HEAR_SAY, s, ch, talk_line);
+        room_data& room = world[ch->in_room];
+        freed_watch speaker_watch(ch);
+        char_data* speaker = ch;
+        s = room.people;
+        while (s) {
+            char_data* following = s->next_in_room;
+            if (!IS_NPC(s) || s == ch) {
+                s = following;
+                continue;
+            }
+
+            freed_watch listener_watch(s);
+            call_trigger(ON_HEAR_SAY, s, speaker, talk_line);
+            /* A listener's script can remove the speaker: the rest still hear the words, from
+             * nobody. */
+            if (speaker_watch.freed()) {
+                speaker = nullptr;
+            }
+            s = next_person_after_trigger(room, s, listener_watch.freed(), following);
+        }
     }
 }
 
-
 void convert_string(const char* str, int hide_invisible, struct char_data* ch,
-    struct obj_data* obj, void* vict_obj,
+    const struct obj_data* obj, void* vict_obj,
     struct char_data* to, const char* buf);
 extern char act_buffer[MAX_STRING_LENGTH];
 
@@ -243,6 +263,8 @@ ACMD(do_tell)
         send_to_char("You try to tell yourself something.\n\r", ch);
     else if (!IS_NPC(ch) && PRF_FLAGGED(ch, PRF_NOTELL))
         send_to_char("You can't tell other people while you have notell on.\n\r", ch);
+    // Bug: dereferences vict->desc without a null check. Linkless players keep their descriptor
+    // (CON_LINKLS), but a body an immortal left with "switch" has desc == nullptr, crashing here.
     else if (!IS_NPC(vict) && !vict->desc->descriptor) /* linkless */
         act("$E's linkless at the moment.", FALSE, ch, 0, vict, TO_CHAR);
     else if (PLR_FLAGGED(vict, PLR_WRITING))
@@ -312,8 +334,6 @@ ACMD(do_ask)
     }
 }
 
-#define MAX_NOTE_LENGTH 1000 /* arbitrary */
-
 ACMD(do_write)
 {
     struct obj_data *paper = 0, *pen = 0;
@@ -338,7 +358,7 @@ ACMD(do_write)
             return;
         }
         if (!(pen = get_obj_in_list_vis(ch, penname, ch->carrying, 9999))) {
-            sprintf(buf, "You have no %s.\n\r", papername);
+            sprintf(buf, "You have no %s.\n\r", penname);
             send_to_char(buf, ch);
             return;
         }
@@ -382,10 +402,9 @@ ACMD(do_write)
         send_to_char("There's something written on it already.\n\r", ch);
     else {
         /* we can write - hooray! */
-        send_to_char("Ok.. go ahead and write.. end the note with a @.\n\r", ch);
+        send_to_char("Ok.. go ahead and write.. end the note with %e.\n\r", ch);
         act("$n begins to jot down a note.", TRUE, ch, 0, 0, TO_ROOM);
-        ch->desc->str = &paper->action_description;
-        ch->desc->max_str = MAX_NOTE_LENGTH;
+        start_writing_note(*ch->desc, *paper);
     }
 }
 
@@ -606,6 +625,7 @@ ACMD(do_gen_com)
         act(buf, FALSE, ch, NULL, NULL, TO_CHAR);
     }
 
+    // Bug: channels[SCMD_YELL] is -1; listeners with PRF_FLAGS == 0 fail (0 & -1) and miss yells.
     for (i = descriptor_list; i; i = i->next) {
         if (!i->connected && i != ch->desc && PRF_FLAGGED(i->character, channels[subcmd]) && !PLR_FLAGGED(i->character, PLR_WRITING)) {
             if (GET_POS(i->character) < POSITION_RESTING || IS_SHADOW(i->character))
@@ -643,10 +663,17 @@ ACMD(do_gen_com)
     if (subcmd == SCMD_YELL) {
         // triggering specials in other rooms now...
         myzone = world[ch->in_room].zone;
+        /* A procedure that removes the one yelling ends the yell: nobody is left to hear, and
+         * the words can be its own delay's text. */
+        freed_watch yeller_watch(ch);
         for (tmp = 0; tmp <= top_of_world; tmp++) {
             tmproom = &world[tmp];
-            if (tmproom->zone == myzone)
+            if (tmproom->zone == myzone) {
                 special(ch, CMD_YELL, argument, SPECIAL_COMMAND, wtl, tmp);
+                if (yeller_watch.freed()) {
+                    return;
+                }
+            }
         }
     }
 }
@@ -682,6 +709,12 @@ ACMD(do_alias)
         //  send_to_char(buf,ch);
         return;
     }
+    if (strlen(arg) > MAX_ALIAS_KEYWORD_LENGTH) {
+        sprintf(buf, "An alias keyword may be at most %d characters long.\n\r", MAX_ALIAS_KEYWORD_LENGTH);
+        send_to_char(buf, ch);
+        return;
+    }
+
     count = 0;
     for (list = ch->specials.alias, list2 = 0; list; list2 = list, list = list->next) {
         //    printf("list->keyword=%s\n",list->keyword);
@@ -731,8 +764,8 @@ ACMD(do_alias)
         //    printf("replacing alias\n");
         list2 = list;
     }
-    strncpy(list2->keyword, arg, 20);
-    list2->keyword[strlen(arg)] = 0;
+    strncpy(list2->keyword, arg, MAX_ALIAS_KEYWORD_LENGTH);
+    list2->keyword[MAX_ALIAS_KEYWORD_LENGTH] = 0;
 
     RELEASE(list2->command);
     //  list2->command=(char *)calloc(strlen(arg2)+1,1);
@@ -766,7 +799,8 @@ ACMD(do_afk)
 
     if (!affected_by_spell(ch, SPELL_ANGER)) {
         game_rules::big_brother& bb_instance = game_rules::big_brother::instance();
-        bb_instance.on_character_afked(ch);
+        const WorldClock::time_point now = WorldClock::now();
+        bb_instance.on_character_afked(ch, now);
     } else {
         send_to_char("You are too angry to be granted the protection of the Gods... wait a few minutes.\n\r", ch);
     }

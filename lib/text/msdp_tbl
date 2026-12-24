@@ -3,6 +3,26 @@ CHARACTER_NAME
 This variable displays the name of your current character. 
 
 #
+SERVER_ID
+
+This variable holds the game's name, the same on every connection.
+
+#
+SERVER_TIME
+
+This variable shows the time on the game's server as a 24-hour clock, hours
+and minutes, such as 21:05. It is the server's own clock, not the time in the
+game world.
+
+See also: WORLD_TIME
+
+#
+SNIPPET_VERSION
+
+This variable holds the version of the protocol code the game is built on. It
+only changes when that code is upgraded.
+
+#
 ALIGNMENT
 
 This variable represents your character’s moral and ethical standing, ranging
@@ -30,7 +50,8 @@ ROOM_NAME
 This variable displays the name of the room or location your character is
 currently in. Room names help you navigate the world, remember important
 places, and communicate your location to others. The name may also hint at the
-area's theme, danger level, or notable features.
+area's theme, danger level, or notable features. It is empty while you cannot
+see the room: when it is dark, or you are blind or asleep.
 
 #
 ROOM_VNUM
@@ -40,7 +61,58 @@ character is currently in. VNUMs are used internally by the game to reference
 specific locations and are especially useful for builders, developers, and
 advanced players using maps, triggers, or scripts. While not always needed for
 casual play, knowing the room VNUM can help with navigation, bug reporting, and
-quest tracking.
+quest tracking. It is -1 while you cannot see the room: when it is dark, or you
+are blind or asleep.
+
+#
+ROOM
+
+This variable is a table describing the room your character is in, updated each
+time you are shown a room: when you move, look, or are summoned, teleported or
+moved by an immortal, and again as soon as you start or stop being able to see
+the room. Mapping scripts use it to draw the map as you walk.
+
+  VNUM     the room's number, the same as ROOM_VNUM
+  NAME     the room's name, the same as ROOM_NAME
+  EXITS    the exits you can see, each direction letter (n, e, s, w, u, d)
+           with the number of the room it leads to, for example
+           EXITS { n 3001 e 3005 }
+  TERRAIN  the kind of ground, such as Forest or City
+
+EXITS lists the same exits as the "Exits are:" line under the room's name,
+closed doors included. An exit into a room too dark for you to see is listed
+with an empty room number, where the EXITS command says "Too dark to tell".
+
+When you cannot see the room you are in, because it is dark or you are blind,
+only EXITS is sent, so VNUM, NAME and TERRAIN are missing from the table. It
+holds the exits you would see if you could see, each with a room number only
+where you can see that room. Asleep, only EXITS is sent, and it is empty.
+Immortals are always sent every exit's room number.
+
+While you write a note or mail, no room is sent: ROOM, ROOM_NAME, ROOM_VNUM
+and ROOM_EXITS keep the room you were in when you started. Once you finish,
+the room is sent again if it changed meanwhile.
+
+If an older script expects EXITS as a plain list of room numbers, type
+SET LEGACYEXITS ON. EXITS is then sent as a list such as [ 3001 3005 ], in
+the same order as ROOM_EXITS. SET LEGACYEXITS OFF sends the table again. The
+setting is kept for every character on your account.
+
+New entries may be added to this table in future, but the existing entries
+keep their names and shapes, so a script that reads entries by name keeps
+working.
+
+See also: ROOM_EXITS, ROOM_NAME, ROOM_VNUM
+
+#
+ROOM_EXITS
+
+This variable lists the direction letters (n, e, s, w, u, d) of the exits you
+can see, in that order. It holds the same exits as the EXITS entry of ROOM, so
+it still lists them while you cannot see the room, and it is empty while you
+are asleep.
+
+See also: ROOM
 
 #
 LEVEL
@@ -52,21 +124,63 @@ increases, you may gain access to new skills, spells, equipment, and areas.
 See also: help levels
 
 #
+CLASS
+
+This variable shows your character's class. For one of the standard classes
+you could pick at creation, it is that class's name: Mage, Mystic, Ranger,
+Warrior, Conjurer, Wizard, Healer, Swashbuckler, Barbarian or Adventurer.
+
+For a class you built yourself, it is the level you can reach in each
+profession at level 30, with the class letters from the creation menu: w for
+warrior, r for ranger, t for mystic and m for mage, for example
+27w 18r 12t 12m.
+
+See also: help class, WARRIOR_LEVEL_MAX
+
+#
+PRACTICE
+
+This variable shows how many practice sessions you have left to spend at a
+guild, the same number the practice list shows.
+
+See also: help practice
+
+#
 EXPERIENCE
 
-This variable shows how much more experience points (XP) your character needs
-to reach the next level.
+This variable shows your character's total experience points (XP), the same
+number the score command shows.
+
+See also: EXPERIENCE_MAX, EXPERIENCE_TNL
 
 #
 EXPERIENCE_MAX
 
-This variable shows the maximum amount of experience points needed to reach
-the next level.
+This variable shows the total experience points your character needs to reach
+the next level. You reach the next level when EXPERIENCE reaches this number,
+except at the highest mortal level.
+
+See also: EXPERIENCE, EXPERIENCE_TNL_MAX
 
 #
-WIMPY
+EXPERIENCE_TNL
 
-This variable shows your character’s current wimpy setting.
+This variable shows how many more experience points your character needs to
+reach the next level. TNL stands for "to next level". It is EXPERIENCE_MAX
+minus EXPERIENCE.
+
+See also: EXPERIENCE_TNL_MAX
+
+#
+EXPERIENCE_TNL_MAX
+
+This variable shows how many experience points your current level spans, from
+its start to the next level. EXPERIENCE_TNL starts at this number when you
+reach a level and counts down as you gain experience; it can be higher after
+you lose experience. Clients that draw the game's built-in gauges show the two
+as the Exp TNL bar.
+
+See also: EXPERIENCE_TNL
 
 #
 WORLD_TIME
@@ -111,6 +225,16 @@ to rest or recover. Your max movement is influenced by your level, stats like
 dexterity, class, equipment, and temporary effects such as buffs or debuffs.
 Maintaining a high movement max is important for exploring, escaping, and
 surviving in challenging environments.
+
+#
+GROUP
+
+This variable reports your current group as an MSDP table. The table contains
+a MEMBERS array, and each member entry is a table with NAME, HEALTH, MANA, and
+MOVEMENT. HEALTH, MANA, and MOVEMENT are percentages.
+
+When you are not grouped, MEMBERS is sent as an empty array so clients can
+clear any previous group display.
 
 #
 MONEY
@@ -185,7 +309,7 @@ This variable shows your character’s maximum intelligence stat.
 See also: help intelligence, man msdp int
 
 #
-WILL_PERM
+WIL_PERM WILL_PERM
 
 This variable shows your character’s maximum will stat, representing mental
 strength, focus, and resistance.
@@ -306,6 +430,77 @@ This variable shows your character's current movement encumbrance.
 See also: help encumbrance
 
 #
+CARRIED_WEIGHT
+
+This variable shows the total weight your character is carrying.
+
+See also: help encumbrance
+
+#
+SPECIALIZATION
+
+This variable shows your character's specialization, or "nothing" when you
+have not chosen one.
+
+See also: help specializations
+
+#
+WARRIOR_LEVEL
+
+This variable shows your character's current level as a warrior.
+
+See also: WARRIOR_LEVEL_MAX, help class
+
+#
+WARRIOR_LEVEL_MAX
+
+This variable shows the warrior level your character can reach at level 30.
+
+See also: WARRIOR_LEVEL, CLASS
+
+#
+RANGER_LEVEL
+
+This variable shows your character's current level as a ranger.
+
+See also: RANGER_LEVEL_MAX, help class
+
+#
+RANGER_LEVEL_MAX
+
+This variable shows the ranger level your character can reach at level 30.
+
+See also: RANGER_LEVEL, CLASS
+
+#
+MYSTIC_LEVEL
+
+This variable shows your character's current level as a mystic.
+
+See also: MYSTIC_LEVEL_MAX, help class
+
+#
+MYSTIC_LEVEL_MAX
+
+This variable shows the mystic level your character can reach at level 30.
+
+See also: MYSTIC_LEVEL, CLASS
+
+#
+MAGE_LEVEL
+
+This variable shows your character's current level as a mage.
+
+See also: MAGE_LEVEL_MAX, help class
+
+#
+MAGE_LEVEL_MAX
+
+This variable shows the mage level your character can reach at level 30.
+
+See also: MAGE_LEVEL, CLASS
+
+#
 HEALTH_REGENERATION
 
 This variable shows your character's current health regeneration per minute.
@@ -337,7 +532,14 @@ See also: help weather
 #
 OPPONENT_HEALTH
 
-This variable shows your currently engaged opponent's health percentage.
+This variable shows your currently engaged opponent's health as a percentage,
+from 0 to 100. It is 0 when you are not fighting.
+
+#
+OPPONENT_HEALTH_MAX
+
+This variable is the most OPPONENT_HEALTH can be: 100 while you are
+fighting, and 0 when you are not.
 
 #
 OPPONENT_NAME
@@ -350,9 +552,73 @@ OPPONENT_LEVEL
 This variable shows your currently engaged opponent's level.
 
 #
+OPPONENT_AGE
+
+This variable shows how long your currently engaged opponent has been here,
+the same line diagnose shows. It is empty when fighting a player or an
+orc-friend pet.
+
+#
 SPIRIT
 
 This variable shows your current spirits available to your character.
 
 See also: help spirit
+
+#
+CLIENT_ID
+
+Your client sets this to its name when it connects, or the game works it out
+from what your client tells it. It can be set only once per connection.
+
+See also: CLIENT_VERSION
+
+#
+CLIENT_VERSION
+
+Your client sets this to its version when it connects, or the game works it
+out from what your client tells it. It can be set only once per connection.
+
+See also: CLIENT_ID
+
+#
+PLUGIN_ID
+
+A client plugin or script can set this to its own name and version.
+
+#
+ANSI_COLORS
+
+Your client sets this to 1 if it shows ANSI colour, or 0 if it does not. It
+starts at 1.
+
+See also: XTERM_256_COLORS
+
+#
+XTERM_256_COLORS
+
+Your client sets this to 1 if it shows the 256 xterm colours, or 0 if it does
+not. It starts at 0, and the game sets it when your client says it supports
+them.
+
+See also: ANSI_COLORS
+
+#
+UTF_8
+
+Your client sets this to 1 if it shows UTF-8 text, or 0 if it does not. It
+starts at 0, and the game sets it when your client says it supports UTF-8.
+
+#
+SOUND
+
+Your client sets this to 1 if it plays sounds, or 0 if it does not. It starts
+at 0.
+
+#
+MXP
+
+Your client sets this to 1 if it understands MXP, the MUD eXtension Protocol,
+or 0 if it does not. It starts at 0, and the game sets it when your client
+agrees to use MXP.
 #~
