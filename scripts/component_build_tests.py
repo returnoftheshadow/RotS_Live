@@ -8,7 +8,7 @@ import re
 import subprocess
 import tempfile
 import unittest
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from unittest import mock
 
@@ -478,6 +478,490 @@ class ComponentBuildTest(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             parity.inventory("SOURCES = $(NOT_EXPANDED)")
+
+    def _run_main(self, argv: Sequence[str]) -> tuple[str, str]:
+        """Run component_graph.main at this test's root; return captured stdout and stderr."""
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        fake_script = str(self.root / "scripts" / "component_graph.py")
+        with mock.patch.object(graph, "__file__", fake_script):
+            with contextlib.redirect_stdout(stdout):
+                with contextlib.redirect_stderr(stderr):
+                    graph.main(argv)
+
+        stdout_text = stdout.getvalue()
+        stderr_text = stderr.getvalue()
+        return stdout_text, stderr_text
+
+    def _run_main_expecting_exit(self, argv: Sequence[str]) -> tuple[SystemExit, str, str]:
+        """Run component_graph.main expecting SystemExit and return the exception and output."""
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        fake_script = str(self.root / "scripts" / "component_graph.py")
+        with mock.patch.object(graph, "__file__", fake_script):
+            with contextlib.redirect_stdout(stdout):
+                with contextlib.redirect_stderr(stderr):
+                    with self.assertRaises(SystemExit) as caught:
+                        graph.main(argv)
+
+        stdout_text = stdout.getvalue()
+        stderr_text = stderr.getvalue()
+        return caught.exception, stdout_text, stderr_text
+
+    def _write_build_fixture(
+        self,
+        manifest_text: str,
+        sources: Iterable[str],
+        baselines: Mapping[str, Iterable[str]],
+        probes: Mapping[str, str] | None = None,
+    ) -> dict[str, Path]:
+        """Write components.txt, compile_commands.json, depfiles, and baselines for main() tests.
+
+        Return object (.o) paths keyed by source name or probe name.
+        """
+        (self.build / "components.txt").write_text(manifest_text, encoding="utf-8")
+        directory = str(self.build)
+        entries = []
+        outputs: dict[str, Path] = {}
+        for source_name in sources:
+            object_name = f"{source_name.replace('/', '_')}.o"
+            output_path = self.build / object_name
+            entries.append({
+                "directory": directory,
+                "file": f"../src/{source_name}",
+                "command": f"c++ -o {object_name}",
+            })
+            depfile = output_path.with_suffix(".o.d")
+            depfile.write_text(f"{object_name}: ../src/{source_name}\n", encoding="utf-8")
+            outputs[source_name] = output_path
+
+        if probes is not None:
+            for probe_name, component_name in probes.items():
+                object_name = f"{probe_name}.o"
+                output_path = self.build / object_name
+                entries.append({
+                    "directory": directory,
+                    "file": f"header_checks/{component_name}-{probe_name}.cpp",
+                    "command": f"c++ -o {object_name}",
+                })
+                depfile = output_path.with_suffix(".o.d")
+                depfile.write_text(f"{object_name}:\n", encoding="utf-8")
+                outputs[probe_name] = output_path
+
+        database = self.build / "compile_commands.json"
+        content = json.dumps(entries)
+        database.write_text(content, encoding="utf-8")
+
+        baseline_directory = self.source / "components" / "baselines"
+        if baseline_directory.is_symlink():
+            baseline_directory.unlink()
+        elif baseline_directory.exists():
+            for existing in baseline_directory.iterdir():
+                existing.unlink()
+
+        baseline_directory.mkdir(parents=True, exist_ok=True)
+        for owner, edges in baselines.items():
+            write_lines(baseline_directory / f"{owner}.txt", edges)
+
+        return outputs
+
+    def test_cli_rejects_invalid_flag_combinations_without_writing_baselines(self) -> None:
+        manifest_text = "first|1|B|first.cpp|||\n"
+        self._write_build_fixture(manifest_text, ("first.cpp",), {"first": ["preserved"]})
+        baseline_file = self.source / "components" / "baselines" / "first.txt"
+        build_arg = str(self.build)
+        sha = "a" * 40
+        cases = (
+            ([], "provide a build directory or --base"),
+            (["--strict-legacy"], "provide a build directory or --base"),
+            (["--update"], "--update requires a build tree"),
+            (["--update", "--strict-legacy"], "--update requires a build tree"),
+            (["--update", "--strict-legacy", build_arg], "--strict-legacy"),
+            (["--update", "--base", sha, build_arg], "--base"),
+            (["--update", "--base", "", build_arg], "--base"),
+            (["--update", "--base", sha, "--strict-legacy", build_arg], "--strict-legacy"),
+        )
+        empty_symbols: set[tuple[str, str, str]] = set()
+        with mock.patch.object(graph, "symbol_edges", return_value=empty_symbols):
+            for argv, expected_error in cases:
+                with self.subTest(argv=argv):
+                    caught, _, stderr = self._run_main_expecting_exit(argv)
+                    self.assertEqual(2, caught.code)
+                    self.assertIn(expected_error, stderr)
+
+        self.assertEqual("preserved\n", baseline_file.read_text(encoding="utf-8"))
+
+    @mock.patch.object(graph, "symbol_edges")
+    def test_build_mode_treats_tier_b_drift_as_advisory_by_default_and_fails_with_strict_legacy(
+            self, symbol_edges_mock: mock.Mock) -> None:
+        manifest_text = (
+            "first|1|B|first.cpp|||\n"
+            "second|1|B|second.cpp|||\n"
+        )
+        build_arg = str(self.build)
+        cases = (
+            ("new_only", {"first": [], "second": []},
+             {("first.cpp", "second.cpp", "added_fn")}, 1,
+             ["first.txt: new first.cpp -> second symbol added_fn"]),
+            ("stale_only", {"first": ["first.cpp -> second symbol old_fn"], "second": []},
+             set(), 1,
+             ["first.txt: stale first.cpp -> second symbol old_fn"]),
+            ("mixed", {"first": ["first.cpp -> second symbol old_fn"], "second": []},
+             {("first.cpp", "second.cpp", "added_fn")}, 2,
+             ["first.txt: new first.cpp -> second symbol added_fn",
+              "first.txt: stale first.cpp -> second symbol old_fn"]),
+            ("multi_component",
+             {"first": [], "second": ["second.cpp -> first symbol gone_fn"]},
+             {("first.cpp", "second.cpp", "added_fn")}, 2,
+             ["first.txt: new first.cpp -> second symbol added_fn",
+              "second.txt: stale second.cpp -> first symbol gone_fn"]),
+        )
+        for case_name, baseline_map, observed_symbols, expected_diffs, expected_lines in cases:
+            with self.subTest(case=case_name):
+                self._write_build_fixture(
+                    manifest_text, ("first.cpp", "second.cpp"), baseline_map)
+                symbol_edges_mock.return_value = observed_symbols
+
+                stdout, _ = self._run_main([build_arg])
+                for line in expected_lines:
+                    self.assertIn(line, stdout)
+
+                self.assertIn("2 production objects", stdout)
+                self.assertIn(f"advisory: {expected_diffs} legacy baseline differences", stdout)
+                self.assertIn("--strict-legacy", stdout)
+
+                caught, captured, _ = self._run_main_expecting_exit(
+                    [build_arg, "--strict-legacy"])
+                self.assertEqual(
+                    f"{expected_diffs} component baseline differences", str(caught))
+                for line in expected_lines:
+                    self.assertIn(line, captured)
+
+                self.assertNotIn("advisory", captured.lower())
+
+    @mock.patch.object(graph, "symbol_edges")
+    def test_build_mode_prints_no_advisory_when_clean_or_updating(
+            self, symbol_edges_mock: mock.Mock) -> None:
+        manifest_text = (
+            "first|1|B|first.cpp|||\n"
+            "second|1|B|second.cpp|||\n"
+        )
+        build_arg = str(self.build)
+        self._write_build_fixture(
+            manifest_text,
+            ("first.cpp", "second.cpp"),
+            {"first": ["first.cpp -> second symbol kept_fn"], "second": []},
+        )
+        symbol_edges_mock.return_value = {("first.cpp", "second.cpp", "kept_fn")}
+
+        clean_stdout, _ = self._run_main([build_arg])
+        self.assertIn("2 production objects, 1 legacy exceptions", clean_stdout)
+        self.assertNotIn("advisory", clean_stdout.lower())
+        self.assertNotIn("--strict-legacy", clean_stdout)
+
+        symbol_edges_mock.return_value = {
+            ("first.cpp", "second.cpp", "z_fn"),
+            ("first.cpp", "second.cpp", "a_fn"),
+        }
+        update_stdout, _ = self._run_main([build_arg, "--update"])
+        self.assertIn("2 production objects, 2 legacy exceptions", update_stdout)
+        self.assertNotIn("advisory", update_stdout.lower())
+        self.assertNotIn("--strict-legacy", update_stdout)
+        updated_text = (self.source / "components" / "baselines" / "first.txt").read_text(
+            encoding="utf-8")
+        self.assertEqual(
+            "first.cpp -> second symbol a_fn\nfirst.cpp -> second symbol z_fn\n",
+            updated_text,
+        )
+
+    @mock.patch.object(graph, "symbol_edges")
+    def test_default_build_mode_still_hard_fails_on_tier_a_structural_and_security_violations(
+            self, symbol_edges_mock: mock.Mock) -> None:
+        manifest_text = (
+            "standalone|0|A|standalone/api.cpp|internal||\n"
+            "internal|0|A||||\n"
+            "first|1|B|first.cpp|standalone||\n"
+            "second|1|B|second.cpp|||\n"
+        )
+        build_arg = str(self.build)
+        drifted_symbols = {("first.cpp", "second.cpp", "legacy_drift")}
+
+        with self.subTest(case="undeclared_tier_b_to_tier_a"):
+            self._write_build_fixture(
+                manifest_text,
+                ("standalone/api.cpp", "first.cpp", "second.cpp"),
+                {"first": [], "second": []},
+            )
+            symbol_edges_mock.return_value = drifted_symbols | {
+                ("second.cpp", "standalone/api.cpp", "standalone_fn"),
+            }
+            with self.assertRaisesRegex(ValueError, "Undeclared dependency"):
+                self._run_main([build_arg])
+
+        with self.subTest(case="undeclared_tier_a_to_tier_b"):
+            self._write_build_fixture(
+                manifest_text,
+                ("standalone/api.cpp", "first.cpp", "second.cpp"),
+                {"first": [], "second": []},
+            )
+            symbol_edges_mock.return_value = drifted_symbols | {
+                ("standalone/api.cpp", "first.cpp", "legacy_fn"),
+            }
+            with self.assertRaisesRegex(ValueError, "Undeclared dependency"):
+                self._run_main([build_arg])
+
+        with self.subTest(case="private_tier_a_header_leak"):
+            outputs = self._write_build_fixture(
+                manifest_text,
+                ("standalone/api.cpp", "first.cpp", "second.cpp"),
+                {"first": [], "second": []},
+            )
+            depfile = outputs["first.cpp"].with_suffix(".o.d")
+            depfile.write_text(
+                "first.cpp.o: ../src/first.cpp ../src/standalone/private.h\n",
+                encoding="utf-8",
+            )
+            symbol_edges_mock.return_value = drifted_symbols
+            with self.assertRaisesRegex(ValueError, "standalone/private.h"):
+                self._run_main([build_arg])
+
+        with self.subTest(case="header_probe_private_leak"):
+            outputs = self._write_build_fixture(
+                manifest_text,
+                ("standalone/api.cpp", "first.cpp", "second.cpp"),
+                {"first": [], "second": []},
+                probes={"public_header": "standalone"},
+            )
+            depfile = outputs["public_header"].with_suffix(".o.d")
+            depfile.write_text(
+                "public_header.o: ../src/internal/include/rots/internal/internal.h\n",
+                encoding="utf-8",
+            )
+            symbol_edges_mock.return_value = drifted_symbols
+            with self.assertRaisesRegex(ValueError, "internal.h"):
+                self._run_main([build_arg])
+
+        with self.subTest(case="unowned_target_file"):
+            outputs = self._write_build_fixture(
+                manifest_text,
+                ("standalone/api.cpp", "first.cpp", "second.cpp"),
+                {"first": [], "second": []},
+            )
+            depfile = outputs["first.cpp"].with_suffix(".o.d")
+            depfile.write_text(
+                "first.cpp.o: ../src/first.cpp ../src/unowned.h\n",
+                encoding="utf-8",
+            )
+            symbol_edges_mock.return_value = drifted_symbols
+            with self.assertRaisesRegex(ValueError, "unowned.h"):
+                self._run_main([build_arg])
+
+        with self.subTest(case="inactive_legacy_baseline"):
+            self._write_build_fixture(
+                manifest_text,
+                ("standalone/api.cpp", "first.cpp", "second.cpp"),
+                {"first": [], "second": [], "standalone": ["stale"]},
+            )
+            symbol_edges_mock.return_value = drifted_symbols
+            with self.assertRaisesRegex(ValueError, "Inactive legacy baseline"):
+                self._run_main([build_arg])
+
+        with self.subTest(case="symlinked_baseline"):
+            self._write_build_fixture(
+                manifest_text,
+                ("standalone/api.cpp", "first.cpp", "second.cpp"),
+                {"first": [], "second": []},
+            )
+            outside = self.root / "outside.txt"
+            outside.write_text("", encoding="utf-8")
+            first_baseline = self.source / "components" / "baselines" / "first.txt"
+            first_baseline.unlink()
+            first_baseline.symlink_to(outside)
+            symbol_edges_mock.return_value = drifted_symbols
+            with self.assertRaisesRegex(ValueError, "Refusing redirected baseline"):
+                self._run_main([build_arg])
+
+        with self.subTest(case="symlinked_baselines_directory_with_zero_tier_b"):
+            self._write_build_fixture(
+                "standalone|0|A|standalone/api.cpp|||\n",
+                ("standalone/api.cpp",),
+                {},
+            )
+            empty_target = self.root / "empty_build_baselines"
+            empty_target.mkdir()
+            baseline_directory = self.source / "components" / "baselines"
+            baseline_directory.rmdir()
+            baseline_directory.symlink_to(empty_target)
+            symbol_edges_mock.return_value = set()
+            with self.assertRaisesRegex(ValueError, "Refusing redirected baseline"):
+                self._run_main([build_arg])
+
+        with self.subTest(case="missing_active_baseline"):
+            self._write_build_fixture(
+                manifest_text,
+                ("standalone/api.cpp", "first.cpp", "second.cpp"),
+                {"second": []},
+            )
+            symbol_edges_mock.return_value = drifted_symbols
+            with self.assertRaises(FileNotFoundError):
+                self._run_main([build_arg])
+
+    def test_baseline_growth_and_base_mode_advisory_vs_strict(self) -> None:
+        migrated_before = "reader.cpp -> storage symbol _Z4readi"
+        migrated_after = "reader.cpp -> storage symbol _Z4readl"
+        extra_late = "z.cpp -> storage include disk.h"
+        extra_early = "a.cpp -> storage include disk.h"
+        revision = self.prepare_revision({"session": [migrated_before]})
+
+        with mock.patch.object(graph.subprocess, "check_output", return_value=""):
+            self.assertEqual(set(), graph.baseline_growth(self.root, revision))
+            no_baseline_stdout, _ = self._run_main(["--base", revision])
+            self.assertNotIn("advisory", no_baseline_stdout.lower())
+            self.assertNotIn("--strict-legacy", no_baseline_stdout)
+
+        self.assertEqual(set(), graph.baseline_growth(self.root, revision))
+        clean_stdout, _ = self._run_main(["--base", revision])
+        self.assertNotIn("advisory", clean_stdout.lower())
+        self.assertNotIn("--strict-legacy", clean_stdout)
+
+        write_lines(self.baselines / "session.txt", [migrated_after, extra_late, extra_early])
+        self.write_migrations(
+            revision, f"session {migrated_before} => session {migrated_after}")
+        expected_growth = {f"session {extra_early}", f"session {extra_late}"}
+        self.assertEqual(expected_growth, graph.baseline_growth(self.root, revision))
+
+        advisory_stdout, _ = self._run_main(["--base", revision])
+        first_line = f"advisory: new legacy exception against {revision}: session {extra_early}"
+        second_line = f"advisory: new legacy exception against {revision}: session {extra_late}"
+        self.assertIn(first_line, advisory_stdout)
+        self.assertIn(second_line, advisory_stdout)
+        self.assertLess(advisory_stdout.index(first_line), advisory_stdout.index(second_line))
+        self.assertNotIn(migrated_after, advisory_stdout)
+        self.assertIn(
+            f"advisory: 2 new legacy exceptions against {revision}", advisory_stdout)
+        self.assertIn("--strict-legacy", advisory_stdout)
+
+        with self.assertRaisesRegex(ValueError, rf"2 new exceptions against {revision}"):
+            self._run_main(["--base", revision, "--strict-legacy"])
+
+    def test_default_base_mode_still_hard_fails_on_invalid_sha_migrations_and_symlinks(
+            self) -> None:
+        original = "old.cpp -> storage include old.h"
+        revision = self.prepare_revision({"session": [original]})
+        build_arg = str(self.build)
+
+        for bad_sha in ("", "0" * 40, "abc123", "g" * 40):
+            with self.subTest(sha=bad_sha):
+                with self.assertRaisesRegex(ValueError, "nonzero base commit SHA"):
+                    self._run_main(["--base", bad_sha])
+
+        with self.subTest(case="empty_base_with_build_arg"):
+            with self.assertRaisesRegex(ValueError, "nonzero base commit SHA"):
+                self._run_main([build_arg, "--base", ""])
+
+        migration_folder = self.baselines.parent / "migrations"
+        migration_file = migration_folder / f"{revision}.txt"
+
+        with self.subTest(case="malformed_migration"):
+            write_lines(self.baselines / "session.txt", ["new.cpp -> storage include old.h"])
+            self.write_migrations(revision, "not a valid migration line")
+            try:
+                with self.assertRaisesRegex(
+                        ValueError, "Expected a unique removed and added exception"):
+                    self._run_main(["--base", revision])
+            finally:
+                migration_file.unlink(missing_ok=True)
+
+        with self.subTest(case="forged_migration_missing_rename"):
+            write_lines(self.baselines / "session.txt", ["new.cpp -> storage include old.h"])
+            self.write_migrations(
+                revision, f"session {original} => session new.cpp -> storage include old.h")
+            try:
+                with self.assertRaisesRegex(ValueError, "Missing source rename"):
+                    self._run_main(["--base", revision])
+            finally:
+                migration_file.unlink(missing_ok=True)
+
+        with self.subTest(case="symlinked_migration_file"):
+            outside = self.root / "outside_migration.txt"
+            outside.write_text("", encoding="utf-8")
+            migration_folder.mkdir(exist_ok=True)
+            migration_file.symlink_to(outside)
+            try:
+                with self.assertRaisesRegex(ValueError, "Refusing redirected migration"):
+                    self._run_main(["--base", revision])
+            finally:
+                migration_file.unlink(missing_ok=True)
+
+        with self.subTest(case="symlinked_migrations_directory"):
+            outside_migrations = self.root / "outside_migrations"
+            outside_migrations.mkdir()
+            if migration_folder.exists():
+                migration_folder.rmdir()
+
+            migration_folder.symlink_to(outside_migrations)
+            try:
+                with self.assertRaisesRegex(ValueError, "Refusing redirected migration"):
+                    self._run_main(["--base", revision])
+            finally:
+                migration_folder.unlink(missing_ok=True)
+
+        with self.subTest(case="symlinked_baseline_file"):
+            outside_baseline = self.root / "outside_baseline.txt"
+            outside_baseline.write_text("", encoding="utf-8")
+            session_file = self.baselines / "session.txt"
+            session_file.unlink()
+            session_file.symlink_to(outside_baseline)
+            try:
+                with self.assertRaisesRegex(ValueError, "Refusing redirected baseline"):
+                    self._run_main(["--base", revision])
+            finally:
+                session_file.unlink(missing_ok=True)
+                write_lines(session_file, [original])
+
+        with self.subTest(case="symlinked_baselines_to_empty_directory"):
+            empty_target = self.root / "empty_baselines"
+            empty_target.mkdir()
+            (self.baselines / "session.txt").unlink()
+            self.baselines.rmdir()
+            self.baselines.symlink_to(empty_target)
+            with self.assertRaisesRegex(ValueError, "Refusing redirected baseline"):
+                self._run_main(["--base", revision])
+
+    @mock.patch.object(graph, "symbol_edges")
+    def test_combined_build_and_base_flags_keep_tier_a_hard_fail_after_advisory_base_growth(
+            self, symbol_edges_mock: mock.Mock) -> None:
+        revision = self.prepare_revision({"first": []})
+        build_arg = str(self.build)
+        manifest_text = (
+            "standalone|0|A|standalone/api.cpp|||\n"
+            "first|1|B|first.cpp|||\n"
+            "second|1|B|second.cpp|||\n"
+        )
+        self._write_build_fixture(
+            manifest_text,
+            ("standalone/api.cpp", "first.cpp", "second.cpp"),
+            {"first": ["first.cpp -> second symbol baseline_growth"], "second": []},
+        )
+
+        with self.subTest(case="advisory_base_does_not_mask_tier_a_failure"):
+            symbol_edges_mock.return_value = {
+                ("first.cpp", "standalone/api.cpp", "undeclared_standalone"),
+            }
+            with self.assertRaisesRegex(ValueError, "Undeclared dependency"):
+                self._run_main([build_arg, "--base", revision])
+
+        with self.subTest(case="advisory_both_base_and_build_drift"):
+            symbol_edges_mock.return_value = {
+                ("first.cpp", "second.cpp", "other_legacy_drift"),
+            }
+            stdout, _ = self._run_main([build_arg, "--base", revision])
+            self.assertIn(f"advisory: 1 new legacy exceptions against {revision}", stdout)
+            self.assertIn("advisory: 2 legacy baseline differences", stdout)
+
+        with self.subTest(case="strict_legacy_fails_on_base_growth"):
+            with self.assertRaisesRegex(ValueError, rf"1 new exceptions against {revision}"):
+                self._run_main([build_arg, "--base", revision, "--strict-legacy"])
 
 
 if __name__ == "__main__":

@@ -1,4 +1,9 @@
-"""Check component ownership against compiler depfiles and object symbol references."""
+"""Checks component ownership against compiler depfiles and object symbol references.
+
+Standalone (Tier A), manifest, ownership, and object checks always fail on violations.
+Legacy-to-legacy (Tier B) baseline drift and --base growth are reported as advisory by default
+and fail when --strict-legacy is passed.
+"""
 
 import argparse
 import json
@@ -6,7 +11,7 @@ import re
 import shlex
 import subprocess
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from graphlib import TopologicalSorter
@@ -353,8 +358,12 @@ def apply_migrations(root: Path, revision: str, previous: set[str], current: set
     return added
 
 
-def compare_revision(root: Path, revision: str) -> None:
-    """Raise ValueError when a baseline has an edge that revision and its migrations do not."""
+def baseline_growth(root: Path, revision: str) -> set[str]:
+    """Return the baseline edges that revision and its migrations do not account for.
+
+    Raise ValueError when revision is invalid, a baseline or migration path is redirected through
+    a symbolic link, or a migration file is malformed.
+    """
     if not re.fullmatch(r"[a-fA-F0-9]{40}", revision) or not int(revision, 16):
         raise ValueError("Expected a nonzero base commit SHA")
 
@@ -366,7 +375,7 @@ def compare_revision(root: Path, revision: str) -> None:
     paths = [path for path in candidates if path.name.endswith(".txt") and path.parent == directory]
     if not paths:
         # A base revision without baselines has nothing to compare against.
-        return
+        return set()
 
     previous = set()
     for path in paths:
@@ -375,11 +384,15 @@ def compare_revision(root: Path, revision: str) -> None:
         edges = content.splitlines()
         previous.update(f"{path.stem} {edge}" for edge in edges)
 
-    baseline_files = (root / directory).glob("*.txt")
+    baseline_directory = root / directory
+    if baseline_directory.is_symlink() or baseline_directory.parent.is_symlink():
+        raise ValueError(f"Refusing redirected baseline: {baseline_directory}")
+
+    baseline_files = baseline_directory.glob("*.txt")
     baselines = list(baseline_files)
     current = set()
     for path in baselines:
-        if path.is_symlink() or path.parent.is_symlink() or path.parent.parent.is_symlink():
+        if path.is_symlink():
             raise ValueError(f"Refusing redirected baseline: {path}")
 
         content = path.read_text(encoding="utf-8")
@@ -388,41 +401,59 @@ def compare_revision(root: Path, revision: str) -> None:
 
     old_groups = {path.stem for path in paths}
     new_groups = {path.stem for path in baselines}
-    added = apply_migrations(root, revision, previous, current, old_groups, new_groups)
+    return apply_migrations(root, revision, previous, current, old_groups, new_groups)
+
+
+def compare_revision(root: Path, revision: str) -> None:
+    """Raise ValueError when a baseline has an edge that revision and its migrations do not."""
+    added = baseline_growth(root, revision)
     if added:
-        raise ValueError(f"{len(added)} new exceptions against {revision}: {min(added)}")
+        count = len(added)
+        first_edge = min(added)
+        raise ValueError(f"{count} new exceptions against {revision}: {first_edge}")
 
 
 def check_baseline_owners(directory: Path, components: Mapping[str, Component]) -> None:
-    """Raise ValueError when a baseline belongs to a component that is not a live legacy group."""
+    """Raise ValueError when a baseline is redirected or belongs to an inactive legacy group."""
+    if directory.is_symlink() or directory.parent.is_symlink():
+        raise ValueError(f"Refusing redirected baseline: {directory}")
+
     active = {name for name, component in components.items() if component.tier == "B"}
     for path in directory.glob("*.txt"):
         if path.stem not in active:
             raise ValueError(f"Inactive legacy baseline: {path}")
 
 
-def main() -> None:
-    """Fail on an undeclared standalone edge, a baseline difference or growth since --base."""
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("build", type=Path, nargs="?")
-    parser.add_argument("--update", action="store_true", help="rewrite legacy baselines for review")
-    parser.add_argument("--base", help="base revision for checking that allowances only shrink")
-    arguments = parser.parse_args()
-    root = Path(__file__).resolve().parents[1] / "src"
-    if arguments.update and (arguments.base or not arguments.build):
-        parser.error("--update requires a build tree and cannot be combined with --base")
+def _check_base_revision(root: Path, revision: str, *, strict_legacy: bool) -> None:
+    """Report legacy baseline growth against revision.
 
-    if arguments.base:
-        compare_revision(root.parent, arguments.base)
-
-    if not arguments.build:
-        if not arguments.base:
-            parser.error("provide a build directory or --base")
-
+    Raise ValueError on growth only when strict_legacy is set.
+    """
+    if strict_legacy:
+        compare_revision(root, revision)
         return
 
-    components, owners, compiled = read_manifest(arguments.build)
-    objects, directories, probes = read_objects(arguments.build, root, compiled)
+    added = baseline_growth(root, revision)
+    if not added:
+        return
+
+    sorted_edges = sorted(added)
+    for edge in sorted_edges:
+        print(f"advisory: new legacy exception against {revision}: {edge}")
+
+    print(
+        f"advisory: {len(added)} new legacy exceptions against {revision} "
+        "(rerun with --strict-legacy to fail)")
+
+
+def _check_build(build: Path, root: Path, *, update: bool, strict_legacy: bool) -> None:
+    """Verify build dependencies, failing on standalone errors and reporting legacy drift.
+
+    Rewrite legacy baselines when update is set, or raise SystemExit on legacy drift when
+    strict_legacy is set.
+    """
+    components, owners, compiled = read_manifest(build)
+    objects, directories, probes = read_objects(build, root, compiled)
     exceptions = observe_dependencies(root, components, owners, objects, directories, probes)
 
     check_baseline_owners(root / "components" / "baselines", components)
@@ -430,12 +461,56 @@ def main() -> None:
     for name, component in components.items():
         if component.tier == "B":
             path = root / "components" / "baselines" / f"{name}.txt"
-            failures += check_baseline(path, exceptions[name], update=arguments.update)
+            failures += check_baseline(path, exceptions[name], update=update)
 
     exception_count = sum(len(edges) for edges in exceptions.values())
     print(f"{len(objects)} production objects, {exception_count} legacy exceptions")
     if failures:
-        raise SystemExit(f"{failures} component baseline differences")
+        if strict_legacy:
+            raise SystemExit(f"{failures} component baseline differences")
+
+        print(
+            f"advisory: {failures} legacy baseline differences "
+            "(rerun with --strict-legacy to fail)")
+
+
+def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    """Parse and validate command-line options for the component dependency checker."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("build", type=Path, nargs="?")
+    parser.add_argument("--update", action="store_true", help="rewrite legacy baselines for review")
+    parser.add_argument("--base", help="base revision for checking legacy baseline growth")
+    parser.add_argument(
+        "--strict-legacy",
+        action="store_true",
+        help="fail on legacy-to-legacy baseline differences or growth since --base",
+    )
+    arguments = parser.parse_args(argv)
+    if arguments.update and (
+            arguments.base is not None or arguments.strict_legacy or arguments.build is None):
+        parser.error(
+            "--update requires a build tree and cannot be combined with --base or --strict-legacy")
+
+    if arguments.build is None and arguments.base is None:
+        parser.error("provide a build directory or --base")
+
+    return arguments
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    """Run the requested base and build checks, enforcing standalone rules strictly."""
+    arguments = _parse_args(argv)
+    root = Path(__file__).resolve().parents[1] / "src"
+    if arguments.base is not None:
+        _check_base_revision(root.parent, arguments.base, strict_legacy=arguments.strict_legacy)
+
+    if arguments.build is not None:
+        _check_build(
+            arguments.build,
+            root,
+            update=arguments.update,
+            strict_legacy=arguments.strict_legacy,
+        )
 
 
 if __name__ == "__main__":

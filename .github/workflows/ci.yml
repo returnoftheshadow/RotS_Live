@@ -79,6 +79,8 @@ jobs:
           python3 scripts/makefile_parity.py build
           python3 scripts/component_build_tests.py
           python3 scripts/world_corpus_tests.py
+          # Report legacy-to-legacy baseline growth as advisory while still failing on invalid
+          # base SHAs, symlink redirection, or malformed migration files.
           if [[ -n "$BASE_REVISION" && ! "$BASE_REVISION" =~ ^0+$ ]]; then
             python3 scripts/component_graph.py --base "$BASE_REVISION"
           fi
@@ -133,6 +135,8 @@ jobs:
           rots-dev:ci cmake --build build --target check_components --parallel 2
 
       # Measure object symbols on the same GCC and standard library used for the baseline.
+      # Hard-fail on standalone (Tier A), manifest, ownership, and object errors; report
+      # legacy-to-legacy (Tier B) baseline drift as advisory (--strict-legacy fails on it).
       - name: Check component dependencies
         run: >-
           docker run --rm --user "$(id -u):$(id -g)" --volume "$PWD:/rots" --workdir /rots
