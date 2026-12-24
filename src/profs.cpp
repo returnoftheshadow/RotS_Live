@@ -147,12 +147,9 @@ sh_int get_lea_mod(int race)
     return race_modifiers[race][mod_index];
 }
 
-/*
- * This function returns 200 * sqrt(i).
- */
-inline int do_squareroot(int i, char_data* character)
+int do_squareroot(int value)
 {
-    return int(std::sqrt(i) * 200.0);
+    return int(std::sqrt(value) * 200.0);
 }
 
 // Computes weighted profession HP base (scaled by 4/7 for RACE_ORC).
@@ -757,7 +754,7 @@ void recalc_abilities(char_data* character)
             int bulk = weapon->get_bulk();
             character->specials.null_speed = 3 * GET_DEX(character) + 2 * (GET_RAW_SKILL(character, SKILL_ATTACK) + GET_RAW_SKILL(character, SKILL_STEALTH) / 2) / 3 + 100;
 
-            character->specials.str_speed = GET_BAL_STR(character) * 2500000 / (GET_OBJ_WEIGHT(weapon) * (bulk + 3));
+            character->specials.str_speed = weapon_swing_speed(GET_BAL_STR(character), GET_OBJ_WEIGHT(weapon), bulk);
 
             if (IS_TWOHANDED(character)) {
                 character->specials.str_speed *= 2;
@@ -765,18 +762,17 @@ void recalc_abilities(char_data* character)
 
             /* Dex adjustment by Fingol */
             if (bulk < 4) {
-                dex_speed = GET_DEX(character) * 2500000 / (GET_OBJ_WEIGHT(weapon) * (bulk + 3));
+                dex_speed = weapon_swing_speed(GET_DEX(character), GET_OBJ_WEIGHT(weapon), bulk);
 
                 tmp2 = (character->specials.str_speed * bulk / 5) + (dex_speed * (5 - bulk) / 5);
 
                 character->specials.str_speed = std::max(character->specials.str_speed, tmp2);
             }
 
-            tmp = 1000000;
-            tmp /= 1000000 / character->specials.str_speed + 1000000 / (character->specials.null_speed * character->specials.null_speed);
+            tmp = combined_swing_speed(character->specials.str_speed, character->specials.null_speed);
 
             game_types::weapon_type w_type = weapon->get_weapon_type();
-            GET_ENE_REGEN(character) = do_squareroot(tmp / 100, character) / 20;
+            GET_ENE_REGEN(character) = do_squareroot(tmp / 100) / 20;
 
             // Custom energy regen based on race, etc.
             if (GET_RACE(character) == RACE_DWARF && weapon_skill_num(w_type) == SKILL_AXE) {
