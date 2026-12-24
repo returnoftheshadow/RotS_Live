@@ -322,8 +322,8 @@ sending at higher scale:
 ## GitHub Actions
 
 This repository includes a GitHub Actions workflow that runs on pushes to
-`master`, `release-frodo`, `release-frodo-next` and
-`release-frodo-architecture`, and on pull requests targeting them. It builds the
+`master`, `release-frodo`, `release-frodo-next`, `release-frodo-architecture` and
+`release-frodo-server-integration`, and on pull requests targeting them. It builds the
 game and runs the C++ unit tests. It skips the proxy-backed account smoke flow,
 because the world files are not in this repository, so run that by hand
 (Step 4b).

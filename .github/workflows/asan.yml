@@ -17,6 +17,7 @@ on:
       - release-frodo
       - release-frodo-next
       - release-frodo-architecture
+      - release-frodo-server-integration
     types: [opened, synchronize, reopened, edited]
 
 permissions:

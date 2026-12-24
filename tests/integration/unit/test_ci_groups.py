@@ -206,11 +206,12 @@ IMPORT_GROUPS = ["boot", "poison", "shaping", "shaping_commands", "shaping_zone_
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
+@pytest.mark.parametrize("branch", ["release-frodo-architecture", "release-frodo-server-integration"])
 @pytest.mark.parametrize("workflow", ["integration", "asan"])
-def test_architecture_pull_requests_can_run_both_checks(workflow: str) -> None:
+def test_long_running_branch_pull_requests_can_run_both_checks(workflow: str, branch: str) -> None:
     source = (REPO_ROOT / ".github/workflows" / f"{workflow}.yml").read_text(encoding="utf-8")
     trigger = source.split("\n  pull_request:\n", 1)[1].split("\n    types:", 1)[0]
-    assert "      - release-frodo-architecture" in trigger.splitlines()
+    assert f"      - {branch}" in trigger.splitlines()
 
 
 def select_with_importers(changed: tuple[str, ...], sources: dict[str, str]) -> ci_groups.Selection:

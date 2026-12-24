@@ -7,12 +7,14 @@ on:
       - release-frodo
       - release-frodo-next
       - release-frodo-architecture
+      - release-frodo-server-integration
   pull_request:
     branches:
       - master
       - release-frodo
       - release-frodo-next
       - release-frodo-architecture
+      - release-frodo-server-integration
 
 permissions:
   contents: read
