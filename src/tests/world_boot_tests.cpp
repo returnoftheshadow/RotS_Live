@@ -1107,9 +1107,9 @@ TEST_F(WorldBootDeathTest, LegacyReadersTakeEachMarkerAsOneWholeWord)
 void widen_first_marker(
     const char* path, std::string_view prefix, std::string_view number = { }, std::size_t length = 0)
 {
-    auto bytes = read_bytes(path);
+    std::string bytes = read_bytes(path);
     if (!number.empty()) {
-        const auto position = bytes.find(number);
+        const std::size_t position = bytes.find(number);
         ASSERT_NE(std::string::npos, position);
         ASSERT_GT(position, 0u);
         bytes.insert(position, length - 1 - number.size(), '0');
@@ -1133,9 +1133,9 @@ void check_accepted_markers()
     ASSERT_NO_FATAL_FAILURE(widen_first_marker("world/zon/11.zon", " \n "));
     ASSERT_NO_FATAL_FAILURE(widen_first_marker("world/shp/11.shp", " \n\n\t"));
     ASSERT_NO_FATAL_FAILURE(widen_first_marker("world/mdl/11.mdl", "\r\t"));
-    const auto mobiles = read_bytes("world/mob/11.mob");
+    const std::string mobiles = read_bytes("world/mob/11.mob");
     write_bytes("world/mob/11.mob", mobiles + "$" + std::string(997, '~'));
-    const auto exit_marker = "D" + std::string(47, '0') + "3";
+    const std::string exit_marker = "D" + std::string(47, '0') + "3";
     write_bytes("world/wld/11.wld",
         "#1101\nDock~\n~\n0 0 0 0\n" + exit_marker
             + "\nEast~\n~\n0 -1 1102 3\nS\n#1102\nB~\n~\n0 0 0 0\nS\n#99999\n$~\n");
@@ -1187,9 +1187,9 @@ TEST_F(WorldBootDeathTest, RoomLoaderMissesANumberAfterLeadingWhitespace)
 // the file as text and leaves through fread_string's exit(0).
 void load_shop_after_space()
 {
-    const auto path = rots_tests::world_fixture("shp/11.shp");
-    const auto bytes = " " + read_bytes(path.string().c_str());
-    auto* file = std::tmpfile();
+    const filesystem::path path = rots_tests::world_fixture("shp/11.shp");
+    const std::string bytes = " " + read_bytes(path.string().c_str());
+    std::FILE* file = std::tmpfile();
     if (!file) {
         std::_Exit(2);
     }

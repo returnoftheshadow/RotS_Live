@@ -147,7 +147,7 @@ namespace {
         // Moves to the next line if the rest of this one is only whitespace.
         void skip_blank_line()
         {
-            const auto start = cursor;
+            const std::size_t start = cursor;
             skip_inline_space();
             if (!take('\n')) {
                 cursor = start;
@@ -158,7 +158,7 @@ namespace {
         // reads it into. The server does not limit the read, so a longer word overruns the buffer.
         bool marker_fits(std::size_t buffer_size)
         {
-            const auto word = source.substr(cursor, buffer_size);
+            const std::string_view word = source.substr(cursor, buffer_size);
             if (word.size() == buffer_size && std::none_of(word.begin(), word.end(), is_space)) {
                 return reject("marker exceeds read buffer");
             }
