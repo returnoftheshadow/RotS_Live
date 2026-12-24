@@ -7,6 +7,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 
@@ -15,6 +16,7 @@
 #endif
 #if defined(__linux__)
 #include <arpa/inet.h>
+#include <netinet/tcp.h>
 #include <unistd.h>
 #endif
 
@@ -304,6 +306,28 @@ TEST(RotsNet, ResolveHostNameFailsWhenTheNameLeavesNoRoomForItsTerminator)
     EXPECT_FALSE(rots_net::resolve_host_name(address, short_buffer.data(), short_buffer.size()));
 }
 
+#if defined(__linux__)
+// Printed by the tests that need a real answer to TCP_INFO.
+constexpr char NO_TCP_INFO[] = "This emulator answers TCP_INFO with 4 bytes, so there is nothing to read.";
+
+// Returns true when TCP_INFO succeeds but gives exactly 4 bytes, as under qemu-i386, which runs the
+// 32-bit tests in Docker on an ARM Mac.
+bool is_tcp_info_cut_to_an_int(SocketType socket_handle)
+{
+    tcp_info info = { };
+    socklen_t info_length = sizeof(info);
+    return getsockopt(socket_handle, IPPROTO_TCP, TCP_INFO, &info, &info_length) == 0
+        && info_length == 4;
+}
+
+// Returns true in a GitHub Actions job, where these tests must run. A container started by a job
+// does not see this variable.
+bool is_ci_job()
+{
+    return std::getenv("GITHUB_ACTIONS") != nullptr;
+}
+#endif
+
 TEST(RotsNetQuality, AConnectionToThisMachineIsReadAndMarked)
 {
     LoopbackConnection connection;
@@ -313,6 +337,12 @@ TEST(RotsNetQuality, AConnectionToThisMachineIsReadAndMarked)
     const bool was_read = rots_net::read_connection_quality(connection.accepted(), &quality);
 
 #if defined(__linux__)
+    if (is_tcp_info_cut_to_an_int(connection.accepted())) {
+        EXPECT_FALSE(was_read);
+        ASSERT_FALSE(is_ci_job()) << NO_TCP_INFO;
+        GTEST_SKIP() << NO_TCP_INFO;
+    }
+
     ASSERT_TRUE(was_read);
     EXPECT_TRUE(quality.same_machine);
     EXPECT_LT(quality.round_trip_us, 1000000u);
@@ -344,12 +374,20 @@ TEST(RotsNetQuality, AnyLoopbackAddressIsThisMachine)
     ASSERT_GE(accepted, 0);
 
     rots_net::ConnectionQuality quality;
-    EXPECT_TRUE(rots_net::read_connection_quality(accepted, &quality));
-    EXPECT_TRUE(quality.same_machine);
-
+    const bool was_read = rots_net::read_connection_quality(accepted, &quality);
+    const bool is_cut_short = is_tcp_info_cut_to_an_int(accepted);
     close(accepted);
     close(client);
     rots_net::close_socket(listener);
+
+    if (is_cut_short) {
+        EXPECT_FALSE(was_read);
+        ASSERT_FALSE(is_ci_job()) << NO_TCP_INFO;
+        GTEST_SKIP() << NO_TCP_INFO;
+    }
+
+    EXPECT_TRUE(was_read);
+    EXPECT_TRUE(quality.same_machine);
 }
 #endif
 
