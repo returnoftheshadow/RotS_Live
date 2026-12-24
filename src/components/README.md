@@ -31,8 +31,8 @@ legacy warnings and reject ignored results in shared objects as well as test sou
   `ageland` forbids both harness and tool symbols. The other two check the harness
   and the tool against one another. Each requires a known symbol to detect a stripped
   executable. CMake also checks source paths in the link closure at configure time.
-* `rotstool` still links the server objects. Banning the server loop there depends on
-  extracting the offline libraries in the next stages.
+* `rotstool` links only component libraries. Its build stops if a server library enters
+  the link, and a symbol check covers the finished program.
 * GNU Make includes named `component.mk` fragments explicitly. A wildcard could pick
   up obsolete fragments left on an incrementally updated host. Revert refreshes nested
   object timestamps while skipping both backup trees and symbolic links.

@@ -132,7 +132,7 @@ cmake --build build --target ageland ageland_tests
 
 The tests build as a 32-bit program with the same code-generation settings as the server, so they check the code that ships.
 
-On Linux, `make test` also checks the offline tool's dependencies, test account creation and operational imports on disposable data. To repeat only those checks after building, run `(cd build && ctest -L rotstool --output-on-failure)`. The fixture check uses a separate test executable to simulate a failure reading back the second character's inventory. The dependency check currently expects the four known server dependencies. Run `python3 tests/rotstool_isolation.py bin/rotstool` to see which ones still prevent isolation.
+On Linux, `make test` also checks the offline tool's dependencies, test account creation and operational imports on disposable data. To repeat only those checks after building, run `(cd build && ctest -L rotstool --output-on-failure)`. The fixture check uses a separate test executable to simulate a failure reading back the second character's inventory. The dependency check fails if `rotstool` links any server code. To check one build, run `python3 tests/rotstool_isolation.py bin/rotstool`.
 
 #### Step 4b: Running the Account Smoke Test
 
