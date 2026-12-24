@@ -27,10 +27,10 @@ inline void expect_world_fixture(void (*check)())
             check();
             if (::testing::Test::HasFailure()) {
                 // GoogleTest suppresses normal assertion output in a death test child.
-                const auto* test = ::testing::UnitTest::GetInstance()->current_test_info();
-                const auto* result = test->result();
+                const testing::TestInfo* test = ::testing::UnitTest::GetInstance()->current_test_info();
+                const testing::TestResult* result = test->result();
                 for (int index = 0; index < result->total_part_count(); ++index) {
-                    const auto& part = result->GetTestPartResult(index);
+                    const testing::TestPartResult& part = result->GetTestPartResult(index);
                     if (part.failed()) {
                         std::fprintf(stderr, "%s:%d %s\n", part.file_name(),
                             part.line_number(), part.message());

@@ -41,8 +41,8 @@ TEST(TestRandomUtils, LegacyDiceAndDoubleScalingBypassTheIntegerAndUnitQueues)
     EXPECT_EQ(0, dice(0, 6));
     testing::internal::CaptureStderr();
     EXPECT_EQ(0, dice(3, 0));
-    const auto diagnostic = testing::internal::GetCapturedStderr();
-    constexpr auto message = "Dice rolled with size < 1!";
+    const std::string diagnostic = testing::internal::GetCapturedStderr();
+    constexpr const char* message = "Dice rolled with size < 1!";
     EXPECT_NE(std::string::npos, diagnostic.find(message));
     EXPECT_EQ(diagnostic.find(message), diagnostic.rfind(message));
     EXPECT_EQ(following, std::rand());

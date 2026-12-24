@@ -94,7 +94,7 @@ template <typename Values>
 void describe_values(std::ostream& text, const char* name, const Values& values)
 {
     text << name << " (" << values.size() << ")";
-    for (const auto& value : values) {
+    for (const typename Values::value_type& value : values) {
         text << " " << value;
     }
     text << "\n";
@@ -225,7 +225,7 @@ InitialCharacterBundle create_in_library(
     }
     std::srand(seed);
     rots::dice::StdlibRandomSource random;
-    const auto created = creation::CharacterInitializer(random).materialize(
+    const rots::outcome::Outcome<InitialCharacterBundle, creation::CreationError> created = creation::CharacterInitializer(random).materialize(
         { std::string(CHARACTER_NAME), choice.sex, choice.race, *points },
         rots::domain_ids::PersistentId { static_cast<std::uint32_t>(NEW_IDNUM) },
         rots::domain_ids::RoomVnum { login_tests::LOAD_ROOM_VNUM }, created_at, birth_time_text);
@@ -245,10 +245,10 @@ enum class Comparison {
 // Compares both creations of one choice and seed, and returns whether they agree.
 bool creations_agree(const CreationChoice& choice, unsigned int seed, Comparison comparison)
 {
-    const auto started_at = std::time(nullptr);
+    const std::time_t started_at = std::time(nullptr);
     char_file_u stored = create_on_server_from_seed(choice.race, choice.sex, choice.points, seed);
     const int next_server_draw = std::rand();
-    const auto finished_at = std::time(nullptr);
+    const std::time_t finished_at = std::time(nullptr);
 
     // The server samples its clock separately for each field. Compare the same creation even
     // when a second elapsed between samples, keeping the random stream from that one run.
@@ -356,7 +356,7 @@ TEST_P(IntroducedCharacterParity, TheThreeFilesOfANewCharacterHoldTheLibrarysRec
     const unsigned int seed = 77u + GetParam();
     clear_test_random_values();
     std::srand(seed);
-    const auto started_at = std::time(nullptr);
+    const std::time_t started_at = std::time(nullptr);
     introduce(choice);
     const std::time_t finished_at = std::time(nullptr);
 

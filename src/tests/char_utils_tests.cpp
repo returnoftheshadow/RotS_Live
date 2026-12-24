@@ -82,7 +82,7 @@ TEST(CharUtils, IgnoresCombatModeUpdatesForNpcCharacters) {
 
 TEST(CharUtils, ReadsValidConditionsAndReturnsZeroOutsideTheArray) {
     CharUtilsTestContext context;
-    auto& specials = context.character.specials2;
+    char_special2_data& specials = context.character.specials2;
     // Nonzero neighbors keep an unchecked read from looking like the expected zero.
     specials.perception = 55;
     specials.mini_level = 73;

@@ -93,11 +93,11 @@ TEST(LoadZones, KeepsOwnerOrderAndVariableWidthCommandsUntilTheFirstStop)
 {
     std::string contents = zone_file("P 1 101 102 3 4 5 6 comment\r\n"
                                      "M 0 201 202 3 4 5 7 8 comment\r\n");
-    const auto owners = contents.find("\r\n0\r\n");
+    const std::size_t owners = contents.find("\r\n0\r\n");
     ASSERT_NE(std::string::npos, owners);
     contents.insert(owners + 2, "41 27 ");
     LoadedZone loaded(contents + kNextLine);
-    const auto& zone = loaded.zone();
+    const zone_data& zone = loaded.zone();
     ASSERT_NE(nullptr, zone.owners);
     EXPECT_EQ(41, zone.owners->owner);
     ASSERT_NE(nullptr, zone.owners->next);
@@ -116,13 +116,13 @@ TEST(LoadZones, KeepsOwnerOrderAndVariableWidthCommandsUntilTheFirstStop)
 
 void check_zone_fixture()
 {
-    const auto path = rots_tests::world_fixture("zon/11.zon");
+    const std::filesystem::path path = rots_tests::world_fixture("zon/11.zon");
     std::ifstream stream(path, std::ios::binary);
     ASSERT_TRUE(stream) << path;
     const std::string contents(std::istreambuf_iterator<char>(stream), {});
     ASSERT_NE(std::string::npos, contents.find("\nS\n"));
     LoadedZone loaded(contents);
-    const auto& zone = loaded.zone();
+    const zone_data& zone = loaded.zone();
     ASSERT_EQ(3, zone.cmdno);
     EXPECT_EQ('=', zone.cmd[0].command);
     EXPECT_EQ('*', zone.cmd[1].command);

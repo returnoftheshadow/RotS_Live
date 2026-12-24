@@ -457,7 +457,7 @@ TEST(SquareRootOnTheServer, WeaponDamageUsesTheExactRoot)
 
 TEST(PlayableRacesOnTheServer, CatalogNamesEqualTheServerNames)
 {
-    const auto& races = class_catalog::playable_races();
+    const std::array<class_catalog::PlayableRace, 10>& races = class_catalog::playable_races();
     for (const class_catalog::PlayableRace& playable : races) {
         EXPECT_EQ(playable.name, pc_races[playable.race]) << playable.letter;
     }

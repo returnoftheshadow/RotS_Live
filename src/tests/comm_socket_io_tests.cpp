@@ -299,7 +299,7 @@ TEST(Listener, ClosesTheSocketAndReportsListenFailureSeparatelyFromBindFailure)
 {
     failed_handle = -1;
     fail_listen = true;
-    const auto listener = rots_net::open_listener(htonl(INADDR_LOOPBACK), 0, 3);
+    const rots_net::ListenerResult listener = rots_net::open_listener(htonl(INADDR_LOOPBACK), 0, 3);
     fail_listen = false;
     ASSERT_GE(failed_handle, 0);
     if (rots_net::is_valid_socket(listener.handle)) {
@@ -325,7 +325,7 @@ TEST(Listener, FailedListenNowStopsStartupInsteadOfReturningTheBoundSocket)
         {
             std::filesystem::current_path("server");
             fail_listen = true;
-            const auto listener = init_socket(0);
+            const SocketType listener = init_socket(0);
             rots_net::close_socket(listener);
             std::_Exit(2);
         },
@@ -344,7 +344,7 @@ TEST(Listener, OccupiedPortStillCreatesTheBindFailureMarker)
     EXPECT_EXIT(
         {
             std::filesystem::current_path("server");
-            const auto duplicate = init_socket(static_cast<sh_int>(port));
+            const SocketType duplicate = init_socket(static_cast<sh_int>(port));
             rots_net::close_socket(duplicate);
             std::_Exit(2);
         },

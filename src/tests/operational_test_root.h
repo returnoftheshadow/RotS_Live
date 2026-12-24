@@ -19,12 +19,12 @@ public:
     [[nodiscard]] testing::AssertionResult enter()
     {
         std::error_code error;
-        const auto parent = std::filesystem::temp_directory_path(error);
+        const std::filesystem::path parent = std::filesystem::temp_directory_path(error);
         if (error) {
             return testing::AssertionFailure() << error.message();
         }
         std::random_device random;
-        const auto suffix = random();
+        const std::random_device::result_type suffix = random();
         return enter_under(parent, suffix);
     }
 
@@ -40,14 +40,14 @@ public:
         if (error) {
             return testing::AssertionFailure() << error.message();
         }
-        const auto absolute_parent = disk::absolute(parent, error);
+        const std::filesystem::path absolute_parent = disk::absolute(parent, error);
         if (error) {
             return testing::AssertionFailure() << error.message();
         }
-        const auto prefix = "rots-operational-" + std::to_string(suffix) + "-";
+        const std::string prefix = "rots-operational-" + std::to_string(suffix) + "-";
         constexpr unsigned MAX_ATTEMPTS = 32;
         for (unsigned attempt = 0; attempt < MAX_ATTEMPTS; ++attempt) {
-            const auto candidate = absolute_parent / (prefix + std::to_string(attempt));
+            const std::filesystem::path candidate = absolute_parent / (prefix + std::to_string(attempt));
             if (disk::create_directory(candidate, error)) {
                 owned = candidate;
                 break;

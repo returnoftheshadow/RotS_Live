@@ -18,15 +18,15 @@ TEST(OperationalRoot, SkipsOccupiedNamesAndRemovesOnlyTheDirectoryItReserved)
     OperationalTestRoot outer;
     ASSERT_TRUE(outer.enter());
     std::error_code error;
-    const auto parent = disk::current_path(error);
+    const disk::path parent = disk::current_path(error);
     ASSERT_FALSE(error) << error.message();
     constexpr unsigned SUFFIX = 42;
-    const auto occupied = parent / "rots-operational-42-0";
+    const disk::path occupied = parent / "rots-operational-42-0";
     ASSERT_TRUE(disk::create_directory(occupied, error)) << error.message();
-    const auto marker = occupied / "keep";
+    const disk::path marker = occupied / "keep";
     ASSERT_TRUE(disk::create_directory(marker, error)) << error.message();
 
-    const auto occupied_file = parent / "rots-operational-42-1";
+    const disk::path occupied_file = parent / "rots-operational-42-1";
     constexpr char CONTENTS[] = "keep this file";
     std::ofstream output(occupied_file, std::ios::binary);
     output << CONTENTS;
@@ -64,18 +64,18 @@ TEST(OperationalRoot, ReportsExhaustedNamesWithoutEnteringOrRemovingAnotherTree)
     OperationalTestRoot outer;
     ASSERT_TRUE(outer.enter());
     std::error_code error;
-    const auto parent = disk::current_path(error);
+    const disk::path parent = disk::current_path(error);
     ASSERT_FALSE(error) << error.message();
     constexpr unsigned SUFFIX = 17;
     constexpr unsigned OCCUPIED_COUNT = 32;
     for (unsigned attempt = 0; attempt < OCCUPIED_COUNT; ++attempt) {
-        const auto occupied = parent / ("rots-operational-17-" + std::to_string(attempt));
+        const disk::path occupied = parent / ("rots-operational-17-" + std::to_string(attempt));
         ASSERT_TRUE(disk::create_directory(occupied, error)) << error.message();
     }
 
     {
         OperationalTestRoot inner;
-        const auto result = inner.enter_under(parent, SUFFIX);
+        const testing::AssertionResult result = inner.enter_under(parent, SUFFIX);
         ASSERT_FALSE(result);
         const std::string_view reason = result.message();
         EXPECT_NE(reason.find("already exists"), std::string_view::npos) << reason;
@@ -83,7 +83,7 @@ TEST(OperationalRoot, ReportsExhaustedNamesWithoutEnteringOrRemovingAnotherTree)
     EXPECT_EQ(disk::current_path(error), parent);
     EXPECT_FALSE(error) << error.message();
     for (unsigned attempt = 0; attempt < OCCUPIED_COUNT; ++attempt) {
-        const auto occupied = parent / ("rots-operational-17-" + std::to_string(attempt));
+        const disk::path occupied = parent / ("rots-operational-17-" + std::to_string(attempt));
         EXPECT_TRUE(disk::is_empty(occupied, error)) << occupied << error.message();
     }
 }

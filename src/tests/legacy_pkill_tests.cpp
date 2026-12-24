@@ -78,9 +78,9 @@ void seed_history(const std::string& bytes)
 // Check the category and message on the same line, skipping the variable log timestamp.
 void expect_log(std::string_view messages, int category, const std::string& message)
 {
-    const auto position = messages.find(" :: " + message + "\n");
+    const std::size_t position = messages.find(" :: " + message + "\n");
     ASSERT_NE(position, std::string_view::npos) << messages;
-    const auto previous = messages.rfind('\n', position);
+    const std::size_t previous = messages.rfind('\n', position);
     std::size_t start = 0;
     if (previous != std::string_view::npos) {
         start = previous + 1;
@@ -112,9 +112,9 @@ public:
     void reset_for_reboot()
     {
         for (int index = 0; index <= top_of_p_table; ++index) {
-            auto& player = players[index];
+            player_index_element& player = players[index];
             pkill_unref_character_by_index(index);
-            const auto updated = pkill_update_character_by_id(player.idnum, -player.warpoints);
+            const long updated = pkill_update_character_by_id(player.idnum, -player.warpoints);
             ASSERT_EQ(updated, index);
             ASSERT_EQ(player.warpoints, 0);
             player.rank = PKILL_UNRANKED;
@@ -150,7 +150,7 @@ TEST(LegacyPkill, DistinguishesMissingHistoryFromAnEmptyFile)
     ASSERT_NO_FATAL_FAILURE(history.prepare());
     testing::internal::CaptureStderr();
     const int missing = pkill_read_file(HISTORY);
-    const auto diagnostic = testing::internal::GetCapturedStderr();
+    const std::string diagnostic = testing::internal::GetCapturedStderr();
     EXPECT_EQ(missing, 0);
     EXPECT_EQ(pkill_get_total(), 0);
     expect_log(diagnostic, 1, "read_pkill_file: pkill file 'misc/pklist' does not exist.");
@@ -170,7 +170,7 @@ TEST(LegacyPkill, ImportsExpiredHistoryWithUnsignedLevelsAndIgnoresAShortTail)
 {
     ScopedKillHistory history;
     ASSERT_NO_FATAL_FAILURE(history.prepare());
-    const auto bytes = "\xfe\xff\xff\xff\x01\x02\x00\x00\x2a\x00\x00\x00"
+    const std::string bytes = "\xfe\xff\xff\xff\x01\x02\x00\x00\x2a\x00\x00\x00"
                        "\xfe\x81\x35\xac\x04\x03\x02\x01\xf9\xff\xff\xff"
                        "\x00\x80\x90"s;
     ASSERT_NO_FATAL_FAILURE(seed_history(bytes));
@@ -196,14 +196,14 @@ TEST(LegacyPkill, ReportsFailedAppendAndTruncateWithoutChangingTheBlockingFile)
     PKILL record { static_cast<int>(std::time(nullptr)), 0, 1, 10, 20, 21, -7 };
     testing::internal::CaptureStderr();
     const int written = pkill_update_file(BLOCKED, &record, 1);
-    const auto append = testing::internal::GetCapturedStderr();
+    const std::string append = testing::internal::GetCapturedStderr();
     EXPECT_EQ(written, 0);
     expect_log(append, 1, "Failed to open pkill file misc/pklist/child.");
     check_history("blocker");
 
     testing::internal::CaptureStderr();
     pkill_delete_file(BLOCKED);
-    const auto truncate = testing::internal::GetCapturedStderr();
+    const std::string truncate = testing::internal::GetCapturedStderr();
     expect_log(truncate, 1, "Could not delete pkill file 'misc/pklist/child'.");
     check_history("blocker");
 }
@@ -213,24 +213,24 @@ void check_missing_references()
 {
     ScopedKillHistory history;
     ASSERT_NO_FATAL_FAILURE(history.prepare());
-    const auto now = std::time(nullptr);
-    const auto prefix = timestamp(now);
-    const auto zero = prefix + "\x00\x00\x00\x00\x01\x02\x00\x00"
+    const std::time_t now = std::time(nullptr);
+    const std::string prefix = timestamp(now);
+    const std::string zero = prefix + "\x00\x00\x00\x00\x01\x02\x00\x00"
                                "\x08\x09\x00\x00\x21\x00\x00\x00\xf9\xff\xff\xff"s;
-    const auto last = prefix + "\x01\x02\x00\x00\xfd\xff\xff\x7f"
+    const std::string last = prefix + "\x01\x02\x00\x00\xfd\xff\xff\x7f"
                                "\x09\x08\x00\x00\x44\x00\x00\x00\xf1\xff\xff\xff"s;
-    const auto beyond = prefix + "\xfe\xff\xff\x7f\x2a\x00\x00\x00"
+    const std::string beyond = prefix + "\xfe\xff\xff\x7f\x2a\x00\x00\x00"
                                  "\x05\x06\x00\x00\x11\x00\x00\x00\xf5\xff\xff\xff"s;
-    const auto cleared = prefix + "\x2a\x00\x00\x00\xff\xff\xff\xff"
+    const std::string cleared = prefix + "\x2a\x00\x00\x00\xff\xff\xff\xff"
                                   "\x06\x05\x00\x00\x42\x00\x00\x00\xf6\xff\xff\xff"s;
-    auto input = zero + last + beyond + cleared;
+    std::string input = zero + last + beyond + cleared;
     input[14] = '\x41';
     input[24 + 15] = '\x72';
     ASSERT_NO_FATAL_FAILURE(seed_history(input));
     ASSERT_EQ(pkill_read_file(HISTORY), 4);
     ASSERT_NE(pkill_tab, nullptr);
     EXPECT_EQ(pkill_tab[0].killer, 0);
-    constexpr auto INT32_MAXIMUM = std::numeric_limits<std::int32_t>::max();
+    constexpr std::int32_t INT32_MAXIMUM = std::numeric_limits<std::int32_t>::max();
     EXPECT_EQ(pkill_tab[1].victim, INT32_MAXIMUM - 2);
     EXPECT_EQ(pkill_tab[2].killer, INT32_MAXIMUM - 1);
     EXPECT_EQ(pkill_tab[3].victim, -1);
@@ -249,7 +249,7 @@ void check_missing_references()
 
     testing::internal::CaptureStderr();
     const int appended = pkill_update_file(HISTORY, pkill_tab, 4);
-    const auto diagnostic = testing::internal::GetCapturedStderr();
+    const std::string diagnostic = testing::internal::GetCapturedStderr();
     EXPECT_EQ(appended, 2);
     const std::string dropped = "SYSERR: pkill_update_file: dropping a pkill record with no idnum to write ";
     expect_log(diagnostic, 1, dropped + "(killer reference -1, victim reference 1).");
@@ -269,20 +269,20 @@ void check_rankings_across_boots()
 
     // 30 * 1 / 7 truncates to four days. A level-zero killer gets just one day.
     // Sample the middle of each whole-day bucket so crossing midnight is harmless.
-    const auto before = std::time(nullptr);
-    const auto middle = before - DAY / 2;
-    const auto recent = timestamp(middle - 3 * DAY) + "\x01\x02\x00\x00\x2a\x00\x00\x00"
+    const std::time_t before = std::time(nullptr);
+    const std::time_t middle = before - DAY / 2;
+    const std::string recent = timestamp(middle - 3 * DAY) + "\x01\x02\x00\x00\x2a\x00\x00\x00"
                                                       "\x07\x01\x00\x00\xf4\x01\x00\x00\x9c\xff\xff\xff"s;
-    const auto expired = timestamp(middle - 4 * DAY) + "\x2a\x00\x00\x00\x01\x02\x00\x00"
+    const std::string expired = timestamp(middle - 4 * DAY) + "\x2a\x00\x00\x00\x01\x02\x00\x00"
                                                        "\x07\x01\x00\x00\x84\x03\x00\x00\x38\xff\xff\xff"s;
-    const auto zero_recent = timestamp(middle) + "\x2a\x00\x00\x00\x01\x02\x00\x00"
+    const std::string zero_recent = timestamp(middle) + "\x2a\x00\x00\x00\x01\x02\x00\x00"
                                                  "\x00\x02\x00\x00\x2c\x01\x00\x00\x9c\xff\xff\xff"s;
-    const auto zero_expired = timestamp(middle - DAY) + "\x01\x02\x00\x00\x2a\x00\x00\x00"
+    const std::string zero_expired = timestamp(middle - DAY) + "\x01\x02\x00\x00\x2a\x00\x00\x00"
                                                         "\x00\x02\x00\x00\x2c\x01\x00\x00\x9c\xff\xff\xff"s;
     ASSERT_NO_FATAL_FAILURE(seed_history(recent + expired + zero_recent + zero_expired));
     testing::internal::CaptureStderr();
     boot_pkills();
-    const auto first = testing::internal::GetCapturedStderr();
+    const std::string first = testing::internal::GetCapturedStderr();
     expect_log(first, 1, "Pkills read: 4");
     expect_log(first, 1, "Updated player table with 4 pkills from file.");
     expect_log(first, 1, "Pkill file deleted.");
@@ -305,8 +305,8 @@ void check_rankings_across_boots()
     ASSERT_NO_FATAL_FAILURE(history.reset_for_reboot());
     testing::internal::CaptureStderr();
     boot_pkills();
-    const auto second = testing::internal::GetCapturedStderr();
-    const auto after = std::time(nullptr);
+    const std::string second = testing::internal::GetCapturedStderr();
+    const std::time_t after = std::time(nullptr);
     EXPECT_GE(after, before);
     EXPECT_LT(after - before, DAY / 2);
     expect_log(second, 1, "Pkills read: 2");

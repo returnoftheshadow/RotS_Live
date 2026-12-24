@@ -45,6 +45,7 @@ extern struct attack_hit_type attack_hit_text[];
 int weapon_hit_type(int);
 
 namespace {
+using SelectionResult = rots::outcome::Outcome<rots::catalog_exporters::CatalogSelection, rots::catalog_exporters::CatalogFailure>;
 const int kBase = 4512, kSkinOwn = 4513, kSkin = 4514, kKey = 4600, kKeySkin = 4601;
 }
 
@@ -706,10 +707,10 @@ TEST_F(ObjectSkins, Obj2htmlSkinRowFillsOnlySkinCells)
         to_world_obj_def(m_proto[1], m_index[1].virt),
         to_world_obj_def(m_proto[2], m_index[2].virt),
     };
-    const auto selection = rots::catalog_exporters::select_tables("weapon");
+    const SelectionResult selection = rots::catalog_exporters::select_tables("weapon");
     ASSERT_TRUE(selection);
     std::ostringstream html;
-    const auto report = rots::catalog_exporters::render_objects(
+    const rots::outcome::Outcome<rots::catalog_exporters::CatalogReport, rots::catalog_exporters::CatalogFailure> report = rots::catalog_exporters::render_objects(
         items, *selection.value(), html, nullptr);
     ASSERT_TRUE(report);
     for (int i = 1; i <= 2; i++) {
@@ -751,7 +752,7 @@ TEST_F(ObjectSkins, Obj2htmlKeyringSkinRowMatchesParentRowCells)
         to_world_obj_def(m_proto[0], m_index[0].virt),
         to_world_obj_def(m_proto[1], m_index[1].virt),
     };
-    const auto selection = rots::catalog_exporters::select_tables("keyring");
+    const SelectionResult selection = rots::catalog_exporters::select_tables("keyring");
     ASSERT_TRUE(selection);
     std::ostringstream html;
     ASSERT_TRUE(rots::catalog_exporters::render_objects(items, *selection.value(), html, nullptr));
@@ -769,16 +770,16 @@ TEST_F(ObjectSkins, Obj2htmlBadLeverDirectionAndMaterialAreShownInRed)
     obj_data& lever = m_proto[3];
     lever.obj_flags.type_flag = ITEM_LEVER;
     lever.obj_flags.value[1] = 2;
-    auto ok_lever = to_world_obj_def(lever, 4600);
-    auto bad_dir = to_world_obj_def(lever, 4601);
+    rots::persistence_dto::WorldObjDef ok_lever = to_world_obj_def(lever, 4600);
+    rots::persistence_dto::WorldObjDef bad_dir = to_world_obj_def(lever, 4601);
     bad_dir.values[1] = 9;
-    auto bad_mat = to_world_obj_def(lever, 4602);
+    rots::persistence_dto::WorldObjDef bad_mat = to_world_obj_def(lever, 4602);
     bad_mat.values[1] = 9;
     bad_mat.material = 99;
-    const auto selection = rots::catalog_exporters::select_tables("lever");
+    const SelectionResult selection = rots::catalog_exporters::select_tables("lever");
     ASSERT_TRUE(selection);
     std::ostringstream html;
-    const auto report = rots::catalog_exporters::render_objects(
+    const rots::outcome::Outcome<rots::catalog_exporters::CatalogReport, rots::catalog_exporters::CatalogFailure> report = rots::catalog_exporters::render_objects(
         { ok_lever, bad_dir, bad_mat }, *selection.value(), html, nullptr);
     ASSERT_TRUE(report);
     const std::string rows = html.str();
@@ -800,7 +801,7 @@ TEST_F(ObjectSkins, Obj2htmlBadLeverDirectionAndMaterialAreShownInRed)
 TEST(Obj2html, TypeWordsSelectTablesAndSubtypes)
 {
     auto pick = [](std::string_view words) {
-        const auto selection = rots::catalog_exporters::select_tables(words);
+        const SelectionResult selection = rots::catalog_exporters::select_tables(words);
         EXPECT_TRUE(selection) << words;
         return selection ? selection.value()->keys : std::vector<std::size_t> { };
     };
@@ -809,24 +810,24 @@ TEST(Obj2html, TypeWordsSelectTablesAndSubtypes)
     };
 
     // Weapon leaves are 4..15 (slashing: 6=2h, 7=1h; piercing: 8=2h, 9=1h); drinkcon is 37.
-    const auto weapon = pick("weapon");
+    const std::vector<std::size_t> weapon = pick("weapon");
     EXPECT_TRUE(contains(weapon, 6));
     EXPECT_TRUE(contains(weapon, 7));
     EXPECT_TRUE(contains(weapon, 8));
     EXPECT_TRUE(contains(weapon, 9));
     EXPECT_FALSE(contains(weapon, 37));
 
-    const auto slash_2h = pick("slash 2h");
+    const std::vector<std::size_t> slash_2h = pick("slash 2h");
     EXPECT_EQ(slash_2h, (std::vector<std::size_t> { 6 }))
         << "two-handed slashing only, not every two-handed weapon";
 
-    const auto two_handed = pick("2h");
+    const std::vector<std::size_t> two_handed = pick("2h");
     EXPECT_TRUE(contains(two_handed, 6));
     EXPECT_FALSE(contains(two_handed, 7));
     EXPECT_TRUE(contains(two_handed, 8));
     EXPECT_FALSE(contains(two_handed, 9));
 
-    const auto drinkcon = pick("drinkcon");
+    const std::vector<std::size_t> drinkcon = pick("drinkcon");
     EXPECT_EQ(drinkcon, (std::vector<std::size_t> { 37 }));
 }
 
@@ -885,7 +886,7 @@ protected:
     void expect_page(std::initializer_list<std::string_view> sections) const
     {
         std::string expected(catalog_html::HEADER);
-        for (const auto section : sections) {
+        for (const std::string_view section : sections) {
             expected.append(section);
         }
         expected.append(catalog_html::FOOTER);
@@ -908,10 +909,10 @@ TEST_F(ObjectSkinsCatalog, AppliesTheLegacyPagePermissionsOnCreationAndRewrite)
     namespace filesystem = std::filesystem;
     const filesystem::path page = "../www/objects.html";
     std::error_code error;
-    for (const auto* phase : { "create", "rewrite" }) {
+    for (const char* phase : { "create", "rewrite" }) {
         SCOPED_TRACE(phase);
         ASSERT_EQ(run_catalog("weapon"), WEAPON_REPLY);
-        const auto status = filesystem::symlink_status(page, error);
+        const std::filesystem::file_status status = filesystem::symlink_status(page, error);
         ASSERT_FALSE(error) << error.message();
         ASSERT_TRUE(filesystem::is_regular_file(status));
         EXPECT_EQ(status.permissions(), filesystem::perms::all);
@@ -926,7 +927,7 @@ TEST_F(ObjectSkinsCatalog, RejectsMissingPartialAndUnknownKeywordsWithoutReplaci
 {
     EXPECT_EQ(run_catalog("WeApOn"), WEAPON_REPLY);
     expect_page({ catalog_html::WEAPONS });
-    for (const auto* selection : { "", "weap", "nonsense" }) {
+    for (const char* selection : { "", "weap", "nonsense" }) {
         SCOPED_TRACE(selection);
         EXPECT_EQ(run_catalog(selection), USAGE);
         expect_page({ catalog_html::WEAPONS });
@@ -985,10 +986,10 @@ TEST_F(ObjectSkinsCatalog, RecoversAfterFailedOpenWithoutKeepingAnyEarlierRows)
 TEST_F(ObjectSkinsCatalog, CountsOnlyProblemParentsAndOmitsGizmosAndAppendixProgress)
 {
     m_proto[0].obj_flags.value[2] = 12;
-    const auto original_text = m_proto[2].shared_text();
+    const std::shared_ptr<const object_text> original_text = m_proto[2].shared_text();
     object_text::fields placeholder;
     placeholder.short_description = "gizmo";
-    auto text = create_object_text(std::move(placeholder));
+    std::shared_ptr<const object_text> text = create_object_text(std::move(placeholder));
     m_proto[2].set_text(std::move(text));
     apply_object_skins();
 
@@ -1019,14 +1020,14 @@ TEST_F(ObjectSkinsCatalog, KeepsDuplicateNumbersAndGroupsTheSkinWithTheResolvedP
     std::array<obj_data, PROTOTYPES> prototypes { };
     for (int position = 0; position < PROTOTYPES; ++position) {
         indices[position].virt = 5000 + position;
-        auto& prototype = prototypes[position];
+        obj_data& prototype = prototypes[position];
         clear_object(&prototype);
         prototype.item_number = position;
         prototype.obj_flags.type_flag = ITEM_KEYRING;
         prototype.obj_flags.value[0] = 100 + position;
         object_text::fields fields;
         fields.short_description = "ring " + std::to_string(position);
-        auto text = create_object_text(std::move(fields));
+        std::shared_ptr<const object_text> text = create_object_text(std::move(fields));
         prototype.set_text(std::move(text));
     }
     indices[PARENT].virt = DUPLICATE_NUMBER;
@@ -1049,10 +1050,10 @@ TEST_F(ObjectSkinsCatalog, KeepsDuplicateNumbersAndGroupsTheSkinWithTheResolvedP
                                       "\r\nTable 'Keyrings' created with 11 entries.\r\n"
                                       "Total output: 1 tables and 11 entries.\r\n");
     const std::string page = read_page();
-    const auto parent = page.find("<TD ALIGN=LEFT> ring 5 </TD>\n         <TD> 105 </TD>");
-    const auto skin = page.find("&nbsp;&nbsp;- ring 6 <I>(#5004)</I>");
-    const auto first_tied = page.find("<TD ALIGN=LEFT> ring 0 </TD>");
-    const auto namesake = page.find("<TD ALIGN=LEFT> ring 4 </TD>\n         <TD> 104 </TD>");
+    const std::size_t parent = page.find("<TD ALIGN=LEFT> ring 5 </TD>\n         <TD> 105 </TD>");
+    const std::size_t skin = page.find("&nbsp;&nbsp;- ring 6 <I>(#5004)</I>");
+    const std::size_t first_tied = page.find("<TD ALIGN=LEFT> ring 0 </TD>");
+    const std::size_t namesake = page.find("<TD ALIGN=LEFT> ring 4 </TD>\n         <TD> 104 </TD>");
     ASSERT_NE(namesake, std::string::npos);
     EXPECT_LT(parent, skin);
     EXPECT_LT(skin, first_tied);
@@ -1076,7 +1077,7 @@ TEST_F(ObjectSkinsCatalog, ListsOutOfRangeAffectInProblemTableWithoutAborting)
 
 TEST(Obj2html, DisplayTablesAndWeaponMathMatchLegacyDefinitions)
 {
-    const auto all = rots::catalog_exporters::select_tables("all");
+    const SelectionResult all = rots::catalog_exporters::select_tables("all");
     ASSERT_TRUE(all);
 
     // Every weapon type 0..15 matches legacy verb and get_weapon_damage().
@@ -1093,7 +1094,7 @@ TEST(Obj2html, DisplayTablesAndWeaponMathMatchLegacyDefinitions)
         char short_buf[] = "test blade";
         obj.short_description = short_buf;
 
-        const auto def = to_world_obj_def(obj, 7000 + wtype);
+        const rots::persistence_dto::WorldObjDef def = to_world_obj_def(obj, 7000 + wtype);
         std::ostringstream html;
         ASSERT_TRUE(rots::catalog_exporters::render_objects({ def }, *all.value(), html, nullptr));
 
@@ -1128,7 +1129,7 @@ TEST(Obj2html, DisplayTablesAndWeaponMathMatchLegacyDefinitions)
                     char short_buf[] = "sweep";
                     obj.short_description = short_buf;
 
-                    const auto def = to_world_obj_def(obj, 7100);
+                    const rots::persistence_dto::WorldObjDef def = to_world_obj_def(obj, 7100);
                     std::ostringstream html;
                     ASSERT_TRUE(rots::catalog_exporters::render_objects(
                         { def }, *all.value(), html, nullptr));
@@ -1156,7 +1157,7 @@ TEST(Obj2html, DisplayTablesAndWeaponMathMatchLegacyDefinitions)
             obj.obj_flags.weight = 120;
             char short_buf[] = "plate";
             obj.short_description = short_buf;
-            const auto def = to_world_obj_def(obj, 7200);
+            const rots::persistence_dto::WorldObjDef def = to_world_obj_def(obj, 7200);
             std::ostringstream html;
             ASSERT_TRUE(rots::catalog_exporters::render_objects(
                 { def }, *all.value(), html, nullptr));

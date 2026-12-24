@@ -34,7 +34,7 @@ std::string silence_printed_lines(std::string bytes)
 {
     std::size_t position = 0;
     while (position < bytes.size()) {
-        auto end = bytes.find_first_of("\r\n", position);
+        std::size_t end = bytes.find_first_of("\r\n", position);
         if (end != bytes.npos && end - position >= 12
             && bytes.compare(position, 11, "description") == 0
             && std::string_view(" \t\v\f").find(bytes[position + 11]) != std::string_view::npos) {
@@ -57,7 +57,7 @@ std::string silence_printed_lines(std::string bytes)
 // ROTS_PLAYER_EXCEPTIONS files match these labels, so their wording is fixed.
 [[nodiscard]] std::string compare_player(const std::string& bytes)
 {
-    const auto parsed = LegacyMigrationAdapter::player(bytes);
+    const Result<rots::persistence_dto::CharacterRecord> parsed = LegacyMigrationAdapter::player(bytes);
     if (!parsed) {
         if (*parsed.error() == CodecError::MALFORMED) {
             return "syntax";
@@ -70,22 +70,22 @@ std::string silence_printed_lines(std::string bytes)
     char lookup[] = "fixture";
     player_index_element fixture { };
     fixture.name = lookup;
-    auto* const saved = player_table;
-    const auto previous = top_of_p_table;
+    player_index_element* const saved = player_table;
+    const int previous = top_of_p_table;
     player_table = &fixture;
     top_of_p_table = 0;
     char_file_u stored { };
     const std::string loader_text = silence_printed_lines(bytes);
-    const auto loaded = load_char_from_text(lookup, loader_text.c_str(), &stored);
+    const int loaded = load_char_from_text(lookup, loader_text.c_str(), &stored);
     player_table = saved;
     top_of_p_table = previous;
     if (loaded < 0) {
         return "legacy";
     }
 
-    const auto stored_data = character_json::character_data_from_store(stored);
-    const auto expected = character_json::serialize_character_to_json(stored_data);
-    const auto encoded = encode_character(*parsed.value());
+    const character_json::CharacterData stored_data = character_json::character_data_from_store(stored);
+    const std::string expected = character_json::serialize_character_to_json(stored_data);
+    const Result<std::string> encoded = encode_character(*parsed.value());
     character_json::CharacterData actual;
     if (!encoded
         || !character_json::deserialize_character_from_json(*encoded.value(), &actual)) {
@@ -103,7 +103,7 @@ std::string silence_printed_lines(std::string bytes)
     }
     // The JSON projections alone cannot expose an unnamed bit lost by both writers.
     std::size_t packed = 0;
-    for (const auto& effect : stored.affected) {
+    for (const affected_type& effect : stored.affected) {
         if (!effect.type) {
             continue;
         }
@@ -114,24 +114,24 @@ std::string silence_printed_lines(std::string bytes)
 
         ++packed;
     }
-    const auto written = character_json::serialize_character_to_json(actual);
+    const std::string written = character_json::serialize_character_to_json(actual);
     if (expected != written) {
         const auto difference
             = std::mismatch(expected.begin(), expected.end(), written.begin(), written.end());
-        const auto line_number = 1 + std::count(expected.begin(), difference.first, '\n');
+        const std::ptrdiff_t line_number = 1 + std::count(expected.begin(), difference.first, '\n');
         return "fields line " + std::to_string(line_number);
     }
-    const auto decoded = decode_character(expected);
+    const Result<rots::persistence_dto::CharacterRecord> decoded = decode_character(expected);
     if (!decoded) {
         return "read";
     }
-    const auto fresh = encode_character(*decoded.value());
+    const Result<std::string> fresh = encode_character(*decoded.value());
     if (!fresh || *fresh.value() != expected) {
         return "source";
     }
-    auto clean = *decoded.value();
+    rots::persistence_dto::CharacterRecord clean = *decoded.value();
     clean.source_json.clear();
-    const auto rebuilt = encode_character(clean);
+    const Result<std::string> rebuilt = encode_character(clean);
     character_json::CharacterData checked;
     if (!rebuilt || !character_json::deserialize_character_from_json(*rebuilt.value(), &checked)
         || character_json::serialize_character_to_json(checked) != expected) {
@@ -164,7 +164,7 @@ std::string silence_printed_lines(std::string bytes)
 // "malformed" when both readers refuse the bytes, or a field path when the results differ.
 [[nodiscard]] std::string compare_inventory(const std::string& bytes)
 {
-    const auto parsed = LegacyMigrationAdapter::inventory(bytes);
+    const Result<rots::persistence_dto::InventoryBundleRecord> parsed = LegacyMigrationAdapter::inventory(bytes);
     objects_json::ObjectSaveData original;
     if (!objects_json::legacy_object_save_data_from_binary(bytes, &original)) {
         if (parsed) {
@@ -177,31 +177,31 @@ std::string silence_printed_lines(std::string bytes)
     if (!parsed) {
         return "invalid";
     }
-    const auto encoded = encode_inventory(*parsed.value());
+    const Result<std::string> encoded = encode_inventory(*parsed.value());
     objects_json::ObjectSaveData actual;
     if (!encoded
         || !objects_json::deserialize_objects_from_json(*encoded.value(), &actual)) {
         return "write";
     }
-    const auto difference = check_binary_round_trip(actual);
+    const std::string difference = check_binary_round_trip(actual);
     if (!difference.empty()) {
         return difference;
     }
 
     // Migration labels converted saves this way; the binary reader does not.
     original.version = objects_json::OBJECTS_SCHEMA_VERSION_UNRECORDED_ENCHANTS;
-    const auto expected = objects_json::serialize_objects_to_json(original);
-    const auto decoded = decode_inventory(expected);
+    const std::string expected = objects_json::serialize_objects_to_json(original);
+    const Result<rots::persistence_dto::InventoryBundleRecord> decoded = decode_inventory(expected);
     if (!decoded) {
         return "read";
     }
-    const auto fresh = encode_inventory(*decoded.value());
+    const Result<std::string> fresh = encode_inventory(*decoded.value());
     if (!fresh || *fresh.value() != expected) {
         return "source";
     }
-    auto clean = *decoded.value();
+    rots::persistence_dto::InventoryBundleRecord clean = *decoded.value();
     clean.source_json.clear();
-    const auto rebuilt = encode_inventory(clean);
+    const Result<std::string> rebuilt = encode_inventory(clean);
     objects_json::ObjectSaveData checked;
     if (!rebuilt || !objects_json::deserialize_objects_from_json(*rebuilt.value(), &checked)
         || !objects_json::first_differing_field(original, checked).empty()) {
@@ -213,7 +213,7 @@ std::string silence_printed_lines(std::string bytes)
 // compare_inventory for a binary exploits save, without the binary rewrite.
 [[nodiscard]] std::string compare_history(const std::string& bytes)
 {
-    const auto parsed = LegacyMigrationAdapter::exploits(bytes);
+    const Result<rots::persistence_dto::ExploitHistory> parsed = LegacyMigrationAdapter::exploits(bytes);
     exploits_json::ExploitHistoryData original;
     if (!exploits_json::exploit_records_from_binary(bytes, &original.records)) {
         if (parsed) {
@@ -226,23 +226,23 @@ std::string silence_printed_lines(std::string bytes)
     if (!parsed) {
         return "invalid";
     }
-    const auto encoded = encode_exploits(*parsed.value());
+    const Result<std::string> encoded = encode_exploits(*parsed.value());
     exploits_json::ExploitHistoryData actual;
     if (!encoded || !exploits_json::deserialize_exploits_from_json(*encoded.value(), &actual)) {
         return "write";
     }
-    const auto expected = exploits_json::serialize_exploits_to_json(original);
-    const auto decoded = decode_exploits(expected);
+    const std::string expected = exploits_json::serialize_exploits_to_json(original);
+    const Result<rots::persistence_dto::ExploitHistory> decoded = decode_exploits(expected);
     if (!decoded) {
         return "read";
     }
-    const auto fresh = encode_exploits(*decoded.value());
+    const Result<std::string> fresh = encode_exploits(*decoded.value());
     if (!fresh || *fresh.value() != expected) {
         return "source";
     }
-    auto clean = *decoded.value();
+    rots::persistence_dto::ExploitHistory clean = *decoded.value();
     clean.source_json.clear();
-    const auto rebuilt = encode_exploits(clean);
+    const Result<std::string> rebuilt = encode_exploits(clean);
     exploits_json::ExploitHistoryData checked;
     if (!rebuilt || !exploits_json::deserialize_exploits_from_json(*rebuilt.value(), &checked)
         || !exploits_json::first_differing_field(original.records, checked.records).empty()) {
@@ -258,8 +258,8 @@ TEST(PlayerPersistenceParity, KeepsHostContinuationsOutOfComparisonOutput)
                               "k12345678901PRIVATE_MARKER\n"
                               "description \nKeep this description~\nend\n";
     testing::internal::CaptureStdout();
-    const auto result = compare_player(input);
-    const auto output = testing::internal::GetCapturedStdout();
+    const std::string result = compare_player(input);
+    const std::string output = testing::internal::GetCapturedStdout();
     EXPECT_EQ(result, "");
     EXPECT_TRUE(output.empty());
 }
@@ -279,13 +279,13 @@ TEST(PlayerPersistenceParity, AgreesWithTheServerOnLegacyPlayerInventoryAndExplo
     objects.rent.spare3 = 81;
     objects.rent.spare7 = 9000;
     objects.rent.time = 18722;
-    auto& item = objects.objects.emplace_back();
+    objects_json::ObjectRecord& item = objects.objects.emplace_back();
     item.version = 7;
     item.item_number = 99876;
     item.enchants.push_back({ 1, 2, -3 });
     item.values[3] = -100;
     item.affects[1].modifier = 70000;
-    auto& follower = objects.followers.emplace_back();
+    objects_json::FollowerData& follower = objects.followers.emplace_back();
     follower.fol_vnum = 45;
     follower.mount_vnum = 61;
     follower.flag_config = 3;
@@ -343,30 +343,30 @@ TEST(PlayerPersistenceParity, FreshAccountAndVaultFilesLoadThroughCurrentServer)
     original.verification_attempt_count = 4;
     original.preferences.present = true;
     original.preferences.preference_flags = 1;
-    const auto source = account::serialize_account_to_json(original);
-    const auto decoded = decode_account(source);
+    const std::string source = account::serialize_account_to_json(original);
+    const Result<rots::persistence_dto::AccountRecord> decoded = decode_account(source);
     ASSERT_TRUE(decoded);
-    auto copy = *decoded.value();
+    rots::persistence_dto::AccountRecord copy = *decoded.value();
     copy.source_json.clear();
-    const auto encoded = encode_account(copy);
+    const Result<std::string> encoded = encode_account(copy);
     ASSERT_TRUE(encoded);
     account::AccountData restored;
     ASSERT_TRUE(account::deserialize_account_from_json(*encoded.value(), &restored, nullptr));
     EXPECT_EQ(account::serialize_account_to_json(restored), source);
     bank_vault vault;
     vault.coins = 808;
-    auto& slot = vault.slots.emplace_back();
+    bank_slot& slot = vault.slots.emplace_back();
     slot.deposited = 123;
-    auto& deposited = slot.objects.emplace_back();
+    objects_json::ObjectRecord& deposited = slot.objects.emplace_back();
     deposited.item_number = 1122;
     deposited.values[4] = -65432;
     deposited.extra_flags = -65432;
-    const auto saved = serialize_bank_vault(vault);
-    const auto portable = decode_vault(saved);
+    const std::string saved = serialize_bank_vault(vault);
+    const Result<rots::persistence_dto::BankVaultRecord> portable = decode_vault(saved);
     ASSERT_TRUE(portable);
-    auto contents = *portable.value();
+    rots::persistence_dto::BankVaultRecord contents = *portable.value();
     contents.source_json.clear();
-    const auto output = encode_vault(contents);
+    const Result<std::string> output = encode_vault(contents);
     ASSERT_TRUE(output);
     bank_vault reopened;
     std::string failure;
@@ -397,12 +397,12 @@ template <class Legacy, class Decode, class Encode, class Load, class Save>
         return "read";
     }
     auto record = *parsed.value();
-    const auto unchanged = encode(record);
+    const Result<std::string> unchanged = encode(record);
     if (!unchanged || *unchanged.value() != bytes) {
         return "source";
     }
     record.source_json.clear();
-    const auto rebuilt = encode(record);
+    const Result<std::string> rebuilt = encode(record);
     Legacy actual { };
     if (!rebuilt || !load(*rebuilt.value(), &actual, &error) || save(original) != save(actual)) {
         return "projection";
@@ -432,7 +432,7 @@ template <class Legacy, class Decode, class Encode, class Load, class Save>
             account::deserialize_account_from_json, account::serialize_account_to_json);
     }
 
-    const auto extension = file.stem().extension();
+    const disk::path extension = file.stem().extension();
     if (extension == ".character") {
         return compare_native<character_json::CharacterData>(bytes, decode_character,
             encode_character, character_json::deserialize_character_from_json,
@@ -465,14 +465,14 @@ template <class Legacy, class Decode, class Encode, class Load, class Save>
 // labels and counts only, because the files hold real players' data.
 TEST(PlayerPersistenceParity, AgreesWithTheServerOnEveryOfflineSnapshotFile)
 {
-    const auto* directory = std::getenv("ROTS_PLAYER_SNAPSHOT");
+    const char* directory = std::getenv("ROTS_PLAYER_SNAPSHOT");
     if (!directory) {
         GTEST_SKIP() << "Set ROTS_PLAYER_SNAPSHOT to an offline copy of lib";
     }
     const disk::path root(directory);
     ASSERT_TRUE(root.is_absolute());
     std::set<std::string> exceptions;
-    if (const auto* manifest = std::getenv("ROTS_PLAYER_EXCEPTIONS")) {
+    if (const char* manifest = std::getenv("ROTS_PLAYER_EXCEPTIONS")) {
         std::ifstream lines(manifest);
         ASSERT_TRUE(lines);
         std::string entry;
@@ -486,7 +486,7 @@ TEST(PlayerPersistenceParity, AgreesWithTheServerOnEveryOfflineSnapshotFile)
         std::map<std::string, std::size_t> failures;
         std::size_t total = 0;
         std::error_code error;
-        const auto folder = disk::symlink_status(root / format, error);
+        const disk::file_status folder = disk::symlink_status(root / format, error);
         if (error == std::errc::no_such_file_or_directory) {
             std::cout << format << " unavailable in snapshot\n";
             continue;
@@ -496,13 +496,13 @@ TEST(PlayerPersistenceParity, AgreesWithTheServerOnEveryOfflineSnapshotFile)
         disk::recursive_directory_iterator cursor(root / format, error);
         const disk::recursive_directory_iterator end;
         for (; !error && cursor != end; cursor.increment(error)) {
-            const auto status = cursor->symlink_status(error);
+            const disk::file_status status = cursor->symlink_status(error);
             ASSERT_FALSE(error);
             ASSERT_FALSE(disk::is_symlink(status));
             if ((format != "accounts" && cursor.depth() != 1) || !disk::is_regular_file(status)) {
                 continue;
             }
-            const auto& file = cursor->path();
+            const disk::path& file = cursor->path();
             if ((format == "plrobjs" && file.extension() != ".obj")
                 || (format == "exploits" && file.extension() != ".exploits")) {
                 continue;
@@ -541,7 +541,7 @@ TEST(PlayerPersistenceParity, AgreesWithTheServerOnEveryOfflineSnapshotFile)
         ASSERT_FALSE(error);
         compared += total;
         std::cout << format << " compared " << total << " files\n";
-        for (const auto& failure : failures) {
+        for (const std::pair<const std::string, std::size_t>& failure : failures) {
             ADD_FAILURE() << format << " " << failure.first << " count " << failure.second;
         }
     }
@@ -572,7 +572,7 @@ constexpr int MARKER = 5;
 // A character the server accepts, with nothing set.
 [[nodiscard]] character_json::CharacterData empty_server_character()
 {
-    auto character = character_json::character_data_from_store(char_file_u { });
+    character_json::CharacterData character = character_json::character_data_from_store(char_file_u { });
     character.character_name = "Aux";
     character.idnum = 75000;
     return character;
@@ -613,9 +613,9 @@ TEST(SavedNames, EverySkillSlotHasTheSameNameInTheCodecAndTheServer)
         const bool is_second_trash = slot == SECOND_TRASH_SLOT;
         const std::vector<std::size_t> expected { is_second_trash ? FIRST_TRASH_SLOT : slot };
 
-        auto server = empty_server_character();
+        character_json::CharacterData server = empty_server_character();
         server.skills[slot] = MARKER;
-        const auto decoded = decode_character(character_json::serialize_character_to_json(server));
+        const Result<rots::persistence_dto::CharacterRecord> decoded = decode_character(character_json::serialize_character_to_json(server));
         ASSERT_TRUE(decoded) << "The codec refuses the server's name for this skill.";
         EXPECT_EQ(used_slots(decoded.value()->skills), expected);
 
@@ -623,7 +623,7 @@ TEST(SavedNames, EverySkillSlotHasTheSameNameInTheCodecAndTheServer)
         record.name = "Aux";
         record.persistent_id = rots::domain_ids::PersistentId { 75000u };
         record.skills[slot] = MARKER;
-        const auto encoded = encode_character(record);
+        const Result<std::string> encoded = encode_character(record);
         if (is_second_trash) {
             EXPECT_FALSE(encoded) << "The second trash slot has no name of its own to save.";
             continue;
@@ -642,9 +642,9 @@ TEST(SavedNames, EveryLanguageHasTheSameNameInTheCodecAndTheServer)
 {
     for (std::size_t slot = 0; slot < MAX_TOUNGE; ++slot) {
         SCOPED_TRACE("language " + std::to_string(slot));
-        auto server = empty_server_character();
+        character_json::CharacterData server = empty_server_character();
         server.talks[slot] = MARKER;
-        const auto decoded = decode_character(character_json::serialize_character_to_json(server));
+        const Result<rots::persistence_dto::CharacterRecord> decoded = decode_character(character_json::serialize_character_to_json(server));
         ASSERT_TRUE(decoded) << "The codec refuses the server's name for this language.";
         EXPECT_EQ(used_slots(decoded.value()->talks), std::vector<std::size_t> { slot });
     }
@@ -657,17 +657,17 @@ TEST(SavedNames, EveryPlayerPreferenceAndAffectBitHasTheSameNameInTheCodecAndThe
         const std::uint32_t mask = 1u << bit;
         const long server_mask = static_cast<std::int32_t>(mask);
 
-        const auto player = codec_reads_line(flag_line("act         ", mask));
+        const Result<rots::persistence_dto::CharacterRecord> player = codec_reads_line(flag_line("act         ", mask));
         ASSERT_TRUE(player);
         EXPECT_EQ(player.value()->player_flags, character_json::encode_player_flags(server_mask));
 
-        const auto preference = codec_reads_line(flag_line("pref        ", mask));
+        const Result<rots::persistence_dto::CharacterRecord> preference = codec_reads_line(flag_line("pref        ", mask));
         ASSERT_TRUE(preference);
         EXPECT_EQ(preference.value()->preference_flags,
             character_json::encode_preference_flags(server_mask));
 
-        const auto affect_names = character_json::encode_affected_flags(server_mask);
-        const auto affected = codec_reads_line(flag_line("affect      0 5 9 0 0 ", mask));
+        const std::vector<std::string> affect_names = character_json::encode_affected_flags(server_mask);
+        const Result<rots::persistence_dto::CharacterRecord> affected = codec_reads_line(flag_line("affect      0 5 9 0 0 ", mask));
         ASSERT_EQ(static_cast<bool>(affected), !affect_names.empty())
             << "The codec refuses exactly the affect bits that have no saved name.";
         if (affected) {
@@ -685,11 +685,11 @@ TEST(SavedNames, TheCodecAcceptsEveryHideFlagNameTheServerWrites)
     std::size_t named_bits = 0;
     for (int bit = 0; bit < 32; ++bit) {
         SCOPED_TRACE("bit " + std::to_string(bit));
-        auto server = empty_server_character();
+        character_json::CharacterData server = empty_server_character();
         server.hide_flags
             = character_json::encode_hide_flags(static_cast<std::int32_t>(1u << bit));
         named_bits += server.hide_flags.size();
-        const auto decoded = decode_character(character_json::serialize_character_to_json(server));
+        const Result<rots::persistence_dto::CharacterRecord> decoded = decode_character(character_json::serialize_character_to_json(server));
         ASSERT_TRUE(decoded);
         EXPECT_EQ(decoded.value()->hide_flags, server.hide_flags);
     }
@@ -700,17 +700,17 @@ TEST(SavedNames, EveryColorSlotHasTheSameNameInTheCodecAndTheServer)
 {
     for (int slot = 0; slot < MAX_COLOR_FIELDS; ++slot) {
         SCOPED_TRACE("color slot " + std::to_string(slot));
-        auto server = empty_server_character();
+        character_json::CharacterData server = empty_server_character();
         server.color_settings[slot].foreground.mode = COLOR_VALUE_ANSI16;
         server.color_settings[slot].foreground.value = MARKER;
-        const auto json = character_json::serialize_character_to_json(server);
-        const auto from_server = decode_character(json);
+        const std::string json = character_json::serialize_character_to_json(server);
+        const Result<rots::persistence_dto::CharacterRecord> from_server = decode_character(json);
         ASSERT_TRUE(from_server) << "The codec refuses the server's name for this color.";
 
-        const auto from_codec = codec_reads_line(
+        const Result<rots::persistence_dto::CharacterRecord> from_codec = codec_reads_line(
             "colorfg     " + std::to_string(slot) + " 1 " + std::to_string(MARKER) + " 0 0 0");
         ASSERT_TRUE(from_codec);
-        const auto codec_names = marked_colors(*from_codec.value());
+        const std::vector<std::string> codec_names = marked_colors(*from_codec.value());
         ASSERT_EQ(codec_names.size(), 1u);
         EXPECT_EQ(marked_colors(*from_server.value()), codec_names);
         // The codec also reads an old spelling of slot 15, which would hide a difference.
@@ -734,7 +734,7 @@ TEST(SavedNames, AccountsShareTheSamePreferenceBitsInTheCodecAndTheServer)
         EXPECT_EQ(static_cast<bool>(encode_account(record)), shared != 0)
             << "The codec saves exactly the shared preferences.";
 
-        const auto names = character_json::encode_preference_flags(static_cast<std::int32_t>(mask));
+        const std::vector<std::string> names = character_json::encode_preference_flags(static_cast<std::int32_t>(mask));
         if (names.empty()) {
             EXPECT_EQ(shared, 0u) << "A shared preference has no saved name.";
             continue;
@@ -743,7 +743,7 @@ TEST(SavedNames, AccountsShareTheSamePreferenceBitsInTheCodecAndTheServer)
                                  R"("normalized_email":"fixture@example.com",)"
                                  R"("password_hash":"fake","preferences":{"flags":[")"
             + names.front() + R"("]}})";
-        const auto decoded = decode_account(json);
+        const Result<rots::persistence_dto::AccountRecord> decoded = decode_account(json);
         ASSERT_TRUE(decoded);
         EXPECT_EQ(static_cast<std::uint32_t>(decoded.value()->preference_flags), shared);
         account::AccountData restored;

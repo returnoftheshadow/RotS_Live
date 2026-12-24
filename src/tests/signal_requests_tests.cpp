@@ -341,7 +341,7 @@ protected:
 TEST_F(SignalRequestsTest, StopHandlerOnlyRecordsTheSignal)
 {
     RecordingSignalSteps steps;
-    const auto previous_handler = std::signal(SIGTERM, hupsig);
+    void (*const previous_handler)(int) = std::signal(SIGTERM, hupsig);
     ASSERT_NE(previous_handler, SIG_ERR) << "Expected the test to install the stop handler.";
 
     testing::internal::CaptureStderr();
