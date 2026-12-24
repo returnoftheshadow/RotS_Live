@@ -19,11 +19,9 @@ rots_leaf(persistence_codec
         operational_json.cpp
         canonical_int_diff.cpp
         character.cpp
-        character_direct.cpp
         character_schema_rules.cpp
         claim.cpp
         document.cpp
-        inventory_direct.cpp
         legacy_binary.cpp
         legacy_password.cpp
         legacy_player.cpp
