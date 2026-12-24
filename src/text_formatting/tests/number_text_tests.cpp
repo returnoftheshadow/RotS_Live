@@ -79,7 +79,7 @@ TEST(AppendNumberWords, SpellsCardinalGroupsWithoutChangingExistingText)
 {
     std::string text = "Count: ";
     text.reserve(192);
-    const auto* original = text.data();
+    const char* original = text.data();
     append_number_words(text, 0);
     text += ", ";
     append_number_words(text, 19);

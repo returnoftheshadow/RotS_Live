@@ -31,7 +31,7 @@ int profession_coeff(const persistence_dto::CharacterRecord &character, int prof
         profession > class_catalog::PROFESSION_WARRIOR) {
         return 0;
     }
-    const auto &prof = character.professions[static_cast<std::size_t>(profession - 1)];
+    const persistence_dto::CharacterRecord::Profession &prof = character.professions[static_cast<std::size_t>(profession - 1)];
     return class_catalog::profession_coefficient(prof.coeff, profession, character.race);
 }
 
@@ -58,8 +58,8 @@ void check_stat_increase(persistence_dto::CharacterRecord &character, dice::Rand
         coefficients[static_cast<std::size_t>(prof)] = profession_coeff(character, prof);
     }
 
-    auto &base = character.rolled_abilities;
-    auto &current = character.temporary_abilities;
+    persistence_dto::CharacterRecord::Abilities &base = character.rolled_abilities;
+    persistence_dto::CharacterRecord::Abilities &current = character.temporary_abilities;
     const RaisedAbility raised = roll_stat_rise(random, character.level, base_ability_sum(base),
                                                 character.race, coefficients);
     switch (raised) {
@@ -194,7 +194,7 @@ void advance_to_level(persistence_dto::CharacterRecord &in_out_character, int ta
 
         for (int prof = class_catalog::PROFESSION_MAGE; prof <= class_catalog::PROFESSION_WARRIOR;
              ++prof) {
-            auto &entry = in_out_character.professions[static_cast<std::size_t>(prof - 1)];
+            persistence_dto::CharacterRecord::Profession &entry = in_out_character.professions[static_cast<std::size_t>(prof - 1)];
             const int coeff = profession_coeff(in_out_character, prof);
             if (next_mini * coeff >= 100000 * (entry.level + 1) &&
                 coeff * class_catalog::LEVEL_MAX >= 1000 * (entry.level + 1)) {

@@ -46,7 +46,7 @@ RoomRnum WorldCatalog::resolve_load_room(RoomVnum number) const
 {
     // The dummy room the server keeps after the last real one takes part in the search.
     const int upper = static_cast<int>(data.rooms.size());
-    const auto result = resolve(number.value(), upper, [this](int index) -> int {
+    const int result = resolve(number.value(), upper, [this](int index) -> int {
         constexpr int extension_head = 100000; // EXTENSION_ROOM_HEAD, the dummy room's number.
         if (static_cast<std::size_t>(index) == data.rooms.size()) {
             return extension_head;

@@ -17,19 +17,19 @@ namespace {
     template <class Definition, class Append>
     StoreStatus collect(const WorldDefinitionStore& store, WorldFormat format, Append append)
     {
-        const auto index = store.index(format);
+        const StoreResult<std::vector<WorldDefinitionStore::DocumentKey>> index = store.index(format);
         if (!index) {
             return StoreStatus::failure(*index.error());
         }
 
-        const auto& keys = *index.value();
+        const std::vector<WorldDefinitionStore::DocumentKey>& keys = *index.value();
         int count = 0;
-        for (const auto& key : keys) {
+        for (const WorldDefinitionStore::DocumentKey& key : keys) {
             if (key.format != format) {
                 return StoreStatus::failure(StoreError::CORRUPT_DATA);
             }
 
-            const auto loaded = store.load(key);
+            const StoreResult<WorldDocument> loaded = store.load(key);
             if (!loaded) {
                 return StoreStatus::failure(*loaded.error());
             }
@@ -39,7 +39,7 @@ namespace {
                 return StoreStatus::failure(StoreError::CORRUPT_DATA);
             }
 
-            for (const auto& record : document->records) {
+            for (const typename WorldFileDocument<Definition>::AnnotatedRecord& record : document->records) {
                 if (count == std::numeric_limits<int>::max() || !append(record.record)) {
                     return StoreStatus::failure(StoreError::CORRUPT_DATA);
                 }
@@ -58,7 +58,7 @@ namespace {
     bool add_room(
         WorldCatalog::Tables& in_out_tables, WorldRoomDef room, DiagnosticLogger& diagnostics)
     {
-        const auto& zones = in_out_tables.zones;
+        const std::vector<WorldCatalog::Zone>& zones = in_out_tables.zones;
         std::size_t zone = 0;
         if (!in_out_tables.rooms.empty()) {
             zone = in_out_tables.rooms.back().definition.zone;
@@ -67,12 +67,12 @@ namespace {
         int previous_top = -1;
         int previous_number = -1;
         if (zone > 0) {
-            const auto& previous = zones[zone - 1].definition;
+            const WorldZoneDef& previous = zones[zone - 1].definition;
             previous_top = previous.top;
             previous_number = previous.number.value();
         }
 
-        const auto number = room.number.value();
+        const std::int32_t number = room.number.value();
         if (number <= previous_top) {
             diagnostics.log(Severity::ERROR,
                 "Room nr " + std::to_string(number) + " is below zone top "
@@ -114,7 +114,7 @@ namespace {
         const auto unique_start
             = std::remove_if(room.exits.rbegin(), room.exits.rend(), is_replaced);
         room.exits.erase(room.exits.begin(), unique_start.base());
-        for (auto& exit : room.exits) {
+        for (WorldRoomDef::Exit& exit : room.exits) {
             if (exit.direction < 0 || exit.direction >= direction_count) {
                 return false;
             }
@@ -126,7 +126,7 @@ namespace {
         constexpr int permanent = 32; // PERMAFFECT.
         constexpr int spell_effect = 1; // ROOMAFF_SPELL.
         constexpr int no_spell = 127; // SPELL_NONE.
-        for (auto& effect : room.effects) {
+        for (WorldRoomDef::Effect& effect : room.effects) {
             effect.type = static_cast<std::int16_t>(effect.type);
             effect.location = static_cast<std::int16_t>(effect.location);
             effect.modifier = static_cast<std::int16_t>(effect.modifier);
@@ -152,7 +152,7 @@ namespace {
     void normalize_article(std::string& in_out_text)
     {
         std::string word;
-        for (const auto letter : in_out_text) {
+        for (const char letter : in_out_text) {
             const char folded = lowercase(letter);
             if (folded < 'a' || folded > 'z') {
                 break;
@@ -178,7 +178,7 @@ namespace {
         constexpr int special = 1; // MOB_SPEC: program is a special procedure, not a mudlle vnum.
         in_out_mobile.flags |= npc;
         if (!(in_out_mobile.flags & special) && in_out_mobile.program) {
-            const auto& programs = tables.programs;
+            const std::vector<WorldMudlleDef>& programs = tables.programs;
             const auto is_named = [&](const auto& program) -> bool {
                 return program.number == in_out_mobile.program;
             };
@@ -210,11 +210,11 @@ namespace {
         }
 
         // Preserve the prototype field widths independently of host char signedness.
-        for (auto* field : { &in_out_mobile.sex, &in_out_mobile.profession, &in_out_mobile.body }) {
+        for (std::int32_t* field : { &in_out_mobile.sex, &in_out_mobile.profession, &in_out_mobile.body }) {
             *field = static_cast<std::uint8_t>(*field);
         }
 
-        for (auto* field : { &in_out_mobile.position, &in_out_mobile.default_position,
+        for (std::int32_t* field : { &in_out_mobile.position, &in_out_mobile.default_position,
                  &in_out_mobile.offense, &in_out_mobile.parry, &in_out_mobile.dodge,
                  &in_out_mobile.damage, &in_out_mobile.energy_regen, &in_out_mobile.mana,
                  &in_out_mobile.movement, &in_out_mobile.resistance,
@@ -222,7 +222,7 @@ namespace {
             *field = static_cast<std::int16_t>(*field);
         }
 
-        for (auto* field : { &in_out_mobile.strength, &in_out_mobile.intelligence,
+        for (std::int32_t* field : { &in_out_mobile.strength, &in_out_mobile.intelligence,
                  &in_out_mobile.will, &in_out_mobile.dexterity, &in_out_mobile.constitution,
                  &in_out_mobile.learning }) {
             *field = static_cast<std::int8_t>(*field);
@@ -233,18 +233,18 @@ namespace {
     void normalize_object(WorldObjDef& in_out_item)
     {
         normalize_article(in_out_item.short_description);
-        auto& description = in_out_item.description;
+        std::string& description = in_out_item.description;
         if (!description.empty() && description.front() >= 'a' && description.front() <= 'z') {
             description.front() -= 'a' - 'A';
         }
 
         std::reverse(in_out_item.extras.begin(), in_out_item.extras.end());
-        for (auto* field : { &in_out_item.type, &in_out_item.level, &in_out_item.rarity,
+        for (std::int32_t* field : { &in_out_item.type, &in_out_item.level, &in_out_item.rarity,
                  &in_out_item.skin_own }) {
             *field = static_cast<std::uint8_t>(*field);
         }
 
-        for (auto& affect : in_out_item.affects) {
+        for (WorldObjDef::Affect& affect : in_out_item.affects) {
             affect.location = static_cast<std::uint8_t>(affect.location);
         }
         in_out_item.material = static_cast<std::int8_t>(in_out_item.material);
@@ -258,7 +258,7 @@ namespace {
             return "an object can't be its own base";
         }
 
-        const auto label = "base obj " + std::to_string(item.skin_base);
+        const std::string label = "base obj " + std::to_string(item.skin_base);
         if (!base) {
             return label + " not found";
         }
@@ -286,13 +286,13 @@ namespace {
     {
         // Judge every chain before demoting any base, even a forward reference.
         std::vector<WorldObjDef*> invalid;
-        for (auto& item : in_out_objects) {
+        for (WorldObjDef& item : in_out_objects) {
             if (!item.skin_base) {
                 continue;
             }
 
-            const auto* base = catalog.find_object(ObjVnum { item.skin_base });
-            const auto problem = skin_problem(item, base);
+            const WorldObjDef* base = catalog.find_object(ObjVnum { item.skin_base });
+            const std::string problem = skin_problem(item, base);
             if (!problem.empty()) {
                 diagnostics.log(Severity::WARNING,
                     "OBJ ERROR: object #" + std::to_string(item.number.value()) + ": " + problem
@@ -301,19 +301,19 @@ namespace {
             }
         }
 
-        for (auto* item : invalid) {
+        for (WorldObjDef* item : invalid) {
             item->skin_base = 0;
             item->skin_own = 0;
         }
 
         constexpr int own_cost = 1; // SKIN_OWN_COST.
         constexpr int own_material = 2; // SKIN_OWN_MATERIAL.
-        for (auto& item : in_out_objects) {
+        for (WorldObjDef& item : in_out_objects) {
             if (!item.skin_base) {
                 continue;
             }
 
-            const auto& base = *catalog.find_object(ObjVnum { item.skin_base });
+            const WorldObjDef& base = *catalog.find_object(ObjVnum { item.skin_base });
             item.type = base.type;
             item.flags = base.flags;
             item.wear = base.wear;
@@ -341,8 +341,8 @@ StoreResult<WorldCatalog> WorldCompiler::compile(
 {
     using Result = StoreResult<WorldCatalog>;
     WorldCatalog catalog;
-    auto& tables = catalog.data;
-    auto status = collect<WorldScriptDef>(
+    WorldCatalog::Tables& tables = catalog.data;
+    StoreStatus status = collect<WorldScriptDef>(
         store, WorldFormat::SCRIPTS, [&](const auto& script) -> bool {
             tables.scripts.push_back(script);
             return true;
@@ -382,9 +382,9 @@ StoreResult<WorldCatalog> WorldCompiler::compile(
         return Result::failure(*status.error());
     }
 
-    for (auto& room : tables.rooms) {
-        for (const auto& exit : room.definition.exits) {
-            const auto resolved = catalog.resolve_load_room(exit.destination);
+    for (WorldCatalog::Room& room : tables.rooms) {
+        for (const WorldRoomDef::Exit& exit : room.definition.exits) {
+            const RoomRnum resolved = catalog.resolve_load_room(exit.destination);
             if (resolved.value() < 0 && exit.destination.value() != -1
                 && exit.destination.value() != 0) {
                 diagnostics.log(Severity::WARNING,
@@ -416,15 +416,15 @@ StoreResult<WorldCatalog> WorldCompiler::compile(
     }
 
     apply_skins(catalog, tables.objects, diagnostics);
-    for (auto& zone : tables.zones) {
+    for (WorldCatalog::Zone& zone : tables.zones) {
         detail::resolve_commands(catalog, zone, diagnostics);
     }
     detail::validate_scripts(catalog, diagnostics);
     status = collect<WorldShopDef>(store, WorldFormat::SHOPS, [&](const auto& shop) -> bool {
         const int keeper = catalog.mobile_index(shop.keeper);
-        const auto stock = catalog.resolve_load_room(RoomVnum { shop.stock });
+        const RoomRnum stock = catalog.resolve_load_room(RoomVnum { shop.stock });
         tables.shops.push_back({ shop, keeper, stock });
-        auto& compiled = tables.shops.back();
+        WorldCatalog::Shop& compiled = tables.shops.back();
         const auto warn = [&](const char* kind, int number) -> void {
             diagnostics.log(Severity::WARNING,
                 "SHOP ERROR: shop #" + std::to_string(shop.number) + ": " + kind + " "
@@ -443,8 +443,8 @@ StoreResult<WorldCatalog> WorldCompiler::compile(
             warn("stock room", shop.stock);
         }
 
-        auto& definition = compiled.definition;
-        for (auto& product : definition.products) {
+        WorldShopDef& definition = compiled.definition;
+        for (std::int32_t& product : definition.products) {
             if (product >= 0) {
                 const int resolved = catalog.object_index(ObjVnum { product });
                 if (resolved < 0) {
@@ -454,7 +454,7 @@ StoreResult<WorldCatalog> WorldCompiler::compile(
             }
         }
 
-        for (auto& trade : definition.trades) {
+        for (std::int32_t& trade : definition.trades) {
             trade = static_cast<std::uint8_t>(trade);
         }
         return true;

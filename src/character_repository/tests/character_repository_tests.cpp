@@ -215,7 +215,7 @@ struct World {
         second.normalized_email = SECOND_EMAIL;
         second.updated_at = 200;
         add_to_roster(second, "gimli");
-        auto& records = stores.records;
+        Records& records = stores.records;
         records.accounts = { { FIRST_EMAIL, first }, { SECOND_EMAIL, second } };
         records.characters = { { FIRST_EMAIL + "/aragorn", make_character("Aragorn", 1, 10) },
             { FIRST_EMAIL + "/legolas", make_character("Legolas", 2, 20) },
@@ -232,7 +232,7 @@ struct World {
         std::string text;
         for (const std::string name :
             { "aragorn", "legolas", "sam", "gimli", "boromir", "strider" }) {
-            const auto* const entry = repository.find_player(name);
+            const PlayerDirectory::Entry* const entry = repository.find_player(name);
             if (entry != nullptr) {
                 text += name + " " + entry->owner_email + " "
                     + std::to_string(entry->persistent_id.value()) + " "
@@ -295,12 +295,12 @@ TEST_F(CharacterRepositoryTest, TheIndexFindsEveryListedCharacterInAnyCase)
 
 TEST_F(CharacterRepositoryTest, ASecondWriterMustRebuildBeforeReusingANameOrId)
 {
-    auto& stores = world.stores;
+    MemoryStores& stores = world.stores;
     CharacterRepository second(
         { stores, stores, stores, stores, stores }, world.prototypes, world.messages);
     ASSERT_TRUE(second.rebuild_index());
     ASSERT_TRUE(repository.create_character(FIRST_EMAIL, make_bundle("Boromir", 9), NOW));
-    const auto after_create = to_text(records());
+    const std::string after_create = to_text(records());
     stores.calls = 0;
     EXPECT_EQ(error_of(second.create_character(SECOND_EMAIL, make_bundle("Boromir", 8), NOW)),
         StoreError::INDEX_STALE);
@@ -317,7 +317,7 @@ TEST_F(CharacterRepositoryTest, ASecondWriterMustRebuildBeforeReusingANameOrId)
 
 TEST_F(CharacterRepositoryTest, AWriteThatLeavesTheIndexAloneDoesNotBlockAnotherWriter)
 {
-    auto& stores = world.stores;
+    MemoryStores& stores = world.stores;
     CharacterRepository second(
         { stores, stores, stores, stores, stores }, world.prototypes, world.messages);
     ASSERT_TRUE(second.rebuild_index());
@@ -356,7 +356,7 @@ TEST(CharacterRepositoryRestoration, SavingACharacterWhoseFileVanishedExpiresOth
     for (const Change& save : saves) {
         SCOPED_TRACE(save.name);
         World world;
-        auto& stores = world.stores;
+        MemoryStores& stores = world.stores;
         CharacterRepository second(
             { stores, stores, stores, stores, stores }, world.prototypes, world.messages);
         stores.records.characters.erase(FIRST_EMAIL + "/legolas");
@@ -389,8 +389,8 @@ TEST_F(CharacterRepositoryTest, AFailedReadOfTheStoredCharacterStopsASaveThatKee
                     ARAGORN, VaultStore::Side::LIGHT, { }, unchanged, nullptr);
             } },
     };
-    auto& stores = world.stores;
-    const auto revision = stores.character_revision();
+    MemoryStores& stores = world.stores;
+    const std::uint64_t revision = stores.character_revision();
     stores.character_loads_fail = true;
     for (const Change& save : saves) {
         SCOPED_TRACE(save.name);
@@ -409,7 +409,7 @@ TEST_F(CharacterRepositoryTest, AFailedReadOfTheStoredCharacterStopsASaveThatKee
 
 TEST_F(CharacterRepositoryTest, AFailedRebuildKeepsTheSnapshotButBlocksChanges)
 {
-    auto& stores = world.stores;
+    MemoryStores& stores = world.stores;
     CharacterRepository second(
         { stores, stores, stores, stores, stores }, world.prototypes, world.messages);
     ASSERT_TRUE(second.rebuild_index());
@@ -436,8 +436,8 @@ TEST_F(CharacterRepositoryTest, AFailedRebuildKeepsTheSnapshotButBlocksChanges)
 
     EXPECT_EQ(world.index_text(), index_before);
     stores.calls = 0;
-    const auto changes = all_changes();
-    for (const auto& change : changes) {
+    const std::vector<Change> changes = all_changes();
+    for (const Change& change : changes) {
         EXPECT_EQ(error_of(change.run(repository)), StoreError::INDEX_STALE);
         EXPECT_EQ(error_of(change.run(second)), StoreError::INDEX_STALE);
     }
@@ -446,7 +446,7 @@ TEST_F(CharacterRepositoryTest, AFailedRebuildKeepsTheSnapshotButBlocksChanges)
 
 TEST_F(CharacterRepositoryTest, ACharacterFiledUnderAnotherAccountThanItsOwnersStopsTheIndex)
 {
-    auto& characters = records().characters;
+    std::map<std::string, CharacterRecord>& characters = records().characters;
     characters[SECOND_EMAIL + "/legolas"] = characters[FIRST_EMAIL + "/legolas"];
     characters.erase(FIRST_EMAIL + "/legolas");
     EXPECT_EQ(error_of(repository.rebuild_index()), StoreError::CORRUPT_DATA);
@@ -457,7 +457,7 @@ TEST_F(CharacterRepositoryTest, ACharacterFiledUnderAnotherAccountThanItsOwnersS
 
 TEST_F(CharacterRepositoryTest, ALoginLoadsTheAccountTheCharacterAndItsBelongings)
 {
-    const auto player = repository.load_for_login({ FIRST_EMAIL, "ARAGORN" });
+    const StoreResult<PlayerAggregate> player = repository.load_for_login({ FIRST_EMAIL, "ARAGORN" });
     ASSERT_TRUE(player);
     EXPECT_EQ(player.value()->account.account_name, "first");
     EXPECT_EQ(player.value()->character.persistent_id.value(), 1u);
@@ -465,7 +465,7 @@ TEST_F(CharacterRepositoryTest, ALoginLoadsTheAccountTheCharacterAndItsBelonging
     EXPECT_EQ(player.value()->inventory->gold, 50);
     EXPECT_FALSE(player.value()->inventory_upgraded);
 
-    const auto without_belongings = repository.load_for_login(LEGOLAS);
+    const StoreResult<PlayerAggregate> without_belongings = repository.load_for_login(LEGOLAS);
     ASSERT_TRUE(without_belongings);
     EXPECT_EQ(without_belongings.value()->character.name, "Legolas");
     EXPECT_FALSE(without_belongings.value()->inventory);
@@ -502,7 +502,7 @@ TEST_F(CharacterRepositoryTest, ALoginNamesOldEnchantmentsOnceAndStoresNothing)
     stored.objects = { make_enchanted_sword(), ObjectRecord { } };
     stored.followers.emplace_back().objects = { make_enchanted_sword() };
 
-    const auto player = repository.load_for_login(ARAGORN);
+    const StoreResult<PlayerAggregate> player = repository.load_for_login(ARAGORN);
     ASSERT_TRUE(player);
     EXPECT_TRUE(player.value()->inventory_upgraded);
     ASSERT_TRUE(player.value()->inventory);
@@ -520,7 +520,7 @@ TEST_F(CharacterRepositoryTest, ALoginNamesOldEnchantmentsOnceAndStoresNothing)
 
     const CharacterRecord character = player.value()->character;
     ASSERT_TRUE(repository.save(ARAGORN, character, &upgraded));
-    const auto again = repository.load_for_login(ARAGORN);
+    const StoreResult<PlayerAggregate> again = repository.load_for_login(ARAGORN);
     ASSERT_TRUE(again);
     EXPECT_FALSE(again.value()->inventory_upgraded);
     EXPECT_EQ(again.value()->inventory->objects[0].enchants.size(), 1u);
@@ -535,7 +535,7 @@ TEST_F(CharacterRepositoryTest, AnOldSaveKeepsItsSchemaWhileAnEnchantedObjectHas
     stored.objects = { unknown_sword, make_enchanted_sword() };
     stored.followers.emplace_back().objects = { make_enchanted_sword() };
 
-    const auto partly_named = repository.load_for_login(ARAGORN);
+    const StoreResult<PlayerAggregate> partly_named = repository.load_for_login(ARAGORN);
     ASSERT_TRUE(partly_named);
     EXPECT_FALSE(partly_named.value()->inventory_upgraded);
     const InventoryBundleRecord inventory = *partly_named.value()->inventory;
@@ -550,7 +550,7 @@ TEST_F(CharacterRepositoryTest, AnOldSaveKeepsItsSchemaWhileAnEnchantedObjectHas
     const CharacterRecord character = partly_named.value()->character;
     ASSERT_TRUE(repository.save(ARAGORN, character, &inventory));
     world.prototypes.add_later_sword();
-    const auto upgraded = repository.load_for_login(ARAGORN);
+    const StoreResult<PlayerAggregate> upgraded = repository.load_for_login(ARAGORN);
     ASSERT_TRUE(upgraded);
     EXPECT_TRUE(upgraded.value()->inventory_upgraded);
     EXPECT_EQ(upgraded.value()->inventory->schema_version, 2u);
@@ -565,7 +565,7 @@ TEST_F(CharacterRepositoryTest, AnOldSaveWithAPlainObjectOfNoPrototypeIsUpgraded
     InventoryBundleRecord& stored = records().inventories[FIRST_EMAIL + "/aragorn"];
     stored.schema_version = 1;
     stored.objects.emplace_back().prototype = ObjVnum { LATER_SWORD };
-    const auto player = repository.load_for_login(ARAGORN);
+    const StoreResult<PlayerAggregate> player = repository.load_for_login(ARAGORN);
     ASSERT_TRUE(player);
     EXPECT_TRUE(player.value()->inventory_upgraded);
     EXPECT_EQ(world.messages.text, "");
@@ -578,7 +578,7 @@ TEST_F(CharacterRepositoryTest, AFollowersObjectWithoutAPrototypeAlsoKeepsTheOld
     ObjectRecord unknown_sword = make_enchanted_sword();
     unknown_sword.prototype = ObjVnum { LATER_SWORD };
     stored.followers.emplace_back().objects = { unknown_sword };
-    const auto player = repository.load_for_login(ARAGORN);
+    const StoreResult<PlayerAggregate> player = repository.load_for_login(ARAGORN);
     ASSERT_TRUE(player);
     EXPECT_FALSE(player.value()->inventory_upgraded);
     EXPECT_EQ(player.value()->inventory->schema_version, 1u);
@@ -588,14 +588,14 @@ TEST_F(CharacterRepositoryTest, AnOldSaveWithoutEnchantmentsIsUpgradedAndACurren
 {
     InventoryBundleRecord& stored = records().inventories[FIRST_EMAIL + "/aragorn"];
     stored.schema_version = 1;
-    const auto plain = repository.load_for_login(ARAGORN);
+    const StoreResult<PlayerAggregate> plain = repository.load_for_login(ARAGORN);
     ASSERT_TRUE(plain);
     EXPECT_TRUE(plain.value()->inventory_upgraded);
     EXPECT_EQ(plain.value()->inventory->schema_version, 2u);
 
     stored.schema_version = 2;
     stored.objects = { make_enchanted_sword() };
-    const auto current = repository.load_for_login(ARAGORN);
+    const StoreResult<PlayerAggregate> current = repository.load_for_login(ARAGORN);
     ASSERT_TRUE(current);
     EXPECT_FALSE(current.value()->inventory_upgraded);
     EXPECT_TRUE(current.value()->inventory->objects[0].enchants.empty());
@@ -603,14 +603,14 @@ TEST_F(CharacterRepositoryTest, AnOldSaveWithoutEnchantmentsIsUpgradedAndACurren
 
 TEST_F(CharacterRepositoryTest, ARosterIsOrderedFromTheSavedCharacters)
 {
-    auto& characters = records().characters;
+    std::map<std::string, CharacterRecord>& characters = records().characters;
     characters[FIRST_EMAIL + "/legolas"].race = 3;
     // A profession saved by its points alone counts as much.
     characters[FIRST_EMAIL + "/aragorn"].professions[3].points = 30;
     characters[FIRST_EMAIL + "/aragorn"].professions[0].coeff = 20;
     characters[FIRST_EMAIL + "/legolas"].professions[2].coeff = 30;
 
-    const auto by_level = repository.roster(FIRST_EMAIL, RosterSort::LEVEL, RosterFilter::NONE);
+    const StoreResult<std::vector<RosterEntry>> by_level = repository.roster(FIRST_EMAIL, RosterSort::LEVEL, RosterFilter::NONE);
     ASSERT_TRUE(by_level);
     ASSERT_EQ(by_level.value()->size(), 3u);
     const RosterEntry& highest = by_level.value()->front();
@@ -627,7 +627,7 @@ TEST_F(CharacterRepositoryTest, ARosterIsOrderedFromTheSavedCharacters)
         { RosterFilter::WARRIOR, "aragorn" }, { RosterFilter::RANGER, "legolas" }
     };
     for (const auto& [filter, expected] : filters) {
-        const auto kept = repository.roster(FIRST_EMAIL, RosterSort::ACCOUNT, filter);
+        const StoreResult<std::vector<RosterEntry>> kept = repository.roster(FIRST_EMAIL, RosterSort::ACCOUNT, filter);
         ASSERT_TRUE(kept);
         ASSERT_EQ(kept.value()->size(), 1u) << expected;
         EXPECT_EQ(kept.value()->front().name, expected);
@@ -872,12 +872,12 @@ TEST_F(CharacterRepositoryTest, ErasingKeepsNoCopyAndLeavesTheLastPlayedCharacte
 
 TEST_F(CharacterRepositoryTest, AFirstSaveAndARosterOnlyRemovalConflictInEitherOrder)
 {
-    auto& stores = world.stores;
-    const auto character = make_character("Sam", 4, 1);
+    MemoryStores& stores = world.stores;
+    const CharacterRecord character = make_character("Sam", 4, 1);
     for (const bool save_first : { false, true }) {
-        const auto opened = stores.begin_write();
+        const StoreResult<std::unique_ptr<TransactionGuard>> opened = stores.begin_write();
         ASSERT_TRUE(opened);
-        auto& batch = **opened.value();
+        TransactionGuard& batch = **opened.value();
         if (save_first) {
             ASSERT_TRUE(stores.save_character(batch, FIRST_EMAIL, character));
             EXPECT_FALSE(stores.reserve_unsaved(batch, SAM));
@@ -960,7 +960,7 @@ TEST(CharacterRepositoryFailures, AChangeStoredWithoutCleanupIsIndexedAndReporte
         ASSERT_TRUE(change.run(finished.repository));
         World world;
         const std::string index_before = world.index_text();
-        auto& stores = world.stores;
+        MemoryStores& stores = world.stores;
         CharacterRepository second(
             { stores, stores, stores, stores, stores }, world.prototypes, world.messages);
         ASSERT_TRUE(second.rebuild_index());
@@ -984,7 +984,7 @@ TEST(CharacterRepositoryFailures, ACommitThatStopsHalfwayBlocksEveryChangeUntilT
         SCOPED_TRACE(stopped.name);
         World world;
         const std::string index_before = world.index_text();
-        auto& stores = world.stores;
+        MemoryStores& stores = world.stores;
         CharacterRepository second(
             { stores, stores, stores, stores, stores }, world.prototypes, world.messages);
         ASSERT_TRUE(second.rebuild_index());

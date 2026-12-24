@@ -5,9 +5,9 @@ using namespace rots::boot_options;
 
 TEST(BootOptionRules, DefaultsWhenTextIsEmpty)
 {
-    const auto decoded = parse("");
-    const auto& values = decoded.values;
-    const auto& warnings = decoded.warnings;
+    const ParseResult decoded = parse("");
+    const Values& values = decoded.values;
+    const std::vector<std::string>& warnings = decoded.warnings;
     EXPECT_EQ(values[OptionId::BANK_SLOTS], 10);
     EXPECT_EQ(values[OptionId::BANK_COIN_LIMIT_GOLD], 1000);
     EXPECT_EQ(values[OptionId::DAILY_REBOOT_HOUR_UTC], 10);
@@ -16,9 +16,9 @@ TEST(BootOptionRules, DefaultsWhenTextIsEmpty)
 
 TEST(BootOptionRules, MissingKeyKeepsItsDefault)
 {
-    const auto decoded = parse("{\"bank_slots\": 20}");
-    const auto& values = decoded.values;
-    const auto& warnings = decoded.warnings;
+    const ParseResult decoded = parse("{\"bank_slots\": 20}");
+    const Values& values = decoded.values;
+    const std::vector<std::string>& warnings = decoded.warnings;
     EXPECT_EQ(values[OptionId::BANK_SLOTS], 20);
     EXPECT_EQ(values[OptionId::BANK_COIN_LIMIT_GOLD], 1000);
     EXPECT_TRUE(warnings.empty());
@@ -26,10 +26,10 @@ TEST(BootOptionRules, MissingKeyKeepsItsDefault)
 
 TEST(BootOptionRules, OutOfRangeValueUsesDefaultAndWarns)
 {
-    const auto decoded = parse(
+    const ParseResult decoded = parse(
         "{\"bank_slots\": 0, \"daily_reboot_hour_utc\": 24, \"bank_coin_limit_gold\": 500}");
-    const auto& values = decoded.values;
-    const auto& warnings = decoded.warnings;
+    const Values& values = decoded.values;
+    const std::vector<std::string>& warnings = decoded.warnings;
     EXPECT_EQ(values[OptionId::BANK_SLOTS], 10);
     EXPECT_EQ(values[OptionId::DAILY_REBOOT_HOUR_UTC], 10);
     EXPECT_EQ(values[OptionId::BANK_COIN_LIMIT_GOLD], 500);
@@ -39,9 +39,9 @@ TEST(BootOptionRules, OutOfRangeValueUsesDefaultAndWarns)
 
 TEST(BootOptionRules, UnknownKeyWarnsAndIsSkipped)
 {
-    const auto decoded = parse("{\"bogus\": 3, \"bank_slots\": 12}");
-    const auto& values = decoded.values;
-    const auto& warnings = decoded.warnings;
+    const ParseResult decoded = parse("{\"bogus\": 3, \"bank_slots\": 12}");
+    const Values& values = decoded.values;
+    const std::vector<std::string>& warnings = decoded.warnings;
     EXPECT_EQ(values[OptionId::BANK_SLOTS], 12);
     ASSERT_EQ(warnings.size(), 1u);
     EXPECT_EQ(warnings[0], "BOOT OPTIONS: bogus: unknown setting - ignored");
@@ -51,9 +51,9 @@ TEST(BootOptionRules, BrokenFileUsesAllDefaultsAndWarnsOnce)
 {
     const char* broken[] = { "{", "not json", "{\"bank_slots\": \"ten\"}", "[1,2]" };
     for (const char* text : broken) {
-        const auto decoded = parse(text);
-        const auto& values = decoded.values;
-        const auto& warnings = decoded.warnings;
+        const ParseResult decoded = parse(text);
+        const Values& values = decoded.values;
+        const std::vector<std::string>& warnings = decoded.warnings;
         EXPECT_EQ(values[OptionId::BANK_SLOTS], 10) << text;
         EXPECT_EQ(values[OptionId::BANK_COIN_LIMIT_GOLD], 1000) << text;
         ASSERT_EQ(warnings.size(), 1u) << text;
@@ -66,9 +66,9 @@ TEST(BootOptionRules, SerializeRoundTrips)
     Values values = defaults();
     values[OptionId::BANK_SLOTS] = 25;
     const std::string text = serialize(values);
-    const auto decoded = parse(text);
-    const auto& back = decoded.values;
-    const auto& warnings = decoded.warnings;
+    const ParseResult decoded = parse(text);
+    const Values& back = decoded.values;
+    const std::vector<std::string>& warnings = decoded.warnings;
     EXPECT_TRUE(warnings.empty());
     EXPECT_EQ(back[OptionId::BANK_SLOTS], 25);
 }
@@ -123,9 +123,9 @@ TEST(BootOptionRules, Int32OverflowValuesUseDefaultWarnAndPreserveOtherKeys)
     for (const char* value_text : bank_slots_values) {
         const std::string input = std::string("{\"bank_slots\": ") + value_text
             + ", \"daily_reboot_hour_utc\": 7}";
-        const auto decoded = parse(input);
-        const auto& parsed = decoded.values;
-        const auto& warnings = decoded.warnings;
+        const ParseResult decoded = parse(input);
+        const Values& parsed = decoded.values;
+        const std::vector<std::string>& warnings = decoded.warnings;
         EXPECT_EQ(parsed[OptionId::BANK_SLOTS], 10) << input;
         EXPECT_EQ(parsed[OptionId::DAILY_REBOOT_HOUR_UTC], 7) << input;
         ASSERT_EQ(warnings.size(), 1u) << input;
@@ -144,9 +144,9 @@ TEST(BootOptionRules, Int32OverflowValuesUseDefaultWarnAndPreserveOtherKeys)
     for (const char* value_text : reboot_hour_narrowing_traps) {
         const std::string input = std::string("{\"daily_reboot_hour_utc\": ") + value_text
             + ", \"bank_slots\": 25}";
-        const auto decoded = parse(input);
-        const auto& parsed = decoded.values;
-        const auto& warnings = decoded.warnings;
+        const ParseResult decoded = parse(input);
+        const Values& parsed = decoded.values;
+        const std::vector<std::string>& warnings = decoded.warnings;
         EXPECT_EQ(parsed[OptionId::DAILY_REBOOT_HOUR_UTC], 10) << input;
         EXPECT_EQ(parsed[OptionId::BANK_SLOTS], 25) << input;
         ASSERT_EQ(warnings.size(), 1u) << input;
@@ -168,9 +168,9 @@ TEST(BootOptionRules, SkipsUnknownKeysWithInt64ValuesButRejectsInt64Overflow)
     for (const char* value_text : skippable_values) {
         const std::string input = std::string("{\"bogus\": ") + value_text
             + ", \"daily_reboot_hour_utc\": 7}";
-        const auto decoded = parse(input);
-        const auto& parsed = decoded.values;
-        const auto& warnings = decoded.warnings;
+        const ParseResult decoded = parse(input);
+        const Values& parsed = decoded.values;
+        const std::vector<std::string>& warnings = decoded.warnings;
         EXPECT_EQ(parsed[OptionId::DAILY_REBOOT_HOUR_UTC], 7) << input;
         ASSERT_EQ(warnings.size(), 1u) << input;
         EXPECT_EQ(warnings[0], "BOOT OPTIONS: bogus: unknown setting - ignored") << input;
@@ -181,9 +181,9 @@ TEST(BootOptionRules, SkipsUnknownKeysWithInt64ValuesButRejectsInt64Overflow)
         "{\"bogus\": -9223372036854775809, \"daily_reboot_hour_utc\": 7}",
     };
     for (const char* input : overflow_inputs) {
-        const auto decoded = parse(input);
-        const auto& parsed = decoded.values;
-        const auto& warnings = decoded.warnings;
+        const ParseResult decoded = parse(input);
+        const Values& parsed = decoded.values;
+        const std::vector<std::string>& warnings = decoded.warnings;
         EXPECT_EQ(parsed[OptionId::DAILY_REBOOT_HOUR_UTC], 10) << input;
         ASSERT_EQ(warnings.size(), 1u) << input;
         EXPECT_EQ(warnings[0], "BOOT OPTIONS: file unreadable - defaults used") << input;
@@ -197,9 +197,9 @@ TEST(BootOptionRules, FatalErrorRollsBackEarlierWarningsAndReportsMalformedText)
         "{\"bank_slots\": 2147483648, \"daily_reboot_hour_utc\": 7.5}",
     };
     for (const char* input : fatal_after_recoverable) {
-        const auto decoded = parse(input);
-        const auto& parsed = decoded.values;
-        const auto& warnings = decoded.warnings;
+        const ParseResult decoded = parse(input);
+        const Values& parsed = decoded.values;
+        const std::vector<std::string>& warnings = decoded.warnings;
         EXPECT_EQ(parsed[OptionId::BANK_SLOTS], 10) << input;
         EXPECT_EQ(parsed[OptionId::DAILY_REBOOT_HOUR_UTC], 10) << input;
         ASSERT_EQ(warnings.size(), 1u) << input;
@@ -208,19 +208,19 @@ TEST(BootOptionRules, FatalErrorRollsBackEarlierWarningsAndReportsMalformedText)
         EXPECT_TRUE(decoded.malformed);
     }
 
-    const auto recoverable_document = parse(
+    const ParseResult recoverable_document = parse(
         "{\"bank_slots\": 2147483648, \"daily_reboot_hour_utc\": 7}");
-    const auto& recoverable = recoverable_document.values;
+    const Values& recoverable = recoverable_document.values;
     EXPECT_EQ(recoverable[OptionId::BANK_SLOTS], 10);
     EXPECT_EQ(recoverable[OptionId::DAILY_REBOOT_HOUR_UTC], 7);
 }
 
 TEST(BootOptionRules, KeepsLastAcceptedDuplicateAndSerializesCanonicalBytes)
 {
-    const auto decoded = parse(
+    const ParseResult decoded = parse(
         R"({"bank_slots":12,"bank_slots":21,"bank_slots":101})");
-    const auto& values = decoded.values;
-    const auto& warnings = decoded.warnings;
+    const Values& values = decoded.values;
+    const std::vector<std::string>& warnings = decoded.warnings;
     ASSERT_EQ(1u, warnings.size());
     EXPECT_EQ("BOOT OPTIONS: bank_slots: 101 out of range 1-100 - 21 used", warnings[0]);
     EXPECT_EQ("{\n  \"bank_slots\": 21,\n  \"bank_coin_limit_gold\": 1000,\n"
@@ -231,9 +231,9 @@ TEST(BootOptionRules, KeepsLastAcceptedDuplicateAndSerializesCanonicalBytes)
 
 TEST(BootOptionRules, NamesTheValueUsedWhenALaterDuplicateIsAccepted)
 {
-    const auto decoded = parse(
+    const ParseResult decoded = parse(
         R"({"bank_slots":101,"bogus":1,"daily_reboot_hour_utc":24,"bank_slots":21})");
-    const auto& warnings = decoded.warnings;
+    const std::vector<std::string>& warnings = decoded.warnings;
     EXPECT_EQ(decoded.values[OptionId::BANK_SLOTS], 21);
     ASSERT_EQ(3u, warnings.size());
     EXPECT_EQ("BOOT OPTIONS: bank_slots: 101 out of range 1-100 - 21 used", warnings[0]);
@@ -246,7 +246,7 @@ TEST(BootOptionRules, OnlyTheRebootHourWaitsForAReboot)
 {
     for (std::size_t index = 0; index < static_cast<std::size_t>(OptionId::COUNT); ++index) {
         const auto option = static_cast<OptionId>(index);
-        const auto& spec = spec_for(option);
+        const OptionSpec& spec = spec_for(option);
         EXPECT_EQ(spec.waits_for_reboot, option == OptionId::DAILY_REBOOT_HOUR_UTC) << spec.name;
     }
     EXPECT_FALSE(spec_for(TextOptionId::LIVE_LIB).waits_for_reboot);
@@ -270,7 +270,7 @@ TEST(BootOptionRules, TextOptionDefaultsToEmptyAndRoundTrips)
     values[OptionId::BANK_SLOTS] = 25;
     values[TextOptionId::LIVE_LIB] = "/rots/live \"x\"\\lib";
     const std::string text = serialize(values);
-    const auto decoded = parse(text);
+    const ParseResult decoded = parse(text);
     EXPECT_TRUE(decoded.warnings.empty());
     EXPECT_EQ(decoded.values[OptionId::BANK_SLOTS], 25);
     EXPECT_EQ(decoded.values[TextOptionId::LIVE_LIB], "/rots/live \"x\"\\lib");
@@ -278,7 +278,7 @@ TEST(BootOptionRules, TextOptionDefaultsToEmptyAndRoundTrips)
 
 TEST(BootOptionRules, AFileFromBeforeTheTextOptionKeepsItsNumbers)
 {
-    const auto decoded = parse("{\"bank_slots\": 20}");
+    const ParseResult decoded = parse("{\"bank_slots\": 20}");
     EXPECT_TRUE(decoded.warnings.empty());
     EXPECT_EQ(decoded.values[OptionId::BANK_SLOTS], 20);
     EXPECT_EQ(decoded.values[TextOptionId::LIVE_LIB], "");
@@ -286,7 +286,7 @@ TEST(BootOptionRules, AFileFromBeforeTheTextOptionKeepsItsNumbers)
 
 TEST(BootOptionRules, UnacceptableTextIsLeftEmptyWithAWarning)
 {
-    const auto control = parse(R"({"bank_slots": 20, "live_lib": "a\nb"})");
+    const ParseResult control = parse(R"({"bank_slots": 20, "live_lib": "a\nb"})");
     ASSERT_EQ(control.warnings.size(), 1u);
     EXPECT_EQ(control.warnings[0], "BOOT OPTIONS: live_lib: value has a control character - left empty");
     EXPECT_EQ(control.values[TextOptionId::LIVE_LIB], "");
@@ -295,7 +295,7 @@ TEST(BootOptionRules, UnacceptableTextIsLeftEmptyWithAWarning)
     const std::string longest(MAX_TEXT_VALUE_LENGTH, 'a');
     EXPECT_EQ(text_problem(longest), "");
     const std::string document = "{\"live_lib\": \"" + longest + "a\"}";
-    const auto too_long = parse(document);
+    const ParseResult too_long = parse(document);
     ASSERT_EQ(too_long.warnings.size(), 1u);
     EXPECT_EQ(too_long.warnings[0],
         "BOOT OPTIONS: live_lib: value is longer than 200 characters - left empty");
@@ -303,7 +303,7 @@ TEST(BootOptionRules, UnacceptableTextIsLeftEmptyWithAWarning)
 
 TEST(BootOptionRules, RefusedTextNamesTheAcceptedDuplicate)
 {
-    const auto decoded = parse(R"({"live_lib": "/live", "live_lib": "a\tb"})");
+    const ParseResult decoded = parse(R"({"live_lib": "/live", "live_lib": "a\tb"})");
     EXPECT_EQ(decoded.values[TextOptionId::LIVE_LIB], "/live");
     ASSERT_EQ(decoded.warnings.size(), 1u);
     EXPECT_EQ(decoded.warnings[0], "BOOT OPTIONS: live_lib: value has a control character - /live used");
@@ -312,7 +312,7 @@ TEST(BootOptionRules, RefusedTextNamesTheAcceptedDuplicate)
 TEST(BootOptionRules, AValueOfTheWrongKindMakesTheFileUnreadable)
 {
     for (const char* text : { R"({"live_lib": 5})", R"({"shape_copy": "1"})" }) {
-        const auto decoded = parse(text);
+        const ParseResult decoded = parse(text);
         EXPECT_TRUE(decoded.malformed) << text;
         ASSERT_EQ(decoded.warnings.size(), 1u) << text;
         EXPECT_EQ(decoded.warnings[0], "BOOT OPTIONS: file unreadable - defaults used") << text;

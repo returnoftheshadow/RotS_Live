@@ -517,7 +517,7 @@ TEST(JsonUtils, KeepsDecodedPrefixOnUnsupportedEscapes)
     EXPECT_EQ((std::vector<std::string> { "raw\xff", "\x7f" }), values);
 
     const std::string invalid[] = { "[null]", "[1.5]", "[1e2]", R"(["\u00"])", "[true,]" };
-    for (const auto& text : invalid) {
+    for (const std::string& text : invalid) {
         rots::json::JsonReader malformed(text);
         EXPECT_FALSE(malformed.skip_value(nullptr)) << text;
     }

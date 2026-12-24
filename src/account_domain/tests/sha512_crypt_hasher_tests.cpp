@@ -49,8 +49,8 @@ TEST(Sha512CryptHasher, MatchesDrepperSpecificationVectors)
     };
 
     Sha512CryptHasher hasher;
-    for (const auto& entry : vectors) {
-        const auto computed = Sha512CryptHasher::compute_verifier(entry.key, entry.salt);
+    for (const Vector& entry : vectors) {
+        const std::optional<std::string> computed = Sha512CryptHasher::compute_verifier(entry.key, entry.salt);
         ASSERT_TRUE(computed.has_value()) << "Failed for salt " << entry.salt;
         EXPECT_EQ(*computed, entry.expected) << "Mismatch for salt " << entry.salt;
         EXPECT_TRUE(hasher.matches(entry.key, entry.expected)) << "matches() failed for " << entry.salt;
@@ -97,21 +97,21 @@ TEST(Sha512CryptHasher, MatchesLinuxLibxcryptBoundaryVectors)
     };
 
     Sha512CryptHasher hasher;
-    for (const auto& entry : vectors) {
+    for (const BoundaryVector& entry : vectors) {
         const std::string key(entry.key_length, 'a');
-        const auto computed = Sha512CryptHasher::compute_verifier(key, entry.salt);
+        const std::optional<std::string> computed = Sha512CryptHasher::compute_verifier(key, entry.salt);
         ASSERT_TRUE(computed.has_value()) << "Failed for len=" << entry.key_length;
         EXPECT_EQ(*computed, entry.expected) << "Mismatch for len=" << entry.key_length;
         EXPECT_TRUE(hasher.matches(key, entry.expected)) << "matches() failed for len=" << entry.key_length;
     }
 
-    const auto rounds_1000 = Sha512CryptHasher::compute_verifier("pw", "$6$rounds=1000$salt");
+    const std::optional<std::string> rounds_1000 = Sha512CryptHasher::compute_verifier("pw", "$6$rounds=1000$salt");
     ASSERT_TRUE(rounds_1000.has_value());
     EXPECT_EQ(*rounds_1000,
         "$6$rounds=1000$salt$d7eV9s8slZkQfSpeUNlCmopaL.Tpt4XY61764aINp2KRzpE5Z1iZ0R2WyFPpdxHBQpj2PwPDM2H3NdKLRu/Ax/");
     EXPECT_TRUE(hasher.matches("pw", *rounds_1000));
 
-    const auto rounds_5000 = Sha512CryptHasher::compute_verifier("pw", "$6$rounds=5000$salt");
+    const std::optional<std::string> rounds_5000 = Sha512CryptHasher::compute_verifier("pw", "$6$rounds=5000$salt");
     ASSERT_TRUE(rounds_5000.has_value());
     EXPECT_EQ(*rounds_5000,
         "$6$rounds=5000$salt$AkOOBO38SQQ8T8Q46KuCONe.8zg41nvCDKDq7pVQd2n2hy8sf8aR3G89VY.57up0eSIa/69odCCcLT4hx7FpW/");
@@ -119,15 +119,15 @@ TEST(Sha512CryptHasher, MatchesLinuxLibxcryptBoundaryVectors)
 
     // Verify hash() accepts the exact 511-byte libxcrypt maximum and round-trips cleanly.
     const std::string max_secret(511, 'a');
-    const auto hashed_max = hasher.hash(max_secret);
+    const std::optional<HashedSecret> hashed_max = hasher.hash(max_secret);
     ASSERT_TRUE(hashed_max.has_value());
     EXPECT_TRUE(hasher.matches(max_secret, hashed_max->hash));
 }
 
 TEST(Sha512CryptHasher, HandlesRawSaltEquivalence)
 {
-    const auto from_spec = Sha512CryptHasher::compute_verifier("", "$6$rawsalt1");
-    const auto from_raw = Sha512CryptHasher::compute_verifier("", "rawsalt1");
+    const std::optional<std::string> from_spec = Sha512CryptHasher::compute_verifier("", "$6$rawsalt1");
+    const std::optional<std::string> from_raw = Sha512CryptHasher::compute_verifier("", "rawsalt1");
     ASSERT_TRUE(from_spec.has_value());
     ASSERT_TRUE(from_raw.has_value());
     EXPECT_EQ(*from_spec, *from_raw);
@@ -137,8 +137,8 @@ TEST(Sha512CryptHasher, HandlesRawSaltEquivalence)
 TEST(Sha512CryptHasher, HashProducesUniqueVerifiedSaltedHashes)
 {
     Sha512CryptHasher hasher;
-    const auto first = hasher.hash("CorrectHorseBatteryStaple");
-    const auto second = hasher.hash("CorrectHorseBatteryStaple");
+    const std::optional<HashedSecret> first = hasher.hash("CorrectHorseBatteryStaple");
+    const std::optional<HashedSecret> second = hasher.hash("CorrectHorseBatteryStaple");
     ASSERT_TRUE(first.has_value());
     ASSERT_TRUE(second.has_value());
     EXPECT_EQ(first->salt.size(), 16U);
@@ -159,13 +159,13 @@ TEST(Sha512CryptHasher, HashProducesUniqueVerifiedSaltedHashes)
 TEST(Sha512CryptHasher, WritesTheChosenRoundsIntoTheVerifier)
 {
     Sha512CryptHasher costly(20'000);
-    const auto made = costly.hash("secret");
+    const std::optional<HashedSecret> made = costly.hash("secret");
     ASSERT_TRUE(made);
     EXPECT_EQ(made->hash.find("$6$rounds=20000$" + made->salt + "$"), 0u) << made->hash;
     Sha512CryptHasher standard;
     EXPECT_TRUE(standard.matches("secret", made->hash));
     EXPECT_FALSE(standard.matches("Secret", made->hash));
-    const auto plain = standard.hash("secret");
+    const std::optional<HashedSecret> plain = standard.hash("secret");
     ASSERT_TRUE(plain);
     EXPECT_EQ(plain->hash.find("rounds="), std::string::npos);
 }
@@ -194,7 +194,7 @@ TEST(Sha512CryptHasher, RejectsNulBytesMalformedSaltsAndNonCanonicalStoredHashes
     EXPECT_FALSE(Sha512CryptHasher::compute_verifier("secret", "salt$extra").has_value());
     EXPECT_FALSE(Sha512CryptHasher::compute_verifier("secret", "$6$salt\n$").has_value());
 
-    const auto valid = hasher.hash("secret");
+    const std::optional<HashedSecret> valid = hasher.hash("secret");
     ASSERT_TRUE(valid.has_value());
     EXPECT_FALSE(hasher.matches(with_nul, valid->hash));
     EXPECT_FALSE(hasher.matches("secret", ""));

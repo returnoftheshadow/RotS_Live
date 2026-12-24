@@ -22,7 +22,7 @@ public:
     ScopedTempDir()
     {
         static std::atomic<unsigned long long> counter { 0 };
-        const auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
+        const std::chrono::steady_clock::rep tick = std::chrono::steady_clock::now().time_since_epoch().count();
         const unsigned long long sequence = counter.fetch_add(1);
         std::error_code temp_error;
         const fs::path base = fs::temp_directory_path(temp_error);

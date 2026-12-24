@@ -50,7 +50,7 @@ public:
     // list.
     [[nodiscard]] bool push_back(Node& node)
     {
-        auto& hook = node.*Link;
+        Hook<Node>& hook = node.*Link;
         if (hook.owner) {
             return false;
         }
@@ -68,7 +68,7 @@ public:
     // Detach in constant time. Return false if this list does not contain node.
     bool erase(Node& node)
     {
-        auto& hook = node.*Link;
+        Hook<Node>& hook = node.*Link;
         if (hook.owner != this) {
             return false;
         }

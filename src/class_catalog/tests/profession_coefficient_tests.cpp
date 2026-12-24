@@ -102,7 +102,7 @@ TEST(ClassCatalogProfessionCoefficient, OtherRacesGetTheWholeCoefficient)
 TEST(ClassCatalogHitPointCoefficient, WidensEachWeightBeforeMultiplicationAndAddition)
 {
     // Each split weighs 3,600,000,000 points, whose square root is exactly 60,000.
-    for (const auto& split : { make_split(0, 0, 0, 1200000000), make_split(0, 0, 1800000000, 0),
+    for (const class_catalog::ProfessionPoints::Split& split : { make_split(0, 0, 0, 1200000000), make_split(0, 0, 1800000000, 0),
              make_split(0, 0, 900000000, 600000000) }) {
         EXPECT_EQ(hit_point_coefficient(split, class_catalog::RACE_HUMAN), 12000000);
     }

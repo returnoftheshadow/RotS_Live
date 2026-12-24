@@ -11,7 +11,7 @@ namespace {
     bool replace_address(
         std::string& in_out_code, std::size_t position, std::size_t width, std::size_t address)
     {
-        const auto digits = std::to_string(address);
+        const std::string digits = std::to_string(address);
         if (digits.size() > width) {
             return false;
         }
@@ -26,7 +26,7 @@ namespace {
     {
         constexpr int mark_limit = 1000; // Entries in the server's mark table.
         constexpr std::size_t unknown_program = 99999; // The server's index for an unknown program.
-        const auto& source = in_out_program.source;
+        const std::string& source = in_out_program.source;
         std::string code;
         std::map<std::string, std::size_t> labels;
         // Retain both offsets so a failed jump can quote exactly five source bytes.
@@ -59,7 +59,7 @@ namespace {
                         if (++mark_count > mark_limit) {
                             return false;
                         }
-                        auto label = source.substr(offset + 1, 3);
+                        std::string label = source.substr(offset + 1, 3);
                         labels.emplace(std::move(label), code.size());
                     } else {
                         jumps.emplace_back(offset, code.size());
@@ -73,7 +73,7 @@ namespace {
                     if (source.size() - offset < 6) {
                         return false;
                     }
-                    const auto number_text = source.substr(offset + 1, 5);
+                    const std::string number_text = source.substr(offset + 1, 5);
                     const int number = std::atoi(number_text.c_str());
                     const auto target = numbers.find(number);
                     std::size_t address = unknown_program;
@@ -91,8 +91,8 @@ namespace {
             code += letter;
         }
 
-        for (const auto& jump : jumps) {
-            const auto label = source.substr(jump.first + 1, 3);
+        for (const std::pair<std::size_t, std::size_t>& jump : jumps) {
+            const std::string label = source.substr(jump.first + 1, 3);
             const auto target = labels.find(label);
             if (target == labels.end()) {
                 in_out_program.source = "Mark not found:" + source.substr(jump.first, 5) + "\n\r";
@@ -116,7 +116,7 @@ bool convert_programs(std::vector<Program>& in_out_programs)
         numbers.emplace(in_out_programs[slot - 1].number, slot);
     }
 
-    for (auto& program : in_out_programs) {
+    for (Program& program : in_out_programs) {
         if (!convert(program, numbers)) {
             return false;
         }

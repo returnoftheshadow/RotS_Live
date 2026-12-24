@@ -17,6 +17,8 @@ namespace {
 
     using domain_ids::ObjVnum;
     using persistence_dto::WorldObjDef;
+    using ReportResult = outcome::Outcome<CatalogReport, CatalogFailure>;
+    using SelectionResult = outcome::Outcome<CatalogSelection, CatalogFailure>;
 
     // Records every progress callback so tests can assert exact order, counts and appendix silence.
     class RecordingProgress final : public CatalogProgress {
@@ -87,43 +89,43 @@ namespace {
     TEST(ObjectCatalog, SelectTablesMatchesLegacyKeywordAndStopSemantics)
     {
         for (const std::string_view empty : { "", "   ", "the on at", "weap", "unknown", "'" }) {
-            const auto result = select_tables(empty);
+            const SelectionResult result = select_tables(empty);
             ASSERT_FALSE(result) << empty;
             EXPECT_EQ(result.error()->category, CatalogError::INVALID_SELECTION);
             EXPECT_FALSE(result.error()->ordinal.has_value());
         }
 
-        const auto weapon = select_tables("WeApOn");
+        const SelectionResult weapon = select_tables("WeApOn");
         ASSERT_TRUE(weapon);
         EXPECT_EQ(weapon.value()->matches, 1u);
         EXPECT_EQ(weapon.value()->keys.size(), 12u);
 
-        const auto slash_2h = select_tables("slash 2h");
+        const SelectionResult slash_2h = select_tables("slash 2h");
         ASSERT_TRUE(slash_2h);
         EXPECT_EQ(slash_2h.value()->matches, 7u);
         ASSERT_EQ(slash_2h.value()->keys.size(), 1u);
 
-        const auto two_handed = select_tables("2h");
+        const SelectionResult two_handed = select_tables("2h");
         ASSERT_TRUE(two_handed);
         EXPECT_EQ(two_handed.value()->matches, 6u);
         EXPECT_EQ(two_handed.value()->keys.size(), 6u);
 
-        const auto key_dup = select_tables("key unknown KEY");
+        const SelectionResult key_dup = select_tables("key unknown KEY");
         ASSERT_TRUE(key_dup);
         EXPECT_EQ(key_dup.value()->matches, 2u);
         EXPECT_EQ(key_dup.value()->keys.size(), 1u);
 
-        const auto weapon_all = select_tables("weapon all");
+        const SelectionResult weapon_all = select_tables("weapon all");
         ASSERT_TRUE(weapon_all);
         EXPECT_EQ(weapon_all.value()->matches, 1u);
         EXPECT_EQ(weapon_all.value()->keys.size(), 47u);
 
-        const auto all_weapon = select_tables("all weapon");
+        const SelectionResult all_weapon = select_tables("all weapon");
         ASSERT_TRUE(all_weapon);
         EXPECT_EQ(all_weapon.value()->matches, 0u);
         EXPECT_EQ(all_weapon.value()->keys.size(), 47u);
 
-        const auto quoted = select_tables("key ' all");
+        const SelectionResult quoted = select_tables("key ' all");
         ASSERT_TRUE(quoted);
         EXPECT_EQ(quoted.value()->matches, 1u);
         EXPECT_EQ(quoted.value()->keys.size(), 1u);
@@ -152,12 +154,12 @@ namespace {
         WorldObjDef key = make_item(4600, 18, "text 4600");
 
         const std::vector<WorldObjDef> items { base, skin_own, skin, key };
-        const auto selection = select_tables("all");
+        const SelectionResult selection = select_tables("all");
         ASSERT_TRUE(selection);
 
         std::ostringstream out;
         RecordingProgress progress;
-        const auto report = render_objects(items, *selection.value(), out, &progress);
+        const ReportResult report = render_objects(items, *selection.value(), out, &progress);
         ASSERT_TRUE(report);
         EXPECT_EQ(report.value()->tables, 2u);
         EXPECT_EQ(report.value()->entries, 4u);
@@ -180,12 +182,12 @@ namespace {
         EXPECT_EQ(progress.events, expected_events);
 
         // Problem parent with one visible skin and one gizmo skin produces zero appendix events.
-        auto broken_items = items;
+        std::vector<WorldObjDef> broken_items = items;
         broken_items[0].values[2] = 12;
         broken_items[2].short_description = "gizmo";
         std::ostringstream broken_out;
         RecordingProgress broken_progress;
-        const auto broken_report = render_objects(
+        const ReportResult broken_report = render_objects(
             broken_items, *selection.value(), broken_out, &broken_progress);
         ASSERT_TRUE(broken_report);
         EXPECT_EQ(broken_report.value()->tables, 1u);
@@ -238,13 +240,13 @@ namespace {
         zero_weight.affects[0] = { 18, -3 };
 
         const std::vector<WorldObjDef> items { light, lever, armor, bad_armor, bow, zero_weight };
-        const auto all = select_tables("all");
-        const auto lever_only = select_tables("lever");
+        const SelectionResult all = select_tables("all");
+        const SelectionResult lever_only = select_tables("lever");
         ASSERT_TRUE(all);
         ASSERT_TRUE(lever_only);
 
         std::ostringstream first;
-        const auto r1 = render_objects(items, *all.value(), first, nullptr);
+        const ReportResult r1 = render_objects(items, *all.value(), first, nullptr);
         ASSERT_TRUE(r1);
         EXPECT_NE(first.str().find(" BGCOLOR=33033>\n         <TD> 10 </TD>"), std::string::npos);
         EXPECT_NE(first.str().find("<TD> Infinite </TD>         <TD> 0 </TD>"), std::string::npos);
@@ -257,7 +259,7 @@ namespace {
         EXPECT_EQ(items[5].weight, 0);
 
         std::ostringstream second;
-        const auto r2 = render_objects(items, *lever_only.value(), second, nullptr);
+        const ReportResult r2 = render_objects(items, *lever_only.value(), second, nullptr);
         ASSERT_TRUE(r2);
         EXPECT_EQ(r2.value()->tables, 1u);
         EXPECT_EQ(r2.value()->entries, 1u);
@@ -265,7 +267,7 @@ namespace {
         EXPECT_EQ(second.str().find("Problem Objects"), std::string::npos);
 
         std::ostringstream third;
-        const auto r3 = render_objects(items, *all.value(), third, nullptr);
+        const ReportResult r3 = render_objects(items, *all.value(), third, nullptr);
         ASSERT_TRUE(r3);
         EXPECT_EQ(third.str(), first.str());
     }
@@ -283,12 +285,12 @@ namespace {
         objects[6].skin_base = 5004;
         objects[11].skin_base = 9999;
 
-        const auto keyring = select_tables("keyring");
+        const SelectionResult keyring = select_tables("keyring");
         ASSERT_TRUE(keyring);
 
         std::ostringstream out;
         RecordingProgress progress;
-        const auto report = render_objects(objects, *keyring.value(), out, &progress);
+        const ReportResult report = render_objects(objects, *keyring.value(), out, &progress);
         ASSERT_TRUE(report);
         EXPECT_EQ(report.value()->tables, 1u);
         EXPECT_EQ(report.value()->entries, 11u);
@@ -304,25 +306,25 @@ namespace {
         CatalogSelection bad_selection;
         bad_selection.keys.push_back(999);
         std::ostringstream out;
-        const auto bad_key = render_objects({ }, bad_selection, out, nullptr);
+        const ReportResult bad_key = render_objects({ }, bad_selection, out, nullptr);
         ASSERT_FALSE(bad_key);
         EXPECT_EQ(bad_key.error()->category, CatalogError::INVALID_SELECTION);
 
         CatalogSelection dup_selection;
         dup_selection.keys = { 38, 38 };
         std::ostringstream dup_out;
-        const auto dup_err = render_objects({ }, dup_selection, dup_out, nullptr);
+        const ReportResult dup_err = render_objects({ }, dup_selection, dup_out, nullptr);
         ASSERT_FALSE(dup_err);
         EXPECT_EQ(dup_err.error()->category, CatalogError::INVALID_SELECTION);
 
         CatalogSelection unordered_selection;
         unordered_selection.keys = { 38, 1 };
         std::ostringstream unordered_out;
-        const auto unordered_err = render_objects({ }, unordered_selection, unordered_out, nullptr);
+        const ReportResult unordered_err = render_objects({ }, unordered_selection, unordered_out, nullptr);
         ASSERT_FALSE(unordered_err);
         EXPECT_EQ(unordered_err.error()->category, CatalogError::INVALID_SELECTION);
 
-        const auto all = select_tables("all");
+        const SelectionResult all = select_tables("all");
         ASSERT_TRUE(all);
 
         // An energy regeneration of 174 gives damage 2.7; one point less would give 3.0.
@@ -345,7 +347,7 @@ namespace {
         bad_affect.affects[0] = { 41, 5 };
         WorldObjDef good_key = make_item(11, 18, "good key");
         std::ostringstream affect_out;
-        const auto affect_res = render_objects({ bad_affect, good_key }, *all.value(), affect_out, nullptr);
+        const ReportResult affect_res = render_objects({ bad_affect, good_key }, *all.value(), affect_out, nullptr);
         ASSERT_TRUE(affect_res);
         EXPECT_EQ(affect_res.value()->entries, 1u);
         ASSERT_EQ(affect_res.value()->problems.size(), 1u);
@@ -357,7 +359,7 @@ namespace {
         bad_weapon.weight = -100;
         bad_weapon.values[3] = 2;
         std::ostringstream weapon_out;
-        const auto weapon_res = render_objects(
+        const ReportResult weapon_res = render_objects(
             { make_item(1, 18, "ok"), bad_weapon }, *all.value(), weapon_out, nullptr);
         ASSERT_TRUE(weapon_res);
         EXPECT_EQ(weapon_res.value()->entries, 1u);
@@ -373,7 +375,7 @@ namespace {
         negative_bulk.values[3] = 10;
         negative_bulk.weight = 100;
         std::ostringstream bulk_out;
-        const auto bulk_res = render_objects({ negative_bulk }, *all.value(), bulk_out, nullptr);
+        const ReportResult bulk_res = render_objects({ negative_bulk }, *all.value(), bulk_out, nullptr);
         ASSERT_TRUE(bulk_res);
         EXPECT_EQ(bulk_res.value()->problems.size(), 1u);
         EXPECT_NE(bulk_out.str().find("bulk -4 "), std::string::npos);
@@ -383,7 +385,7 @@ namespace {
         overflow_bow.values[2] = 5;
         overflow_bow.values[3] = 13;
         std::ostringstream bow_out;
-        const auto bow_res = render_objects({ overflow_bow }, *all.value(), bow_out, nullptr);
+        const ReportResult bow_res = render_objects({ overflow_bow }, *all.value(), bow_out, nullptr);
         ASSERT_TRUE(bow_res);
         ASSERT_EQ(bow_res.value()->problems.size(), 1u);
         EXPECT_EQ(bow_res.value()->problems[0].value(), 3);
@@ -398,7 +400,7 @@ namespace {
         extreme_weapon.values[3] = 2;
         extreme_weapon.weight = 10;
         std::ostringstream extreme_w_out;
-        const auto extreme_w_res = render_objects(
+        const ReportResult extreme_w_res = render_objects(
             { extreme_weapon }, *all.value(), extreme_w_out, nullptr);
         ASSERT_TRUE(extreme_w_res);
         ASSERT_EQ(extreme_w_res.value()->problems.size(), 1u);
@@ -410,7 +412,7 @@ namespace {
         extreme_bulk.values[0] = 5;
         extreme_bulk.values[1] = 0;
         std::ostringstream extreme_b_out;
-        const auto extreme_b_res = render_objects(
+        const ReportResult extreme_b_res = render_objects(
             { extreme_bulk }, *all.value(), extreme_b_out, nullptr);
         ASSERT_TRUE(extreme_b_res); // Bad bulk goes to Problem Objects, not damage math.
         ASSERT_EQ(extreme_b_res.value()->problems.size(), 1u);
@@ -428,7 +430,7 @@ namespace {
         overflow_armor.wear = 16;
         overflow_armor.values[2] = std::numeric_limits<std::int32_t>::min();
         std::ostringstream overflow_a_out;
-        const auto overflow_a_res = render_objects(
+        const ReportResult overflow_a_res = render_objects(
             { overflow_armor }, *all.value(), overflow_a_out, nullptr);
         ASSERT_TRUE(overflow_a_res);
         ASSERT_EQ(overflow_a_res.value()->problems.size(), 1u);
@@ -437,13 +439,13 @@ namespace {
 
         std::ostringstream pre_failed;
         pre_failed.setstate(std::ios::badbit);
-        const auto pre_err = render_objects({ }, *all.value(), pre_failed, nullptr);
+        const ReportResult pre_err = render_objects({ }, *all.value(), pre_failed, nullptr);
         ASSERT_FALSE(pre_err);
         EXPECT_EQ(pre_err.error()->category, CatalogError::OUTPUT_FAILED);
 
         FailingStreambuf short_buf(24);
         std::ostream short_stream(&short_buf);
-        const auto mid_err = render_objects(
+        const ReportResult mid_err = render_objects(
             { make_item(10, 18, "silver key") }, *all.value(), short_stream, nullptr);
         ASSERT_FALSE(mid_err);
         EXPECT_EQ(mid_err.error()->category, CatalogError::OUTPUT_FAILED);

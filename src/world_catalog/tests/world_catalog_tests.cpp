@@ -90,19 +90,19 @@ public:
 TEST(WorldCompiler, BindsInBootOrderAndReportsEveryMissingReference)
 {
     Input input;
-    const auto result = WorldCompiler::compile(input, input);
+    const StoreResult<WorldCatalog> result = WorldCompiler::compile(input, input);
     ASSERT_TRUE(result);
     using Format = WorldFormat;
     const std::vector<Format> expected = { Format::SCRIPTS, Format::ZONES, Format::MUDLLE,
         Format::ROOMS, Format::MOBILES, Format::OBJECTS, Format::SHOPS };
     EXPECT_EQ(expected, input.order);
-    const auto& tables = result.value()->tables();
+    const WorldCatalog::Tables& tables = result.value()->tables();
     ASSERT_EQ(1u, tables.rooms.size());
     EXPECT_EQ(std::vector<RoomRnum> { RoomRnum { 0 } }, tables.rooms.front().destinations);
     ASSERT_EQ(1u, tables.programs.size());
     EXPECT_EQ("0010099999\140a b\140", tables.programs.front().source);
     const PrototypeCatalog& prototypes = *result.value();
-    const auto* vendor = prototypes.find_mobile(MobVnum { 7 });
+    const WorldMobDef* vendor = prototypes.find_mobile(MobVnum { 7 });
     ASSERT_NE(nullptr, vendor);
     EXPECT_EQ(1, vendor->program);
     EXPECT_EQ("shop", vendor->options);
@@ -114,7 +114,7 @@ TEST(WorldCompiler, BindsInBootOrderAndReportsEveryMissingReference)
     EXPECT_EQ(RoomRnum { 0 }, tables.shops[0].stock);
     EXPECT_EQ(0, tables.shops[0].definition.products[0]);
     ASSERT_EQ(1u, tables.zones.size());
-    const auto& zone = tables.zones.front();
+    const WorldCatalog::Zone& zone = tables.zones.front();
     EXPECT_EQ(1, zone.disabled);
     EXPECT_EQ((std::vector<int> { 0, 3, 0 }), zone.bad_arguments);
     ASSERT_EQ(3u, zone.definition.commands.size());
@@ -144,7 +144,7 @@ TEST(WorldCompiler, WarnsForMissingShopReferencesAndKeepsNegativeProductMarkers)
     shop.stock = 73;
     shop.products = { 8, -1, 74, 0, -2 };
     input.put(WorldFormat::SHOPS, shop);
-    const auto result = WorldCompiler::compile(input, input);
+    const StoreResult<WorldCatalog> result = WorldCompiler::compile(input, input);
     ASSERT_TRUE(result);
     const std::vector<std::string> expected = {
         "SHOP ERROR: shop #91: keeper mobile 71 not found",
@@ -155,7 +155,7 @@ TEST(WorldCompiler, WarnsForMissingShopReferencesAndKeepsNegativeProductMarkers)
     };
     EXPECT_EQ(expected, input.messages);
     EXPECT_EQ(std::vector<Severity>(expected.size(), Severity::WARNING), input.levels);
-    const auto& shops = result.value()->tables().shops;
+    const std::vector<WorldCatalog::Shop>& shops = result.value()->tables().shops;
     ASSERT_EQ(1u, shops.size());
     EXPECT_EQ(-1, shops.front().keeper);
     EXPECT_EQ(RoomRnum { -1 }, shops.front().stock);
@@ -165,8 +165,8 @@ TEST(WorldCompiler, WarnsForMissingShopReferencesAndKeepsNegativeProductMarkers)
 TEST(WorldCompiler, RejectsChainsBeforeDemotionAndKeepsOnlyOwnedOverrides)
 {
     Input input;
-    auto& document = input.documents[WorldFormat::OBJECTS];
-    auto& objects = std::get<WorldFileDocument<WorldObjDef>>(document).records;
+    WorldDocument& document = input.documents[WorldFormat::OBJECTS];
+    std::vector<WorldFileDocument<WorldObjDef>::AnnotatedRecord>& objects = std::get<WorldFileDocument<WorldObjDef>>(document).records;
     for (int number = 9; number <= 11; ++number) {
         WorldObjDef skin;
         skin.number = ObjVnum { number };
@@ -175,10 +175,10 @@ TEST(WorldCompiler, RejectsChainsBeforeDemotionAndKeepsOnlyOwnedOverrides)
         skin.cost = 3;
         objects.push_back({ { }, skin });
     }
-    const auto result = WorldCompiler::compile(input, input);
+    const StoreResult<WorldCatalog> result = WorldCompiler::compile(input, input);
     ASSERT_TRUE(result);
     input.documents.clear();
-    const auto& items = result.value()->tables().objects;
+    const std::vector<WorldObjDef>& items = result.value()->tables().objects;
     ASSERT_EQ(4u, items.size());
     EXPECT_EQ(3, items[1].cost);
     EXPECT_EQ(4, items[1].material);
@@ -190,7 +190,7 @@ TEST(WorldCompiler, NeverPublishesAnIncompleteOrMisclassifiedWorld)
 {
     Input input;
     input.documents.erase(WorldFormat::SHOPS);
-    auto result = WorldCompiler::compile(input, input);
+    StoreResult<WorldCatalog> result = WorldCompiler::compile(input, input);
     ASSERT_FALSE(result);
     EXPECT_EQ(StoreError::IO_FAILURE, *result.error());
     input.put(WorldFormat::ZONES, WorldRoomDef { });

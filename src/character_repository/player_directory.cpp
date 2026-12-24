@@ -23,7 +23,7 @@ StoreStatus PlayerDirectory::rebuild(const std::vector<AccountRecord>& accounts,
         }
     }
 
-    for (const auto& saved : saved_characters) {
+    for (const storage_ports::CharacterStore::Summary& saved : saved_characters) {
         const Entry* const listed = rebuilt.find(saved.name);
         if (listed == nullptr || listed->owner_email != saved.owner_email
             || saved.persistent_id.value() == 0) {

@@ -71,7 +71,7 @@ namespace {
         if (coefficients[profession] < highest) {
             return 0;
         }
-        const auto tied = std::count(first, coefficients.end(), highest);
+        const std::ptrdiff_t tied = std::count(first, coefficients.end(), highest);
         return STRONGEST_PROFESSION_CHANCE / static_cast<int>(tied);
     }
 

@@ -39,7 +39,7 @@ constexpr std::array<ExpectedClass, 10> EXPECTED_CLASSES = { {
 
 TEST(ClassCatalogStandardClasses, ListsEveryClassInMenuOrder)
 {
-    const auto& classes = class_catalog::standard_classes();
+    const class_catalog::StandardClassList& classes = class_catalog::standard_classes();
     ASSERT_EQ(classes.size(), EXPECTED_CLASSES.size());
     for (std::size_t class_index = 0; class_index < EXPECTED_CLASSES.size(); ++class_index) {
         const ExpectedClass& expected = EXPECTED_CLASSES[class_index];
@@ -51,7 +51,7 @@ TEST(ClassCatalogStandardClasses, ListsEveryClassInMenuOrder)
 
 TEST(ClassCatalogStandardClasses, FindsEachClassByLetterNameAndPoints)
 {
-    const auto& classes = class_catalog::standard_classes();
+    const class_catalog::StandardClassList& classes = class_catalog::standard_classes();
     for (const StandardClass& standard_class : classes) {
         EXPECT_EQ(class_catalog::find_standard_class(standard_class.letter), &standard_class) << standard_class.name;
         EXPECT_EQ(class_catalog::find_standard_class_named(standard_class.name), &standard_class)

@@ -326,8 +326,8 @@ void render_slot(const color_slot_data& slot, int fallback, const char* const* c
     if (!out_buffer || !capacity) {
         return;
     }
-    const auto& foreground = slot.foreground;
-    const auto& background = slot.background;
+    const color_value_data& foreground = slot.foreground;
+    const color_value_data& background = slot.background;
     out_buffer[0] = '\0';
     std::size_t length = 0;
 
@@ -356,7 +356,7 @@ void render_slot(const color_slot_data& slot, int fallback, const char* const* c
 
 std::string_view letter_code(char letter)
 {
-    for (const auto& colour : COLOUR_LETTERS) {
+    for (const colour_letter& colour : COLOUR_LETTERS) {
         if (colour.letter == letter) {
             return colour.rgb_code;
         }
@@ -408,7 +408,7 @@ void render_color(std::string_view code, ColorCapability capability, std::string
         }
     }
     char scratch[24];
-    const auto escape = color_escape(code, capability, scratch);
+    const std::string_view escape = color_escape(code, capability, scratch);
     out_text.assign(escape);
 }
 } // namespace rots::color_palette

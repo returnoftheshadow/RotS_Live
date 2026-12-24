@@ -68,11 +68,11 @@ void resolve_commands(const WorldCatalog& catalog, WorldCatalog::Zone& in_out_zo
 {
     using Kind = Reference;
     constexpr int absent = 65535; // An unused argument: -1 after the 16-bit read below.
-    for (auto& command : in_out_zone.definition.commands) {
+    for (persistence_dto::WorldZoneDef::Command& command : in_out_zone.definition.commands) {
         // The file reader fills the low half of zeroed integer slots with %hd.
         command.condition = static_cast<std::uint16_t>(command.condition);
-        auto& args = command.args;
-        for (auto& argument : args) {
+        std::array<std::int32_t, 7>& args = command.args;
+        for (std::int32_t& argument : args) {
             argument = static_cast<std::uint16_t>(argument);
         }
 
@@ -85,7 +85,7 @@ void resolve_commands(const WorldCatalog& catalog, WorldCatalog::Zone& in_out_zo
         bool disable = false;
         std::vector<std::string> messages;
         const auto resolve = [&](int slot, Kind kind, Requirement requirement) -> void {
-            const auto authored = args[slot];
+            const std::int32_t authored = args[slot];
             args[slot] = table_index(catalog, kind, authored);
             if (args[slot] >= 0) {
                 return;
@@ -97,7 +97,7 @@ void resolve_commands(const WorldCatalog& catalog, WorldCatalog::Zone& in_out_zo
             }
 
             if (listed || disables) {
-                auto message = prefix() + missing_message(kind, authored);
+                std::string message = prefix() + missing_message(kind, authored);
                 if (disables) {
                     message += " - command disabled";
                     disable = true;
@@ -175,7 +175,7 @@ void resolve_commands(const WorldCatalog& catalog, WorldCatalog::Zone& in_out_zo
             }
         }
 
-        for (const auto& message : messages) {
+        for (const std::string& message : messages) {
             diagnostics.log(Severity::WARNING, message);
         }
 
@@ -191,10 +191,10 @@ void validate_scripts(const WorldCatalog& catalog, DiagnosticLogger& diagnostics
 {
     constexpr int direction_count = 6; // NUM_OF_DIRS: exits 0-5.
     constexpr int wear_slot_count = 22; // MAX_WEAR: equipment slots 0-21.
-    const auto& scripts = catalog.tables().scripts;
-    for (const auto& script : scripts) {
-        for (const auto& command : script.commands) {
-            const auto& args = command.parameters;
+    const std::vector<persistence_dto::WorldScriptDef>& scripts = catalog.tables().scripts;
+    for (const persistence_dto::WorldScriptDef& script : scripts) {
+        for (const persistence_dto::WorldScriptDef::Instruction& command : script.commands) {
+            const std::array<std::int32_t, 6>& args = command.parameters;
             const auto report = [&](const char* label, const std::string& message) -> void {
                 diagnostics.log(Severity::WARNING,
                     "SCRIPT ERROR: script #" + std::to_string(script.number) + ", line "

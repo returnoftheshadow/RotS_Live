@@ -24,7 +24,7 @@ TEST(ClassCatalogPlayableRaces, ListsTheTenRacesInMenuOrder)
         { 'o', "Olog-Hai", 17 },
         { 'r', "Haradrim", 18 },
     } };
-    const auto& races = class_catalog::playable_races();
+    const std::array<PlayableRace, 10>& races = class_catalog::playable_races();
     for (std::size_t race_index = 0; race_index < expected_races.size(); ++race_index) {
         EXPECT_EQ(races[race_index].letter, expected_races[race_index].letter) << race_index;
         EXPECT_EQ(races[race_index].name, expected_races[race_index].name) << race_index;
@@ -34,7 +34,7 @@ TEST(ClassCatalogPlayableRaces, ListsTheTenRacesInMenuOrder)
 
 TEST(ClassCatalogPlayableRaces, FindsEachRaceByItsLetterAndByItsName)
 {
-    const auto& races = class_catalog::playable_races();
+    const std::array<PlayableRace, 10>& races = class_catalog::playable_races();
     for (const PlayableRace& playable : races) {
         EXPECT_EQ(class_catalog::find_playable_race(playable.letter), &playable) << playable.name;
         EXPECT_EQ(class_catalog::find_playable_race_named(playable.name), &playable) << playable.name;

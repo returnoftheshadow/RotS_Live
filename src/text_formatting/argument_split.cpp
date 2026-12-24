@@ -56,7 +56,7 @@ int find_all_dots(char* in_out_argument)
 bool is_fill_word(std::string_view word)
 {
     constexpr std::string_view fillers[] = { "in", "from", "with", "the", "on", "at", "to" };
-    for (const auto filler : fillers) {
+    for (const std::string_view filler : fillers) {
         if (ascii::equals_ignoring_case(word, filler)) {
             return true;
         }

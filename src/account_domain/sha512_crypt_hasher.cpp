@@ -600,7 +600,7 @@ std::optional<std::string> Sha512CryptHasher::compute_verifier(std::string_view 
     if (secret.size() > MAX_SECRET_BYTES || secret.find('\0') != std::string_view::npos) {
         return std::nullopt;
     }
-    const auto parsed = parse_salt_spec(salt_spec);
+    const std::optional<ParsedSaltSpec> parsed = parse_salt_spec(salt_spec);
     if (!parsed) {
         return std::nullopt;
     }
@@ -630,7 +630,7 @@ std::optional<HashedSecret> Sha512CryptHasher::hash(std::string_view secret)
         salt_spec += std::string(ROUNDS_PREFIX) + std::to_string(hash_rounds) + "$";
     }
     salt_spec += salt + "$";
-    auto verifier = compute_verifier(secret, salt_spec);
+    std::optional<std::string> verifier = compute_verifier(secret, salt_spec);
     if (!verifier) {
         return std::nullopt;
     }
@@ -650,7 +650,7 @@ bool Sha512CryptHasher::matches(std::string_view secret, std::string_view stored
     }
     const std::size_t digest_delimiter = stored_hash.rfind('$');
     const std::string_view salt_spec = stored_hash.substr(0, digest_delimiter + 1);
-    auto computed = compute_verifier(secret, salt_spec);
+    std::optional<std::string> computed = compute_verifier(secret, salt_spec);
     if (!computed) {
         return false;
     }

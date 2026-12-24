@@ -45,7 +45,7 @@ class AlternatingRandomSource final : public dice::RandomSource {
 
 persistence_dto::CharacterRecord create_practised_human(AlternatingRandomSource &random) {
     std::string error;
-    const auto points = class_catalog::ProfessionPoints::create({0, 60, 0, 70, 20}, error);
+    const std::optional<class_catalog::ProfessionPoints> points = class_catalog::ProfessionPoints::create({0, 60, 0, 70, 20}, error);
     EXPECT_TRUE(points.has_value()) << error;
     const CharacterCreationDraft draft{
         "testmage",
@@ -54,7 +54,7 @@ persistence_dto::CharacterRecord create_practised_human(AlternatingRandomSource 
         *points,
     };
     CharacterInitializer initializer(random);
-    const auto bundle = initializer.materialize(draft, domain_ids::PersistentId{9000001u},
+    const outcome::Outcome<persistence_dto::InitialCharacterBundle, CreationError> bundle = initializer.materialize(draft, domain_ids::PersistentId{9000001u},
                                                 domain_ids::RoomVnum{1101}, 1'700'000'000, "");
     EXPECT_TRUE(static_cast<bool>(bundle));
     return bundle.value()->character;
@@ -85,12 +85,12 @@ TEST(CharacterProgression, MatchesPinnedDrawCountsAndStatsAcrossLevels) {
     for (const Case &expected : CASES) {
         SCOPED_TRACE(expected.level);
         AlternatingRandomSource random;
-        auto character = create_practised_human(random);
+        persistence_dto::CharacterRecord character = create_practised_human(random);
         advance_to_level(character, expected.level, random);
         character.skills[class_catalog::SKILL_TRAVELLING] = 14;
         character.skills[71] = 7; // magic missile
         character.skills[class_catalog::SKILL_STEALTH] = 9;
-        const auto knowledge = recalculate_skills(character);
+        const SkillKnowledge knowledge = recalculate_skills(character);
         apply_derived_maximums(character, knowledge);
 
         EXPECT_EQ(random.draw_count(), expected.draws);
@@ -130,12 +130,12 @@ TEST(CharacterProgression, MatchesPinnedDrawCountsAndStatsAcrossLevels) {
 
 TEST(CharacterProgression, AppliesDefenderBonusAndStoredOverridesToDerivedMaximums) {
     AlternatingRandomSource random;
-    auto character = create_practised_human(random);
+    persistence_dto::CharacterRecord character = create_practised_human(random);
     advance_to_level(character, 30, random);
     character.skills[class_catalog::SKILL_TRAVELLING] = 14;
     character.skills[71] = 7;
     character.skills[class_catalog::SKILL_STEALTH] = 9;
-    const auto knowledge = recalculate_skills(character);
+    const SkillKnowledge knowledge = recalculate_skills(character);
 
     character.rolled_abilities.constitution = 25;
     character.rolled_abilities.dexterity = 20;
@@ -148,7 +148,7 @@ TEST(CharacterProgression, AppliesDefenderBonusAndStoredOverridesToDerivedMaximu
     character.temporary_abilities.learning = 30;
     character.specialization = class_catalog::SPECIALIZATION_DEFENDER;
 
-    const auto maximums = apply_derived_maximums(character, knowledge);
+    const DerivedMaximums maximums = apply_derived_maximums(character, knowledge);
     EXPECT_EQ(maximums.max_hit, 279);
     EXPECT_EQ(maximums.max_mana, 375);
     EXPECT_EQ(maximums.max_move, 173);
@@ -156,20 +156,20 @@ TEST(CharacterProgression, AppliesDefenderBonusAndStoredOverridesToDerivedMaximu
 
 TEST(CharacterProgression, GrantsRacialStarterSkillsAndGodLanguages) {
     AlternatingRandomSource random;
-    auto character = create_practised_human(random);
+    persistence_dto::CharacterRecord character = create_practised_human(random);
 
     character.race = class_catalog::RACE_URUK_LHUTH;
-    const auto magus_knowledge = recalculate_skills(character);
+    const SkillKnowledge magus_knowledge = recalculate_skills(character);
     EXPECT_EQ(magus_knowledge[class_catalog::SPELL_BLINK], 10);
     EXPECT_EQ(magus_knowledge[class_catalog::LANGUAGE_ORC], 100);
 
     character.race = class_catalog::RACE_BEORNING;
-    const auto beorning_knowledge = recalculate_skills(character);
+    const SkillKnowledge beorning_knowledge = recalculate_skills(character);
     EXPECT_EQ(beorning_knowledge[class_catalog::SKILL_NATURAL_ATTACK], 10);
     EXPECT_EQ(beorning_knowledge[class_catalog::LANGUAGE_ANIMAL], 100);
 
     character.race = class_catalog::RACE_GOD;
-    const auto god_knowledge = recalculate_skills(character);
+    const SkillKnowledge god_knowledge = recalculate_skills(character);
     EXPECT_EQ(god_knowledge[class_catalog::LANGUAGE_ANIMAL], 100);
     EXPECT_EQ(god_knowledge[class_catalog::LANGUAGE_HUMAN], 100);
     EXPECT_EQ(god_knowledge[class_catalog::LANGUAGE_ORC], 100);
@@ -178,20 +178,20 @@ TEST(CharacterProgression, GrantsRacialStarterSkillsAndGodLanguages) {
     // Existing practices are preserved rather than overwritten with 10.
     character.race = class_catalog::RACE_URUK_LHUTH;
     character.skills[class_catalog::SPELL_BLINK] = 20;
-    const auto practised_magus = recalculate_skills(character);
+    const SkillKnowledge practised_magus = recalculate_skills(character);
     EXPECT_GT(practised_magus[class_catalog::SPELL_BLINK], 10);
     EXPECT_EQ(character.language, class_catalog::LANGUAGE_ORC);
 
     character.race = class_catalog::RACE_BEORNING;
     character.skills[class_catalog::SKILL_NATURAL_ATTACK] = 20;
-    const auto practised_beorning = recalculate_skills(character);
+    const SkillKnowledge practised_beorning = recalculate_skills(character);
     EXPECT_GT(practised_beorning[class_catalog::SKILL_NATURAL_ATTACK], 10);
     EXPECT_EQ(character.language, class_catalog::LANGUAGE_ANIMAL);
 }
 
 TEST(CharacterProgression, IgnoresTargetsAtOrBelowTheCurrentLevel) {
     AlternatingRandomSource random;
-    auto character = create_practised_human(random);
+    persistence_dto::CharacterRecord character = create_practised_human(random);
     const int draws_after_create = random.draw_count();
     advance_to_level(character, -2, random);
     EXPECT_EQ(character.level, 1);
@@ -221,7 +221,7 @@ TEST(CharacterProgression, CoversStatHikesHitPointGainsAndImmortalBoundary) {
     };
 
     AlternatingRandomSource init_rng;
-    auto warrior_char = create_practised_human(init_rng);
+    persistence_dto::CharacterRecord warrior_char = create_practised_human(init_rng);
     warrior_char.professions = {
         {1, 0, 0, 0},
         {1, 0, 0, 0},
@@ -247,7 +247,7 @@ TEST(CharacterProgression, CoversStatHikesHitPointGainsAndImmortalBoundary) {
 
     // Immortal boundary: level 90 remains human with mortal conditions; 91 converts to god.
     AlternatingRandomSource imm_rng;
-    auto mortal = create_practised_human(imm_rng);
+    persistence_dto::CharacterRecord mortal = create_practised_human(imm_rng);
     advance_to_level(mortal, class_catalog::LEVEL_IMMORT - 1, imm_rng);
     EXPECT_EQ(mortal.race, class_catalog::RACE_HUMAN);
     EXPECT_EQ(mortal.full, 48);
@@ -260,18 +260,18 @@ TEST(CharacterProgression, CoversStatHikesHitPointGainsAndImmortalBoundary) {
 
 TEST(CharacterProgression, CoversKnowledgeAndDerivedMaximumEdgeCases) {
     AlternatingRandomSource random;
-    auto character = create_practised_human(random);
+    persistence_dto::CharacterRecord character = create_practised_human(random);
 
     // Warrior skill + weapon mastery synergy (slots 0..6, 9 get bonus; 7, 8 do not).
     character.skills[class_catalog::SKILL_WEAPON_MASTERY] = 8;
-    const auto wm_knowledge = compute_knowledge(character);
+    const SkillKnowledge wm_knowledge = compute_knowledge(character);
     EXPECT_GT(wm_knowledge[1], 0); // slashing
     EXPECT_EQ(wm_knowledge[7], 0); // natural attacks excluded
     EXPECT_EQ(wm_knowledge[8], 0); // swimming excluded
 
     // Huge practice count must clamp cleanly to 100 without signed overflow.
     character.skills[1] = 1'000'000;
-    const auto clamped = compute_knowledge(character);
+    const SkillKnowledge clamped = compute_knowledge(character);
     EXPECT_EQ(clamped[1], 100);
 
     // Derived maximums: Wood/High Elf +15 move, Beorning +50 move, HP floor 10, bodytype 2.

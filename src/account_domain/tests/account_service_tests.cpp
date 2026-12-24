@@ -70,7 +70,7 @@ public:
         }
 
         std::vector<AccountRecord> accounts;
-        for (const auto& entry : records) {
+        for (const std::pair<const std::string, AccountRecord>& entry : records) {
             accounts.push_back(entry.second);
         }
         return StoreResult<std::vector<AccountRecord>>::success(std::move(accounts));
@@ -289,7 +289,7 @@ protected:
 
 TEST_F(AccountServiceTest, RegisteringStoresAnUnverifiedAccountNamedAfterTheAddress)
 {
-    const auto created = service.register_account(" Play.er@Example.COM ", NEW_PASSWORD, NOW);
+    const AccountResult<AccountRecord> created = service.register_account(" Play.er@Example.COM ", NEW_PASSWORD, NOW);
     ASSERT_TRUE(created);
     AccountRecord expected;
     expected.account_name = "player";
@@ -306,10 +306,10 @@ TEST_F(AccountServiceTest, RegisteringStoresAnUnverifiedAccountNamedAfterTheAddr
 TEST_F(AccountServiceTest, RegisteringNumbersANameThatIsTaken)
 {
     ASSERT_TRUE(service.register_account("player@one.example", NEW_PASSWORD, NOW));
-    const auto second = service.register_account("player@two.example", NEW_PASSWORD, NOW);
+    const AccountResult<AccountRecord> second = service.register_account("player@two.example", NEW_PASSWORD, NOW);
     ASSERT_TRUE(second);
     EXPECT_EQ(second.value()->account_name, "player1");
-    const auto third = service.register_account("player@three.example", NEW_PASSWORD, NOW);
+    const AccountResult<AccountRecord> third = service.register_account("player@three.example", NEW_PASSWORD, NOW);
     ASSERT_TRUE(third);
     EXPECT_EQ(third.value()->account_name, "player2");
 }
@@ -326,7 +326,7 @@ TEST_F(AccountServiceTest, RegisteringGivesUpWhenEveryNameIsTaken)
         AccountError::NO_NAME_AVAILABLE);
 
     store.records.erase("holder999@example.com");
-    const auto created = service.register_account(EMAIL, NEW_PASSWORD, NOW);
+    const AccountResult<AccountRecord> created = service.register_account(EMAIL, NEW_PASSWORD, NOW);
     ASSERT_TRUE(created);
     EXPECT_EQ(created.value()->account_name, "player999");
 }
@@ -381,7 +381,7 @@ TEST_F(AccountServiceTest, SigningInNeedsTheRightPasswordOnAVerifiedAccount)
 
     account.email_verified = true;
     store.put(account);
-    const auto signed_in = service.authenticate(" Player@Example.com", OLD_PASSWORD);
+    const AccountResult<AccountRecord> signed_in = service.authenticate(" Player@Example.com", OLD_PASSWORD);
     ASSERT_TRUE(signed_in);
     EXPECT_EQ(record_text(*signed_in.value()), record_text(account));
     EXPECT_EQ(error_of(service.authenticate(EMAIL, " OldPass1")), AccountError::REFUSED);
@@ -441,7 +441,7 @@ TEST_F(AccountServiceTest, StartingVerificationStoresTheCodeAndMailsIt)
     EXPECT_EQ(record_text(store.at()), record_text(expected));
     EXPECT_TRUE(mail.mails.empty());
 
-    const auto started = service.start_verification(EMAIL, 1060);
+    const AccountResult<AccountRecord> started = service.start_verification(EMAIL, 1060);
     ASSERT_TRUE(started);
     expected.verification_code_hash = "hash:654321";
     expected.verification_code_sent_at = 1060;
@@ -461,7 +461,7 @@ TEST_F(AccountServiceTest, TheResendWaitCountsDownToTheSecondAnotherCodeMayBeSen
     AccountRecord account = make_full_record();
     store.put(account);
     const auto expect_wait = [this](std::int64_t now, std::int64_t seconds) -> void {
-        const auto wait = service.verification_resend_wait(" Player@Example.com", now);
+        const AccountResult<std::int64_t> wait = service.verification_resend_wait(" Player@Example.com", now);
         ASSERT_TRUE(wait);
         EXPECT_EQ(*wait.value(), seconds) << "at " << now;
     };
@@ -580,14 +580,14 @@ TEST_F(AccountServiceTest, EveryResetRequestGetsTheSameAnswer)
     store.put(account);
     const std::vector<std::string> quiet_addresses { "unknown@example.com", "malformed", EMAIL };
     for (const std::string& address : quiet_addresses) {
-        const auto answered = service.start_password_reset(address, 1059);
+        const AccountResult<std::int64_t> answered = service.start_password_reset(address, 1059);
         ASSERT_TRUE(answered) << address;
         EXPECT_EQ(*answered.value(), 1959) << address;
     }
     EXPECT_EQ(record_text(store.at()), record_text(account));
     EXPECT_TRUE(mail.mails.empty());
 
-    const auto answered = service.start_password_reset(EMAIL, 1060);
+    const AccountResult<std::int64_t> answered = service.start_password_reset(EMAIL, 1060);
     ASSERT_TRUE(answered);
     EXPECT_EQ(*answered.value(), 1960);
     account.password_reset_code_hash = "hash:654321";
@@ -823,14 +823,14 @@ TEST_F(AccountServiceTest, AnIncompleteRollbackIsReportedAsSuch)
 TEST_F(AccountServiceTest, CharacterIndexesExpireOnlyWhenAWriteStopsHalfway)
 {
     store.put(make_full_record());
-    const auto indexed = store.character_revision();
+    const std::uint64_t indexed = store.character_revision();
     ASSERT_TRUE(service.block_account(EMAIL, "Warden", "spam", NOW));
     EXPECT_TRUE(store.check_character_index(indexed)) << "the service never changes a roster";
 
     store.failing_step = Step::COMMIT;
     store.failure = StoreError::RECOVERY_REQUIRED;
     EXPECT_EQ(error_of(service.unblock_account(EMAIL, NOW)), AccountError::RECOVERY_REQUIRED);
-    const auto checked = store.check_character_index(indexed);
+    const StoreStatus checked = store.check_character_index(indexed);
     ASSERT_FALSE(checked);
     EXPECT_EQ(*checked.error(), StoreError::RECOVERY_REQUIRED);
 }
