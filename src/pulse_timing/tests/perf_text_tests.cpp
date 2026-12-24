@@ -317,10 +317,12 @@ TEST_F(PerfText, HangLineSaysItCarriedOn)
 
 TEST_F(PerfText, StuckLineNamesTheCommandAndTheScript)
 {
+    // 2026-12-19 00:00:00, already moved to local time, so no time zone changes it.
+    constexpr int64_t MIDNIGHT_LOCAL = 1797638400;
     PerfPlace place = {};
     place.step = static_cast<int>(PerfStep::Delayed);
     place.command = "force";
-    place.local_time = FIVE_IN_THE_MORNING + 18 * 3600 + 4 * 60 + 7;
+    place.local_time = MIDNIGHT_LOCAL + 23 * 3600 + 4 * 60 + 7;
     place.script.kind = PerfScriptKind::Script;
     place.script.number = 2709;
     place.script.line = 12;
