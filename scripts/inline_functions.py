@@ -2,7 +2,9 @@
 
 The linker keeps an ordinary function of that name if there is one, and otherwise the first inline
 copy it meets, so the program's behaviour would depend on what is linked and in which order. Run
-this on a finished 32-bit build tree, inside the environment that built it.
+this on a finished 32-bit build tree, inside the environment that built it. Configure the tree with
+-DROTS_LIBRARY_OPTIMIZATION=-O0: optimizing changes the compiled code, so an optimized copy cannot be
+compared with one that is not.
 """
 
 import argparse
@@ -14,6 +16,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 import elf_objects
+import makefile_parity
 
 # Inline functions known to differ, by mangled name. Each is temporary: the check fails once the
 # difference is gone, so that the entry is removed with it.
@@ -30,11 +33,12 @@ Variants = dict[elf_objects.CompiledFunction, list[Path]]
 def read_objects(build: Path, source: Path) -> dict[Path, str]:
     """Return the build's production objects and the source each came from, relative to source.
 
-    Raise ValueError when there are none or one has not been built.
+    Raise ValueError when there are none, one has not been built, or they are not all optimized alike.
     """
     database = (build / "compile_commands.json").read_text(encoding="utf-8")
     entries = json.loads(database)
     objects = {}
+    levels = set()
     for entry in entries:
         directory = Path(entry["directory"])
         file = (directory / entry["file"]).resolve()
@@ -51,9 +55,14 @@ def read_objects(build: Path, source: Path) -> dict[Path, str]:
             raise ValueError(f"Not built: {output}")
 
         objects[output] = relative.as_posix()
+        levels.add(makefile_parity.optimization_level(command))
 
     if not objects:
         raise ValueError(f"No production objects in {build}")
+
+    if len(levels) > 1:
+        raise ValueError(f"{build} mixes {', '.join(sorted(levels))}, whose code cannot be compared. "
+                         "Configure it with -DROTS_LIBRARY_OPTIMIZATION=-O0 and build it again.")
 
     return objects
 

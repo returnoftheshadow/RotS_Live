@@ -20,6 +20,9 @@ ROTS_CXXFLAGS := -std=c++17 -m32 -w -fstrict-aliasing -funsigned-char
 ROTS_CPPFLAGS :=
 # -rdynamic exports the server's symbols so backtrace_symbols() can name crash frames.
 ROTS_LDFLAGS := -m32 -rdynamic
+# The component libraries are optimized; the older server code is not. ROTS_LIBRARY_OPTIMIZATION in
+# src/CMakeLists.txt says why and must match.
+ROTS_LIBRARY_CXXFLAGS := -O2
 CXXFLAGS ?= -g
 LDFLAGS ?= -g
 LDLIBS += -lcrypt
@@ -139,6 +142,8 @@ SOURCES := \
     weather.cpp \
     zone.cpp
 
+# Each component.mk adds one library's sources; those above are the older server code.
+SERVER_SOURCES := $(SOURCES)
 include net/component.mk
 include json/component.mk
 include boot_options/component.mk
@@ -168,6 +173,8 @@ include roster_order/component.mk
 include character_creation/component.mk
 include character_repository/component.mk
 include storage_fs/component.mk
+LIBRARY_SOURCES := $(filter-out $(SERVER_SOURCES),$(SOURCES))
+LIBRARY_OBJFILES := $(LIBRARY_SOURCES:.cpp=.o)
 OBJFILES := $(SOURCES:.cpp=.o)
 DEPFILES := $(OBJFILES:.o=.d)
 
@@ -189,8 +196,10 @@ $(AGELAND): $(OBJFILES)
 	@if [ -f $@ ]; then mv -f $@ $@~; fi
 	$(CXX) $(ROTS_LDFLAGS) $(LDFLAGS) -o $@ $(OBJFILES) $(LDLIBS)
 
+$(LIBRARY_OBJFILES): OPTIMIZATION := $(ROTS_LIBRARY_CXXFLAGS)
+
 %.o: %.cpp
-	$(CXX) $(ROTS_CXXFLAGS) $(ROTS_CPPFLAGS) $(CPPFLAGS) $(CXXFLAGS) $(DEPFLAGS) -c $< -o $@
+	$(CXX) $(ROTS_CXXFLAGS) $(OPTIMIZATION) $(ROTS_CPPFLAGS) $(CPPFLAGS) $(CXXFLAGS) $(DEPFLAGS) -c $< -o $@
 
 -include $(DEPFILES)
 
