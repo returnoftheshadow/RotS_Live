@@ -40,12 +40,15 @@ namespace {
             return RankedProfession { primary_ability,
                 class_catalog::profession_coefficient(points[profession], profession, race) };
         };
-        std::array<RankedProfession, 4> ranked = { {
-            rank(class_catalog::PROFESSION_MAGE, &BaseAbilities::intelligence),
-            rank(class_catalog::PROFESSION_MYSTIC, &BaseAbilities::will),
-            rank(class_catalog::PROFESSION_RANGER, &BaseAbilities::dexterity),
-            rank(class_catalog::PROFESSION_WARRIOR, &BaseAbilities::strength),
-        } };
+        const RankedProfession mage
+            = rank(class_catalog::PROFESSION_MAGE, &BaseAbilities::intelligence);
+        const RankedProfession mystic
+            = rank(class_catalog::PROFESSION_MYSTIC, &BaseAbilities::will);
+        const RankedProfession ranger
+            = rank(class_catalog::PROFESSION_RANGER, &BaseAbilities::dexterity);
+        const RankedProfession warrior
+            = rank(class_catalog::PROFESSION_WARRIOR, &BaseAbilities::strength);
+        std::array<RankedProfession, 4> ranked = { { mage, mystic, ranger, warrior } };
         // The draws below pick equal professions by position, so equals must keep the order above
         // for a seed to give the same character with every standard library.
         std::stable_sort(ranked.begin(), ranked.end(),
@@ -53,15 +56,17 @@ namespace {
                 return first.coefficient < second.coefficient;
             });
 
-        for (auto current = ranked.begin(); current != ranked.end(); ++current) {
-            const auto equals_current = [coefficient = current->coefficient](
+        for (std::size_t index = 0; index < ranked.size(); ++index) {
+            const auto equals_current = [coefficient = ranked[index].coefficient](
                                             const RankedProfession& other) -> bool {
                 return other.coefficient == coefficient;
             };
-            const std::ptrdiff_t equal_count = std::count_if(current, ranked.end(), equals_current);
+            const auto remaining_begin = ranked.begin() + static_cast<std::ptrdiff_t>(index);
+            const std::ptrdiff_t equal_count
+                = std::count_if(remaining_begin, ranked.end(), equals_current);
             if (equal_count > 1) {
                 const int chosen = random.next_int(0, static_cast<int>(equal_count) - 1);
-                std::swap(*current, current[chosen]);
+                std::swap(ranked[index], ranked[index + static_cast<std::size_t>(chosen)]);
             }
         }
         return { ranked[0].primary_ability, ranked[1].primary_ability, ranked[2].primary_ability,
@@ -118,6 +123,7 @@ namespace {
 } // namespace
 
 // Draws one value for each profession that still has equals after it, then 24 dice per attempt.
+// Each final ability equals its assigned roll plus 1 plus the racial modifier, floored at 1.
 BaseAbilities roll_base_abilities(dice::RandomSource& random,
     const class_catalog::ProfessionPoints::Split& points, int race, AbilitySumRange sums)
 {
@@ -132,11 +138,14 @@ BaseAbilities roll_base_abilities(dice::RandomSource& random,
     const class_catalog::AbilityModifiers modifiers = class_catalog::ability_modifiers(race);
     const auto adjust
         = [](int roll, int modifier) -> int { return std::max(roll + 1 + modifier, 1); };
-    return { adjust(rolled.strength, modifiers.strength),
-        adjust(rolled.intelligence, modifiers.intelligence), adjust(rolled.will, modifiers.will),
-        adjust(rolled.dexterity, modifiers.dexterity),
-        adjust(rolled.constitution, modifiers.constitution),
-        adjust(rolled.learning, modifiers.learning) };
+    BaseAbilities adjusted;
+    adjusted.strength = adjust(rolled.strength, modifiers.strength);
+    adjusted.intelligence = adjust(rolled.intelligence, modifiers.intelligence);
+    adjusted.will = adjust(rolled.will, modifiers.will);
+    adjusted.dexterity = adjust(rolled.dexterity, modifiers.dexterity);
+    adjusted.constitution = adjust(rolled.constitution, modifiers.constitution);
+    adjusted.learning = adjust(rolled.learning, modifiers.learning);
+    return adjusted;
 }
 
 } // namespace rots::character_creation

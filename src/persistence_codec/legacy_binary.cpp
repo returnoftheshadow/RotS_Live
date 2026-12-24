@@ -112,13 +112,16 @@ namespace {
                 item.values[index] = integer(record, 2 + index * 2, 2);
             }
 
-            item.extra_flags = static_cast<std::uint32_t>(integer(record, 12));
+            const std::int32_t raw_extra = integer(record, 12);
+            item.extra_flags = static_cast<std::uint32_t>(raw_extra);
             item.weight = integer(record, 16);
             item.timer = integer(record, 20);
-            item.bitvector = static_cast<std::uint32_t>(integer(record, 24));
+            const std::int32_t raw_bitvector = integer(record, 24);
+            item.bitvector = static_cast<std::uint32_t>(raw_bitvector);
             for (std::size_t index = 0; index < 2; ++index) {
                 const auto location = static_cast<unsigned char>(record[28 + index * 8]);
-                item.affects[index] = { location, integer(record, 32 + index * 8) };
+                const std::int32_t modifier = integer(record, 32 + index * 8);
+                item.affects[index] = { location, modifier };
             }
 
             item.wear_position = integer(record, 44, 2);
@@ -176,7 +179,8 @@ namespace {
 
             InventoryBundleRecord::Follower& follower = out_record.followers.emplace_back();
             follower.prototype = domain_ids::MobVnum { prototype };
-            follower.mount = domain_ids::MobVnum { integer(bytes, 4) };
+            const std::int32_t mount_id = integer(bytes, 4);
+            follower.mount = domain_ids::MobVnum { mount_id };
             follower.wimpy = integer(bytes, 8);
             follower.experience = integer(bytes, 12);
             follower.flag_config = integer(bytes, 16);
@@ -242,10 +246,12 @@ namespace {
             return false;
         }
 
-        if (!bytes.empty() && !followers(bytes, out_record)) {
-            out_record.followers.clear();
-            out_damaged = InventorySection::FOLLOWERS;
-            return false;
+        if (!bytes.empty()) {
+            if (!followers(bytes, out_record)) {
+                out_record.followers.clear();
+                out_damaged = InventorySection::FOLLOWERS;
+                return false;
+            }
         }
 
         return true;
@@ -256,7 +262,11 @@ Result<InventoryBundleRecord> LegacyMigrationAdapter::inventory(std::string_view
 {
     InventoryBundleRecord record;
     std::optional<InventorySection> damaged;
-    if (!read_belongings(bytes, record) || !read_extras(bytes, record, damaged)) {
+    if (!read_belongings(bytes, record)) {
+        return Result<InventoryBundleRecord>::failure(CodecError::MALFORMED);
+    }
+
+    if (!read_extras(bytes, record, damaged)) {
         return Result<InventoryBundleRecord>::failure(CodecError::MALFORMED);
     }
 
@@ -282,7 +292,7 @@ Result<RescuedInventory> LegacyMigrationAdapter::rescue_inventory(std::string_vi
 
 Result<ExploitHistory> LegacyMigrationAdapter::exploits(std::string_view bytes)
 {
-    if (bytes.size() % EXPLOIT_SIZE) {
+    if (bytes.size() % EXPLOIT_SIZE != 0) {
         return Result<ExploitHistory>::failure(CodecError::MALFORMED);
     }
 

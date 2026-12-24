@@ -7,10 +7,10 @@
 // The wording of the mails an account receives.
 namespace rots::account_domain {
 
-// One mail, without its recipient.
+// One outgoing email message without its recipient address.
 struct AccountEmail {
-    std::string subject; // The subject line.
-    std::string body; // Lines end with '\n'; the last line has no ending.
+    std::string subject; // Header subject line describing the purpose of the mail.
+    std::string body; // Plain-text body; lines end with '\n' and the final line has no newline.
 };
 
 // Returns the mail that carries a verification code to address.

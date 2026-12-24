@@ -1,5 +1,6 @@
 #include "rots/persistence_codec/kill_codec.h"
 #include "rots/persistence_codec/operational_limits.h"
+#include <array>
 #include <gtest/gtest.h>
 #include <limits>
 #include <string>
@@ -36,14 +37,18 @@ namespace {
         EXPECT_EQ(records.entries[1].killer_level, 255);
         EXPECT_EQ(records.entries[1].victim_points, -7);
         const std::string expected = R"({"schema_version":1,"entries":[)"s + std::string(FIRST) + "," + std::string(SECOND) + "]}";
-        const Result<std::string> encoded = encode_kills(records, expected.size());
+        const std::size_t expected_size = expected.size();
+        const Result<std::string> encoded = encode_kills(records, expected_size);
         ASSERT_TRUE(encoded);
         EXPECT_EQ(*encoded.value(), expected);
-        const Result<std::size_t> measured = measure_kills(records, expected.size());
+        const Result<std::size_t> measured = measure_kills(records, expected_size);
         ASSERT_TRUE(measured);
-        EXPECT_EQ(*measured.value(), expected.size());
-        EXPECT_FALSE(encode_kills(records, expected.size() - 1));
-        EXPECT_FALSE(measure_kills(records, expected.size() - 1));
+        EXPECT_EQ(*measured.value(), expected_size);
+        const std::size_t short_limit = expected_size - 1;
+        const Result<std::string> too_short_encoded = encode_kills(records, short_limit);
+        EXPECT_FALSE(too_short_encoded);
+        const Result<std::size_t> too_short_measured = measure_kills(records, short_limit);
+        EXPECT_FALSE(too_short_measured);
     }
 
     TEST(KillCodec, KeepsEqualTimeInputPositionsAcrossAllReaders)
@@ -60,15 +65,16 @@ namespace {
         EXPECT_EQ(issues.positions[0].item, 3u);
         EXPECT_EQ(issues.positions[1].item, 1u);
         EXPECT_EQ(issues.positions[2].item, 2u);
-        const std::initializer_list<const KillRecords*> decoded_histories = { located.value(), plain.value() };
+        const std::array<const KillRecords*, 2> decoded_histories = { located.value(), plain.value() };
         for (const KillRecords* records : decoded_histories) {
             ASSERT_EQ(records->entries.size(), 3u);
             EXPECT_EQ(records->entries[1].killer.value(), 2147483646u);
             EXPECT_EQ(records->entries[2].killer.value(), 2147483645u);
         }
 
-        auto first = std::string(FIRST);
-        first.replace(first.find("-2,"), 2, "-1");
+        std::string first(FIRST);
+        const std::size_t time_position = first.find("-2,");
+        first.replace(time_position, 2, "-1");
         const std::string input = R"({"schema_version":1,"entries":[)"s + std::string(SECOND) + "," + first + "]}";
         const Result<KillRecords> portable = decode_kills(input);
         ASSERT_TRUE(portable);
@@ -126,7 +132,8 @@ namespace {
         EXPECT_TRUE(decode_legacy_kills(""));
         for (std::size_t length = 1; length < 24; ++length) {
             DecodeIssues issues;
-            const Result<KillRecords> truncated = decode_legacy_kills(WIDE + EARLY.substr(0, length), &issues);
+            const std::string partial = WIDE + EARLY.substr(0, length);
+            const Result<KillRecords> truncated = decode_legacy_kills(partial, &issues);
             ASSERT_NE(truncated.error(), nullptr);
             EXPECT_EQ(*truncated.error(), CodecError::MALFORMED);
             EXPECT_FALSE(issues.complete);
@@ -166,13 +173,14 @@ namespace {
         EXPECT_EQ(entries.back().occurred_at, -10);
         const Result<KillRecords> loaded = decode_kills(*saved.value());
         ASSERT_TRUE(loaded);
-        const std::vector<persistence_dto::PkillRecord>& sorted = loaded.value()->entries;
+        const KillRecords& loaded_records = *loaded.value();
+        const std::vector<persistence_dto::PkillRecord>& sorted = loaded_records.entries;
         ASSERT_EQ(sorted.size(), 6u);
         EXPECT_EQ(sorted[0].occurred_at, -10);
         EXPECT_EQ(sorted[1].killer_points, 900);
         EXPECT_EQ(sorted[2].killer_points, 500);
         EXPECT_EQ(sorted[3].killer_points, 500);
-        const Result<std::string> repeated = encode_kills(*loaded.value(), MAX_JSON_BYTES);
+        const Result<std::string> repeated = encode_kills(loaded_records, MAX_JSON_BYTES);
         ASSERT_TRUE(repeated);
         EXPECT_EQ(*repeated.value(), *saved.value());
     }
@@ -188,8 +196,10 @@ namespace {
         EXPECT_EQ(records.entries[1].killer.value(), std::numeric_limits<std::uint64_t>::max());
         EXPECT_EQ(records.entries[1].victim.value(), 4294967297ULL);
         std::string invalid = bytes;
-        invalid.replace(invalid.find("255"), 3, "256");
-        EXPECT_FALSE(decode_kills(invalid));
+        const std::size_t level_position = invalid.find("255");
+        invalid.replace(level_position, 3, "256");
+        const Result<KillRecords> refused = decode_kills(invalid);
+        EXPECT_FALSE(refused);
         records.entries[0].victim_level = -1;
         EXPECT_FALSE(encode_kills(records, MAX_JSON_BYTES));
         EXPECT_FALSE(measure_kills(records, MAX_JSON_BYTES));

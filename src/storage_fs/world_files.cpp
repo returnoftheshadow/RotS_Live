@@ -31,6 +31,7 @@ namespace {
         return { };
     }
 
+    // True when document holds the file type matching format.
     bool matches(WorldFormat format, const WorldDocument& document)
     {
         switch (format) {
@@ -68,11 +69,13 @@ namespace {
         });
     }
 
+    // Relative directory under world/ holding files of format.
     std::filesystem::path folder(WorldFormat format)
     {
         return std::filesystem::path("world") / suffix(format);
     }
 
+    // Logs a missing or unreadable world file without quoting absolute paths.
     void report_read_failure(diagnostic_log::DiagnosticLogger& diagnostics,
         const std::filesystem::path& path, StoreError error)
     {
@@ -83,6 +86,7 @@ namespace {
         diagnostics.log(diagnostic_log::Severity::ERROR, path.generic_string() + ": " + reason);
     }
 
+    // Logs a parse or index validation error with the relative path and byte offset.
     void report_problem(diagnostic_log::DiagnosticLogger& diagnostics,
         const std::filesystem::path& path, std::size_t offset, std::string_view reason)
     {
@@ -91,6 +95,7 @@ namespace {
                 + std::string(reason));
     }
 
+    // Aborts the batch and returns failure.
     StoreStatus abort_edit(TransactionGuard& batch, StoreError failure)
     {
         batch.abort();
@@ -101,7 +106,8 @@ namespace {
 StoreResult<std::vector<Key>> WorldFiles::index(Format format) const
 {
     using Result = StoreResult<std::vector<Key>>;
-    if (suffix(format).empty()) {
+    const std::string_view extension = suffix(format);
+    if (extension.empty()) {
         return Result::failure(StoreError::INVALID_ARGUMENT);
     }
     std::string_view name = "index";
@@ -117,18 +123,18 @@ StoreResult<std::vector<Key>> WorldFiles::index(Format format) const
         return Result::failure(*bytes.error());
     }
     std::string_view remaining = *bytes.value();
-    constexpr std::string_view whitespace = " \t\r\n\v\f";
+    constexpr std::string_view WHITESPACE = " \t\r\n\v\f";
     std::vector<Key> keys;
     std::set<std::string> names;
     while (true) {
-        const std::size_t start = remaining.find_first_not_of(whitespace);
+        const std::size_t start = remaining.find_first_not_of(WHITESPACE);
         if (start == remaining.npos) {
             report_problem(diagnostics, path, bytes.value()->size(), "missing index terminator");
             return Result::failure(StoreError::CORRUPT_DATA);
         }
         remaining.remove_prefix(start);
         const std::size_t offset = bytes.value()->size() - remaining.size();
-        const std::size_t length = remaining.find_first_of(whitespace);
+        const std::size_t length = remaining.find_first_of(WHITESPACE);
         const std::string_view token = remaining.substr(0, length);
         remaining.remove_prefix(token.size());
         // Both index_boot passes stop on the first dollar-prefixed token.

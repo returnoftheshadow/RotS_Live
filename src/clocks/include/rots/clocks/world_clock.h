@@ -1,5 +1,3 @@
-/* world_clock.h */
-
 #ifndef WORLD_CLOCK_H
 #define WORLD_CLOCK_H
 
@@ -23,4 +21,4 @@ struct WorldClock {
     static time_point now();
 };
 
-#endif /* WORLD_CLOCK_H */
+#endif // WORLD_CLOCK_H

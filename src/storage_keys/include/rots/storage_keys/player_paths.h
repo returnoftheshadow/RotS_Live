@@ -4,11 +4,10 @@
 #include <array>
 #include <string_view>
 
-// Which folder and file endings the game's lib uses for a player's or account's files.
+// Folder buckets and filename suffixes for player and account storage files.
 namespace rots::storage_keys {
 
-// Holds names that do not start with a letter. In the legacy folders it also holds deleted
-// characters, under any name.
+// Bucket for names that do not start with an ASCII letter, and for deleted legacy characters.
 inline constexpr std::string_view OTHER_FOLDER = "ZZZ";
 
 // Every folder that player_folder returns.
@@ -16,21 +15,22 @@ inline constexpr std::array<std::string_view, 6> PLAYER_FOLDERS {
     "A-E", "F-J", "K-O", "P-T", "U-Z", OTHER_FOLDER
 };
 
-// Endings of the files an account keeps for each character, after the normalized name.
+// Account-managed character file suffix appended to the normalized name.
 inline constexpr char CHARACTER_SUFFIX[] = ".character.json";
+// Account-managed inventory file suffix appended to the normalized name.
 inline constexpr char INVENTORY_SUFFIX[] = ".objects.json";
+// Account-managed exploit log file suffix appended to the normalized name.
 inline constexpr char EXPLOITS_SUFFIX[] = ".exploits.json";
-// A copy of the legacy files, kept when an early account took the character over.
+// Migration snapshot suffix appended to the normalized name.
 inline constexpr char MIGRATION_SUFFIX[] = ".migration.json";
 
-// Endings of the legacy files, after the normalized name. The legacy player file has no fixed
-// ending: see player_file_name.h.
+// Legacy inventory file suffix appended to the normalized name.
 inline constexpr char LEGACY_INVENTORY_SUFFIX[] = ".obj";
+// Legacy exploit log file suffix appended to the normalized name.
 inline constexpr char LEGACY_EXPLOITS_SUFFIX[] = ".exploits";
 
-// Returns the folder that holds the files of a character name, account name or email address. Its
-// first character decides, in either letter case, so a name with leading whitespace must be
-// normalized first.
+// Returns the bucket folder for a character name, account name, or email address based on its
+// first character (ASCII case-insensitive); callers must trim leading whitespace first.
 [[nodiscard]] std::string_view player_folder(std::string_view name);
 
 } // namespace rots::storage_keys

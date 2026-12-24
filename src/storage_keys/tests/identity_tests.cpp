@@ -2,7 +2,9 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <string>
+#include <string_view>
 
 namespace {
 using namespace rots::storage_keys;
@@ -28,10 +30,14 @@ TEST(StorageKeysIdentity, NameKeysAreNormalizedAndCharacterNamesNeedNotBe)
         EXPECT_EQ(valid_character_name(name), key || capital) << byte;
     }
 
-    for (const std::string name : { "", " bob", "bob ", "bo b", "\tbob", "bob\n" }) {
+    const std::array<std::string_view, 6> invalid_names {
+        "", " bob", "bob ", "bo b", "\tbob", "bob\n"
+    };
+    for (const std::string_view name : invalid_names) {
         EXPECT_FALSE(valid_name(name)) << name;
         EXPECT_FALSE(valid_character_name(name)) << name;
     }
+
     EXPECT_TRUE(valid_name(std::string(20, 'a')));
     EXPECT_FALSE(valid_name(std::string(21, 'a')));
     EXPECT_TRUE(valid_character_name(std::string(20, 'A')));
@@ -40,15 +46,22 @@ TEST(StorageKeysIdentity, NameKeysAreNormalizedAndCharacterNamesNeedNotBe)
 
 TEST(StorageKeysIdentity, EmailsAreJudgedInNormalizedForm)
 {
-    for (const std::string email : { "a@b.c", "a_b%c+d-e.f1@mail-1.example.com" }) {
+    const std::array<std::string_view, 2> valid_emails {
+        "a@b.c", "a_b%c+d-e.f1@mail-1.example.com"
+    };
+    for (const std::string_view email : valid_emails) {
         EXPECT_TRUE(valid_email(email)) << email;
     }
 
-    for (const std::string email : { "", "player", "@example.com", "player@", "player@example",
-             ".a@b.c", "a.@b.c", "a@.b.c", "a@b.c.", "a..b@c.d", "a@b@c.d", "Player@example.com",
-             " a@b.c", "a@b_c.d" }) {
+    const std::array<std::string_view, 14> invalid_emails {
+        "", "player", "@example.com", "player@", "player@example",
+        ".a@b.c", "a.@b.c", "a@.b.c", "a@b.c.", "a..b@c.d", "a@b@c.d", "Player@example.com",
+        " a@b.c", "a@b_c.d"
+    };
+    for (const std::string_view email : invalid_emails) {
         EXPECT_FALSE(valid_email(email)) << email;
     }
+
     EXPECT_TRUE(valid_email(std::string(88, 'a') + "@example.com"));
     EXPECT_FALSE(valid_email(std::string(89, 'a') + "@example.com"));
 }

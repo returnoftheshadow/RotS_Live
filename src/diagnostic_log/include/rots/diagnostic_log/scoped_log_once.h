@@ -9,13 +9,14 @@ namespace rots::diagnostic_log {
 // Forwards only the first diagnostic in this object's lifetime.
 class ScopedLogOnce final : public DiagnosticLogger {
 public:
-    // The sink must outlive this scope.
+    // Binds to destination, which must outlive this scope.
     explicit ScopedLogOnce(DiagnosticLogger& destination)
         : sink(destination)
     {
     }
 
-    // Concurrent and recursive calls after the first are dropped.
+    // Forwards the first call to the bound logger; concurrent and recursive later calls are
+    // dropped.
     void log(Severity severity, std::string_view message) noexcept override
     {
         if (!reported.test_and_set()) {

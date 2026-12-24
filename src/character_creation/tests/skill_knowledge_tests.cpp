@@ -6,6 +6,8 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
+
 namespace rots::character_creation {
 namespace {
 
@@ -24,6 +26,7 @@ namespace {
         return practiced;
     }
 
+    // Builds a warrior PracticedSkill with the given slot, practice count, and difficulty.
     PracticedSkill make_warrior_skill(int skill, int practices, int difficulty)
     {
         PracticedSkill practiced;
@@ -34,20 +37,34 @@ namespace {
         return practiced;
     }
 
+    // Returns knowledge_percent for a warrior skill with the given parameters.
+    int warrior_knowledge(int skill, int practices, int difficulty)
+    {
+        const PracticedSkill practiced = make_warrior_skill(skill, practices, difficulty);
+        return knowledge_percent(practiced);
+    }
+
+    // Returns knowledge_percent for travelling with the given practice count and coefficient.
+    int travelling_knowledge(int practices, int coefficient)
+    {
+        const PracticedSkill practiced = make_travelling(practices, coefficient);
+        return knowledge_percent(practiced);
+    }
+
     TEST(SkillKnowledge, GrowsFastestAtFirstAndStopsAtFull)
     {
-        EXPECT_EQ(knowledge_percent(make_warrior_skill(11, 0, 30)), 0);
-        EXPECT_EQ(knowledge_percent(make_warrior_skill(11, 1, 30)), 12);
-        EXPECT_EQ(knowledge_percent(make_warrior_skill(11, 7, 30)), 72);
-        EXPECT_EQ(knowledge_percent(make_warrior_skill(11, 15, 30)), 101);
-        EXPECT_EQ(knowledge_percent(make_warrior_skill(11, 16, 30)), FULL_KNOWLEDGE);
-        EXPECT_EQ(knowledge_percent(make_warrior_skill(11, 1'000'000, 30)), FULL_KNOWLEDGE);
+        EXPECT_EQ(warrior_knowledge(11, 0, 30), 0);
+        EXPECT_EQ(warrior_knowledge(11, 1, 30), 12);
+        EXPECT_EQ(warrior_knowledge(11, 7, 30), 72);
+        EXPECT_EQ(warrior_knowledge(11, 15, 30), 101);
+        EXPECT_EQ(warrior_knowledge(11, 16, 30), FULL_KNOWLEDGE);
+        EXPECT_EQ(warrior_knowledge(11, 1'000'000, 30), FULL_KNOWLEDGE);
     }
 
     TEST(SkillKnowledge, WrapsBelowZeroIntoOneByte)
     {
-        EXPECT_EQ(knowledge_percent(make_travelling(14, 836)), 95);
-        EXPECT_EQ(knowledge_percent(make_travelling(14, 0)), 251);
+        EXPECT_EQ(travelling_knowledge(14, 836), 95);
+        EXPECT_EQ(travelling_knowledge(14, 0), 251);
     }
 
     // The square of what is missing passes 32 bits between these two.
@@ -76,21 +93,24 @@ namespace {
 
     TEST(SkillKnowledge, AMissingDifficultyCountsAsTen)
     {
-        EXPECT_EQ(knowledge_percent(make_warrior_skill(11, 3, 0)),
-            knowledge_percent(make_warrior_skill(11, 3, 10)));
+        const int with_default = warrior_knowledge(11, 3, 0);
+        const int with_ten = warrior_knowledge(11, 3, 10);
+        EXPECT_EQ(with_default, with_ten);
     }
 
     TEST(SkillKnowledge, RacesKnowTheirLanguage)
     {
         EXPECT_TRUE(is_native_language(class_catalog::RACE_ORC, class_catalog::LANGUAGE_ORC));
         EXPECT_FALSE(is_native_language(class_catalog::RACE_ORC, class_catalog::LANGUAGE_HUMAN));
-        for (const int language : { class_catalog::LANGUAGE_ANIMAL, class_catalog::LANGUAGE_HUMAN,
-                 class_catalog::LANGUAGE_ORC }) {
+        constexpr std::array<int, 3> LANGUAGES = { class_catalog::LANGUAGE_ANIMAL,
+            class_catalog::LANGUAGE_HUMAN, class_catalog::LANGUAGE_ORC };
+        for (const int language : LANGUAGES) {
             EXPECT_TRUE(is_native_language(class_catalog::RACE_GOD, language)) << language;
             EXPECT_FALSE(is_native_language(class_catalog::RACE_TROLL, language)) << language;
         }
         // The common language is no skill, and neighbours of the languages are no languages.
-        for (const int skill : { class_catalog::LANGUAGE_COMMON, 120, 124 }) {
+        constexpr std::array<int, 3> NON_LANGUAGES = { class_catalog::LANGUAGE_COMMON, 120, 124 };
+        for (const int skill : NON_LANGUAGES) {
             EXPECT_FALSE(is_native_language(class_catalog::RACE_TROLL, skill)) << skill;
             EXPECT_FALSE(is_native_language(class_catalog::RACE_GOD, skill)) << skill;
         }

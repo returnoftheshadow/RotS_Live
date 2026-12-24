@@ -1,5 +1,6 @@
 #ifndef ROTS_STORAGE_FS_WORLD_FILES_H
 #define ROTS_STORAGE_FS_WORLD_FILES_H
+
 #include "rots/storage_fs/atomic_file_store.h"
 #include "rots/storage_ports/world_definition_store.h"
 
@@ -40,7 +41,7 @@ public:
 private:
     AtomicFileStore& files; // Borrowed root and transaction owner.
     diagnostic_log::DiagnosticLogger& diagnostics; // Borrowed sink for read failures.
-    Index selected; // Which index file index() reads for every format.
+    const Index selected; // Which index file index() reads for every format.
 };
 
 } // namespace rots::storage_fs

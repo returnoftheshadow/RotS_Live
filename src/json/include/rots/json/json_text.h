@@ -16,19 +16,19 @@ enum class NullEscapePolicy {
     REJECT // Fails on \u0000.
 };
 
-// True for JSON whitespace accepted by JsonReader, including form feed and vertical tab.
+// Returns true for JSON whitespace characters: space, tab, LF, CR, form feed, and vertical tab.
 [[nodiscard]] inline bool is_json_whitespace(char character) noexcept
 {
     return std::isspace(static_cast<unsigned char>(character)) != 0;
 }
 
-// True for the whitespace JSON allows around a document: space, tab, LF and CR.
+// Returns true for JSON document edge whitespace: space, tab, LF, and CR.
 [[nodiscard]] inline bool is_json_edge_whitespace(char character) noexcept
 {
     return character == ' ' || character == '\t' || character == '\n' || character == '\r';
 }
 
-// True for ASCII decimal digits '0' through '9'.
+// Returns true for ASCII decimal digits '0' through '9'.
 [[nodiscard]] inline bool is_ascii_digit(char character) noexcept
 {
     return character >= '0' && character <= '9';
@@ -106,8 +106,9 @@ inline void append_escaped_json_body(std::string& out_text, std::string_view tex
             break;
         default: {
             const auto byte = static_cast<unsigned char>(character);
-            const char escape_sequence[6]
-                = { '\\', 'u', '0', '0', hex_digit((byte >> 4) & 0x0fu), hex_digit(byte & 0x0fu) };
+            const char high_hex = hex_digit((byte >> 4) & 0x0fu);
+            const char low_hex = hex_digit(byte & 0x0fu);
+            const char escape_sequence[6] = { '\\', 'u', '0', '0', high_hex, low_hex };
             out_text.append(escape_sequence, 6);
             break;
         }
@@ -133,8 +134,8 @@ inline void append_quoted_json(std::string& out_text, std::string_view text)
 template <class Integer>
 inline void append_integer_text(std::string& out_text, Integer value)
 {
-    // A digit-pair lookup avoids std::to_chars per-call overhead in -O0 builds.
-    static constexpr char digit_pairs[] = "00010203040506070809"
+    // Digit-pair lookup avoids std::to_chars per-call overhead in unoptimized builds.
+    static constexpr char DIGIT_PAIRS[] = "00010203040506070809"
                                           "10111213141516171819"
                                           "20212223242526272829"
                                           "30313233343536373839"
@@ -172,15 +173,15 @@ inline void append_integer_text(std::string& out_text, Integer value)
         const auto pair_index = static_cast<std::size_t>((magnitude % 100u) * 2u);
         magnitude /= 100u;
         write_pos -= 2;
-        write_pos[0] = digit_pairs[pair_index];
-        write_pos[1] = digit_pairs[pair_index + 1];
+        write_pos[0] = DIGIT_PAIRS[pair_index];
+        write_pos[1] = DIGIT_PAIRS[pair_index + 1];
     }
 
     if (magnitude >= 10u) {
         const auto pair_index = static_cast<std::size_t>(magnitude * 2u);
         write_pos -= 2;
-        write_pos[0] = digit_pairs[pair_index];
-        write_pos[1] = digit_pairs[pair_index + 1];
+        write_pos[0] = DIGIT_PAIRS[pair_index];
+        write_pos[1] = DIGIT_PAIRS[pair_index + 1];
     } else {
         *--write_pos = static_cast<char>('0' + magnitude);
     }
@@ -224,9 +225,9 @@ inline void append_integer_text(std::string& out_text, Integer value)
         return false;
     }
 
-    constexpr std::size_t escape_growth_headroom = 16;
+    constexpr std::size_t ESCAPE_GROWTH_HEADROOM = 16;
     out_text.clear();
-    out_text.reserve((scan - start) + escape_growth_headroom);
+    out_text.reserve((scan - start) + ESCAPE_GROWTH_HEADROOM);
     out_text.assign(data + start, scan - start);
     in_out_pos = scan;
     while (in_out_pos < size) {

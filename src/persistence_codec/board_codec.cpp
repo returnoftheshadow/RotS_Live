@@ -51,30 +51,43 @@ namespace {
         { "level", &BoardPost::level },
     };
 
-    bool valid_capacity(std::size_t capacity)
+    // True when capacity matches one of the two supported catalog board sizes.
+    [[nodiscard]] bool valid_capacity(std::size_t capacity)
     {
         return capacity == STANDARD_CAPACITY || capacity == LARGE_CAPACITY;
     }
 
-    bool valid_board(const BoardRecord& board, std::size_t capacity)
+    // True when board satisfies schema version, capacity, unique post numbering, and text limits.
+    [[nodiscard]] bool valid_board(const BoardRecord& board, std::size_t capacity)
     {
-        if (!valid_capacity(capacity) || board.schema_version != 1 || board.last_message < 0
-            || board.entries.size() > capacity) {
+        if (!valid_capacity(capacity)) {
+            return false;
+        }
+
+        if (board.schema_version != 1 || board.last_message < 0 || board.entries.size() > capacity) {
             return false;
         }
 
         std::set<std::int32_t> numbers;
         for (const BoardPost& post : board.entries) {
-            if (post.message_number <= 0 || post.message_number > board.last_message
-                || !numbers.insert(post.message_number).second) {
+            if (post.message_number <= 0 || post.message_number > board.last_message) {
                 return false;
             }
 
-            if (post.heading.size() > MAX_BOARD_HEADING_BYTES || post.body.size() > MAX_BOARD_BODY_BYTES
-                || post.heading.find('\0') != std::string::npos || post.body.find('\0') != std::string::npos) {
+            const bool unique = numbers.insert(post.message_number).second;
+            if (!unique) {
+                return false;
+            }
+
+            if (post.heading.size() > MAX_BOARD_HEADING_BYTES || post.body.size() > MAX_BOARD_BODY_BYTES) {
+                return false;
+            }
+
+            if (post.heading.find('\0') != std::string::npos || post.body.find('\0') != std::string::npos) {
                 return false;
             }
         }
+
         return true;
     }
 
@@ -82,14 +95,15 @@ namespace {
     // fields with invalid text or numbers still leave following posts inspectable.
     class LegacyBoardReader {
     public:
-        // The input and report must remain alive until read returns.
-        LegacyBoardReader(std::string_view bytes, DecodeIssues& issues)
+        // Both bytes and in_out_issues must remain alive until read returns.
+        LegacyBoardReader(std::string_view bytes, DecodeIssues& in_out_issues)
             : input(bytes)
-            , report(issues)
+            , report(in_out_issues)
         {
         }
 
-        Result<BoardRecord> read(std::size_t capacity)
+        // Decodes the board header and all posts up to capacity.
+        [[nodiscard]] Result<BoardRecord> read(std::size_t capacity)
         {
             constexpr std::size_t HEADER_BYTES = 8;
             constexpr std::size_t COUNTER_OFFSET = 4;
@@ -101,7 +115,8 @@ namespace {
                 return stop({ { }, input.size() }, DecodeField::RECORD, DecodeReason::TRUNCATED);
             }
 
-            const std::int32_t count = *legacy_word(input, 0);
+            const std::optional<std::int32_t> count_word = legacy_word(input, 0);
+            const std::int32_t count = *count_word;
             if (count < 0 || !valid_capacity(capacity)) {
                 return stop({ { }, 0 }, DecodeField::BOARD_COUNT, DecodeReason::INVALID_VALUE);
             }
@@ -112,7 +127,8 @@ namespace {
             }
 
             BoardRecord board;
-            board.last_message = *legacy_word(input, COUNTER_OFFSET);
+            const std::optional<std::int32_t> counter_word = legacy_word(input, COUNTER_OFFSET);
+            board.last_message = *counter_word;
             if (board.last_message < 0) {
                 return stop({ { }, COUNTER_OFFSET }, DecodeField::BOARD_COUNTER, DecodeReason::INVALID_VALUE);
             }
@@ -127,6 +143,7 @@ namespace {
                 if (!read_post(item, board.last_message, post)) {
                     return Result<BoardRecord>::failure(error);
                 }
+
                 board.entries.push_back(std::move(post));
             }
 
@@ -139,18 +156,22 @@ namespace {
             if (report.observed != 0) {
                 return Result<BoardRecord>::failure(CodecError::INVALID_RECORD);
             }
+
             report.positions = std::move(positions);
             report.drafts = std::move(drafts);
             return Result<BoardRecord>::success(std::move(board));
         }
 
     private:
-        Result<BoardRecord> stop(SourcePosition position, DecodeField field, DecodeReason reason)
+        // Records a fatal scan error and returns the resulting failure outcome.
+        [[nodiscard]] Result<BoardRecord> stop(
+            SourcePosition position, DecodeField field, DecodeReason reason)
         {
             stop_scan(position, field, reason);
             return Result<BoardRecord>::failure(error);
         }
 
+        // Marks the scan incomplete and upgrades error to MALFORMED on truncation.
         void stop_scan(SourcePosition position, DecodeField field, DecodeReason reason)
         {
             report.report(position, field, reason);
@@ -161,7 +182,7 @@ namespace {
         }
 
         // Each nonzero length includes its terminator; both follow the process-local slot and pointer.
-        bool read_post(std::size_t item, std::int32_t last_message, BoardPost& out_post)
+        [[nodiscard]] bool read_post(std::size_t item, std::int32_t last_message, BoardPost& out_post)
         {
             constexpr std::size_t POST_BYTES = 28;
             constexpr std::size_t NUMBER_OFFSET = 4;
@@ -176,11 +197,15 @@ namespace {
 
             const std::size_t header = cursor;
             cursor += POST_BYTES;
-            out_post.message_number = *legacy_word(input, header + NUMBER_OFFSET);
-            out_post.level = *legacy_word(input, header + LEVEL_OFFSET);
-            out_post.posted_at = *legacy_word(input, header + DATE_OFFSET);
-            if (out_post.message_number <= 0 || out_post.message_number > last_message
-                || !numbers.insert(out_post.message_number).second) {
+            const std::optional<std::int32_t> number_word = legacy_word(input, header + NUMBER_OFFSET);
+            const std::optional<std::int32_t> level_word = legacy_word(input, header + LEVEL_OFFSET);
+            const std::optional<std::int32_t> date_word = legacy_word(input, header + DATE_OFFSET);
+            out_post.message_number = *number_word;
+            out_post.level = *level_word;
+            out_post.posted_at = *date_word;
+            const bool valid_number = out_post.message_number > 0
+                && out_post.message_number <= last_message;
+            if (!valid_number || !numbers.insert(out_post.message_number).second) {
                 report.report({ item, header + NUMBER_OFFSET }, DecodeField::BOARD_NUMBER, DecodeReason::INVALID_VALUE);
             }
 
@@ -189,17 +214,21 @@ namespace {
             }
 
             // save_board stores a zero length and no bytes for a post whose text is unfinished.
-            if (*legacy_word(input, header + BODY_LENGTH) == 0) {
+            const std::optional<std::int32_t> body_length = legacy_word(input, header + BODY_LENGTH);
+            if (*body_length == 0) {
                 drafts.push_back({ item, out_post.message_number });
                 return true;
             }
+
             return read_text(item, header + BODY_LENGTH, DecodeField::BOARD_BODY, MAX_BOARD_BODY_BYTES, out_post.body);
         }
 
-        bool read_text(std::size_t item, std::size_t length_offset, DecodeField field,
+        // Reads one length-prefixed NUL-terminated string field at cursor into out_text.
+        [[nodiscard]] bool read_text(std::size_t item, std::size_t length_offset, DecodeField field,
             std::size_t limit, std::string& out_text)
         {
-            const std::int32_t length = *legacy_word(input, length_offset);
+            const std::optional<std::int32_t> length_word = legacy_word(input, length_offset);
+            const std::int32_t length = *length_word;
             if (length <= 0) {
                 stop_scan({ item, length_offset }, field, DecodeReason::INVALID_VALUE);
                 return false;
@@ -222,6 +251,7 @@ namespace {
             } else {
                 out_text.assign(text.data(), width - 1);
             }
+
             cursor += width;
             return true;
         }
@@ -230,39 +260,44 @@ namespace {
         DecodeIssues& report; // Bounded caller diagnostics or local counter.
         std::size_t cursor = 0; // First unread byte of the next field.
         std::set<std::int32_t> numbers; // Post numbers seen in this board.
-        std::vector<BoardDraft> drafts; // Withhold warnings until the entire board validates.
+        std::vector<BoardDraft> drafts; // Abandoned draft posts collected during read and moved to report.drafts on success.
         CodecError error = CodecError::INVALID_RECORD; // Truncation changes the category to MALFORMED.
     };
 
-    // Count one projection and optionally write the same fragments to a caller-owned buffer.
+    // Counts one projection and optionally appends the same fragments to a caller-owned buffer.
     class Projection {
     public:
-        Projection(std::size_t max_bytes, std::string* destination)
+        // Binds a byte limit and optional destination buffer to append to (null when measuring only).
+        Projection(std::size_t max_bytes, std::string* out_destination)
             : limit(std::min(max_bytes, MAX_JSON_BYTES))
-            , output(destination)
+            , output(out_destination)
         {
         }
 
-        bool append(std::initializer_list<std::string_view> fragments)
+        // Appends fragments within the byte ceiling; returns false if the limit would be exceeded.
+        [[nodiscard]] bool append(std::initializer_list<std::string_view> fragments)
         {
             for (const std::string_view fragment : fragments) {
                 if (fragment.size() > limit - used) {
                     return false;
                 }
+
                 used += fragment.size();
-                if (output) {
+                if (output != nullptr) {
                     output->append(fragment);
                 }
             }
+
             return true;
         }
 
         // Legacy bodies preserve raw bytes except for CR removal and LF expansion.
-        bool body(std::string_view text)
+        [[nodiscard]] bool body(std::string_view text)
         {
             while (!text.empty()) {
                 const std::size_t line = text.find_first_of("\r\n");
-                if (!append({ text.substr(0, line) })) {
+                const std::string_view segment = text.substr(0, line);
+                if (!append({ segment })) {
                     return false;
                 }
 
@@ -270,15 +305,20 @@ namespace {
                     break;
                 }
 
-                if (text[line] == '\n' && !append({ "<br>" })) {
-                    return false;
+                if (text[line] == '\n') {
+                    if (!append({ "<br>" })) {
+                        return false;
+                    }
                 }
+
                 text.remove_prefix(line + 1);
             }
+
             return true;
         }
 
-        std::size_t size() const noexcept { return used; }
+        // Total bytes emitted or measured so far.
+        [[nodiscard]] std::size_t size() const noexcept { return used; }
 
     private:
         std::size_t limit; // Per-file byte ceiling.
@@ -287,53 +327,76 @@ namespace {
     };
 
     // Match the legacy decimal anchor and minimum width of three in visible labels.
-    bool append_post(Projection& index, Projection& html, std::string_view name, const BoardPost& post)
+    [[nodiscard]] bool append_post(
+        Projection& in_out_index, Projection& in_out_html, std::string_view name, const BoardPost& post)
     {
         char digits[std::numeric_limits<std::int32_t>::digits10 + 1];
         const std::to_chars_result converted = std::to_chars(digits, digits + sizeof(digits), post.message_number);
         if (converted.ec != std::errc { }) {
             return false;
         }
-        const std::string_view number(digits, static_cast<std::size_t>(converted.ptr - digits));
+
+        const auto digit_count = static_cast<std::size_t>(converted.ptr - digits);
+        const std::string_view number(digits, digit_count);
         constexpr std::string_view SPACES = "   ";
-        const std::string_view padding = SPACES.substr(std::min(number.size(), SPACES.size()));
-        if (!index.append({ "<A HREF=\"", name, ".html#Message", number, "\">Message ", padding,
+        const std::size_t pad_offset = std::min(number.size(), SPACES.size());
+        const std::string_view padding = SPACES.substr(pad_offset);
+        if (!in_out_index.append({ "<A HREF=\"", name, ".html#Message", number, "\">Message ", padding,
                 number, ", ", post.heading, "</a><br>\n\r" })) {
             return false;
         }
 
-        if (!html.append({ "<b><u><A NAME=\"Message", number, "\">Message ", padding,
+        if (!in_out_html.append({ "<b><u><A NAME=\"Message", number, "\">Message ", padding,
                 number, ", ", post.heading, "</A></u></b><BR>" })) {
             return false;
         }
-        return html.body(post.body) && html.append({ "<br><br>" });
+
+        if (!in_out_html.body(post.body)) {
+            return false;
+        }
+
+        return in_out_html.append({ "<br><br>" });
     }
 
-    Result<BoardExportSizes> project(const BoardDefinition& board, const BoardRecord& record,
-        Projection& index, Projection& html)
+    // Validates board and record against the catalog, then writes or measures both HTML documents.
+    [[nodiscard]] Result<BoardExportSizes> project(const BoardDefinition& board,
+        const BoardRecord& record, Projection& in_out_index, Projection& in_out_html)
     {
         const BoardDefinition* known = find_board(board.vnum);
-        if (!known || known->title != board.title || known->short_name != board.short_name
-            || known->capacity != board.capacity || !valid_board(record, board.capacity)) {
+        if (known == nullptr || known->title != board.title || known->short_name != board.short_name
+            || known->capacity != board.capacity) {
             return Result<BoardExportSizes>::failure(CodecError::INVALID_RECORD);
         }
 
-        const std::initializer_list<std::string_view> header = { std::string_view("<HTML>\n\r<BODY>\n\r<head>\n\r<title>"),
-            board.title, std::string_view("</title></head><br>\n\r") };
-        if (!index.append(header) || !html.append(header)) {
+        if (!valid_board(record, board.capacity)) {
             return Result<BoardExportSizes>::failure(CodecError::INVALID_RECORD);
         }
 
-        if (!html.append({ "<dt>", board.title, "</dt><br><hr><br>" })) {
+        const auto append_header = [&](Projection& in_out_target) -> bool {
+            return in_out_target.append({ "<HTML>\n\r<BODY>\n\r<head>\n\r<title>", board.title,
+                "</title></head><br>\n\r" });
+        };
+        if (!append_header(in_out_index)) {
+            return Result<BoardExportSizes>::failure(CodecError::INVALID_RECORD);
+        }
+
+        if (!append_header(in_out_html)) {
+            return Result<BoardExportSizes>::failure(CodecError::INVALID_RECORD);
+        }
+
+        if (!in_out_html.append({ "<dt>", board.title, "</dt><br><hr><br>" })) {
             return Result<BoardExportSizes>::failure(CodecError::INVALID_RECORD);
         }
 
         for (const BoardPost& post : record.entries) {
-            if (!append_post(index, html, board.short_name, post)) {
+            if (!append_post(in_out_index, in_out_html, board.short_name, post)) {
                 return Result<BoardExportSizes>::failure(CodecError::INVALID_RECORD);
             }
         }
-        return Result<BoardExportSizes>::success({ index.size(), html.size() });
+
+        const std::size_t index_bytes = in_out_index.size();
+        const std::size_t html_bytes = in_out_html.size();
+        return Result<BoardExportSizes>::success({ index_bytes, html_bytes });
     }
 } // namespace
 
@@ -349,16 +412,20 @@ const BoardDefinition* find_board(std::int32_t vnum) noexcept
             return &board;
         }
     }
+
     return nullptr;
 }
 
-Result<BoardRecord> decode_legacy_board(std::string_view bytes, std::size_t capacity, DecodeIssues* issues)
+Result<BoardRecord> decode_legacy_board(
+    std::string_view bytes, std::size_t capacity, DecodeIssues* out_issues)
 {
     DecodeIssues local(0);
-    if (!issues) {
-        issues = &local;
+    DecodeIssues* target = out_issues;
+    if (target == nullptr) {
+        target = &local;
     }
-    LegacyBoardReader reader(bytes, *issues);
+
+    LegacyBoardReader reader(bytes, *target);
     return reader.read(capacity);
 }
 
@@ -367,10 +434,17 @@ Result<BoardRecord> decode_board(std::string_view bytes, std::size_t capacity)
     if (!valid_capacity(capacity)) {
         return Result<BoardRecord>::failure(CodecError::INVALID_RECORD);
     }
+
     Result<BoardRecord> decoded = operational_json::decode<BoardRecord>(bytes, FIELDS, capacity);
-    if (decoded && !valid_board(*decoded.value(), capacity)) {
+    if (!decoded) {
+        return decoded;
+    }
+
+    const BoardRecord& board = *decoded.value();
+    if (!valid_board(board, capacity)) {
         return Result<BoardRecord>::failure(CodecError::INVALID_RECORD);
     }
+
     return decoded;
 }
 
@@ -379,6 +453,7 @@ Result<std::string> encode_board(const BoardRecord& record, std::size_t max_byte
     if (!valid_board(record, capacity)) {
         return Result<std::string>::failure(CodecError::INVALID_RECORD);
     }
+
     return operational_json::encode(record, FIELDS, max_bytes, capacity);
 }
 
@@ -387,6 +462,7 @@ Result<std::size_t> measure_board(const BoardRecord& record, std::size_t max_byt
     if (!valid_board(record, capacity)) {
         return Result<std::size_t>::failure(CodecError::INVALID_RECORD);
     }
+
     return operational_json::measure(record, FIELDS, max_bytes, capacity);
 }
 
@@ -398,8 +474,10 @@ Result<BoardExports> render_board(const BoardDefinition& board, const BoardRecor
     Projection html(max_bytes, &files.html);
     const Result<BoardExportSizes> written = project(board, record, index, html);
     if (!written) {
-        return Result<BoardExports>::failure(*written.error());
+        const CodecError error = *written.error();
+        return Result<BoardExports>::failure(error);
     }
+
     return Result<BoardExports>::success(std::move(files));
 }
 

@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <limits>
 
 namespace rots::character_creation {
@@ -19,7 +20,9 @@ namespace {
     {
         constexpr int HIGHEST = std::numeric_limits<int>::max();
         EXPECT_EQ(xp_to_level(1196), 2'145'624'000);
-        for (const int level : { 1197, 10000, HIGHEST, -1197, std::numeric_limits<int>::min() }) {
+        constexpr std::array<int, 5> OVERFLOW_LEVELS
+            = { 1197, 10000, HIGHEST, -1197, std::numeric_limits<int>::min() };
+        for (const int level : OVERFLOW_LEVELS) {
             EXPECT_EQ(xp_to_level(level), HIGHEST) << level;
         }
     }

@@ -35,6 +35,7 @@ ProfessionPoints::Split make_split(int mage, int mystic, int ranger, int warrior
     return { 0, mage, mystic, ranger, warrior };
 }
 
+// Formats abilities into a compact string for test assertions.
 std::string describe(const BaseAbilities& abilities)
 {
     std::ostringstream text;
@@ -90,9 +91,12 @@ std::string roll_until_accepted(int race, const ProfessionPoints::Split& points,
 
 TEST(AbilityRolls, FollowTheProfessionsFromFewestPointsToMost)
 {
-    EXPECT_EQ("str con dex lea wil int", ability_order(make_split(100, 25, 16, 9), { }));
-    EXPECT_EQ("dex con str lea int wil", ability_order(make_split(25, 100, 9, 16), { }));
-    EXPECT_EQ("int lea wil con dex str", ability_order(make_split(9, 16, 25, 100), { }));
+    const ProfessionPoints::Split mage_primary = make_split(100, 25, 16, 9);
+    EXPECT_EQ("str con dex lea wil int", ability_order(mage_primary, { }));
+    const ProfessionPoints::Split mystic_primary = make_split(25, 100, 9, 16);
+    EXPECT_EQ("dex con str lea int wil", ability_order(mystic_primary, { }));
+    const ProfessionPoints::Split warrior_primary = make_split(9, 16, 25, 100);
+    EXPECT_EQ("int lea wil con dex str", ability_order(warrior_primary, { }));
 }
 
 TEST(AbilityRolls, EqualProfessionsStandInTheOrderMageMysticRangerWarriorBeforeTheDraws)
@@ -131,26 +135,28 @@ TEST(AbilityRolls, TiesCompareTheRacesScaledPoints)
 
 TEST(AbilityRolls, ConstitutionBeatsLearningFromAHitPointCoefficientOf3000)
 {
-    EXPECT_EQ("wil con dex lea int str", ability_order(make_split(5, 0, 1, 74), { }));
-    EXPECT_EQ("wil lea dex con int str", ability_order(make_split(5, 0, 3, 73), { }));
+    const ProfessionPoints::Split below_threshold = make_split(5, 0, 1, 74);
+    EXPECT_EQ("wil con dex lea int str", ability_order(below_threshold, { }));
+    const ProfessionPoints::Split at_threshold = make_split(5, 0, 3, 73);
+    EXPECT_EQ("wil lea dex con int str", ability_order(at_threshold, { }));
 }
 
 TEST(AbilityRolls, RepeatWholeSetsUntilTheSumIsInRange)
 {
-    constexpr AbilityRolls sum_of_79 = { 18, 18, 18, 10, 8, 7 };
-    constexpr AbilityRolls sum_of_80 = { 18, 18, 18, 10, 9, 7 };
-    constexpr AbilityRolls sum_of_85 = { 8, 11, 12, 18, 18, 18 };
-    constexpr AbilityRolls sum_of_86 = { 9, 11, 12, 18, 18, 18 };
-    constexpr AbilityRolls sum_of_93 = { 18, 18, 18, 18, 12, 9 };
-    constexpr AbilityRolls sum_of_94 = { 18, 18, 18, 18, 12, 10 };
+    constexpr AbilityRolls SUM_OF_79 = { 18, 18, 18, 10, 8, 7 };
+    constexpr AbilityRolls SUM_OF_80 = { 18, 18, 18, 10, 9, 7 };
+    constexpr AbilityRolls SUM_OF_85 = { 8, 11, 12, 18, 18, 18 };
+    constexpr AbilityRolls SUM_OF_86 = { 9, 11, 12, 18, 18, 18 };
+    constexpr AbilityRolls SUM_OF_93 = { 18, 18, 18, 18, 12, 9 };
+    constexpr AbilityRolls SUM_OF_94 = { 18, 18, 18, 18, 12, 10 };
     const ProfessionPoints::Split points = make_split(100, 25, 16, 9);
     EXPECT_EQ("str 8 int 19 wil 19 dex 11 con 10 lea 19",
         roll_until_accepted(
-            RACE_HUMAN, points, CREATION_ABILITY_SUMS, { sum_of_79, sum_of_86, sum_of_80 }));
+            RACE_HUMAN, points, CREATION_ABILITY_SUMS, { SUM_OF_79, SUM_OF_86, SUM_OF_80 }));
     EXPECT_EQ("str 9 int 19 wil 19 dex 13 con 12 lea 19",
-        roll_until_accepted(RACE_HUMAN, points, CREATION_ABILITY_SUMS, { sum_of_86, sum_of_85 }));
+        roll_until_accepted(RACE_HUMAN, points, CREATION_ABILITY_SUMS, { SUM_OF_86, SUM_OF_85 }));
     EXPECT_EQ("str 10 int 19 wil 19 dex 19 con 13 lea 19",
-        roll_until_accepted(RACE_HUMAN, points, REROLL_SUMS, { sum_of_94, sum_of_93 }));
+        roll_until_accepted(RACE_HUMAN, points, REROLL_SUMS, { SUM_OF_94, SUM_OF_93 }));
 }
 
 TEST(AbilityRolls, AcceptTheLowestAndHighestPossibleSums)
@@ -169,10 +175,11 @@ TEST(AbilityRolls, ARangeNoRollsCanReachIsCaughtInsteadOfRollingForever)
 {
     const std::vector<AbilitySumRange> impossible_ranges { { 0, MIN_ABILITY_SUM - 1 },
         { MAX_ABILITY_SUM + 1, 200 }, { 85, 80 } };
+    const ProfessionPoints::Split points = make_split(37, 37, 37, 37);
     for (const AbilitySumRange& sums : impossible_ranges) {
         rots::dice::SeededRandomSource random(7);
-        EXPECT_DEATH_IF_SUPPORTED(static_cast<void>(roll_base_abilities(
-                                      random, make_split(37, 37, 37, 37), RACE_HUMAN, sums)),
+        EXPECT_DEATH_IF_SUPPORTED(
+            static_cast<void>(roll_base_abilities(random, points, RACE_HUMAN, sums)),
             "MAX_ABILITY_SUM")
             << sums.lowest << " to " << sums.highest;
     }
@@ -181,10 +188,10 @@ TEST(AbilityRolls, ARangeNoRollsCanReachIsCaughtInsteadOfRollingForever)
 
 TEST(AbilityRolls, TheRaceChangesEachAbilityButNeverBelowOne)
 {
-    constexpr AbilityRolls lowest_roll_of_three = { 18, 18, 18, 18, 5, 3 };
+    constexpr AbilityRolls LOWEST_ROLL_OF_THREE = { 18, 18, 18, 18, 5, 3 };
     const ProfessionPoints::Split warrior = make_split(9, 16, 25, 100);
     EXPECT_EQ("str 23 int 1 wil 15 dex 16 con 23 lea 3",
-        roll_until_accepted(RACE_OLOG_HAI, warrior, REROLL_SUMS, { lowest_roll_of_three }));
+        roll_until_accepted(RACE_OLOG_HAI, warrior, REROLL_SUMS, { LOWEST_ROLL_OF_THREE }));
 }
 
 TEST(AbilityRolls, OneSeedGivesOneCharacter)
@@ -194,8 +201,11 @@ TEST(AbilityRolls, OneSeedGivesOneCharacter)
     const ProfessionPoints::Split points = make_split(37, 37, 37, 37);
     const BaseAbilities rolled
         = roll_base_abilities(first, points, RACE_HUMAN, CREATION_ABILITY_SUMS);
-    EXPECT_EQ(describe(rolled),
-        describe(roll_base_abilities(second, points, RACE_HUMAN, CREATION_ABILITY_SUMS)));
+    const BaseAbilities second_rolled
+        = roll_base_abilities(second, points, RACE_HUMAN, CREATION_ABILITY_SUMS);
+    const std::string first_text = describe(rolled);
+    const std::string second_text = describe(second_rolled);
+    EXPECT_EQ(first_text, second_text);
     // A Human's abilities are the six rolls, each one higher.
     const int sum = rolled.strength + rolled.intelligence + rolled.will + rolled.dexterity
         + rolled.constitution + rolled.learning - 6;
@@ -207,25 +217,28 @@ TEST(ScriptedRandomSource, ADrawTheScriptLacksFailsTheTestAndLetsTheRollsEnd)
 {
     ScriptedRandomSource random;
     random.add_int(1, 6, 6);
+    const ProfessionPoints::Split points = make_split(100, 25, 16, 9);
     testing::TestPartResultArray failures;
     BaseAbilities rolled;
     {
         const testing::ScopedFakeTestPartResultReporter reporter(
             testing::ScopedFakeTestPartResultReporter::INTERCEPT_ONLY_CURRENT_THREAD, &failures);
-        rolled = roll_base_abilities(
-            random, make_split(100, 25, 16, 9), RACE_HUMAN, CREATION_ABILITY_SUMS);
+        rolled = roll_base_abilities(random, points, RACE_HUMAN, CREATION_ABILITY_SUMS);
     }
     EXPECT_EQ("str 15 int 15 wil 15 dex 15 con 15 lea 15", describe(rolled));
     ASSERT_GT(failures.size(), 0);
-    const std::string first_failure = failures.GetTestPartResult(0).message();
-    EXPECT_NE(std::string::npos, first_failure.find("More draws than the script has."));
+    const testing::TestPartResult& result = failures.GetTestPartResult(0);
+    const std::string first_failure = result.message();
+    const std::size_t found_pos = first_failure.find("More draws than the script has.");
+    EXPECT_NE(std::string::npos, found_pos);
 }
 
 TEST(ScriptedRandomSource, RollsThatTheSubstituteDiceCannotEndStopTheProgram)
 {
     ScriptedRandomSource random;
+    const ProfessionPoints::Split points = make_split(100, 25, 16, 9);
     EXPECT_DEATH_IF_SUPPORTED(
-        static_cast<void>(roll_base_abilities(random, make_split(100, 25, 16, 9), RACE_HUMAN,
-            { MIN_ABILITY_SUM, MIN_ABILITY_SUM })),
+        static_cast<void>(
+            roll_base_abilities(random, points, RACE_HUMAN, { MIN_ABILITY_SUM, MIN_ABILITY_SUM })),
         "The rolls did not end");
 }

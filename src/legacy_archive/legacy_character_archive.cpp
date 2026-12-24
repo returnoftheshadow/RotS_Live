@@ -7,11 +7,11 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cstdint>
 #include <limits>
 #include <optional>
 #include <system_error>
-#include <tuple>
 #include <unordered_set>
 #include <utility>
 
@@ -29,13 +29,13 @@ namespace {
     // Subdirectories stored inside each bundle and mirrored under the live lib root.
     constexpr std::array<std::string_view, 3> ARCHIVE_SUBDIRECTORIES = { "players", "plrobjs", "exploits" };
 
-    // Devices under whose names earlier versions stored folders and files unescaped.
+    // Windows device names that legacy archives may hold unescaped on disk.
     constexpr std::array<std::string_view, 4> ONCE_UNESCAPED_DEVICES = { "com0", "lpt0", "conin$", "conout$" };
 
     // Distinguishes mandatory legacy files from optional sidecar files during archiving.
     enum class FileRequirement {
-        Required,
-        Optional
+        REQUIRED, // Archiving fails when the file is missing or empty.
+        OPTIONAL // Missing or empty paths are skipped.
     };
 
     // Parsed numeric components of a bundle ID for numeric rather than lexicographic ordering.
@@ -113,14 +113,17 @@ namespace {
         return ascii::starts_with_ignoring_case(segment, PORTABLE_PREFIX);
     }
 
-    // Returns true when an earlier version may have stored segment unescaped. Only these names are
-    // looked up both ways: opening another device's name can fail on Windows.
+    // Returns true when segment may also exist unescaped on disk; limited to these names because
+    // probing other Windows device names can fail.
     bool may_be_stored_unescaped(std::string_view segment)
     {
         const std::optional<std::string_view> device = keys::reserved_device_name(segment);
-        return device
-            && std::find(ONCE_UNESCAPED_DEVICES.begin(), ONCE_UNESCAPED_DEVICES.end(), *device)
-            != ONCE_UNESCAPED_DEVICES.end();
+        if (!device) {
+            return false;
+        }
+
+        const auto found = std::find(ONCE_UNESCAPED_DEVICES.begin(), ONCE_UNESCAPED_DEVICES.end(), *device);
+        return found != ONCE_UNESCAPED_DEVICES.end();
     }
 
     // Parses an unsigned base-10 integer strictly without leading/trailing noise.
@@ -131,18 +134,10 @@ namespace {
         }
 
         std::uint64_t value = 0;
-        const std::uint64_t max_value = std::numeric_limits<std::uint64_t>::max();
-        for (const char character : text) {
-            if (character < '0' || character > '9') {
-                return false;
-            }
-
-            const std::uint64_t digit = static_cast<std::uint64_t>(character - '0');
-            if (value > (max_value - digit) / 10) {
-                return false;
-            }
-
-            value = value * 10 + digit;
+        const char* const end = text.data() + text.size();
+        const std::from_chars_result parsed = std::from_chars(text.data(), end, value);
+        if (parsed.ec != std::errc() || parsed.ptr != end) {
+            return false;
         }
 
         out_value = value;
@@ -287,11 +282,11 @@ namespace {
         return true;
     }
 
-    // Appends <root>/legacy_archive/<bucket>/<folder_name> to in_out_folders when it exists.
-    // Refuses it when it or a folder above it is a symlink or not a directory.
+    // Appends <root>/legacy_archive/<bucket>/<folder_name> to out_folders when it exists.
+    // Fails if the folder or any ancestor under root_directory is a symlink or not a directory.
     bool append_existing_folder(const std::filesystem::path& root_directory,
         std::string_view bucket, std::string_view folder_name,
-        std::vector<std::filesystem::path>& in_out_folders, std::string& out_error_message)
+        std::vector<std::filesystem::path>& out_folders, std::string& out_error_message)
     {
         std::filesystem::path current = root_directory;
         const std::array<std::string_view, 3> parts = { ARCHIVE_ROOT_NAME, bucket, folder_name };
@@ -314,23 +309,25 @@ namespace {
             }
         }
 
-        in_out_folders.push_back(std::move(current));
+        out_folders.push_back(std::move(current));
         out_error_message.clear();
         return true;
     }
 
-    // Lists the existing folders that may hold bundles of normalized_name: the one an earlier
-    // version stored unescaped, if any, then the one new bundles go to.
+    // Populates out_folders with existing archive directories for normalized_name (unescaped
+    // folder first when applicable, then the encoded folder).
     bool find_character_folders(const std::filesystem::path& root_directory,
         std::string_view normalized_name, std::vector<std::filesystem::path>& out_folders,
         std::string& out_error_message)
     {
         out_folders.clear();
         const std::string_view bucket = keys::player_folder(normalized_name);
-        if (may_be_stored_unescaped(normalized_name)
-            && !append_existing_folder(
-                root_directory, bucket, normalized_name, out_folders, out_error_message)) {
-            return false;
+        const bool check_unescaped = may_be_stored_unescaped(normalized_name);
+        if (check_unescaped) {
+            if (!append_existing_folder(
+                    root_directory, bucket, normalized_name, out_folders, out_error_message)) {
+                return false;
+            }
         }
 
         const std::string encoded_name = encode_portable_segment(normalized_name);
@@ -482,7 +479,8 @@ namespace {
         }
 
         if (destination_status.type() != std::filesystem::file_type::not_found) {
-            out_error_message = "Refusing to overwrite existing file '" + destination.string() + "'.";
+            const std::string destination_text = destination.string();
+            out_error_message = "Refusing to overwrite existing file '" + destination_text + "'.";
             return false;
         }
 
@@ -535,8 +533,8 @@ namespace {
         return true;
     }
 
-    // Refuses when folder already holds file_name as an earlier version stored it, because a bundle
-    // with both forms of one file cannot be restored.
+    // Fails if folder already holds an unescaped copy of file_name, which would create an
+    // ambiguous bundle.
     bool check_no_unescaped_copy(const std::filesystem::path& folder, std::string_view file_name,
         std::string& out_error_message)
     {
@@ -561,15 +559,16 @@ namespace {
 
     // Moves one regular legacy file into bundle_dir/<subdir>/<encoded_basename> and appends the
     // move record to out_moved. Rejects symlinks and non-regular files.
-    // On true return, non-fatal permission or timestamp warnings are appended to out_error_message.
+    // On true return, appends non-fatal permission or timestamp warnings to in_out_error_message;
+    // on false return, replaces in_out_error_message with the failure diagnostic.
     bool archive_one_file(const std::filesystem::path& source, const std::filesystem::path& bundle_dir,
         std::string_view subdirectory, std::string_view label, FileRequirement requirement,
-        std::vector<ArchivedFile>& out_moved, std::string& out_error_message)
+        std::vector<ArchivedFile>& out_moved, std::string& in_out_error_message)
     {
         if (source.empty()) {
-            if (requirement == FileRequirement::Required) {
+            if (requirement == FileRequirement::REQUIRED) {
                 const std::string label_text(label);
-                out_error_message = "Failed to retire " + label_text + ": path is empty.";
+                in_out_error_message = "Failed to retire " + label_text + ": path is empty.";
                 return false;
             }
             return true;
@@ -580,15 +579,15 @@ namespace {
         if (!inspect_symlink_status(source, status, inspect_error)) {
             const std::string label_text(label);
             const std::string source_text = source.string();
-            out_error_message = "Failed to retire " + label_text + " '" + source_text + "': " + inspect_error;
+            in_out_error_message = "Failed to retire " + label_text + " '" + source_text + "': " + inspect_error;
             return false;
         }
 
         if (status.type() == std::filesystem::file_type::not_found) {
-            if (requirement == FileRequirement::Required) {
+            if (requirement == FileRequirement::REQUIRED) {
                 const std::string label_text(label);
                 const std::string source_text = source.string();
-                out_error_message = "Failed to retire " + label_text + " '" + source_text + "': file does not exist.";
+                in_out_error_message = "Failed to retire " + label_text + " '" + source_text + "': file does not exist.";
                 return false;
             }
             return true;
@@ -597,7 +596,7 @@ namespace {
         if (status.type() != std::filesystem::file_type::regular) {
             const std::string label_text(label);
             const std::string source_text = source.string();
-            out_error_message = "Failed to retire " + label_text + " '" + source_text + "': source is not a regular file.";
+            in_out_error_message = "Failed to retire " + label_text + " '" + source_text + "': source is not a regular file.";
             return false;
         }
 
@@ -606,7 +605,7 @@ namespace {
         if (!is_safe_single_segment(filename_text)) {
             const std::string label_text(label);
             const std::string source_text = source.string();
-            out_error_message = "Failed to retire " + label_text + " '" + source_text + "': unsafe filename.";
+            in_out_error_message = "Failed to retire " + label_text + " '" + source_text + "': unsafe filename.";
             return false;
         }
 
@@ -614,11 +613,15 @@ namespace {
         const std::filesystem::path destination = bundle_dir / subdirectory / encoded_name;
         std::string move_error;
         const std::filesystem::path destination_folder = destination.parent_path();
-        if (!check_no_unescaped_copy(destination_folder, filename_text, move_error)
-            || !move_file_preserving_metadata(source, destination, move_error)) {
+        bool move_ok = check_no_unescaped_copy(destination_folder, filename_text, move_error);
+        if (move_ok) {
+            move_ok = move_file_preserving_metadata(source, destination, move_error);
+        }
+
+        if (!move_ok) {
             const std::string label_text(label);
             const std::string source_text = source.string();
-            out_error_message = "Failed to retire " + label_text + " '" + source_text + "': " + move_error;
+            in_out_error_message = "Failed to retire " + label_text + " '" + source_text + "': " + move_error;
             return false;
         }
 
@@ -634,7 +637,7 @@ namespace {
                 "Failed to restrict permissions on '" + destination_text + "': " + perm_error_text);
         }
 
-        append_error(out_error_message, move_error);
+        append_error(in_out_error_message, move_error);
         out_moved.push_back({ source, destination });
         return true;
     }
@@ -784,9 +787,9 @@ namespace {
         return true;
     }
 
-    // Appends every non-empty bundle in char_dir to in_out_bundles, in directory order.
+    // Appends every non-empty bundle in char_dir to out_bundles, in directory order.
     bool append_bundles_in(const std::filesystem::path& char_dir,
-        std::vector<BundleSummary>& in_out_bundles, std::string& out_error_message)
+        std::vector<BundleSummary>& out_bundles, std::string& out_error_message)
     {
         std::error_code error;
         const std::filesystem::directory_iterator end_iterator;
@@ -822,7 +825,7 @@ namespace {
                     }
 
                     if (!summary.relative_files.empty()) {
-                        in_out_bundles.push_back(std::move(summary));
+                        out_bundles.push_back(std::move(summary));
                     }
                 }
             }
@@ -870,7 +873,8 @@ namespace {
         for (int sequence = 1; sequence <= MAX_BUNDLE_SEQUENCE; ++sequence) {
             std::string candidate_id(base_id);
             if (sequence > 1) {
-                candidate_id += "-" + std::to_string(sequence);
+                const std::string sequence_text = std::to_string(sequence);
+                candidate_id += "-" + sequence_text;
             }
 
             bool is_taken = false;
@@ -926,7 +930,13 @@ std::string encode_portable_segment(std::string_view segment)
         return "";
     }
 
-    if (starts_with_portable_prefix(segment) || keys::reserved_device_name(segment)) {
+    bool needs_prefix = starts_with_portable_prefix(segment);
+    if (!needs_prefix) {
+        const std::optional<std::string_view> device = keys::reserved_device_name(segment);
+        needs_prefix = device.has_value();
+    }
+
+    if (needs_prefix) {
         std::string encoded(PORTABLE_PREFIX);
         encoded += segment;
         return encoded;
@@ -1027,17 +1037,17 @@ bool archive_files(ReservedBundle& in_out_reserved, const LegacyFileSet& sources
 
     std::vector<ArchivedFile> moved;
     out_error_message.clear();
-    bool ok = archive_one_file(sources.player_file, in_out_reserved.bundle_dir, "players", "legacy player file", FileRequirement::Required, moved, out_error_message);
+    bool ok = archive_one_file(sources.player_file, in_out_reserved.bundle_dir, "players", "legacy player file", FileRequirement::REQUIRED, moved, out_error_message);
     if (ok) {
-        ok = archive_one_file(sources.stale_flat_player_file, in_out_reserved.bundle_dir, "players", "stale legacy player file", FileRequirement::Optional, moved, out_error_message);
+        ok = archive_one_file(sources.stale_flat_player_file, in_out_reserved.bundle_dir, "players", "stale legacy player file", FileRequirement::OPTIONAL, moved, out_error_message);
     }
 
     if (ok) {
-        ok = archive_one_file(sources.object_file, in_out_reserved.bundle_dir, "plrobjs", "legacy object file", FileRequirement::Optional, moved, out_error_message);
+        ok = archive_one_file(sources.object_file, in_out_reserved.bundle_dir, "plrobjs", "legacy object file", FileRequirement::OPTIONAL, moved, out_error_message);
     }
 
     if (ok) {
-        ok = archive_one_file(sources.exploits_file, in_out_reserved.bundle_dir, "exploits", "legacy exploit file", FileRequirement::Optional, moved, out_error_message);
+        ok = archive_one_file(sources.exploits_file, in_out_reserved.bundle_dir, "exploits", "legacy exploit file", FileRequirement::OPTIONAL, moved, out_error_message);
     }
 
     if (!ok) {
@@ -1101,17 +1111,17 @@ bool archive_remaining_files_into_bundle(
     }
 
     std::vector<ArchivedFile> moved;
-    bool ok = archive_one_file(sources.player_file, bundle_dir, "players", "legacy player file", FileRequirement::Required, moved, out_error_message);
+    bool ok = archive_one_file(sources.player_file, bundle_dir, "players", "legacy player file", FileRequirement::REQUIRED, moved, out_error_message);
     if (ok) {
-        ok = archive_one_file(sources.stale_flat_player_file, bundle_dir, "players", "stale legacy player file", FileRequirement::Optional, moved, out_error_message);
+        ok = archive_one_file(sources.stale_flat_player_file, bundle_dir, "players", "stale legacy player file", FileRequirement::OPTIONAL, moved, out_error_message);
     }
 
     if (ok) {
-        ok = archive_one_file(sources.object_file, bundle_dir, "plrobjs", "legacy object file", FileRequirement::Optional, moved, out_error_message);
+        ok = archive_one_file(sources.object_file, bundle_dir, "plrobjs", "legacy object file", FileRequirement::OPTIONAL, moved, out_error_message);
     }
 
     if (ok) {
-        ok = archive_one_file(sources.exploits_file, bundle_dir, "exploits", "legacy exploit file", FileRequirement::Optional, moved, out_error_message);
+        ok = archive_one_file(sources.exploits_file, bundle_dir, "exploits", "legacy exploit file", FileRequirement::OPTIONAL, moved, out_error_message);
     }
 
     if (!ok) {
@@ -1205,8 +1215,23 @@ bool list_bundles(const std::filesystem::path& root_directory,
             }
 
             if (left_parsed.valid) {
-                return std::tie(left_parsed.migrated_at, left_parsed.idnum, left_parsed.sequence, left.bundle_id, left.bundle_dir)
-                    < std::tie(right_parsed.migrated_at, right_parsed.idnum, right_parsed.sequence, right.bundle_id, right.bundle_dir);
+                if (left_parsed.migrated_at != right_parsed.migrated_at) {
+                    return left_parsed.migrated_at < right_parsed.migrated_at;
+                }
+
+                if (left_parsed.idnum != right_parsed.idnum) {
+                    return left_parsed.idnum < right_parsed.idnum;
+                }
+
+                if (left_parsed.sequence != right_parsed.sequence) {
+                    return left_parsed.sequence < right_parsed.sequence;
+                }
+
+                if (left.bundle_id != right.bundle_id) {
+                    return left.bundle_id < right.bundle_id;
+                }
+
+                return left.bundle_dir < right.bundle_dir;
             }
 
             return left.bundle_id < right.bundle_id;
@@ -1480,7 +1505,8 @@ bool backup_replaced_account_files(const std::filesystem::path& root_directory,
         }
 
         std::string encoded_name = encode_portable_segment(filename_text);
-        if (!seen_encoded_names.insert(encoded_name).second) {
+        const auto [inserted_iterator, inserted] = seen_encoded_names.insert(encoded_name);
+        if (!inserted) {
             out_error_message = "Duplicate account backup filename '" + encoded_name + "'.";
             return false;
         }

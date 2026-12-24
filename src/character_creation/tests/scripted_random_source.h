@@ -78,10 +78,10 @@ private:
 
     // One expected draw.
     struct Draw {
-        int from; // The interval's lower end.
-        int to; // The interval's upper end.
-        int result; // What an integer draw returns.
-        double value; // What a unit draw returns.
+        int from = 0; // The interval's lower end.
+        int to = 0; // The interval's upper end.
+        int result = 0; // What an integer draw returns.
+        double value = 0.0; // What a unit draw returns.
     };
 
     // Returns the next scripted draw. A missing one alternates 5 and 4, whose ability sum of 84

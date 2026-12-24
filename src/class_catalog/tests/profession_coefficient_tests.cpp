@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cstdint>
 #include <limits>
 
@@ -16,10 +17,17 @@ using class_catalog::square_root_coefficient;
 
 namespace {
 
-// Points per profession: mage, mystic, ranger, warrior.
+// Returns a profession split ordered as mage, mystic, ranger, warrior.
 class_catalog::ProfessionPoints::Split make_split(int mage, int mystic, int ranger, int warrior)
 {
     return { 0, mage, mystic, ranger, warrior };
+}
+
+// Returns hit_point_coefficient for the given profession split and race.
+int hit_points_for(int mage, int mystic, int ranger, int warrior, int race)
+{
+    const class_catalog::ProfessionPoints::Split split = make_split(mage, mystic, ranger, warrior);
+    return hit_point_coefficient(split, race);
 }
 
 } // namespace
@@ -45,7 +53,7 @@ TEST(ClassCatalogProfessionCoefficient, PointsOutsideTheTableCountAsItsNearestEn
 
 TEST(ClassCatalogDoubledSquareRoot, IsTwoHundredTimesTheSquareRootRoundedDown)
 {
-    const auto expect_rounded_down = [](std::int64_t value) {
+    const auto expect_rounded_down = [](std::int64_t value) -> void {
         const std::int64_t coefficient = doubled_square_root_coefficient(static_cast<int>(value));
         EXPECT_LE(coefficient * coefficient, value * 40000) << value;
         EXPECT_GT((coefficient + 1) * (coefficient + 1), value * 40000) << value;
@@ -94,7 +102,9 @@ TEST(ClassCatalogProfessionCoefficient, AnUrukHaiLosesOneHundredAsAMageOnly)
 
 TEST(ClassCatalogProfessionCoefficient, OtherRacesGetTheWholeCoefficient)
 {
-    for (const int race : { class_catalog::RACE_HUMAN, class_catalog::RACE_URUK_LHUTH, class_catalog::RACE_OLOG_HAI }) {
+    constexpr std::array<int, 3> UNSCALED_RACES
+        = { class_catalog::RACE_HUMAN, class_catalog::RACE_URUK_LHUTH, class_catalog::RACE_OLOG_HAI };
+    for (const int race : UNSCALED_RACES) {
         EXPECT_EQ(profession_coefficient(100, class_catalog::PROFESSION_MAGE, race), 1000) << race;
     }
 }
@@ -102,25 +112,29 @@ TEST(ClassCatalogProfessionCoefficient, OtherRacesGetTheWholeCoefficient)
 TEST(ClassCatalogHitPointCoefficient, WidensEachWeightBeforeMultiplicationAndAddition)
 {
     // Each split weighs 3,600,000,000 points, whose square root is exactly 60,000.
-    for (const class_catalog::ProfessionPoints::Split& split : { make_split(0, 0, 0, 1200000000), make_split(0, 0, 1800000000, 0),
-             make_split(0, 0, 900000000, 600000000) }) {
+    const class_catalog::ProfessionPoints::Split warrior_only = make_split(0, 0, 0, 1200000000);
+    const class_catalog::ProfessionPoints::Split ranger_only = make_split(0, 0, 1800000000, 0);
+    const class_catalog::ProfessionPoints::Split combined = make_split(0, 0, 900000000, 600000000);
+    const std::array<class_catalog::ProfessionPoints::Split, 3> splits
+        = { warrior_only, ranger_only, combined };
+    for (const class_catalog::ProfessionPoints::Split& split : splits) {
         EXPECT_EQ(hit_point_coefficient(split, class_catalog::RACE_HUMAN), 12000000);
     }
 }
 
 TEST(ClassCatalogHitPointCoefficient, CountsWarriorThreeTimesRangerTwiceAndMysticOnce)
 {
-    EXPECT_EQ(0, hit_point_coefficient(make_split(150, 0, 0, 0), class_catalog::RACE_HUMAN));
-    EXPECT_EQ(2000, hit_point_coefficient(make_split(0, 100, 0, 0), class_catalog::RACE_HUMAN));
-    EXPECT_EQ(2828, hit_point_coefficient(make_split(0, 0, 100, 0), class_catalog::RACE_HUMAN));
-    EXPECT_EQ(3464, hit_point_coefficient(make_split(0, 0, 0, 100), class_catalog::RACE_HUMAN));
-    EXPECT_EQ(2993, hit_point_coefficient(make_split(5, 0, 1, 74), class_catalog::RACE_HUMAN));
-    EXPECT_EQ(3000, hit_point_coefficient(make_split(5, 0, 3, 73), class_catalog::RACE_HUMAN));
+    EXPECT_EQ(0, hit_points_for(150, 0, 0, 0, class_catalog::RACE_HUMAN));
+    EXPECT_EQ(2000, hit_points_for(0, 100, 0, 0, class_catalog::RACE_HUMAN));
+    EXPECT_EQ(2828, hit_points_for(0, 0, 100, 0, class_catalog::RACE_HUMAN));
+    EXPECT_EQ(3464, hit_points_for(0, 0, 0, 100, class_catalog::RACE_HUMAN));
+    EXPECT_EQ(2993, hit_points_for(5, 0, 1, 74, class_catalog::RACE_HUMAN));
+    EXPECT_EQ(3000, hit_points_for(5, 0, 3, 73, class_catalog::RACE_HUMAN));
 }
 
 TEST(ClassCatalogHitPointCoefficient, AnOrcsPointsCountFourSevenths)
 {
-    EXPECT_EQ(2618, hit_point_coefficient(make_split(0, 0, 0, 100), class_catalog::RACE_ORC));
+    EXPECT_EQ(2618, hit_points_for(0, 0, 0, 100, class_catalog::RACE_ORC));
     // 252 weighted points make exactly 144.
-    EXPECT_EQ(2400, hit_point_coefficient(make_split(0, 0, 0, 84), class_catalog::RACE_ORC));
+    EXPECT_EQ(2400, hit_points_for(0, 0, 0, 84, class_catalog::RACE_ORC));
 }

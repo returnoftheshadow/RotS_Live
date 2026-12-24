@@ -19,16 +19,19 @@ namespace {
 
     TEST(ClaimCodec, KeepsEveryFieldOfAPasswordClaim)
     {
-        const Result<std::string> encoded = encode_claim(password_claim());
+        const ClaimRecord claim = password_claim();
+        const Result<std::string> encoded = encode_claim(claim);
         ASSERT_TRUE(encoded);
-        const Result<ClaimRecord> decoded = decode_claim(*encoded.value());
-        ASSERT_TRUE(decoded) << *encoded.value();
-        EXPECT_EQ(decoded.value()->persistent_id.value(), 4242u);
-        EXPECT_EQ(decoded.value()->method, Method::LEGACY_PASSWORD);
-        EXPECT_EQ(decoded.value()->password_hash, "$6$rounds=20000$salt$verifier");
-        const Result<std::string> rewritten = encode_claim(*decoded.value());
+        const std::string& encoded_text = *encoded.value();
+        const Result<ClaimRecord> decoded = decode_claim(encoded_text);
+        ASSERT_TRUE(decoded) << encoded_text;
+        const ClaimRecord& decoded_claim = *decoded.value();
+        EXPECT_EQ(decoded_claim.persistent_id.value(), 4242u);
+        EXPECT_EQ(decoded_claim.method, Method::LEGACY_PASSWORD);
+        EXPECT_EQ(decoded_claim.password_hash, "$6$rounds=20000$salt$verifier");
+        const Result<std::string> rewritten = encode_claim(decoded_claim);
         ASSERT_TRUE(rewritten);
-        EXPECT_EQ(*rewritten.value(), *encoded.value());
+        EXPECT_EQ(*rewritten.value(), encoded_text);
     }
 
     TEST(ClaimCodec, WritesAStaffClaimByDefault)
@@ -37,8 +40,10 @@ namespace {
         claim.persistent_id = domain_ids::PersistentId { 7u };
         const Result<std::string> encoded = encode_claim(claim);
         ASSERT_TRUE(encoded);
-        EXPECT_NE(encoded.value()->find("staff_only"), std::string::npos) << *encoded.value();
-        const Result<ClaimRecord> decoded = decode_claim(*encoded.value());
+        const std::string& encoded_text = *encoded.value();
+        const std::size_t method_position = encoded_text.find("staff_only");
+        EXPECT_NE(method_position, std::string::npos) << encoded_text;
+        const Result<ClaimRecord> decoded = decode_claim(encoded_text);
         ASSERT_TRUE(decoded);
         EXPECT_EQ(decoded.value()->method, Method::STAFF_ONLY);
         EXPECT_TRUE(decoded.value()->password_hash.empty());

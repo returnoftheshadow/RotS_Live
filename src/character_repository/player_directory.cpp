@@ -31,7 +31,8 @@ StoreStatus PlayerDirectory::rebuild(const std::vector<AccountRecord>& accounts,
         }
 
         const bool saved_twice = listed->persistent_id.value() != 0;
-        if (saved_twice || rebuilt.used_by_another(saved.persistent_id, saved.name)) {
+        const bool used_elsewhere = rebuilt.used_by_another(saved.persistent_id, saved.name);
+        if (saved_twice || used_elsewhere) {
             return StoreStatus::failure(StoreError::CONFLICT);
         }
         rebuilt.update(saved.name, saved.persistent_id, saved.level);
@@ -43,7 +44,8 @@ StoreStatus PlayerDirectory::rebuild(const std::vector<AccountRecord>& accounts,
 
 const PlayerDirectory::Entry* PlayerDirectory::find(std::string_view name) const
 {
-    const auto found = entries.find(normalize(name));
+    const std::string normalized_name = normalize(name);
+    const auto found = entries.find(normalized_name);
     if (found == entries.end()) {
         return nullptr;
     }
@@ -54,7 +56,12 @@ bool PlayerDirectory::used_by_another(
     domain_ids::PersistentId persistent_id, std::string_view name) const
 {
     const auto found = names_by_id.find(persistent_id.value());
-    return found != names_by_id.end() && found->second != normalize(name);
+    if (found == names_by_id.end()) {
+        return false;
+    }
+
+    const std::string normalized_name = normalize(name);
+    return found->second != normalized_name;
 }
 
 void PlayerDirectory::add(const Entry& entry)
@@ -70,9 +77,13 @@ void PlayerDirectory::add(const Entry& entry)
 void PlayerDirectory::update(
     std::string_view name, domain_ids::PersistentId persistent_id, std::int32_t level)
 {
-    const auto found = entries.find(normalize(name));
-    if (found == entries.end() || persistent_id.value() == 0
-        || used_by_another(persistent_id, name)) {
+    const std::string normalized_name = normalize(name);
+    const auto found = entries.find(normalized_name);
+    if (found == entries.end() || persistent_id.value() == 0) {
+        return;
+    }
+
+    if (used_by_another(persistent_id, name)) {
         return;
     }
 
@@ -98,7 +109,8 @@ void PlayerDirectory::rename(std::string_view name, std::string_view new_name)
 
 void PlayerDirectory::remove(std::string_view name)
 {
-    const auto found = entries.find(normalize(name));
+    const std::string normalized_name = normalize(name);
+    const auto found = entries.find(normalized_name);
     if (found == entries.end()) {
         return;
     }

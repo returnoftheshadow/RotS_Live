@@ -22,8 +22,19 @@ namespace {
 
         std::string type = "ob";
         std::string alignment(ENCHANT_ALIGNMENTS[in_out_item.alignment]);
-        if (!fields.field("type", type) || type != "ob" || !fields.field("align", alignment)
-            || !fields.field("amount", in_out_item.amount)) {
+        if (!fields.field("type", type)) {
+            return false;
+        }
+
+        if (type != "ob") {
+            return false;
+        }
+
+        if (!fields.field("align", alignment)) {
+            return false;
+        }
+
+        if (!fields.field("amount", in_out_item.amount)) {
             return false;
         }
 
@@ -55,48 +66,105 @@ namespace {
         return true;
     }
 
+    // Maps one object affect slot (location and modifier).
     [[nodiscard]] bool object_affect(Fields fields, ObjectRecord::Affect& in_out_effect)
     {
-        return fields.field("location", in_out_effect.location)
-            && fields.field("modifier", in_out_effect.modifier);
+        if (!fields.field("location", in_out_effect.location)) {
+            return false;
+        }
+
+        return fields.field("modifier", in_out_effect.modifier);
     }
 
+    // Maps one saved object record and its nested enchantments and affects.
     [[nodiscard]] bool object(Fields fields, ObjectRecord& in_out_item)
     {
         if (!fields.fixed_sequence("values", in_out_item.values)) {
             return false;
         }
 
-        return fields.field("item_number", in_out_item.prototype)
-            && fields.field("weight", in_out_item.weight)
-            && fields.field("timer", in_out_item.timer)
-            && fields.field("wear_pos", in_out_item.wear_position)
-            && fields.field("loaded_by", in_out_item.loaded_by)
-            && fields.field("version", in_out_item.version, Presence::OPTIONAL)
-            && mask(fields, "extra_flags", in_out_item.extra_flags)
-            && mask(fields, "bitvector", in_out_item.bitvector)
-            && fields.array("enchants", in_out_item.enchants, enchant, Presence::OPTIONAL)
-            && fields.array("affects", in_out_item.affects, object_affect);
+        if (!fields.field("item_number", in_out_item.prototype)) {
+            return false;
+        }
+
+        if (!fields.field("weight", in_out_item.weight)) {
+            return false;
+        }
+
+        if (!fields.field("timer", in_out_item.timer)) {
+            return false;
+        }
+
+        if (!fields.field("wear_pos", in_out_item.wear_position)) {
+            return false;
+        }
+
+        if (!fields.field("loaded_by", in_out_item.loaded_by)) {
+            return false;
+        }
+
+        if (!fields.field("version", in_out_item.version, Presence::OPTIONAL)) {
+            return false;
+        }
+
+        if (!mask(fields, "extra_flags", in_out_item.extra_flags)) {
+            return false;
+        }
+
+        if (!mask(fields, "bitvector", in_out_item.bitvector)) {
+            return false;
+        }
+
+        if (!fields.array("enchants", in_out_item.enchants, enchant, Presence::OPTIONAL)) {
+            return false;
+        }
+
+        return fields.array("affects", in_out_item.affects, object_affect);
     }
 
+    // Maps one follower companion record and its carried objects.
     [[nodiscard]] bool follower(Fields fields, InventoryBundleRecord::Follower& in_out_companion)
     {
-        return fields.field("fol_vnum", in_out_companion.prototype)
-            && fields.field("mount_vnum", in_out_companion.mount)
-            && fields.field("wimpy", in_out_companion.wimpy)
-            && fields.field("exp", in_out_companion.experience)
-            && fields.field("flag_config", in_out_companion.flag_config)
-            && fields.field("spare1", in_out_companion.spare1)
-            && fields.field("spare2", in_out_companion.spare2)
-            && fields.array("objects", in_out_companion.objects, object);
+        if (!fields.field("fol_vnum", in_out_companion.prototype)) {
+            return false;
+        }
+
+        if (!fields.field("mount_vnum", in_out_companion.mount)) {
+            return false;
+        }
+
+        if (!fields.field("wimpy", in_out_companion.wimpy)) {
+            return false;
+        }
+
+        if (!fields.field("exp", in_out_companion.experience)) {
+            return false;
+        }
+
+        if (!fields.field("flag_config", in_out_companion.flag_config)) {
+            return false;
+        }
+
+        if (!fields.field("spare1", in_out_companion.spare1)) {
+            return false;
+        }
+
+        if (!fields.field("spare2", in_out_companion.spare2)) {
+            return false;
+        }
+
+        return fields.array("objects", in_out_companion.objects, object);
     }
 
     // Maps one alias. Reading truncates the keyword to MAX_ALIAS_KEYWORD_LENGTH bytes; writing
     // keeps it whole.
     [[nodiscard]] bool alias(Fields fields, InventoryBundleRecord::Alias& in_out_entry)
     {
-        if (!fields.field("keyword", in_out_entry.keyword)
-            || !fields.field("command", in_out_entry.command)) {
+        if (!fields.field("keyword", in_out_entry.keyword)) {
+            return false;
+        }
+
+        if (!fields.field("command", in_out_entry.command)) {
             return false;
         }
 
@@ -111,9 +179,19 @@ namespace {
     // the object before it.
     [[nodiscard]] bool slot(Fields fields, BankVaultRecord::Slot& in_out_entry)
     {
-        if (!fields.field("deposited", in_out_entry.deposited) || in_out_entry.deposited < 0
-            || !fields.array("objects", in_out_entry.objects, object)
-            || in_out_entry.objects.empty() || in_out_entry.objects.front().wear_position != 0) {
+        if (!fields.field("deposited", in_out_entry.deposited)) {
+            return false;
+        }
+
+        if (in_out_entry.deposited < 0) {
+            return false;
+        }
+
+        if (!fields.array("objects", in_out_entry.objects, object)) {
+            return false;
+        }
+
+        if (in_out_entry.objects.empty() || in_out_entry.objects.front().wear_position != 0) {
             return false;
         }
 
@@ -137,13 +215,31 @@ namespace {
     // Maps one event. Reading truncates victim_name to 29 bytes.
     [[nodiscard]] bool exploit(Fields fields, ExploitEntry& in_out_entry)
     {
-        if (!fields.field("type", in_out_entry.type, Presence::OPTIONAL)
-            || !fields.field("chtime", in_out_entry.time_text, Presence::OPTIONAL)
-            || !fields.field("victim_name", in_out_entry.victim_name, Presence::OPTIONAL)
-            || !fields.field("victim_level", in_out_entry.victim_level, Presence::OPTIONAL)
-            || !fields.field("killer_level", in_out_entry.killer_level, Presence::OPTIONAL)
-            || !fields.field("int_param", in_out_entry.detail, Presence::OPTIONAL)
-            || !fields.field("victim_id", in_out_entry.victim, Presence::OPTIONAL)) {
+        if (!fields.field("type", in_out_entry.type, Presence::OPTIONAL)) {
+            return false;
+        }
+
+        if (!fields.field("chtime", in_out_entry.time_text, Presence::OPTIONAL)) {
+            return false;
+        }
+
+        if (!fields.field("victim_name", in_out_entry.victim_name, Presence::OPTIONAL)) {
+            return false;
+        }
+
+        if (!fields.field("victim_level", in_out_entry.victim_level, Presence::OPTIONAL)) {
+            return false;
+        }
+
+        if (!fields.field("killer_level", in_out_entry.killer_level, Presence::OPTIONAL)) {
+            return false;
+        }
+
+        if (!fields.field("int_param", in_out_entry.detail, Presence::OPTIONAL)) {
+            return false;
+        }
+
+        if (!fields.field("victim_id", in_out_entry.victim, Presence::OPTIONAL)) {
             return false;
         }
 
@@ -158,43 +254,92 @@ namespace {
 bool schema(Fields fields, InventoryBundleRecord& in_out_record)
 {
     const auto rent_fields = [&](Fields rent) -> bool {
-        constexpr std::string_view spare_keys[] = { "spare0", "spare1", "spare2", "spare3",
+        constexpr std::string_view SPARE_KEYS[] = { "spare0", "spare1", "spare2", "spare3",
             "spare4", "spare5", "spare6", "spare7" };
-        static_assert(std::size(spare_keys) == std::tuple_size_v<decltype(in_out_record.spare)>,
-            "spare_keys must cover every rent spare slot");
+        static_assert(std::size(SPARE_KEYS) == std::tuple_size_v<decltype(in_out_record.spare)>,
+            "SPARE_KEYS must cover every rent spare slot");
         for (std::size_t index = 0; index < in_out_record.spare.size(); ++index) {
-            if (!rent.field(spare_keys[index], in_out_record.spare[index], Presence::OPTIONAL)) {
+            if (!rent.field(SPARE_KEYS[index], in_out_record.spare[index], Presence::OPTIONAL)) {
                 return false;
             }
         }
 
-        return rent.field("time", in_out_record.saved_at, Presence::OPTIONAL)
-            && rent.field("rentcode", in_out_record.rent_code, Presence::OPTIONAL)
-            && rent.field(
-                "net_cost_per_hour", in_out_record.net_cost_per_hour, Presence::OPTIONAL)
-            && rent.field("gold", in_out_record.gold, Presence::OPTIONAL)
-            && rent.field("nitems", in_out_record.item_count, Presence::OPTIONAL);
+        if (!rent.field("time", in_out_record.saved_at, Presence::OPTIONAL)) {
+            return false;
+        }
+
+        if (!rent.field("rentcode", in_out_record.rent_code, Presence::OPTIONAL)) {
+            return false;
+        }
+
+        if (!rent.field("net_cost_per_hour", in_out_record.net_cost_per_hour, Presence::OPTIONAL)) {
+            return false;
+        }
+
+        if (!rent.field("gold", in_out_record.gold, Presence::OPTIONAL)) {
+            return false;
+        }
+
+        return rent.field("nitems", in_out_record.item_count, Presence::OPTIONAL);
     };
-    return fields.field("version", in_out_record.schema_version, Presence::OPTIONAL)
-        && fields.member("rent", rent_fields)
-        && fields.array("objects", in_out_record.objects, object)
-        && fields.sequence("board_points", in_out_record.board_points)
-        && fields.array("aliases", in_out_record.aliases, alias)
-        && fields.array("followers", in_out_record.followers, follower)
-        && validate_inventory(in_out_record);
+    if (!fields.field("version", in_out_record.schema_version, Presence::OPTIONAL)) {
+        return false;
+    }
+
+    if (!fields.member("rent", rent_fields)) {
+        return false;
+    }
+
+    if (!fields.array("objects", in_out_record.objects, object)) {
+        return false;
+    }
+
+    if (!fields.sequence("board_points", in_out_record.board_points)) {
+        return false;
+    }
+
+    if (!fields.array("aliases", in_out_record.aliases, alias)) {
+        return false;
+    }
+
+    if (!fields.array("followers", in_out_record.followers, follower)) {
+        return false;
+    }
+
+    return validate_inventory(in_out_record);
 }
 
 bool schema(Fields fields, BankVaultRecord& in_out_record)
 {
-    return fields.field("version", in_out_record.schema_version)
-        && in_out_record.schema_version == 1 && fields.field("coins", in_out_record.coins)
-        && in_out_record.coins >= 0 && fields.array("slots", in_out_record.slots, slot);
+    if (!fields.field("version", in_out_record.schema_version)) {
+        return false;
+    }
+
+    if (in_out_record.schema_version != 1) {
+        return false;
+    }
+
+    if (!fields.field("coins", in_out_record.coins)) {
+        return false;
+    }
+
+    if (in_out_record.coins < 0) {
+        return false;
+    }
+
+    return fields.array("slots", in_out_record.slots, slot);
 }
 
 bool schema(Fields fields, ExploitHistory& in_out_record)
 {
-    return fields.field("version", in_out_record.schema_version, Presence::OPTIONAL)
-        && in_out_record.schema_version == 1
-        && fields.array("records", in_out_record.entries, exploit, Presence::OPTIONAL);
+    if (!fields.field("version", in_out_record.schema_version, Presence::OPTIONAL)) {
+        return false;
+    }
+
+    if (in_out_record.schema_version != 1) {
+        return false;
+    }
+
+    return fields.array("records", in_out_record.entries, exploit, Presence::OPTIONAL);
 }
 } // namespace rots::persistence_codec::detail

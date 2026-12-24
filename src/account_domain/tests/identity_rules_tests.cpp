@@ -19,6 +19,7 @@ struct RuleCase {
 
 using Rule = std::optional<IdentityError> (*)(std::string_view);
 
+// Checks that rule returns the expected refusal for every case.
 void expect_rule(Rule rule, const std::vector<RuleCase>& cases)
 {
     for (const RuleCase& rule_case : cases) {
@@ -83,52 +84,52 @@ TEST(AccountDomainIdentity, NormalizingTrimsWhitespaceAndLowersCase)
 
 TEST(AccountDomainIdentity, AccountNamesHaveThreeToTwentySafeCharacters)
 {
-    const auto too_short = IdentityError::ACCOUNT_NAME_TOO_SHORT;
-    const auto too_long = IdentityError::ACCOUNT_NAME_TOO_LONG;
-    const auto unsupported = IdentityError::ACCOUNT_NAME_UNSUPPORTED_CHARACTER;
+    constexpr IdentityError TOO_SHORT = IdentityError::ACCOUNT_NAME_TOO_SHORT;
+    constexpr IdentityError TOO_LONG = IdentityError::ACCOUNT_NAME_TOO_LONG;
+    constexpr IdentityError UNSUPPORTED = IdentityError::ACCOUNT_NAME_UNSUPPORTED_CHARACTER;
     expect_rule(check_account_name,
-        { { "", too_short }, { "  ab  ", too_short }, { "abc", { } }, { "\tA_1-\n", { } },
+        { { "", TOO_SHORT }, { "  ab  ", TOO_SHORT }, { "abc", { } }, { "\tA_1-\n", { } },
             { std::string(20, 'a'), { } }, { " " + std::string(20, 'A') + " ", { } },
-            { std::string(21, 'a'), too_long }, { std::string(21, '/'), too_long },
-            { "a.b", unsupported }, { "a b", unsupported }, { "abc\x80", unsupported } });
+            { std::string(21, 'a'), TOO_LONG }, { std::string(21, '/'), TOO_LONG },
+            { "a.b", UNSUPPORTED }, { "a b", UNSUPPORTED }, { "abc\x80", UNSUPPORTED } });
 }
 
 TEST(AccountDomainIdentity, CharacterNamesMayBeASingleLetter)
 {
-    const auto too_long = IdentityError::CHARACTER_NAME_TOO_LONG;
-    const auto unsupported = IdentityError::CHARACTER_NAME_UNSUPPORTED_CHARACTER;
+    constexpr IdentityError TOO_LONG = IdentityError::CHARACTER_NAME_TOO_LONG;
+    constexpr IdentityError UNSUPPORTED = IdentityError::CHARACTER_NAME_UNSUPPORTED_CHARACTER;
     expect_rule(check_character_name,
         { { " \t", IdentityError::CHARACTER_NAME_EMPTY }, { "a", { } }, { " Pi ", { } },
-            { std::string(20, 'a'), { } }, { std::string(21, 'a'), too_long },
-            { "../pi", unsupported }, { "pi pi", unsupported } });
+            { std::string(20, 'a'), { } }, { std::string(21, 'a'), TOO_LONG },
+            { "../pi", UNSUPPORTED }, { "pi pi", UNSUPPORTED } });
 }
 
 TEST(AccountDomainIdentity, EmailAddressesReportTheFirstRuleTheyBreak)
 {
-    const auto too_long = IdentityError::EMAIL_TOO_LONG;
-    const auto incomplete = IdentityError::EMAIL_INCOMPLETE;
-    const auto whitespace = IdentityError::EMAIL_WHITESPACE_OR_CONTROL;
-    const auto recipients = IdentityError::EMAIL_SEVERAL_RECIPIENTS;
-    const auto domain = IdentityError::EMAIL_DOMAIN_WITHOUT_DOT;
-    const auto edge = IdentityError::EMAIL_DOT_AT_EDGE;
-    const auto repeated = IdentityError::EMAIL_REPEATED_DOT;
-    const auto unsupported = IdentityError::EMAIL_UNSUPPORTED_CHARACTER;
+    constexpr IdentityError TOO_LONG = IdentityError::EMAIL_TOO_LONG;
+    constexpr IdentityError INCOMPLETE = IdentityError::EMAIL_INCOMPLETE;
+    constexpr IdentityError WHITESPACE = IdentityError::EMAIL_WHITESPACE_OR_CONTROL;
+    constexpr IdentityError RECIPIENTS = IdentityError::EMAIL_SEVERAL_RECIPIENTS;
+    constexpr IdentityError DOMAIN_WITHOUT_DOT = IdentityError::EMAIL_DOMAIN_WITHOUT_DOT;
+    constexpr IdentityError EDGE = IdentityError::EMAIL_DOT_AT_EDGE;
+    constexpr IdentityError REPEATED = IdentityError::EMAIL_REPEATED_DOT;
+    constexpr IdentityError UNSUPPORTED = IdentityError::EMAIL_UNSUPPORTED_CHARACTER;
     expect_rule(check_email,
         { { " Player@Example.COM\n", { } }, { "a_b%c+d-e.f1@mail-1.example.com", { } },
             { std::string(88, 'a') + "@example.com", { } },
-            { std::string(89, 'a') + "@example.com", too_long },
-            { std::string(101, 'a'), too_long }, { std::string(101, ' '), incomplete },
-            { "", incomplete }, { "player", incomplete }, { "@example.com", incomplete },
-            { "player@", incomplete }, { "a b@example.com,c@d.e", whitespace },
-            { std::string("pla\0yer@example.com", 19), whitespace },
-            { "player\x7f@example.com", whitespace }, { "player@example;", recipients },
-            { "player@example.com,a@b.c", recipients }, { ".player@localhost", domain },
-            { ".pla..yer@example.com", edge }, { "player.@example.com", edge },
-            { "player@.example.com", edge }, { "player@example.com.", edge },
-            { "pla/..yer@example.com", repeated }, { "player@example..com", repeated },
-            { "pla,yer@example.com", unsupported }, { "player@exam_ple.com", unsupported },
-            { "player@other@example.com", unsupported },
-            { "player\xe9@example.com", unsupported } });
+            { std::string(89, 'a') + "@example.com", TOO_LONG },
+            { std::string(101, 'a'), TOO_LONG }, { std::string(101, ' '), INCOMPLETE },
+            { "", INCOMPLETE }, { "player", INCOMPLETE }, { "@example.com", INCOMPLETE },
+            { "player@", INCOMPLETE }, { "a b@example.com,c@d.e", WHITESPACE },
+            { std::string("pla\0yer@example.com", 19), WHITESPACE },
+            { "player\x7f@example.com", WHITESPACE }, { "player@example;", RECIPIENTS },
+            { "player@example.com,a@b.c", RECIPIENTS }, { ".player@localhost", DOMAIN_WITHOUT_DOT },
+            { ".pla..yer@example.com", EDGE }, { "player.@example.com", EDGE },
+            { "player@.example.com", EDGE }, { "player@example.com.", EDGE },
+            { "pla/..yer@example.com", REPEATED }, { "player@example..com", REPEATED },
+            { "pla,yer@example.com", UNSUPPORTED }, { "player@exam_ple.com", UNSUPPORTED },
+            { "player@other@example.com", UNSUPPORTED },
+            { "player\xe9@example.com", UNSUPPORTED } });
 }
 
 // An address or name that passes here but not there would be accepted and then fail to be stored.

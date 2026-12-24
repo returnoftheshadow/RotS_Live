@@ -17,6 +17,7 @@ namespace {
     // Printable characters that Windows refuses, or that select a drive, stream or short name.
     constexpr std::string_view REFUSED_CHARACTERS = "<>:\"/\\|?*~";
 
+    // Returns true when character is printable ASCII permitted in portable filenames.
     bool is_portable_character(char character)
     {
         return character >= ' ' && character <= '~'
@@ -26,7 +27,8 @@ namespace {
 
 std::optional<std::string_view> reserved_device_name(std::string_view file_name)
 {
-    std::string_view stem = file_name.substr(0, file_name.find('.'));
+    const std::size_t first_dot = file_name.find('.');
+    std::string_view stem = file_name.substr(0, first_dot);
     while (!stem.empty() && stem.back() == ' ') {
         stem.remove_suffix(1);
     }
@@ -36,14 +38,23 @@ std::optional<std::string_view> reserved_device_name(std::string_view file_name)
             return device;
         }
     }
+
     return std::nullopt;
 }
 
 bool is_portable_name(std::string_view file_name)
 {
-    return !file_name.empty() && file_name.back() != '.' && file_name.back() != ' '
-        && std::all_of(file_name.begin(), file_name.end(), is_portable_character)
-        && !reserved_device_name(file_name);
+    if (file_name.empty() || file_name.back() == '.' || file_name.back() == ' ') {
+        return false;
+    }
+
+    const bool all_portable = std::all_of(file_name.begin(), file_name.end(), is_portable_character);
+    if (!all_portable) {
+        return false;
+    }
+
+    const std::optional<std::string_view> device = reserved_device_name(file_name);
+    return !device.has_value();
 }
 
 } // namespace rots::storage_keys

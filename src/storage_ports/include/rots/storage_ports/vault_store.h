@@ -7,15 +7,15 @@
 
 namespace rots::storage_ports {
 
-// Reads and stages bank vaults, one per account and side. Keys are account names, never emails,
-// because an email alias could duplicate a balance.
+// Reads and stages bank vaults keyed by normalized account name and side (account names, rather
+// than emails, prevent alias duplication).
 class VaultStore {
 public:
-    // Which of an account's vaults to use; each side has its own.
+    // Faction side owning a separate vault for each account.
     enum class Side {
-        LIGHT,
-        DARK,
-        THIRD
+        LIGHT, // Light-side characters' shared vault.
+        DARK, // Dark-side characters' shared vault.
+        THIRD // Third-side characters' shared vault.
     };
     virtual ~VaultStore() = default;
     // Returns the saved vault for that account and side.

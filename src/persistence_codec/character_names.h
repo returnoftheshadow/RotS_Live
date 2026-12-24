@@ -366,7 +366,7 @@ template <std::size_t Count>
 {
     std::vector<std::string> result;
     for (const Flag& entry : table) {
-        if (bits & entry.mask) {
+        if ((bits & entry.mask) != 0u) {
             result.emplace_back(entry.name);
         }
     }
@@ -420,11 +420,11 @@ template <std::size_t Count>
     return false;
 }
 
-// Returns the serialized name for skill slot in [0, SKILL_SLOT_COUNT), using buffer when
-// formatting unnamed high slots ("skill_N").
+// Returns the serialized name for skill slot in [0, SKILL_SLOT_COUNT), writing into out_buffer
+// when formatting unnamed high slots ("skill_N").
 template <std::size_t BufferSize>
 [[nodiscard]] inline std::string_view format_skill_name(
-    std::size_t slot, char (&buffer)[BufferSize]) noexcept
+    std::size_t slot, char (&out_buffer)[BufferSize]) noexcept
 {
     static_assert(BufferSize >= 10 && SKILL_SLOT_COUNT <= 999,
         "format_skill_name buffer must hold \"skill_\" plus up to 3 digits");
@@ -432,10 +432,12 @@ template <std::size_t BufferSize>
         return SKILLS[slot];
     }
 
-    std::copy(HIGH_SKILL_PREFIX.begin(), HIGH_SKILL_PREFIX.end(), buffer);
-    const std::to_chars_result converted
-        = std::to_chars(buffer + HIGH_SKILL_PREFIX.size(), buffer + BufferSize, slot);
-    return std::string_view(buffer, static_cast<std::size_t>(converted.ptr - buffer));
+    std::copy(HIGH_SKILL_PREFIX.begin(), HIGH_SKILL_PREFIX.end(), out_buffer);
+    char* const digits_begin = out_buffer + HIGH_SKILL_PREFIX.size();
+    char* const digits_end = out_buffer + BufferSize;
+    const std::to_chars_result converted = std::to_chars(digits_begin, digits_end, slot);
+    const auto length = static_cast<std::size_t>(converted.ptr - out_buffer);
+    return std::string_view(out_buffer, length);
 }
 
 // Skill slot indices sorted lexicographically by SKILLS[slot], excluding UNNAMED_SKILL_SLOT.
@@ -471,20 +473,28 @@ template <std::size_t BufferSize>
         return true;
     }
 
-    if (name.size() > HIGH_SKILL_PREFIX.size()
-        && name.substr(0, HIGH_SKILL_PREFIX.size()) == HIGH_SKILL_PREFIX) {
-        const std::string_view tail = name.substr(HIGH_SKILL_PREFIX.size());
-        if (tail.empty() || tail[0] == '0') {
-            return false;
-        }
+    if (name.size() <= HIGH_SKILL_PREFIX.size()) {
+        return false;
+    }
 
-        std::size_t parsed = 0;
-        const std::from_chars_result converted = std::from_chars(tail.data(), tail.data() + tail.size(), parsed);
-        if (converted.ec == std::errc() && converted.ptr == tail.data() + tail.size()
-            && parsed >= std::size(SKILLS) && parsed < SKILL_SLOT_COUNT) {
-            out_slot = parsed;
-            return true;
-        }
+    const std::string_view prefix = name.substr(0, HIGH_SKILL_PREFIX.size());
+    if (prefix != HIGH_SKILL_PREFIX) {
+        return false;
+    }
+
+    const std::string_view tail = name.substr(HIGH_SKILL_PREFIX.size());
+    if (tail.empty() || tail[0] == '0') {
+        return false;
+    }
+
+    std::size_t parsed = 0;
+    const char* const tail_end = tail.data() + tail.size();
+    const std::from_chars_result converted = std::from_chars(tail.data(), tail_end, parsed);
+    const bool parsed_whole = converted.ec == std::errc() && converted.ptr == tail_end;
+    const bool in_high_range = parsed >= std::size(SKILLS) && parsed < SKILL_SLOT_COUNT;
+    if (parsed_whole && in_high_range) {
+        out_slot = parsed;
+        return true;
     }
 
     return false;

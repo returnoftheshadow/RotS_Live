@@ -24,27 +24,25 @@ namespace {
     constexpr std::size_t EDITED_OUTPUT_HEADROOM = 64;
 
     // Bit masks for CharacterRecord root members; color_mask and colors are optional on read.
-    enum CharacterRootBit : std::uint32_t {
-        ROOT_SCHEMA_VERSION = 1u << 0,
-        ROOT_CHARACTER_NAME = 1u << 1,
-        ROOT_TITLE = 1u << 2,
-        ROOT_DESCRIPTION = 1u << 3,
-        ROOT_IDENTITY = 1u << 4,
-        ROOT_PROGRESSION = 1u << 5,
-        ROOT_CONDITIONS = 1u << 6,
-        ROOT_TIMERS = 1u << 7,
-        ROOT_PERCEPTION = 1u << 8,
-        ROOT_STATE = 1u << 9,
-        ROOT_ABILITIES = 1u << 10,
-        ROOT_POINTS = 1u << 11,
-        ROOT_PROFESSIONS = 1u << 12,
-        ROOT_FLAGS = 1u << 13,
-        ROOT_COLOR_MASK = 1u << 14, // Optional on read.
-        ROOT_COLORS = 1u << 15, // Optional on read.
-        ROOT_TALKS = 1u << 16,
-        ROOT_SKILLS = 1u << 17,
-        ROOT_AFFECTS = 1u << 18,
-    };
+    constexpr std::uint32_t ROOT_SCHEMA_VERSION = 1u << 0;
+    constexpr std::uint32_t ROOT_CHARACTER_NAME = 1u << 1;
+    constexpr std::uint32_t ROOT_TITLE = 1u << 2;
+    constexpr std::uint32_t ROOT_DESCRIPTION = 1u << 3;
+    constexpr std::uint32_t ROOT_IDENTITY = 1u << 4;
+    constexpr std::uint32_t ROOT_PROGRESSION = 1u << 5;
+    constexpr std::uint32_t ROOT_CONDITIONS = 1u << 6;
+    constexpr std::uint32_t ROOT_TIMERS = 1u << 7;
+    constexpr std::uint32_t ROOT_PERCEPTION = 1u << 8;
+    constexpr std::uint32_t ROOT_STATE = 1u << 9;
+    constexpr std::uint32_t ROOT_ABILITIES = 1u << 10;
+    constexpr std::uint32_t ROOT_POINTS = 1u << 11;
+    constexpr std::uint32_t ROOT_PROFESSIONS = 1u << 12;
+    constexpr std::uint32_t ROOT_FLAGS = 1u << 13;
+    constexpr std::uint32_t ROOT_COLOR_MASK = 1u << 14; // Optional on read.
+    constexpr std::uint32_t ROOT_COLORS = 1u << 15; // Optional on read.
+    constexpr std::uint32_t ROOT_TALKS = 1u << 16;
+    constexpr std::uint32_t ROOT_SKILLS = 1u << 17;
+    constexpr std::uint32_t ROOT_AFFECTS = 1u << 18;
 
     constexpr std::uint32_t REQUIRED_CHARACTER_ROOT_FIELDS = ROOT_SCHEMA_VERSION
         | ROOT_CHARACTER_NAME | ROOT_TITLE | ROOT_DESCRIPTION | ROOT_IDENTITY | ROOT_PROGRESSION
@@ -52,126 +50,108 @@ namespace {
         | ROOT_POINTS | ROOT_PROFESSIONS | ROOT_FLAGS | ROOT_TALKS | ROOT_SKILLS | ROOT_AFFECTS;
 
     // Bit masks for identity members (all required).
-    enum IdentityFieldBit : std::uint32_t {
-        ID_IDNUM = 1u << 0,
-        ID_RACE = 1u << 1,
-        ID_SEX = 1u << 2,
-        ID_BODYTYPE = 1u << 3,
-        ID_LANGUAGE = 1u << 4,
-        ID_HOMETOWN = 1u << 5,
-        ID_WEIGHT = 1u << 6,
-        ID_HEIGHT = 1u << 7,
-    };
+    constexpr std::uint32_t ID_IDNUM = 1u << 0;
+    constexpr std::uint32_t ID_RACE = 1u << 1;
+    constexpr std::uint32_t ID_SEX = 1u << 2;
+    constexpr std::uint32_t ID_BODYTYPE = 1u << 3;
+    constexpr std::uint32_t ID_LANGUAGE = 1u << 4;
+    constexpr std::uint32_t ID_HOMETOWN = 1u << 5;
+    constexpr std::uint32_t ID_WEIGHT = 1u << 6;
+    constexpr std::uint32_t ID_HEIGHT = 1u << 7;
 
     constexpr std::uint32_t REQUIRED_IDENTITY_FIELDS = ID_IDNUM | ID_RACE | ID_SEX | ID_BODYTYPE
         | ID_LANGUAGE | ID_HOMETOWN | ID_WEIGHT | ID_HEIGHT;
 
     // Bit masks for progression members (all required).
-    enum ProgressionFieldBit : std::uint32_t {
-        PROG_LEVEL = 1u << 0,
-        PROG_ALIGNMENT = 1u << 1,
-        PROG_MINI_LEVEL = 1u << 2,
-        PROG_MAX_MINI_LEVEL = 1u << 3,
-        PROG_SPELLS_TO_LEARN = 1u << 4,
-        PROG_REROLLS = 1u << 5,
-    };
+    constexpr std::uint32_t PROG_LEVEL = 1u << 0;
+    constexpr std::uint32_t PROG_ALIGNMENT = 1u << 1;
+    constexpr std::uint32_t PROG_MINI_LEVEL = 1u << 2;
+    constexpr std::uint32_t PROG_MAX_MINI_LEVEL = 1u << 3;
+    constexpr std::uint32_t PROG_SPELLS_TO_LEARN = 1u << 4;
+    constexpr std::uint32_t PROG_REROLLS = 1u << 5;
 
     constexpr std::uint32_t REQUIRED_PROGRESSION_FIELDS = PROG_LEVEL | PROG_ALIGNMENT
         | PROG_MINI_LEVEL | PROG_MAX_MINI_LEVEL | PROG_SPELLS_TO_LEARN | PROG_REROLLS;
 
     // Bit masks for conditions members (all required).
-    enum ConditionFieldBit : std::uint32_t {
-        COND_DRUNK = 1u << 0,
-        COND_FULL = 1u << 1,
-        COND_THIRST = 1u << 2,
-    };
+    constexpr std::uint32_t COND_DRUNK = 1u << 0;
+    constexpr std::uint32_t COND_FULL = 1u << 1;
+    constexpr std::uint32_t COND_THIRST = 1u << 2;
 
     constexpr std::uint32_t REQUIRED_CONDITION_FIELDS = COND_DRUNK | COND_FULL | COND_THIRST;
 
     // Bit masks for timers members (all required).
-    enum TimerFieldBit : std::uint32_t {
-        TIMER_BIRTH = 1u << 0,
-        TIMER_LAST_LOGON = 1u << 1,
-        TIMER_PLAYED_SECONDS = 1u << 2,
-        TIMER_RETIRED_ON = 1u << 3,
-    };
+    constexpr std::uint32_t TIMER_BIRTH = 1u << 0;
+    constexpr std::uint32_t TIMER_LAST_LOGON = 1u << 1;
+    constexpr std::uint32_t TIMER_PLAYED_SECONDS = 1u << 2;
+    constexpr std::uint32_t TIMER_RETIRED_ON = 1u << 3;
 
     constexpr std::uint32_t REQUIRED_TIMER_FIELDS
         = TIMER_BIRTH | TIMER_LAST_LOGON | TIMER_PLAYED_SECONDS | TIMER_RETIRED_ON;
 
     // Bit masks for perception members (all required).
-    enum PerceptionFieldBit : std::uint32_t {
-        PERC_RAW = 1u << 0,
-        PERC_CURRENT = 1u << 1,
-    };
+    constexpr std::uint32_t PERC_RAW = 1u << 0;
+    constexpr std::uint32_t PERC_CURRENT = 1u << 1;
 
     constexpr std::uint32_t REQUIRED_PERCEPTION_FIELDS = PERC_RAW | PERC_CURRENT;
 
     // Bit masks for state members; tactics, shooting, casting, two_handed, and specialization are
     // optional on read.
-    enum StateFieldBit : std::uint32_t {
-        STATE_LOAD_ROOM = 1u << 0,
-        STATE_WIMP_LEVEL = 1u << 1,
-        STATE_FREEZE_LEVEL = 1u << 2,
-        STATE_MORALE = 1u << 3,
-        STATE_OWNER = 1u << 4,
-        STATE_LEG_ENCUMBRANCE = 1u << 5,
-        STATE_RP_FLAG = 1u << 6,
-        STATE_WILL_TEACH = 1u << 7,
-        STATE_TACTICS = 1u << 8, // Optional on read.
-        STATE_SHOOTING = 1u << 9, // Optional on read.
-        STATE_CASTING = 1u << 10, // Optional on read.
-        STATE_TWO_HANDED = 1u << 11, // Optional on read.
-        STATE_SPECIALIZATION = 1u << 12, // Optional on read.
-    };
+    constexpr std::uint32_t STATE_LOAD_ROOM = 1u << 0;
+    constexpr std::uint32_t STATE_WIMP_LEVEL = 1u << 1;
+    constexpr std::uint32_t STATE_FREEZE_LEVEL = 1u << 2;
+    constexpr std::uint32_t STATE_MORALE = 1u << 3;
+    constexpr std::uint32_t STATE_OWNER = 1u << 4;
+    constexpr std::uint32_t STATE_LEG_ENCUMBRANCE = 1u << 5;
+    constexpr std::uint32_t STATE_RP_FLAG = 1u << 6;
+    constexpr std::uint32_t STATE_WILL_TEACH = 1u << 7;
+    constexpr std::uint32_t STATE_TACTICS = 1u << 8; // Optional on read.
+    constexpr std::uint32_t STATE_SHOOTING = 1u << 9; // Optional on read.
+    constexpr std::uint32_t STATE_CASTING = 1u << 10; // Optional on read.
+    constexpr std::uint32_t STATE_TWO_HANDED = 1u << 11; // Optional on read.
+    constexpr std::uint32_t STATE_SPECIALIZATION = 1u << 12; // Optional on read.
 
     constexpr std::uint32_t REQUIRED_STATE_FIELDS = STATE_LOAD_ROOM | STATE_WIMP_LEVEL
         | STATE_FREEZE_LEVEL | STATE_MORALE | STATE_OWNER | STATE_LEG_ENCUMBRANCE | STATE_RP_FLAG
         | STATE_WILL_TEACH;
 
     // Bit masks for abilities container members (all required).
-    enum AbilitiesGroupBit : std::uint32_t {
-        ABIL_GROUP_TEMPORARY = 1u << 0,
-        ABIL_GROUP_ROLLED = 1u << 1,
-    };
+    constexpr std::uint32_t ABIL_GROUP_TEMPORARY = 1u << 0;
+    constexpr std::uint32_t ABIL_GROUP_ROLLED = 1u << 1;
 
     constexpr std::uint32_t REQUIRED_ABILITIES_GROUPS = ABIL_GROUP_TEMPORARY | ABIL_GROUP_ROLLED;
 
     // Bit masks for one Abilities object (all required).
-    enum AbilityFieldBit : std::uint32_t {
-        ABIL_STR = 1u << 0,
-        ABIL_LEA = 1u << 1,
-        ABIL_INTEL = 1u << 2,
-        ABIL_WIL = 1u << 3,
-        ABIL_DEX = 1u << 4,
-        ABIL_CON = 1u << 5,
-        ABIL_HIT = 1u << 6,
-        ABIL_MANA = 1u << 7,
-        ABIL_MOVE = 1u << 8,
-    };
+    constexpr std::uint32_t ABIL_STR = 1u << 0;
+    constexpr std::uint32_t ABIL_LEA = 1u << 1;
+    constexpr std::uint32_t ABIL_INTEL = 1u << 2;
+    constexpr std::uint32_t ABIL_WIL = 1u << 3;
+    constexpr std::uint32_t ABIL_DEX = 1u << 4;
+    constexpr std::uint32_t ABIL_CON = 1u << 5;
+    constexpr std::uint32_t ABIL_HIT = 1u << 6;
+    constexpr std::uint32_t ABIL_MANA = 1u << 7;
+    constexpr std::uint32_t ABIL_MOVE = 1u << 8;
 
     constexpr std::uint32_t REQUIRED_ABILITY_FIELDS = ABIL_STR | ABIL_LEA | ABIL_INTEL | ABIL_WIL
         | ABIL_DEX | ABIL_CON | ABIL_HIT | ABIL_MANA | ABIL_MOVE;
 
     // Bit masks for points members (all required).
-    enum PointsFieldBit : std::uint32_t {
-        PTS_BODYPART_HIT = 1u << 0,
-        PTS_GOLD = 1u << 1,
-        PTS_EXPERIENCE = 1u << 2,
-        PTS_SPIRIT = 1u << 3,
-        PTS_MANA_REGEN = 1u << 4,
-        PTS_HEALTH_REGEN = 1u << 5,
-        PTS_MOVE_REGEN = 1u << 6,
-        PTS_OB = 1u << 7,
-        PTS_DAMAGE = 1u << 8,
-        PTS_ENERGY_REGEN = 1u << 9,
-        PTS_PARRY = 1u << 10,
-        PTS_DODGE = 1u << 11,
-        PTS_ENCUMBRANCE = 1u << 12,
-        PTS_WILLPOWER = 1u << 13,
-        PTS_SPELL_PEN = 1u << 14,
-        PTS_SPELL_POWER = 1u << 15,
-    };
+    constexpr std::uint32_t PTS_BODYPART_HIT = 1u << 0;
+    constexpr std::uint32_t PTS_GOLD = 1u << 1;
+    constexpr std::uint32_t PTS_EXPERIENCE = 1u << 2;
+    constexpr std::uint32_t PTS_SPIRIT = 1u << 3;
+    constexpr std::uint32_t PTS_MANA_REGEN = 1u << 4;
+    constexpr std::uint32_t PTS_HEALTH_REGEN = 1u << 5;
+    constexpr std::uint32_t PTS_MOVE_REGEN = 1u << 6;
+    constexpr std::uint32_t PTS_OB = 1u << 7;
+    constexpr std::uint32_t PTS_DAMAGE = 1u << 8;
+    constexpr std::uint32_t PTS_ENERGY_REGEN = 1u << 9;
+    constexpr std::uint32_t PTS_PARRY = 1u << 10;
+    constexpr std::uint32_t PTS_DODGE = 1u << 11;
+    constexpr std::uint32_t PTS_ENCUMBRANCE = 1u << 12;
+    constexpr std::uint32_t PTS_WILLPOWER = 1u << 13;
+    constexpr std::uint32_t PTS_SPELL_PEN = 1u << 14;
+    constexpr std::uint32_t PTS_SPELL_POWER = 1u << 15;
 
     constexpr std::uint32_t REQUIRED_POINTS_FIELDS = PTS_BODYPART_HIT | PTS_GOLD | PTS_EXPERIENCE
         | PTS_SPIRIT | PTS_MANA_REGEN | PTS_HEALTH_REGEN | PTS_MOVE_REGEN | PTS_OB | PTS_DAMAGE
@@ -179,65 +159,53 @@ namespace {
         | PTS_SPELL_POWER;
 
     // Bit masks for professions container (all four required).
-    enum ProfessionGroupBit : std::uint32_t {
-        PROF_GROUP_MAGE = 1u << 0,
-        PROF_GROUP_MYSTIC = 1u << 1,
-        PROF_GROUP_RANGER = 1u << 2,
-        PROF_GROUP_WARRIOR = 1u << 3,
-    };
+    constexpr std::uint32_t PROF_GROUP_MAGE = 1u << 0;
+    constexpr std::uint32_t PROF_GROUP_MYSTIC = 1u << 1;
+    constexpr std::uint32_t PROF_GROUP_RANGER = 1u << 2;
+    constexpr std::uint32_t PROF_GROUP_WARRIOR = 1u << 3;
 
     constexpr std::uint32_t REQUIRED_PROFESSION_GROUPS
         = PROF_GROUP_MAGE | PROF_GROUP_MYSTIC | PROF_GROUP_RANGER | PROF_GROUP_WARRIOR;
 
     // Bit masks for one profession entry (all optional on read).
-    enum ProfessionFieldBit : std::uint32_t {
-        PROF_LEVEL = 1u << 0,
-        PROF_POINTS = 1u << 1,
-        PROF_COEFF = 1u << 2,
-        PROF_EXPERIENCE = 1u << 3,
-    };
+    constexpr std::uint32_t PROF_LEVEL = 1u << 0;
+    constexpr std::uint32_t PROF_POINTS = 1u << 1;
+    constexpr std::uint32_t PROF_COEFF = 1u << 2;
+    constexpr std::uint32_t PROF_EXPERIENCE = 1u << 3;
 
     // Bit masks for flags container (all required).
-    enum FlagsGroupBit : std::uint32_t {
-        FLAGS_PLAYER = 1u << 0,
-        FLAGS_PREFERENCES = 1u << 1,
-        FLAGS_AFFECTED = 1u << 2,
-        FLAGS_HIDE = 1u << 3,
-    };
+    constexpr std::uint32_t FLAGS_PLAYER = 1u << 0;
+    constexpr std::uint32_t FLAGS_PREFERENCES = 1u << 1;
+    constexpr std::uint32_t FLAGS_AFFECTED = 1u << 2;
+    constexpr std::uint32_t FLAGS_HIDE = 1u << 3;
 
     constexpr std::uint32_t REQUIRED_FLAGS_GROUPS
         = FLAGS_PLAYER | FLAGS_PREFERENCES | FLAGS_AFFECTED | FLAGS_HIDE;
 
     // Bit masks for one ColorValue object.
-    enum ColorFieldBit : std::uint32_t {
-        COLOR_MODE = 1u << 0,
-        COLOR_VALUE = 1u << 1,
-        COLOR_RED = 1u << 2,
-        COLOR_GREEN = 1u << 3,
-        COLOR_BLUE = 1u << 4,
-    };
+    constexpr std::uint32_t COLOR_MODE = 1u << 0;
+    constexpr std::uint32_t COLOR_VALUE = 1u << 1;
+    constexpr std::uint32_t COLOR_RED = 1u << 2;
+    constexpr std::uint32_t COLOR_GREEN = 1u << 3;
+    constexpr std::uint32_t COLOR_BLUE = 1u << 4;
 
     constexpr std::uint32_t ANSI16_COLOR_FIELDS = COLOR_MODE | COLOR_VALUE;
     constexpr std::uint32_t TRUECOLOR_FIELDS
         = COLOR_MODE | COLOR_VALUE | COLOR_RED | COLOR_GREEN | COLOR_BLUE;
 
     // Bit masks for one color slot object (both optional on read).
-    enum ColorSlotFieldBit : std::uint32_t {
-        SLOT_FOREGROUND = 1u << 0,
-        SLOT_BACKGROUND = 1u << 1,
-    };
+    constexpr std::uint32_t SLOT_FOREGROUND = 1u << 0;
+    constexpr std::uint32_t SLOT_BACKGROUND = 1u << 1;
 
     // Bit masks for one character affect entry; effect_modifier is optional on read.
-    enum CharacterAffectFieldBit : std::uint32_t {
-        CHAR_AFF_TYPE = 1u << 0,
-        CHAR_AFF_DURATION = 1u << 1,
-        CHAR_AFF_TIME_PHASE = 1u << 2,
-        CHAR_AFF_MODIFIER = 1u << 3,
-        CHAR_AFF_LOCATION = 1u << 4,
-        CHAR_AFF_COUNTER = 1u << 5,
-        CHAR_AFF_EFFECT_MODIFIER = 1u << 6, // Optional on read.
-        CHAR_AFF_FLAGS = 1u << 7,
-    };
+    constexpr std::uint32_t CHAR_AFF_TYPE = 1u << 0;
+    constexpr std::uint32_t CHAR_AFF_DURATION = 1u << 1;
+    constexpr std::uint32_t CHAR_AFF_TIME_PHASE = 1u << 2;
+    constexpr std::uint32_t CHAR_AFF_MODIFIER = 1u << 3;
+    constexpr std::uint32_t CHAR_AFF_LOCATION = 1u << 4;
+    constexpr std::uint32_t CHAR_AFF_COUNTER = 1u << 5;
+    constexpr std::uint32_t CHAR_AFF_EFFECT_MODIFIER = 1u << 6; // Optional on read.
+    constexpr std::uint32_t CHAR_AFF_FLAGS = 1u << 7;
 
     constexpr std::uint32_t REQUIRED_CHARACTER_AFFECT_FIELDS = CHAR_AFF_TYPE | CHAR_AFF_DURATION
         | CHAR_AFF_TIME_PHASE | CHAR_AFF_MODIFIER | CHAR_AFF_LOCATION | CHAR_AFF_COUNTER
@@ -477,7 +445,7 @@ namespace {
         writer.literal("},\"schema_version\":1,\"skills\":{");
         bool first_skill = true;
         const std::vector<std::size_t>& skill_slots = sorted_skill_slots();
-        for (std::size_t slot : skill_slots) {
+        for (const std::size_t slot : skill_slots) {
             const std::int32_t skill_value = record.skills[slot];
             if (skill_value == 0) {
                 continue;
@@ -560,48 +528,75 @@ namespace {
         std::uint32_t seen_fields = 0;
         const bool parsed = reader.parse_object([&](std::string_view key) -> bool {
             if (key == "str") {
-                return mark_member_seen(seen_fields, ABIL_STR)
-                    && reader.parse_integer(out_abilities.strength);
+                if (!mark_member_seen(seen_fields, ABIL_STR)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_abilities.strength);
             }
 
             if (key == "lea") {
-                return mark_member_seen(seen_fields, ABIL_LEA)
-                    && reader.parse_integer(out_abilities.learning);
+                if (!mark_member_seen(seen_fields, ABIL_LEA)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_abilities.learning);
             }
 
             if (key == "intel") {
-                return mark_member_seen(seen_fields, ABIL_INTEL)
-                    && reader.parse_integer(out_abilities.intelligence);
+                if (!mark_member_seen(seen_fields, ABIL_INTEL)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_abilities.intelligence);
             }
 
             if (key == "wil") {
-                return mark_member_seen(seen_fields, ABIL_WIL)
-                    && reader.parse_integer(out_abilities.will);
+                if (!mark_member_seen(seen_fields, ABIL_WIL)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_abilities.will);
             }
 
             if (key == "dex") {
-                return mark_member_seen(seen_fields, ABIL_DEX)
-                    && reader.parse_integer(out_abilities.dexterity);
+                if (!mark_member_seen(seen_fields, ABIL_DEX)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_abilities.dexterity);
             }
 
             if (key == "con") {
-                return mark_member_seen(seen_fields, ABIL_CON)
-                    && reader.parse_integer(out_abilities.constitution);
+                if (!mark_member_seen(seen_fields, ABIL_CON)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_abilities.constitution);
             }
 
             if (key == "hit") {
-                return mark_member_seen(seen_fields, ABIL_HIT)
-                    && reader.parse_integer(out_abilities.hit);
+                if (!mark_member_seen(seen_fields, ABIL_HIT)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_abilities.hit);
             }
 
             if (key == "mana") {
-                return mark_member_seen(seen_fields, ABIL_MANA)
-                    && reader.parse_integer(out_abilities.mana);
+                if (!mark_member_seen(seen_fields, ABIL_MANA)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_abilities.mana);
             }
 
             if (key == "move") {
-                return mark_member_seen(seen_fields, ABIL_MOVE)
-                    && reader.parse_integer(out_abilities.move);
+                if (!mark_member_seen(seen_fields, ABIL_MOVE)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_abilities.move);
             }
 
             return false;
@@ -615,13 +610,19 @@ namespace {
         std::uint32_t seen_groups = 0;
         const bool parsed = reader.parse_object([&](std::string_view group_key) -> bool {
             if (group_key == "temporary") {
-                return mark_member_seen(seen_groups, ABIL_GROUP_TEMPORARY)
-                    && read_abilities(reader, out_record.temporary_abilities);
+                if (!mark_member_seen(seen_groups, ABIL_GROUP_TEMPORARY)) {
+                    return false;
+                }
+
+                return read_abilities(reader, out_record.temporary_abilities);
             }
 
             if (group_key == "rolled") {
-                return mark_member_seen(seen_groups, ABIL_GROUP_ROLLED)
-                    && read_abilities(reader, out_record.rolled_abilities);
+                if (!mark_member_seen(seen_groups, ABIL_GROUP_ROLLED)) {
+                    return false;
+                }
+
+                return read_abilities(reader, out_record.rolled_abilities);
             }
 
             return false;
@@ -636,28 +637,43 @@ namespace {
         std::string_view mode_text;
         const bool parsed = reader.parse_object([&](std::string_view key) -> bool {
             if (key == "mode") {
-                return mark_member_seen(seen_fields, COLOR_MODE)
-                    && reader.parse_plain_string_view(mode_text);
+                if (!mark_member_seen(seen_fields, COLOR_MODE)) {
+                    return false;
+                }
+
+                return reader.parse_plain_string_view(mode_text);
             }
 
             if (key == "value") {
-                return mark_member_seen(seen_fields, COLOR_VALUE)
-                    && reader.parse_integer(out_color.value);
+                if (!mark_member_seen(seen_fields, COLOR_VALUE)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_color.value);
             }
 
             if (key == "r") {
-                return mark_member_seen(seen_fields, COLOR_RED)
-                    && reader.parse_integer(out_color.red);
+                if (!mark_member_seen(seen_fields, COLOR_RED)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_color.red);
             }
 
             if (key == "g") {
-                return mark_member_seen(seen_fields, COLOR_GREEN)
-                    && reader.parse_integer(out_color.green);
+                if (!mark_member_seen(seen_fields, COLOR_GREEN)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_color.green);
             }
 
             if (key == "b") {
-                return mark_member_seen(seen_fields, COLOR_BLUE)
-                    && reader.parse_integer(out_color.blue);
+                if (!mark_member_seen(seen_fields, COLOR_BLUE)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_color.blue);
             }
 
             return false;
@@ -690,8 +706,11 @@ namespace {
         const bool parsed = reader.parse_object([&](std::string_view key) -> bool {
             if (key == "idnum") {
                 std::uint64_t identity_value = 0;
-                if (!mark_member_seen(seen_fields, ID_IDNUM)
-                    || !reader.parse_integer(identity_value)) {
+                if (!mark_member_seen(seen_fields, ID_IDNUM)) {
+                    return false;
+                }
+
+                if (!reader.parse_integer(identity_value)) {
                     return false;
                 }
 
@@ -700,38 +719,59 @@ namespace {
             }
 
             if (key == "race") {
-                return mark_member_seen(seen_fields, ID_RACE)
-                    && reader.parse_integer(out_record.race);
+                if (!mark_member_seen(seen_fields, ID_RACE)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_record.race);
             }
 
             if (key == "sex") {
-                return mark_member_seen(seen_fields, ID_SEX)
-                    && reader.parse_integer(out_record.sex);
+                if (!mark_member_seen(seen_fields, ID_SEX)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_record.sex);
             }
 
             if (key == "bodytype") {
-                return mark_member_seen(seen_fields, ID_BODYTYPE)
-                    && reader.parse_integer(out_record.bodytype);
+                if (!mark_member_seen(seen_fields, ID_BODYTYPE)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_record.bodytype);
             }
 
             if (key == "language") {
-                return mark_member_seen(seen_fields, ID_LANGUAGE)
-                    && reader.parse_integer(out_record.language);
+                if (!mark_member_seen(seen_fields, ID_LANGUAGE)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_record.language);
             }
 
             if (key == "hometown") {
-                return mark_member_seen(seen_fields, ID_HOMETOWN)
-                    && reader.parse_integer(out_record.hometown);
+                if (!mark_member_seen(seen_fields, ID_HOMETOWN)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_record.hometown);
             }
 
             if (key == "weight") {
-                return mark_member_seen(seen_fields, ID_WEIGHT)
-                    && reader.parse_integer(out_record.weight);
+                if (!mark_member_seen(seen_fields, ID_WEIGHT)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_record.weight);
             }
 
             if (key == "height") {
-                return mark_member_seen(seen_fields, ID_HEIGHT)
-                    && reader.parse_integer(out_record.height);
+                if (!mark_member_seen(seen_fields, ID_HEIGHT)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_record.height);
             }
 
             return false;
@@ -745,33 +785,51 @@ namespace {
         std::uint32_t seen_fields = 0;
         const bool parsed = reader.parse_object([&](std::string_view key) -> bool {
             if (key == "level") {
-                return mark_member_seen(seen_fields, PROG_LEVEL)
-                    && reader.parse_integer(out_record.level);
+                if (!mark_member_seen(seen_fields, PROG_LEVEL)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_record.level);
             }
 
             if (key == "alignment") {
-                return mark_member_seen(seen_fields, PROG_ALIGNMENT)
-                    && reader.parse_integer(out_record.alignment);
+                if (!mark_member_seen(seen_fields, PROG_ALIGNMENT)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_record.alignment);
             }
 
             if (key == "mini_level") {
-                return mark_member_seen(seen_fields, PROG_MINI_LEVEL)
-                    && reader.parse_integer(out_record.mini_level);
+                if (!mark_member_seen(seen_fields, PROG_MINI_LEVEL)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_record.mini_level);
             }
 
             if (key == "max_mini_level") {
-                return mark_member_seen(seen_fields, PROG_MAX_MINI_LEVEL)
-                    && reader.parse_integer(out_record.max_mini_level);
+                if (!mark_member_seen(seen_fields, PROG_MAX_MINI_LEVEL)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_record.max_mini_level);
             }
 
             if (key == "spells_to_learn") {
-                return mark_member_seen(seen_fields, PROG_SPELLS_TO_LEARN)
-                    && reader.parse_integer(out_record.spells_to_learn);
+                if (!mark_member_seen(seen_fields, PROG_SPELLS_TO_LEARN)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_record.spells_to_learn);
             }
 
             if (key == "rerolls") {
-                return mark_member_seen(seen_fields, PROG_REROLLS)
-                    && reader.parse_integer(out_record.rerolls);
+                if (!mark_member_seen(seen_fields, PROG_REROLLS)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_record.rerolls);
             }
 
             return false;
@@ -785,18 +843,27 @@ namespace {
         std::uint32_t seen_fields = 0;
         const bool parsed = reader.parse_object([&](std::string_view key) -> bool {
             if (key == "drunk") {
-                return mark_member_seen(seen_fields, COND_DRUNK)
-                    && reader.parse_integer(out_record.drunk);
+                if (!mark_member_seen(seen_fields, COND_DRUNK)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_record.drunk);
             }
 
             if (key == "full") {
-                return mark_member_seen(seen_fields, COND_FULL)
-                    && reader.parse_integer(out_record.full);
+                if (!mark_member_seen(seen_fields, COND_FULL)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_record.full);
             }
 
             if (key == "thirst") {
-                return mark_member_seen(seen_fields, COND_THIRST)
-                    && reader.parse_integer(out_record.thirst);
+                if (!mark_member_seen(seen_fields, COND_THIRST)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_record.thirst);
             }
 
             return false;
@@ -810,23 +877,35 @@ namespace {
         std::uint32_t seen_fields = 0;
         const bool parsed = reader.parse_object([&](std::string_view key) -> bool {
             if (key == "birth") {
-                return mark_member_seen(seen_fields, TIMER_BIRTH)
-                    && reader.parse_integer(out_record.birth);
+                if (!mark_member_seen(seen_fields, TIMER_BIRTH)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_record.birth);
             }
 
             if (key == "last_logon") {
-                return mark_member_seen(seen_fields, TIMER_LAST_LOGON)
-                    && reader.parse_integer(out_record.last_logon);
+                if (!mark_member_seen(seen_fields, TIMER_LAST_LOGON)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_record.last_logon);
             }
 
             if (key == "played_seconds") {
-                return mark_member_seen(seen_fields, TIMER_PLAYED_SECONDS)
-                    && reader.parse_integer(out_record.played_seconds);
+                if (!mark_member_seen(seen_fields, TIMER_PLAYED_SECONDS)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_record.played_seconds);
             }
 
             if (key == "retired_on") {
-                return mark_member_seen(seen_fields, TIMER_RETIRED_ON)
-                    && reader.parse_integer(out_record.retired_on);
+                if (!mark_member_seen(seen_fields, TIMER_RETIRED_ON)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_record.retired_on);
             }
 
             return false;
@@ -840,13 +919,19 @@ namespace {
         std::uint32_t seen_fields = 0;
         const bool parsed = reader.parse_object([&](std::string_view key) -> bool {
             if (key == "raw") {
-                return mark_member_seen(seen_fields, PERC_RAW)
-                    && reader.parse_integer(out_record.raw_perception);
+                if (!mark_member_seen(seen_fields, PERC_RAW)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_record.raw_perception);
             }
 
             if (key == "current") {
-                return mark_member_seen(seen_fields, PERC_CURRENT)
-                    && reader.parse_integer(out_record.perception);
+                if (!mark_member_seen(seen_fields, PERC_CURRENT)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_record.perception);
             }
 
             return false;
@@ -861,8 +946,11 @@ namespace {
         const bool parsed = reader.parse_object([&](std::string_view key) -> bool {
             if (key == "load_room") {
                 std::int32_t room_number = 0;
-                if (!mark_member_seen(seen_fields, STATE_LOAD_ROOM)
-                    || !reader.parse_integer(room_number)) {
+                if (!mark_member_seen(seen_fields, STATE_LOAD_ROOM)) {
+                    return false;
+                }
+
+                if (!reader.parse_integer(room_number)) {
                     return false;
                 }
 
@@ -871,63 +959,99 @@ namespace {
             }
 
             if (key == "wimp_level") {
-                return mark_member_seen(seen_fields, STATE_WIMP_LEVEL)
-                    && reader.parse_integer(out_record.wimp_level);
+                if (!mark_member_seen(seen_fields, STATE_WIMP_LEVEL)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_record.wimp_level);
             }
 
             if (key == "freeze_level") {
-                return mark_member_seen(seen_fields, STATE_FREEZE_LEVEL)
-                    && reader.parse_integer(out_record.freeze_level);
+                if (!mark_member_seen(seen_fields, STATE_FREEZE_LEVEL)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_record.freeze_level);
             }
 
             if (key == "morale") {
-                return mark_member_seen(seen_fields, STATE_MORALE)
-                    && reader.parse_integer(out_record.morale);
+                if (!mark_member_seen(seen_fields, STATE_MORALE)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_record.morale);
             }
 
             if (key == "owner") {
-                return mark_member_seen(seen_fields, STATE_OWNER)
-                    && read_player_ref(reader, out_record.owner);
+                if (!mark_member_seen(seen_fields, STATE_OWNER)) {
+                    return false;
+                }
+
+                return read_player_ref(reader, out_record.owner);
             }
 
             if (key == "leg_encumbrance") {
-                return mark_member_seen(seen_fields, STATE_LEG_ENCUMBRANCE)
-                    && reader.parse_integer(out_record.leg_encumbrance);
+                if (!mark_member_seen(seen_fields, STATE_LEG_ENCUMBRANCE)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_record.leg_encumbrance);
             }
 
             if (key == "rp_flag") {
-                return mark_member_seen(seen_fields, STATE_RP_FLAG)
-                    && reader.parse_integer(out_record.rp_flag);
+                if (!mark_member_seen(seen_fields, STATE_RP_FLAG)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_record.rp_flag);
             }
 
             if (key == "will_teach") {
-                return mark_member_seen(seen_fields, STATE_WILL_TEACH)
-                    && reader.parse_integer(out_record.will_teach);
+                if (!mark_member_seen(seen_fields, STATE_WILL_TEACH)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_record.will_teach);
             }
 
             if (key == "tactics") {
-                return mark_member_seen(seen_fields, STATE_TACTICS)
-                    && reader.parse_integer(out_record.tactics);
+                if (!mark_member_seen(seen_fields, STATE_TACTICS)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_record.tactics);
             }
 
             if (key == "shooting") {
-                return mark_member_seen(seen_fields, STATE_SHOOTING)
-                    && reader.parse_integer(out_record.shooting);
+                if (!mark_member_seen(seen_fields, STATE_SHOOTING)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_record.shooting);
             }
 
             if (key == "casting") {
-                return mark_member_seen(seen_fields, STATE_CASTING)
-                    && reader.parse_integer(out_record.casting);
+                if (!mark_member_seen(seen_fields, STATE_CASTING)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_record.casting);
             }
 
             if (key == "two_handed") {
-                return mark_member_seen(seen_fields, STATE_TWO_HANDED)
-                    && reader.parse_boolean(out_record.two_handed);
+                if (!mark_member_seen(seen_fields, STATE_TWO_HANDED)) {
+                    return false;
+                }
+
+                return reader.parse_boolean(out_record.two_handed);
             }
 
             if (key == "specialization") {
-                return mark_member_seen(seen_fields, STATE_SPECIALIZATION)
-                    && reader.parse_integer(out_record.specialization);
+                if (!mark_member_seen(seen_fields, STATE_SPECIALIZATION)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_record.specialization);
             }
 
             return false;
@@ -960,77 +1084,123 @@ namespace {
             }
 
             if (key == "gold") {
-                return mark_member_seen(seen_fields, PTS_GOLD) && reader.parse_integer(points.gold);
+                if (!mark_member_seen(seen_fields, PTS_GOLD)) {
+                    return false;
+                }
+
+                return reader.parse_integer(points.gold);
             }
 
             if (key == "experience") {
-                return mark_member_seen(seen_fields, PTS_EXPERIENCE)
-                    && reader.parse_integer(points.experience);
+                if (!mark_member_seen(seen_fields, PTS_EXPERIENCE)) {
+                    return false;
+                }
+
+                return reader.parse_integer(points.experience);
             }
 
             if (key == "spirit") {
-                return mark_member_seen(seen_fields, PTS_SPIRIT)
-                    && reader.parse_integer(points.spirit);
+                if (!mark_member_seen(seen_fields, PTS_SPIRIT)) {
+                    return false;
+                }
+
+                return reader.parse_integer(points.spirit);
             }
 
             if (key == "mana_regen") {
-                return mark_member_seen(seen_fields, PTS_MANA_REGEN)
-                    && reader.parse_integer(points.mana_regen);
+                if (!mark_member_seen(seen_fields, PTS_MANA_REGEN)) {
+                    return false;
+                }
+
+                return reader.parse_integer(points.mana_regen);
             }
 
             if (key == "health_regen") {
-                return mark_member_seen(seen_fields, PTS_HEALTH_REGEN)
-                    && reader.parse_integer(points.health_regen);
+                if (!mark_member_seen(seen_fields, PTS_HEALTH_REGEN)) {
+                    return false;
+                }
+
+                return reader.parse_integer(points.health_regen);
             }
 
             if (key == "move_regen") {
-                return mark_member_seen(seen_fields, PTS_MOVE_REGEN)
-                    && reader.parse_integer(points.move_regen);
+                if (!mark_member_seen(seen_fields, PTS_MOVE_REGEN)) {
+                    return false;
+                }
+
+                return reader.parse_integer(points.move_regen);
             }
 
             if (key == "ob") {
-                return mark_member_seen(seen_fields, PTS_OB)
-                    && reader.parse_integer(points.offense);
+                if (!mark_member_seen(seen_fields, PTS_OB)) {
+                    return false;
+                }
+
+                return reader.parse_integer(points.offense);
             }
 
             if (key == "damage") {
-                return mark_member_seen(seen_fields, PTS_DAMAGE)
-                    && reader.parse_integer(points.damage);
+                if (!mark_member_seen(seen_fields, PTS_DAMAGE)) {
+                    return false;
+                }
+
+                return reader.parse_integer(points.damage);
             }
 
             if (key == "energy_regen") {
-                return mark_member_seen(seen_fields, PTS_ENERGY_REGEN)
-                    && reader.parse_integer(points.energy_regen);
+                if (!mark_member_seen(seen_fields, PTS_ENERGY_REGEN)) {
+                    return false;
+                }
+
+                return reader.parse_integer(points.energy_regen);
             }
 
             if (key == "parry") {
-                return mark_member_seen(seen_fields, PTS_PARRY)
-                    && reader.parse_integer(points.parry);
+                if (!mark_member_seen(seen_fields, PTS_PARRY)) {
+                    return false;
+                }
+
+                return reader.parse_integer(points.parry);
             }
 
             if (key == "dodge") {
-                return mark_member_seen(seen_fields, PTS_DODGE)
-                    && reader.parse_integer(points.dodge);
+                if (!mark_member_seen(seen_fields, PTS_DODGE)) {
+                    return false;
+                }
+
+                return reader.parse_integer(points.dodge);
             }
 
             if (key == "encumbrance") {
-                return mark_member_seen(seen_fields, PTS_ENCUMBRANCE)
-                    && reader.parse_integer(points.encumbrance);
+                if (!mark_member_seen(seen_fields, PTS_ENCUMBRANCE)) {
+                    return false;
+                }
+
+                return reader.parse_integer(points.encumbrance);
             }
 
             if (key == "willpower") {
-                return mark_member_seen(seen_fields, PTS_WILLPOWER)
-                    && reader.parse_integer(points.willpower);
+                if (!mark_member_seen(seen_fields, PTS_WILLPOWER)) {
+                    return false;
+                }
+
+                return reader.parse_integer(points.willpower);
             }
 
             if (key == "spell_pen") {
-                return mark_member_seen(seen_fields, PTS_SPELL_PEN)
-                    && reader.parse_integer(points.spell_pen);
+                if (!mark_member_seen(seen_fields, PTS_SPELL_PEN)) {
+                    return false;
+                }
+
+                return reader.parse_integer(points.spell_pen);
             }
 
             if (key == "spell_power") {
-                return mark_member_seen(seen_fields, PTS_SPELL_POWER)
-                    && reader.parse_integer(points.spell_power);
+                if (!mark_member_seen(seen_fields, PTS_SPELL_POWER)) {
+                    return false;
+                }
+
+                return reader.parse_integer(points.spell_power);
             }
 
             return false;
@@ -1045,23 +1215,35 @@ namespace {
         std::uint32_t seen_fields = 0;
         return reader.parse_object([&](std::string_view key) -> bool {
             if (key == "level") {
-                return mark_member_seen(seen_fields, PROF_LEVEL)
-                    && reader.parse_integer(out_profession.level);
+                if (!mark_member_seen(seen_fields, PROF_LEVEL)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_profession.level);
             }
 
             if (key == "points") {
-                return mark_member_seen(seen_fields, PROF_POINTS)
-                    && reader.parse_integer(out_profession.points);
+                if (!mark_member_seen(seen_fields, PROF_POINTS)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_profession.points);
             }
 
             if (key == "coeff") {
-                return mark_member_seen(seen_fields, PROF_COEFF)
-                    && reader.parse_integer(out_profession.coeff);
+                if (!mark_member_seen(seen_fields, PROF_COEFF)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_profession.coeff);
             }
 
             if (key == "experience") {
-                return mark_member_seen(seen_fields, PROF_EXPERIENCE)
-                    && reader.parse_integer(out_profession.experience);
+                if (!mark_member_seen(seen_fields, PROF_EXPERIENCE)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_profession.experience);
             }
 
             return false;
@@ -1099,23 +1281,35 @@ namespace {
         std::uint32_t seen_groups = 0;
         const bool parsed = reader.parse_object([&](std::string_view key) -> bool {
             if (key == "player") {
-                return mark_member_seen(seen_groups, FLAGS_PLAYER)
-                    && read_flag_array(reader, out_record.player_flags);
+                if (!mark_member_seen(seen_groups, FLAGS_PLAYER)) {
+                    return false;
+                }
+
+                return read_flag_array(reader, out_record.player_flags);
             }
 
             if (key == "preferences") {
-                return mark_member_seen(seen_groups, FLAGS_PREFERENCES)
-                    && read_flag_array(reader, out_record.preference_flags);
+                if (!mark_member_seen(seen_groups, FLAGS_PREFERENCES)) {
+                    return false;
+                }
+
+                return read_flag_array(reader, out_record.preference_flags);
             }
 
             if (key == "affected") {
-                return mark_member_seen(seen_groups, FLAGS_AFFECTED)
-                    && read_flag_array(reader, out_record.affected_flags);
+                if (!mark_member_seen(seen_groups, FLAGS_AFFECTED)) {
+                    return false;
+                }
+
+                return read_flag_array(reader, out_record.affected_flags);
             }
 
             if (key == "hide") {
-                return mark_member_seen(seen_groups, FLAGS_HIDE)
-                    && read_flag_array(reader, out_record.hide_flags);
+                if (!mark_member_seen(seen_groups, FLAGS_HIDE)) {
+                    return false;
+                }
+
+                return read_flag_array(reader, out_record.hide_flags);
             }
 
             return false;
@@ -1131,22 +1325,29 @@ namespace {
                 return false;
             }
 
-            const auto emplaced = in_out_record.colors.try_emplace(std::string(slot_key));
-            if (!emplaced.second) {
+            std::string owned_key(slot_key);
+            const auto [slot_entry, inserted] = in_out_record.colors.try_emplace(std::move(owned_key));
+            if (!inserted) {
                 return false;
             }
 
-            ColorSetting& slot_setting = emplaced.first->second;
+            ColorSetting& slot_setting = slot_entry->second;
             std::uint32_t seen_fields = 0;
             return reader.parse_object([&](std::string_view channel_key) -> bool {
                 if (channel_key == "foreground") {
-                    return mark_member_seen(seen_fields, SLOT_FOREGROUND)
-                        && read_color_value(reader, slot_setting.foreground);
+                    if (!mark_member_seen(seen_fields, SLOT_FOREGROUND)) {
+                        return false;
+                    }
+
+                    return read_color_value(reader, slot_setting.foreground);
                 }
 
                 if (channel_key == "background") {
-                    return mark_member_seen(seen_fields, SLOT_BACKGROUND)
-                        && read_color_value(reader, slot_setting.background);
+                    if (!mark_member_seen(seen_fields, SLOT_BACKGROUND)) {
+                        return false;
+                    }
+
+                    return read_color_value(reader, slot_setting.background);
                 }
 
                 return false;
@@ -1170,8 +1371,11 @@ namespace {
             }
 
             const std::uint32_t language_bit = 1u << language_index;
-            return mark_member_seen(seen_languages, language_bit)
-                && reader.parse_integer(out_record.talks[language_index]);
+            if (!mark_member_seen(seen_languages, language_bit)) {
+                return false;
+            }
+
+            return reader.parse_integer(out_record.talks[language_index]);
         });
     }
 
@@ -1205,43 +1409,67 @@ namespace {
         std::uint32_t seen_fields = 0;
         const bool parsed = reader.parse_object([&](std::string_view key) -> bool {
             if (key == "type") {
-                return mark_member_seen(seen_fields, CHAR_AFF_TYPE)
-                    && reader.parse_integer(affect.type);
+                if (!mark_member_seen(seen_fields, CHAR_AFF_TYPE)) {
+                    return false;
+                }
+
+                return reader.parse_integer(affect.type);
             }
 
             if (key == "duration") {
-                return mark_member_seen(seen_fields, CHAR_AFF_DURATION)
-                    && reader.parse_integer(affect.duration);
+                if (!mark_member_seen(seen_fields, CHAR_AFF_DURATION)) {
+                    return false;
+                }
+
+                return reader.parse_integer(affect.duration);
             }
 
             if (key == "time_phase") {
-                return mark_member_seen(seen_fields, CHAR_AFF_TIME_PHASE)
-                    && reader.parse_integer(affect.time_phase);
+                if (!mark_member_seen(seen_fields, CHAR_AFF_TIME_PHASE)) {
+                    return false;
+                }
+
+                return reader.parse_integer(affect.time_phase);
             }
 
             if (key == "modifier") {
-                return mark_member_seen(seen_fields, CHAR_AFF_MODIFIER)
-                    && reader.parse_integer(affect.modifier);
+                if (!mark_member_seen(seen_fields, CHAR_AFF_MODIFIER)) {
+                    return false;
+                }
+
+                return reader.parse_integer(affect.modifier);
             }
 
             if (key == "location") {
-                return mark_member_seen(seen_fields, CHAR_AFF_LOCATION)
-                    && reader.parse_integer(affect.location);
+                if (!mark_member_seen(seen_fields, CHAR_AFF_LOCATION)) {
+                    return false;
+                }
+
+                return reader.parse_integer(affect.location);
             }
 
             if (key == "counter") {
-                return mark_member_seen(seen_fields, CHAR_AFF_COUNTER)
-                    && reader.parse_integer(affect.counter);
+                if (!mark_member_seen(seen_fields, CHAR_AFF_COUNTER)) {
+                    return false;
+                }
+
+                return reader.parse_integer(affect.counter);
             }
 
             if (key == "effect_modifier") {
-                return mark_member_seen(seen_fields, CHAR_AFF_EFFECT_MODIFIER)
-                    && reader.parse_integer(affect.effect_modifier);
+                if (!mark_member_seen(seen_fields, CHAR_AFF_EFFECT_MODIFIER)) {
+                    return false;
+                }
+
+                return reader.parse_integer(affect.effect_modifier);
             }
 
             if (key == "flags") {
-                return mark_member_seen(seen_fields, CHAR_AFF_FLAGS)
-                    && read_flag_array(reader, affect.flags);
+                if (!mark_member_seen(seen_fields, CHAR_AFF_FLAGS)) {
+                    return false;
+                }
+
+                return read_flag_array(reader, affect.flags);
             }
 
             return false;
@@ -1252,7 +1480,8 @@ namespace {
             return false;
         }
 
-        affect.source_element.assign(reader.slice_from(element_start));
+        const std::string_view slice = reader.slice_from(element_start);
+        affect.source_element.assign(slice);
         in_out_record.affects.push_back(std::move(affect));
         return true;
     }
@@ -1271,86 +1500,147 @@ namespace {
 
         const bool parsed = reader.parse_object([&](std::string_view key) -> bool {
             if (key == "schema_version") {
-                return mark_member_seen(root_seen, ROOT_SCHEMA_VERSION)
-                    && reader.parse_integer(out_record.schema_version);
+                if (!mark_member_seen(root_seen, ROOT_SCHEMA_VERSION)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_record.schema_version);
             }
 
             if (key == "character_name") {
-                return mark_member_seen(root_seen, ROOT_CHARACTER_NAME)
-                    && reader.parse_string(out_record.name);
+                if (!mark_member_seen(root_seen, ROOT_CHARACTER_NAME)) {
+                    return false;
+                }
+
+                return reader.parse_string(out_record.name);
             }
 
             if (key == "title") {
-                return mark_member_seen(root_seen, ROOT_TITLE)
-                    && reader.parse_string(out_record.title);
+                if (!mark_member_seen(root_seen, ROOT_TITLE)) {
+                    return false;
+                }
+
+                return reader.parse_string(out_record.title);
             }
 
             if (key == "description") {
-                return mark_member_seen(root_seen, ROOT_DESCRIPTION)
-                    && reader.parse_string(out_record.description);
+                if (!mark_member_seen(root_seen, ROOT_DESCRIPTION)) {
+                    return false;
+                }
+
+                return reader.parse_string(out_record.description);
             }
 
             if (key == "identity") {
-                return mark_member_seen(root_seen, ROOT_IDENTITY)
-                    && read_identity(reader, out_record);
+                if (!mark_member_seen(root_seen, ROOT_IDENTITY)) {
+                    return false;
+                }
+
+                return read_identity(reader, out_record);
             }
 
             if (key == "progression") {
-                return mark_member_seen(root_seen, ROOT_PROGRESSION)
-                    && read_progression(reader, out_record);
+                if (!mark_member_seen(root_seen, ROOT_PROGRESSION)) {
+                    return false;
+                }
+
+                return read_progression(reader, out_record);
             }
 
             if (key == "conditions") {
-                return mark_member_seen(root_seen, ROOT_CONDITIONS)
-                    && read_conditions(reader, out_record);
+                if (!mark_member_seen(root_seen, ROOT_CONDITIONS)) {
+                    return false;
+                }
+
+                return read_conditions(reader, out_record);
             }
 
             if (key == "timers") {
-                return mark_member_seen(root_seen, ROOT_TIMERS) && read_timers(reader, out_record);
+                if (!mark_member_seen(root_seen, ROOT_TIMERS)) {
+                    return false;
+                }
+
+                return read_timers(reader, out_record);
             }
 
             if (key == "perception") {
-                return mark_member_seen(root_seen, ROOT_PERCEPTION)
-                    && read_perception(reader, out_record);
+                if (!mark_member_seen(root_seen, ROOT_PERCEPTION)) {
+                    return false;
+                }
+
+                return read_perception(reader, out_record);
             }
 
             if (key == "state") {
-                return mark_member_seen(root_seen, ROOT_STATE) && read_state(reader, out_record);
+                if (!mark_member_seen(root_seen, ROOT_STATE)) {
+                    return false;
+                }
+
+                return read_state(reader, out_record);
             }
 
             if (key == "abilities") {
-                return mark_member_seen(root_seen, ROOT_ABILITIES)
-                    && read_abilities_group(reader, out_record);
+                if (!mark_member_seen(root_seen, ROOT_ABILITIES)) {
+                    return false;
+                }
+
+                return read_abilities_group(reader, out_record);
             }
 
             if (key == "points") {
-                return mark_member_seen(root_seen, ROOT_POINTS) && read_points(reader, out_record);
+                if (!mark_member_seen(root_seen, ROOT_POINTS)) {
+                    return false;
+                }
+
+                return read_points(reader, out_record);
             }
 
             if (key == "professions") {
-                return mark_member_seen(root_seen, ROOT_PROFESSIONS)
-                    && read_professions(reader, out_record);
+                if (!mark_member_seen(root_seen, ROOT_PROFESSIONS)) {
+                    return false;
+                }
+
+                return read_professions(reader, out_record);
             }
 
             if (key == "flags") {
-                return mark_member_seen(root_seen, ROOT_FLAGS) && read_flags(reader, out_record);
+                if (!mark_member_seen(root_seen, ROOT_FLAGS)) {
+                    return false;
+                }
+
+                return read_flags(reader, out_record);
             }
 
             if (key == "color_mask") {
-                return mark_member_seen(root_seen, ROOT_COLOR_MASK)
-                    && reader.parse_integer(out_record.color_mask);
+                if (!mark_member_seen(root_seen, ROOT_COLOR_MASK)) {
+                    return false;
+                }
+
+                return reader.parse_integer(out_record.color_mask);
             }
 
             if (key == "colors") {
-                return mark_member_seen(root_seen, ROOT_COLORS) && read_colors(reader, out_record);
+                if (!mark_member_seen(root_seen, ROOT_COLORS)) {
+                    return false;
+                }
+
+                return read_colors(reader, out_record);
             }
 
             if (key == "talks") {
-                return mark_member_seen(root_seen, ROOT_TALKS) && read_talks(reader, out_record);
+                if (!mark_member_seen(root_seen, ROOT_TALKS)) {
+                    return false;
+                }
+
+                return read_talks(reader, out_record);
             }
 
             if (key == "skills") {
-                return mark_member_seen(root_seen, ROOT_SKILLS) && read_skills(reader, out_record);
+                if (!mark_member_seen(root_seen, ROOT_SKILLS)) {
+                    return false;
+                }
+
+                return read_skills(reader, out_record);
             }
 
             if (key == "affects") {
@@ -1373,7 +1663,11 @@ namespace {
 
 bool direct_encode(const CharacterRecord& record, std::string& out_json)
 {
-    if (!validate_character(record) || !has_only_named_skills(record)) {
+    if (!validate_character(record)) {
+        return false;
+    }
+
+    if (!has_only_named_skills(record)) {
         return false;
     }
 
@@ -1404,7 +1698,11 @@ bool direct_encode(const CharacterRecord& record, std::string& out_json)
 
 bool try_direct_decode(std::string_view input, CharacterRecord& out_record)
 {
-    return read_character_members(input, out_record) && validate_character(out_record);
+    if (!read_character_members(input, out_record)) {
+        return false;
+    }
+
+    return validate_character(out_record);
 }
 
 } // namespace rots::persistence_codec::detail

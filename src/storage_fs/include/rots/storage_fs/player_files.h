@@ -1,5 +1,6 @@
 #ifndef ROTS_STORAGE_FS_PLAYER_FILES_H
 #define ROTS_STORAGE_FS_PLAYER_FILES_H
+
 #include "rots/storage_fs/atomic_file_store.h"
 #include "rots/storage_ports/account_store.h"
 #include "rots/storage_ports/character_store.h"
@@ -30,13 +31,14 @@ public:
     // name is a CONFLICT. Any failure aborts the batch.
     [[nodiscard]] storage_ports::StoreStatus save(storage_ports::TransactionGuard& batch,
         const persistence_dto::AccountRecord& account) override;
-    // Return every account, or none before the first save. A damaged entry fails the whole
-    // read; a repeated account name is a CONFLICT.
+    // Return every account, or none before the first save. See AccountStore::list_all() for
+    // read-failure semantics; a repeated account name is a CONFLICT.
     [[nodiscard]] storage_ports::StoreResult<std::vector<persistence_dto::AccountRecord>>
     list_all() const override;
     // Load a character. A record with another name or no ID is CORRUPT_DATA.
     [[nodiscard]] storage_ports::StoreResult<persistence_dto::CharacterRecord> load_character(
         storage_ports::CharacterKey key) const override;
+    // Load committed equipment and follower inventory for a character.
     [[nodiscard]] storage_ports::StoreResult<persistence_dto::InventoryBundleRecord>
     load_inventory(storage_ports::CharacterKey key) const override;
     // Stage a character. Its ID must be nonzero and unchanged for an existing name. That ID
@@ -64,7 +66,7 @@ public:
     [[nodiscard]] storage_ports::StoreStatus save_vault(storage_ports::TransactionGuard& batch,
         std::string_view normalized_account_name, Side side,
         const persistence_dto::BankVaultRecord& vault) override;
-    // Read an existing newest-first history.
+    // Read an existing exploit history in ExploitLogStore::load_history() order.
     [[nodiscard]] storage_ports::StoreResult<persistence_dto::ExploitHistory> load_history(
         storage_ports::CharacterKey key) const override;
     // Prepend to a committed character or one saved earlier in this batch.
@@ -76,6 +78,7 @@ public:
 private:
     AtomicFileStore& files; // Borrowed store that every read and staged write goes through.
 };
+
 } // namespace rots::storage_fs
 
 #endif

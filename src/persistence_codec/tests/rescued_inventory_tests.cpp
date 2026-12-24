@@ -14,12 +14,12 @@ namespace {
     constexpr std::size_t FOLLOWER_SIZE = 28;
     constexpr std::int32_t END_RECORD = -17;
 
-    // Writes the low width bytes of value at offset, least significant first.
-    void put(std::string& in_out_bytes, std::size_t offset, std::int32_t value, int width = 4)
+    // Writes the low width bytes of value into out_bytes at offset, least significant first.
+    void put(std::string& out_bytes, std::size_t offset, std::int32_t value, int width = 4)
     {
         for (int index = 0; index < width; ++index) {
             const std::uint32_t octet = static_cast<std::uint32_t>(value) >> (8 * index);
-            in_out_bytes[offset + index] = static_cast<char>(octet & 0xFF);
+            out_bytes[offset + index] = static_cast<char>(octet & 0xFF);
         }
     }
 
@@ -33,15 +33,23 @@ namespace {
 
     // One complete save: two objects, a board point, an alias and a follower wearing one object.
     struct Save {
-        std::string owned; // Rent header, objects 101 and 102 and their end marker.
-        std::string points; // First board point is 9.
-        std::string aliases; // "k" runs "kill".
-        std::string followers; // Mobile 300 with object 103, then both end markers.
+        // Rent header followed by objects 101 and 102 and their end marker.
+        std::string owned;
+        // Board-point section whose first entry is 9.
+        std::string points;
+        // Alias section mapping "k" to "kill".
+        std::string aliases;
+        // Follower section holding mobile 300 with object 103 and both end markers.
+        std::string followers;
 
+        // Builds a valid binary inventory save across all four sections.
         Save()
         {
             owned.assign(RENT_HEADER_SIZE, '\0');
-            owned += object(101) + object(102) + object(END_RECORD);
+            const std::string first_object = object(101);
+            const std::string second_object = object(102);
+            const std::string end_object = object(END_RECORD);
+            owned += first_object + second_object + end_object;
             points.assign(BOARD_POINTS_SIZE, '\0');
             put(points, 0, 9, 2);
             std::string keyword(ALIAS_KEYWORD_SIZE, '\0');
@@ -52,10 +60,15 @@ namespace {
             put(follower, 0, 300);
             std::string end(FOLLOWER_SIZE, '\0');
             put(end, 0, END_RECORD);
-            followers = follower + object(103) + object(END_RECORD) + end;
+            const std::string follower_object = object(103);
+            followers = follower + follower_object + end_object + end;
         }
 
-        std::string bytes() const { return owned + points + aliases + followers; }
+        // Returns the concatenated binary inventory save covering all sections.
+        std::string bytes() const
+        {
+            return owned + points + aliases + followers;
+        }
     };
 
     TEST(RescuedInventory, KeepsTheCharactersObjectsWhereverALaterSectionIsCut)
@@ -102,8 +115,8 @@ namespace {
     {
         const Save save;
         for (std::size_t length = 0; length < save.owned.size(); ++length) {
-            const Result<RescuedInventory> rescued
-                = LegacyMigrationAdapter::rescue_inventory(save.owned.substr(0, length));
+            const std::string cut = save.owned.substr(0, length);
+            const Result<RescuedInventory> rescued = LegacyMigrationAdapter::rescue_inventory(cut);
             ASSERT_FALSE(rescued) << length;
             EXPECT_EQ(*rescued.error(), CodecError::MALFORMED) << length;
         }
@@ -111,14 +124,18 @@ namespace {
 
     TEST(RescuedInventory, RefusesASaveThatNeedsNoRescue)
     {
-        const Result<RescuedInventory> rescued = LegacyMigrationAdapter::rescue_inventory(Save().bytes());
+        const Save save;
+        const std::string whole = save.bytes();
+        const Result<RescuedInventory> rescued = LegacyMigrationAdapter::rescue_inventory(whole);
         ASSERT_FALSE(rescued);
         EXPECT_EQ(*rescued.error(), CodecError::INVALID_RECORD);
     }
 
     TEST(RescuedInventory, DropsFollowersThatDoNotEndWhereTheFileEnds)
     {
-        const Result<RescuedInventory> rescued = LegacyMigrationAdapter::rescue_inventory(Save().bytes() + "x");
+        const Save save;
+        const std::string with_trailing = save.bytes() + "x";
+        const Result<RescuedInventory> rescued = LegacyMigrationAdapter::rescue_inventory(with_trailing);
         ASSERT_TRUE(rescued);
         EXPECT_EQ(rescued.value()->first_lost, InventorySection::FOLLOWERS);
         EXPECT_TRUE(rescued.value()->record.followers.empty());

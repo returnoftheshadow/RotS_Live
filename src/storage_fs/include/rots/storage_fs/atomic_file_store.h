@@ -56,14 +56,14 @@ struct Reservation {
 // other hard links intact.
 class AtomicFileStore final : public storage_ports::TransactionCoordinator {
 public:
-    // Store the root unchecked. Every operation that uses the disk checks it and can fail.
+    // Root validation is deferred to disk operations, which can fail.
     // Keep the optional synchronous issue sink alive as long as the store and its guards.
     AtomicFileStore(std::filesystem::path lib_root, diagnostic_log::DiagnosticLogger& logger,
         FileIssueSink* sink = nullptr);
     AtomicFileStore(const AtomicFileStore&) = delete;
     AtomicFileStore& operator=(const AtomicFileStore&) = delete;
 
-    // Return all bytes, including embedded zeros, or NOT_FOUND for a missing file.
+    // Return all committed bytes, including embedded zeros, or NOT_FOUND for a missing file.
     [[nodiscard]] storage_ports::StoreResult<std::string> read(
         const std::filesystem::path& key) const;
     // Like read, but reject oversized input with CORRUPT_DATA without returning any prefix.
@@ -72,7 +72,6 @@ public:
     // Return the bytes staged for this exact key in this store's open batch, or the committed
     // bytes when none are staged. A staged erase is NOT_FOUND. Another store's guard is
     // INVALID_ARGUMENT; a finished or aborted batch is TRANSACTION_CLOSED or ABORTED.
-    // read() never sees staged bytes.
     [[nodiscard]] storage_ports::StoreResult<std::string> read_for_update(
         const storage_ports::TransactionGuard& batch, const std::filesystem::path& key) const;
     // Atomically replace one file or create it. See published() for cleanup errors.
@@ -102,15 +101,15 @@ public:
         const std::filesystem::path& directory, std::size_t max_children,
         ReservationPolicy policy = ReservationPolicy::REJECT) const;
     // Return the reservations unfinished commits left in this directory, sorted by target.
-    // One holding anything but its own files fails the call with RECOVERY_REQUIRED. Changes
-    // nothing. Call under exclusive access.
+    // One holding anything but its own files fails the call with RECOVERY_REQUIRED. Call
+    // under exclusive access.
     [[nodiscard]] storage_ports::StoreResult<std::vector<Reservation>> inspect_recovery(
         const std::filesystem::path& directory = { }) const;
     // Remove this target's empty reservation after operator inspection. One that holds files
     // is RECOVERY_REQUIRED; a missing one is NOT_FOUND.
     [[nodiscard]] storage_ports::StoreStatus release_empty_reservation(
         const std::filesystem::path& key);
-    // Readers can observe intermediate states between atomic renames. Publication failures
+    // Readers can observe intermediate states between individual file updates. Publication failures
     // trigger rollback attempts. Cleanup can fail after all writes succeed. Check published()
     // and StoreError before retrying.
     [[nodiscard]] storage_ports::StoreResult<std::unique_ptr<storage_ports::TransactionGuard>>

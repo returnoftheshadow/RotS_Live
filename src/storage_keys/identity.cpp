@@ -2,8 +2,14 @@
 
 #include "rots/text_formatting/ascii.h"
 
+#include <cstddef>
+
 namespace rots::storage_keys {
 namespace {
+    // Maximum byte length of a normalized account or character key.
+    constexpr std::size_t MAX_NAME_LENGTH = 20;
+    // Maximum byte length of a normalized email address.
+    constexpr std::size_t MAX_EMAIL_LENGTH = 100;
     // Allowed in a normalized account or character key.
     constexpr std::string_view NAME_CHARACTERS = "abcdefghijklmnopqrstuvwxyz0123456789_-";
     // Allowed before the '@' of a normalized email.
@@ -20,8 +26,12 @@ std::string normalize(std::string_view input)
 
 bool valid_name(std::string_view name)
 {
-    return !name.empty() && name.size() <= 20
-        && name.find_first_not_of(NAME_CHARACTERS) == name.npos;
+    if (name.empty() || name.size() > MAX_NAME_LENGTH) {
+        return false;
+    }
+
+    const std::size_t invalid_pos = name.find_first_not_of(NAME_CHARACTERS);
+    return invalid_pos == std::string_view::npos;
 }
 
 bool valid_character_name(std::string_view name)
@@ -34,17 +44,32 @@ bool valid_character_name(std::string_view name)
 bool valid_email(std::string_view email)
 {
     const std::size_t separator = email.find('@');
-    if (email.size() > 100 || separator == email.npos || !separator
-        || separator + 1 == email.size() || email.find("..") != email.npos) {
+    if (email.size() > MAX_EMAIL_LENGTH || separator == std::string_view::npos || separator == 0
+        || separator + 1 == email.size()) {
+        return false;
+    }
+
+    if (email.find("..") != std::string_view::npos) {
         return false;
     }
 
     const std::string_view local = email.substr(0, separator);
     const std::string_view domain = email.substr(separator + 1);
-    return local.front() != '.' && local.back() != '.' && domain.front() != '.'
-        && domain.back() != '.' && domain.find('.') != domain.npos
-        && local.find_first_not_of(EMAIL_LOCAL_CHARACTERS) == local.npos
-        && domain.find_first_not_of(EMAIL_DOMAIN_CHARACTERS) == domain.npos;
+    if (local.front() == '.' || local.back() == '.' || domain.front() == '.' || domain.back() == '.') {
+        return false;
+    }
+
+    if (domain.find('.') == std::string_view::npos) {
+        return false;
+    }
+
+    const std::size_t invalid_local = local.find_first_not_of(EMAIL_LOCAL_CHARACTERS);
+    if (invalid_local != std::string_view::npos) {
+        return false;
+    }
+
+    const std::size_t invalid_domain = domain.find_first_not_of(EMAIL_DOMAIN_CHARACTERS);
+    return invalid_domain == std::string_view::npos;
 }
 
 } // namespace rots::storage_keys

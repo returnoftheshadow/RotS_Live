@@ -11,7 +11,6 @@
 
 #include <algorithm>
 #include <array>
-#include <iterator>
 #include <optional>
 #include <string_view>
 #include <type_traits>
@@ -60,7 +59,7 @@ namespace {
     };
 
     // One entry for each race class_catalog::playable_races() lists.
-    constexpr RaceStart RACE_STARTS[] = {
+    constexpr std::array<RaceStart, 10> RACE_STARTS = { {
         { class_catalog::RACE_HUMAN, "the Human" },
         { class_catalog::RACE_DWARF, "the Dwarf" },
         { class_catalog::RACE_WOOD_ELF, "the Elf" },
@@ -71,16 +70,16 @@ namespace {
         { class_catalog::RACE_URUK_LHUTH, "the Uruk-lhuth" },
         { class_catalog::RACE_OLOG_HAI, "the Olog-hai" },
         { class_catalog::RACE_HARADRIM, "the Haradrim" },
-    };
+    } };
     using PlayableRaces = std::decay_t<decltype(class_catalog::playable_races())>;
-    static_assert(std::size(RACE_STARTS) == std::tuple_size_v<PlayableRaces>);
+    static_assert(RACE_STARTS.size() == std::tuple_size_v<PlayableRaces>);
 
-    // Returns what race gives, or null for a race no player can create.
+    // Returns what race gives, or nullptr for a race no player can create.
     const RaceStart* find_race_start(int race)
     {
-        const auto found = std::find_if(std::begin(RACE_STARTS), std::end(RACE_STARTS),
+        const auto found = std::find_if(RACE_STARTS.begin(), RACE_STARTS.end(),
             [race](const RaceStart& start) -> bool { return start.race == race; });
-        if (found == std::end(RACE_STARTS)) {
+        if (found == RACE_STARTS.end()) {
             return nullptr;
         }
         return &*found;
@@ -158,8 +157,9 @@ namespace {
         rolls.hometown = random.next_int(1, HOMETOWN_COUNT);
         rolls.weight = roll_size(random, usual_weight);
         rolls.height = roll_size(random, usual_height);
-        rolls.scores = roll_base_abilities(
-            random, draft.points.split(), draft.race, CREATION_ABILITY_SUMS);
+        const class_catalog::ProfessionPoints::Split& points_split = draft.points.split();
+        rolls.scores
+            = roll_base_abilities(random, points_split, draft.race, CREATION_ABILITY_SUMS);
         rolls.base_hit = roll_base_hit(random);
         rolls.gold = random.next_int(MIN_START_GOLD, MAX_START_GOLD);
         rolls.base_hit += roll_lucky_hit_points(random);
@@ -170,18 +170,22 @@ namespace {
     // reaches level 2.
     int start_profession_level(const CharacterCreationDraft& draft, int profession)
     {
-        const int coefficient = class_catalog::profession_coefficient(
-            draft.points.points(profession), profession, draft.race);
+        const int profession_points = draft.points.points(profession);
+        const int coefficient
+            = class_catalog::profession_coefficient(profession_points, profession, draft.race);
         return coefficient * START_MINI_LEVEL / 100000;
     }
 
+    // Builds the initial CharacterRecord::Profession entry for one profession.
     CharacterRecord::Profession start_profession(
         const CharacterCreationDraft& draft, int profession)
     {
         const int points = draft.points.points(profession);
-        return { start_profession_level(draft, profession), points, points, 0 };
+        const int level = start_profession_level(draft, profession);
+        return { level, points, points, 0 };
     }
 
+    // Packs rolled ability scores and base resource pools into a CharacterRecord::Abilities struct.
     CharacterRecord::Abilities to_record(const BaseAbilities& scores, int hit, int mana, int move)
     {
         return { scores.strength, scores.learning, scores.intelligence, scores.will,
@@ -199,23 +203,24 @@ namespace {
         return colors;
     }
 
-    // Fills in the abilities, pools and scores that follow from the rolls. The race, levels and
-    // professions must already be in out_character.
-    void fill_scores(const StartRolls& rolls, CharacterRecord& out_character)
+    // Populates abilities, derived maximums, and practice sessions from rolls. Race, levels, and
+    // professions must already be set on in_out_character.
+    void fill_scores(const StartRolls& rolls, CharacterRecord& in_out_character)
     {
         const BaseAbilities& scores = rolls.scores;
-        out_character.rolled_abilities = to_record(scores, rolls.base_hit, BASE_MANA, BASE_MOVE);
-        out_character.temporary_abilities = out_character.rolled_abilities;
+        in_out_character.rolled_abilities = to_record(scores, rolls.base_hit, BASE_MANA, BASE_MOVE);
+        in_out_character.temporary_abilities = in_out_character.rolled_abilities;
 
-        const DerivedMaximums maximums = compute_derived_maximums(out_character, SkillKnowledge { });
-        out_character.temporary_abilities.hit = maximums.max_hit;
-        out_character.temporary_abilities.mana = maximums.max_mana;
-        out_character.temporary_abilities.move = maximums.max_move;
-        out_character.points.energy_regen = maximums.energy_regen;
-        out_character.points.willpower = maximums.willpower;
-        out_character.perception = maximums.perception;
-        out_character.raw_perception = maximums.perception;
-        out_character.spells_to_learn = earned_practice_sessions(START_LEVEL, scores.learning);
+        const DerivedMaximums maximums
+            = compute_derived_maximums(in_out_character, SkillKnowledge { });
+        in_out_character.temporary_abilities.hit = maximums.max_hit;
+        in_out_character.temporary_abilities.mana = maximums.max_mana;
+        in_out_character.temporary_abilities.move = maximums.max_move;
+        in_out_character.points.energy_regen = maximums.energy_regen;
+        in_out_character.points.willpower = maximums.willpower;
+        in_out_character.perception = maximums.perception;
+        in_out_character.raw_perception = maximums.perception;
+        in_out_character.spells_to_learn = earned_practice_sessions(START_LEVEL, scores.learning);
     }
 
     // Returns the character draft becomes with these rolls, without its ID, room and times.
@@ -224,7 +229,8 @@ namespace {
     {
         CharacterRecord character;
         character.name = draft.name;
-        character.name.front() = ascii::to_upper(character.name.front());
+        const char initial_letter = character.name.front();
+        character.name.front() = ascii::to_upper(initial_letter);
         character.title = race_start.title;
         character.race = draft.race;
         character.sex = draft.sex;
@@ -240,10 +246,15 @@ namespace {
         character.points.experience = START_EXPERIENCE;
         character.points.spirit = START_SPIRIT;
         character.points.gold = rolls.gold;
-        character.professions = { start_profession(draft, class_catalog::PROFESSION_MAGE),
-            start_profession(draft, class_catalog::PROFESSION_MYSTIC),
-            start_profession(draft, class_catalog::PROFESSION_RANGER),
-            start_profession(draft, class_catalog::PROFESSION_WARRIOR) };
+        const CharacterRecord::Profession mage
+            = start_profession(draft, class_catalog::PROFESSION_MAGE);
+        const CharacterRecord::Profession mystic
+            = start_profession(draft, class_catalog::PROFESSION_MYSTIC);
+        const CharacterRecord::Profession ranger
+            = start_profession(draft, class_catalog::PROFESSION_RANGER);
+        const CharacterRecord::Profession warrior
+            = start_profession(draft, class_catalog::PROFESSION_WARRIOR);
+        character.professions = { mage, mystic, ranger, warrior };
         fill_scores(rolls, character);
 
         character.full = START_CONDITION;

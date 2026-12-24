@@ -18,9 +18,9 @@ namespace rots::character_creation {
 inline constexpr std::size_t MIN_CHARACTER_NAME_LENGTH = 3;
 inline constexpr std::size_t MAX_CHARACTER_NAME_LENGTH = 12;
 
-// Codes saved with a new character, as the server numbers them.
-inline constexpr int CRASH_RENT_CODE = 1; // RENT_CRASH: the save is not a rent.
-inline constexpr int BIRTH_EXPLOIT = 4; // EXPLOIT_BIRTH, the one entry of its history.
+// Codes saved with a newly initialized character.
+inline constexpr int CRASH_RENT_CODE = 1; // Rent code marking an unrented initial save.
+inline constexpr int BIRTH_EXPLOIT = 4; // Exploit entry type recording character birth.
 
 // Why a draft cannot become a character.
 enum class CreationError {
@@ -29,30 +29,30 @@ enum class CreationError {
     INVALID_SEX // The sex is neither male nor female.
 };
 
-// What a player chooses when creating a character.
+// Player selections supplied to create a new character.
 struct CharacterCreationDraft {
-    std::string name; // The name as typed.
-    int sex; // A SEX_ number from race_traits.h.
-    int race; // A RACE_ number from race_traits.h.
-    class_catalog::ProfessionPoints points; // The points per profession.
+    std::string name; // Unnormalized character name as typed by the player.
+    int sex; // SEX_* identifier from race_traits.h.
+    int race; // RACE_* identifier from race_traits.h.
+    class_catalog::ProfessionPoints points; // Validated allocation of creation points across professions.
 };
 
-// Turns a draft into the level 1 character the player starts with, with default colors and
-// preferences. Check first that the name is neither reserved nor taken.
+// Materializes a character creation draft into an initial level-1 character bundle with default
+// colors and preferences. Precondition: the draft's name is neither reserved nor already taken.
 class CharacterInitializer {
 public:
     // Draws from random, which must outlive this object.
     explicit CharacterInitializer(dice::RandomSource& random);
 
     // Returns the records of a new character with persistent_id, created at now (Unix seconds) and
-    // entering the game in start_room. The name's first letter is made a capital.
-    // birth_time_text is now as the exploit list shows it. A refused draft draws nothing.
+    // entering the game in start_room. The name's first letter is capitalized; birth_time_text is
+    // now formatted for the exploit log. A refused draft draws nothing.
     [[nodiscard]] outcome::Outcome<persistence_dto::InitialCharacterBundle, CreationError>
     materialize(const CharacterCreationDraft& draft, domain_ids::PersistentId persistent_id,
         domain_ids::RoomVnum start_room, std::int64_t now, std::string_view birth_time_text);
 
 private:
-    dice::RandomSource& random_source; // Supplies every draw; owned by the caller.
+    dice::RandomSource& random_source; // Caller-owned random stream supplying every creation draw.
 };
 
 } // namespace rots::character_creation

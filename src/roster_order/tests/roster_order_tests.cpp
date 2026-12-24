@@ -59,6 +59,7 @@ std::vector<std::string> ordered_names(
 {
     const std::vector<std::size_t> order = order_roster(rows, sort, filter);
     std::vector<std::string> names;
+    names.reserve(order.size());
     for (const std::size_t position : order) {
         names.emplace_back(rows[position].name);
     }
@@ -129,6 +130,7 @@ TEST(RosterOrder, AFilterComparesStrengthAfterTheRacesPenalty)
 TEST(RosterOrder, TwoHundredRowsAreShownAfterSortingAndFiltering)
 {
     std::vector<RosterRow> rows;
+    rows.reserve(250);
     for (int level = 1; level <= 250; ++level) {
         int profession = WARRIOR;
         if (level <= 20) {
@@ -175,19 +177,29 @@ TEST(RosterOrder, RandomRostersAreOrderedPairByPair)
             return std::to_string(1000 - row.level);
         case RosterSort::RACE:
             return std::to_string(100 + row.race);
-        default:
-            return std::to_string(static_cast<int>(roster_side(row.race))) + name;
+        default: {
+            const RosterSide side = roster_side(row.race);
+            return std::to_string(static_cast<int>(side)) + name;
+        }
         }
     };
     const std::vector<std::string> names { "ann", "Ann", "bob", "Cid", "dan" };
     for (int round = 0; round < 200; ++round) {
         std::vector<RosterRow> rows;
         const int size = pick(0, 30);
+        rows.reserve(static_cast<std::size_t>(size));
         for (int count = 0; count < size; ++count) {
-            rows.push_back(make_classed_row(
-                names[pick(0, 4)], pick(0, 20), pick(0, 5), pick(0, 5), pick(0, 5), pick(0, 5)));
-            rows.back().level = pick(1, 3);
-            rows.back().readable = pick(0, 4) != 0;
+            const auto name_index = static_cast<std::size_t>(pick(0, 4));
+            const int race = pick(0, 20);
+            const int mage = pick(0, 5);
+            const int mystic = pick(0, 5);
+            const int ranger = pick(0, 5);
+            const int warrior = pick(0, 5);
+            RosterRow row = make_classed_row(
+                names[name_index], race, mage, mystic, ranger, warrior);
+            row.level = pick(1, 3);
+            row.readable = pick(0, 4) != 0;
+            rows.push_back(row);
         }
 
         for (const RosterSort sort : ALL_SORTS) {

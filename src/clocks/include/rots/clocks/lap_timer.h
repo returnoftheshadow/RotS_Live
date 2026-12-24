@@ -1,5 +1,3 @@
-/* lap_timer.h */
-
 #ifndef LAP_TIMER_H
 #define LAP_TIMER_H
 
@@ -14,6 +12,7 @@ public:
     // Measure against a borrowed monotonic source that outlives the timer.
     explicit LapTimer(const rots::clocks::Clock& clock);
 
+    // Prevents binding to a temporary Clock that would dangle.
     LapTimer(const rots::clocks::Clock&&) = delete;
 
     // Returns the seconds since the previous call, or since construction on the first call.
@@ -26,4 +25,4 @@ private:
     std::chrono::steady_clock::time_point last_reading;
 };
 
-#endif /* LAP_TIMER_H */
+#endif // LAP_TIMER_H

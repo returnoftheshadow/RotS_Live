@@ -29,11 +29,15 @@ using StoreResult = outcome::Outcome<Value, StoreError>;
 // The result of a store operation that produces no value.
 using StoreStatus = StoreResult<std::monostate>;
 
-// True when the entire commit is visible, even if cleanup still needs attention.
+// Returns true when the entire commit is visible, even if cleanup still needs attention.
 // RECOVERY_REQUIRED can indicate partial visibility and requires inspection before retry.
 [[nodiscard]] inline bool published(const StoreStatus& commit_result)
 {
-    return commit_result || *commit_result.error() == StoreError::COMMITTED_CLEANUP_FAILED;
+    if (commit_result) {
+        return true;
+    }
+
+    return *commit_result.error() == StoreError::COMMITTED_CLEANUP_FAILED;
 }
 
 } // namespace rots::storage_ports

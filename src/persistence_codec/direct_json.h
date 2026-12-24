@@ -11,11 +11,11 @@ namespace rots::persistence_codec::detail {
 
 // Identifies which encode branch produced the serialized output (for tests and diagnostics).
 enum class EncodePath {
-    DIRECT_EMPTY_SOURCE,
-    DIRECT_UNCHANGED,
-    DIRECT_INT_DIFF,
-    DIRECT_CANONICAL_REWRITE,
-    DOM_FALLBACK
+    DIRECT_EMPTY_SOURCE, // Direct canonical emission for a record with no source_json.
+    DIRECT_UNCHANGED, // Source matched the direct canonical output byte for byte.
+    DIRECT_INT_DIFF, // Source differed only in mutable 32-bit integers under CANONICAL_INT_EDIT_KEYS.
+    DIRECT_CANONICAL_REWRITE, // Source round-tripped canonically with no extra fields to preserve.
+    DOM_FALLBACK // Full DOM parse and surgical edit path.
 };
 
 // Mutable signed-32-bit wire keys eligible for lockstep canonical integer diffing.
@@ -65,7 +65,7 @@ inline constexpr std::string_view CANONICAL_INT_EDIT_KEYS[] = {
 
 // Decodes a complete JSON document into out_record, matching parse_document() + read_schema()
 // (except source_json, which the caller assigns). Returns false on invalid input or any document
-// this decoder does not handle. out_record contents are unspecified on false.
+// requiring the DOM path. out_record contents are unspecified on false.
 [[nodiscard]] bool try_direct_decode(
     std::string_view input, persistence_dto::CharacterRecord& out_record);
 [[nodiscard]] bool try_direct_decode(

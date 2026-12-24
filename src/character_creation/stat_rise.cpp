@@ -3,6 +3,7 @@
 #include "rots/class_catalog/race_traits.h"
 
 #include <algorithm>
+#include <cstddef>
 
 namespace rots::character_creation {
 
@@ -67,8 +68,9 @@ namespace {
         }
 
         const auto first = coefficients.begin() + class_catalog::PROFESSION_MAGE;
-        const int highest = *std::max_element(first, coefficients.end());
-        if (coefficients[profession] < highest) {
+        const auto highest_it = std::max_element(first, coefficients.end());
+        const int highest = *highest_it;
+        if (coefficients[static_cast<std::size_t>(profession)] < highest) {
             return 0;
         }
         const std::ptrdiff_t tied = std::count(first, coefficients.end(), highest);
@@ -84,19 +86,22 @@ RaisedAbility roll_stat_rise(dice::RandomSource& random, int level, int ability_
         return RaisedAbility::NONE;
     }
 
-    const int racial_sum = ability_sum - class_catalog::ability_modifiers(race).total();
+    const class_catalog::AbilityModifiers modifiers = class_catalog::ability_modifiers(race);
+    const int racial_sum = ability_sum - modifiers.total();
     if (racial_sum > HIGHEST_RISING_SUM) {
         return RaisedAbility::NONE;
     }
 
-    const int chance = (HIGHEST_RISING_SUM - racial_sum) * 3 / 2 + base_chance(racial_sum);
+    const int base = base_chance(racial_sum);
+    const int chance = (HIGHEST_RISING_SUM - racial_sum) * 3 / 2 + base;
     if (random.next_int(0, 99) > chance) {
         return RaisedAbility::NONE;
     }
 
     int roll = random.next_int(0, 99);
     for (const AbilityChoice& choice : ABILITY_CHOICES) {
-        roll -= ABILITY_CHANCE + strongest_profession_share(coefficients, choice.profession);
+        const int profession_bonus = strongest_profession_share(coefficients, choice.profession);
+        roll -= ABILITY_CHANCE + profession_bonus;
         if (roll < 0) {
             return choice.ability;
         }

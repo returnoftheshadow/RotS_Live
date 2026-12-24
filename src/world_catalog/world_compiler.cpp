@@ -35,7 +35,7 @@ namespace {
             }
 
             const auto* document = std::get_if<WorldFileDocument<Definition>>(loaded.value());
-            if (!document) {
+            if (document == nullptr) {
                 return StoreStatus::failure(StoreError::CORRUPT_DATA);
             }
 
@@ -47,7 +47,7 @@ namespace {
             }
         }
 
-        if (!count && format != WorldFormat::SHOPS) {
+        if (count == 0 && format != WorldFormat::SHOPS) {
             return StoreStatus::failure(StoreError::CORRUPT_DATA);
         }
         return StoreStatus::success({ });
@@ -91,8 +91,8 @@ namespace {
         }
 
         room.zone = static_cast<int>(zone);
-        constexpr int last_sector = 12; // SECT_SWAMP, the highest terrain code.
-        const int sector = std::clamp(room.sector, 0, last_sector);
+        constexpr int LAST_SECTOR = 12; // SECT_SWAMP, the highest terrain code.
+        const int sector = std::clamp(room.sector, 0, LAST_SECTOR);
         if (sector != room.sector) {
             diagnostics.log(Severity::WARNING,
                 "SYSERR: checked_sector_type: room " + std::to_string(number) + " has sector type "
@@ -103,10 +103,10 @@ namespace {
         room.level = static_cast<std::uint8_t>(room.level);
         // Repeated directions replace a slot in setup_dir. Keep the final
         // occurrence only, leaving every row in the editable document.
-        constexpr int direction_count = 6; // NUM_OF_DIRS: exits 0-5.
-        std::array<bool, direction_count> seen { };
-        const auto is_replaced = [&](const auto& exit) -> bool {
-            if (exit.direction < 0 || exit.direction >= direction_count) {
+        constexpr int DIRECTION_COUNT = 6; // NUM_OF_DIRS: exits 0-5.
+        std::array<bool, DIRECTION_COUNT> seen { };
+        const auto is_replaced = [&](const WorldRoomDef::Exit& exit) -> bool {
+            if (exit.direction < 0 || exit.direction >= DIRECTION_COUNT) {
                 return false;
             }
             return std::exchange(seen[exit.direction], true);
@@ -115,7 +115,7 @@ namespace {
             = std::remove_if(room.exits.rbegin(), room.exits.rend(), is_replaced);
         room.exits.erase(room.exits.begin(), unique_start.base());
         for (WorldRoomDef::Exit& exit : room.exits) {
-            if (exit.direction < 0 || exit.direction >= direction_count) {
+            if (exit.direction < 0 || exit.direction >= DIRECTION_COUNT) {
                 return false;
             }
             exit.width = static_cast<std::uint8_t>(exit.width);
@@ -123,23 +123,24 @@ namespace {
 
         std::reverse(room.extras.begin(), room.extras.end());
         std::reverse(room.effects.begin(), room.effects.end());
-        constexpr int permanent = 32; // PERMAFFECT.
-        constexpr int spell_effect = 1; // ROOMAFF_SPELL.
-        constexpr int no_spell = 127; // SPELL_NONE.
+        constexpr int PERMANENT = 32; // PERMAFFECT.
+        constexpr int SPELL_EFFECT = 1; // ROOMAFF_SPELL.
+        constexpr int NO_SPELL = 127; // SPELL_NONE.
         for (WorldRoomDef::Effect& effect : room.effects) {
             effect.type = static_cast<std::int16_t>(effect.type);
             effect.location = static_cast<std::int16_t>(effect.location);
             effect.modifier = static_cast<std::int16_t>(effect.modifier);
-            effect.flags |= permanent;
+            effect.flags |= PERMANENT;
         }
 
-        if (room.flags) {
-            room.effects.push_back({ spell_effect, no_spell, 0, room.flags | permanent });
+        if (room.flags != 0) {
+            room.effects.push_back({ SPELL_EFFECT, NO_SPELL, 0, room.flags | PERMANENT });
         }
         in_out_tables.rooms.push_back({ std::move(room), { } });
         return true;
     }
 
+    // Converts an ASCII uppercase letter to lowercase.
     char lowercase(char letter)
     {
         if (letter >= 'A' && letter <= 'Z') {
@@ -174,12 +175,12 @@ namespace {
         DiagnosticLogger& diagnostics)
     {
         normalize_article(in_out_mobile.short_description);
-        constexpr int npc = 8; // MOB_ISNPC.
-        constexpr int special = 1; // MOB_SPEC: program is a special procedure, not a mudlle vnum.
-        in_out_mobile.flags |= npc;
-        if (!(in_out_mobile.flags & special) && in_out_mobile.program) {
+        constexpr int NPC_FLAG = 8; // MOB_ISNPC.
+        constexpr int SPECIAL_FLAG = 1; // MOB_SPEC: program is a special procedure, not a mudlle vnum.
+        in_out_mobile.flags |= NPC_FLAG;
+        if ((in_out_mobile.flags & SPECIAL_FLAG) == 0 && in_out_mobile.program != 0) {
             const std::vector<WorldMudlleDef>& programs = tables.programs;
-            const auto is_named = [&](const auto& program) -> bool {
+            const auto is_named = [&](const WorldMudlleDef& program) -> bool {
                 return program.number == in_out_mobile.program;
             };
             const auto found = std::find_if(programs.begin(), programs.end(), is_named);
@@ -189,22 +190,22 @@ namespace {
             }
         }
 
-        constexpr int last_race = 20; // RACE_TROLL, the highest race code.
-        if (in_out_mobile.race < 0 || in_out_mobile.race > last_race) {
+        constexpr int LAST_RACE = 20; // RACE_TROLL, the highest race code.
+        if (in_out_mobile.race < 0 || in_out_mobile.race > LAST_RACE) {
             diagnostics.log(Severity::WARNING,
                 "MOB ERROR: mobile #" + std::to_string(in_out_mobile.number.value()) + ": race "
                     + std::to_string(in_out_mobile.race) + " out of range 0-"
-                    + std::to_string(last_race));
+                    + std::to_string(LAST_RACE));
         }
 
         if (in_out_mobile.kind == 'M') {
             in_out_mobile.corpse = 0;
         }
 
-        constexpr int language_count = 3; // Authored codes 1-3: animal, human and orc.
-        constexpr int language_base = 120; // LANG_ANIMAL - 1, so code 1 becomes LANG_ANIMAL.
-        if (in_out_mobile.language >= 1 && in_out_mobile.language <= language_count) {
-            in_out_mobile.language += language_base;
+        constexpr int LANGUAGE_COUNT = 3; // Authored codes 1-3: animal, human and orc.
+        constexpr int LANGUAGE_BASE = 120; // LANG_ANIMAL - 1, so code 1 becomes LANG_ANIMAL.
+        if (in_out_mobile.language >= 1 && in_out_mobile.language <= LANGUAGE_COUNT) {
+            in_out_mobile.language += LANGUAGE_BASE;
         } else {
             in_out_mobile.language = 0;
         }
@@ -259,21 +260,21 @@ namespace {
         }
 
         const std::string label = "base obj " + std::to_string(item.skin_base);
-        if (!base) {
+        if (base == nullptr) {
             return label + " not found";
         }
 
-        constexpr int key = 18; // ITEM_KEY.
-        constexpr int note = 16; // ITEM_NOTE.
-        if (base->type == key) {
+        constexpr int ITEM_KEY = 18; // ITEM_KEY.
+        constexpr int ITEM_NOTE = 16; // ITEM_NOTE.
+        if (base->type == ITEM_KEY) {
             return label + " is a key";
         }
 
-        if (base->type == note) {
+        if (base->type == ITEM_NOTE) {
             return label + " is a note";
         }
 
-        if (base->skin_base) {
+        if (base->skin_base != 0) {
             return label + " is a skin of obj " + std::to_string(base->skin_base);
         }
         return { };
@@ -287,7 +288,7 @@ namespace {
         // Judge every chain before demoting any base, even a forward reference.
         std::vector<WorldObjDef*> invalid;
         for (WorldObjDef& item : in_out_objects) {
-            if (!item.skin_base) {
+            if (item.skin_base == 0) {
                 continue;
             }
 
@@ -306,10 +307,10 @@ namespace {
             item->skin_own = 0;
         }
 
-        constexpr int own_cost = 1; // SKIN_OWN_COST.
-        constexpr int own_material = 2; // SKIN_OWN_MATERIAL.
+        constexpr int OWN_COST = 1; // SKIN_OWN_COST.
+        constexpr int OWN_MATERIAL = 2; // SKIN_OWN_MATERIAL.
         for (WorldObjDef& item : in_out_objects) {
-            if (!item.skin_base) {
+            if (item.skin_base == 0) {
                 continue;
             }
 
@@ -325,11 +326,11 @@ namespace {
             item.script = base.script;
             item.version = base.version;
             item.affects = base.affects;
-            if (!(item.skin_own & own_cost)) {
+            if ((item.skin_own & OWN_COST) == 0) {
                 item.cost = base.cost;
             }
 
-            if (!(item.skin_own & own_material)) {
+            if ((item.skin_own & OWN_MATERIAL) == 0) {
                 item.material = base.material;
             }
         }
@@ -343,7 +344,7 @@ StoreResult<WorldCatalog> WorldCompiler::compile(
     WorldCatalog catalog;
     WorldCatalog::Tables& tables = catalog.data;
     StoreStatus status = collect<WorldScriptDef>(
-        store, WorldFormat::SCRIPTS, [&](const auto& script) -> bool {
+        store, WorldFormat::SCRIPTS, [&](const WorldScriptDef& script) -> bool {
             tables.scripts.push_back(script);
             return true;
         });
@@ -352,7 +353,7 @@ StoreResult<WorldCatalog> WorldCompiler::compile(
         return Result::failure(*status.error());
     }
 
-    status = collect<WorldZoneDef>(store, WorldFormat::ZONES, [&](const auto& zone) -> bool {
+    status = collect<WorldZoneDef>(store, WorldFormat::ZONES, [&](const WorldZoneDef& zone) -> bool {
         tables.zones.push_back({ zone, { }, 0 });
         return true;
     });
@@ -361,10 +362,11 @@ StoreResult<WorldCatalog> WorldCompiler::compile(
         return Result::failure(*status.error());
     }
 
-    status = collect<WorldMudlleDef>(store, WorldFormat::MUDLLE, [&](const auto& program) -> bool {
-        tables.programs.push_back(program);
-        return true;
-    });
+    status = collect<WorldMudlleDef>(
+        store, WorldFormat::MUDLLE, [&](const WorldMudlleDef& program) -> bool {
+            tables.programs.push_back(program);
+            return true;
+        });
 
     if (!status) {
         return Result::failure(*status.error());
@@ -374,7 +376,7 @@ StoreResult<WorldCatalog> WorldCompiler::compile(
         return Result::failure(StoreError::CORRUPT_DATA);
     }
 
-    status = collect<WorldRoomDef>(store, WorldFormat::ROOMS, [&](const auto& room) -> bool {
+    status = collect<WorldRoomDef>(store, WorldFormat::ROOMS, [&](const WorldRoomDef& room) -> bool {
         return add_room(tables, room, diagnostics);
     });
 
@@ -395,17 +397,18 @@ StoreResult<WorldCatalog> WorldCompiler::compile(
         }
     }
 
-    status = collect<WorldMobDef>(store, WorldFormat::MOBILES, [&](const auto& mobile) -> bool {
-        tables.mobiles.push_back(mobile);
-        bind_mobile(tables.mobiles.back(), tables, diagnostics);
-        return true;
-    });
+    status = collect<WorldMobDef>(
+        store, WorldFormat::MOBILES, [&](const WorldMobDef& mobile) -> bool {
+            tables.mobiles.push_back(mobile);
+            bind_mobile(tables.mobiles.back(), tables, diagnostics);
+            return true;
+        });
 
     if (!status) {
         return Result::failure(*status.error());
     }
 
-    status = collect<WorldObjDef>(store, WorldFormat::OBJECTS, [&](const auto& item) -> bool {
+    status = collect<WorldObjDef>(store, WorldFormat::OBJECTS, [&](const WorldObjDef& item) -> bool {
         tables.objects.push_back(item);
         normalize_object(tables.objects.back());
         return true;
@@ -420,45 +423,47 @@ StoreResult<WorldCatalog> WorldCompiler::compile(
         detail::resolve_commands(catalog, zone, diagnostics);
     }
     detail::validate_scripts(catalog, diagnostics);
-    status = collect<WorldShopDef>(store, WorldFormat::SHOPS, [&](const auto& shop) -> bool {
-        const int keeper = catalog.mobile_index(shop.keeper);
-        const RoomRnum stock = catalog.resolve_load_room(RoomVnum { shop.stock });
-        tables.shops.push_back({ shop, keeper, stock });
-        WorldCatalog::Shop& compiled = tables.shops.back();
-        const auto warn = [&](const char* kind, int number) -> void {
-            diagnostics.log(Severity::WARNING,
-                "SHOP ERROR: shop #" + std::to_string(shop.number) + ": " + kind + " "
-                    + std::to_string(number) + " not found");
-        };
+    status = collect<WorldShopDef>(
+        store, WorldFormat::SHOPS, [&](const WorldShopDef& shop) -> bool {
+            const int keeper = catalog.mobile_index(shop.keeper);
+            const RoomRnum stock = catalog.resolve_load_room(RoomVnum { shop.stock });
+            tables.shops.push_back({ shop, keeper, stock });
+            WorldCatalog::Shop& compiled = tables.shops.back();
+            const auto warn = [&](const char* kind, int number) -> void {
+                diagnostics.log(Severity::WARNING,
+                    "SHOP ERROR: shop #" + std::to_string(shop.number) + ": " + kind + " "
+                        + std::to_string(number) + " not found");
+            };
 
-        if (compiled.keeper < 0) {
-            warn("keeper mobile", shop.keeper.value());
-        }
-
-        if (catalog.resolve_load_room(RoomVnum { shop.room }).value() < 0) {
-            warn("trading room", shop.room);
-        }
-
-        if (compiled.stock.value() < 0) {
-            warn("stock room", shop.stock);
-        }
-
-        WorldShopDef& definition = compiled.definition;
-        for (std::int32_t& product : definition.products) {
-            if (product >= 0) {
-                const int resolved = catalog.object_index(ObjVnum { product });
-                if (resolved < 0) {
-                    warn("product object", product);
-                }
-                product = resolved;
+            if (compiled.keeper < 0) {
+                warn("keeper mobile", shop.keeper.value());
             }
-        }
 
-        for (std::int32_t& trade : definition.trades) {
-            trade = static_cast<std::uint8_t>(trade);
-        }
-        return true;
-    });
+            const RoomRnum trading_room = catalog.resolve_load_room(RoomVnum { shop.room });
+            if (trading_room.value() < 0) {
+                warn("trading room", shop.room);
+            }
+
+            if (compiled.stock.value() < 0) {
+                warn("stock room", shop.stock);
+            }
+
+            WorldShopDef& definition = compiled.definition;
+            for (std::int32_t& product : definition.products) {
+                if (product >= 0) {
+                    const int resolved = catalog.object_index(ObjVnum { product });
+                    if (resolved < 0) {
+                        warn("product object", product);
+                    }
+                    product = resolved;
+                }
+            }
+
+            for (std::int32_t& trade : definition.trades) {
+                trade = static_cast<std::uint8_t>(trade);
+            }
+            return true;
+        });
 
     if (!status) {
         return Result::failure(*status.error());

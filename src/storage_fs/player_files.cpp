@@ -78,10 +78,12 @@ namespace {
         }
         const disk::path path = asset(key, CHARACTER_SUFFIX);
         Response loaded = load(files, path, decode_character, batch);
-        if (loaded
-            && (normalize(loaded.value()->name) != normalize(key.name)
-                || !loaded.value()->persistent_id.value())) {
-            return Response::failure(StoreError::CORRUPT_DATA);
+        if (loaded) {
+            const std::string stored_name = normalize(loaded.value()->name);
+            const std::string expected_name = normalize(key.name);
+            if (stored_name != expected_name || !loaded.value()->persistent_id.value()) {
+                return Response::failure(StoreError::CORRUPT_DATA);
+            }
         }
         return loaded;
     }
@@ -170,8 +172,11 @@ StoreResult<std::vector<AccountRecord>> PlayerFiles::list_all() const
     using Response = StoreResult<std::vector<AccountRecord>>;
     const StoreResult<std::vector<DirectoryEntry>> entries = files.list("accounts");
     if (!entries) {
-        if (*entries.error() == StoreError::NOT_FOUND && files.list()) {
-            return Response::success({ });
+        if (*entries.error() == StoreError::NOT_FOUND) {
+            const StoreResult<std::vector<DirectoryEntry>> root_entries = files.list();
+            if (root_entries) {
+                return Response::success({ });
+            }
         }
         return Response::failure(*entries.error());
     }
@@ -179,7 +184,8 @@ StoreResult<std::vector<AccountRecord>> PlayerFiles::list_all() const
     std::set<std::string> names;
     const std::vector<DirectoryEntry>& directories = *entries.value();
     for (const DirectoryEntry& entry : directories) {
-        const std::string leaf = entry.key.filename().string();
+        const disk::path filename = entry.key.filename();
+        const std::string leaf = filename.string();
         if (!entry.directory || leaf.find(KEY_PREFIX) != 0) {
             return Response::failure(StoreError::CORRUPT_DATA);
         }
@@ -249,8 +255,9 @@ StoreStatus PlayerFiles::save_character(
             }
         }
     }
+    const std::uint64_t character_id = character.persistent_id.value();
     const std::uint64_t owner = referenced_id(character.owner);
-    const std::uint64_t largest = std::max(character.persistent_id.value(), owner);
+    const std::uint64_t largest = std::max(character_id, owner);
     const StoreStatus allowed = issued(files, batch, largest);
     if (!allowed) {
         return allowed;
@@ -282,12 +289,14 @@ StoreStatus PlayerFiles::reserve_unsaved(TransactionGuard& batch, CharacterKey k
     if (!valid(key)) {
         return reject(batch);
     }
+
     for (const std::string_view suffix : CHARACTER_ASSETS) {
         const disk::path path = asset(key, suffix);
         const StoreResult<std::string> existing = files.read(path);
         if (existing) {
             return reject(batch, StoreError::CONFLICT);
         }
+
         if (*existing.error() != StoreError::NOT_FOUND) {
             return reject(batch, *existing.error());
         }
@@ -381,22 +390,23 @@ StoreResult<std::vector<PlayerFiles::Summary>> PlayerFiles::scan_summaries() con
         }
         const std::vector<DirectoryEntry>& assets = *entries.value();
         for (const DirectoryEntry& entry : assets) {
-            const std::string leaf = entry.key.filename().string();
-            constexpr std::string_view suffix = CHARACTER_SUFFIX;
-            if (leaf.size() < suffix.size()) {
+            const disk::path filename = entry.key.filename();
+            const std::string leaf = filename.string();
+            constexpr std::string_view SUFFIX = CHARACTER_SUFFIX;
+            if (leaf.size() < SUFFIX.size()) {
                 continue;
             }
-            const std::string ending = leaf.substr(leaf.size() - suffix.size());
-            if (normalize(ending) != suffix) {
+            const std::string ending = leaf.substr(leaf.size() - SUFFIX.size());
+            if (normalize(ending) != SUFFIX) {
                 continue;
             }
-            constexpr std::size_t affixes = KEY_PREFIX.size() + suffix.size();
-            if (leaf.size() <= affixes || leaf.find(KEY_PREFIX) != 0) {
+            constexpr std::size_t AFFIXES = KEY_PREFIX.size() + SUFFIX.size();
+            if (leaf.size() <= AFFIXES || leaf.find(KEY_PREFIX) != 0) {
                 return Response::failure(StoreError::CORRUPT_DATA);
             }
-            const std::string name = leaf.substr(KEY_PREFIX.size(), leaf.size() - affixes);
+            const std::string name = leaf.substr(KEY_PREFIX.size(), leaf.size() - AFFIXES);
             const CharacterKey key { email, name };
-            if (entry.directory || !valid(key) || asset(key, suffix) != entry.key) {
+            if (entry.directory || !valid(key) || asset(key, SUFFIX) != entry.key) {
                 return Response::failure(StoreError::CORRUPT_DATA);
             }
             const StoreResult<CharacterRecord> character = load_character(key);
@@ -404,8 +414,13 @@ StoreResult<std::vector<PlayerFiles::Summary>> PlayerFiles::scan_summaries() con
                 return Response::failure(*character.error());
             }
             const CharacterRecord& record = *character.value();
-            if (!names.insert(name).second
-                || !identities.insert(record.persistent_id.value()).second) {
+            const bool unique_name = names.insert(name).second;
+            if (!unique_name) {
+                return Response::failure(StoreError::CONFLICT);
+            }
+
+            const bool unique_id = identities.insert(record.persistent_id.value()).second;
+            if (!unique_id) {
                 return Response::failure(StoreError::CONFLICT);
             }
             result.push_back({ record.persistent_id, record.name, record.level, email });

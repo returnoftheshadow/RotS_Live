@@ -6,6 +6,7 @@
 
 namespace rots::storage_fs {
 namespace {
+    // Build the relative path under boards/ for a board's projection, or empty if unknown.
     std::filesystem::path projection_key(std::int32_t vnum, std::string_view suffix)
     {
         const persistence_codec::BoardDefinition* board = persistence_codec::find_board(vnum);
@@ -90,7 +91,7 @@ try {
     const std::filesystem::path html_key = board_html_key(board);
     return files.stage(batch, html_key, exports.html, policy);
 } catch (...) {
-    // A projection can throw after the caller's guard already owns the JSON.
+    // Abort the batch if an exception escapes after earlier targets were staged.
     batch.abort();
     throw;
 }

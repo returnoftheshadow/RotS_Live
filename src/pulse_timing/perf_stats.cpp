@@ -18,13 +18,11 @@ bool is_step(PerfStep step)
 }
 } // namespace
 
-//============================================================================
 void PerfWindow::clear()
 {
     *this = PerfWindow();
 }
 
-//============================================================================
 void PerfWindow::add(const PulseSample& sample, time_t when)
 {
     const int64_t total_us = std::max<int64_t>(sample.total_us, 0);
@@ -35,6 +33,7 @@ void PerfWindow::add(const PulseSample& sample, time_t when)
             hang_max_us = total_us;
             hang_max_when = when;
         }
+
         return;
     }
 
@@ -43,83 +42,89 @@ void PerfWindow::add(const PulseSample& sample, time_t when)
     if (total_us >= PERF_SLOW_US) {
         ++slow_count;
     }
+
     if (total_us > PERF_BEHIND_US) {
         ++behind_count;
     }
+
     if (total_us > worst_total_us) {
         worst_total_us = total_us;
         worst_total_when = when;
     }
+
     int64_t bucket = total_us / US_PER_TENTH;
     if (total_us >= WHOLE_FROM_US) {
         bucket = TENTH_BUCKETS + (total_us - WHOLE_FROM_US) / US_PER_MS;
     }
-    ++buckets[std::min<int64_t>(bucket, BUCKET_COUNT - 1)];
 
-    for (int i = 0; i < PERF_STEP_COUNT; ++i) {
-        if (!sample.step_ran[i]) {
+    const int64_t clamped_bucket = std::min<int64_t>(bucket, BUCKET_COUNT - 1);
+    ++buckets[clamped_bucket];
+
+    for (int step_index = 0; step_index < PERF_STEP_COUNT; ++step_index) {
+        if (!sample.step_ran[step_index]) {
             continue;
         }
-        const int64_t step_us = std::max<int64_t>(sample.step_us[i], 0);
-        ++step_runs[i];
-        step_sum_us[i] += step_us;
-        step_max_us[i] = std::max(step_max_us[i], step_us);
+
+        const int64_t step_us = std::max<int64_t>(sample.step_us[step_index], 0);
+        ++step_runs[step_index];
+        step_sum_us[step_index] += step_us;
+        step_max_us[step_index] = std::max(step_max_us[step_index], step_us);
     }
 }
 
-//============================================================================
 int64_t PerfWindow::average_us() const
 {
     if (pulse_count == 0) {
         return 0;
     }
+
     return sum_us / pulse_count;
 }
 
-//============================================================================
 int64_t PerfWindow::percentile_99_us() const
 {
     if (pulse_count == 0) {
         return 0;
     }
 
-    // Rounded up, so the pulses left out are never more than 1%.
+    // Rounded up so at most 1% of pulses fall above the returned threshold.
     const uint64_t wanted = (static_cast<uint64_t>(pulse_count) * 99 + 99) / 100;
     uint64_t counted = 0;
     for (int bucket = 0; bucket < BUCKET_COUNT - 1; ++bucket) {
         counted += buckets[bucket];
         if (counted >= wanted) {
-            // The top of the bucket, but never more than the worst time.
+            // Return the bucket upper bound, clamped to the actual worst time.
             int64_t top_us = WHOLE_FROM_US + (bucket - TENTH_BUCKETS + 1) * US_PER_MS;
             if (bucket < TENTH_BUCKETS) {
                 top_us = (bucket + 1) * US_PER_TENTH;
             }
+
             return std::min(top_us, worst_total_us);
         }
     }
+
     return worst_total_us;
 }
 
-//============================================================================
 int64_t PerfWindow::step_average_us(PerfStep step) const
 {
     if (!step_ever_ran(step)) {
         return 0;
     }
+
     const int index = static_cast<int>(step);
     return step_sum_us[index] / step_runs[index];
 }
 
-//============================================================================
 int64_t PerfWindow::step_worst_us(PerfStep step) const
 {
     if (!is_step(step)) {
         return 0;
     }
+
     return step_max_us[static_cast<int>(step)];
 }
 
-//============================================================================
 bool PerfWindow::step_ever_ran(PerfStep step) const
 {
     return is_step(step) && step_runs[static_cast<int>(step)] > 0;

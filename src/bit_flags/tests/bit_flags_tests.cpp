@@ -4,7 +4,7 @@
 
 TEST(BitFlags, FormatsEachModeAndNamesBitsPastTheTableUndefine)
 {
-    const char* names[] = { "first", "\n" };
+    const char* const names[] = { "first", "\n" };
     EXPECT_EQ(" first UNDEFINE.", rots::bit_flags::format_bitflags(0x80000001u, names, 0));
     EXPECT_EQ("has the following attributes:\r\nfirst\r\nUNDEFINE",
         rots::bit_flags::format_bitflags(3, names, 1));

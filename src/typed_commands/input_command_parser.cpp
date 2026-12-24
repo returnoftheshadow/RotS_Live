@@ -4,7 +4,6 @@
 #include "rots/text_formatting/ascii.h"
 
 #include <algorithm>
-#include <string>
 
 namespace rots::typed_commands {
 

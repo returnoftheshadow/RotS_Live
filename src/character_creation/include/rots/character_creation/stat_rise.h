@@ -19,13 +19,13 @@ enum class RaisedAbility {
     LEARNING // Learning ability rises.
 };
 
-// Coefficient per profession, PROFESSION_MAGE to PROFESSION_WARRIOR; slot 0 is not read.
+// Coefficient per profession (PROFESSION_MAGE to PROFESSION_WARRIOR); slot 0 is ignored.
 using ProfessionCoefficients = std::array<int, class_catalog::PROFESSION_WARRIOR + 1>;
 
-// Rolls whether reaching level raises an ability of a character of race whose six permanent
-// abilities add up to ability_sum. Up to level 6, or when the abilities are already as high as they
-// may get, nothing is drawn. Otherwise one draw decides whether an ability rises, and a second,
-// made only then, picks it. The strongest profession favours its own ability.
+// Rolls whether reaching level raises one permanent ability for a character of race with current
+// six-ability total ability_sum, weighted by coefficients. Draws nothing through level 6 or when
+// the adjusted ability sum is already at the cap; otherwise draws once for whether a rise occurs
+// and a second time only if it does.
 [[nodiscard]] RaisedAbility roll_stat_rise(dice::RandomSource& random, int level, int ability_sum,
     int race, const ProfessionCoefficients& coefficients);
 

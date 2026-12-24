@@ -57,7 +57,7 @@ using AccountStatus = AccountResult<std::monostate>;
 //
 // The caller bounds the length of every text it passes on from a player.
 //
-// Each operation reads and then writes, so the caller serializes calls that share a store. A write
+// Calls sharing a store must be serialized by the caller. A write
 // that was stored but could not be cleaned up counts as a success. Only the store's log reports it,
 // and later changes to that account may be STORAGE_FAILED until an operator clears the leftovers.
 class AccountService {
@@ -71,22 +71,21 @@ public:
         EmailDelivery& mail; // Delivers them.
     };
 
+    // Constructs a service backed by the borrowed stores and host ports in dependencies.
     explicit AccountService(const Dependencies& dependencies)
         : services(dependencies)
     {
     }
 
-    // Creates an unverified account with a free name made from the address. An address that has an
-    // account is reported before an unacceptable password.
-    //
-    // Reads every account to find that name, so one unreadable account is STORAGE_FAILED. Do not
-    // offer this to callers who have not signed in without limiting how often they may ask.
+    // Creates an unverified account with a free name derived from the address. Reports
+    // ALREADY_EXISTS before checking the password. Returns STORAGE_FAILED or RECOVERY_REQUIRED if
+    // any stored account cannot be read.
     [[nodiscard]] AccountResult<persistence_dto::AccountRecord> register_account(
         std::string_view email, std::string_view password, std::int64_t now);
 
-    // Returns the account when its password is right and it may sign in. Unlike elsewhere, an
-    // unknown address is REFUSED. Only the right password is told VERIFICATION_PENDING. Records
-    // nothing: report the outcome to record_login_failure or clear_login_failures.
+    // Returns the account when its password is right and it may sign in. Reports REFUSED for an
+    // unknown address and VERIFICATION_PENDING only after the right password. Call
+    // record_login_failure or clear_login_failures to persist the login outcome.
     [[nodiscard]] AccountResult<persistence_dto::AccountRecord> authenticate(
         std::string_view email, std::string_view password);
     // Counts a failed login from host. Succeeds without doing anything for an unknown or malformed
@@ -128,17 +127,27 @@ public:
         std::string_view email, std::string_view typed_code, std::string_view new_password,
         std::int64_t now);
 
-    // Administrator changes. verify_email and unverify_email also withdraw a pending verification
+    // Administratively marks email verified by verified_by and withdraws any pending verification
     // code.
     [[nodiscard]] AccountResult<persistence_dto::AccountRecord> verify_email(
         std::string_view email, std::string_view verified_by, std::int64_t now);
+
+    // Administratively clears email verification and withdraws any pending verification code.
     [[nodiscard]] AccountResult<persistence_dto::AccountRecord> unverify_email(
         std::string_view email, std::int64_t now);
+
+    // Administratively blocks the account so authenticate refuses sign-in, recording blocked_by
+    // and reason.
     [[nodiscard]] AccountResult<persistence_dto::AccountRecord> block_account(
         std::string_view email, std::string_view blocked_by, std::string_view reason,
         std::int64_t now);
+
+    // Administratively removes any active block on the account and clears its block metadata.
     [[nodiscard]] AccountResult<persistence_dto::AccountRecord> unblock_account(
         std::string_view email, std::int64_t now);
+
+    // Administratively replaces the account password after validating new_password, recording
+    // reset_by.
     [[nodiscard]] AccountResult<persistence_dto::AccountRecord> reset_password(
         std::string_view email, std::string_view new_password, std::string_view reset_by,
         std::int64_t now);

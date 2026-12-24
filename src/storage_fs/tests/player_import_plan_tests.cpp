@@ -2,6 +2,7 @@
 #include "rots/storage_fs/game_player_paths.h"
 #include "rots/storage_fs/player_import_plan.h"
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <gtest/gtest.h>
 #include <string>
@@ -32,18 +33,19 @@ namespace {
 
     // Returns a legacy player file. An empty password leaves the line out.
     std::string player_text(
-        const std::string& name, int number, const std::string& password = "secret")
+        std::string_view name, int number, std::string_view password = "secret")
     {
-        std::string text = "#player\nversion     1\nname        " + name
-            + "\nlevel       20\nidnum       " + std::to_string(number) + "\n";
+        std::string text = "#player\nversion     1\nname        ";
+        text.append(name);
+        text += "\nlevel       20\nidnum       " + std::to_string(number) + "\n";
         if (!password.empty()) {
-            text += "password    " + scrambled(password) + "\n";
+            text += "password    " + scrambled(std::string(password)) + "\n";
         }
         return text + "end\n";
     }
 
     // Returns the versioned key of a legacy player file.
-    std::string player_key(const std::string& name, int number)
+    std::string player_key(std::string_view name, int number)
     {
         return filed_path("players", name, ".20.1." + std::to_string(number) + ".1700000000.0");
     }
@@ -65,17 +67,20 @@ namespace {
     }
 
     // Returns the record of the account tester@example.com listing the given characters.
-    std::string account_json(const std::string& characters)
+    std::string account_json(std::string_view characters)
     {
-        return R"({"version":1,"account_name":"tester","normalized_email":"tester@example.com","characters":[)"
-            + characters + "]}";
+        std::string json
+            = R"({"version":1,"account_name":"tester","normalized_email":"tester@example.com","characters":[)";
+        json.append(characters);
+        json += "]}";
+        return json;
     }
 
     // Returns the JSON of one character.
-    std::string character_json(const std::string& name, unsigned number)
+    std::string character_json(std::string_view name, unsigned number)
     {
         persistence_dto::CharacterRecord record;
-        record.name = name;
+        record.name = std::string(name);
         record.persistent_id = domain_ids::PersistentId { number };
         const Result<std::string> encoded = encode_character(record);
         EXPECT_TRUE(encoded);
@@ -166,7 +171,8 @@ namespace {
 
     TEST(PlayerImportPlan, MarksCharactersWithoutAUsablePasswordForStaff)
     {
-        for (const std::string password : { "", "*ACCOUNT*" }) {
+        constexpr std::array<std::string_view, 2> UNUSABLE_PASSWORDS { "", "*ACCOUNT*" };
+        for (const std::string_view password : UNUSABLE_PASSWORDS) {
             const PlayerImportPlan plan
                 = planned({ { player_key("frodo", 42), player_text("Frodo", 42, password) } });
             EXPECT_EQ(plan.counts.unclaimed, 1u);
@@ -363,9 +369,12 @@ namespace {
     TEST(PlayerImportPlan, NeverMakesACharacterClaimableWhenAnAccountFolderHasItsName)
     {
         const std::string folder(ACCOUNT_FOLDER);
-        for (const std::string file : { "frodo.character.json", "frodo.objects.json.tmp" }) {
+        constexpr std::array<std::string_view, 2> STRAY_FILES {
+            "frodo.character.json", "frodo.objects.json.tmp"
+        };
+        for (const std::string_view file : STRAY_FILES) {
             const PlayerImportPlan plan = planned({ { folder + "account.json", account_json("") },
-                { folder + file, "anything" },
+                { folder + std::string(file), "anything" },
                 { player_key("frodo", 42), player_text("Frodo", 42) },
                 { player_key("sam", 43), player_text("Sam", 43) } });
             ASSERT_EQ(plan.held.size(), 2u);
@@ -570,6 +579,7 @@ namespace {
 
     TEST(PlayerImportPlan, TakesOnlyPlayerFileNamesWithFiveNumbersAndAnId)
     {
+        // One candidate filename under players/A-E and whether the import accepts it.
         struct NameCase {
             std::string file; // Name in players/A-E.
             bool taken = false; // The import reads it as a player file.

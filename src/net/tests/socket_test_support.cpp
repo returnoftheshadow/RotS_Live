@@ -15,6 +15,7 @@ namespace socket_test_support {
 
 namespace {
 
+    // Builds an IPv4 loopback sockaddr_in for port (in host byte order).
     sockaddr_in loopback_address(uint16_t port)
     {
         sockaddr_in address {};
@@ -24,6 +25,7 @@ namespace {
         return address;
     }
 
+    // Stores error_code in the platform's thread-local socket error slot.
     void set_last_error(int error_code)
     {
 #if defined(PREDEF_PLATFORM_WINDOWS)
@@ -45,10 +47,18 @@ SocketType open_loopback_listener(uint16_t& out_port)
 
     sockaddr_in address = loopback_address(0);
     socklen_t address_length = sizeof(address);
-    const bool bound = bind(listener, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == 0;
-    const bool named = bound
-        && getsockname(listener, reinterpret_cast<sockaddr*>(&address), &address_length) == 0;
-    const bool listening = named && listen(listener, 1) == 0;
+    const sockaddr* const bind_address = reinterpret_cast<const sockaddr*>(&address);
+    const int bind_result = bind(listener, bind_address, sizeof(address));
+    bool listening = false;
+    if (bind_result == 0) {
+        sockaddr* const name_address = reinterpret_cast<sockaddr*>(&address);
+        const int name_result = getsockname(listener, name_address, &address_length);
+        if (name_result == 0) {
+            const int listen_result = listen(listener, 1);
+            listening = (listen_result == 0);
+        }
+    }
+
     if (!listening) {
         ADD_FAILURE() << "Opening a loopback listener failed with error " << rots_net::last_error();
         rots_net::close_socket(listener);

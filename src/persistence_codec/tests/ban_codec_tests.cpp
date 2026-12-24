@@ -6,7 +6,8 @@
 
 namespace rots::persistence_codec {
 namespace {
-    // Check that callers omitting diagnostics get the same all-or-nothing rejection.
+    // Expects decode_legacy_bans to reject input with the given error and issue details,
+    // both with and without a diagnostics collector.
     void expect_legacy_error(std::string_view input, CodecError error, DecodeField field,
         DecodeReason reason, std::size_t group, std::size_t offset)
     {
@@ -27,6 +28,7 @@ namespace {
         EXPECT_EQ(*silent.error(), error);
     }
 
+    // Expects both measure_bans and encode_bans to reject records as invalid.
     void expect_invalid_save(const BanRecords& records)
     {
         const Result<std::size_t> measured = measure_bans(records, MAX_JSON_BYTES);
@@ -109,14 +111,14 @@ TEST(BanCodec, ReportsOriginalGroupsEvenAcrossLinesAndCapsOnlyDetails)
 
 TEST(BanCodec, RejectsIncompleteOrInvalidTailsWithoutKeepingThePrefix)
 {
-    constexpr auto INVALID = CodecError::INVALID_RECORD;
-    constexpr auto BAD_VALUE = DecodeReason::INVALID_VALUE;
+    constexpr CodecError INVALID = CodecError::INVALID_RECORD;
+    constexpr DecodeReason BAD_VALUE = DecodeReason::INVALID_VALUE;
     expect_legacy_error("new ok 7 Ada\nselect x 2 ", CodecError::MALFORMED,
         DecodeField::ACTOR, DecodeReason::TRUNCATED, 2, 24);
     expect_legacy_error("new ok 7 Ada\nALL x 8 Eve", INVALID, DecodeField::LEVEL, BAD_VALUE, 2, 13);
-    for (const std::string date : { "2147483648", "-2147483649", "+-2", "+", "1.2", "1e3", "0x1" }) {
+    for (const std::string_view date : { "2147483648", "-2147483649", "+-2", "+", "1.2", "1e3", "0x1" }) {
         SCOPED_TRACE(date);
-        const std::string input = "new ok 7 Ada\nall x " + date + " Eve";
+        const std::string input = "new ok 7 Ada\nall x " + std::string(date) + " Eve";
         expect_legacy_error(input, INVALID, DecodeField::DATE, BAD_VALUE, 2, 19);
     }
     expect_legacy_error("all x 000000000001 Eve", INVALID, DecodeField::DATE, DecodeReason::LIMIT, 1, 6);
@@ -146,7 +148,8 @@ TEST(BanCodec, BoundsFileAndGroupCountsIndependently)
     EXPECT_TRUE(empty.value()->entries.empty());
     input.push_back(' ');
     DecodeIssues issues;
-    EXPECT_FALSE(decode_legacy_bans(input, &issues));
+    const Result<BanRecords> oversized = decode_legacy_bans(input, &issues);
+    EXPECT_FALSE(oversized);
     EXPECT_FALSE(issues.complete);
     ASSERT_EQ(issues.details.size(), 1u);
     EXPECT_EQ(issues.details[0].field, DecodeField::FILE_SIZE);
@@ -175,8 +178,11 @@ TEST(BanCodec, SortsBothPortableDirectionsAndCountsExactCanonicalBytes)
     ASSERT_TRUE(encoded);
     EXPECT_EQ(*encoded.value(), CANONICAL);
     EXPECT_EQ(input.entries.front().site, "X");
-    EXPECT_FALSE(encode_bans(input, CANONICAL.size() - 1));
-    EXPECT_FALSE(measure_bans(input, CANONICAL.size() - 1));
+    const std::size_t short_limit = CANONICAL.size() - 1;
+    const Result<std::string> too_short_encoded = encode_bans(input, short_limit);
+    EXPECT_FALSE(too_short_encoded);
+    const Result<std::size_t> too_short_measured = measure_bans(input, short_limit);
+    EXPECT_FALSE(too_short_measured);
     const Result<BanRecords> decoded = decode_bans(R"({"entries":[{"level":2,"site_hex":"58","created_at":4294967298,"actor_hex":"59"},{"site_hex":"5a","actor_hex":"ff","level":3,"created_at":-1},{"site_hex":"41","actor_hex":"42","level":1,"created_at":-1}],"schema_version":1})");
     ASSERT_TRUE(decoded);
     ASSERT_EQ(decoded.value()->entries.size(), 3u);
@@ -209,9 +215,11 @@ TEST(BanCodec, MaintainsBothTieGroupsAcrossImportsAndSubsequentAppends)
         }
         return labels;
     };
-    EXPECT_EQ(sites(*imported.value()), "BCDAE");
+    const std::string imported_sites = sites(*imported.value());
+    EXPECT_EQ(imported_sites, "BCDAE");
     ASSERT_EQ(portable.value()->entries.size(), 5u);
-    ASSERT_EQ(sites(*portable.value()), "BCDAE");
+    const std::string portable_sites = sites(*portable.value());
+    ASSERT_EQ(portable_sites, "BCDAE");
     BanRecords updated = *portable.value();
     const persistence_dto::BanRecord duplicate = updated.entries[1];
     updated.entries.push_back(duplicate);
@@ -222,10 +230,12 @@ TEST(BanCodec, MaintainsBothTieGroupsAcrossImportsAndSubsequentAppends)
     const Result<std::string> repeated = encode_bans(updated, MAX_JSON_BYTES);
     ASSERT_TRUE(repeated);
     EXPECT_EQ(*repeated.value(), *encoded.value());
-    EXPECT_EQ(sites(updated), "BCDAECFG");
+    const std::string updated_sites = sites(updated);
+    EXPECT_EQ(updated_sites, "BCDAECFG");
     const Result<BanRecords> loaded = decode_bans(*encoded.value());
     ASSERT_TRUE(loaded);
-    EXPECT_EQ(sites(*loaded.value()), "FBCDCGAE");
+    const std::string loaded_sites = sites(*loaded.value());
+    EXPECT_EQ(loaded_sites, "FBCDCGAE");
 }
 
 TEST(BanCodec, RejectsOutOfDomainRestrictionsOnLoadSaveAndMeasurement)

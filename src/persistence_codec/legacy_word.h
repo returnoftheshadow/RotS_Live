@@ -1,6 +1,7 @@
 #ifndef ROTS_PERSISTENCE_CODEC_LEGACY_WORD_H
 #define ROTS_PERSISTENCE_CODEC_LEGACY_WORD_H
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string_view>
@@ -26,6 +27,7 @@ namespace rots::persistence_codec {
     if (value >= (std::int64_t { 1 } << 31)) {
         value -= std::int64_t { 1 } << 32;
     }
+
     return static_cast<std::int32_t>(value);
 }
 

@@ -1,4 +1,6 @@
 #include "rots/world_codecs/world_codec.h"
+#include <array>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -36,6 +38,7 @@ filesystem::path fixture_path(std::string_view extension)
     return world / extension / ("11." + std::string(extension));
 }
 
+// Reads all bytes from path, failing the test if the file cannot be opened.
 std::string read_bytes(const filesystem::path& path)
 {
     std::ifstream stream(path, std::ios::binary);
@@ -111,19 +114,19 @@ constexpr std::string_view LONG_MARKER_REASON = "marker exceeds read buffer";
 TEST(WorldCodecs, ChangesOnlyTheSelectedFieldAcrossAllSevenFiles)
 {
     verify_edit<WorldRoomDef>(FAMILIES[0], "The quay cafe", "The old inn",
-        [](auto& room) -> void { room.name = "The old inn"; });
+        [](WorldRoomDef& room) -> void { room.name = "The old inn"; });
     verify_edit<WorldMobDef>(FAMILIES[1], "5 10 0 0", "15 10 0 0",
-        [](auto& mob) -> void { mob.level = 15; });
+        [](WorldMobDef& mob) -> void { mob.level = 15; });
     verify_edit<WorldObjDef>(FAMILIES[2], "5 10 -1", "5 258 -1",
-        [](auto& item) -> void { item.cost = 258; });
+        [](WorldObjDef& item) -> void { item.cost = 258; });
     verify_edit<WorldZoneDef>(FAMILIES[3], "M 0 1105", "M 0 1115",
-        [](auto& zone) -> void { zone.commands[2].args[0] = 1115; });
+        [](WorldZoneDef& zone) -> void { zone.commands[2].args[0] = 1115; });
     verify_edit<WorldShopDef>(FAMILIES[4], "120 80", "120 75",
-        [](auto& shop) -> void { shop.sell = 75; });
+        [](WorldShopDef& shop) -> void { shop.sell = 75; });
     verify_edit<WorldScriptDef>(FAMILIES[5], "quay stub", "check",
-        [](auto& script) -> void { script.name = "check"; });
+        [](WorldScriptDef& script) -> void { script.name = "check"; });
     verify_edit<WorldMudlleDef>(FAMILIES[6], "stub\n#99999", "stub\n@abc Mabc\n#99999",
-        [](auto& program) -> void { program.source = "@abc Mabc\n"; });
+        [](WorldMudlleDef& program) -> void { program.source = "@abc Mabc\n"; });
 }
 
 TEST(WorldCodecs, RejectsCommentsOutsideTheZoneCommandList)
@@ -186,6 +189,7 @@ TEST(WorldCodecs, RejectsRoomMarkersTheServerWouldReadDifferently)
     for (const char* marker : { "D 3\n", "D\n3\n", "D3East" }) {
         EXPECT_FALSE(parse(WorldFormat::ROOMS, start + marker + exit_body + end)) << marker;
     }
+
     for (const char* marker : { "D0\n", "D3\r\n", "D3\t", "D3 East", "D03\n", "D+3\n" }) {
         EXPECT_TRUE(parse(WorldFormat::ROOMS, start + marker + exit_body + end)) << marker;
     }
@@ -206,7 +210,8 @@ TEST(WorldCodecs, RejectsObjectAndMobileMarkersTheServerWouldReadDifferently)
     EXPECT_FALSE(parse(WorldFormat::OBJECTS, "# 1106\n" + body + "A 4 -2" + end));
     EXPECT_TRUE(parse(WorldFormat::OBJECTS, "#+01106\t\n" + body + "A\r\n4 -2" + end));
 
-    const std::string mobile = read_bytes(fixture_path("mob"));
+    const filesystem::path mobile_path = fixture_path("mob");
+    const std::string mobile = read_bytes(mobile_path);
     const std::size_t header_end = mobile.find('\n');
     ASSERT_NE(mobile.npos, header_end);
     ASSERT_TRUE(parse(WorldFormat::MOBILES, mobile));
@@ -220,7 +225,8 @@ TEST(WorldCodecs, RejectsObjectAndMobileMarkersTheServerWouldReadDifferently)
 TEST(WorldCodecs, RejectsWhitespaceBeforeTheFirstRoomOrScript)
 {
     for (const Family& family : { FAMILIES[0], FAMILIES[5] }) {
-        const std::string bytes = read_bytes(fixture_path(family.extension));
+        const filesystem::path path = fixture_path(family.extension);
+        const std::string bytes = read_bytes(path);
         for (const char* space : { " ", "\n", "\t", "\r\n", "\n\n" }) {
             expect_refused(family.format, space + bytes, 0, WHITESPACE_REASON);
         }
@@ -233,7 +239,8 @@ TEST(WorldCodecs, RejectsWhitespaceBeforeTheFirstRoomOrScript)
 TEST(WorldCodecs, AcceptsWhitespaceBeforeTheFirstMobileObjectOrZone)
 {
     for (const Family& family : { FAMILIES[1], FAMILIES[2], FAMILIES[3] }) {
-        const std::string bytes = read_bytes(fixture_path(family.extension));
+        const filesystem::path path = fixture_path(family.extension);
+        const std::string bytes = read_bytes(path);
         for (const char* space : { " ", "\n", "\t", "\r\n", " \n\v\f \n" }) {
             expect_round_trip(family.format, space + bytes);
         }
@@ -244,7 +251,8 @@ TEST(WorldCodecs, AcceptsWhitespaceBeforeTheFirstMobileObjectOrZone)
 // but not spaces.
 TEST(WorldCodecs, AcceptsOnlyControlBytesOnTheSameLineBeforeTheFirstProgram)
 {
-    const std::string bytes = read_bytes(fixture_path("mdl"));
+    const filesystem::path path = fixture_path("mdl");
+    const std::string bytes = read_bytes(path);
     for (const char* space : { "\t", "\r", "\v\f\t" }) {
         expect_round_trip(WorldFormat::MUDLLE, space + bytes);
     }
@@ -258,7 +266,8 @@ TEST(WorldCodecs, AcceptsOnlyControlBytesOnTheSameLineBeforeTheFirstProgram)
 // but not spaces.
 TEST(WorldCodecs, RejectsSpacesBeforeAShopMarkerExceptOnOneBlankLine)
 {
-    const std::string bytes = read_bytes(fixture_path("shp"));
+    const filesystem::path path = fixture_path("shp");
+    const std::string bytes = read_bytes(path);
     const std::size_t stop = bytes.find("$~");
     ASSERT_NE(bytes.npos, stop);
     const std::string shops = bytes.substr(0, stop);
@@ -266,6 +275,7 @@ TEST(WorldCodecs, RejectsSpacesBeforeAShopMarkerExceptOnOneBlankLine)
     for (const char* space : { "\n", " \t\n", "\n\n\t\n", "\t" }) {
         expect_round_trip(WorldFormat::SHOPS, space + bytes);
     }
+
     // The rest of the last line of numbers is the blank line here.
     for (const char* space : { "\n", "\t\n", "\t" }) {
         expect_round_trip(WorldFormat::SHOPS, shops + space + shops + space + end);
@@ -289,10 +299,14 @@ TEST(WorldCodecs, RejectsMobileAndObjectMarkersLongerThanTheServersBuffer)
         std::string_view number; // The fixture's only record.
         std::size_t longest; // Marker bytes the server's buffer holds.
     };
-    for (const MarkerCase& marker_case :
-        { MarkerCase { FAMILIES[1], "1105", 9 }, MarkerCase { FAMILIES[2], "1106", 49 } }) {
+    const std::array<MarkerCase, 2> marker_cases = {
+        MarkerCase { FAMILIES[1], "1105", 9 },
+        MarkerCase { FAMILIES[2], "1106", 49 }
+    };
+    for (const MarkerCase& marker_case : marker_cases) {
         const WorldFormat format = marker_case.family.format;
-        const std::string bytes = read_bytes(fixture_path(marker_case.family.extension));
+        const filesystem::path path = fixture_path(marker_case.family.extension);
+        const std::string bytes = read_bytes(path);
         const std::size_t stop = bytes.find("#99999");
         ASSERT_NE(bytes.npos, stop);
         const std::string header = "#" + std::string(marker_case.number);
@@ -333,7 +347,8 @@ TEST(WorldCodecs, AcceptsLongMarkersInFormatsTheServerReadsWithoutAWordBuffer)
 {
     for (const Family& family :
         { FAMILIES[0], FAMILIES[3], FAMILIES[4], FAMILIES[5], FAMILIES[6] }) {
-        std::string bytes = read_bytes(fixture_path(family.extension));
+        const filesystem::path path = fixture_path(family.extension);
+        std::string bytes = read_bytes(path);
         ASSERT_EQ('#', bytes.front());
         bytes.insert(1, 60, '0');
         expect_round_trip(family.format, bytes);
@@ -344,10 +359,15 @@ TEST(WorldCodecs, AcceptsLongMarkersInFormatsTheServerReadsWithoutAWordBuffer)
 // The server stops at #99999 and never reads it.
 TEST(WorldCodecs, AcceptsAnythingAfterTheMobileOrObjectStopRecord)
 {
+    const std::array<std::string, 3> tails = {
+        "$" + std::string(997, '~'),
+        std::string("$~\n"),
+        "\n " + std::string(60, '#') + "\n"
+    };
     for (const Family& family : { FAMILIES[1], FAMILIES[2] }) {
-        const std::string bytes = read_bytes(fixture_path(family.extension));
-        for (const std::string& tail : { "$" + std::string(997, '~'), std::string("$~\n"),
-                 "\n " + std::string(60, '#') + "\n" }) {
+        const filesystem::path path = fixture_path(family.extension);
+        const std::string bytes = read_bytes(path);
+        for (const std::string& tail : tails) {
             expect_round_trip(family.format, bytes + tail);
         }
     }
@@ -355,7 +375,8 @@ TEST(WorldCodecs, AcceptsAnythingAfterTheMobileOrObjectStopRecord)
 
 TEST(WorldCodecs, RejectsAnEditThatMakesAMobileMarkerTooLong)
 {
-    const std::string bytes = "\n" + read_bytes(fixture_path("mob"));
+    const filesystem::path path = fixture_path("mob");
+    const std::string bytes = "\n" + read_bytes(path);
     const Result<WorldDocument> parsed = parse(WorldFormat::MOBILES, bytes);
     ASSERT_TRUE(parsed);
     WorldDocument document = *parsed.value();
@@ -410,7 +431,7 @@ TEST(WorldCodecs, PreservesSignAndLongNumberCommentsWhenEditingALaterReset)
 
 TEST(WorldCodecs, EditsOneWordWithoutInsertingServerCarriageReturnsOnDisk)
 {
-    verify_edit<WorldRoomDef>(FAMILIES[0], "Two chairs", "Three chairs", [](auto& room) -> void {
+    verify_edit<WorldRoomDef>(FAMILIES[0], "Two chairs", "Three chairs", [](WorldRoomDef& room) -> void {
         const std::size_t position = room.description.find("Two chairs");
         ASSERT_NE(room.description.npos, position);
         room.description.replace(position, 3, "Three");
@@ -573,8 +594,12 @@ TEST(WorldCodecs, KeepsAnOmittedClosingHourDistinctFromMidnight)
     std::string bytes = read_bytes(path);
     const std::size_t closing = bytes.find("13 18");
     ASSERT_NE(bytes.npos, closing);
-    for (const std::optional<int> expected :
-        { std::optional<int> { 18 }, std::optional<int> { 0 }, std::optional<int> { } }) {
+    const std::array<std::optional<int>, 3> closing_hours = {
+        std::optional<int> { 18 },
+        std::optional<int> { 0 },
+        std::optional<int> { }
+    };
+    for (const std::optional<int> expected : closing_hours) {
         std::string closing_text;
         if (expected) {
             closing_text = " " + std::to_string(*expected);
@@ -624,11 +649,13 @@ void check_corpus(const filesystem::path& root, int archive_limit)
             const std::string bytes = read_bytes(path);
             const Result<WorldDocument> parsed = parse(family.format, bytes);
             const filesystem::path archive = root / "archive" / family.extension / path.filename();
-            if (archive_limit && filesystem::exists(archive, error)) {
+            const std::string filename = path.filename().string();
+            if (archive_limit > 0 && filesystem::exists(archive, error)) {
                 ASSERT_FALSE(filesystem::is_symlink(archive, error));
                 ASSERT_TRUE(filesystem::is_regular_file(archive, error));
-                ASSERT_TRUE(indexed.count(path.filename().string()) == 0);
-                ASSERT_TRUE(bytes == read_bytes(archive));
+                ASSERT_EQ(0u, indexed.count(filename));
+                const std::string archived_bytes = read_bytes(archive);
+                ASSERT_EQ(bytes, archived_bytes);
                 ASSERT_FALSE(parsed);
                 ++archive_count;
                 ASSERT_LE(archive_count, archive_limit);
@@ -637,7 +664,7 @@ void check_corpus(const filesystem::path& root, int archive_limit)
             }
 
             ASSERT_FALSE(error);
-            indexed.erase(path.filename().string());
+            indexed.erase(filename);
             if (!parsed) {
                 ADD_FAILURE() << family.extension << " parse " << parsed.error()->reason;
                 continue;
@@ -662,14 +689,15 @@ TEST(WorldCodecs, RoundTripsEveryPublicFileWithoutDepartures)
 {
     const filesystem::path root = repository_root();
     const filesystem::path departures = root / "src/world_codecs/tests/roundtrip_departures.txt";
-    ASSERT_TRUE(read_bytes(departures).empty());
+    const std::string departures_text = read_bytes(departures);
+    ASSERT_TRUE(departures_text.empty());
     check_corpus(root / "tests/fixtures/persistence", 0);
 }
 
 TEST(WorldCodecs, RoundTripsEveryFileInTheOperatorSnapshot)
 {
     const char* root = std::getenv("ROTS_WORLD_SNAPSHOT");
-    if (!root) {
+    if (root == nullptr) {
         GTEST_SKIP() << "Requires a verified read-only lib root";
     }
 

@@ -5,19 +5,18 @@
 
 namespace rots::equipment_ratings {
 
-// The numbers that decide a weapon's damage.
+// Attributes used to compute a weapon's base damage rating.
 struct WeaponStats {
-    int offense = 0; // Offensive bonus.
-    int parry = 0; // Parry bonus.
-    int bulk = 0; // Bulk.
-    int weapon_type = 0; // Server weapon type number.
-    int level = 0; // Object level, after any reduction for its owner.
-    int weight = 0; // Hundredths of a pound. Only bows and crossbows may weigh nothing.
+    int offense = 0; // Combat offensive bonus; higher values trade off against base damage.
+    int parry = 0; // Combat parry bonus; higher values trade off against base damage.
+    int bulk = 0; // Size and clumsiness rating affecting swing speed and damage scaling.
+    int weapon_type = 0; // Weapon kind code from object value 3 (distinguishes melee kinds, bows, and crossbows).
+    int level = 0; // Item level, after any reduction for its owner.
+    int weight = 0; // Weight in hundredths of a pound; only bows and crossbows may weigh nothing.
 };
 
-// Returns the weapon's damage in tenths of a point, or nothing for a weapon that cannot be swung,
-// or whose numbers are too extreme to work it out. Bulk below -3 or a negative weight can still
-// give a damage.
+// Returns the weapon's damage in tenths of a point, or std::nullopt if the weapon cannot be swung
+// or the calculation overflows. Bulk below -3 or a negative weight can still yield a rating.
 [[nodiscard]] std::optional<int> weapon_damage_tenths(const WeaponStats& weapon);
 
 } // namespace rots::equipment_ratings

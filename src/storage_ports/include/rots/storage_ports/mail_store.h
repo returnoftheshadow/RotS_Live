@@ -11,11 +11,10 @@ namespace rots::storage_ports {
 // Reads and replaces saved mailboxes, one per recipient.
 class MailStore {
 public:
-    // Who the mail is for: a character ID, or the normalized delivery name when legacy mail has no
-    // known ID. Never pass ID zero for an unknown recipient. The name is borrowed only during the
-    // call.
+    // Nonzero persistent character ID, or a borrowed normalized delivery name for legacy mail
+    // without a known ID. The name view is used only during the call.
     using Recipient = std::variant<domain_ids::PersistentId, std::string_view>;
-    // Load and save the whole mailbox oldest first, keeping input order for equal send times.
+    // Stored mailbox entries, ordered oldest first with input order preserved for equal send times.
     using Records = persistence_dto::OperationalRecords<persistence_dto::MailMessage>;
     virtual ~MailStore() = default;
     // Returns the recipient's whole mailbox.

@@ -23,6 +23,7 @@ namespace {
         if (first_draw) {
             random.add_int(0, 99, *first_draw);
         }
+
         if (second_draw) {
             random.add_int(0, 99, *second_draw);
         }
@@ -65,7 +66,8 @@ namespace {
 
     TEST(StatRise, TheStrongestProfessionFavoursItsAbility)
     {
-        const auto pick = [](const ProfessionCoefficients& coefficients, int second_draw) {
+        const auto pick = [](const ProfessionCoefficients& coefficients,
+                              int second_draw) -> RaisedAbility {
             return roll(10, 80, class_catalog::RACE_HUMAN, coefficients, 0, second_draw);
         };
         EXPECT_EQ(pick(WARRIOR, 29), RaisedAbility::STRENGTH);

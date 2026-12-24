@@ -7,7 +7,6 @@
 #include <array>
 #include <cassert>
 #include <cstdint>
-#include <cstdlib>
 #include <string>
 #include <tuple>
 #include <unordered_map>
@@ -104,13 +103,16 @@ namespace {
         "PKRANGER", "PKWARRIOR", "SPELLPEN", "SPELLPOWER"
     };
 
+    // HTML indentation prefix placed before skin item names.
     constexpr std::string_view SKIN_INDENT = "&nbsp;&nbsp;- ";
 
+    // Bitmasks over weapon bulk (0..10) separating two-handed (5..10) from one-handed (0..4) rows.
     constexpr std::uint32_t HANDED_TWO_MASK = (1u << 5) | (1u << 6) | (1u << 7) | (1u << 8)
         | (1u << 9) | (1u << 10);
     constexpr std::uint32_t HANDED_ONE_MASK = (1u << 0) | (1u << 1) | (1u << 2) | (1u << 3)
         | (1u << 4);
 
+    // Fixed table dimension counts for weapon kinds, handedness splits, armor slots, and top types.
     constexpr std::size_t WEAPON_KIND_COUNT = 6;
     constexpr std::size_t HANDED_COUNT = 2;
     constexpr std::size_t ARMOR_SLOT_COUNT = 11;
@@ -212,6 +214,7 @@ namespace {
     constexpr std::size_t LEAF_TABLE_COUNT = 4 + (WEAPON_KIND_COUNT * HANDED_COUNT) + 3
         + ARMOR_SLOT_COUNT + 17;
 
+    // Builds the flat display-order array of all leaf catalog tables.
     constexpr std::array<LeafTableDef, LEAF_TABLE_COUNT> build_leaf_tables()
     {
         std::array<LeafTableDef, LEAF_TABLE_COUNT> leaves { };
@@ -253,19 +256,23 @@ namespace {
     constexpr std::string_view HTML_FOOTER = "</BODY>\n"
                                              "</HTML>\n";
 
-    char ascii_lower(char ch)
+    // Converts an ASCII uppercase character to lowercase.
+    char ascii_lower(char character)
     {
-        if (ch >= 'A' && ch <= 'Z') {
-            return static_cast<char>(ch - 'A' + 'a');
+        if (character >= 'A' && character <= 'Z') {
+            return static_cast<char>(character - 'A' + 'a');
         }
-        return ch;
+        return character;
     }
 
-    bool ascii_space(char ch)
+    // Returns true for standard ASCII whitespace characters.
+    bool ascii_space(char character)
     {
-        return ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '\v' || ch == '\f';
+        return character == ' ' || character == '\t' || character == '\n' || character == '\r'
+            || character == '\v' || character == '\f';
     }
 
+    // Returns true when word is an ignored English fill word in table selectors.
     bool is_fill_word(std::string_view word)
     {
         constexpr std::array<std::string_view, 7> FILL_WORDS = {
@@ -284,27 +291,32 @@ namespace {
             while (!in_out_rest.empty() && ascii_space(in_out_rest.front())) {
                 in_out_rest.remove_prefix(1);
             }
+
             if (in_out_rest.empty()) {
                 return word;
             }
+
             if (in_out_rest.front() == '\'') {
                 in_out_rest.remove_prefix(1);
                 return word;
             }
-            while (!in_out_rest.empty()
-                && static_cast<unsigned char>(in_out_rest.front()) > ' ') {
-                word.push_back(ascii_lower(in_out_rest.front()));
+
+            while (!in_out_rest.empty() && static_cast<unsigned char>(in_out_rest.front()) > ' ') {
+                const char lowered = ascii_lower(in_out_rest.front());
+                word.push_back(lowered);
                 in_out_rest.remove_prefix(1);
             }
         } while (is_fill_word(word));
         return word;
     }
 
+    // Returns true when weapon_type falls in the supported 0..14 weapon type range.
     bool weapon_type_ok(std::int32_t weapon_type)
     {
         return weapon_type >= 0 && weapon_type <= 14;
     }
 
+    // Returns the hit-type bitmask relative to HIT_PLAIN for item, or 0 when out of range.
     std::uint32_t weapon_typemask(const WorldObjDef& item)
     {
         const std::int32_t offset = equipment_ratings::weapon_hit_type(item.values[3]) - HIT_PLAIN;
@@ -314,6 +326,7 @@ namespace {
         return 1u << offset;
     }
 
+    // Returns the bulk bitmask for item's handedness (0..10), or 0 when out of range.
     std::uint32_t handed_typemask(const WorldObjDef& item)
     {
         const std::int32_t bulk = item.values[2];
@@ -323,11 +336,13 @@ namespace {
         return 1u << bulk;
     }
 
+    // Returns true when item is an internal gizmo excluded from exported tables.
     bool is_gizmo(const WorldObjDef& item)
     {
         return item.short_description == "gizmo";
     }
 
+    // Returns true when item inherits base stats from a parent object.
     bool is_skin(const WorldObjDef& item)
     {
         return item.skin_base != 0;
@@ -344,6 +359,7 @@ namespace {
             if (candidate == vnum) {
                 return middle;
             }
+
             if (candidate > vnum) {
                 upper = middle - 1;
             } else {
@@ -353,6 +369,7 @@ namespace {
         return -1;
     }
 
+    // Returns the WEAPON_KINDS index matching item's hit type, or -1 when none matches.
     int weapon_kind_of(const WorldObjDef& item)
     {
         const std::uint32_t mask = weapon_typemask(item);
@@ -364,6 +381,7 @@ namespace {
         return -1;
     }
 
+    // Returns true when item's wear flags match at least one cataloged armor slot.
     bool matches_any_armor_slot(const WorldObjDef& item)
     {
         const std::uint32_t wear = static_cast<std::uint32_t>(item.wear);
@@ -375,21 +393,27 @@ namespace {
         return false;
     }
 
+    // Returns true when item belongs in the given leaf table.
     bool matches_leaf(const LeafTableDef& leaf, const WorldObjDef& item)
     {
         if (item.type != leaf.item_type) {
             return false;
         }
+
         if (leaf.weapon_mask != 0) {
-            return (leaf.weapon_mask & weapon_typemask(item)) != 0
-                && (leaf.handed_mask & handed_typemask(item)) != 0;
+            const std::uint32_t weapon_mask = weapon_typemask(item);
+            const std::uint32_t handed_mask = handed_typemask(item);
+            return (leaf.weapon_mask & weapon_mask) != 0 && (leaf.handed_mask & handed_mask) != 0;
         }
+
         if (leaf.armor_mask != 0) {
             return (leaf.armor_mask & static_cast<std::uint32_t>(item.wear)) != 0;
         }
+
         return true;
     }
 
+    // Returns the number of type-specific columns rendered for item_type.
     int type_cell_count(std::int32_t item_type)
     {
         switch (item_type) {
@@ -431,6 +455,7 @@ namespace {
             digits.push_back(static_cast<char>('0' + (magnitude % 10u)));
             magnitude /= 10u;
         }
+
         if (negative) {
             digits.push_back('-');
         }
@@ -438,6 +463,7 @@ namespace {
         return digits;
     }
 
+    // Formats value with an explicit leading '+' for non-negative integers.
     std::string format_signed_int(std::int64_t value)
     {
         std::string text = format_int(value);
@@ -451,9 +477,12 @@ namespace {
     std::string format_tenths(std::int32_t tenths)
     {
         const bool negative = tenths < 0;
-        const std::uint64_t magnitude = negative
-            ? static_cast<std::uint64_t>(-(static_cast<std::int64_t>(tenths) + 1)) + 1u
-            : static_cast<std::uint64_t>(tenths);
+        std::uint64_t magnitude = 0;
+        if (negative) {
+            magnitude = static_cast<std::uint64_t>(-(static_cast<std::int64_t>(tenths) + 1)) + 1u;
+        } else {
+            magnitude = static_cast<std::uint64_t>(tenths);
+        }
         std::string result;
         if (negative) {
             result.push_back('-');
@@ -485,6 +514,7 @@ namespace {
         return equipment_ratings::weapon_damage_tenths(weapon);
     }
 
+    // Computes the displayed armor absorb percentage for item, or std::nullopt on overflow.
     std::optional<int> listed_armor_absorb(const WorldObjDef& item)
     {
         equipment_ratings::ArmorStats armor;
@@ -497,17 +527,19 @@ namespace {
         return equipment_ratings::armor_absorb_percent(armor);
     }
 
+    // Writes the HTML material table cell, highlighting out-of-range material codes in red.
     void write_material_cell(std::ostream& out, std::int32_t material)
     {
         if (material >= 0 && static_cast<std::size_t>(material) < OBJECT_MATERIALS.size()) {
             out << "         <TD> " << OBJECT_MATERIALS[static_cast<std::size_t>(material)]
                 << " </TD>\n";
         } else {
-            out << "         <TD> <FONT COLOR=RED> " << format_int(material)
-                << " </FONT> </TD>\n";
+            const std::string material_text = format_int(material);
+            out << "         <TD> <FONT COLOR=RED> " << material_text << " </FONT> </TD>\n";
         }
     }
 
+    // Writes the opening HTML heading and column header row for one catalog table.
     void write_table_header(std::ostream& out, std::string_view title, std::int32_t item_type)
     {
         out << "\n"
@@ -590,7 +622,7 @@ namespace {
     };
 
     // Validates that item can be rendered into a normal table row, filling out_data on success or
-    // setting out_problem on failure. Single source of truth shared by classification and output.
+    // setting out_problem on failure.
     bool validate_for_row(
         const WorldObjDef& item, ValidatedRowData& out_data, std::string& out_problem)
     {
@@ -598,14 +630,16 @@ namespace {
             const std::int32_t hit_index = equipment_ratings::weapon_hit_type(item.values[3]) - HIT_PLAIN;
             if (hit_index < 0
                 || static_cast<std::size_t>(hit_index) >= ATTACK_HIT_SINGULAR.size()) {
-                out_problem = "weapon type " + format_int(item.values[3]) + " is not a weapon type";
+                const std::string weapon_type_text = format_int(item.values[3]);
+                out_problem = "weapon type " + weapon_type_text + " is not a weapon type";
                 return false;
             }
             out_data.weapon_hit_index = static_cast<std::size_t>(hit_index);
             const std::optional<int> damage = listed_weapon_damage(item);
             if (!damage) {
                 if (item.weight < 0) {
-                    out_problem = "weapon weight " + format_int(item.weight) + " is not positive";
+                    const std::string weight_text = format_int(item.weight);
+                    out_problem = "weapon weight " + weight_text + " is not positive";
                 } else {
                     out_problem = "weapon damage cannot be calculated";
                 }
@@ -620,14 +654,17 @@ namespace {
             }
             out_data.armor_absorb = *absorb;
         }
+
         for (const WorldObjDef::Affect& affect : item.affects) {
             if (affect.modifier == 0
                 || static_cast<std::size_t>(affect.location) == APPLY_TYPES.size()) {
                 continue;
             }
+
             if (affect.location < 0
                 || static_cast<std::size_t>(affect.location) > APPLY_TYPES.size()) {
-                out_problem = "affect location " + format_int(affect.location) + " is not supported";
+                const std::string location_text = format_int(affect.location);
+                out_problem = "affect location " + location_text + " is not supported";
                 return false;
             }
         }
@@ -635,12 +672,18 @@ namespace {
         return true;
     }
 
+    // Writes one normal parent object row to out using pre-validated display metrics.
     bool write_object_row(
         std::ostream& out, const WorldObjDef& item, const ValidatedRowData& row_data)
     {
-        out << "     <TR ALIGN=RIGHT" << ((item.flags & ITEM_MAGIC) != 0 ? " BGCOLOR=33033" : "")
-            << ">\n";
-        out << "         <TD> " << format_int(item.number.value()) << " </TD>\n";
+        std::string_view row_color;
+        if ((item.flags & ITEM_MAGIC) != 0) {
+            row_color = " BGCOLOR=33033";
+        }
+        const std::int32_t item_vnum = item.number.value();
+        const std::string vnum_text = format_int(item_vnum);
+        out << "     <TR ALIGN=RIGHT" << row_color << ">\n";
+        out << "         <TD> " << vnum_text << " </TD>\n";
         out << "         <TD ALIGN=LEFT> " << item.short_description << " </TD>\n";
 
         switch (item.type) {
@@ -649,72 +692,98 @@ namespace {
                 // Preserves legacy missing newline after Infinite light cell.
                 out << "         <TD> Infinite </TD>";
             } else {
-                out << "         <TD> " << format_int(item.values[2]) << " </TD>\n";
+                const std::string hours_text = format_int(item.values[2]);
+                out << "         <TD> " << hours_text << " </TD>\n";
             }
             break;
         case ITEM_WEAPON: {
             assert(row_data.weapon_hit_index < ATTACK_HIT_SINGULAR.size()); // Validated by validate_for_row().
-            out << "          <TD> " << format_int(item.values[0]) << " </TD>\n";
-            out << "          <TD> " << format_int(item.values[1]) << " </TD>\n";
-            out << "          <TD> " << format_int(item.values[2]) << " </TD>\n";
+            const std::string offense_text = format_int(item.values[0]);
+            const std::string parry_text = format_int(item.values[1]);
+            const std::string bulk_text = format_int(item.values[2]);
+            const std::string damage_text = format_tenths(row_data.weapon_damage_tenths);
+            out << "          <TD> " << offense_text << " </TD>\n";
+            out << "          <TD> " << parry_text << " </TD>\n";
+            out << "          <TD> " << bulk_text << " </TD>\n";
             out << "          <TD> " << ATTACK_HIT_SINGULAR[row_data.weapon_hit_index]
                 << " </TD>\n";
-            out << "          <TD> " << format_tenths(row_data.weapon_damage_tenths) << " </TD>\n";
+            out << "          <TD> " << damage_text << " </TD>\n";
             break;
         }
         case ITEM_ARMOR: {
-            out << "         <TD> " << format_int(row_data.armor_absorb) << " </TD>\n";
-            out << "         <TD> " << format_int(item.values[1]) << " </TD>\n";
-            out << "         <TD> " << format_int(item.values[2]) << " </TD>\n";
-            out << "         <TD> " << format_int(item.values[3]) << " </TD>\n";
+            const std::string absorb_text = format_int(row_data.armor_absorb);
+            const std::string min_absorb_text = format_int(item.values[1]);
+            const std::string enc_text = format_int(item.values[2]);
+            const std::string dodge_text = format_int(item.values[3]);
+            out << "         <TD> " << absorb_text << " </TD>\n";
+            out << "         <TD> " << min_absorb_text << " </TD>\n";
+            out << "         <TD> " << enc_text << " </TD>\n";
+            out << "         <TD> " << dodge_text << " </TD>\n";
             break;
         }
-        case ITEM_CONTAINER:
-            out << "         <TD> " << format_int(item.values[0]) << " </TD>\n";
+        case ITEM_CONTAINER: {
+            const std::string capacity_text = format_int(item.values[0]);
+            out << "         <TD> " << capacity_text << " </TD>\n";
             if (item.values[2] == -1 || item.values[2] == 0) {
                 out << "         <TD> None </TD>\n";
             } else {
-                out << "         <TD> " << format_int(item.values[2]) << " </TD>\n";
+                const std::string key_text = format_int(item.values[2]);
+                out << "         <TD> " << key_text << " </TD>\n";
             }
             break;
+        }
         case ITEM_NOTE:
         case ITEM_DRINKCON:
-        case ITEM_KEYRING:
-            out << "         <TD> " << format_int(item.values[0]) << " </TD>\n";
+        case ITEM_KEYRING: {
+            const std::string value_text = format_int(item.values[0]);
+            out << "         <TD> " << value_text << " </TD>\n";
             break;
+        }
         case ITEM_FOOD:
-        case ITEM_FOUNTAIN:
-            out << "         <TD> " << format_int(item.values[0]) << " </TD>\n";
+        case ITEM_FOUNTAIN: {
+            const std::string units_text = format_int(item.values[0]);
+            out << "         <TD> " << units_text << " </TD>\n";
             if (item.values[3] != 0) {
                 out << "         <TD> Poisoned </TD>\n";
             } else {
                 out << "         <TD> </TD>\n";
             }
             break;
-        case ITEM_SHIELD:
-            out << "         <TD> " << format_int(item.values[0]) << " </TD>\n";
-            out << "         <TD> " << format_int(item.values[1]) << " </TD>\n";
-            out << "         <TD> " << format_int(item.values[2]) << " </TD>\n";
-            out << "         <TD> " << format_int(item.values[3]) << " </TD>\n";
+        }
+        case ITEM_SHIELD: {
+            const std::string dodge_text = format_int(item.values[0]);
+            const std::string parry_text = format_int(item.values[1]);
+            const std::string enc_text = format_int(item.values[2]);
+            const std::string block_text = format_int(item.values[3]);
+            out << "         <TD> " << dodge_text << " </TD>\n";
+            out << "         <TD> " << parry_text << " </TD>\n";
+            out << "         <TD> " << enc_text << " </TD>\n";
+            out << "         <TD> " << block_text << " </TD>\n";
             break;
-        case ITEM_LEVER:
-            out << "         <TD> " << format_int(item.values[0]) << " </TD>\n";
+        }
+        case ITEM_LEVER: {
+            const std::string room_text = format_int(item.values[0]);
+            out << "         <TD> " << room_text << " </TD>\n";
             if (item.values[1] >= 0
                 && static_cast<std::size_t>(item.values[1]) < DIRECTIONS.size()) {
                 out << "         <TD> " << DIRECTIONS[static_cast<std::size_t>(item.values[1])]
                     << " </TD>\n";
             } else {
-                out << "         <TD> <FONT COLOR=RED> " << format_int(item.values[1])
-                    << " </FONT> </TD>\n";
+                const std::string direction_text = format_int(item.values[1]);
+                out << "         <TD> <FONT COLOR=RED> " << direction_text << " </FONT> </TD>\n";
             }
             break;
+        }
         default:
             break;
         }
 
-        out << "         <TD> " << format_int(item.weight) << " </TD>\n";
-        out << "         <TD> " << format_int(item.cost) << " </TD>\n";
-        out << "         <TD> " << format_int(item.level) << " </TD>\n";
+        const std::string weight_text = format_int(item.weight);
+        const std::string cost_text = format_int(item.cost);
+        const std::string level_text = format_int(item.level);
+        out << "         <TD> " << weight_text << " </TD>\n";
+        out << "         <TD> " << cost_text << " </TD>\n";
+        out << "         <TD> " << level_text << " </TD>\n";
         write_material_cell(out, item.material);
 
         out << "          <TD ALIGN=LEFT>";
@@ -723,13 +792,19 @@ namespace {
             if (affect.modifier == 0) {
                 continue;
             }
+
             if (static_cast<std::size_t>(affect.location) == APPLY_TYPES.size()) {
                 // Legacy apply_types[40] is the "\n" sentinel and is skipped silently.
                 continue;
             }
             assert(affect.location >= 0
                 && static_cast<std::size_t>(affect.location) < APPLY_TYPES.size()); // Validated by validate_for_row().
-            out << (found > 0 ? "," : "") << ' ' << format_signed_int(affect.modifier) << ' '
+            std::string_view separator;
+            if (found > 0) {
+                separator = ",";
+            }
+            const std::string modifier_text = format_signed_int(affect.modifier);
+            out << separator << ' ' << modifier_text << ' '
                 << APPLY_TYPES[static_cast<std::size_t>(affect.location)];
             ++found;
         }
@@ -738,18 +813,27 @@ namespace {
         return static_cast<bool>(out);
     }
 
+    // Writes one indented skin row referencing its parent object's vnum.
     bool write_skin_row(std::ostream& out, const WorldObjDef& skin, const WorldObjDef& parent)
     {
-        out << "     <TR ALIGN=RIGHT" << ((skin.flags & ITEM_MAGIC) != 0 ? " BGCOLOR=33033" : "")
-            << ">\n";
-        out << "         <TD> " << format_int(skin.number.value()) << " </TD>\n";
+        std::string_view row_color;
+        if ((skin.flags & ITEM_MAGIC) != 0) {
+            row_color = " BGCOLOR=33033";
+        }
+        const std::int32_t skin_vnum = skin.number.value();
+        const std::int32_t parent_vnum = parent.number.value();
+        const std::string skin_vnum_text = format_int(skin_vnum);
+        const std::string parent_vnum_text = format_int(parent_vnum);
+        const std::string skin_cost_text = format_int(skin.cost);
+        out << "     <TR ALIGN=RIGHT" << row_color << ">\n";
+        out << "         <TD> " << skin_vnum_text << " </TD>\n";
         out << "         <TD ALIGN=LEFT> " << SKIN_INDENT << skin.short_description << " <I>(#"
-            << format_int(parent.number.value()) << ")</I> </TD>\n";
+            << parent_vnum_text << ")</I> </TD>\n";
         for (int cell = type_cell_count(skin.type); cell > 0; --cell) {
             out << "         <TD> </TD>\n";
         }
         out << "         <TD> </TD>\n";
-        out << "         <TD> " << format_int(skin.cost) << " </TD>\n";
+        out << "         <TD> " << skin_cost_text << " </TD>\n";
         out << "         <TD> </TD>\n";
         write_material_cell(out, skin.material);
         out << "          <TD ALIGN=LEFT> </TD>\n";
@@ -757,18 +841,42 @@ namespace {
         return static_cast<bool>(out);
     }
 
+    // One entry in the Problem Objects appendix, ordered by parent, skin status, and object index.
     struct ProblemRow {
-        std::size_t parent_index; // Index of the problem parent in objects.
-        int is_skin; // 0 for parent, 1 for skin.
-        std::size_t object_index; // Index of the row's object in objects.
+        std::size_t parent_index = 0; // Index of the problem parent in objects.
+        int is_skin = 0; // 0 for parent, 1 for skin.
+        std::size_t object_index = 0; // Index of the row's object in objects.
         std::string text; // Human-readable reason.
 
+        // Orders problem rows by parent, placing each parent immediately before its skins.
         bool operator<(const ProblemRow& other) const
         {
             return std::tie(parent_index, is_skin, object_index)
                 < std::tie(other.parent_index, other.is_skin, other.object_index);
         }
     };
+
+    // Appends a problem parent and its non-gizmo skins to out_problems.
+    void append_problem_with_skins(
+        const std::vector<WorldObjDef>& objects,
+        const std::unordered_map<std::size_t, std::vector<std::size_t>>& skins_by_parent,
+        std::size_t parent_index, std::string problem_text, std::vector<ProblemRow>& out_problems)
+    {
+        out_problems.push_back({ parent_index, 0, parent_index, std::move(problem_text) });
+        const auto skin_it = skins_by_parent.find(parent_index);
+        if (skin_it == skins_by_parent.end()) {
+            return;
+        }
+
+        const std::int32_t parent_vnum = objects[parent_index].number.value();
+        const std::string parent_vnum_text = format_int(parent_vnum);
+        const std::string skin_reason = "skin of " + parent_vnum_text;
+        for (const std::size_t skin_index : skin_it->second) {
+            if (!is_gizmo(objects[skin_index])) {
+                out_problems.push_back({ parent_index, 1, skin_index, skin_reason });
+            }
+        }
+    }
 
 } // namespace
 
@@ -789,15 +897,18 @@ outcome::Outcome<CatalogSelection, CatalogFailure> select_tables(std::string_vie
         if (word.empty()) {
             break;
         }
+
         if (word == "all") {
             select_all = true;
             break;
         }
+
         for (std::size_t top = 0; top < TOP_TYPE_COUNT; ++top) {
             if (TOP_TYPES[top].keyword == word) {
                 top_named[top] = true;
                 ++matches;
             }
+
             if (TOP_TYPES[top].item_type == ITEM_WEAPON) {
                 for (std::size_t kind = 0; kind < WEAPON_KIND_COUNT; ++kind) {
                     for (const std::string_view candidate : WEAPON_KINDS[kind].keywords) {
@@ -806,6 +917,7 @@ outcome::Outcome<CatalogSelection, CatalogFailure> select_tables(std::string_vie
                             ++matches;
                         }
                     }
+
                     for (std::size_t hand = 0; hand < HANDED_COUNT; ++hand) {
                         for (const std::string_view candidate : HANDED_KEYWORDS[hand]) {
                             if (candidate == word) {
@@ -841,26 +953,28 @@ outcome::Outcome<CatalogSelection, CatalogFailure> select_tables(std::string_vie
     }
 
     const bool any_top_named = std::any_of(top_named.begin(), top_named.end(),
-        [](bool flag) { return flag; });
+        [](bool flag) -> bool { return flag; });
     const bool any_kind_named = std::any_of(kind_named.begin(), kind_named.end(),
-        [](bool flag) { return flag; });
+        [](bool flag) -> bool { return flag; });
     const bool any_handed_named = std::any_of(handed_named.begin(), handed_named.end(),
-        [](bool flag) { return flag; });
+        [](bool flag) -> bool { return flag; });
     const bool any_armor_named = std::any_of(armor_named.begin(), armor_named.end(),
-        [](bool flag) { return flag; });
+        [](bool flag) -> bool { return flag; });
 
     const bool weapon_below = any_kind_named || any_handed_named;
     const bool armor_below = any_armor_named;
     const bool any_top_below = weapon_below || armor_below;
 
-    auto top_taken = [&](std::size_t index) -> bool {
+    const auto top_taken = [&](std::size_t index) -> bool {
         if (any_top_named) {
             return top_named[index];
         }
+
         if (any_top_below) {
             if (TOP_TYPES[index].item_type == ITEM_WEAPON) {
                 return weapon_below;
             }
+
             if (TOP_TYPES[index].item_type == ITEM_ARMOR) {
                 return armor_below;
             }
@@ -869,24 +983,21 @@ outcome::Outcome<CatalogSelection, CatalogFailure> select_tables(std::string_vie
         return true;
     };
 
-    auto kind_taken = [&](std::size_t kind) -> bool {
+    const auto kind_taken = [&](std::size_t kind) -> bool {
         if (any_kind_named) {
             return kind_named[kind];
-        }
-        if (any_handed_named) {
-            return true;
         }
         return true;
     };
 
-    auto hand_taken = [&](std::size_t hand) -> bool {
+    const auto hand_taken = [&](std::size_t hand) -> bool {
         if (any_handed_named) {
             return handed_named[hand];
         }
         return true;
     };
 
-    auto armor_taken = [&](std::size_t slot) -> bool {
+    const auto armor_taken = [&](std::size_t slot) -> bool {
         if (any_armor_named) {
             return armor_named[slot];
         }
@@ -935,10 +1046,12 @@ outcome::Outcome<CatalogReport, CatalogFailure> render_objects(
         if (key >= LEAF_TABLE_COUNT) {
             return Result::failure({ CatalogError::INVALID_SELECTION, std::nullopt });
         }
+
         if (index > 0 && key <= selection.keys[index - 1]) {
             return Result::failure({ CatalogError::INVALID_SELECTION, std::nullopt });
         }
     }
+
     if (!destination) {
         return Result::failure({ CatalogError::OUTPUT_FAILED, std::nullopt });
     }
@@ -982,28 +1095,22 @@ outcome::Outcome<CatalogReport, CatalogFailure> render_objects(
         if (item.type == ITEM_WEAPON && !is_skin(item) && weapon_selected) {
             const int kind = weapon_kind_of(item);
             if (!weapon_type_ok(item.values[3])) {
-                problem = "weapon type " + format_int(item.values[3]) + " is not a weapon type";
+                const std::string weapon_type_text = format_int(item.values[3]);
+                problem = "weapon type " + weapon_type_text + " is not a weapon type";
             } else if ((item.values[2] < 0 || item.values[2] > 10) && kind >= 0
                 && weapon_kind_selected[static_cast<std::size_t>(kind)]) {
-                problem = "bulk " + format_int(item.values[2])
-                    + " fits no one- or two-handed table";
+                const std::string bulk_text = format_int(item.values[2]);
+                problem = "bulk " + bulk_text + " fits no one- or two-handed table";
             }
         } else if (item.type == ITEM_ARMOR && !is_skin(item) && armor_selected
             && !matches_any_armor_slot(item)) {
-            problem = "wear flags " + format_int(item.wear) + " fit no armor table";
+            const std::string wear_text = format_int(item.wear);
+            problem = "wear flags " + wear_text + " fit no armor table";
         }
 
         if (!problem.empty() && !is_gizmo(item)) {
-            problems.push_back({ index, 0, index, std::move(problem) });
-            const auto skin_it = skins_by_parent.find(index);
-            if (skin_it != skins_by_parent.end()) {
-                for (const std::size_t skin_index : skin_it->second) {
-                    if (!is_gizmo(objects[skin_index])) {
-                        problems.push_back({ index, 1, skin_index,
-                            "skin of " + format_int(item.number.value()) });
-                    }
-                }
-            }
+            append_problem_with_skins(
+                objects, skins_by_parent, index, std::move(problem), problems);
             continue;
         }
 
@@ -1016,6 +1123,7 @@ outcome::Outcome<CatalogReport, CatalogFailure> render_objects(
                 matched_slots.push_back(slot);
             }
         }
+
         if (matched_slots.empty()) {
             continue;
         }
@@ -1023,18 +1131,11 @@ outcome::Outcome<CatalogReport, CatalogFailure> render_objects(
         // Problem Objects instead of aborting the whole catalogue.
         std::string render_problem;
         if (!validate_for_row(item, row_data[index], render_problem)) {
-            problems.push_back({ index, 0, index, std::move(render_problem) });
-            const auto skin_it = skins_by_parent.find(index);
-            if (skin_it != skins_by_parent.end()) {
-                for (const std::size_t skin_index : skin_it->second) {
-                    if (!is_gizmo(objects[skin_index])) {
-                        problems.push_back({ index, 1, skin_index,
-                            "skin of " + format_int(item.number.value()) });
-                    }
-                }
-            }
+            append_problem_with_skins(
+                objects, skins_by_parent, index, std::move(render_problem), problems);
             continue;
         }
+
         for (const std::size_t slot : matched_slots) {
             tables[slot].push_back(index);
         }
@@ -1042,7 +1143,7 @@ outcome::Outcome<CatalogReport, CatalogFailure> render_objects(
 
     // Sort each table stably by descending level, matching build_output() insertion order.
     for (std::vector<std::size_t>& rows : tables) {
-        std::stable_sort(rows.begin(), rows.end(), [&](std::size_t left, std::size_t right) {
+        std::stable_sort(rows.begin(), rows.end(), [&](std::size_t left, std::size_t right) -> bool {
             return objects[left].level > objects[right].level;
         });
     }
@@ -1082,11 +1183,13 @@ outcome::Outcome<CatalogReport, CatalogFailure> render_objects(
             if (skin_it == skins_by_parent.end()) {
                 continue;
             }
+
             for (const std::size_t skin_index : skin_it->second) {
                 const WorldObjDef& skin = objects[skin_index];
                 if (is_gizmo(skin)) {
                     continue;
                 }
+
                 if (!write_skin_row(destination, skin, parent)) {
                     return Result::failure({ CatalogError::OUTPUT_FAILED, std::nullopt });
                 }
@@ -1101,6 +1204,7 @@ outcome::Outcome<CatalogReport, CatalogFailure> render_objects(
         if (!destination) {
             return Result::failure({ CatalogError::OUTPUT_FAILED, std::nullopt });
         }
+
         if (progress != nullptr) {
             progress->end_table(leaf.title, position);
         }
@@ -1122,12 +1226,18 @@ outcome::Outcome<CatalogReport, CatalogFailure> render_objects(
                        "     </TR>\n";
         for (const ProblemRow& problem : problems) {
             const WorldObjDef& item = objects[problem.object_index];
+            std::string_view indent;
+            if (problem.is_skin != 0) {
+                indent = SKIN_INDENT;
+            }
+            const std::int32_t item_vnum = item.number.value();
+            const std::string vnum_text = format_int(item_vnum);
             destination << "     <TR ALIGN=RIGHT>\n"
                            "         <TD> "
-                        << format_int(item.number.value())
+                        << vnum_text
                         << " </TD>\n"
                            "         <TD ALIGN=LEFT> "
-                        << (problem.is_skin != 0 ? SKIN_INDENT : "") << item.short_description
+                        << indent << item.short_description
                         << " </TD>\n"
                            "         <TD ALIGN=LEFT> <FONT COLOR=RED> "
                         << problem.text

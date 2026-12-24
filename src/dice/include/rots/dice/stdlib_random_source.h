@@ -6,7 +6,7 @@
 
 namespace rots::dice {
 
-// Preserves the process-wide std::rand stream used by existing game code.
+// Implements RandomSource using the process-wide std::rand stream.
 class StdlibRandomSource final : public RandomSource {
 public:
     int next_int(int from, int to) override;

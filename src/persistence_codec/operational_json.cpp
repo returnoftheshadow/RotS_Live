@@ -76,15 +76,17 @@ namespace {
         }
 
         // Return the category after a failed read.
-        CodecError error() const { return failure; }
+        [[nodiscard]] CodecError error() const { return failure; }
 
     private:
-        bool invalid()
+        // Records a schema/value violation and returns false to halt parsing.
+        [[nodiscard]] bool invalid()
         {
             failure = CodecError::INVALID_RECORD;
             return false;
         }
 
+        // Advances remaining past JSON whitespace.
         void skip_space()
         {
             const std::size_t next = remaining.find_first_not_of(SPACE);
@@ -92,7 +94,8 @@ namespace {
             remaining.remove_prefix(count);
         }
 
-        bool take(char expected)
+        // Consumes expected if it is the next byte.
+        [[nodiscard]] bool take(char expected)
         {
             if (remaining.empty() || remaining.front() != expected) {
                 return false;
@@ -104,27 +107,30 @@ namespace {
 
         // A different JSON value has the wrong shape. Missing values and stray
         // delimiters are syntax errors, including a comma followed by a closer.
-        bool wrong_type()
+        [[nodiscard]] bool wrong_type()
         {
             constexpr std::string_view STARTS = R"({["-0123456789)";
             if (remaining.empty()) {
                 return false;
             }
+
             const char first = remaining.front();
             if (STARTS.find(first) != std::string_view::npos) {
                 return invalid();
             }
 
             const std::string_view prefix = remaining.substr(0, 4);
-            if (prefix == "null" || prefix == "true" || remaining.substr(0, 5) == "false") {
+            const std::string_view false_prefix = remaining.substr(0, 5);
+            if (prefix == "null" || prefix == "true" || false_prefix == "false") {
                 return invalid();
             }
+
             return false;
         }
 
         // Limit the decoded length before JsonReader allocates a key or value.
         // A single ASCII character can occupy up to six bytes in the source.
-        bool quoted(std::string& out_text, std::size_t limit)
+        [[nodiscard]] bool quoted(std::string& out_text, std::size_t limit)
         {
             if (remaining.empty() || remaining.front() != '"') {
                 return wrong_type();
@@ -137,6 +143,7 @@ namespace {
                     if (!parser.parse_string(&out_text, nullptr)) {
                         return false;
                     }
+
                     remaining = parser.remaining();
                     return true;
                 }
@@ -156,9 +163,11 @@ namespace {
                             return false;
                         }
 
-                        if (digits.substr(0, 2) != "00" || digits[2] > '7') {
+                        const std::string_view high_hex = digits.substr(0, 2);
+                        if (high_hex != "00" || digits[2] > '7') {
                             return invalid();
                         }
+
                         offset += 4;
                     }
                 }
@@ -167,8 +176,9 @@ namespace {
             return false;
         }
 
+        // Parses a JSON object, invoking property(key) positioned at each member's value.
         template <class Property>
-        bool object(const Property& property)
+        [[nodiscard]] bool object(const Property& property)
         {
             skip_space();
             if (!take('{')) {
@@ -183,23 +193,31 @@ namespace {
             std::string key;
             do {
                 skip_space();
-                if (remaining.empty() || remaining.front() != '"' || !quoted(key, MAX_KEY_BYTES)) {
+                if (remaining.empty() || remaining.front() != '"') {
                     return false;
                 }
+
+                if (!quoted(key, MAX_KEY_BYTES)) {
+                    return false;
+                }
+
                 skip_space();
                 if (!take(':')) {
                     return false;
                 }
+
                 skip_space();
                 if (!property(key)) {
                     return false;
                 }
+
                 skip_space();
             } while (take(','));
             return take('}');
         }
 
-        bool digits()
+        // Consumes one or more ASCII decimal digits; returns false if none are present.
+        [[nodiscard]] bool digits()
         {
             const std::size_t end = remaining.find_first_not_of("0123456789");
             const std::size_t length = std::min(end, remaining.size());
@@ -210,26 +228,38 @@ namespace {
         // The shared numeric reader accepts a prefix. Require a complete JSON
         // integer and distinguish a valid floating token from broken syntax.
         template <class Integer>
-        bool integer(Integer& out_number)
+        [[nodiscard]] bool integer(Integer& out_number)
         {
             const std::string_view start = remaining;
             const bool negative = take('-');
-            if (!take('0') && !digits()) {
+            bool has_digits = take('0');
+            if (!has_digits) {
+                has_digits = digits();
+            }
+
+            if (!has_digits) {
                 if (negative) {
                     return false;
                 }
+
                 return wrong_type();
             }
 
             const bool fraction = take('.');
-            if (fraction && !digits()) {
-                return false;
+            if (fraction) {
+                if (!digits()) {
+                    return false;
+                }
             }
 
-            const bool exponent = take('e') || take('E');
+            bool exponent = take('e');
+            if (!exponent) {
+                exponent = take('E');
+            }
+
             if (exponent) {
                 if (!take('+')) {
-                    take('-');
+                    (void)take('-');
                 }
 
                 if (!digits()) {
@@ -241,6 +271,7 @@ namespace {
             if (remaining.empty()) {
                 return false;
             }
+
             const char next = remaining.front();
             if (BOUNDARY.find(next) == std::string_view::npos) {
                 return false;
@@ -254,18 +285,28 @@ namespace {
             const std::string_view token = start.substr(0, length);
             json::JsonReader parser(token);
             if constexpr (std::is_unsigned_v<Integer>) {
-                return parser.parse_uint64(&out_number, nullptr) || invalid();
+                if (parser.parse_uint64(&out_number, nullptr)) {
+                    return true;
+                }
+
+                return invalid();
             } else {
-                return parser.parse_int64(&out_number, nullptr) || invalid();
+                if (parser.parse_int64(&out_number, nullptr)) {
+                    return true;
+                }
+
+                return invalid();
             }
         }
 
-        bool scalar(std::int64_t& out_number, std::size_t)
+        // Parses a signed 64-bit integer field into out_number.
+        [[nodiscard]] bool scalar(std::int64_t& out_number, std::size_t)
         {
             return integer(out_number);
         }
 
-        bool scalar(std::int32_t& out_number, std::size_t)
+        // Parses a signed 32-bit integer field into out_number.
+        [[nodiscard]] bool scalar(std::int32_t& out_number, std::size_t)
         {
             std::int64_t value = 0;
             if (!integer(value)) {
@@ -275,11 +316,13 @@ namespace {
             if (value < std::numeric_limits<std::int32_t>::min() || value > std::numeric_limits<std::int32_t>::max()) {
                 return invalid();
             }
+
             out_number = static_cast<std::int32_t>(value);
             return true;
         }
 
-        bool scalar(PersistentId& out_identifier, std::size_t)
+        // Parses a positive 64-bit persistent player ID into out_identifier.
+        [[nodiscard]] bool scalar(PersistentId& out_identifier, std::size_t)
         {
             std::uint64_t value = 0;
             if (!integer(value)) {
@@ -289,20 +332,24 @@ namespace {
             if (value == 0) {
                 return invalid();
             }
+
             out_identifier = PersistentId { value };
             return true;
         }
 
-        bool scalar(std::optional<PersistentId>& out_identifier, std::size_t)
+        // Parses an optional positive persistent player ID into out_identifier.
+        [[nodiscard]] bool scalar(std::optional<PersistentId>& out_identifier, std::size_t)
         {
             PersistentId& identifier = out_identifier.emplace(0u);
             return scalar(identifier, 0);
         }
 
-        bool scalar(std::string& out_bytes, std::size_t limit)
+        // Parses a hex-encoded byte string without embedded NUL bytes, replacing out_bytes.
+        [[nodiscard]] bool scalar(std::string& out_bytes, std::size_t limit)
         {
             std::string encoded;
-            const std::size_t max_digits = 2 * std::min(limit, MAX_JSON_BYTES);
+            const std::size_t bounded_limit = std::min(limit, MAX_JSON_BYTES);
+            const std::size_t max_digits = 2 * bounded_limit;
             if (!quoted(encoded, max_digits)) {
                 return false;
             }
@@ -311,6 +358,7 @@ namespace {
                 return invalid();
             }
 
+            out_bytes.clear();
             out_bytes.reserve(encoded.size() / 2);
             for (std::size_t offset = 0; offset < encoded.size(); offset += 2) {
                 const std::size_t high = HEX.find(encoded[offset]);
@@ -318,13 +366,16 @@ namespace {
                 if (high == std::string_view::npos || low == std::string_view::npos || (high == 0 && low == 0)) {
                     return invalid();
                 }
+
                 out_bytes.push_back(static_cast<char>(high * 16 + low));
             }
+
             return true;
         }
 
+        // Parses one entry object according to schema into out_entry.
         template <class Records>
-        bool entry(const Schema<Records>& schema, typename Schema<Records>::Entry& out_entry)
+        [[nodiscard]] bool entry(const Schema<Records>& schema, typename Schema<Records>::Entry& out_entry)
         {
             using Entry = typename Schema<Records>::Entry;
             std::array<bool, MAX_FIELDS> seen { };
@@ -338,12 +389,14 @@ namespace {
                     if (seen[index]) {
                         return invalid();
                     }
+
                     seen[index] = true;
                     const auto parse = [&](auto member) -> bool {
                         return scalar(out_entry.*member, field.max_bytes);
                     };
                     return std::visit(parse, field.member);
                 }
+
                 return invalid();
             };
 
@@ -352,15 +405,19 @@ namespace {
             }
 
             for (std::size_t index = 0; index < schema.count; ++index) {
-                if (!seen[index] && !std::holds_alternative<std::optional<PersistentId> Entry::*>(schema.fields[index].member)) {
+                const bool is_optional
+                    = std::holds_alternative<std::optional<PersistentId> Entry::*>(schema.fields[index].member);
+                if (!seen[index] && !is_optional) {
                     return invalid();
                 }
             }
+
             return true;
         }
 
+        // Parses the entries array into out_records, enforcing schema capacity.
         template <class Records>
-        bool entries(const Schema<Records>& schema, Records& out_records)
+        [[nodiscard]] bool entries(const Schema<Records>& schema, Records& out_records)
         {
             if (!take('[')) {
                 return wrong_type();
@@ -381,6 +438,7 @@ namespace {
                 if (!entry(schema, record)) {
                     return false;
                 }
+
                 out_records.entries.push_back(std::move(record));
                 skip_space();
             } while (take(','));
@@ -403,18 +461,31 @@ namespace {
 
         // Emit the envelope and each record in caller-supplied order.
         template <class Records>
-        bool write(const Schema<Records>& schema, const Records& records)
+        [[nodiscard]] bool write(const Schema<Records>& schema, const Records& records)
         {
-            if (records.schema_version != VERSION || records.entries.size() > std::min(schema.capacity, MAX_ENTRIES)) {
+            const std::size_t entry_limit = std::min(schema.capacity, MAX_ENTRIES);
+            if (records.schema_version != VERSION || records.entries.size() > entry_limit) {
                 return false;
             }
 
-            if (!append(R"({"schema_version":)") || !number(VERSION)) {
+            if (!append(R"({"schema_version":)")) {
+                return false;
+            }
+
+            if (!number(VERSION)) {
                 return false;
             }
 
             if constexpr (std::is_same_v<Records, persistence_dto::BoardRecord>) {
-                if (records.last_message < 0 || !append(R"(,"last_message":)") || !number(records.last_message)) {
+                if (records.last_message < 0) {
+                    return false;
+                }
+
+                if (!append(R"(,"last_message":)")) {
+                    return false;
+                }
+
+                if (!number(records.last_message)) {
                     return false;
                 }
             }
@@ -425,77 +496,100 @@ namespace {
 
             bool first = true;
             for (const typename Schema<Records>::Entry& record : records.entries) {
-                if (!first && !append(",")) {
-                    return false;
+                if (!first) {
+                    if (!append(",")) {
+                        return false;
+                    }
                 }
+
                 first = false;
                 if (!entry(schema, record)) {
                     return false;
                 }
             }
+
             return append("]}");
         }
 
         // Exact byte count for a successful write.
-        std::size_t size() const { return used; }
+        [[nodiscard]] std::size_t size() const { return used; }
 
     private:
-        bool append(std::string_view fragment)
+        // Charges fragment bytes against limit and appends them when emitting.
+        [[nodiscard]] bool append(std::string_view fragment)
         {
             if (fragment.size() > limit - used) {
                 return false;
             }
+
             used += fragment.size();
-            if (output) {
+            if (output != nullptr) {
                 output->append(fragment);
             }
+
             return true;
         }
 
+        // Formats value in base 10 and appends it within the byte limit.
         template <class Integer>
-        bool number(Integer value)
+        [[nodiscard]] bool number(Integer value)
         {
             char digits[MAX_INTEGER_BYTES];
             const std::to_chars_result converted = std::to_chars(digits, digits + sizeof(digits), value);
             if (converted.ec != std::errc { }) {
                 return false;
             }
+
             const auto size = static_cast<std::size_t>(converted.ptr - digits);
             return append({ digits, size });
         }
 
-        bool scalar(std::int64_t value, std::size_t)
+        // Emits a signed 64-bit integer field.
+        [[nodiscard]] bool scalar(std::int64_t value, std::size_t)
         {
             return number(value);
         }
 
-        bool scalar(PersistentId identifier, std::size_t)
+        // Emits a positive persistent player ID field.
+        [[nodiscard]] bool scalar(PersistentId identifier, std::size_t)
         {
             const std::uint64_t value = identifier.value();
-            return value > 0 && number(value);
+            if (value == 0) {
+                return false;
+            }
+
+            return number(value);
         }
 
-        bool scalar(std::string_view bytes, std::size_t max_bytes)
+        // Emits bytes as a lowercase hex-encoded JSON string within max_bytes.
+        [[nodiscard]] bool scalar(std::string_view bytes, std::size_t max_bytes)
         {
             if (bytes.size() > max_bytes || bytes.find('\0') != std::string_view::npos) {
                 return false;
             }
 
-            if (!append("\"") || bytes.size() > (limit - used) / 2) {
+            if (!append("\"")) {
                 return false;
             }
+
+            if (bytes.size() > (limit - used) / 2) {
+                return false;
+            }
+
             used += bytes.size() * 2;
-            if (output) {
-                for (unsigned char byte : bytes) {
+            if (output != nullptr) {
+                for (const unsigned char byte : bytes) {
                     output->push_back(HEX[byte >> 4]);
                     output->push_back(HEX[byte & 0x0f]);
                 }
             }
+
             return append("\"");
         }
 
+        // Emits one record object according to schema, omitting absent optional IDs.
         template <class Records>
-        bool entry(const Schema<Records>& schema, const typename Schema<Records>::Entry& record)
+        [[nodiscard]] bool entry(const Schema<Records>& schema, const typename Schema<Records>::Entry& record)
         {
             using Entry = typename Schema<Records>::Entry;
             if (!append("{")) {
@@ -506,15 +600,26 @@ namespace {
             for (std::size_t index = 0; index < schema.count; ++index) {
                 const Field<Entry>& field = schema.fields[index];
                 const auto* optional = std::get_if<std::optional<PersistentId> Entry::*>(&field.member);
-                if (optional && !(record.*(*optional))) {
+                if (optional != nullptr && !(record.*(*optional))) {
                     continue;
                 }
 
-                if (!first && !append(",")) {
+                if (!first) {
+                    if (!append(",")) {
+                        return false;
+                    }
+                }
+
+                first = false;
+                if (!append("\"")) {
                     return false;
                 }
-                first = false;
-                if (!append("\"") || !append(field.name) || !append("\":")) {
+
+                if (!append(field.name)) {
+                    return false;
+                }
+
+                if (!append("\":")) {
                     return false;
                 }
 
@@ -529,6 +634,7 @@ namespace {
                     return false;
                 }
             }
+
             return append("}");
         }
 

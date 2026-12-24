@@ -20,11 +20,11 @@ namespace rots::character_repository::testing_support {
 
 // Everything the stores hold. Characters, inventories and histories are keyed "email/name".
 struct Records {
-    std::map<std::string, persistence_dto::AccountRecord, std::less<>> accounts; // By email.
-    std::map<std::string, persistence_dto::CharacterRecord> characters;
-    std::map<std::string, persistence_dto::InventoryBundleRecord> inventories;
-    std::map<std::string, persistence_dto::ExploitHistory> histories;
-    std::map<std::string, persistence_dto::BankVaultRecord> vaults; // By "account name/side".
+    std::map<std::string, persistence_dto::AccountRecord, std::less<>> accounts; // Committed accounts by normalized email.
+    std::map<std::string, persistence_dto::CharacterRecord, std::less<>> characters; // Saved character records by "email/name".
+    std::map<std::string, persistence_dto::InventoryBundleRecord, std::less<>> inventories; // Saved inventory bundles by "email/name".
+    std::map<std::string, persistence_dto::ExploitHistory, std::less<>> histories; // Exploit histories by "email/name".
+    std::map<std::string, persistence_dto::BankVaultRecord, std::less<>> vaults; // Bank vaults by "account name/side".
     std::vector<std::string> archived; // Keys of deleted characters that were kept.
 };
 
@@ -89,7 +89,7 @@ public:
     storage_ports::StoreResult<persistence_dto::AccountRecord> load_by_email(
         std::string_view normalized_email) const override
     {
-        return load(records.accounts, std::string(normalized_email));
+        return load(records.accounts, normalized_email);
     }
 
     StoreStatus save(TransactionGuard&, const persistence_dto::AccountRecord& account) override
@@ -106,6 +106,7 @@ public:
         }
 
         std::vector<persistence_dto::AccountRecord> accounts;
+        accounts.reserve(records.accounts.size());
         for (const std::pair<const std::string, persistence_dto::AccountRecord>& entry : records.accounts) {
             accounts.push_back(entry.second);
         }
@@ -142,17 +143,21 @@ public:
     StoreStatus save_inventory(TransactionGuard&, CharacterKey key,
         const persistence_dto::InventoryBundleRecord& inventory) override
     {
-        if (staged.characters.count(path(key)) == 0) {
+        const std::string key_path = path(key);
+        if (staged.characters.count(key_path) == 0) {
             return StoreStatus::failure(StoreError::NOT_FOUND);
         }
-        return stage([&]() -> void { staged.inventories[path(key)] = inventory; });
+        return stage([&]() -> void { staged.inventories[key_path] = inventory; });
     }
 
     StoreStatus reserve_unsaved(TransactionGuard& batch, CharacterKey key) override
     {
         const std::string name = path(key);
-        if (reserved_names.count(name) || staged.characters.count(name)
-            || staged.inventories.count(name) || staged.histories.count(name)) {
+        const bool is_reserved = reserved_names.count(name) > 0;
+        const bool has_character = staged.characters.count(name) > 0;
+        const bool has_inventory = staged.inventories.count(name) > 0;
+        const bool has_history = staged.histories.count(name) > 0;
+        if (is_reserved || has_character || has_inventory || has_history) {
             batch.abort();
             return StoreStatus::failure(StoreError::CONFLICT);
         }
@@ -161,15 +166,16 @@ public:
 
     StoreStatus delete_character(TransactionGuard&, CharacterKey key, Removal removal) override
     {
-        if (staged.characters.count(path(key)) == 0) {
+        const std::string key_path = path(key);
+        if (staged.characters.count(key_path) == 0) {
             return StoreStatus::failure(StoreError::NOT_FOUND);
         }
         return stage([&]() -> void {
-            staged.characters.erase(path(key));
-            staged.inventories.erase(path(key));
-            staged.histories.erase(path(key));
+            staged.characters.erase(key_path);
+            staged.inventories.erase(key_path);
+            staged.histories.erase(key_path);
             if (removal == Removal::ARCHIVE) {
-                staged.archived.push_back(path(key));
+                staged.archived.push_back(key_path);
             }
         });
     }
@@ -182,9 +188,11 @@ public:
         }
 
         std::vector<Summary> summaries;
+        summaries.reserve(records.characters.size());
         for (const std::pair<const std::string, persistence_dto::CharacterRecord>& entry : records.characters) {
             const persistence_dto::CharacterRecord& character = entry.second;
-            const std::string owner_email = entry.first.substr(0, entry.first.find('/'));
+            const std::size_t slash = entry.first.find('/');
+            const std::string owner_email = entry.first.substr(0, slash);
             summaries.push_back(
                 { character.persistent_id, character.name, character.level, owner_email });
         }
@@ -194,19 +202,22 @@ public:
     storage_ports::StoreResult<persistence_dto::BankVaultRecord> load_vault(
         std::string_view normalized_account_name, Side side) const override
     {
-        return load(records.vaults, path(normalized_account_name, side));
+        const std::string vault_path = path(normalized_account_name, side);
+        return load(records.vaults, vault_path);
     }
 
     StoreStatus save_vault(TransactionGuard&, std::string_view normalized_account_name, Side side,
         const persistence_dto::BankVaultRecord& vault) override
     {
-        return stage([&]() -> void { staged.vaults[path(normalized_account_name, side)] = vault; });
+        const std::string vault_path = path(normalized_account_name, side);
+        return stage([&]() -> void { staged.vaults[vault_path] = vault; });
     }
 
     storage_ports::StoreResult<persistence_dto::ExploitHistory> load_history(
         CharacterKey key) const override
     {
-        return load(records.histories, path(key));
+        const std::string key_path = path(key);
+        return load(records.histories, key_path);
     }
 
     StoreStatus append(TransactionGuard&, CharacterKey key,
@@ -216,11 +227,12 @@ public:
             return StoreStatus::failure(StoreError::INVALID_ARGUMENT);
         }
 
-        if (staged.characters.count(path(key)) == 0) {
+        const std::string key_path = path(key);
+        if (staged.characters.count(key_path) == 0) {
             return StoreStatus::failure(StoreError::NOT_FOUND);
         }
         return stage([&]() -> void {
-            std::vector<persistence_dto::ExploitEntry>& entries = staged.histories[path(key)].entries;
+            std::vector<persistence_dto::ExploitEntry>& entries = staged.histories[key_path].entries;
             entries.insert(entries.begin(), events.begin(), events.end());
         });
     }
@@ -303,7 +315,7 @@ private:
 
     template <class Table>
     storage_ports::StoreResult<typename Table::mapped_type> load(
-        const Table& table, const std::string& key) const
+        const Table& table, std::string_view key) const
     {
         using Loaded = storage_ports::StoreResult<typename Table::mapped_type>;
         if (next_call_fails()) {

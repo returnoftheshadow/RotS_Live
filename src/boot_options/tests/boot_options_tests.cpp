@@ -83,9 +83,9 @@ TEST(BootOptionRules, FindsOptionsOnlyByTheirExactLowerCaseKey)
 TEST(DailyReboot, NoticesAndTheRebootFollowTheSetHourInUtc)
 {
     const auto utc_time = [](int hour, int minute) -> std::int64_t {
-        constexpr std::int64_t midnight = 1790812800; // 2026-10-01 00:00:00 UTC
-        constexpr std::int64_t seconds_into_minute = 7; // Must not affect the result.
-        return midnight + hour * 3600 + minute * 60 + seconds_into_minute;
+        constexpr std::int64_t MIDNIGHT = 1790812800; // 2026-10-01 00:00:00 UTC
+        constexpr std::int64_t SECONDS_INTO_MINUTE = 7; // Must not affect the result.
+        return MIDNIGHT + hour * 3600 + minute * 60 + SECONDS_INTO_MINUTE;
     };
     EXPECT_EQ(daily_reboot_minutes_left(utc_time(9, 30), 10), 30);
     EXPECT_EQ(daily_reboot_minutes_left(utc_time(9, 55), 10), 5);

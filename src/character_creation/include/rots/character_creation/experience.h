@@ -3,8 +3,8 @@
 
 namespace rots::character_creation {
 
-// Returns the experience that reaches level: 1500 times its square, so a negative level needs as
-// much as the positive one. Past 1196, which no longer fits, the answer is the largest int.
+// Returns the total experience required to reach level (symmetric for negative levels), clamping
+// to the largest int when the value would overflow.
 [[nodiscard]] int xp_to_level(int level);
 
 } // namespace rots::character_creation

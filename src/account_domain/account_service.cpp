@@ -30,6 +30,7 @@ namespace {
         return done();
     }
 
+    // Maps a store error to RECOVERY_REQUIRED or STORAGE_FAILED.
     AccountError storage_failure(StoreError reason)
     {
         if (reason == StoreError::RECOVERY_REQUIRED) {
@@ -80,29 +81,35 @@ AccountResult<AccountRecord> AccountService::load(std::string_view email) const
         return AccountOutcome::success(*loaded.value());
     }
 
-    if (*loaded.error() == StoreError::NOT_FOUND) {
+    const StoreError store_error = *loaded.error();
+    if (store_error == StoreError::NOT_FOUND) {
         return AccountOutcome::failure(AccountError::NOT_FOUND);
     }
-    return AccountOutcome::failure(storage_failure(*loaded.error()));
+
+    const AccountError error = storage_failure(store_error);
+    return AccountOutcome::failure(error);
 }
 
 AccountResult<AccountRecord> AccountService::save(const AccountRecord& account)
 {
     const storage_ports::StoreResult<std::unique_ptr<storage_ports::TransactionGuard>> opened = services.transactions.begin_write();
     if (!opened) {
-        return AccountOutcome::failure(storage_failure(*opened.error()));
+        const AccountError error = storage_failure(*opened.error());
+        return AccountOutcome::failure(error);
     }
 
     storage_ports::TransactionGuard& batch = **opened.value();
     const storage_ports::StoreStatus staged = services.accounts.save(batch, account);
     if (!staged) {
-        return AccountOutcome::failure(storage_failure(*staged.error()));
+        const AccountError error = storage_failure(*staged.error());
+        return AccountOutcome::failure(error);
     }
 
     // A commit that only failed to clean up has stored the account, so it is a success here.
     const storage_ports::StoreStatus committed = services.transactions.commit_unindexed_change(batch);
     if (!storage_ports::published(committed)) {
-        return AccountOutcome::failure(storage_failure(*committed.error()));
+        const AccountError error = storage_failure(*committed.error());
+        return AccountOutcome::failure(error);
     }
     return AccountOutcome::success(account);
 }
@@ -113,7 +120,8 @@ AccountResult<std::string> AccountService::free_account_name(
     using NameResult = AccountResult<std::string>;
     const storage_ports::StoreResult<std::vector<AccountRecord>> listed = services.accounts.list_all();
     if (!listed) {
-        return NameResult::failure(storage_failure(*listed.error()));
+        const AccountError error = storage_failure(*listed.error());
+        return NameResult::failure(error);
     }
 
     const std::vector<AccountRecord>& accounts = *listed.value();
@@ -123,9 +131,9 @@ AccountResult<std::string> AccountService::free_account_name(
     }
 
     for (int sequence = 0; sequence < ACCOUNT_NAME_CANDIDATES; ++sequence) {
-        const std::string candidate = account_name_candidate(normalized_email, sequence);
+        std::string candidate = account_name_candidate(normalized_email, sequence);
         if (taken_names.count(candidate) == 0) {
-            return NameResult::success(candidate);
+            return NameResult::success(std::move(candidate));
         }
     }
     return NameResult::failure(AccountError::NO_NAME_AVAILABLE);
@@ -189,12 +197,17 @@ AccountResult<AccountRecord> AccountService::authenticate(
         return account;
     }
 
-    if (account.value()->blocked
-        || !services.hasher.matches(password, account.value()->password_hash)) {
+    const AccountRecord& record = *account.value();
+    if (record.blocked) {
         return AccountOutcome::failure(AccountError::REFUSED);
     }
 
-    if (!account.value()->email_verified) {
+    const bool matched = services.hasher.matches(password, record.password_hash);
+    if (!matched) {
+        return AccountOutcome::failure(AccountError::REFUSED);
+    }
+
+    if (!record.email_verified) {
         return AccountOutcome::failure(AccountError::VERIFICATION_PENDING);
     }
     return account;
@@ -220,8 +233,13 @@ AccountStatus AccountService::record_login_failure(
 AccountStatus AccountService::clear_login_failures(std::string_view email)
 {
     const AccountOutcome loaded = load(email);
-    if (!loaded || !has_login_failures(*loaded.value())) {
+    if (!loaded) {
         return status_of(loaded);
+    }
+
+    const AccountRecord& existing = *loaded.value();
+    if (!has_login_failures(existing)) {
+        return done();
     }
 
     AccountRecord account = *loaded.value();
@@ -273,8 +291,10 @@ AccountResult<std::int64_t> AccountService::verification_resend_wait(
     if (loaded.value()->email_verified) {
         return WaitResult::success(0);
     }
-    return WaitResult::success(
-        seconds_until_resend(loaded.value()->verification_code_sent_at, now));
+
+    const std::int64_t wait_seconds
+        = seconds_until_resend(loaded.value()->verification_code_sent_at, now);
+    return WaitResult::success(wait_seconds);
 }
 
 AccountResult<AccountRecord> AccountService::confirm_verification(std::string_view email,
@@ -320,7 +340,8 @@ AccountResult<std::int64_t> AccountService::start_password_reset(
     using DeadlineResult = AccountResult<std::int64_t>;
     // Every success returns this, never a stored deadline, or the answer would show whether the
     // address has an account.
-    const DeadlineResult answered = DeadlineResult::success(code_expiry(now));
+    const std::int64_t deadline = code_expiry(now);
+    const DeadlineResult answered = DeadlineResult::success(deadline);
 
     const AccountOutcome loaded = load(email);
     if (!loaded) {

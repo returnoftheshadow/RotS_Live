@@ -36,8 +36,8 @@ namespace {
     // Write the prepared replacement file and set its mode from access.
     StoreStatus write_bytes(const PreparedFile& file, std::string_view bytes, FileAccess access)
     {
-        constexpr std::streamsize stream_limit = std::numeric_limits<std::streamsize>::max();
-        if (bytes.size() > static_cast<std::uintmax_t>(stream_limit)) {
+        constexpr std::streamsize STREAM_LIMIT = std::numeric_limits<std::streamsize>::max();
+        if (bytes.size() > static_cast<std::uintmax_t>(STREAM_LIMIT)) {
             return report_failure<StoreStatus>(
                 file.operation, "size", StoreError::INVALID_ARGUMENT);
         }
@@ -55,7 +55,8 @@ namespace {
         if (access == FileAccess::GROUP_READ_WRITE) {
             permissions |= Mode::group_read | Mode::group_write;
         } else if (access == FileAccess::PRESERVE && file.existed) {
-            const Mode previous = disk::symlink_status(file.target, error).permissions();
+            const disk::file_status target_status = disk::symlink_status(file.target, error);
+            const Mode previous = target_status.permissions();
             if (error || previous == Mode::unknown) {
                 return report_failure<StoreStatus>(
                     file.operation, "read_permissions", StoreError::IO_FAILURE, error);
@@ -78,7 +79,7 @@ namespace {
         std::error_code error;
         if (!disk::create_directory(in_out_file.scratch, error)) {
             const bool conflict = !error || error == std::errc::file_exists;
-            auto reason = StoreError::IO_FAILURE;
+            StoreError reason = StoreError::IO_FAILURE;
             if (conflict) {
                 reason = StoreError::CONFLICT;
             }
@@ -117,7 +118,10 @@ namespace {
                 continue;
             }
 
-            for (const disk::path* entry : { &file.replacement, &file.backup, &file.scratch }) {
+            const std::array<const disk::path*, 3> entries {
+                &file.replacement, &file.backup, &file.scratch
+            };
+            for (const disk::path* entry : entries) {
                 if (const std::error_code error = operations.remove(*entry)) {
                     file.operation.failure("cleanup", StoreError::CLEANUP_FAILED, error);
                     clean = false;
@@ -322,7 +326,7 @@ namespace {
         {
             std::string folded;
             for (const disk::path& component : key) {
-                const disk::path::string_type& native = component.native();
+                const EntryName native = component.native();
                 for (const disk::path::value_type unit : native) {
                     const auto character = static_cast<char>(unit);
                     folded.push_back(ascii::to_lower(character));
@@ -403,7 +407,7 @@ StoreStatus detail::commit_files(const disk::path& root, const std::vector<Repla
         }
         const bool exists = *existing.value();
         if ((!change.bytes && !exists) || (change.options.create_only && exists)) {
-            auto cause = StoreError::NOT_FOUND;
+            StoreError cause = StoreError::NOT_FOUND;
             if (exists) {
                 cause = StoreError::ALREADY_EXISTS;
             }

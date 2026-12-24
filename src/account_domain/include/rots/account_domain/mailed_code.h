@@ -8,6 +8,7 @@
 // password reset. Times are Unix seconds, and 0 means none.
 namespace rots::account_domain {
 
+// Duration in seconds that a mailed code remains valid.
 inline constexpr std::int64_t CODE_LIFETIME_SECONDS = 15 * 60;
 // Shortest time between two codes sent to one address.
 inline constexpr std::int64_t CODE_RESEND_COOLDOWN_SECONDS = 60;

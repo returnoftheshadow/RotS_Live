@@ -30,7 +30,7 @@ public:
     // Return the full-width value for serialization or lookup.
     constexpr Representation value() const { return identifier; }
 
-    // Return no value if the destination cannot represent this identifier.
+    // Converts this identifier to Integer, or returns std::nullopt if Integer cannot represent it.
     template <class Integer>
     [[nodiscard]] constexpr std::optional<Integer> to() const
     {
@@ -48,19 +48,19 @@ public:
             }
         }
 
-        constexpr auto maximum = static_cast<std::uintmax_t>(std::numeric_limits<Integer>::max());
-        if (static_cast<std::uintmax_t>(identifier) > maximum) {
+        constexpr auto MAXIMUM = static_cast<std::uintmax_t>(std::numeric_limits<Integer>::max());
+        if (static_cast<std::uintmax_t>(identifier) > MAXIMUM) {
             return std::nullopt;
         }
         return static_cast<Integer>(identifier);
     }
 
-    // Only identifiers from the same domain are comparable.
+    // Reports whether two identifiers from the same domain hold the same value.
     friend constexpr bool operator==(Id left, Id right)
     {
         return left.identifier == right.identifier;
     }
-    // Report whether two identifiers refer to different records.
+    // Reports whether two identifiers from the same domain hold different values.
     friend constexpr bool operator!=(Id left, Id right) { return !(left == right); }
 
 private:

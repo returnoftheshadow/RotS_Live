@@ -24,6 +24,7 @@ constexpr std::string_view EMPTY = R"({"schema_version":1,"entries":[]})";
 constexpr std::string_view LETTER = R"({"schema_version":1,"entries":[{"sender_name_hex":"416461","recipient_name_hex":"426f62","sent_at":42,"body_hex":"4869"}]})";
 constexpr std::string_view BY_ID = R"({"schema_version":1,"entries":[{"recipient":4294967297,"sender_name_hex":"416461","recipient_name_hex":"426f62","sent_at":42,"body_hex":"4869"}]})";
 
+// Builds a single-message mailbox addressed to Bob by name.
 MailStore::Records letter()
 {
     MailStore::Records records;
@@ -31,6 +32,7 @@ MailStore::Records letter()
     return records;
 }
 
+// Asserts that outcome failed with the expected StoreError.
 template <class Value>
 void expect_error(const StoreResult<Value>& outcome, StoreError error)
 {

@@ -45,7 +45,7 @@ namespace {
         }
         return std::nullopt;
     }
-}
+} // namespace
 
 const OptionSpec& spec_for(OptionId option)
 {
@@ -110,6 +110,7 @@ std::string live_lib_problem(const LibFindings& findings)
     if (findings.is_own_lib) {
         return "that is this port's own lib, not live's.";
     }
+
     if (!findings.has_readable_objects) {
         return "no object files can be read in\n\r  " + findings.object_folder;
     }
@@ -139,7 +140,8 @@ ParseResult parse(std::string_view text)
             if (problem.empty()) {
                 result.values[*text_option] = std::move(value);
             } else {
-                rejected_texts.push_back({ result.warnings.size(), *text_option });
+                const std::size_t warning_index = result.warnings.size();
+                rejected_texts.push_back({ warning_index, *text_option });
                 result.warnings.push_back("BOOT OPTIONS: " + key + ": value " + problem);
             }
             return true;
@@ -160,7 +162,8 @@ ParseResult parse(std::string_view text)
             result.values[*option] = static_cast<int>(value);
         } else {
             const OptionSpec& spec = spec_for(*option);
-            rejected.push_back({ result.warnings.size(), *option });
+            const std::size_t warning_index = result.warnings.size();
+            rejected.push_back({ warning_index, *option });
             result.warnings.push_back("BOOT OPTIONS: " + key + ": " + std::to_string(value)
                 + " out of range " + std::to_string(spec.min_value) + "-"
                 + std::to_string(spec.max_value));
@@ -173,13 +176,15 @@ ParseResult parse(std::string_view text)
 
     for (const RejectedEntry<OptionId>& entry : rejected) {
         const int used = result.values[entry.option];
+        const OptionSpec& spec = spec_for(entry.option);
         std::string& warning = result.warnings[entry.warning];
         warning += " - ";
-        if (used == spec_for(entry.option).default_value) {
+        if (used == spec.default_value) {
             warning += "default ";
         }
         warning += std::to_string(used) + " used";
     }
+
     for (const RejectedEntry<TextOptionId>& entry : rejected_texts) {
         const std::string& used = result.values[entry.option];
         std::string& warning = result.warnings[entry.warning];
@@ -204,6 +209,7 @@ std::string serialize(const Values& values)
         text += "\": ";
         text += std::to_string(values.entries[index]);
     }
+
     for (std::size_t index = 0; index < values.texts.size(); ++index) {
         text += ",\n  \"";
         text += TEXT_SCHEMA[index].name;
@@ -229,6 +235,8 @@ int daily_reboot_minutes_left(std::int64_t epoch_seconds_utc, int reboot_hour_ut
         case 56:
         case 59:
             return 60 - minute;
+        default:
+            break;
         }
     }
     return -1;

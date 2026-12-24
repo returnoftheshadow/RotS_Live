@@ -1,7 +1,3 @@
-/* list_range.h
-
-   Part of the intrusive list ranges; include each.h to use them. */
-
 #ifndef INTRUSIVE_LIST_RANGE_H
 #define INTRUSIVE_LIST_RANGE_H
 
@@ -11,36 +7,34 @@
 
 namespace intrusive {
 
-/* One list as a range for range-for and the standard algorithms, walked with `Iterator`. It owns
-   nothing and is cheap to copy. It holds the head by value, so build it where it is used rather
-   than storing it: a range built before the head node is removed still starts at the removed
-   node. */
+// Non-owning range over an intrusive list for range-for and standard algorithms, walked with
+// Iterator. Construct at the point of use; a stored range becomes stale if the head is removed.
 template <typename Iterator>
 class list_range {
 public:
-    // The iterator begin() and end() return, and its element types.
+    // Iterator and element types exposed by begin() and end().
     using iterator = Iterator;
     using value_type = typename Iterator::value_type;
     using reference = typename Iterator::reference;
     using pointer = typename Iterator::pointer;
     using difference_type = typename Iterator::difference_type;
 
-    // The list starting at `head`; a null `head` is the empty list.
+    // Constructs a range starting at head; a null head is the empty list.
     constexpr explicit list_range(pointer head) noexcept
         : head_(head)
     {
     }
 
-    // The first node, or end() when the list is empty.
+    // Returns the first node, or end() when the list is empty.
     constexpr Iterator begin() const noexcept { return Iterator(head_); }
 
-    // The end of the list.
+    // Returns the end of the list.
     constexpr Iterator end() const noexcept { return Iterator(); }
 
-    // Whether the list has no nodes.
+    // Reports whether the list has no nodes.
     constexpr bool empty() const noexcept { return head_ == nullptr; }
 
-    // The first node, as a plain reference so `front().field` works. The list must not be empty.
+    // Returns a plain reference to the first node. The list must not be empty.
     constexpr std::remove_pointer_t<pointer>& front() const noexcept { return *head_; }
 
 private:
@@ -58,4 +52,4 @@ using const_list_view = list_range<list_iterator<Link, true>>;
 
 } // namespace intrusive
 
-#endif /* INTRUSIVE_LIST_RANGE_H */
+#endif // INTRUSIVE_LIST_RANGE_H

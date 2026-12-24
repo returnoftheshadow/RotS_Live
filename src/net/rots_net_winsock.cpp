@@ -16,12 +16,12 @@ namespace rots_net {
 
 namespace {
 
-    // recv and send take an int length; a longer request moves INT_MAX bytes and the caller's
-    // loop sends the rest.
+    // Clamps a byte count to INT_MAX because Winsock recv/send take int lengths.
     int winsock_length(size_t length)
     {
         const size_t max_length = static_cast<size_t>(std::numeric_limits<int>::max());
-        return static_cast<int>(std::min(length, max_length));
+        const size_t clamped_length = std::min(length, max_length);
+        return static_cast<int>(clamped_length);
     }
 
 } // namespace
@@ -48,9 +48,10 @@ void set_nonblocking(SocketType socket_handle)
 {
     u_long nonblocking_mode = 1;
     if (ioctlsocket(socket_handle, FIONBIO, &nonblocking_mode) != 0) {
-        fprintf(stderr, "Fatal error making socket %llu nonblocking: Winsock error %d\n",
-            static_cast<unsigned long long>(socket_handle), WSAGetLastError());
-        exit(1);
+        const int error = WSAGetLastError();
+        std::fprintf(stderr, "Fatal error making socket %llu nonblocking: Winsock error %d\n",
+            static_cast<unsigned long long>(socket_handle), error);
+        std::exit(1);
     }
 }
 

@@ -11,6 +11,7 @@ namespace {
 
 } // namespace
 
+// Uses 1500 * level^2; magnitudes past HIGHEST_EXACT_LEVEL overflow 32-bit signed int.
 int xp_to_level(int level)
 {
     if (level < -HIGHEST_EXACT_LEVEL || level > HIGHEST_EXACT_LEVEL) {

@@ -17,15 +17,16 @@ namespace {
 
     // The traits of one race.
     struct RaceTraits {
-        int race; // The race number.
-        AbilityModifiers modifiers; // Strength, intelligence, will, dexterity, constitution, learning.
-        int weight; // Hundredths of a pound, before the female reduction.
-        int height; // Centimetres, before the female reduction.
-        int perception; // Perception before mystic levels.
-        int move; // Movement points above other races.
-        int language; // The language spoken.
+        int race = 0; // Canonical RACE_* identifier.
+        AbilityModifiers modifiers; // Racial adjustments for all six base abilities.
+        int weight = 0; // Baseline weight in hundredths of a pound before female scaling.
+        int height = 0; // Baseline height in centimetres before female scaling.
+        int perception = 0; // Baseline perception before mystic levels.
+        int move = 0; // Racial bonus to maximum movement points.
+        int language = 0; // Native LANGUAGE_* skill identifier.
     };
 
+    // Baseline trait table for all defined races.
     constexpr std::array<RaceTraits, 16> RACES = { {
         { RACE_GOD, { 0, 0, 0, 0, 0, 0 }, 100000, 200, 0, 0, LANGUAGE_COMMON },
         { RACE_HUMAN, { 0, 0, 0, 0, 0, 0 }, 17000, 180, 30, 0, LANGUAGE_HUMAN },

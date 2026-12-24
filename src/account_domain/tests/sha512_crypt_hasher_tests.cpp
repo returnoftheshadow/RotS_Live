@@ -8,18 +8,18 @@
 namespace rots::account_domain {
 namespace {
 
-constexpr std::string_view CRYPT_B64 =
-    "./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+    // Valid crypt-base64 alphabet characters.
+    constexpr std::string_view CRYPT_B64 = "./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 
-bool all_crypt_b64(std::string_view text)
-{
-    for (const char character : text) {
-        if (CRYPT_B64.find(character) == std::string_view::npos) {
-            return false;
+    bool all_crypt_b64(std::string_view text)
+    {
+        for (const char character : text) {
+            if (CRYPT_B64.find(character) == std::string_view::npos) {
+                return false;
+            }
         }
+        return true;
     }
-    return true;
-}
 
 // Official test vectors from Ulrich Drepper's SHA-crypt specification (SHA-512-crypt).
 TEST(Sha512CryptHasher, MatchesDrepperSpecificationVectors)
@@ -199,7 +199,9 @@ TEST(Sha512CryptHasher, RejectsNulBytesMalformedSaltsAndNonCanonicalStoredHashes
     EXPECT_FALSE(hasher.matches(with_nul, valid->hash));
     EXPECT_FALSE(hasher.matches("secret", ""));
     EXPECT_FALSE(hasher.matches("secret", "$6$salt$short"));
-    EXPECT_FALSE(hasher.matches("secret", std::string(valid->hash).append(1, '\0')));
+    std::string with_trailing_nul = valid->hash;
+    with_trailing_nul.push_back('\0');
+    EXPECT_FALSE(hasher.matches("secret", with_trailing_nul));
     EXPECT_FALSE(hasher.matches("secret", std::string("\0", 1) + valid->hash));
     EXPECT_FALSE(hasher.matches("secret", "$5$saltstring$svn8UoSVapNtMuq1ukKS4tPQd8iKwSMHWjl/O817G3uBnIFNjnQJuesI68u4OTLiBFdcbYEdFCoEOfaS35inz1"));
     // Non-canonical rounds, extra '$' segments, and invalid digest characters must fail immediately.

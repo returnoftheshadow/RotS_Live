@@ -3,6 +3,8 @@
 #include <gtest/gtest.h>
 
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -20,14 +22,14 @@ AccountRecord make_account(const std::string& email, const std::vector<std::stri
     return account;
 }
 
-Summary make_summary(const std::string& name, std::uint64_t number, int level,
-    const std::string& owner_email = "one@example.com")
+Summary make_summary(std::string name, std::uint64_t number, int level,
+    std::string owner_email = "one@example.com")
 {
-    return { PersistentId { number }, name, level, owner_email };
+    return { PersistentId { number }, std::move(name), level, std::move(owner_email) };
 }
 
 // Returns "owner id level" for name, or "unknown".
-std::string describe(const PlayerDirectory& directory, const std::string& name)
+std::string describe(const PlayerDirectory& directory, std::string_view name)
 {
     const PlayerDirectory::Entry* const entry = directory.find(name);
     if (entry == nullptr) {

@@ -15,7 +15,7 @@ void append_number(std::string& out_text, int number);
 void append_number_words(std::string& out_text, int number);
 
 // The suffix that makes a number an ordinal: "st", "nd", "rd" or "th". Only 11, 12 and 13
-// themselves take "th", so 111 is "111st"; this matches nth(), which the game's texts use.
+// themselves take "th", so 111 is "111st".
 // The view refers to a string literal and never allocates.
 std::string_view ordinal_suffix(int number);
 

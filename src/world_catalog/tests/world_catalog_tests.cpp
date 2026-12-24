@@ -9,16 +9,13 @@ using namespace rots::persistence_dto;
 using namespace rots::storage_ports;
 using namespace rots::diagnostic_log;
 
-// An in-memory world store that also records the diagnostics it is sent. Starts with one small
-// document per family; the reset and script rows hold the bad references the tests expect.
+// An in-memory world store that also records the diagnostics it is sent.
 class Input final : public WorldDefinitionStore, public DiagnosticLogger {
 public:
     std::map<Format, WorldDocument> documents; // The one document load returns for each family.
     mutable std::vector<Format> order; // Requested indexes in pass order.
-
-    // Severity and text of each diagnostic, in delivery order.
-    std::vector<Severity> levels;
-    std::vector<std::string> messages;
+    std::vector<Severity> levels; // Severity of each logged diagnostic, in delivery order.
+    std::vector<std::string> messages; // Message text of each logged diagnostic, in delivery order.
 
     // Replaces a family's document with one holding only definition.
     template <class Definition>
@@ -29,6 +26,7 @@ public:
         documents[format] = file;
     }
 
+    // Populates one default document per family, including invalid reset and script references.
     Input()
     {
         WorldZoneDef zone;
@@ -96,7 +94,8 @@ TEST(WorldCompiler, BindsInBootOrderAndReportsEveryMissingReference)
     const std::vector<Format> expected = { Format::SCRIPTS, Format::ZONES, Format::MUDLLE,
         Format::ROOMS, Format::MOBILES, Format::OBJECTS, Format::SHOPS };
     EXPECT_EQ(expected, input.order);
-    const WorldCatalog::Tables& tables = result.value()->tables();
+    const WorldCatalog& catalog = *result.value();
+    const WorldCatalog::Tables& tables = catalog.tables();
     ASSERT_EQ(1u, tables.rooms.size());
     EXPECT_EQ(std::vector<RoomRnum> { RoomRnum { 0 } }, tables.rooms.front().destinations);
     ASSERT_EQ(1u, tables.programs.size());
@@ -155,7 +154,8 @@ TEST(WorldCompiler, WarnsForMissingShopReferencesAndKeepsNegativeProductMarkers)
     };
     EXPECT_EQ(expected, input.messages);
     EXPECT_EQ(std::vector<Severity>(expected.size(), Severity::WARNING), input.levels);
-    const std::vector<WorldCatalog::Shop>& shops = result.value()->tables().shops;
+    const WorldCatalog& catalog = *result.value();
+    const std::vector<WorldCatalog::Shop>& shops = catalog.tables().shops;
     ASSERT_EQ(1u, shops.size());
     EXPECT_EQ(-1, shops.front().keeper);
     EXPECT_EQ(RoomRnum { -1 }, shops.front().stock);
@@ -178,7 +178,8 @@ TEST(WorldCompiler, RejectsChainsBeforeDemotionAndKeepsOnlyOwnedOverrides)
     const StoreResult<WorldCatalog> result = WorldCompiler::compile(input, input);
     ASSERT_TRUE(result);
     input.documents.clear();
-    const std::vector<WorldObjDef>& items = result.value()->tables().objects;
+    const WorldCatalog& catalog = *result.value();
+    const std::vector<WorldObjDef>& items = catalog.tables().objects;
     ASSERT_EQ(4u, items.size());
     EXPECT_EQ(3, items[1].cost);
     EXPECT_EQ(4, items[1].material);

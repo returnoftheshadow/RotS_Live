@@ -10,30 +10,30 @@ namespace rots::character_creation {
 inline constexpr int MIN_ABILITY_SUM = 18;
 inline constexpr int MAX_ABILITY_SUM = 108;
 
-// The sums accepted for six ability rolls, before the race changes them.
+// Inclusive bounds on the sum of six raw ability rolls before racial modifiers.
 struct AbilitySumRange {
-    int lowest; // The lowest accepted sum.
-    int highest; // The highest accepted sum.
+    int lowest = 0; // Minimum accepted sum of the six rolls.
+    int highest = 0; // Maximum accepted sum of the six rolls.
 };
 
 // The sums accepted for a new character.
 inline constexpr AbilitySumRange CREATION_ABILITY_SUMS { 80, 85 };
 
-// A character's six permanent abilities.
+// A character's six permanent base ability scores.
 struct BaseAbilities {
-    int strength = 0; // Permanent strength.
-    int intelligence = 0; // Permanent intelligence.
-    int will = 0; // Permanent will.
-    int dexterity = 0; // Permanent dexterity.
-    int constitution = 0; // Permanent constitution.
-    int learning = 0; // Permanent learning ability.
+    int strength = 0; // Physical power governing melee combat and carrying capacity.
+    int intelligence = 0; // Arcane aptitude governing mana and mage spells.
+    int will = 0; // Mental resolve governing willpower, mystic spells, and mana.
+    int dexterity = 0; // Agility governing combat speed, energy regeneration, and ranger skills.
+    int constitution = 0; // Endurance governing hit points and movement.
+    int learning = 0; // Aptitude governing practice sessions earned per level.
 };
 
-// Rolls the six abilities and gives the higher rolls to the abilities the stronger professions
-// use. Each ability is its roll plus one plus the race's modifier, and at least 1.
+// Rolls six base abilities, assigning higher rolls to the abilities favored by the character's
+// stronger professions, and applies racial modifiers with a floor of 1 per ability.
 //
-// points may exceed the creation budget, but none may be negative. sums must include a sum from
-// MIN_ABILITY_SUM to MAX_ABILITY_SUM, or the rolls never stop.
+// Preconditions: no entry in points is negative (the split may exceed the creation budget);
+// sums must overlap [MIN_ABILITY_SUM, MAX_ABILITY_SUM] or rolling does not terminate.
 [[nodiscard]] BaseAbilities roll_base_abilities(dice::RandomSource& random,
     const class_catalog::ProfessionPoints::Split& points, int race, AbilitySumRange sums);
 

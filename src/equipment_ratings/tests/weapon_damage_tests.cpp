@@ -13,7 +13,7 @@ namespace {
     constexpr int PIERCING = 11;
     constexpr int BOW = 13;
 
-    // A level 20 piercing weapon without bonuses.
+    // Returns a level 20 piercing weapon without combat bonuses.
     WeaponStats make_weapon(int weight, int bulk)
     {
         WeaponStats weapon;
@@ -24,12 +24,19 @@ namespace {
         return weapon;
     }
 
+    // Returns the rated damage for a default piercing weapon of the given weight and bulk.
+    std::optional<int> damage_for(int weight, int bulk)
+    {
+        const WeaponStats weapon = make_weapon(weight, bulk);
+        return weapon_damage_tenths(weapon);
+    }
+
     TEST(WeaponDamage, GrowsWithTheWeight)
     {
-        EXPECT_EQ(weapon_damage_tenths(make_weapon(1, 3)), 51);
-        EXPECT_EQ(weapon_damage_tenths(make_weapon(300, 1)), 60);
-        EXPECT_EQ(weapon_damage_tenths(make_weapon(500, 3)), 80);
-        EXPECT_EQ(weapon_damage_tenths(make_weapon(2500, 8)), 121);
+        EXPECT_EQ(damage_for(1, 3), 51);
+        EXPECT_EQ(damage_for(300, 1), 60);
+        EXPECT_EQ(damage_for(500, 3), 80);
+        EXPECT_EQ(damage_for(2500, 8), 121);
     }
 
     TEST(WeaponDamage, BonusesLowerIt)
@@ -40,7 +47,8 @@ namespace {
         weapon.offense = 0;
         weapon.parry = 10;
         const std::optional<int> with_parry = weapon_damage_tenths(weapon);
-        ASSERT_TRUE(with_offense && with_parry);
+        ASSERT_TRUE(with_offense.has_value());
+        ASSERT_TRUE(with_parry.has_value());
         EXPECT_LT(*with_offense, 80);
         EXPECT_LT(*with_parry, 80);
     }
@@ -57,23 +65,23 @@ namespace {
 
     TEST(WeaponDamage, AWeaponThatCannotBeSwungHasNone)
     {
-        EXPECT_EQ(weapon_damage_tenths(make_weapon(500, -3)), std::nullopt);
-        EXPECT_EQ(weapon_damage_tenths(make_weapon(0, 3)), std::nullopt);
-        EXPECT_EQ(weapon_damage_tenths(make_weapon(HIGHEST, HIGHEST)), std::nullopt);
+        EXPECT_EQ(damage_for(500, -3), std::nullopt);
+        EXPECT_EQ(damage_for(0, 3), std::nullopt);
+        EXPECT_EQ(damage_for(HIGHEST, HIGHEST), std::nullopt);
         // The swing speed falls to nothing between these weights.
-        EXPECT_EQ(weapon_damage_tenths(make_weapon(165016, 3)), 710);
-        EXPECT_EQ(weapon_damage_tenths(make_weapon(165017, 3)), std::nullopt);
-        EXPECT_EQ(weapon_damage_tenths(make_weapon(90009, 8)), 541);
-        EXPECT_EQ(weapon_damage_tenths(make_weapon(90010, 8)), std::nullopt);
+        EXPECT_EQ(damage_for(165016, 3), 710);
+        EXPECT_EQ(damage_for(165017, 3), std::nullopt);
+        EXPECT_EQ(damage_for(90009, 8), 541);
+        EXPECT_EQ(damage_for(90010, 8), std::nullopt);
     }
 
     TEST(WeaponDamage, ANegativeSwingSpeedCanStillGiveADamage)
     {
-        EXPECT_EQ(weapon_damage_tenths(make_weapon(100, -4)), 33);
-        EXPECT_EQ(weapon_damage_tenths(make_weapon(500, -4)), 27);
+        EXPECT_EQ(damage_for(100, -4), 33);
+        EXPECT_EQ(damage_for(500, -4), 27);
         // The negative speed cancels the limit's term here, and outweighs it past that.
-        EXPECT_EQ(weapon_damage_tenths(make_weapon(1900, -4)), std::nullopt);
-        EXPECT_EQ(weapon_damage_tenths(make_weapon(5000, -4)), std::nullopt);
+        EXPECT_EQ(damage_for(1900, -4), std::nullopt);
+        EXPECT_EQ(damage_for(5000, -4), std::nullopt);
     }
 
     TEST(WeaponDamage, NumbersTooLargeToMultiplyGiveNone)

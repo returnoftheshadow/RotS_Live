@@ -1,11 +1,6 @@
 #pragma once
 
-// Portable listener setup and socket operations for POSIX BSD sockets and Winsock.
-// The game's select() loop and connection policy live in the host.
-// On POSIX each function makes the libc call of the same purpose,
-// with the argument checks and failure handling its comment states. rots_net.cpp implements the
-// functions every platform shares; rots_net_posix.cpp (Linux and Apple) and rots_net_winsock.cpp
-// implement the rest, and the build compiles exactly one of the two.
+// Portable listener setup and socket operations over POSIX BSD sockets and Winsock.
 
 #include "rots/net/rots_platform.h"
 
@@ -18,108 +13,107 @@
 
 namespace rots_net {
 
-// A signed byte count, as read_socket and write_socket return: the bytes moved, 0 for end of
-// file, or -1 for an error.
+// Signed byte count returned by read_socket and write_socket: bytes moved, 0 on EOF, or -1 on error.
 #if defined(PREDEF_PLATFORM_WINDOWS)
 using ssize_type = SSIZE_T;
 #else
 using ssize_type = ssize_t;
 #endif
 
-// The handle value meaning "no socket": what socket() and accept() return on failure. It is -1
-// on POSIX and INVALID_SOCKET on Windows, where SocketType is unsigned.
+// Sentinel handle representing "no socket" (-1 on POSIX, INVALID_SOCKET on Windows).
 #if defined(PREDEF_PLATFORM_WINDOWS)
-constexpr SocketType INVALID_SOCKET_HANDLE = INVALID_SOCKET;
+inline constexpr SocketType INVALID_SOCKET_HANDLE = INVALID_SOCKET;
 #else
-constexpr SocketType INVALID_SOCKET_HANDLE = -1;
+inline constexpr SocketType INVALID_SOCKET_HANDLE = -1;
 #endif
 
-// True for every handle except INVALID_SOCKET_HANDLE, including 0. Use it in place of a `< 0`
-// test, which can never be true for Windows' unsigned handles.
+// Returns true for any handle other than INVALID_SOCKET_HANDLE, including 0.
 constexpr bool is_valid_socket(SocketType socket_handle)
 {
     return socket_handle != INVALID_SOCKET_HANDLE;
 }
 
-// Prepares the process for socket calls; call once before the first one. Returns 0 on success,
-// or the error code when Windows refuses to start Winsock: last_error() cannot report that
-// failure, because Winsock is not running. Always 0 on POSIX.
+// Prepares the process for socket calls; call once before the first socket operation.
+// Returns 0 on success, or the platform error code on failure (last_error() is unavailable then).
 [[nodiscard]] int startup();
 
-// Releases what startup() acquired; call once for each successful startup(), after the last
-// socket call. Does nothing on POSIX.
+// Releases socket library state acquired by startup(); call once per successful startup() after
+// the last socket call.
 void shutdown();
 
-// Closes a socket handle. Returns 0 on success, or -1 with last_error() set. Every close of a
-// game socket goes through here, since Windows cannot close() a socket.
+// Closes socket_handle. Returns 0 on success, or -1 with last_error() set.
 int close_socket(SocketType socket_handle);
 
-// Makes reads and writes on the socket return at once instead of waiting. The select() loop
-// cannot run with a blocking socket, so a failure is fatal: it is reported on stderr and the
-// process exits with status 1.
+// Switches socket_handle to nonblocking I/O. Reports to stderr and exits with status 1 on failure.
 void set_nonblocking(SocketType socket_handle);
 
-// A caller-owned listener or the failed operation and its original platform error.
+// Result of open_listener(): either a caller-owned listener socket or failure diagnostics.
 struct ListenerResult {
-    SocketType handle = INVALID_SOCKET_HANDLE; // Close on success after the last accept.
-    const char* operation = nullptr; // Diagnostic label on failure.
-    int error = 0; // Captured before cleanup.
-    bool bind_failed = false; // The host treats a port conflict specially.
+    // Caller-owned listener socket on success, or INVALID_SOCKET_HANDLE on failure.
+    SocketType handle = INVALID_SOCKET_HANDLE;
+    // Static label of the failing socket step on failure, or nullptr on success.
+    const char* operation = nullptr;
+    // Platform error code captured immediately from the failing step, or 0 on success.
+    int error = 0;
+    // True when failure occurred at bind() (for example, a port conflict).
+    bool bind_failed = false;
 };
 
-// Open a nonblocking IPv4 listener with linger disabled. POSIX allows address
-// reuse after restart and Windows requests exclusive ownership of the port.
-// The address is in network byte order, the port in host order. As for set_nonblocking,
-// inability to switch the socket to nonblocking mode is fatal. If listen fails,
-// close the socket and report the original error separately from a bind failure.
+// Opens a nonblocking IPv4 TCP listener with linger disabled for network-order address and
+// host-order port. Allows address reuse on POSIX and requests exclusive port ownership on Windows.
+// Exits the process if nonblocking mode fails; on other failures closes any opened socket and
+// returns the failing operation and its captured error.
 [[nodiscard]] ListenerResult open_listener(std::uint32_t address, std::uint16_t port, int backlog);
 
-// Return a caller-owned client socket or INVALID_SOCKET_HANDLE with last_error() set.
+// Accepts one pending client connection on listener. Returns a caller-owned client socket, or
+// INVALID_SOCKET_HANDLE with last_error() set.
 [[nodiscard]] SocketType accept(SocketType listener);
 
-// Turn on TCP_NODELAY (send small writes at once) and SO_KEEPALIVE (probe a silent peer). Each
-// returns false, with last_error() set, when the option cannot be set; the socket stays usable.
+// Enables TCP_NODELAY so small writes are sent immediately. Returns false with last_error() set
+// when the option cannot be enabled.
 bool set_tcp_nodelay(SocketType socket_handle);
+
+// Enables SO_KEEPALIVE to probe silent peers. Returns false with last_error() set when the option
+// cannot be enabled.
 bool set_keepalive(SocketType socket_handle);
 
-// How well a TCP connection is doing, as the system already measures it.
+// TCP connection quality metrics already tracked by the operating system.
 struct ConnectionQuality {
-    // The smoothed time for data to reach the peer and be acknowledged, in microseconds.
+    // Smoothed round-trip time to the peer, in microseconds.
     uint32_t round_trip_us;
-    // Packets sent again since the connection opened.
+    // Total packets retransmitted since the connection opened.
     uint32_t total_resent;
-    // True when the peer is on this machine.
+    // True when the peer resides on the same machine.
     bool same_machine;
 };
 
-// Reads a connection's quality into `out_quality`, sending nothing to the peer. Returns false,
-// with `*out_quality` all zero, for a handle that is not an open TCP connection and on systems
-// that cannot say (only Linux can); also for a null `out_quality`.
+// Reads TCP quality metrics into *out_quality without sending traffic to the peer. Returns false
+// and zeroes *out_quality when socket_handle is not an open TCP connection, when out_quality is
+// null, or on platforms that do not expose these metrics.
 bool read_connection_quality(SocketType socket_handle, ConnectionQuality* out_quality);
 
-// Read up to `length` bytes into `out_buffer`, or write up to `length` bytes from `buffer`.
-// Return the number of bytes moved, 0 when a read finds the peer has closed the connection,
-// or -1 with last_error() set. Fewer bytes than `length` can move, so callers loop; on Windows
-// one call moves at most INT_MAX bytes.
+// Reads up to length bytes into out_buffer. Returns bytes read, 0 on peer close, or -1 with
+// last_error() set. May read fewer than length bytes (capped at INT_MAX per call on Windows).
 ssize_type read_socket(SocketType socket_handle, void* out_buffer, size_t length);
+
+// Writes up to length bytes from buffer. Returns bytes written, or -1 with last_error() set.
+// May write fewer than length bytes (capped at INT_MAX per call on Windows).
 ssize_type write_socket(SocketType socket_handle, const void* buffer, size_t length);
 
-// The error code of the most recent failed socket call on this thread: errno on POSIX,
-// WSAGetLastError() on Windows. Read it straight after the failure, before any other call that
-// can change it.
+// Returns the thread-local error code of the most recent failed socket call; read it immediately
+// after the failure before any other call can overwrite it.
 int last_error();
 
-// Classify a last_error() code: "would block" means a nonblocking socket had nothing to read
-// or no room to write; "interrupted" means a signal cut the call short and it can be retried.
+// Returns true when error_code indicates a nonblocking operation would block.
 bool error_is_would_block(int error_code);
+
+// Returns true when error_code indicates a signal interrupted the call and it may be retried.
 bool error_is_interrupted(int error_code);
 
-// Looks up the host name of an IPv4 address given in network byte order (as in
-// sockaddr_in::sin_addr.s_addr). On success writes the null-terminated name to
-// `out_host_buffer` and returns true. Returns false when the address has no name, the name and
-// its terminator do not fit in `host_buffer_length` bytes, the lookup fails, or
-// `out_host_buffer` is null or the length is 0; the buffer's contents are then unspecified.
-// The lookup can wait on the network, so it blocks the caller.
+// Resolves the host name of an IPv4 address in network byte order into out_host_buffer (null-
+// terminated) and returns true on success. Returns false on lookup failure, missing name,
+// insufficient host_buffer_length, or null/empty buffer (leaving buffer contents unspecified).
+// May block on the network.
 bool resolve_host_name(uint32_t ipv4_address_network_order, char* out_host_buffer,
     size_t host_buffer_length);
 

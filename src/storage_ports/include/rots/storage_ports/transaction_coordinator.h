@@ -25,13 +25,12 @@ class TransactionCoordinator {
 public:
     virtual ~TransactionCoordinator() = default;
 
-    // All character writers for a backend share this coordinator and serialize their calls.
-    // A repository snapshot is usable for changes only while its revision matches.
+    // Returns the current character-index revision; a repository snapshot is usable for changes
+    // only while its revision matches.
     [[nodiscard]] std::uint64_t character_revision() const { return revision; }
 
-    // Succeeds when a snapshot taken at indexed_revision, if any, can be used for changes.
-    // RECOVERY_REQUIRED when a commit has stopped halfway since, so that the stored files need
-    // inspection first. Otherwise INDEX_STALE, which a rebuild cures.
+    // Succeeds when a snapshot taken at indexed_revision is usable for changes; returns
+    // RECOVERY_REQUIRED if a commit stopped halfway since, or INDEX_STALE otherwise.
     [[nodiscard]] StoreStatus check_character_index(
         std::optional<std::uint64_t> indexed_revision) const
     {
@@ -42,25 +41,27 @@ public:
         if (indexed_revision.value_or(0) < halted_revision) {
             return StoreStatus::failure(StoreError::RECOVERY_REQUIRED);
         }
+
         return StoreStatus::failure(StoreError::INDEX_STALE);
     }
 
-    // Invalidate earlier snapshots after publication or when the stored state is uncertain.
+    // Advances the character-index revision to expire earlier snapshots.
     void invalidate_character_indexes() { ++revision; }
 
-    // Commit a batch from this coordinator that adds, removes or moves a listed character, or
-    // changes its ID or level. All existing snapshots expire once it is published, even in part.
+    // Commits a batch that adds, removes, or moves a listed character or changes its ID or level;
+    // expires all existing snapshots once published, even in part.
     [[nodiscard]] StoreStatus commit_character_change(TransactionGuard& batch)
     {
         const StoreStatus result = commit_unindexed_change(batch);
         if (published(result)) {
             invalidate_character_indexes();
         }
+
         return result;
     }
 
-    // Commit a batch from this coordinator that writes account or character records but leaves
-    // every listed name, owner, ID and level alone. Snapshots expire only if it stops halfway.
+    // Commits a batch that writes account or character records without changing any listed name,
+    // owner, ID, or level; expires snapshots only if the commit stops halfway.
     [[nodiscard]] StoreStatus commit_unindexed_change(TransactionGuard& batch)
     {
         const StoreStatus result = batch.commit();
@@ -68,6 +69,7 @@ public:
             invalidate_character_indexes();
             halted_revision = revision;
         }
+
         return result;
     }
 

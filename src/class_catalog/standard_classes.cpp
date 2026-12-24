@@ -3,8 +3,9 @@
 #include "rots/text_formatting/ascii.h"
 
 #include <algorithm>
+#include <array>
 #include <cassert>
-#include <iterator>
+#include <cstddef>
 #include <optional>
 #include <string>
 
@@ -23,7 +24,7 @@ namespace {
     };
 
     // The standard classes in menu order.
-    constexpr StandardClassDefinition STANDARD_CLASS_DEFINITIONS[] = {
+    constexpr std::array<StandardClassDefinition, 10> STANDARD_CLASS_DEFINITIONS = { {
         { 't', "Mystic", { 0, 25, 100, 9, 16 } },
         { 'r', "Ranger", { 0, 16, 9, 100, 25 } },
         { 'w', "Warrior", { 0, 9, 16, 25, 100 } },
@@ -34,19 +35,19 @@ namespace {
         { 's', "Swashbuckler", { 0, 9, 13, 64, 64 } },
         { 'b', "Barbarian", { 0, 0, 4, 25, 121 } },
         { 'a', "Adventurer", { 0, 36, 36, 36, 42 } },
-    };
+    } };
 
     // Returns the definitions with their points checked.
     StandardClassList build_standard_classes()
     {
         StandardClassList classes;
-        classes.reserve(std::size(STANDARD_CLASS_DEFINITIONS));
+        classes.reserve(STANDARD_CLASS_DEFINITIONS.size());
         for (const StandardClassDefinition& definition : STANDARD_CLASS_DEFINITIONS) {
             std::string error_message;
             const std::optional<ProfessionPoints> points
                 = ProfessionPoints::create(definition.points, error_message);
-            assert(points && "A standard class must be one a player could create.");
-            if (points) {
+            assert(points.has_value() && "A standard class must be one a player could create.");
+            if (points.has_value()) {
                 classes.push_back(StandardClass { definition.letter, definition.name, *points });
             }
         }

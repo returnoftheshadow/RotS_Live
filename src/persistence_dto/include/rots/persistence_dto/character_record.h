@@ -14,52 +14,36 @@ namespace rots::persistence_dto {
 struct CharacterRecord {
     // One ability block, before or after temporary modifiers.
     struct Abilities {
-        // Ability scores, each limited to a signed byte.
-        std::int32_t strength = 0;
-        std::int32_t learning = 0;
-        std::int32_t intelligence = 0;
-        std::int32_t will = 0;
-        std::int32_t dexterity = 0;
-        std::int32_t constitution = 0;
-
-        // Hit points, mana and movement points.
-        std::int32_t hit = 0;
-        std::int32_t mana = 0;
-        std::int32_t move = 0;
+        std::int32_t strength = 0; // Physical strength score, limited to a signed byte.
+        std::int32_t learning = 0; // Learning capacity score, limited to a signed byte.
+        std::int32_t intelligence = 0; // Mental acuity score, limited to a signed byte.
+        std::int32_t will = 0; // Willpower attribute score, limited to a signed byte.
+        std::int32_t dexterity = 0; // Agility and coordination score, limited to a signed byte.
+        std::int32_t constitution = 0; // Stamina and durability score, limited to a signed byte.
+        std::int32_t hit = 0; // Hit point pool.
+        std::int32_t mana = 0; // Mana point pool.
+        std::int32_t move = 0; // Movement point pool.
     };
 
     // Currency, combat and regeneration state.
     struct Points {
         // Hit points of each body part, 0-255.
         std::vector<std::int32_t> bodypart_hit = std::vector<std::int32_t>(11);
-
         std::int32_t gold = 0; // Copper coins carried.
-
-        // Experience earned, and spirit points available.
-        std::int32_t experience = 0;
-        std::int32_t spirit = 0;
-
-        // Bonus regeneration from gear and effects; may be negative.
-        std::int32_t mana_regen = 0;
-        std::int32_t health_regen = 0;
-        std::int32_t move_regen = 0;
-
-        // Offensive and damage bonuses at normal tactics.
-        std::int32_t offense = 0;
-        std::int32_t damage = 0;
-
+        std::int32_t experience = 0; // Total experience points earned.
+        std::int32_t spirit = 0; // Available spirit points.
+        std::int32_t mana_regen = 0; // Bonus mana regeneration from gear and effects; may be negative.
+        std::int32_t health_regen = 0; // Bonus health regeneration from gear and effects; may be negative.
+        std::int32_t move_regen = 0; // Bonus movement regeneration from gear and effects; may be negative.
+        std::int32_t offense = 0; // Offensive combat bonus at normal tactics.
+        std::int32_t damage = 0; // Damage bonus at normal tactics.
         std::int32_t energy_regen = 0; // Rate attack energy returns; higher attacks faster.
-
-        // Parry and dodge bonuses at normal tactics.
-        std::int32_t parry = 0;
-        std::int32_t dodge = 0;
-
+        std::int32_t parry = 0; // Parry defense bonus at normal tactics.
+        std::int32_t dodge = 0; // Dodge defense bonus at normal tactics.
         std::int32_t encumbrance = 0; // Encumbrance from worn gear; raises skill penalties.
         std::int32_t willpower = 0; // Strength in mental combat.
-
-        // Bonuses to spell penetration and spell power.
-        std::int32_t spell_pen = 0;
-        std::int32_t spell_power = 0;
+        std::int32_t spell_pen = 0; // Bonus to spell penetration.
+        std::int32_t spell_power = 0; // Bonus to spell power.
     };
 
     // One spell or skill effect active when the character was saved.
@@ -81,22 +65,16 @@ struct CharacterRecord {
     // Progress in one profession.
     struct Profession {
         std::int32_t level = 0; // Attained rank.
-
-        // Points spent on the profession; both hold the same value unless one is 0.
-        std::int32_t points = 0;
-        std::int32_t coeff = 0;
-
+        std::int32_t points = 0; // Points spent on the profession; matches coeff unless one is 0.
+        std::int32_t coeff = 0; // Saved profession coefficient; matches points unless one is 0.
         std::int64_t experience = 0; // Accumulated experience.
     };
 
     std::uint32_t schema_version = 1; // Character JSON revision.
     domain_ids::PersistentId persistent_id { 0u }; // Zero until assigned.
-
-    // Character name, the title shown after it, and the text shown on inspection.
-    std::string name;
-    std::string title;
-    std::string description;
-
+    std::string name; // Character's saved name.
+    std::string title; // Title displayed after the character's name.
+    std::string description; // Text shown when another player inspects the character.
     domain_ids::RoomVnum load_room { -1 }; // Room saved for the next login; -1 for none.
     std::int32_t race = 0; // RACE_* code.
     std::int32_t level = 0; // Overall level.
@@ -121,22 +99,15 @@ struct CharacterRecord {
     std::int32_t weight = 0; // Hundredths of a pound.
     std::int32_t height = 0; // Centimeters.
     std::int32_t alignment = 0; // -1000 to 1000; good from 100, evil from -100.
-
-    // Progress in hundredths of a level, and the highest ever reached.
-    std::int32_t mini_level = 0;
-    std::int32_t max_mini_level = 0;
-
+    std::int32_t mini_level = 0; // Progress in hundredths of a level.
+    std::int32_t max_mini_level = 0; // Highest mini-level progress ever attained.
     std::int32_t spells_to_learn = 0; // Practice sessions left.
     std::int32_t rerolls = 0; // Stat rerolls used.
     std::int32_t wimp_level = 0; // Flee below this many hit points; 0 never flees.
     std::int32_t freeze_level = 0; // Level of the immortal who last froze the character.
-
-    // Total perception, and the value in use, which the insight spell keeps at a racial minimum.
-    // Either may lie outside 0-100; the server limits the value in use when it reads it.
-    std::int32_t raw_perception = 0;
-    std::int32_t perception = 0;
-
-    std::int32_t morale = 0; // Legacy morale value; no game rule reads it.
+    std::int32_t raw_perception = 0; // Unclamped total perception before racial minimum adjustments.
+    std::int32_t perception = 0; // Effective perception value; clamped by the server on load.
+    std::int32_t morale = 0; // Legacy morale value preserved for round-trip compatibility.
 
     // Owner player ID or old negative code.
     PlayerReference owner { domain_ids::PersistentId { 0u } };
@@ -146,20 +117,14 @@ struct CharacterRecord {
 
     std::int32_t rp_flag = 0; // Roleplay bits, set by immortals.
     std::int32_t tactics = 3; // TACTICS_*: 1 defensive to 5 berserk.
-
-    // SHOOTING_* and CASTING_* speed: 1 slow, 2 normal, 3 fast.
-    std::int32_t shooting = 2;
-    std::int32_t casting = 2;
-
+    std::int32_t shooting = 2; // SHOOTING_* speed: 1 slow, 2 normal, 3 fast.
+    std::int32_t casting = 2; // CASTING_* speed: 1 slow, 2 normal, 3 fast.
     std::int32_t specialization = 0; // PLRSPEC_* number; 0 for none.
     std::int32_t played_seconds = 0; // Total seconds played.
     std::int32_t retired_on = 0; // Unix seconds at retirement; 0 when not retired.
-
-    // Condition levels that fall toward 0 (sober, hungry, thirsty); -1 never changes.
-    std::int32_t drunk = 0;
-    std::int32_t full = 0;
-    std::int32_t thirst = 0;
-
+    std::int32_t drunk = 0; // Intoxication level falling toward 0 (sober); -1 never changes.
+    std::int32_t full = 0; // Satiation level falling toward 0 (hungry); -1 never changes.
+    std::int32_t thirst = 0; // Hydration level falling toward 0 (thirsty); -1 never changes.
     std::int64_t birth = 0; // Unix seconds at creation.
 
     // Races a guildmaster teaches, bit N for race N; unused for players.
@@ -170,11 +135,8 @@ struct CharacterRecord {
 
     bool two_handed = false; // True when a weapon was wielded two-handed.
     ColorSettings colors; // Nondefault color slots.
-
-    // Names of the set PLR_* and PRF_* bits.
-    std::vector<std::string> player_flags;
-    std::vector<std::string> preference_flags;
-
+    std::vector<std::string> player_flags; // Names of the set PLR_* bits.
+    std::vector<std::string> preference_flags; // Names of the set PRF_* bits.
     std::vector<std::string> affected_flags; // Every flag named by an entry in affects.
     std::vector<std::string> hide_flags; // Names of the set HIDING_* bits.
     std::vector<Affect> affects; // Active effects in file order.

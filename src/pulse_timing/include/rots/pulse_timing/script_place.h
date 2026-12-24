@@ -3,39 +3,43 @@
 
 namespace rots::pulse_timing {
 
-// The two kinds of program a mob, object or room can run.
-enum class PerfScriptKind { None,
+// Kinds of executable script context tracked for hang diagnostics.
+enum class PerfScriptKind {
+    None,
     Script,
-    MobProgram };
+    MobProgram
+};
 
-// The script or mob program the game is running.
+// Identifies the currently executing script or mob program by numeric IDs.
 struct RunningScript {
+    // Active script kind, or PerfScriptKind::None when idle.
     PerfScriptKind kind;
-    // The script's number, or the mob's.
+    // Script number (for Script) or mob number (for MobProgram).
     int number;
-    // The script's line, or the number of the mob's program.
+    // Current script line (for Script) or mob program number (for MobProgram).
     int line;
 };
 
-// What is running now; None when nothing is. Safe to call from a signal handler, on any thread.
-// Called while the place is changing, it can give one script's kind with another's number or line.
+// Returns the currently active script location, or PerfScriptKind::None when idle. Safe to call
+// from any thread or signal handler; concurrent transitions may mix fields across adjacent scopes.
 RunningScript running_script();
 
-// Says, for as long as it lives, that a script or mob program is running, so that a hang can name
-// it. Scopes nest: the end of one gives the outer one's place back. Only numbers are kept, so the
-// mob, object or script may be freed meanwhile. Create it on the game loop only.
+// Scoped guard that publishes an active script or mob program for hang diagnostics and restores
+// the enclosing scope on destruction. Stores numeric IDs only and must be used on the game loop.
 class PerfScriptScope {
 public:
+    // Publishes kind and number as the active script location and saves the previous one.
     PerfScriptScope(PerfScriptKind kind, int number);
+    // Restores the script location that was active before this scope began.
     ~PerfScriptScope();
     PerfScriptScope(const PerfScriptScope&) = delete;
     PerfScriptScope& operator=(const PerfScriptScope&) = delete;
 
-    // The script line, or the mob's program number, being run now.
+    // Updates the current script line or mob program number for this active scope.
     void at_line(int line);
 
 private:
-    // What was running when this scope began.
+    // Script location active when this scope began, restored on destruction.
     RunningScript outer;
 };
 

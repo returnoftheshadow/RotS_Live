@@ -11,12 +11,12 @@ namespace {
     constexpr char ANSI_CLEAR[] = "\033[0;00m";
 
     // One single-letter colour shorthand and the cube code it stands for.
-    struct colour_letter {
+    struct ColourLetter {
         char letter; // Shorthand letter following `\t`.
         std::string_view rgb_code; // Four-byte code color_escape() accepts, such as "F200".
     };
 
-    constexpr colour_letter COLOUR_LETTERS[] = {
+    constexpr ColourLetter COLOUR_LETTERS[] = {
         { 'r', "F200" },
         { 'R', "F500" },
         { 'g', "F020" },
@@ -81,7 +81,7 @@ namespace {
     // or "\x1B[49m" (default background) if out of range.
     const char* ansi_background_sequence(int color_index)
     {
-        static constexpr const char* background_sequences[] = {
+        static constexpr const char* BACKGROUND_SEQUENCES[] = {
             "\x1B[49m",
             "\x1B[41m",
             "\x1B[42m",
@@ -99,10 +99,10 @@ namespace {
             "\x1B[01m\x1B[47m",
         };
 
-        if (color_index < 0 || color_index >= static_cast<int>(std::size(background_sequences))) {
+        if (color_index < 0 || color_index >= static_cast<int>(std::size(BACKGROUND_SEQUENCES))) {
             return "\x1B[49m";
         }
-        return background_sequences[color_index];
+        return BACKGROUND_SEQUENCES[color_index];
     }
 
     // Appends escape_sequence to out_buffer, which holds buffer_size bytes, and advances
@@ -255,18 +255,19 @@ namespace {
 
 } // namespace
 
-bool is_valid_colour(std::string_view rgb_code)
+bool is_valid_colour(std::string_view code)
 {
-    if (rgb_code.size() < static_cast<std::size_t>(RGB_COLOUR_CODE_LENGTH)) {
+    if (code.size() < static_cast<std::size_t>(RGB_COLOUR_CODE_LENGTH)) {
         return false;
     }
 
-    if (ascii::to_lower(rgb_code[0]) != 'f' && ascii::to_lower(rgb_code[0]) != 'b') {
+    const char layer_prefix = ascii::to_lower(code[0]);
+    if (layer_prefix != 'f' && layer_prefix != 'b') {
         return false;
     }
 
     for (int digit_index = 1; digit_index < RGB_COLOUR_CODE_LENGTH; ++digit_index) {
-        if (rgb_code[digit_index] < '0' || rgb_code[digit_index] > '5') {
+        if (code[digit_index] < '0' || code[digit_index] > '5') {
             return false;
         }
     }
@@ -278,14 +279,13 @@ int nearest_ansi_color(int red, int green, int blue)
 {
     // One colour of the 16-colour palette as terminals commonly show it.
     struct AnsiColor {
-        // Channel levels, 0 to 255.
-        int red;
-        int green;
-        int blue;
+        int red; // 8-bit red channel (0..255).
+        int green; // 8-bit green channel (0..255).
+        int blue; // 8-bit blue channel (0..255).
     };
 
     // Indexed by CNRM to CBWHT.
-    static constexpr AnsiColor ansi_palette[] = {
+    static constexpr AnsiColor ANSI_PALETTE[] = {
         { 0, 0, 0 },
         { 170, 0, 0 },
         { 0, 170, 0 },
@@ -305,10 +305,10 @@ int nearest_ansi_color(int red, int green, int blue)
 
     int best_index = CNRM;
     long best_distance = std::numeric_limits<long>::max();
-    for (int index = 0; index < static_cast<int>(std::size(ansi_palette)); ++index) {
-        const long red_distance = red - ansi_palette[index].red;
-        const long green_distance = green - ansi_palette[index].green;
-        const long blue_distance = blue - ansi_palette[index].blue;
+    for (int index = 0; index < static_cast<int>(std::size(ANSI_PALETTE)); ++index) {
+        const long red_distance = red - ANSI_PALETTE[index].red;
+        const long green_distance = green - ANSI_PALETTE[index].green;
+        const long blue_distance = blue - ANSI_PALETTE[index].blue;
         const long distance = red_distance * red_distance + green_distance * green_distance
             + blue_distance * blue_distance;
         if (distance < best_distance) {
@@ -323,7 +323,7 @@ int nearest_ansi_color(int red, int green, int blue)
 void render_slot(const color_slot_data& slot, int fallback, const char* const* color_sequence,
     char* out_buffer, std::size_t capacity)
 {
-    if (!out_buffer || !capacity) {
+    if (out_buffer == nullptr || capacity == 0) {
         return;
     }
     const color_value_data& foreground = slot.foreground;
@@ -356,7 +356,7 @@ void render_slot(const color_slot_data& slot, int fallback, const char* const* c
 
 std::string_view letter_code(char letter)
 {
-    for (const colour_letter& colour : COLOUR_LETTERS) {
+    for (const ColourLetter& colour : COLOUR_LETTERS) {
         if (colour.letter == letter) {
             return colour.rgb_code;
         }
@@ -391,17 +391,18 @@ std::string_view color_escape(std::string_view code, ColorCapability capability,
         return get_xterm_colour(layer, red, green, blue, out_scratch);
     }
 
-    constexpr int channel_step = 51; // Scales a cube digit, 0 to 5, to a channel of 0 to 255.
+    constexpr int CHANNEL_STEP = 51; // Scales a cube digit, 0 to 5, to a channel of 0 to 255.
     const int layer_parameter = extended_color_parameter(layer);
     std::snprintf(out_scratch, sizeof(out_scratch), "\033[%d;2;%d;%d;%dm", layer_parameter,
-        red * channel_step, green * channel_step, blue * channel_step);
+        red * CHANNEL_STEP, green * CHANNEL_STEP, blue * CHANNEL_STEP);
     return out_scratch;
 }
 
 void render_color(std::string_view code, ColorCapability capability, std::string& out_text)
 {
     if (code.size() == 1) {
-        code = letter_code(code.front());
+        const char shorthand = code.front();
+        code = letter_code(shorthand);
         if (code.empty()) {
             out_text.clear();
             return;

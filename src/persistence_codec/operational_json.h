@@ -39,11 +39,10 @@ namespace detail {
         // Count canonical bytes, appending them to out_json when supplied.
         [[nodiscard]] Result<std::size_t> write(const Records& records, std::size_t max_bytes, std::string* out_json) const;
     };
-}
+} // namespace detail
 
-// Borrow all inputs only during the call. Keep entry order. Format codecs apply their
-// own semantic validation and sorting. Malformed syntax maps to MALFORMED, unsupported
-// shapes or values and budget violations to INVALID_RECORD.
+// Decodes one complete v1 document in array order, borrowing all inputs for the call. Returns
+// MALFORMED on syntax errors and INVALID_RECORD on unsupported shapes, values, or limits.
 template <class Records, class Entry, std::size_t Count>
 [[nodiscard]] Result<Records> decode(std::string_view input, const Field<Entry> (&fields)[Count],
     std::size_t capacity = MAX_ENTRIES)
@@ -52,7 +51,7 @@ template <class Records, class Entry, std::size_t Count>
     return schema.read(input);
 }
 
-// Return the exact encoded size under the same ceilings as encode, without producing a string.
+// Returns the exact encoded size under the same limits as encode.
 template <class Records, class Entry, std::size_t Count>
 [[nodiscard]] Result<std::size_t> measure(const Records& records, const Field<Entry> (&fields)[Count],
     std::size_t max_bytes, std::size_t capacity = MAX_ENTRIES)
@@ -61,7 +60,7 @@ template <class Records, class Entry, std::size_t Count>
     return schema.write(records, max_bytes, nullptr);
 }
 
-// Return owned compact JSON in supplied order, or INVALID_RECORD for invalid fields or excess bytes.
+// Returns owned compact JSON in supplied order, or INVALID_RECORD for invalid fields or excess bytes.
 template <class Records, class Entry, std::size_t Count>
 [[nodiscard]] Result<std::string> encode(const Records& records, const Field<Entry> (&fields)[Count],
     std::size_t max_bytes, std::size_t capacity = MAX_ENTRIES)
@@ -70,7 +69,8 @@ template <class Records, class Entry, std::size_t Count>
     std::string output;
     const Result<std::size_t> written = schema.write(records, max_bytes, &output);
     if (!written) {
-        return Result<std::string>::failure(*written.error());
+        const CodecError error = *written.error();
+        return Result<std::string>::failure(error);
     }
 
     return Result<std::string>::success(std::move(output));

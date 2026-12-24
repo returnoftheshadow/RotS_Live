@@ -76,9 +76,14 @@ std::optional<std::string> recover_legacy_password(std::string_view player_text)
 
     const std::string_view stored = saved->substr(0, LEGACY_PASSWORD_LENGTH);
     std::optional<std::string> password = unscramble(stored);
-    if (!password || !typeable(*password) || *password == ACCOUNT_PLACEHOLDER) {
+    if (!password) {
         return std::nullopt;
     }
+
+    if (!typeable(*password) || *password == ACCOUNT_PLACEHOLDER) {
+        return std::nullopt;
+    }
+
     return password;
 }
 

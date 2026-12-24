@@ -4,7 +4,6 @@
 385b1e3de8bf character_json.cpp set_error
 385b1e3de8bf db.cpp set_db_error
 385b1e3de8bf exploits_json.cpp set_error
-385b1e3de8bf json/json_utils.cpp set_error
 385b1e3de8bf objects_json.cpp set_error
 44162c71e142 bit_flags/include/rots/bit_flags/base_utils.h is_set
 44162c71e142 room_exits.h has

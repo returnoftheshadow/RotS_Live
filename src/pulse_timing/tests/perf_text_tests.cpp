@@ -1,10 +1,12 @@
 #include "rots/pulse_timing/perf_text.h"
 
+#include <array>
 #include <cstdint>
 #include <cstring>
 #include <ctime>
 #include <gtest/gtest.h>
 #include <string>
+#include <string_view>
 
 using namespace rots::pulse_timing;
 
@@ -46,7 +48,8 @@ PerfNetwork slow_network()
     return network;
 }
 
-int count_of(const std::string& text, char wanted)
+// Counts occurrences of wanted in text.
+int count_of(std::string_view text, char wanted)
 {
     int count = 0;
     for (const char letter : text) {
@@ -54,6 +57,7 @@ int count_of(const std::string& text, char wanted)
             ++count;
         }
     }
+
     return count;
 }
 
@@ -69,6 +73,7 @@ time_t five_in_the_morning()
     return std::mktime(&parts);
 }
 
+// Test fixture providing a shared output buffer and fixed local reference timestamp.
 class PerfText : public testing::Test {
 protected:
     // Where each test's text goes.
@@ -147,7 +152,7 @@ TEST_F(PerfText, ScreenMatchesTheSpec)
     set_step(quiet, PerfStep::Combat, 1 * MS);
     set_step(quiet, PerfStep::Msdp, 999);
     set_step(quiet, PerfStep::Input, 1);
-    for (int i = 0; i < 398; ++i) {
+    for (int pulse_index = 0; pulse_index < 398; ++pulse_index) {
         window.add(quiet, FIVE_IN_THE_MORNING);
     }
     PulseSample slow = {};
@@ -189,26 +194,30 @@ TEST_F(PerfText, ScreenMatchesTheSpec)
 // The 99% and worst figures are limits, so the screen rounds them up, never down.
 TEST_F(PerfText, ScreenRoundsTheNinetyNinePercentAndWorstUp)
 {
-    const struct {
+    // Test case pairing a pulse duration with its expected rounded summary substring.
+    struct RoundingCase {
+        // Input pulse duration in microseconds.
         int64_t pulse_us;
+        // Expected rounded summary fragment on the perf screen.
         const char* shown;
-    } cases[] = {
+    };
+    const RoundingCase cases[] = {
         { 26400, "27ms for 99% of pulses, 27ms worst" },
         { 2650, "2.7ms for 99% of pulses, 2.7ms worst" },
         { 9950, "10ms for 99% of pulses, 10ms worst" },
         { 182 * MS, "182ms for 99% of pulses, 182ms worst" },
     };
-    for (const auto& one : cases) {
+    for (const RoundingCase& test_case : cases) {
         PerfWindow window;
         PulseSample sample = {};
-        sample.total_us = one.pulse_us;
-        for (int i = 0; i < 100; ++i) {
+        sample.total_us = test_case.pulse_us;
+        for (int pulse_index = 0; pulse_index < 100; ++pulse_index) {
             window.add(sample, FIVE_IN_THE_MORNING);
         }
 
         EXPECT_TRUE(perf_screen(out, sizeof(out), FIVE_IN_THE_MORNING, "unknown", window, 0, 0,
             PerfNetwork {}));
-        EXPECT_NE(std::string(out).find(one.shown), std::string::npos) << out;
+        EXPECT_NE(std::string(out).find(test_case.shown), std::string::npos) << out;
     }
 }
 
@@ -230,9 +239,9 @@ TEST_F(PerfText, ScreenWithEveryStepAndHugeNumbersFitsTheScreen)
     PerfWindow window;
     PulseSample sample = {};
     sample.total_us = 4999 * MS;
-    for (int i = 0; i < PERF_STEP_COUNT; ++i) {
-        sample.step_us[i] = 4999 * MS;
-        sample.step_ran[i] = true;
+    for (int step_index = 0; step_index < PERF_STEP_COUNT; ++step_index) {
+        sample.step_us[step_index] = 4999 * MS;
+        sample.step_ran[step_index] = true;
     }
     window.add(sample, FIVE_IN_THE_MORNING);
     PerfNetwork network = slow_network();
@@ -258,9 +267,9 @@ TEST_F(PerfText, ScreenOnlyNamesQuietSteps)
     PerfWindow window;
     PulseSample sample = {};
     sample.total_us = 1 * MS;
-    for (int i = 0; i < PERF_STEP_COUNT; ++i) {
-        sample.step_us[i] = 999 - i;
-        sample.step_ran[i] = true;
+    for (int step_index = 0; step_index < PERF_STEP_COUNT; ++step_index) {
+        sample.step_us[step_index] = 999 - step_index;
+        sample.step_ran[step_index] = true;
     }
     window.add(sample, FIVE_IN_THE_MORNING);
 
@@ -332,7 +341,7 @@ TEST_F(PerfText, StuckLineNamesTheCommandAndTheScript)
     EXPECT_STREQ(out,
         "2026-12-19 23:04:07 :: PERF: game is stuck, 5 seconds so far: command force, script #2709 line 12,"
         " in step: delayed\n");
-    EXPECT_EQ(length, strlen(out));
+    EXPECT_EQ(length, std::strlen(out));
 }
 
 TEST_F(PerfText, StuckLineNamesAMobProgram)
@@ -367,11 +376,14 @@ TEST_F(PerfText, StuckLineDatesAgreeWithTheLibrary)
     // Every day until the 32-bit clock runs out, at its last second.
     for (int64_t when = 86399; when <= INT32_MAX; when += 86400) {
         const time_t library_time = static_cast<time_t>(when);
+        const std::tm* const utc_parts = std::gmtime(&library_time);
+        ASSERT_NE(utc_parts, nullptr);
         char expected[32];
-        strftime(expected, sizeof(expected), "%Y-%m-%d %H:%M:%S :: ", gmtime(&library_time));
+        std::strftime(expected, sizeof(expected), "%Y-%m-%d %H:%M:%S :: ", utc_parts);
         place.local_time = when;
         perf_stuck_line(out, sizeof(out), place);
-        ASSERT_EQ(std::string(out).compare(0, strlen(expected), expected), 0) << expected << out;
+        const size_t expected_length = std::strlen(expected);
+        ASSERT_EQ(std::string(out).compare(0, expected_length, expected), 0) << expected << out;
     }
 }
 
@@ -388,10 +400,14 @@ TEST_F(PerfText, StuckLineIsSafeInAnyBufferAndWithAnyNumber)
 
     for (size_t size = 0; size < 60; ++size) {
         char small[64];
-        memset(small, '#', sizeof(small));
+        std::memset(small, '#', sizeof(small));
         const size_t length = perf_stuck_line(small, size, place);
         EXPECT_EQ(small[size], '#') << size;
-        EXPECT_TRUE(size == 0 ? length == 0 : length < size) << size;
+        if (size == 0) {
+            EXPECT_EQ(length, 0u) << size;
+        } else {
+            EXPECT_LT(length, size) << size;
+        }
     }
     EXPECT_EQ(perf_stuck_line(nullptr, 100, place), 0u);
 }
@@ -433,10 +449,11 @@ TEST_F(PerfText, TinyBuffersAreSafe)
     window.add(slow_autosave_pulse(), FIVE_IN_THE_MORNING);
     const PerfNetwork network = slow_network();
 
-    for (const size_t size : { size_t(0), size_t(1), size_t(10) }) {
+    constexpr std::array<size_t, 3> TINY_SIZES = { 0, 1, 10 };
+    for (const size_t size : TINY_SIZES) {
         for (int function = 0; function < 5; ++function) {
             char small[16];
-            memset(small, '#', sizeof(small));
+            std::memset(small, '#', sizeof(small));
             bool whole = true;
             switch (function) {
             case 0:

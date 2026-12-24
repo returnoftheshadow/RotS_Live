@@ -35,6 +35,7 @@ namespace {
 
     constexpr std::string_view EMPTY = R"({"schema_version":1,"entries":[]})";
 
+    // Expects result to carry no value and report the expected CodecError.
     template <class Value>
     void expect_failure(const Result<Value>& result, CodecError expected)
     {
@@ -76,8 +77,10 @@ namespace {
         constexpr std::size_t LIMITS[] = { OUTPUT.size() - 1, OUTPUT.find("0d0a") + 9, 0 };
         for (const std::size_t limit : LIMITS) {
             SCOPED_TRACE(limit);
-            expect_failure(encode(*letters, MAIL, limit), CodecError::INVALID_RECORD);
-            expect_failure(measure(*letters, MAIL, limit), CodecError::INVALID_RECORD);
+            const Result<std::string> encoded_limited = encode(*letters, MAIL, limit);
+            expect_failure(encoded_limited, CodecError::INVALID_RECORD);
+            const Result<std::size_t> measured_limited = measure(*letters, MAIL, limit);
+            expect_failure(measured_limited, CodecError::INVALID_RECORD);
         }
     }
 
@@ -117,7 +120,8 @@ namespace {
             std::string input(INPUT);
             const std::size_t offset = input.find(key);
             input.replace(offset, key.size() + 1, replacement);
-            expect_failure(decode<Kills>(input, KILL), CodecError::INVALID_RECORD);
+            const Result<Kills> decoded = decode<Kills>(input, KILL);
+            expect_failure(decoded, CodecError::INVALID_RECORD);
         }
     }
 
@@ -135,7 +139,8 @@ namespace {
         };
         for (const std::string_view input : MALFORMED) {
             SCOPED_TRACE(input);
-            expect_failure(decode<Kills>(input, KILL), CodecError::MALFORMED);
+            const Result<Kills> decoded = decode<Kills>(input, KILL);
+            expect_failure(decoded, CodecError::MALFORMED);
         }
         constexpr std::string_view INVALID[] = {
             "[]", "{}", R"({"entries":[]})", R"({"schema_version":1})",
@@ -149,7 +154,8 @@ namespace {
         };
         for (const std::string_view input : INVALID) {
             SCOPED_TRACE(input);
-            expect_failure(decode<Kills>(input, KILL), CodecError::INVALID_RECORD);
+            const Result<Kills> decoded = decode<Kills>(input, KILL);
+            expect_failure(decoded, CodecError::INVALID_RECORD);
         }
     }
 
@@ -173,14 +179,18 @@ namespace {
         const Result<std::string> encoded = encode(*board, POST, MAX_JSON_BYTES, 2);
         ASSERT_NE(encoded.value(), nullptr);
         EXPECT_EQ(*encoded.value(), R"({"schema_version":1,"last_message":8,"entries":[{"heading_hex":""},{"heading_hex":"4162"}]})");
-        expect_failure(decode<BoardRecord>(valid, POST, 1), CodecError::INVALID_RECORD);
-        expect_failure(encode(*board, POST, MAX_JSON_BYTES, 1), CodecError::INVALID_RECORD);
+        const Result<BoardRecord> over_limit_decoded = decode<BoardRecord>(valid, POST, 1);
+        expect_failure(over_limit_decoded, CodecError::INVALID_RECORD);
+        const Result<std::string> over_limit_encoded = encode(*board, POST, MAX_JSON_BYTES, 1);
+        expect_failure(over_limit_encoded, CodecError::INVALID_RECORD);
         for (const char* const heading : { "0", "00", "AB", "GG", "616263", R"(\u0041b)", R"(\u0000b)", R"(\u0080b)", R"(\u0034\u0031\u0036\u00321)" }) {
             SCOPED_TRACE(heading);
             const std::string input = with_heading(PREFIX, heading);
-            expect_failure(decode<BoardRecord>(input, POST), CodecError::INVALID_RECORD);
+            const Result<BoardRecord> bad_heading = decode<BoardRecord>(input, POST);
+            expect_failure(bad_heading, CodecError::INVALID_RECORD);
         }
-        expect_failure(decode<BoardRecord>(EMPTY, POST), CodecError::INVALID_RECORD);
+        const Result<BoardRecord> missing_counter = decode<BoardRecord>(EMPTY, POST);
+        expect_failure(missing_counter, CodecError::INVALID_RECORD);
     }
 
     TEST(OperationalJson, AppliesDocumentAndCollectionCeilingsOnBothPaths)
@@ -189,17 +199,22 @@ namespace {
         padded.resize(MAX_JSON_BYTES, '\r');
         ASSERT_TRUE(decode<Kills>(padded, KILL));
         padded.push_back('\n');
-        expect_failure(decode<Kills>(padded, KILL), CodecError::INVALID_RECORD);
+        const Result<Kills> oversized_document = decode<Kills>(padded, KILL);
+        expect_failure(oversized_document, CodecError::INVALID_RECORD);
         BoardRecord board;
         board.entries.resize(MAX_ENTRIES);
         const Result<std::string> full = encode(board, POST, MAX_JSON_BYTES);
         ASSERT_NE(full.value(), nullptr);
-        ASSERT_TRUE(decode<BoardRecord>(*full.value(), POST));
+        const std::string& full_json = *full.value();
+        const Result<BoardRecord> decoded_full = decode<BoardRecord>(full_json, POST);
+        ASSERT_TRUE(decoded_full);
         board.entries.emplace_back();
-        expect_failure(encode(board, POST, MAX_JSON_BYTES, MAX_ENTRIES + 1), CodecError::INVALID_RECORD);
-        std::string excess = *full.value();
+        const Result<std::string> excess_encoded = encode(board, POST, MAX_JSON_BYTES, MAX_ENTRIES + 1);
+        expect_failure(excess_encoded, CodecError::INVALID_RECORD);
+        std::string excess = full_json;
         excess.insert(excess.size() - 2, R"(,{"heading_hex":""})");
-        expect_failure(decode<BoardRecord>(excess, POST, MAX_ENTRIES + 1), CodecError::INVALID_RECORD);
+        const Result<BoardRecord> excess_decoded = decode<BoardRecord>(excess, POST, MAX_ENTRIES + 1);
+        expect_failure(excess_decoded, CodecError::INVALID_RECORD);
     }
 
     TEST(OperationalJson, EnforcesDecodedKeyLengthBeforeReadingItsValue)
@@ -213,7 +228,8 @@ namespace {
         ASSERT_TRUE(decode<BoardRecord>(valid, LONG_KEY));
         // No closing quote. Hitting the key budget should win before the truncation.
         input.append(R"(\u0061)");
-        expect_failure(decode<BoardRecord>(input, LONG_KEY), CodecError::INVALID_RECORD);
+        const Result<BoardRecord> over_key_limit = decode<BoardRecord>(input, LONG_KEY);
+        expect_failure(over_key_limit, CodecError::INVALID_RECORD);
     }
 
     TEST(OperationalJson, RejectsOneByteBeyondTheHardOutputLimitEvenWithALargerCallerBudget)
@@ -239,8 +255,10 @@ namespace {
         ASSERT_NE(measured.value(), nullptr);
         EXPECT_EQ(*measured.value(), MAX_JSON_BYTES);
         letters.entries.back().sent_at = 10;
-        expect_failure(encode(letters, BODY, MAX_JSON_BYTES + 1), CodecError::INVALID_RECORD);
-        expect_failure(measure(letters, BODY, MAX_JSON_BYTES + 1), CodecError::INVALID_RECORD);
+        const Result<std::string> over_hard_encoded = encode(letters, BODY, MAX_JSON_BYTES + 1);
+        expect_failure(over_hard_encoded, CodecError::INVALID_RECORD);
+        const Result<std::size_t> over_hard_measured = measure(letters, BODY, MAX_JSON_BYTES + 1);
+        expect_failure(over_hard_measured, CodecError::INVALID_RECORD);
     }
 
     TEST(OperationalJson, RejectsInvalidValuesBeforeWriting)
@@ -248,18 +266,23 @@ namespace {
         Letters letters;
         MailMessage& letter = letters.entries.emplace_back();
         letter.body = "123456";
-        expect_failure(encode(letters, MAIL, MAX_JSON_BYTES), CodecError::INVALID_RECORD);
+        const Result<std::string> oversized_body = encode(letters, MAIL, MAX_JSON_BYTES);
+        expect_failure(oversized_body, CodecError::INVALID_RECORD);
         letter.body.assign(1, '\0');
-        expect_failure(encode(letters, MAIL, MAX_JSON_BYTES), CodecError::INVALID_RECORD);
+        const Result<std::string> nul_body = encode(letters, MAIL, MAX_JSON_BYTES);
+        expect_failure(nul_body, CodecError::INVALID_RECORD);
         letter.body = "a";
         letter.sender.emplace(0u);
-        expect_failure(encode(letters, MAIL, MAX_JSON_BYTES), CodecError::INVALID_RECORD);
+        const Result<std::string> zero_sender = encode(letters, MAIL, MAX_JSON_BYTES);
+        expect_failure(zero_sender, CodecError::INVALID_RECORD);
         letter.sender.reset();
         letters.schema_version = 2;
-        expect_failure(encode(letters, MAIL, MAX_JSON_BYTES), CodecError::INVALID_RECORD);
+        const Result<std::string> bad_version = encode(letters, MAIL, MAX_JSON_BYTES);
+        expect_failure(bad_version, CodecError::INVALID_RECORD);
         Kills kills;
         kills.entries.emplace_back();
-        expect_failure(encode(kills, KILL, MAX_JSON_BYTES), CodecError::INVALID_RECORD);
+        const Result<std::string> zero_kill_ids = encode(kills, KILL, MAX_JSON_BYTES);
+        expect_failure(zero_kill_ids, CodecError::INVALID_RECORD);
     }
 } // namespace
 } // namespace rots::persistence_codec::operational_json

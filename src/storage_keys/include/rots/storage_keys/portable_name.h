@@ -4,7 +4,7 @@
 #include <optional>
 #include <string_view>
 
-// Which file and folder names every supported system can store.
+// Validates file and folder names for portability across all supported operating systems.
 namespace rots::storage_keys {
 
 // Returns the lower-case device, such as "con" or "com1", that Windows opens instead of a file

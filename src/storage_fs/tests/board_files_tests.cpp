@@ -22,7 +22,9 @@ constexpr char JSON_FILE[] = "boards/1104.json";
 constexpr char INDEX_FILE[] = "boards/general.index";
 constexpr char HTML_FILE[] = "boards/general.html";
 constexpr std::array<const char*, 3> TARGETS { JSON_FILE, INDEX_FILE, HTML_FILE };
+constexpr std::array<const char*, 2> PROJECTIONS { INDEX_FILE, HTML_FILE };
 
+// Builds a sample News Board record with one post.
 BoardStore::Records create_news()
 {
     BoardStore::Records board;
@@ -128,7 +130,7 @@ TEST_F(BoardStorage, AbortsEarlierStagesOnEitherProjectionConflictOrExpansion)
 {
     AtomicFileStore store(root, *this);
     BoardFiles adapter(store, LIMIT, WITH_PARENTS);
-    for (const char* key : { INDEX_FILE, HTML_FILE }) {
+    for (const char* key : PROJECTIONS) {
         SCOPED_TRACE(key);
         const GuardResult opened = store.begin_write();
         ASSERT_TRUE(opened);
@@ -209,7 +211,7 @@ TEST_F(BoardStorage, RestoresAllThreePreviousFilesWhenEitherProjectionFailsToPub
         }
     }
 
-    for (const char* key : { INDEX_FILE, HTML_FILE }) {
+    for (const char* key : PROJECTIONS) {
         SCOPED_TRACE(key);
         const RejectProjection fault(root / key);
         const StoreStatus result = detail::commit_files(root, changes, fault);

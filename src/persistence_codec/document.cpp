@@ -228,8 +228,15 @@ namespace {
 
         if (!left.fields.empty()) {
             for (const FieldEntry& entry : left.fields) {
-                const auto other = right.fields.find(entry.key());
-                if (other == right.fields.end() || !equal(entry.value(), other->value())) {
+                const std::string& entry_key = entry.key();
+                const auto other = right.fields.find(entry_key);
+                if (other == right.fields.end()) {
+                    return false;
+                }
+
+                const Value& left_value = entry.value();
+                const Value& right_value = other->value();
+                if (!equal(left_value, right_value)) {
                     return false;
                 }
             }
@@ -284,9 +291,12 @@ namespace {
     void Editor::collect_elements(const Value& original, const Value& projection)
     {
         for (const FieldEntry& member : original.fields) {
-            const auto known = projection.fields.find(member.key());
+            const std::string& member_key = member.key();
+            const auto known = projection.fields.find(member_key);
             if (known != projection.fields.end()) {
-                collect_elements(member.value(), known->value());
+                const Value& original_child = member.value();
+                const Value& projected_child = known->value();
+                collect_elements(original_child, projected_child);
             }
         }
 
@@ -317,14 +327,15 @@ namespace {
 
     const Origin* Editor::find_origin(std::type_index type, std::string_view token) const noexcept
     {
-        const auto match = std::lower_bound(origins.begin(), origins.end(), std::pair(type, token),
+        const std::pair target(type, token);
+        const auto match = std::lower_bound(origins.begin(), origins.end(), target,
             [](const Origin& entry,
-                const std::pair<std::type_index, std::string_view>& target) -> bool {
-                if (entry.type != target.first) {
-                    return entry.type < target.first;
+                const std::pair<std::type_index, std::string_view>& key) -> bool {
+                if (entry.type != key.first) {
+                    return entry.type < key.first;
                 }
 
-                return entry.token < target.second;
+                return entry.token < key.second;
             });
         if (match != origins.end() && match->type == type && match->token == token) {
             return &(*match);
@@ -389,9 +400,11 @@ namespace {
                 }
 
                 first = false;
-                json::append_quoted_json(out_text, member->key());
+                const std::string& member_key = member->key();
+                const Value& member_value = member->value();
+                json::append_quoted_json(out_text, member_key);
                 out_text.push_back(':');
-                emit_into(out_text, member->value());
+                emit_into(out_text, member_value);
             }
         }
 
@@ -449,11 +462,16 @@ namespace {
             first = false;
             if (updated == after.fields.end()) {
                 append_source(out_text, child.begin, child.end);
-            } else if (previous == before.fields.end()
-                || (updated->value().materialize && child.text != updated->value().text)) {
-                emit_into(out_text, updated->value());
             } else {
-                rewrite_into(out_text, child, previous->value(), updated->value());
+                const Value& updated_value = updated->value();
+                const bool replace_materialized
+                    = updated_value.materialize && child.text != updated_value.text;
+                if (previous == before.fields.end() || replace_materialized) {
+                    emit_into(out_text, updated_value);
+                } else {
+                    const Value& previous_value = previous->value();
+                    rewrite_into(out_text, child, previous_value, updated_value);
+                }
             }
         }
 
@@ -462,10 +480,15 @@ namespace {
             const std::string& member_key = member->key();
             const Value& member_value = member->value();
             const auto previous = before.fields.find(member_key);
-            if (original.fields.count(member_key)
-                || (!member_value.materialize && previous != before.fields.end()
-                    && equal(previous->value(), member_value))) {
+            if (original.fields.count(member_key) != 0) {
                 continue;
+            }
+
+            if (!member_value.materialize && previous != before.fields.end()) {
+                const Value& previous_value = previous->value();
+                if (equal(previous_value, member_value)) {
+                    continue;
+                }
             }
 
             if (!first) {
@@ -492,7 +515,13 @@ namespace {
         Value merged;
         merged.kind = '[';
         for (const Value& token : original.elements) {
-            if (!contains(before, token) || contains(after, token)) {
+            const bool was_present = contains(before, token);
+            if (!was_present) {
+                merged.elements.push_back(token);
+                continue;
+            }
+
+            if (contains(after, token)) {
                 merged.elements.push_back(token);
             }
         }
@@ -511,9 +540,12 @@ namespace {
     void Editor::rewrite_array_into(std::string& out_text, const Value& original,
         const Value& before, const Value& after)
     {
-        const bool prepended = after.elements.size() > before.elements.size()
-            && std::equal(before.elements.rbegin(), before.elements.rend(), after.elements.rbegin(),
-                equal);
+        bool prepended = false;
+        if (after.elements.size() > before.elements.size()) {
+            prepended = std::equal(
+                before.elements.rbegin(), before.elements.rend(), after.elements.rbegin(), equal);
+        }
+
         std::size_t added = 0;
         if (prepended) {
             added = after.elements.size() - before.elements.size();
@@ -542,7 +574,7 @@ namespace {
                 retained[target] = element.source_element;
             } else {
                 const std::string spelling = render(element);
-                auto found = find_scalar(spelling);
+                const auto found = find_scalar(spelling);
                 if (found == scalars.end()) {
                     scalars.push_back({ spelling, { element.source_element } });
                 } else {
@@ -555,14 +587,14 @@ namespace {
         std::size_t start = original.begin + 1;
         for (std::size_t index = 0; index < after.elements.size(); ++index) {
             if (index >= added && index - added < original.elements.size()) {
-                if (added && index == added) {
+                if (added != 0 && index == added) {
                     out_text.push_back(',');
                 }
 
                 const Value& current = original.elements[index - added];
                 append_source(out_text, start, current.begin);
                 start = current.end;
-            } else if (index) {
+            } else if (index != 0) {
                 out_text.push_back(',');
             }
 
@@ -574,7 +606,7 @@ namespace {
 
             if (updated.kind != '{' && index >= added) {
                 const std::string spelling = render(updated);
-                auto found = find_scalar(spelling);
+                const auto found = find_scalar(spelling);
                 if (found != scalars.end() && !found->second.empty()) {
                     out_text.append(found->second.back());
                     found->second.pop_back();
@@ -647,12 +679,20 @@ bool parse_document(std::string_view source, Value& out_document)
 // The server skips an unknown field as a signed 64-bit integer, so a larger one is unreadable.
 bool has_unclaimed_unsigned(const Value& value)
 {
+    if (value.unclaimed_unsigned) {
+        return true;
+    }
+
     const auto in_member = [](const FieldEntry& member) -> bool {
-        return has_unclaimed_unsigned(member.value());
+        const Value& member_value = member.value();
+        return has_unclaimed_unsigned(member_value);
     };
-    return value.unclaimed_unsigned
-        || std::any_of(value.fields.begin(), value.fields.end(), in_member)
-        || std::any_of(value.elements.begin(), value.elements.end(), has_unclaimed_unsigned);
+    const bool in_fields = std::any_of(value.fields.begin(), value.fields.end(), in_member);
+    if (in_fields) {
+        return true;
+    }
+
+    return std::any_of(value.elements.begin(), value.elements.end(), has_unclaimed_unsigned);
 }
 
 std::string render(const Value& value)

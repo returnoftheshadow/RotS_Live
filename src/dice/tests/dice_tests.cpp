@@ -39,17 +39,17 @@ TEST(Dice, FullIntegerIntervalConsumesOneDrawWithoutOverflowingTheWidth)
 {
     rots::dice::SeededRandomSource source(42);
     std::mt19937 expected(42);
-    constexpr int minimum = std::numeric_limits<int>::min();
-    constexpr int maximum = std::numeric_limits<int>::max();
+    constexpr int MINIMUM = std::numeric_limits<int>::min();
+    constexpr int MAXIMUM = std::numeric_limits<int>::max();
     const auto offset = static_cast<std::int64_t>(expected());
-    EXPECT_EQ(minimum + offset, source.next_int(minimum, maximum));
+    EXPECT_EQ(MINIMUM + offset, source.next_int(MINIMUM, MAXIMUM));
     EXPECT_EQ(static_cast<int>(expected() % 6) + 1, source.next_int(1, 6));
 }
 
 TEST(Dice, FullIntegerIntervalUsesOneSharedDrawInEitherOrder)
 {
-    constexpr int minimum = std::numeric_limits<int>::min();
-    constexpr int maximum = std::numeric_limits<int>::max();
+    constexpr int MINIMUM = std::numeric_limits<int>::min();
+    constexpr int MAXIMUM = std::numeric_limits<int>::max();
     std::srand(42);
     const int first = std::rand();
     const int second = std::rand();
@@ -57,8 +57,8 @@ TEST(Dice, FullIntegerIntervalUsesOneSharedDrawInEitherOrder)
 
     std::srand(42);
     rots::dice::StdlibRandomSource source;
-    EXPECT_EQ(minimum + first, source.next_int(minimum, maximum));
-    EXPECT_EQ(minimum + second, source.next_int(maximum, minimum));
+    EXPECT_EQ(MINIMUM + first, source.next_int(MINIMUM, MAXIMUM));
+    EXPECT_EQ(MINIMUM + second, source.next_int(MAXIMUM, MINIMUM));
     EXPECT_EQ(third, std::rand());
     std::srand(1);
 }

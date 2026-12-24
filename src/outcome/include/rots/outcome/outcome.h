@@ -14,8 +14,8 @@ enum class ErrorCategory {
     CONTRACT // A programming invariant was violated.
 };
 
-// Holds either a successful value or the reason for failure. Reading the absent one gives null and
-// never throws.
+// Holds either a successful value or the reason for failure; accessors return null for the absent
+// side without throwing.
 template <class Value, class Error>
 class [[nodiscard]] Outcome {
 public:
@@ -35,6 +35,7 @@ public:
     const Value* value() const& noexcept { return std::get_if<0>(&result); }
     // Borrow the reason, or null on success.
     const Error* error() const& noexcept { return std::get_if<1>(&result); }
+    // Prevent borrowing a dangling pointer from a temporary Outcome.
     const Value* value() const&& = delete;
     const Error* error() const&& = delete;
 

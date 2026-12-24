@@ -36,17 +36,16 @@ public:
     // Returns the character's saved items, gold, aliases and companions.
     [[nodiscard]] virtual StoreResult<persistence_dto::InventoryBundleRecord> load_inventory(
         CharacterKey key) const = 0;
-    // Stage a character under its recorded name.
+    // Stages a character under its recorded name.
     [[nodiscard]] virtual StoreStatus save_character(TransactionGuard& batch,
         std::string_view owner_email, const persistence_dto::CharacterRecord& character) = 0;
     // Stages inventory as the named character's whole saved inventory.
     [[nodiscard]] virtual StoreStatus save_inventory(TransactionGuard& batch, CharacterKey key,
         const persistence_dto::InventoryBundleRecord& inventory) = 0;
-    // Reserve a roster-only name for removal in this batch. Fail if any saved asset exists,
-    // including backend-specific backups, or its absence cannot be established.
+    // Reserves a roster-only name for removal in this batch; fails if any saved asset or backup
+    // exists, or if its absence cannot be established.
     [[nodiscard]] virtual StoreStatus reserve_unsaved(TransactionGuard& batch, CharacterKey key) = 0;
-    // Stages removal of the character, its inventory and its exploit history. removal says whether
-    // a copy is kept.
+    // Stages removal of the character, its inventory, and its exploit history according to removal.
     [[nodiscard]] virtual StoreStatus delete_character(
         TransactionGuard& batch, CharacterKey key, Removal removal) = 0;
     // Returns a summary of every saved character, or a failure when any cannot be read.

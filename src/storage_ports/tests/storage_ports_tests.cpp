@@ -7,6 +7,7 @@
 #include "rots/storage_ports/pkill_store.h"
 #include "rots/storage_ports/vault_store.h"
 #include "rots/storage_ports/world_definition_store.h"
+#include <array>
 #include <gtest/gtest.h>
 #include <map>
 #include <optional>
@@ -117,7 +118,7 @@ public:
         if (!name) {
             return StoreStatus::failure(StoreError::INVALID_ARGUMENT);
         }
-        mailboxes[std::string(*name)] = records;
+        mailboxes.insert_or_assign(std::string(*name), records);
         return StoreStatus::success({ });
     }
 
@@ -131,18 +132,22 @@ TEST(StoragePorts, SeparatesUnresolvedLegacyRecipientsAndKeepsOldestMailFirst)
     LegacyMail adapter;
     MailStore& store = adapter;
     RecordingGuard batch;
-    for (const std::string name : { "mira", "tala" }) {
+    const std::array<std::string_view, 2> names { "mira", "tala" };
+    const std::array<int, 2> timestamps { 10, 20 };
+    for (const std::string_view name : names) {
         MailStore::Records letters;
-        for (const int sent : { 10, 20 }) {
+        for (const int sent : timestamps) {
             MailMessage& letter = letters.entries.emplace_back();
-            letter.recipient_name = name;
+            letter.recipient_name = std::string(name);
             letter.sent_at = sent;
         }
-        ASSERT_TRUE(store.save_mailbox(batch, std::string_view(name), letters));
+
+        ASSERT_TRUE(store.save_mailbox(batch, name, letters));
     }
+
     ASSERT_TRUE(batch.commit());
     EXPECT_FALSE(store.load_mailbox(rots::domain_ids::PersistentId { 0u }));
-    for (const std::string_view name : { "mira", "tala" }) {
+    for (const std::string_view name : names) {
         const StoreResult<MailStore::Records> saved = store.load_mailbox(name);
         ASSERT_TRUE(saved);
         const std::vector<MailMessage>& letters = saved.value()->entries;
@@ -201,9 +206,13 @@ public:
         result = reported;
         const StoreResult<std::unique_ptr<TransactionGuard>> opened = begin_write();
         TransactionGuard& batch = **opened.value();
-        const StoreStatus committed = effect == IndexEffect::CHANGES
-            ? commit_character_change(batch)
-            : commit_unindexed_change(batch);
+        StoreStatus committed = StoreStatus::success({ });
+        if (effect == IndexEffect::CHANGES) {
+            committed = commit_character_change(batch);
+        } else {
+            committed = commit_unindexed_change(batch);
+        }
+
         EXPECT_EQ(static_cast<bool>(committed), static_cast<bool>(reported));
     }
 
@@ -211,6 +220,7 @@ private:
     // A batch that holds nothing and reports result when it commits.
     class Batch final : public TransactionGuard {
     public:
+        // Stores reported to return from commit().
         explicit Batch(const StoreStatus& reported)
             : result(reported)
         {
@@ -256,7 +266,8 @@ TEST(StoragePorts, ACharacterIndexExpiresWhenItsCharactersChange)
 
 TEST(StoragePorts, ACommitThatStopsHalfwayAsksForRecoveryUntilTheIndexIsRebuilt)
 {
-    for (const IndexEffect effect : { IndexEffect::NONE, IndexEffect::CHANGES }) {
+    const std::array<IndexEffect, 2> effects { IndexEffect::NONE, IndexEffect::CHANGES };
+    for (const IndexEffect effect : effects) {
         ScriptedCoordinator coordinator;
         const std::uint64_t indexed = coordinator.character_revision();
         coordinator.commit(StoreStatus::failure(StoreError::RECOVERY_REQUIRED), effect);

@@ -8,24 +8,24 @@
 int get_number(char** in_out_name)
 {
     char* separator = std::strchr(*in_out_name, '.');
-    if (!separator) {
+    if (separator == nullptr) {
         return 1;
     }
     *separator = '\0';
 
     // A number too large for int counts as the largest int; the scan goes on so a later non-digit
     // still gives 0.
-    constexpr int maximum = std::numeric_limits<int>::max();
+    constexpr int MAXIMUM = std::numeric_limits<int>::max();
     int ordinal = 0;
-    for (const char* digit = *in_out_name; *digit; ++digit) {
+    for (const char* digit = *in_out_name; *digit != '\0'; ++digit) {
         if (!ascii::is_digit(*digit)) {
             ordinal = 0;
             break;
         }
 
         const int value = *digit - '0';
-        if (ordinal > (maximum - value) / 10) {
-            ordinal = maximum;
+        if (ordinal > (MAXIMUM - value) / 10) {
+            ordinal = MAXIMUM;
         } else {
             ordinal = ordinal * 10 + value;
         }
@@ -43,11 +43,11 @@ int find_all_dots(char* in_out_argument)
         return FIND_ALL;
     }
 
-    constexpr std::string_view prefix = "all.";
-    if (std::strncmp(in_out_argument, prefix.data(), prefix.size()) != 0) {
+    constexpr std::string_view PREFIX = "all.";
+    if (std::strncmp(in_out_argument, PREFIX.data(), PREFIX.size()) != 0) {
         return FIND_INDIV;
     }
-    const char* keyword = in_out_argument + prefix.size();
+    const char* keyword = in_out_argument + PREFIX.size();
     const std::size_t keyword_size = std::strlen(keyword) + 1;
     std::memmove(in_out_argument, keyword, keyword_size);
     return FIND_ALLDOT;
@@ -55,8 +55,8 @@ int find_all_dots(char* in_out_argument)
 
 bool is_fill_word(std::string_view word)
 {
-    constexpr std::string_view fillers[] = { "in", "from", "with", "the", "on", "at", "to" };
-    for (const std::string_view filler : fillers) {
+    constexpr std::string_view FILLERS[] = { "in", "from", "with", "the", "on", "at", "to" };
+    for (const std::string_view filler : FILLERS) {
         if (ascii::equals_ignoring_case(word, filler)) {
             return true;
         }
@@ -67,7 +67,10 @@ bool is_fill_word(std::string_view word)
 int fill_word(char* in_out_word)
 {
     ascii::to_lower_in_place(in_out_word);
-    return is_fill_word(in_out_word) ? 1 : 0;
+    if (is_fill_word(in_out_word)) {
+        return 1;
+    }
+    return 0;
 }
 
 namespace {
@@ -89,7 +92,7 @@ const char* copy_word(const char* text, char* out_word)
     *out_word = '\0';
     return text;
 }
-}
+} // namespace
 
 char* one_argument(char* argument, char* out_word)
 {
@@ -138,15 +141,15 @@ void half_chop(const char* text, char* out_first, char* out_rest)
     text = skip_whitespace(text);
     if (*text == '\'') {
         ++text;
-        while (*text && *text != '\'') {
+        while (*text != '\0' && *text != '\'') {
             *out_first++ = *text++;
         }
 
-        if (*text) {
+        if (*text != '\0') {
             ++text;
         }
     } else {
-        while (*text && !std::isspace(static_cast<unsigned char>(*text))) {
+        while (*text != '\0' && !std::isspace(static_cast<unsigned char>(*text))) {
             *out_first++ = *text++;
         }
     }

@@ -11,7 +11,7 @@ namespace rots::persistence_dto {
 using PlayerReference = std::variant<domain_ids::PersistentId, std::int64_t>;
 
 // Converts a 32-bit player field: negative values stay codes, all others become persistent IDs.
-inline PlayerReference legacy_reference(std::int32_t value)
+[[nodiscard]] inline PlayerReference legacy_reference(std::int32_t value)
 {
     if (value < 0) {
         return static_cast<std::int64_t>(value);
@@ -21,7 +21,7 @@ inline PlayerReference legacy_reference(std::int32_t value)
 }
 
 // Returns the persistent ID in reference, or 0 when it holds a negative code.
-inline std::uint64_t referenced_id(const PlayerReference& reference)
+[[nodiscard]] inline std::uint64_t referenced_id(const PlayerReference& reference)
 {
     const auto* identity = std::get_if<domain_ids::PersistentId>(&reference);
     if (identity == nullptr) {

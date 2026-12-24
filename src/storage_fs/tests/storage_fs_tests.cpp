@@ -36,7 +36,8 @@ struct IssueTrace final : FileIssueSink {
 
 TEST_F(StorageFs, BoundsEveryReadIncludingTheShortTailWithoutReturningAPrefix)
 {
-    for (std::size_t length : { 0u, 8191u, 8192u, 8193u }) {
+    constexpr std::array<std::size_t, 4> LENGTHS { 0u, 8191u, 8192u, 8193u };
+    for (const std::size_t length : LENGTHS) {
         SCOPED_TRACE(length);
         IssueTrace trace;
         AtomicFileStore store(root, *this, &trace);
@@ -45,7 +46,8 @@ TEST_F(StorageFs, BoundsEveryReadIncludingTheShortTailWithoutReturningAPrefix)
             data.back() = '\0';
         }
         std::ofstream(root / "private", std::ios::binary) << data;
-        for (std::size_t limit : { length, length + 1 }) {
+        const std::array<std::size_t, 2> limits { length, length + 1 };
+        for (const std::size_t limit : limits) {
             const StoreResult<std::string> loaded = store.read_bounded("private", limit);
             ASSERT_TRUE(loaded);
             EXPECT_EQ(*loaded.value(), data);
@@ -359,14 +361,20 @@ TEST_F(StorageFs, RejectsAmbiguousKeysAndRelativeRootsWithoutLeakingPayloads)
 TEST_F(StorageFs, RefusesEveryDeviceNameWhateverItsCaseOrExtension)
 {
     AtomicFileStore store(root, *this);
-    for (const std::string device : { "con", "prn", "aux", "nul", "conin$", "conout$", "com0",
-             "com1", "com9", "lpt0", "lpt1", "lpt9", "CON", "Com0.txt", "con .txt", "ConIn$.a.b" }) {
+    constexpr std::array<std::string_view, 16> RESERVED_DEVICES {
+        "con", "prn", "aux", "nul", "conin$", "conout$", "com0", "com1",
+        "com9", "lpt0", "lpt1", "lpt9", "CON", "Com0.txt", "con .txt", "ConIn$.a.b"
+    };
+    for (const std::string_view device : RESERVED_DEVICES) {
         const StoreStatus saved = store.replace(device, "data");
         ASSERT_FALSE(saved) << device;
         EXPECT_EQ(*saved.error(), StoreError::INVALID_ARGUMENT) << device;
     }
 
-    for (const std::string name : { "conx", "com", "com10", "lptx", "u-con", "a.con", "con-1" }) {
+    constexpr std::array<std::string_view, 7> ALLOWED_NAMES {
+        "conx", "com", "com10", "lptx", "u-con", "a.con", "con-1"
+    };
+    for (const std::string_view name : ALLOWED_NAMES) {
         EXPECT_TRUE(store.replace(name, "data")) << name;
     }
 }
@@ -374,16 +382,23 @@ TEST_F(StorageFs, RefusesEveryDeviceNameWhateverItsCaseOrExtension)
 TEST_F(StorageFs, RefusesNamesSomeSystemsCannotStore)
 {
     AtomicFileStore store(root, *this);
-    for (const char refused : std::string_view("<>:\"\\|?*~\x01\x1f\x7f\x80\xe9")) {
+    constexpr std::string_view REFUSED_CHARS = "<>:\"\\|?*~\x01\x1f\x7f\x80\xe9";
+    for (const char refused : REFUSED_CHARS) {
         const std::string name = std::string("a") + refused + "b";
         EXPECT_FALSE(store.replace(name, "data")) << static_cast<int>(refused);
     }
 
-    for (const std::string name : { "a ", "a.", " ", ".rots-txn-", ".ROTS-TXN-a" }) {
+    constexpr std::array<std::string_view, 5> REFUSED_NAMES {
+        "a ", "a.", " ", ".rots-txn-", ".ROTS-TXN-a"
+    };
+    for (const std::string_view name : REFUSED_NAMES) {
         EXPECT_FALSE(store.replace(name, "data")) << name;
     }
 
-    for (const std::string name : { " a", ".a", "a b", "a@b.c", "%+-_$!", ".rots-tx" }) {
+    constexpr std::array<std::string_view, 6> ACCEPTED_NAMES {
+        " a", ".a", "a b", "a@b.c", "%+-_$!", ".rots-tx"
+    };
+    for (const std::string_view name : ACCEPTED_NAMES) {
         EXPECT_TRUE(store.replace(name, "data")) << name;
     }
 }
@@ -395,9 +410,9 @@ TEST_F(StorageFs, RejectsRedirectedLeavesAndParents)
     AtomicFileStore store(root / "owned", *this);
     std::ofstream(root / "other") << "outside";
     disk::create_symlink(root / "other", root / "owned/link", error);
-    constexpr int windows_privilege_not_held = 1314;
+    constexpr int WINDOWS_PRIVILEGE_NOT_HELD = 1314;
     if (error == std::errc::operation_not_permitted || error == std::errc::permission_denied
-        || error.value() == windows_privilege_not_held) {
+        || error.value() == WINDOWS_PRIVILEGE_NOT_HELD) {
         GTEST_SKIP() << error.message();
     }
     ASSERT_FALSE(error) << error.message();
@@ -764,7 +779,7 @@ TEST_F(StorageFs, EraseRejectsMissingAndDuplicateTargetsWithoutPublishingOtherWr
     for (const bool duplicate : { false, true }) {
         SCOPED_TRACE(duplicate);
         std::string_view target = "missing";
-        auto expected = StoreError::NOT_FOUND;
+        StoreError expected = StoreError::NOT_FOUND;
         if (duplicate) {
             target = "other";
             expected = StoreError::ABORTED;
@@ -1000,7 +1015,8 @@ TEST_F(StorageFs, KeepsInheritedGroupSelectionOnPrivateDirectoriesWhereSupported
         if (error || !disk::create_directory(root / "probe", error)) {
             GTEST_SKIP() << "Cannot set up group inheritance";
         }
-        const Mode inherited = disk::status(root / "probe", error).permissions() & Mode::set_gid;
+        const disk::file_status probe_status = disk::status(root / "probe", error);
+        const Mode inherited = probe_status.permissions() & Mode::set_gid;
         ASSERT_FALSE(error);
         if (inherited == Mode::none) {
             GTEST_SKIP() << "Filesystem does not propagate setgid";

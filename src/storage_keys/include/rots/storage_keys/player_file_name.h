@@ -16,9 +16,8 @@ enum class PlayerFileFields {
     OTHER // Five fields, at least one of them holding something other than digits.
 };
 
-// The facts in the name of a legacy player file: <name>, or
-// <name>.<level>.<race>.<id>.<login time>.<flags>. Readers differ on which names they accept, so
-// each caller decides what to do with an unusual one.
+// Parsed components of a legacy player file name: <name>, or
+// <name>.<level>.<race>.<id>.<login time>.<flags>.
 struct LegacyPlayerFileName {
     std::string name; // Text before the first dot, as written.
     PlayerFileFields fields = PlayerFileFields::NONE; // What follows the name.
@@ -27,12 +26,13 @@ struct LegacyPlayerFileName {
     bool id_overflowed = false; // The third field starts with a number too large for indexed_id.
 };
 
-// Returns the facts in file_name, or nothing when it has neither form. Does not judge the name.
+// Parses file_name into its legacy player file components, or returns std::nullopt when it has
+// neither form; accepts any non-empty name prefix before the first dot.
 [[nodiscard]] std::optional<LegacyPlayerFileName> parse_player_file_name(
     std::string_view file_name);
 
-// Returns whether the running game takes file_name for a versioned save of name. Unlike the offline
-// importers, it accepts a file name with an empty number, except the last.
+// Returns true when file_name is a versioned save of name (five dot-separated numeric fields,
+// allowing empty fields except the last).
 [[nodiscard]] bool is_saved_version(std::string_view file_name, std::string_view name);
 
 } // namespace rots::storage_keys

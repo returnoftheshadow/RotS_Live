@@ -36,8 +36,15 @@ bool validate_object_common(const persistence_dto::ObjectRecord& item) noexcept
 
 bool validate_inventory_object(const persistence_dto::ObjectRecord& item) noexcept
 {
-    if (!validate_object_common(item) || item.prototype.value() == END_RECORD
-        || !fits_short(item.wear_position)) {
+    if (!validate_object_common(item)) {
+        return false;
+    }
+
+    if (item.prototype.value() == END_RECORD) {
+        return false;
+    }
+
+    if (!fits_short(item.wear_position)) {
         return false;
     }
 
@@ -46,13 +53,17 @@ bool validate_inventory_object(const persistence_dto::ObjectRecord& item) noexce
 
 bool validate_inventory(const persistence_dto::InventoryBundleRecord& record) noexcept
 {
-    if ((record.schema_version != FIRST_INVENTORY_SCHEMA_VERSION
-            && record.schema_version != ENCHANTED_INVENTORY_SCHEMA_VERSION)
-        || record.board_points.size() != BOARD_POINT_COUNT || !fits_int32(record.saved_at)) {
+    const bool valid_version = record.schema_version == FIRST_INVENTORY_SCHEMA_VERSION
+        || record.schema_version == ENCHANTED_INVENTORY_SCHEMA_VERSION;
+    if (!valid_version || record.board_points.size() != BOARD_POINT_COUNT) {
         return false;
     }
 
-    for (std::int32_t board_point : record.board_points) {
+    if (!fits_int32(record.saved_at)) {
+        return false;
+    }
+
+    for (const std::int32_t board_point : record.board_points) {
         if (!fits_short(board_point)) {
             return false;
         }
@@ -71,9 +82,19 @@ bool validate_inventory(const persistence_dto::InventoryBundleRecord& record) no
     }
 
     for (const persistence_dto::InventoryBundleRecord::Alias& alias : record.aliases) {
-        if (alias.keyword.empty() || alias.keyword.size() > MAX_ALIAS_KEYWORD_LENGTH
-            || alias.command.empty() || alias.command.size() >= static_cast<std::size_t>(INT32_MAX)
-            || !has_no_null_byte(alias.keyword) || !has_no_null_byte(alias.command)) {
+        if (alias.keyword.empty() || alias.keyword.size() > MAX_ALIAS_KEYWORD_LENGTH) {
+            return false;
+        }
+
+        if (alias.command.empty() || alias.command.size() >= static_cast<std::size_t>(INT32_MAX)) {
+            return false;
+        }
+
+        if (!has_no_null_byte(alias.keyword)) {
+            return false;
+        }
+
+        if (!has_no_null_byte(alias.command)) {
             return false;
         }
     }

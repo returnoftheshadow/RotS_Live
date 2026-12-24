@@ -15,7 +15,7 @@ inline constexpr int HIT_FLAIL = 141;
 inline constexpr int HIT_SMITE = 142;
 inline constexpr int HIT_CRUSH = 143;
 
-// Returns the HIT_ number of a weapon of this type; HIT_PLAIN for a number no weapon type uses.
+// Returns the HIT_* attack type for weapon_type, or HIT_PLAIN if weapon_type is unknown.
 [[nodiscard]] int weapon_hit_type(int weapon_type);
 
 } // namespace rots::equipment_ratings

@@ -6,24 +6,23 @@
 
 namespace rots::class_catalog {
 
-// A race a player may create.
+// A playable race available during character creation.
 struct PlayableRace {
-    // The lower-case letter that picks this race on the creation menu.
-    char letter;
-    // The race's name, such as "Wood Elf".
+    // Lower-case menu key that picks this race during character creation.
+    char letter = '\0';
+    // Display name shown on the creation menu and accepted by name lookups, e.g. "Wood Elf".
     std::string_view name;
-    // The race's number in race_traits.h.
-    int race;
+    // Canonical RACE_* identifier from race_traits.h.
+    int race = 0;
 };
 
-// Returns every playable race, in the order the creation menu lists them: the free peoples, then
-// the evil races.
+// Returns every playable race in creation-menu order (free peoples, then evil races).
 [[nodiscard]] const std::array<PlayableRace, 10>& playable_races();
 
-// Returns the playable race with this lower-case menu letter, or null if no race has it.
+// Returns the playable race matching this lower-case menu letter, or nullptr if none matches.
 [[nodiscard]] const PlayableRace* find_playable_race(char letter);
 
-// Returns the playable race with this name, ignoring ASCII case, or null if no race has it.
+// Returns the playable race matching name (ASCII case-insensitive), or nullptr if none matches.
 [[nodiscard]] const PlayableRace* find_playable_race_named(std::string_view name);
 
 } // namespace rots::class_catalog

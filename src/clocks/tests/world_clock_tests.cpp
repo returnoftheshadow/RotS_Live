@@ -6,15 +6,15 @@
 #include <type_traits>
 
 // The standard library's Clock requirements, checked at compile time.
-static_assert(std::is_same<WorldClock::time_point::clock, WorldClock>::value,
+static_assert(std::is_same_v<WorldClock::time_point::clock, WorldClock>,
     "WorldClock's instants belong to WorldClock.");
-static_assert(std::is_same<WorldClock::time_point::duration, WorldClock::duration>::value,
+static_assert(std::is_same_v<WorldClock::time_point::duration, WorldClock::duration>,
     "WorldClock's instants are measured in its own duration.");
-static_assert(std::is_same<WorldClock::rep, WorldClock::duration::rep>::value,
+static_assert(std::is_same_v<WorldClock::rep, WorldClock::duration::rep>,
     "WorldClock's rep is its duration's rep.");
-static_assert(std::is_same<WorldClock::period, WorldClock::duration::period>::value,
+static_assert(std::is_same_v<WorldClock::period, WorldClock::duration::period>,
     "WorldClock's period is its duration's period.");
-static_assert(std::is_same<decltype(WorldClock::now()), WorldClock::time_point>::value,
+static_assert(std::is_same_v<decltype(WorldClock::now()), WorldClock::time_point>,
     "WorldClock::now() returns a WorldClock instant.");
 static_assert(WorldClock::is_steady, "WorldClock never runs backwards.");
 

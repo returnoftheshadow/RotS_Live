@@ -1,5 +1,6 @@
 #include "rots/pulse_timing/perf_stats.h"
 
+#include <array>
 #include <cstdint>
 #include <ctime>
 #include <gtest/gtest.h>
@@ -20,7 +21,7 @@ PulseSample pulse_of(int64_t total_us)
 // Adds count pulses of total_us each to window.
 void add_pulses(PerfWindow& window, int count, int64_t total_us)
 {
-    for (int i = 0; i < count; ++i) {
+    for (int pulse_index = 0; pulse_index < count; ++pulse_index) {
         window.add(pulse_of(total_us), 0);
     }
 }
@@ -98,16 +99,16 @@ TEST(PerfWindow, NinetyNinePercentReachesMoreThanAHundredthOfSlowPulses)
 
 TEST(PerfWindow, NinetyNinePercentIsInTenthsOfAMillisecondBelowTen)
 {
-    PerfWindow a;
-    PerfWindow b;
+    PerfWindow lower_window;
+    PerfWindow higher_window;
 
-    add_pulses(a, 100, 2700);
-    add_pulses(a, 1, 200 * MS);
-    add_pulses(b, 100, 3200);
-    add_pulses(b, 1, 200 * MS);
+    add_pulses(lower_window, 100, 2700);
+    add_pulses(lower_window, 1, 200 * MS);
+    add_pulses(higher_window, 100, 3200);
+    add_pulses(higher_window, 1, 200 * MS);
 
-    EXPECT_EQ(a.percentile_99_us(), 2800);
-    EXPECT_EQ(b.percentile_99_us(), 3300);
+    EXPECT_EQ(lower_window.percentile_99_us(), 2800);
+    EXPECT_EQ(higher_window.percentile_99_us(), 3300);
 }
 
 TEST(PerfWindow, NinetyNinePercentIsInWholeMillisecondsFromTen)
@@ -116,7 +117,8 @@ TEST(PerfWindow, NinetyNinePercentIsInWholeMillisecondsFromTen)
     PerfWindow at_ten;
     PerfWindow at_limit;
 
-    for (PerfWindow* window : { &just_under, &at_ten, &at_limit }) {
+    const std::array<PerfWindow*, 3> windows = { &just_under, &at_ten, &at_limit };
+    for (PerfWindow* window : windows) {
         add_pulses(*window, 1, 251 * MS);
     }
     add_pulses(just_under, 100, 9950);
@@ -184,7 +186,10 @@ TEST(PerfWindow, BadStepReturnsZero)
     PerfWindow window;
     add_pulses(window, 1, 5 * MS);
 
-    for (const PerfStep bad_step : { PerfStep::Count, static_cast<PerfStep>(-1), static_cast<PerfStep>(9999) }) {
+    constexpr std::array<PerfStep, 3> BAD_STEPS = {
+        PerfStep::Count, static_cast<PerfStep>(-1), static_cast<PerfStep>(9999)
+    };
+    for (const PerfStep bad_step : BAD_STEPS) {
         EXPECT_EQ(window.step_average_us(bad_step), 0);
         EXPECT_EQ(window.step_worst_us(bad_step), 0);
         EXPECT_FALSE(window.step_ever_ran(bad_step));

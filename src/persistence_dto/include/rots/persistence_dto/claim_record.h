@@ -17,7 +17,7 @@ struct ClaimRecord {
 
     std::uint32_t schema_version = 1; // Claim JSON revision.
     domain_ids::PersistentId persistent_id { 0u }; // Player ID of the character it belongs to.
-    Method method = Method::STAFF_ONLY; // Never claimable by typing unless set.
+    Method method = Method::STAFF_ONLY; // Claim workflow for this character; defaults to STAFF_ONLY.
     std::string password_hash; // Salted $6$ verifier; empty exactly when STAFF_ONLY.
     std::string source_json; // The whole document as read; empty for a new record.
 };
