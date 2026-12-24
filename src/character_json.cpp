@@ -156,7 +156,7 @@ namespace {
         return ColorSettingData {};
     }
 
-    ColorValueData color_value_from_store(const color_value_data& stored_value)
+    ColorValueData color_value_from_store(const ::ColorValueData& stored_value)
     {
         ColorValueData value;
         value.mode = stored_value.mode;
@@ -167,10 +167,10 @@ namespace {
         return value;
     }
 
-    color_value_data color_value_to_store(const ColorValueData& value)
+    ::ColorValueData color_value_to_store(const ColorValueData& value)
     {
-        color_value_data stored_value {};
-        stored_value.mode = static_cast<unsigned char>(value.mode);
+        ::ColorValueData stored_value { };
+        stored_value.mode = value.mode;
         stored_value.ansi = static_cast<unsigned char>(value.value);
         stored_value.red = static_cast<unsigned char>(value.red);
         stored_value.green = static_cast<unsigned char>(value.green);
@@ -180,7 +180,7 @@ namespace {
 
     bool is_default_color_value(const ColorValueData& value)
     {
-        return value.mode == COLOR_VALUE_DEFAULT;
+        return value.mode == ColorValueMode::DEFAULT;
     }
 
     bool is_default_color_setting(const ColorSettingData& setting)
@@ -199,13 +199,14 @@ namespace {
         setting.foreground = color_value_from_store(profs.color_settings[index].foreground);
         setting.background = color_value_from_store(profs.color_settings[index].background);
 
-        if (setting.foreground.mode == COLOR_VALUE_DEFAULT) {
-            setting.foreground.mode = COLOR_VALUE_ANSI16;
+        if (setting.foreground.mode == ColorValueMode::DEFAULT) {
+            setting.foreground.mode = ColorValueMode::ANSI16;
             setting.foreground.value = profs.colors[index];
         }
 
-        if (setting.foreground.mode == COLOR_VALUE_TRUECOLOR && (setting.foreground.value < CNRM || setting.foreground.value > CBWHT))
+        if (setting.foreground.mode == ColorValueMode::TRUECOLOR && (setting.foreground.value < CNRM || setting.foreground.value > CBWHT)) {
             setting.foreground.value = nearest_ansi_color(setting.foreground.red, setting.foreground.green, setting.foreground.blue);
+        }
 
         return setting;
     }
@@ -213,18 +214,21 @@ namespace {
     // Ensures default channels carry CNRM and truecolor channels carry a valid ANSI-16 fallback.
     void normalize_color_setting(ColorSettingData* setting)
     {
-        if (setting == nullptr)
+        if (setting == nullptr) {
             return;
+        }
 
-        if (setting->foreground.mode == COLOR_VALUE_TRUECOLOR && (setting->foreground.value < CNRM || setting->foreground.value > CBWHT))
+        if (setting->foreground.mode == ColorValueMode::TRUECOLOR && (setting->foreground.value < CNRM || setting->foreground.value > CBWHT)) {
             setting->foreground.value = nearest_ansi_color(setting->foreground.red, setting->foreground.green, setting->foreground.blue);
-        else if (setting->foreground.mode == COLOR_VALUE_DEFAULT)
+        } else if (setting->foreground.mode == ColorValueMode::DEFAULT) {
             setting->foreground.value = CNRM;
+        }
 
-        if (setting->background.mode == COLOR_VALUE_TRUECOLOR && (setting->background.value < CNRM || setting->background.value > CBWHT))
+        if (setting->background.mode == ColorValueMode::TRUECOLOR && (setting->background.value < CNRM || setting->background.value > CBWHT)) {
             setting->background.value = nearest_ansi_color(setting->background.red, setting->background.green, setting->background.blue);
-        else if (setting->background.mode == COLOR_VALUE_DEFAULT)
+        } else if (setting->background.mode == ColorValueMode::DEFAULT) {
             setting->background.value = CNRM;
+        }
     }
 
     AbilityData ability_from_store(const char_ability_data& ability)
@@ -469,14 +473,17 @@ namespace {
 
     bool validate_color_value_data(const ColorValueData& value, const char* field_name, std::string* error_message)
     {
-        if (!require_integer_range(value.mode, COLOR_VALUE_DEFAULT, COLOR_VALUE_TRUECOLOR, field_name, error_message))
+        if (!require_integer_range(static_cast<int>(value.mode), static_cast<int>(ColorValueMode::DEFAULT), static_cast<int>(ColorValueMode::TRUECOLOR), field_name, error_message)) {
             return false;
+        }
 
-        if (value.mode == COLOR_VALUE_DEFAULT)
+        if (value.mode == ColorValueMode::DEFAULT) {
             return true;
+        }
 
-        if (value.mode == COLOR_VALUE_ANSI16)
+        if (value.mode == ColorValueMode::ANSI16) {
             return require_color_value_range(value.value, field_name, error_message);
+        }
 
         return require_ubyte_range(value.red, (std::string(field_name) + ".red").c_str(), error_message)
             && require_ubyte_range(value.green, (std::string(field_name) + ".green").c_str(), error_message)
@@ -723,9 +730,9 @@ namespace {
     void write_color_value(std::ostringstream& output, const ColorValueData& value)
     {
         output << "{";
-        if (value.mode == COLOR_VALUE_DEFAULT) {
+        if (value.mode == ColorValueMode::DEFAULT) {
             output << "\"mode\": \"default\"";
-        } else if (value.mode == COLOR_VALUE_ANSI16) {
+        } else if (value.mode == ColorValueMode::ANSI16) {
             output << "\"mode\": \"ansi16\", \"value\": " << value.value;
         } else {
             output << "\"mode\": \"truecolor\", \"value\": " << value.value << ", \"r\": " << value.red << ", \"g\": " << value.green << ", \"b\": " << value.blue;
@@ -752,7 +759,7 @@ namespace {
             if (index < static_cast<int>(character.color_settings.size()))
                 setting = character.color_settings[index];
             if (is_default_color_value(setting.foreground) && index < static_cast<int>(character.colors.size()) && character.colors[index] != CNRM) {
-                setting.foreground.mode = COLOR_VALUE_ANSI16;
+                setting.foreground.mode = ColorValueMode::ANSI16;
                 setting.foreground.value = character.colors[index];
             }
             normalize_color_setting(&setting);
@@ -780,38 +787,58 @@ namespace {
         bool saw_red = false;
         bool saw_green = false;
         bool saw_blue = false;
-        if (!reader->parse_object([&parsed, &unknown_mode, &saw_mode, &saw_value, &saw_red, &saw_green, &saw_blue, skip_unknown_modes](const std::string& key, JsonReader* nested_reader, std::string* nested_error_message) {
+        const rots::json::JsonStatus status = reader->parse_object(
+            [&parsed, &unknown_mode, &saw_mode, &saw_value, &saw_red, &saw_green, &saw_blue, skip_unknown_modes](std::string_view key, JsonReader& nested_reader) -> rots::json::JsonStatus {
                 if (key == "mode") {
-                    std::string mode;
-                    if (!nested_reader->parse_string(&mode, nested_error_message))
-                        return false;
-                    saw_mode = true;
-                    if (mode == "default")
-                        parsed.mode = COLOR_VALUE_DEFAULT;
-                    else if (mode == "ansi16")
-                        parsed.mode = COLOR_VALUE_ANSI16;
-                    else if (mode == "truecolor")
-                        parsed.mode = COLOR_VALUE_TRUECOLOR;
-                    else if (skip_unknown_modes)
-                        unknown_mode = true;
-                    else {
-                        set_error(nested_error_message, "Unknown color mode.");
-                        return false;
+                    const rots::json::JsonResult<std::string> mode_result = nested_reader.parse_string();
+                    if (!mode_result) {
+                        return rots::json::JsonStatus::failure(*mode_result.error());
                     }
-                    return true;
+                    const std::string& mode = *mode_result.value();
+                    saw_mode = true;
+                    if (mode == "default") {
+                        parsed.mode = ColorValueMode::DEFAULT;
+                    } else if (mode == "ansi16") {
+                        parsed.mode = ColorValueMode::ANSI16;
+                    } else if (mode == "truecolor") {
+                        parsed.mode = ColorValueMode::TRUECOLOR;
+                    } else if (skip_unknown_modes) {
+                        unknown_mode = true;
+                    } else {
+                        return rots::json::callback_failure("Unknown color mode.");
+                    }
+                    return rots::json::json_ok();
                 }
-                if (key == "value")
-                    return saw_value = true, nested_reader->parse_integer(&parsed.value, nested_error_message);
-                if (key == "r")
-                    return saw_red = true, nested_reader->parse_integer(&parsed.red, nested_error_message);
-                if (key == "g")
-                    return saw_green = true, nested_reader->parse_integer(&parsed.green, nested_error_message);
-                if (key == "b")
-                    return saw_blue = true, nested_reader->parse_integer(&parsed.blue, nested_error_message);
-                return nested_reader->skip_value(nested_error_message);
-            },
-                error_message))
+
+                if (key == "value") {
+                    saw_value = true;
+                    const rots::json::JsonResult<int> parsed_value = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed_value, parsed.value);
+                }
+
+                if (key == "r") {
+                    saw_red = true;
+                    const rots::json::JsonResult<int> parsed_red = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed_red, parsed.red);
+                }
+
+                if (key == "g") {
+                    saw_green = true;
+                    const rots::json::JsonResult<int> parsed_green = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed_green, parsed.green);
+                }
+
+                if (key == "b") {
+                    saw_blue = true;
+                    const rots::json::JsonResult<int> parsed_blue = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed_blue, parsed.blue);
+                }
+                return nested_reader.skip_value();
+            });
+        if (!status) {
+            set_error(error_message, status.error()->message);
             return false;
+        }
 
         if (unknown_mode) {
             // A mode this build does not know about: keep the default rather than guessing at
@@ -824,21 +851,24 @@ namespace {
             set_error(error_message, "Color value object must include mode.");
             return false;
         }
-        if (parsed.mode == COLOR_VALUE_ANSI16 && !saw_value) {
+
+        if (parsed.mode == ColorValueMode::ANSI16 && !saw_value) {
             set_error(error_message, "ANSI16 color value object must include value.");
             return false;
         }
-        if (parsed.mode == COLOR_VALUE_TRUECOLOR && (!saw_red || !saw_green || !saw_blue)) {
+
+        if (parsed.mode == ColorValueMode::TRUECOLOR && (!saw_red || !saw_green || !saw_blue)) {
             set_error(error_message, "Truecolor value object must include r, g, and b.");
             return false;
         }
 
-        if (parsed.mode == COLOR_VALUE_TRUECOLOR) {
-            if (!saw_value)
+        if (parsed.mode == ColorValueMode::TRUECOLOR) {
+            if (!saw_value) {
                 parsed.value = nearest_ansi_color(parsed.red, parsed.green, parsed.blue);
-        } else if (parsed.mode == COLOR_VALUE_DEFAULT)
+            }
+        } else if (parsed.mode == ColorValueMode::DEFAULT) {
             parsed.value = CNRM;
-        else if (skip_unknown_modes && parsed.mode == COLOR_VALUE_ANSI16
+        } else if (skip_unknown_modes && parsed.mode == ColorValueMode::ANSI16
             && (parsed.value < CNRM || parsed.value > CBWHT)) {
             // Lenient account-load path: fall back to CNRM on out-of-range ANSI-16 indices instead
             // of failing boot; strict character loads reject them in validate_color_value_data.
@@ -857,38 +887,60 @@ namespace {
             return false;
         }
 
-        // Bug: probing with parse_integer writes "Expected integer value." into *error_message on
-        // object-valued colors, and the parse_object path below returns true without clearing it.
-        int legacy_color = 0;
-        if (reader->parse_integer(&legacy_color, error_message)) {
-            setting->foreground.mode = COLOR_VALUE_ANSI16;
-            setting->foreground.value = legacy_color;
+        const rots::json::JsonResult<int> legacy_color = reader->parse_integer();
+        if (legacy_color) {
+            setting->foreground.mode = ColorValueMode::ANSI16;
+            setting->foreground.value = *legacy_color.value();
             setting->background = default_color_value();
-            (*colors)[index] = legacy_color;
+            (*colors)[index] = *legacy_color.value();
             return true;
         }
 
         *setting = default_color_setting();
         bool saw_foreground = false;
         bool saw_background = false;
-        if (!reader->parse_object([&saw_foreground, &saw_background, setting, skip_unknown_modes](const std::string& key, JsonReader* nested_reader, std::string* nested_error_message) {
-                if (key == "foreground")
-                    return saw_foreground = true, parse_color_value_object(nested_reader, &setting->foreground, nested_error_message, skip_unknown_modes);
-                if (key == "background")
-                    return saw_background = true, parse_color_value_object(nested_reader, &setting->background, nested_error_message, skip_unknown_modes);
-                return nested_reader->skip_value(nested_error_message);
-            },
-                error_message))
-            return false;
+        const rots::json::JsonStatus status = reader->parse_object(
+            [&saw_foreground, &saw_background, setting, skip_unknown_modes](std::string_view key, JsonReader& nested_reader) -> rots::json::JsonStatus {
+                if (key == "foreground") {
+                    saw_foreground = true;
+                    std::string nested_error;
+                    if (!parse_color_value_object(&nested_reader, &setting->foreground, &nested_error, skip_unknown_modes)) {
+                        return rots::json::callback_failure(nested_error);
+                    }
+                    return rots::json::json_ok();
+                }
 
-        if (!saw_foreground)
+                if (key == "background") {
+                    saw_background = true;
+                    std::string nested_error;
+                    if (!parse_color_value_object(&nested_reader, &setting->background, &nested_error, skip_unknown_modes)) {
+                        return rots::json::callback_failure(nested_error);
+                    }
+                    return rots::json::json_ok();
+                }
+                return nested_reader.skip_value();
+            });
+        if (!status) {
+            set_error(error_message, status.error()->message);
+            return false;
+        }
+
+        if (!saw_foreground) {
             setting->foreground = default_color_value();
-        if (!saw_background)
+        }
+
+        if (!saw_background) {
             setting->background = default_color_value();
+        }
         normalize_color_setting(setting);
-        (*colors)[index] = (setting->foreground.mode == COLOR_VALUE_ANSI16)
-            ? setting->foreground.value
-            : (setting->foreground.mode == COLOR_VALUE_TRUECOLOR ? nearest_ansi_color(setting->foreground.red, setting->foreground.green, setting->foreground.blue) : CNRM);
+        int fallback_ansi = CNRM;
+        if (setting->foreground.mode == ColorValueMode::ANSI16) {
+            fallback_ansi = setting->foreground.value;
+        } else if (setting->foreground.mode == ColorValueMode::TRUECOLOR) {
+            fallback_ansi = nearest_ansi_color(
+                setting->foreground.red, setting->foreground.green, setting->foreground.blue);
+        }
+        (*colors)[index] = fallback_ansi;
         return true;
     }
 
@@ -903,15 +955,24 @@ namespace {
 
         character->colors.assign(MAX_COLOR_FIELDS, 0);
         character->color_settings.assign(MAX_COLOR_FIELDS, default_color_setting());
-        return reader->parse_object([character](const std::string& key, JsonReader* nested_reader, std::string* nested_error_message) {
-            const int index = color_index_for_key(key);
-            if (index < 0) {
-                set_error(nested_error_message, "Unknown color key.");
-                return false;
-            }
-            return parse_color_setting_value(nested_reader, &character->color_settings[index], &character->colors, index, nested_error_message, /*skip_unknown_modes=*/false);
-        },
-            error_message);
+        const rots::json::JsonStatus status = reader->parse_object(
+            [character](std::string_view key, JsonReader& nested_reader) -> rots::json::JsonStatus {
+                const std::string key_text(key);
+                const int index = color_index_for_key(key_text);
+                if (index < 0) {
+                    return rots::json::callback_failure("Unknown color key.");
+                }
+                std::string nested_error;
+                if (!parse_color_setting_value(&nested_reader, &character->color_settings[index], &character->colors, index, &nested_error, /*skip_unknown_modes=*/false)) {
+                    return rots::json::callback_failure(nested_error);
+                }
+                return rots::json::json_ok();
+            });
+        if (!status) {
+            set_error(error_message, status.error()->message);
+            return false;
+        }
+        return true;
     }
 
     // Collects {key_for_index(i), values[i]} for every non-zero entry up to expected_size.
@@ -972,7 +1033,13 @@ namespace {
             set_error(error_message, "String array parser requires reader and output parameters.");
             return false;
         }
-        return reader->parse_string_array(values, error_message);
+        const rots::json::JsonResult<std::vector<std::string>> parsed = reader->parse_string_array();
+        if (!parsed) {
+            set_error(error_message, parsed.error()->message);
+            return false;
+        }
+        *values = *parsed.value();
+        return true;
     }
 
     bool parse_integer_array(JsonReader* reader, std::vector<int>* values, size_t max_values, const char* field_name, std::string* error_message)
@@ -983,18 +1050,23 @@ namespace {
         }
 
         values->clear();
-        return reader->parse_array([values, max_values, field_name](JsonReader* nested_reader, std::string* nested_error_message) {
-            if (values->size() >= max_values) {
-                set_error(nested_error_message, std::string(field_name) + " exceeds the supported entry count.");
-                return false;
-            }
-            int value = 0;
-            if (!nested_reader->parse_integer(&value, nested_error_message))
-                return false;
-            values->push_back(value);
-            return true;
-        },
-            error_message);
+        const rots::json::JsonStatus status = reader->parse_array(
+            [values, max_values, field_name](JsonReader& nested_reader) -> rots::json::JsonStatus {
+                if (values->size() >= max_values) {
+                    return rots::json::callback_failure(std::string(field_name) + " exceeds the supported entry count.");
+                }
+                const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                if (!parsed) {
+                    return rots::json::JsonStatus::failure(*parsed.error());
+                }
+                values->push_back(*parsed.value());
+                return rots::json::json_ok();
+            });
+        if (!status) {
+            set_error(error_message, status.error()->message);
+            return false;
+        }
+        return true;
     }
 
     // Zero-initializes *values to expected_size and fills entries from a name-keyed JSON object.
@@ -1009,26 +1081,32 @@ namespace {
         values->assign(expected_size, 0);
         std::vector<bool> seen(expected_size, false);
 
-        return reader->parse_object([&](const std::string& key, JsonReader* nested_reader, std::string* nested_error_message) {
-            const int index = index_for_key(key);
-            if (index < 0 || index >= static_cast<int>(expected_size)) {
-                set_error(nested_error_message, std::string("Unknown ") + field_name + " key '" + key + "'.");
-                return false;
-            }
-            if (seen[index]) {
-                set_error(nested_error_message, std::string("Duplicate ") + field_name + " key '" + key + "'.");
-                return false;
-            }
+        const rots::json::JsonStatus status = reader->parse_object(
+            [&](std::string_view key, JsonReader& nested_reader) -> rots::json::JsonStatus {
+                const std::string key_text(key);
+                const int index = index_for_key(key_text);
+                if (index < 0 || index >= static_cast<int>(expected_size)) {
+                    return rots::json::callback_failure(std::string("Unknown ") + field_name + " key '" + key_text + "'.");
+                }
 
-            int value = 0;
-            if (!nested_reader->parse_integer(&value, nested_error_message))
-                return false;
+                if (seen[index]) {
+                    return rots::json::callback_failure(std::string("Duplicate ") + field_name + " key '" + key_text + "'.");
+                }
 
-            seen[index] = true;
-            (*values)[index] = value;
-            return true;
-        },
-            error_message);
+                const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                if (!parsed) {
+                    return rots::json::JsonStatus::failure(*parsed.error());
+                }
+
+                seen[index] = true;
+                (*values)[index] = *parsed.value();
+                return rots::json::json_ok();
+            });
+        if (!status) {
+            set_error(error_message, status.error()->message);
+            return false;
+        }
+        return true;
     }
 
     bool parse_ability_object(JsonReader* reader, AbilityData* ability, std::string* error_message)
@@ -1047,29 +1125,67 @@ namespace {
         bool saw_hit = false;
         bool saw_mana = false;
         bool saw_move = false;
-        if (!reader->parse_object([ability, &saw_str, &saw_lea, &saw_intel, &saw_wil, &saw_dex, &saw_con, &saw_hit, &saw_mana, &saw_move](const std::string& key, JsonReader* nested_reader, std::string* nested_error_message) {
-            if (key == "str")
-                return saw_str = true, nested_reader->parse_integer(&ability->str, nested_error_message);
-            if (key == "lea")
-                return saw_lea = true, nested_reader->parse_integer(&ability->lea, nested_error_message);
-            if (key == "intel")
-                return saw_intel = true, nested_reader->parse_integer(&ability->intel, nested_error_message);
-            if (key == "wil")
-                return saw_wil = true, nested_reader->parse_integer(&ability->wil, nested_error_message);
-            if (key == "dex")
-                return saw_dex = true, nested_reader->parse_integer(&ability->dex, nested_error_message);
-            if (key == "con")
-                return saw_con = true, nested_reader->parse_integer(&ability->con, nested_error_message);
-            if (key == "hit")
-                return saw_hit = true, nested_reader->parse_integer(&ability->hit, nested_error_message);
-            if (key == "mana")
-                return saw_mana = true, nested_reader->parse_integer(&ability->mana, nested_error_message);
-            if (key == "move")
-                return saw_move = true, nested_reader->parse_integer(&ability->move, nested_error_message);
-            return nested_reader->skip_value(nested_error_message);
-        },
-            error_message))
+        const rots::json::JsonStatus status = reader->parse_object(
+            [ability, &saw_str, &saw_lea, &saw_intel, &saw_wil, &saw_dex, &saw_con, &saw_hit, &saw_mana, &saw_move](std::string_view key, JsonReader& nested_reader) -> rots::json::JsonStatus {
+                if (key == "str") {
+                    saw_str = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, ability->str);
+                }
+
+                if (key == "lea") {
+                    saw_lea = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, ability->lea);
+                }
+
+                if (key == "intel") {
+                    saw_intel = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, ability->intel);
+                }
+
+                if (key == "wil") {
+                    saw_wil = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, ability->wil);
+                }
+
+                if (key == "dex") {
+                    saw_dex = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, ability->dex);
+                }
+
+                if (key == "con") {
+                    saw_con = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, ability->con);
+                }
+
+                if (key == "hit") {
+                    saw_hit = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, ability->hit);
+                }
+
+                if (key == "mana") {
+                    saw_mana = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, ability->mana);
+                }
+
+                if (key == "move") {
+                    saw_move = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, ability->move);
+                }
+                return nested_reader.skip_value();
+            });
+        if (!status) {
+            set_error(error_message, status.error()->message);
             return false;
+        }
 
         if (!saw_str || !saw_lea || !saw_intel || !saw_wil || !saw_dex || !saw_con || !saw_hit || !saw_mana || !saw_move) {
             set_error(error_message, "Ability object was missing one or more required fields.");
@@ -1102,43 +1218,112 @@ namespace {
         bool saw_willpower = false;
         bool saw_spell_pen = false;
         bool saw_spell_power = false;
-        if (!reader->parse_object([points, &saw_bodypart_hit, &saw_gold, &saw_experience, &saw_spirit, &saw_mana_regen, &saw_health_regen, &saw_move_regen, &saw_ob, &saw_damage, &saw_energy_regen, &saw_parry, &saw_dodge, &saw_encumbrance, &saw_willpower, &saw_spell_pen, &saw_spell_power](const std::string& key, JsonReader* nested_reader, std::string* nested_error_message) {
-            if (key == "bodypart_hit")
-                return saw_bodypart_hit = true, parse_integer_array(nested_reader, &points->bodypart_hit, MAX_BODYPARTS, "points.bodypart_hit", nested_error_message);
-            if (key == "gold")
-                return saw_gold = true, nested_reader->parse_integer(&points->gold, nested_error_message);
-            if (key == "experience")
-                return saw_experience = true, nested_reader->parse_integer(&points->experience, nested_error_message);
-            if (key == "spirit")
-                return saw_spirit = true, nested_reader->parse_integer(&points->spirit, nested_error_message);
-            if (key == "mana_regen")
-                return saw_mana_regen = true, nested_reader->parse_integer(&points->mana_regen, nested_error_message);
-            if (key == "health_regen")
-                return saw_health_regen = true, nested_reader->parse_integer(&points->health_regen, nested_error_message);
-            if (key == "move_regen")
-                return saw_move_regen = true, nested_reader->parse_integer(&points->move_regen, nested_error_message);
-            if (key == "ob")
-                return saw_ob = true, nested_reader->parse_integer(&points->ob, nested_error_message);
-            if (key == "damage")
-                return saw_damage = true, nested_reader->parse_integer(&points->damage, nested_error_message);
-            if (key == "energy_regen")
-                return saw_energy_regen = true, nested_reader->parse_integer(&points->energy_regen, nested_error_message);
-            if (key == "parry")
-                return saw_parry = true, nested_reader->parse_integer(&points->parry, nested_error_message);
-            if (key == "dodge")
-                return saw_dodge = true, nested_reader->parse_integer(&points->dodge, nested_error_message);
-            if (key == "encumbrance")
-                return saw_encumbrance = true, nested_reader->parse_integer(&points->encumbrance, nested_error_message);
-            if (key == "willpower")
-                return saw_willpower = true, nested_reader->parse_integer(&points->willpower, nested_error_message);
-            if (key == "spell_pen")
-                return saw_spell_pen = true, nested_reader->parse_integer(&points->spell_pen, nested_error_message);
-            if (key == "spell_power")
-                return saw_spell_power = true, nested_reader->parse_integer(&points->spell_power, nested_error_message);
-            return nested_reader->skip_value(nested_error_message);
-        },
-            error_message))
+        const rots::json::JsonStatus status = reader->parse_object(
+            [points, &saw_bodypart_hit, &saw_gold, &saw_experience, &saw_spirit, &saw_mana_regen, &saw_health_regen, &saw_move_regen, &saw_ob, &saw_damage, &saw_energy_regen, &saw_parry, &saw_dodge, &saw_encumbrance, &saw_willpower, &saw_spell_pen, &saw_spell_power](std::string_view key, JsonReader& nested_reader) -> rots::json::JsonStatus {
+                if (key == "bodypart_hit") {
+                    saw_bodypart_hit = true;
+                    std::string nested_error;
+                    if (!parse_integer_array(&nested_reader, &points->bodypart_hit, MAX_BODYPARTS, "points.bodypart_hit", &nested_error)) {
+                        return rots::json::callback_failure(nested_error);
+                    }
+                    return rots::json::json_ok();
+                }
+
+                if (key == "gold") {
+                    saw_gold = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, points->gold);
+                }
+
+                if (key == "experience") {
+                    saw_experience = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, points->experience);
+                }
+
+                if (key == "spirit") {
+                    saw_spirit = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, points->spirit);
+                }
+
+                if (key == "mana_regen") {
+                    saw_mana_regen = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, points->mana_regen);
+                }
+
+                if (key == "health_regen") {
+                    saw_health_regen = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, points->health_regen);
+                }
+
+                if (key == "move_regen") {
+                    saw_move_regen = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, points->move_regen);
+                }
+
+                if (key == "ob") {
+                    saw_ob = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, points->ob);
+                }
+
+                if (key == "damage") {
+                    saw_damage = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, points->damage);
+                }
+
+                if (key == "energy_regen") {
+                    saw_energy_regen = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, points->energy_regen);
+                }
+
+                if (key == "parry") {
+                    saw_parry = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, points->parry);
+                }
+
+                if (key == "dodge") {
+                    saw_dodge = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, points->dodge);
+                }
+
+                if (key == "encumbrance") {
+                    saw_encumbrance = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, points->encumbrance);
+                }
+
+                if (key == "willpower") {
+                    saw_willpower = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, points->willpower);
+                }
+
+                if (key == "spell_pen") {
+                    saw_spell_pen = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, points->spell_pen);
+                }
+
+                if (key == "spell_power") {
+                    saw_spell_power = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, points->spell_power);
+                }
+                return nested_reader.skip_value();
+            });
+        if (!status) {
+            set_error(error_message, status.error()->message);
             return false;
+        }
 
         if (!saw_bodypart_hit || !saw_gold || !saw_experience || !saw_spirit || !saw_mana_regen || !saw_health_regen || !saw_move_regen || !saw_ob || !saw_damage || !saw_energy_regen || !saw_parry || !saw_dodge || !saw_encumbrance || !saw_willpower || !saw_spell_pen || !saw_spell_power) {
             set_error(error_message, "Points object was missing one or more required fields.");
@@ -1158,17 +1343,31 @@ namespace {
         bool saw_drunk = false;
         bool saw_full = false;
         bool saw_thirst = false;
-        if (!reader->parse_object([conditions, &saw_drunk, &saw_full, &saw_thirst](const std::string& key, JsonReader* nested_reader, std::string* nested_error_message) {
-            if (key == "drunk")
-                return saw_drunk = true, nested_reader->parse_integer(&conditions->drunk, nested_error_message);
-            if (key == "full")
-                return saw_full = true, nested_reader->parse_integer(&conditions->full, nested_error_message);
-            if (key == "thirst")
-                return saw_thirst = true, nested_reader->parse_integer(&conditions->thirst, nested_error_message);
-            return nested_reader->skip_value(nested_error_message);
-        },
-            error_message))
+        const rots::json::JsonStatus status = reader->parse_object(
+            [conditions, &saw_drunk, &saw_full, &saw_thirst](std::string_view key, JsonReader& nested_reader) -> rots::json::JsonStatus {
+                if (key == "drunk") {
+                    saw_drunk = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, conditions->drunk);
+                }
+
+                if (key == "full") {
+                    saw_full = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, conditions->full);
+                }
+
+                if (key == "thirst") {
+                    saw_thirst = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, conditions->thirst);
+                }
+                return nested_reader.skip_value();
+            });
+        if (!status) {
+            set_error(error_message, status.error()->message);
             return false;
+        }
 
         if (!saw_drunk || !saw_full || !saw_thirst) {
             set_error(error_message, "Conditions object was missing one or more required fields.");
@@ -1189,19 +1388,37 @@ namespace {
         bool saw_last_logon = false;
         bool saw_played_seconds = false;
         bool saw_retired_on = false;
-        if (!reader->parse_object([timers, &saw_birth, &saw_last_logon, &saw_played_seconds, &saw_retired_on](const std::string& key, JsonReader* nested_reader, std::string* nested_error_message) {
-            if (key == "birth")
-                return saw_birth = true, nested_reader->parse_long(&timers->birth, nested_error_message);
-            if (key == "last_logon")
-                return saw_last_logon = true, nested_reader->parse_long(&timers->last_logon, nested_error_message);
-            if (key == "played_seconds")
-                return saw_played_seconds = true, nested_reader->parse_integer(&timers->played_seconds, nested_error_message);
-            if (key == "retired_on")
-                return saw_retired_on = true, nested_reader->parse_integer(&timers->retired_on, nested_error_message);
-            return nested_reader->skip_value(nested_error_message);
-        },
-            error_message))
+        const rots::json::JsonStatus status = reader->parse_object(
+            [timers, &saw_birth, &saw_last_logon, &saw_played_seconds, &saw_retired_on](std::string_view key, JsonReader& nested_reader) -> rots::json::JsonStatus {
+                if (key == "birth") {
+                    saw_birth = true;
+                    const rots::json::JsonResult<long> parsed = nested_reader.parse_long();
+                    return rots::json::assign_parsed(parsed, timers->birth);
+                }
+
+                if (key == "last_logon") {
+                    saw_last_logon = true;
+                    const rots::json::JsonResult<long> parsed = nested_reader.parse_long();
+                    return rots::json::assign_parsed(parsed, timers->last_logon);
+                }
+
+                if (key == "played_seconds") {
+                    saw_played_seconds = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, timers->played_seconds);
+                }
+
+                if (key == "retired_on") {
+                    saw_retired_on = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, timers->retired_on);
+                }
+                return nested_reader.skip_value();
+            });
+        if (!status) {
+            set_error(error_message, status.error()->message);
             return false;
+        }
 
         if (!saw_birth || !saw_last_logon || !saw_played_seconds || !saw_retired_on) {
             set_error(error_message, "Timers object was missing one or more required fields.");
@@ -1218,18 +1435,34 @@ namespace {
             return false;
         }
 
-        return reader->parse_object([profession](const std::string& key, JsonReader* nested_reader, std::string* nested_error_message) {
-            if (key == "level")
-                return nested_reader->parse_integer(&profession->level, nested_error_message);
-            if (key == "points")
-                return nested_reader->parse_integer(&profession->points, nested_error_message);
-            if (key == "coeff")
-                return nested_reader->parse_integer(&profession->coeff, nested_error_message);
-            if (key == "experience")
-                return nested_reader->parse_long(&profession->experience, nested_error_message);
-            return nested_reader->skip_value(nested_error_message);
-        },
-            error_message);
+        const rots::json::JsonStatus status = reader->parse_object(
+            [profession](std::string_view key, JsonReader& nested_reader) -> rots::json::JsonStatus {
+                if (key == "level") {
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, profession->level);
+                }
+
+                if (key == "points") {
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, profession->points);
+                }
+
+                if (key == "coeff") {
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, profession->coeff);
+                }
+
+                if (key == "experience") {
+                    const rots::json::JsonResult<long> parsed = nested_reader.parse_long();
+                    return rots::json::assign_parsed(parsed, profession->experience);
+                }
+                return nested_reader.skip_value();
+            });
+        if (!status) {
+            set_error(error_message, status.error()->message);
+            return false;
+        }
+        return true;
     }
 
     bool parse_affect_object(JsonReader* reader, AffectData* affect, std::string* error_message)
@@ -1246,27 +1479,63 @@ namespace {
         bool saw_location = false;
         bool saw_counter = false;
         bool saw_flags = false;
-        if (!reader->parse_object([affect, &saw_type, &saw_duration, &saw_time_phase, &saw_modifier, &saw_location, &saw_counter, &saw_flags](const std::string& key, JsonReader* nested_reader, std::string* nested_error_message) {
-            if (key == "type")
-                return saw_type = true, nested_reader->parse_integer(&affect->type, nested_error_message);
-            if (key == "duration")
-                return saw_duration = true, nested_reader->parse_integer(&affect->duration, nested_error_message);
-            if (key == "time_phase")
-                return saw_time_phase = true, nested_reader->parse_integer(&affect->time_phase, nested_error_message);
-            if (key == "modifier")
-                return saw_modifier = true, nested_reader->parse_integer(&affect->modifier, nested_error_message);
-            if (key == "location")
-                return saw_location = true, nested_reader->parse_integer(&affect->location, nested_error_message);
-            if (key == "counter")
-                return saw_counter = true, nested_reader->parse_integer(&affect->counter, nested_error_message);
-            if (key == "effect_modifier")
-                return nested_reader->parse_integer(&affect->effect_modifier, nested_error_message);
-            if (key == "flags")
-                return saw_flags = true, parse_string_array(nested_reader, &affect->flags, nested_error_message);
-            return nested_reader->skip_value(nested_error_message);
-        },
-            error_message))
+        const rots::json::JsonStatus status = reader->parse_object(
+            [affect, &saw_type, &saw_duration, &saw_time_phase, &saw_modifier, &saw_location, &saw_counter, &saw_flags](std::string_view key, JsonReader& nested_reader) -> rots::json::JsonStatus {
+                if (key == "type") {
+                    saw_type = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, affect->type);
+                }
+
+                if (key == "duration") {
+                    saw_duration = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, affect->duration);
+                }
+
+                if (key == "time_phase") {
+                    saw_time_phase = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, affect->time_phase);
+                }
+
+                if (key == "modifier") {
+                    saw_modifier = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, affect->modifier);
+                }
+
+                if (key == "location") {
+                    saw_location = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, affect->location);
+                }
+
+                if (key == "counter") {
+                    saw_counter = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, affect->counter);
+                }
+
+                if (key == "effect_modifier") {
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, affect->effect_modifier);
+                }
+
+                if (key == "flags") {
+                    saw_flags = true;
+                    std::string nested_error;
+                    if (!parse_string_array(&nested_reader, &affect->flags, &nested_error)) {
+                        return rots::json::callback_failure(nested_error);
+                    }
+                    return rots::json::json_ok();
+                }
+                return nested_reader.skip_value();
+            });
+        if (!status) {
+            set_error(error_message, status.error()->message);
             return false;
+        }
 
         if (!saw_type || !saw_duration || !saw_time_phase || !saw_modifier || !saw_location || !saw_counter || !saw_flags) {
             set_error(error_message, "Affect record was missing one or more required fields.");
@@ -1284,18 +1553,24 @@ namespace {
         }
 
         affects->clear();
-        return reader->parse_array([affects](JsonReader* nested_reader, std::string* nested_error_message) {
-            if (affects->size() >= MAX_AFFECT) {
-                set_error(nested_error_message, "affects exceeds the supported entry count.");
-                return false;
-            }
-            AffectData affect;
-            if (!parse_affect_object(nested_reader, &affect, nested_error_message))
-                return false;
-            affects->push_back(std::move(affect));
-            return true;
-        },
-            error_message);
+        const rots::json::JsonStatus status = reader->parse_array(
+            [affects](JsonReader& nested_reader) -> rots::json::JsonStatus {
+                if (affects->size() >= MAX_AFFECT) {
+                    return rots::json::callback_failure("affects exceeds the supported entry count.");
+                }
+                AffectData affect;
+                std::string nested_error;
+                if (!parse_affect_object(&nested_reader, &affect, &nested_error)) {
+                    return rots::json::callback_failure(nested_error);
+                }
+                affects->push_back(std::move(affect));
+                return rots::json::json_ok();
+            });
+        if (!status) {
+            set_error(error_message, status.error()->message);
+            return false;
+        }
+        return true;
     }
 
     bool parse_identity_object(JsonReader* reader, CharacterData* character, std::string* error_message)
@@ -1308,27 +1583,61 @@ namespace {
         bool saw_hometown = false;
         bool saw_weight = false;
         bool saw_height = false;
-        if (!reader->parse_object([character, &saw_idnum, &saw_race, &saw_sex, &saw_bodytype, &saw_language, &saw_hometown, &saw_weight, &saw_height](const std::string& key, JsonReader* nested_reader, std::string* nested_error_message) {
-            if (key == "idnum")
-                return saw_idnum = true, nested_reader->parse_long(&character->idnum, nested_error_message);
-            if (key == "race")
-                return saw_race = true, nested_reader->parse_integer(&character->race, nested_error_message);
-            if (key == "sex")
-                return saw_sex = true, nested_reader->parse_integer(&character->sex, nested_error_message);
-            if (key == "bodytype")
-                return saw_bodytype = true, nested_reader->parse_integer(&character->bodytype, nested_error_message);
-            if (key == "language")
-                return saw_language = true, nested_reader->parse_integer(&character->language, nested_error_message);
-            if (key == "hometown")
-                return saw_hometown = true, nested_reader->parse_integer(&character->hometown, nested_error_message);
-            if (key == "weight")
-                return saw_weight = true, nested_reader->parse_integer(&character->weight, nested_error_message);
-            if (key == "height")
-                return saw_height = true, nested_reader->parse_integer(&character->height, nested_error_message);
-            return nested_reader->skip_value(nested_error_message);
-        },
-            error_message))
+        const rots::json::JsonStatus status = reader->parse_object(
+            [character, &saw_idnum, &saw_race, &saw_sex, &saw_bodytype, &saw_language, &saw_hometown, &saw_weight, &saw_height](std::string_view key, JsonReader& nested_reader) -> rots::json::JsonStatus {
+                if (key == "idnum") {
+                    saw_idnum = true;
+                    const rots::json::JsonResult<long> parsed = nested_reader.parse_long();
+                    return rots::json::assign_parsed(parsed, character->idnum);
+                }
+
+                if (key == "race") {
+                    saw_race = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, character->race);
+                }
+
+                if (key == "sex") {
+                    saw_sex = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, character->sex);
+                }
+
+                if (key == "bodytype") {
+                    saw_bodytype = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, character->bodytype);
+                }
+
+                if (key == "language") {
+                    saw_language = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, character->language);
+                }
+
+                if (key == "hometown") {
+                    saw_hometown = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, character->hometown);
+                }
+
+                if (key == "weight") {
+                    saw_weight = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, character->weight);
+                }
+
+                if (key == "height") {
+                    saw_height = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, character->height);
+                }
+                return nested_reader.skip_value();
+            });
+        if (!status) {
+            set_error(error_message, status.error()->message);
             return false;
+        }
 
         if (!saw_idnum || !saw_race || !saw_sex || !saw_bodytype || !saw_language || !saw_hometown || !saw_weight || !saw_height) {
             set_error(error_message, "Identity object was missing one or more required fields.");
@@ -1346,23 +1655,49 @@ namespace {
         bool saw_max_mini_level = false;
         bool saw_spells_to_learn = false;
         bool saw_rerolls = false;
-        if (!reader->parse_object([character, &saw_level, &saw_alignment, &saw_mini_level, &saw_max_mini_level, &saw_spells_to_learn, &saw_rerolls](const std::string& key, JsonReader* nested_reader, std::string* nested_error_message) {
-            if (key == "level")
-                return saw_level = true, nested_reader->parse_integer(&character->level, nested_error_message);
-            if (key == "alignment")
-                return saw_alignment = true, nested_reader->parse_integer(&character->alignment, nested_error_message);
-            if (key == "mini_level")
-                return saw_mini_level = true, nested_reader->parse_integer(&character->mini_level, nested_error_message);
-            if (key == "max_mini_level")
-                return saw_max_mini_level = true, nested_reader->parse_integer(&character->max_mini_level, nested_error_message);
-            if (key == "spells_to_learn")
-                return saw_spells_to_learn = true, nested_reader->parse_integer(&character->spells_to_learn, nested_error_message);
-            if (key == "rerolls")
-                return saw_rerolls = true, nested_reader->parse_integer(&character->rerolls, nested_error_message);
-            return nested_reader->skip_value(nested_error_message);
-        },
-            error_message))
+        const rots::json::JsonStatus status = reader->parse_object(
+            [character, &saw_level, &saw_alignment, &saw_mini_level, &saw_max_mini_level, &saw_spells_to_learn, &saw_rerolls](std::string_view key, JsonReader& nested_reader) -> rots::json::JsonStatus {
+                if (key == "level") {
+                    saw_level = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, character->level);
+                }
+
+                if (key == "alignment") {
+                    saw_alignment = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, character->alignment);
+                }
+
+                if (key == "mini_level") {
+                    saw_mini_level = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, character->mini_level);
+                }
+
+                if (key == "max_mini_level") {
+                    saw_max_mini_level = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, character->max_mini_level);
+                }
+
+                if (key == "spells_to_learn") {
+                    saw_spells_to_learn = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, character->spells_to_learn);
+                }
+
+                if (key == "rerolls") {
+                    saw_rerolls = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, character->rerolls);
+                }
+                return nested_reader.skip_value();
+            });
+        if (!status) {
+            set_error(error_message, status.error()->message);
             return false;
+        }
 
         if (!saw_level || !saw_alignment || !saw_mini_level || !saw_max_mini_level || !saw_spells_to_learn || !saw_rerolls) {
             set_error(error_message, "Progression object was missing one or more required fields.");
@@ -1376,15 +1711,31 @@ namespace {
     {
         bool saw_temporary = false;
         bool saw_rolled = false;
-        if (!reader->parse_object([character, &saw_temporary, &saw_rolled](const std::string& key, JsonReader* nested_reader, std::string* nested_error_message) {
-            if (key == "temporary")
-                return saw_temporary = true, parse_ability_object(nested_reader, &character->temporary_abilities, nested_error_message);
-            if (key == "rolled")
-                return saw_rolled = true, parse_ability_object(nested_reader, &character->rolled_abilities, nested_error_message);
-            return nested_reader->skip_value(nested_error_message);
-        },
-            error_message))
+        const rots::json::JsonStatus status = reader->parse_object(
+            [character, &saw_temporary, &saw_rolled](std::string_view key, JsonReader& nested_reader) -> rots::json::JsonStatus {
+                if (key == "temporary") {
+                    saw_temporary = true;
+                    std::string nested_error;
+                    if (!parse_ability_object(&nested_reader, &character->temporary_abilities, &nested_error)) {
+                        return rots::json::callback_failure(nested_error);
+                    }
+                    return rots::json::json_ok();
+                }
+
+                if (key == "rolled") {
+                    saw_rolled = true;
+                    std::string nested_error;
+                    if (!parse_ability_object(&nested_reader, &character->rolled_abilities, &nested_error)) {
+                        return rots::json::callback_failure(nested_error);
+                    }
+                    return rots::json::json_ok();
+                }
+                return nested_reader.skip_value();
+            });
+        if (!status) {
+            set_error(error_message, status.error()->message);
             return false;
+        }
 
         if (!saw_temporary || !saw_rolled) {
             set_error(error_message, "Abilities object was missing one or more required fields.");
@@ -1400,23 +1751,53 @@ namespace {
         bool saw_mystic = false;
         bool saw_ranger = false;
         bool saw_warrior = false;
-        if (!reader->parse_object([character, &saw_mage, &saw_mystic, &saw_ranger, &saw_warrior](const std::string& key, JsonReader* nested_reader, std::string* nested_error_message) {
-            if (key == "mage")
-                return saw_mage = true, parse_profession_object(nested_reader, &character->mage, nested_error_message);
-            if (key == "mystic")
-                return saw_mystic = true, parse_profession_object(nested_reader, &character->mystic, nested_error_message);
-            if (key == "ranger")
-                return saw_ranger = true, parse_profession_object(nested_reader, &character->ranger, nested_error_message);
-            if (key == "warrior")
-                return saw_warrior = true, parse_profession_object(nested_reader, &character->warrior, nested_error_message);
-            if (key == "cleric") {
-                set_error(nested_error_message, "Character JSON uses 'mystic' instead of legacy 'cleric'.");
-                return false;
-            }
-            return nested_reader->skip_value(nested_error_message);
-        },
-            error_message))
+        const rots::json::JsonStatus status = reader->parse_object(
+            [character, &saw_mage, &saw_mystic, &saw_ranger, &saw_warrior](std::string_view key, JsonReader& nested_reader) -> rots::json::JsonStatus {
+                if (key == "mage") {
+                    saw_mage = true;
+                    std::string nested_error;
+                    if (!parse_profession_object(&nested_reader, &character->mage, &nested_error)) {
+                        return rots::json::callback_failure(nested_error);
+                    }
+                    return rots::json::json_ok();
+                }
+
+                if (key == "mystic") {
+                    saw_mystic = true;
+                    std::string nested_error;
+                    if (!parse_profession_object(&nested_reader, &character->mystic, &nested_error)) {
+                        return rots::json::callback_failure(nested_error);
+                    }
+                    return rots::json::json_ok();
+                }
+
+                if (key == "ranger") {
+                    saw_ranger = true;
+                    std::string nested_error;
+                    if (!parse_profession_object(&nested_reader, &character->ranger, &nested_error)) {
+                        return rots::json::callback_failure(nested_error);
+                    }
+                    return rots::json::json_ok();
+                }
+
+                if (key == "warrior") {
+                    saw_warrior = true;
+                    std::string nested_error;
+                    if (!parse_profession_object(&nested_reader, &character->warrior, &nested_error)) {
+                        return rots::json::callback_failure(nested_error);
+                    }
+                    return rots::json::json_ok();
+                }
+
+                if (key == "cleric") {
+                    return rots::json::callback_failure("Character JSON uses 'mystic' instead of legacy 'cleric'.");
+                }
+                return nested_reader.skip_value();
+            });
+        if (!status) {
+            set_error(error_message, status.error()->message);
             return false;
+        }
 
         if (!saw_mage || !saw_mystic || !saw_ranger || !saw_warrior) {
             set_error(error_message, "Professions object was missing one or more required professions.");
@@ -1432,19 +1813,49 @@ namespace {
         bool saw_preferences = false;
         bool saw_affected = false;
         bool saw_hide = false;
-        if (!reader->parse_object([character, &saw_player, &saw_preferences, &saw_affected, &saw_hide](const std::string& key, JsonReader* nested_reader, std::string* nested_error_message) {
-            if (key == "player")
-                return saw_player = true, parse_string_array(nested_reader, &character->player_flags, nested_error_message);
-            if (key == "preferences")
-                return saw_preferences = true, parse_string_array(nested_reader, &character->preference_flags, nested_error_message);
-            if (key == "affected")
-                return saw_affected = true, parse_string_array(nested_reader, &character->affected_flags, nested_error_message);
-            if (key == "hide")
-                return saw_hide = true, parse_string_array(nested_reader, &character->hide_flags, nested_error_message);
-            return nested_reader->skip_value(nested_error_message);
-        },
-            error_message))
+        const rots::json::JsonStatus status = reader->parse_object(
+            [character, &saw_player, &saw_preferences, &saw_affected, &saw_hide](std::string_view key, JsonReader& nested_reader) -> rots::json::JsonStatus {
+                if (key == "player") {
+                    saw_player = true;
+                    std::string nested_error;
+                    if (!parse_string_array(&nested_reader, &character->player_flags, &nested_error)) {
+                        return rots::json::callback_failure(nested_error);
+                    }
+                    return rots::json::json_ok();
+                }
+
+                if (key == "preferences") {
+                    saw_preferences = true;
+                    std::string nested_error;
+                    if (!parse_string_array(&nested_reader, &character->preference_flags, &nested_error)) {
+                        return rots::json::callback_failure(nested_error);
+                    }
+                    return rots::json::json_ok();
+                }
+
+                if (key == "affected") {
+                    saw_affected = true;
+                    std::string nested_error;
+                    if (!parse_string_array(&nested_reader, &character->affected_flags, &nested_error)) {
+                        return rots::json::callback_failure(nested_error);
+                    }
+                    return rots::json::json_ok();
+                }
+
+                if (key == "hide") {
+                    saw_hide = true;
+                    std::string nested_error;
+                    if (!parse_string_array(&nested_reader, &character->hide_flags, &nested_error)) {
+                        return rots::json::callback_failure(nested_error);
+                    }
+                    return rots::json::json_ok();
+                }
+                return nested_reader.skip_value();
+            });
+        if (!status) {
+            set_error(error_message, status.error()->message);
             return false;
+        }
 
         if (!saw_player || !saw_preferences || !saw_affected || !saw_hide) {
             set_error(error_message, "Flags object was missing one or more required flag lists.");
@@ -1458,15 +1869,25 @@ namespace {
     {
         bool saw_raw = false;
         bool saw_current = false;
-        if (!reader->parse_object([character, &saw_raw, &saw_current](const std::string& key, JsonReader* nested_reader, std::string* nested_error_message) {
-            if (key == "raw")
-                return saw_raw = true, nested_reader->parse_integer(&character->raw_perception, nested_error_message);
-            if (key == "current")
-                return saw_current = true, nested_reader->parse_integer(&character->perception, nested_error_message);
-            return nested_reader->skip_value(nested_error_message);
-        },
-            error_message))
+        const rots::json::JsonStatus status = reader->parse_object(
+            [character, &saw_raw, &saw_current](std::string_view key, JsonReader& nested_reader) -> rots::json::JsonStatus {
+                if (key == "raw") {
+                    saw_raw = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, character->raw_perception);
+                }
+
+                if (key == "current") {
+                    saw_current = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, character->perception);
+                }
+                return nested_reader.skip_value();
+            });
+        if (!status) {
+            set_error(error_message, status.error()->message);
             return false;
+        }
 
         if (!saw_raw || !saw_current) {
             set_error(error_message, "Perception object was missing one or more required fields.");
@@ -1486,37 +1907,86 @@ namespace {
         bool saw_leg_encumbrance = false;
         bool saw_rp_flag = false;
         bool saw_will_teach = false;
-        if (!reader->parse_object([character, &saw_load_room, &saw_wimp_level, &saw_freeze_level, &saw_morale, &saw_owner, &saw_leg_encumbrance, &saw_rp_flag, &saw_will_teach](const std::string& key, JsonReader* nested_reader, std::string* nested_error_message) {
-            if (key == "load_room")
-                return saw_load_room = true, nested_reader->parse_integer(&character->load_room, nested_error_message);
-            if (key == "wimp_level")
-                return saw_wimp_level = true, nested_reader->parse_integer(&character->wimp_level, nested_error_message);
-            if (key == "freeze_level")
-                return saw_freeze_level = true, nested_reader->parse_integer(&character->freeze_level, nested_error_message);
-            if (key == "morale")
-                return saw_morale = true, nested_reader->parse_integer(&character->morale, nested_error_message);
-            if (key == "owner")
-                return saw_owner = true, nested_reader->parse_integer(&character->owner, nested_error_message);
-            if (key == "leg_encumbrance")
-                return saw_leg_encumbrance = true, nested_reader->parse_integer(&character->leg_encumbrance, nested_error_message);
-            if (key == "rp_flag")
-                return saw_rp_flag = true, nested_reader->parse_integer(&character->rp_flag, nested_error_message);
-            if (key == "will_teach")
-                return saw_will_teach = true, nested_reader->parse_long(&character->will_teach, nested_error_message);
-            if (key == "tactics")
-                return nested_reader->parse_integer(&character->tactics, nested_error_message);
-            if (key == "shooting")
-                return nested_reader->parse_integer(&character->shooting, nested_error_message);
-            if (key == "casting")
-                return nested_reader->parse_integer(&character->casting, nested_error_message);
-            if (key == "two_handed")
-                return nested_reader->parse_bool(&character->two_handed, nested_error_message);
-            if (key == "specialization")
-                return nested_reader->parse_integer(&character->specialization, nested_error_message);
-            return nested_reader->skip_value(nested_error_message);
-        },
-            error_message))
+        const rots::json::JsonStatus status = reader->parse_object(
+            [character, &saw_load_room, &saw_wimp_level, &saw_freeze_level, &saw_morale, &saw_owner, &saw_leg_encumbrance, &saw_rp_flag, &saw_will_teach](std::string_view key, JsonReader& nested_reader) -> rots::json::JsonStatus {
+                if (key == "load_room") {
+                    saw_load_room = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, character->load_room);
+                }
+
+                if (key == "wimp_level") {
+                    saw_wimp_level = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, character->wimp_level);
+                }
+
+                if (key == "freeze_level") {
+                    saw_freeze_level = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, character->freeze_level);
+                }
+
+                if (key == "morale") {
+                    saw_morale = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, character->morale);
+                }
+
+                if (key == "owner") {
+                    saw_owner = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, character->owner);
+                }
+
+                if (key == "leg_encumbrance") {
+                    saw_leg_encumbrance = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, character->leg_encumbrance);
+                }
+
+                if (key == "rp_flag") {
+                    saw_rp_flag = true;
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, character->rp_flag);
+                }
+
+                if (key == "will_teach") {
+                    saw_will_teach = true;
+                    const rots::json::JsonResult<long> parsed = nested_reader.parse_long();
+                    return rots::json::assign_parsed(parsed, character->will_teach);
+                }
+
+                if (key == "tactics") {
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, character->tactics);
+                }
+
+                if (key == "shooting") {
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, character->shooting);
+                }
+
+                if (key == "casting") {
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, character->casting);
+                }
+
+                if (key == "two_handed") {
+                    const rots::json::JsonResult<bool> parsed = nested_reader.parse_bool();
+                    return rots::json::assign_parsed(parsed, character->two_handed);
+                }
+
+                if (key == "specialization") {
+                    const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                    return rots::json::assign_parsed(parsed, character->specialization);
+                }
+                return nested_reader.skip_value();
+            });
+        if (!status) {
+            set_error(error_message, status.error()->message);
             return false;
+        }
 
         if (!saw_load_room || !saw_wimp_level || !saw_freeze_level || !saw_morale || !saw_owner || !saw_leg_encumbrance || !saw_rp_flag || !saw_will_teach) {
             set_error(error_message, "State object was missing one or more required fields.");
@@ -1549,7 +2019,7 @@ namespace {
 
 } // namespace
 
-std::string encode_color_slots_object(const char* colors, const color_slot_data* color_settings)
+std::string encode_color_slots_object(const char* colors, const ColorSlotData* color_settings)
 {
     if (colors == nullptr || color_settings == nullptr)
         return std::string();
@@ -1561,7 +2031,7 @@ std::string encode_color_slots_object(const char* colors, const color_slot_data*
         setting.foreground = color_value_from_store(color_settings[index].foreground);
         setting.background = color_value_from_store(color_settings[index].background);
         if (is_default_color_value(setting.foreground) && colors[index] != CNRM) {
-            setting.foreground.mode = COLOR_VALUE_ANSI16;
+            setting.foreground.mode = ColorValueMode::ANSI16;
             setting.foreground.value = colors[index];
         }
         normalize_color_setting(&setting);
@@ -1578,7 +2048,7 @@ std::string encode_color_slots_object(const char* colors, const color_slot_data*
 }
 
 bool parse_color_slots_object(JsonReader* reader, char* colors,
-    color_slot_data* color_settings, std::string* error_message, bool skip_unknown_keys)
+    ColorSlotData* color_settings, std::string* error_message, bool skip_unknown_keys)
 {
     if (reader == nullptr || colors == nullptr || color_settings == nullptr) {
         set_error(error_message, "Colour slot parser requires non-null parameters.");
@@ -1588,19 +2058,26 @@ bool parse_color_slots_object(JsonReader* reader, char* colors,
     std::vector<int> parsed_colors(MAX_COLOR_FIELDS, 0);
     std::vector<ColorSettingData> parsed_settings(MAX_COLOR_FIELDS, default_color_setting());
 
-    if (!reader->parse_object([&parsed_colors, &parsed_settings, skip_unknown_keys](const std::string& key,
-                                  JsonReader* nested_reader, std::string* nested_error_message) {
-            const int index = color_index_for_key(key);
+    const rots::json::JsonStatus status = reader->parse_object(
+        [&parsed_colors, &parsed_settings, skip_unknown_keys](std::string_view key, JsonReader& nested_reader) -> rots::json::JsonStatus {
+            const std::string key_text(key);
+            const int index = color_index_for_key(key_text);
             if (index < 0) {
-                if (skip_unknown_keys)
-                    return nested_reader->skip_value(nested_error_message);
-                set_error(nested_error_message, "Unknown color key.");
-                return false;
+                if (skip_unknown_keys) {
+                    return nested_reader.skip_value();
+                }
+                return rots::json::callback_failure("Unknown color key.");
             }
-            return parse_color_setting_value(nested_reader, &parsed_settings[index], &parsed_colors, index, nested_error_message, /*skip_unknown_modes=*/skip_unknown_keys);
-        },
-            error_message))
+            std::string nested_error;
+            if (!parse_color_setting_value(&nested_reader, &parsed_settings[index], &parsed_colors, index, &nested_error, /*skip_unknown_modes=*/skip_unknown_keys)) {
+                return rots::json::callback_failure(nested_error);
+            }
+            return rots::json::json_ok();
+        });
+    if (!status) {
+        set_error(error_message, status.error()->message);
         return false;
+    }
 
     for (int index = 0; index < MAX_COLOR_FIELDS; ++index) {
         colors[index] = static_cast<char>(parsed_colors[index]);
@@ -1967,7 +2444,7 @@ std::string serialize_character_to_json(const CharacterData& character)
             ? character.color_settings[slot_index]
             : default_color_setting();
         if (is_default_color_value(setting.foreground) && slot_index < static_cast<int>(character.colors.size()) && character.colors[slot_index] != CNRM) {
-            setting.foreground.mode = COLOR_VALUE_ANSI16;
+            setting.foreground.mode = ColorValueMode::ANSI16;
             setting.foreground.value = character.colors[slot_index];
         }
         normalize_color_setting(&setting);
@@ -2047,49 +2524,169 @@ bool deserialize_character_from_json(const std::string& json, CharacterData* cha
     bool saw_affects = false;
     parsed_character.colors.assign(MAX_COLOR_FIELDS, 0);
     parsed_character.color_settings.assign(MAX_COLOR_FIELDS, default_color_setting());
-    if (!reader.parse_root_object([&parsed_character, &saw_schema_version, &saw_character_name, &saw_title, &saw_description, &saw_identity, &saw_progression, &saw_abilities, &saw_points, &saw_professions, &saw_flags, &saw_conditions, &saw_color_mask, &saw_colors, &saw_timers, &saw_perception, &saw_state, &saw_talks, &saw_skills, &saw_affects](const std::string& key, JsonReader* nested_reader, std::string* nested_error_message) {
-            if (key == "schema_version")
-                return saw_schema_version = true, nested_reader->parse_integer(&parsed_character.schema_version, nested_error_message);
-            if (key == "character_name")
-                return saw_character_name = true, nested_reader->parse_string(&parsed_character.character_name, nested_error_message);
-            if (key == "title")
-                return saw_title = true, nested_reader->parse_string(&parsed_character.title, nested_error_message);
-            if (key == "description")
-                return saw_description = true, nested_reader->parse_string(&parsed_character.description, nested_error_message);
-            if (key == "identity")
-                return saw_identity = true, parse_identity_object(nested_reader, &parsed_character, nested_error_message);
-            if (key == "progression")
-                return saw_progression = true, parse_progression_object(nested_reader, &parsed_character, nested_error_message);
-            if (key == "abilities")
-                return saw_abilities = true, parse_abilities_object(nested_reader, &parsed_character, nested_error_message);
-            if (key == "points")
-                return saw_points = true, parse_points_object(nested_reader, &parsed_character.points, nested_error_message);
-            if (key == "professions")
-                return saw_professions = true, parse_professions_object(nested_reader, &parsed_character, nested_error_message);
-            if (key == "flags")
-                return saw_flags = true, parse_flags_object(nested_reader, &parsed_character, nested_error_message);
-            if (key == "conditions")
-                return saw_conditions = true, parse_conditions_object(nested_reader, &parsed_character.conditions, nested_error_message);
-            if (key == "color_mask")
-                return saw_color_mask = true, nested_reader->parse_long(&parsed_character.color_mask, nested_error_message);
-            if (key == "colors")
-                return saw_colors = true, parse_colors_object(nested_reader, &parsed_character, nested_error_message);
-            if (key == "timers")
-                return saw_timers = true, parse_timers_object(nested_reader, &parsed_character.timers, nested_error_message);
-            if (key == "perception")
-                return saw_perception = true, parse_perception_object(nested_reader, &parsed_character, nested_error_message);
-            if (key == "state")
-                return saw_state = true, parse_state_object(nested_reader, &parsed_character, nested_error_message);
-            if (key == "talks")
-                return saw_talks = true, parse_named_integer_object(nested_reader, &parsed_character.talks, MAX_TOUNGE, "talk", talk_index_for_key_memoized, nested_error_message);
-            if (key == "skills")
-                return saw_skills = true, parse_named_integer_object(nested_reader, &parsed_character.skills, MAX_SKILLS, "skill", skill_index_for_key_memoized, nested_error_message);
-            if (key == "affects")
-                return saw_affects = true, parse_affects_array(nested_reader, &parsed_character.affects, nested_error_message);
-            return nested_reader->skip_value(nested_error_message);
-        },
-            error_message))
+    const rots::json::JsonStatus root_status = reader.parse_root_object(
+        [&parsed_character, &saw_schema_version, &saw_character_name, &saw_title, &saw_description, &saw_identity, &saw_progression, &saw_abilities, &saw_points, &saw_professions, &saw_flags, &saw_conditions, &saw_color_mask, &saw_colors, &saw_timers, &saw_perception, &saw_state, &saw_talks, &saw_skills, &saw_affects](std::string_view key, JsonReader& nested_reader) -> rots::json::JsonStatus {
+            if (key == "schema_version") {
+                saw_schema_version = true;
+                const rots::json::JsonResult<int> parsed = nested_reader.parse_integer();
+                return rots::json::assign_parsed(parsed, parsed_character.schema_version);
+            }
+
+            if (key == "character_name") {
+                saw_character_name = true;
+                const rots::json::JsonResult<std::string> parsed = nested_reader.parse_string();
+                return rots::json::assign_parsed(parsed, parsed_character.character_name);
+            }
+
+            if (key == "title") {
+                saw_title = true;
+                const rots::json::JsonResult<std::string> parsed = nested_reader.parse_string();
+                return rots::json::assign_parsed(parsed, parsed_character.title);
+            }
+
+            if (key == "description") {
+                saw_description = true;
+                const rots::json::JsonResult<std::string> parsed = nested_reader.parse_string();
+                return rots::json::assign_parsed(parsed, parsed_character.description);
+            }
+
+            if (key == "identity") {
+                saw_identity = true;
+                std::string nested_error;
+                if (!parse_identity_object(&nested_reader, &parsed_character, &nested_error)) {
+                    return rots::json::callback_failure(nested_error);
+                }
+                return rots::json::json_ok();
+            }
+
+            if (key == "progression") {
+                saw_progression = true;
+                std::string nested_error;
+                if (!parse_progression_object(&nested_reader, &parsed_character, &nested_error)) {
+                    return rots::json::callback_failure(nested_error);
+                }
+                return rots::json::json_ok();
+            }
+
+            if (key == "abilities") {
+                saw_abilities = true;
+                std::string nested_error;
+                if (!parse_abilities_object(&nested_reader, &parsed_character, &nested_error)) {
+                    return rots::json::callback_failure(nested_error);
+                }
+                return rots::json::json_ok();
+            }
+
+            if (key == "points") {
+                saw_points = true;
+                std::string nested_error;
+                if (!parse_points_object(&nested_reader, &parsed_character.points, &nested_error)) {
+                    return rots::json::callback_failure(nested_error);
+                }
+                return rots::json::json_ok();
+            }
+
+            if (key == "professions") {
+                saw_professions = true;
+                std::string nested_error;
+                if (!parse_professions_object(&nested_reader, &parsed_character, &nested_error)) {
+                    return rots::json::callback_failure(nested_error);
+                }
+                return rots::json::json_ok();
+            }
+
+            if (key == "flags") {
+                saw_flags = true;
+                std::string nested_error;
+                if (!parse_flags_object(&nested_reader, &parsed_character, &nested_error)) {
+                    return rots::json::callback_failure(nested_error);
+                }
+                return rots::json::json_ok();
+            }
+
+            if (key == "conditions") {
+                saw_conditions = true;
+                std::string nested_error;
+                if (!parse_conditions_object(&nested_reader, &parsed_character.conditions, &nested_error)) {
+                    return rots::json::callback_failure(nested_error);
+                }
+                return rots::json::json_ok();
+            }
+
+            if (key == "color_mask") {
+                saw_color_mask = true;
+                const rots::json::JsonResult<long> parsed = nested_reader.parse_long();
+                return rots::json::assign_parsed(parsed, parsed_character.color_mask);
+            }
+
+            if (key == "colors") {
+                saw_colors = true;
+                std::string nested_error;
+                if (!parse_colors_object(&nested_reader, &parsed_character, &nested_error)) {
+                    return rots::json::callback_failure(nested_error);
+                }
+                return rots::json::json_ok();
+            }
+
+            if (key == "timers") {
+                saw_timers = true;
+                std::string nested_error;
+                if (!parse_timers_object(&nested_reader, &parsed_character.timers, &nested_error)) {
+                    return rots::json::callback_failure(nested_error);
+                }
+                return rots::json::json_ok();
+            }
+
+            if (key == "perception") {
+                saw_perception = true;
+                std::string nested_error;
+                if (!parse_perception_object(&nested_reader, &parsed_character, &nested_error)) {
+                    return rots::json::callback_failure(nested_error);
+                }
+                return rots::json::json_ok();
+            }
+
+            if (key == "state") {
+                saw_state = true;
+                std::string nested_error;
+                if (!parse_state_object(&nested_reader, &parsed_character, &nested_error)) {
+                    return rots::json::callback_failure(nested_error);
+                }
+                return rots::json::json_ok();
+            }
+
+            if (key == "talks") {
+                saw_talks = true;
+                std::string nested_error;
+                if (!parse_named_integer_object(&nested_reader, &parsed_character.talks, MAX_TOUNGE, "talk", talk_index_for_key_memoized, &nested_error)) {
+                    return rots::json::callback_failure(nested_error);
+                }
+                return rots::json::json_ok();
+            }
+
+            if (key == "skills") {
+                saw_skills = true;
+                std::string nested_error;
+                if (!parse_named_integer_object(&nested_reader, &parsed_character.skills, MAX_SKILLS, "skill", skill_index_for_key_memoized, &nested_error)) {
+                    return rots::json::callback_failure(nested_error);
+                }
+                return rots::json::json_ok();
+            }
+
+            if (key == "affects") {
+                saw_affects = true;
+                std::string nested_error;
+                if (!parse_affects_array(&nested_reader, &parsed_character.affects, &nested_error)) {
+                    return rots::json::callback_failure(nested_error);
+                }
+                return rots::json::json_ok();
+            }
+            return nested_reader.skip_value();
+        });
+    if (!root_status) {
+        set_error(error_message, root_status.error()->message);
         return false;
+    }
 
     if (!has_all_required_character_sections(saw_schema_version, saw_character_name, saw_title, saw_description, saw_identity, saw_progression, saw_abilities, saw_points, saw_professions, saw_flags, saw_conditions, saw_timers, saw_perception, saw_state, saw_talks, saw_skills, saw_affects)) {
         set_error(error_message, "Character JSON was missing one or more required sections.");

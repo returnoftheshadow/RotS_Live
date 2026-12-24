@@ -502,9 +502,11 @@ struct Fields {
             }
 
             if (writing) {
-                list.node.elements.resize(in_out_values.size());
+                const std::size_t value_count = in_out_values.size();
+                list.node.elements.resize(value_count);
             } else {
-                in_out_values.resize(list.node.elements.size());
+                const std::size_t element_count = list.node.elements.size();
+                in_out_values.resize(element_count);
             }
 
             for (std::size_t index = 0; index < in_out_values.size(); ++index) {

@@ -17,10 +17,10 @@ namespace rots_net {
 namespace {
 
     // Clamps a byte count to INT_MAX because Winsock recv/send take int lengths.
-    int winsock_length(size_t length)
+    int winsock_length(std::size_t length)
     {
-        const size_t max_length = static_cast<size_t>(std::numeric_limits<int>::max());
-        const size_t clamped_length = std::min(length, max_length);
+        const std::size_t max_length = static_cast<std::size_t>(std::numeric_limits<int>::max());
+        const std::size_t clamped_length = std::min(length, max_length);
         return static_cast<int>(clamped_length);
     }
 
@@ -55,13 +55,13 @@ void set_nonblocking(SocketType socket_handle)
     }
 }
 
-ssize_type read_socket(SocketType socket_handle, void* out_buffer, size_t length)
+ssize_type read_socket(SocketType socket_handle, void* out_buffer, std::size_t length)
 {
     const int request_length = winsock_length(length);
     return ::recv(socket_handle, static_cast<char*>(out_buffer), request_length, 0);
 }
 
-ssize_type write_socket(SocketType socket_handle, const void* buffer, size_t length)
+ssize_type write_socket(SocketType socket_handle, const void* buffer, std::size_t length)
 {
     const int request_length = winsock_length(length);
     return ::send(socket_handle, static_cast<const char*>(buffer), request_length, 0);

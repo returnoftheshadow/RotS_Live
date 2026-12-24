@@ -63,12 +63,12 @@ char_file_u make_stored_character()
     stored.profs.colors[COLOR_DESC] = CGRN;
     stored.profs.colors[COLOR_MAGIC] = CBMAG;
     stored.profs.colors[COLOR_WEATHER] = CBCYN;
-    stored.profs.color_settings[COLOR_MAGIC].foreground.mode = COLOR_VALUE_TRUECOLOR;
+    stored.profs.color_settings[COLOR_MAGIC].foreground.mode = ColorValueMode::TRUECOLOR;
     stored.profs.color_settings[COLOR_MAGIC].foreground.ansi = CBMAG;
     stored.profs.color_settings[COLOR_MAGIC].foreground.red = 180;
     stored.profs.color_settings[COLOR_MAGIC].foreground.green = 80;
     stored.profs.color_settings[COLOR_MAGIC].foreground.blue = 255;
-    stored.profs.color_settings[COLOR_WEATHER].background.mode = COLOR_VALUE_TRUECOLOR;
+    stored.profs.color_settings[COLOR_WEATHER].background.mode = ColorValueMode::TRUECOLOR;
     stored.profs.color_settings[COLOR_WEATHER].background.ansi = CBBLU;
     stored.profs.color_settings[COLOR_WEATHER].background.red = 10;
     stored.profs.color_settings[COLOR_WEATHER].background.green = 20;
@@ -435,12 +435,12 @@ TEST(CharacterJson, BuildsCharacterDataFromStoredCharacterUsingMysticProfessionN
     EXPECT_EQ(character.colors[COLOR_MAGIC], CBMAG);
     EXPECT_EQ(character.colors[COLOR_WEATHER], CBCYN);
     ASSERT_EQ(character.color_settings.size(), static_cast<size_t>(MAX_COLOR_FIELDS));
-    EXPECT_EQ(character.color_settings[COLOR_MAGIC].foreground.mode, COLOR_VALUE_TRUECOLOR);
+    EXPECT_EQ(character.color_settings[COLOR_MAGIC].foreground.mode, ColorValueMode::TRUECOLOR);
     EXPECT_EQ(character.color_settings[COLOR_MAGIC].foreground.value, CBMAG);
     EXPECT_EQ(character.color_settings[COLOR_MAGIC].foreground.red, 180);
     EXPECT_EQ(character.color_settings[COLOR_MAGIC].foreground.green, 80);
     EXPECT_EQ(character.color_settings[COLOR_MAGIC].foreground.blue, 255);
-    EXPECT_EQ(character.color_settings[COLOR_WEATHER].background.mode, COLOR_VALUE_TRUECOLOR);
+    EXPECT_EQ(character.color_settings[COLOR_WEATHER].background.mode, ColorValueMode::TRUECOLOR);
     EXPECT_EQ(character.color_settings[COLOR_WEATHER].background.value, CBBLU);
     EXPECT_EQ(character.color_settings[COLOR_WEATHER].background.red, 10);
     EXPECT_EQ(character.color_settings[COLOR_WEATHER].background.green, 20);
@@ -480,12 +480,12 @@ TEST(CharacterJson, SerializesAndDeserializesCharacterJsonRoundTrip)
     EXPECT_EQ(parsed.color_mask, original.color_mask);
     EXPECT_EQ(parsed.colors, original.colors);
     ASSERT_EQ(parsed.color_settings.size(), original.color_settings.size());
-    EXPECT_EQ(parsed.color_settings[COLOR_MAGIC].foreground.mode, COLOR_VALUE_TRUECOLOR);
+    EXPECT_EQ(parsed.color_settings[COLOR_MAGIC].foreground.mode, ColorValueMode::TRUECOLOR);
     EXPECT_EQ(parsed.color_settings[COLOR_MAGIC].foreground.value, original.color_settings[COLOR_MAGIC].foreground.value);
     EXPECT_EQ(parsed.color_settings[COLOR_MAGIC].foreground.red, original.color_settings[COLOR_MAGIC].foreground.red);
     EXPECT_EQ(parsed.color_settings[COLOR_MAGIC].foreground.green, original.color_settings[COLOR_MAGIC].foreground.green);
     EXPECT_EQ(parsed.color_settings[COLOR_MAGIC].foreground.blue, original.color_settings[COLOR_MAGIC].foreground.blue);
-    EXPECT_EQ(parsed.color_settings[COLOR_WEATHER].background.mode, COLOR_VALUE_TRUECOLOR);
+    EXPECT_EQ(parsed.color_settings[COLOR_WEATHER].background.mode, ColorValueMode::TRUECOLOR);
     EXPECT_EQ(parsed.color_settings[COLOR_WEATHER].background.value, original.color_settings[COLOR_WEATHER].background.value);
     EXPECT_EQ(parsed.color_settings[COLOR_WEATHER].background.red, original.color_settings[COLOR_WEATHER].background.red);
     EXPECT_EQ(parsed.color_settings[COLOR_WEATHER].background.green, original.color_settings[COLOR_WEATHER].background.green);
@@ -625,12 +625,12 @@ TEST(CharacterJson, ApplyCharacterDataToStorePreservesCustomColorSettings)
     EXPECT_EQ(stored.profs.colors[COLOR_DESC], CGRN);
     EXPECT_EQ(stored.profs.colors[COLOR_MAGIC], CBMAG);
     EXPECT_EQ(stored.profs.colors[COLOR_WEATHER], CBCYN);
-    EXPECT_EQ(stored.profs.color_settings[COLOR_MAGIC].foreground.mode, COLOR_VALUE_TRUECOLOR);
+    EXPECT_EQ(stored.profs.color_settings[COLOR_MAGIC].foreground.mode, ColorValueMode::TRUECOLOR);
     EXPECT_EQ(stored.profs.color_settings[COLOR_MAGIC].foreground.ansi, CBMAG);
     EXPECT_EQ(stored.profs.color_settings[COLOR_MAGIC].foreground.red, 180);
     EXPECT_EQ(stored.profs.color_settings[COLOR_MAGIC].foreground.green, 80);
     EXPECT_EQ(stored.profs.color_settings[COLOR_MAGIC].foreground.blue, 255);
-    EXPECT_EQ(stored.profs.color_settings[COLOR_WEATHER].background.mode, COLOR_VALUE_TRUECOLOR);
+    EXPECT_EQ(stored.profs.color_settings[COLOR_WEATHER].background.mode, ColorValueMode::TRUECOLOR);
     EXPECT_EQ(stored.profs.color_settings[COLOR_WEATHER].background.ansi, CBBLU);
     EXPECT_EQ(stored.profs.color_settings[COLOR_WEATHER].background.red, 10);
     EXPECT_EQ(stored.profs.color_settings[COLOR_WEATHER].background.green, 20);
@@ -773,7 +773,7 @@ TEST(CharacterJson, AcceptsLegacyReservedFifteenKeyAsTheMobColorSlot)
      */
     char_file_u stored = make_stored_character();
     stored.profs.colors[COLOR_MOB] = CBLU;
-    stored.profs.color_settings[COLOR_MOB].foreground.mode = COLOR_VALUE_ANSI16;
+    stored.profs.color_settings[COLOR_MOB].foreground.mode = ColorValueMode::ANSI16;
     stored.profs.color_settings[COLOR_MOB].foreground.ansi = CBLU;
     const std::string json = replace_once(
         character_json::serialize_character_to_json(character_json::character_data_from_store(stored)),
@@ -786,7 +786,7 @@ TEST(CharacterJson, AcceptsLegacyReservedFifteenKeyAsTheMobColorSlot)
 
     ASSERT_EQ(parsed.colors.size(), static_cast<size_t>(MAX_COLOR_FIELDS));
     EXPECT_EQ(parsed.colors[COLOR_MOB], CBLU);
-    EXPECT_EQ(parsed.color_settings[COLOR_MOB].foreground.mode, COLOR_VALUE_ANSI16);
+    EXPECT_EQ(parsed.color_settings[COLOR_MOB].foreground.mode, ColorValueMode::ANSI16);
     EXPECT_EQ(parsed.color_settings[COLOR_MOB].foreground.value, CBLU);
 }
 
@@ -794,7 +794,7 @@ TEST(CharacterJson, SerializesTheMobColorSlotUnderItsCurrentName)
 {
     char_file_u stored = make_stored_character();
     stored.profs.colors[COLOR_MOB] = CBLU;
-    stored.profs.color_settings[COLOR_MOB].foreground.mode = COLOR_VALUE_ANSI16;
+    stored.profs.color_settings[COLOR_MOB].foreground.mode = ColorValueMode::ANSI16;
     stored.profs.color_settings[COLOR_MOB].foreground.ansi = CBLU;
 
     const std::string json = character_json::serialize_character_to_json(character_json::character_data_from_store(stored));
@@ -819,8 +819,8 @@ TEST(CharacterJson, DeserializesLegacyCharacterJsonWithoutColorsAsDefaults)
         EXPECT_EQ(parsed.colors[index], 0) << "Expected legacy JSON without colors to default slot " << index << " to zero.";
     ASSERT_EQ(parsed.color_settings.size(), static_cast<size_t>(MAX_COLOR_FIELDS));
     for (int index = 0; index < MAX_COLOR_FIELDS; ++index) {
-        EXPECT_EQ(parsed.color_settings[index].foreground.mode, COLOR_VALUE_DEFAULT);
-        EXPECT_EQ(parsed.color_settings[index].background.mode, COLOR_VALUE_DEFAULT);
+        EXPECT_EQ(parsed.color_settings[index].foreground.mode, ColorValueMode::DEFAULT);
+        EXPECT_EQ(parsed.color_settings[index].background.mode, ColorValueMode::DEFAULT);
     }
 }
 
@@ -865,10 +865,10 @@ TEST(CharacterJson, DeserializesLegacyIntegerColorsAsAnsiForegroundSelections)
     ASSERT_TRUE(character_json::deserialize_character_from_json(json, &parsed, &error_message)) << error_message;
 
     EXPECT_EQ(parsed.colors[COLOR_CHAT], CMAG);
-    EXPECT_EQ(parsed.color_settings[COLOR_CHAT].foreground.mode, COLOR_VALUE_ANSI16);
+    EXPECT_EQ(parsed.color_settings[COLOR_CHAT].foreground.mode, ColorValueMode::ANSI16);
     EXPECT_EQ(parsed.color_settings[COLOR_CHAT].foreground.value, CMAG);
     EXPECT_EQ(parsed.colors[COLOR_MAGIC], CBMAG);
-    EXPECT_EQ(parsed.color_settings[COLOR_MAGIC].foreground.mode, COLOR_VALUE_ANSI16);
+    EXPECT_EQ(parsed.color_settings[COLOR_MAGIC].foreground.mode, ColorValueMode::ANSI16);
     EXPECT_EQ(parsed.color_settings[COLOR_MAGIC].foreground.value, CBMAG);
 }
 

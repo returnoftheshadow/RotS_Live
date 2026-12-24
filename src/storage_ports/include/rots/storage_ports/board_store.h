@@ -1,7 +1,7 @@
 #ifndef ROTS_STORAGE_PORTS_BOARD_STORE_H
 #define ROTS_STORAGE_PORTS_BOARD_STORE_H
 
-#include "rots/persistence_dto/operational_records.h"
+#include "rots/persistence_dto/board_record.h"
 #include "rots/storage_ports/transaction_coordinator.h"
 #include <cstdint>
 

@@ -1,6 +1,7 @@
 #ifndef ROTS_STORAGE_PORTS_BAN_STORE_H
 #define ROTS_STORAGE_PORTS_BAN_STORE_H
 
+#include "rots/persistence_dto/ban_record.h"
 #include "rots/persistence_dto/operational_records.h"
 #include "rots/storage_ports/transaction_coordinator.h"
 

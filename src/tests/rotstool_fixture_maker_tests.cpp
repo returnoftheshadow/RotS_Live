@@ -553,8 +553,10 @@ TEST_F(RotstoolFixtureMaker, MatchesLegacySkillAndSpecializationTablesCompletely
             legacy_skills[index].learn_diff == 0 ? 10 : legacy_skills[index].learn_diff;
         EXPECT_EQ(entry->learn_diff, expected_diff) << index;
         if (legacy_skills[index].name[0] != '\0') {
-            EXPECT_EQ(rots::class_catalog::find_skill_index_for_file_key(entry->file_key),
-                      character_json::skill_index_for_file_key(entry->file_key))
+            const std::optional<int> catalog_index = rots::class_catalog::find_skill_index_for_file_key(entry->file_key);
+            ASSERT_TRUE(catalog_index.has_value()) << index << " (" << entry->file_key << ")";
+            EXPECT_EQ(*catalog_index,
+                character_json::skill_index_for_file_key(entry->file_key))
                 << index << " (" << entry->file_key << ")";
         } else {
             EXPECT_TRUE(entry->file_key.empty()) << index;

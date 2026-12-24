@@ -74,7 +74,8 @@ struct TimerData {
 
 // One foreground or background color specification.
 struct ColorValueData {
-    int mode = COLOR_VALUE_DEFAULT; // COLOR_VALUE_DEFAULT, _ANSI16, or _TRUECOLOR
+    // Representation used by this color value (see ColorValueMode).
+    ColorValueMode mode = ColorValueMode::DEFAULT;
     int value = CNRM; // ANSI-16 color index (CNRM..CBWHT); fallback for truecolor
     int red = 0;
     int green = 0;
@@ -226,9 +227,9 @@ bool decode_hide_flags(const std::vector<std::string>& names, long* flags, std::
 // skip_unknown_keys makes the parse forward-compatible for the account store, whose parse
 // failures are fatal at boot: both an unrecognised slot name and an unrecognised colour mode
 // are skipped (the affected colour value falls back to the default) instead of failing.
-std::string encode_color_slots_object(const char* colors, const color_slot_data* color_settings);
+std::string encode_color_slots_object(const char* colors, const ColorSlotData* color_settings);
 bool parse_color_slots_object(rots::json::JsonReader* reader, char* colors,
-    color_slot_data* color_settings, std::string* error_message = nullptr, bool skip_unknown_keys = false);
+    ColorSlotData* color_settings, std::string* error_message = nullptr, bool skip_unknown_keys = false);
 
 // Returns the index of the skill whose key in a character file's "skills" object is key, or -1
 // when no skill has that key. When two skills share a key, the lower index.

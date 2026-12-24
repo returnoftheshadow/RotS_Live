@@ -1,9 +1,13 @@
 #include "rots/persistence_dto/account_record.h"
+#include "rots/persistence_dto/ban_record.h"
 #include "rots/persistence_dto/bank_vault_record.h"
+#include "rots/persistence_dto/board_record.h"
 #include "rots/persistence_dto/character_record.h"
 #include "rots/persistence_dto/exploit_history.h"
 #include "rots/persistence_dto/inventory_bundle_record.h"
+#include "rots/persistence_dto/mail_message.h"
 #include "rots/persistence_dto/operational_records.h"
+#include "rots/persistence_dto/pkill_record.h"
 #include "rots/persistence_dto/world_document.h"
 #include <array>
 #include <gtest/gtest.h>
@@ -148,5 +152,23 @@ TEST(PersistenceDto, PreservesWideOperationalReferencesAndTimestamps)
     ASSERT_TRUE(letter.recipient);
     EXPECT_EQ(letter.recipient->value(), 4'294'967'297ULL);
     EXPECT_EQ(letter.sent_at, 4'294'967'298LL);
+}
+
+TEST(PersistenceDto, OwnsBanRecordCollectionsIndependently)
+{
+    OperationalRecords<BanRecord> bans;
+    BanRecord& entry = bans.entries.emplace_back();
+    entry.site = "bad.example";
+    entry.actor = "staff";
+    entry.level = 3;
+    entry.created_at = 4'294'967'299LL;
+    const OperationalRecords<BanRecord> saved = bans;
+    bans.entries.front().site.clear();
+    EXPECT_EQ(saved.schema_version, 1u);
+    ASSERT_EQ(saved.entries.size(), 1u);
+    EXPECT_EQ(saved.entries.front().site, "bad.example");
+    EXPECT_EQ(saved.entries.front().actor, "staff");
+    EXPECT_EQ(saved.entries.front().level, 3);
+    EXPECT_EQ(saved.entries.front().created_at, 4'294'967'299LL);
 }
 } // namespace

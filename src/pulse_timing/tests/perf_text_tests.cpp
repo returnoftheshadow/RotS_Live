@@ -1,37 +1,41 @@
+#include "rots/pulse_timing/log_limiter.h"
 #include "rots/pulse_timing/perf_text.h"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <ctime>
 #include <gtest/gtest.h>
+#include <optional>
 #include <string>
 #include <string_view>
 
 using namespace rots::pulse_timing;
 
 namespace {
-constexpr int64_t MS = 1000;
-constexpr int64_t SECOND = 1000000;
+constexpr std::int64_t MS = 1000;
+constexpr std::int64_t SECOND = 1000000;
 // The widest line a player's screen shows whole.
-constexpr size_t SCREEN_COLUMNS = 78;
+constexpr std::size_t SCREEN_COLUMNS = 78;
 
 // Marks step as having run for step_us in sample.
-void set_step(PulseSample& sample, PerfStep step, int64_t step_us)
+void set_step(PulseSample& sample, PerfStep step, std::int64_t step_us)
 {
-    sample.step_us[static_cast<int>(step)] = step_us;
-    sample.step_ran[static_cast<int>(step)] = true;
+    const std::size_t slot = static_cast<std::size_t>(step);
+    sample.step_us[slot] = step_us;
+    sample.step_ran[slot] = true;
 }
 
 // The spec's slow pulse: autosave 171 ms, mobs 6 ms, 182 ms in all with 31 ms of processor time.
 PulseSample slow_autosave_pulse()
 {
-    PulseSample sample = {};
+    PulseSample sample { };
     sample.total_us = 182 * MS;
     sample.cpu_us = 31 * MS;
-    set_step(sample, PerfStep::Mobs, 6 * MS);
-    set_step(sample, PerfStep::Autosave, 171 * MS);
-    set_step(sample, PerfStep::Combat, 400);
+    set_step(sample, PerfStep::MOBS, 6 * MS);
+    set_step(sample, PerfStep::AUTOSAVE, 171 * MS);
+    set_step(sample, PerfStep::COMBAT, 400);
     return sample;
 }
 
@@ -91,10 +95,10 @@ TEST_F(PerfText, SlowLineNamesTheTwoSlowestSteps)
 
 TEST_F(PerfText, SlowLineNamesTheCommandWhenCommandsWereSlowest)
 {
-    PulseSample sample = {};
+    PulseSample sample { };
     sample.total_us = 152 * MS;
     sample.cpu_us = 150 * MS;
-    set_step(sample, PerfStep::Commands, 150 * MS);
+    set_step(sample, PerfStep::COMMANDS, 150 * MS);
 
     perf_slow_line(out, sizeof(out), sample, "who", 14, 0);
     EXPECT_STREQ(out, "PERF: slow pulse 152ms (cpu 150ms): commands 150ms (who); 14 playing");
@@ -102,10 +106,10 @@ TEST_F(PerfText, SlowLineNamesTheCommandWhenCommandsWereSlowest)
 
 TEST_F(PerfText, SlowLineWithoutACommandNameSaysWhatItCouldBe)
 {
-    PulseSample sample = {};
+    PulseSample sample { };
     sample.total_us = 152 * MS;
     sample.cpu_us = 150 * MS;
-    set_step(sample, PerfStep::Commands, 150 * MS);
+    set_step(sample, PerfStep::COMMANDS, 150 * MS);
 
     perf_slow_line(out, sizeof(out), sample, nullptr, 14, 0);
     EXPECT_STREQ(out,
@@ -115,7 +119,7 @@ TEST_F(PerfText, SlowLineWithoutACommandNameSaysWhatItCouldBe)
 TEST_F(PerfText, SlowLineLeavesOutTheCommandWhenAnotherStepWasSlower)
 {
     PulseSample sample = slow_autosave_pulse();
-    set_step(sample, PerfStep::Commands, 8 * MS);
+    set_step(sample, PerfStep::COMMANDS, 8 * MS);
 
     perf_slow_line(out, sizeof(out), sample, "who", 14, 0);
     EXPECT_STREQ(out, "PERF: slow pulse 182ms (cpu 31ms): autosave 171ms, commands 8ms; 14 playing");
@@ -147,21 +151,21 @@ TEST_F(PerfText, NetworkLine)
 TEST_F(PerfText, ScreenMatchesTheSpec)
 {
     PerfWindow window;
-    PulseSample quiet = {};
+    PulseSample quiet { };
     quiet.total_us = 2 * MS;
-    set_step(quiet, PerfStep::Combat, 1 * MS);
-    set_step(quiet, PerfStep::Msdp, 999);
-    set_step(quiet, PerfStep::Input, 1);
+    set_step(quiet, PerfStep::COMBAT, 1 * MS);
+    set_step(quiet, PerfStep::MSDP, 999);
+    set_step(quiet, PerfStep::INPUT, 1);
     for (int pulse_index = 0; pulse_index < 398; ++pulse_index) {
         window.add(quiet, FIVE_IN_THE_MORNING);
     }
-    PulseSample slow = {};
+    PulseSample slow { };
     slow.total_us = 182 * MS;
-    set_step(slow, PerfStep::Autosave, 171 * MS);
+    set_step(slow, PerfStep::AUTOSAVE, 171 * MS);
     window.add(slow, FIVE_IN_THE_MORNING + 9 * 3600 + 20 * 60);
-    PulseSample less_slow = {};
+    PulseSample less_slow { };
     less_slow.total_us = 120 * MS;
-    set_step(less_slow, PerfStep::Autosave, 109 * MS);
+    set_step(less_slow, PerfStep::AUTOSAVE, 109 * MS);
     window.add(less_slow, FIVE_IN_THE_MORNING + 10 * 3600);
     PerfNetwork network = {};
     network.available = true;
@@ -239,7 +243,7 @@ TEST_F(PerfText, ScreenWithEveryStepAndHugeNumbersFitsTheScreen)
     PerfWindow window;
     PulseSample sample = {};
     sample.total_us = 4999 * MS;
-    for (int step_index = 0; step_index < PERF_STEP_COUNT; ++step_index) {
+    for (std::size_t step_index = 0; step_index < static_cast<std::size_t>(PERF_STEP_COUNT); ++step_index) {
         sample.step_us[step_index] = 4999 * MS;
         sample.step_ran[step_index] = true;
     }
@@ -267,8 +271,8 @@ TEST_F(PerfText, ScreenOnlyNamesQuietSteps)
     PerfWindow window;
     PulseSample sample = {};
     sample.total_us = 1 * MS;
-    for (int step_index = 0; step_index < PERF_STEP_COUNT; ++step_index) {
-        sample.step_us[step_index] = 999 - step_index;
+    for (std::size_t step_index = 0; step_index < static_cast<std::size_t>(PERF_STEP_COUNT); ++step_index) {
+        sample.step_us[step_index] = 999 - static_cast<std::int64_t>(step_index);
         sample.step_ran[step_index] = true;
     }
     window.add(sample, FIVE_IN_THE_MORNING);
@@ -313,10 +317,10 @@ TEST_F(PerfText, ScreenWithNobodyToReadSaysSo)
 
 TEST_F(PerfText, HangLineSaysItCarriedOn)
 {
-    PulseSample sample = {};
+    PulseSample sample { };
     sample.total_us = 7200 * MS;
     sample.cpu_us = 10 * MS;
-    set_step(sample, PerfStep::Mobs, 7190 * MS);
+    set_step(sample, PerfStep::MOBS, 7190 * MS);
 
     EXPECT_TRUE(perf_hang_line(out, sizeof(out), sample, nullptr, 14));
     EXPECT_STREQ(out,
@@ -327,16 +331,16 @@ TEST_F(PerfText, HangLineSaysItCarriedOn)
 TEST_F(PerfText, StuckLineNamesTheCommandAndTheScript)
 {
     // 2026-12-19 00:00:00, already moved to local time, so no time zone changes it.
-    constexpr int64_t MIDNIGHT_LOCAL = 1797638400;
-    PerfPlace place = {};
-    place.step = static_cast<int>(PerfStep::Delayed);
+    constexpr std::int64_t MIDNIGHT_LOCAL = 1797638400;
+    PerfPlace place { };
+    place.step = static_cast<int>(PerfStep::DELAYED);
     place.command = "force";
     place.local_time = MIDNIGHT_LOCAL + 23 * 3600 + 4 * 60 + 7;
-    place.script.kind = PerfScriptKind::Script;
+    place.script.kind = PerfScriptKind::SCRIPT;
     place.script.number = 2709;
     place.script.line = 12;
 
-    const size_t length = perf_stuck_line(out, sizeof(out), place);
+    const std::size_t length = perf_stuck_line(out, sizeof(out), place);
 
     EXPECT_STREQ(out,
         "2026-12-19 23:04:07 :: PERF: game is stuck, 5 seconds so far: command force, script #2709 line 12,"
@@ -346,10 +350,10 @@ TEST_F(PerfText, StuckLineNamesTheCommandAndTheScript)
 
 TEST_F(PerfText, StuckLineNamesAMobProgram)
 {
-    PerfPlace place = {};
+    PerfPlace place { };
     place.local_time = -1;
-    place.step = static_cast<int>(PerfStep::Zones);
-    place.script.kind = PerfScriptKind::MobProgram;
+    place.step = static_cast<int>(PerfStep::ZONES);
+    place.script.kind = PerfScriptKind::MOB_PROGRAM;
     place.script.number = 1540;
     place.script.line = 15;
 
@@ -389,10 +393,10 @@ TEST_F(PerfText, StuckLineDatesAgreeWithTheLibrary)
 
 TEST_F(PerfText, StuckLineIsSafeInAnyBufferAndWithAnyNumber)
 {
-    PerfPlace place = {};
+    PerfPlace place { };
     place.step = 9999;
     place.command = "force";
-    place.script.kind = PerfScriptKind::Script;
+    place.script.kind = PerfScriptKind::SCRIPT;
     place.script.number = INT32_MIN;
     place.script.line = INT32_MAX;
     EXPECT_GT(perf_stuck_line(out, sizeof(out), place), 0u);
@@ -492,28 +496,38 @@ TEST_F(PerfText, MissingBuffersAndTextAreSafe)
 
 TEST_F(PerfText, BadStepNameIsAQuestionMark)
 {
-    EXPECT_STREQ(perf_step_name(PerfStep::Autosave), "autosave");
-    EXPECT_STREQ(perf_step_name(PerfStep::Count), "?");
+    EXPECT_STREQ(perf_step_name(PerfStep::AUTOSAVE), "autosave");
+    EXPECT_STREQ(perf_step_name(PerfStep::COUNT), "?");
     EXPECT_STREQ(perf_step_name(static_cast<PerfStep>(-1)), "?");
 }
 
 TEST(LogLimiter, AllowsOneEveryGap)
 {
     LogLimiter limiter(10 * SECOND);
-    uint32_t skipped = 99;
 
-    EXPECT_TRUE(limiter.allow(0, &skipped));
-    EXPECT_EQ(skipped, 0u);
-    EXPECT_FALSE(limiter.allow(9900 * MS, &skipped));
-    EXPECT_TRUE(limiter.allow(10 * SECOND, &skipped));
-    EXPECT_EQ(skipped, 1u);
-    EXPECT_FALSE(limiter.allow(11 * SECOND, nullptr));
-    EXPECT_TRUE(limiter.allow(20 * SECOND, &skipped));
-    EXPECT_EQ(skipped, 1u);
+    const std::optional<std::uint32_t> first = limiter.allow(0);
+    ASSERT_TRUE(first.has_value());
+    EXPECT_EQ(*first, 0u);
+
+    const std::optional<std::uint32_t> blocked_first = limiter.allow(9900 * MS);
+    EXPECT_FALSE(blocked_first.has_value());
+
+    const std::optional<std::uint32_t> second = limiter.allow(10 * SECOND);
+    ASSERT_TRUE(second.has_value());
+    EXPECT_EQ(*second, 1u);
+
+    const std::optional<std::uint32_t> blocked_second = limiter.allow(11 * SECOND);
+    EXPECT_FALSE(blocked_second.has_value());
+
+    const std::optional<std::uint32_t> third = limiter.allow(20 * SECOND);
+    ASSERT_TRUE(third.has_value());
+    EXPECT_EQ(*third, 1u);
 }
 
 TEST(LogLimiter, TheFirstLineIsAllowedWheneverItComes)
 {
     LogLimiter limiter(10 * SECOND);
-    EXPECT_TRUE(limiter.allow(3 * SECOND, nullptr));
+    const std::optional<std::uint32_t> allowed = limiter.allow(3 * SECOND);
+    ASSERT_TRUE(allowed.has_value());
+    EXPECT_EQ(*allowed, 0u);
 }

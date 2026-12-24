@@ -11,6 +11,7 @@
 #include "game_boot_options.h"
 #include "interpre.h"
 #include "rots/net/rots_net.h"
+#include "rots/pulse_timing/log_limiter.h"
 #include "rots/pulse_timing/script_place.h"
 #include "rots/typed_commands/input_command_list.h"
 #include "signal_requests.h"
@@ -25,6 +26,7 @@
 #include <cstdio>
 #include <cstring>
 #include <iterator>
+#include <optional>
 
 extern struct descriptor_data* descriptor_list;
 extern int has_proxy;
@@ -331,10 +333,14 @@ void read_network(int64_t now_us)
         state.typical_sum_ms += state.network.typical_ms;
         state.hour_worst_ms = std::max(state.hour_worst_ms, state.network.worst_ms);
     }
-    if (perf_network_is_slow(state.network) && state.network_lines.allow(now_us, nullptr)) {
-        char line[PERF_TEXT_SIZE];
-        perf_network_line(line, sizeof(line), state.network);
-        log_perf_line(line);
+
+    if (perf_network_is_slow(state.network)) {
+        const std::optional<std::uint32_t> skipped = state.network_lines.allow(now_us);
+        if (skipped.has_value()) {
+            char line[PERF_TEXT_SIZE];
+            perf_network_line(line, sizeof(line), state.network);
+            log_perf_line(line);
+        }
     }
 }
 
@@ -387,14 +393,14 @@ void log_hang()
 
 void log_slow_pulse(int64_t now_us)
 {
-    uint32_t skipped = 0;
-    if (!state.slow_lines.allow(now_us, &skipped)) {
+    const std::optional<std::uint32_t> skipped = state.slow_lines.allow(now_us);
+    if (!skipped.has_value()) {
         return;
     }
 
     char line[PERF_TEXT_SIZE];
     perf_slow_line(line, sizeof(line), state.sample,
-        perf_command_name(state.slowest_command_number), count_playing(), skipped);
+        perf_command_name(state.slowest_command_number), count_playing(), *skipped);
     log_perf_line(line);
 }
 } // namespace
@@ -415,13 +421,13 @@ void perf_begin_pulse()
     state.slowest_command_us = -1;
     state.slowest_command_number = 0;
 
-    place_step = static_cast<int>(PerfStep::Other);
+    place_step = static_cast<int>(PerfStep::OTHER);
     place_watched = 1;
     alarm(HANG_SECONDS);
 
     run_housekeeping(state.pulse_start_us);
     // The timer's own work is not part of the first step.
-    perf_end_step(PerfStep::Other);
+    perf_end_step(PerfStep::OTHER);
 }
 
 //============================================================================
@@ -439,11 +445,12 @@ void perf_end_step(PerfStep step)
     }
 
     const int64_t now_us = active_clock->steady_us();
-    state.sample.step_us[index] += now_us - state.last_boundary_us;
-    state.sample.step_ran[index] = true;
+    const std::size_t slot = static_cast<std::size_t>(index);
+    state.sample.step_us[slot] += now_us - state.last_boundary_us;
+    state.sample.step_ran[slot] = true;
     state.last_boundary_us = now_us;
     // Until the next step is entered, what runs is not part of one.
-    place_step = static_cast<int>(PerfStep::Other);
+    place_step = static_cast<int>(PerfStep::OTHER);
 }
 
 //============================================================================

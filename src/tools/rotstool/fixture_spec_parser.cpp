@@ -22,6 +22,7 @@
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <variant>
 
 namespace {
 
@@ -42,12 +43,16 @@ static_assert(FIXTURE_SPEC_READ_LIMIT <= std::numeric_limits<std::size_t>::max()
               "the read limit must fit a string's size");
 
 using rots::json::JsonReader;
+using rots::json::JsonResult;
+using rots::json::JsonStatus;
 
 // Records key as seen in the current object; refuses a key the object already had.
-bool note_new_key(const std::string &key, std::set<std::string> &seen_keys,
-                  std::string &out_error_message) {
-    if (!seen_keys.insert(key).second) {
-        out_error_message = "Repeated key '" + key + "'.";
+bool note_new_key(std::string_view key, std::set<std::string>& seen_keys,
+    std::string& out_error_message)
+{
+    const std::string key_text(key);
+    if (!seen_keys.insert(key_text).second) {
+        out_error_message = "Repeated key '" + key_text + "'.";
         return false;
     }
     return true;
@@ -60,21 +65,26 @@ void prefix_with_key(std::string_view key, std::string &error_message) {
 
 bool read_string_value(JsonReader &reader, std::string_view key, std::string &out_value,
                        std::string &out_error_message) {
-    if (!reader.parse_string(&out_value, &out_error_message)) {
+    const JsonResult<std::string> parsed = reader.parse_string();
+    if (!parsed) {
+        out_error_message = parsed.error()->message;
         prefix_with_key(key, out_error_message);
         return false;
     }
+    out_value = *parsed.value();
     return true;
 }
 
 // Reads an integer and refuses one outside minimum to maximum.
 bool read_bounded_integer(JsonReader &reader, std::string_view key, int minimum, int maximum,
                           int &out_value, std::string &out_error_message) {
-    int value = 0;
-    if (!reader.parse_integer(&value, &out_error_message)) {
+    const JsonResult<int> parsed = reader.parse_integer();
+    if (!parsed) {
+        out_error_message = parsed.error()->message;
         prefix_with_key(key, out_error_message);
         return false;
     }
+    const int value = *parsed.value();
     if (value < minimum || value > maximum) {
         out_error_message = std::to_string(value) + " is outside " + std::to_string(minimum) +
                             " to " + std::to_string(maximum) + ".";
@@ -140,20 +150,32 @@ bool parse_account_object(JsonReader &reader, FixtureSpec &out_spec,
     std::set<std::string> seen_keys;
     const JsonReader::ObjectPropertyParser parse_property =
         [&seen_keys, &out_spec, &out_error_message](
-            const std::string &key, JsonReader *property_reader, std::string *) -> bool {
+            std::string_view key, JsonReader& property_reader) -> JsonStatus {
         if (!note_new_key(key, seen_keys, out_error_message)) {
-            return false;
+            return rots::json::callback_failure(out_error_message);
         }
+
         if (key == "email") {
-            return read_string_value(*property_reader, key, out_spec.email, out_error_message);
+            const bool ok = read_string_value(property_reader, key, out_spec.email, out_error_message);
+            if (!ok) {
+                return rots::json::callback_failure(out_error_message);
+            }
+            return rots::json::json_ok();
         }
+
         if (key == "password") {
-            return read_string_value(*property_reader, key, out_spec.password, out_error_message);
+            const bool ok = read_string_value(property_reader, key, out_spec.password, out_error_message);
+            if (!ok) {
+                return rots::json::callback_failure(out_error_message);
+            }
+            return rots::json::json_ok();
         }
-        out_error_message = "Unknown key '" + key + "'.";
-        return false;
+        out_error_message = "Unknown key '" + std::string(key) + "'.";
+        return rots::json::callback_failure(out_error_message);
     };
-    if (!reader.parse_object(parse_property, &out_error_message)) {
+    const JsonStatus status = reader.parse_object(parse_property);
+    if (!status) {
+        out_error_message = status.error()->message;
         return false;
     }
 
@@ -189,25 +211,29 @@ bool parse_points_object(
     rots::class_catalog::ProfessionPoints::Split split{};
     const JsonReader::ObjectPropertyParser parse_property =
         [&seen_keys, &split, &profession_keys, &out_error_message](
-            const std::string &key, JsonReader *property_reader, std::string *) -> bool {
+            std::string_view key, JsonReader& property_reader) -> JsonStatus {
         if (!note_new_key(key, seen_keys, out_error_message)) {
-            return false;
+            return rots::json::callback_failure(out_error_message);
         }
+
         for (const std::pair<std::string_view, int> &profession_key : profession_keys) {
             if (key == profession_key.first) {
-                if (!property_reader->parse_integer(
-                        &split[static_cast<std::size_t>(profession_key.second)],
-                        &out_error_message)) {
+                const JsonResult<int> parsed = property_reader.parse_integer();
+                if (!parsed) {
+                    out_error_message = parsed.error()->message;
                     prefix_with_key(key, out_error_message);
-                    return false;
+                    return rots::json::callback_failure(out_error_message);
                 }
-                return true;
+                split[static_cast<std::size_t>(profession_key.second)] = *parsed.value();
+                return rots::json::json_ok();
             }
         }
-        out_error_message = "Unknown key '" + key + "'.";
-        return false;
+        out_error_message = "Unknown key '" + std::string(key) + "'.";
+        return rots::json::callback_failure(out_error_message);
     };
-    if (!reader.parse_object(parse_property, &out_error_message)) {
+    const JsonStatus status = reader.parse_object(parse_property);
+    if (!status) {
+        out_error_message = status.error()->message;
         return false;
     }
 
@@ -225,24 +251,29 @@ bool parse_skills_object(JsonReader &reader, std::vector<std::pair<int, int>> &o
     std::set<std::string> seen_keys;
     const JsonReader::ObjectPropertyParser parse_property =
         [&seen_keys, &out_skill_practices, &out_error_message](
-            const std::string &key, JsonReader *property_reader, std::string *) -> bool {
+            std::string_view key, JsonReader& property_reader) -> JsonStatus {
         if (!note_new_key(key, seen_keys, out_error_message)) {
-            return false;
+            return rots::json::callback_failure(out_error_message);
         }
-        const int skill_index = rots::class_catalog::find_skill_index_for_file_key(key);
-        if (skill_index < 0) {
-            out_error_message = "Unknown skill key '" + key + "'.";
-            return false;
+        const std::optional<int> skill_index = rots::class_catalog::find_skill_index_for_file_key(key);
+        if (!skill_index.has_value()) {
+            out_error_message = "Unknown skill key '" + std::string(key) + "'.";
+            return rots::json::callback_failure(out_error_message);
         }
         int practices = 0;
-        if (!read_bounded_integer(*property_reader, key, 1, MAX_PRACTICES, practices,
-                                  out_error_message)) {
-            return false;
+        if (!read_bounded_integer(property_reader, key, 1, MAX_PRACTICES, practices,
+                out_error_message)) {
+            return rots::json::callback_failure(out_error_message);
         }
-        out_skill_practices.emplace_back(skill_index, practices);
-        return true;
+        out_skill_practices.emplace_back(*skill_index, practices);
+        return rots::json::json_ok();
     };
-    return reader.parse_object(parse_property, &out_error_message);
+    const JsonStatus status = reader.parse_object(parse_property);
+    if (!status) {
+        out_error_message = status.error()->message;
+        return false;
+    }
+    return true;
 }
 
 bool resolve_specialization(std::string_view specialization_name, int &out_specialization,
@@ -293,40 +324,52 @@ bool parse_set_object(JsonReader &reader, FixtureSpec::Character &out_character,
     std::set<std::string> seen_keys;
     const JsonReader::ObjectPropertyParser parse_property =
         [&seen_keys, &out_character, &out_error_message](
-            const std::string &key, JsonReader *property_reader, std::string *) -> bool {
+            std::string_view key, JsonReader& property_reader) -> JsonStatus {
         if (!note_new_key(key, seen_keys, out_error_message)) {
-            return false;
+            return rots::json::callback_failure(out_error_message);
         }
+
         if (key == "specialization") {
             std::string specialization_name;
             int specialization = 0;
-            if (!read_string_value(*property_reader, key, specialization_name, out_error_message) ||
-                !resolve_specialization(specialization_name, specialization, out_error_message)) {
-                return false;
+            const bool read_ok = read_string_value(property_reader, key, specialization_name, out_error_message);
+            if (!read_ok) {
+                return rots::json::callback_failure(out_error_message);
+            }
+
+            const bool resolved = resolve_specialization(specialization_name, specialization, out_error_message);
+            if (!resolved) {
+                return rots::json::callback_failure(out_error_message);
             }
             out_character.stored.specialization = specialization;
-            return true;
+            return rots::json::json_ok();
         }
         const auto set_key = std::find_if(
             SET_INTEGER_KEYS.begin(), SET_INTEGER_KEYS.end(),
-            [&key](const SetIntegerKey &candidate) -> bool { return candidate.name == key; });
+            [key](const SetIntegerKey& candidate) -> bool { return candidate.name == key; });
         if (set_key == SET_INTEGER_KEYS.end()) {
-            out_error_message = "Unknown key '" + key + "'.";
-            return false;
+            out_error_message = "Unknown key '" + std::string(key) + "'.";
+            return rots::json::callback_failure(out_error_message);
         }
         int value = 0;
-        if (!read_bounded_integer(*property_reader, key, set_key->minimum, set_key->maximum, value,
-                                  out_error_message)) {
-            return false;
+        if (!read_bounded_integer(property_reader, key, set_key->minimum, set_key->maximum, value,
+                out_error_message)) {
+            return rots::json::callback_failure(out_error_message);
         }
+
         if (set_key->current_field != nullptr) {
             out_character.*(set_key->current_field) = value;
         } else {
             out_character.stored.*(set_key->stored_field) = value;
         }
-        return true;
+        return rots::json::json_ok();
     };
-    return reader.parse_object(parse_property, &out_error_message);
+    const JsonStatus status = reader.parse_object(parse_property);
+    if (!status) {
+        out_error_message = status.error()->message;
+        return false;
+    }
+    return true;
 }
 
 bool parse_character_object(JsonReader &reader, FixtureSpec::Character &out_character,
@@ -334,69 +377,112 @@ bool parse_character_object(JsonReader &reader, FixtureSpec::Character &out_char
     std::set<std::string> seen_keys;
     const JsonReader::ObjectPropertyParser parse_property =
         [&seen_keys, &out_character, &out_error_message](
-            const std::string &key, JsonReader *property_reader, std::string *) -> bool {
+            std::string_view key, JsonReader& property_reader) -> JsonStatus {
         if (!note_new_key(key, seen_keys, out_error_message)) {
-            return false;
+            return rots::json::callback_failure(out_error_message);
         }
+
         if (key == "name") {
-            return read_string_value(*property_reader, key, out_character.name, out_error_message);
+            const bool ok = read_string_value(property_reader, key, out_character.name, out_error_message);
+            if (!ok) {
+                return rots::json::callback_failure(out_error_message);
+            }
+            return rots::json::json_ok();
         }
+
         if (key == "race") {
             std::string race_name;
-            return read_string_value(*property_reader, key, race_name, out_error_message) &&
-                   resolve_race(race_name, out_character.race, out_error_message);
+            const bool read_ok = read_string_value(property_reader, key, race_name, out_error_message);
+            if (!read_ok) {
+                return rots::json::callback_failure(out_error_message);
+            }
+
+            const bool resolved = resolve_race(race_name, out_character.race, out_error_message);
+            if (!resolved) {
+                return rots::json::callback_failure(out_error_message);
+            }
+            return rots::json::json_ok();
         }
+
         if (key == "sex") {
             std::string sex_name;
-            return read_string_value(*property_reader, key, sex_name, out_error_message) &&
-                   resolve_sex(sex_name, out_character.sex, out_error_message);
+            const bool read_ok = read_string_value(property_reader, key, sex_name, out_error_message);
+            if (!read_ok) {
+                return rots::json::callback_failure(out_error_message);
+            }
+
+            const bool resolved = resolve_sex(sex_name, out_character.sex, out_error_message);
+            if (!resolved) {
+                return rots::json::callback_failure(out_error_message);
+            }
+            return rots::json::json_ok();
         }
+
         if (key == "class") {
             std::string class_name;
-            return read_string_value(*property_reader, key, class_name, out_error_message) &&
-                   resolve_class(class_name, out_character.profession_points, out_error_message);
-        }
-        if (key == "points") {
-            if (!parse_points_object(*property_reader, out_character.profession_points,
-                                     out_error_message)) {
-                prefix_with_key(key, out_error_message);
-                return false;
+            const bool read_ok = read_string_value(property_reader, key, class_name, out_error_message);
+            if (!read_ok) {
+                return rots::json::callback_failure(out_error_message);
             }
-            return true;
+
+            const bool resolved = resolve_class(class_name, out_character.profession_points, out_error_message);
+            if (!resolved) {
+                return rots::json::callback_failure(out_error_message);
+            }
+            return rots::json::json_ok();
         }
+
+        if (key == "points") {
+            if (!parse_points_object(property_reader, out_character.profession_points,
+                    out_error_message)) {
+                prefix_with_key(key, out_error_message);
+                return rots::json::callback_failure(out_error_message);
+            }
+            return rots::json::json_ok();
+        }
+
         if (key == "level") {
-            return read_bounded_integer(*property_reader, key, 1, rots::class_catalog::LEVEL_IMPL,
-                                        out_character.level, out_error_message);
+            const bool ok = read_bounded_integer(property_reader, key, 1,
+                rots::class_catalog::LEVEL_IMPL, out_character.level, out_error_message);
+            if (!ok) {
+                return rots::json::callback_failure(out_error_message);
+            }
+            return rots::json::json_ok();
         }
+
         if (key == "load_room") {
             int room_number = 0;
-            if (!read_bounded_integer(*property_reader, key, std::numeric_limits<int>::min(),
-                                      std::numeric_limits<int>::max(), room_number,
-                                      out_error_message)) {
-                return false;
+            if (!read_bounded_integer(property_reader, key, std::numeric_limits<int>::min(),
+                    std::numeric_limits<int>::max(), room_number,
+                    out_error_message)) {
+                return rots::json::callback_failure(out_error_message);
             }
             out_character.load_room = rots::domain_ids::RoomVnum{room_number};
-            return true;
+            return rots::json::json_ok();
         }
+
         if (key == "skills") {
-            if (!parse_skills_object(*property_reader, out_character.skill_practices,
-                                     out_error_message)) {
+            if (!parse_skills_object(property_reader, out_character.skill_practices,
+                    out_error_message)) {
                 prefix_with_key(key, out_error_message);
-                return false;
+                return rots::json::callback_failure(out_error_message);
             }
-            return true;
+            return rots::json::json_ok();
         }
+
         if (key == "set") {
-            if (!parse_set_object(*property_reader, out_character, out_error_message)) {
+            if (!parse_set_object(property_reader, out_character, out_error_message)) {
                 prefix_with_key(key, out_error_message);
-                return false;
+                return rots::json::callback_failure(out_error_message);
             }
-            return true;
+            return rots::json::json_ok();
         }
-        out_error_message = "Unknown key '" + key + "'.";
-        return false;
+        out_error_message = "Unknown key '" + std::string(key) + "'.";
+        return rots::json::callback_failure(out_error_message);
     };
-    if (!reader.parse_object(parse_property, &out_error_message)) {
+    const JsonStatus status = reader.parse_object(parse_property);
+    if (!status) {
+        out_error_message = status.error()->message;
         return false;
     }
 
@@ -487,14 +573,14 @@ bool parse_fixture_spec(const std::string &json, FixtureSpec &out_spec,
 
     const JsonReader::ArrayValueParser parse_character =
         [&spec, &lower_case_names, &character_failed,
-         &out_error_message](JsonReader *character_reader, std::string *) -> bool {
+            &out_error_message](JsonReader& character_reader) -> JsonStatus {
         const std::string index_prefix =
             "characters[" + std::to_string(spec.characters.size()) + "]: ";
         FixtureSpec::Character character;
-        if (!parse_character_object(*character_reader, character, out_error_message)) {
+        if (!parse_character_object(character_reader, character, out_error_message)) {
             out_error_message.insert(0, index_prefix);
             character_failed = true;
-            return false;
+            return rots::json::callback_failure(out_error_message);
         }
 
         std::string lower_case_name = ascii::to_lower_copy(character.name);
@@ -504,40 +590,46 @@ bool parse_fixture_spec(const std::string &json, FixtureSpec &out_spec,
                 index_prefix + "'name': '" + character.name +
                 "' is already the name of another character in the spec, regardless of case.";
             character_failed = true;
-            return false;
+            return rots::json::callback_failure(out_error_message);
         }
         spec.characters.push_back(std::move(character));
-        return true;
+        return rots::json::json_ok();
     };
 
     const JsonReader::ObjectPropertyParser parse_property =
         [&seen_keys, &spec, &parse_character, &character_failed, &out_error_message](
-            const std::string &key, JsonReader *property_reader, std::string *) -> bool {
+            std::string_view key, JsonReader& property_reader) -> JsonStatus {
         if (!note_new_key(key, seen_keys, out_error_message)) {
-            return false;
+            return rots::json::callback_failure(out_error_message);
         }
+
         if (key == "account") {
-            if (!parse_account_object(*property_reader, spec, out_error_message)) {
+            if (!parse_account_object(property_reader, spec, out_error_message)) {
                 prefix_with_key(key, out_error_message);
-                return false;
+                return rots::json::callback_failure(out_error_message);
             }
-            return true;
+            return rots::json::json_ok();
         }
+
         if (key == "characters") {
-            if (!property_reader->parse_array(parse_character, &out_error_message)) {
+            const JsonStatus array_status = property_reader.parse_array(parse_character);
+            if (!array_status) {
+                out_error_message = array_status.error()->message;
                 if (!character_failed) {
                     prefix_with_key(key, out_error_message);
                 }
-                return false;
+                return rots::json::callback_failure(out_error_message);
             }
-            return true;
+            return rots::json::json_ok();
         }
-        out_error_message = "Unknown key '" + key + "'.";
-        return false;
+        out_error_message = "Unknown key '" + std::string(key) + "'.";
+        return rots::json::callback_failure(out_error_message);
     };
 
     JsonReader reader(json);
-    if (!reader.parse_root_object(parse_property, &out_error_message)) {
+    const JsonStatus root_status = reader.parse_root_object(parse_property);
+    if (!root_status) {
+        out_error_message = root_status.error()->message;
         return false;
     }
 

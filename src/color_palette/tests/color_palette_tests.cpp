@@ -31,9 +31,9 @@ TEST(ColorPalette, NearestAnsiColorPrefersTheLowestIndexOnATie)
 
 TEST(ColorPalette, BoundsSlotOutputAndResetsInvalidBackground)
 {
-    color_slot_data slot;
-    slot.foreground = { COLOR_VALUE_TRUECOLOR, 0, 1, 2, 3 };
-    slot.background = { COLOR_VALUE_ANSI16, 255, 0, 0, 0 };
+    ColorSlotData slot;
+    slot.foreground = { ColorValueMode::TRUECOLOR, 0, 1, 2, 3 };
+    slot.background = { ColorValueMode::ANSI16, 255, 0, 0, 0 };
     const char* palette[15] { };
     char buffer[64];
     render_slot(slot, 0, palette, buffer, sizeof(buffer));

@@ -33,9 +33,9 @@ bool starts_with_lowercased(std::string_view name, std::string_view word)
 
 } // namespace
 
-typed_line parse_typed_line(std::string_view line)
+TypedLine parse_typed_line(std::string_view line)
 {
-    typed_line parsed;
+    TypedLine parsed;
 
     const std::size_t first_non_space = line.find_first_not_of(' ');
     if (first_non_space == std::string_view::npos) {
@@ -46,24 +46,24 @@ typed_line parse_typed_line(std::string_view line)
 
     const char first_character = parsed.text.front();
     if (first_character == '\'') {
-        parsed.kind = typed_line_kind::SAY_SHORTCUT;
+        parsed.kind = TypedLineKind::SAY_SHORTCUT;
         parsed.handler_text = parsed.text.substr(1);
         return parsed;
     }
 
     if (first_character == ';') {
-        parsed.kind = typed_line_kind::WIZNET_SHORTCUT;
+        parsed.kind = TypedLineKind::WIZNET_SHORTCUT;
         parsed.handler_text = parsed.text.substr(1);
         return parsed;
     }
 
     if (first_character == ',') {
-        parsed.kind = typed_line_kind::EMOTE_SHORTCUT;
+        parsed.kind = TypedLineKind::EMOTE_SHORTCUT;
         parsed.handler_text = parsed.text.substr(1);
         return parsed;
     }
 
-    parsed.kind = typed_line_kind::WORD;
+    parsed.kind = TypedLineKind::WORD;
     if (first_character == '/') {
         parsed.starts_with_shape_marker = true;
         parsed.shape_text = parsed.text.substr(1);

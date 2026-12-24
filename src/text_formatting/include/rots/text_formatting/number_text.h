@@ -1,5 +1,5 @@
-#ifndef NUMBER_TEXT_H
-#define NUMBER_TEXT_H
+#ifndef ROTS_TEXT_FORMATTING_NUMBER_TEXT_H
+#define ROTS_TEXT_FORMATTING_NUMBER_TEXT_H
 
 #include <string>
 #include <string_view>
@@ -23,4 +23,4 @@ std::string_view ordinal_suffix(int number);
 // only if out_text lacks the capacity.
 void append_ordinal(std::string& out_text, int number);
 
-#endif // NUMBER_TEXT_H
+#endif // ROTS_TEXT_FORMATTING_NUMBER_TEXT_H

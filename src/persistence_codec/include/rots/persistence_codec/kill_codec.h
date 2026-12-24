@@ -4,6 +4,7 @@
 #include "rots/persistence_codec/codec_result.h"
 #include "rots/persistence_codec/decode_issues.h"
 #include "rots/persistence_dto/operational_records.h"
+#include "rots/persistence_dto/pkill_record.h"
 #include <string>
 #include <string_view>
 

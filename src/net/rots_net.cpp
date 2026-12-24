@@ -11,8 +11,8 @@ namespace {
 
     // Classifies whether a listener setup failure occurred at bind().
     enum class ListenerFailure {
-        General,
-        Bind
+        GENERAL,
+        BIND
     };
 
     // Sets one int-valued socket option to 1. Winsock declares the value as const char*;
@@ -36,10 +36,10 @@ ListenerResult open_listener(std::uint32_t address, std::uint16_t port, int back
     }
 
     const auto fail = [listener](const char* operation,
-                          ListenerFailure failure = ListenerFailure::General) -> ListenerResult {
+                          ListenerFailure failure = ListenerFailure::GENERAL) -> ListenerResult {
         const int error = last_error();
         close_socket(listener);
-        const bool bind_failed = (failure == ListenerFailure::Bind);
+        const bool bind_failed = (failure == ListenerFailure::BIND);
         return ListenerResult { INVALID_SOCKET_HANDLE, operation, error, bind_failed };
     };
 #if defined(PREDEF_PLATFORM_WINDOWS)
@@ -67,7 +67,7 @@ ListenerResult open_listener(std::uint32_t address, std::uint16_t port, int back
     const sockaddr* const endpoint_address = reinterpret_cast<const sockaddr*>(&endpoint);
     const int bind_result = bind(listener, endpoint_address, sizeof(endpoint));
     if (bind_result != 0) {
-        return fail("bind", ListenerFailure::Bind);
+        return fail("bind", ListenerFailure::BIND);
     }
 
     set_nonblocking(listener);
@@ -94,8 +94,8 @@ bool set_keepalive(SocketType socket_handle)
     return enable_socket_option(socket_handle, SOL_SOCKET, SO_KEEPALIVE);
 }
 
-bool resolve_host_name(uint32_t ipv4_address_network_order, char* out_host_buffer,
-    size_t host_buffer_length)
+bool resolve_host_name(std::uint32_t ipv4_address_network_order, char* out_host_buffer,
+    std::size_t host_buffer_length)
 {
     if (out_host_buffer == nullptr || host_buffer_length == 0) {
         return false;
@@ -107,8 +107,8 @@ bool resolve_host_name(uint32_t ipv4_address_network_order, char* out_host_buffe
 
     // getnameinfo writes into the caller's buffer without shared static state, and NI_NAMEREQD
     // rejects nameless addresses instead of returning numeric strings.
-    const size_t max_length = static_cast<size_t>(std::numeric_limits<socklen_t>::max());
-    const size_t clamped_length = std::min(host_buffer_length, max_length);
+    const std::size_t max_length = static_cast<std::size_t>(std::numeric_limits<socklen_t>::max());
+    const std::size_t clamped_length = std::min(host_buffer_length, max_length);
     const socklen_t offered_length = static_cast<socklen_t>(clamped_length);
     const sockaddr* const socket_address = reinterpret_cast<const sockaddr*>(&address);
     const int lookup_result = getnameinfo(

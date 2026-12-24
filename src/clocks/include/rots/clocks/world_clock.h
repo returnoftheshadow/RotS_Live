@@ -1,5 +1,5 @@
-#ifndef WORLD_CLOCK_H
-#define WORLD_CLOCK_H
+#ifndef ROTS_CLOCKS_WORLD_CLOCK_H
+#define ROTS_CLOCKS_WORLD_CLOCK_H
 
 #include <chrono>
 
@@ -21,4 +21,4 @@ struct WorldClock {
     static time_point now();
 };
 
-#endif // WORLD_CLOCK_H
+#endif // ROTS_CLOCKS_WORLD_CLOCK_H

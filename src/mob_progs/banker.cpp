@@ -218,65 +218,100 @@ std::string serialize_bank_vault(const bank_vault& vault)
 
 bool deserialize_bank_vault(const std::string& json, bank_vault* vault, std::string* error)
 {
+    using rots::json::JsonError;
+    using rots::json::JsonErrorCode;
     using rots::json::JsonReader;
+    using rots::json::JsonResult;
+    using rots::json::JsonStatus;
     bank_vault parsed;
     int version = 0;
     bool saw_version = false, saw_coins = false, saw_slots = false;
     JsonReader reader(json);
-    bool ok = reader.parse_root_object(
-        [&](const std::string& key, JsonReader* r, std::string* e) {
-            if (key == "version")
-                return saw_version = true, r->parse_integer(&version, e);
-            if (key == "coins")
-                return saw_coins = true, r->parse_integer(&parsed.coins, e);
+    const JsonStatus root_status = reader.parse_root_object(
+        [&](std::string_view key, JsonReader& nested_reader) -> JsonStatus {
+            if (key == "version") {
+                saw_version = true;
+                const JsonResult<int> parsed_version = nested_reader.parse_integer();
+                if (!parsed_version) {
+                    return JsonStatus::failure(*parsed_version.error());
+                }
+                version = *parsed_version.value();
+                return JsonStatus::success(std::monostate { });
+            }
+
+            if (key == "coins") {
+                saw_coins = true;
+                const JsonResult<int> parsed_coins = nested_reader.parse_integer();
+                if (!parsed_coins) {
+                    return JsonStatus::failure(*parsed_coins.error());
+                }
+                parsed.coins = *parsed_coins.value();
+                return JsonStatus::success(std::monostate { });
+            }
+
             if (key == "slots") {
                 saw_slots = true;
-                return r->parse_array(
-                    [&parsed](JsonReader* slot_reader, std::string* slot_error) {
+                return nested_reader.parse_array(
+                    [&parsed](JsonReader& slot_reader) -> JsonStatus {
                         bank_slot slot;
                         bool saw_deposited = false;
-                        if (!slot_reader->parse_object(
-                                [&slot, &saw_deposited](const std::string& slot_key, JsonReader* sr, std::string* se) {
-                                    if (slot_key == "deposited")
-                                        return saw_deposited = true, sr->parse_long(&slot.deposited, se);
-                                    if (slot_key == "objects")
-                                        return sr->parse_array(
-                                            [&slot](JsonReader* object_reader, std::string* object_error) {
-                                                objects_json::ObjectRecord record;
-                                                if (!objects_json::parse_object_record_json(object_reader, &record, object_error))
-                                                    return false;
-                                                slot.objects.push_back(record);
-                                                return true;
-                                            },
-                                            se);
-                                    return sr->skip_value(se);
-                                },
-                                slot_error))
-                            return false;
+                        const JsonStatus slot_status = slot_reader.parse_object(
+                            [&slot, &saw_deposited](std::string_view slot_key, JsonReader& slot_field_reader) -> JsonStatus {
+                                if (slot_key == "deposited") {
+                                    saw_deposited = true;
+                                    const JsonResult<long> parsed_deposited = slot_field_reader.parse_long();
+                                    if (!parsed_deposited) {
+                                        return JsonStatus::failure(*parsed_deposited.error());
+                                    }
+                                    slot.deposited = *parsed_deposited.value();
+                                    return JsonStatus::success(std::monostate { });
+                                }
+
+                                if (slot_key == "objects") {
+                                    return slot_field_reader.parse_array(
+                                        [&slot](JsonReader& object_reader) -> JsonStatus {
+                                            objects_json::ObjectRecord record;
+                                            std::string object_error;
+                                            if (!objects_json::parse_object_record_json(&object_reader, &record, &object_error)) {
+                                                return JsonStatus::failure(JsonError { JsonErrorCode::CALLBACK_FAILED, object_error });
+                                            }
+                                            slot.objects.push_back(record);
+                                            return JsonStatus::success(std::monostate { });
+                                        });
+                                }
+                                return slot_field_reader.skip_value();
+                            });
+                        if (!slot_status) {
+                            return slot_status;
+                        }
+
                         if (!saw_deposited || slot.deposited < 0) {
-                            *slot_error = "Vault slot has no valid deposit time.";
-                            return false;
+                            return JsonStatus::failure(JsonError { JsonErrorCode::CALLBACK_FAILED, "Vault slot has no valid deposit time." });
                         }
+
                         if (slot.objects.empty() || slot.objects[0].wear_pos != 0) {
-                            *slot_error = "Vault slot has no item at depth 0.";
-                            return false;
+                            return JsonStatus::failure(JsonError { JsonErrorCode::CALLBACK_FAILED, "Vault slot has no item at depth 0." });
                         }
-                        for (size_t i = 1; i < slot.objects.size(); ++i)
-                            if (slot.objects[i].wear_pos < 1 || slot.objects[i].wear_pos > slot.objects[i - 1].wear_pos + 1) {
-                                *slot_error = "Vault slot has an impossible nesting depth.";
-                                return false;
+
+                        for (size_t object_index = 1; object_index < slot.objects.size(); ++object_index) {
+                            if (slot.objects[object_index].wear_pos < 1 || slot.objects[object_index].wear_pos > slot.objects[object_index - 1].wear_pos + 1) {
+                                return JsonStatus::failure(JsonError { JsonErrorCode::CALLBACK_FAILED, "Vault slot has an impossible nesting depth." });
                             }
+                        }
                         parsed.slots.push_back(slot);
-                        return true;
-                    },
-                    e);
+                        return JsonStatus::success(std::monostate { });
+                    });
             }
-            return r->skip_value(e);
-        },
-        error);
-    if (!ok) {
-        if (error && error->empty())
-            *error = "Vault file is not valid JSON.";
+            return nested_reader.skip_value();
+        });
+    if (!root_status) {
+        if (error) {
+            if (root_status.error()->message.empty()) {
+                *error = "Vault file is not valid JSON.";
+            } else {
+                *error = root_status.error()->message;
+            }
+        }
         return false;
     }
     if (!saw_version || version != BANK_VAULT_SCHEMA_VERSION) {

@@ -16,10 +16,10 @@ namespace {
         EXPECT_EQ(find_skill_index_for_file_key("travelling"), SKILL_TRAVELLING);
         EXPECT_EQ(find_skill_index_for_file_key("stealth"), SKILL_STEALTH);
         EXPECT_EQ(find_skill_index_for_file_key("trash"), 125);
-        EXPECT_EQ(find_skill_index_for_file_key("Trash"), -1);
-        EXPECT_EQ(find_skill_index_for_file_key("magic missile"), -1);
-        EXPECT_EQ(find_skill_index_for_file_key("skill_130"), -1);
-        EXPECT_EQ(find_skill_index_for_file_key(""), -1);
+        EXPECT_EQ(find_skill_index_for_file_key("Trash"), std::nullopt);
+        EXPECT_EQ(find_skill_index_for_file_key("magic missile"), std::nullopt);
+        EXPECT_EQ(find_skill_index_for_file_key("skill_130"), std::nullopt);
+        EXPECT_EQ(find_skill_index_for_file_key(""), std::nullopt);
         EXPECT_EQ(skill_name(130), "");
         EXPECT_EQ(skill_name(255), "");
         EXPECT_EQ(skill_name(-1), "");

@@ -9,5 +9,6 @@ include(../cmake/RotsLeaf.cmake)
 rots_leaf(json
     LAYER 0
     SOURCES json_utils.cpp
+    PUBLIC_DEPENDS outcome
     TESTS tests/json_utils_tests.cpp
 )

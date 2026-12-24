@@ -127,50 +127,57 @@ ParseResult parse(std::string_view text)
     std::vector<RejectedEntry<OptionId>> rejected;
     std::vector<RejectedEntry<TextOptionId>> rejected_texts;
     json::JsonReader reader(text);
-    const auto read_entry = [&result, &rejected, &rejected_texts](const std::string& key,
-                                json::JsonReader* nested, std::string* out_error) -> bool {
+    const auto read_entry = [&result, &rejected, &rejected_texts](
+                                std::string_view key, json::JsonReader& nested) -> json::JsonStatus {
         const std::optional<TextOptionId> text_option = find_text_option(key);
         if (text_option) {
-            std::string value;
-            if (!nested->parse_string(&value, out_error)) {
-                return false;
+            const json::JsonResult<std::string> parsed = nested.parse_string();
+            if (!parsed) {
+                return json::JsonStatus::failure(*parsed.error());
             }
 
+            const std::string& value = *parsed.value();
             const std::string problem = text_problem(value);
             if (problem.empty()) {
-                result.values[*text_option] = std::move(value);
+                result.values[*text_option] = value;
             } else {
                 const std::size_t warning_index = result.warnings.size();
                 rejected_texts.push_back({ warning_index, *text_option });
-                result.warnings.push_back("BOOT OPTIONS: " + key + ": value " + problem);
+                result.warnings.push_back(
+                    "BOOT OPTIONS: " + std::string(key) + ": value " + problem);
             }
-            return true;
+            return json::JsonStatus::success(std::monostate { });
         }
 
         const std::optional<OptionId> option = find_option(key);
         if (!option) {
-            result.warnings.push_back("BOOT OPTIONS: " + key + ": unknown setting - ignored");
-            return nested->skip_value(out_error);
+            result.warnings.push_back(
+                "BOOT OPTIONS: " + std::string(key) + ": unknown setting - ignored");
+            return nested.skip_value();
         }
 
-        std::int64_t value = 0;
-        if (!nested->parse_int64(&value, out_error)) {
-            return false;
+        const json::JsonResult<std::int64_t> parsed = nested.parse_int64();
+        if (!parsed) {
+            return json::JsonStatus::failure(*parsed.error());
         }
 
+        const std::int64_t value = *parsed.value();
         if (is_in_range(*option, value)) {
             result.values[*option] = static_cast<int>(value);
         } else {
             const OptionSpec& spec = spec_for(*option);
             const std::size_t warning_index = result.warnings.size();
             rejected.push_back({ warning_index, *option });
-            result.warnings.push_back("BOOT OPTIONS: " + key + ": " + std::to_string(value)
-                + " out of range " + std::to_string(spec.min_value) + "-"
-                + std::to_string(spec.max_value));
+            const std::string value_text = std::to_string(value);
+            const std::string min_text = std::to_string(spec.min_value);
+            const std::string max_text = std::to_string(spec.max_value);
+            result.warnings.push_back("BOOT OPTIONS: " + std::string(key) + ": " + value_text
+                + " out of range " + min_text + "-" + max_text);
         }
-        return true;
+        return json::JsonStatus::success(std::monostate { });
     };
-    if (!reader.parse_root_object(read_entry, nullptr)) {
+    const json::JsonStatus root_status = reader.parse_root_object(read_entry);
+    if (!root_status) {
         return { defaults(), true, { "BOOT OPTIONS: file unreadable - defaults used" } };
     }
 

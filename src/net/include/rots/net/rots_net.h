@@ -82,11 +82,11 @@ bool set_keepalive(SocketType socket_handle);
 // TCP connection quality metrics already tracked by the operating system.
 struct ConnectionQuality {
     // Smoothed round-trip time to the peer, in microseconds.
-    uint32_t round_trip_us;
+    std::uint32_t round_trip_us = 0;
     // Total packets retransmitted since the connection opened.
-    uint32_t total_resent;
+    std::uint32_t total_resent = 0;
     // True when the peer resides on the same machine.
-    bool same_machine;
+    bool same_machine = false;
 };
 
 // Reads TCP quality metrics into *out_quality without sending traffic to the peer. Returns false
@@ -96,11 +96,11 @@ bool read_connection_quality(SocketType socket_handle, ConnectionQuality* out_qu
 
 // Reads up to length bytes into out_buffer. Returns bytes read, 0 on peer close, or -1 with
 // last_error() set. May read fewer than length bytes (capped at INT_MAX per call on Windows).
-ssize_type read_socket(SocketType socket_handle, void* out_buffer, size_t length);
+ssize_type read_socket(SocketType socket_handle, void* out_buffer, std::size_t length);
 
 // Writes up to length bytes from buffer. Returns bytes written, or -1 with last_error() set.
 // May write fewer than length bytes (capped at INT_MAX per call on Windows).
-ssize_type write_socket(SocketType socket_handle, const void* buffer, size_t length);
+ssize_type write_socket(SocketType socket_handle, const void* buffer, std::size_t length);
 
 // Returns the thread-local error code of the most recent failed socket call; read it immediately
 // after the failure before any other call can overwrite it.
@@ -116,7 +116,7 @@ bool error_is_interrupted(int error_code);
 // terminated) and returns true on success. Returns false on lookup failure, missing name,
 // insufficient host_buffer_length, or null/empty buffer (leaving buffer contents unspecified).
 // May block on the network.
-bool resolve_host_name(uint32_t ipv4_address_network_order, char* out_host_buffer,
-    size_t host_buffer_length);
+bool resolve_host_name(std::uint32_t ipv4_address_network_order, char* out_host_buffer,
+    std::size_t host_buffer_length);
 
 } // namespace rots_net

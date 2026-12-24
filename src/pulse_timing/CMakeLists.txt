@@ -8,7 +8,7 @@ endif()
 include(../cmake/RotsLeaf.cmake)
 rots_leaf(pulse_timing
     LAYER 0
-    SOURCES perf_stats.cpp perf_text.cpp script_place.cpp
+    SOURCES log_limiter.cpp perf_stats.cpp perf_text.cpp script_place.cpp
     TESTS
         tests/perf_stats_tests.cpp
         tests/perf_text_tests.cpp

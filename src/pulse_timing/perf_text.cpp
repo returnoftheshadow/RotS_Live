@@ -1,6 +1,7 @@
 #include "rots/pulse_timing/perf_text.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
@@ -15,54 +16,54 @@
 namespace rots::pulse_timing {
 
 namespace {
-constexpr int64_t US_PER_MS = 1000;
-// Below this, times on the screen show a tenth of a millisecond.
-constexpr int64_t SHOW_TENTHS_BELOW_US = 10 * US_PER_MS;
-// Room for one time or date.
-constexpr size_t SHORT_TEXT_SIZE = 32;
-// The slow line names at most this many steps.
-constexpr int SLOW_STEPS_SHOWN = 2;
-constexpr int SECONDS_PER_DAY = 24 * 60 * 60;
-// The last second of the year 9999, after which a year has more than four digits.
-constexpr int64_t LAST_TIME_SHOWN = 253402300799;
+    constexpr std::int64_t US_PER_MS = 1000;
+    // Below this, times on the screen show a tenth of a millisecond.
+    constexpr std::int64_t SHOW_TENTHS_BELOW_US = 10 * US_PER_MS;
+    // Room for one time or date.
+    constexpr std::size_t SHORT_TEXT_SIZE = 32;
+    // The slow line names at most this many steps.
+    constexpr int SLOW_STEPS_SHOWN = 2;
+    constexpr int SECONDS_PER_DAY = 24 * 60 * 60;
+    // The last second of the year 9999, after which a year has more than four digits.
+    constexpr std::int64_t LAST_TIME_SHOWN = 253402300799;
 
-const char* const STEP_NAMES[] = { "connections", "input", "delayed", "commands", "output",
-    "prompts", "zones", "mobs", "combat", "hourly", "fast", "msdp", "autosave", "other" };
-static_assert(sizeof(STEP_NAMES) / sizeof(STEP_NAMES[0]) == PERF_STEP_COUNT,
-    "every step needs a name");
+    const char* const STEP_NAMES[] = { "connections", "input", "delayed", "commands", "output",
+        "prompts", "zones", "mobs", "combat", "hourly", "fast", "msdp", "autosave", "other" };
+    static_assert(sizeof(STEP_NAMES) / sizeof(STEP_NAMES[0]) == PERF_STEP_COUNT,
+        "every step needs a name");
 
-// What each step does, for the perf screen. 46 characters at most, to keep its line within 78.
-const char* const STEP_WORK[] = { "Players connecting and leaving", "Reading what players type",
-    "Finishing delayed actions, such as spells", "Commands players type", "Sending text to players",
-    "Sending prompts", "Zone resets", "Mobs moving and acting", "Fighting",
-    "Game hour: weather, hunger, decay", "Healing, spell effects", "Data sent to player clients",
-    "Saving every player", "The rest of the game loop" };
-static_assert(sizeof(STEP_WORK) / sizeof(STEP_WORK[0]) == PERF_STEP_COUNT,
-    "every step needs a description");
+    // What each step does, for the perf screen. 46 characters at most, to keep its line within 78.
+    const char* const STEP_WORK[] = { "Players connecting and leaving", "Reading what players type",
+        "Finishing delayed actions, such as spells", "Commands players type", "Sending text to players",
+        "Sending prompts", "Zone resets", "Mobs moving and acting", "Fighting",
+        "Game hour: weather, hunger, decay", "Healing, spell effects", "Data sent to player clients",
+        "Saving every player", "The rest of the game loop" };
+    static_assert(sizeof(STEP_WORK) / sizeof(STEP_WORK[0]) == PERF_STEP_COUNT,
+        "every step needs a description");
 
-// The perf screen only names a step whose worst time stayed below this.
-constexpr int64_t QUIET_STEP_US = 1000;
-// The width the perf screen's list of quiet steps wraps at.
-constexpr size_t SCREEN_WIDTH = 78;
+    // The perf screen only names a step whose worst time stayed below this.
+    constexpr std::int64_t QUIET_STEP_US = 1000;
+    // The width the perf screen's list of quiet steps wraps at.
+    constexpr std::size_t SCREEN_WIDTH = 78;
 
-// Returns out_size when out_text is non-null, or 0 otherwise.
-size_t safe_buffer_size(const char* out_text, size_t out_size)
-{
-    if (out_text == nullptr) {
-        return 0;
+    // Returns size when text is non-null, or 0 otherwise.
+    std::size_t safe_buffer_size(const char* text, std::size_t size)
+    {
+        if (text == nullptr) {
+            return 0;
+        }
+
+        return size;
     }
-
-    return out_size;
-}
 
 // Appends formatted text into a caller-owned buffer without overflowing it. Once any append fails
 // to fit, subsequent appends are ignored.
 class TextBuffer {
 public:
-    // Binds to out_text with capacity out_size bytes and NUL-terminates it when non-empty.
-    TextBuffer(char* out_text, size_t out_size)
+    // Binds to out_text with capacity buffer_size bytes and NUL-terminates it when non-empty.
+    TextBuffer(char* out_text, std::size_t buffer_size)
         : text(out_text)
-        , size(safe_buffer_size(out_text, out_size))
+        , size(safe_buffer_size(out_text, buffer_size))
         , fits(size > 0)
     {
         if (size > 0) {
@@ -81,12 +82,12 @@ public:
         va_start(arguments, format);
         const int length = std::vsnprintf(text + used, size - used, format, arguments);
         va_end(arguments);
-        if (length < 0 || static_cast<size_t>(length) >= size - used) {
+        if (length < 0 || static_cast<std::size_t>(length) >= size - used) {
             fits = false;
             return;
         }
 
-        used += static_cast<size_t>(length);
+        used += static_cast<std::size_t>(length);
     }
 
     // Returns true if every append so far fit within the buffer.
@@ -96,9 +97,9 @@ private:
     // Caller-owned destination character buffer.
     char* text;
     // Total byte capacity of text (0 when text is null).
-    size_t size;
+    std::size_t size;
     // Number of bytes currently written excluding the trailing NUL.
-    size_t used = 0;
+    std::size_t used = 0;
     // False once an append fails or overflows the remaining capacity.
     bool fits;
 };
@@ -106,10 +107,10 @@ private:
 // Signal-handler-safe string builder that avoids all standard library calls.
 class HandlerText {
 public:
-    // Binds to out_text with capacity out_size bytes and NUL-terminates it when non-empty.
-    HandlerText(char* out_text, size_t out_size)
+    // Binds to out_text with capacity buffer_size bytes and NUL-terminates it when non-empty.
+    HandlerText(char* out_text, std::size_t buffer_size)
         : text(out_text)
-        , size(safe_buffer_size(out_text, out_size))
+        , size(safe_buffer_size(out_text, buffer_size))
     {
         if (size > 0) {
             text[0] = '\0';
@@ -131,7 +132,7 @@ public:
     {
         // Room for a sign, up to 10 decimal digits for 32-bit int, and the trailing NUL.
         char digits[12];
-        size_t first = sizeof(digits) - 1;
+        std::size_t first = sizeof(digits) - 1;
         digits[first] = '\0';
         unsigned int left = static_cast<unsigned int>(number);
         if (number < 0) {
@@ -163,15 +164,15 @@ public:
     }
 
     // Returns the number of characters written excluding the trailing NUL.
-    size_t length() const { return used; }
+    std::size_t length() const { return used; }
 
 private:
     // Caller-owned destination character buffer.
     char* text;
     // Total byte capacity of text (0 when text is null).
-    size_t size;
+    std::size_t size;
     // Number of bytes currently written excluding the trailing NUL.
-    size_t used = 0;
+    std::size_t used = 0;
 };
 
 // Returns 366 for Gregorian leap years and 365 otherwise.
@@ -212,7 +213,7 @@ void add_date(HandlerText& out_line, int days)
 }
 
 // Writes when to out_text in local time, or "unknown" if formatting fails.
-void format_time(char (&out_text)[SHORT_TEXT_SIZE], time_t when, const char* format)
+void format_time(char (&out_text)[SHORT_TEXT_SIZE], std::time_t when, const char* format)
 {
     const std::tm* const parts = std::localtime(&when);
     if (parts == nullptr) {
@@ -220,7 +221,7 @@ void format_time(char (&out_text)[SHORT_TEXT_SIZE], time_t when, const char* for
         return;
     }
 
-    const size_t written = std::strftime(out_text, sizeof(out_text), format, parts);
+    const std::size_t written = std::strftime(out_text, sizeof(out_text), format, parts);
     if (written == 0) {
         std::snprintf(out_text, sizeof(out_text), "unknown");
     }
@@ -228,27 +229,28 @@ void format_time(char (&out_text)[SHORT_TEXT_SIZE], time_t when, const char* for
 
 // Controls whether a formatted duration rounds down or up to the displayed precision.
 enum class Rounding {
-    Down,
-    Up
+    DOWN,
+    UP
 };
 
-// Writes duration_us as "2.7ms" below 10 ms or "182ms" from 10 ms up. Rounding::Up ensures upper
+// Writes duration_us as "2.7ms" below 10 ms or "182ms" from 10 ms up. Rounding::UP ensures upper
 // bounds shown on screen never understate the measured time.
-void format_duration(char (&out_text)[SHORT_TEXT_SIZE], int64_t duration_us, Rounding rounding = Rounding::Down)
+void format_duration(char (&out_text)[SHORT_TEXT_SIZE], std::int64_t duration_us,
+    Rounding rounding = Rounding::DOWN)
 {
-    constexpr int64_t US_PER_TENTH = US_PER_MS / 10;
-    int64_t up_to_tenth = 0;
-    if (rounding == Rounding::Up) {
+    constexpr std::int64_t US_PER_TENTH = US_PER_MS / 10;
+    std::int64_t up_to_tenth = 0;
+    if (rounding == Rounding::UP) {
         up_to_tenth = US_PER_TENTH - 1;
     }
 
-    const int64_t tenths = (duration_us + up_to_tenth) / US_PER_TENTH;
+    const std::int64_t tenths = (duration_us + up_to_tenth) / US_PER_TENTH;
     if (duration_us < SHOW_TENTHS_BELOW_US && tenths * US_PER_TENTH < SHOW_TENTHS_BELOW_US) {
         std::snprintf(out_text, sizeof(out_text), "%lld.%lldms", static_cast<long long>(tenths / 10),
             static_cast<long long>(tenths % 10));
     } else {
-        int64_t up_to_ms = 0;
-        if (rounding == Rounding::Up) {
+        std::int64_t up_to_ms = 0;
+        if (rounding == Rounding::UP) {
             up_to_ms = US_PER_MS - 1;
         }
 
@@ -257,12 +259,12 @@ void format_duration(char (&out_text)[SHORT_TEXT_SIZE], int64_t duration_us, Rou
     }
 }
 
-double to_ms(int64_t duration_us)
+double to_ms(std::int64_t duration_us)
 {
     return static_cast<double>(duration_us) / US_PER_MS;
 }
 
-long long whole_ms(int64_t duration_us)
+long long whole_ms(std::int64_t duration_us)
 {
     return duration_us / US_PER_MS;
 }
@@ -278,16 +280,19 @@ const char* known_text(const char* text)
 }
 
 // Fills out_order with every step index sorted descending by values, preserving order on ties.
-void order_steps(int (&out_order)[PERF_STEP_COUNT], const int64_t (&values)[PERF_STEP_COUNT])
+void order_steps(std::array<int, PERF_STEP_COUNT>& out_order,
+    const std::array<std::int64_t, PERF_STEP_COUNT>& values)
 {
     for (int step_index = 0; step_index < PERF_STEP_COUNT; ++step_index) {
         int place = step_index;
-        while (place > 0 && values[out_order[place - 1]] < values[step_index]) {
-            out_order[place] = out_order[place - 1];
+        while (place > 0
+            && values[static_cast<std::size_t>(out_order[static_cast<std::size_t>(place - 1)])]
+                < values[static_cast<std::size_t>(step_index)]) {
+            out_order[static_cast<std::size_t>(place)] = out_order[static_cast<std::size_t>(place - 1)];
             --place;
         }
 
-        out_order[place] = step_index;
+        out_order[static_cast<std::size_t>(place)] = step_index;
     }
 }
 
@@ -302,18 +307,19 @@ void add_pulse_details(TextBuffer& out_line, const PulseSample& sample, const ch
         out_line.add(" (cpu %lldms)", cpu_ms);
     }
 
-    int order[PERF_STEP_COUNT];
+    std::array<int, PERF_STEP_COUNT> order { };
     order_steps(order, sample.step_us);
     const char* separator = ": ";
     for (int shown_index = 0; shown_index < SLOW_STEPS_SHOWN; ++shown_index) {
-        const int step = order[shown_index];
-        if (sample.step_us[step] < US_PER_MS) {
+        const int step = order[static_cast<std::size_t>(shown_index)];
+        const std::size_t step_slot = static_cast<std::size_t>(step);
+        if (sample.step_us[step_slot] < US_PER_MS) {
             break;
         }
 
-        const long long step_ms = whole_ms(sample.step_us[step]);
-        out_line.add("%s%s %lldms", separator, STEP_NAMES[step], step_ms);
-        if (shown_index == 0 && step == static_cast<int>(PerfStep::Commands)) {
+        const long long step_ms = whole_ms(sample.step_us[step_slot]);
+        out_line.add("%s%s %lldms", separator, STEP_NAMES[step_slot], step_ms);
+        if (shown_index == 0 && step == static_cast<int>(PerfStep::COMMANDS)) {
             const char* command_label = "shaping, text or menu";
             if (command != nullptr) {
                 command_label = command;
@@ -329,28 +335,6 @@ void add_pulse_details(TextBuffer& out_line, const PulseSample& sample, const ch
 }
 } // namespace
 
-LogLimiter::LogLimiter(int64_t gap)
-    : gap_us(gap)
-{
-}
-
-bool LogLimiter::allow(int64_t now_us, uint32_t* out_skipped_before)
-{
-    if (any_allowed && now_us - last_allowed_us < gap_us) {
-        ++skipped;
-        return false;
-    }
-
-    if (out_skipped_before != nullptr) {
-        *out_skipped_before = skipped;
-    }
-
-    skipped = 0;
-    any_allowed = true;
-    last_allowed_us = now_us;
-    return true;
-}
-
 const char* perf_step_name(PerfStep step)
 {
     const int index = static_cast<int>(step);
@@ -361,7 +345,7 @@ const char* perf_step_name(PerfStep step)
     return STEP_NAMES[index];
 }
 
-bool perf_hang_line(char* out_buffer, size_t size, const PulseSample& sample, const char* command,
+bool perf_hang_line(char* out_buffer, std::size_t size, const PulseSample& sample, const char* command,
     int playing)
 {
     TextBuffer line(out_buffer, size);
@@ -372,7 +356,7 @@ bool perf_hang_line(char* out_buffer, size_t size, const PulseSample& sample, co
     return line.whole();
 }
 
-size_t perf_stuck_line(char* out_buffer, size_t size, const PerfPlace& place)
+std::size_t perf_stuck_line(char* out_buffer, std::size_t size, const PerfPlace& place)
 {
     HandlerText line(out_buffer, size);
     if (place.local_time >= 0 && place.local_time <= LAST_TIME_SHOWN) {
@@ -394,13 +378,13 @@ size_t perf_stuck_line(char* out_buffer, size_t size, const PerfPlace& place)
         line.add(", ");
     }
 
-    if (place.script.kind == PerfScriptKind::Script) {
+    if (place.script.kind == PerfScriptKind::SCRIPT) {
         line.add("script #");
         line.add_number(place.script.number);
         line.add(" line ");
         line.add_number(place.script.line);
         line.add(", ");
-    } else if (place.script.kind == PerfScriptKind::MobProgram) {
+    } else if (place.script.kind == PerfScriptKind::MOB_PROGRAM) {
         line.add("mob ");
         line.add_number(place.script.number);
         line.add(" program ");
@@ -419,8 +403,8 @@ size_t perf_stuck_line(char* out_buffer, size_t size, const PerfPlace& place)
     return line.length();
 }
 
-bool perf_slow_line(char* out_buffer, size_t size, const PulseSample& sample, const char* command,
-    int playing, uint32_t skipped)
+bool perf_slow_line(char* out_buffer, std::size_t size, const PulseSample& sample, const char* command,
+    int playing, std::uint32_t skipped)
 {
     TextBuffer line(out_buffer, size);
     const long long total_ms = whole_ms(sample.total_us);
@@ -433,7 +417,7 @@ bool perf_slow_line(char* out_buffer, size_t size, const PulseSample& sample, co
     return line.whole();
 }
 
-bool perf_network_line(char* out_buffer, size_t size, const PerfNetwork& network)
+bool perf_network_line(char* out_buffer, std::size_t size, const PerfNetwork& network)
 {
     TextBuffer line(out_buffer, size);
     line.add("PERF: network slow for %d of %d playing: typical %dms, usually %dms",
@@ -441,7 +425,7 @@ bool perf_network_line(char* out_buffer, size_t size, const PerfNetwork& network
     return line.whole();
 }
 
-bool perf_history_header(char* out_buffer, size_t size)
+bool perf_history_header(char* out_buffer, std::size_t size)
 {
     TextBuffer line(out_buffer, size);
     line.add("time\tbuild\tminutes\tplayers_avg\tplayers_most\tpulses\tavg_ms\tp99_ms\tworst_ms"
@@ -454,7 +438,7 @@ bool perf_history_header(char* out_buffer, size_t size)
     return line.whole();
 }
 
-bool perf_history_row(char* out_buffer, size_t size, time_t when, const char* build, int minutes,
+bool perf_history_row(char* out_buffer, std::size_t size, std::time_t when, const char* build, int minutes,
     const PerfWindow& window, const PerfPlayers& players, long memory_kb,
     const PerfNetwork& network)
 {
@@ -463,16 +447,16 @@ bool perf_history_row(char* out_buffer, size_t size, time_t when, const char* bu
 
     const char* const build_text = known_text(build);
     const unsigned pulses = static_cast<unsigned>(window.pulses());
-    const int64_t average_us = window.average_us();
+    const std::int64_t average_us = window.average_us();
     const double average_ms = to_ms(average_us);
-    const int64_t p99_us = window.percentile_99_us();
+    const std::int64_t p99_us = window.percentile_99_us();
     const double p99_ms = to_ms(p99_us);
-    const int64_t worst_us = window.worst_us();
+    const std::int64_t worst_us = window.worst_us();
     const double worst_ms = to_ms(worst_us);
     const unsigned slow_count = static_cast<unsigned>(window.slow());
     const unsigned behind_count = static_cast<unsigned>(window.behind());
     const unsigned hang_count = static_cast<unsigned>(window.hangs());
-    const int64_t longest_hang_us = window.longest_hang_us();
+    const std::int64_t longest_hang_us = window.longest_hang_us();
     const double longest_hang_ms = to_ms(longest_hang_us);
 
     TextBuffer line(out_buffer, size);
@@ -488,9 +472,9 @@ bool perf_history_row(char* out_buffer, size_t size, time_t when, const char* bu
 
     for (int step_index = 0; step_index < PERF_STEP_COUNT; ++step_index) {
         const PerfStep step = static_cast<PerfStep>(step_index);
-        const int64_t step_average_us = window.step_average_us(step);
+        const std::int64_t step_average_us = window.step_average_us(step);
         const double step_average_ms = to_ms(step_average_us);
-        const int64_t step_worst_us = window.step_worst_us(step);
+        const std::int64_t step_worst_us = window.step_worst_us(step);
         const double step_worst_ms = to_ms(step_worst_us);
         line.add("\t%.3f\t%.3f", step_average_ms, step_worst_ms);
     }
@@ -499,7 +483,7 @@ bool perf_history_row(char* out_buffer, size_t size, time_t when, const char* bu
     return line.whole();
 }
 
-bool perf_screen(char* out_buffer, size_t size, time_t since, const char* build,
+bool perf_screen(char* out_buffer, std::size_t size, std::time_t since, const char* build,
     const PerfWindow& window, int playing, long memory_kb, const PerfNetwork& network)
 {
     char first[SHORT_TEXT_SIZE];
@@ -530,15 +514,15 @@ bool perf_screen(char* out_buffer, size_t size, time_t since, const char* build,
         screen.add("Pulse time    none timed yet\n\r");
     } else {
         char third[SHORT_TEXT_SIZE];
-        const int64_t average_us = window.average_us();
-        const int64_t p99_us = window.percentile_99_us();
-        const int64_t worst_us = window.worst_us();
+        const std::int64_t average_us = window.average_us();
+        const std::int64_t p99_us = window.percentile_99_us();
+        const std::int64_t worst_us = window.worst_us();
         format_duration(first, average_us);
-        format_duration(second, p99_us, Rounding::Up);
-        format_duration(third, worst_us, Rounding::Up);
+        format_duration(second, p99_us, Rounding::UP);
+        format_duration(third, worst_us, Rounding::UP);
         screen.add("Pulse time    %s average, %s for 99%% of pulses, %s worst\n\r", first, second, third);
 
-        const time_t worst_when = window.worst_when();
+        const std::time_t worst_when = window.worst_when();
         format_time(first, worst_when, "%b %d %H:%M");
         screen.add("Worst pulse   %s\n\r", first);
 
@@ -551,8 +535,8 @@ bool perf_screen(char* out_buffer, size_t size, time_t since, const char* build,
     }
 
     if (window.hangs() > 0) {
-        const int64_t longest_hang_us = window.longest_hang_us();
-        const time_t longest_hang_when = window.longest_hang_when();
+        const std::int64_t longest_hang_us = window.longest_hang_us();
+        const std::time_t longest_hang_when = window.longest_hang_when();
         const unsigned hang_count = static_cast<unsigned>(window.hangs());
         const long long hang_seconds = whole_ms(PERF_HANG_US) / 1000;
         format_duration(first, longest_hang_us);
@@ -567,18 +551,19 @@ bool perf_screen(char* out_buffer, size_t size, time_t since, const char* build,
         return screen.whole();
     }
 
-    int64_t worst[PERF_STEP_COUNT];
+    std::array<std::int64_t, PERF_STEP_COUNT> worst { };
     for (int step_index = 0; step_index < PERF_STEP_COUNT; ++step_index) {
-        worst[step_index] = window.step_worst_us(static_cast<PerfStep>(step_index));
+        worst[static_cast<std::size_t>(step_index)] = window.step_worst_us(static_cast<PerfStep>(step_index));
     }
 
-    int order[PERF_STEP_COUNT];
+    std::array<int, PERF_STEP_COUNT> order { };
     order_steps(order, worst);
 
     bool any_row = false;
     for (const int index : order) {
         const PerfStep step = static_cast<PerfStep>(index);
-        if (!window.step_ever_ran(step) || worst[index] < QUIET_STEP_US) {
+        const std::size_t slot = static_cast<std::size_t>(index);
+        if (!window.step_ever_ran(step) || worst[slot] < QUIET_STEP_US) {
             continue;
         }
 
@@ -588,32 +573,33 @@ bool perf_screen(char* out_buffer, size_t size, time_t since, const char* build,
             any_row = true;
         }
 
-        const int64_t step_average_us = window.step_average_us(step);
-        const int64_t step_worst_us = window.step_worst_us(step);
+        const std::int64_t step_average_us = window.step_average_us(step);
+        const std::int64_t step_worst_us = window.step_worst_us(step);
         format_duration(first, step_average_us);
         format_duration(second, step_worst_us);
-        screen.add("%-12s %7s %9s  %s\n\r", STEP_NAMES[index], first, second, STEP_WORK[index]);
+        screen.add("%-12s %7s %9s  %s\n\r", STEP_NAMES[slot], first, second, STEP_WORK[slot]);
     }
 
     const char* const label = "Under 1ms: ";
-    const size_t label_length = std::strlen(label);
-    size_t column = 0;
+    const std::size_t label_length = std::strlen(label);
+    std::size_t column = 0;
     for (const int index : order) {
         const PerfStep step = static_cast<PerfStep>(index);
-        if (!window.step_ever_ran(step) || worst[index] >= QUIET_STEP_US) {
+        const std::size_t slot = static_cast<std::size_t>(index);
+        if (!window.step_ever_ran(step) || worst[slot] >= QUIET_STEP_US) {
             continue;
         }
 
-        const size_t length = std::strlen(STEP_NAMES[index]);
+        const std::size_t length = std::strlen(STEP_NAMES[slot]);
         // Reserve one trailing column for a comma that may follow this name.
         if (column == 0) {
-            screen.add("\n\r%s%s", label, STEP_NAMES[index]);
+            screen.add("\n\r%s%s", label, STEP_NAMES[slot]);
             column = label_length + length;
         } else if (column + 2 + length + 1 > SCREEN_WIDTH) {
-            screen.add(",\n\r%*s%s", static_cast<int>(label_length), "", STEP_NAMES[index]);
+            screen.add(",\n\r%*s%s", static_cast<int>(label_length), "", STEP_NAMES[slot]);
             column = label_length + length;
         } else {
-            screen.add(", %s", STEP_NAMES[index]);
+            screen.add(", %s", STEP_NAMES[slot]);
             column += 2 + length;
         }
     }

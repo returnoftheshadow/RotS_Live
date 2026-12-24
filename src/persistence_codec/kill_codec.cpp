@@ -48,8 +48,8 @@ namespace {
         return true;
     }
 
-    // Appends one decoded 24-byte row to out_records.entries, reporting any nonpositive IDs in
-    // in_out_issues.
+    // Appends one decoded 24-byte row to out_records.entries, reporting any nonpositive IDs and
+    // counting wide IDs in in_out_issues when supplied.
     [[nodiscard]] bool append_row(
         std::string_view row, std::size_t index, DecodeIssues* in_out_issues,
         KillRecords& out_records)

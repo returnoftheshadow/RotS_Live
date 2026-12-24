@@ -31,8 +31,8 @@ int nearest_ansi_color(int red, int green, int blue);
 // Writes slot's foreground and background escapes into out_buffer as one terminated string, cut
 // short to fit capacity. Writes nothing when out_buffer is null or capacity is 0.
 // color_sequence holds 15 escapes indexed CNRM to CBWHT, and fallback is the index used when the
-// slot's foreground is COLOR_VALUE_DEFAULT. CNRM or an index out of range adds no foreground.
-void render_slot(const color_slot_data& slot, int fallback, const char* const* color_sequence,
+// slot's foreground is ColorValueMode::DEFAULT. CNRM or an index out of range adds no foreground.
+void render_slot(const ColorSlotData& slot, int fallback, const char* const* color_sequence,
     char* out_buffer, std::size_t capacity);
 } // namespace rots::color_palette
 

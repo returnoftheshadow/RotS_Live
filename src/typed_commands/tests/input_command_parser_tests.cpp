@@ -23,30 +23,30 @@ bool lies_inside(std::string_view part, std::string_view whole)
 
 TEST(ParseTypedLine, SkipsOnlySpaces)
 {
-    const typed_line spaced = parse_typed_line("  look");
+    const TypedLine spaced = parse_typed_line("  look");
     EXPECT_EQ(spaced.text, "look");
 
-    const typed_line tabbed = parse_typed_line("\tlook");
+    const TypedLine tabbed = parse_typed_line("\tlook");
     EXPECT_EQ(tabbed.text, "\tlook");
-    EXPECT_EQ(tabbed.kind, typed_line_kind::WORD);
+    EXPECT_EQ(tabbed.kind, TypedLineKind::WORD);
     EXPECT_EQ(tabbed.command_word, "");
     EXPECT_EQ(tabbed.handler_text, "\tlook");
 }
 
 TEST(ParseTypedLine, FindsABlankLine)
 {
-    EXPECT_EQ(parse_typed_line("").kind, typed_line_kind::BLANK);
-    EXPECT_EQ(parse_typed_line("   ").kind, typed_line_kind::BLANK);
+    EXPECT_EQ(parse_typed_line("").kind, TypedLineKind::BLANK);
+    EXPECT_EQ(parse_typed_line("   ").kind, TypedLineKind::BLANK);
 }
 
 TEST(ParseTypedLine, SplitsTheCommandWordFromTheHandlerText)
 {
-    const typed_line with_text = parse_typed_line("look  at sky");
-    EXPECT_EQ(with_text.kind, typed_line_kind::WORD);
+    const TypedLine with_text = parse_typed_line("look  at sky");
+    EXPECT_EQ(with_text.kind, TypedLineKind::WORD);
     EXPECT_EQ(with_text.command_word, "look");
     EXPECT_EQ(with_text.handler_text, "  at sky");
 
-    const typed_line word_only = parse_typed_line("look");
+    const TypedLine word_only = parse_typed_line("look");
     EXPECT_EQ(word_only.command_word, "look");
     EXPECT_EQ(word_only.handler_text, "");
 }
@@ -59,30 +59,30 @@ TEST(ParseTypedLine, EndsTheWordAtAControlCharacterButNotAtAHighByte)
 
 TEST(ParseTypedLine, RecognisesTheThreeShortcuts)
 {
-    const typed_line say = parse_typed_line("'hi");
-    EXPECT_EQ(say.kind, typed_line_kind::SAY_SHORTCUT);
+    const TypedLine say = parse_typed_line("'hi");
+    EXPECT_EQ(say.kind, TypedLineKind::SAY_SHORTCUT);
     EXPECT_EQ(say.handler_text, "hi");
 
-    const typed_line wiznet = parse_typed_line(";hi");
-    EXPECT_EQ(wiznet.kind, typed_line_kind::WIZNET_SHORTCUT);
+    const TypedLine wiznet = parse_typed_line(";hi");
+    EXPECT_EQ(wiznet.kind, TypedLineKind::WIZNET_SHORTCUT);
     EXPECT_EQ(wiznet.handler_text, "hi");
 
-    const typed_line emote = parse_typed_line(",hi");
-    EXPECT_EQ(emote.kind, typed_line_kind::EMOTE_SHORTCUT);
+    const TypedLine emote = parse_typed_line(",hi");
+    EXPECT_EQ(emote.kind, TypedLineKind::EMOTE_SHORTCUT);
     EXPECT_EQ(emote.handler_text, "hi");
 
-    const typed_line lone = parse_typed_line("'");
-    EXPECT_EQ(lone.kind, typed_line_kind::SAY_SHORTCUT);
+    const TypedLine lone = parse_typed_line("'");
+    EXPECT_EQ(lone.kind, TypedLineKind::SAY_SHORTCUT);
     EXPECT_EQ(lone.handler_text, "");
 }
 
 TEST(ParseTypedLine, MarksTheShapeShortcutAndKeepsTheWord)
 {
-    const typed_line shape = parse_typed_line(" /mob 1");
+    const TypedLine shape = parse_typed_line(" /mob 1");
 
     EXPECT_TRUE(shape.starts_with_shape_marker);
     EXPECT_EQ(shape.shape_text, "mob 1");
-    EXPECT_EQ(shape.kind, typed_line_kind::WORD);
+    EXPECT_EQ(shape.kind, TypedLineKind::WORD);
     EXPECT_EQ(shape.command_word, "/mob");
     EXPECT_EQ(shape.handler_text, " 1");
 
@@ -93,7 +93,7 @@ TEST(ParseTypedLine, PointsIntoTheGivenLine)
 {
     const std::string_view line = "  look at sky";
 
-    const typed_line parsed = parse_typed_line(line);
+    const TypedLine parsed = parse_typed_line(line);
 
     EXPECT_TRUE(lies_inside(parsed.text, line));
     EXPECT_TRUE(lies_inside(parsed.command_word, line));

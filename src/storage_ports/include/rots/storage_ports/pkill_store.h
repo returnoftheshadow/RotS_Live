@@ -2,6 +2,7 @@
 #define ROTS_STORAGE_PORTS_PKILL_STORE_H
 
 #include "rots/persistence_dto/operational_records.h"
+#include "rots/persistence_dto/pkill_record.h"
 #include "rots/storage_ports/transaction_coordinator.h"
 
 namespace rots::storage_ports {

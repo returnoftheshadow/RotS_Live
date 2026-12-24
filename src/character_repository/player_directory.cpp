@@ -35,7 +35,11 @@ StoreStatus PlayerDirectory::rebuild(const std::vector<AccountRecord>& accounts,
         if (saved_twice || used_elsewhere) {
             return StoreStatus::failure(StoreError::CONFLICT);
         }
-        rebuilt.update(saved.name, saved.persistent_id, saved.level);
+
+        const bool updated = rebuilt.update(saved.name, saved.persistent_id, saved.level);
+        if (!updated) {
+            return StoreStatus::failure(StoreError::CONFLICT);
+        }
     }
 
     *this = std::move(rebuilt);
@@ -74,17 +78,17 @@ void PlayerDirectory::add(const Entry& entry)
     }
 }
 
-void PlayerDirectory::update(
+bool PlayerDirectory::update(
     std::string_view name, domain_ids::PersistentId persistent_id, std::int32_t level)
 {
     const std::string normalized_name = normalize(name);
     const auto found = entries.find(normalized_name);
     if (found == entries.end() || persistent_id.value() == 0) {
-        return;
+        return false;
     }
 
     if (used_by_another(persistent_id, name)) {
-        return;
+        return false;
     }
 
     Entry& entry = found->second;
@@ -92,31 +96,44 @@ void PlayerDirectory::update(
     names_by_id.emplace(persistent_id.value(), entry.name);
     entry.persistent_id = persistent_id;
     entry.level = level;
+    return true;
 }
 
-void PlayerDirectory::rename(std::string_view name, std::string_view new_name)
+bool PlayerDirectory::rename(std::string_view name, std::string_view new_name)
 {
     const Entry* const listed = find(name);
     if (listed == nullptr) {
-        return;
+        return false;
+    }
+
+    const std::string target_name = normalize(new_name);
+    const auto existing = entries.find(target_name);
+    if (existing != entries.end() && target_name != listed->name) {
+        return false;
     }
 
     Entry renamed = *listed;
-    renamed.name = new_name;
-    remove(name);
+    renamed.name = target_name;
+    const bool removed = remove(name);
+    if (!removed) {
+        return false;
+    }
+
     add(renamed);
+    return true;
 }
 
-void PlayerDirectory::remove(std::string_view name)
+bool PlayerDirectory::remove(std::string_view name)
 {
     const std::string normalized_name = normalize(name);
     const auto found = entries.find(normalized_name);
     if (found == entries.end()) {
-        return;
+        return false;
     }
 
     names_by_id.erase(found->second.persistent_id.value());
     entries.erase(found);
+    return true;
 }
 
 } // namespace rots::character_repository

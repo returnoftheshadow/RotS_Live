@@ -7,7 +7,7 @@ namespace rots::pulse_timing {
 namespace {
     // Signal-handler-safe script location state; lock-free atomics prevent torn reads across threads.
     static_assert(std::atomic<int>::is_always_lock_free, "a signal handler needs a lock-free int");
-    std::atomic<int> place_kind(static_cast<int>(PerfScriptKind::None));
+    std::atomic<int> place_kind(static_cast<int>(PerfScriptKind::NONE));
     std::atomic<int> place_number(0);
     std::atomic<int> place_line(0);
 

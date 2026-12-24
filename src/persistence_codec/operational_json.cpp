@@ -1,5 +1,10 @@
 #include "operational_json.h"
 #include "rots/json/json_utils.h"
+#include "rots/persistence_dto/ban_record.h"
+#include "rots/persistence_dto/board_record.h"
+#include "rots/persistence_dto/mail_message.h"
+#include "rots/persistence_dto/operational_records.h"
+#include "rots/persistence_dto/pkill_record.h"
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -140,10 +145,12 @@ namespace {
             for (std::size_t offset = 1; offset < remaining.size(); ++offset) {
                 if (remaining[offset] == '"') {
                     json::JsonReader parser(remaining);
-                    if (!parser.parse_string(&out_text, nullptr)) {
+                    const json::JsonResult<std::string> parsed_string = parser.parse_string();
+                    if (!parsed_string) {
                         return false;
                     }
 
+                    out_text = *parsed_string.value();
                     remaining = parser.remaining();
                     return true;
                 }
@@ -285,13 +292,17 @@ namespace {
             const std::string_view token = start.substr(0, length);
             json::JsonReader parser(token);
             if constexpr (std::is_unsigned_v<Integer>) {
-                if (parser.parse_uint64(&out_number, nullptr)) {
+                const json::JsonResult<std::uint64_t> parsed = parser.parse_uint64();
+                if (parsed) {
+                    out_number = *parsed.value();
                     return true;
                 }
 
                 return invalid();
             } else {
-                if (parser.parse_int64(&out_number, nullptr)) {
+                const json::JsonResult<std::int64_t> parsed = parser.parse_int64();
+                if (parsed) {
+                    out_number = *parsed.value();
                     return true;
                 }
 
@@ -415,7 +426,7 @@ namespace {
             return true;
         }
 
-        // Parses the entries array into out_records, enforcing schema capacity.
+        // Parses the entries array, replacing out_records.entries while enforcing schema capacity.
         template <class Records>
         [[nodiscard]] bool entries(const Schema<Records>& schema, Records& out_records)
         {
@@ -423,6 +434,7 @@ namespace {
                 return wrong_type();
             }
 
+            out_records.entries.clear();
             skip_space();
             if (take(']')) {
                 return true;

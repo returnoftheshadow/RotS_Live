@@ -5,17 +5,17 @@
 namespace rots::pulse_timing {
 
 namespace {
-constexpr int64_t US_PER_MS = 1000;
-constexpr int64_t US_PER_TENTH = 100;
-// Where counting by whole milliseconds starts.
-constexpr int64_t WHOLE_FROM_US = 10 * US_PER_MS;
+    constexpr std::int64_t US_PER_MS = 1000;
+    constexpr std::int64_t US_PER_TENTH = 100;
+    // Where counting by whole milliseconds starts.
+    constexpr std::int64_t WHOLE_FROM_US = 10 * US_PER_MS;
 
-// True when step names one of the timed steps.
-bool is_step(PerfStep step)
-{
-    const int index = static_cast<int>(step);
-    return index >= 0 && index < PERF_STEP_COUNT;
-}
+    // True when step names one of the timed steps.
+    bool is_step(PerfStep step)
+    {
+        const int index = static_cast<int>(step);
+        return index >= 0 && index < PERF_STEP_COUNT;
+    }
 } // namespace
 
 void PerfWindow::clear()
@@ -23,9 +23,9 @@ void PerfWindow::clear()
     *this = PerfWindow();
 }
 
-void PerfWindow::add(const PulseSample& sample, time_t when)
+void PerfWindow::add(const PulseSample& sample, std::time_t when)
 {
-    const int64_t total_us = std::max<int64_t>(sample.total_us, 0);
+    const std::int64_t total_us = std::max<std::int64_t>(sample.total_us, 0);
 
     if (total_us >= PERF_HANG_US) {
         ++hang_count;
@@ -52,27 +52,27 @@ void PerfWindow::add(const PulseSample& sample, time_t when)
         worst_total_when = when;
     }
 
-    int64_t bucket = total_us / US_PER_TENTH;
+    std::int64_t bucket = total_us / US_PER_TENTH;
     if (total_us >= WHOLE_FROM_US) {
         bucket = TENTH_BUCKETS + (total_us - WHOLE_FROM_US) / US_PER_MS;
     }
 
-    const int64_t clamped_bucket = std::min<int64_t>(bucket, BUCKET_COUNT - 1);
-    ++buckets[clamped_bucket];
+    const std::int64_t clamped_bucket = std::min<std::int64_t>(bucket, BUCKET_COUNT - 1);
+    ++buckets[static_cast<std::size_t>(clamped_bucket)];
 
-    for (int step_index = 0; step_index < PERF_STEP_COUNT; ++step_index) {
+    for (std::size_t step_index = 0; step_index < static_cast<std::size_t>(PERF_STEP_COUNT); ++step_index) {
         if (!sample.step_ran[step_index]) {
             continue;
         }
 
-        const int64_t step_us = std::max<int64_t>(sample.step_us[step_index], 0);
+        const std::int64_t step_us = std::max<std::int64_t>(sample.step_us[step_index], 0);
         ++step_runs[step_index];
         step_sum_us[step_index] += step_us;
         step_max_us[step_index] = std::max(step_max_us[step_index], step_us);
     }
 }
 
-int64_t PerfWindow::average_us() const
+std::int64_t PerfWindow::average_us() const
 {
     if (pulse_count == 0) {
         return 0;
@@ -81,20 +81,20 @@ int64_t PerfWindow::average_us() const
     return sum_us / pulse_count;
 }
 
-int64_t PerfWindow::percentile_99_us() const
+std::int64_t PerfWindow::percentile_99_us() const
 {
     if (pulse_count == 0) {
         return 0;
     }
 
     // Rounded up so at most 1% of pulses fall above the returned threshold.
-    const uint64_t wanted = (static_cast<uint64_t>(pulse_count) * 99 + 99) / 100;
-    uint64_t counted = 0;
+    const std::uint64_t wanted = (static_cast<std::uint64_t>(pulse_count) * 99 + 99) / 100;
+    std::uint64_t counted = 0;
     for (int bucket = 0; bucket < BUCKET_COUNT - 1; ++bucket) {
-        counted += buckets[bucket];
+        counted += buckets[static_cast<std::size_t>(bucket)];
         if (counted >= wanted) {
             // Return the bucket upper bound, clamped to the actual worst time.
-            int64_t top_us = WHOLE_FROM_US + (bucket - TENTH_BUCKETS + 1) * US_PER_MS;
+            std::int64_t top_us = WHOLE_FROM_US + (bucket - TENTH_BUCKETS + 1) * US_PER_MS;
             if (bucket < TENTH_BUCKETS) {
                 top_us = (bucket + 1) * US_PER_TENTH;
             }
@@ -106,28 +106,28 @@ int64_t PerfWindow::percentile_99_us() const
     return worst_total_us;
 }
 
-int64_t PerfWindow::step_average_us(PerfStep step) const
+std::int64_t PerfWindow::step_average_us(PerfStep step) const
 {
     if (!step_ever_ran(step)) {
         return 0;
     }
 
-    const int index = static_cast<int>(step);
+    const std::size_t index = static_cast<std::size_t>(step);
     return step_sum_us[index] / step_runs[index];
 }
 
-int64_t PerfWindow::step_worst_us(PerfStep step) const
+std::int64_t PerfWindow::step_worst_us(PerfStep step) const
 {
     if (!is_step(step)) {
         return 0;
     }
 
-    return step_max_us[static_cast<int>(step)];
+    return step_max_us[static_cast<std::size_t>(step)];
 }
 
 bool PerfWindow::step_ever_ran(PerfStep step) const
 {
-    return is_step(step) && step_runs[static_cast<int>(step)] > 0;
+    return is_step(step) && step_runs[static_cast<std::size_t>(step)] > 0;
 }
 
 } // namespace rots::pulse_timing

@@ -1,5 +1,5 @@
-#ifndef LAP_TIMER_H
-#define LAP_TIMER_H
+#ifndef ROTS_CLOCKS_LAP_TIMER_H
+#define ROTS_CLOCKS_LAP_TIMER_H
 
 #include "rots/clocks/clock.h"
 
@@ -25,4 +25,4 @@ private:
     std::chrono::steady_clock::time_point last_reading;
 };
 
-#endif // LAP_TIMER_H
+#endif // ROTS_CLOCKS_LAP_TIMER_H

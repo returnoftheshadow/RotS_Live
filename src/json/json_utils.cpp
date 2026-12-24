@@ -10,87 +10,63 @@
 namespace rots::json {
 namespace {
 
-    void set_error(std::string* out_error_message, std::string_view message)
+    // Builds a failed JsonStatus carrying code and message.
+    JsonStatus status_failure(JsonErrorCode code, std::string_view message)
     {
-        if (out_error_message != nullptr) {
-            out_error_message->assign(message.data(), message.size());
-        }
+        return JsonStatus::failure(JsonError { code, std::string(message) });
     }
 
-    // Converts a pre-scanned integer token without copying it. Returns false and sets the error,
-    // leaving *out_value unchanged, when token does not fit in long.
-    bool convert_long(std::string_view token, long* out_value, std::string* out_error_message)
+    // Builds a failed typed JsonResult carrying code and message.
+    template <class Value>
+    JsonResult<Value> result_failure(JsonErrorCode code, std::string_view message)
     {
-        const char* const first = token.data();
-        const char* const last = first + token.size();
-        long parsed = 0;
-        const std::from_chars_result result = std::from_chars(first, last, parsed, 10);
-        if (result.ec == std::errc::result_out_of_range) {
-            set_error(out_error_message, "Integer value is out of range.");
-            return false;
-        }
-
-        if (result.ec != std::errc() || result.ptr != last) {
-            set_error(out_error_message, "Invalid integer value.");
-            return false;
-        }
-
-        *out_value = parsed;
-        return true;
+        return JsonResult<Value>::failure(JsonError { code, std::string(message) });
     }
 
-    // Parses a base-10 signed 64-bit integer starting at input[in_out_position] via std::from_chars.
-    // Advances in_out_position and writes *out_value only on success.
-    bool parse_int64_token(std::string_view input, std::size_t& in_out_position,
-        std::int64_t* out_value, std::string* out_error_message)
+    // Scans and converts a base-10 signed integer token at input[in_out_position] via
+    // std::from_chars. Advances in_out_position only on success.
+    template <class SignedInt>
+    JsonResult<SignedInt> parse_signed_token(
+        std::string_view input, std::size_t& in_out_position)
     {
-        if (out_value == nullptr) {
-            set_error(out_error_message, "Int64 output parameter must not be null.");
-            return false;
-        }
-
         if (in_out_position >= input.size()) {
-            set_error(out_error_message, "Expected integer value.");
-            return false;
+            return result_failure<SignedInt>(JsonErrorCode::TYPE_MISMATCH, "Expected integer value.");
         }
 
-        std::size_t position = in_out_position;
-        const std::size_t start = position;
-        if (input[position] == '-') {
-            ++position;
+        std::size_t cursor = in_out_position;
+        const std::size_t start = cursor;
+        if (input[cursor] == '-') {
+            ++cursor;
         }
 
-        if (position >= input.size() || !is_ascii_digit(input[position])) {
-            set_error(out_error_message, "Expected integer value.");
-            return false;
+        if (cursor >= input.size() || !is_ascii_digit(input[cursor])) {
+            return result_failure<SignedInt>(JsonErrorCode::TYPE_MISMATCH, "Expected integer value.");
         }
 
-        while (position < input.size() && is_ascii_digit(input[position])) {
-            ++position;
+        while (cursor < input.size() && is_ascii_digit(input[cursor])) {
+            ++cursor;
         }
 
         const char* const first = input.data() + start;
-        const char* const last = input.data() + position;
-        std::int64_t parsed = 0;
+        const char* const last = input.data() + cursor;
+        SignedInt parsed = 0;
         const std::from_chars_result result = std::from_chars(first, last, parsed, 10);
         if (result.ec == std::errc::result_out_of_range) {
-            set_error(out_error_message, "Integer value is out of range.");
-            return false;
+            return result_failure<SignedInt>(
+                JsonErrorCode::OVERFLOW_ERROR, "Integer value is out of range.");
         }
 
-        if (result.ec != std::errc() || result.ptr != last) {
-            set_error(out_error_message, "Invalid integer value.");
-            return false;
+        if (result.ec != std::errc { } || result.ptr != last) {
+            return result_failure<SignedInt>(JsonErrorCode::SYNTAX_ERROR, "Invalid integer value.");
         }
 
-        in_out_position = position;
-        *out_value = parsed;
-        return true;
+        in_out_position = cursor;
+        return JsonResult<SignedInt>::success(parsed);
     }
 
 } // namespace
 
-std::string escape_json_string(const std::string& value)
+std::string escape_json_string(std::string_view value)
 {
     std::string escaped;
     escaped.reserve(value.size() + 8);
@@ -99,94 +75,97 @@ std::string escape_json_string(const std::string& value)
 }
 
 JsonReader::JsonReader(std::string_view input)
-    : m_input(input)
+    : input_text(input)
 {
 }
 
-bool JsonReader::parse_root_object(const ObjectPropertyParser& property_parser, std::string* out_error_message)
+JsonStatus JsonReader::parse_root_object(const ObjectPropertyParser& property_parser)
 {
-    if (!parse_object(property_parser, out_error_message)) {
-        return false;
+    const JsonStatus object_status = parse_object(property_parser);
+    if (!object_status) {
+        return object_status;
     }
 
     skip_whitespace();
     if (!is_at_end()) {
-        set_error(out_error_message, "Unexpected trailing characters after JSON object.");
-        return false;
+        return status_failure(
+            JsonErrorCode::SYNTAX_ERROR, "Unexpected trailing characters after JSON object.");
     }
 
-    return true;
+    return json_ok();
 }
 
-bool JsonReader::parse_object(const ObjectPropertyParser& property_parser, std::string* out_error_message)
+JsonStatus JsonReader::parse_object(const ObjectPropertyParser& property_parser)
 {
+    if (!property_parser) {
+        return status_failure(
+            JsonErrorCode::INVALID_ARGUMENT, "Property parser callback must not be empty.");
+    }
+
     skip_whitespace();
     if (!consume('{')) {
-        set_error(out_error_message, "Expected JSON object.");
-        return false;
+        return status_failure(JsonErrorCode::TYPE_MISMATCH, "Expected JSON object.");
     }
 
-    return parse_object_body(property_parser, out_error_message);
+    return parse_object_body(property_parser);
 }
 
-bool JsonReader::parse_array(const ArrayValueParser& value_parser, std::string* out_error_message)
+JsonStatus JsonReader::parse_array(const ArrayValueParser& value_parser)
 {
+    if (!value_parser) {
+        return status_failure(
+            JsonErrorCode::INVALID_ARGUMENT, "Array value parser callback must not be empty.");
+    }
+
     if (!consume('[')) {
-        set_error(out_error_message, "Expected array value.");
-        return false;
+        return status_failure(JsonErrorCode::TYPE_MISMATCH, "Expected array value.");
     }
 
     bool first_value = true;
     while (true) {
         skip_whitespace();
         if (consume(']')) {
-            return true;
+            return json_ok();
         }
 
         if (!first_value) {
             if (!consume(',')) {
-                set_error(out_error_message, "Expected ',' between array values.");
-                return false;
+                return status_failure(
+                    JsonErrorCode::SYNTAX_ERROR, "Expected ',' between array values.");
             }
 
             skip_whitespace();
         }
 
-        if (!value_parser(this, out_error_message)) {
-            return false;
+        const JsonStatus element_status = value_parser(*this);
+        if (!element_status) {
+            return element_status;
         }
 
         first_value = false;
     }
 }
 
-bool JsonReader::parse_string(std::string* out_value, std::string* out_error_message)
+JsonResult<std::string> JsonReader::parse_string()
 {
-    if (out_value == nullptr) {
-        set_error(out_error_message, "String output parameter must not be null.");
-        return false;
-    }
-
     if (!consume('"')) {
-        set_error(out_error_message, "Expected string value.");
-        return false;
+        return result_failure<std::string>(JsonErrorCode::TYPE_MISMATCH, "Expected string value.");
     }
 
     std::string parsed;
     while (!is_at_end()) {
-        const char character = m_input[m_position++];
+        const char character = input_text[position++];
         if (character == '"') {
-            *out_value = std::move(parsed);
-            return true;
+            return JsonResult<std::string>::success(std::move(parsed));
         }
 
         if (character == '\\') {
             if (is_at_end()) {
-                set_error(out_error_message, "Unexpected end of input in string escape sequence.");
-                return false;
+                return result_failure<std::string>(JsonErrorCode::SYNTAX_ERROR,
+                    "Unexpected end of input in string escape sequence.");
             }
 
-            const char escaped = m_input[m_position++];
+            const char escaped = input_text[position++];
             switch (escaped) {
             case '"':
             case '\\':
@@ -209,208 +188,178 @@ bool JsonReader::parse_string(std::string* out_value, std::string* out_error_mes
                 parsed += '\t';
                 break;
             case 'u': {
-                if (m_position + 4 > m_input.size()) {
-                    set_error(out_error_message, "Incomplete unicode escape sequence in JSON string.");
-                    return false;
+                if (position + 4 > input_text.size()) {
+                    return result_failure<std::string>(JsonErrorCode::SYNTAX_ERROR,
+                        "Incomplete unicode escape sequence in JSON string.");
                 }
 
                 unsigned int code_point = 0;
-                for (int index = 0; index < 4; ++index) {
+                for (std::size_t index = 0; index < 4; ++index) {
                     unsigned int nibble = 0;
-                    if (!parse_hex_digit(m_input[m_position + index], nibble)) {
-                        set_error(out_error_message, "Invalid unicode escape sequence in JSON string.");
-                        return false;
+                    if (!parse_hex_digit(input_text[position + index], nibble)) {
+                        return result_failure<std::string>(JsonErrorCode::SYNTAX_ERROR,
+                            "Invalid unicode escape sequence in JSON string.");
                     }
 
                     code_point = (code_point << 4) | nibble;
                 }
 
-                m_position += 4;
+                position += 4;
                 if (code_point > 0x7f) {
-                    set_error(out_error_message, "Unsupported unicode escape sequence in JSON string.");
-                    return false;
+                    return result_failure<std::string>(JsonErrorCode::SYNTAX_ERROR,
+                        "Unsupported unicode escape sequence in JSON string.");
                 }
 
                 parsed += static_cast<char>(code_point);
                 break;
             }
             default:
-                set_error(out_error_message, "Unsupported escape sequence in JSON string.");
-                return false;
+                return result_failure<std::string>(
+                    JsonErrorCode::SYNTAX_ERROR, "Unsupported escape sequence in JSON string.");
             }
         } else {
             if (static_cast<unsigned char>(character) < 0x20) {
-                set_error(out_error_message, "JSON strings must escape control characters.");
-                return false;
+                return result_failure<std::string>(
+                    JsonErrorCode::SYNTAX_ERROR, "JSON strings must escape control characters.");
             }
 
             parsed += character;
         }
     }
 
-    set_error(out_error_message, "Unterminated JSON string.");
-    return false;
+    return result_failure<std::string>(JsonErrorCode::SYNTAX_ERROR, "Unterminated JSON string.");
 }
 
-bool JsonReader::parse_bool(bool* out_value, std::string* out_error_message)
+JsonResult<bool> JsonReader::parse_bool()
 {
-    if (out_value == nullptr) {
-        set_error(out_error_message, "Boolean output parameter must not be null.");
-        return false;
-    }
-
     if (match_literal("true")) {
-        *out_value = true;
-        return true;
+        return JsonResult<bool>::success(true);
     }
 
     if (match_literal("false")) {
-        *out_value = false;
-        return true;
+        return JsonResult<bool>::success(false);
     }
 
-    set_error(out_error_message, "Expected boolean value.");
-    return false;
+    return result_failure<bool>(JsonErrorCode::TYPE_MISMATCH, "Expected boolean value.");
 }
 
-bool JsonReader::parse_integer(int* out_value, std::string* out_error_message)
+JsonResult<int> JsonReader::parse_integer()
 {
-    if (out_value == nullptr) {
-        set_error(out_error_message, "Integer output parameter must not be null.");
-        return false;
+    const std::size_t saved_position = position;
+    const JsonResult<long> parsed = parse_long();
+    if (!parsed) {
+        return JsonResult<int>::failure(*parsed.error());
     }
 
-    long parsed = 0;
-    if (!parse_long(&parsed, out_error_message)) {
-        return false;
+    const long value = *parsed.value();
+    if (value < std::numeric_limits<int>::min() || value > std::numeric_limits<int>::max()) {
+        position = saved_position;
+        return result_failure<int>(JsonErrorCode::OVERFLOW_ERROR, "Integer value is out of range.");
     }
 
-    if (parsed < std::numeric_limits<int>::min() || parsed > std::numeric_limits<int>::max()) {
-        set_error(out_error_message, "Integer value is out of range.");
-        return false;
-    }
-
-    *out_value = static_cast<int>(parsed);
-    return true;
+    return JsonResult<int>::success(static_cast<int>(value));
 }
 
-bool JsonReader::parse_long(long* out_value, std::string* out_error_message)
+JsonResult<long> JsonReader::parse_long()
 {
-    if (out_value == nullptr) {
-        set_error(out_error_message, "Long output parameter must not be null.");
-        return false;
-    }
-
-    if (is_at_end()) {
-        set_error(out_error_message, "Expected integer value.");
-        return false;
-    }
-
-    const std::size_t start = m_position;
-    if (m_input[m_position] == '-') {
-        ++m_position;
-    }
-
-    if (m_position >= m_input.size() || !is_ascii_digit(m_input[m_position])) {
-        set_error(out_error_message, "Expected integer value.");
-        return false;
-    }
-
-    while (m_position < m_input.size() && is_ascii_digit(m_input[m_position])) {
-        ++m_position;
-    }
-
-    const std::string_view token = m_input.substr(start, m_position - start);
-    return convert_long(token, out_value, out_error_message);
+    return parse_signed_token<long>(input_text, position);
 }
 
-bool JsonReader::parse_int64(std::int64_t* out_value, std::string* out_error_message)
+JsonResult<std::int64_t> JsonReader::parse_int64()
 {
-    return parse_int64_token(m_input, m_position, out_value, out_error_message);
+    return parse_signed_token<std::int64_t>(input_text, position);
 }
 
-bool JsonReader::parse_uint64(std::uint64_t* out_value, std::string* out_error_message)
+JsonResult<std::uint64_t> JsonReader::parse_uint64()
 {
     const std::string_view bytes = remaining();
-    if (out_value == nullptr || bytes.empty()) {
-        set_error(out_error_message, "Expected unsigned integer.");
-        return false;
+    if (bytes.empty()) {
+        return result_failure<std::uint64_t>(
+            JsonErrorCode::TYPE_MISMATCH, "Expected unsigned integer.");
     }
 
     std::uint64_t parsed = 0;
-    const std::from_chars_result result = std::from_chars(bytes.data(), bytes.data() + bytes.size(), parsed);
-    if (result.ec != std::errc { }) {
-        set_error(out_error_message, "Invalid unsigned integer.");
-        return false;
+    const std::from_chars_result result
+        = std::from_chars(bytes.data(), bytes.data() + bytes.size(), parsed);
+    if (result.ec == std::errc::result_out_of_range) {
+        return result_failure<std::uint64_t>(
+            JsonErrorCode::OVERFLOW_ERROR, "Invalid unsigned integer.");
     }
 
-    m_position += static_cast<std::size_t>(result.ptr - bytes.data());
-    *out_value = parsed;
-    return true;
+    if (result.ec != std::errc { }) {
+        return result_failure<std::uint64_t>(
+            JsonErrorCode::TYPE_MISMATCH, "Invalid unsigned integer.");
+    }
+
+    position += static_cast<std::size_t>(result.ptr - bytes.data());
+    return JsonResult<std::uint64_t>::success(parsed);
 }
 
-bool JsonReader::parse_string_array(std::vector<std::string>* out_values, std::string* out_error_message)
+JsonResult<std::vector<std::string>> JsonReader::parse_string_array()
 {
-    if (out_values == nullptr) {
-        set_error(out_error_message, "Array output parameter must not be null.");
-        return false;
-    }
-
-    out_values->clear();
-    const auto parse_element = [out_values](JsonReader* reader, std::string* nested_error_message) -> bool {
-        std::string value;
-        if (!reader->parse_string(&value, nested_error_message)) {
-            return false;
+    std::vector<std::string> values;
+    const auto parse_element = [&values](JsonReader& reader) -> JsonStatus {
+        const JsonResult<std::string> parsed = reader.parse_string();
+        if (!parsed) {
+            return JsonStatus::failure(*parsed.error());
         }
 
-        out_values->push_back(std::move(value));
-        return true;
+        values.push_back(*parsed.value());
+        return json_ok();
     };
-    return parse_array(parse_element, out_error_message);
+    const JsonStatus array_status = parse_array(parse_element);
+    if (!array_status) {
+        return JsonResult<std::vector<std::string>>::failure(*array_status.error());
+    }
+
+    return JsonResult<std::vector<std::string>>::success(std::move(values));
 }
 
-bool JsonReader::skip_value(std::string* out_error_message)
+JsonStatus JsonReader::skip_value()
 {
     skip_whitespace();
     if (is_at_end()) {
-        set_error(out_error_message, "Expected JSON value.");
-        return false;
+        return status_failure(JsonErrorCode::SYNTAX_ERROR, "Expected JSON value.");
     }
 
-    const char current = m_input[m_position];
+    const char current = input_text[position];
     if (current == '"') {
-        std::string ignored;
-        return parse_string(&ignored, out_error_message);
+        const JsonResult<std::string> ignored = parse_string();
+        if (!ignored) {
+            return JsonStatus::failure(*ignored.error());
+        }
+        return json_ok();
     }
 
     if (current == '{') {
-        ++m_position;
-        const auto skip_property = [](const std::string&, JsonReader* reader, std::string* nested_error_message) -> bool {
-            return reader->skip_value(nested_error_message);
+        ++position;
+        const auto skip_property = [](std::string_view, JsonReader& reader) -> JsonStatus {
+            return reader.skip_value();
         };
-        return parse_object_body(skip_property, out_error_message);
+        return parse_object_body(skip_property);
     }
 
     if (current == '[') {
-        ++m_position;
+        ++position;
         bool first_value = true;
         while (true) {
             skip_whitespace();
             if (consume(']')) {
-                return true;
+                return json_ok();
             }
 
             if (!first_value) {
                 if (!consume(',')) {
-                    set_error(out_error_message, "Expected ',' between nested array values.");
-                    return false;
+                    return status_failure(
+                        JsonErrorCode::SYNTAX_ERROR, "Expected ',' between nested array values.");
                 }
 
                 skip_whitespace();
             }
 
-            if (!skip_value(out_error_message)) {
-                return false;
+            const JsonStatus element_status = skip_value();
+            if (!element_status) {
+                return element_status;
             }
 
             first_value = false;
@@ -418,52 +367,57 @@ bool JsonReader::skip_value(std::string* out_error_message)
     }
 
     if (current == 't' || current == 'f') {
-        bool ignored = false;
-        return parse_bool(&ignored, out_error_message);
+        const JsonResult<bool> ignored = parse_bool();
+        if (!ignored) {
+            return JsonStatus::failure(*ignored.error());
+        }
+        return json_ok();
     }
 
     if (current == '-' || is_ascii_digit(current)) {
-        std::int64_t ignored = 0;
-        return parse_int64(&ignored, out_error_message);
+        const JsonResult<std::int64_t> ignored = parse_int64();
+        if (!ignored) {
+            return JsonStatus::failure(*ignored.error());
+        }
+        return json_ok();
     }
 
-    set_error(out_error_message, "Unsupported JSON value.");
-    return false;
+    return status_failure(JsonErrorCode::SYNTAX_ERROR, "Unsupported JSON value.");
 }
 
-bool JsonReader::parse_object_body(const ObjectPropertyParser& property_parser, std::string* out_error_message)
+JsonStatus JsonReader::parse_object_body(const ObjectPropertyParser& property_parser)
 {
     bool first_property = true;
     while (true) {
         skip_whitespace();
 
         if (consume('}')) {
-            return true;
+            return json_ok();
         }
 
         if (!first_property) {
             if (!consume(',')) {
-                set_error(out_error_message, "Expected ',' between object properties.");
-                return false;
+                return status_failure(
+                    JsonErrorCode::SYNTAX_ERROR, "Expected ',' between object properties.");
             }
 
             skip_whitespace();
         }
 
-        std::string key;
-        if (!parse_string(&key, out_error_message)) {
-            return false;
+        const JsonResult<std::string> key = parse_string();
+        if (!key) {
+            return JsonStatus::failure(*key.error());
         }
 
         skip_whitespace();
         if (!consume(':')) {
-            set_error(out_error_message, "Expected ':' after object key.");
-            return false;
+            return status_failure(JsonErrorCode::SYNTAX_ERROR, "Expected ':' after object key.");
         }
 
         skip_whitespace();
-        if (!property_parser(key, this, out_error_message)) {
-            return false;
+        const JsonStatus property_status = property_parser(*key.value(), *this);
+        if (!property_status) {
+            return property_status;
         }
 
         first_property = false;
@@ -472,35 +426,35 @@ bool JsonReader::parse_object_body(const ObjectPropertyParser& property_parser, 
 
 bool JsonReader::consume(char expected)
 {
-    if (m_position >= m_input.size() || m_input[m_position] != expected) {
+    if (position >= input_text.size() || input_text[position] != expected) {
         return false;
     }
 
-    ++m_position;
+    ++position;
     return true;
 }
 
 bool JsonReader::match_literal(const char* literal)
 {
     const std::size_t literal_length = std::strlen(literal);
-    if (m_input.compare(m_position, literal_length, literal) != 0) {
+    if (input_text.compare(position, literal_length, literal) != 0) {
         return false;
     }
 
-    m_position += literal_length;
+    position += literal_length;
     return true;
 }
 
 void JsonReader::skip_whitespace()
 {
-    while (m_position < m_input.size() && is_json_whitespace(m_input[m_position])) {
-        ++m_position;
+    while (position < input_text.size() && is_json_whitespace(input_text[position])) {
+        ++position;
     }
 }
 
 bool JsonReader::is_at_end() const
 {
-    return m_position >= m_input.size();
+    return position >= input_text.size();
 }
 
 } // namespace rots::json

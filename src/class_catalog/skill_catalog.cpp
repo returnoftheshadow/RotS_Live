@@ -214,10 +214,10 @@ std::string_view skill_name(int index)
     return entry->name;
 }
 
-int find_skill_index_for_file_key(std::string_view key)
+std::optional<int> find_skill_index_for_file_key(std::string_view key)
 {
     if (key.empty()) {
-        return -1;
+        return std::nullopt;
     }
 
     for (std::size_t index = 0; index < DEFINED_SKILLS.size(); ++index) {
@@ -225,7 +225,7 @@ int find_skill_index_for_file_key(std::string_view key)
             return static_cast<int>(index);
         }
     }
-    return -1;
+    return std::nullopt;
 }
 
 std::string_view specialization_name(int specialization)

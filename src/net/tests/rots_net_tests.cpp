@@ -18,7 +18,6 @@
 #if defined(__linux__)
 #include <arpa/inet.h>
 #include <netinet/tcp.h>
-#include <unistd.h>
 #endif
 
 namespace {
@@ -361,29 +360,34 @@ TEST(RotsNetQuality, AConnectionToThisMachineIsReadAndMarked)
 // Every 127.x.x.x address is this machine, not only the one at the other end.
 TEST(RotsNetQuality, AnyLoopbackAddressIsThisMachine)
 {
-    uint16_t port = 0;
-    const SocketType listener = socket_test_support::open_loopback_listener(port);
-    ASSERT_TRUE(rots_net::is_valid_socket(listener));
-    const int client = socket(AF_INET, SOCK_STREAM, 0);
-    ASSERT_GE(client, 0);
+    using socket_test_support::ScopedSocket;
+    std::uint16_t port = 0;
+    const SocketType listener_handle = socket_test_support::open_loopback_listener(port);
+    ScopedSocket listener(listener_handle);
+    ASSERT_TRUE(listener.is_valid());
+
+    const SocketType client_handle = socket(AF_INET, SOCK_STREAM, 0);
+    ScopedSocket client(client_handle);
+    ASSERT_TRUE(client.is_valid());
+
     sockaddr_in from = {};
     from.sin_family = AF_INET;
     from.sin_addr.s_addr = inet_addr("127.0.0.2");
-    ASSERT_EQ(bind(client, reinterpret_cast<sockaddr*>(&from), sizeof(from)), 0);
+    ASSERT_EQ(bind(client.get(), reinterpret_cast<sockaddr*>(&from), sizeof(from)), 0);
+
     sockaddr_in to = {};
     to.sin_family = AF_INET;
     to.sin_port = htons(port);
     to.sin_addr.s_addr = loopback_address();
-    ASSERT_EQ(connect(client, reinterpret_cast<sockaddr*>(&to), sizeof(to)), 0);
-    const int accepted = accept(listener, nullptr, nullptr);
-    ASSERT_GE(accepted, 0);
+    ASSERT_EQ(connect(client.get(), reinterpret_cast<sockaddr*>(&to), sizeof(to)), 0);
+
+    const SocketType accepted_handle = rots_net::accept(listener.get());
+    ScopedSocket accepted(accepted_handle);
+    ASSERT_TRUE(accepted.is_valid());
 
     rots_net::ConnectionQuality quality;
-    const bool was_read = rots_net::read_connection_quality(accepted, &quality);
-    const bool is_cut_short = is_tcp_info_cut_to_an_int(accepted);
-    close(accepted);
-    close(client);
-    rots_net::close_socket(listener);
+    const bool was_read = rots_net::read_connection_quality(accepted.get(), &quality);
+    const bool is_cut_short = is_tcp_info_cut_to_an_int(accepted.get());
 
     if (is_cut_short) {
         EXPECT_FALSE(was_read);

@@ -1,5 +1,5 @@
-#ifndef CRASHSAVE_SCHEDULE_H
-#define CRASHSAVE_SCHEDULE_H
+#ifndef ROTS_CLOCKS_CRASHSAVE_SCHEDULE_H
+#define ROTS_CLOCKS_CRASHSAVE_SCHEDULE_H
 
 // Converts a configured crash-save interval (seconds) into game-loop pulses, clamping the
 // interval to at least 15 seconds and tics_per_second to at least 1.
@@ -15,4 +15,4 @@ struct AutosaveTimer {
     bool tick(int interval_pulses);
 };
 
-#endif // CRASHSAVE_SCHEDULE_H
+#endif // ROTS_CLOCKS_CRASHSAVE_SCHEDULE_H

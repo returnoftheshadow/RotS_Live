@@ -1,18 +1,33 @@
 #ifndef ROTS_LEGACY_ARCHIVE_LEGACY_CHARACTER_ARCHIVE_H
 #define ROTS_LEGACY_ARCHIVE_LEGACY_CHARACTER_ARCHIVE_H
 
+#include "rots/outcome/outcome.h"
+
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 // Archives retired legacy character files into write-once bundles under <root>/<ARCHIVE_ROOT_NAME>/
 // and copies bundles back without modifying the archive. Assumes offline or single-writer access
-// for each character path. Owner-only permission clamping applies on POSIX hosts only.
+// for each character path. Owner-only permission clamping applies on POSIX hosts only. Operations
+// that move or copy files report non-fatal permission, timestamp, or cleanup warnings in the
+// returned result's `warning` field while still succeeding.
 namespace legacy_archive {
 
 // Directory name under the game lib root that stores archived legacy character bundles.
 inline constexpr std::string_view ARCHIVE_ROOT_NAME = "legacy_archive";
+
+// Categorizes why a legacy archive operation failed.
+enum class ArchiveError {
+    INVALID_ARGUMENT, // Caller passed an empty, malformed, or unreserved argument.
+    UNSAFE_PATH, // Path contains unsafe characters, a symlink, or an unexpected entry.
+    CONFLICT, // Target file or bundle already exists or duplicates another entry.
+    NOT_FOUND, // Required source file or requested bundle does not exist.
+    IO_FAILURE, // Filesystem operation failed before completion.
+    ROLLBACK_INCOMPLETE // Operation failed and rollback or copy cleanup left partial state behind.
+};
 
 // Source legacy files belonging to one character conversion.
 struct LegacyFileSet {
@@ -46,14 +61,41 @@ struct ArchivedFile {
     std::filesystem::path archived_path;
 };
 
+// Failure details for a legacy archive operation.
+struct ArchiveFailure {
+    // Failure category guiding caller recovery.
+    ArchiveError code = ArchiveError::IO_FAILURE;
+    // Human-readable diagnostic explaining what failed.
+    std::string message;
+    // Files remaining in a bundle after an incomplete move rollback (archive_files,
+    // archive_remaining_files_into_bundle, rollback_archived_bundle); empty for copy-cleanup
+    // failures (restore_bundle, backup_replaced_account_files) and all other errors.
+    std::vector<ArchivedFile> unrestored_files;
+};
+
+// Value returned by a fallible archive operation, or the failure that prevented it.
+template <class Value>
+using ArchiveOutcome = rots::outcome::Outcome<Value, ArchiveFailure>;
+
+// Result of a fallible archive operation that produces no value on success.
+using ArchiveStatus = rots::outcome::Outcome<std::monostate, ArchiveFailure>;
+
 // Result of moving a character's legacy files into a reserved archive bundle.
 struct ArchivedBundle {
     // Path to the populated bundle directory.
     std::filesystem::path bundle_dir;
     // Unique bundle identifier; format matches ReservedBundle::bundle_id.
     std::string bundle_id;
-    // Files currently remaining inside the bundle after move or partial rollback.
+    // Files moved into the bundle; rollback_archived_bundle() retains any unrestored entries here.
     std::vector<ArchivedFile> moved_files;
+    // Non-fatal metadata warning produced on success; empty when clean.
+    std::string warning;
+};
+
+// Outcome of rolling back an archived bundle to its original live paths.
+struct RollbackResult {
+    // Non-fatal cleanup or metadata warning produced on success; empty when clean.
+    std::string warning;
 };
 
 // Summary of one existing archived bundle discovered on disk.
@@ -74,6 +116,8 @@ struct RestoreResult {
     std::string bundle_id;
     // Destination paths written in players/, plrobjs/, and exploits/.
     std::vector<std::filesystem::path> restored_files;
+    // Non-fatal metadata warning produced on success; empty when clean.
+    std::string warning;
 };
 
 // Outcome of backing up an account copy's files before they are replaced or deleted.
@@ -84,6 +128,8 @@ struct AccountBackupResult {
     std::filesystem::path backup_dir;
     // Destination paths copied into backup_dir.
     std::vector<std::filesystem::path> backed_up_files;
+    // Non-fatal metadata warning produced on success; empty when clean.
+    std::string warning;
 };
 
 // Encodes one path segment reversibly so no stored name matches a Windows reserved device name.
@@ -98,75 +144,64 @@ struct AccountBackupResult {
 [[nodiscard]] std::filesystem::path character_archive_directory(
     const std::filesystem::path& root_directory, std::string_view character_name);
 
-// Reserves a fresh write-once bundle directory; resets out_reserved first.
-// Negative migrated_at and idnum values are clamped to 0. The bundle ID is unique across all
-// archive folders for character_name.
-[[nodiscard]] bool reserve_bundle(const std::filesystem::path& root_directory,
-    std::string_view character_name, long migrated_at, long idnum,
-    ReservedBundle& out_reserved, std::string& out_error_message);
+// Reserves a fresh write-once bundle directory for character_name. Negative migrated_at and idnum
+// values are clamped to 0. The bundle ID is unique across all archive folders for character_name.
+[[nodiscard]] ArchiveOutcome<ReservedBundle> reserve_bundle(
+    const std::filesystem::path& root_directory, std::string_view character_name,
+    long migrated_at, long idnum);
 
-// Removes an unused reserved bundle directory; leaves populated directories intact.
-// Appends unexpected cleanup errors to *out_error_message when non-null.
-void release_reserved_bundle(ReservedBundle& in_out_reserved,
-    std::string* out_error_message = nullptr);
+// Removes an unused reserved bundle directory and clears in_out_reserved.active; leaves populated
+// directories intact. Returns a failure if cleanup encounters an unexpected filesystem error.
+[[nodiscard]] ArchiveStatus release_reserved_bundle(ReservedBundle& in_out_reserved);
 
-// Moves existing legacy files into in_out_reserved's bundle directory. On failure, rolls back
-// moved files and leaves any unrestored entries in out_archived.moved_files (empty means
-// rollback completed cleanly). On true return, out_error_message may contain non-fatal
-// permission or timestamp warnings.
-[[nodiscard]] bool archive_files(ReservedBundle& in_out_reserved, const LegacyFileSet& sources,
-    ArchivedBundle& out_archived, std::string& out_error_message);
+// Moves existing legacy files into in_out_reserved's bundle directory and marks in_out_reserved
+// inactive while leaving in_out_reserved.bundle_dir and in_out_reserved.bundle_id readable. On
+// failure, rolls back moved files and reports any unrestored entries in
+// ArchiveFailure::unrestored_files (with code ROLLBACK_INCOMPLETE).
+[[nodiscard]] ArchiveOutcome<ArchivedBundle> archive_files(
+    ReservedBundle& in_out_reserved, const LegacyFileSet& sources);
 
-// Moves remaining legacy files into an existing non-symlink bundle directory.
-// Refuses symlinks, unsafe filenames, or a file that bundle_dir already holds, escaped or not.
-// Callers must pass an internally managed bundle_dir and bundle_id. On failure, rolls back
-// only files moved by this call and leaves any unrestored entries in out_archived.moved_files.
-// On true return, out_error_message may contain non-fatal permission or timestamp warnings.
-[[nodiscard]] bool archive_remaining_files_into_bundle(
+// Moves remaining legacy files into an existing non-symlink bundle directory. Refuses symlinks,
+// unsafe filenames, or a file that bundle_dir already holds, escaped or not. Callers must pass an
+// internally managed bundle_dir and bundle_id. On failure, rolls back only files moved by this
+// call and reports any unrestored entries in ArchiveFailure::unrestored_files.
+[[nodiscard]] ArchiveOutcome<ArchivedBundle> archive_remaining_files_into_bundle(
     const std::filesystem::path& bundle_dir, std::string_view bundle_id,
-    const LegacyFileSet& sources, ArchivedBundle& out_archived,
-    std::string& out_error_message);
+    const LegacyFileSet& sources);
 
-// Undoes archive_files() by moving archived files back to their original paths. On partial
-// failure, leaves unrestored entries in in_out_archived.moved_files and the bundle directory
-// intact, populates out_error_message, and returns false. On true return, out_error_message
-// may contain non-fatal cleanup or metadata warnings.
-[[nodiscard]] bool rollback_archived_bundle(
-    ArchivedBundle& in_out_archived, std::string& out_error_message);
+// Undoes archive_files() by moving archived files back to their original paths and clearing
+// in_out_archived.moved_files. On partial failure, keeps unrestored entries in both
+// in_out_archived.moved_files and ArchiveFailure::unrestored_files, leaving the bundle intact.
+[[nodiscard]] ArchiveOutcome<RollbackResult> rollback_archived_bundle(
+    ArchivedBundle& in_out_archived);
 
 // Lists archived bundles for character_name ordered numerically by timestamp, idnum, and seq.
 // Skips empty directories, replaced-account-* backups, non-matching bundle names, and bundle-level
-// symlinks; returns false if a bundle contains a symlink or symlinked subdirectory, or if an
-// archive ancestor is a symlink.
-[[nodiscard]] bool list_bundles(const std::filesystem::path& root_directory,
-    std::string_view character_name, std::vector<BundleSummary>& out_bundles,
-    std::string& out_error_message);
+// symlinks; fails if a bundle contains a symlink or symlinked subdirectory, or if an archive
+// ancestor is a symlink.
+[[nodiscard]] ArchiveOutcome<std::vector<BundleSummary>> list_bundles(
+    const std::filesystem::path& root_directory, std::string_view character_name);
 
 // Copies archived files from bundle_id back into live legacy directories while keeping the
 // archive intact; verifies archived basenames match character_name and refuses duplicate decoded
 // targets, symlinks (including archive/live ancestors), existing live files, or a bundle ID found
-// in both of the character's folders. On true return, out_error_message may contain non-fatal
-// permission or timestamp warnings.
-[[nodiscard]] bool restore_bundle(const std::filesystem::path& root_directory,
-    std::string_view character_name, std::string_view bundle_id,
-    RestoreResult& out_result, std::string& out_error_message);
+// in both of the character's folders.
+[[nodiscard]] ArchiveOutcome<RestoreResult> restore_bundle(
+    const std::filesystem::path& root_directory, std::string_view character_name,
+    std::string_view bundle_id);
 
 // Copies existing regular non-symlink account-copy files into a write-once directory named by
 // AccountBackupResult::backup_id under character_archive_directory(). Negative backed_up_at and
-// idnum values are clamped to 0. Skips missing or empty paths; leaves out_result empty (creating no
-// directory) if no source file exists. Returns false on non-regular/symlink entries, unsafe
-// filenames, or duplicate encoded filenames. On failure, removes copied files and the empty backup
-// directory. On true return, out_error_message may contain non-fatal permission or timestamp
-// warnings.
-[[nodiscard]] bool backup_replaced_account_files(const std::filesystem::path& root_directory,
-    std::string_view character_name, long backed_up_at, long idnum,
-    const std::vector<std::filesystem::path>& source_files,
-    AccountBackupResult& out_result, std::string& out_error_message);
+// idnum values are clamped to 0. Skips missing or empty paths and returns an empty result
+// (creating no directory) if no source file exists. Fails on non-regular/symlink entries, unsafe
+// filenames, or duplicate encoded filenames, removing any copied files and the empty backup dir.
+[[nodiscard]] ArchiveOutcome<AccountBackupResult> backup_replaced_account_files(
+    const std::filesystem::path& root_directory, std::string_view character_name,
+    long backed_up_at, long idnum, const std::vector<std::filesystem::path>& source_files);
 
-// Deletes a backup whose originals are all still in place, and resets in_out_backup. Returns
-// false, keeping in_out_backup, if a file or the directory could not be removed.
-[[nodiscard]] bool discard_account_backup(
-    AccountBackupResult& in_out_backup, std::string& out_error_message);
+// Deletes a backup whose originals are all still in place, and resets in_out_backup. Fails,
+// keeping in_out_backup, if any file or the directory could not be removed.
+[[nodiscard]] ArchiveStatus discard_account_backup(AccountBackupResult& in_out_backup);
 
 } // namespace legacy_archive
 

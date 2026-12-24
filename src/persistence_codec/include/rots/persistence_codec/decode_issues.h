@@ -71,7 +71,7 @@ struct DecodeIssues {
     }
 
     // Count every failure, retaining only the first limit details.
-    void report(SourcePosition source, DecodeField field, DecodeReason reason)
+    void report(const SourcePosition& source, DecodeField field, DecodeReason reason)
     {
         ++observed;
         if (details.size() < limit) {
