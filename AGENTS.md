@@ -61,6 +61,7 @@ These rules cover new code, new tests and the test helpers they use. Do not conv
 - If a portable or cross-platform option is available without additional cost, prefer it, such as `std::filesystem`, `std::chrono` or `<fstream>` over a POSIX call. Do not make cross-platform concerns a blocker: Linux-specific code is fine when it is the better choice. Component libraries keep the stricter rule in "Component Libraries" above.
 - Give every variable, parameter and function a name that says what it holds or does, such as `remaining_hours` or `variable_index`. `i` is fine as the counter of a short loop; otherwise avoid one- and two-letter names, and vague ones such as `tmp` and `data`.
 - Prefer standard types (`std::string`, `std::string_view`, `std::array`, `std::vector`, `std::optional`) to raw buffers, and named constants to magic numbers.
+- Write out a variable's type, so a reader can tell a `std::optional` from a success-or-error result. Use `auto` only for an iterator, a lambda, a structured binding, a type already on the line (such as a cast or `std::make_unique<T>`), or a type that cannot be written. Range-based `for` loops spell out the element type too, where reasonable. In a loop over a map, write `const std::pair<const Key, Value>&`: without the inner `const`, every entry is copied.
 - Brace every block and put one statement on a line.
 - Example: `src/protocol.h`, `src/protocol.cpp` and their tests.
 
