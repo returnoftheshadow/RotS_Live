@@ -368,11 +368,11 @@ TEST_F(RotstoolFixturesWrite, ReportsTheExactRejectedOptionBeforeOpeningTheSpec)
         { { "--random-seed=4294967296x" }, "Illegal random seed 4294967296x; use a whole number with no sign." },
         { { "--random-seed=+1" }, "Illegal random seed +1; use a whole number with no sign." },
     };
-    for (const auto& invalid : invalid_options) {
+    for (const std::pair<std::vector<std::string>, std::string>& invalid : invalid_options) {
         SCOPED_TRACE(invalid.second);
         std::vector<std::string> arguments { "fixtures", "write", missing };
         arguments.insert(arguments.end(), invalid.first.begin(), invalid.first.end());
-        const auto result = run_tool(arguments);
+        const RunResult result = run_tool(arguments);
         const std::string expected_error = "rotstool fixtures write: " + invalid.second + "\n"
             + std::string(rotstool::FIXTURES_WRITE_USAGE) + "\n";
         EXPECT_EQ(result.exit_code, 2);
@@ -386,23 +386,23 @@ TEST_F(RotstoolFixturesWrite, ReportsTheExactRejectedOptionBeforeOpeningTheSpec)
 TEST_F(RotstoolFixturesWrite, KeepsSeedDiagnosticsOffTheCommandStreamsAtBothUnsignedLimits)
 {
     const std::vector<std::string> seeds { "0", "4294967295" };
-    for (const auto& seed : seeds) {
+    for (const std::string& seed : seeds) {
         SCOPED_TRACE(seed);
-        const auto destination = lib / seed;
+        const std::filesystem::path destination = lib / seed;
         std::error_code error;
         ASSERT_TRUE(std::filesystem::create_directory(destination, error)) << error.message();
         const std::vector<std::string> arguments {
             "fixtures", "write", "--lib", destination.string(), "--random-seed=" + seed, spec_path.string()
         };
         testing::internal::CaptureStderr();
-        const auto result = run_tool(arguments);
-        const auto diagnostic = testing::internal::GetCapturedStderr();
+        const RunResult result = run_tool(arguments);
+        const std::string diagnostic = testing::internal::GetCapturedStderr();
         ASSERT_EQ(result.exit_code, 0) << result.err;
         EXPECT_TRUE(result.err.empty());
         EXPECT_EQ(result.out.find("Random numbers"), std::string::npos);
-        const auto line_end = diagnostic.find('\n');
-        const auto first_line = diagnostic.substr(0, line_end);
-        const auto suffix = " :: Random numbers seeded with " + seed + " from --random-seed.";
+        const std::size_t line_end = diagnostic.find('\n');
+        const std::string first_line = diagnostic.substr(0, line_end);
+        const std::string suffix = " :: Random numbers seeded with " + seed + " from --random-seed.";
         constexpr std::size_t TIMESTAMP_WIDTH = 19;
         ASSERT_GE(first_line.size(), TIMESTAMP_WIDTH);
         EXPECT_EQ(first_line.substr(TIMESTAMP_WIDTH), suffix);

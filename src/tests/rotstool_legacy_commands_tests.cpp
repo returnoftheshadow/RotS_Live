@@ -26,7 +26,7 @@ public:
     ScopedTempDir()
     {
         static std::atomic<unsigned long long> counter { 0 };
-        const auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
+        const std::chrono::steady_clock::rep tick = std::chrono::steady_clock::now().time_since_epoch().count();
         const unsigned long long sequence = counter.fetch_add(1);
         std::error_code temp_error;
         const fs::path base = fs::temp_directory_path(temp_error);
@@ -139,7 +139,7 @@ std::string make_character_json(std::string_view name, std::uint64_t persistent_
     rots::persistence_dto::CharacterRecord record;
     record.name = std::string(name);
     record.persistent_id = rots::domain_ids::PersistentId { persistent_id };
-    const auto encoded = rots::persistence_codec::encode_character(record);
+    const rots::persistence_codec::Result<std::string> encoded = rots::persistence_codec::encode_character(record);
     EXPECT_TRUE(encoded);
     if (!encoded) {
         return {};
@@ -270,7 +270,7 @@ TEST(RotstoolLegacyCommands, ListAndRestoreWithUnlinkBackUpAndPreserveSiblingCha
     const std::string updated_account_json = read_file(account_file);
     EXPECT_NE(updated_account_json.find("\"custom_meta\": \"keep-me\""), std::string::npos)
         << updated_account_json;
-    const auto decoded = rots::persistence_codec::decode_account(updated_account_json);
+    const rots::persistence_codec::Result<rots::persistence_dto::AccountRecord> decoded = rots::persistence_codec::decode_account(updated_account_json);
     ASSERT_TRUE(decoded);
     const rots::persistence_dto::AccountRecord& record = *decoded.value();
     ASSERT_EQ(record.characters.size(), 1u);

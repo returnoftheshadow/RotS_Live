@@ -15,6 +15,7 @@ namespace rotstool::paths {
 namespace {
 
 namespace disk = std::filesystem;
+using BoundaryResult = rots::outcome::Outcome<disk::path, BoundaryError>;
 
 // Portable temporary directory guard using standard C++ filesystem only.
 class BoundaryTempDir final {
@@ -176,13 +177,13 @@ TEST(PathBoundaryTests, ResolvesSymlinkedAncestorsAndRejectsBoundarySymlink)
     disk::create_directory_symlink(real_parent, ancestor_link, error);
     ASSERT_FALSE(error) << error.message();
 
-    const auto via_ancestor = resolve_boundary_path(ancestor_link / "child");
+    const BoundaryResult via_ancestor = resolve_boundary_path(ancestor_link / "child");
     ASSERT_TRUE(via_ancestor) << via_ancestor.error()->reason;
     EXPECT_EQ(*via_ancestor.value(), expected_canonical);
 
     const disk::path ancestor_child = ancestor_link / "child";
     const std::string ancestor_child_slash = ancestor_child.string() + "/";
-    const auto via_trailing_slash = resolve_boundary_path(ancestor_child_slash);
+    const BoundaryResult via_trailing_slash = resolve_boundary_path(ancestor_child_slash);
     ASSERT_TRUE(via_trailing_slash) << via_trailing_slash.error()->reason;
     EXPECT_EQ(*via_trailing_slash.value(), expected_canonical);
 
@@ -203,7 +204,7 @@ TEST(PathBoundaryTests, ResolvesSymlinkedAncestorsAndRejectsBoundarySymlink)
     EXPECT_FALSE(resolve_boundary_path(dangling, allow_absent));
 
     // A missing leaf beneath a symlinked ancestor resolves cleanly when absence is allowed.
-    const auto missing_child = resolve_boundary_path(ancestor_link / "future-child", allow_absent);
+    const BoundaryResult missing_child = resolve_boundary_path(ancestor_link / "future-child", allow_absent);
     ASSERT_TRUE(missing_child) << missing_child.error()->reason;
     const disk::path& missing_child_path = *missing_child.value();
     const disk::path expected_missing = expected_canonical.parent_path() / "future-child";
@@ -311,7 +312,7 @@ TEST(PathBoundaryTests, HandlesRootChainsLoopsAndMissingIntermediates)
     std::error_code error;
     const disk::path temp_path = temp.path();
     const disk::path root_path = temp_path.root_path();
-    const auto resolved_root = resolve_boundary_path(root_path);
+    const BoundaryResult resolved_root = resolve_boundary_path(root_path);
     ASSERT_TRUE(resolved_root) << resolved_root.error()->reason;
     EXPECT_EQ(*resolved_root.value(), root_path);
 
@@ -326,7 +327,7 @@ TEST(PathBoundaryTests, HandlesRootChainsLoopsAndMissingIntermediates)
         LeafExistencePolicy::MAY_BE_ABSENT,
     };
     const disk::path missing_nested_path = real_parent / "missing-a" / "missing-b";
-    const auto nested_missing = resolve_boundary_path(missing_nested_path, allow_absent);
+    const BoundaryResult nested_missing = resolve_boundary_path(missing_nested_path, allow_absent);
     ASSERT_TRUE(nested_missing) << nested_missing.error()->reason;
     const disk::path& nested_missing_path = *nested_missing.value();
     const disk::path expected_nested = expected_child.parent_path() / "missing-a" / "missing-b";
@@ -334,7 +335,7 @@ TEST(PathBoundaryTests, HandlesRootChainsLoopsAndMissingIntermediates)
 
     // Repeated trailing slashes normalize cleanly.
     const std::string real_child_slashes = real_child.string() + "///";
-    const auto repeated_slashes = resolve_boundary_path(real_child_slashes);
+    const BoundaryResult repeated_slashes = resolve_boundary_path(real_child_slashes);
     ASSERT_TRUE(repeated_slashes) << repeated_slashes.error()->reason;
     EXPECT_EQ(*repeated_slashes.value(), expected_child);
 
@@ -352,7 +353,7 @@ TEST(PathBoundaryTests, HandlesRootChainsLoopsAndMissingIntermediates)
     disk::create_directory_symlink(link2, link1, error);
     ASSERT_FALSE(error) << error.message();
 
-    const auto via_chain = resolve_boundary_path(link1 / "child");
+    const BoundaryResult via_chain = resolve_boundary_path(link1 / "child");
     ASSERT_TRUE(via_chain) << via_chain.error()->reason;
     EXPECT_EQ(*via_chain.value(), expected_child);
     EXPECT_FALSE(resolve_boundary_path(link1));
@@ -388,7 +389,7 @@ TEST(PathBoundaryTests, HandlesRootChainsLoopsAndMissingIntermediates)
     {
         const WorkingDirectoryGuard cwd_guard(link1);
         ASSERT_TRUE(cwd_guard.active());
-        const auto relative_child = resolve_boundary_path("child");
+        const BoundaryResult relative_child = resolve_boundary_path("child");
         ASSERT_TRUE(relative_child) << relative_child.error()->reason;
         EXPECT_EQ(*relative_child.value(), expected_child);
     }

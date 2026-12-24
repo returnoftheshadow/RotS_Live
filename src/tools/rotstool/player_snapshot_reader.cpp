@@ -26,15 +26,15 @@ bool PlayerSnapshotReader::list(std::vector<SnapshotFile>& out_files)
 {
     out_files.clear();
     std::error_code error;
-    const auto root = disk::symlink_status(snapshot_root, error);
+    const disk::file_status root = disk::symlink_status(snapshot_root, error);
     if (!disk::is_directory(root)) {
         return fail("SNAPSHOT_NOT_A_DIRECTORY", { }, error.value());
     }
 
     for (const std::string folder :
         { "accounts", "players", "plrobjs", "exploits", "legacy_archive" }) {
-        const auto top = snapshot_root / folder;
-        const auto status = disk::symlink_status(top, error);
+        const disk::path top = snapshot_root / folder;
+        const disk::file_status status = disk::symlink_status(top, error);
         if (status.type() == disk::file_type::none) {
             return fail("UNREADABLE_ENTRY", folder, error.value());
         }
@@ -59,8 +59,8 @@ bool PlayerSnapshotReader::list(std::vector<SnapshotFile>& out_files)
 
         disk::recursive_directory_iterator entry(top, error);
         for (; !error && entry != disk::recursive_directory_iterator(); entry.increment(error)) {
-            const auto relative = entry->path().lexically_relative(snapshot_root);
-            const auto type = entry->symlink_status(error).type();
+            const disk::path relative = entry->path().lexically_relative(snapshot_root);
+            const disk::file_type type = entry->symlink_status(error).type();
             if (error) {
                 return fail("UNREADABLE_ENTRY", relative, error.value());
             }
@@ -99,13 +99,13 @@ bool PlayerSnapshotReader::load(SnapshotFile& in_out_file, std::size_t& in_out_t
 
     // Look again right before opening, in case a link took the listed file's place.
     std::error_code error;
-    const auto path = snapshot_root / in_out_file.key;
-    const auto status = disk::symlink_status(path, error);
+    const disk::path path = snapshot_root / in_out_file.key;
+    const disk::file_status status = disk::symlink_status(path, error);
     if (error || !disk::is_regular_file(status)) {
         return fail("UNREADABLE_FILE", in_out_file.key, error.value());
     }
 
-    const auto size = disk::file_size(path, error);
+    const std::uintmax_t size = disk::file_size(path, error);
     if (error) {
         return fail("UNREADABLE_FILE", in_out_file.key, error.value());
     }
@@ -141,7 +141,7 @@ bool PlayerSnapshotReader::read(std::vector<SnapshotFile>& out_files)
     }
 
     std::size_t total = 0;
-    for (auto& file : out_files) {
+    for (SnapshotFile& file : out_files) {
         if (!load(file, total)) {
             return false;
         }
@@ -163,7 +163,7 @@ bool PlayerSnapshotReader::still_holds(const std::vector<SnapshotFile>& files)
 
     std::size_t total = 0;
     for (std::size_t index = 0; index < files.size(); ++index) {
-        auto& file = current[index];
+        SnapshotFile& file = current[index];
         if (file.key != files[index].key) {
             return fail("SNAPSHOT_CHANGED", file.key);
         }

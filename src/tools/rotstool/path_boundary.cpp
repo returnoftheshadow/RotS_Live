@@ -9,7 +9,7 @@ using Result = rots::outcome::Outcome<disk::path, BoundaryError>;
 // True when the native path representation contains an embedded NUL character.
 bool has_embedded_nul(const disk::path& path) noexcept
 {
-    const auto& native = path.native();
+    const disk::path::string_type& native = path.native();
     return native.find(disk::path::value_type {}) != disk::path::string_type::npos;
 }
 

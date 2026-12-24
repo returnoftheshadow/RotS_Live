@@ -81,7 +81,7 @@ class AlternatingRandomSource final : public rots::dice::RandomSource {
 
 // Serializes a stored server character with fixed birth/played fields for deterministic comparison.
 std::string saved_document(const char_file_u &stored) {
-    auto record = character_json::character_data_from_store(stored);
+    character_json::CharacterData record = character_json::character_data_from_store(stored);
     record.timers.birth = 1'600'000'000;
     record.timers.played_seconds = 0;
     return character_json::serialize_character_to_json(record);
@@ -90,7 +90,7 @@ std::string saved_document(const char_file_u &stored) {
 // Encodes a portable CharacterRecord through persistence_codec and reloads it via the server's
 // JSON reader so both wire format and login compatibility are checked.
 char_file_u round_trip_to_store(const rots::persistence_dto::CharacterRecord &record) {
-    const auto encoded = rots::persistence_codec::encode_character(record);
+    const rots::persistence_codec::Result<std::string> encoded = rots::persistence_codec::encode_character(record);
     EXPECT_TRUE(static_cast<bool>(encoded)) << "encode_character failed";
     char_file_u stored{};
     if (encoded) {
@@ -157,7 +157,7 @@ class RotstoolFixtureMaker : public testing::Test {
     FixtureResult make_with_scripted_draws(const FixtureSpec::Character &spec,
                                            int draw_count) const {
         AlternatingRandomSource random;
-        const auto result = make_fixture_character(
+        const FixtureResult result = make_fixture_character(
             spec, rots::domain_ids::PersistentId{FIXTURE_IDNUM}, FIXED_TIME, "", random);
         EXPECT_EQ(random.draw_count(), draw_count) << "level " << spec.level;
         return result;
@@ -166,22 +166,22 @@ class RotstoolFixtureMaker : public testing::Test {
 
 TEST_F(RotstoolFixtureMaker, CreatesEachRaceAndSexInOrderOnTheServersRandomStream) {
     const new_character_tests::ScopedRandomStream random_stream;
-    const auto &races = rots::class_catalog::playable_races();
+    const std::array<rots::class_catalog::PlayableRace, 10> &races = rots::class_catalog::playable_races();
     ASSERT_EQ(races.size(), 10u);
     constexpr unsigned int SEED = 72'321;
     FixtureSpec::Character spec = make_spec(1);
     spec.name = new_character_tests::CHARACTER_NAME;
     spec.load_room = rots::domain_ids::RoomVnum{login_tests::LOAD_ROOM_VNUM};
     ASSERT_TRUE(spec.profession_points.has_value());
-    const auto &split = spec.profession_points->split();
+    const rots::class_catalog::ProfessionPoints::Split &split = spec.profession_points->split();
 
     std::srand(SEED);
     std::vector<std::string> server_documents;
     server_documents.reserve(races.size() * 2);
-    for (const auto &race : races) {
+    for (const rots::class_catalog::PlayableRace &race : races) {
         for (const int sex : {SEX_MALE, SEX_FEMALE}) {
             const new_character_tests::CreationChoice choice{race.race, sex, split};
-            auto created = new_character_tests::create_on_server(choice);
+            new_character_tests::NewCharacter created = new_character_tests::create_on_server(choice);
             created.stored.last_logon = static_cast<long>(FIXED_TIME);
             // The creation dialogue sets wimp_level = 10, not create_on_server().
             created.stored.specials2.wimp_level = 10;
@@ -193,12 +193,12 @@ TEST_F(RotstoolFixtureMaker, CreatesEachRaceAndSexInOrderOnTheServersRandomStrea
     std::srand(SEED);
     rots::dice::StdlibRandomSource random;
     std::size_t position = 0;
-    for (const auto &race : races) {
+    for (const rots::class_catalog::PlayableRace &race : races) {
         for (const int sex : {SEX_MALE, SEX_FEMALE}) {
             SCOPED_TRACE(testing::Message() << race.name << " sex " << sex);
             spec.race = race.race;
             spec.sex = sex;
-            const auto result =
+            const FixtureResult result =
                 make_fixture_character(spec,
                                        rots::domain_ids::PersistentId{static_cast<std::uint64_t>(
                                            new_character_tests::NEW_IDNUM)},
@@ -237,12 +237,12 @@ TEST_F(RotstoolFixtureMaker, PreservesProgressionAndPracticeOrderThroughTheLastL
         {LEVEL_IMPL, 12'304, 15'000'000, 10'000, 610, 23, 25, 13, 182, 64, 116},
     };
 
-    for (const auto &expected : CASES) {
+    for (const Progression &expected : CASES) {
         SCOPED_TRACE(expected.level);
-        const auto result =
+        const FixtureResult result =
             make_with_scripted_draws(make_practised_spec(expected.level), expected.draws);
         ASSERT_TRUE(static_cast<bool>(result)) << result.error()->reason;
-        const auto &record = result.value()->record;
+        const rots::persistence_dto::CharacterRecord &record = result.value()->record;
         EXPECT_EQ(record.level, expected.level);
         EXPECT_EQ(record.points.experience, expected.experience);
         EXPECT_EQ(record.mini_level, expected.mini_level);
@@ -279,7 +279,7 @@ TEST_F(RotstoolFixtureMaker, PreservesProgressionAndPracticeOrderThroughTheLastL
 }
 
 TEST_F(RotstoolFixtureMaker, AcceptsTheExactDerivedLimitsAndRejectsOneExtraPointInEachPool) {
-    auto spec = make_practised_spec(30);
+    FixtureSpec::Character spec = make_practised_spec(30);
     spec.stored.constitution = 25;
     spec.stored.dexterity = 20;
     spec.stored.intelligence = 22;
@@ -293,7 +293,7 @@ TEST_F(RotstoolFixtureMaker, AcceptsTheExactDerivedLimitsAndRejectsOneExtraPoint
     spec.mana = 375;
     spec.move = 173;
 
-    const auto ok = make_with_scripted_draws(spec, LEVEL_30_DRAWS);
+    const FixtureResult ok = make_with_scripted_draws(spec, LEVEL_30_DRAWS);
     ASSERT_TRUE(static_cast<bool>(ok)) << ok.error()->reason;
     EXPECT_EQ(ok.value()->record.points.gold, 0);
     EXPECT_EQ(ok.value()->record.full, 0);
@@ -317,7 +317,7 @@ TEST_F(RotstoolFixtureMaker, AcceptsTheExactDerivedLimitsAndRejectsOneExtraPoint
     spec.hit = 280;
     spec.mana = 376;
     spec.move = 174;
-    const auto bad_hit = make_with_scripted_draws(spec, LEVEL_30_DRAWS);
+    const FixtureResult bad_hit = make_with_scripted_draws(spec, LEVEL_30_DRAWS);
     ASSERT_FALSE(static_cast<bool>(bad_hit));
     EXPECT_EQ(bad_hit.error()->stage, "validate");
     EXPECT_EQ(bad_hit.error()->item, "hit");
@@ -325,27 +325,27 @@ TEST_F(RotstoolFixtureMaker, AcceptsTheExactDerivedLimitsAndRejectsOneExtraPoint
 
     spec.hit = 279;
     spec.mana = 376;
-    const auto bad_mana = make_with_scripted_draws(spec, LEVEL_30_DRAWS);
+    const FixtureResult bad_mana = make_with_scripted_draws(spec, LEVEL_30_DRAWS);
     ASSERT_FALSE(static_cast<bool>(bad_mana));
     EXPECT_EQ(bad_mana.error()->item, "mana");
     EXPECT_EQ(bad_mana.error()->reason, "Testmage's mana 376 is above its maximum of 375.");
 
     spec.mana = 375;
     spec.move = 174;
-    const auto bad_move = make_with_scripted_draws(spec, LEVEL_30_DRAWS);
+    const FixtureResult bad_move = make_with_scripted_draws(spec, LEVEL_30_DRAWS);
     ASSERT_FALSE(static_cast<bool>(bad_move));
     EXPECT_EQ(bad_move.error()->item, "move");
     EXPECT_EQ(bad_move.error()->reason, "Testmage's move 174 is above its maximum of 173.");
 }
 
 TEST_F(RotstoolFixtureMaker, MissingPointsRefuseTheSecondCharacterWithoutDrawing) {
-    const auto first = make_practised_spec(2);
-    auto second = make_spec(2);
+    const FixtureSpec::Character first = make_practised_spec(2);
+    FixtureSpec::Character second = make_spec(2);
     second.name = "second";
     second.profession_points.reset();
 
     ASSERT_TRUE(static_cast<bool>(make_with_scripted_draws(first, 130)));
-    const auto rejected = make_with_scripted_draws(second, 0);
+    const FixtureResult rejected = make_with_scripted_draws(second, 0);
     ASSERT_FALSE(static_cast<bool>(rejected));
     EXPECT_EQ(rejected.error()->stage, "draft");
     EXPECT_EQ(rejected.error()->item, "profession");
@@ -357,16 +357,16 @@ TEST_F(RotstoolFixtureMaker, MakesACustomMageAtTheRequestedLevelAndLeavesGlobals
     const long saved_top_idnum = top_idnum;
     top_of_p_table = 0; // Would promote level-1 characters to implementor in legacy do_start.
     AlternatingRandomSource random;
-    const auto level_one = make_fixture_character(
+    const FixtureResult level_one = make_fixture_character(
         make_spec(1), rots::domain_ids::PersistentId{FIXTURE_IDNUM}, FIXED_TIME, "", random);
     ASSERT_TRUE(static_cast<bool>(level_one)) << level_one.error()->reason;
     EXPECT_EQ(level_one.value()->record.level, 1);
 
-    const auto result = make_fixture_character(
+    const FixtureResult result = make_fixture_character(
         make_spec(30), rots::domain_ids::PersistentId{FIXTURE_IDNUM}, FIXED_TIME, "", random);
     top_of_p_table = saved_top_of_p_table;
     ASSERT_TRUE(static_cast<bool>(result)) << result.error()->reason;
-    const auto &record = result.value()->record;
+    const rots::persistence_dto::CharacterRecord &record = result.value()->record;
     EXPECT_EQ(record.level, 30);
     EXPECT_EQ(record.persistent_id.value(), FIXTURE_IDNUM);
     EXPECT_EQ(record.load_room.value(), FIXTURE_LOAD_ROOM);
@@ -381,20 +381,20 @@ TEST_F(RotstoolFixtureMaker, MakesACustomMageAtTheRequestedLevelAndLeavesGlobals
 
 TEST_F(RotstoolFixtureMaker, ReachesAnImmortalLevelAndRejectsOutOfRangeLevels) {
     AlternatingRandomSource imm_rng;
-    const auto immortal = make_fixture_character(
+    const FixtureResult immortal = make_fixture_character(
         make_spec(95), rots::domain_ids::PersistentId{FIXTURE_IDNUM}, FIXED_TIME, "", imm_rng);
     ASSERT_TRUE(static_cast<bool>(immortal)) << immortal.error()->reason;
     EXPECT_EQ(immortal.value()->record.level, 95);
     EXPECT_EQ(immortal.value()->record.race, RACE_GOD);
 
-    const auto too_low = make_with_scripted_draws(make_spec(0), 71);
+    const FixtureResult too_low = make_with_scripted_draws(make_spec(0), 71);
     ASSERT_FALSE(static_cast<bool>(too_low));
     EXPECT_EQ(too_low.error()->stage, "progress");
     EXPECT_EQ(too_low.error()->item, "level");
     EXPECT_EQ(too_low.error()->reason, "testmage's level 0 is outside 1 to 100.");
 
     AlternatingRandomSource high_rng;
-    const auto too_high = make_fixture_character(make_spec(LEVEL_IMPL + 1),
+    const FixtureResult too_high = make_fixture_character(make_spec(LEVEL_IMPL + 1),
                                                  rots::domain_ids::PersistentId{FIXTURE_IDNUM},
                                                  FIXED_TIME, "", high_rng);
     ASSERT_FALSE(static_cast<bool>(too_high));
@@ -403,13 +403,13 @@ TEST_F(RotstoolFixtureMaker, ReachesAnImmortalLevelAndRejectsOutOfRangeLevels) {
 }
 
 TEST_F(RotstoolFixtureMaker, SameSeedMakesTheSameCharacter) {
-    const auto spec = make_spec(30);
+    const FixtureSpec::Character spec = make_spec(30);
     std::srand(1234);
     rots::dice::StdlibRandomSource random;
-    const auto first = make_fixture_character(spec, rots::domain_ids::PersistentId{FIXTURE_IDNUM},
+    const FixtureResult first = make_fixture_character(spec, rots::domain_ids::PersistentId{FIXTURE_IDNUM},
                                               FIXED_TIME, "", random);
     std::srand(1234);
-    const auto second = make_fixture_character(spec, rots::domain_ids::PersistentId{FIXTURE_IDNUM},
+    const FixtureResult second = make_fixture_character(spec, rots::domain_ids::PersistentId{FIXTURE_IDNUM},
                                                FIXED_TIME, "", random);
     ASSERT_TRUE(static_cast<bool>(first)) << first.error()->reason;
     ASSERT_TRUE(static_cast<bool>(second)) << second.error()->reason;
@@ -425,7 +425,7 @@ TEST_F(RotstoolFixtureMaker, SameSeedMakesTheSameCharacter) {
 
 TEST_F(RotstoolFixtureMaker, RefusesALevelItCannotReach) {
     AlternatingRandomSource random;
-    const auto result = make_fixture_character(
+    const FixtureResult result = make_fixture_character(
         make_spec(0), rots::domain_ids::PersistentId{FIXTURE_IDNUM}, FIXED_TIME, "", random);
     ASSERT_FALSE(static_cast<bool>(result));
     EXPECT_EQ(result.error()->stage, "progress");
@@ -454,7 +454,7 @@ TEST_F(RotstoolFixtureMaker, LoginReadsStoredValuesAndCurrentPools) {
 
     const std::int64_t recent_logon = static_cast<std::int64_t>(std::time(nullptr));
     AlternatingRandomSource random;
-    const auto result = make_fixture_character(spec, rots::domain_ids::PersistentId{FIXTURE_IDNUM},
+    const FixtureResult result = make_fixture_character(spec, rots::domain_ids::PersistentId{FIXTURE_IDNUM},
                                                recent_logon, "", random);
     ASSERT_TRUE(static_cast<bool>(result)) << result.error()->reason;
 
@@ -500,7 +500,7 @@ TEST_F(RotstoolFixtureMaker, AcceptsASetManaUpToTheStoredMaximumStamina) {
     spec.mana = 900;
     const std::int64_t recent_logon = static_cast<std::int64_t>(std::time(nullptr));
     AlternatingRandomSource random;
-    const auto result = make_fixture_character(spec, rots::domain_ids::PersistentId{FIXTURE_IDNUM},
+    const FixtureResult result = make_fixture_character(spec, rots::domain_ids::PersistentId{FIXTURE_IDNUM},
                                                recent_logon, "", random);
     ASSERT_TRUE(static_cast<bool>(result)) << result.error()->reason;
     EXPECT_EQ(result.value()->record.temporary_abilities.mana, 900);
@@ -510,31 +510,31 @@ TEST_F(RotstoolFixtureMaker, AcceptsASetManaUpToTheStoredMaximumStamina) {
 }
 
 TEST_F(RotstoolFixtureMaker, RejectsInvalidDraftsAndOutOfRangeSkillIndicesWithoutDrawing) {
-    auto bad_name = make_spec(1);
+    FixtureSpec::Character bad_name = make_spec(1);
     bad_name.name = "a1";
-    const auto name_res = make_with_scripted_draws(bad_name, 0);
+    const FixtureResult name_res = make_with_scripted_draws(bad_name, 0);
     ASSERT_FALSE(static_cast<bool>(name_res));
     EXPECT_EQ(name_res.error()->stage, "draft");
     EXPECT_EQ(name_res.error()->item, "name");
 
-    auto bad_race = make_spec(1);
+    FixtureSpec::Character bad_race = make_spec(1);
     bad_race.race = RACE_HIGH;
-    const auto race_res = make_with_scripted_draws(bad_race, 0);
+    const FixtureResult race_res = make_with_scripted_draws(bad_race, 0);
     ASSERT_FALSE(static_cast<bool>(race_res));
     EXPECT_EQ(race_res.error()->stage, "draft");
     EXPECT_EQ(race_res.error()->item, "race");
 
-    auto bad_sex = make_spec(1);
+    FixtureSpec::Character bad_sex = make_spec(1);
     bad_sex.sex = SEX_NEUTRAL;
-    const auto sex_res = make_with_scripted_draws(bad_sex, 0);
+    const FixtureResult sex_res = make_with_scripted_draws(bad_sex, 0);
     ASSERT_FALSE(static_cast<bool>(sex_res));
     EXPECT_EQ(sex_res.error()->stage, "draft");
     EXPECT_EQ(sex_res.error()->item, "sex");
 
     for (int bad_index : {-1, MAX_SKILLS}) {
-        auto bad_skill = make_spec(1);
+        FixtureSpec::Character bad_skill = make_spec(1);
         bad_skill.skill_practices = {{bad_index, 5}};
-        const auto skill_res = make_with_scripted_draws(bad_skill, 71);
+        const FixtureResult skill_res = make_with_scripted_draws(bad_skill, 71);
         ASSERT_FALSE(static_cast<bool>(skill_res));
         EXPECT_EQ(skill_res.error()->stage, "validate");
         EXPECT_EQ(skill_res.error()->item, "skills");
@@ -544,7 +544,7 @@ TEST_F(RotstoolFixtureMaker, RejectsInvalidDraftsAndOutOfRangeSkillIndicesWithou
 TEST_F(RotstoolFixtureMaker, MatchesLegacySkillAndSpecializationTablesCompletely) {
     const skill_data *legacy_skills = get_skill_array();
     for (int index = 0; index < MAX_SKILLS; ++index) {
-        const auto *entry = rots::class_catalog::skill_at(index);
+        const rots::class_catalog::SkillEntry *entry = rots::class_catalog::skill_at(index);
         ASSERT_NE(entry, nullptr) << index;
         EXPECT_EQ(entry->name, legacy_skills[index].name) << index;
         EXPECT_EQ(entry->profession, static_cast<int>(legacy_skills[index].type)) << index;
@@ -576,11 +576,11 @@ TEST_F(RotstoolFixtureMaker, CountsKnowledgeBelowZeroAsTheServerStoresIt) {
         return make_fixture_character(spec, rots::domain_ids::PersistentId{FIXTURE_IDNUM},
                                       FIXED_TIME, "", random);
     };
-    const auto made = make();
+    const FixtureResult made = make();
     ASSERT_TRUE(static_cast<bool>(made)) << made.error()->reason;
     EXPECT_EQ(made.value()->knowledge, std::vector<int>{251});
 
-    const auto &record = made.value()->record;
+    const rots::persistence_dto::CharacterRecord &record = made.value()->record;
     const int highest_move = record.rolled_abilities.move +
                              record.temporary_abilities.constitution + 20 +
                              record.professions[2].level + 251 / 4;
@@ -592,11 +592,11 @@ TEST_F(RotstoolFixtureMaker, CountsKnowledgeBelowZeroAsTheServerStoresIt) {
 
 TEST_F(RotstoolFixtureMaker, MatchesLegacyRecalcSkillsAcrossAll256Slots) {
     AlternatingRandomSource random;
-    const auto spec = make_practised_spec(20);
-    const auto made = make_fixture_character(spec, rots::domain_ids::PersistentId{FIXTURE_IDNUM},
+    const FixtureSpec::Character spec = make_practised_spec(20);
+    const FixtureResult made = make_fixture_character(spec, rots::domain_ids::PersistentId{FIXTURE_IDNUM},
                                              FIXED_TIME, "", random);
     ASSERT_TRUE(static_cast<bool>(made)) << made.error()->reason;
-    auto record = made.value()->record;
+    rots::persistence_dto::CharacterRecord record = made.value()->record;
     const skill_data *legacy_skills = get_skill_array();
     for (int slot = 1; slot < MAX_SKILLS; ++slot) {
         // persistence_codec forbids nonzero values in slot 126 (duplicate "trash" key).
@@ -606,7 +606,7 @@ TEST_F(RotstoolFixtureMaker, MatchesLegacyRecalcSkillsAcrossAll256Slots) {
     }
     record.skills[rots::class_catalog::SKILL_WEAPON_MASTERY] = 9;
 
-    const auto actual = rots::character_creation::compute_knowledge(record);
+    const rots::character_creation::SkillKnowledge actual = rots::character_creation::compute_knowledge(record);
     const char_file_u stored = round_trip_to_store(record);
     const owned_character legacy = load_stored_character(stored);
     // load_stored_character does not allocate knowledge or skills; provide temporary storage.
@@ -629,18 +629,18 @@ TEST_F(RotstoolFixtureMaker, MatchesLegacyRecalcSkillsAcrossAll256Slots) {
 
 TEST_F(RotstoolFixtureMaker, MatchesLegacyProgressionAcrossSeedsRacesAndHighLevels) {
     const new_character_tests::ScopedRandomStream random_stream;
-    const auto &races = rots::class_catalog::playable_races();
+    const std::array<rots::class_catalog::PlayableRace, 10> &races = rots::class_catalog::playable_races();
     FixtureSpec::Character spec = make_spec(1);
     spec.name = new_character_tests::CHARACTER_NAME;
     spec.load_room = rots::domain_ids::RoomVnum{login_tests::LOAD_ROOM_VNUM};
     ASSERT_TRUE(spec.profession_points.has_value());
-    const auto &split = spec.profession_points->split();
+    const rots::class_catalog::ProfessionPoints::Split &split = spec.profession_points->split();
 
     constexpr unsigned int SEEDS[] = {101u, 9001u};
     constexpr int LEVELS[] = {7, 30, 95, LEVEL_IMPL};
     for (const unsigned int seed : SEEDS) {
         for (const int target_level : LEVELS) {
-            for (const auto &race : races) {
+            for (const rots::class_catalog::PlayableRace &race : races) {
                 SCOPED_TRACE(testing::Message() << "seed=" << seed << " level=" << target_level
                                                 << " race=" << race.name);
                 spec.race = race.race;
@@ -649,7 +649,7 @@ TEST_F(RotstoolFixtureMaker, MatchesLegacyProgressionAcrossSeedsRacesAndHighLeve
 
                 std::srand(seed);
                 const new_character_tests::CreationChoice choice{race.race, SEX_MALE, split};
-                auto created = new_character_tests::create_on_server(choice);
+                new_character_tests::NewCharacter created = new_character_tests::create_on_server(choice);
                 owned_character legacy = load_stored_character(created.stored);
                 std::array<byte, MAX_SKILLS> legacy_knowledge{};
                 std::array<byte, MAX_SKILLS> legacy_skills_buf{};
@@ -675,7 +675,7 @@ TEST_F(RotstoolFixtureMaker, MatchesLegacyProgressionAcrossSeedsRacesAndHighLeve
 
                 std::srand(seed);
                 rots::dice::StdlibRandomSource random;
-                const auto actual = make_fixture_character(
+                const FixtureResult actual = make_fixture_character(
                     spec,
                     rots::domain_ids::PersistentId{
                         static_cast<std::uint64_t>(new_character_tests::NEW_IDNUM)},

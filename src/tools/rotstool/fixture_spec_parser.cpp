@@ -164,11 +164,11 @@ bool parse_account_object(JsonReader &reader, FixtureSpec &out_spec,
         }
     }
 
-    if (const auto refusal = rots::account_domain::check_email(out_spec.email)) {
+    if (const std::optional<rots::account_domain::IdentityError> refusal = rots::account_domain::check_email(out_spec.email)) {
         out_error_message = "'email': " + std::string(rots::account_domain::describe(*refusal));
         return false;
     }
-    if (const auto refusal = rots::account_domain::check_password(out_spec.password)) {
+    if (const std::optional<rots::account_domain::IdentityError> refusal = rots::account_domain::check_password(out_spec.password)) {
         out_error_message = "'password': " + std::string(rots::account_domain::describe(*refusal));
         return false;
     }

@@ -109,7 +109,7 @@ namespace {
     // Stages the page as a closed, owner-only file. Returns the failure reason, or nullptr.
     const char* stage_page(publication::PrivateStaging& staging, const std::string& html)
     {
-        const auto staged_file = staging.prepare_file(STAGED_FILENAME);
+        const rots::outcome::Outcome<disk::path, publication::PublicationError> staged_file = staging.prepare_file(STAGED_FILENAME);
         if (!staged_file) {
             return "STAGING_OPEN_FAILED";
         }
@@ -152,7 +152,8 @@ int run_catalog_objects_with_ops(const std::vector<std::string>& arguments,
         return EXIT_CODE_USAGE;
     }
 
-    const auto selection = rots::catalog_exporters::select_tables(request.keywords);
+    const rots::outcome::Outcome<rots::catalog_exporters::CatalogSelection, rots::catalog_exporters::CatalogFailure> selection =
+        rots::catalog_exporters::select_tables(request.keywords);
     if (!selection) {
         err << CATALOG_OBJECTS_USAGE << '\n';
         return EXIT_CODE_USAGE;
@@ -185,8 +186,8 @@ int run_catalog_objects_with_ops(const std::vector<std::string>& arguments,
         paths::RelativePathPolicy::REQUIRE_ABSOLUTE,
         paths::LeafExistencePolicy::MAY_BE_ABSENT,
     };
-    const auto canonical_lib = paths::resolve_boundary_path(lib_root, boundary_options);
-    const auto canonical_output_parent =
+    const rots::outcome::Outcome<disk::path, paths::BoundaryError> canonical_lib = paths::resolve_boundary_path(lib_root, boundary_options);
+    const rots::outcome::Outcome<disk::path, paths::BoundaryError> canonical_output_parent =
         paths::resolve_boundary_path(raw_output_parent, boundary_options);
     if (!canonical_lib || !canonical_output_parent) {
         report_failure(err, "preflight", "path", "UNSAFE_OR_SYMLINK_PATH");
@@ -197,7 +198,7 @@ int run_catalog_objects_with_ops(const std::vector<std::string>& arguments,
     const disk::path output_path = output_parent / leaf;
 
     std::error_code status_error;
-    const auto lib_status = disk::symlink_status(lib_root, status_error);
+    const disk::file_status lib_status = disk::symlink_status(lib_root, status_error);
     if (status_error || !disk::is_directory(lib_status) || disk::is_symlink(lib_status)) {
         report_failure(err, "preflight", "lib", "SOURCE_NOT_AVAILABLE");
         return EXIT_CODE_FAILURE;
@@ -213,7 +214,7 @@ int run_catalog_objects_with_ops(const std::vector<std::string>& arguments,
         return EXIT_CODE_FAILURE;
     }
 
-    const auto output_status = ops.symlink_status(output_path, status_error);
+    const disk::file_status output_status = ops.symlink_status(output_path, status_error);
     if (output_status.type() != disk::file_type::not_found) {
         report_failure(err, "preflight", "output", "OUTPUT_ALREADY_EXISTS");
         return EXIT_CODE_FAILURE;
@@ -223,7 +224,8 @@ int run_catalog_objects_with_ops(const std::vector<std::string>& arguments,
     rots::diagnostic_log::NullLogger null_logger;
     rots::storage_fs::AtomicFileStore store(lib_root, null_logger);
     rots::storage_fs::WorldFiles world_files(store, null_logger);
-    const auto compiled = rots::world_catalog::WorldCompiler::compile(world_files, null_logger);
+    const rots::storage_ports::StoreResult<rots::world_catalog::WorldCatalog> compiled =
+        rots::world_catalog::WorldCompiler::compile(world_files, null_logger);
     if (!compiled) {
         report_failure(err, "load", "world", "WORLD_LOAD_FAILED");
         return EXIT_CODE_FAILURE;
@@ -231,10 +233,10 @@ int run_catalog_objects_with_ops(const std::vector<std::string>& arguments,
 
     // Render in memory first so readback compares against expected bytes instead of the same inode.
     std::ostringstream rendered_buffer;
-    const auto rendered = rots::catalog_exporters::render_objects(
+    const rots::outcome::Outcome<rots::catalog_exporters::CatalogReport, rots::catalog_exporters::CatalogFailure> rendered = rots::catalog_exporters::render_objects(
         compiled.value()->tables().objects, *selection.value(), rendered_buffer, nullptr);
     if (!rendered) {
-        const auto failure = *rendered.error();
+        const rots::catalog_exporters::CatalogFailure failure = *rendered.error();
         const char* reason = "RENDER_FAILED";
         std::string item = "catalog";
         if (failure.category == rots::catalog_exporters::CatalogError::UNSUPPORTED_OBJECT) {
@@ -261,7 +263,7 @@ int run_catalog_objects_with_ops(const std::vector<std::string>& arguments,
         return EXIT_CODE_FAILURE;
     }
 
-    const auto published = staging.publish_file(STAGED_FILENAME, output_path);
+    const rots::outcome::Outcome<std::monostate, publication::PublicationError> published = staging.publish_file(STAGED_FILENAME, output_path);
     if (!published) {
         const char* reason = published.error()->code == std::errc::file_exists
             ? "OUTPUT_ALREADY_EXISTS"
@@ -270,20 +272,20 @@ int run_catalog_objects_with_ops(const std::vector<std::string>& arguments,
         return EXIT_CODE_FAILURE;
     }
 
-    const auto read_back = staging.read_back(output_path);
+    const rots::outcome::Outcome<std::string, publication::PublicationError> read_back = staging.read_back(output_path);
     if (!read_back || *read_back.value() != expected_html) {
         report_failure(err, "verify", "output", "READBACK_VERIFICATION_FAILED",
             rollback_advice(staging.rollback()));
         return EXIT_CODE_FAILURE;
     }
 
-    const auto& report = *rendered.value();
+    const rots::catalog_exporters::CatalogReport& report = *rendered.value();
     out << "tables=" << report.tables
         << " entries=" << report.entries
         << " problems=" << report.problems.size()
         << " matches=" << selection.value()->matches << '\n';
 
-    const auto cleaned = staging.cleanup_staging();
+    const publication::CleanupReport cleaned = staging.cleanup_staging();
     if (cleaned.staging_left) {
         err << "WARNING catalog objects stage=cleanup item=" << cleaned.safe_locator
             << " reason=STAGING_CLEANUP_FAILED"

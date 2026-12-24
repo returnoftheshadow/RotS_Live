@@ -29,7 +29,7 @@ namespace {
         std::size_t position = 0;
         for (const auto& [vnum, board] : input.boards) {
             report.bind(Phase::STAGE, report.targets.at(position));
-            const auto staged = boards.save_board(batch, vnum, board);
+            const StoreStatus staged = boards.save_board(batch, vnum, board);
             if (!staged) {
                 return staged;
             }
@@ -38,7 +38,7 @@ namespace {
 
         for (const auto& [name, letters] : input.mail) {
             report.bind(Phase::STAGE, report.targets.at(position));
-            const auto staged = mail.save_mailbox(batch, std::string_view(name), letters);
+            const StoreStatus staged = mail.save_mailbox(batch, std::string_view(name), letters);
             if (!staged) {
                 return staged;
             }
@@ -46,7 +46,7 @@ namespace {
         }
 
         report.bind(Phase::STAGE, report.targets.at(position));
-        const auto staged = kills.save_kills(batch, input.kills);
+        const StoreStatus staged = kills.save_kills(batch, input.kills);
         if (!staged) {
             return staged;
         }
@@ -99,7 +99,7 @@ namespace {
                 diagnostics.bind(Phase::VERIFY, diagnostics.targets.at(position));
                 MailFiles mail(files, read_limit(), CREATE_ONLY);
                 const MailStore::Recipient recipient = std::string_view(name);
-                const auto key = mailbox_key(recipient);
+                const disk::path key = mailbox_key(recipient);
                 const auto load = [&]() -> StoreResult<MailRecords> { return mail.load_mailbox(recipient); };
                 collection(key, records, load, encode_mailbox);
             }
@@ -133,8 +133,8 @@ namespace {
         // A published create-only target can leave only its own empty directory.
         void check_reservations(const disk::path& directory)
         {
-            const auto before = diagnostics.errors();
-            const auto recovery = files.inspect_recovery(directory);
+            const std::size_t before = diagnostics.errors();
+            const StoreResult<std::vector<Reservation>> recovery = files.inspect_recovery(directory);
             if (!recovery) {
                 diagnostics.complete = false;
                 if (diagnostics.errors() == before) {
@@ -143,8 +143,8 @@ namespace {
                 return;
             }
 
-            const auto& reservations = *recovery.value();
-            for (const auto& reservation : reservations) {
+            const std::vector<Reservation>& reservations = *recovery.value();
+            for (const Reservation& reservation : reservations) {
                 if (!reservation.target || !reservation.empty || !pending.count(reservation.key)) {
                     diagnostics.reject("UNEXPECTED_RESERVATION");
                 }
@@ -167,7 +167,7 @@ namespace {
                 }
             }
 
-            const auto common = std::min(records.entries.size(), actual.entries.size());
+            const std::size_t common = std::min(records.entries.size(), actual.entries.size());
             std::size_t index = 0;
             while (index < common && fields(records.entries[index]) == fields(actual.entries[index])) {
                 ++index;
@@ -188,8 +188,8 @@ namespace {
         template <class Records, class Load>
         bool typed(const Records& records, Load load)
         {
-            const auto before = diagnostics.errors();
-            const auto loaded = load();
+            const std::size_t before = diagnostics.errors();
+            const StoreResult<Records> loaded = load();
             if (!loaded) {
                 if (diagnostics.errors() == before) {
                     diagnostics.reject("READBACK_FAILED");
@@ -201,9 +201,9 @@ namespace {
 
         void check_bytes(const disk::path& key, std::string_view bytes)
         {
-            const auto before = diagnostics.errors();
-            const auto limit = read_limit();
-            const auto actual = files.read_bounded(key, limit);
+            const std::size_t before = diagnostics.errors();
+            const std::size_t limit = read_limit();
+            const StoreResult<std::string> actual = files.read_bounded(key, limit);
             if (!actual) {
                 if (diagnostics.errors() == before) {
                     diagnostics.reject("READBACK_FAILED");
@@ -219,7 +219,7 @@ namespace {
             diagnostics.bind(Phase::VERIFY, diagnostics.targets.at(position));
             remember(key);
             if (typed(records, load)) {
-                const auto encoded = encode(records, MAX_JSON_BYTES);
+                const Result<std::string> encoded = encode(records, MAX_JSON_BYTES);
                 if (encoded) {
                     check_bytes(key, *encoded.value());
                 } else {
@@ -232,7 +232,7 @@ namespace {
         void check_board(const BoardFiles& boards, std::int32_t vnum, const BoardRecord& board)
         {
             diagnostics.bind(Phase::VERIFY, diagnostics.targets.at(position));
-            const auto* definition = find_board(vnum);
+            const BoardDefinition* definition = find_board(vnum);
             if (!definition) {
                 diagnostics.reject("UNKNOWN_BOARD");
                 position += BOARD_ARTIFACTS;
@@ -242,12 +242,12 @@ namespace {
             const auto encode = [&](const BoardRecord& records, std::size_t limit) -> Result<std::string> {
                 return encode_board(records, limit, definition->capacity);
             };
-            const auto key = board_json_key(vnum);
+            const disk::path key = board_json_key(vnum);
             collection(key, board, load, encode);
             diagnostics.bind(Phase::VERIFY, diagnostics.targets.at(position));
-            const auto projections = render_board(*definition, board, MAX_JSON_BYTES);
-            const auto index = board_index_key(vnum);
-            const auto html = board_html_key(vnum);
+            const Result<BoardExports> projections = render_board(*definition, board, MAX_JSON_BYTES);
+            const disk::path index = board_index_key(vnum);
+            const disk::path html = board_html_key(vnum);
             remember(index);
             if (!projections) {
                 diagnostics.reject("RENDER_FAILED");
@@ -266,8 +266,8 @@ namespace {
         // expected subdirectories and never descend into an unexpected directory.
         void inventory(const disk::path& directory, ReservationPolicy policy)
         {
-            const auto before = diagnostics.errors();
-            const auto listing = files.list_bounded(directory, MAX_CHILDREN, policy);
+            const std::size_t before = diagnostics.errors();
+            const StoreResult<std::vector<DirectoryEntry>> listing = files.list_bounded(directory, MAX_CHILDREN, policy);
             if (!listing) {
                 diagnostics.complete = false;
                 if (diagnostics.errors() == before) {
@@ -280,8 +280,8 @@ namespace {
                 check_reservations(directory);
             }
 
-            const auto& entries = *listing.value();
-            for (const auto& entry : entries) {
+            const std::vector<DirectoryEntry>& entries = *listing.value();
+            for (const DirectoryEntry& entry : entries) {
                 if (entry.directory) {
                     if ((entry.key == "boards" && !expected.boards.empty())
                         || (entry.key == "mail" && !expected.mail.empty())) {
@@ -307,7 +307,7 @@ namespace {
 bool verify_publication(const ValidatedImport& input, AtomicFileStore& destination,
     ImportReport& report, ReservationPolicy policy)
 {
-    const auto before = report.errors();
+    const std::size_t before = report.errors();
     Readback readback(input, destination, report);
     readback.check(policy);
     return report.errors() == before;
@@ -315,7 +315,7 @@ bool verify_publication(const ValidatedImport& input, AtomicFileStore& destinati
 
 int publish(const ValidatedImport& input, AtomicFileStore& destination, ImportReport& report) noexcept
 {
-    const auto targets = input.boards.size() * BOARD_ARTIFACTS + input.mail.size() + HISTORIES;
+    const std::size_t targets = input.boards.size() * BOARD_ARTIFACTS + input.mail.size() + HISTORIES;
     if (report.errors() || !report.complete || report.targets.size() != targets) {
         report.reject("PREFLIGHT_INCOMPLETE");
         return publication_exit::REFUSED;

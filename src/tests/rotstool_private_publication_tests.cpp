@@ -28,6 +28,7 @@ using namespace rotstool::publication;
 namespace dto = rots::persistence_dto;
 namespace codec = rots::persistence_codec;
 namespace domain = rots::account_domain;
+using FixturePublicationResult = rots::outcome::Outcome<FixturePublication, FixtureFailure>;
 
 constexpr std::int64_t TEST_NOW = 1700000000;
 constexpr const char *TEST_EMAIL = "storage-probe@example.com";
@@ -268,16 +269,16 @@ void expect_no_secret_leak(const std::string &text) {
 TEST(PrivatePublicationTests, ValidateBoundaryAcceptsPrivateDirectoryBelowSharedTemp) {
     TempDirGuard root("priv-pub-boundary");
     std::error_code error;
-    const auto status = fs::symlink_status(root.path(), error);
+    const fs::file_status status = fs::symlink_status(root.path(), error);
     ASSERT_FALSE(error) << error.message();
     if (status.permissions() != fs::perms::owner_all) {
         GTEST_SKIP() << "Platform did not apply 0700 permissions on temp directory";
     }
 
-    const auto checked_default =
+    const rots::outcome::Outcome<fs::path, PublicationError> checked_default =
         validate_directory_boundary(root.path(), PublicationOps::system(), false);
     ASSERT_TRUE(checked_default) << checked_default.error()->reason;
-    const auto checked_strict =
+    const rots::outcome::Outcome<fs::path, PublicationError> checked_strict =
         validate_directory_boundary(root.path(), PublicationOps::system(), true);
     ASSERT_TRUE(checked_strict) << checked_strict.error()->reason;
 }
@@ -294,7 +295,7 @@ TEST(PrivatePublicationTests, ValidateBoundaryRejectsSymlinksAndUnsafePermission
 
     // Boundary symlink itself is rejected; symlinked ancestor above boundary resolves canonically.
     EXPECT_FALSE(validate_directory_boundary(link_dir, PublicationOps::system(), false));
-    const auto via_ancestor_link =
+    const rots::outcome::Outcome<fs::path, PublicationError> via_ancestor_link =
         validate_directory_boundary(link_dir / "sub", PublicationOps::system(), false);
     ASSERT_TRUE(via_ancestor_link) << via_ancestor_link.error()->reason;
     const fs::path expected_canonical = fs::weakly_canonical(sub_dir, error);
@@ -409,7 +410,7 @@ TEST(PrivatePublicationTests,
     };
 
     PrivateStaging staging;
-    const auto reserved = staging.reserve(root.path(), ops);
+    const rots::outcome::Outcome<std::monostate, PublicationError> reserved = staging.reserve(root.path(), ops);
     ASSERT_FALSE(reserved);
     EXPECT_EQ(reserved.error()->action, "stage_reserve");
     EXPECT_TRUE(list_names(root.path()).empty());
@@ -430,7 +431,7 @@ TEST(PrivatePublicationTests,
     };
     PrivateStaging claim_fail;
     ASSERT_TRUE(claim_fail.reserve(root.path(), claim_false_ops));
-    const auto claimed = claim_fail.claim_directory(root.path() / "dest");
+    const rots::outcome::Outcome<std::monostate, PublicationError> claimed = claim_fail.claim_directory(root.path() / "dest");
     ASSERT_FALSE(claimed);
     EXPECT_EQ(claimed.error()->action, "claim");
     EXPECT_TRUE(claim_fail.rollback().clean);
@@ -442,7 +443,7 @@ TEST(PrivatePublicationTests, StreamPreparedFileSealAndPublishSupportsSingleFile
     ASSERT_TRUE(staging.reserve(root.path(), PublicationOps::system()));
     EXPECT_EQ(staging.safe_locator().find(".rots-stage-"), 0u);
 
-    const auto prepared = staging.prepare_file("catalog.html");
+    const rots::outcome::Outcome<fs::path, PublicationError> prepared = staging.prepare_file("catalog.html");
     ASSERT_TRUE(prepared) << prepared.error()->reason;
     write_text(*prepared.value(), "<html><body>ok</body></html>\n");
     ASSERT_TRUE(staging.seal_file("catalog.html"));
@@ -465,23 +466,23 @@ TEST(PrivatePublicationTests, ReadBackReturnsBytesOnlyWhileThePublishedFileIsSti
     ASSERT_TRUE(staging.stage_file("entry-1", "owned data"));
     const fs::path output = root.path() / "output.html";
 
-    const auto unpublished = staging.read_back(output);
+    const rots::outcome::Outcome<std::string, PublicationError> unpublished = staging.read_back(output);
     ASSERT_FALSE(unpublished);
     EXPECT_EQ(unpublished.error()->action, READBACK_REPLACED);
 
     ASSERT_TRUE(staging.publish_file("entry-1", output));
-    const auto ours = staging.read_back(output);
+    const rots::outcome::Outcome<std::string, PublicationError> ours = staging.read_back(output);
     ASSERT_TRUE(ours) << ours.error()->reason;
     EXPECT_EQ(*ours.value(), "owned data");
 
     std::error_code error;
     ASSERT_TRUE(fs::remove(output, error)) << error.message();
-    const auto gone = staging.read_back(output);
+    const rots::outcome::Outcome<std::string, PublicationError> gone = staging.read_back(output);
     ASSERT_FALSE(gone);
     EXPECT_EQ(gone.error()->action, READBACK_REPLACED);
 
     write_text(output, "owned data");
-    const auto rival = staging.read_back(output);
+    const rots::outcome::Outcome<std::string, PublicationError> rival = staging.read_back(output);
     ASSERT_FALSE(rival);
     EXPECT_EQ(rival.error()->action, READBACK_REPLACED);
 
@@ -501,7 +502,7 @@ TEST(PrivatePublicationTests, PublishRefusesRivalAndUnsupportedHardLinksWithoutF
     ASSERT_TRUE(staging.reserve(root.path(), PublicationOps::system()));
     ASSERT_TRUE(staging.stage_file("entry-1", "new bytes"));
 
-    const auto collided = staging.publish_file("entry-1", rival);
+    const rots::outcome::Outcome<std::monostate, PublicationError> collided = staging.publish_file("entry-1", rival);
     ASSERT_FALSE(collided);
     EXPECT_EQ(collided.error()->action, "publish");
     EXPECT_EQ(read_text(rival), "existing rival");
@@ -517,7 +518,7 @@ TEST(PrivatePublicationTests, PublishRefusesRivalAndUnsupportedHardLinksWithoutF
     ASSERT_TRUE(unsupported.reserve(root.path(), no_links));
     ASSERT_TRUE(unsupported.stage_file("entry-1", "new bytes"));
     const fs::path fresh = root.path() / "fresh.html";
-    const auto failed = unsupported.publish_file("entry-1", fresh);
+    const rots::outcome::Outcome<std::monostate, PublicationError> failed = unsupported.publish_file("entry-1", fresh);
     ASSERT_FALSE(failed);
     EXPECT_EQ(failed.error()->action, "publish");
     std::error_code error;
@@ -551,7 +552,7 @@ TEST(FixtureStorageOfflineTests, ReserveIdRangeHandlesIntMaxWithoutOverflow) {
     constexpr std::int64_t max_id = std::numeric_limits<std::int32_t>::max();
     EXPECT_FALSE(reserve_fixture_id_range(0, 0));
 
-    const auto at_edge = reserve_fixture_id_range(max_id - 1, 1);
+    const rots::outcome::Outcome<std::int64_t, FixtureFailure> at_edge = reserve_fixture_id_range(max_id - 1, 1);
     ASSERT_TRUE(at_edge) << at_edge.error()->reason;
     EXPECT_EQ(*at_edge.value(), max_id);
 
@@ -570,7 +571,7 @@ TEST(FixtureStorageOfflineTests, PublishWritesServerReadableFilesWithDecoyLibAnd
 
     CwdGuard cwd(workspace.path());
     const FixtureAccountInput input = make_sample_input();
-    const auto result = publish_fixture_account(input, target_lib, TEST_NOW);
+    const FixturePublicationResult result = publish_fixture_account(input, target_lib, TEST_NOW);
     ASSERT_TRUE(result) << result.error()->stage << ": " << result.error()->reason;
     EXPECT_FALSE(result.value()->cleanup_warning.has_value());
     EXPECT_EQ(fs::current_path(error), workspace.path());
@@ -595,7 +596,7 @@ TEST(FixtureStorageOfflineTests, PublishWritesServerReadableFilesWithDecoyLibAnd
     EXPECT_EQ(stored_account.characters, (std::vector<std::string>{"alaric", "brina"}));
 
     for (std::size_t index = 0; index < 2; ++index) {
-        const auto &row = result.value()->characters[index];
+        const WrittenFixtureCharacter &row = result.value()->characters[index];
         char_file_u stored_char{};
         ASSERT_TRUE(account::read_account_character_file(
             target_lib.string(), stored_account.account_name, row.name, &stored_char, &read_error))
@@ -630,7 +631,7 @@ TEST(FixtureStorageOfflineTests, PublishAssignsIntMaxIdEvenOn32BitLong) {
     input.password = TEST_PASSWORD;
     input.characters.push_back({make_sample_record("Finalid", 5), {}});
 
-    const auto result = publish_fixture_account(input, root.path(), TEST_NOW, options);
+    const FixturePublicationResult result = publish_fixture_account(input, root.path(), TEST_NOW, options);
     ASSERT_TRUE(result) << result.error()->reason;
     ASSERT_EQ(result.value()->characters.size(), 1u);
     EXPECT_EQ(result.value()->characters[0].idnum, std::numeric_limits<std::int32_t>::max());
@@ -645,7 +646,7 @@ TEST(FixtureStorageOfflineTests, PublishRefusesPreExistingEmptyAccountDirectory)
     FakePasswordHasher hasher;
     FixtureStorageOptions options;
     options.hasher = &hasher;
-    const auto result =
+    const FixturePublicationResult result =
         publish_fixture_account(make_sample_input(), root.path(), TEST_NOW, options);
     ASSERT_FALSE(result);
     EXPECT_EQ(result.error()->stage, "claim");
@@ -677,7 +678,7 @@ TEST(FixtureStorageOfflineTests, PublishRollsBackOnLateClaimCollisionAndSecondFi
     options.ops = &claim_collision;
     options.hasher = &hasher;
 
-    const auto claim_failed =
+    const FixturePublicationResult claim_failed =
         publish_fixture_account(make_sample_input(), root.path(), TEST_NOW, options);
     ASSERT_FALSE(claim_failed);
     EXPECT_EQ(claim_failed.error()->stage, "claim");
@@ -699,7 +700,7 @@ TEST(FixtureStorageOfflineTests, PublishRollsBackOnLateClaimCollisionAndSecondFi
     };
     options.ops = &second_link_fail;
 
-    const auto link_failed =
+    const FixturePublicationResult link_failed =
         publish_fixture_account(make_sample_input(), root.path(), TEST_NOW, options);
     ASSERT_FALSE(link_failed);
     EXPECT_EQ(link_failed.error()->stage, "publish");
@@ -727,7 +728,7 @@ TEST(FixtureStorageOfflineTests, PublishRollsBackOnCorruptedReadbackAndUnsupport
         return PublicationOps::system().read_regular_file(path, out_bytes, ec);
     };
 
-    const auto corrupt =
+    const FixturePublicationResult corrupt =
         publish_fixture_account(make_sample_input(), root.path(), TEST_NOW, options);
     ASSERT_FALSE(corrupt);
     EXPECT_EQ(corrupt.error()->stage, "verify");
@@ -743,7 +744,7 @@ TEST(FixtureStorageOfflineTests, PublishRollsBackOnCorruptedReadbackAndUnsupport
     FixtureStorageOptions unsupported_options;
     unsupported_options.ops = &no_links;
     unsupported_options.hasher = &hasher;
-    const auto unsupported =
+    const FixturePublicationResult unsupported =
         publish_fixture_account(make_sample_input(), root.path(), TEST_NOW, unsupported_options);
     ASSERT_FALSE(unsupported);
     EXPECT_EQ(unsupported.error()->stage, "publish");
@@ -769,7 +770,7 @@ TEST(FixtureStorageOfflineTests, PublishReturnsSuccessAndSafeWarningOnStagingCle
     options.ops = &fail_stage_remove;
     options.hasher = &hasher;
 
-    const auto result =
+    const FixturePublicationResult result =
         publish_fixture_account(make_sample_input(), root.path(), TEST_NOW, options);
     ASSERT_TRUE(result) << result.error()->reason;
     EXPECT_EQ(result.value()->characters.size(), 2u);
@@ -807,7 +808,7 @@ TEST(FixtureStorageOfflineTests, PublishStopsRollbackAndReportsResidueWhenLeafIs
         return PublicationOps::system().read_regular_file(path, out_bytes, ec);
     };
 
-    const auto result =
+    const FixturePublicationResult result =
         publish_fixture_account(make_sample_input(), root.path(), TEST_NOW, options);
     ASSERT_FALSE(result);
     EXPECT_EQ(result.error()->stage, "verify");
@@ -842,7 +843,7 @@ TEST(FixtureStorageOfflineTests, ReportsAPublishedFileReplacedBeforeItIsReadBack
         FixtureStorageOptions options;
         options.ops = &ops;
         options.hasher = &hasher;
-        const auto result = publish_fixture_account(make_sample_input(), root.path(), TEST_NOW, options);
+        const FixturePublicationResult result = publish_fixture_account(make_sample_input(), root.path(), TEST_NOW, options);
         ASSERT_FALSE(result) << file_name;
         EXPECT_EQ(result.error()->stage, "verify") << file_name;
         EXPECT_EQ(result.error()->reason, reason);
@@ -857,7 +858,7 @@ TEST(FixtureStorageOfflineTests, PublishRedactsHashFailure) {
     FixtureStorageOptions options;
     options.hasher = &hasher;
 
-    const auto result =
+    const FixturePublicationResult result =
         publish_fixture_account(make_sample_input(), root.path(), TEST_NOW, options);
     ASSERT_FALSE(result);
     EXPECT_EQ(result.error()->stage, "hash");
@@ -879,7 +880,7 @@ TEST(FixtureStorageOfflineTests, RejectsTamperedObjectsCharacterAndAccountBytesO
             std::error_code ec;
             return PublicationOps::system().read_regular_file(path, out_bytes, ec);
         };
-        const auto res =
+        const FixturePublicationResult res =
             publish_fixture_account(make_sample_input(), root.path(), TEST_NOW, options);
         ASSERT_FALSE(res) << filename;
         EXPECT_EQ(res.error()->stage, "verify") << filename;
@@ -927,7 +928,7 @@ TEST(FixtureStorageOfflineTests, HandlesPreCreatedDirsAndPopulatedDecoyLib) {
         FixtureStorageOptions options;
         options.ops = &fail_link;
         options.hasher = &hasher;
-        const auto res =
+        const FixturePublicationResult res =
             publish_fixture_account(make_sample_input(), root.path(), TEST_NOW, options);
         ASSERT_FALSE(res);
         EXPECT_TRUE(list_names(root.path()).empty());
@@ -948,7 +949,7 @@ TEST(FixtureStorageOfflineTests, HandlesPreCreatedDirsAndPopulatedDecoyLib) {
         FixtureStorageOptions options;
         options.ops = &fail_link;
         options.hasher = &hasher;
-        const auto res =
+        const FixturePublicationResult res =
             publish_fixture_account(make_sample_input(), root.path(), TEST_NOW, options);
         ASSERT_FALSE(res);
         EXPECT_TRUE(fs::is_directory(bucket_dir, ec));
@@ -970,7 +971,7 @@ TEST(FixtureStorageOfflineTests, HandlesPreCreatedDirsAndPopulatedDecoyLib) {
         FakePasswordHasher hasher;
         FixtureStorageOptions options;
         options.hasher = &hasher;
-        const auto res = publish_fixture_account(make_sample_input(), real_lib, TEST_NOW, options);
+        const FixturePublicationResult res = publish_fixture_account(make_sample_input(), real_lib, TEST_NOW, options);
         ASSERT_TRUE(res) << res.error()->reason;
         EXPECT_EQ(res.value()->characters[0].idnum, FIRST_FIXTURE_IDNUM);
         EXPECT_EQ(fs::current_path(ec), before_cwd);
@@ -979,9 +980,9 @@ TEST(FixtureStorageOfflineTests, HandlesPreCreatedDirsAndPopulatedDecoyLib) {
 }
 
 TEST(FixtureStorageOfflineTests, EnforcesReserveIdBoundsAndSaturatesLargePersistentIds) {
-    const auto zero_count = reserve_fixture_id_range(10, 0);
+    const rots::outcome::Outcome<std::int64_t, FixtureFailure> zero_count = reserve_fixture_id_range(10, 0);
     ASSERT_FALSE(zero_count);
-    const auto negative_high = reserve_fixture_id_range(-1, 2);
+    const rots::outcome::Outcome<std::int64_t, FixtureFailure> negative_high = reserve_fixture_id_range(-1, 2);
     ASSERT_TRUE(negative_high);
     EXPECT_EQ(*negative_high.value(), FIRST_FIXTURE_IDNUM);
 
@@ -996,10 +997,10 @@ TEST(FixtureStorageOfflineTests, EnforcesReserveIdBoundsAndSaturatesLargePersist
     dto::CharacterRecord big_char = make_sample_record("Zara", 10);
     big_char.persistent_id = rots::domain_ids::PersistentId{
         static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()) + 100u};
-    const auto encoded = rots::persistence_codec::encode_character(big_char);
+    const codec::Result<std::string> encoded = rots::persistence_codec::encode_character(big_char);
     ASSERT_TRUE(static_cast<bool>(encoded));
     write_text(acct_dir / "zara.character.json", *encoded.value());
-    const auto inv = scan_fixture_lib(root.path());
+    const rots::outcome::Outcome<FixtureLibInventory, FixtureFailure> inv = scan_fixture_lib(root.path());
     ASSERT_TRUE(inv) << inv.error()->reason;
     EXPECT_EQ(inv.value()->highest_idnum, std::numeric_limits<std::int64_t>::max());
     EXPECT_FALSE(static_cast<bool>(reserve_fixture_id_range(inv.value()->highest_idnum, 1)));
@@ -1013,7 +1014,7 @@ TEST(FixtureStorageOfflineTests, RejectsSymlinkDotDotAndMatchesLegacyBucketRules
     ASSERT_TRUE(fs::create_directory(real_dir, ec));
     fs::create_directory_symlink(real_dir, link_dir, ec);
     if (!ec) {
-        const auto res = validate_directory_boundary(link_dir / "..", PublicationOps::system());
+        const rots::outcome::Outcome<fs::path, PublicationError> res = validate_directory_boundary(link_dir / "..", PublicationOps::system());
         EXPECT_FALSE(static_cast<bool>(res));
     }
 
@@ -1033,7 +1034,7 @@ TEST(FixtureStorageOfflineTests, RejectsSymlinkDotDotAndMatchesLegacyBucketRules
     FixtureStorageOptions options;
     options.ops = &fail_last;
     options.hasher = &hasher;
-    const auto failed = publish_fixture_account(make_sample_input(), real_dir, TEST_NOW, options);
+    const FixturePublicationResult failed = publish_fixture_account(make_sample_input(), real_dir, TEST_NOW, options);
     ASSERT_FALSE(failed);
     EXPECT_EQ(failed.error()->stage, "publish");
     EXPECT_TRUE(failed.error()->recovery.empty());
@@ -1047,7 +1048,7 @@ TEST(FixtureStorageOfflineTests, RejectsSymlinkDotDotAndMatchesLegacyBucketRules
         return false;
     };
     options.ops = &fail_write;
-    const auto write_failed =
+    const FixturePublicationResult write_failed =
         publish_fixture_account(make_sample_input(), real_dir, TEST_NOW, options);
     ASSERT_FALSE(write_failed);
     EXPECT_EQ(write_failed.error()->stage, "stage");
@@ -1067,7 +1068,7 @@ TEST(FixtureStorageOfflineTests, RejectsSymlinkDotDotAndMatchesLegacyBucketRules
         TempDirGuard bucket_root("fixture-f8-bucket");
         FixtureStorageOptions bucket_options;
         bucket_options.hasher = &hasher;
-        const auto bucket_res = publish_fixture_account(
+        const FixturePublicationResult bucket_res = publish_fixture_account(
             make_sample_input(email), bucket_root.path(), TEST_NOW, bucket_options);
         ASSERT_TRUE(bucket_res) << bucket_res.error()->reason;
         const std::string expected_bucket = account::account_bucket_for_name(email);
@@ -1076,14 +1077,14 @@ TEST(FixtureStorageOfflineTests, RejectsSymlinkDotDotAndMatchesLegacyBucketRules
 
     // Default Sha512CryptHasher produces distinct salts/hashes for identical passwords.
     TempDirGuard salt_root("fixture-f8-salts");
-    const auto first_acct = publish_fixture_account(make_sample_input("saltone@example.com"),
+    const FixturePublicationResult first_acct = publish_fixture_account(make_sample_input("saltone@example.com"),
                                                     salt_root.path(), TEST_NOW);
     ASSERT_TRUE(first_acct) << first_acct.error()->reason;
     FixtureAccountInput second_input;
     second_input.email = "salttwo@example.com";
     second_input.password = TEST_PASSWORD;
     second_input.characters.push_back({make_sample_record("Cedric", 5), {}});
-    const auto second_acct = publish_fixture_account(second_input, salt_root.path(), TEST_NOW);
+    const FixturePublicationResult second_acct = publish_fixture_account(second_input, salt_root.path(), TEST_NOW);
     ASSERT_TRUE(second_acct) << second_acct.error()->reason;
     account::AccountData a1;
     account::AccountData a2;
@@ -1119,13 +1120,13 @@ TEST(FixtureStorageOfflineTests, ScansLegacyFlatAccountByEmailAndIgnoresWrongCha
     existing.characters.push_back("Aragorn");
     existing.character_links.push_back(
         {"Aragorn", "wrong_name.character.json", "aragorn.objects.json", "aragorn.exploits.json"});
-    const auto encoded_acct = codec::encode_account(existing);
+    const codec::Result<std::string> encoded_acct = codec::encode_account(existing);
     ASSERT_TRUE(encoded_acct);
     write_text(flat_dir / "oldname.json", *encoded_acct.value());
 
     dto::CharacterRecord aragorn = make_sample_record("Aragorn", 15);
     aragorn.persistent_id = rots::domain_ids::PersistentId{9000050u};
-    const auto encoded_char = codec::encode_character(aragorn);
+    const codec::Result<std::string> encoded_char = codec::encode_character(aragorn);
     ASSERT_TRUE(encoded_char);
     write_text(email_dir / "aragorn.character.json", *encoded_char.value());
 
@@ -1133,7 +1134,7 @@ TEST(FixtureStorageOfflineTests, ScansLegacyFlatAccountByEmailAndIgnoresWrongCha
     FakePasswordHasher hasher;
     FixtureStorageOptions options;
     options.hasher = &hasher;
-    const auto published =
+    const FixturePublicationResult published =
         publish_fixture_account(make_sample_input("new@x.org"), root.path(), TEST_NOW, options);
     ASSERT_TRUE(published) << published.error()->stage << ": " << published.error()->reason;
     ASSERT_EQ(published.value()->characters.size(), 2u);
@@ -1144,7 +1145,7 @@ TEST(FixtureStorageOfflineTests, ScansLegacyFlatAccountByEmailAndIgnoresWrongCha
     dup_char.email = "dup@x.org";
     dup_char.password = TEST_PASSWORD;
     dup_char.characters.push_back({make_sample_record("aragorn", 5), {}});
-    const auto refused = publish_fixture_account(dup_char, root.path(), TEST_NOW, options);
+    const FixturePublicationResult refused = publish_fixture_account(dup_char, root.path(), TEST_NOW, options);
     ASSERT_FALSE(refused);
     EXPECT_EQ(refused.error()->stage, "inventory");
     EXPECT_EQ(refused.error()->reason, "Character name is already in the lib.");
@@ -1159,7 +1160,7 @@ TEST(FixtureStorageOfflineTests, SkipsEmptyEmailDirectoryMissingAccountJson) {
     FakePasswordHasher hasher;
     FixtureStorageOptions options;
     options.hasher = &hasher;
-    const auto published = publish_fixture_account(make_sample_input("other@example.com"),
+    const FixturePublicationResult published = publish_fixture_account(make_sample_input("other@example.com"),
                                                    root.path(), TEST_NOW, options);
     ASSERT_TRUE(published) << published.error()->stage << ": " << published.error()->reason;
     ASSERT_EQ(published.value()->characters.size(), 2u);
@@ -1169,7 +1170,7 @@ TEST(FixtureStorageOfflineTests, SkipsEmptyEmailDirectoryMissingAccountJson) {
     write_text(target_file, "{}");
     fs::create_symlink(target_file, empty_dir / "account.json", error);
     ASSERT_FALSE(error) << error.message();
-    const auto symlink_failed = publish_fixture_account(make_sample_input("third@example.com"),
+    const FixturePublicationResult symlink_failed = publish_fixture_account(make_sample_input("third@example.com"),
                                                         root.path(), TEST_NOW, options);
     ASSERT_FALSE(symlink_failed);
     EXPECT_EQ(symlink_failed.error()->stage, "inventory");
@@ -1193,16 +1194,16 @@ TEST(FixtureStorageOfflineTests, AllowsEmailLessFlatAccountWithoutCharactersAndR
     empty_legacy.normalized_email = "";
     empty_legacy.password_hash = TEST_HASH;
     empty_legacy.password_salt = TEST_SALT;
-    const auto encoded_empty = codec::encode_account(empty_legacy);
+    const codec::Result<std::string> encoded_empty = codec::encode_account(empty_legacy);
     ASSERT_TRUE(encoded_empty);
     write_text(flat_dir / "legacy.json", *encoded_empty.value());
 
-    const auto inventory = scan_fixture_lib(root.path());
+    const rots::outcome::Outcome<FixtureLibInventory, FixtureFailure> inventory = scan_fixture_lib(root.path());
     ASSERT_TRUE(inventory) << inventory.error()->stage << ": " << inventory.error()->reason;
     EXPECT_EQ(inventory.value()->account_names_lower.count("legacy"), 1u);
     EXPECT_TRUE(inventory.value()->emails_lower.empty());
 
-    const auto published = publish_fixture_account(make_sample_input("legacy@x.org"),
+    const FixturePublicationResult published = publish_fixture_account(make_sample_input("legacy@x.org"),
                                                    root.path(), TEST_NOW, options);
     ASSERT_TRUE(published) << published.error()->stage << ": " << published.error()->reason;
     account::AccountData written_account;
@@ -1220,11 +1221,11 @@ TEST(FixtureStorageOfflineTests, AllowsEmailLessFlatAccountWithoutCharactersAndR
 
     dto::AccountRecord with_chars = empty_legacy;
     with_chars.characters.push_back("Aragorn");
-    const auto encoded_with_chars = codec::encode_account(with_chars);
+    const codec::Result<std::string> encoded_with_chars = codec::encode_account(with_chars);
     ASSERT_TRUE(encoded_with_chars);
     write_text(with_char_dir / "legacy.json", *encoded_with_chars.value());
 
-    const auto refused_chars = publish_fixture_account(make_sample_input("new@x.org"),
+    const FixturePublicationResult refused_chars = publish_fixture_account(make_sample_input("new@x.org"),
                                                        with_char_root.path(), TEST_NOW, options);
     ASSERT_FALSE(refused_chars);
     EXPECT_EQ(refused_chars.error()->stage, "inventory");
@@ -1242,7 +1243,7 @@ TEST(FixtureStorageOfflineTests, AllowsEmailLessFlatAccountWithoutCharactersAndR
                    std::string(TEST_HASH) + "\",\"password_salt\":\"" + std::string(TEST_SALT) +
                    "\"}");
 
-    const auto refused_unsafe = publish_fixture_account(make_sample_input("new@x.org"),
+    const FixturePublicationResult refused_unsafe = publish_fixture_account(make_sample_input("new@x.org"),
                                                         unsafe_email_root.path(), TEST_NOW,
                                                         options);
     ASSERT_FALSE(refused_unsafe);

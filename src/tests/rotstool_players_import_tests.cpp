@@ -69,7 +69,7 @@ protected:
     // Writes one snapshot file, creating its folders.
     void write(const std::string& key, const std::string& contents) const
     {
-        const auto path = root / "lib" / key;
+        const disk::path path = root / "lib" / key;
         std::error_code error;
         disk::create_directories(path.parent_path(), error);
         ASSERT_FALSE(error) << error.message();
@@ -100,7 +100,7 @@ protected:
         disk::recursive_directory_iterator entry(root / folder, error);
         for (; !error && entry != disk::recursive_directory_iterator(); entry.increment(error)) {
             if (entry->is_regular_file(error)) {
-                const auto key = entry->path().lexically_relative(root).generic_string();
+                const std::string key = entry->path().lexically_relative(root).generic_string();
                 result[key] = bytes(key);
             }
         }
@@ -111,7 +111,7 @@ protected:
 
 TEST_F(PlayersImport, NamesHeldFilesAndPublishesNothingUntilTheirCountIsAccepted)
 {
-    const auto refused = run();
+    const Outcome refused = run();
     EXPECT_EQ(refused.code, 1);
     EXPECT_NE(refused.report.find("HELD players file=plrobjs/A-E/bilbo.obj character=bilbo reason=INVALID_INVENTORY"),
         std::string::npos)
@@ -123,8 +123,8 @@ TEST_F(PlayersImport, NamesHeldFilesAndPublishesNothingUntilTheirCountIsAccepted
     EXPECT_EQ(run({ "--accept-held", "2" }).code, 1);
     EXPECT_TRUE(files("result").empty());
 
-    const auto before = files("lib");
-    const auto accepted = run({ "--accept-held", "1" });
+    const std::map<std::string, std::string> before = files("lib");
+    const Outcome accepted = run({ "--accept-held", "1" });
     EXPECT_EQ(accepted.code, 0) << accepted.report;
     EXPECT_NE(accepted.summary.find("publication=complete cleanup=clean verification=passed"),
         std::string::npos);
@@ -133,7 +133,7 @@ TEST_F(PlayersImport, NamesHeldFilesAndPublishesNothingUntilTheirCountIsAccepted
         std::string::npos)
         << accepted.summary;
     EXPECT_EQ(files("lib"), before);
-    const auto published = files("result");
+    const std::map<std::string, std::string> published = files("result");
     EXPECT_EQ(published.size(), 5u);
     EXPECT_EQ(published.count("result/accounts/P-T/tester@example.com/account.json"), 1u);
     EXPECT_EQ(published.count("result/unclaimed/F-J/frodo.character.json"), 1u);
@@ -141,20 +141,20 @@ TEST_F(PlayersImport, NamesHeldFilesAndPublishesNothingUntilTheirCountIsAccepted
 
 TEST_F(PlayersImport, StoresAHashTheOldPasswordOpensAndNeverThePasswordItself)
 {
-    const auto outcome = run({ "--accept-held", "1" });
+    const Outcome outcome = run({ "--accept-held", "1" });
     ASSERT_EQ(outcome.code, 0) << outcome.report;
-    const auto published = files("result");
-    const auto claim = rots::persistence_codec::decode_claim(
+    const std::map<std::string, std::string> published = files("result");
+    const rots::persistence_codec::Result<rots::persistence_dto::ClaimRecord> claim = rots::persistence_codec::decode_claim(
         published.at("result/unclaimed/F-J/frodo.claim.json"));
     ASSERT_TRUE(claim);
-    const auto& hash = claim.value()->password_hash;
+    const std::string& hash = claim.value()->password_hash;
     EXPECT_EQ(hash.find("$6$rounds=20000$"), 0u) << hash;
     rots::account_domain::Sha512CryptHasher hasher;
     EXPECT_TRUE(hasher.matches(PASSWORD, hash));
     EXPECT_FALSE(hasher.matches("hunter2abd", hash));
 
-    auto everything = outcome.report + outcome.summary;
-    for (const auto& file : published) {
+    std::string everything = outcome.report + outcome.summary;
+    for (const std::pair<const std::string, std::string>& file : published) {
         everything += file.second;
     }
     EXPECT_EQ(everything.find(PASSWORD), std::string::npos);
@@ -165,7 +165,7 @@ TEST_F(PlayersImport, StoresAHashTheOldPasswordOpensAndNeverThePasswordItself)
 TEST_F(PlayersImport, RefusesADamagedAccountAndNamesItsFile)
 {
     write("accounts/P-T/tester@example.com/account.json", "{");
-    const auto outcome = run({ "--accept-held", "1" });
+    const Outcome outcome = run({ "--accept-held", "1" });
     EXPECT_EQ(outcome.code, 1);
     EXPECT_NE(outcome.report.find("ERROR validate players "
                                   "file=accounts/P-T/tester@example.com/account.json "
@@ -178,14 +178,14 @@ TEST_F(PlayersImport, RefusesADamagedAccountAndNamesItsFile)
 TEST_F(PlayersImport, RefusesAnOccupiedOrOverlappingDestination)
 {
     ASSERT_EQ(run({ "--accept-held", "1" }).code, 0);
-    const auto published = files("result");
-    const auto again = run({ "--accept-held", "1" });
+    const std::map<std::string, std::string> published = files("result");
+    const Outcome again = run({ "--accept-held", "1" });
     EXPECT_EQ(again.code, 1);
     EXPECT_NE(again.report.find("DESTINATION_NOT_EMPTY"), std::string::npos);
     EXPECT_EQ(files("result"), published);
 
     std::error_code error;
-    const auto inside = root / "lib" / "players" / "result";
+    const disk::path inside = root / "lib" / "players" / "result";
     ASSERT_TRUE(disk::create_directory(inside, error)) << error.message();
     disk::permissions(inside, disk::perms::owner_all, error);
     std::ostringstream out;
@@ -201,7 +201,7 @@ TEST_F(PlayersImport, RefusesASnapshotWithLinksOrWithoutPlayers)
     std::error_code error;
     disk::create_symlink("frodo.20.1.42.1700000000.0", root / "lib/players/F-J/link", error);
     if (!error) {
-        const auto linked = run({ "--accept-held", "1" });
+        const Outcome linked = run({ "--accept-held", "1" });
         EXPECT_EQ(linked.code, 1);
         EXPECT_NE(linked.report.find("file=players/F-J/link reason=LINK_OR_SPECIAL_FILE"),
             std::string::npos)
@@ -210,7 +210,7 @@ TEST_F(PlayersImport, RefusesASnapshotWithLinksOrWithoutPlayers)
 
     disk::rename(root / "lib/players", root / "lib/elsewhere", error);
     ASSERT_FALSE(error) << error.message();
-    const auto missing = run();
+    const Outcome missing = run();
     EXPECT_EQ(missing.code, 1);
     EXPECT_NE(missing.report.find("REQUIRED_SOURCE_DIRECTORY_MISSING"), std::string::npos);
 }
@@ -219,16 +219,16 @@ TEST_F(PlayersImport, NeedsConfirmationForEveryFolderTheCopyLeavesOut)
 {
     for (const std::string folder : { "accounts", "plrobjs", "exploits" }) {
         std::error_code error;
-        const auto aside = root / ("aside-" + folder);
+        const disk::path aside = root / ("aside-" + folder);
         disk::rename(root / "lib" / folder, aside, error);
         ASSERT_FALSE(error) << error.message();
-        const auto refused = run({ "--accept-held", "1" });
+        const Outcome refused = run({ "--accept-held", "1" });
         EXPECT_EQ(refused.code, 1);
         EXPECT_NE(refused.report.find(
                       "file=" + folder + " reason=REQUIRED_SOURCE_DIRECTORY_MISSING"),
             std::string::npos)
             << refused.report;
-        const auto confirmed = run({ "--without", folder });
+        const Outcome confirmed = run({ "--without", folder });
         EXPECT_NE(confirmed.summary.find(" unclaimed="), std::string::npos) << confirmed.report;
         EXPECT_EQ(confirmed.report.find("DIRECTORY"), std::string::npos) << confirmed.report;
         if (folder == "plrobjs") {
@@ -242,7 +242,7 @@ TEST_F(PlayersImport, NeedsConfirmationForEveryFolderTheCopyLeavesOut)
         disk::permissions(root / "result", disk::perms::owner_all, error);
     }
 
-    const auto present = run({ "--without", "accounts" });
+    const Outcome present = run({ "--without", "accounts" });
     EXPECT_EQ(present.code, 1);
     EXPECT_NE(present.report.find("CONFIRMED_ABSENT_DIRECTORY_EXISTS"), std::string::npos);
     EXPECT_EQ(run({ "--without", "players" }).code, 2);
@@ -272,7 +272,7 @@ TEST_F(PlayersImport, ReaderNoticesAnyChangeToTheSnapshot)
     ASSERT_TRUE(reader.read(snapshot));
     ASSERT_EQ(snapshot.size(), 6u);
     EXPECT_TRUE(snapshot.back().bytes == "damaged");
-    for (const auto& file : snapshot) {
+    for (const SnapshotFile& file : snapshot) {
         EXPECT_EQ(file.bytes.empty(), file.key == "players/ZZZ/gone") << file.key;
     }
     EXPECT_TRUE(reader.still_holds(snapshot));
@@ -293,12 +293,12 @@ TEST_F(PlayersImport, ReaderTellsAnUnreadableFolderFromAConfirmedMissingOne)
     std::error_code error;
     disk::permissions(root / "lib", disk::perms::owner_read, error);
     ASSERT_FALSE(error) << error.message();
-    const auto below = disk::symlink_status(root / "lib" / "accounts", error);
+    const disk::file_status below = disk::symlink_status(root / "lib" / "accounts", error);
     const bool enforced = below.type() == disk::file_type::none;
     PlayerSnapshotReader reader(root / "lib", { "accounts" });
     std::vector<SnapshotFile> snapshot;
     const bool readable = reader.read(snapshot);
-    const auto problem = reader.problem();
+    const PlayerSnapshotReader::Problem problem = reader.problem();
     disk::permissions(root / "lib", disk::perms::owner_all, error);
     ASSERT_FALSE(error) << error.message();
     if (!enforced) {
@@ -381,7 +381,7 @@ TEST(PlayerImportReport, ShowsTheFirstFailureOfEachPublicationStepOnceFull)
         { StoreError::CLEANUP_FAILED, "first_cleanup" },
         { StoreError::CLEANUP_FAILED, "second_cleanup" },
     };
-    for (const auto& failure : failures) {
+    for (const std::pair<rots::storage_ports::StoreError, std::string_view>& failure : failures) {
         report.record({ rots::storage_fs::FileScope::SINGLE, 0, failure.second, failure.first, 0 });
     }
     report.enter(Phase::VERIFY);
@@ -406,7 +406,7 @@ TEST(PlayerImportReport, ShowsTheFirstFailureOfEachPublicationStepOnceFull)
 
 TEST(PlayerImportReport, KeepsAnOpenOrStageFailureInTheCommitPlaceOnceFull)
 {
-    for (const auto phase : { Phase::OPEN, Phase::STAGE }) {
+    for (const Phase phase : { Phase::OPEN, Phase::STAGE }) {
         PlayerImportReport report;
         for (int problem_index = 0; problem_index < 20; ++problem_index) {
             report.reject("EARLIER_PROBLEM");

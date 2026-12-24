@@ -34,7 +34,7 @@ namespace {
     bool parse_count(std::string_view text, std::optional<std::size_t>& out_count)
     {
         std::size_t count = 0;
-        const auto parsed = std::from_chars(text.data(), text.data() + text.size(), count);
+        const std::from_chars_result parsed = std::from_chars(text.data(), text.data() + text.size(), count);
         if (parsed.ec != std::errc() || parsed.ptr != text.data() + text.size()) {
             return false;
         }
@@ -56,8 +56,8 @@ namespace {
         }
 
         for (std::size_t index = 0; index < arguments.size(); index += 2) {
-            const auto& flag = arguments[index];
-            const auto& value = arguments[index + 1];
+            const std::string& flag = arguments[index];
+            const std::string& value = arguments[index + 1];
             if (value.empty() || value.rfind("--", 0) == 0) {
                 return false;
             }
@@ -89,7 +89,7 @@ namespace {
             paths::LeafExistencePolicy::MUST_EXIST,
         };
         report.enter(phase);
-        const auto resolved = paths::resolve_boundary_path(raw_path, options);
+        const rots::outcome::Outcome<disk::path, paths::BoundaryError> resolved = paths::resolve_boundary_path(raw_path, options);
         if (!resolved) {
             report.reject("INVALID_ROOT_PATH");
             return std::nullopt;
@@ -102,7 +102,7 @@ namespace {
         PlayerImportReport& report)
     {
         report.enter(Phase::DESTINATION);
-        const auto existing = store.list_bounded({ }, 1);
+        const StoreResult<std::vector<DirectoryEntry>> existing = store.list_bounded({ }, 1);
         if (!existing || !existing.value()->empty()) {
             report.reject("DESTINATION_NOT_EMPTY");
             return false;
@@ -125,14 +125,14 @@ namespace {
         PlayerImportReport& report, ReservationPolicy policy)
     {
         std::set<disk::path> folders { disk::path() };
-        for (const auto& output : plan.outputs) {
-            const auto bytes = store.read(output.first);
+        for (const std::pair<const disk::path, std::string>& output : plan.outputs) {
+            const StoreResult<std::string> bytes = store.read(output.first);
             if (!bytes || *bytes.value() != output.second) {
                 report.reject("BYTE_MISMATCH");
                 return false;
             }
 
-            for (auto folder = output.first.parent_path(); !folder.empty();
+            for (disk::path folder = output.first.parent_path(); !folder.empty();
                 folder = folder.parent_path()) {
                 folders.insert(folder);
             }
@@ -140,17 +140,17 @@ namespace {
 
         // No folder holds more entries than the plan has files, plus one leftover scratch folder
         // for each when cleanup is pending.
-        const auto most_children = std::max<std::size_t>(2 * plan.outputs.size(), 1);
+        const std::size_t most_children = std::max<std::size_t>(2 * plan.outputs.size(), 1);
         std::size_t published = 0;
-        for (const auto& folder : folders) {
-            const auto entries = store.list_bounded(folder, most_children, policy);
+        for (const disk::path& folder : folders) {
+            const StoreResult<std::vector<DirectoryEntry>> entries = store.list_bounded(folder, most_children, policy);
             if (!entries) {
                 report.reject("INVENTORY_FAILED");
                 return false;
             }
 
-            const auto& children = *entries.value();
-            for (const auto& child : children) {
+            const std::vector<DirectoryEntry>& children = *entries.value();
+            for (const DirectoryEntry& child : children) {
                 if (child.directory && !folders.count(child.key)) {
                     report.reject("UNEXPECTED_ARTIFACT");
                     return false;
@@ -171,8 +171,8 @@ namespace {
     {
         const auto stage = [&](TransactionGuard& batch) -> StoreStatus {
             constexpr WriteOptions CREATE_ONLY { FileAccess::PRIVATE, true, true };
-            for (const auto& output : plan.outputs) {
-                const auto staged = store.stage(batch, output.first, output.second, CREATE_ONLY);
+            for (const std::pair<const disk::path, std::string>& output : plan.outputs) {
+                const StoreStatus staged = store.stage(batch, output.first, output.second, CREATE_ONLY);
                 if (!staged) {
                     return staged;
                 }
@@ -197,8 +197,8 @@ namespace {
             return publication_exit::REFUSED;
         }
 
-        const auto source = resolve(request.source, Phase::SOURCE, report);
-        const auto destination = resolve(request.destination, Phase::DESTINATION, report);
+        const std::optional<disk::path> source = resolve(request.source, Phase::SOURCE, report);
+        const std::optional<disk::path> destination = resolve(request.destination, Phase::DESTINATION, report);
         if (!source || !destination) {
             return publication_exit::REFUSED;
         }
@@ -221,19 +221,19 @@ namespace {
         rots::account_domain::Sha512CryptHasher hasher(CLAIM_HASH_ROUNDS);
         const auto hash_password
             = [&hasher](std::string_view password) -> std::optional<std::string> {
-            const auto secret = hasher.hash(password);
+            const std::optional<rots::account_domain::HashedSecret> secret = hasher.hash(password);
             if (!secret) {
                 return std::nullopt;
             }
             return secret->hash;
         };
-        const auto planned = plan_player_import(snapshot, hash_password);
+        const rots::outcome::Outcome<PlayerImportPlan, PlayerImportRefusal> planned = plan_player_import(snapshot, hash_password);
         if (!planned) {
             report.reject(*planned.error(), snapshot);
             return publication_exit::REFUSED;
         }
 
-        const auto& plan = *planned.value();
+        const PlayerImportPlan& plan = *planned.value();
         report.describe(plan, snapshot);
         if (plan.held.size() != request.accepted_held.value_or(0)) {
             report.reject("REVIEW_HELD_ENTRIES_AND_ACCEPT_THEIR_COUNT");

@@ -32,7 +32,7 @@ namespace {
     bool has_staging_residue(const disk::path& dir)
     {
         std::error_code error;
-        for (const auto& entry : disk::directory_iterator(dir, error)) {
+        for (const disk::directory_entry& entry : disk::directory_iterator(dir, error)) {
             if (entry.path().filename().string().rfind(".rots-catalog-", 0) == 0) {
                 return true;
             }
@@ -44,7 +44,7 @@ namespace {
     {
         std::map<std::string, std::string> snap;
         std::error_code error;
-        for (const auto& entry : disk::recursive_directory_iterator(root, error)) {
+        for (const disk::directory_entry& entry : disk::recursive_directory_iterator(root, error)) {
             if (!entry.is_regular_file(error)) {
                 continue;
             }
@@ -134,10 +134,10 @@ namespace {
     {
         const std::string prefix = ".rots-catalog-";
         constexpr std::size_t RANDOM_DIGITS = 16;
-        auto at = text.find(prefix);
+        std::size_t at = text.find(prefix);
         while (at != std::string::npos) {
-            const auto digits = at + prefix.size();
-            const auto end = text.find_first_not_of("0123456789abcdef", digits);
+            const std::size_t digits = at + prefix.size();
+            const std::size_t end = text.find_first_not_of("0123456789abcdef", digits);
             EXPECT_EQ(end - digits, RANDOM_DIGITS) << text;
             text.replace(digits, end - digits, "*");
             at = text.find(prefix, digits);
@@ -204,9 +204,9 @@ namespace {
 
 #ifndef _WIN32
         std::error_code error;
-        const auto status = disk::symlink_status(root / "output/objects.html", error);
+        const disk::file_status status = disk::symlink_status(root / "output/objects.html", error);
         ASSERT_FALSE(error);
-        constexpr auto exposed = disk::perms::group_all | disk::perms::others_all;
+        constexpr disk::perms exposed = disk::perms::group_all | disk::perms::others_all;
         EXPECT_EQ(status.permissions() & exposed, disk::perms::none);
 #endif
     }
@@ -226,7 +226,7 @@ namespace {
             { "catalog", "objects", "--lib", (root / "lib").string(),
                 "--output", (root / "output/objects.html").string(), "bogus" },
         };
-        for (const auto& args : bad_invocations) {
+        for (const std::vector<std::string>& args : bad_invocations) {
             std::ostringstream out;
             std::ostringstream err;
             EXPECT_EQ(run_rotstool(args, out, err), EXIT_CODE_USAGE);
@@ -241,7 +241,7 @@ namespace {
         write_file_bytes(root / "lib/world/obj/index", "PRIVATE_FILE.obj\n$\n");
         write_file_bytes(root / "lib/world/obj/PRIVATE_FILE.obj",
             "#1106\nPRIVATE_KEY_TEXT~\nPRIVATE_WORLD_DESC~\n~\n~\nbad_type\n");
-        const auto before = snapshot_tree(root / "lib");
+        const std::map<std::string, std::string> before = snapshot_tree(root / "lib");
 
         std::ostringstream out;
         std::ostringstream err;
@@ -270,7 +270,7 @@ namespace {
                                     "18 0 0\n0 0 0 0 0\n0 0 -1\n0 0 0 0 0\n"
                                     "#99999\n";
         write_file_bytes(root / "lib/world/obj/11.obj", objects);
-        const auto before = snapshot_tree(root / "lib");
+        const std::map<std::string, std::string> before = snapshot_tree(root / "lib");
 
         std::ostringstream out;
         std::ostringstream err;
@@ -335,9 +335,9 @@ namespace {
         ASSERT_EQ(run_rotstool(base_args("keyring"), out, err), EXIT_CODE_SUCCESS) << err.str();
         EXPECT_EQ(out.str(), "tables=1 entries=12 problems=0 matches=1\n");
         const std::string html = bytes("output/objects.html");
-        const auto parent = html.find("<TD ALIGN=LEFT> ring 5 </TD>\n         <TD> 105 </TD>");
-        const auto skin = html.find("&nbsp;&nbsp;- ring 6 <I>(#5004)</I>");
-        const auto namesake = html.find("<TD ALIGN=LEFT> ring 4 </TD>\n         <TD> 104 </TD>");
+        const std::size_t parent = html.find("<TD ALIGN=LEFT> ring 5 </TD>\n         <TD> 105 </TD>");
+        const std::size_t skin = html.find("&nbsp;&nbsp;- ring 6 <I>(#5004)</I>");
+        const std::size_t namesake = html.find("<TD ALIGN=LEFT> ring 4 </TD>\n         <TD> 104 </TD>");
         ASSERT_NE(namesake, std::string::npos);
         EXPECT_LT(parent, skin);
         EXPECT_LT(skin, namesake);
@@ -352,7 +352,7 @@ namespace {
             { "catalog", "objects", "--lib", (root / "lib").string(),
                 "--output", (root / "output/../lib/escape.html").string(), "all" },
         };
-        for (const auto& args : unsafe) {
+        for (const std::vector<std::string>& args : unsafe) {
             std::ostringstream out;
             std::ostringstream err;
             EXPECT_EQ(run_rotstool(args, out, err), EXIT_CODE_FAILURE);
@@ -603,7 +603,7 @@ namespace {
             EXPECT_EQ(bytes("output/objects.html"), "replacement-rival");
             ASSERT_TRUE(disk::remove(root / "output/objects.html"));
             std::error_code cleanup_err;
-            for (const auto& entry : disk::directory_iterator(root / "output", cleanup_err)) {
+            for (const disk::directory_entry& entry : disk::directory_iterator(root / "output", cleanup_err)) {
                 disk::remove_all(entry.path(), cleanup_err);
             }
         }

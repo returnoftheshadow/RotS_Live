@@ -264,7 +264,7 @@ TEST(RotstoolPlayerNames, FixturesCountTheIdInADeletedCharactersJsonCopy)
     rots::persistence_dto::CharacterRecord record;
     record.name = "Bob";
     record.persistent_id = rots::domain_ids::PersistentId { std::uint64_t { 9000042 } };
-    const auto encoded = rots::persistence_codec::encode_character(record);
+    const rots::persistence_codec::Result<std::string> encoded = rots::persistence_codec::encode_character(record);
     ASSERT_TRUE(encoded);
     const ScratchLib scratch;
     scratch.write("players/ZZZ/bob", *encoded.value());
@@ -396,7 +396,7 @@ std::string character_json(const std::string& name, std::uint64_t idnum)
     rots::persistence_dto::CharacterRecord record;
     record.name = name;
     record.persistent_id = rots::domain_ids::PersistentId { idnum };
-    const auto encoded = rots::persistence_codec::encode_character(record);
+    const rots::persistence_codec::Result<std::string> encoded = rots::persistence_codec::encode_character(record);
     EXPECT_TRUE(encoded);
     if (!encoded) {
         return { };
@@ -416,7 +416,7 @@ std::string gimli_account(const std::string& character_path,
     record.characters = { "gimli" };
     record.character_links.push_back(
         { "gimli", character_path, "gimli.objects.json", "gimli.exploits.json" });
-    const auto encoded = rots::persistence_codec::encode_account(record);
+    const rots::persistence_codec::Result<std::string> encoded = rots::persistence_codec::encode_account(record);
     EXPECT_TRUE(encoded);
     if (!encoded) {
         return { };

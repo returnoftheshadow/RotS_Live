@@ -12,7 +12,7 @@ bool is_outside(const disk::path& child, const disk::path& ancestor)
         if (disk::equivalent(current, ancestor, error) || error) {
             return false;
         }
-        const auto parent = current.parent_path();
+        const disk::path parent = current.parent_path();
         if (current == parent) {
             return true;
         }
@@ -29,11 +29,11 @@ bool is_private_directory(const disk::path& directory)
 {
 #ifndef _WIN32
     std::error_code error;
-    const auto status = disk::symlink_status(directory, error);
+    const disk::file_status status = disk::symlink_status(directory, error);
     if (error || !disk::is_directory(status)) {
         return false;
     }
-    constexpr auto exposed = disk::perms::group_all | disk::perms::others_all;
+    constexpr disk::perms exposed = disk::perms::group_all | disk::perms::others_all;
     return (status.permissions() & exposed) == disk::perms::none;
 #else
     // std::filesystem permissions do not establish Windows ACL privacy.

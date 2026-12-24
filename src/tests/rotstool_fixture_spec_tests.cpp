@@ -227,12 +227,12 @@ TEST(RotstoolFixtureSpec, KeepsSignedRoomNumbersBeyondTheShortRangeAndRejectsOve
     for (int number : { -1, 32768, 2147483647 }) {
         FixtureSpec spec;
         std::string error;
-        const auto input = spec_with_character("load_room", "\"load_room\": " + std::to_string(number));
+        const std::string input = spec_with_character("load_room", "\"load_room\": " + std::to_string(number));
         ASSERT_TRUE(parse_fixture_spec(input, spec, error)) << error;
         ASSERT_EQ(1u, spec.characters.size());
         EXPECT_EQ(number, spec.characters.front().load_room.value());
     }
-    const auto overflow = spec_with_character("load_room", R"("load_room": 2147483648)");
+    const std::string overflow = spec_with_character("load_room", R"("load_room": 2147483648)");
     EXPECT_FALSE(parse_error_of(overflow).empty());
 }
 
@@ -590,17 +590,17 @@ TEST(RotstoolFixtureSpec, ResolvesTheSharedTrashKeyToTheFirstSlotAndRequiresExac
 {
     // Slots 125 and 126 share the saved key "trash".
     constexpr int FIRST_TRASH_SLOT = 125;
-    const auto text = spec_with_character("", R"("skills": { "trash": 7 })");
+    const std::string text = spec_with_character("", R"("skills": { "trash": 7 })");
     FixtureSpec spec;
     std::string error_message;
     ASSERT_TRUE(parse_fixture_spec(text, spec, error_message)) << error_message;
     ASSERT_EQ(spec.characters.size(), 1u);
-    const auto& practices = spec.characters.front().skill_practices;
+    const std::vector<std::pair<int, int>>& practices = spec.characters.front().skill_practices;
     ASSERT_EQ(practices.size(), 1u);
     EXPECT_EQ(practices.front().first, FIRST_TRASH_SLOT);
     EXPECT_EQ(practices.front().second, 7);
 
-    const auto wrong_case = spec_with_character("", R"("skills": { "Trash": 7 })");
-    const auto refusal = parse_error_of(wrong_case);
+    const std::string wrong_case = spec_with_character("", R"("skills": { "Trash": 7 })");
+    const std::string refusal = parse_error_of(wrong_case);
     EXPECT_NE(refusal.find("Unknown skill key 'Trash'"), std::string::npos) << refusal;
 }

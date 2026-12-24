@@ -134,16 +134,16 @@ FixtureResult progress_fixture(rots::persistence_dto::CharacterRecord character,
     const rots::character_creation::DerivedMaximums maximums =
         rots::character_creation::apply_derived_maximums(character, all_knowledge);
 
-    if (const auto refusal = apply_current_value(character.name, "hit", spec.hit, maximums.max_hit,
+    if (const std::optional<FixtureFailure> refusal = apply_current_value(character.name, "hit", spec.hit, maximums.max_hit,
                                                  character.temporary_abilities.hit)) {
         return FixtureResult::failure(*refusal);
     }
-    if (const auto refusal =
+    if (const std::optional<FixtureFailure> refusal =
             apply_current_value(character.name, "mana", spec.mana, maximums.max_mana,
                                 character.temporary_abilities.mana)) {
         return FixtureResult::failure(*refusal);
     }
-    if (const auto refusal =
+    if (const std::optional<FixtureFailure> refusal =
             apply_current_value(character.name, "move", spec.move, maximums.max_move,
                                 character.temporary_abilities.move)) {
         return FixtureResult::failure(*refusal);
@@ -167,7 +167,7 @@ FixtureResult make_fixture_character(const FixtureSpec::Character &spec,
     const rots::character_creation::CharacterCreationDraft draft{spec.name, spec.sex, spec.race,
                                                                  *spec.profession_points};
     rots::character_creation::CharacterInitializer initializer(random);
-    const auto initial =
+    const rots::outcome::Outcome<rots::persistence_dto::InitialCharacterBundle, rots::character_creation::CreationError> initial =
         initializer.materialize(draft, assigned_id, spec.load_room, now, birth_text);
     if (!initial) {
         return FixtureResult::failure(describe_creation_error(*initial.error()));

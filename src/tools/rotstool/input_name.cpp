@@ -49,7 +49,7 @@ void InputName::assign(const std::filesystem::path& relative) noexcept
     length = 0;
     truncated = false;
     const EntryName native = relative.native();
-    for (const auto unit : native) {
+    for (const std::filesystem::path::value_type unit : native) {
         if (unit == std::filesystem::path::preferred_separator) {
             push('/');
         } else {
@@ -62,7 +62,7 @@ void InputName::assign_key(std::string_view key) noexcept
 {
     length = 0;
     truncated = false;
-    for (const auto character : key) {
+    for (const char character : key) {
         // Through unsigned char, so a byte above 0x7F keeps its value where units are wider.
         const auto octet = static_cast<unsigned char>(character);
         push(static_cast<std::filesystem::path::value_type>(octet));
@@ -75,7 +75,7 @@ void InputName::append(EntryName child) noexcept
         push('/');
     }
 
-    for (const auto unit : child) {
+    for (const std::filesystem::path::value_type unit : child) {
         push(unit);
     }
 }
@@ -100,7 +100,7 @@ void InputName::print(std::ostream& out) const
 std::string printable(std::string_view text)
 {
     std::ostringstream out;
-    for (const auto character : text) {
+    for (const char character : text) {
         const auto octet = static_cast<unsigned char>(character);
         write_printable(octet, out);
     }

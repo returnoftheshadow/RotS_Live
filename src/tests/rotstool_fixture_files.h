@@ -45,7 +45,7 @@ inline std::set<std::string> changed_paths(const FixtureFiles& before, const Fix
         }
     }
 
-    for (const auto& entry : after) {
+    for (const std::pair<const std::string, std::optional<std::string>>& entry : after) {
         if (before.count(entry.first) == 0) {
             changes.insert(entry.first);
         }
@@ -61,11 +61,11 @@ inline FixtureFiles files_under(const std::filesystem::path& root)
     std::filesystem::recursive_directory_iterator entry(root, error);
     const std::filesystem::recursive_directory_iterator end;
     while (!error && entry != end) {
-        const auto relative = entry->path().lexically_relative(root);
+        const std::filesystem::path relative = entry->path().lexically_relative(root);
         std::string relative_path = relative.generic_string();
         std::error_code type_error;
         std::optional<std::string> contents;
-        const auto status = entry->symlink_status(type_error);
+        const std::filesystem::file_status status = entry->symlink_status(type_error);
         if (type_error) {
             ADD_FAILURE() << relative_path << ": " << type_error.message();
             return { };

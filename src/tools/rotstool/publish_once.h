@@ -22,8 +22,8 @@ template <class Report, class Stage, class Verify>
     int unverified = publication_exit::UNVERIFIED;
     try {
         report.enter(phase);
-        const auto before = report.errors();
-        const auto opened = destination.begin_write();
+        const std::size_t before = report.errors();
+        const rots::storage_ports::StoreResult<std::unique_ptr<rots::storage_ports::TransactionGuard>> opened = destination.begin_write();
         if (!opened) {
             if (report.errors() == before) {
                 report.reject("OPEN_FAILED");
@@ -33,8 +33,8 @@ template <class Report, class Stage, class Verify>
 
         phase = Phase::STAGE;
         report.enter(phase);
-        auto& batch = **opened.value();
-        const auto staged = stage(batch);
+        rots::storage_ports::TransactionGuard& batch = **opened.value();
+        const rots::storage_ports::StoreStatus staged = stage(batch);
         if (!staged) {
             batch.abort();
             if (report.errors() == before) {
@@ -45,7 +45,7 @@ template <class Report, class Stage, class Verify>
 
         phase = Phase::COMMIT;
         report.enter(phase);
-        const auto result = batch.commit();
+        const rots::storage_ports::StoreStatus result = batch.commit();
         if (!result) {
             if (report.errors() == before) {
                 report.reject("COMMIT_FAILED");
@@ -76,7 +76,7 @@ template <class Report, class Stage, class Verify>
     // Destroy staged payloads before creating readback buffers. A readback exception
     // cannot turn a published batch into a retryable precommit failure.
     report.enter(Phase::VERIFY);
-    const auto before = report.errors();
+    const std::size_t before = report.errors();
     try {
         if (verify(policy) && report.errors() == before) {
             return verified;
