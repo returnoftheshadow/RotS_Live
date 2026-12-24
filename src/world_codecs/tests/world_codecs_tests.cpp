@@ -32,7 +32,7 @@ filesystem::path repository_root()
 // The public fixture file of the family named by extension, for example mob/11.mob.
 filesystem::path fixture_path(std::string_view extension)
 {
-    const auto world = repository_root() / "tests/fixtures/persistence/world";
+    const filesystem::path world = repository_root() / "tests/fixtures/persistence/world";
     return world / extension / ("11." + std::string(extension));
 }
 
@@ -49,12 +49,12 @@ std::string read_bytes(const filesystem::path& path)
 template <class Definition, class Edit>
 void verify_edit(Family family, std::string_view before, std::string_view after, Edit edit)
 {
-    const auto path = fixture_path(family.extension);
-    auto expected = read_bytes(path);
-    const auto parsed = parse(family.format, expected);
+    const filesystem::path path = fixture_path(family.extension);
+    std::string expected = read_bytes(path);
+    const Result<WorldDocument> parsed = parse(family.format, expected);
     ASSERT_TRUE(parsed) << parsed.error()->reason;
-    auto document = *parsed.value();
-    const auto original = serialize(document);
+    WorldDocument document = *parsed.value();
+    const Result<std::string> original = serialize(document);
     ASSERT_TRUE(original);
     EXPECT_EQ(expected, *original.value());
     auto* file = std::get_if<WorldFileDocument<Definition>>(&document);
@@ -65,14 +65,14 @@ void verify_edit(Family family, std::string_view before, std::string_view after,
     }
 
     edit(file->records.front().record);
-    const auto start = expected.find(before);
+    const std::size_t start = expected.find(before);
     ASSERT_NE(expected.npos, start);
     expected.replace(start, before.size(), after);
-    const auto edited = serialize(document);
+    const Result<std::string> edited = serialize(document);
     ASSERT_TRUE(edited) << edited.error()->reason;
     EXPECT_EQ(expected, *edited.value());
     EXPECT_NE(expected, file->source);
-    const auto reparsed = parse(family.format, *edited.value());
+    const Result<WorldDocument> reparsed = parse(family.format, *edited.value());
     ASSERT_TRUE(reparsed);
     file->records.front().source.offset++;
     EXPECT_FALSE(serialize(document));
@@ -128,11 +128,11 @@ TEST(WorldCodecs, ChangesOnlyTheSelectedFieldAcrossAllSevenFiles)
 
 TEST(WorldCodecs, RejectsCommentsOutsideTheZoneCommandList)
 {
-    for (const auto& family : FAMILIES) {
-        const auto path = fixture_path(family.extension);
-        const auto bytes = read_bytes(path);
-        for (const auto* comment : { "* comment\n", "= heading\r\n" }) {
-            const auto parsed = parse(family.format, comment + bytes);
+    for (const Family& family : FAMILIES) {
+        const filesystem::path path = fixture_path(family.extension);
+        const std::string bytes = read_bytes(path);
+        for (const char* comment : { "* comment\n", "= heading\r\n" }) {
+            const Result<WorldDocument> parsed = parse(family.format, comment + bytes);
             ASSERT_FALSE(parsed) << family.extension;
             EXPECT_EQ(0u, parsed.error()->offset);
         }
@@ -145,7 +145,7 @@ TEST(WorldCodecs, RequiresRoomNumbersOnTheLineFollowingTheDescription)
 {
     const std::string start = "#1\nOne~\n~\n";
     const std::string end = "\nS\n#99999\n$~\n";
-    for (const auto* numbers : { "\n1 8 2 3", " \t\r\n1 8 2 3", "1 8\n2 3", "1\n8 2 3" }) {
+    for (const char* numbers : { "\n1 8 2 3", " \t\r\n1 8 2 3", "1 8\n2 3", "1\n8 2 3" }) {
         EXPECT_FALSE(parse(WorldFormat::ROOMS, start + numbers + end));
     }
     EXPECT_TRUE(parse(WorldFormat::ROOMS, start + "  1 8 2" + end));
@@ -154,11 +154,11 @@ TEST(WorldCodecs, RequiresRoomNumbersOnTheLineFollowingTheDescription)
 
 TEST(WorldCodecs, RejectsRoomNumbersBeyondTheLegacyReadBufferOnParseAndOnEdit)
 {
-    const auto start = "#1\nOne~\n~\n" + std::string(247, ' ');
+    const std::string start = "#1\nOne~\n~\n" + std::string(247, ' ');
     const std::string end = "\nS\n#99999\n$~\n";
-    const auto parsed = parse(WorldFormat::ROOMS, start + "1 8 2 3" + end);
+    const Result<WorldDocument> parsed = parse(WorldFormat::ROOMS, start + "1 8 2 3" + end);
     ASSERT_TRUE(parsed);
-    auto document = *parsed.value();
+    WorldDocument document = *parsed.value();
     std::get<RoomFileDocument>(document).records.front().record.level = 30;
     EXPECT_FALSE(serialize(document));
     EXPECT_FALSE(parse(WorldFormat::ROOMS, start + "1 8 2 30" + end));
@@ -183,10 +183,10 @@ TEST(WorldCodecs, RejectsRoomMarkersTheServerWouldReadDifferently)
     const std::string start = "#1\nOne~\n~\n1 8 2 3\n";
     const std::string end = "\nS\n#99999\n$~\n";
     const std::string exit_body = "~\ndoor~\n0 -1 1 0";
-    for (const auto* marker : { "D 3\n", "D\n3\n", "D3East" }) {
+    for (const char* marker : { "D 3\n", "D\n3\n", "D3East" }) {
         EXPECT_FALSE(parse(WorldFormat::ROOMS, start + marker + exit_body + end)) << marker;
     }
-    for (const auto* marker : { "D0\n", "D3\r\n", "D3\t", "D3 East", "D03\n", "D+3\n" }) {
+    for (const char* marker : { "D0\n", "D3\r\n", "D3\t", "D3 East", "D03\n", "D+3\n" }) {
         EXPECT_TRUE(parse(WorldFormat::ROOMS, start + marker + exit_body + end)) << marker;
     }
     EXPECT_FALSE(parse(WorldFormat::ROOMS, start + "Ekeyword~\nText~" + end));
@@ -206,12 +206,12 @@ TEST(WorldCodecs, RejectsObjectAndMobileMarkersTheServerWouldReadDifferently)
     EXPECT_FALSE(parse(WorldFormat::OBJECTS, "# 1106\n" + body + "A 4 -2" + end));
     EXPECT_TRUE(parse(WorldFormat::OBJECTS, "#+01106\t\n" + body + "A\r\n4 -2" + end));
 
-    const auto mobile = read_bytes(fixture_path("mob"));
-    const auto header_end = mobile.find('\n');
+    const std::string mobile = read_bytes(fixture_path("mob"));
+    const std::size_t header_end = mobile.find('\n');
     ASSERT_NE(mobile.npos, header_end);
     ASSERT_TRUE(parse(WorldFormat::MOBILES, mobile));
-    const auto header = mobile.substr(0, header_end);
-    const auto rest = mobile.substr(header_end + 1);
+    const std::string header = mobile.substr(0, header_end);
+    const std::string rest = mobile.substr(header_end + 1);
     EXPECT_FALSE(parse(WorldFormat::MOBILES, header + rest));
     EXPECT_FALSE(parse(WorldFormat::MOBILES, "# " + mobile.substr(1)));
 }
@@ -372,7 +372,7 @@ TEST(WorldCodecs, RejectsAnEditThatMakesAMobileMarkerTooLong)
 TEST(WorldCodecs, RejectsResetRowsThatWouldConsumeTheNextCommandOrStop)
 {
     const std::string start = "#11 Dock~\n~\n~\n0\nx 0 0 0\n1199\n10\n2\n";
-    for (const auto* row : { "M 0 1105 1101 1", "E 0 1 2 3 4 5 6", "P 0 1 2 3 4 5",
+    for (const char* row : { "M 0 1105 1101 1", "E 0 1 2 3 4 5 6", "P 0 1 2 3 4 5",
              "O 0 1 2 3 4", "* 0 1 2 3 4" }) {
         EXPECT_FALSE(parse(WorldFormat::ZONES, start + row + "\nS\n")) << row;
         EXPECT_FALSE(
@@ -385,7 +385,7 @@ TEST(WorldCodecs, RejectsResetRowsThatWouldConsumeTheNextCommandOrStop)
 TEST(WorldCodecs, RejectsLoneSignsInResetsThatAreScannedTwice)
 {
     const std::string start = "#11 Dock~\n~\n~\n0\nx 0 0 0\n1199\n10\n2\n";
-    for (const auto* row : { "M 0 1105 1101 -", "P 0 1 2 3 4 +", "E 0 - 5 6" }) {
+    for (const char* row : { "M 0 1105 1101 -", "P 0 1 2 3 4 +", "E 0 - 5 6" }) {
         EXPECT_FALSE(parse(WorldFormat::ZONES, start + row + "\nE 0 1 2 3 4 5 6 7\nS\n")) << row;
     }
 }
@@ -396,14 +396,14 @@ TEST(WorldCodecs, PreservesSignAndLongNumberCommentsWhenEditingALaterReset)
                                "* - old keeper\n* 999999999999999999999999 closed\n"
                                "= 1 new section\nM 0 ";
     const std::string suffix = " 1101 0 100 100 1 1\nS\n";
-    const auto parsed = parse(WorldFormat::ZONES, prefix + "1105" + suffix);
+    const Result<WorldDocument> parsed = parse(WorldFormat::ZONES, prefix + "1105" + suffix);
     ASSERT_TRUE(parsed);
-    auto document = *parsed.value();
-    auto& zone = std::get<WorldFileDocument<WorldZoneDef>>(document).records.front().record;
-    auto& commands = zone.commands;
+    WorldDocument document = *parsed.value();
+    WorldZoneDef& zone = std::get<WorldFileDocument<WorldZoneDef>>(document).records.front().record;
+    std::vector<WorldZoneDef::Command>& commands = zone.commands;
     ASSERT_EQ(4u, commands.size());
     commands.back().args[0] = 1111;
-    const auto written = serialize(document);
+    const Result<std::string> written = serialize(document);
     ASSERT_TRUE(written);
     EXPECT_EQ(prefix + "1111" + suffix, *written.value());
 }
@@ -411,24 +411,24 @@ TEST(WorldCodecs, PreservesSignAndLongNumberCommentsWhenEditingALaterReset)
 TEST(WorldCodecs, EditsOneWordWithoutInsertingServerCarriageReturnsOnDisk)
 {
     verify_edit<WorldRoomDef>(FAMILIES[0], "Two chairs", "Three chairs", [](auto& room) -> void {
-        const auto position = room.description.find("Two chairs");
+        const std::size_t position = room.description.find("Two chairs");
         ASSERT_NE(room.description.npos, position);
         room.description.replace(position, 3, "Three");
     });
     const std::string start = "#1\nOne~\n";
     const std::string end = "~\n1 8 2 3\nS\n#99999\n$~\n";
-    const auto parsed = parse(WorldFormat::ROOMS, start + "First\nSecond" + end);
+    const Result<WorldDocument> parsed = parse(WorldFormat::ROOMS, start + "First\nSecond" + end);
     ASSERT_TRUE(parsed);
-    auto document = *parsed.value();
-    auto& room = std::get<RoomFileDocument>(document).records.front().record;
-    for (const auto* description : { "First\nThird", "First\n\rThird" }) {
+    WorldDocument document = *parsed.value();
+    WorldRoomDef& room = std::get<RoomFileDocument>(document).records.front().record;
+    for (const char* description : { "First\nThird", "First\n\rThird" }) {
         room.description = description;
-        const auto written = serialize(document);
+        const Result<std::string> written = serialize(document);
         ASSERT_TRUE(written);
         EXPECT_EQ(start + "First\nThird" + end, *written.value());
-        const auto reread = parse(WorldFormat::ROOMS, *written.value());
+        const Result<WorldDocument> reread = parse(WorldFormat::ROOMS, *written.value());
         ASSERT_TRUE(reread);
-        const auto& reread_room
+        const WorldRoomDef& reread_room
             = std::get<RoomFileDocument>(*reread.value()).records.front().record;
         EXPECT_EQ("First\n\rThird", reread_room.description);
     }
@@ -438,31 +438,31 @@ TEST(WorldCodecs, RetainsBlankParagraphsWhenEditingDecodedOrPlainText)
 {
     const std::string start = "#1\nOne~\n";
     const std::string end = "~\n1 8 2 3\nS\n#99999\n$~\n";
-    for (const auto* separator : { "\n\n", "\r\n\r\n", "\n\t\n\n" }) {
-        const auto parsed = parse(WorldFormat::ROOMS, start + "First" + separator + "Second" + end);
+    for (const char* separator : { "\n\n", "\r\n\r\n", "\n\t\n\n" }) {
+        const Result<WorldDocument> parsed = parse(WorldFormat::ROOMS, start + "First" + separator + "Second" + end);
         ASSERT_TRUE(parsed);
-        auto document = *parsed.value();
-        auto& room = std::get<RoomFileDocument>(document).records.front().record;
-        auto& description = room.description;
-        const auto position = description.find("Second");
+        WorldDocument document = *parsed.value();
+        WorldRoomDef& room = std::get<RoomFileDocument>(document).records.front().record;
+        std::string& description = room.description;
+        const std::size_t position = description.find("Second");
         ASSERT_NE(description.npos, position);
         description.replace(position, 6, "Third");
-        const auto written = serialize(document);
+        const Result<std::string> written = serialize(document);
         ASSERT_TRUE(written);
         EXPECT_EQ(start + "First" + separator + "Third" + end, *written.value());
-        const auto reread = parse(WorldFormat::ROOMS, *written.value());
+        const Result<WorldDocument> reread = parse(WorldFormat::ROOMS, *written.value());
         ASSERT_TRUE(reread);
-        const auto& reread_room
+        const WorldRoomDef& reread_room
             = std::get<RoomFileDocument>(*reread.value()).records.front().record;
         EXPECT_EQ(description, reread_room.description);
-        for (const auto* replacement :
+        for (const char* replacement :
             { "New\n\nParagraph", "New\n\r\n\rParagraph", "New\n\r\rParagraph" }) {
             description = replacement;
-            const auto plain = serialize(document);
+            const Result<std::string> plain = serialize(document);
             ASSERT_TRUE(plain);
-            const auto normalized = parse(WorldFormat::ROOMS, *plain.value());
+            const Result<WorldDocument> normalized = parse(WorldFormat::ROOMS, *plain.value());
             ASSERT_TRUE(normalized);
-            const auto& normalized_room
+            const WorldRoomDef& normalized_room
                 = std::get<RoomFileDocument>(*normalized.value()).records.front().record;
             EXPECT_EQ("New\n\r\rParagraph", normalized_room.description);
         }
@@ -471,16 +471,16 @@ TEST(WorldCodecs, RetainsBlankParagraphsWhenEditingDecodedOrPlainText)
 
 TEST(WorldCodecs, RejectsUnreadableInputAndUnrepresentableEdits)
 {
-    for (const auto& family : FAMILIES) {
+    for (const Family& family : FAMILIES) {
         EXPECT_FALSE(parse(family.format, "#1\nunfinished\n"));
         EXPECT_FALSE(parse(family.format, std::string(2, '\0')));
     }
     EXPECT_FALSE(parse(WorldFormat::ROOMS, "#99999\n"));
     EXPECT_FALSE(parse(WorldFormat::MUDLLE, "#1\n" + std::string(8192, 'x') + "\n#99999\n"));
-    const auto parsed = parse(WorldFormat::ROOMS, "#7\nQuay~\n~\n1 2 3 4\nS\n#99999\n$~\n");
+    const Result<WorldDocument> parsed = parse(WorldFormat::ROOMS, "#7\nQuay~\n~\n1 2 3 4\nS\n#99999\n$~\n");
     ASSERT_TRUE(parsed);
-    auto document = *parsed.value();
-    auto& room = std::get<RoomFileDocument>(document).records.front().record;
+    WorldDocument document = *parsed.value();
+    WorldRoomDef& room = std::get<RoomFileDocument>(document).records.front().record;
     room.name = "misleading~\nheader";
     EXPECT_FALSE(serialize(document));
     room.name = std::string(1, '\0');
@@ -489,12 +489,12 @@ TEST(WorldCodecs, RejectsUnreadableInputAndUnrepresentableEdits)
 
 TEST(WorldCodecs, RejectsEditsThatWouldStopTheServerBeforeTheLastRecord)
 {
-    for (const auto& family : FAMILIES) {
-        const auto path = fixture_path(family.extension);
-        const auto bytes = read_bytes(path);
-        const auto parsed = parse(family.format, bytes);
+    for (const Family& family : FAMILIES) {
+        const filesystem::path path = fixture_path(family.extension);
+        const std::string bytes = read_bytes(path);
+        const Result<WorldDocument> parsed = parse(family.format, bytes);
         ASSERT_TRUE(parsed);
-        auto document = *parsed.value();
+        WorldDocument document = *parsed.value();
         switch (family.format) {
         case WorldFormat::ROOMS: {
             auto& rooms = std::get<RoomFileDocument>(document);
@@ -526,12 +526,12 @@ TEST(WorldCodecs, RejectsEditsThatWouldStopTheServerBeforeTheLastRecord)
 
 TEST(WorldCodecs, RefusesIncompleteProgramOperandsAndExcessLabelsOnReplacement)
 {
-    const auto parsed = parse(WorldFormat::MUDLLE, "#1\nstay\n#99999\n");
+    const Result<WorldDocument> parsed = parse(WorldFormat::MUDLLE, "#1\nstay\n#99999\n");
     ASSERT_TRUE(parsed);
-    auto document = *parsed.value();
-    auto& program = std::get<WorldFileDocument<WorldMudlleDef>>(document).records.front().record;
-    auto& body = program.source;
-    for (const auto* truncated : { "MZ\n", "@Z\n", "$01\n" }) {
+    WorldDocument document = *parsed.value();
+    WorldMudlleDef& program = std::get<WorldFileDocument<WorldMudlleDef>>(document).records.front().record;
+    std::string& body = program.source;
+    for (const char* truncated : { "MZ\n", "@Z\n", "$01\n" }) {
         body = truncated;
         EXPECT_FALSE(serialize(document));
     }
@@ -547,17 +547,17 @@ TEST(WorldCodecs, RefusesIncompleteProgramOperandsAndExcessLabelsOnReplacement)
 
 TEST(WorldCodecs, EnforcesEditorLimitsOnlyWhenChangingMobileOptions)
 {
-    const auto path = fixture_path("mob");
-    auto bytes = read_bytes(path);
-    const auto stop = bytes.find("#99999");
+    const filesystem::path path = fixture_path("mob");
+    std::string bytes = read_bytes(path);
+    const std::size_t stop = bytes.find("#99999");
     ASSERT_NE(bytes.npos, stop);
     bytes.insert(stop, "store=1#old~\n");
-    const auto loaded = parse(WorldFormat::MOBILES, bytes);
+    const Result<WorldDocument> loaded = parse(WorldFormat::MOBILES, bytes);
     ASSERT_TRUE(loaded);
-    auto document = *loaded.value();
+    WorldDocument document = *loaded.value();
     ASSERT_TRUE(serialize(document));
-    auto& mobile = std::get<WorldFileDocument<WorldMobDef>>(document).records.front().record;
-    for (const auto* invalid : { "a#b", "a~b", "$gone", " $gone" }) {
+    WorldMobDef& mobile = std::get<WorldFileDocument<WorldMobDef>>(document).records.front().record;
+    for (const char* invalid : { "a#b", "a~b", "$gone", " $gone" }) {
         mobile.options = invalid;
         EXPECT_FALSE(serialize(document));
     }
@@ -569,25 +569,25 @@ TEST(WorldCodecs, EnforcesEditorLimitsOnlyWhenChangingMobileOptions)
 
 TEST(WorldCodecs, KeepsAnOmittedClosingHourDistinctFromMidnight)
 {
-    const auto path = fixture_path("shp");
-    auto bytes = read_bytes(path);
-    const auto closing = bytes.find("13 18");
+    const filesystem::path path = fixture_path("shp");
+    std::string bytes = read_bytes(path);
+    const std::size_t closing = bytes.find("13 18");
     ASSERT_NE(bytes.npos, closing);
-    for (const auto expected :
+    for (const std::optional<int> expected :
         { std::optional<int> { 18 }, std::optional<int> { 0 }, std::optional<int> { } }) {
         std::string closing_text;
         if (expected) {
             closing_text = " " + std::to_string(*expected);
         }
 
-        const auto line_end = bytes.find('\n', closing);
+        const std::size_t line_end = bytes.find('\n', closing);
         bytes.replace(closing + 2, line_end - closing - 2, closing_text);
-        const auto loaded = parse(WorldFormat::SHOPS, bytes);
+        const Result<WorldDocument> loaded = parse(WorldFormat::SHOPS, bytes);
         ASSERT_TRUE(loaded);
-        const auto& records = std::get<WorldFileDocument<WorldShopDef>>(*loaded.value()).records;
+        const std::vector<WorldFileDocument<WorldShopDef>::AnnotatedRecord>& records = std::get<WorldFileDocument<WorldShopDef>>(*loaded.value()).records;
         ASSERT_EQ(1u, records.size());
         EXPECT_EQ(expected, records.front().record.second_close);
-        const auto encoded = serialize(*loaded.value());
+        const Result<std::string> encoded = serialize(*loaded.value());
         ASSERT_TRUE(encoded);
         EXPECT_EQ(bytes, *encoded.value());
     }
@@ -599,9 +599,9 @@ TEST(WorldCodecs, KeepsAnOmittedClosingHourDistinctFromMidnight)
 void check_corpus(const filesystem::path& root, int archive_limit)
 {
     int archive_count = 0;
-    for (const auto& family : FAMILIES) {
+    for (const Family& family : FAMILIES) {
         std::error_code error;
-        const auto folder = root / "world" / family.extension;
+        const filesystem::path folder = root / "world" / family.extension;
         filesystem::directory_iterator entry(folder, error);
         std::ifstream index(folder / "index");
         ASSERT_TRUE(index);
@@ -614,16 +614,16 @@ void check_corpus(const filesystem::path& root, int archive_limit)
         int checked = 0;
         int archived = 0;
         for (; !error && entry != filesystem::directory_iterator(); entry.increment(error)) {
-            const auto path = entry->path();
+            const filesystem::path path = entry->path();
             if (path.extension() != std::string(".") + family.extension) {
                 continue;
             }
 
             ASSERT_TRUE(entry->is_regular_file(error));
             ASSERT_FALSE(entry->is_symlink(error));
-            const auto bytes = read_bytes(path);
-            const auto parsed = parse(family.format, bytes);
-            const auto archive = root / "archive" / family.extension / path.filename();
+            const std::string bytes = read_bytes(path);
+            const Result<WorldDocument> parsed = parse(family.format, bytes);
+            const filesystem::path archive = root / "archive" / family.extension / path.filename();
             if (archive_limit && filesystem::exists(archive, error)) {
                 ASSERT_FALSE(filesystem::is_symlink(archive, error));
                 ASSERT_TRUE(filesystem::is_regular_file(archive, error));
@@ -643,7 +643,7 @@ void check_corpus(const filesystem::path& root, int archive_limit)
                 continue;
             }
 
-            const auto written = serialize(*parsed.value());
+            const Result<std::string> written = serialize(*parsed.value());
             if (!written || *written.value() != bytes) {
                 ADD_FAILURE() << family.extension << " serialization mismatch";
                 continue;
@@ -660,15 +660,15 @@ void check_corpus(const filesystem::path& root, int archive_limit)
 
 TEST(WorldCodecs, RoundTripsEveryPublicFileWithoutDepartures)
 {
-    const auto root = repository_root();
-    const auto departures = root / "src/world_codecs/tests/roundtrip_departures.txt";
+    const filesystem::path root = repository_root();
+    const filesystem::path departures = root / "src/world_codecs/tests/roundtrip_departures.txt";
     ASSERT_TRUE(read_bytes(departures).empty());
     check_corpus(root / "tests/fixtures/persistence", 0);
 }
 
 TEST(WorldCodecs, RoundTripsEveryFileInTheOperatorSnapshot)
 {
-    const auto* root = std::getenv("ROTS_WORLD_SNAPSHOT");
+    const char* root = std::getenv("ROTS_WORLD_SNAPSHOT");
     if (!root) {
         GTEST_SKIP() << "Requires a verified read-only lib root";
     }

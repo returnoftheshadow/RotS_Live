@@ -42,7 +42,7 @@ namespace {
             if (token == '`') {
                 quoted = !quoted;
             } else if (!quoted && token == '\\') {
-                const auto newline = body.find('\n');
+                const std::size_t newline = body.find('\n');
                 if (newline == body.npos) {
                     break;
                 }
@@ -104,7 +104,7 @@ namespace {
         // Returns the edited file, including the unread tail. Call once, after a successful splice.
         std::string finish()
         {
-            const auto tail = source.substr(copied);
+            const std::string_view tail = source.substr(copied);
             output.append(tail);
             return std::move(output);
         }
@@ -177,7 +177,7 @@ namespace {
 
         void next_line()
         {
-            const auto newline = source.find('\n', cursor);
+            const std::size_t newline = source.find('\n', cursor);
             cursor = source.size();
             if (newline != source.npos) {
                 cursor = newline + 1;
@@ -194,7 +194,7 @@ namespace {
         // Whether a number with at least one digit starts here, so a lone sign does not count.
         bool starts_reset_number() const
         {
-            auto position = cursor;
+            std::size_t position = cursor;
             if (peek() == '+' || peek() == '-') {
                 ++position;
             }
@@ -206,7 +206,7 @@ namespace {
         bool at_number(int expected) const
         {
             int value = 0;
-            const auto result
+            const std::from_chars_result result
                 = std::from_chars(source.data() + cursor, source.data() + source.size(), value);
             return result.ec == std::errc { } && value == expected;
         }
@@ -219,13 +219,13 @@ namespace {
         bool integer(std::int32_t& in_out_field, Overflow overflow = Overflow::REJECT)
         {
             skip();
-            const auto start = cursor;
+            const std::size_t start = cursor;
             if (take('+') && peek() == '-') {
                 return reject("invalid sign");
             }
 
             std::int32_t value = 0;
-            const auto result
+            const std::from_chars_result result
                 = std::from_chars(source.data() + cursor, source.data() + source.size(), value);
             if (overflow == Overflow::CLAMP && result.ec == std::errc::result_out_of_range) {
                 value = std::numeric_limits<std::int32_t>::max();
@@ -249,7 +249,7 @@ namespace {
         template <class Id>
         bool integer(Id& in_out_field)
         {
-            auto value = in_out_field.value();
+            std::int32_t value = in_out_field.value();
             if (!integer(value)) {
                 return false;
             }
@@ -293,14 +293,14 @@ namespace {
             std::int32_t* in_out_level = nullptr)
         {
             constexpr std::size_t line_limit = 254;
-            const auto newline = source.find('\n', cursor);
-            const auto line = source.substr(cursor, newline - cursor);
+            const std::size_t newline = source.find('\n', cursor);
+            const std::string_view line = source.substr(cursor, newline - cursor);
             if (line.size() > line_limit
                 && !std::all_of(line.begin() + line_limit, line.end(), is_space)) {
                 return reject("room numbers exceed line buffer");
             }
 
-            for (auto* field : in_out_required) {
+            for (std::int32_t* field : in_out_required) {
                 skip_inline_space();
                 if (!numeric() || !integer(*field)) {
                     return reject("missing room number on the same line");
@@ -325,7 +325,7 @@ namespace {
         template <class Values>
         bool array(Values& in_out_values)
         {
-            for (auto& value : in_out_values) {
+            for (std::int32_t& value : in_out_values) {
                 if (!integer(value)) {
                     return false;
                 }
@@ -354,13 +354,13 @@ namespace {
         // server's spelling.
         bool text(std::string& in_out_field, std::size_t edit_limit = STRING_LIMIT)
         {
-            auto start = cursor;
+            std::size_t start = cursor;
             std::string value;
             bool first = true;
             while (cursor < source.size()) {
-                const auto begin = cursor;
+                const std::size_t begin = cursor;
                 next_line();
-                auto line = source.substr(begin, cursor - begin);
+                std::string_view line = source.substr(begin, cursor - begin);
                 if (line.back() != '\n') {
                     break;
                 }
@@ -384,13 +384,13 @@ namespace {
                     return reject("string too long");
                 }
 
-                auto last = line.size();
+                std::size_t last = line.size();
                 while (last && is_space(line[last - 1])) {
                     --last;
                 }
 
                 if (last && line[last - 1] == '~') {
-                    const auto last_text = line.substr(0, last - 1);
+                    const std::string_view last_text = line.substr(0, last - 1);
                     value.append(last_text);
                     if (reading()) {
                         in_out_field = std::move(value);
@@ -405,9 +405,9 @@ namespace {
                             return reject("edit changes interpretation");
                         }
 
-                        const auto end = cursor - line.size() + last - 1;
-                        const auto original = source.substr(start, end - start);
-                        const auto encoded = encode_text(in_out_field, original);
+                        const std::size_t end = cursor - line.size() + last - 1;
+                        const std::string_view original = source.substr(start, end - start);
+                        const std::string encoded = encode_text(in_out_field, original);
                         if (in_out_field.size() > edit_limit) {
                             return reject("unrepresentable editor text");
                         }
@@ -430,7 +430,7 @@ namespace {
         bool program(std::string& in_out_field)
         {
             next_line();
-            const auto start = cursor;
+            const std::size_t start = cursor;
             while (cursor < source.size()) {
                 while (peek() && static_cast<unsigned char>(peek()) < ' ') {
                     ++cursor;
@@ -439,8 +439,8 @@ namespace {
                 if (peek() == '#') {
                     // The legacy loader holds the body and the next header
                     // together in a single fixed-size buffer.
-                    const auto newline = source.find('\n', cursor);
-                    auto end = source.size();
+                    const std::size_t newline = source.find('\n', cursor);
+                    std::size_t end = source.size();
                     if (newline != source.npos) {
                         end = newline + 1;
                     }
@@ -449,7 +449,7 @@ namespace {
                         return reject("program too long");
                     }
 
-                    const auto body = source.substr(start, cursor - start);
+                    const std::string_view body = source.substr(start, cursor - start);
                     if (reading()) {
                         in_out_field = body;
                     } else if (in_out_field != body) {
@@ -493,7 +493,7 @@ namespace {
         static void write_continuation(std::string& out_wire, std::string_view& in_out_original,
             std::size_t empty_lines)
         {
-            const auto newline = in_out_original.find('\n');
+            const std::size_t newline = in_out_original.find('\n');
             if (newline == in_out_original.npos) {
                 in_out_original = { };
             } else {
@@ -509,13 +509,13 @@ namespace {
 
                 if (prefix == in_out_original.size() || in_out_original[prefix] != '\n') {
                     out_wire.append(empty_lines, '\n');
-                    const auto control_bytes = in_out_original.substr(0, prefix);
+                    const std::string_view control_bytes = in_out_original.substr(0, prefix);
                     out_wire.append(control_bytes);
                     return;
                 }
 
                 if (empty_lines) {
-                    const auto control_line = in_out_original.substr(0, prefix + 1);
+                    const std::string_view control_line = in_out_original.substr(0, prefix + 1);
                     out_wire.append(control_line);
                     --empty_lines;
                 }
@@ -534,14 +534,14 @@ namespace {
             std::string decoded;
             std::string_view remaining = in_out_field;
             while (!remaining.empty()) {
-                const auto newline = remaining.find('\n');
+                const std::size_t newline = remaining.find('\n');
                 if (newline == remaining.npos) {
                     wire.append(remaining);
                     decoded.append(remaining);
                     break;
                 }
 
-                const auto line = remaining.substr(0, newline + 1);
+                const std::string_view line = remaining.substr(0, newline + 1);
                 wire.append(line);
                 decoded.append(line);
                 decoded += '\r';
@@ -581,7 +581,7 @@ namespace {
                 return;
             }
 
-            const auto unchanged = source.substr(copied, start - copied);
+            const std::string_view unchanged = source.substr(copied, start - copied);
             output.append(unchanged);
             output.append(replacement);
             copied = end;
@@ -739,7 +739,7 @@ namespace {
             &in_out_object.material, &in_out_object.script, &in_out_object.version,
             &in_out_object.skin_base, &in_out_object.skin_own };
         const bool level_line = input.numeric();
-        for (auto* column : columns) {
+        for (std::int32_t* column : columns) {
             input.skip_inline_space();
             if (input.numeric()) {
                 if (!input.integer(*column)) {
@@ -765,7 +765,7 @@ namespace {
             input.skip();
         }
 
-        for (auto& affect : in_out_object.affects) {
+        for (WorldObjDef::Affect& affect : in_out_object.affects) {
             if (input.take('A')) {
                 if (!input.marker_end() || !input.numbers(affect.location, affect.modifier)) {
                     return false;
@@ -929,7 +929,7 @@ namespace {
             return false;
         }
 
-        for (auto& message : in_out_shop.messages) {
+        for (std::string& message : in_out_shop.messages) {
             if (!input.text(message)) {
                 return false;
             }
@@ -1008,7 +1008,7 @@ namespace {
                 }
             }
 
-            const auto start = input.position();
+            const std::size_t start = input.position();
             if (!input.take('#')) {
                 return input.reject("missing record marker");
             }
@@ -1032,7 +1032,7 @@ namespace {
             }
 
             if (!input.element(in_out_document.records, count++, [&](auto& annotated) -> bool {
-                    auto& record = annotated.record;
+                    Definition& record = annotated.record;
                     if constexpr (std::is_same_v<Definition, WorldMobDef>
                         || std::is_same_v<Definition, WorldObjDef>) {
                         if (!input.marker_number(record.number) || !body(input, record)) {
@@ -1046,7 +1046,7 @@ namespace {
                         return false;
                     }
 
-                    const auto length = input.position() - start;
+                    const std::size_t length = input.position() - start;
                     if (input.reading()) {
                         annotated.source = { start, length };
                     } else if (input.checks_offsets()
@@ -1097,7 +1097,7 @@ namespace {
             return Result<std::string>::failure(writer.error());
         }
 
-        auto output = writer.finish();
+        std::string output = writer.finish();
         if (output != document.source) {
             Reader check(output, Reader::Mode::VERIFY);
             if (!scan(check, document)) {
@@ -1112,7 +1112,7 @@ namespace {
 
 Result<WorldDocument> parse(WorldFormat format, std::string_view bytes)
 {
-    const auto zero_offset = bytes.find('\0');
+    const std::size_t zero_offset = bytes.find('\0');
     if (zero_offset != bytes.npos) {
         return Result<WorldDocument>::failure({ zero_offset, "embedded zero" });
     }
