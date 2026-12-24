@@ -105,7 +105,7 @@ struct CharacterRecord {
     std::int32_t rerolls = 0; // Stat rerolls used.
     std::int32_t wimp_level = 0; // Flee below this many hit points; 0 never flees.
     std::int32_t freeze_level = 0; // Level of the immortal who last froze the character.
-    // Total perception; may lie outside 0-100 (-1 means use the race's value).
+    // Total perception before the insight minimum; may lie outside 0-100.
     std::int32_t raw_perception = 0;
     // Perception in use, kept at a racial minimum by the insight spell; may lie outside 0-100 (-1
     // means use the race's value), and the server limits it when reading it for use.
