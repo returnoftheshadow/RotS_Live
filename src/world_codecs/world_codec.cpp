@@ -24,6 +24,11 @@ namespace {
     constexpr std::int32_t DIRECTION_COUNT = 6;
     // The longest mobile options text the editor accepts, in bytes (MOB_OPTIONS_MAX).
     constexpr std::size_t MOBILE_OPTIONS_LIMIT = 4000;
+    // The loaders' marker buffers (chk), in bytes including the terminator. load_mobiles has the
+    // smaller one; load_objects and load_rooms' sections use the larger. The other loaders, and
+    // the '#' of a room, read the number without a word buffer.
+    constexpr std::size_t MOBILE_MARKER_BUFFER = 10;
+    constexpr std::size_t MARKER_BUFFER = 50;
 
     // Whether the legacy converter can read body: each '@', 'M' and '$' outside quotes and
     // comments has its full operand, and the labels fit the converter's table.
@@ -126,6 +131,38 @@ namespace {
             while (is_space(peek()) && peek() != '\n') {
                 ++cursor;
             }
+        }
+
+        // Moves past the bytes in skipped, then checks that no other whitespace comes before the
+        // record marker.
+        bool skip_to_marker(std::string_view skipped)
+        {
+            cursor = std::min(source.find_first_not_of(skipped, cursor), source.size());
+            if (is_space(peek())) {
+                return reject("misplaced whitespace before record marker");
+            }
+            return true;
+        }
+
+        // Moves to the next line if the rest of this one is only whitespace.
+        void skip_blank_line()
+        {
+            const auto start = cursor;
+            skip_inline_space();
+            if (!take('\n')) {
+                cursor = start;
+            }
+        }
+
+        // Checks that the word at the cursor fits, with its terminator, in the buffer the server
+        // reads it into. The server does not limit the read, so a longer word overruns the buffer.
+        bool marker_fits(std::size_t buffer_size)
+        {
+            const auto word = source.substr(cursor, buffer_size);
+            if (word.size() == buffer_size && std::none_of(word.begin(), word.end(), is_space)) {
+                return reject("marker exceeds read buffer");
+            }
+            return true;
         }
 
         // Consumes the next byte and returns true only when it equals expected.
@@ -585,6 +622,10 @@ namespace {
         std::size_t effect_count = 0;
         while (input.good()) {
             input.skip();
+            if (!input.marker_fits(MARKER_BUFFER)) {
+                return false;
+            }
+
             if (input.take('S')) {
                 return input.marker_end() && exit_count == in_out_room.exits.size()
                     && extra_count == in_out_room.extras.size()
@@ -917,6 +958,39 @@ namespace {
         return input.program(in_out_program.source);
     }
 
+    // Moves to the next record or stop marker over the whitespace that format's loader passes over.
+    // Rejects whitespace that would hide the marker from the server, and a marker too long for the
+    // server's buffer.
+    template <class Definition>
+    bool find_marker(Reader& input, bool first_record)
+    {
+        if constexpr (std::is_same_v<Definition, WorldShopDef>) {
+            // boot_the_shops reads each marker with fread_string, which drops a blank first line,
+            // and then skips control bytes but not spaces.
+            input.skip_blank_line();
+            return input.skip_to_marker("\t\n\v\f\r");
+        } else if constexpr (std::is_same_v<Definition, WorldMudlleDef>) {
+            // load_mudlle looks for the first marker on the first line only. Reading a program
+            // ends at the next marker.
+            return input.skip_to_marker("\t\v\f\r");
+        } else if constexpr (std::is_same_v<Definition, WorldRoomDef>
+            || std::is_same_v<Definition, WorldScriptDef>) {
+            // load_rooms and load_scripts scan for "#%d", which skips nothing. The last read of
+            // each record skips the whitespace after it.
+            if (first_record) {
+                return input.skip_to_marker("");
+            }
+        }
+
+        input.skip();
+        if constexpr (std::is_same_v<Definition, WorldMobDef>) {
+            return input.marker_fits(MOBILE_MARKER_BUFFER);
+        } else if constexpr (std::is_same_v<Definition, WorldObjDef>) {
+            return input.marker_fits(MARKER_BUFFER);
+        }
+        return true;
+    }
+
     // Reads every record and any end marker. May return false without a recorded reason; the
     // caller then supplies one.
     template <class Definition>
@@ -924,7 +998,10 @@ namespace {
     {
         std::size_t count = 0;
         while (input.good()) {
-            input.skip();
+            if (!find_marker<Definition>(input, count == 0)) {
+                return false;
+            }
+
             if constexpr (std::is_same_v<Definition, WorldShopDef>) {
                 if (input.take('$')) {
                     return input.take('~') && count == in_out_document.records.size();

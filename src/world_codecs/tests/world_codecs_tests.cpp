@@ -78,6 +78,36 @@ void verify_edit(Family family, std::string_view before, std::string_view after,
     EXPECT_FALSE(serialize(document));
 }
 
+// Expects parse to refuse bytes at offset for exactly this reason.
+void expect_refused(
+    WorldFormat format, std::string_view bytes, std::size_t offset, std::string_view reason)
+{
+    const auto parsed = parse(format, bytes);
+    ASSERT_FALSE(parsed) << "accepted a file to refuse for: " << reason;
+    EXPECT_EQ(reason, parsed.error()->reason);
+    EXPECT_EQ(offset, parsed.error()->offset);
+}
+
+// Expects parse to accept bytes and serialize to return them unchanged.
+void expect_round_trip(WorldFormat format, std::string_view bytes)
+{
+    const auto parsed = parse(format, bytes);
+    ASSERT_TRUE(parsed) << parsed.error()->reason << " at " << parsed.error()->offset;
+    const auto written = serialize(*parsed.value());
+    ASSERT_TRUE(written) << written.error()->reason;
+    EXPECT_EQ(bytes, *written.value());
+}
+
+// A marker of exactly length bytes: letter, then number padded with leading zeros.
+std::string padded_marker(char letter, std::string_view number, std::size_t length)
+{
+    return letter + std::string(length - 1 - number.size(), '0') + std::string(number);
+}
+
+// The reasons the tests below expect.
+constexpr std::string_view WHITESPACE_REASON = "misplaced whitespace before record marker";
+constexpr std::string_view LONG_MARKER_REASON = "marker exceeds read buffer";
+
 TEST(WorldCodecs, ChangesOnlyTheSelectedFieldAcrossAllSevenFiles)
 {
     verify_edit<WorldRoomDef>(FAMILIES[0], "The quay cafe", "The old inn",
@@ -184,6 +214,159 @@ TEST(WorldCodecs, RejectsObjectAndMobileMarkersTheServerWouldReadDifferently)
     const auto rest = mobile.substr(header_end + 1);
     EXPECT_FALSE(parse(WorldFormat::MOBILES, header + rest));
     EXPECT_FALSE(parse(WorldFormat::MOBILES, "# " + mobile.substr(1)));
+}
+
+// WorldBootDeathTest.RoomLoaderMissesANumberAfterLeadingWhitespace shows what the server does.
+TEST(WorldCodecs, RejectsWhitespaceBeforeTheFirstRoomOrScript)
+{
+    for (const auto& family : { FAMILIES[0], FAMILIES[5] }) {
+        const auto bytes = read_bytes(fixture_path(family.extension));
+        for (const auto* space : { " ", "\n", "\t", "\r\n", "\n\n" }) {
+            expect_refused(family.format, space + bytes, 0, WHITESPACE_REASON);
+        }
+    }
+    expect_refused(WorldFormat::ROOMS, " #99999\n$~\n", 0, WHITESPACE_REASON);
+    expect_round_trip(WorldFormat::ROOMS, "#1\nOne~\n~\n1 0 0\nS \n\n #99999\n$~\n");
+    expect_round_trip(WorldFormat::SCRIPTS, "#1\nOne~\n~\n999 0 0 0 0 0 0 0\n\n #99999\n");
+}
+
+TEST(WorldCodecs, AcceptsWhitespaceBeforeTheFirstMobileObjectOrZone)
+{
+    for (const auto& family : { FAMILIES[1], FAMILIES[2], FAMILIES[3] }) {
+        const auto bytes = read_bytes(fixture_path(family.extension));
+        for (const auto* space : { " ", "\n", "\t", "\r\n", " \n\v\f \n" }) {
+            expect_round_trip(family.format, space + bytes);
+        }
+    }
+}
+
+// The server looks for the first program's marker on the first line only, and skips control bytes
+// but not spaces.
+TEST(WorldCodecs, AcceptsOnlyControlBytesOnTheSameLineBeforeTheFirstProgram)
+{
+    const auto bytes = read_bytes(fixture_path("mdl"));
+    for (const auto* space : { "\t", "\r", "\v\f\t" }) {
+        expect_round_trip(WorldFormat::MUDLLE, space + bytes);
+    }
+    expect_refused(WorldFormat::MUDLLE, " " + bytes, 0, WHITESPACE_REASON);
+    expect_refused(WorldFormat::MUDLLE, "\n" + bytes, 0, WHITESPACE_REASON);
+    expect_refused(WorldFormat::MUDLLE, "\r\n" + bytes, 1, WHITESPACE_REASON);
+    expect_refused(WorldFormat::MUDLLE, "\t " + bytes, 1, WHITESPACE_REASON);
+}
+
+// The server reads each shop marker as a string: it drops one blank line, then skips control bytes
+// but not spaces.
+TEST(WorldCodecs, RejectsSpacesBeforeAShopMarkerExceptOnOneBlankLine)
+{
+    const auto bytes = read_bytes(fixture_path("shp"));
+    const auto stop = bytes.find("$~");
+    ASSERT_NE(bytes.npos, stop);
+    const auto shops = bytes.substr(0, stop);
+    const auto end = bytes.substr(stop);
+    for (const auto* space : { "\n", " \t\n", "\n\n\t\n", "\t" }) {
+        expect_round_trip(WorldFormat::SHOPS, space + bytes);
+    }
+    // The rest of the last line of numbers is the blank line here.
+    for (const auto* space : { "\n", "\t\n", "\t" }) {
+        expect_round_trip(WorldFormat::SHOPS, shops + space + shops + space + end);
+    }
+
+    expect_refused(WorldFormat::SHOPS, " " + bytes, 0, WHITESPACE_REASON);
+    expect_refused(WorldFormat::SHOPS, "\t " + bytes, 1, WHITESPACE_REASON);
+    expect_refused(WorldFormat::SHOPS, "\n " + bytes, 1, WHITESPACE_REASON);
+    expect_refused(WorldFormat::SHOPS, " \n \n" + bytes, 2, WHITESPACE_REASON);
+    expect_refused(WorldFormat::SHOPS, shops + " " + bytes, stop, WHITESPACE_REASON);
+    expect_refused(WorldFormat::SHOPS, shops + " " + end, stop, WHITESPACE_REASON);
+}
+
+// load_mobiles reads a marker into 10 bytes, and load_objects into 50, terminating zero included.
+// WorldBootDeathTest.ReadsTheLongestMarkersAndLeadingWhitespaceLikeTheServer loads the longest.
+TEST(WorldCodecs, RejectsMobileAndObjectMarkersLongerThanTheServersBuffer)
+{
+    // One family's fixture record number and longest marker.
+    struct MarkerCase {
+        Family family; // File to alter.
+        std::string_view number; // The fixture's only record.
+        std::size_t longest; // Marker bytes the server's buffer holds.
+    };
+    for (const auto& marker_case :
+        { MarkerCase { FAMILIES[1], "1105", 9 }, MarkerCase { FAMILIES[2], "1106", 49 } }) {
+        const auto format = marker_case.family.format;
+        const auto bytes = read_bytes(fixture_path(marker_case.family.extension));
+        const auto stop = bytes.find("#99999");
+        ASSERT_NE(bytes.npos, stop);
+        const auto header = "#" + std::string(marker_case.number);
+        ASSERT_EQ(0u, bytes.find(header));
+        const auto rest = bytes.substr(header.size());
+        const auto records = bytes.substr(0, stop);
+        const auto longest = marker_case.longest;
+
+        expect_round_trip(format, padded_marker('#', marker_case.number, longest) + rest);
+        expect_refused(format, padded_marker('#', marker_case.number, longest + 1) + rest, 0,
+            LONG_MARKER_REASON);
+        expect_round_trip(format, records + padded_marker('#', "99999", longest) + "\n");
+        expect_round_trip(format, records + padded_marker('#', "99999", longest));
+        expect_refused(format, records + padded_marker('#', "99999", longest + 1) + "\n", stop,
+            LONG_MARKER_REASON);
+        // Text joined to the stop number is part of the same word.
+        expect_round_trip(format, records + "#99999" + std::string(longest - 6, '~') + "\n");
+        expect_refused(format, records + "#99999" + std::string(longest - 5, '~') + "\n", stop,
+            LONG_MARKER_REASON);
+    }
+}
+
+TEST(WorldCodecs, RejectsRoomSectionMarkersLongerThanTheServersBuffer)
+{
+    const std::string start = "#1\nOne~\n~\n1 8 2 3\n";
+    const std::string end = "\n~\ndoor~\n0 -1 1 0\nS\n#99999\n$~\n";
+    expect_round_trip(WorldFormat::ROOMS, start + padded_marker('D', "3", 49) + end);
+    expect_refused(WorldFormat::ROOMS, start + padded_marker('D', "3", 50) + end, start.size(),
+        LONG_MARKER_REASON);
+    for (const char letter : { 'S', 'E', 'F' }) {
+        expect_refused(WorldFormat::ROOMS, start + std::string(50, letter) + end, start.size(),
+            LONG_MARKER_REASON);
+    }
+}
+
+// These loaders read the number straight from the file or from a whole line.
+TEST(WorldCodecs, AcceptsLongMarkersInFormatsTheServerReadsWithoutAWordBuffer)
+{
+    for (const auto& family :
+        { FAMILIES[0], FAMILIES[3], FAMILIES[4], FAMILIES[5], FAMILIES[6] }) {
+        auto bytes = read_bytes(fixture_path(family.extension));
+        ASSERT_EQ('#', bytes.front());
+        bytes.insert(1, 60, '0');
+        expect_round_trip(family.format, bytes);
+    }
+}
+
+// The mobile editor repeats the file's last byte on every save, which leaves a long line of tildes.
+// The server stops at #99999 and never reads it.
+TEST(WorldCodecs, AcceptsAnythingAfterTheMobileOrObjectStopRecord)
+{
+    for (const auto& family : { FAMILIES[1], FAMILIES[2] }) {
+        const auto bytes = read_bytes(fixture_path(family.extension));
+        for (const auto& tail : { "$" + std::string(997, '~'), std::string("$~\n"),
+                 "\n " + std::string(60, '#') + "\n" }) {
+            expect_round_trip(family.format, bytes + tail);
+        }
+    }
+}
+
+TEST(WorldCodecs, RejectsAnEditThatMakesAMobileMarkerTooLong)
+{
+    const auto bytes = "\n" + read_bytes(fixture_path("mob"));
+    const auto parsed = parse(WorldFormat::MOBILES, bytes);
+    ASSERT_TRUE(parsed);
+    auto document = *parsed.value();
+    auto& mobile = std::get<WorldFileDocument<WorldMobDef>>(document).records.front().record;
+    mobile.number = rots::domain_ids::MobVnum { -1000000 };
+    EXPECT_TRUE(serialize(document));
+    mobile.number = rots::domain_ids::MobVnum { -10000000 };
+    const auto written = serialize(document);
+    ASSERT_FALSE(written);
+    EXPECT_EQ(LONG_MARKER_REASON, written.error()->reason);
+    EXPECT_EQ(1u, written.error()->offset);
 }
 
 TEST(WorldCodecs, RejectsResetRowsThatWouldConsumeTheNextCommandOrStop)
