@@ -52,29 +52,29 @@ namespace {
       {"body_hex":"42","sender_name_hex":"43","recipient_name_hex":"44","sent_at":-9223372036854775808}
     ], "\u0073chema_version" : 1 } )";
         constexpr std::string_view OUTPUT = R"({"schema_version":1,"entries":[{"sender":1,"recipient":4294967297,"sender_name_hex":"41","recipient_name_hex":"426f62","sent_at":2147483648,"body_hex":"0d0a225cff"},{"sender_name_hex":"43","recipient_name_hex":"44","sent_at":-9223372036854775808,"body_hex":"42"}]})";
-        const auto result = decode<Letters>(std::string(INPUT), MAIL);
-        const auto* letters = result.value();
+        const Result<Letters> result = decode<Letters>(std::string(INPUT), MAIL);
+        const Letters* letters = result.value();
         ASSERT_NE(letters, nullptr);
         ASSERT_EQ(letters->entries.size(), 2u);
-        const auto& first = letters->entries.front();
+        const MailMessage& first = letters->entries.front();
         EXPECT_EQ(first.body, "\r\n\"\\\xff");
         EXPECT_EQ(first.recipient_name, "Bob");
         EXPECT_EQ(first.sender_name, "A");
         EXPECT_EQ(first.sent_at, 2147483648LL);
         EXPECT_EQ(first.sender, domain_ids::PersistentId { 1u });
         EXPECT_EQ(first.recipient, domain_ids::PersistentId { 4294967297ULL });
-        const auto& last = letters->entries.back();
+        const MailMessage& last = letters->entries.back();
         EXPECT_FALSE(last.sender);
         EXPECT_FALSE(last.recipient);
         EXPECT_EQ(last.sent_at, std::numeric_limits<std::int64_t>::min());
-        const auto encoded = encode(*letters, MAIL, OUTPUT.size());
+        const Result<std::string> encoded = encode(*letters, MAIL, OUTPUT.size());
         ASSERT_NE(encoded.value(), nullptr);
         EXPECT_EQ(*encoded.value(), OUTPUT);
-        const auto measured = measure(*letters, MAIL, OUTPUT.size());
+        const Result<std::size_t> measured = measure(*letters, MAIL, OUTPUT.size());
         ASSERT_NE(measured.value(), nullptr);
         EXPECT_EQ(*measured.value(), OUTPUT.size());
         constexpr std::size_t LIMITS[] = { OUTPUT.size() - 1, OUTPUT.find("0d0a") + 9, 0 };
-        for (const auto limit : LIMITS) {
+        for (const std::size_t limit : LIMITS) {
             SCOPED_TRACE(limit);
             expect_failure(encode(*letters, MAIL, limit), CodecError::INVALID_RECORD);
             expect_failure(measure(*letters, MAIL, limit), CodecError::INVALID_RECORD);
@@ -84,17 +84,17 @@ namespace {
     TEST(OperationalJson, PreservesFullWidthIdsAndSignedLimits)
     {
         constexpr std::string_view INPUT = R"({"schema_version":1,"entries":[{"killer":18446744073709551615,"victim":4294967297,"occurred_at":9223372036854775807,"killer_level":255,"victim_level":1,"killer_points":2147483647,"victim_points":-2147483648}]})";
-        const auto decoded = decode<Kills>(INPUT, KILL);
-        const auto* records = decoded.value();
+        const Result<Kills> decoded = decode<Kills>(INPUT, KILL);
+        const Kills* records = decoded.value();
         ASSERT_NE(records, nullptr);
         ASSERT_EQ(records->entries.size(), 1u);
-        const auto& record = records->entries.front();
+        const PkillRecord& record = records->entries.front();
         EXPECT_EQ(record.killer.value(), std::numeric_limits<std::uint64_t>::max());
         EXPECT_EQ(record.victim.value(), 4294967297ULL);
         EXPECT_EQ(record.occurred_at, std::numeric_limits<std::int64_t>::max());
         EXPECT_EQ(record.killer_points, std::numeric_limits<std::int32_t>::max());
         EXPECT_EQ(record.victim_points, std::numeric_limits<std::int32_t>::min());
-        const auto encoded = encode(*records, KILL, INPUT.size());
+        const Result<std::string> encoded = encode(*records, KILL, INPUT.size());
         ASSERT_NE(encoded.value(), nullptr);
         EXPECT_EQ(*encoded.value(), INPUT);
     }
@@ -110,12 +110,12 @@ namespace {
         };
         constexpr std::string_view INPUT = R"({"schema_version":1,"entries":[{"killer":1,"victim":1,"occurred_at":1,"killer_level":1,"victim_level":1,"killer_points":1,"victim_points":1}]})";
         ASSERT_TRUE(decode<Kills>(INPUT, KILL));
-        for (const auto replacement : FIELDS) {
+        for (const std::string_view replacement : FIELDS) {
             SCOPED_TRACE(replacement);
-            const auto separator = replacement.find(':');
-            const auto key = replacement.substr(0, separator + 1);
+            const std::size_t separator = replacement.find(':');
+            const std::string_view key = replacement.substr(0, separator + 1);
             std::string input(INPUT);
-            const auto offset = input.find(key);
+            const std::size_t offset = input.find(key);
             input.replace(offset, key.size() + 1, replacement);
             expect_failure(decode<Kills>(input, KILL), CodecError::INVALID_RECORD);
         }
@@ -133,7 +133,7 @@ namespace {
             "{\v\"schema_version\":1,\"entries\":[]}", "{\"schema_version\":\f1,\"entries\":[]}",
             "{\"schema_version\":1\v,\"entries\":[]}", "{\"schema_version\":1,\"entries\":[]}\f"
         };
-        for (const auto input : MALFORMED) {
+        for (const std::string_view input : MALFORMED) {
             SCOPED_TRACE(input);
             expect_failure(decode<Kills>(input, KILL), CodecError::MALFORMED);
         }
@@ -147,7 +147,7 @@ namespace {
             R"({"schema_version":1,"entries":[{}]})", R"({"schema_version":1,"entries":[{"victim":1}]})",
             R"({"schema_version":1,"entries":[{"killer":[[[[[[[1]]]]]]]}]})"
         };
-        for (const auto input : INVALID) {
+        for (const std::string_view input : INVALID) {
             SCOPED_TRACE(input);
             expect_failure(decode<Kills>(input, KILL), CodecError::INVALID_RECORD);
         }
@@ -162,22 +162,22 @@ namespace {
             input.append(R"("}]})");
             return input;
         };
-        const auto valid = with_heading(PREFIX, R"(\u0034\u0031\u0036\u0032)");
-        const auto decoded = decode<BoardRecord>(valid, POST, 2);
-        const auto* board = decoded.value();
+        const std::string valid = with_heading(PREFIX, R"(\u0034\u0031\u0036\u0032)");
+        const Result<BoardRecord> decoded = decode<BoardRecord>(valid, POST, 2);
+        const BoardRecord* board = decoded.value();
         ASSERT_NE(board, nullptr);
         ASSERT_EQ(board->entries.size(), 2u);
         EXPECT_EQ(board->entries[0].heading, "");
         EXPECT_EQ(board->entries[1].heading, "Ab");
         EXPECT_EQ(board->last_message, 8);
-        const auto encoded = encode(*board, POST, MAX_JSON_BYTES, 2);
+        const Result<std::string> encoded = encode(*board, POST, MAX_JSON_BYTES, 2);
         ASSERT_NE(encoded.value(), nullptr);
         EXPECT_EQ(*encoded.value(), R"({"schema_version":1,"last_message":8,"entries":[{"heading_hex":""},{"heading_hex":"4162"}]})");
         expect_failure(decode<BoardRecord>(valid, POST, 1), CodecError::INVALID_RECORD);
         expect_failure(encode(*board, POST, MAX_JSON_BYTES, 1), CodecError::INVALID_RECORD);
-        for (const auto heading : { "0", "00", "AB", "GG", "616263", R"(\u0041b)", R"(\u0000b)", R"(\u0080b)", R"(\u0034\u0031\u0036\u00321)" }) {
+        for (const char* const heading : { "0", "00", "AB", "GG", "616263", R"(\u0041b)", R"(\u0000b)", R"(\u0080b)", R"(\u0034\u0031\u0036\u00321)" }) {
             SCOPED_TRACE(heading);
-            const auto input = with_heading(PREFIX, heading);
+            const std::string input = with_heading(PREFIX, heading);
             expect_failure(decode<BoardRecord>(input, POST), CodecError::INVALID_RECORD);
         }
         expect_failure(decode<BoardRecord>(EMPTY, POST), CodecError::INVALID_RECORD);
@@ -192,7 +192,7 @@ namespace {
         expect_failure(decode<Kills>(padded, KILL), CodecError::INVALID_RECORD);
         BoardRecord board;
         board.entries.resize(MAX_ENTRIES);
-        const auto full = encode(board, POST, MAX_JSON_BYTES);
+        const Result<std::string> full = encode(board, POST, MAX_JSON_BYTES);
         ASSERT_NE(full.value(), nullptr);
         ASSERT_TRUE(decode<BoardRecord>(*full.value(), POST));
         board.entries.emplace_back();
@@ -209,7 +209,7 @@ namespace {
         for (std::size_t index = 0; index < 32; ++index) {
             input.append(R"(\u0061)");
         }
-        const auto valid = input + R"(":1}]})";
+        const std::string valid = input + R"(":1}]})";
         ASSERT_TRUE(decode<BoardRecord>(valid, LONG_KEY));
         // No closing quote. Hitting the key budget should win before the truncation.
         input.append(R"(\u0061)");
@@ -224,7 +224,7 @@ namespace {
         // 58,860 framing bytes and 8,359,178 bytes expanded to hex fill 16 MiB.
         Letters letters;
         letters.entries.resize(2101);
-        for (auto& letter : letters.entries) {
+        for (MailMessage& letter : letters.entries) {
             letter.body.assign(3978, 'a');
             letter.sent_at = 9;
         }
@@ -232,10 +232,10 @@ namespace {
         for (std::size_t index = 0; index < 1400; ++index) {
             letters.entries[index].body.push_back('b');
         }
-        const auto full = encode(letters, BODY, MAX_JSON_BYTES);
+        const Result<std::string> full = encode(letters, BODY, MAX_JSON_BYTES);
         ASSERT_NE(full.value(), nullptr);
         EXPECT_EQ(full.value()->size(), MAX_JSON_BYTES);
-        const auto measured = measure(letters, BODY, MAX_JSON_BYTES);
+        const Result<std::size_t> measured = measure(letters, BODY, MAX_JSON_BYTES);
         ASSERT_NE(measured.value(), nullptr);
         EXPECT_EQ(*measured.value(), MAX_JSON_BYTES);
         letters.entries.back().sent_at = 10;
@@ -246,7 +246,7 @@ namespace {
     TEST(OperationalJson, RejectsInvalidValuesBeforeWriting)
     {
         Letters letters;
-        auto& letter = letters.entries.emplace_back();
+        MailMessage& letter = letters.entries.emplace_back();
         letter.body = "123456";
         expect_failure(encode(letters, MAIL, MAX_JSON_BYTES), CodecError::INVALID_RECORD);
         letter.body.assign(1, '\0');

@@ -19,14 +19,14 @@ namespace {
 
     TEST(ClaimCodec, KeepsEveryFieldOfAPasswordClaim)
     {
-        const auto encoded = encode_claim(password_claim());
+        const Result<std::string> encoded = encode_claim(password_claim());
         ASSERT_TRUE(encoded);
-        const auto decoded = decode_claim(*encoded.value());
+        const Result<ClaimRecord> decoded = decode_claim(*encoded.value());
         ASSERT_TRUE(decoded) << *encoded.value();
         EXPECT_EQ(decoded.value()->persistent_id.value(), 4242u);
         EXPECT_EQ(decoded.value()->method, Method::LEGACY_PASSWORD);
         EXPECT_EQ(decoded.value()->password_hash, "$6$rounds=20000$salt$verifier");
-        const auto rewritten = encode_claim(*decoded.value());
+        const Result<std::string> rewritten = encode_claim(*decoded.value());
         ASSERT_TRUE(rewritten);
         EXPECT_EQ(*rewritten.value(), *encoded.value());
     }
@@ -35,10 +35,10 @@ namespace {
     {
         ClaimRecord claim;
         claim.persistent_id = domain_ids::PersistentId { 7u };
-        const auto encoded = encode_claim(claim);
+        const Result<std::string> encoded = encode_claim(claim);
         ASSERT_TRUE(encoded);
         EXPECT_NE(encoded.value()->find("staff_only"), std::string::npos) << *encoded.value();
-        const auto decoded = decode_claim(*encoded.value());
+        const Result<ClaimRecord> decoded = decode_claim(*encoded.value());
         ASSERT_TRUE(decoded);
         EXPECT_EQ(decoded.value()->method, Method::STAFF_ONLY);
         EXPECT_TRUE(decoded.value()->password_hash.empty());
@@ -46,7 +46,7 @@ namespace {
 
     TEST(ClaimCodec, RefusesToWriteAClaimWhoseMethodAndVerifierDisagree)
     {
-        auto claim = password_claim();
+        ClaimRecord claim = password_claim();
         claim.password_hash.clear();
         EXPECT_FALSE(encode_claim(claim));
 

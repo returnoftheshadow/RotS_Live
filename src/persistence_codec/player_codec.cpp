@@ -125,7 +125,7 @@ namespace {
             return Result<std::string>::failure(CodecError::INVALID_RECORD);
         }
 
-        auto output = edit(record.source_json, original, before, after);
+        Result<std::string> output = edit(record.source_json, original, before, after);
         // A moved extension may exceed the depth limit at its new location.
         // Revalidate the complete edited record before a store can publish it.
         if (output && *output.value() != record.source_json) {

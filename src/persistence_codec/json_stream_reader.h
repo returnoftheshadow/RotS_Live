@@ -188,7 +188,7 @@ public:
         }
 
         Integer parsed = 0;
-        const auto converted = std::from_chars(data + start, data + position, parsed);
+        const std::from_chars_result converted = std::from_chars(data + start, data + position, parsed);
         if (converted.ec != std::errc() || converted.ptr != data + position) {
             return false;
         }

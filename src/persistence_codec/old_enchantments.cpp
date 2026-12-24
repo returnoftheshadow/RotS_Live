@@ -56,7 +56,7 @@ std::optional<persistence_dto::ObjectRecord::Enchantment> find_old_enchantment(
         return std::nullopt;
     }
 
-    const auto prototype = find_prototype(object.item_number);
+    const std::optional<PrototypeTraits> prototype = find_prototype(object.item_number);
     if (!prototype || prototype->type != ITEM_WEAPON) {
         return std::nullopt;
     }

@@ -21,8 +21,8 @@ struct TextCase {
 
 void expect_ids(const std::vector<TextCase>& cases)
 {
-    for (const auto& text_case : cases) {
-        const auto found = find_legacy_player_id(text_case.text);
+    for (const TextCase& text_case : cases) {
+        const LegacyPlayerId found = find_legacy_player_id(text_case.text);
         EXPECT_EQ(found.status, text_case.status) << text_case.text;
         EXPECT_EQ(found.id, text_case.id) << text_case.text;
     }
@@ -30,8 +30,8 @@ void expect_ids(const std::vector<TextCase>& cases)
 
 TEST(LegacyPlayerId, ReadsTheFirstNumberOnTheFirstIdLine)
 {
-    const auto largest = std::numeric_limits<std::int64_t>::max();
-    const auto smallest = std::numeric_limits<std::int64_t>::min();
+    const std::int64_t largest = std::numeric_limits<std::int64_t>::max();
+    const std::int64_t smallest = std::numeric_limits<std::int64_t>::min();
     expect_ids({ { "#player\nname        Bob\nidnum       42\nend\n", FOUND, 42 },
         { "idnum       42", FOUND, 42 },
         { "idnum       42\r\nend\r\n", FOUND, 42 },

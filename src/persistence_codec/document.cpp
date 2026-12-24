@@ -187,7 +187,7 @@ namespace {
                 const char* const number_end = data + digit_end;
                 if (negative) {
                     std::int64_t number = 0;
-                    const auto converted = std::from_chars(number_begin, number_end, number);
+                    const std::from_chars_result converted = std::from_chars(number_begin, number_end, number);
                     if (converted.ec != std::errc() || converted.ptr != number_end) {
                         return false;
                     }
@@ -196,7 +196,7 @@ namespace {
                     valid = true;
                 } else {
                     std::uint64_t number = 0;
-                    const auto converted = std::from_chars(number_begin, number_end, number);
+                    const std::from_chars_result converted = std::from_chars(number_begin, number_end, number);
                     if (converted.ec != std::errc() || converted.ptr != number_end) {
                         return false;
                     }
@@ -227,7 +227,7 @@ namespace {
         }
 
         if (!left.fields.empty()) {
-            for (const auto& entry : left.fields) {
+            for (const FieldEntry& entry : left.fields) {
                 const auto other = right.fields.find(entry.key());
                 if (other == right.fields.end() || !equal(entry.value(), other->value())) {
                     return false;
@@ -283,17 +283,17 @@ namespace {
 
     void Editor::collect_elements(const Value& original, const Value& projection)
     {
-        for (const auto& member : original.fields) {
+        for (const FieldEntry& member : original.fields) {
             const auto known = projection.fields.find(member.key());
             if (known != projection.fields.end()) {
                 collect_elements(member.value(), known->value());
             }
         }
 
-        const auto count = std::min(original.elements.size(), projection.elements.size());
+        const std::size_t count = std::min(original.elements.size(), projection.elements.size());
         for (std::size_t index = 0; index < count; ++index) {
-            const auto& item = original.elements[index];
-            const auto& typed = projection.elements[index];
+            const Value& item = original.elements[index];
+            const Value& typed = projection.elements[index];
             if (item.kind == '{' && typed.source_element == item.source_element) {
                 origins.push_back(
                     Origin { typed.element_type, item.source_element, &item, &typed });
@@ -335,7 +335,7 @@ namespace {
 
     void Editor::append_source(std::string& out_text, std::size_t begin, std::size_t end) const
     {
-        const auto bytes = source.substr(begin, end - begin);
+        const std::string_view bytes = source.substr(begin, end - begin);
         out_text.append(bytes);
     }
 
@@ -345,7 +345,7 @@ namespace {
     {
         std::vector<const FieldEntry*> ordered;
         ordered.reserve(fields.size());
-        for (const auto& member : fields) {
+        for (const FieldEntry& member : fields) {
             ordered.push_back(&member);
         }
 
@@ -382,7 +382,7 @@ namespace {
         out_text.push_back(value.kind);
         bool first = true;
         if (!value.fields.empty()) {
-            const auto ordered = sorted_members(value.fields);
+            const std::vector<const FieldEntry*> ordered = sorted_members(value.fields);
             for (const FieldEntry* member : ordered) {
                 if (!first) {
                     out_text.push_back(',');
@@ -395,7 +395,7 @@ namespace {
             }
         }
 
-        for (const auto& item : value.elements) {
+        for (const Value& item : value.elements) {
             if (!first) {
                 out_text.push_back(',');
             }
@@ -418,7 +418,7 @@ namespace {
     {
         std::vector<const FieldEntry*> ordered;
         ordered.reserve(original.fields.size());
-        for (const auto& member : original.fields) {
+        for (const FieldEntry& member : original.fields) {
             ordered.push_back(&member);
         }
 
@@ -430,18 +430,18 @@ namespace {
         std::size_t start = original.begin + 1;
         bool first = true;
         for (const FieldEntry* member : ordered) {
-            const auto& member_key = member->key();
-            const auto& child = member->value();
+            const std::string& member_key = member->key();
+            const Value& child = member->value();
             const auto previous = before.fields.find(member_key);
             const auto updated = after.fields.find(member_key);
-            auto prefix = source.substr(start, child.begin - start);
+            std::string_view prefix = source.substr(start, child.begin - start);
             start = child.end;
             if (previous != before.fields.end() && updated == after.fields.end()) {
                 continue;
             }
 
             if (first && member != ordered.front()) {
-                const auto comma = prefix.find(',');
+                const std::size_t comma = prefix.find(',');
                 prefix.remove_prefix(comma + 1);
             }
 
@@ -457,10 +457,10 @@ namespace {
             }
         }
 
-        const auto appended = sorted_members(after.fields);
+        const std::vector<const FieldEntry*> appended = sorted_members(after.fields);
         for (const FieldEntry* member : appended) {
-            const auto& member_key = member->key();
-            const auto& member_value = member->value();
+            const std::string& member_key = member->key();
+            const Value& member_value = member->value();
             const auto previous = before.fields.find(member_key);
             if (original.fields.count(member_key)
                 || (!member_value.materialize && previous != before.fields.end()
@@ -491,13 +491,13 @@ namespace {
         };
         Value merged;
         merged.kind = '[';
-        for (const auto& token : original.elements) {
+        for (const Value& token : original.elements) {
             if (!contains(before, token) || contains(after, token)) {
                 merged.elements.push_back(token);
             }
         }
 
-        for (const auto& token : after.elements) {
+        for (const Value& token : after.elements) {
             if (!contains(before, token)) {
                 merged.elements.push_back(token);
             }
@@ -530,13 +530,13 @@ namespace {
                 [spelling](const auto& entry) -> bool { return entry.first == spelling; });
         };
         for (std::size_t count = original.elements.size(); count > 0; --count) {
-            const auto index = count - 1;
-            const auto& element = original.elements[index];
+            const std::size_t index = count - 1;
+            const Value& element = original.elements[index];
             if (element.kind == '{') {
                 continue;
             }
 
-            const auto target = index + added;
+            const std::size_t target = index + added;
             if (target < after.elements.size() && element.kind == after.elements[target].kind
                 && element.text == after.elements[target].text) {
                 retained[target] = element.source_element;
@@ -559,14 +559,14 @@ namespace {
                     out_text.push_back(',');
                 }
 
-                const auto& current = original.elements[index - added];
+                const Value& current = original.elements[index - added];
                 append_source(out_text, start, current.begin);
                 start = current.end;
             } else if (index) {
                 out_text.push_back(',');
             }
 
-            const auto& updated = after.elements[index];
+            const Value& updated = after.elements[index];
             if (!retained[index].empty()) {
                 out_text.append(retained[index]);
                 continue;

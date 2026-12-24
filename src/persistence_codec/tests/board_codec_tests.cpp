@@ -11,14 +11,14 @@ namespace {
     using namespace std::string_view_literals;
 
     // Two posts with gaps, decreasing times and unrelated slot and pointer bytes.
-    constexpr auto GENERAL = "\x02\0\0\0\x08\0\0\0"
+    constexpr std::string_view GENERAL = "\x02\0\0\0\x08\0\0\0"
                              "\xa1\x01\0\0\x02\0\0\0\xcd\xab\x34\x12\x11\0\0\0"
                              "\x64\0\0\0\x04\0\0\0\x0c\0\0\0"
                              "Two\0<raw>\n\r\xe9\r!\n\0"
                              "\x56\0\0\0\x05\0\0\0\x98\xba\xdc\xfe\x1f\0\0\0"
                              "\xff\xff\xff\xff\x0e\0\0\0\x01\0\0\0"
                              "Five & <more>\0\0"sv;
-    constexpr auto DOCUMENT = R"({"schema_version":1,"last_message":8,"entries":[)"
+    constexpr std::string_view DOCUMENT = R"({"schema_version":1,"last_message":8,"entries":[)"
                               R"({"message_number":2,"posted_at":100,"heading_hex":"54776f","body_hex":"3c7261773e0a0de90d210a","level":17},)"
                               R"({"message_number":5,"posted_at":-1,"heading_hex":"466976652026203c6d6f72653e","body_hex":"","level":31}]})"sv;
 
@@ -29,12 +29,12 @@ namespace {
         std::string bytes(GENERAL);
         bytes.at(offset) = replacement;
         DecodeIssues issues;
-        const auto decoded = decode_legacy_board(bytes, 500, &issues);
+        const Result<BoardRecord> decoded = decode_legacy_board(bytes, 500, &issues);
         ASSERT_FALSE(decoded);
         EXPECT_EQ(*decoded.error(), CodecError::INVALID_RECORD);
         EXPECT_TRUE(issues.positions.empty());
         ASSERT_FALSE(issues.details.empty());
-        const auto& first = issues.details.front();
+        const DecodeIssue& first = issues.details.front();
         EXPECT_EQ(first.source.item, item);
         EXPECT_EQ(first.source.offset, field_offset);
         EXPECT_EQ(first.field, field);
@@ -63,7 +63,7 @@ namespace {
         append_word(bytes, 1);
         // Slot, number, pointer, level, time, heading length and body length.
         const std::int32_t fields[] = { 0, 1, 0, 1, 0, 2, static_cast<std::int32_t>(length + 1) };
-        for (const auto field : fields) {
+        for (const std::int32_t field : fields) {
             append_word(bytes, field);
         }
         bytes += "H"sv;
@@ -102,7 +102,7 @@ TEST(BoardCodec, MatchesAllLegacyBoardIdentitiesAndCapacities)
         { 1134, "coders", "Loman/Fingolfin Code Board", 100 },
         { 1135, "Alkar", "Alkar's board", 100 },
     };
-    const auto& catalog = board_catalog();
+    const std::array<BoardDefinition, 24>& catalog = board_catalog();
     ASSERT_EQ(catalog.size(), std::size(EXPECTED));
     for (std::size_t index = 0; index < catalog.size(); ++index) {
         SCOPED_TRACE(index);
@@ -118,18 +118,18 @@ TEST(BoardCodec, MatchesAllLegacyBoardIdentitiesAndCapacities)
 
 TEST(BoardCodec, PreservesDisplayOrderGapsAndCounter)
 {
-    for (const auto ignored : { 8u, 16u, 52u, 60u }) {
+    for (const unsigned int ignored : { 8u, 16u, 52u, 60u }) {
         std::string bytes(GENERAL);
         bytes.replace(ignored, 4, 4, '\xff');
         DecodeIssues issues;
-        const auto decoded = decode_legacy_board(bytes, 500, &issues);
+        const Result<BoardRecord> decoded = decode_legacy_board(bytes, 500, &issues);
         ASSERT_TRUE(decoded);
         ASSERT_EQ(issues.positions.size(), 2u);
         EXPECT_EQ(issues.positions[0].item, 1u);
         EXPECT_EQ(issues.positions[0].offset, 8u);
         EXPECT_EQ(issues.positions[1].item, 2u);
         EXPECT_EQ(issues.positions[1].offset, 52u);
-        const auto& board = *decoded.value();
+        const BoardRecord& board = *decoded.value();
         ASSERT_EQ(board.entries.size(), 2u);
         EXPECT_EQ(board.last_message, 8);
         EXPECT_EQ(board.entries[0].message_number, 2);
@@ -141,10 +141,10 @@ TEST(BoardCodec, PreservesDisplayOrderGapsAndCounter)
         EXPECT_EQ(board.entries[1].posted_at, -1);
         EXPECT_EQ(board.entries[1].heading, "Five & <more>");
         EXPECT_TRUE(board.entries[1].body.empty());
-        const auto encoded = encode_board(board, DOCUMENT.size(), 500);
+        const Result<std::string> encoded = encode_board(board, DOCUMENT.size(), 500);
         ASSERT_TRUE(encoded);
         EXPECT_EQ(*encoded.value(), DOCUMENT);
-        const auto measured = measure_board(board, DOCUMENT.size(), 500);
+        const Result<std::size_t> measured = measure_board(board, DOCUMENT.size(), 500);
         ASSERT_TRUE(measured);
         EXPECT_EQ(*measured.value(), DOCUMENT.size());
         EXPECT_FALSE(encode_board(board, DOCUMENT.size() - 1, 500));
@@ -157,7 +157,7 @@ TEST(BoardCodec, RefusesEveryTruncationAndTrailingBytes)
     for (std::size_t length = 0; length < GENERAL.size(); ++length) {
         SCOPED_TRACE(length);
         DecodeIssues issues;
-        const auto decoded = decode_legacy_board(GENERAL.substr(0, length), 500, &issues);
+        const Result<BoardRecord> decoded = decode_legacy_board(GENERAL.substr(0, length), 500, &issues);
         ASSERT_FALSE(decoded);
         EXPECT_EQ(*decoded.error(), CodecError::MALFORMED);
         EXPECT_FALSE(issues.complete);
@@ -166,7 +166,7 @@ TEST(BoardCodec, RefusesEveryTruncationAndTrailingBytes)
         EXPECT_EQ(issues.details.front().reason, DecodeReason::TRUNCATED);
     }
 
-    const auto extra = decode_legacy_board(std::string(GENERAL) + "x", 500);
+    const Result<BoardRecord> extra = decode_legacy_board(std::string(GENERAL) + "x", 500);
     ASSERT_FALSE(extra);
     EXPECT_EQ(*extra.error(), CodecError::MALFORMED);
 }
@@ -201,10 +201,10 @@ TEST(BoardCodec, DecodesAnAbandonedDraftAsAnEmptyBody)
     std::string first_draft(GENERAL);
     first_draft[32] = '\0';
     first_draft.erase(40, 12);
-    for (const auto& bytes : { last_draft, first_draft }) {
+    for (const std::string& bytes : { last_draft, first_draft }) {
         SCOPED_TRACE(bytes.size());
         DecodeIssues issues(0);
-        const auto decoded = decode_legacy_board(bytes, 500, &issues);
+        const Result<BoardRecord> decoded = decode_legacy_board(bytes, 500, &issues);
         ASSERT_TRUE(decoded);
         EXPECT_EQ(issues.observed, 0u);
         ASSERT_EQ(issues.drafts.size(), 1u);
@@ -219,7 +219,7 @@ TEST(BoardCodec, DecodesAnAbandonedDraftAsAnEmptyBody)
             EXPECT_EQ(issues.positions[1].offset, 52u);
         }
 
-        const auto& board = *decoded.value();
+        const BoardRecord& board = *decoded.value();
         ASSERT_EQ(board.entries.size(), 2u);
         EXPECT_EQ(board.entries[0].heading, "Two");
         EXPECT_EQ(board.entries[1].heading, "Five & <more>");
@@ -227,13 +227,13 @@ TEST(BoardCodec, DecodesAnAbandonedDraftAsAnEmptyBody)
         EXPECT_TRUE(encode_board(board, MAX_JSON_BYTES, 500));
     }
 
-    const auto last = decode_legacy_board(last_draft, 500);
+    const Result<BoardRecord> last = decode_legacy_board(last_draft, 500);
     ASSERT_TRUE(last);
-    const auto& last_board = *last.value();
-    const auto encoded = encode_board(last_board, MAX_JSON_BYTES, 500);
+    const BoardRecord& last_board = *last.value();
+    const Result<std::string> encoded = encode_board(last_board, MAX_JSON_BYTES, 500);
     ASSERT_TRUE(encoded);
     EXPECT_EQ(*encoded.value(), DOCUMENT);
-    const auto first = decode_legacy_board(first_draft, 500);
+    const Result<BoardRecord> first = decode_legacy_board(first_draft, 500);
     ASSERT_TRUE(first);
     EXPECT_TRUE(first.value()->entries[0].body.empty());
 }
@@ -244,7 +244,7 @@ TEST(BoardCodec, RefusesTrailingDraftBytesAndNegativeBodyLengths)
     constexpr std::size_t SECOND_BODY_LENGTH = 76;
     bytes[SECOND_BODY_LENGTH] = '\0';
     DecodeIssues trailing_issues;
-    const auto trailing = decode_legacy_board(bytes, 500, &trailing_issues);
+    const Result<BoardRecord> trailing = decode_legacy_board(bytes, 500, &trailing_issues);
     ASSERT_FALSE(trailing);
     EXPECT_EQ(*trailing.error(), CodecError::MALFORMED);
     EXPECT_TRUE(trailing_issues.drafts.empty());
@@ -252,7 +252,7 @@ TEST(BoardCodec, RefusesTrailingDraftBytesAndNegativeBodyLengths)
     bytes.pop_back();
     bytes.replace(SECOND_BODY_LENGTH, 4, 4, '\xff');
     DecodeIssues issues;
-    const auto negative = decode_legacy_board(bytes, 500, &issues);
+    const Result<BoardRecord> negative = decode_legacy_board(bytes, 500, &issues);
     ASSERT_FALSE(negative);
     EXPECT_EQ(*negative.error(), CodecError::INVALID_RECORD);
     ASSERT_EQ(issues.details.size(), 1u);
@@ -263,16 +263,16 @@ TEST(BoardCodec, RefusesTrailingDraftBytesAndNegativeBodyLengths)
 
 TEST(BoardCodec, AcceptsLegacyBodiesUpToTheEditorsLongestText)
 {
-    const auto longest_board = single_post_board(LONGEST_EDITOR_TEXT);
-    const auto accepted = decode_legacy_board(longest_board, 100);
+    const std::string longest_board = single_post_board(LONGEST_EDITOR_TEXT);
+    const Result<BoardRecord> accepted = decode_legacy_board(longest_board, 100);
     ASSERT_TRUE(accepted);
     ASSERT_EQ(accepted.value()->entries.size(), 1u);
     EXPECT_EQ(accepted.value()->entries.front().body, std::string(LONGEST_EDITOR_TEXT, 'b'));
     EXPECT_TRUE(encode_board(*accepted.value(), MAX_JSON_BYTES, 100));
 
     DecodeIssues issues;
-    const auto oversized_board = single_post_board(LONGEST_EDITOR_TEXT + 1);
-    const auto refused = decode_legacy_board(oversized_board, 100, &issues);
+    const std::string oversized_board = single_post_board(LONGEST_EDITOR_TEXT + 1);
+    const Result<BoardRecord> refused = decode_legacy_board(oversized_board, 100, &issues);
     ASSERT_FALSE(refused);
     EXPECT_EQ(*refused.error(), CodecError::INVALID_RECORD);
     ASSERT_EQ(issues.details.size(), 1u);
@@ -291,12 +291,12 @@ TEST(BoardCodec, BoundsPostCountsAndFieldBytesInBothDirections)
             board.entries.push_back({ number, 0, "", "", 0 });
         }
 
-        auto& first = board.entries.front();
+        persistence_dto::BoardPost& first = board.entries.front();
         first.heading.assign(512, 'h');
         first.body.assign(MAX_BOARD_BODY_BYTES, '\n');
-        const auto encoded = encode_board(board, MAX_JSON_BYTES, capacity);
+        const Result<std::string> encoded = encode_board(board, MAX_JSON_BYTES, capacity);
         ASSERT_TRUE(encoded);
-        const auto loaded = decode_board(*encoded.value(), capacity);
+        const Result<BoardRecord> loaded = decode_board(*encoded.value(), capacity);
         ASSERT_TRUE(loaded);
         ASSERT_EQ(loaded.value()->entries.size(), capacity);
         EXPECT_EQ(loaded.value()->last_message, board.last_message);
@@ -315,7 +315,7 @@ TEST(BoardCodec, BoundsPostCountsAndFieldBytesInBothDirections)
 
 TEST(BoardExport, ExpandsEveryNewlineInTheLongestHistoricalPostWithinTheExactBudget)
 {
-    const auto* general = find_board(1104);
+    const BoardDefinition* general = find_board(1104);
     ASSERT_NE(general, nullptr);
     BoardRecord board;
     board.last_message = 1;
@@ -328,10 +328,10 @@ TEST(BoardExport, ExpandsEveryNewlineInTheLongestHistoricalPostWithinTheExactBud
     }
     expected += "<br><br>";
 
-    const auto sizes = measure_board_exports(*general, board, expected.size());
+    const Result<BoardExportSizes> sizes = measure_board_exports(*general, board, expected.size());
     ASSERT_TRUE(sizes);
     EXPECT_EQ(sizes.value()->html, expected.size());
-    const auto rendered = render_board(*general, board, expected.size());
+    const Result<BoardExports> rendered = render_board(*general, board, expected.size());
     ASSERT_TRUE(rendered);
     EXPECT_EQ(rendered.value()->html, expected);
     EXPECT_FALSE(measure_board_exports(*general, board, expected.size() - 1));
@@ -340,13 +340,13 @@ TEST(BoardExport, ExpandsEveryNewlineInTheLongestHistoricalPostWithinTheExactBud
 
 TEST(BoardExport, ReplacesBothDocumentsWhenLastPostIsRemoved)
 {
-    const auto* general = find_board(1104);
+    const BoardDefinition* general = find_board(1104);
     ASSERT_NE(general, nullptr);
-    const auto decoded = decode_board(DOCUMENT, general->capacity);
+    const Result<BoardRecord> decoded = decode_board(DOCUMENT, general->capacity);
     ASSERT_TRUE(decoded);
-    const auto rendered = render_board(*general, *decoded.value(), MAX_JSON_BYTES);
+    const Result<BoardExports> rendered = render_board(*general, *decoded.value(), MAX_JSON_BYTES);
     ASSERT_TRUE(rendered);
-    const auto& files = *rendered.value();
+    const BoardExports& files = *rendered.value();
     EXPECT_EQ(files.index, "<HTML>\n\r<BODY>\n\r<head>\n\r<title>News Board</title></head><br>\n\r"
                            "<A HREF=\"general.html#Message2\">Message   2, Two</a><br>\n\r"
                            "<A HREF=\"general.html#Message5\">Message   5, Five & <more></a><br>\n\r");
@@ -355,19 +355,19 @@ TEST(BoardExport, ReplacesBothDocumentsWhenLastPostIsRemoved)
                           "<b><u><A NAME=\"Message2\">Message   2, Two</A></u></b><BR>"
                           "<raw><br>\xe9!<br><br><br>"
                           "<b><u><A NAME=\"Message5\">Message   5, Five & <more></A></u></b><BR><br><br>");
-    const auto sizes = measure_board_exports(*general, *decoded.value(), files.html.size());
+    const Result<BoardExportSizes> sizes = measure_board_exports(*general, *decoded.value(), files.html.size());
     ASSERT_TRUE(sizes);
     EXPECT_EQ(sizes.value()->index, files.index.size());
     EXPECT_EQ(sizes.value()->html, files.html.size());
     EXPECT_FALSE(render_board(*general, *decoded.value(), files.html.size() - 1));
     EXPECT_FALSE(measure_board_exports(*general, *decoded.value(), files.html.size() - 1));
 
-    const auto cleared = decode_legacy_board("\0\0\0\0\x08\0\0\0"sv, general->capacity);
+    const Result<BoardRecord> cleared = decode_legacy_board("\0\0\0\0\x08\0\0\0"sv, general->capacity);
     ASSERT_TRUE(cleared);
-    const auto canonical = encode_board(*cleared.value(), MAX_JSON_BYTES, general->capacity);
+    const Result<std::string> canonical = encode_board(*cleared.value(), MAX_JSON_BYTES, general->capacity);
     ASSERT_TRUE(canonical);
     EXPECT_EQ(*canonical.value(), R"({"schema_version":1,"last_message":8,"entries":[]})");
-    const auto empty = render_board(*general, *cleared.value(), MAX_JSON_BYTES);
+    const Result<BoardExports> empty = render_board(*general, *cleared.value(), MAX_JSON_BYTES);
     ASSERT_TRUE(empty);
     EXPECT_EQ(empty.value()->index, "<HTML>\n\r<BODY>\n\r<head>\n\r<title>News Board</title></head><br>\n\r");
     EXPECT_EQ(empty.value()->html, "<HTML>\n\r<BODY>\n\r<head>\n\r<title>News Board</title></head><br>\n\r<dt>News Board</dt><br><hr><br>");
@@ -375,15 +375,15 @@ TEST(BoardExport, ReplacesBothDocumentsWhenLastPostIsRemoved)
 
 TEST(BoardExport, RequiresCaseSensitiveCatalogMetadataAndCompletePosts)
 {
-    const auto* alkar = find_board(1135);
+    const BoardDefinition* alkar = find_board(1135);
     ASSERT_NE(alkar, nullptr);
     BoardRecord board;
     board.last_message = 1234;
     board.entries.push_back({ 1234, 5, "", "", 0 });
-    const auto files = render_board(*alkar, board, MAX_JSON_BYTES);
+    const Result<BoardExports> files = render_board(*alkar, board, MAX_JSON_BYTES);
     ASSERT_TRUE(files);
     EXPECT_NE(files.value()->index.find("Alkar.html#Message1234\">Message 1234, "), std::string::npos);
-    auto mismatched = *alkar;
+    BoardDefinition mismatched = *alkar;
     mismatched.short_name = "alkar";
     EXPECT_FALSE(render_board(mismatched, board, MAX_JSON_BYTES));
     board.entries.front().body.assign("a\0b", 3);

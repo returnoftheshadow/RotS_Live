@@ -68,7 +68,7 @@ template <class Records, class Entry, std::size_t Count>
 {
     const detail::Schema<Records> schema { fields, Count, capacity };
     std::string output;
-    const auto written = schema.write(records, max_bytes, &output);
+    const Result<std::size_t> written = schema.write(records, max_bytes, &output);
     if (!written) {
         return Result<std::string>::failure(*written.error());
     }

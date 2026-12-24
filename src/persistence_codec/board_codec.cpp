@@ -64,7 +64,7 @@ namespace {
         }
 
         std::set<std::int32_t> numbers;
-        for (const auto& post : board.entries) {
+        for (const BoardPost& post : board.entries) {
             if (post.message_number <= 0 || post.message_number > board.last_message
                 || !numbers.insert(post.message_number).second) {
                 return false;
@@ -101,7 +101,7 @@ namespace {
                 return stop({ { }, input.size() }, DecodeField::RECORD, DecodeReason::TRUNCATED);
             }
 
-            const auto count = *legacy_word(input, 0);
+            const std::int32_t count = *legacy_word(input, 0);
             if (count < 0 || !valid_capacity(capacity)) {
                 return stop({ { }, 0 }, DecodeField::BOARD_COUNT, DecodeReason::INVALID_VALUE);
             }
@@ -174,7 +174,7 @@ namespace {
                 return false;
             }
 
-            const auto header = cursor;
+            const std::size_t header = cursor;
             cursor += POST_BYTES;
             out_post.message_number = *legacy_word(input, header + NUMBER_OFFSET);
             out_post.level = *legacy_word(input, header + LEVEL_OFFSET);
@@ -199,7 +199,7 @@ namespace {
         bool read_text(std::size_t item, std::size_t length_offset, DecodeField field,
             std::size_t limit, std::string& out_text)
         {
-            const auto length = *legacy_word(input, length_offset);
+            const std::int32_t length = *legacy_word(input, length_offset);
             if (length <= 0) {
                 stop_scan({ item, length_offset }, field, DecodeReason::INVALID_VALUE);
                 return false;
@@ -216,7 +216,7 @@ namespace {
                 return false;
             }
 
-            const auto text = input.substr(cursor, width);
+            const std::string_view text = input.substr(cursor, width);
             if (text.find('\0') != width - 1) {
                 report.report({ item, cursor }, field, DecodeReason::INVALID_VALUE);
             } else {
@@ -245,7 +245,7 @@ namespace {
 
         bool append(std::initializer_list<std::string_view> fragments)
         {
-            for (const auto fragment : fragments) {
+            for (const std::string_view fragment : fragments) {
                 if (fragment.size() > limit - used) {
                     return false;
                 }
@@ -261,7 +261,7 @@ namespace {
         bool body(std::string_view text)
         {
             while (!text.empty()) {
-                const auto line = text.find_first_of("\r\n");
+                const std::size_t line = text.find_first_of("\r\n");
                 if (!append({ text.substr(0, line) })) {
                     return false;
                 }
@@ -290,13 +290,13 @@ namespace {
     bool append_post(Projection& index, Projection& html, std::string_view name, const BoardPost& post)
     {
         char digits[std::numeric_limits<std::int32_t>::digits10 + 1];
-        const auto converted = std::to_chars(digits, digits + sizeof(digits), post.message_number);
+        const std::to_chars_result converted = std::to_chars(digits, digits + sizeof(digits), post.message_number);
         if (converted.ec != std::errc { }) {
             return false;
         }
         const std::string_view number(digits, static_cast<std::size_t>(converted.ptr - digits));
         constexpr std::string_view SPACES = "   ";
-        const auto padding = SPACES.substr(std::min(number.size(), SPACES.size()));
+        const std::string_view padding = SPACES.substr(std::min(number.size(), SPACES.size()));
         if (!index.append({ "<A HREF=\"", name, ".html#Message", number, "\">Message ", padding,
                 number, ", ", post.heading, "</a><br>\n\r" })) {
             return false;
@@ -312,13 +312,13 @@ namespace {
     Result<BoardExportSizes> project(const BoardDefinition& board, const BoardRecord& record,
         Projection& index, Projection& html)
     {
-        const auto* known = find_board(board.vnum);
+        const BoardDefinition* known = find_board(board.vnum);
         if (!known || known->title != board.title || known->short_name != board.short_name
             || known->capacity != board.capacity || !valid_board(record, board.capacity)) {
             return Result<BoardExportSizes>::failure(CodecError::INVALID_RECORD);
         }
 
-        const auto header = { std::string_view("<HTML>\n\r<BODY>\n\r<head>\n\r<title>"),
+        const std::initializer_list<std::string_view> header = { std::string_view("<HTML>\n\r<BODY>\n\r<head>\n\r<title>"),
             board.title, std::string_view("</title></head><br>\n\r") };
         if (!index.append(header) || !html.append(header)) {
             return Result<BoardExportSizes>::failure(CodecError::INVALID_RECORD);
@@ -328,7 +328,7 @@ namespace {
             return Result<BoardExportSizes>::failure(CodecError::INVALID_RECORD);
         }
 
-        for (const auto& post : record.entries) {
+        for (const BoardPost& post : record.entries) {
             if (!append_post(index, html, board.short_name, post)) {
                 return Result<BoardExportSizes>::failure(CodecError::INVALID_RECORD);
             }
@@ -344,7 +344,7 @@ const std::array<BoardDefinition, 24>& board_catalog() noexcept
 
 const BoardDefinition* find_board(std::int32_t vnum) noexcept
 {
-    for (const auto& board : CATALOG) {
+    for (const BoardDefinition& board : CATALOG) {
         if (board.vnum == vnum) {
             return &board;
         }
@@ -367,7 +367,7 @@ Result<BoardRecord> decode_board(std::string_view bytes, std::size_t capacity)
     if (!valid_capacity(capacity)) {
         return Result<BoardRecord>::failure(CodecError::INVALID_RECORD);
     }
-    auto decoded = operational_json::decode<BoardRecord>(bytes, FIELDS, capacity);
+    Result<BoardRecord> decoded = operational_json::decode<BoardRecord>(bytes, FIELDS, capacity);
     if (decoded && !valid_board(*decoded.value(), capacity)) {
         return Result<BoardRecord>::failure(CodecError::INVALID_RECORD);
     }
@@ -396,7 +396,7 @@ Result<BoardExports> render_board(const BoardDefinition& board, const BoardRecor
     BoardExports files;
     Projection index(max_bytes, &files.index);
     Projection html(max_bytes, &files.html);
-    const auto written = project(board, record, index, html);
+    const Result<BoardExportSizes> written = project(board, record, index, html);
     if (!written) {
         return Result<BoardExports>::failure(*written.error());
     }

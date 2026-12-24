@@ -65,7 +65,7 @@ namespace {
             return false;
         }
 
-        for (const auto& profession : record.professions) {
+        for (const CharacterRecord::Profession& profession : record.professions) {
             if (!fits_int32(profession.experience)
                 || (profession.points != 0 && profession.coeff != 0
                     && profession.points != profession.coeff)) {
@@ -90,7 +90,7 @@ namespace {
         }
 
         std::uint32_t combined_affected_mask = 0;
-        for (const auto& affect : record.affects) {
+        for (const CharacterRecord::Affect& affect : record.affects) {
             std::uint32_t affect_mask = 0;
             if (!byte_range(affect.time_phase) || !byte_range(affect.type)
                 || !fits_short(affect.modifier) || !fits_short(affect.location)
@@ -128,7 +128,7 @@ namespace {
     // True when every color slot is known and both of its channels are valid.
     [[nodiscard]] bool validate_colors(const CharacterRecord& record) noexcept
     {
-        for (const auto& color_entry : record.colors) {
+        for (const std::pair<const std::string, ColorSetting>& color_entry : record.colors) {
             if (!known_color_key(color_entry.first)
                 || !validate_color_value(color_entry.second.foreground)
                 || !validate_color_value(color_entry.second.background)) {

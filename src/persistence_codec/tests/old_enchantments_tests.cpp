@@ -45,7 +45,7 @@ PrototypeLookup always(std::int32_t type, unsigned extra_flags = 0)
 void expect_alignment(
     const SavedObjectTraits& object, const PrototypeLookup& find_prototype, std::int32_t alignment)
 {
-    const auto found = find_old_enchantment(object, find_prototype);
+    const std::optional<rots::persistence_dto::ObjectRecord::Enchantment> found = find_old_enchantment(object, find_prototype);
     ASSERT_TRUE(found);
     EXPECT_EQ(found->type, 1);
     EXPECT_EQ(found->amount, 6);
@@ -99,7 +99,7 @@ TEST(OldEnchantments, AnythingTheSpellWouldNotLeaveIsNotLookedUp)
 
     for (const PlainCase& plain_case : cases) {
         int lookups = 0;
-        const auto found = find_old_enchantment(plain_case.object,
+        const std::optional<rots::persistence_dto::ObjectRecord::Enchantment> found = find_old_enchantment(plain_case.object,
             [&lookups](std::int32_t) -> std::optional<PrototypeTraits> {
                 ++lookups;
                 return PrototypeTraits { WEAPON, 0 };

@@ -46,7 +46,7 @@ namespace {
         }
 
         std::int32_t parsed = 0;
-        const auto converted = std::from_chars(data + token_start, data + in_out_pos, parsed);
+        const std::from_chars_result converted = std::from_chars(data + token_start, data + in_out_pos, parsed);
         return converted.ec == std::errc() && converted.ptr == data + in_out_pos;
     }
 

@@ -34,7 +34,7 @@ namespace {
     [[nodiscard]] constexpr std::uint32_t supported_affects()
     {
         std::uint32_t mask = 0;
-        for (const auto& entry : detail::AFFECTED_FLAGS) {
+        for (const detail::Flag& entry : detail::AFFECTED_FLAGS) {
             mask |= entry.mask;
         }
 
@@ -124,17 +124,17 @@ namespace {
     [[nodiscard]] bool numbers(std::string_view value, Numbers& out_numbers)
     {
         while (!value.empty()) {
-            const auto first = value.find_first_not_of(" \t");
+            const std::size_t first = value.find_first_not_of(" \t");
             if (first == value.npos) {
                 break;
             }
 
             value.remove_prefix(first);
-            const auto next = value.find_first_of(" \t");
-            const auto token = value.substr(0, next);
-            const auto* finish = token.data() + token.size();
+            const std::size_t next = value.find_first_of(" \t");
+            const std::string_view token = value.substr(0, next);
+            const char* finish = token.data() + token.size();
             std::int32_t& number = out_numbers.emplace_back();
-            const auto parsed = std::from_chars(token.data(), finish, number);
+            const std::from_chars_result parsed = std::from_chars(token.data(), finish, number);
             if (parsed.ec != std::errc() || parsed.ptr != finish) {
                 return false;
             }
@@ -281,7 +281,7 @@ namespace {
                     return false;
                 }
 
-                auto& effect = effects[index];
+                CharacterRecord::Affect& effect = effects[index];
                 effect.type = values[1];
                 effect.duration = values[2];
                 effect.modifier = values[3];
@@ -302,8 +302,8 @@ namespace {
                     return false;
                 }
 
-                auto& slot = record.colors[std::string(detail::COLOR_KEYS[index])];
-                auto* color = &slot.background;
+                ColorSetting& slot = record.colors[std::string(detail::COLOR_KEYS[index])];
+                ColorValue* color = &slot.background;
                 if (key == "colorfg") {
                     color = &slot.foreground;
                     palette[index] = values[2];
@@ -328,7 +328,7 @@ namespace {
                 return false;
             }
 
-            const auto value = values[1];
+            const std::int32_t value = values[1];
             if (key == "skills" && index < 256) {
                 record.skills[index] = value;
             } else if (key == "talks" && index < 3) {
@@ -343,7 +343,7 @@ namespace {
                     return true;
                 }
 
-                auto& profession = record.professions[index - 1];
+                CharacterRecord::Profession& profession = record.professions[index - 1];
                 if (key == "prof_level") {
                     profession.level = value;
                 } else if (key == "prof_exp") {
@@ -390,7 +390,7 @@ namespace {
                     return false;
                 }
 
-                auto* stats = &record.rolled_abilities;
+                CharacterRecord::Abilities* stats = &record.rolled_abilities;
                 if (key == "tmpstats") {
                     stats = &record.temporary_abilities;
                 }
@@ -409,7 +409,7 @@ namespace {
                     return false;
                 }
 
-                auto* stats = &record.rolled_abilities;
+                CharacterRecord::Abilities* stats = &record.rolled_abilities;
                 if (key == "tmpabil") {
                     stats = &record.temporary_abilities;
                     record.points.spirit = parsed[3];
@@ -444,7 +444,7 @@ namespace {
                 record.casting = 2;
             }
 
-            for (auto& effect : effects) {
+            for (std::pair<const int, CharacterRecord::Affect>& effect : effects) {
                 record.affects.push_back(std::move(effect.second));
             }
 
@@ -456,7 +456,7 @@ namespace {
                 }
 
                 // The historical loader promotes even a zero palette entry to ANSI reset.
-                auto& foreground
+                ColorValue& foreground
                     = record.colors[std::string(detail::COLOR_KEYS[index])].foreground;
                 if (foreground.mode == "default") {
                     foreground.mode = "ansi16";
@@ -465,7 +465,7 @@ namespace {
 
                 // The JSON reader computes the separate legacy palette from RGB,
                 // even when an explicit ANSI fallback survives in the channel.
-                auto restored = foreground.value;
+                std::int32_t restored = foreground.value;
                 if (foreground.mode == "truecolor") {
                     restored = color_palette::nearest_ansi_color(
                         foreground.red, foreground.green, foreground.blue);
@@ -493,7 +493,7 @@ namespace {
 Result<CharacterRecord> LegacyMigrationAdapter::player(std::string_view text)
 {
     using Response = Result<CharacterRecord>;
-    const auto header_end = text.find_first_of("\r\n");
+    const std::size_t header_end = text.find_first_of("\r\n");
     if (text.find('\0') != text.npos || text.substr(0, header_end) != PLAYER_HEADER) {
         return Response::failure(CodecError::MALFORMED);
     }
@@ -503,8 +503,8 @@ Result<CharacterRecord> LegacyMigrationAdapter::player(std::string_view text)
     PlayerText player;
     player.record.load_room = domain_ids::RoomVnum { 0 };
     while (!text.empty()) {
-        const auto line_end = text.find_first_of("\r\n");
-        const auto line = text.substr(0, line_end);
+        const std::size_t line_end = text.find_first_of("\r\n");
+        const std::string_view line = text.substr(0, line_end);
         text.remove_prefix(line.size());
         skip_breaks(text);
         if (line == "end" && text.empty()) {
@@ -519,8 +519,8 @@ Result<CharacterRecord> LegacyMigrationAdapter::player(std::string_view text)
             return Response::failure(CodecError::MALFORMED);
         }
 
-        const auto key_end = line.find_first_of(" \t\v\f");
-        const auto key = line.substr(0, key_end);
+        const std::size_t key_end = line.find_first_of(" \t\v\f");
+        const std::string_view key = line.substr(0, key_end);
         // A host value can span bare lines. A known field name ends it.
         if (player.host_continuation && key.size() == line.size() && !legacy_field(key)) {
             continue;
@@ -531,15 +531,15 @@ Result<CharacterRecord> LegacyMigrationAdapter::player(std::string_view text)
         }
 
         player.host_continuation = key == "host";
-        const auto value = line.substr(VALUE_COLUMN);
+        const std::string_view value = line.substr(VALUE_COLUMN);
         if (key == "description") {
-            const auto end = text.find('~');
+            const std::size_t end = text.find('~');
             if (end == text.npos || end >= DESCRIPTION_BUFFER_SIZE
                 || !player.seen.emplace(key, -1).second) {
                 return Response::failure(CodecError::MALFORMED);
             }
 
-            const auto description = text.substr(0, end);
+            const std::string_view description = text.substr(0, end);
             player.record.description.assign(description);
             text.remove_prefix(end + 1);
             skip_breaks(text);

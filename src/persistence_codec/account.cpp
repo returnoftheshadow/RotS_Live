@@ -106,7 +106,7 @@ namespace {
     [[nodiscard]] bool setting(Fields fields, ColorSetting& in_out_slot, ColorOwner owner)
     {
         if (!fields.writing && fields.node.kind == 'n') {
-            auto& color = in_out_slot.foreground;
+            ColorValue& color = in_out_slot.foreground;
             color.mode = "ansi16";
             if (!fields.scalar(color.value)) {
                 return false;
@@ -155,7 +155,7 @@ namespace {
         }
 
         return fields.member("preferences", [&](Fields group) -> bool {
-            auto flags = names(in_out_record.preference_flags, PREFERENCE_FLAGS);
+            std::vector<std::string> flags = names(in_out_record.preference_flags, PREFERENCE_FLAGS);
             if (!group.sequence("flags", flags, Presence::OPTIONAL)) {
                 return false;
             }
@@ -166,8 +166,8 @@ namespace {
             }
 
             std::uint32_t bits = 0;
-            for (const auto& name : flags) {
-                for (const auto& entry : PREFERENCE_FLAGS) {
+            for (const std::string& name : flags) {
+                for (const Flag& entry : PREFERENCE_FLAGS) {
                     if (entry.name == name) {
                         bits |= entry.mask;
                     }
@@ -235,7 +235,7 @@ namespace {
     [[nodiscard]] bool roster(AccountRecord& in_out_record)
     {
         std::set<std::string> linked;
-        for (auto& link : in_out_record.character_links) {
+        for (AccountRecord::Link& link : in_out_record.character_links) {
             link.character_name = normalize(link.character_name);
             if (!valid_name(link.character_name) || !linked.insert(link.character_name).second) {
                 return false;
@@ -243,7 +243,7 @@ namespace {
         }
 
         std::set<std::string> seen;
-        for (auto& name : in_out_record.characters) {
+        for (std::string& name : in_out_record.characters) {
             name = normalize(name);
             if (!valid_name(name) || !seen.insert(name).second) {
                 return false;
@@ -254,7 +254,7 @@ namespace {
             }
         }
 
-        for (auto& link : in_out_record.character_links) {
+        for (AccountRecord::Link& link : in_out_record.character_links) {
             if (link.character_path.empty()) {
                 link.character_path = link.character_name + storage_keys::CHARACTER_SUFFIX;
             }
@@ -289,7 +289,7 @@ bool colors(Fields fields, ColorSettings& in_out_settings, ColorOwner owner)
                 return false;
             }
 
-            for (const auto& item : slots.node.fields) {
+            for (const FieldEntry& item : slots.node.fields) {
                 if (known(item.key())) {
                     in_out_settings.try_emplace(item.key());
                 } else if (owner == ColorOwner::CHARACTER) {
@@ -298,7 +298,7 @@ bool colors(Fields fields, ColorSettings& in_out_settings, ColorOwner owner)
             }
         }
 
-        for (auto& item : in_out_settings) {
+        for (std::pair<const std::string, ColorSetting>& item : in_out_settings) {
             const auto map_slot = [&](Fields value) -> bool {
                 return setting(value, item.second, owner);
             };
