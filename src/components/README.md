@@ -98,7 +98,11 @@ since `legacy_olc_authoring` declares the game and session groups it edits throu
 The remaining entries describe specific debt, including upward references in the
 old gameplay cycle. This check cannot prove runtime independence or see calls
 made only through function pointers. A new or changed standalone edge needs a
-declaration. Only legacy-to-legacy exceptions can have a baseline.
+declaration and always fails the check. Only legacy-to-legacy exceptions can have
+a baseline. A gameplay change may add a legacy-to-legacy link without recording
+it: CI shows a warning on the pull request and passes. CI still fails when a
+baseline file itself grows, because it runs the `--base` check with
+`--strict-legacy`. Without that option, both checks only report.
 
 ### Adding a standalone component
 
@@ -138,10 +142,12 @@ Previously internal edges exposed by a split need a declared dependency or
 further extraction.
 
 Review each pair for semantic equivalence, especially overloads. Check the
-migration with `python3 scripts/component_graph.py --base <base-sha>`. If the
+migration with `python3 scripts/component_graph.py --base <base-sha> --strict-legacy`. If the
 target advances before merge, verify the pairs against the new base and rename
 the migration file accordingly. Old files grant no future allowances. CI still
-checks actual dependencies against the complete current inventory.
+checks actual dependencies against the complete current inventory (hard-failing
+on standalone, manifest and ownership errors, and reporting legacy-to-legacy
+baseline drift as advisory).
 
 ## Layer 0 — compatibility decisions
 
@@ -349,8 +355,16 @@ cmake --build build-native/boot_options
 
 When removing legacy edges, inspect the reported differences, run
 `python3 scripts/component_graph.py build --update` in the same image and review
-the baseline diff. Use `python3 scripts/component_graph.py --base <full-commit-sha>`
-on the host to check for growth, including renamed baseline files.
+the baseline diff. `--update` records every current link, including those that
+gameplay changes added without recording, and the strict `--base` check in CI
+fails on those. Remove each such link from the code or declare the dependency.
+To leave one for later, delete its line from the refreshed baseline, and CI keeps
+warning about it. Use `python3 scripts/component_graph.py build --strict-legacy`
+and `python3 scripts/component_graph.py --base <full-commit-sha> --strict-legacy`
+when you want hard enforcement of legacy baselines and no-growth checks (including
+renamed baseline files). Default invocations without `--strict-legacy` still fail
+on standalone (Tier A), manifest, ownership, symlink and migration errors while
+reporting legacy-to-legacy baseline drift as advisory.
 A new source in an existing library needs its CMake declaration and Make fragment
 updated together. Keep its public headers under `include/rots/<component>/`.
 
