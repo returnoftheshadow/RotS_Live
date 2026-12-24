@@ -8,18 +8,18 @@
 using namespace rots::pulse_timing;
 
 namespace {
-constexpr int64_t MS = 1000;
+constexpr std::int64_t MS = 1000;
 
 // A pulse of total_us with no steps and no processor time.
-PulseSample pulse_of(int64_t total_us)
+PulseSample pulse_of(std::int64_t total_us)
 {
-    PulseSample sample = {};
+    PulseSample sample { };
     sample.total_us = total_us;
     return sample;
 }
 
 // Adds count pulses of total_us each to window.
-void add_pulses(PerfWindow& window, int count, int64_t total_us)
+void add_pulses(PerfWindow& window, int count, std::int64_t total_us)
 {
     for (int pulse_index = 0; pulse_index < count; ++pulse_index) {
         window.add(pulse_of(total_us), 0);
@@ -38,9 +38,9 @@ TEST(PerfWindow, EmptyWindowIsAllZero)
     EXPECT_EQ(window.worst_us(), 0);
     EXPECT_EQ(window.worst_when(), 0);
     EXPECT_EQ(window.percentile_99_us(), 0);
-    EXPECT_EQ(window.step_average_us(PerfStep::Autosave), 0);
-    EXPECT_EQ(window.step_worst_us(PerfStep::Autosave), 0);
-    EXPECT_FALSE(window.step_ever_ran(PerfStep::Autosave));
+    EXPECT_EQ(window.step_average_us(PerfStep::AUTOSAVE), 0);
+    EXPECT_EQ(window.step_worst_us(PerfStep::AUTOSAVE), 0);
+    EXPECT_FALSE(window.step_ever_ran(PerfStep::AUTOSAVE));
 }
 
 TEST(PerfWindow, AverageAndWorst)
@@ -152,7 +152,7 @@ TEST(PerfWindow, NinetyNinePercentPastTheTableIsTheWorstTime)
 TEST(PerfWindow, StepAverageCountsOnlyPulsesItRan)
 {
     PerfWindow window;
-    const int autosave = static_cast<int>(PerfStep::Autosave);
+    const std::size_t autosave = static_cast<std::size_t>(PerfStep::AUTOSAVE);
     add_pulses(window, 99, 2 * MS);
 
     PulseSample sample = pulse_of(42 * MS);
@@ -160,10 +160,10 @@ TEST(PerfWindow, StepAverageCountsOnlyPulsesItRan)
     sample.step_ran[autosave] = true;
     window.add(sample, 0);
 
-    EXPECT_TRUE(window.step_ever_ran(PerfStep::Autosave));
-    EXPECT_EQ(window.step_average_us(PerfStep::Autosave), 40 * MS);
-    EXPECT_EQ(window.step_worst_us(PerfStep::Autosave), 40 * MS);
-    EXPECT_FALSE(window.step_ever_ran(PerfStep::Mobs));
+    EXPECT_TRUE(window.step_ever_ran(PerfStep::AUTOSAVE));
+    EXPECT_EQ(window.step_average_us(PerfStep::AUTOSAVE), 40 * MS);
+    EXPECT_EQ(window.step_worst_us(PerfStep::AUTOSAVE), 40 * MS);
+    EXPECT_FALSE(window.step_ever_ran(PerfStep::MOBS));
 }
 
 TEST(PerfWindow, NegativeTimesCountAsZero)
@@ -178,7 +178,7 @@ TEST(PerfWindow, NegativeTimesCountAsZero)
     EXPECT_EQ(window.pulses(), 1u);
     EXPECT_EQ(window.average_us(), 0);
     EXPECT_EQ(window.percentile_99_us(), 0);
-    EXPECT_EQ(window.step_average_us(PerfStep::Connections), 0);
+    EXPECT_EQ(window.step_average_us(PerfStep::CONNECTIONS), 0);
 }
 
 TEST(PerfWindow, BadStepReturnsZero)
@@ -187,7 +187,7 @@ TEST(PerfWindow, BadStepReturnsZero)
     add_pulses(window, 1, 5 * MS);
 
     constexpr std::array<PerfStep, 3> BAD_STEPS = {
-        PerfStep::Count, static_cast<PerfStep>(-1), static_cast<PerfStep>(9999)
+        PerfStep::COUNT, static_cast<PerfStep>(-1), static_cast<PerfStep>(9999)
     };
     for (const PerfStep bad_step : BAD_STEPS) {
         EXPECT_EQ(window.step_average_us(bad_step), 0);
@@ -201,8 +201,8 @@ TEST(PerfWindow, AHangIsCountedApartFromEveryOtherNumber)
     PerfWindow window;
     add_pulses(window, 100, 3 * MS);
     PulseSample hang = pulse_of(7200 * MS);
-    hang.step_us[static_cast<int>(PerfStep::Mobs)] = 7190 * MS;
-    hang.step_ran[static_cast<int>(PerfStep::Mobs)] = true;
+    hang.step_us[static_cast<std::size_t>(PerfStep::MOBS)] = 7190 * MS;
+    hang.step_ran[static_cast<std::size_t>(PerfStep::MOBS)] = true;
 
     window.add(hang, 50);
 
@@ -215,7 +215,7 @@ TEST(PerfWindow, AHangIsCountedApartFromEveryOtherNumber)
     EXPECT_EQ(window.percentile_99_us(), 3 * MS);
     EXPECT_EQ(window.slow(), 0u);
     EXPECT_EQ(window.behind(), 0u);
-    EXPECT_FALSE(window.step_ever_ran(PerfStep::Mobs));
+    EXPECT_FALSE(window.step_ever_ran(PerfStep::MOBS));
 }
 
 TEST(PerfWindow, AHangStartsAtExactlyTheHangMark)

@@ -5,22 +5,22 @@ namespace rots::pulse_timing {
 
 // Kinds of executable script context tracked for hang diagnostics.
 enum class PerfScriptKind {
-    None,
-    Script,
-    MobProgram
+    NONE,
+    SCRIPT,
+    MOB_PROGRAM
 };
 
 // Identifies the currently executing script or mob program by numeric IDs.
 struct RunningScript {
-    // Active script kind, or PerfScriptKind::None when idle.
-    PerfScriptKind kind;
-    // Script number (for Script) or mob number (for MobProgram).
-    int number;
-    // Current script line (for Script) or mob program number (for MobProgram).
-    int line;
+    // Active script kind, or PerfScriptKind::NONE when idle.
+    PerfScriptKind kind = PerfScriptKind::NONE;
+    // Script number (for SCRIPT) or mob number (for MOB_PROGRAM).
+    int number = 0;
+    // Current script line (for SCRIPT) or mob program number (for MOB_PROGRAM).
+    int line = 0;
 };
 
-// Returns the currently active script location, or PerfScriptKind::None when idle. Safe to call
+// Returns the currently active script location, or PerfScriptKind::NONE when idle. Safe to call
 // from any thread or signal handler; concurrent transitions may mix fields across adjacent scopes.
 RunningScript running_script();
 

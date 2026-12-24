@@ -77,64 +77,64 @@ void GameHeartbeat::run_pass()
     }
 
     was_updated = 0;
-    perf_end_step(PerfStep::Other);
+    perf_end_step(PerfStep::OTHER);
 
     if (world_pass.run_zone_update) {
-        perf_enter_step(PerfStep::Zones);
+        perf_enter_step(PerfStep::ZONES);
         zone_update();
-        perf_end_step(PerfStep::Zones);
+        perf_end_step(PerfStep::ZONES);
     }
     if (world_pass.run_mobile_activity) {
-        perf_enter_step(PerfStep::Mobs);
+        perf_enter_step(PerfStep::MOBS);
         mobile_activity();
         was_updated = 1;
-        perf_end_step(PerfStep::Mobs);
+        perf_end_step(PerfStep::MOBS);
     }
     const float combat_seconds = combat_timer.get_elapsed_seconds();
     // The meters run before combat, so a character killed during this pass is still
     // credited with it.
     tick_damage_meters(combat_seconds);
-    perf_end_step(PerfStep::Other);
+    perf_end_step(PerfStep::OTHER);
     if (world_pass.run_violence) {
-        perf_enter_step(PerfStep::Combat);
+        perf_enter_step(PerfStep::COMBAT);
         perform_violence();
-        perf_end_step(PerfStep::Combat);
+        perf_end_step(PerfStep::COMBAT);
     }
 
     if (world_pass.run_hourly_update) {
-        perf_enter_step(PerfStep::Hourly);
+        perf_enter_step(PerfStep::HOURLY);
         weather_and_time(1);
         point_update(); // Also recalculates each character's affect totals.
         stat_update();
         was_updated = 1;
-        perf_end_step(PerfStep::Hourly);
+        perf_end_step(PerfStep::HOURLY);
     }
     if (world_pass.run_fast_update) {
-        perf_enter_step(PerfStep::Fast);
+        perf_enter_step(PerfStep::FAST);
         // fast_update() regenerates hit points, mana and moves.
         fast_update();
         affect_update();
 
         clean_expose_elements();
-        perf_end_step(PerfStep::Fast);
+        perf_end_step(PerfStep::FAST);
     }
 
-    perf_enter_step(PerfStep::Msdp);
+    perf_enter_step(PerfStep::MSDP);
     msdp_update();
-    perf_end_step(PerfStep::Msdp);
+    perf_end_step(PerfStep::MSDP);
 
     if (!(pulse % (60 * 4))) /* one minute */
     {
         check_pre_login_idle();
     }
-    perf_end_step(PerfStep::Other);
+    perf_end_step(PerfStep::OTHER);
 
     // Saves every connected player each time the configured interval, autosave_time,
     // elapses.
     if (autosave_timer.tick(autosave_interval_pulses(autosave_time, TICS_PER_SECOND))) {
-        perf_enter_step(PerfStep::Autosave);
+        perf_enter_step(PerfStep::AUTOSAVE);
         Crash_save_all();
-        perf_end_step(PerfStep::Autosave);
+        perf_end_step(PerfStep::AUTOSAVE);
     }
 
     if (world_pass.run_skill_timer) {
@@ -178,5 +178,5 @@ void GameHeartbeat::run_pass()
 
     if (pulse >= 2400)
         pulse = 0;
-    perf_end_step(PerfStep::Other);
+    perf_end_step(PerfStep::OTHER);
 }

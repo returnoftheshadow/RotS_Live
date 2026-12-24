@@ -5,16 +5,16 @@ To find what each component is for and what to reuse, read [the catalogue](CATAL
 The server still has five transitional object libraries. Each owns complete translation
 units, any source fragments included as text, legacy headers and server-only tests.
 The portable libraries listed in `standalone.txt` build independently. Within Layer 0
-only boot options depend on JSON, and only the color palette and typed commands depend on
-text formatting.
+`json` depends on `outcome`, only boot options depend on JSON, and only the color palette
+and typed commands depend on text formatting.
 
 ### `json` (Layer 0)
 
 Reads and writes the restricted JSON subset the server's own files use: objects, arrays, strings,
 booleans, and base-10 integers (no `null` and no floating point). It also provides the shared text
 functions for escaping, quoting, integer formatting, and string unescaping. **Offers:** `JsonReader`
-(callback reader), `JsonWriter`, and the `json_text.h` functions. **Depends on:** the standard
-library only.
+(callback reader), `JsonWriter`, and the `json_text.h` functions. **Depends on:** `outcome` and the
+standard library.
 **Does not:** build document trees or preserve source formatting (`persistence_codec`), know any
 file's fields or limits (each format's codec), or touch files (`storage_fs` and the boot-options
 host).

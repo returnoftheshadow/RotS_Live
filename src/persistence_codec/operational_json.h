@@ -1,9 +1,9 @@
 #ifndef ROTS_PERSISTENCE_CODEC_OPERATIONAL_JSON_H
 #define ROTS_PERSISTENCE_CODEC_OPERATIONAL_JSON_H
 
+#include "rots/domain_ids/domain_ids.h"
 #include "rots/persistence_codec/codec_result.h"
 #include "rots/persistence_codec/operational_limits.h"
-#include "rots/persistence_dto/operational_records.h"
 #include <cstddef>
 #include <cstdint>
 #include <optional>

@@ -315,12 +315,12 @@ char_file_u make_stored_character(const char* name = "aragorn")
     stored_character.specials2.two_handed = 1;
     stored_character.profs.colors[COLOR_MAGIC] = CBMAG;
     stored_character.profs.colors[COLOR_WEATHER] = CBCYN;
-    stored_character.profs.color_settings[COLOR_MAGIC].foreground.mode = COLOR_VALUE_TRUECOLOR;
+    stored_character.profs.color_settings[COLOR_MAGIC].foreground.mode = ColorValueMode::TRUECOLOR;
     stored_character.profs.color_settings[COLOR_MAGIC].foreground.ansi = CBMAG;
     stored_character.profs.color_settings[COLOR_MAGIC].foreground.red = 180;
     stored_character.profs.color_settings[COLOR_MAGIC].foreground.green = 80;
     stored_character.profs.color_settings[COLOR_MAGIC].foreground.blue = 255;
-    stored_character.profs.color_settings[COLOR_WEATHER].background.mode = COLOR_VALUE_TRUECOLOR;
+    stored_character.profs.color_settings[COLOR_WEATHER].background.mode = ColorValueMode::TRUECOLOR;
     stored_character.profs.color_settings[COLOR_WEATHER].background.ansi = CBBLU;
     stored_character.profs.color_settings[COLOR_WEATHER].background.red = 10;
     stored_character.profs.color_settings[COLOR_WEATHER].background.green = 20;
@@ -684,12 +684,12 @@ TEST_F(DbLoader, LegacyPlayerTextRoundTripPreservesStructuredColorSettings)
     ASSERT_EQ(load_player_from_text(player_name, player_text.c_str(), &loaded), 1);
 
     EXPECT_EQ(loaded.profs.colors[COLOR_MAGIC], original.profs.colors[COLOR_MAGIC]);
-    EXPECT_EQ(loaded.profs.color_settings[COLOR_MAGIC].foreground.mode, COLOR_VALUE_TRUECOLOR);
+    EXPECT_EQ(loaded.profs.color_settings[COLOR_MAGIC].foreground.mode, ColorValueMode::TRUECOLOR);
     EXPECT_EQ(loaded.profs.color_settings[COLOR_MAGIC].foreground.ansi, original.profs.color_settings[COLOR_MAGIC].foreground.ansi);
     EXPECT_EQ(loaded.profs.color_settings[COLOR_MAGIC].foreground.red, original.profs.color_settings[COLOR_MAGIC].foreground.red);
     EXPECT_EQ(loaded.profs.color_settings[COLOR_MAGIC].foreground.green, original.profs.color_settings[COLOR_MAGIC].foreground.green);
     EXPECT_EQ(loaded.profs.color_settings[COLOR_MAGIC].foreground.blue, original.profs.color_settings[COLOR_MAGIC].foreground.blue);
-    EXPECT_EQ(loaded.profs.color_settings[COLOR_WEATHER].background.mode, COLOR_VALUE_TRUECOLOR);
+    EXPECT_EQ(loaded.profs.color_settings[COLOR_WEATHER].background.mode, ColorValueMode::TRUECOLOR);
     EXPECT_EQ(loaded.profs.color_settings[COLOR_WEATHER].background.ansi, original.profs.color_settings[COLOR_WEATHER].background.ansi);
     EXPECT_EQ(loaded.profs.color_settings[COLOR_WEATHER].background.red, original.profs.color_settings[COLOR_WEATHER].background.red);
     EXPECT_EQ(loaded.profs.color_settings[COLOR_WEATHER].background.green, original.profs.color_settings[COLOR_WEATHER].background.green);

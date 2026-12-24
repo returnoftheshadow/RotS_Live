@@ -465,10 +465,13 @@ namespace {
         if (source.specials2.casting == 0)
             comparable->specials2.casting = 0;
         for (int slot = 0; slot < MAX_COLOR_FIELDS; ++slot) {
-            if (source.profs.color_settings[slot].foreground.mode == 0)
-                comparable->profs.color_settings[slot].foreground.mode = 0;
-            if (source.profs.color_settings[slot].background.mode == 0)
-                comparable->profs.color_settings[slot].background.mode = 0;
+            if (source.profs.color_settings[slot].foreground.mode == ColorValueMode::DEFAULT) {
+                comparable->profs.color_settings[slot].foreground.mode = ColorValueMode::DEFAULT;
+            }
+
+            if (source.profs.color_settings[slot].background.mode == ColorValueMode::DEFAULT) {
+                comparable->profs.color_settings[slot].background.mode = ColorValueMode::DEFAULT;
+            }
         }
     }
 
@@ -716,14 +719,15 @@ bool stage_and_verify_legacy_migration(const std::string& root_directory,
     }
 
     out_staged.idnum = converted_source.specials2.idnum;
-    std::string archive_error;
-    if (!legacy_archive::reserve_bundle(root_directory, character_name, migrated_at,
-            out_staged.idnum, out_staged.reserved_bundle, archive_error)) {
-        set_error(out_error_message, archive_error);
+    const legacy_archive::ArchiveOutcome<legacy_archive::ReservedBundle> reserved
+        = legacy_archive::reserve_bundle(root_directory, character_name, migrated_at, out_staged.idnum);
+    if (!reserved) {
+        set_error(out_error_message, reserved.error()->message);
         roll_back_account_native_outputs_if_safe(root_directory, account_name, character_name, out_staged);
         return false;
     }
 
+    out_staged.reserved_bundle = *reserved.value();
     return true;
 }
 
@@ -736,33 +740,34 @@ bool finalize_staged_legacy_migration(const std::string& root_directory,
         *out_archive_rolled_back_cleanly = true;
     }
 
-    legacy_archive::ArchivedBundle archived;
-    std::string archive_error;
-    if (!legacy_archive::archive_files(in_out_staged.reserved_bundle, in_out_staged.sources, archived, archive_error)) {
-        const bool rolled_back_cleanly = archived.moved_files.empty();
+    const legacy_archive::ArchiveOutcome<legacy_archive::ArchivedBundle> archived
+        = legacy_archive::archive_files(in_out_staged.reserved_bundle, in_out_staged.sources);
+    if (!archived) {
+        const legacy_archive::ArchiveFailure& failure = *archived.error();
+        const bool rolled_back_cleanly = failure.unrestored_files.empty();
         if (out_archive_rolled_back_cleanly != nullptr) {
             *out_archive_rolled_back_cleanly = rolled_back_cleanly;
         }
 
         if (!rolled_back_cleanly) {
-            in_out_staged.partial_bundle_dir = archived.bundle_dir;
-            in_out_staged.partial_bundle_id = archived.bundle_id;
-            const std::string bundle_dir_text = archived.bundle_dir.string();
+            in_out_staged.partial_bundle_dir = in_out_staged.reserved_bundle.bundle_dir;
+            in_out_staged.partial_bundle_id = in_out_staged.reserved_bundle.bundle_id;
+            const std::string bundle_dir_text = in_out_staged.partial_bundle_dir.string();
             std::fprintf(stderr,
                 "SYSERR: Archive rollback for '%s' (account '%s') left %zu file(s) in '%s': %s\n",
                 character_name.c_str(), account_name.c_str(),
-                archived.moved_files.size(), bundle_dir_text.c_str(),
-                archive_error.c_str());
+                failure.unrestored_files.size(), bundle_dir_text.c_str(),
+                failure.message.c_str());
         }
 
-        set_error(out_error_message, archive_error);
+        set_error(out_error_message, failure.message);
         return false;
     }
 
-    if (!archive_error.empty()) {
+    if (!archived.value()->warning.empty()) {
         std::fprintf(stderr,
             "SYSERR: Legacy archive for '%s' (account '%s') completed with warning: %s\n",
-            character_name.c_str(), account_name.c_str(), archive_error.c_str());
+            character_name.c_str(), account_name.c_str(), archived.value()->warning.c_str());
     }
 
     // Best-effort cleanup: legacy originals are safely archived, so failing to unlink a
@@ -854,16 +859,16 @@ std::string retire_remaining_legacy_files_for_retained_link(const std::string& r
     }
 
     if (!staged.partial_bundle_dir.empty()) {
-        legacy_archive::ArchivedBundle reused_archived;
-        std::string reuse_error;
-        if (legacy_archive::archive_remaining_files_into_bundle(
-                staged.partial_bundle_dir, staged.partial_bundle_id, remaining,
-                reused_archived, reuse_error)) {
-            if (!reuse_error.empty()) {
+        const legacy_archive::ArchiveOutcome<legacy_archive::ArchivedBundle> reused
+            = legacy_archive::archive_remaining_files_into_bundle(
+                staged.partial_bundle_dir, staged.partial_bundle_id, remaining);
+        if (reused) {
+            const legacy_archive::ArchivedBundle& reused_archived = *reused.value();
+            if (!reused_archived.warning.empty()) {
                 std::fprintf(stderr,
                     "SYSERR: Fallback archive '%s' for retained link '%s' (account '%s') completed with warning: %s\n",
                     reused_archived.bundle_id.c_str(), character_name.c_str(), account_name.c_str(),
-                    reuse_error.c_str());
+                    reused_archived.warning.c_str());
             }
 
             std::fprintf(stderr,
@@ -875,32 +880,35 @@ std::string retire_remaining_legacy_files_for_retained_link(const std::string& r
         std::fprintf(stderr,
             "SYSERR: Could not reuse partial archive bundle '%s' for retained link '%s' (account '%s'): %s; reserving a new fallback bundle.\n",
             staged.partial_bundle_id.c_str(), character_name.c_str(), account_name.c_str(),
-            reuse_error.c_str());
+            reused.error()->message.c_str());
     }
 
-    legacy_archive::ReservedBundle fallback_bundle;
-    std::string reserve_error;
-    if (!legacy_archive::reserve_bundle(root_directory, character_name, migrated_at,
-            staged.idnum, fallback_bundle, reserve_error)) {
+    const legacy_archive::ArchiveOutcome<legacy_archive::ReservedBundle> reserved_fallback
+        = legacy_archive::reserve_bundle(root_directory, character_name, migrated_at, staged.idnum);
+    if (!reserved_fallback) {
         std::fprintf(stderr,
             "SYSERR: Failed to reserve fallback archive bundle for retained link '%s' (account '%s'): %s. Operator intervention is required to avoid duplicate boot-index entries.\n",
-            character_name.c_str(), account_name.c_str(), reserve_error.c_str());
+            character_name.c_str(), account_name.c_str(), reserved_fallback.error()->message.c_str());
         return " Failed to quarantine remaining live legacy files; operator intervention is required.";
     }
 
-    legacy_archive::ArchivedBundle fallback_archived;
-    std::string fallback_error;
-    if (!legacy_archive::archive_files(fallback_bundle, remaining, fallback_archived, fallback_error)) {
+    legacy_archive::ReservedBundle fallback_bundle = *reserved_fallback.value();
+    const legacy_archive::ArchiveOutcome<legacy_archive::ArchivedBundle> fallback_archived_outcome
+        = legacy_archive::archive_files(fallback_bundle, remaining);
+    if (!fallback_archived_outcome) {
         std::fprintf(stderr,
             "SYSERR: Failed to move remaining legacy files aside for retained link '%s' (account '%s'): %s. Operator intervention is required to avoid duplicate boot-index entries.\n",
-            character_name.c_str(), account_name.c_str(), fallback_error.c_str());
+            character_name.c_str(), account_name.c_str(),
+            fallback_archived_outcome.error()->message.c_str());
         return " Failed to quarantine remaining live legacy files; operator intervention is required.";
     }
 
-    if (!fallback_error.empty()) {
+    const legacy_archive::ArchivedBundle& fallback_archived = *fallback_archived_outcome.value();
+    if (!fallback_archived.warning.empty()) {
         std::fprintf(stderr,
             "SYSERR: Fallback archive '%s' for retained link '%s' (account '%s') completed with warning: %s\n",
-            fallback_archived.bundle_id.c_str(), character_name.c_str(), account_name.c_str(), fallback_error.c_str());
+            fallback_archived.bundle_id.c_str(), character_name.c_str(), account_name.c_str(),
+            fallback_archived.warning.c_str());
     }
 
     std::fprintf(stderr,

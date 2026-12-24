@@ -701,7 +701,7 @@ TEST(SavedNames, EveryColorSlotHasTheSameNameInTheCodecAndTheServer)
     for (int slot = 0; slot < MAX_COLOR_FIELDS; ++slot) {
         SCOPED_TRACE("color slot " + std::to_string(slot));
         character_json::CharacterData server = empty_server_character();
-        server.color_settings[slot].foreground.mode = COLOR_VALUE_ANSI16;
+        server.color_settings[slot].foreground.mode = ColorValueMode::ANSI16;
         server.color_settings[slot].foreground.value = MARKER;
         const std::string json = character_json::serialize_character_to_json(server);
         const Result<rots::persistence_dto::CharacterRecord> from_server = decode_character(json);

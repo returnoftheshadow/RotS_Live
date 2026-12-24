@@ -2580,7 +2580,7 @@ int load_player_from_text(char* name, const char* player_text, struct char_file_
                 int blue = 0;
                 if (sscanf(value, "%d %d %d %d %d %d", &index, &mode, &ansi, &red, &green, &blue) == 6
                     && index >= 0 && index < MAX_COLOR_FIELDS) {
-                    char_element->profs.color_settings[index].foreground.mode = static_cast<unsigned char>(mode);
+                    char_element->profs.color_settings[index].foreground.mode = static_cast<ColorValueMode>(mode);
                     char_element->profs.color_settings[index].foreground.ansi = static_cast<unsigned char>(ansi);
                     char_element->profs.color_settings[index].foreground.red = static_cast<unsigned char>(red);
                     char_element->profs.color_settings[index].foreground.green = static_cast<unsigned char>(green);
@@ -2598,7 +2598,7 @@ int load_player_from_text(char* name, const char* player_text, struct char_file_
                 int blue = 0;
                 if (sscanf(value, "%d %d %d %d %d %d", &index, &mode, &ansi, &red, &green, &blue) == 6
                     && index >= 0 && index < MAX_COLOR_FIELDS) {
-                    char_element->profs.color_settings[index].background.mode = static_cast<unsigned char>(mode);
+                    char_element->profs.color_settings[index].background.mode = static_cast<ColorValueMode>(mode);
                     char_element->profs.color_settings[index].background.ansi = static_cast<unsigned char>(ansi);
                     char_element->profs.color_settings[index].background.red = static_cast<unsigned char>(red);
                     char_element->profs.color_settings[index].background.green = static_cast<unsigned char>(green);
@@ -3291,12 +3291,15 @@ bool write_player_text(struct char_data* ch, int load_room, const char* scratch_
         if (chd.profs.colors[tmp] != CNRM)
             fprintf(pf, "color       %d %d\n", tmp, chd.profs.colors[tmp]);
     for (tmp = 0; tmp < MAX_COLOR_FIELDS; ++tmp) {
-        const color_value_data& foreground = chd.profs.color_settings[tmp].foreground;
-        const color_value_data& background = chd.profs.color_settings[tmp].background;
-        if (foreground.mode != COLOR_VALUE_DEFAULT)
-            fprintf(pf, "colorfg     %d %d %d %d %d %d\n", tmp, foreground.mode, foreground.ansi, foreground.red, foreground.green, foreground.blue);
-        if (background.mode != COLOR_VALUE_DEFAULT)
-            fprintf(pf, "colorbg     %d %d %d %d %d %d\n", tmp, background.mode, background.ansi, background.red, background.green, background.blue);
+        const ColorValueData& foreground = chd.profs.color_settings[tmp].foreground;
+        const ColorValueData& background = chd.profs.color_settings[tmp].background;
+        if (foreground.mode != ColorValueMode::DEFAULT) {
+            fprintf(pf, "colorfg     %d %d %d %d %d %d\n", tmp, static_cast<int>(foreground.mode), foreground.ansi, foreground.red, foreground.green, foreground.blue);
+        }
+
+        if (background.mode != ColorValueMode::DEFAULT) {
+            fprintf(pf, "colorbg     %d %d %d %d %d %d\n", tmp, static_cast<int>(background.mode), background.ansi, background.red, background.green, background.blue);
+        }
     }
 
     for (tmp = 0; tmp < MAX_TOUNGE; tmp++)

@@ -10,17 +10,24 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <variant>
 #include <vector>
 
 namespace {
 
+using rots::json::JsonError;
+using rots::json::JsonErrorCode;
+using rots::json::JsonReader;
+using rots::json::JsonResult;
+using rots::json::JsonStatus;
+
 TEST(JsonUtils, ParsesFullUnsignedTokensAndKeepsTheCursorOnFailure)
 {
     const std::string input = "18446744073709551615,0";
-    rots::json::JsonReader reader(input);
-    std::uint64_t number = 0;
-    ASSERT_TRUE(reader.parse_uint64(&number, nullptr));
-    EXPECT_EQ(number, std::numeric_limits<std::uint64_t>::max());
+    JsonReader reader(input);
+    const JsonResult<std::uint64_t> parsed = reader.parse_uint64();
+    ASSERT_TRUE(parsed);
+    EXPECT_EQ(*parsed.value(), std::numeric_limits<std::uint64_t>::max());
     EXPECT_EQ(reader.remaining(), ",0");
 
     constexpr std::array<std::string_view, 4> INVALID_TOKENS = {
@@ -28,16 +35,21 @@ TEST(JsonUtils, ParsesFullUnsignedTokensAndKeepsTheCursorOnFailure)
     };
     for (const std::string_view invalid : INVALID_TOKENS) {
         SCOPED_TRACE(invalid);
-        rots::json::JsonReader rejected(invalid);
-        EXPECT_FALSE(rejected.parse_uint64(&number, nullptr));
-        EXPECT_EQ(number, std::numeric_limits<std::uint64_t>::max());
+        JsonReader rejected(invalid);
+        const JsonResult<std::uint64_t> failed = rejected.parse_uint64();
+        EXPECT_FALSE(failed);
         EXPECT_EQ(rejected.remaining(), invalid);
     }
+
+    JsonReader overflow_reader(std::string_view("18446744073709551616"));
+    const JsonResult<std::uint64_t> overflow_result = overflow_reader.parse_uint64();
+    ASSERT_FALSE(overflow_result);
+    EXPECT_EQ(overflow_result.error()->code, JsonErrorCode::OVERFLOW_ERROR);
 }
 
 TEST(JsonUtils, EscapesQuotesBackslashesAndControlCharacters)
 {
-    const std::string raw = "\"slash\\\\\n\t\r\b\f";
+    const std::string_view raw = "\"slash\\\\\n\t\r\b\f";
     EXPECT_EQ(rots::json::escape_json_string(raw), "\\\"slash\\\\\\\\\\n\\t\\r\\b\\f");
 }
 
@@ -56,28 +68,47 @@ TEST(JsonUtils, ParsesTypedObjectProperties)
         "aliases": ["strider", "king"]
     })";
 
-    rots::json::JsonReader reader(json);
+    JsonReader reader(json);
     std::string name;
     int level = 0;
     bool trusted = false;
     std::vector<std::string> aliases;
-    std::string error_message;
 
-    const auto parse_property = [&](const std::string& key, rots::json::JsonReader* nested_reader,
-                                    std::string* nested_error_message) -> bool {
+    const auto parse_property = [&](std::string_view key, JsonReader& nested_reader) -> JsonStatus {
         if (key == "name") {
-            return nested_reader->parse_string(&name, nested_error_message);
+            const JsonResult<std::string> value = nested_reader.parse_string();
+            if (!value) {
+                return JsonStatus::failure(*value.error());
+            }
+            name = *value.value();
+            return rots::json::json_ok();
         } else if (key == "level") {
-            return nested_reader->parse_integer(&level, nested_error_message);
+            const JsonResult<int> value = nested_reader.parse_integer();
+            if (!value) {
+                return JsonStatus::failure(*value.error());
+            }
+            level = *value.value();
+            return rots::json::json_ok();
         } else if (key == "trusted") {
-            return nested_reader->parse_bool(&trusted, nested_error_message);
+            const JsonResult<bool> value = nested_reader.parse_bool();
+            if (!value) {
+                return JsonStatus::failure(*value.error());
+            }
+            trusted = *value.value();
+            return rots::json::json_ok();
         } else if (key == "aliases") {
-            return nested_reader->parse_string_array(&aliases, nested_error_message);
+            const JsonResult<std::vector<std::string>> value = nested_reader.parse_string_array();
+            if (!value) {
+                return JsonStatus::failure(*value.error());
+            }
+            aliases = *value.value();
+            return rots::json::json_ok();
         }
 
-        return nested_reader->skip_value(nested_error_message);
+        return nested_reader.skip_value();
     };
-    ASSERT_TRUE(reader.parse_root_object(parse_property, &error_message)) << error_message;
+    const JsonStatus status = reader.parse_root_object(parse_property);
+    ASSERT_TRUE(status) << status.error()->message;
 
     EXPECT_EQ(name, "Aragorn");
     EXPECT_EQ(level, 42);
@@ -106,40 +137,78 @@ TEST(JsonUtils, DecodesEveryValueTypeInOneDocument)
     std::vector<std::string> tags;
     int nested_x = 0;
     int nested_y = 0;
-    const auto parse_nested = [&](const std::string& key, rots::json::JsonReader* reader,
-                                  std::string* out_error) -> bool {
+    const auto parse_nested = [&](std::string_view key, JsonReader& reader) -> JsonStatus {
         if (key == "x") {
-            return reader->parse_integer(&nested_x, out_error);
+            const JsonResult<int> value = reader.parse_integer();
+            if (!value) {
+                return JsonStatus::failure(*value.error());
+            }
+            nested_x = *value.value();
+            return rots::json::json_ok();
         } else if (key == "y") {
-            return reader->parse_integer(&nested_y, out_error);
+            const JsonResult<int> value = reader.parse_integer();
+            if (!value) {
+                return JsonStatus::failure(*value.error());
+            }
+            nested_y = *value.value();
+            return rots::json::json_ok();
         }
 
-        return reader->skip_value(out_error);
+        return reader.skip_value();
     };
-    const auto parse_property = [&](const std::string& key, rots::json::JsonReader* reader,
-                                    std::string* out_error) -> bool {
+    const auto parse_property = [&](std::string_view key, JsonReader& reader) -> JsonStatus {
         if (key == "name") {
-            return reader->parse_string(&name, out_error);
+            const JsonResult<std::string> value = reader.parse_string();
+            if (!value) {
+                return JsonStatus::failure(*value.error());
+            }
+            name = *value.value();
+            return rots::json::json_ok();
         } else if (key == "level") {
-            return reader->parse_integer(&level, out_error);
+            const JsonResult<int> value = reader.parse_integer();
+            if (!value) {
+                return JsonStatus::failure(*value.error());
+            }
+            level = *value.value();
+            return rots::json::json_ok();
         } else if (key == "big") {
-            return reader->parse_long(&big, out_error);
+            const JsonResult<long> value = reader.parse_long();
+            if (!value) {
+                return JsonStatus::failure(*value.error());
+            }
+            big = *value.value();
+            return rots::json::json_ok();
         } else if (key == "flag_true") {
-            return reader->parse_bool(&flag_true, out_error);
+            const JsonResult<bool> value = reader.parse_bool();
+            if (!value) {
+                return JsonStatus::failure(*value.error());
+            }
+            flag_true = *value.value();
+            return rots::json::json_ok();
         } else if (key == "flag_false") {
-            return reader->parse_bool(&flag_false, out_error);
+            const JsonResult<bool> value = reader.parse_bool();
+            if (!value) {
+                return JsonStatus::failure(*value.error());
+            }
+            flag_false = *value.value();
+            return rots::json::json_ok();
         } else if (key == "tags") {
-            return reader->parse_string_array(&tags, out_error);
+            const JsonResult<std::vector<std::string>> value = reader.parse_string_array();
+            if (!value) {
+                return JsonStatus::failure(*value.error());
+            }
+            tags = *value.value();
+            return rots::json::json_ok();
         } else if (key == "nested") {
-            return reader->parse_object(parse_nested, out_error);
+            return reader.parse_object(parse_nested);
         }
 
-        return reader->skip_value(out_error);
+        return reader.skip_value();
     };
 
-    rots::json::JsonReader reader(json);
-    std::string error_message;
-    ASSERT_TRUE(reader.parse_root_object(parse_property, &error_message)) << error_message;
+    JsonReader reader(json);
+    const JsonStatus status = reader.parse_root_object(parse_property);
+    ASSERT_TRUE(status) << status.error()->message;
 
     EXPECT_EQ("Frodo \"the\" Brave\n\tBaggins", name);
     EXPECT_EQ(42, level);
@@ -159,19 +228,23 @@ TEST(JsonUtils, SkipsUnknownNestedValuesWithoutBreakingKnownFields)
         "name": "Legolas"
     })";
 
-    rots::json::JsonReader reader(json);
+    JsonReader reader(json);
     std::string name;
-    std::string error_message;
 
-    const auto parse_property = [&](const std::string& key, rots::json::JsonReader* nested_reader,
-                                    std::string* nested_error_message) -> bool {
+    const auto parse_property = [&](std::string_view key, JsonReader& nested_reader) -> JsonStatus {
         if (key == "name") {
-            return nested_reader->parse_string(&name, nested_error_message);
+            const JsonResult<std::string> value = nested_reader.parse_string();
+            if (!value) {
+                return JsonStatus::failure(*value.error());
+            }
+            name = *value.value();
+            return rots::json::json_ok();
         }
 
-        return nested_reader->skip_value(nested_error_message);
+        return nested_reader.skip_value();
     };
-    ASSERT_TRUE(reader.parse_root_object(parse_property, &error_message)) << error_message;
+    const JsonStatus status = reader.parse_root_object(parse_property);
+    ASSERT_TRUE(status) << status.error()->message;
 
     EXPECT_EQ(name, "Legolas");
 }
@@ -179,71 +252,106 @@ TEST(JsonUtils, SkipsUnknownNestedValuesWithoutBreakingKnownFields)
 TEST(JsonUtils, RejectsTrailingCharactersAfterRootObject)
 {
     const std::string input = "{\"name\":\"Aragorn\"} trailing";
-    rots::json::JsonReader reader(input);
-    std::string error_message;
+    JsonReader reader(input);
 
-    const auto skip_property = [](const std::string&, rots::json::JsonReader* nested_reader,
-                                   std::string* nested_error_message) -> bool {
-        return nested_reader->skip_value(nested_error_message);
+    const auto skip_property = [](std::string_view, JsonReader& nested_reader) -> JsonStatus {
+        return nested_reader.skip_value();
     };
-    EXPECT_FALSE(reader.parse_root_object(skip_property, &error_message));
-    EXPECT_FALSE(error_message.empty());
+    const JsonStatus status = reader.parse_root_object(skip_property);
+    ASSERT_FALSE(status);
+    EXPECT_EQ(status.error()->code, JsonErrorCode::SYNTAX_ERROR);
+    EXPECT_FALSE(status.error()->message.empty());
+}
+
+TEST(JsonUtils, RejectsEmptyParserCallbacksWithInvalidArgument)
+{
+    JsonReader object_reader(std::string_view("{}"));
+    const JsonStatus object_status = object_reader.parse_object(JsonReader::ObjectPropertyParser { });
+    ASSERT_FALSE(object_status);
+    EXPECT_EQ(object_status.error()->code, JsonErrorCode::INVALID_ARGUMENT);
+
+    JsonReader array_reader(std::string_view("[]"));
+    const JsonStatus array_status = array_reader.parse_array(JsonReader::ArrayValueParser { });
+    ASSERT_FALSE(array_status);
+    EXPECT_EQ(array_status.error()->code, JsonErrorCode::INVALID_ARGUMENT);
+}
+
+TEST(JsonUtils, PropagatesCallbackFailureCodeAndMessage)
+{
+    JsonReader reader(std::string_view("{\"bad\": 1}"));
+    const auto fail_property = [](std::string_view, JsonReader&) -> JsonStatus {
+        return JsonStatus::failure(JsonError { JsonErrorCode::CALLBACK_FAILED, "custom error" });
+    };
+    const JsonStatus status = reader.parse_root_object(fail_property);
+    ASSERT_FALSE(status);
+    EXPECT_EQ(status.error()->code, JsonErrorCode::CALLBACK_FAILED);
+    EXPECT_EQ(status.error()->message, "custom error");
 }
 
 TEST(JsonUtils, RejectsUnsupportedStringEscapes)
 {
     const std::string input = "{\"name\":\"bad\\u263A\"}";
-    rots::json::JsonReader reader(input);
-    std::string name;
-    std::string error_message;
+    JsonReader reader(input);
 
-    const auto parse_property = [&](const std::string& key, rots::json::JsonReader* nested_reader,
-                                    std::string* nested_error_message) -> bool {
+    const auto parse_property = [](std::string_view key, JsonReader& nested_reader) -> JsonStatus {
         if (key == "name") {
-            return nested_reader->parse_string(&name, nested_error_message);
+            const JsonResult<std::string> value = nested_reader.parse_string();
+            if (!value) {
+                return JsonStatus::failure(*value.error());
+            }
+            return rots::json::json_ok();
         }
 
-        return nested_reader->skip_value(nested_error_message);
+        return nested_reader.skip_value();
     };
-    EXPECT_FALSE(reader.parse_root_object(parse_property, &error_message));
-    EXPECT_FALSE(error_message.empty());
+    const JsonStatus status = reader.parse_root_object(parse_property);
+    ASSERT_FALSE(status);
+    EXPECT_EQ(status.error()->code, JsonErrorCode::SYNTAX_ERROR);
+    EXPECT_FALSE(status.error()->message.empty());
 }
 
 TEST(JsonUtils, RejectsRawControlCharactersInsideStrings)
 {
     const std::string json = std::string("{\"name\":\"bad\nnewline\"}");
-    rots::json::JsonReader reader(json);
-    std::string name;
-    std::string error_message;
+    JsonReader reader(json);
 
-    const auto parse_property = [&](const std::string& key, rots::json::JsonReader* nested_reader,
-                                    std::string* nested_error_message) -> bool {
+    const auto parse_property = [](std::string_view key, JsonReader& nested_reader) -> JsonStatus {
         if (key == "name") {
-            return nested_reader->parse_string(&name, nested_error_message);
+            const JsonResult<std::string> value = nested_reader.parse_string();
+            if (!value) {
+                return JsonStatus::failure(*value.error());
+            }
+            return rots::json::json_ok();
         }
 
-        return nested_reader->skip_value(nested_error_message);
+        return nested_reader.skip_value();
     };
-    EXPECT_FALSE(reader.parse_root_object(parse_property, &error_message));
-    EXPECT_FALSE(error_message.empty());
+    const JsonStatus status = reader.parse_root_object(parse_property);
+    ASSERT_FALSE(status);
+    EXPECT_EQ(status.error()->code, JsonErrorCode::SYNTAX_ERROR);
+    EXPECT_FALSE(status.error()->message.empty());
 }
 
 TEST(JsonUtils, ParsesAsciiUnicodeEscapesProducedBySerializer)
 {
     const std::string json = "{\"name\":\"line\\u000bbreak\"}";
-    rots::json::JsonReader reader(json);
+    JsonReader reader(json);
     std::string name;
-    std::string error_message;
 
-    const auto parse_property = [&](const std::string& key, rots::json::JsonReader* nested_reader,
-                                    std::string* nested_error_message) -> bool {
+    const auto parse_property = [&](std::string_view key, JsonReader& nested_reader) -> JsonStatus {
         if (key == "name") {
-            return nested_reader->parse_string(&name, nested_error_message);
+            const JsonResult<std::string> value = nested_reader.parse_string();
+            if (!value) {
+                return JsonStatus::failure(*value.error());
+            }
+            name = *value.value();
+            return rots::json::json_ok();
         }
 
-        return nested_reader->skip_value(nested_error_message);
+        return nested_reader.skip_value();
     };
-    ASSERT_TRUE(reader.parse_root_object(parse_property, &error_message)) << error_message;
+    const JsonStatus status = reader.parse_root_object(parse_property);
+    ASSERT_TRUE(status) << status.error()->message;
 
     ASSERT_EQ(name.size(), 10u);
     EXPECT_EQ(name[4], '\v');
@@ -252,40 +360,45 @@ TEST(JsonUtils, ParsesAsciiUnicodeEscapesProducedBySerializer)
 TEST(JsonUtils, RejectsIntegersOutsideIntRange)
 {
     const std::string json = "{\"level\":2147483648}";
-    rots::json::JsonReader reader(json);
-    int level = 0;
-    std::string error_message;
+    JsonReader reader(json);
 
-    const auto parse_property = [&](const std::string& key, rots::json::JsonReader* nested_reader,
-                                    std::string* nested_error_message) -> bool {
+    const auto parse_property = [](std::string_view key, JsonReader& nested_reader) -> JsonStatus {
         if (key == "level") {
-            return nested_reader->parse_integer(&level, nested_error_message);
+            const JsonResult<int> value = nested_reader.parse_integer();
+            if (!value) {
+                return JsonStatus::failure(*value.error());
+            }
+            return rots::json::json_ok();
         }
 
-        return nested_reader->skip_value(nested_error_message);
+        return nested_reader.skip_value();
     };
-    EXPECT_FALSE(reader.parse_root_object(parse_property, &error_message));
-    EXPECT_NE(error_message.find("out of range"), std::string::npos);
+    const JsonStatus status = reader.parse_root_object(parse_property);
+    ASSERT_FALSE(status);
+    EXPECT_EQ(status.error()->code, JsonErrorCode::OVERFLOW_ERROR);
+    EXPECT_NE(status.error()->message.find("out of range"), std::string::npos);
 }
 
 // 20 digits overflow long at both 32 and 64 bits.
 TEST(JsonUtils, ReportsLongOverflowAsOutOfRange)
 {
     const std::string json = "{\"big\":99999999999999999999}";
-    long oversized_value = 0;
-
-    rots::json::JsonReader reader(json);
-    std::string error_message;
-    EXPECT_FALSE(reader.parse_root_object(
-        [&](const std::string& key, rots::json::JsonReader* nested_reader,
-            std::string* nested_error_message) -> bool {
-            if (key == "big") {
-                return nested_reader->parse_long(&oversized_value, nested_error_message);
+    JsonReader reader(json);
+    const auto parse_property = [](std::string_view key, JsonReader& nested_reader) -> JsonStatus {
+        if (key == "big") {
+            const JsonResult<long> value = nested_reader.parse_long();
+            if (!value) {
+                return JsonStatus::failure(*value.error());
             }
-            return nested_reader->skip_value(nested_error_message);
-        },
-        &error_message));
-    EXPECT_NE(error_message.find("out of range"), std::string::npos) << error_message;
+            return rots::json::json_ok();
+        }
+        return nested_reader.skip_value();
+    };
+    const JsonStatus status = reader.parse_root_object(parse_property);
+    ASSERT_FALSE(status);
+    EXPECT_EQ(status.error()->code, JsonErrorCode::OVERFLOW_ERROR);
+    EXPECT_NE(status.error()->message.find("out of range"), std::string::npos)
+        << status.error()->message;
 }
 
 TEST(JsonUtils, ParsesInt64AcrossInt32AndInt64Boundaries)
@@ -303,7 +416,7 @@ TEST(JsonUtils, ParsesInt64AcrossInt32AndInt64Boundaries)
         "leading_zero_pos": 01,
         "leading_zero_neg": -01
     })";
-    rots::json::JsonReader reader(json);
+    JsonReader reader(json);
     std::int64_t max32 = 0;
     std::int64_t min32 = 0;
     std::int64_t pos_overflow32 = 0;
@@ -315,37 +428,44 @@ TEST(JsonUtils, ParsesInt64AcrossInt32AndInt64Boundaries)
     std::int64_t leading_zero_zero = 1;
     std::int64_t leading_zero_pos = 0;
     std::int64_t leading_zero_neg = 0;
-    std::string error_message;
 
-    const auto parse_property = [&](const std::string& key, rots::json::JsonReader* nested_reader,
-                                    std::string* nested_error) -> bool {
+    const auto parse_into = [](JsonReader& nested_reader, std::int64_t& out_target) -> JsonStatus {
+        const JsonResult<std::int64_t> parsed = nested_reader.parse_int64();
+        if (!parsed) {
+            return JsonStatus::failure(*parsed.error());
+        }
+        out_target = *parsed.value();
+        return rots::json::json_ok();
+    };
+    const auto parse_property = [&](std::string_view key, JsonReader& nested_reader) -> JsonStatus {
         if (key == "max32") {
-            return nested_reader->parse_int64(&max32, nested_error);
+            return parse_into(nested_reader, max32);
         } else if (key == "min32") {
-            return nested_reader->parse_int64(&min32, nested_error);
+            return parse_into(nested_reader, min32);
         } else if (key == "pos_overflow32") {
-            return nested_reader->parse_int64(&pos_overflow32, nested_error);
+            return parse_into(nested_reader, pos_overflow32);
         } else if (key == "neg_overflow32") {
-            return nested_reader->parse_int64(&neg_overflow32, nested_error);
+            return parse_into(nested_reader, neg_overflow32);
         } else if (key == "max64") {
-            return nested_reader->parse_int64(&max64, nested_error);
+            return parse_into(nested_reader, max64);
         } else if (key == "min64") {
-            return nested_reader->parse_int64(&min64, nested_error);
+            return parse_into(nested_reader, min64);
         } else if (key == "zero") {
-            return nested_reader->parse_int64(&zero, nested_error);
+            return parse_into(nested_reader, zero);
         } else if (key == "neg_zero") {
-            return nested_reader->parse_int64(&neg_zero, nested_error);
+            return parse_into(nested_reader, neg_zero);
         } else if (key == "leading_zero_zero") {
-            return nested_reader->parse_int64(&leading_zero_zero, nested_error);
+            return parse_into(nested_reader, leading_zero_zero);
         } else if (key == "leading_zero_pos") {
-            return nested_reader->parse_int64(&leading_zero_pos, nested_error);
+            return parse_into(nested_reader, leading_zero_pos);
         } else if (key == "leading_zero_neg") {
-            return nested_reader->parse_int64(&leading_zero_neg, nested_error);
+            return parse_into(nested_reader, leading_zero_neg);
         }
 
-        return nested_reader->skip_value(nested_error);
+        return nested_reader.skip_value();
     };
-    ASSERT_TRUE(reader.parse_root_object(parse_property, &error_message)) << error_message;
+    const JsonStatus status = reader.parse_root_object(parse_property);
+    ASSERT_TRUE(status) << status.error()->message;
 
     EXPECT_EQ(max32, INT64_C(2147483647));
     EXPECT_EQ(min32, INT64_C(-2147483648));
@@ -359,44 +479,44 @@ TEST(JsonUtils, ParsesInt64AcrossInt32AndInt64Boundaries)
     EXPECT_EQ(leading_zero_pos, INT64_C(1));
     EXPECT_EQ(leading_zero_neg, INT64_C(-1));
 
-    // Direct parse_int64() call with null error_message succeeds cleanly.
     const std::string direct_json = "2147483648";
-    rots::json::JsonReader direct_reader(direct_json);
-    std::int64_t direct_value = 0;
-    EXPECT_TRUE(direct_reader.parse_int64(&direct_value, nullptr));
-    EXPECT_EQ(direct_value, INT64_C(2147483648));
+    JsonReader direct_reader(direct_json);
+    const JsonResult<std::int64_t> direct_value = direct_reader.parse_int64();
+    ASSERT_TRUE(direct_value);
+    EXPECT_EQ(*direct_value.value(), INT64_C(2147483648));
 }
 
-TEST(JsonUtils, RejectsInt64OverflowAndInvalidInputsPreservingOutputAndCursor)
+TEST(JsonUtils, RejectsInt64OverflowAndInvalidInputsPreservingCursor)
 {
-    constexpr std::int64_t SENTINEL = INT64_C(12345);
-
-    const char* overflow_inputs[] = {
+    constexpr std::array<const char*, 5> OVERFLOW_INPUTS = {
         "{\"v\": 9223372036854775808}",
         "{\"v\": -9223372036854775809}",
         "{\"v\": 18446744073709551615}",
         "{\"v\": 999999999999999999999999999999}",
         "{\"v\": -999999999999999999999999999999}",
     };
-    for (const char* input : overflow_inputs) {
+    for (const char* const input : OVERFLOW_INPUTS) {
         const std::string json = input;
-        rots::json::JsonReader reader(json);
-        std::int64_t parsed = SENTINEL;
-        std::string error_message;
-        const auto parse_property = [&](const std::string& key, rots::json::JsonReader* nested_reader,
-                                        std::string* nested_error) -> bool {
+        JsonReader reader(json);
+        const auto parse_property = [](std::string_view key, JsonReader& nested_reader) -> JsonStatus {
             if (key == "v") {
-                return nested_reader->parse_int64(&parsed, nested_error);
+                const JsonResult<std::int64_t> parsed = nested_reader.parse_int64();
+                if (!parsed) {
+                    return JsonStatus::failure(*parsed.error());
+                }
+                return rots::json::json_ok();
             }
 
-            return nested_reader->skip_value(nested_error);
+            return nested_reader.skip_value();
         };
-        EXPECT_FALSE(reader.parse_root_object(parse_property, &error_message)) << input;
-        EXPECT_EQ(parsed, SENTINEL) << "output must remain unchanged on failure: " << input;
-        EXPECT_NE(error_message.find("out of range"), std::string::npos) << error_message;
+        const JsonStatus status = reader.parse_root_object(parse_property);
+        ASSERT_FALSE(status) << input;
+        EXPECT_EQ(status.error()->code, JsonErrorCode::OVERFLOW_ERROR) << input;
+        EXPECT_NE(status.error()->message.find("out of range"), std::string::npos)
+            << status.error()->message;
     }
 
-    const char* invalid_object_inputs[] = {
+    constexpr std::array<const char*, 10> INVALID_OBJECT_INPUTS = {
         "{\"v\": -}",
         "{\"v\": -abc}",
         "{\"v\": \"123\"}",
@@ -408,60 +528,47 @@ TEST(JsonUtils, RejectsInt64OverflowAndInvalidInputsPreservingOutputAndCursor)
         "{\"v\": }",
         "{\"v\":",
     };
-    for (const char* input : invalid_object_inputs) {
+    for (const char* const input : INVALID_OBJECT_INPUTS) {
         const std::string json = input;
-        rots::json::JsonReader reader(json);
-        std::int64_t parsed = SENTINEL;
-        std::string error_message;
-        const auto parse_property = [&](const std::string& key, rots::json::JsonReader* nested_reader,
-                                        std::string* nested_error) -> bool {
+        JsonReader reader(json);
+        const auto parse_property = [](std::string_view key, JsonReader& nested_reader) -> JsonStatus {
             if (key == "v") {
-                return nested_reader->parse_int64(&parsed, nested_error);
+                const JsonResult<std::int64_t> parsed = nested_reader.parse_int64();
+                if (!parsed) {
+                    return JsonStatus::failure(*parsed.error());
+                }
+                return rots::json::json_ok();
             }
 
-            return nested_reader->skip_value(nested_error);
+            return nested_reader.skip_value();
         };
-        EXPECT_FALSE(reader.parse_root_object(parse_property, &error_message)) << input;
-        EXPECT_FALSE(error_message.empty()) << input;
+        const JsonStatus status = reader.parse_root_object(parse_property);
+        ASSERT_FALSE(status) << input;
+        EXPECT_FALSE(status.error()->message.empty()) << input;
     }
 
-    // Direct failure cases: EOF, leading whitespace, leading '+', null output, overflow, and
-    // null error_message must all fail cleanly while leaving *out_value unchanged.
-    const char* direct_failures[] = { "", " 42", "+42", "-", "-x", "9223372036854775808" };
-    for (const char* input : direct_failures) {
+    constexpr std::array<const char*, 6> DIRECT_FAILURES = {
+        "", " 42", "+42", "-", "-x", "9223372036854775808"
+    };
+    for (const char* const input : DIRECT_FAILURES) {
         const std::string text = input;
-        rots::json::JsonReader reader_with_err(text);
-        std::int64_t parsed = SENTINEL;
-        std::string error_message;
-        EXPECT_FALSE(reader_with_err.parse_int64(&parsed, &error_message)) << input;
-        EXPECT_EQ(parsed, SENTINEL) << input;
-        EXPECT_FALSE(error_message.empty()) << input;
-
-        rots::json::JsonReader reader_no_err(text);
-        parsed = SENTINEL;
-        EXPECT_FALSE(reader_no_err.parse_int64(&parsed, nullptr)) << input;
-        EXPECT_EQ(parsed, SENTINEL) << input;
+        JsonReader reader(text);
+        const JsonResult<std::int64_t> parsed = reader.parse_int64();
+        ASSERT_FALSE(parsed) << input;
+        EXPECT_FALSE(parsed.error()->message.empty()) << input;
+        EXPECT_EQ(reader.remaining(), text) << input;
     }
-
-    // Null output parameter fails cleanly with both non-null and null error_message.
-    const std::string null_out_json = "42";
-    rots::json::JsonReader null_out_reader(null_out_json);
-    std::string null_out_error;
-    EXPECT_FALSE(null_out_reader.parse_int64(nullptr, &null_out_error));
-    EXPECT_NE(null_out_error.find("null"), std::string::npos) << null_out_error;
-    EXPECT_FALSE(null_out_reader.parse_int64(nullptr, nullptr));
 
     // Cursor remains unchanged after a failed parse_int64() so a fallback parser can still
     // consume the token at the original position.
     const std::string string_token = "\"hello\"";
-    rots::json::JsonReader fallback_reader(string_token);
-    std::int64_t parsed = SENTINEL;
-    std::string ignored_error;
-    EXPECT_FALSE(fallback_reader.parse_int64(&parsed, &ignored_error));
-    EXPECT_EQ(parsed, SENTINEL);
-    std::string fallback_string;
-    ASSERT_TRUE(fallback_reader.parse_string(&fallback_string, &ignored_error)) << ignored_error;
-    EXPECT_EQ(fallback_string, "hello");
+    JsonReader fallback_reader(string_token);
+    const JsonResult<std::int64_t> failed_int = fallback_reader.parse_int64();
+    ASSERT_FALSE(failed_int);
+    EXPECT_EQ(failed_int.error()->code, JsonErrorCode::TYPE_MISMATCH);
+    const JsonResult<std::string> fallback_string = fallback_reader.parse_string();
+    ASSERT_TRUE(fallback_string) << fallback_string.error()->message;
+    EXPECT_EQ(*fallback_string.value(), "hello");
 }
 
 TEST(JsonUtils, SkipsInt64ValuesWithoutOverflowing32BitLong)
@@ -475,74 +582,87 @@ TEST(JsonUtils, SkipsInt64ValuesWithoutOverflowing32BitLong)
         "nested_obj": {"n": -2147483649},
         "kept": 7
     })";
-    rots::json::JsonReader reader(json);
+    JsonReader reader(json);
     int kept = 0;
-    std::string error_message;
-    const auto parse_property = [&](const std::string& key, rots::json::JsonReader* nested_reader,
-                                    std::string* nested_error) -> bool {
+    const auto parse_property = [&](std::string_view key, JsonReader& nested_reader) -> JsonStatus {
         if (key == "kept") {
-            return nested_reader->parse_integer(&kept, nested_error);
+            const JsonResult<int> parsed = nested_reader.parse_integer();
+            if (!parsed) {
+                return JsonStatus::failure(*parsed.error());
+            }
+            kept = *parsed.value();
+            return rots::json::json_ok();
         }
 
-        return nested_reader->skip_value(nested_error);
+        return nested_reader.skip_value();
     };
-    ASSERT_TRUE(reader.parse_root_object(parse_property, &error_message)) << error_message;
+    const JsonStatus status = reader.parse_root_object(parse_property);
+    ASSERT_TRUE(status) << status.error()->message;
     EXPECT_EQ(kept, 7);
 
-    // skip_value() with nullptr error_message succeeds on valid int64 values.
-    const std::string skip_null_err = "2147483648";
-    rots::json::JsonReader skip_null_reader(skip_null_err);
-    EXPECT_TRUE(skip_null_reader.skip_value(nullptr));
+    const std::string skip_direct = "2147483648";
+    JsonReader skip_reader(skip_direct);
+    const JsonStatus direct_skip_status = skip_reader.skip_value();
+    EXPECT_TRUE(direct_skip_status);
 
-    const char* bad_skips[] = {
+    constexpr std::array<const char*, 4> BAD_SKIPS = {
         "{\"huge\": 9223372036854775808}",
         "{\"huge_neg\": -9223372036854775809}",
         "{\"nested\": [2147483648, {\"n\": -9223372036854775809}]}",
         "{\"bad\": -}",
     };
-    for (const char* input : bad_skips) {
+    for (const char* const input : BAD_SKIPS) {
         const std::string text = input;
-        rots::json::JsonReader overflow_reader(text);
-        std::string overflow_error;
-        const auto skip_property = [](const std::string&, rots::json::JsonReader* nested_reader,
-                                       std::string* nested_error) -> bool {
-            return nested_reader->skip_value(nested_error);
+        JsonReader overflow_reader(text);
+        const auto skip_property = [](std::string_view, JsonReader& nested_reader) -> JsonStatus {
+            return nested_reader.skip_value();
         };
-        EXPECT_FALSE(overflow_reader.parse_root_object(skip_property, &overflow_error)) << input;
-        EXPECT_FALSE(overflow_error.empty()) << input;
+        const JsonStatus overflow_status = overflow_reader.parse_root_object(skip_property);
+        ASSERT_FALSE(overflow_status) << input;
+        EXPECT_FALSE(overflow_status.error()->message.empty()) << input;
     }
 }
 
 } // namespace
 
-TEST(JsonUtils, KeepsDecodedPrefixOnUnsupportedEscapes)
+TEST(JsonUtils, RejectsUnsupportedEscapesInStringArrayAndRespectsViewBounds)
 {
-    static_assert(!std::is_constructible_v<rots::json::JsonReader, std::string&&>);
-    static_assert(!std::is_constructible_v<rots::json::JsonReader, const std::string&&>);
-    rots::json::JsonReader bounded(std::string_view("123456", 3));
-    long number = 0;
-    ASSERT_TRUE(bounded.parse_long(&number, nullptr));
-    EXPECT_EQ(123, number);
-    const std::string input = "[\"raw\xff\",\"\\u007f\",\"\\u0080\"]";
-    rots::json::JsonReader reader(input);
-    std::vector<std::string> values { "previous" };
-    std::string error;
-    EXPECT_FALSE(reader.parse_string_array(&values, &error));
-    EXPECT_FALSE(error.empty());
-    EXPECT_EQ((std::vector<std::string> { "raw\xff", "\x7f" }), values);
+    static_assert(!std::is_constructible_v<JsonReader, std::string&&>);
+    static_assert(!std::is_constructible_v<JsonReader, const std::string&&>);
+    JsonReader bounded(std::string_view("123456", 3));
+    const JsonResult<long> number = bounded.parse_long();
+    ASSERT_TRUE(number);
+    EXPECT_EQ(123, *number.value());
 
-    const std::string invalid[] = { "[null]", "[1.5]", "[1e2]", R"(["\u00"])", "[true,]" };
-    for (const std::string& text : invalid) {
-        rots::json::JsonReader malformed(text);
-        EXPECT_FALSE(malformed.skip_value(nullptr)) << text;
+    const std::string valid_array = "[\"raw\xff\",\"\\u007f\"]";
+    JsonReader valid_reader(valid_array);
+    const JsonResult<std::vector<std::string>> parsed_array = valid_reader.parse_string_array();
+    ASSERT_TRUE(parsed_array) << parsed_array.error()->message;
+    EXPECT_EQ((std::vector<std::string> { "raw\xff", "\x7f" }), *parsed_array.value());
+
+    const std::string input = "[\"raw\xff\",\"\\u007f\",\"\\u0080\"]";
+    JsonReader reader(input);
+    const JsonResult<std::vector<std::string>> failed_array = reader.parse_string_array();
+    ASSERT_FALSE(failed_array);
+    EXPECT_EQ(failed_array.error()->code, JsonErrorCode::SYNTAX_ERROR);
+    EXPECT_FALSE(failed_array.error()->message.empty());
+
+    constexpr std::array<std::string_view, 5> INVALID = {
+        "[null]", "[1.5]", "[1e2]", R"(["\u00"])", "[true,]"
+    };
+    for (const std::string_view text : INVALID) {
+        JsonReader malformed(text);
+        const JsonStatus skip_status = malformed.skip_value();
+        EXPECT_FALSE(skip_status) << text;
     }
 }
 
 TEST(JsonUtils, SkipsFormFeedAsWhitespace)
 {
     const std::string text = "\ftrue";
-    rots::json::JsonReader reader(text);
-    EXPECT_TRUE(reader.skip_value(nullptr));
+    JsonReader reader(text);
+    const JsonStatus status = reader.skip_value();
+    EXPECT_TRUE(status);
 }
 
 TEST(JsonUtils, AppendsEscapedBytesWithoutReplacingExistingText)
@@ -567,10 +687,10 @@ TEST(JsonUtils, StopsAtTheEndOfANonTerminatedView)
 {
     const std::string text = "123456";
     const std::string_view prefix(text.data(), 3);
-    rots::json::JsonReader reader(prefix);
-    std::int64_t value = 0;
-    ASSERT_TRUE(reader.parse_int64(&value, nullptr));
-    EXPECT_EQ(123, value);
+    JsonReader reader(prefix);
+    const JsonResult<std::int64_t> value = reader.parse_int64();
+    ASSERT_TRUE(value);
+    EXPECT_EQ(123, *value.value());
 }
 
 TEST(JsonText, SharedEscapingIntegerFormattingAndStringParsingWork)
@@ -624,4 +744,29 @@ TEST(JsonWriter, SupportsCanonicalTokenHelpers)
     writer.boolean(false);
     writer.raw('}');
     EXPECT_EQ(R"({"flag":true,"items":["alpha","b\"c"],"count":-42,"ok":false})", writer.take());
+}
+
+TEST(JsonUtils, AssignParsedAndStatusHelpersPropagateSuccessAndFailure)
+{
+    const JsonStatus ok = rots::json::json_ok();
+    EXPECT_TRUE(ok);
+
+    const JsonStatus failed = rots::json::callback_failure("invalid slot");
+    ASSERT_FALSE(failed);
+    EXPECT_EQ(failed.error()->code, JsonErrorCode::CALLBACK_FAILED);
+    EXPECT_EQ(failed.error()->message, "invalid slot");
+
+    int target = 7;
+    const JsonResult<int> parsed_value = JsonResult<int>::success(42);
+    const JsonStatus assigned = rots::json::assign_parsed(parsed_value, target);
+    EXPECT_TRUE(assigned);
+    EXPECT_EQ(target, 42);
+
+    const JsonResult<int> failed_value = JsonResult<int>::failure(
+        JsonError { JsonErrorCode::TYPE_MISMATCH, "not int" });
+    const JsonStatus preserved = rots::json::assign_parsed(failed_value, target);
+    ASSERT_FALSE(preserved);
+    EXPECT_EQ(preserved.error()->code, JsonErrorCode::TYPE_MISMATCH);
+    EXPECT_EQ(preserved.error()->message, "not int");
+    EXPECT_EQ(target, 42);
 }

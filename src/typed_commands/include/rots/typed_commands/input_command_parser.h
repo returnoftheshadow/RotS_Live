@@ -9,7 +9,7 @@ namespace rots::typed_commands {
 // Splits a typed command line into its parts. Every returned view points into the text passed in.
 
 // What a typed line starts with, after its leading spaces.
-enum class typed_line_kind : unsigned char {
+enum class TypedLineKind : unsigned char {
     // Nothing after the leading spaces.
     BLANK,
     // A ' that stands for say.
@@ -23,7 +23,7 @@ enum class typed_line_kind : unsigned char {
 };
 
 // A typed line taken apart by parse_typed_line.
-struct typed_line {
+struct TypedLine {
     // The line after its leading spaces; the other views lie inside it.
     std::string_view text;
     // For a word line, the command word as typed: from the first character up to the first
@@ -36,13 +36,13 @@ struct typed_line {
     // The text after the '/' when starts_with_shape_marker is true; empty otherwise.
     std::string_view shape_text;
     // What the line starts with.
-    typed_line_kind kind = typed_line_kind::BLANK;
+    TypedLineKind kind = TypedLineKind::BLANK;
     // True when text starts with '/', the shape shortcut.
     bool starts_with_shape_marker = false;
 };
 
 // Takes a typed line apart. Only ' ' counts as a leading space.
-[[nodiscard]] typed_line parse_typed_line(std::string_view line);
+[[nodiscard]] TypedLine parse_typed_line(std::string_view line);
 
 // find_command_number's answer for an empty command word.
 inline constexpr int EMPTY_COMMAND_WORD_NUMBER = 0;
@@ -72,7 +72,7 @@ template <std::size_t NAME_COUNT>
 
 // The word a social is looked up by, read from the start of text the way the game reads a
 // command's first argument: whitespace (' ', \t, \n, \v, \f, \r) is skipped; a word ends as
-// typed_line::command_word does; and fill words, as is_fill_word() in text_formatting knows them,
+// TypedLine::command_word does; and fill words, as is_fill_word() in text_formatting knows them,
 // are skipped. The view is as typed; the caller lowercases it. Empty when no
 // word follows, or when the word starts with a quote (').
 [[nodiscard]] std::string_view read_social_word(std::string_view text);

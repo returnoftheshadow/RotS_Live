@@ -147,82 +147,95 @@ TEST(AccountPpcPreferences, ColourArraysAreZeroInitialised)
     account::AccountPreferences preferences;
     for (int index = 0; index < MAX_COLOR_FIELDS; ++index) {
         EXPECT_EQ(preferences.colors[index], 0) << "slot " << index;
-        EXPECT_EQ(preferences.color_settings[index].foreground.mode, COLOR_VALUE_DEFAULT);
-        EXPECT_EQ(preferences.color_settings[index].background.mode, COLOR_VALUE_DEFAULT);
+        EXPECT_EQ(preferences.color_settings[index].foreground.mode, ColorValueMode::DEFAULT);
+        EXPECT_EQ(preferences.color_settings[index].background.mode, ColorValueMode::DEFAULT);
     }
 }
 
 TEST(AccountPpcColorSlots, RoundTripsAnsiAndTruecolorSlots)
 {
     char colors[MAX_COLOR_FIELDS] = {};
-    color_slot_data settings[MAX_COLOR_FIELDS] = {};
+    ColorSlotData settings[MAX_COLOR_FIELDS] = { };
 
     colors[COLOR_NARR] = CRED;
-    settings[COLOR_NARR].foreground.mode = COLOR_VALUE_ANSI16;
+    settings[COLOR_NARR].foreground.mode = ColorValueMode::ANSI16;
     settings[COLOR_NARR].foreground.ansi = CRED;
 
-    settings[COLOR_TELL].foreground.mode = COLOR_VALUE_TRUECOLOR;
+    settings[COLOR_TELL].foreground.mode = ColorValueMode::TRUECOLOR;
     settings[COLOR_TELL].foreground.red = 18;
     settings[COLOR_TELL].foreground.green = 200;
     settings[COLOR_TELL].foreground.blue = 7;
-    settings[COLOR_TELL].background.mode = COLOR_VALUE_ANSI16;
+    settings[COLOR_TELL].background.mode = ColorValueMode::ANSI16;
     settings[COLOR_TELL].background.ansi = CBBLU;
 
     const std::string body = character_json::encode_color_slots_object(colors, settings);
     const std::string document = "{\"colors\": {" + body + "}}";
 
     char decoded_colors[MAX_COLOR_FIELDS] = {};
-    color_slot_data decoded_settings[MAX_COLOR_FIELDS] = {};
+    ColorSlotData decoded_settings[MAX_COLOR_FIELDS] = { };
     std::string error_message;
     rots::json::JsonReader reader(document);
-    const bool parsed = reader.parse_root_object(
-        [&](const std::string& key, rots::json::JsonReader* nested, std::string* nested_error) {
-            if (key == "colors")
-                return character_json::parse_color_slots_object(nested, decoded_colors, decoded_settings, nested_error);
-            return nested->skip_value(nested_error);
-        },
-        &error_message);
+    const rots::json::JsonStatus parse_status = reader.parse_root_object(
+        [&](std::string_view key, rots::json::JsonReader& nested) -> rots::json::JsonStatus {
+            if (key == "colors") {
+                std::string nested_error;
+                if (!character_json::parse_color_slots_object(&nested, decoded_colors, decoded_settings, &nested_error)) {
+                    return rots::json::JsonStatus::failure(rots::json::JsonError {
+                        rots::json::JsonErrorCode::CALLBACK_FAILED, nested_error });
+                }
+                return rots::json::JsonStatus::success(std::monostate { });
+            }
+            return nested.skip_value();
+        });
+    if (!parse_status) {
+        error_message = parse_status.error()->message;
+    }
+    const bool parsed = static_cast<bool>(parse_status);
 
     ASSERT_TRUE(parsed) << error_message;
     EXPECT_EQ(decoded_colors[COLOR_NARR], CRED);
-    EXPECT_EQ(decoded_settings[COLOR_TELL].foreground.mode, COLOR_VALUE_TRUECOLOR);
+    EXPECT_EQ(decoded_settings[COLOR_TELL].foreground.mode, ColorValueMode::TRUECOLOR);
     EXPECT_EQ(decoded_settings[COLOR_TELL].foreground.red, 18);
     EXPECT_EQ(decoded_settings[COLOR_TELL].foreground.green, 200);
     EXPECT_EQ(decoded_settings[COLOR_TELL].foreground.blue, 7);
-    EXPECT_EQ(decoded_settings[COLOR_TELL].background.mode, COLOR_VALUE_ANSI16);
+    EXPECT_EQ(decoded_settings[COLOR_TELL].background.mode, ColorValueMode::ANSI16);
     EXPECT_EQ(decoded_settings[COLOR_TELL].background.ansi, CBBLU);
 }
 
 TEST(AccountPpcColorSlots, OmitsDefaultSlotsAndResetsOnParse)
 {
     char colors[MAX_COLOR_FIELDS] = {};
-    color_slot_data settings[MAX_COLOR_FIELDS] = {};
+    ColorSlotData settings[MAX_COLOR_FIELDS] = { };
     EXPECT_EQ(character_json::encode_color_slots_object(colors, settings), "");
 
     char decoded_colors[MAX_COLOR_FIELDS];
-    color_slot_data decoded_settings[MAX_COLOR_FIELDS];
+    ColorSlotData decoded_settings[MAX_COLOR_FIELDS];
     for (int index = 0; index < MAX_COLOR_FIELDS; ++index) {
         decoded_colors[index] = CWHT;
-        decoded_settings[index].foreground.mode = COLOR_VALUE_ANSI16;
+        decoded_settings[index].foreground.mode = ColorValueMode::ANSI16;
     }
 
-    std::string error_message;
     // Named: JsonReader keeps a reference to its input, so the deleted rvalue constructor refuses
     // a temporary here.
     const std::string colors_json = "{\"colors\": {}}";
     rots::json::JsonReader reader(colors_json);
-    ASSERT_TRUE(reader.parse_root_object(
-        [&](const std::string& key, rots::json::JsonReader* nested, std::string* nested_error) {
-            if (key == "colors")
-                return character_json::parse_color_slots_object(nested, decoded_colors, decoded_settings, nested_error);
-            return nested->skip_value(nested_error);
-        },
-        &error_message))
-        << error_message;
+    const rots::json::JsonStatus empty_status = reader.parse_root_object(
+        [&](std::string_view key, rots::json::JsonReader& nested) -> rots::json::JsonStatus {
+            if (key == "colors") {
+                std::string nested_error;
+                if (!character_json::parse_color_slots_object(&nested, decoded_colors, decoded_settings, &nested_error)) {
+                    return rots::json::JsonStatus::failure(rots::json::JsonError {
+                        rots::json::JsonErrorCode::CALLBACK_FAILED, nested_error });
+                }
+                return rots::json::JsonStatus::success(std::monostate { });
+            }
+            return nested.skip_value();
+        });
+    ASSERT_TRUE(empty_status) << empty_status.error()->message;
 
     for (int index = 0; index < MAX_COLOR_FIELDS; ++index) {
         EXPECT_EQ(decoded_colors[index], 0) << "slot " << index;
-        EXPECT_EQ(decoded_settings[index].foreground.mode, COLOR_VALUE_DEFAULT) << "slot " << index;
+        EXPECT_EQ(decoded_settings[index].foreground.mode, ColorValueMode::DEFAULT) << "slot " << index;
     }
 }
 
@@ -242,7 +255,7 @@ TEST(AccountPpcStorage, RoundTripsPreferences)
     account.preferences.present = true;
     account.preferences.preference_flags = PRF_BRIEF | PRF_COMPACT | PRF_MSDP;
     account.preferences.colors[COLOR_NARR] = CRED;
-    account.preferences.color_settings[COLOR_NARR].foreground.mode = COLOR_VALUE_ANSI16;
+    account.preferences.color_settings[COLOR_NARR].foreground.mode = ColorValueMode::ANSI16;
     account.preferences.color_settings[COLOR_NARR].foreground.ansi = CRED;
 
     const std::string json = account::serialize_account_to_json(account);
@@ -253,7 +266,7 @@ TEST(AccountPpcStorage, RoundTripsPreferences)
     EXPECT_TRUE(reloaded.preferences.present);
     EXPECT_EQ(reloaded.preferences.preference_flags, PRF_BRIEF | PRF_COMPACT | PRF_MSDP);
     EXPECT_EQ(reloaded.preferences.colors[COLOR_NARR], CRED);
-    EXPECT_EQ(reloaded.preferences.color_settings[COLOR_NARR].foreground.mode, COLOR_VALUE_ANSI16);
+    EXPECT_EQ(reloaded.preferences.color_settings[COLOR_NARR].foreground.mode, ColorValueMode::ANSI16);
     EXPECT_EQ(reloaded.preferences.color_settings[COLOR_NARR].foreground.ansi, CRED);
 }
 
@@ -305,7 +318,7 @@ TEST(AccountPpcStorage, PreferencesBlockSkipsUnknownFlagAndColorNamesInsteadOfFa
     account.preferences.present = true;
     account.preferences.preference_flags = PRF_BRIEF;
     account.preferences.colors[COLOR_NARR] = CRED;
-    account.preferences.color_settings[COLOR_NARR].foreground.mode = COLOR_VALUE_ANSI16;
+    account.preferences.color_settings[COLOR_NARR].foreground.mode = ColorValueMode::ANSI16;
     account.preferences.color_settings[COLOR_NARR].foreground.ansi = CRED;
 
     std::string json = account::serialize_account_to_json(account);
@@ -327,7 +340,7 @@ TEST(AccountPpcStorage, PreferencesBlockSkipsUnknownFlagAndColorNamesInsteadOfFa
     EXPECT_TRUE(reloaded.preferences.present);
     EXPECT_EQ(reloaded.preferences.preference_flags, PRF_BRIEF);
     EXPECT_EQ(reloaded.preferences.colors[COLOR_NARR], CRED);
-    EXPECT_EQ(reloaded.preferences.color_settings[COLOR_NARR].foreground.mode, COLOR_VALUE_ANSI16);
+    EXPECT_EQ(reloaded.preferences.color_settings[COLOR_NARR].foreground.mode, ColorValueMode::ANSI16);
     EXPECT_EQ(reloaded.preferences.color_settings[COLOR_NARR].foreground.ansi, CRED);
 }
 
@@ -341,12 +354,12 @@ TEST(AccountPpcStorage, PreferencesBlockSkipsAnUnknownColourModeInsteadOfFailing
     account.preferences.present = true;
     account.preferences.preference_flags = PRF_BRIEF;
     account.preferences.colors[COLOR_NARR] = CRED;
-    account.preferences.color_settings[COLOR_NARR].foreground.mode = COLOR_VALUE_ANSI16;
+    account.preferences.color_settings[COLOR_NARR].foreground.mode = ColorValueMode::ANSI16;
     account.preferences.color_settings[COLOR_NARR].foreground.ansi = CRED;
-    account.preferences.color_settings[COLOR_NARR].background.mode = COLOR_VALUE_ANSI16;
+    account.preferences.color_settings[COLOR_NARR].background.mode = ColorValueMode::ANSI16;
     account.preferences.color_settings[COLOR_NARR].background.ansi = CBLU;
     account.preferences.colors[COLOR_YELL] = CGRN;
-    account.preferences.color_settings[COLOR_YELL].foreground.mode = COLOR_VALUE_ANSI16;
+    account.preferences.color_settings[COLOR_YELL].foreground.mode = ColorValueMode::ANSI16;
     account.preferences.color_settings[COLOR_YELL].foreground.ansi = CGRN;
 
     std::string json = account::serialize_account_to_json(account);
@@ -368,14 +381,14 @@ TEST(AccountPpcStorage, PreferencesBlockSkipsAnUnknownColourModeInsteadOfFailing
 
     // Only the colour value that carried the unknown mode falls back to the default. The other
     // axis of the same slot survives, because nothing about it was unreadable.
-    EXPECT_EQ(reloaded.preferences.color_settings[COLOR_NARR].foreground.mode, COLOR_VALUE_DEFAULT);
+    EXPECT_EQ(reloaded.preferences.color_settings[COLOR_NARR].foreground.mode, ColorValueMode::DEFAULT);
     EXPECT_EQ(reloaded.preferences.colors[COLOR_NARR], CNRM);
-    EXPECT_EQ(reloaded.preferences.color_settings[COLOR_NARR].background.mode, COLOR_VALUE_ANSI16);
+    EXPECT_EQ(reloaded.preferences.color_settings[COLOR_NARR].background.mode, ColorValueMode::ANSI16);
     EXPECT_EQ(reloaded.preferences.color_settings[COLOR_NARR].background.ansi, CBLU);
 
     // And every other slot is untouched.
     EXPECT_EQ(reloaded.preferences.colors[COLOR_YELL], CGRN);
-    EXPECT_EQ(reloaded.preferences.color_settings[COLOR_YELL].foreground.mode, COLOR_VALUE_ANSI16);
+    EXPECT_EQ(reloaded.preferences.color_settings[COLOR_YELL].foreground.mode, ColorValueMode::ANSI16);
     EXPECT_EQ(reloaded.preferences.color_settings[COLOR_YELL].foreground.ansi, CGRN);
 }
 
@@ -388,7 +401,7 @@ TEST(AccountPpcStorage, PreferencesBlockClampsAnOutOfRangeAnsiColourInsteadOfKee
     account.preferences.present = true;
     account.preferences.preference_flags = PRF_BRIEF;
     account.preferences.colors[COLOR_NARR] = CRED;
-    account.preferences.color_settings[COLOR_NARR].foreground.mode = COLOR_VALUE_ANSI16;
+    account.preferences.color_settings[COLOR_NARR].foreground.mode = ColorValueMode::ANSI16;
     account.preferences.color_settings[COLOR_NARR].foreground.ansi = CRED;
 
     std::string json = account::serialize_account_to_json(account);
@@ -499,7 +512,7 @@ TEST(AccountPpcApply, RoundTripsThroughACharacter)
     PpcTestCharacter source;
     PRF_FLAGS(source.character) = PRF_BRIEF | PRF_WRAP | PRF_COLOR | PRF_NOTELL;
     source.character->profs->colors[COLOR_CHAT] = CGRN;
-    source.character->profs->color_settings[COLOR_CHAT].foreground.mode = COLOR_VALUE_ANSI16;
+    source.character->profs->color_settings[COLOR_CHAT].foreground.mode = ColorValueMode::ANSI16;
     source.character->profs->color_settings[COLOR_CHAT].foreground.ansi = CGRN;
 
     const account::AccountPreferences preferences = ppc_read_from_character(source.character);
@@ -533,7 +546,7 @@ TEST(AccountPpcEqual, DetectsFlagAndColourDifferences)
     EXPECT_FALSE(ppc_equal(left, right));
 
     right = left;
-    right.color_settings[COLOR_SAY].background.mode = COLOR_VALUE_TRUECOLOR;
+    right.color_settings[COLOR_SAY].background.mode = ColorValueMode::TRUECOLOR;
     EXPECT_FALSE(ppc_equal(left, right));
 }
 
@@ -771,7 +784,7 @@ TEST(AccountPpcColorSlots, AnsiOverwriteAfterTruecolorRoundTripsCleanly)
     set_colornum(subject.character, COLOR_SAY, CRED);
 
     const account::AccountPreferences original = ppc_read_from_character(subject.character);
-    ASSERT_EQ(original.color_settings[COLOR_SAY].foreground.mode, COLOR_VALUE_ANSI16);
+    ASSERT_EQ(original.color_settings[COLOR_SAY].foreground.mode, ColorValueMode::ANSI16);
 
     account::AccountData account = make_minimal_account();
     account.preferences = original;
@@ -884,7 +897,7 @@ TEST(AccountPpcSave, WritesWhenAColourChanged)
     PpcTestCharacter subject;
     PRF_FLAGS(subject.character) = PRF_BRIEF;
     subject.character->profs->colors[COLOR_YELL] = CBMAG;
-    subject.character->profs->color_settings[COLOR_YELL].foreground.mode = COLOR_VALUE_ANSI16;
+    subject.character->profs->color_settings[COLOR_YELL].foreground.mode = ColorValueMode::ANSI16;
     subject.character->profs->color_settings[COLOR_YELL].foreground.ansi = CBMAG;
     mark_account_ppc_read(subject.character);
 

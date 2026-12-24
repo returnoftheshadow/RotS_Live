@@ -17,30 +17,30 @@ void expect_running(PerfScriptKind kind, int number, int line)
 
 TEST(PerfScriptScope, NothingRunsOutsideAScope)
 {
-    expect_running(PerfScriptKind::None, 0, 0);
+    expect_running(PerfScriptKind::NONE, 0, 0);
 }
 
 TEST(PerfScriptScope, NamesTheScriptAndItsLatestLine)
 {
-    PerfScriptScope script(PerfScriptKind::Script, 2709);
-    expect_running(PerfScriptKind::Script, 2709, 0);
+    PerfScriptScope script(PerfScriptKind::SCRIPT, 2709);
+    expect_running(PerfScriptKind::SCRIPT, 2709, 0);
 
     script.at_line(3);
     script.at_line(12);
-    expect_running(PerfScriptKind::Script, 2709, 12);
+    expect_running(PerfScriptKind::SCRIPT, 2709, 12);
 }
 
 TEST(PerfScriptScope, TheEndOfANestedScopeGivesTheOuterPlaceBack)
 {
     {
-        PerfScriptScope outer(PerfScriptKind::Script, 2709);
+        PerfScriptScope outer(PerfScriptKind::SCRIPT, 2709);
         outer.at_line(12);
         {
-            PerfScriptScope inner(PerfScriptKind::MobProgram, 1540);
+            PerfScriptScope inner(PerfScriptKind::MOB_PROGRAM, 1540);
             inner.at_line(15);
-            expect_running(PerfScriptKind::MobProgram, 1540, 15);
+            expect_running(PerfScriptKind::MOB_PROGRAM, 1540, 15);
         }
-        expect_running(PerfScriptKind::Script, 2709, 12);
+        expect_running(PerfScriptKind::SCRIPT, 2709, 12);
     }
-    expect_running(PerfScriptKind::None, 0, 0);
+    expect_running(PerfScriptKind::NONE, 0, 0);
 }

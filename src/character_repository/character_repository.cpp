@@ -336,9 +336,10 @@ StoreStatus CharacterRepository::create_character(std::string_view owner_email,
         }
         return stores.accounts.save(batch, account);
     };
-    return commit(stage, [&]() -> void {
+    return commit(stage, [&]() -> bool {
         directory.add(
             { character.name, std::string(owner_email), character.persistent_id, character.level });
+        return true;
     });
 }
 
@@ -353,7 +354,7 @@ StoreStatus CharacterRepository::save(
     const auto stage = [&](TransactionGuard& batch) -> StoreStatus {
         return stage_character(batch, key.owner_email, character, inventory);
     };
-    const StoreResult<std::function<void()>> update_directory = index_update(key, character);
+    const StoreResult<UpdateDirectory> update_directory = index_update(key, character);
     if (!update_directory) {
         return StoreStatus::failure(*update_directory.error());
     }
@@ -396,7 +397,7 @@ StoreStatus CharacterRepository::commit_bank_transaction(CharacterKey key, Vault
         }
         return stage_character(batch, key.owner_email, character, inventory);
     };
-    const StoreResult<std::function<void()>> update_directory = index_update(key, character);
+    const StoreResult<UpdateDirectory> update_directory = index_update(key, character);
     if (!update_directory) {
         return StoreStatus::failure(*update_directory.error());
     }
@@ -487,7 +488,19 @@ StoreStatus CharacterRepository::rename_character(
         }
         return stores.accounts.save(batch, account);
     };
-    return commit(stage, [&]() -> void { directory.rename(key.name, new_name); });
+    const domain_ids::PersistentId persistent_id = character.persistent_id;
+    return commit(stage, [this, key, new_name, persistent_id]() -> bool {
+        const bool renamed = directory.rename(key.name, new_name);
+        if (!renamed) {
+            const std::uint64_t id_value = persistent_id.value();
+            const std::string id_text = std::to_string(id_value);
+            diagnostics.log(Severity::ERROR,
+                "character directory failed to rename committed character (id " + id_text
+                    + "); marking index stale");
+        }
+
+        return renamed;
+    });
 }
 
 StoreStatus CharacterRepository::delete_character(
@@ -529,11 +542,19 @@ StoreStatus CharacterRepository::delete_character(
         }
         return stores.accounts.save(batch, account);
     };
-    return commit(stage, [&]() -> void { directory.remove(key.name); });
+    return commit(stage, [this, key]() -> bool {
+        const bool removed = directory.remove(key.name);
+        if (!removed) {
+            diagnostics.log(Severity::ERROR,
+                "character directory failed to remove deleted character; marking index stale");
+        }
+
+        return removed;
+    });
 }
 
 StoreStatus CharacterRepository::commit(
-    const StageChange& stage, const std::function<void()>& update_directory)
+    const StageChange& stage, const UpdateDirectory& update_directory)
 {
     const StoreResult<std::unique_ptr<TransactionGuard>> opened = stores.transactions.begin_write();
     if (!opened) {
@@ -556,8 +577,12 @@ StoreStatus CharacterRepository::commit(
 
     if (storage_ports::published(committed)) {
         if (reindexes) {
-            update_directory();
-            indexed_revision = stores.transactions.character_revision();
+            const bool applied = update_directory();
+            if (applied) {
+                indexed_revision = stores.transactions.character_revision();
+            } else {
+                indexed_revision.reset();
+            }
         }
     } else if (*committed.error() == StoreError::RECOVERY_REQUIRED) {
         diagnostics.log(Severity::ERROR,
@@ -566,10 +591,10 @@ StoreStatus CharacterRepository::commit(
     return committed;
 }
 
-StoreResult<std::function<void()>> CharacterRepository::index_update(
+StoreResult<CharacterRepository::UpdateDirectory> CharacterRepository::index_update(
     CharacterKey key, const CharacterRecord& character)
 {
-    using Update = StoreResult<std::function<void()>>;
+    using Update = StoreResult<UpdateDirectory>;
     const PlayerDirectory::Entry* const listed = directory.find(key.name);
     if (listed != nullptr && listed->persistent_id == character.persistent_id
         && listed->level == character.level) {
@@ -585,8 +610,17 @@ StoreResult<std::function<void()>> CharacterRepository::index_update(
             return Update::success(nullptr);
         }
     }
-    return Update::success([this, key, &character]() -> void {
-        directory.update(key.name, character.persistent_id, character.level);
+    return Update::success([this, key, &character]() -> bool {
+        const bool updated = directory.update(key.name, character.persistent_id, character.level);
+        if (!updated) {
+            const std::uint64_t id_value = character.persistent_id.value();
+            const std::string id_text = std::to_string(id_value);
+            diagnostics.log(Severity::ERROR,
+                "character directory failed to update committed character (id " + id_text
+                    + "); marking index stale");
+        }
+
+        return updated;
     });
 }
 

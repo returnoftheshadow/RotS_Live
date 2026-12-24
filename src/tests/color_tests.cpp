@@ -56,13 +56,13 @@ TEST(Color, IgnoresOutOfRangeStoredAnsiForegroundValues)
     initialize_player_character(&character);
     ClearedCharacterRelease character_release(&character);
 
-    character.profs->color_settings[COLOR_CHAT].foreground.mode = COLOR_VALUE_ANSI16;
+    character.profs->color_settings[COLOR_CHAT].foreground.mode = ColorValueMode::ANSI16;
     character.profs->color_settings[COLOR_CHAT].foreground.ansi = 200;
     character.profs->colors[COLOR_CHAT] = CNRM;
     EXPECT_EQ(std::string(get_color_sequence(&character, COLOR_CHAT)), std::string(""));
 
     // The same value reached through the legacy colors[] array, which is a signed char.
-    character.profs->color_settings[COLOR_SAY].foreground.mode = COLOR_VALUE_DEFAULT;
+    character.profs->color_settings[COLOR_SAY].foreground.mode = ColorValueMode::DEFAULT;
     character.profs->colors[COLOR_SAY] = static_cast<char>(120);
     EXPECT_EQ(std::string(get_color_sequence(&character, COLOR_SAY)), std::string(""));
 
@@ -129,7 +129,7 @@ TEST(Color, LegacyCommandSyntaxStillSetsAnsiForegroundSelection)
     do_color(&character, command, nullptr, 0, 0);
 
     EXPECT_EQ(get_colornum(&character, COLOR_MAGIC), CBMAG);
-    EXPECT_EQ(character.profs->color_settings[COLOR_MAGIC].foreground.mode, COLOR_VALUE_ANSI16);
+    EXPECT_EQ(character.profs->color_settings[COLOR_MAGIC].foreground.mode, ColorValueMode::ANSI16);
     EXPECT_EQ(character.profs->color_settings[COLOR_MAGIC].foreground.ansi, CBMAG);
     EXPECT_NE(std::string(descriptor.output).find("You colour magic"), std::string::npos);
 }
@@ -147,7 +147,7 @@ TEST(Color, CommandSupportsTrueColorForegroundRgbSelection)
     do_color(&character, command, nullptr, 0, 0);
 
     EXPECT_EQ(get_colornum(&character, COLOR_MAGIC), CBMAG);
-    EXPECT_EQ(character.profs->color_settings[COLOR_MAGIC].foreground.mode, COLOR_VALUE_TRUECOLOR);
+    EXPECT_EQ(character.profs->color_settings[COLOR_MAGIC].foreground.mode, ColorValueMode::TRUECOLOR);
     EXPECT_EQ(character.profs->color_settings[COLOR_MAGIC].foreground.red, 180);
     EXPECT_EQ(character.profs->color_settings[COLOR_MAGIC].foreground.green, 80);
     EXPECT_EQ(character.profs->color_settings[COLOR_MAGIC].foreground.blue, 255);
@@ -166,7 +166,7 @@ TEST(Color, CommandSupportsTrueColorBackgroundHexSelection)
     char command[] = "weather bg hex #0A1423";
     do_color(&character, command, nullptr, 0, 0);
 
-    EXPECT_EQ(character.profs->color_settings[COLOR_WEATHER].background.mode, COLOR_VALUE_TRUECOLOR);
+    EXPECT_EQ(character.profs->color_settings[COLOR_WEATHER].background.mode, ColorValueMode::TRUECOLOR);
     EXPECT_EQ(character.profs->color_settings[COLOR_WEATHER].background.ansi, CNRM);
     EXPECT_EQ(character.profs->color_settings[COLOR_WEATHER].background.red, 10);
     EXPECT_EQ(character.profs->color_settings[COLOR_WEATHER].background.green, 20);
@@ -187,7 +187,7 @@ TEST(Color, CommandCanClearBackgroundToDefault)
     char command[] = "magic bg default";
     do_color(&character, command, nullptr, 0, 0);
 
-    EXPECT_EQ(character.profs->color_settings[COLOR_MAGIC].background.mode, COLOR_VALUE_DEFAULT);
+    EXPECT_EQ(character.profs->color_settings[COLOR_MAGIC].background.mode, ColorValueMode::DEFAULT);
     EXPECT_EQ(character.profs->color_settings[COLOR_MAGIC].background.ansi, CNRM);
     EXPECT_NE(std::string(descriptor.output).find("background"), std::string::npos);
 }
@@ -226,7 +226,7 @@ TEST(Color, CommandRejectsOutOfRangeRgbValues)
     do_color(&character, command, nullptr, 0, 0);
 
     EXPECT_NE(std::string(descriptor.output).find("RGB values must be between 0 and 255"), std::string::npos);
-    EXPECT_NE(character.profs->color_settings[COLOR_MAGIC].foreground.mode, COLOR_VALUE_TRUECOLOR);
+    EXPECT_NE(character.profs->color_settings[COLOR_MAGIC].foreground.mode, ColorValueMode::TRUECOLOR);
 }
 
 TEST(Color, InterpreterAcceptsColorAsAliasForColour)
@@ -257,7 +257,7 @@ TEST(Color, MobSlotIsConfigurableThroughTheCommand)
     do_color(&character, command, nullptr, 0, 0);
 
     EXPECT_EQ(get_colornum(&character, COLOR_MOB), CBBLU);
-    EXPECT_EQ(character.profs->color_settings[COLOR_MOB].foreground.mode, COLOR_VALUE_ANSI16);
+    EXPECT_EQ(character.profs->color_settings[COLOR_MOB].foreground.mode, ColorValueMode::ANSI16);
     EXPECT_NE(std::string(descriptor.output).find("You colour mob"), std::string::npos);
 }
 

@@ -150,7 +150,7 @@ namespace {
     // Appends the 24-bit colour escape for value to out_buffer, with the same bounds as
     // append_escape().
     void append_truecolor_escape(char* out_buffer, std::size_t buffer_size,
-        std::size_t* in_out_length, ColorLayer layer, const color_value_data& value)
+        std::size_t* in_out_length, ColorLayer layer, const ColorValueData& value)
     {
         if (out_buffer == nullptr || buffer_size == 0 || in_out_length == nullptr) {
             return;
@@ -320,22 +320,22 @@ int nearest_ansi_color(int red, int green, int blue)
     return best_index;
 }
 
-void render_slot(const color_slot_data& slot, int fallback, const char* const* color_sequence,
+void render_slot(const ColorSlotData& slot, int fallback, const char* const* color_sequence,
     char* out_buffer, std::size_t capacity)
 {
     if (out_buffer == nullptr || capacity == 0) {
         return;
     }
-    const color_value_data& foreground = slot.foreground;
-    const color_value_data& background = slot.background;
+    const ColorValueData& foreground = slot.foreground;
+    const ColorValueData& background = slot.background;
     out_buffer[0] = '\0';
     std::size_t length = 0;
 
-    if (foreground.mode == COLOR_VALUE_TRUECOLOR) {
+    if (foreground.mode == ColorValueMode::TRUECOLOR) {
         append_truecolor_escape(out_buffer, capacity, &length, ColorLayer::FOREGROUND, foreground);
     } else {
         int ansi_index = fallback;
-        if (foreground.mode == COLOR_VALUE_ANSI16) {
+        if (foreground.mode == ColorValueMode::ANSI16) {
             ansi_index = foreground.ansi;
         }
 
@@ -346,9 +346,9 @@ void render_slot(const color_slot_data& slot, int fallback, const char* const* c
         }
     }
 
-    if (background.mode == COLOR_VALUE_TRUECOLOR) {
+    if (background.mode == ColorValueMode::TRUECOLOR) {
         append_truecolor_escape(out_buffer, capacity, &length, ColorLayer::BACKGROUND, background);
-    } else if (background.mode == COLOR_VALUE_ANSI16) {
+    } else if (background.mode == ColorValueMode::ANSI16) {
         const char* background_sequence = ansi_background_sequence(background.ansi);
         append_escape(out_buffer, capacity, &length, background_sequence);
     }

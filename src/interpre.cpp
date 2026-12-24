@@ -1103,7 +1103,7 @@ void command_interpreter(struct char_data* ch, char* argument_chr,
     /* there's nothing special going on with this guy */
     if (!mode) {
         const std::string_view raw_line = typed_commands::view_terminated_text(argument_raw, MAX_INPUT_LENGTH);
-        const typed_commands::typed_line parsed = typed_commands::parse_typed_line(raw_line);
+        const typed_commands::TypedLine parsed = typed_commands::parse_typed_line(raw_line);
 
         // Handlers receive a pointer into this copy of the line, so it stays a terminated buffer.
         bzero(argument, MAX_INPUT_LENGTH);
@@ -1128,15 +1128,15 @@ void command_interpreter(struct char_data* ch, char* argument_chr,
 
         // A shortcut's handler receives the whole line with the shortcut character replaced by a
         // space; a word's handler receives the text after the word.
-        if (parsed.kind == typed_commands::typed_line_kind::BLANK) {
+        if (parsed.kind == typed_commands::TypedLineKind::BLANK) {
             return;
-        } else if (parsed.kind == typed_commands::typed_line_kind::SAY_SHORTCUT) {
+        } else if (parsed.kind == typed_commands::TypedLineKind::SAY_SHORTCUT) {
             cmd = CMD_SAY;
             argument[0] = ' ';
-        } else if (parsed.kind == typed_commands::typed_line_kind::WIZNET_SHORTCUT) {
+        } else if (parsed.kind == typed_commands::TypedLineKind::WIZNET_SHORTCUT) {
             cmd = CMD_WIZNET;
             argument[0] = ' ';
-        } else if (parsed.kind == typed_commands::typed_line_kind::EMOTE_SHORTCUT) {
+        } else if (parsed.kind == typed_commands::TypedLineKind::EMOTE_SHORTCUT) {
             cmd = CMD_EMOTE;
             argument[0] = ' ';
         } else {

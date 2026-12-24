@@ -1534,7 +1534,7 @@ static int run_script(struct info_script* info, struct script_data* position,
 
     running_script_guard script_context;
     running_script_frame frame(info);
-    rots::pulse_timing::PerfScriptScope hang_place(rots::pulse_timing::PerfScriptKind::Script,
+    rots::pulse_timing::PerfScriptScope hang_place(rots::pulse_timing::PerfScriptKind::SCRIPT,
         script_table != nullptr && info->index >= 0 && info->index <= top_of_script_table
             ? script_table[info->index].number
             : -1);

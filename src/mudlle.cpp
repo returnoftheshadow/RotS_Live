@@ -672,7 +672,7 @@ SPECIAL(intelligent)
         return FALSE;
 
     // Names the mob and the program it is in, should it never finish.
-    rots::pulse_timing::PerfScriptScope hang_place(rots::pulse_timing::PerfScriptKind::MobProgram,
+    rots::pulse_timing::PerfScriptScope hang_place(rots::pulse_timing::PerfScriptKind::MOB_PROGRAM,
         IS_MOB(host) && mob_index != nullptr && host->nr <= top_of_mobt ? mob_index[host->nr].virt : -1);
     note_running_program(hang_place, host);
 

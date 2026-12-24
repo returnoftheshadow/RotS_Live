@@ -1347,7 +1347,7 @@ struct char_prof_data {
     // Legacy packed colors (3 bits per slot, first 10 slots); migrated into colors[] on load.
     long color_mask;
     char colors[16]; // Legacy per-category ANSI color codes.
-    color_slot_data color_settings[MAX_COLOR_FIELDS]; // Active per-category color settings.
+    ColorSlotData color_settings[MAX_COLOR_FIELDS]; // Active per-category color settings.
     int specialization; // Active player_specs / PLRSPEC_* ID.
 };
 

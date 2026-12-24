@@ -1,7 +1,7 @@
 net
+outcome
 json
 boot_options
-outcome
 diagnostic_log
 domain_ids
 pulse_timing

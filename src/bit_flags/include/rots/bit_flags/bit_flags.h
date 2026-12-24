@@ -9,11 +9,17 @@ namespace rots::bit_flags {
 // The low 32 bits represented by legacy flag fields.
 using BitFlags = std::uint32_t;
 
+// Layout used by format_bitflags() to format set flag names.
+enum class FormatMode : unsigned char {
+    INLINE, // Space-separated names ending with a period, or "<NONE>" when no bits are set.
+    HEADING_LIST, // One name per line under a heading, or an empty-attributes sentence.
+    WEAR_LIST // Names joined with "and" ending with a period, or an empty-attributes sentence.
+};
+
 // Names the set bits of bits, lowest first. names holds one entry per bit and ends with an entry
 // starting with '\n'; a set bit at or past that entry is named "UNDEFINE".
-// Mode 0 lists the names separated by spaces, 1 puts one name a line under a heading and 2 joins
-// wear locations with "and". With no bits set, mode 0 gives "<NONE>" and the others a sentence.
-[[nodiscard]] std::string format_bitflags(BitFlags bits, const char* const* names, int mode);
+// Formats the output according to mode (see FormatMode).
+[[nodiscard]] std::string format_bitflags(BitFlags bits, const char* const* names, FormatMode mode);
 
 } // namespace rots::bit_flags
 

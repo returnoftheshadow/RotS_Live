@@ -1,6 +1,8 @@
 #ifndef ROTS_PULSE_TIMING_PERF_STATS_H
 #define ROTS_PULSE_TIMING_PERF_STATS_H
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <ctime>
 
@@ -11,43 +13,43 @@ namespace rots::pulse_timing {
 
 // Timed phases of a game pulse, in execution order.
 enum class PerfStep {
-    Connections,
-    Input,
-    Delayed,
-    Commands,
-    Output,
-    Prompts,
-    Zones,
-    Mobs,
-    Combat,
-    Hourly,
-    Fast,
-    Msdp,
-    Autosave,
-    Other,
-    Count
+    CONNECTIONS,
+    INPUT,
+    DELAYED,
+    COMMANDS,
+    OUTPUT,
+    PROMPTS,
+    ZONES,
+    MOBS,
+    COMBAT,
+    HOURLY,
+    FAST,
+    MSDP,
+    AUTOSAVE,
+    OTHER,
+    COUNT
 };
 
 // Number of timed pulse steps.
-inline constexpr int PERF_STEP_COUNT = static_cast<int>(PerfStep::Count);
+inline constexpr int PERF_STEP_COUNT = static_cast<int>(PerfStep::COUNT);
 
 // Duration at or above which a pulse is classified as slow.
-inline constexpr int64_t PERF_SLOW_US = 100000;
+inline constexpr std::int64_t PERF_SLOW_US = 100000;
 // Duration above which a pulse has overrun its quarter-second budget.
-inline constexpr int64_t PERF_BEHIND_US = 250000;
+inline constexpr std::int64_t PERF_BEHIND_US = 250000;
 // Duration at or above which a pulse is classified as a hang and counted separately from averages.
-inline constexpr int64_t PERF_HANG_US = 5000000;
+inline constexpr std::int64_t PERF_HANG_US = 5000000;
 
 // Timing measurements captured for one pulse.
 struct PulseSample {
     // Total pulse work duration excluding sleep, in microseconds.
-    int64_t total_us;
+    std::int64_t total_us = 0;
     // Processor time consumed by the pulse in microseconds, or -1 when unavailable.
-    int64_t cpu_us;
+    std::int64_t cpu_us = 0;
     // Duration spent in each step in microseconds, indexed by PerfStep.
-    int64_t step_us[PERF_STEP_COUNT];
+    std::array<std::int64_t, PERF_STEP_COUNT> step_us { };
     // True for each step that executed during this pulse, indexed by PerfStep.
-    bool step_ran[PERF_STEP_COUNT];
+    std::array<bool, PERF_STEP_COUNT> step_ran { };
 };
 
 // Aggregates pulse timing totals, percentiles, and per-step statistics across a time window.
@@ -58,36 +60,36 @@ public:
 
     // Records sample finished at when (clamping negative durations to 0). Hangs update only the
     // hang counters so they do not skew pulse averages.
-    void add(const PulseSample& sample, time_t when);
+    void add(const PulseSample& sample, std::time_t when);
 
     // Returns the number of non-hang pulses recorded in this window.
-    uint32_t pulses() const { return pulse_count; }
+    std::uint32_t pulses() const { return pulse_count; }
     // Returns the number of non-hang pulses at or above PERF_SLOW_US.
-    uint32_t slow() const { return slow_count; }
+    std::uint32_t slow() const { return slow_count; }
     // Returns the number of non-hang pulses exceeding PERF_BEHIND_US.
-    uint32_t behind() const { return behind_count; }
+    std::uint32_t behind() const { return behind_count; }
 
     // Returns the number of hang pulses recorded in this window.
-    uint32_t hangs() const { return hang_count; }
+    std::uint32_t hangs() const { return hang_count; }
     // Returns the longest hang duration in microseconds, or 0 if no hangs occurred.
-    int64_t longest_hang_us() const { return hang_max_us; }
+    std::int64_t longest_hang_us() const { return hang_max_us; }
     // Returns the completion timestamp of the longest hang, or 0 if no hangs occurred.
-    time_t longest_hang_when() const { return hang_max_when; }
+    std::time_t longest_hang_when() const { return hang_max_when; }
 
     // Returns the mean non-hang pulse duration in microseconds, or 0 with no pulses.
-    int64_t average_us() const;
+    std::int64_t average_us() const;
     // Returns the longest non-hang pulse duration in microseconds, or 0 with no pulses.
-    int64_t worst_us() const { return worst_total_us; }
+    std::int64_t worst_us() const { return worst_total_us; }
     // Returns the completion timestamp of the worst non-hang pulse, or 0 with no pulses.
-    time_t worst_when() const { return worst_total_when; }
+    std::time_t worst_when() const { return worst_total_when; }
     // Returns the 99th-percentile pulse duration in microseconds (0.1 ms buckets below 10 ms,
     // 1 ms buckets up to 250 ms, capped at worst_us()), or 0 with no pulses.
-    int64_t percentile_99_us() const;
+    std::int64_t percentile_99_us() const;
 
     // Returns step's average duration across pulses in which it ran, or 0 if never run or invalid.
-    int64_t step_average_us(PerfStep step) const;
+    std::int64_t step_average_us(PerfStep step) const;
     // Returns step's maximum duration in microseconds, or 0 if never run or invalid.
-    int64_t step_worst_us(PerfStep step) const;
+    std::int64_t step_worst_us(PerfStep step) const;
     // Returns true if step is valid and ran at least once in this window.
     bool step_ever_ran(PerfStep step) const;
 
@@ -99,31 +101,31 @@ private:
     static constexpr int BUCKET_COUNT = TENTH_BUCKETS + 241 + 1;
 
     // Total non-hang pulses accumulated in this window.
-    uint32_t pulse_count = 0;
+    std::uint32_t pulse_count = 0;
     // Non-hang pulses with duration >= PERF_SLOW_US.
-    uint32_t slow_count = 0;
+    std::uint32_t slow_count = 0;
     // Non-hang pulses with duration > PERF_BEHIND_US.
-    uint32_t behind_count = 0;
+    std::uint32_t behind_count = 0;
     // Pulses with duration >= PERF_HANG_US, excluded from non-hang aggregates.
-    uint32_t hang_count = 0;
+    std::uint32_t hang_count = 0;
     // Maximum duration among recorded hangs, in microseconds.
-    int64_t hang_max_us = 0;
+    std::int64_t hang_max_us = 0;
     // Completion timestamp of the pulse that set hang_max_us.
-    time_t hang_max_when = 0;
+    std::time_t hang_max_when = 0;
     // Sum of non-hang pulse durations in microseconds, used to compute average_us().
-    int64_t sum_us = 0;
+    std::int64_t sum_us = 0;
     // Maximum non-hang pulse duration observed in this window, in microseconds.
-    int64_t worst_total_us = 0;
+    std::int64_t worst_total_us = 0;
     // Completion timestamp of the pulse that set worst_total_us.
-    time_t worst_total_when = 0;
+    std::time_t worst_total_when = 0;
     // Frequency histogram of non-hang pulse durations for percentile_99_us().
-    uint32_t buckets[BUCKET_COUNT] = {};
+    std::array<std::uint32_t, BUCKET_COUNT> buckets { };
     // Number of non-hang pulses in which each PerfStep ran.
-    uint32_t step_runs[PERF_STEP_COUNT] = {};
+    std::array<std::uint32_t, PERF_STEP_COUNT> step_runs { };
     // Cumulative duration spent in each PerfStep across non-hang pulses, in microseconds.
-    int64_t step_sum_us[PERF_STEP_COUNT] = {};
+    std::array<std::int64_t, PERF_STEP_COUNT> step_sum_us { };
     // Maximum single-pulse duration observed for each PerfStep, in microseconds.
-    int64_t step_max_us[PERF_STEP_COUNT] = {};
+    std::array<std::int64_t, PERF_STEP_COUNT> step_max_us { };
 };
 
 } // namespace rots::pulse_timing

@@ -161,13 +161,16 @@ int run_legacy_list(const std::vector<std::string>& arguments, std::ostream& out
         return EXIT_CODE_FAILURE;
     }
 
-    std::vector<legacy_archive::BundleSummary> bundles;
-    if (!legacy_archive::list_bundles(options.lib, options.character_name, bundles, error_message)) {
-        const std::string safe_error = sanitize_tsv_field(error_message);
+    const legacy_archive::ArchiveOutcome<std::vector<legacy_archive::BundleSummary>> listed
+        = legacy_archive::list_bundles(options.lib, options.character_name);
+    if (!listed) {
+        const legacy_archive::ArchiveFailure& failure = *listed.error();
+        const std::string safe_error = sanitize_tsv_field(failure.message);
         err << MESSAGE_PREFIX << safe_error << "\n";
         return EXIT_CODE_FAILURE;
     }
 
+    const std::vector<legacy_archive::BundleSummary>& bundles = *listed.value();
     for (const legacy_archive::BundleSummary& bundle : bundles) {
         out << sanitize_tsv_field(bundle.bundle_id);
         for (const std::string& relative_file : bundle.relative_files) {

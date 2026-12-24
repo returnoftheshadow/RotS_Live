@@ -3,7 +3,7 @@
 
 #include "rots/persistence_codec/codec_result.h"
 #include "rots/persistence_codec/decode_issues.h"
-#include "rots/persistence_dto/operational_records.h"
+#include "rots/persistence_dto/board_record.h"
 #include <array>
 #include <cstddef>
 #include <cstdint>

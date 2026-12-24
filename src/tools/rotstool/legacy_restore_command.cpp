@@ -1073,9 +1073,11 @@ namespace {
             return failures + " (account backup retained as '" + backup_id + "')";
         }
 
-        std::string discard_error;
-        if (!legacy_archive::discard_account_backup(in_out_backup, discard_error)) {
-            return " (could not remove account backup '" + backup_id + "': " + discard_error + ")";
+        const legacy_archive::ArchiveStatus discarded
+            = legacy_archive::discard_account_backup(in_out_backup);
+        if (!discarded) {
+            return " (could not remove account backup '" + backup_id + "': "
+                + discarded.error()->message + ")";
         }
 
         return "";
@@ -1149,12 +1151,15 @@ int run_legacy_restore(const std::vector<std::string>& arguments, std::ostream& 
         return EXIT_CODE_FAILURE;
     }
 
-    std::vector<legacy_archive::BundleSummary> bundles;
-    if (!legacy_archive::list_bundles(options.lib, options.character_name, bundles, error_message)) {
-        emit_error(err, error_message);
+    const legacy_archive::ArchiveOutcome<std::vector<legacy_archive::BundleSummary>> listed
+        = legacy_archive::list_bundles(options.lib, options.character_name);
+    if (!listed) {
+        const legacy_archive::ArchiveFailure& list_failure = *listed.error();
+        emit_error(err, list_failure.message);
         return EXIT_CODE_FAILURE;
     }
 
+    const std::vector<legacy_archive::BundleSummary>& bundles = *listed.value();
     const legacy_archive::BundleSummary* selected_bundle = nullptr;
     if (!select_bundle(bundles, options.bundle_id, selected_bundle, error_message)) {
         emit_error(err, error_message);
@@ -1248,15 +1253,17 @@ int run_legacy_restore(const std::vector<std::string>& arguments, std::ostream& 
             backup_idnum = archived_idnums.front();
         }
 
-        std::string backup_error;
-        if (!legacy_archive::backup_replaced_account_files(options.lib, options.character_name,
-                backup_time, backup_idnum, files_to_backup, backup_result, backup_error)) {
-            emit_error(err, "failed to back up the account copy of '" + options.character_name
-                    + "' under <dir>/legacy_archive/ (nothing was changed): " + backup_error);
+        const legacy_archive::ArchiveOutcome<legacy_archive::AccountBackupResult> backed_up
+            = legacy_archive::backup_replaced_account_files(options.lib, options.character_name,
+                backup_time, backup_idnum, files_to_backup);
+        if (!backed_up) {
+            const legacy_archive::ArchiveFailure& backup_failure = *backed_up.error();
+            emit_error(err, "failed to back up the account copy of '" + options.character_name + "' under <dir>/legacy_archive/ (nothing was changed): " + backup_failure.message);
             return EXIT_CODE_FAILURE;
         }
 
-        if (!backup_error.empty()) {
+        backup_result = *backed_up.value();
+        if (!backup_result.warning.empty()) {
             emit_error(err, "warning: account backup '" + backup_result.backup_id
                     + "' completed with metadata warning.");
         }
@@ -1268,20 +1275,23 @@ int run_legacy_restore(const std::vector<std::string>& arguments, std::ostream& 
         }
     }
 
-    legacy_archive::RestoreResult restored;
-    if (!legacy_archive::restore_bundle(
-            options.lib, options.character_name, selected_bundle_id, restored, error_message)) {
+    const legacy_archive::ArchiveOutcome<legacy_archive::RestoreResult> restore_outcome
+        = legacy_archive::restore_bundle(
+            options.lib, options.character_name, selected_bundle_id);
+    if (!restore_outcome) {
+        const legacy_archive::ArchiveFailure& restore_failure = *restore_outcome.error();
         std::string undo_note;
         if (has_owner) {
             undo_note = undo_account_backup(backup_result, set_aside);
         }
 
-        emit_error(err, error_message + undo_note);
+        emit_error(err, restore_failure.message + undo_note);
         return EXIT_CODE_FAILURE;
     }
 
-    if (!error_message.empty()) {
-        emit_error(err, "warning: " + error_message);
+    const legacy_archive::RestoreResult& restored = *restore_outcome.value();
+    if (!restored.warning.empty()) {
+        emit_error(err, "warning: " + restored.warning);
     }
 
     bool unlinked = false;

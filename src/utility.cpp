@@ -935,7 +935,13 @@ void vmudlog(char type, const char* format, ...)
  */
 void sprintbit(long vektor, char* names[], char* result, int var)
 {
-    const auto text = rots::bit_flags::format_bitflags(static_cast<std::uint32_t>(vektor), names, var);
+    rots::bit_flags::FormatMode mode = rots::bit_flags::FormatMode::INLINE;
+    if (var == 1) {
+        mode = rots::bit_flags::FormatMode::HEADING_LIST;
+    } else if (var == 2) {
+        mode = rots::bit_flags::FormatMode::WEAR_LIST;
+    }
+    const std::string text = rots::bit_flags::format_bitflags(static_cast<std::uint32_t>(vektor), names, mode);
     std::memcpy(result, text.c_str(), text.size() + 1);
 }
 

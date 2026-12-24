@@ -149,14 +149,16 @@ public:
 
 private:
     using StageChange = std::function<storage_ports::StoreStatus(storage_ports::TransactionGuard&)>;
+    using UpdateDirectory = std::function<bool()>;
 
-    // Stages a change and commits it. Runs update_directory only once the change is published. An
-    // empty update_directory means that the change leaves the index, here and elsewhere, as it was.
+    // Stages a change and commits it. Runs update_directory only once the change is published;
+    // clears indexed_revision if update_directory returns false. An empty update_directory means
+    // that the change leaves the index, here and elsewhere, as it was.
     [[nodiscard]] storage_ports::StoreStatus commit(
-        const StageChange& stage, const std::function<void()>& update_directory);
+        const StageChange& stage, const UpdateDirectory& update_directory);
     // Returns the index update that saving character needs. It is empty when both the index and the
     // store already hold its ID and level. character must outlive the update.
-    [[nodiscard]] storage_ports::StoreResult<std::function<void()>> index_update(
+    [[nodiscard]] storage_ports::StoreResult<UpdateDirectory> index_update(
         storage_ports::CharacterKey key, const persistence_dto::CharacterRecord& character);
     // Returns the account key names, if it lists the character.
     [[nodiscard]] storage_ports::StoreResult<persistence_dto::AccountRecord> load_owner(

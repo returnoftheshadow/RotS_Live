@@ -54,7 +54,7 @@ struct AccountPreferences {
     // Legacy ANSI color code slots indexed by MAX_COLOR_FIELDS.
     char colors[MAX_COLOR_FIELDS] = {};
     // Extended color slot definitions paired with `colors`.
-    color_slot_data color_settings[MAX_COLOR_FIELDS] = {};
+    ColorSlotData color_settings[MAX_COLOR_FIELDS] = { };
 };
 
 // Serialized account record stored on disk under accounts/<bucket>/<email>/.

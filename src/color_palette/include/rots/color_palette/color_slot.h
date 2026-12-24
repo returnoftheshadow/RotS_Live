@@ -19,35 +19,35 @@ inline constexpr int CBCYN = 13;
 inline constexpr int CBWHT = 14;
 
 // How a foreground or background color value is stored and rendered.
-enum color_value_mode {
+enum class ColorValueMode : unsigned char {
     // Inherit terminal default (or legacy foreground color if set).
-    COLOR_VALUE_DEFAULT = 0,
-    // Render using the 16-color palette index stored in color_value_data::ansi.
-    COLOR_VALUE_ANSI16 = 1,
-    // Render using the 24-bit RGB triplet stored in color_value_data::red/green/blue.
-    COLOR_VALUE_TRUECOLOR = 2,
+    DEFAULT = 0,
+    // Render using the 16-color palette index stored in ColorValueData::ansi.
+    ANSI16 = 1,
+    // Render using the 24-bit RGB triplet stored in ColorValueData::red/green/blue.
+    TRUECOLOR = 2,
 };
 
 // One foreground or background color value for a color slot.
-struct color_value_data {
-    // Active representation; holds a color_value_mode enumerator.
-    unsigned char mode = COLOR_VALUE_DEFAULT;
+struct ColorValueData {
+    // Active representation determining whether ansi or red/green/blue is rendered.
+    ColorValueMode mode = ColorValueMode::DEFAULT;
     // ANSI-16 index (CNRM..CBWHT); also stores the nearest ANSI-16 fallback in truecolor mode.
     unsigned char ansi = CNRM;
-    // 8-bit red channel (0..255), used when mode is COLOR_VALUE_TRUECOLOR.
+    // 8-bit red channel (0..255), used when mode is ColorValueMode::TRUECOLOR.
     unsigned char red = 0;
-    // 8-bit green channel (0..255), used when mode is COLOR_VALUE_TRUECOLOR.
+    // 8-bit green channel (0..255), used when mode is ColorValueMode::TRUECOLOR.
     unsigned char green = 0;
-    // 8-bit blue channel (0..255), used when mode is COLOR_VALUE_TRUECOLOR.
+    // 8-bit blue channel (0..255), used when mode is ColorValueMode::TRUECOLOR.
     unsigned char blue = 0;
 };
 
 // Foreground and background color settings for one configurable color slot.
-struct color_slot_data {
+struct ColorSlotData {
     // Foreground color applied to text rendered in this slot.
-    color_value_data foreground;
+    ColorValueData foreground;
     // Background color applied to text rendered in this slot.
-    color_value_data background;
+    ColorValueData background;
 };
 
 #endif

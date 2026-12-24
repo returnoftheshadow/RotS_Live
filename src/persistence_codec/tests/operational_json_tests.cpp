@@ -1,4 +1,9 @@
 #include "../operational_json.h"
+#include "rots/persistence_dto/ban_record.h"
+#include "rots/persistence_dto/board_record.h"
+#include "rots/persistence_dto/mail_message.h"
+#include "rots/persistence_dto/operational_records.h"
+#include "rots/persistence_dto/pkill_record.h"
 #include <gtest/gtest.h>
 #include <limits>
 #include <string>

@@ -443,9 +443,9 @@ void expect_fixed_start_values(const char_file_u& stored)
     EXPECT_EQ(count_nonzero(professions.prof_exp), 0);
     EXPECT_EQ(count_nonzero(professions.specializations), 0);
     EXPECT_EQ(count_nonzero(professions.colors), 0);
-    for (const color_slot_data& colour : professions.color_settings) {
-        EXPECT_EQ(colour.foreground.mode, COLOR_VALUE_DEFAULT);
-        EXPECT_EQ(colour.background.mode, COLOR_VALUE_DEFAULT);
+    for (const ColorSlotData& colour : professions.color_settings) {
+        EXPECT_EQ(colour.foreground.mode, ColorValueMode::DEFAULT);
+        EXPECT_EQ(colour.background.mode, ColorValueMode::DEFAULT);
     }
 }
 

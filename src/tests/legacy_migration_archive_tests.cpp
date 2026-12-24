@@ -452,8 +452,10 @@ TEST_F(LegacyMigrationArchiveTest, ConversionArchivesOriginalsInsteadOfDeleting)
     EXPECT_FALSE(path_exists_no_throw(fixture.object_file));
     EXPECT_FALSE(path_exists_no_throw(fixture.exploits_file));
 
-    std::vector<legacy_archive::BundleSummary> bundles;
-    ASSERT_TRUE(legacy_archive::list_bundles(".", "aragorn", bundles, error_message)) << error_message;
+    const legacy_archive::ArchiveOutcome<std::vector<legacy_archive::BundleSummary>> listed
+        = legacy_archive::list_bundles(".", "aragorn");
+    ASSERT_TRUE(listed) << listed.error()->message;
+    const std::vector<legacy_archive::BundleSummary>& bundles = *listed.value();
     ASSERT_EQ(bundles.size(), 1u);
     EXPECT_EQ(bundles[0].bundle_id, "1700020000-4242");
 
@@ -505,9 +507,10 @@ TEST_F(LegacyMigrationArchiveTest, AdminLinkFailureLeavesLegacyFilesIntactWhenAc
     EXPECT_FALSE(account::account_object_file_exists(".", ACCOUNT_NAME, "boromir", &error_message));
     EXPECT_FALSE(account::account_exploit_file_exists(".", ACCOUNT_NAME, "boromir", &error_message));
 
-    std::vector<legacy_archive::BundleSummary> bundles;
-    ASSERT_TRUE(legacy_archive::list_bundles(".", "boromir", bundles, error_message)) << error_message;
-    EXPECT_TRUE(bundles.empty());
+    const legacy_archive::ArchiveOutcome<std::vector<legacy_archive::BundleSummary>> listed
+        = legacy_archive::list_bundles(".", "boromir");
+    ASSERT_TRUE(listed) << listed.error()->message;
+    EXPECT_TRUE(listed.value()->empty());
 
     // Email containing '%' in its local part must obfuscate the whole local part (not leak prefix).
     constexpr const char* PERCENT_EMAIL = "canary%owner@example.com";
@@ -548,9 +551,10 @@ TEST_F(LegacyMigrationArchiveTest, SecondLinkAfterConversionIsRefusedWithoutNewB
         << error_message;
     EXPECT_EQ(reloaded_account.updated_at, MIGRATED_AT);
 
-    std::vector<legacy_archive::BundleSummary> bundles;
-    ASSERT_TRUE(legacy_archive::list_bundles(".", "faramir", bundles, error_message)) << error_message;
-    EXPECT_EQ(bundles.size(), 1u);
+    const legacy_archive::ArchiveOutcome<std::vector<legacy_archive::BundleSummary>> listed
+        = legacy_archive::list_bundles(".", "faramir");
+    ASSERT_TRUE(listed) << listed.error()->message;
+    EXPECT_EQ(listed.value()->size(), 1u);
 }
 
 TEST_F(LegacyMigrationArchiveTest, ArchivesVersionedPlayerAndStaleFlatCopyWithOriginalNames)
@@ -578,8 +582,10 @@ TEST_F(LegacyMigrationArchiveTest, ArchivesVersionedPlayerAndStaleFlatCopyWithOr
     EXPECT_FALSE(path_exists_no_throw(stale_path));
     EXPECT_FALSE(path_exists_no_throw(versioned_path));
 
-    std::vector<legacy_archive::BundleSummary> bundles;
-    ASSERT_TRUE(legacy_archive::list_bundles(".", "gimli", bundles, error_message)) << error_message;
+    const legacy_archive::ArchiveOutcome<std::vector<legacy_archive::BundleSummary>> listed
+        = legacy_archive::list_bundles(".", "gimli");
+    ASSERT_TRUE(listed) << listed.error()->message;
+    const std::vector<legacy_archive::BundleSummary>& bundles = *listed.value();
     ASSERT_EQ(bundles.size(), 1u);
     const std::filesystem::path versioned_filename = versioned_path.filename();
     expect_archived_file_matches(
@@ -599,8 +605,10 @@ TEST_F(LegacyMigrationArchiveTest, ArchivesZeroByteExploitsAndRefusesZeroByteObj
         ".", ACCOUNT_NAME, "legolas", MIGRATED_AT, nullptr, nullptr, &error_message))
         << error_message;
 
-    std::vector<legacy_archive::BundleSummary> solo_bundles;
-    ASSERT_TRUE(legacy_archive::list_bundles(".", "legolas", solo_bundles, error_message)) << error_message;
+    const legacy_archive::ArchiveOutcome<std::vector<legacy_archive::BundleSummary>> solo_listed
+        = legacy_archive::list_bundles(".", "legolas");
+    ASSERT_TRUE(solo_listed) << solo_listed.error()->message;
+    const std::vector<legacy_archive::BundleSummary>& solo_bundles = *solo_listed.value();
     ASSERT_EQ(solo_bundles.size(), 1u);
     EXPECT_EQ(solo_bundles[0].relative_files.size(), 1u);
     EXPECT_EQ(solo_bundles[0].relative_files[0], "players/legolas");
@@ -612,8 +620,10 @@ TEST_F(LegacyMigrationArchiveTest, ArchivesZeroByteExploitsAndRefusesZeroByteObj
         ".", ACCOUNT_NAME, "merry", MIGRATED_AT, nullptr, nullptr, &error_message))
         << error_message;
 
-    std::vector<legacy_archive::BundleSummary> empty_bundles;
-    ASSERT_TRUE(legacy_archive::list_bundles(".", "merry", empty_bundles, error_message)) << error_message;
+    const legacy_archive::ArchiveOutcome<std::vector<legacy_archive::BundleSummary>> empty_listed
+        = legacy_archive::list_bundles(".", "merry");
+    ASSERT_TRUE(empty_listed) << empty_listed.error()->message;
+    const std::vector<legacy_archive::BundleSummary>& empty_bundles = *empty_listed.value();
     ASSERT_EQ(empty_bundles.size(), 1u);
     ASSERT_EQ(empty_bundles[0].relative_files.size(), 3u);
     expect_archived_file_matches(
@@ -673,16 +683,18 @@ TEST_F(LegacyMigrationArchiveTest, UsesZzzBucketForNonLetterStartsAndNumericBund
 
     // Reserve 11 bundles at the exact same timestamp and idnum to verify numeric sort (-2 < -10).
     for (int iteration = 0; iteration < 11; ++iteration) {
-        legacy_archive::ReservedBundle reserved;
-        ASSERT_TRUE(legacy_archive::reserve_bundle(".", "pippin", MIGRATED_AT, 7002, reserved, error_message))
-            << error_message;
+        const legacy_archive::ArchiveOutcome<legacy_archive::ReservedBundle> reserved_outcome
+            = legacy_archive::reserve_bundle(".", "pippin", MIGRATED_AT, 7002);
+        ASSERT_TRUE(reserved_outcome) << reserved_outcome.error()->message;
+        legacy_archive::ReservedBundle reserved = *reserved_outcome.value();
         const std::filesystem::path dummy_player = std::filesystem::path("players") / "P-T" / "pippin";
         const std::string payload = "payload-" + std::to_string(iteration);
         write_bytes_file(dummy_player, payload);
         legacy_archive::LegacyFileSet sources;
         sources.player_file = dummy_player;
-        legacy_archive::ArchivedBundle archived;
-        ASSERT_TRUE(legacy_archive::archive_files(reserved, sources, archived, error_message)) << error_message;
+        const legacy_archive::ArchiveOutcome<legacy_archive::ArchivedBundle> archived
+            = legacy_archive::archive_files(reserved, sources);
+        ASSERT_TRUE(archived) << archived.error()->message;
     }
 
     // Place an empty dir and a non-bundle dir; list_bundles must skip both cleanly.
@@ -691,8 +703,10 @@ TEST_F(LegacyMigrationArchiveTest, UsesZzzBucketForNonLetterStartsAndNumericBund
     create_directory_checked(pippin_dir / "not-a-bundle");
     write_bytes_file(pippin_dir / "stray-file.txt", "ignored");
 
-    std::vector<legacy_archive::BundleSummary> bundles;
-    ASSERT_TRUE(legacy_archive::list_bundles(".", "pippin", bundles, error_message)) << error_message;
+    const legacy_archive::ArchiveOutcome<std::vector<legacy_archive::BundleSummary>> listed
+        = legacy_archive::list_bundles(".", "pippin");
+    ASSERT_TRUE(listed) << listed.error()->message;
+    const std::vector<legacy_archive::BundleSummary>& bundles = *listed.value();
     ASSERT_EQ(bundles.size(), 11u);
     EXPECT_EQ(bundles[0].bundle_id, "1700020000-7002");
     for (std::size_t index = 1; index < bundles.size(); ++index) {
@@ -768,8 +782,10 @@ TEST_F(LegacyMigrationArchiveTest, ArchivedCharacterRemainsUnfindableAfterRename
     EXPECT_FALSE(account::admin_link_and_migrate_character(
         ".", ACCOUNT_NAME, "frodo", MIGRATED_AT + 21, nullptr, nullptr, &error_message));
 
-    std::vector<legacy_archive::BundleSummary> bundles;
-    ASSERT_TRUE(legacy_archive::list_bundles(".", "frodo", bundles, error_message)) << error_message;
+    const legacy_archive::ArchiveOutcome<std::vector<legacy_archive::BundleSummary>> listed
+        = legacy_archive::list_bundles(".", "frodo");
+    ASSERT_TRUE(listed) << listed.error()->message;
+    const std::vector<legacy_archive::BundleSummary>& bundles = *listed.value();
     ASSERT_EQ(bundles.size(), 1u);
     expect_archived_file_matches(
         bundles[0].bundle_dir / "players" / "frodo", fixture.player_bytes, fixture.player_mtime);
@@ -780,10 +796,10 @@ TEST_F(LegacyMigrationArchiveTest, PartialArchiveFailureRollsBackMovedFilesAndMi
     const char_file_u stored = make_legacy_character("eomer", 7300);
     const LegacyFixturePaths fixture = write_legacy_character_fixture(stored);
 
-    legacy_archive::ReservedBundle reserved;
-    std::string error_message;
-    ASSERT_TRUE(legacy_archive::reserve_bundle(".", "eomer", MIGRATED_AT, 7300, reserved, error_message))
-        << error_message;
+    const legacy_archive::ArchiveOutcome<legacy_archive::ReservedBundle> reserved_outcome
+        = legacy_archive::reserve_bundle(".", "eomer", MIGRATED_AT, 7300);
+    ASSERT_TRUE(reserved_outcome) << reserved_outcome.error()->message;
+    legacy_archive::ReservedBundle reserved = *reserved_outcome.value();
 
     // Place a conflicting file at the archive exploits destination so the 3rd move fails.
     const std::filesystem::path blocker = reserved.bundle_dir / "exploits" / "eomer.exploits";
@@ -794,11 +810,13 @@ TEST_F(LegacyMigrationArchiveTest, PartialArchiveFailureRollsBackMovedFilesAndMi
     sources.object_file = fixture.object_file;
     sources.exploits_file = fixture.exploits_file;
 
-    legacy_archive::ArchivedBundle archived;
-    EXPECT_FALSE(legacy_archive::archive_files(reserved, sources, archived, error_message));
-    EXPECT_NE(error_message.find("Refusing to overwrite"), std::string::npos) << error_message;
+    const legacy_archive::ArchiveOutcome<legacy_archive::ArchivedBundle> archived
+        = legacy_archive::archive_files(reserved, sources);
+    ASSERT_FALSE(archived);
+    EXPECT_NE(archived.error()->message.find("Refusing to overwrite"), std::string::npos)
+        << archived.error()->message;
     EXPECT_FALSE(reserved.active);
-    EXPECT_TRUE(archived.moved_files.empty());
+    EXPECT_TRUE(archived.error()->unrestored_files.empty());
     EXPECT_FALSE(path_exists_no_throw(reserved.bundle_dir / "players" / "eomer"));
     EXPECT_FALSE(path_exists_no_throw(reserved.bundle_dir / "plrobjs" / "eomer.obj"));
     EXPECT_EQ(read_bytes_file(blocker), "blocker");
@@ -808,12 +826,15 @@ TEST_F(LegacyMigrationArchiveTest, PartialArchiveFailureRollsBackMovedFilesAndMi
     expect_archived_file_matches(fixture.exploits_file, fixture.exploits_bytes, fixture.exploits_mtime);
 
     // Missing required file cleans up the reserved bundle directory completely.
-    legacy_archive::ReservedBundle empty_reserved;
-    ASSERT_TRUE(legacy_archive::reserve_bundle(".", "eowyn", MIGRATED_AT, 7301, empty_reserved, error_message))
-        << error_message;
+    const legacy_archive::ArchiveOutcome<legacy_archive::ReservedBundle> empty_reserved_outcome
+        = legacy_archive::reserve_bundle(".", "eowyn", MIGRATED_AT, 7301);
+    ASSERT_TRUE(empty_reserved_outcome) << empty_reserved_outcome.error()->message;
+    legacy_archive::ReservedBundle empty_reserved = *empty_reserved_outcome.value();
     legacy_archive::LegacyFileSet missing_sources;
     missing_sources.player_file = std::filesystem::path("players") / "A-E" / "eowyn";
-    EXPECT_FALSE(legacy_archive::archive_files(empty_reserved, missing_sources, archived, error_message));
+    const legacy_archive::ArchiveOutcome<legacy_archive::ArchivedBundle> missing_result
+        = legacy_archive::archive_files(empty_reserved, missing_sources);
+    EXPECT_FALSE(missing_result);
     EXPECT_FALSE(path_exists_no_throw(empty_reserved.bundle_dir));
 }
 
@@ -880,8 +901,10 @@ TEST_F(LegacyMigrationArchiveTest, ExploitWritesLoadsAndRuntimeCleanupNeverTouch
     EXPECT_FALSE(path_exists_no_throw(staging_object_path));
     EXPECT_FALSE(path_exists_no_throw(staging_exploits_path));
 
-    std::vector<legacy_archive::BundleSummary> bundles;
-    ASSERT_TRUE(legacy_archive::list_bundles(".", "denethor", bundles, error_message)) << error_message;
+    const legacy_archive::ArchiveOutcome<std::vector<legacy_archive::BundleSummary>> listed
+        = legacy_archive::list_bundles(".", "denethor");
+    ASSERT_TRUE(listed) << listed.error()->message;
+    const std::vector<legacy_archive::BundleSummary>& bundles = *listed.value();
     ASSERT_EQ(bundles.size(), 1u);
     expect_archived_file_matches(
         bundles[0].bundle_dir / "players" / "denethor", fixture.player_bytes, fixture.player_mtime);
@@ -1076,9 +1099,10 @@ TEST_F(LegacyMigrationArchiveTest, RotstoolLegacyListAndRestoreSupportUnlinkWrit
     build_player_index();
 
     // Archive remains intact (write-once), and restoring over existing live files is refused.
-    std::vector<legacy_archive::BundleSummary> bundles;
-    ASSERT_TRUE(legacy_archive::list_bundles(".", "celeborn", bundles, error_message)) << error_message;
-    ASSERT_EQ(bundles.size(), 1u);
+    const legacy_archive::ArchiveOutcome<std::vector<legacy_archive::BundleSummary>> listed
+        = legacy_archive::list_bundles(".", "celeborn");
+    ASSERT_TRUE(listed) << listed.error()->message;
+    ASSERT_EQ(listed.value()->size(), 1u);
     out.str("");
     err.str("");
     EXPECT_EQ(rotstool::run_rotstool({ "legacy", "restore", "--lib", ".", "celeborn" }, out, err),
@@ -1136,9 +1160,11 @@ TEST_F(LegacyMigrationArchiveTest, RotstoolLegacyRestoreHandlesWindowsReservedZz
     // Tampered bundle containing another character's filename must be refused before copying.
     const std::filesystem::path con_bundle = legacy_archive::character_archive_directory(".", "con") / "1700020000-8101";
     write_bytes_file(con_bundle / "players" / "bob", "evil");
-    legacy_archive::RestoreResult restore_result;
-    EXPECT_FALSE(legacy_archive::restore_bundle(".", "con", "1700020000-8101", restore_result, error_message));
-    EXPECT_NE(error_message.find("unexpected file"), std::string::npos) << error_message;
+    const legacy_archive::ArchiveOutcome<legacy_archive::RestoreResult> restore_result
+        = legacy_archive::restore_bundle(".", "con", "1700020000-8101");
+    ASSERT_FALSE(restore_result);
+    EXPECT_NE(restore_result.error()->message.find("unexpected file"), std::string::npos)
+        << restore_result.error()->message;
     EXPECT_FALSE(path_exists_no_throw(std::filesystem::path("players") / "A-E" / "bob"));
 
     // Non-letter start lands in ZZZ bucket.
@@ -1161,24 +1187,29 @@ TEST_F(LegacyMigrationArchiveTest, ArchiveRollbackDoubleFaultLeavesUnrestoredFil
     const char_file_u stored = make_legacy_character("radagast", 8301);
     const LegacyFixturePaths fixture = write_legacy_character_fixture(stored);
 
-    legacy_archive::ReservedBundle reserved;
-    std::string error_message;
-    ASSERT_TRUE(legacy_archive::reserve_bundle(".", "radagast", MIGRATED_AT, 8301, reserved, error_message))
-        << error_message;
+    const legacy_archive::ArchiveOutcome<legacy_archive::ReservedBundle> reserved_outcome
+        = legacy_archive::reserve_bundle(".", "radagast", MIGRATED_AT, 8301);
+    ASSERT_TRUE(reserved_outcome) << reserved_outcome.error()->message;
+    legacy_archive::ReservedBundle reserved = *reserved_outcome.value();
 
     legacy_archive::LegacyFileSet sources;
     sources.player_file = fixture.player_file;
     sources.object_file = fixture.object_file;
     sources.exploits_file = fixture.exploits_file;
 
-    legacy_archive::ArchivedBundle archived;
-    ASSERT_TRUE(legacy_archive::archive_files(reserved, sources, archived, error_message)) << error_message;
+    const legacy_archive::ArchiveOutcome<legacy_archive::ArchivedBundle> archived_outcome
+        = legacy_archive::archive_files(reserved, sources);
+    ASSERT_TRUE(archived_outcome) << archived_outcome.error()->message;
+    legacy_archive::ArchivedBundle archived = *archived_outcome.value();
 
     // Occupy the original player path so rollback cannot overwrite it.
     write_bytes_file(fixture.player_file, "new-occupant");
 
-    EXPECT_FALSE(legacy_archive::rollback_archived_bundle(archived, error_message));
-    EXPECT_NE(error_message.find("Refusing to overwrite"), std::string::npos) << error_message;
+    const legacy_archive::ArchiveOutcome<legacy_archive::RollbackResult> rolled_back
+        = legacy_archive::rollback_archived_bundle(archived);
+    ASSERT_FALSE(rolled_back);
+    EXPECT_NE(rolled_back.error()->message.find("Refusing to overwrite"), std::string::npos)
+        << rolled_back.error()->message;
 
     // Only the unrestored player file remains tracked; sidecars rolled back cleanly.
     ASSERT_EQ(archived.moved_files.size(), 1u);
@@ -1203,9 +1234,10 @@ TEST_F(LegacyMigrationArchiveTest, RetainedLinkMovesRemainingLegacyFilesIntoANew
     const std::string note = account::retire_remaining_legacy_files_for_retained_link(
         ".", ACCOUNT_NAME, "radagast", MIGRATED_AT, staged);
 
-    std::vector<legacy_archive::BundleSummary> bundles;
-    std::string error_message;
-    ASSERT_TRUE(legacy_archive::list_bundles(".", "radagast", bundles, error_message)) << error_message;
+    const legacy_archive::ArchiveOutcome<std::vector<legacy_archive::BundleSummary>> listed
+        = legacy_archive::list_bundles(".", "radagast");
+    ASSERT_TRUE(listed) << listed.error()->message;
+    const std::vector<legacy_archive::BundleSummary>& bundles = *listed.value();
     ASSERT_EQ(bundles.size(), 1u);
     EXPECT_EQ(note, " Remaining live legacy files were moved to archive bundle '" + bundles[0].bundle_id + "'.");
     EXPECT_EQ(bundles[0].relative_files.size(), 3u);
@@ -1228,16 +1260,16 @@ TEST_F(LegacyMigrationArchiveTest, RetainedLinkCompletesAPartlyFilledBundle)
     std::filesystem::path versioned_file = fixture.player_file;
     versioned_file += ".20.1.1700000500.8303.0";
     write_bytes_file(versioned_file, fixture.player_bytes);
-    legacy_archive::ReservedBundle reserved;
-    std::string error_message;
-    ASSERT_TRUE(legacy_archive::reserve_bundle(".", "radagast", MIGRATED_AT, 8303, reserved, error_message))
-        << error_message;
+    const legacy_archive::ArchiveOutcome<legacy_archive::ReservedBundle> reserved_outcome
+        = legacy_archive::reserve_bundle(".", "radagast", MIGRATED_AT, 8303);
+    ASSERT_TRUE(reserved_outcome) << reserved_outcome.error()->message;
+    const legacy_archive::ReservedBundle& reserved = *reserved_outcome.value();
     legacy_archive::LegacyFileSet player_only;
     player_only.player_file = versioned_file;
-    legacy_archive::ArchivedBundle partial;
-    ASSERT_TRUE(legacy_archive::archive_remaining_files_into_bundle(
-        reserved.bundle_dir, reserved.bundle_id, player_only, partial, error_message))
-        << error_message;
+    const legacy_archive::ArchiveOutcome<legacy_archive::ArchivedBundle> partial
+        = legacy_archive::archive_remaining_files_into_bundle(
+            reserved.bundle_dir, reserved.bundle_id, player_only);
+    ASSERT_TRUE(partial) << partial.error()->message;
 
     account::StagedLegacyMigration staged;
     staged.sources.player_file = versioned_file;
@@ -1252,8 +1284,10 @@ TEST_F(LegacyMigrationArchiveTest, RetainedLinkCompletesAPartlyFilledBundle)
         ".", ACCOUNT_NAME, "radagast", MIGRATED_AT, staged);
     EXPECT_EQ(note, " Remaining live legacy files were moved to archive bundle '" + reserved.bundle_id + "'.");
 
-    std::vector<legacy_archive::BundleSummary> bundles;
-    ASSERT_TRUE(legacy_archive::list_bundles(".", "radagast", bundles, error_message)) << error_message;
+    const legacy_archive::ArchiveOutcome<std::vector<legacy_archive::BundleSummary>> listed
+        = legacy_archive::list_bundles(".", "radagast");
+    ASSERT_TRUE(listed) << listed.error()->message;
+    const std::vector<legacy_archive::BundleSummary>& bundles = *listed.value();
     ASSERT_EQ(bundles.size(), 1u);
     EXPECT_EQ(bundles[0].relative_files.size(), 4u);
     EXPECT_FALSE(path_exists_no_throw(fixture.player_file));
@@ -1264,23 +1298,24 @@ TEST_F(LegacyMigrationArchiveTest, RestoreRefusesLiveSidecarCollisionAndSymlinkI
     const char_file_u stored = make_legacy_character("arwen", 8401);
     const LegacyFixturePaths fixture = write_legacy_character_fixture(stored);
 
-    legacy_archive::ReservedBundle reserved;
-    std::string error_message;
-    ASSERT_TRUE(legacy_archive::reserve_bundle(".", "arwen", MIGRATED_AT, 8401, reserved, error_message))
-        << error_message;
+    const legacy_archive::ArchiveOutcome<legacy_archive::ReservedBundle> reserved_outcome
+        = legacy_archive::reserve_bundle(".", "arwen", MIGRATED_AT, 8401);
+    ASSERT_TRUE(reserved_outcome) << reserved_outcome.error()->message;
+    legacy_archive::ReservedBundle reserved = *reserved_outcome.value();
 
     legacy_archive::LegacyFileSet sources;
     sources.player_file = fixture.player_file;
     sources.object_file = fixture.object_file;
     sources.exploits_file = fixture.exploits_file;
 
-    legacy_archive::ArchivedBundle archived;
-    ASSERT_TRUE(legacy_archive::archive_files(reserved, sources, archived, error_message)) << error_message;
+    const legacy_archive::ArchiveOutcome<legacy_archive::ArchivedBundle> archived_outcome
+        = legacy_archive::archive_files(reserved, sources);
+    ASSERT_TRUE(archived_outcome) << archived_outcome.error()->message;
+    const legacy_archive::ArchivedBundle& archived = *archived_outcome.value();
 
     // Pre-create live object file only: restore must refuse without writing players/A-E/arwen.
     write_bytes_file(fixture.object_file, "existing-live-obj");
-    legacy_archive::RestoreResult restore_result;
-    EXPECT_FALSE(legacy_archive::restore_bundle(".", "arwen", archived.bundle_id, restore_result, error_message));
+    EXPECT_FALSE(legacy_archive::restore_bundle(".", "arwen", archived.bundle_id));
     EXPECT_FALSE(path_exists_no_throw(fixture.player_file));
     EXPECT_EQ(read_bytes_file(fixture.object_file), "existing-live-obj");
 
@@ -1289,7 +1324,7 @@ TEST_F(LegacyMigrationArchiveTest, RestoreRefusesLiveSidecarCollisionAndSymlinkI
     ASSERT_FALSE(remove_error) << remove_error.message();
 
     // Trailing-dash bundle id must be rejected.
-    EXPECT_FALSE(legacy_archive::restore_bundle(".", "arwen", "1700020000-8401-", restore_result, error_message));
+    EXPECT_FALSE(legacy_archive::restore_bundle(".", "arwen", "1700020000-8401-"));
 
     // Restoring into a fresh lib missing players/, plrobjs/, and exploits/ creates them cleanly.
     const std::filesystem::path fresh_lib = std::filesystem::path("fresh-restore-lib");
@@ -1306,17 +1341,20 @@ TEST_F(LegacyMigrationArchiveTest, RestoreRefusesLiveSidecarCollisionAndSymlinkI
     ASSERT_FALSE(time_error) << time_error.message();
     std::filesystem::last_write_time(fresh_archive_dir / "exploits" / "arwen.exploits", fixture.exploits_mtime, time_error);
     ASSERT_FALSE(time_error) << time_error.message();
-    legacy_archive::RestoreResult fresh_result;
-    ASSERT_TRUE(legacy_archive::restore_bundle(fresh_lib, "arwen", archived.bundle_id, fresh_result, error_message))
-        << error_message;
+    const legacy_archive::ArchiveOutcome<legacy_archive::RestoreResult> fresh_result
+        = legacy_archive::restore_bundle(fresh_lib, "arwen", archived.bundle_id);
+    ASSERT_TRUE(fresh_result) << fresh_result.error()->message;
     expect_archived_file_matches(fresh_lib / "players" / "A-E" / "arwen", fixture.player_bytes, fixture.player_mtime);
     expect_archived_file_matches(fresh_lib / "plrobjs" / "A-E" / "arwen.obj", fixture.object_bytes, fixture.object_mtime);
     expect_archived_file_matches(fresh_lib / "exploits" / "A-E" / "arwen.exploits", fixture.exploits_bytes, fixture.exploits_mtime);
 
     // Duplicate decoded destination (e.g. players/arwen and players/u-arwen) must be refused.
     write_bytes_file(archived.bundle_dir / "players" / "u-arwen", "dup");
-    EXPECT_FALSE(legacy_archive::restore_bundle(".", "arwen", archived.bundle_id, restore_result, error_message));
-    EXPECT_NE(error_message.find("duplicate destination"), std::string::npos) << error_message;
+    const legacy_archive::ArchiveOutcome<legacy_archive::RestoreResult> duplicate_restore
+        = legacy_archive::restore_bundle(".", "arwen", archived.bundle_id);
+    ASSERT_FALSE(duplicate_restore);
+    EXPECT_NE(duplicate_restore.error()->message.find("duplicate destination"), std::string::npos)
+        << duplicate_restore.error()->message;
     EXPECT_FALSE(path_exists_no_throw(fixture.player_file));
     std::filesystem::remove(archived.bundle_dir / "players" / "u-arwen", remove_error);
     ASSERT_FALSE(remove_error) << remove_error.message();
@@ -1335,10 +1373,12 @@ TEST_F(LegacyMigrationArchiveTest, RestoreRefusesLiveSidecarCollisionAndSymlinkI
         GTEST_SKIP() << "Filesystem does not support symlinks: " << symlink_error.message();
     }
 
-    std::vector<legacy_archive::BundleSummary> bundles;
-    EXPECT_FALSE(legacy_archive::list_bundles(".", "arwen", bundles, error_message));
-    EXPECT_NE(error_message.find("symlink"), std::string::npos) << error_message;
-    EXPECT_FALSE(legacy_archive::restore_bundle(".", "arwen", archived.bundle_id, restore_result, error_message));
+    const legacy_archive::ArchiveOutcome<std::vector<legacy_archive::BundleSummary>> symlink_listed
+        = legacy_archive::list_bundles(".", "arwen");
+    ASSERT_FALSE(symlink_listed);
+    EXPECT_NE(symlink_listed.error()->message.find("symlink"), std::string::npos)
+        << symlink_listed.error()->message;
+    EXPECT_FALSE(legacy_archive::restore_bundle(".", "arwen", archived.bundle_id));
     EXPECT_FALSE(path_exists_no_throw(fixture.player_file));
 }
 
@@ -1375,8 +1415,10 @@ TEST_F(LegacyMigrationArchiveTest, AdminLinkRefusesOverwritingExistingAccountNat
     ASSERT_TRUE(account::read_account_file(".", ACCOUNT_NAME, &reloaded, &error_message)) << error_message;
     EXPECT_EQ(reloaded.updated_at, MIGRATED_AT);
 
-    std::vector<legacy_archive::BundleSummary> bundles;
-    ASSERT_TRUE(legacy_archive::list_bundles(".", "elrond", bundles, error_message)) << error_message;
+    const legacy_archive::ArchiveOutcome<std::vector<legacy_archive::BundleSummary>> listed
+        = legacy_archive::list_bundles(".", "elrond");
+    ASSERT_TRUE(listed) << listed.error()->message;
+    const std::vector<legacy_archive::BundleSummary>& bundles = *listed.value();
     ASSERT_EQ(bundles.size(), 1u);
     expect_archived_file_matches(
         bundles[0].bundle_dir / "players" / "elrond", fixture.player_bytes, fixture.player_mtime);
@@ -1502,8 +1544,10 @@ TEST_F(LegacyMigrationArchiveTest, RotstoolLegacyRestoreUnlinkBacksUpReplacedAcc
     EXPECT_FALSE(account::account_exploit_file_exists(".", ACCOUNT_NAME, "faramir", &error_message));
 
     // list_bundles must skip replaced-account-* directories and keep the original bundle intact.
-    std::vector<legacy_archive::BundleSummary> bundles;
-    ASSERT_TRUE(legacy_archive::list_bundles(".", "faramir", bundles, error_message)) << error_message;
+    const legacy_archive::ArchiveOutcome<std::vector<legacy_archive::BundleSummary>> listed
+        = legacy_archive::list_bundles(".", "faramir");
+    ASSERT_TRUE(listed) << listed.error()->message;
+    const std::vector<legacy_archive::BundleSummary>& bundles = *listed.value();
     ASSERT_EQ(bundles.size(), 1u);
     EXPECT_EQ(bundles[0].idnum, 8502L);
     expect_archived_file_matches(
@@ -1513,23 +1557,23 @@ TEST_F(LegacyMigrationArchiveTest, RotstoolLegacyRestoreUnlinkBacksUpReplacedAcc
     // Calling backup_replaced_account_files twice at the same timestamp/idnum uses -2 suffix.
     const std::filesystem::path sample_source = std::filesystem::path("sample-account.json");
     write_bytes_file(sample_source, "sample-1");
-    legacy_archive::AccountBackupResult first_backup;
-    legacy_archive::AccountBackupResult second_backup;
-    ASSERT_TRUE(legacy_archive::backup_replaced_account_files(
-        ".", "samplechar", MIGRATED_AT, 42, { sample_source }, first_backup, error_message))
-        << error_message;
-    ASSERT_TRUE(legacy_archive::backup_replaced_account_files(
-        ".", "samplechar", MIGRATED_AT, 42, { sample_source }, second_backup, error_message))
-        << error_message;
-    EXPECT_EQ(first_backup.backup_id, "replaced-account-1700020000-42");
-    EXPECT_EQ(second_backup.backup_id, "replaced-account-1700020000-42-2");
+    const legacy_archive::ArchiveOutcome<legacy_archive::AccountBackupResult> first_backup
+        = legacy_archive::backup_replaced_account_files(
+            ".", "samplechar", MIGRATED_AT, 42, { sample_source });
+    ASSERT_TRUE(first_backup) << first_backup.error()->message;
+    const legacy_archive::ArchiveOutcome<legacy_archive::AccountBackupResult> second_backup
+        = legacy_archive::backup_replaced_account_files(
+            ".", "samplechar", MIGRATED_AT, 42, { sample_source });
+    ASSERT_TRUE(second_backup) << second_backup.error()->message;
+    EXPECT_EQ(first_backup.value()->backup_id, "replaced-account-1700020000-42");
+    EXPECT_EQ(second_backup.value()->backup_id, "replaced-account-1700020000-42-2");
 
     // Calling backup_replaced_account_files with missing files creates no directory.
-    legacy_archive::AccountBackupResult empty_backup;
-    ASSERT_TRUE(legacy_archive::backup_replaced_account_files(
-        ".", "nobody", MIGRATED_AT, 1, { "accounts/missing.character.json" }, empty_backup, error_message))
-        << error_message;
-    EXPECT_TRUE(empty_backup.backup_id.empty());
+    const legacy_archive::ArchiveOutcome<legacy_archive::AccountBackupResult> empty_backup
+        = legacy_archive::backup_replaced_account_files(
+            ".", "nobody", MIGRATED_AT, 1, { "accounts/missing.character.json" });
+    ASSERT_TRUE(empty_backup) << empty_backup.error()->message;
+    EXPECT_TRUE(empty_backup.value()->backup_id.empty());
     const std::filesystem::path nobody_archive_dir = legacy_archive::character_archive_directory(".", "nobody");
     EXPECT_FALSE(path_exists_no_throw(nobody_archive_dir));
 
@@ -1541,9 +1585,8 @@ TEST_F(LegacyMigrationArchiveTest, RotstoolLegacyRestoreUnlinkBacksUpReplacedAcc
     std::error_code symlink_error;
     std::filesystem::create_symlink(cwd / sample_source, symlink_source, symlink_error);
     if (!symlink_error) {
-        legacy_archive::AccountBackupResult symlink_backup;
         EXPECT_FALSE(legacy_archive::backup_replaced_account_files(
-            ".", "symlinkchar", MIGRATED_AT, 43, { symlink_source }, symlink_backup, error_message));
+            ".", "symlinkchar", MIGRATED_AT, 43, { symlink_source }));
         const std::filesystem::path symlink_char_dir = legacy_archive::character_archive_directory(".", "symlinkchar");
         EXPECT_FALSE(path_exists_no_throw(symlink_char_dir));
     }

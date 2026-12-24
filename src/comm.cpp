@@ -1450,29 +1450,29 @@ void game_loop(SocketType s, const GameRunSettings& settings)
             return;
         }
         perf_begin_pulse();
-        perf_enter_step(PerfStep::Connections);
+        perf_enter_step(PerfStep::CONNECTIONS);
         accept_new_connection(s, input_set);
         close_failed_connections(input_set, output_set, exception_set);
-        perf_end_step(PerfStep::Connections);
-        perf_enter_step(PerfStep::Input);
+        perf_end_step(PerfStep::CONNECTIONS);
+        perf_enter_step(PerfStep::INPUT);
         read_typed_input(input_set);
-        perf_end_step(PerfStep::Input);
+        perf_end_step(PerfStep::INPUT);
         /* Delayed actions that finish this pulse run before anything typed this pulse. */
-        perf_enter_step(PerfStep::Delayed);
+        perf_enter_step(PerfStep::DELAYED);
         process_waiting_list();
-        perf_end_step(PerfStep::Delayed);
-        perf_enter_step(PerfStep::Commands);
+        perf_end_step(PerfStep::DELAYED);
+        perf_enter_step(PerfStep::COMMANDS);
         run_typed_commands(settings.entry_policy);
-        perf_end_step(PerfStep::Commands);
-        perf_enter_step(PerfStep::Output);
+        perf_end_step(PerfStep::COMMANDS);
+        perf_enter_step(PerfStep::OUTPUT);
         send_buffered_output(output_set);
-        perf_end_step(PerfStep::Output);
-        perf_enter_step(PerfStep::Connections);
+        perf_end_step(PerfStep::OUTPUT);
+        perf_enter_step(PerfStep::CONNECTIONS);
         close_finished_connections();
-        perf_end_step(PerfStep::Connections);
-        perf_enter_step(PerfStep::Prompts);
+        perf_end_step(PerfStep::CONNECTIONS);
+        perf_enter_step(PerfStep::PROMPTS);
         send_prompts();
-        perf_end_step(PerfStep::Prompts);
+        perf_end_step(PerfStep::PROMPTS);
         heartbeat.run_pass();
         perf_end_pulse();
 

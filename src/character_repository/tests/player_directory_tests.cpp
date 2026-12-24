@@ -116,7 +116,8 @@ TEST(PlayerDirectory, AnIdIsUsedByAnotherUntilItsCharacterIsRemoved)
     EXPECT_FALSE(directory.used_by_another(PersistentId { 5u }, "Aragorn"));
     EXPECT_FALSE(directory.used_by_another(PersistentId { 6u }, "gimli"));
 
-    directory.remove("Aragorn");
+    EXPECT_TRUE(directory.remove("Aragorn"));
+    EXPECT_FALSE(directory.remove("Aragorn"));
     EXPECT_EQ(describe(directory, "aragorn"), "unknown");
     EXPECT_FALSE(directory.used_by_another(PersistentId { 5u }, "gimli"));
     EXPECT_EQ(describe(directory, "gimli"), "two@example.com 7 30");
@@ -125,7 +126,7 @@ TEST(PlayerDirectory, AnIdIsUsedByAnotherUntilItsCharacterIsRemoved)
 TEST(PlayerDirectory, ARenamedCharacterKeepsItsOwnerIdAndLevel)
 {
     PlayerDirectory directory = make_directory();
-    directory.rename("aragorn", "Strider");
+    EXPECT_TRUE(directory.rename("aragorn", "Strider"));
     EXPECT_EQ(describe(directory, "aragorn"), "unknown");
     EXPECT_EQ(describe(directory, "strider"), "one@example.com 5 20");
     EXPECT_EQ(directory.find("strider")->name, "strider");
@@ -133,13 +134,24 @@ TEST(PlayerDirectory, ARenamedCharacterKeepsItsOwnerIdAndLevel)
     EXPECT_TRUE(directory.used_by_another(PersistentId { 5u }, "aragorn"));
 }
 
+TEST(PlayerDirectory, RefusedRenameLeavesDirectoryIntact)
+{
+    PlayerDirectory directory = make_directory();
+    EXPECT_FALSE(directory.rename("boromir", "Strider"));
+    EXPECT_FALSE(directory.rename("aragorn", "Gimli"));
+    EXPECT_EQ(describe(directory, "aragorn"), "one@example.com 5 20");
+    EXPECT_EQ(describe(directory, "gimli"), "two@example.com 7 30");
+    EXPECT_TRUE(directory.used_by_another(PersistentId { 5u }, "gimli"));
+    EXPECT_TRUE(directory.used_by_another(PersistentId { 7u }, "aragorn"));
+}
+
 TEST(PlayerDirectory, ASavedCharacterReplacesItsIdAndLevel)
 {
     PlayerDirectory directory = make_directory();
-    directory.update("Legolas", PersistentId { 9u }, 3);
+    EXPECT_TRUE(directory.update("Legolas", PersistentId { 9u }, 3));
     EXPECT_EQ(describe(directory, "legolas"), "one@example.com 9 3");
     EXPECT_TRUE(directory.used_by_another(PersistentId { 9u }, "gimli"));
-    directory.update("legolas", PersistentId { 10u }, 4);
+    EXPECT_TRUE(directory.update("legolas", PersistentId { 10u }, 4));
     EXPECT_FALSE(directory.used_by_another(PersistentId { 9u }, "gimli"));
     EXPECT_TRUE(directory.used_by_another(PersistentId { 10u }, "gimli"));
 }
@@ -147,13 +159,14 @@ TEST(PlayerDirectory, ASavedCharacterReplacesItsIdAndLevel)
 TEST(PlayerDirectory, AConflictingUpdateLeavesBothCharactersAndIdsIntact)
 {
     PlayerDirectory directory = make_directory();
-    directory.update("Aragorn", PersistentId { 7u }, 42);
+    EXPECT_FALSE(directory.update("Boromir", PersistentId { 12u }, 5));
+    EXPECT_FALSE(directory.update("Aragorn", PersistentId { 7u }, 42));
     EXPECT_EQ(describe(directory, "aragorn"), "one@example.com 5 20");
     EXPECT_EQ(describe(directory, "gimli"), "two@example.com 7 30");
     EXPECT_TRUE(directory.used_by_another(PersistentId { 5u }, "gimli"));
     EXPECT_TRUE(directory.used_by_another(PersistentId { 7u }, "aragorn"));
 
-    directory.update("Aragorn", PersistentId { 0u }, 42);
+    EXPECT_FALSE(directory.update("Aragorn", PersistentId { 0u }, 42));
     EXPECT_EQ(describe(directory, "aragorn"), "one@example.com 5 20");
     EXPECT_TRUE(directory.used_by_another(PersistentId { 5u }, "gimli"));
     EXPECT_FALSE(directory.used_by_another(PersistentId { 0u }, "gimli"));

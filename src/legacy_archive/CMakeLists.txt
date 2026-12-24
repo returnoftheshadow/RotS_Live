@@ -8,6 +8,7 @@ endif()
 include(../cmake/RotsLeaf.cmake)
 rots_leaf(legacy_archive
     LAYER 2
+    PUBLIC_DEPENDS outcome
     PRIVATE_DEPENDS storage_keys text_formatting
     SOURCES legacy_character_archive.cpp
     TESTS tests/legacy_character_archive_tests.cpp

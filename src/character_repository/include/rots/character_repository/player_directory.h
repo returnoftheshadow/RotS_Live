@@ -43,12 +43,15 @@ public:
 
     // Adds a character, replacing nothing. Call only when neither its name nor its ID is in use.
     void add(const Entry& entry);
-    // Records a saved ID and level. Unknown names, zero and another name's ID change nothing.
-    void update(std::string_view name, domain_ids::PersistentId persistent_id, std::int32_t level);
-    // Moves a listed character to a name that is not in use.
-    void rename(std::string_view name, std::string_view new_name);
-    // Forgets name and its ID.
-    void remove(std::string_view name);
+    // Records a saved ID and level. Returns false without modifying the directory if name is
+    // unknown, persistent_id is zero, or persistent_id belongs to another character.
+    [[nodiscard]] bool update(
+        std::string_view name, domain_ids::PersistentId persistent_id, std::int32_t level);
+    // Moves a listed character to new_name. Returns false without modifying the directory if name
+    // is unknown or new_name is already in use by another character.
+    [[nodiscard]] bool rename(std::string_view name, std::string_view new_name);
+    // Removes name and its ID from the directory. Returns false when name is not listed.
+    [[nodiscard]] bool remove(std::string_view name);
 
 private:
     std::map<std::string, Entry, std::less<>> entries; // Every listed character by name.

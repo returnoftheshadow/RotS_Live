@@ -72,12 +72,12 @@ void set_nonblocking(SocketType socket_handle)
     }
 }
 
-ssize_type read_socket(SocketType socket_handle, void* out_buffer, size_t length)
+ssize_type read_socket(SocketType socket_handle, void* out_buffer, std::size_t length)
 {
     return ::read(socket_handle, out_buffer, length);
 }
 
-ssize_type write_socket(SocketType socket_handle, const void* buffer, size_t length)
+ssize_type write_socket(SocketType socket_handle, const void* buffer, std::size_t length)
 {
     return ::write(socket_handle, buffer, length);
 }
@@ -105,7 +105,7 @@ bool read_connection_quality(SocketType socket_handle, ConnectionQuality* out_qu
     // Older kernels may populate a shorter tcp_info prefix and report the written length.
     tcp_info info = {};
     socklen_t info_length = sizeof(info);
-    constexpr size_t NEEDED_LENGTH = offsetof(tcp_info, tcpi_total_retrans) + sizeof(info.tcpi_total_retrans);
+    constexpr std::size_t NEEDED_LENGTH = offsetof(tcp_info, tcpi_total_retrans) + sizeof(info.tcpi_total_retrans);
     const int option_result = getsockopt(socket_handle, IPPROTO_TCP, TCP_INFO, &info, &info_length);
     if (option_result != 0 || info_length < NEEDED_LENGTH) {
         return false;
@@ -114,7 +114,7 @@ bool read_connection_quality(SocketType socket_handle, ConnectionQuality* out_qu
     out_quality->round_trip_us = info.tcpi_rtt;
     out_quality->total_resent = info.tcpi_total_retrans;
     // 127.x.x.x and connections matching our own bound address are always local to this machine.
-    const uint32_t peer_host_order = ntohl(peer_address);
+    const std::uint32_t peer_host_order = ntohl(peer_address);
     out_quality->same_machine = (own_address == peer_address) || ((peer_host_order >> 24) == 127);
     return true;
 #else

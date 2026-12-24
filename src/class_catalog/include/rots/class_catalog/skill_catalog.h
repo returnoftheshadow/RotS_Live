@@ -46,9 +46,9 @@ struct SkillEntry {
 // Returns the display name for skill slot index, or an empty view if out of range or unused.
 [[nodiscard]] std::string_view skill_name(int index);
 
-// Returns the lowest skill index whose exact file_key matches key among named skills, or -1 if
-// none matches. Empty keys and unnamed slots are never matched.
-[[nodiscard]] int find_skill_index_for_file_key(std::string_view key);
+// Returns the lowest skill index whose exact file_key matches key among named skills, or
+// std::nullopt if none matches. Empty keys and unnamed slots are never matched.
+[[nodiscard]] std::optional<int> find_skill_index_for_file_key(std::string_view key);
 
 // Returns the specialization name for specialization (0 to SPECIALIZATION_COUNT - 1), or an empty
 // view if out of range.

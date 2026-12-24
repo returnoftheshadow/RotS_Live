@@ -50,6 +50,20 @@ namespace {
         std::uint64_t sequence = 1;
     };
 
+    // Newly reserved write-once directory and its unique identifier.
+    struct ReservedDirectory {
+        // Full path to the newly created directory.
+        std::filesystem::path dir;
+        // Unique directory basename (<base_id>[-<seq>]).
+        std::string id;
+    };
+
+    // Builds an ArchiveFailure with no unrestored files.
+    ArchiveFailure make_failure(ArchiveError code, std::string message)
+    {
+        return ArchiveFailure { code, std::move(message), { } };
+    }
+
     // Appends detail to in_out_error_message without hiding an earlier diagnostic.
     void append_error(std::string& in_out_error_message, std::string_view detail)
     {
@@ -127,21 +141,20 @@ namespace {
     }
 
     // Parses an unsigned base-10 integer strictly without leading/trailing noise.
-    bool parse_uint64(std::string_view text, std::uint64_t& out_value)
+    std::optional<std::uint64_t> parse_uint64(std::string_view text)
     {
         if (text.empty()) {
-            return false;
+            return std::nullopt;
         }
 
         std::uint64_t value = 0;
         const char* const end = text.data() + text.size();
         const std::from_chars_result parsed = std::from_chars(text.data(), end, value);
         if (parsed.ec != std::errc() || parsed.ptr != end) {
-            return false;
+            return std::nullopt;
         }
 
-        out_value = value;
-        return true;
+        return value;
     }
 
     // Parses <migrated_at>-<idnum>[-<seq>] so sequence 10 sorts after sequence 2.
@@ -167,11 +180,13 @@ namespace {
             }
         }
 
-        if (!parse_uint64(timestamp_part, parsed.migrated_at)) {
+        const std::optional<std::uint64_t> parsed_timestamp = parse_uint64(timestamp_part);
+        if (!parsed_timestamp) {
             return parsed;
         }
 
-        if (!parse_uint64(idnum_part, parsed.idnum)) {
+        const std::optional<std::uint64_t> parsed_idnum = parse_uint64(idnum_part);
+        if (!parsed_idnum) {
             return parsed;
         }
 
@@ -180,12 +195,15 @@ namespace {
         }
 
         if (!sequence_part.empty()) {
-            const bool parsed_sequence = parse_uint64(sequence_part, parsed.sequence);
-            if (!parsed_sequence || parsed.sequence == 0) {
+            const std::optional<std::uint64_t> parsed_sequence = parse_uint64(sequence_part);
+            if (!parsed_sequence || *parsed_sequence == 0) {
                 return parsed;
             }
+            parsed.sequence = *parsed_sequence;
         }
 
+        parsed.migrated_at = *parsed_timestamp;
+        parsed.idnum = *parsed_idnum;
         parsed.valid = true;
         return parsed;
     }
@@ -199,43 +217,45 @@ namespace {
             && parsed->fields == keys::PlayerFileFields::NUMBERS;
     }
 
-    // Checks non-following symlink_status of path, distinguishing missing from error.
-    bool inspect_symlink_status(const std::filesystem::path& path,
-        std::filesystem::file_status& out_status, std::string& out_error_message)
+    // Returns non-following symlink_status of path, treating missing entries as file_type::not_found.
+    ArchiveOutcome<std::filesystem::file_status> inspect_symlink_status(
+        const std::filesystem::path& path)
     {
         std::error_code error;
-        out_status = std::filesystem::symlink_status(path, error);
+        const std::filesystem::file_status status = std::filesystem::symlink_status(path, error);
         if (error && error != std::errc::no_such_file_or_directory) {
             const std::string path_text = path.string();
             const std::string error_text = error.message();
-            out_error_message = "Failed to inspect '" + path_text + "': " + error_text;
-            return false;
+            return ArchiveOutcome<std::filesystem::file_status>::failure(make_failure(
+                ArchiveError::IO_FAILURE,
+                "Failed to inspect '" + path_text + "': " + error_text));
         }
 
         if (error == std::errc::no_such_file_or_directory) {
-            out_status = std::filesystem::file_status(std::filesystem::file_type::not_found);
+            return ArchiveOutcome<std::filesystem::file_status>::success(
+                std::filesystem::file_status(std::filesystem::file_type::not_found));
         }
 
-        return true;
+        return ArchiveOutcome<std::filesystem::file_status>::success(status);
     }
 
     // Creates a single directory with owner-only permissions without following symlinks.
-    bool create_directory_private(const std::filesystem::path& directory,
-        std::string& out_error_message)
+    ArchiveStatus create_directory_private(const std::filesystem::path& directory)
     {
-        std::filesystem::file_status status;
-        if (!inspect_symlink_status(directory, status, out_error_message)) {
-            return false;
+        const ArchiveOutcome<std::filesystem::file_status> status = inspect_symlink_status(directory);
+        if (!status) {
+            return ArchiveStatus::failure(*status.error());
         }
 
-        if (status.type() == std::filesystem::file_type::directory) {
-            return true;
+        if (status.value()->type() == std::filesystem::file_type::directory) {
+            return ArchiveStatus::success({ });
         }
 
-        if (status.type() != std::filesystem::file_type::not_found) {
+        if (status.value()->type() != std::filesystem::file_type::not_found) {
             const std::string directory_text = directory.string();
-            out_error_message = "Path '" + directory_text + "' exists and is not a directory.";
-            return false;
+            return ArchiveStatus::failure(make_failure(
+                ArchiveError::UNSAFE_PATH,
+                "Path '" + directory_text + "' exists and is not a directory."));
         }
 
         std::error_code create_error;
@@ -243,143 +263,156 @@ namespace {
         if (create_error && create_error != std::errc::file_exists) {
             const std::string directory_text = directory.string();
             const std::string create_error_text = create_error.message();
-            out_error_message = "Failed to create directory '" + directory_text + "': " + create_error_text;
-            return false;
+            return ArchiveStatus::failure(make_failure(
+                ArchiveError::IO_FAILURE,
+                "Failed to create directory '" + directory_text + "': " + create_error_text));
         }
 
         if (!created) {
-            std::filesystem::file_status recheck_status;
-            if (!inspect_symlink_status(directory, recheck_status, out_error_message)) {
-                return false;
+            const ArchiveOutcome<std::filesystem::file_status> recheck_status
+                = inspect_symlink_status(directory);
+            if (!recheck_status) {
+                return ArchiveStatus::failure(*recheck_status.error());
             }
 
-            if (recheck_status.type() != std::filesystem::file_type::directory) {
+            if (recheck_status.value()->type() != std::filesystem::file_type::directory) {
                 const std::string directory_text = directory.string();
-                out_error_message = "Path '" + directory_text + "' exists and is not a directory.";
-                return false;
+                return ArchiveStatus::failure(make_failure(
+                    ArchiveError::UNSAFE_PATH,
+                    "Path '" + directory_text + "' exists and is not a directory."));
             }
 
-            return true;
+            return ArchiveStatus::success({ });
         }
 
         std::error_code perm_error;
         std::filesystem::permissions(
-            directory, std::filesystem::perms::owner_all, std::filesystem::perm_options::replace | std::filesystem::perm_options::nofollow, perm_error);
+            directory, std::filesystem::perms::owner_all,
+            std::filesystem::perm_options::replace | std::filesystem::perm_options::nofollow,
+            perm_error);
         if (perm_error) {
             std::error_code remove_error;
             std::filesystem::remove(directory, remove_error);
             const std::string directory_text = directory.string();
             const std::string perm_error_text = perm_error.message();
-            out_error_message = "Failed to restrict permissions on '" + directory_text + "': " + perm_error_text;
+            std::string message = "Failed to restrict permissions on '" + directory_text + "': " + perm_error_text;
             if (remove_error && remove_error != std::errc::no_such_file_or_directory) {
                 const std::string remove_error_text = remove_error.message();
-                append_error(out_error_message,
+                append_error(message,
                     "Also failed to remove newly created directory: " + remove_error_text);
             }
-            return false;
+
+            return ArchiveStatus::failure(make_failure(ArchiveError::IO_FAILURE, std::move(message)));
         }
 
-        return true;
+        return ArchiveStatus::success({ });
     }
 
     // Appends <root>/legacy_archive/<bucket>/<folder_name> to out_folders when it exists.
     // Fails if the folder or any ancestor under root_directory is a symlink or not a directory.
-    bool append_existing_folder(const std::filesystem::path& root_directory,
+    ArchiveStatus append_existing_folder(const std::filesystem::path& root_directory,
         std::string_view bucket, std::string_view folder_name,
-        std::vector<std::filesystem::path>& out_folders, std::string& out_error_message)
+        std::vector<std::filesystem::path>& out_folders)
     {
         std::filesystem::path current = root_directory;
         const std::array<std::string_view, 3> parts = { ARCHIVE_ROOT_NAME, bucket, folder_name };
         for (const std::string_view part : parts) {
             current /= part;
-            std::filesystem::file_status status;
-            if (!inspect_symlink_status(current, status, out_error_message)) {
-                return false;
+            const ArchiveOutcome<std::filesystem::file_status> status
+                = inspect_symlink_status(current);
+            if (!status) {
+                return ArchiveStatus::failure(*status.error());
             }
 
-            if (status.type() == std::filesystem::file_type::not_found) {
-                out_error_message.clear();
-                return true;
+            if (status.value()->type() == std::filesystem::file_type::not_found) {
+                return ArchiveStatus::success({ });
             }
 
-            if (status.type() != std::filesystem::file_type::directory) {
+            if (status.value()->type() != std::filesystem::file_type::directory) {
                 const std::string current_text = current.string();
-                out_error_message = "Archive path '" + current_text + "' is not a regular directory.";
-                return false;
+                return ArchiveStatus::failure(make_failure(
+                    ArchiveError::UNSAFE_PATH,
+                    "Archive path '" + current_text + "' is not a regular directory."));
             }
         }
 
         out_folders.push_back(std::move(current));
-        out_error_message.clear();
-        return true;
+        return ArchiveStatus::success({ });
     }
 
-    // Populates out_folders with existing archive directories for normalized_name (unescaped
-    // folder first when applicable, then the encoded folder).
-    bool find_character_folders(const std::filesystem::path& root_directory,
-        std::string_view normalized_name, std::vector<std::filesystem::path>& out_folders,
-        std::string& out_error_message)
+    // Returns existing archive directories for normalized_name (unescaped folder first when
+    // applicable, then the encoded folder).
+    ArchiveOutcome<std::vector<std::filesystem::path>> find_character_folders(
+        const std::filesystem::path& root_directory, std::string_view normalized_name)
     {
-        out_folders.clear();
+        std::vector<std::filesystem::path> folders;
         const std::string_view bucket = keys::player_folder(normalized_name);
         const bool check_unescaped = may_be_stored_unescaped(normalized_name);
         if (check_unescaped) {
-            if (!append_existing_folder(
-                    root_directory, bucket, normalized_name, out_folders, out_error_message)) {
-                return false;
+            const ArchiveStatus status
+                = append_existing_folder(root_directory, bucket, normalized_name, folders);
+            if (!status) {
+                return ArchiveOutcome<std::vector<std::filesystem::path>>::failure(*status.error());
             }
         }
 
         const std::string encoded_name = encode_portable_segment(normalized_name);
-        return append_existing_folder(
-            root_directory, bucket, encoded_name, out_folders, out_error_message);
+        const ArchiveStatus encoded_status
+            = append_existing_folder(root_directory, bucket, encoded_name, folders);
+        if (!encoded_status) {
+            return ArchiveOutcome<std::vector<std::filesystem::path>>::failure(*encoded_status.error());
+        }
+
+        return ArchiveOutcome<std::vector<std::filesystem::path>>::success(std::move(folders));
     }
 
-    // Ensures target directory exists relative to root_directory without following symlinks.
-    bool ensure_archive_path_private(const std::filesystem::path& root_directory,
-        std::string_view bucket, std::string_view encoded_name,
-        std::filesystem::path& out_char_dir, std::string& out_error_message)
+    // Ensures <root>/legacy_archive/<bucket>/<encoded_name> exists without following symlinks.
+    ArchiveOutcome<std::filesystem::path> ensure_archive_path_private(
+        const std::filesystem::path& root_directory, std::string_view bucket,
+        std::string_view encoded_name)
     {
         const std::filesystem::path archive_root = root_directory / ARCHIVE_ROOT_NAME;
-        if (!create_directory_private(archive_root, out_error_message)) {
-            return false;
+        const ArchiveStatus root_status = create_directory_private(archive_root);
+        if (!root_status) {
+            return ArchiveOutcome<std::filesystem::path>::failure(*root_status.error());
         }
 
         const std::filesystem::path bucket_dir = archive_root / bucket;
-        if (!create_directory_private(bucket_dir, out_error_message)) {
-            return false;
+        const ArchiveStatus bucket_status = create_directory_private(bucket_dir);
+        if (!bucket_status) {
+            return ArchiveOutcome<std::filesystem::path>::failure(*bucket_status.error());
         }
 
-        out_char_dir = bucket_dir / encoded_name;
-        return create_directory_private(out_char_dir, out_error_message);
+        std::filesystem::path char_dir = bucket_dir / encoded_name;
+        const ArchiveStatus char_status = create_directory_private(char_dir);
+        if (!char_status) {
+            return ArchiveOutcome<std::filesystem::path>::failure(*char_status.error());
+        }
+
+        return ArchiveOutcome<std::filesystem::path>::success(std::move(char_dir));
     }
 
-    // Removes an empty non-symlink directory; appends unexpected errors to out_error_message when non-null.
+    // Removes an empty non-symlink directory; appends unexpected errors to in_out_error_message.
     void remove_empty_directory_best_effort(const std::filesystem::path& directory,
-        std::string* out_error_message = nullptr)
+        std::string& in_out_error_message)
     {
-        std::filesystem::file_status status;
-        std::string inspect_error;
-        if (!inspect_symlink_status(directory, status, inspect_error)) {
-            if (out_error_message != nullptr) {
-                append_error(*out_error_message, inspect_error);
-            }
+        const ArchiveOutcome<std::filesystem::file_status> status = inspect_symlink_status(directory);
+        if (!status) {
+            append_error(in_out_error_message, status.error()->message);
             return;
         }
 
-        if (status.type() != std::filesystem::file_type::directory) {
+        if (status.value()->type() != std::filesystem::file_type::directory) {
             return;
         }
 
         std::error_code error;
         const bool is_empty = std::filesystem::is_empty(directory, error);
         if (error) {
-            if (out_error_message != nullptr) {
-                const std::string directory_text = directory.string();
-                const std::string error_text = error.message();
-                append_error(*out_error_message,
-                    "Failed to check emptiness of '" + directory_text + "': " + error_text);
-            }
+            const std::string directory_text = directory.string();
+            const std::string error_text = error.message();
+            append_error(in_out_error_message,
+                "Failed to check emptiness of '" + directory_text + "': " + error_text);
             return;
         }
 
@@ -388,40 +421,41 @@ namespace {
         }
 
         std::filesystem::remove(directory, error);
-        if (error && error != std::errc::no_such_file_or_directory && out_error_message != nullptr) {
+        if (error && error != std::errc::no_such_file_or_directory) {
             const std::string directory_text = directory.string();
             const std::string error_text = error.message();
-            append_error(*out_error_message,
+            append_error(in_out_error_message,
                 "Failed to remove empty directory '" + directory_text + "': " + error_text);
         }
     }
 
     // Removes empty archive subdirectories and the bundle directory itself; appends unexpected
-    // errors to *out_error_message when non-null.
+    // errors to in_out_error_message.
     void cleanup_empty_bundle_tree(const std::filesystem::path& bundle_dir,
-        std::string* out_error_message = nullptr)
+        std::string& in_out_error_message)
     {
         for (const std::string_view subdir : ARCHIVE_SUBDIRECTORIES) {
             const std::filesystem::path subdir_path = bundle_dir / subdir;
-            remove_empty_directory_best_effort(subdir_path, out_error_message);
+            remove_empty_directory_best_effort(subdir_path, in_out_error_message);
         }
 
-        remove_empty_directory_best_effort(bundle_dir, out_error_message);
+        remove_empty_directory_best_effort(bundle_dir, in_out_error_message);
     }
 
     // Copies source to destination with owner-only permissions and preserves mtime when possible.
-    // On true return, out_error_message may contain non-fatal permission or timestamp warnings.
-    bool copy_file_private_preserving_mtime(const std::filesystem::path& source,
-        const std::filesystem::path& destination, std::string& out_error_message)
+    // Returns any non-fatal permission or timestamp warning string on success.
+    ArchiveOutcome<std::string> copy_file_private_preserving_mtime(
+        const std::filesystem::path& source, const std::filesystem::path& destination)
     {
-        out_error_message.clear();
         std::error_code time_error;
-        const std::filesystem::file_time_type original_mtime = std::filesystem::last_write_time(source, time_error);
+        const std::filesystem::file_time_type original_mtime
+            = std::filesystem::last_write_time(source, time_error);
         if (time_error) {
             const std::string source_text = source.string();
             const std::string time_error_text = time_error.message();
-            out_error_message = "Failed to read timestamp of '" + source_text + "': " + time_error_text;
-            return false;
+            return ArchiveOutcome<std::string>::failure(make_failure(
+                ArchiveError::IO_FAILURE,
+                "Failed to read timestamp of '" + source_text + "': " + time_error_text));
         }
 
         std::error_code copy_error;
@@ -431,28 +465,37 @@ namespace {
             const std::string source_text = source.string();
             const std::string destination_text = destination.string();
             const std::string copy_error_text = copy_error.message();
-            out_error_message = "Failed to copy '" + source_text + "' to '" + destination_text + "': " + copy_error_text;
-            // Never remove a pre-existing destination if copy_file refused to overwrite it.
-            if (copy_error && copy_error != std::errc::file_exists) {
+            std::string message
+                = "Failed to copy '" + source_text + "' to '" + destination_text + "': " + copy_error_text;
+            ArchiveError code = ArchiveError::IO_FAILURE;
+            if (copy_error == std::errc::file_exists) {
+                code = ArchiveError::CONFLICT;
+            } else if (copy_error) {
+                // Never remove a pre-existing destination if copy_file refused to overwrite it.
                 std::error_code cleanup_error;
                 std::filesystem::remove(destination, cleanup_error);
                 if (cleanup_error && cleanup_error != std::errc::no_such_file_or_directory) {
                     const std::string cleanup_error_text = cleanup_error.message();
-                    append_error(out_error_message,
+                    append_error(message,
                         "Partial destination cleanup failed for '" + destination_text + "': " + cleanup_error_text);
                 }
             }
-            return false;
+
+            return ArchiveOutcome<std::string>::failure(make_failure(code, std::move(message)));
         }
 
+        std::string warning;
         std::error_code perm_error;
-        const std::filesystem::perms owner_rw = std::filesystem::perms::owner_read | std::filesystem::perms::owner_write;
+        const std::filesystem::perms owner_rw
+            = std::filesystem::perms::owner_read | std::filesystem::perms::owner_write;
         std::filesystem::permissions(
-            destination, owner_rw, std::filesystem::perm_options::replace | std::filesystem::perm_options::nofollow, perm_error);
+            destination, owner_rw,
+            std::filesystem::perm_options::replace | std::filesystem::perm_options::nofollow,
+            perm_error);
         if (perm_error) {
             const std::string destination_text = destination.string();
             const std::string perm_error_text = perm_error.message();
-            append_error(out_error_message,
+            append_error(warning,
                 "Failed to restrict permissions on '" + destination_text + "': " + perm_error_text);
         }
 
@@ -461,55 +504,58 @@ namespace {
         if (set_time_error) {
             const std::string destination_text = destination.string();
             const std::string set_time_error_text = set_time_error.message();
-            append_error(out_error_message,
+            append_error(warning,
                 "Failed to preserve timestamp on '" + destination_text + "': " + set_time_error_text);
         }
 
-        return true;
+        return ArchiveOutcome<std::string>::success(std::move(warning));
     }
 
-    // Moves source to destination without overwriting existing files or symlinks.
-    // Falls back to copy + timestamp + remove on cross-device links.
-    bool move_file_preserving_metadata(const std::filesystem::path& source,
-        const std::filesystem::path& destination, std::string& out_error_message)
+    // Moves source to destination without overwriting existing files or symlinks, falling back to
+    // copy + timestamp + remove on cross-device links. Returns any non-fatal metadata warning.
+    ArchiveOutcome<std::string> move_file_preserving_metadata(
+        const std::filesystem::path& source, const std::filesystem::path& destination)
     {
-        std::filesystem::file_status destination_status;
-        if (!inspect_symlink_status(destination, destination_status, out_error_message)) {
-            return false;
+        const ArchiveOutcome<std::filesystem::file_status> destination_status
+            = inspect_symlink_status(destination);
+        if (!destination_status) {
+            return ArchiveOutcome<std::string>::failure(*destination_status.error());
         }
 
-        if (destination_status.type() != std::filesystem::file_type::not_found) {
+        if (destination_status.value()->type() != std::filesystem::file_type::not_found) {
             const std::string destination_text = destination.string();
-            out_error_message = "Refusing to overwrite existing file '" + destination_text + "'.";
-            return false;
+            return ArchiveOutcome<std::string>::failure(make_failure(
+                ArchiveError::CONFLICT,
+                "Refusing to overwrite existing file '" + destination_text + "'."));
         }
 
         const std::filesystem::path parent_directory = destination.parent_path();
         if (!parent_directory.empty()) {
-            if (!create_directory_private(parent_directory, out_error_message)) {
-                return false;
+            const ArchiveStatus parent_status = create_directory_private(parent_directory);
+            if (!parent_status) {
+                return ArchiveOutcome<std::string>::failure(*parent_status.error());
             }
         }
 
         std::error_code error;
         std::filesystem::rename(source, destination, error);
         if (!error) {
-            out_error_message.clear();
-            return true;
+            return ArchiveOutcome<std::string>::success("");
         }
 
         if (error != std::errc::cross_device_link) {
             const std::string source_text = source.string();
             const std::string destination_text = destination.string();
             const std::string error_text = error.message();
-            out_error_message = "Failed to move '" + source_text + "' to '" + destination_text + "': " + error_text;
-            return false;
+            return ArchiveOutcome<std::string>::failure(make_failure(
+                ArchiveError::IO_FAILURE,
+                "Failed to move '" + source_text + "' to '" + destination_text + "': " + error_text));
         }
 
-        std::string metadata_warnings;
-        if (!copy_file_private_preserving_mtime(source, destination, metadata_warnings)) {
-            out_error_message = metadata_warnings;
-            return false;
+        const ArchiveOutcome<std::string> copied
+            = copy_file_private_preserving_mtime(source, destination);
+        if (!copied) {
+            return ArchiveOutcome<std::string>::failure(*copied.error());
         }
 
         std::error_code remove_error;
@@ -519,85 +565,94 @@ namespace {
             std::filesystem::remove(destination, cleanup_error);
             const std::string source_text = source.string();
             const std::string remove_error_text = remove_error.message();
-            out_error_message = "Failed to remove original file '" + source_text + "' after cross-device copy: " + remove_error_text;
+            std::string message
+                = "Failed to remove original file '" + source_text + "' after cross-device copy: " + remove_error_text;
             if (cleanup_error && cleanup_error != std::errc::no_such_file_or_directory) {
                 const std::string destination_text = destination.string();
                 const std::string cleanup_error_text = cleanup_error.message();
-                append_error(out_error_message,
+                append_error(message,
                     "Cleanup also failed for '" + destination_text + "': " + cleanup_error_text);
             }
-            return false;
+
+            return ArchiveOutcome<std::string>::failure(
+                make_failure(ArchiveError::IO_FAILURE, std::move(message)));
         }
 
-        out_error_message = std::move(metadata_warnings);
-        return true;
+        return ArchiveOutcome<std::string>::success(*copied.value());
     }
 
     // Fails if folder already holds an unescaped copy of file_name, which would create an
     // ambiguous bundle.
-    bool check_no_unescaped_copy(const std::filesystem::path& folder, std::string_view file_name,
-        std::string& out_error_message)
+    ArchiveStatus check_no_unescaped_copy(
+        const std::filesystem::path& folder, std::string_view file_name)
     {
         if (!may_be_stored_unescaped(file_name)) {
-            return true;
+            return ArchiveStatus::success({ });
         }
 
         const std::filesystem::path unescaped = folder / file_name;
-        std::filesystem::file_status status;
-        if (!inspect_symlink_status(unescaped, status, out_error_message)) {
-            return false;
+        const ArchiveOutcome<std::filesystem::file_status> status
+            = inspect_symlink_status(unescaped);
+        if (!status) {
+            return ArchiveStatus::failure(*status.error());
         }
 
-        if (status.type() != std::filesystem::file_type::not_found) {
+        if (status.value()->type() != std::filesystem::file_type::not_found) {
             const std::string unescaped_text = unescaped.string();
-            out_error_message = "Refusing to store a second copy of '" + unescaped_text + "'.";
-            return false;
+            return ArchiveStatus::failure(make_failure(
+                ArchiveError::CONFLICT,
+                "Refusing to store a second copy of '" + unescaped_text + "'."));
         }
 
-        return true;
+        return ArchiveStatus::success({ });
     }
 
     // Moves one regular legacy file into bundle_dir/<subdir>/<encoded_basename> and appends the
-    // move record to out_moved. Rejects symlinks and non-regular files.
-    // On true return, appends non-fatal permission or timestamp warnings to in_out_error_message;
-    // on false return, replaces in_out_error_message with the failure diagnostic.
-    bool archive_one_file(const std::filesystem::path& source, const std::filesystem::path& bundle_dir,
-        std::string_view subdirectory, std::string_view label, FileRequirement requirement,
-        std::vector<ArchivedFile>& out_moved, std::string& in_out_error_message)
+    // move record to out_moved. Rejects symlinks and non-regular files; returns any non-fatal
+    // permission or timestamp warning on success.
+    ArchiveOutcome<std::string> archive_one_file(const std::filesystem::path& source,
+        const std::filesystem::path& bundle_dir, std::string_view subdirectory,
+        std::string_view label, FileRequirement requirement,
+        std::vector<ArchivedFile>& out_moved)
     {
         if (source.empty()) {
             if (requirement == FileRequirement::REQUIRED) {
                 const std::string label_text(label);
-                in_out_error_message = "Failed to retire " + label_text + ": path is empty.";
-                return false;
+                return ArchiveOutcome<std::string>::failure(make_failure(
+                    ArchiveError::INVALID_ARGUMENT,
+                    "Failed to retire " + label_text + ": path is empty."));
             }
-            return true;
+
+            return ArchiveOutcome<std::string>::success("");
         }
 
-        std::filesystem::file_status status;
-        std::string inspect_error;
-        if (!inspect_symlink_status(source, status, inspect_error)) {
+        const ArchiveOutcome<std::filesystem::file_status> status = inspect_symlink_status(source);
+        if (!status) {
             const std::string label_text(label);
             const std::string source_text = source.string();
-            in_out_error_message = "Failed to retire " + label_text + " '" + source_text + "': " + inspect_error;
-            return false;
+            return ArchiveOutcome<std::string>::failure(make_failure(
+                status.error()->code,
+                "Failed to retire " + label_text + " '" + source_text + "': " + status.error()->message));
         }
 
-        if (status.type() == std::filesystem::file_type::not_found) {
+        if (status.value()->type() == std::filesystem::file_type::not_found) {
             if (requirement == FileRequirement::REQUIRED) {
                 const std::string label_text(label);
                 const std::string source_text = source.string();
-                in_out_error_message = "Failed to retire " + label_text + " '" + source_text + "': file does not exist.";
-                return false;
+                return ArchiveOutcome<std::string>::failure(make_failure(
+                    ArchiveError::NOT_FOUND,
+                    "Failed to retire " + label_text + " '" + source_text + "': file does not exist."));
             }
-            return true;
+
+            return ArchiveOutcome<std::string>::success("");
         }
 
-        if (status.type() != std::filesystem::file_type::regular) {
+        if (status.value()->type() != std::filesystem::file_type::regular) {
             const std::string label_text(label);
             const std::string source_text = source.string();
-            in_out_error_message = "Failed to retire " + label_text + " '" + source_text + "': source is not a regular file.";
-            return false;
+            return ArchiveOutcome<std::string>::failure(make_failure(
+                ArchiveError::UNSAFE_PATH,
+                "Failed to retire " + label_text + " '" + source_text + "': source is not a regular file."));
         }
 
         const std::filesystem::path filename = source.filename();
@@ -605,41 +660,90 @@ namespace {
         if (!is_safe_single_segment(filename_text)) {
             const std::string label_text(label);
             const std::string source_text = source.string();
-            in_out_error_message = "Failed to retire " + label_text + " '" + source_text + "': unsafe filename.";
-            return false;
+            return ArchiveOutcome<std::string>::failure(make_failure(
+                ArchiveError::UNSAFE_PATH,
+                "Failed to retire " + label_text + " '" + source_text + "': unsafe filename."));
         }
 
         const std::string encoded_name = encode_portable_segment(filename_text);
         const std::filesystem::path destination = bundle_dir / subdirectory / encoded_name;
-        std::string move_error;
         const std::filesystem::path destination_folder = destination.parent_path();
-        bool move_ok = check_no_unescaped_copy(destination_folder, filename_text, move_error);
-        if (move_ok) {
-            move_ok = move_file_preserving_metadata(source, destination, move_error);
-        }
-
-        if (!move_ok) {
+        const ArchiveStatus unescaped_status
+            = check_no_unescaped_copy(destination_folder, filename_text);
+        if (!unescaped_status) {
             const std::string label_text(label);
             const std::string source_text = source.string();
-            in_out_error_message = "Failed to retire " + label_text + " '" + source_text + "': " + move_error;
-            return false;
+            return ArchiveOutcome<std::string>::failure(make_failure(
+                unescaped_status.error()->code,
+                "Failed to retire " + label_text + " '" + source_text + "': " + unescaped_status.error()->message));
         }
+
+        const ArchiveOutcome<std::string> moved = move_file_preserving_metadata(source, destination);
+        if (!moved) {
+            const std::string label_text(label);
+            const std::string source_text = source.string();
+            return ArchiveOutcome<std::string>::failure(make_failure(
+                moved.error()->code,
+                "Failed to retire " + label_text + " '" + source_text + "': " + moved.error()->message));
+        }
+
+        std::string warning = *moved.value();
 
         // Clamp moved archive files to owner-only read/write as defense in depth after rename.
         std::error_code perm_error;
-        const std::filesystem::perms owner_rw = std::filesystem::perms::owner_read | std::filesystem::perms::owner_write;
+        const std::filesystem::perms owner_rw
+            = std::filesystem::perms::owner_read | std::filesystem::perms::owner_write;
         std::filesystem::permissions(
-            destination, owner_rw, std::filesystem::perm_options::replace | std::filesystem::perm_options::nofollow, perm_error);
+            destination, owner_rw,
+            std::filesystem::perm_options::replace | std::filesystem::perm_options::nofollow,
+            perm_error);
         if (perm_error) {
             const std::string destination_text = destination.string();
             const std::string perm_error_text = perm_error.message();
-            append_error(move_error,
+            append_error(warning,
                 "Failed to restrict permissions on '" + destination_text + "': " + perm_error_text);
         }
 
-        append_error(in_out_error_message, move_error);
         out_moved.push_back({ source, destination });
-        return true;
+        return ArchiveOutcome<std::string>::success(std::move(warning));
+    }
+
+    // Moves all present legacy files in sources into bundle_dir, appending moved records to
+    // out_moved and any non-fatal warnings to in_out_warning.
+    ArchiveStatus archive_legacy_file_set(const std::filesystem::path& bundle_dir,
+        const LegacyFileSet& sources, std::vector<ArchivedFile>& out_moved,
+        std::string& in_out_warning)
+    {
+        // Pairs one LegacyFileSet path with its destination archive subdirectory and requirement.
+        struct PlannedMove {
+            // Source file path on disk (may be empty when optional).
+            const std::filesystem::path* source = nullptr;
+            // Archive subdirectory ("players", "plrobjs", or "exploits").
+            std::string_view subdirectory;
+            // Human-readable file label used in failure diagnostics.
+            std::string_view label;
+            // Whether a missing or empty source path fails archiving.
+            FileRequirement requirement = FileRequirement::OPTIONAL;
+        };
+
+        const std::array<PlannedMove, 4> planned_moves {
+            PlannedMove { &sources.player_file, "players", "legacy player file", FileRequirement::REQUIRED },
+            PlannedMove { &sources.stale_flat_player_file, "players", "stale legacy player file", FileRequirement::OPTIONAL },
+            PlannedMove { &sources.object_file, "plrobjs", "legacy object file", FileRequirement::OPTIONAL },
+            PlannedMove { &sources.exploits_file, "exploits", "legacy exploit file", FileRequirement::OPTIONAL }
+        };
+
+        for (const PlannedMove& move : planned_moves) {
+            const ArchiveOutcome<std::string> moved = archive_one_file(
+                *move.source, bundle_dir, move.subdirectory, move.label, move.requirement, out_moved);
+            if (!moved) {
+                return ArchiveStatus::failure(*moved.error());
+            }
+
+            append_error(in_out_warning, *moved.value());
+        }
+
+        return ArchiveStatus::success({ });
     }
 
     // Returns true when decoded_basename belongs to normalized_name under subdirectory.
@@ -664,25 +768,26 @@ namespace {
         return false;
     }
 
-    // Returns true when players/<bucket>/ already holds a flat or versioned file for
-    // normalized_name (ASCII case-insensitive for case-insensitive filesystems).
-    // Also returns true with out_error_message set if the directory cannot be inspected or scanned.
-    bool live_player_file_exists(const std::filesystem::path& players_bucket_dir,
-        std::string_view normalized_name, std::string& out_error_message)
+    // Fails when players/<bucket>/ already holds a flat or versioned file for normalized_name
+    // (ASCII case-insensitive for case-insensitive filesystems) or cannot be scanned.
+    ArchiveStatus check_no_live_player_file(
+        const std::filesystem::path& players_bucket_dir, std::string_view normalized_name)
     {
-        std::filesystem::file_status dir_status;
-        if (!inspect_symlink_status(players_bucket_dir, dir_status, out_error_message)) {
-            return true;
+        const ArchiveOutcome<std::filesystem::file_status> dir_status
+            = inspect_symlink_status(players_bucket_dir);
+        if (!dir_status) {
+            return ArchiveStatus::failure(*dir_status.error());
         }
 
-        if (dir_status.type() == std::filesystem::file_type::not_found) {
-            return false;
+        if (dir_status.value()->type() == std::filesystem::file_type::not_found) {
+            return ArchiveStatus::success({ });
         }
 
-        if (dir_status.type() != std::filesystem::file_type::directory) {
+        if (dir_status.value()->type() != std::filesystem::file_type::directory) {
             const std::string dir_text = players_bucket_dir.string();
-            out_error_message = "Path '" + dir_text + "' is not a directory.";
-            return true;
+            return ArchiveStatus::failure(make_failure(
+                ArchiveError::UNSAFE_PATH,
+                "Path '" + dir_text + "' is not a directory."));
         }
 
         std::error_code error;
@@ -691,8 +796,9 @@ namespace {
         if (error) {
             const std::string dir_text = players_bucket_dir.string();
             const std::string error_text = error.message();
-            out_error_message = "Failed to open '" + dir_text + "': " + error_text;
-            return true;
+            return ArchiveStatus::failure(make_failure(
+                ArchiveError::IO_FAILURE,
+                "Failed to open '" + dir_text + "': " + error_text));
         }
 
         while (iterator != end_iterator) {
@@ -703,43 +809,47 @@ namespace {
             if (lower_entry_name == normalized_name
                 || is_versioned_player_entry(lower_entry_name, normalized_name)) {
                 const std::string entry_path_text = entry_path.string();
-                out_error_message = "Refusing to restore: live legacy player file '" + entry_path_text + "' already exists.";
-                return true;
+                return ArchiveStatus::failure(make_failure(
+                    ArchiveError::CONFLICT,
+                    "Refusing to restore: live legacy player file '" + entry_path_text + "' already exists."));
             }
 
             iterator.increment(error);
             if (error) {
                 const std::string dir_text = players_bucket_dir.string();
                 const std::string error_text = error.message();
-                out_error_message = "Failed while scanning '" + dir_text + "': " + error_text;
-                return true;
+                return ArchiveStatus::failure(make_failure(
+                    ArchiveError::IO_FAILURE,
+                    "Failed while scanning '" + dir_text + "': " + error_text));
             }
         }
 
-        return false;
+        return ArchiveStatus::success({ });
     }
 
     // Collects regular non-symlink archived files under bundle_dir/{players,plrobjs,exploits}.
     // Rejects symlinks encountered as subdirectories or files.
-    bool collect_bundle_files(const std::filesystem::path& bundle_dir,
-        std::vector<std::string>& out_relative_files, std::string& out_error_message)
+    ArchiveOutcome<std::vector<std::string>> collect_bundle_files(
+        const std::filesystem::path& bundle_dir)
     {
-        out_relative_files.clear();
+        std::vector<std::string> relative_files;
         for (const std::string_view subdir : ARCHIVE_SUBDIRECTORIES) {
             const std::filesystem::path subdir_path = bundle_dir / subdir;
-            std::filesystem::file_status subdir_status;
-            if (!inspect_symlink_status(subdir_path, subdir_status, out_error_message)) {
-                return false;
+            const ArchiveOutcome<std::filesystem::file_status> subdir_status
+                = inspect_symlink_status(subdir_path);
+            if (!subdir_status) {
+                return ArchiveOutcome<std::vector<std::string>>::failure(*subdir_status.error());
             }
 
-            if (subdir_status.type() == std::filesystem::file_type::not_found) {
+            if (subdir_status.value()->type() == std::filesystem::file_type::not_found) {
                 continue;
             }
 
-            if (subdir_status.type() != std::filesystem::file_type::directory) {
+            if (subdir_status.value()->type() != std::filesystem::file_type::directory) {
                 const std::string subdir_text = subdir_path.string();
-                out_error_message = "Archive entry '" + subdir_text + "' is not a regular directory.";
-                return false;
+                return ArchiveOutcome<std::vector<std::string>>::failure(make_failure(
+                    ArchiveError::UNSAFE_PATH,
+                    "Archive entry '" + subdir_text + "' is not a regular directory."));
             }
 
             std::error_code error;
@@ -748,48 +858,51 @@ namespace {
             if (error) {
                 const std::string subdir_text = subdir_path.string();
                 const std::string error_text = error.message();
-                out_error_message = "Failed to open '" + subdir_text + "': " + error_text;
-                return false;
+                return ArchiveOutcome<std::vector<std::string>>::failure(make_failure(
+                    ArchiveError::IO_FAILURE,
+                    "Failed to open '" + subdir_text + "': " + error_text));
             }
 
             while (iterator != end_iterator) {
                 const std::filesystem::path entry_path = iterator->path();
-                std::filesystem::file_status entry_status;
-                if (!inspect_symlink_status(entry_path, entry_status, out_error_message)) {
-                    return false;
+                const ArchiveOutcome<std::filesystem::file_status> entry_status
+                    = inspect_symlink_status(entry_path);
+                if (!entry_status) {
+                    return ArchiveOutcome<std::vector<std::string>>::failure(*entry_status.error());
                 }
 
-                if (entry_status.type() == std::filesystem::file_type::symlink) {
+                if (entry_status.value()->type() == std::filesystem::file_type::symlink) {
                     const std::string entry_path_text = entry_path.string();
-                    out_error_message = "Archive entry '" + entry_path_text + "' is a symlink and is refused.";
-                    return false;
+                    return ArchiveOutcome<std::vector<std::string>>::failure(make_failure(
+                        ArchiveError::UNSAFE_PATH,
+                        "Archive entry '" + entry_path_text + "' is a symlink and is refused."));
                 }
 
-                if (entry_status.type() == std::filesystem::file_type::regular) {
+                if (entry_status.value()->type() == std::filesystem::file_type::regular) {
                     const std::filesystem::path entry_filename = entry_path.filename();
                     const std::string entry_name = entry_filename.string();
                     std::string relative_path = std::string(subdir) + "/" + entry_name;
-                    out_relative_files.push_back(std::move(relative_path));
+                    relative_files.push_back(std::move(relative_path));
                 }
 
                 iterator.increment(error);
                 if (error) {
                     const std::string subdir_text = subdir_path.string();
                     const std::string error_text = error.message();
-                    out_error_message = "Failed while reading '" + subdir_text + "': " + error_text;
-                    return false;
+                    return ArchiveOutcome<std::vector<std::string>>::failure(make_failure(
+                        ArchiveError::IO_FAILURE,
+                        "Failed while reading '" + subdir_text + "': " + error_text));
                 }
             }
         }
 
-        std::sort(out_relative_files.begin(), out_relative_files.end());
-        out_error_message.clear();
-        return true;
+        std::sort(relative_files.begin(), relative_files.end());
+        return ArchiveOutcome<std::vector<std::string>>::success(std::move(relative_files));
     }
 
     // Appends every non-empty bundle in char_dir to out_bundles, in directory order.
-    bool append_bundles_in(const std::filesystem::path& char_dir,
-        std::vector<BundleSummary>& out_bundles, std::string& out_error_message)
+    ArchiveStatus append_bundles_in(
+        const std::filesystem::path& char_dir, std::vector<BundleSummary>& out_bundles)
     {
         std::error_code error;
         const std::filesystem::directory_iterator end_iterator;
@@ -797,34 +910,41 @@ namespace {
         if (error) {
             const std::string char_dir_text = char_dir.string();
             const std::string error_text = error.message();
-            out_error_message = "Failed to open archive directory '" + char_dir_text + "': " + error_text;
-            return false;
+            return ArchiveStatus::failure(make_failure(
+                ArchiveError::IO_FAILURE,
+                "Failed to open archive directory '" + char_dir_text + "': " + error_text));
         }
 
         while (iterator != end_iterator) {
             const std::filesystem::path entry_path = iterator->path();
-            std::filesystem::file_status entry_status;
-            if (!inspect_symlink_status(entry_path, entry_status, out_error_message)) {
-                return false;
+            const ArchiveOutcome<std::filesystem::file_status> entry_status
+                = inspect_symlink_status(entry_path);
+            if (!entry_status) {
+                return ArchiveStatus::failure(*entry_status.error());
             }
 
-            if (entry_status.type() == std::filesystem::file_type::directory) {
+            if (entry_status.value()->type() == std::filesystem::file_type::directory) {
                 const std::filesystem::path entry_filename = entry_path.filename();
                 const std::string bundle_id = entry_filename.string();
                 const ParsedBundleId parsed = parse_bundle_id(bundle_id);
                 if (parsed.valid) {
                     BundleSummary summary;
                     summary.bundle_id = bundle_id;
-                    const std::uint64_t max_long = static_cast<std::uint64_t>(std::numeric_limits<long>::max());
+                    const std::uint64_t max_long
+                        = static_cast<std::uint64_t>(std::numeric_limits<long>::max());
                     if (parsed.idnum <= max_long) {
                         summary.idnum = static_cast<long>(parsed.idnum);
                     }
+
                     summary.bundle_dir = entry_path;
-                    if (!collect_bundle_files(summary.bundle_dir, summary.relative_files, out_error_message)) {
-                        return false;
+                    const ArchiveOutcome<std::vector<std::string>> files
+                        = collect_bundle_files(summary.bundle_dir);
+                    if (!files) {
+                        return ArchiveStatus::failure(*files.error());
                     }
 
-                    if (!summary.relative_files.empty()) {
+                    if (!files.value()->empty()) {
+                        summary.relative_files = *files.value();
                         out_bundles.push_back(std::move(summary));
                     }
                 }
@@ -834,41 +954,41 @@ namespace {
             if (error) {
                 const std::string char_dir_text = char_dir.string();
                 const std::string error_text = error.message();
-                out_error_message = "Failed while reading archive directory '" + char_dir_text + "': " + error_text;
-                return false;
+                return ArchiveStatus::failure(make_failure(
+                    ArchiveError::IO_FAILURE,
+                    "Failed while reading archive directory '" + char_dir_text + "': " + error_text));
             }
         }
 
-        return true;
+        return ArchiveStatus::success({ });
     }
 
-    // Sets out_taken to whether any of folders already holds an entry called candidate_id.
-    bool is_bundle_id_taken(const std::vector<std::filesystem::path>& folders,
-        std::string_view candidate_id, bool& out_taken, std::string& out_error_message)
+    // Returns whether any of folders already holds an entry called candidate_id.
+    ArchiveOutcome<bool> is_bundle_id_taken(
+        const std::vector<std::filesystem::path>& folders, std::string_view candidate_id)
     {
-        out_taken = false;
         for (const std::filesystem::path& folder : folders) {
             const std::filesystem::path entry = folder / candidate_id;
-            std::filesystem::file_status status;
-            if (!inspect_symlink_status(entry, status, out_error_message)) {
-                return false;
+            const ArchiveOutcome<std::filesystem::file_status> status
+                = inspect_symlink_status(entry);
+            if (!status) {
+                return ArchiveOutcome<bool>::failure(*status.error());
             }
 
-            if (status.type() != std::filesystem::file_type::not_found) {
-                out_taken = true;
-                return true;
+            if (status.value()->type() != std::filesystem::file_type::not_found) {
+                return ArchiveOutcome<bool>::success(true);
             }
         }
 
-        return true;
+        return ArchiveOutcome<bool>::success(false);
     }
 
     // Creates a unique owner-only subdirectory under char_dir named <base_id>[-<seq>], passing over
     // names already used in existing_folders.
-    bool reserve_unique_private_directory(const std::filesystem::path& char_dir,
+    ArchiveOutcome<ReservedDirectory> reserve_unique_private_directory(
+        const std::filesystem::path& char_dir,
         const std::vector<std::filesystem::path>& existing_folders,
-        std::string_view normalized_name, std::string_view base_id,
-        std::filesystem::path& out_dir, std::string& out_id, std::string& out_error_message)
+        std::string_view normalized_name, std::string_view base_id)
     {
         for (int sequence = 1; sequence <= MAX_BUNDLE_SEQUENCE; ++sequence) {
             std::string candidate_id(base_id);
@@ -877,12 +997,12 @@ namespace {
                 candidate_id += "-" + sequence_text;
             }
 
-            bool is_taken = false;
-            if (!is_bundle_id_taken(existing_folders, candidate_id, is_taken, out_error_message)) {
-                return false;
+            const ArchiveOutcome<bool> taken = is_bundle_id_taken(existing_folders, candidate_id);
+            if (!taken) {
+                return ArchiveOutcome<ReservedDirectory>::failure(*taken.error());
             }
 
-            if (is_taken) {
+            if (*taken.value()) {
                 continue;
             }
 
@@ -898,28 +1018,30 @@ namespace {
                 if (perm_error) {
                     const std::string candidate_text = candidate_dir.string();
                     const std::string perm_error_text = perm_error.message();
-                    out_error_message = "Failed to restrict permissions on legacy archive directory '" + candidate_text + "': " + perm_error_text;
-                    remove_empty_directory_best_effort(candidate_dir, &out_error_message);
-                    return false;
+                    std::string message
+                        = "Failed to restrict permissions on legacy archive directory '" + candidate_text + "': " + perm_error_text;
+                    remove_empty_directory_best_effort(candidate_dir, message);
+                    return ArchiveOutcome<ReservedDirectory>::failure(
+                        make_failure(ArchiveError::IO_FAILURE, std::move(message)));
                 }
 
-                out_dir = std::move(candidate_dir);
-                out_id = std::move(candidate_id);
-                out_error_message.clear();
-                return true;
+                return ArchiveOutcome<ReservedDirectory>::success(
+                    ReservedDirectory { std::move(candidate_dir), std::move(candidate_id) });
             }
 
             if (create_error && create_error != std::errc::file_exists) {
                 const std::string candidate_text = candidate_dir.string();
                 const std::string create_error_text = create_error.message();
-                out_error_message = "Failed to reserve legacy archive directory '" + candidate_text + "': " + create_error_text;
-                return false;
+                return ArchiveOutcome<ReservedDirectory>::failure(make_failure(
+                    ArchiveError::IO_FAILURE,
+                    "Failed to reserve legacy archive directory '" + candidate_text + "': " + create_error_text));
             }
         }
 
         const std::string name_text(normalized_name);
-        out_error_message = "Exhausted archive directory sequence numbers for character '" + name_text + "'.";
-        return false;
+        return ArchiveOutcome<ReservedDirectory>::failure(make_failure(
+            ArchiveError::CONFLICT,
+            "Exhausted archive directory sequence numbers for character '" + name_text + "'."));
     }
 
 } // namespace
@@ -964,27 +1086,27 @@ std::filesystem::path character_archive_directory(
     return root_directory / ARCHIVE_ROOT_NAME / bucket / encoded_name;
 }
 
-bool reserve_bundle(const std::filesystem::path& root_directory,
-    std::string_view character_name, long migrated_at, long idnum,
-    ReservedBundle& out_reserved, std::string& out_error_message)
+ArchiveOutcome<ReservedBundle> reserve_bundle(const std::filesystem::path& root_directory,
+    std::string_view character_name, long migrated_at, long idnum)
 {
-    out_reserved = ReservedBundle { };
     const std::string normalized_name = keys::normalize(character_name);
     if (!is_safe_single_segment(normalized_name)) {
-        out_error_message = "Invalid character name for legacy archive.";
-        return false;
+        return ArchiveOutcome<ReservedBundle>::failure(make_failure(
+            ArchiveError::INVALID_ARGUMENT, "Invalid character name for legacy archive."));
     }
 
-    std::vector<std::filesystem::path> existing_folders;
-    if (!find_character_folders(root_directory, normalized_name, existing_folders, out_error_message)) {
-        return false;
+    const ArchiveOutcome<std::vector<std::filesystem::path>> existing_folders
+        = find_character_folders(root_directory, normalized_name);
+    if (!existing_folders) {
+        return ArchiveOutcome<ReservedBundle>::failure(*existing_folders.error());
     }
 
     const std::string_view bucket = keys::player_folder(normalized_name);
     const std::string encoded_name = encode_portable_segment(normalized_name);
-    std::filesystem::path char_dir;
-    if (!ensure_archive_path_private(root_directory, bucket, encoded_name, char_dir, out_error_message)) {
-        return false;
+    const ArchiveOutcome<std::filesystem::path> char_dir
+        = ensure_archive_path_private(root_directory, bucket, encoded_name);
+    if (!char_dir) {
+        return ArchiveOutcome<ReservedBundle>::failure(*char_dir.error());
     }
 
     const long safe_timestamp = std::max(0L, migrated_at);
@@ -993,220 +1115,223 @@ bool reserve_bundle(const std::filesystem::path& root_directory,
     const std::string idnum_text = std::to_string(safe_idnum);
     const std::string base_id = timestamp_text + "-" + idnum_text;
 
-    std::filesystem::path bundle_dir;
-    std::string bundle_id;
-    if (!reserve_unique_private_directory(char_dir, existing_folders, normalized_name, base_id, bundle_dir, bundle_id, out_error_message)) {
-        return false;
+    const ArchiveOutcome<ReservedDirectory> reserved_dir = reserve_unique_private_directory(
+        *char_dir.value(), *existing_folders.value(), normalized_name, base_id);
+    if (!reserved_dir) {
+        return ArchiveOutcome<ReservedBundle>::failure(*reserved_dir.error());
     }
 
-    const std::filesystem::path players_subdir = bundle_dir / "players";
-    if (!create_directory_private(players_subdir, out_error_message)) {
-        remove_empty_directory_best_effort(bundle_dir, &out_error_message);
-        return false;
+    const std::filesystem::path players_subdir = reserved_dir.value()->dir / "players";
+    const ArchiveStatus players_status = create_directory_private(players_subdir);
+    if (!players_status) {
+        ArchiveFailure failure = *players_status.error();
+        remove_empty_directory_best_effort(reserved_dir.value()->dir, failure.message);
+        return ArchiveOutcome<ReservedBundle>::failure(std::move(failure));
     }
 
-    out_reserved.bundle_dir = std::move(bundle_dir);
-    out_reserved.bundle_id = std::move(bundle_id);
-    out_reserved.character_name = normalized_name;
-    out_reserved.active = true;
-    out_error_message.clear();
-    return true;
+    ReservedBundle reserved;
+    reserved.bundle_dir = reserved_dir.value()->dir;
+    reserved.bundle_id = reserved_dir.value()->id;
+    reserved.character_name = normalized_name;
+    reserved.active = true;
+    return ArchiveOutcome<ReservedBundle>::success(std::move(reserved));
 }
 
-void release_reserved_bundle(ReservedBundle& in_out_reserved,
-    std::string* out_error_message)
+ArchiveStatus release_reserved_bundle(ReservedBundle& in_out_reserved)
 {
     if (!in_out_reserved.active) {
-        return;
+        return ArchiveStatus::success({ });
     }
 
-    cleanup_empty_bundle_tree(in_out_reserved.bundle_dir, out_error_message);
+    std::string cleanup_error;
+    cleanup_empty_bundle_tree(in_out_reserved.bundle_dir, cleanup_error);
     const std::filesystem::path char_dir = in_out_reserved.bundle_dir.parent_path();
-    remove_empty_directory_best_effort(char_dir, out_error_message);
+    remove_empty_directory_best_effort(char_dir, cleanup_error);
     in_out_reserved.active = false;
+    if (!cleanup_error.empty()) {
+        return ArchiveStatus::failure(
+            make_failure(ArchiveError::IO_FAILURE, std::move(cleanup_error)));
+    }
+
+    return ArchiveStatus::success({ });
 }
 
-bool archive_files(ReservedBundle& in_out_reserved, const LegacyFileSet& sources,
-    ArchivedBundle& out_archived, std::string& out_error_message)
+ArchiveOutcome<ArchivedBundle> archive_files(
+    ReservedBundle& in_out_reserved, const LegacyFileSet& sources)
 {
-    out_archived = ArchivedBundle { };
     if (!in_out_reserved.active || in_out_reserved.bundle_dir.empty()) {
-        out_error_message = "Archive bundle is not reserved.";
-        return false;
+        return ArchiveOutcome<ArchivedBundle>::failure(make_failure(
+            ArchiveError::INVALID_ARGUMENT, "Archive bundle is not reserved."));
     }
 
     std::vector<ArchivedFile> moved;
-    out_error_message.clear();
-    bool ok = archive_one_file(sources.player_file, in_out_reserved.bundle_dir, "players", "legacy player file", FileRequirement::REQUIRED, moved, out_error_message);
-    if (ok) {
-        ok = archive_one_file(sources.stale_flat_player_file, in_out_reserved.bundle_dir, "players", "stale legacy player file", FileRequirement::OPTIONAL, moved, out_error_message);
-    }
-
-    if (ok) {
-        ok = archive_one_file(sources.object_file, in_out_reserved.bundle_dir, "plrobjs", "legacy object file", FileRequirement::OPTIONAL, moved, out_error_message);
-    }
-
-    if (ok) {
-        ok = archive_one_file(sources.exploits_file, in_out_reserved.bundle_dir, "exploits", "legacy exploit file", FileRequirement::OPTIONAL, moved, out_error_message);
-    }
-
-    if (!ok) {
-        ArchivedBundle partial { in_out_reserved.bundle_dir, in_out_reserved.bundle_id, std::move(moved) };
-        std::string rollback_error;
-        if (!rollback_archived_bundle(partial, rollback_error)) {
-            append_error(out_error_message, "Rollback also failed: " + rollback_error);
-            out_archived = std::move(partial);
-        } else if (!rollback_error.empty()) {
-            append_error(out_error_message, "Rollback cleanup warning: " + rollback_error);
+    std::string warning;
+    const ArchiveStatus move_status
+        = archive_legacy_file_set(in_out_reserved.bundle_dir, sources, moved, warning);
+    if (!move_status) {
+        ArchiveFailure failure = *move_status.error();
+        ArchivedBundle partial {
+            in_out_reserved.bundle_dir, in_out_reserved.bundle_id, std::move(moved), ""
+        };
+        const ArchiveOutcome<RollbackResult> rolled_back = rollback_archived_bundle(partial);
+        if (!rolled_back) {
+            append_error(failure.message, "Rollback also failed: " + rolled_back.error()->message);
+            failure.code = ArchiveError::ROLLBACK_INCOMPLETE;
+            failure.unrestored_files = std::move(partial.moved_files);
+        } else if (!rolled_back.value()->warning.empty()) {
+            append_error(failure.message, "Rollback cleanup warning: " + rolled_back.value()->warning);
         }
 
         in_out_reserved.active = false;
-        return false;
+        return ArchiveOutcome<ArchivedBundle>::failure(std::move(failure));
     }
 
-    out_archived.bundle_dir = in_out_reserved.bundle_dir;
-    out_archived.bundle_id = in_out_reserved.bundle_id;
-    out_archived.moved_files = std::move(moved);
+    ArchivedBundle archived;
+    archived.bundle_dir = in_out_reserved.bundle_dir;
+    archived.bundle_id = in_out_reserved.bundle_id;
+    archived.moved_files = std::move(moved);
+    archived.warning = std::move(warning);
     in_out_reserved.active = false;
-    return true;
+    return ArchiveOutcome<ArchivedBundle>::success(std::move(archived));
 }
 
-bool archive_remaining_files_into_bundle(
+ArchiveOutcome<ArchivedBundle> archive_remaining_files_into_bundle(
     const std::filesystem::path& bundle_dir, std::string_view bundle_id,
-    const LegacyFileSet& sources, ArchivedBundle& out_archived,
-    std::string& out_error_message)
+    const LegacyFileSet& sources)
 {
-    out_archived = ArchivedBundle { };
-    out_error_message.clear();
     if (bundle_dir.empty()) {
-        out_error_message = "Existing archive bundle path is empty.";
-        return false;
+        return ArchiveOutcome<ArchivedBundle>::failure(make_failure(
+            ArchiveError::INVALID_ARGUMENT, "Existing archive bundle path is empty."));
     }
 
-    std::filesystem::file_status bundle_status;
-    if (!inspect_symlink_status(bundle_dir, bundle_status, out_error_message)) {
-        return false;
+    const ArchiveOutcome<std::filesystem::file_status> bundle_status
+        = inspect_symlink_status(bundle_dir);
+    if (!bundle_status) {
+        return ArchiveOutcome<ArchivedBundle>::failure(*bundle_status.error());
     }
 
-    if (bundle_status.type() != std::filesystem::file_type::directory) {
+    if (bundle_status.value()->type() != std::filesystem::file_type::directory) {
         const std::string bundle_text = bundle_dir.string();
         const std::string safe_bundle = sanitize_diagnostic_text(bundle_text);
-        out_error_message = "Existing archive bundle '" + safe_bundle + "' is not a regular directory.";
-        return false;
+        return ArchiveOutcome<ArchivedBundle>::failure(make_failure(
+            ArchiveError::UNSAFE_PATH,
+            "Existing archive bundle '" + safe_bundle + "' is not a regular directory."));
     }
 
     for (const std::string_view subdir : ARCHIVE_SUBDIRECTORIES) {
         const std::filesystem::path subdir_path = bundle_dir / subdir;
-        std::filesystem::file_status subdir_status;
-        if (!inspect_symlink_status(subdir_path, subdir_status, out_error_message)) {
-            return false;
+        const ArchiveOutcome<std::filesystem::file_status> subdir_status
+            = inspect_symlink_status(subdir_path);
+        if (!subdir_status) {
+            return ArchiveOutcome<ArchivedBundle>::failure(*subdir_status.error());
         }
 
-        if (subdir_status.type() != std::filesystem::file_type::not_found
-            && subdir_status.type() != std::filesystem::file_type::directory) {
+        if (subdir_status.value()->type() != std::filesystem::file_type::not_found
+            && subdir_status.value()->type() != std::filesystem::file_type::directory) {
             const std::string safe_subdir = sanitize_diagnostic_text(subdir);
-            out_error_message = "Existing archive subdirectory '" + safe_subdir + "' is not a regular directory.";
-            return false;
+            return ArchiveOutcome<ArchivedBundle>::failure(make_failure(
+                ArchiveError::UNSAFE_PATH,
+                "Existing archive subdirectory '" + safe_subdir + "' is not a regular directory."));
         }
     }
 
     std::vector<ArchivedFile> moved;
-    bool ok = archive_one_file(sources.player_file, bundle_dir, "players", "legacy player file", FileRequirement::REQUIRED, moved, out_error_message);
-    if (ok) {
-        ok = archive_one_file(sources.stale_flat_player_file, bundle_dir, "players", "stale legacy player file", FileRequirement::OPTIONAL, moved, out_error_message);
-    }
-
-    if (ok) {
-        ok = archive_one_file(sources.object_file, bundle_dir, "plrobjs", "legacy object file", FileRequirement::OPTIONAL, moved, out_error_message);
-    }
-
-    if (ok) {
-        ok = archive_one_file(sources.exploits_file, bundle_dir, "exploits", "legacy exploit file", FileRequirement::OPTIONAL, moved, out_error_message);
-    }
-
-    if (!ok) {
+    std::string warning;
+    const ArchiveStatus move_status
+        = archive_legacy_file_set(bundle_dir, sources, moved, warning);
+    if (!move_status) {
         // Roll back only files moved by this call; leave previously stuck files in bundle_dir intact.
+        ArchiveFailure failure = *move_status.error();
         std::string rollback_error;
         std::vector<ArchivedFile> remaining_moved;
         remaining_moved.reserve(moved.size());
         for (auto iterator = moved.rbegin(); iterator != moved.rend(); ++iterator) {
-            std::string move_error;
-            if (!move_file_preserving_metadata(iterator->archived_path, iterator->original_path, move_error)) {
-                append_error(rollback_error, move_error);
+            const ArchiveOutcome<std::string> restored
+                = move_file_preserving_metadata(iterator->archived_path, iterator->original_path);
+            if (!restored) {
+                append_error(rollback_error, restored.error()->message);
                 remaining_moved.push_back(*iterator);
-            } else if (!move_error.empty()) {
-                append_error(out_error_message, move_error);
+            } else if (!restored.value()->empty()) {
+                append_error(failure.message, *restored.value());
             }
         }
 
         if (!remaining_moved.empty()) {
             std::reverse(remaining_moved.begin(), remaining_moved.end());
-            out_archived.bundle_dir = bundle_dir;
-            out_archived.bundle_id = std::string(bundle_id);
-            out_archived.moved_files = std::move(remaining_moved);
-            append_error(out_error_message, "Rollback also failed: " + rollback_error);
+            failure.code = ArchiveError::ROLLBACK_INCOMPLETE;
+            failure.unrestored_files = std::move(remaining_moved);
+            append_error(failure.message, "Rollback also failed: " + rollback_error);
         }
 
-        return false;
+        return ArchiveOutcome<ArchivedBundle>::failure(std::move(failure));
     }
 
-    out_archived.bundle_dir = bundle_dir;
-    out_archived.bundle_id = std::string(bundle_id);
-    out_archived.moved_files = std::move(moved);
-    return true;
+    ArchivedBundle archived;
+    archived.bundle_dir = bundle_dir;
+    archived.bundle_id = std::string(bundle_id);
+    archived.moved_files = std::move(moved);
+    archived.warning = std::move(warning);
+    return ArchiveOutcome<ArchivedBundle>::success(std::move(archived));
 }
 
-bool rollback_archived_bundle(ArchivedBundle& in_out_archived, std::string& out_error_message)
+ArchiveOutcome<RollbackResult> rollback_archived_bundle(ArchivedBundle& in_out_archived)
 {
     std::vector<ArchivedFile> unrestored;
     std::string metadata_warnings;
-    out_error_message.clear();
-    for (auto iterator = in_out_archived.moved_files.rbegin(); iterator != in_out_archived.moved_files.rend(); ++iterator) {
-        std::string move_error;
-        if (!move_file_preserving_metadata(iterator->archived_path, iterator->original_path, move_error)) {
+    std::string failure_message;
+    for (auto iterator = in_out_archived.moved_files.rbegin();
+        iterator != in_out_archived.moved_files.rend(); ++iterator) {
+        const ArchiveOutcome<std::string> moved
+            = move_file_preserving_metadata(iterator->archived_path, iterator->original_path);
+        if (!moved) {
             unrestored.push_back(*iterator);
-            append_error(out_error_message, move_error);
-        } else if (!move_error.empty()) {
-            append_error(metadata_warnings, move_error);
+            append_error(failure_message, moved.error()->message);
+        } else if (!moved.value()->empty()) {
+            append_error(metadata_warnings, *moved.value());
         }
     }
 
     if (unrestored.empty()) {
         in_out_archived.moved_files.clear();
-        append_error(out_error_message, metadata_warnings);
-        cleanup_empty_bundle_tree(in_out_archived.bundle_dir, &out_error_message);
-        return true;
+        cleanup_empty_bundle_tree(in_out_archived.bundle_dir, metadata_warnings);
+        return ArchiveOutcome<RollbackResult>::success(
+            RollbackResult { std::move(metadata_warnings) });
     }
 
-    append_error(out_error_message, metadata_warnings);
+    append_error(failure_message, metadata_warnings);
     std::reverse(unrestored.begin(), unrestored.end());
-    in_out_archived.moved_files = std::move(unrestored);
-    return false;
+    in_out_archived.moved_files = unrestored;
+    return ArchiveOutcome<RollbackResult>::failure(ArchiveFailure {
+        ArchiveError::ROLLBACK_INCOMPLETE,
+        std::move(failure_message),
+        std::move(unrestored) });
 }
 
-bool list_bundles(const std::filesystem::path& root_directory,
-    std::string_view character_name, std::vector<BundleSummary>& out_bundles,
-    std::string& out_error_message)
+ArchiveOutcome<std::vector<BundleSummary>> list_bundles(
+    const std::filesystem::path& root_directory, std::string_view character_name)
 {
-    out_bundles.clear();
     const std::string normalized_name = keys::normalize(character_name);
     if (!is_safe_single_segment(normalized_name)) {
-        out_error_message = "Invalid character name for legacy archive.";
-        return false;
+        return ArchiveOutcome<std::vector<BundleSummary>>::failure(make_failure(
+            ArchiveError::INVALID_ARGUMENT, "Invalid character name for legacy archive."));
     }
 
-    std::vector<std::filesystem::path> folders;
-    if (!find_character_folders(root_directory, normalized_name, folders, out_error_message)) {
-        return false;
+    const ArchiveOutcome<std::vector<std::filesystem::path>> folders
+        = find_character_folders(root_directory, normalized_name);
+    if (!folders) {
+        return ArchiveOutcome<std::vector<BundleSummary>>::failure(*folders.error());
     }
 
-    for (const std::filesystem::path& folder : folders) {
-        if (!append_bundles_in(folder, out_bundles, out_error_message)) {
-            return false;
+    std::vector<BundleSummary> bundles;
+    const std::vector<std::filesystem::path>& folder_list = *folders.value();
+    for (const std::filesystem::path& folder : folder_list) {
+        const ArchiveStatus listed = append_bundles_in(folder, bundles);
+        if (!listed) {
+            return ArchiveOutcome<std::vector<BundleSummary>>::failure(*listed.error());
         }
     }
 
-    std::sort(out_bundles.begin(), out_bundles.end(),
+    std::sort(bundles.begin(), bundles.end(),
         [](const BundleSummary& left, const BundleSummary& right) -> bool {
             const ParsedBundleId left_parsed = parse_bundle_id(left.bundle_id);
             const ParsedBundleId right_parsed = parse_bundle_id(right.bundle_id);
@@ -1237,46 +1362,46 @@ bool list_bundles(const std::filesystem::path& root_directory,
             return left.bundle_id < right.bundle_id;
         });
 
-    out_error_message.clear();
-    return true;
+    return ArchiveOutcome<std::vector<BundleSummary>>::success(std::move(bundles));
 }
 
-bool restore_bundle(const std::filesystem::path& root_directory,
-    std::string_view character_name, std::string_view bundle_id,
-    RestoreResult& out_result, std::string& out_error_message)
+ArchiveOutcome<RestoreResult> restore_bundle(const std::filesystem::path& root_directory,
+    std::string_view character_name, std::string_view bundle_id)
 {
-    out_result = RestoreResult { };
     const std::string normalized_name = keys::normalize(character_name);
     if (!is_safe_single_segment(normalized_name)) {
-        out_error_message = "Invalid character name for legacy restore.";
-        return false;
+        return ArchiveOutcome<RestoreResult>::failure(make_failure(
+            ArchiveError::INVALID_ARGUMENT, "Invalid character name for legacy restore."));
     }
 
     if (!is_safe_single_segment(bundle_id)) {
-        out_error_message = "Invalid archive bundle identifier.";
-        return false;
+        return ArchiveOutcome<RestoreResult>::failure(make_failure(
+            ArchiveError::INVALID_ARGUMENT, "Invalid archive bundle identifier."));
     }
 
     const ParsedBundleId parsed_bundle_id = parse_bundle_id(bundle_id);
     if (!parsed_bundle_id.valid) {
-        out_error_message = "Invalid archive bundle identifier.";
-        return false;
+        return ArchiveOutcome<RestoreResult>::failure(make_failure(
+            ArchiveError::INVALID_ARGUMENT, "Invalid archive bundle identifier."));
     }
 
-    std::vector<std::filesystem::path> folders;
-    if (!find_character_folders(root_directory, normalized_name, folders, out_error_message)) {
-        return false;
+    const ArchiveOutcome<std::vector<std::filesystem::path>> folders
+        = find_character_folders(root_directory, normalized_name);
+    if (!folders) {
+        return ArchiveOutcome<RestoreResult>::failure(*folders.error());
     }
 
     std::filesystem::path bundle_dir;
-    for (const std::filesystem::path& folder : folders) {
+    const std::vector<std::filesystem::path>& folder_list = *folders.value();
+    for (const std::filesystem::path& folder : folder_list) {
         std::filesystem::path candidate_dir = folder / bundle_id;
-        std::filesystem::file_status candidate_status;
-        if (!inspect_symlink_status(candidate_dir, candidate_status, out_error_message)) {
-            return false;
+        const ArchiveOutcome<std::filesystem::file_status> candidate_status
+            = inspect_symlink_status(candidate_dir);
+        if (!candidate_status) {
+            return ArchiveOutcome<RestoreResult>::failure(*candidate_status.error());
         }
 
-        if (candidate_status.type() != std::filesystem::file_type::directory) {
+        if (candidate_status.value()->type() != std::filesystem::file_type::directory) {
             continue;
         }
 
@@ -1284,9 +1409,10 @@ bool restore_bundle(const std::filesystem::path& root_directory,
             const std::string bundle_id_text(bundle_id);
             const std::string first_text = bundle_dir.string();
             const std::string second_text = candidate_dir.string();
-            out_error_message = "Archive bundle '" + bundle_id_text + "' exists twice, as '" + first_text
-                + "' and '" + second_text + "'; move one aside to restore the other.";
-            return false;
+            return ArchiveOutcome<RestoreResult>::failure(make_failure(
+                ArchiveError::CONFLICT,
+                "Archive bundle '" + bundle_id_text + "' exists twice, as '" + first_text
+                    + "' and '" + second_text + "'; move one aside to restore the other."));
         }
 
         bundle_dir = std::move(candidate_dir);
@@ -1294,29 +1420,32 @@ bool restore_bundle(const std::filesystem::path& root_directory,
 
     if (bundle_dir.empty()) {
         const std::string bundle_id_text(bundle_id);
-        out_error_message = "Archive bundle '" + bundle_id_text + "' was not found for character '" + normalized_name + "'.";
-        return false;
+        return ArchiveOutcome<RestoreResult>::failure(make_failure(
+            ArchiveError::NOT_FOUND,
+            "Archive bundle '" + bundle_id_text + "' was not found for character '" + normalized_name + "'."));
     }
 
-    std::vector<std::string> relative_files;
-    if (!collect_bundle_files(bundle_dir, relative_files, out_error_message)) {
-        return false;
+    const ArchiveOutcome<std::vector<std::string>> relative_files = collect_bundle_files(bundle_dir);
+    if (!relative_files) {
+        return ArchiveOutcome<RestoreResult>::failure(*relative_files.error());
     }
 
     const std::string_view bucket = keys::player_folder(normalized_name);
     std::vector<std::pair<std::filesystem::path, std::filesystem::path>> planned_copies;
-    planned_copies.reserve(relative_files.size());
+    planned_copies.reserve(relative_files.value()->size());
     std::unordered_set<std::string> seen_destinations;
     bool has_player_file = false;
 
-    for (const std::string& relative_file : relative_files) {
+    const std::vector<std::string>& relative_file_list = *relative_files.value();
+    for (const std::string& relative_file : relative_file_list) {
         const std::string_view relative_view(relative_file);
         const std::size_t slash_pos = relative_view.find('/');
         if (slash_pos == std::string_view::npos) {
             const std::string bundle_id_text(bundle_id);
             const std::string safe_relative = sanitize_diagnostic_text(relative_file);
-            out_error_message = "Archive bundle '" + bundle_id_text + "' contains a malformed relative entry '" + safe_relative + "'.";
-            return false;
+            return ArchiveOutcome<RestoreResult>::failure(make_failure(
+                ArchiveError::UNSAFE_PATH,
+                "Archive bundle '" + bundle_id_text + "' contains a malformed relative entry '" + safe_relative + "'."));
         }
 
         const std::string_view subdir = relative_view.substr(0, slash_pos);
@@ -1324,15 +1453,18 @@ bool restore_bundle(const std::filesystem::path& root_directory,
         const std::string decoded_basename = decode_portable_segment(encoded_basename);
         if (!is_safe_single_segment(decoded_basename)) {
             const std::string bundle_id_text(bundle_id);
-            out_error_message = "Archive bundle '" + bundle_id_text + "' contains an unsafe filename.";
-            return false;
+            return ArchiveOutcome<RestoreResult>::failure(make_failure(
+                ArchiveError::UNSAFE_PATH,
+                "Archive bundle '" + bundle_id_text + "' contains an unsafe filename."));
         }
 
         if (!is_expected_archived_filename(subdir, decoded_basename, normalized_name)) {
             const std::string bundle_id_text(bundle_id);
             const std::string safe_relative = sanitize_diagnostic_text(relative_file);
-            out_error_message = "Archive bundle '" + bundle_id_text + "' contains unexpected file '" + safe_relative + "' for character '" + normalized_name + "'.";
-            return false;
+            return ArchiveOutcome<RestoreResult>::failure(make_failure(
+                ArchiveError::UNSAFE_PATH,
+                "Archive bundle '" + bundle_id_text + "' contains unexpected file '" + safe_relative
+                    + "' for character '" + normalized_name + "'."));
         }
 
         const std::filesystem::path destination = root_directory / subdir / bucket / decoded_basename;
@@ -1341,8 +1473,9 @@ bool restore_bundle(const std::filesystem::path& root_directory,
         if (!inserted) {
             const std::string bundle_id_text(bundle_id);
             const std::string safe_destination = sanitize_diagnostic_text(destination_key);
-            out_error_message = "Archive bundle '" + bundle_id_text + "' contains duplicate destination '" + safe_destination + "'.";
-            return false;
+            return ArchiveOutcome<RestoreResult>::failure(make_failure(
+                ArchiveError::CONFLICT,
+                "Archive bundle '" + bundle_id_text + "' contains duplicate destination '" + safe_destination + "'."));
         }
 
         if (subdir == "players") {
@@ -1355,73 +1488,87 @@ bool restore_bundle(const std::filesystem::path& root_directory,
 
     if (!has_player_file) {
         const std::string bundle_id_text(bundle_id);
-        out_error_message = "Archive bundle '" + bundle_id_text + "' does not contain a player file.";
-        return false;
+        return ArchiveOutcome<RestoreResult>::failure(make_failure(
+            ArchiveError::NOT_FOUND,
+            "Archive bundle '" + bundle_id_text + "' does not contain a player file."));
     }
 
     // Reject symlinked live top-level and bucket directories (players, plrobjs, exploits) before writing.
     for (const std::string_view subdir : ARCHIVE_SUBDIRECTORIES) {
         const std::filesystem::path subdir_path = root_directory / subdir;
-        std::filesystem::file_status subdir_status;
-        if (!inspect_symlink_status(subdir_path, subdir_status, out_error_message)) {
-            return false;
+        const ArchiveOutcome<std::filesystem::file_status> subdir_status
+            = inspect_symlink_status(subdir_path);
+        if (!subdir_status) {
+            return ArchiveOutcome<RestoreResult>::failure(*subdir_status.error());
         }
 
-        if (subdir_status.type() != std::filesystem::file_type::not_found
-            && subdir_status.type() != std::filesystem::file_type::directory) {
+        if (subdir_status.value()->type() != std::filesystem::file_type::not_found
+            && subdir_status.value()->type() != std::filesystem::file_type::directory) {
             const std::string subdir_text = subdir_path.string();
-            out_error_message = "Live directory '" + subdir_text + "' is not a regular directory.";
-            return false;
+            return ArchiveOutcome<RestoreResult>::failure(make_failure(
+                ArchiveError::UNSAFE_PATH,
+                "Live directory '" + subdir_text + "' is not a regular directory."));
         }
 
-        if (subdir_status.type() == std::filesystem::file_type::directory) {
+        if (subdir_status.value()->type() == std::filesystem::file_type::directory) {
             const std::filesystem::path bucket_path = subdir_path / bucket;
-            std::filesystem::file_status bucket_status;
-            if (!inspect_symlink_status(bucket_path, bucket_status, out_error_message)) {
-                return false;
+            const ArchiveOutcome<std::filesystem::file_status> bucket_status
+                = inspect_symlink_status(bucket_path);
+            if (!bucket_status) {
+                return ArchiveOutcome<RestoreResult>::failure(*bucket_status.error());
             }
 
-            if (bucket_status.type() != std::filesystem::file_type::not_found
-                && bucket_status.type() != std::filesystem::file_type::directory) {
+            if (bucket_status.value()->type() != std::filesystem::file_type::not_found
+                && bucket_status.value()->type() != std::filesystem::file_type::directory) {
                 const std::string bucket_text = bucket_path.string();
-                out_error_message = "Live bucket directory '" + bucket_text + "' is not a regular directory.";
-                return false;
+                return ArchiveOutcome<RestoreResult>::failure(make_failure(
+                    ArchiveError::UNSAFE_PATH,
+                    "Live bucket directory '" + bucket_text + "' is not a regular directory."));
             }
         }
     }
 
     const std::filesystem::path players_bucket_dir = root_directory / "players" / bucket;
-    if (live_player_file_exists(players_bucket_dir, normalized_name, out_error_message)) {
-        return false;
+    const ArchiveStatus live_status = check_no_live_player_file(players_bucket_dir, normalized_name);
+    if (!live_status) {
+        return ArchiveOutcome<RestoreResult>::failure(*live_status.error());
     }
 
     for (const auto& [source, destination] : planned_copies) {
-        std::filesystem::file_status destination_status;
-        if (!inspect_symlink_status(destination, destination_status, out_error_message)) {
-            return false;
+        const ArchiveOutcome<std::filesystem::file_status> destination_status
+            = inspect_symlink_status(destination);
+        if (!destination_status) {
+            return ArchiveOutcome<RestoreResult>::failure(*destination_status.error());
         }
 
-        if (destination_status.type() != std::filesystem::file_type::not_found) {
+        if (destination_status.value()->type() != std::filesystem::file_type::not_found) {
             const std::string destination_text = destination.string();
-            out_error_message = "Refusing to restore: destination file '" + destination_text
-                + "' already exists. It may be left over from a save after the conversion; move it aside to restore.";
-            return false;
+            return ArchiveOutcome<RestoreResult>::failure(make_failure(
+                ArchiveError::CONFLICT,
+                "Refusing to restore: destination file '" + destination_text
+                    + "' already exists. It may be left over from a save after the conversion; move it aside to restore."));
         }
     }
 
     std::vector<std::filesystem::path> written;
     written.reserve(planned_copies.size());
     std::string metadata_warnings;
-    const auto rollback_written = [&written, &out_error_message]() -> void {
+    const auto rollback_written = [&written](ArchiveFailure& in_out_failure) -> void {
+        bool rollback_had_error = false;
         for (auto iterator = written.rbegin(); iterator != written.rend(); ++iterator) {
             std::error_code remove_error;
             std::filesystem::remove(*iterator, remove_error);
             if (remove_error && remove_error != std::errc::no_such_file_or_directory) {
+                rollback_had_error = true;
                 const std::string path_text = iterator->string();
                 const std::string remove_error_text = remove_error.message();
-                append_error(out_error_message,
+                append_error(in_out_failure.message,
                     "Rollback failed for '" + path_text + "': " + remove_error_text);
             }
+        }
+
+        if (rollback_had_error) {
+            in_out_failure.code = ArchiveError::ROLLBACK_INCOMPLETE;
         }
     };
 
@@ -1429,48 +1576,50 @@ bool restore_bundle(const std::filesystem::path& root_directory,
         const std::filesystem::path bucket_directory = destination.parent_path();
         const std::filesystem::path store_directory = bucket_directory.parent_path();
         if (!store_directory.empty() && store_directory != root_directory) {
-            if (!create_directory_private(store_directory, out_error_message)) {
-                rollback_written();
-                return false;
+            const ArchiveStatus store_status = create_directory_private(store_directory);
+            if (!store_status) {
+                ArchiveFailure failure = *store_status.error();
+                rollback_written(failure);
+                return ArchiveOutcome<RestoreResult>::failure(std::move(failure));
             }
         }
 
         if (!bucket_directory.empty()) {
-            if (!create_directory_private(bucket_directory, out_error_message)) {
-                rollback_written();
-                return false;
+            const ArchiveStatus bucket_status = create_directory_private(bucket_directory);
+            if (!bucket_status) {
+                ArchiveFailure failure = *bucket_status.error();
+                rollback_written(failure);
+                return ArchiveOutcome<RestoreResult>::failure(std::move(failure));
             }
         }
 
-        std::string copy_message;
-        if (!copy_file_private_preserving_mtime(source, destination, copy_message)) {
-            out_error_message = copy_message;
-            rollback_written();
-            return false;
+        const ArchiveOutcome<std::string> copied
+            = copy_file_private_preserving_mtime(source, destination);
+        if (!copied) {
+            ArchiveFailure failure = *copied.error();
+            rollback_written(failure);
+            return ArchiveOutcome<RestoreResult>::failure(std::move(failure));
         }
 
-        append_error(metadata_warnings, copy_message);
+        append_error(metadata_warnings, *copied.value());
         written.push_back(destination);
     }
 
-    out_result.bundle_id = std::string(bundle_id);
-    out_result.restored_files = std::move(written);
-    out_error_message = std::move(metadata_warnings);
-    return true;
+    RestoreResult result;
+    result.bundle_id = std::string(bundle_id);
+    result.restored_files = std::move(written);
+    result.warning = std::move(metadata_warnings);
+    return ArchiveOutcome<RestoreResult>::success(std::move(result));
 }
 
-bool backup_replaced_account_files(const std::filesystem::path& root_directory,
-    std::string_view character_name, long backed_up_at, long idnum,
-    const std::vector<std::filesystem::path>& source_files,
-    AccountBackupResult& out_result, std::string& out_error_message)
+ArchiveOutcome<AccountBackupResult> backup_replaced_account_files(
+    const std::filesystem::path& root_directory, std::string_view character_name,
+    long backed_up_at, long idnum, const std::vector<std::filesystem::path>& source_files)
 {
-    out_result = AccountBackupResult { };
-    out_error_message.clear();
-
     const std::string normalized_name = keys::normalize(character_name);
     if (!is_safe_single_segment(normalized_name)) {
-        out_error_message = "Invalid character name for account backup.";
-        return false;
+        return ArchiveOutcome<AccountBackupResult>::failure(make_failure(
+            ArchiveError::INVALID_ARGUMENT, "Invalid character name for account backup."));
     }
 
     std::vector<std::pair<std::filesystem::path, std::string>> files_to_copy;
@@ -1481,53 +1630,59 @@ bool backup_replaced_account_files(const std::filesystem::path& root_directory,
             continue;
         }
 
+        // Report only the basename in diagnostics because source paths under accounts/ embed email addresses.
         const std::filesystem::path filename = source.filename();
         const std::string filename_text = filename.string();
-        std::filesystem::file_status status;
-        std::string inspect_error;
-        if (!inspect_symlink_status(source, status, inspect_error)) {
-            out_error_message = "Failed to inspect account file '" + filename_text + "'.";
-            return false;
+        const ArchiveOutcome<std::filesystem::file_status> status = inspect_symlink_status(source);
+        if (!status) {
+            return ArchiveOutcome<AccountBackupResult>::failure(make_failure(
+                status.error()->code,
+                "Failed to inspect account file '" + filename_text + "'."));
         }
 
-        if (status.type() == std::filesystem::file_type::not_found) {
+        if (status.value()->type() == std::filesystem::file_type::not_found) {
             continue;
         }
 
-        if (status.type() != std::filesystem::file_type::regular) {
-            out_error_message = "Account file '" + filename_text + "' is not a regular file.";
-            return false;
+        if (status.value()->type() != std::filesystem::file_type::regular) {
+            return ArchiveOutcome<AccountBackupResult>::failure(make_failure(
+                ArchiveError::UNSAFE_PATH,
+                "Account file '" + filename_text + "' is not a regular file."));
         }
 
         if (!is_safe_single_segment(filename_text)) {
-            out_error_message = "Account file '" + filename_text + "' has an unsafe filename.";
-            return false;
+            return ArchiveOutcome<AccountBackupResult>::failure(make_failure(
+                ArchiveError::UNSAFE_PATH,
+                "Account file '" + filename_text + "' has an unsafe filename."));
         }
 
         std::string encoded_name = encode_portable_segment(filename_text);
         const auto [inserted_iterator, inserted] = seen_encoded_names.insert(encoded_name);
         if (!inserted) {
-            out_error_message = "Duplicate account backup filename '" + encoded_name + "'.";
-            return false;
+            return ArchiveOutcome<AccountBackupResult>::failure(make_failure(
+                ArchiveError::CONFLICT,
+                "Duplicate account backup filename '" + encoded_name + "'."));
         }
 
         files_to_copy.emplace_back(source, std::move(encoded_name));
     }
 
     if (files_to_copy.empty()) {
-        return true;
+        return ArchiveOutcome<AccountBackupResult>::success(AccountBackupResult { });
     }
 
-    std::vector<std::filesystem::path> existing_folders;
-    if (!find_character_folders(root_directory, normalized_name, existing_folders, out_error_message)) {
-        return false;
+    const ArchiveOutcome<std::vector<std::filesystem::path>> existing_folders
+        = find_character_folders(root_directory, normalized_name);
+    if (!existing_folders) {
+        return ArchiveOutcome<AccountBackupResult>::failure(*existing_folders.error());
     }
 
     const std::string_view bucket = keys::player_folder(normalized_name);
     const std::string encoded_character = encode_portable_segment(normalized_name);
-    std::filesystem::path char_dir;
-    if (!ensure_archive_path_private(root_directory, bucket, encoded_character, char_dir, out_error_message)) {
-        return false;
+    const ArchiveOutcome<std::filesystem::path> char_dir
+        = ensure_archive_path_private(root_directory, bucket, encoded_character);
+    if (!char_dir) {
+        return ArchiveOutcome<AccountBackupResult>::failure(*char_dir.error());
     }
 
     const long safe_timestamp = std::max(0L, backed_up_at);
@@ -1537,65 +1692,76 @@ bool backup_replaced_account_files(const std::filesystem::path& root_directory,
     const std::string base_id = std::string(REPLACED_ACCOUNT_PREFIX)
         + timestamp_text + "-" + idnum_text;
 
-    std::filesystem::path backup_dir;
-    std::string backup_id;
-    if (!reserve_unique_private_directory(char_dir, existing_folders, normalized_name, base_id, backup_dir, backup_id, out_error_message)) {
-        return false;
+    const ArchiveOutcome<ReservedDirectory> reserved_backup = reserve_unique_private_directory(
+        *char_dir.value(), *existing_folders.value(), normalized_name, base_id);
+    if (!reserved_backup) {
+        return ArchiveOutcome<AccountBackupResult>::failure(*reserved_backup.error());
     }
 
     std::vector<std::filesystem::path> copied;
     copied.reserve(files_to_copy.size());
     std::string metadata_warnings;
-    const auto rollback_copied = [&copied, &backup_dir, &out_error_message]() -> void {
+    const std::filesystem::path& backup_dir = reserved_backup.value()->dir;
+    const auto rollback_copied = [&copied, &backup_dir](ArchiveFailure& in_out_failure) -> void {
+        const std::size_t before_length = in_out_failure.message.size();
         for (auto iterator = copied.rbegin(); iterator != copied.rend(); ++iterator) {
             std::error_code remove_error;
             std::filesystem::remove(*iterator, remove_error);
             if (remove_error && remove_error != std::errc::no_such_file_or_directory) {
                 const std::string path_text = iterator->string();
                 const std::string remove_error_text = remove_error.message();
-                append_error(out_error_message,
+                append_error(in_out_failure.message,
                     "Backup rollback failed for '" + path_text + "': " + remove_error_text);
             }
         }
-        remove_empty_directory_best_effort(backup_dir, &out_error_message);
+
+        remove_empty_directory_best_effort(backup_dir, in_out_failure.message);
+        if (in_out_failure.message.size() > before_length) {
+            in_out_failure.code = ArchiveError::ROLLBACK_INCOMPLETE;
+        }
     };
 
     for (const auto& [source, encoded_name] : files_to_copy) {
+        // Report only the basename in diagnostics because source paths under accounts/ embed email addresses.
         const std::filesystem::path source_filename = source.filename();
         const std::string source_filename_text = source_filename.string();
         const std::filesystem::path destination = backup_dir / encoded_name;
-        std::string copy_message;
-        if (!copy_file_private_preserving_mtime(source, destination, copy_message)) {
-            out_error_message = "Failed to copy account file '" + source_filename_text + "'.";
-            rollback_copied();
-            return false;
+        const ArchiveOutcome<std::string> copied_file
+            = copy_file_private_preserving_mtime(source, destination);
+        if (!copied_file) {
+            ArchiveFailure failure = make_failure(
+                copied_file.error()->code,
+                "Failed to copy account file '" + source_filename_text + "'.");
+            rollback_copied(failure);
+            return ArchiveOutcome<AccountBackupResult>::failure(std::move(failure));
         }
 
-        append_error(metadata_warnings, copy_message);
+        append_error(metadata_warnings, *copied_file.value());
         copied.push_back(destination);
     }
 
-    out_result.backup_id = std::move(backup_id);
-    out_result.backup_dir = std::move(backup_dir);
-    out_result.backed_up_files = std::move(copied);
-    out_error_message = std::move(metadata_warnings);
-    return true;
+    AccountBackupResult result;
+    result.backup_id = reserved_backup.value()->id;
+    result.backup_dir = backup_dir;
+    result.backed_up_files = std::move(copied);
+    result.warning = std::move(metadata_warnings);
+    return ArchiveOutcome<AccountBackupResult>::success(std::move(result));
 }
 
-bool discard_account_backup(AccountBackupResult& in_out_backup, std::string& out_error_message)
+ArchiveStatus discard_account_backup(AccountBackupResult& in_out_backup)
 {
-    out_error_message.clear();
     if (in_out_backup.backup_dir.empty()) {
-        return true;
+        return ArchiveStatus::success({ });
     }
 
+    std::string error_message;
     for (const std::filesystem::path& backup_copy : in_out_backup.backed_up_files) {
         std::error_code remove_error;
         std::filesystem::remove(backup_copy, remove_error);
         if (remove_error) {
             const std::string path_text = backup_copy.string();
             const std::string remove_error_text = remove_error.message();
-            append_error(out_error_message, "Failed to remove '" + path_text + "': " + remove_error_text);
+            append_error(error_message, "Failed to remove '" + path_text + "': " + remove_error_text);
         }
     }
 
@@ -1605,15 +1771,16 @@ bool discard_account_backup(AccountBackupResult& in_out_backup, std::string& out
     if (directory_error) {
         const std::string directory_text = in_out_backup.backup_dir.string();
         const std::string directory_error_text = directory_error.message();
-        append_error(out_error_message, "Failed to remove '" + directory_text + "': " + directory_error_text);
+        append_error(error_message, "Failed to remove '" + directory_text + "': " + directory_error_text);
     }
 
-    if (!out_error_message.empty()) {
-        return false;
+    if (!error_message.empty()) {
+        return ArchiveStatus::failure(
+            make_failure(ArchiveError::IO_FAILURE, std::move(error_message)));
     }
 
     in_out_backup = AccountBackupResult { };
-    return true;
+    return ArchiveStatus::success({ });
 }
 
 } // namespace legacy_archive

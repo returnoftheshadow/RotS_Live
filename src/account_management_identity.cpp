@@ -1386,12 +1386,15 @@ bool admin_link_and_migrate_character(const std::string& root_directory, const s
     AccountData committed_account = stored_account;
     if (newly_linked) {
         if (!add_character_to_account(&committed_account, character_name, error_message)) {
-            std::string release_error;
-            legacy_archive::release_reserved_bundle(staged.reserved_bundle, &release_error);
-            if (!release_error.empty()) {
+            const legacy_archive::ArchiveStatus released
+                = legacy_archive::release_reserved_bundle(staged.reserved_bundle);
+            if (!released) {
+                const legacy_archive::ArchiveFailure& release_failure = *released.error();
+                const std::string redacted_release
+                    = obfuscate_account_emails_in_error(release_failure.message);
                 std::fprintf(stderr,
-                    "SYSERR: Failed to release reserved archive bundle for '%s' (account '%s').\n",
-                    character_name.c_str(), account_name.c_str());
+                    "SYSERR: Failed to release reserved archive bundle for '%s' (account '%s'): %s\n",
+                    character_name.c_str(), account_name.c_str(), redacted_release.c_str());
             }
             roll_back_account_native_outputs_if_safe(root_directory, account_name, character_name, staged);
             return false;
@@ -1416,10 +1419,12 @@ bool admin_link_and_migrate_character(const std::string& root_directory, const s
                         account_name.c_str(), character_name.c_str(), redacted_write_error.c_str());
                 }
 
-                std::string release_error;
-                legacy_archive::release_reserved_bundle(staged.reserved_bundle, &release_error);
-                if (!release_error.empty()) {
-                    const std::string redacted_release = obfuscate_account_emails_in_error(release_error);
+                const legacy_archive::ArchiveStatus released
+                    = legacy_archive::release_reserved_bundle(staged.reserved_bundle);
+                if (!released) {
+                    const legacy_archive::ArchiveFailure& release_failure = *released.error();
+                    const std::string redacted_release
+                        = obfuscate_account_emails_in_error(release_failure.message);
                     std::fprintf(stderr,
                         "SYSERR: Failed to release reserved archive bundle for '%s' (account '%s'): %s\n",
                         character_name.c_str(), account_name.c_str(), redacted_release.c_str());

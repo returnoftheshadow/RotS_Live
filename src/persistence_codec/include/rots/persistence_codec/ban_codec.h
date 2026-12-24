@@ -3,6 +3,7 @@
 
 #include "rots/persistence_codec/codec_result.h"
 #include "rots/persistence_codec/decode_issues.h"
+#include "rots/persistence_dto/ban_record.h"
 #include "rots/persistence_dto/operational_records.h"
 #include <cstddef>
 #include <string>

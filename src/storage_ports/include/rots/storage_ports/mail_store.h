@@ -1,6 +1,8 @@
 #ifndef ROTS_STORAGE_PORTS_MAIL_STORE_H
 #define ROTS_STORAGE_PORTS_MAIL_STORE_H
 
+#include "rots/domain_ids/domain_ids.h"
+#include "rots/persistence_dto/mail_message.h"
 #include "rots/persistence_dto/operational_records.h"
 #include "rots/storage_ports/transaction_coordinator.h"
 #include <string_view>
