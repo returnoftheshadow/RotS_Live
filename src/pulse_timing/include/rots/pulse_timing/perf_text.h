@@ -104,7 +104,7 @@ bool perf_history_row(char* out_buffer, size_t size, time_t when, const char* bu
     const PerfWindow& window, const PerfPlayers& players, long memory_kb,
     const PerfNetwork& network);
 
-// Formats the player-facing perf command screen. memory_kb is 0 when unknown.
+// Formats the immortal perf command screen (LEVEL_GOD). memory_kb is 0 when unknown.
 bool perf_screen(char* out_buffer, size_t size, time_t since, const char* build,
     const PerfWindow& window, int playing, long memory_kb, const PerfNetwork& network);
 

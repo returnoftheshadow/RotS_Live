@@ -36,6 +36,11 @@ constexpr list_view<Link> each(std::nullptr_t) noexcept
 
 // As each(), for a body that may unlink or free the visited node. The following node must survive
 // and remain in the list; a node inserted directly after the visited one is skipped.
+//
+// Neither each() nor each_removable() handles a body that can remove both the visited and the
+// following node (for example, a kill that extracts other combatants, or extracting a container
+// whose contents follow it in the same list). Keep a cursor the removal repairs, restart the walk,
+// or defer the removal instead.
 template <auto Link>
 constexpr list_range<removable_iterator<Link>> each_removable(detail::node_of<Link>* head) noexcept
 {

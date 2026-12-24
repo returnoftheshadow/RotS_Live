@@ -26,7 +26,7 @@ struct DerivedMaximums {
 // Advances an unequipped, unaffected character to target_level, updating experience, abilities,
 // profession levels, practice sessions, and derived stats using random.
 // Precondition: base ability scores are stored in in_out_character.rolled_abilities.
-// Leaves in_out_character unchanged when target_level is at or below the current level or requires
+// Leaves in_out_character unchanged when target_level is less than the current level or requires
 // no additional experience.
 void advance_to_level(persistence_dto::CharacterRecord& in_out_character, int target_level,
     dice::RandomSource& random);

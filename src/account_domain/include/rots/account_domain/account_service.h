@@ -78,8 +78,11 @@ public:
     }
 
     // Creates an unverified account with a free name derived from the address. Reports
-    // ALREADY_EXISTS before checking the password. Returns STORAGE_FAILED or RECOVERY_REQUIRED if
-    // any stored account cannot be read.
+    // ALREADY_EXISTS before checking the password.
+    //
+    // Reads every account to find a free name, so an unreadable account returns STORAGE_FAILED or
+    // RECOVERY_REQUIRED. Do not offer this to unauthenticated callers without limiting how often
+    // they may ask.
     [[nodiscard]] AccountResult<persistence_dto::AccountRecord> register_account(
         std::string_view email, std::string_view password, std::int64_t now);
 

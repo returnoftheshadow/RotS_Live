@@ -655,7 +655,7 @@ void check_corpus(const filesystem::path& root, int archive_limit)
                 ASSERT_TRUE(filesystem::is_regular_file(archive, error));
                 ASSERT_EQ(0u, indexed.count(filename));
                 const std::string archived_bytes = read_bytes(archive);
-                ASSERT_EQ(bytes, archived_bytes);
+                ASSERT_TRUE(bytes == archived_bytes);
                 ASSERT_FALSE(parsed);
                 ++archive_count;
                 ASSERT_LE(archive_count, archive_limit);

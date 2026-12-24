@@ -58,7 +58,9 @@ public:
     // Clears *out_values and parses a JSON array of strings into it; fails if out_values is null.
     bool parse_string_array(std::vector<std::string>* out_values, std::string* out_error_message);
     // Skips whitespace and discards one supported JSON value (strings, objects, arrays, booleans,
-    // or signed 64-bit integers). Returns false on unsupported tokens or EOF.
+    // or signed 64-bit integers). Numbers parse as integers only, leaving any fractional or
+    // exponent suffix unconsumed (for example, on "1.5" it consumes "1", returns true, and leaves
+    // ".5"). Returns false on unsupported tokens (including null) or EOF.
     bool skip_value(std::string* out_error_message);
 
 private:

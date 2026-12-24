@@ -35,7 +35,8 @@ struct MaximumPools {
     int move = 0; // Maximum movement-point capacity.
 };
 
-// Returns the unequipped, unaffected maximum hit, mana, and movement pools derived from sources.
+// Returns the maximum hit, mana, and movement pools derived from sources, excluding direct
+// additions from equipment or affects to a pool maximum itself.
 [[nodiscard]] MaximumPools maximum_pools(const PoolSources& sources);
 
 } // namespace rots::character_creation

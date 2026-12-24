@@ -7,9 +7,9 @@ namespace rots::equipment_ratings {
 
 // Attributes used to compute a weapon's base damage rating.
 struct WeaponStats {
-    int offense = 0; // Combat offensive bonus; higher values trade off against base damage.
-    int parry = 0; // Combat parry bonus; higher values trade off against base damage.
-    int bulk = 0; // Size and clumsiness rating affecting swing speed and damage scaling.
+    int offense = 0; // Offensive bonus; reduces melee base damage and adds to bow/crossbow damage.
+    int parry = 0; // Parry bonus; reduces melee base damage and is ignored for bows and crossbows.
+    int bulk = 0; // Bulk rating; affects melee damage scaling and adds to bow/crossbow damage.
     int weapon_type = 0; // Weapon kind code from object value 3 (distinguishes melee kinds, bows, and crossbows).
     int level = 0; // Item level, after any reduction for its owner.
     int weight = 0; // Weight in hundredths of a pound; only bows and crossbows may weigh nothing.

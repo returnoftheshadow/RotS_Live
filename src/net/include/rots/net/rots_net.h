@@ -27,7 +27,8 @@ inline constexpr SocketType INVALID_SOCKET_HANDLE = INVALID_SOCKET;
 inline constexpr SocketType INVALID_SOCKET_HANDLE = -1;
 #endif
 
-// Returns true for any handle other than INVALID_SOCKET_HANDLE, including 0.
+// Returns true for any handle other than INVALID_SOCKET_HANDLE, including 0. Use this in place
+// of a `< 0` test, which can never be true for Windows' unsigned handles.
 constexpr bool is_valid_socket(SocketType socket_handle)
 {
     return socket_handle != INVALID_SOCKET_HANDLE;
@@ -41,7 +42,8 @@ constexpr bool is_valid_socket(SocketType socket_handle)
 // the last socket call.
 void shutdown();
 
-// Closes socket_handle. Returns 0 on success, or -1 with last_error() set.
+// Closes socket_handle. Returns 0 on success, or -1 with last_error() set. Every close of a
+// game socket goes through here, since Windows cannot close() a socket.
 int close_socket(SocketType socket_handle);
 
 // Switches socket_handle to nonblocking I/O. Reports to stderr and exits with status 1 on failure.
