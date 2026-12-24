@@ -510,7 +510,10 @@ on an offline input tree and direct writes to a disposable copy.
   a separate editor policy. Tilde-terminated text accepts LF or decoded
   server line endings. The reader rejects comments outside zone commands,
   short reset rows that can consume the next line and room numbers that
-  would fall outside the server's single read.
+  would fall outside the server's single read. It also rejects whitespace
+  before a record marker where that format's loader would miss the marker,
+  and a mobile, object or room section marker too long for the server's
+  buffer.
 * `storage_fs::WorldFiles` reads indexes relative to the absolute lib root
   of an `AtomicFileStore`. Construct it with the store and a diagnostic
   logger. Keep the log private because failures identify relative files

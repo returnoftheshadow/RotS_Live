@@ -31,6 +31,7 @@ extern obj_data* obj_proto;
 void load_rooms(FILE*);
 void load_objects(FILE*);
 void index_boot(int mode);
+void boot_the_shops(FILE*, const char*);
 void boot_mudlle();
 void renum_world();
 void check_script_table();
@@ -1099,6 +1100,110 @@ void check_marker_words()
 TEST_F(WorldBootDeathTest, LegacyReadersTakeEachMarkerAsOneWholeWord)
 {
     rots_tests::expect_world_fixture(check_marker_words);
+}
+
+// Inserts prefix at the start of the file at path. When number is not empty, also pads the first
+// marker that ends with it, such as "#1105", with zeros to length bytes.
+void widen_first_marker(
+    const char* path, std::string_view prefix, std::string_view number = { }, std::size_t length = 0)
+{
+    std::string bytes = read_bytes(path);
+    if (!number.empty()) {
+        const std::size_t position = bytes.find(number);
+        ASSERT_NE(std::string::npos, position);
+        ASSERT_GT(position, 0u);
+        bytes.insert(position, length - 1 - number.size(), '0');
+    }
+
+    bytes.insert(0, prefix);
+    write_bytes(path, bytes);
+}
+
+// Boots the longest markers that fit the server's buffers and the leading whitespace each loader
+// passes over, then compares the server's tables with the compiled catalog. The mobile file ends
+// with the line of tildes that repeated saves leave.
+void check_accepted_markers()
+{
+    ScratchWorld scratch;
+    ASSERT_NO_FATAL_FAILURE(scratch.prepare());
+    ASSERT_NO_FATAL_FAILURE(widen_first_marker("world/mob/11.mob", " \r\n", "1105", 9));
+    ASSERT_NO_FATAL_FAILURE(widen_first_marker("world/mob/11.mob", "", "99999", 9));
+    ASSERT_NO_FATAL_FAILURE(widen_first_marker("world/obj/11.obj", " \n\t", "1106", 49));
+    ASSERT_NO_FATAL_FAILURE(widen_first_marker("world/obj/11.obj", "", "99999", 49));
+    ASSERT_NO_FATAL_FAILURE(widen_first_marker("world/zon/11.zon", " \n "));
+    ASSERT_NO_FATAL_FAILURE(widen_first_marker("world/shp/11.shp", " \n\n\t"));
+    ASSERT_NO_FATAL_FAILURE(widen_first_marker("world/mdl/11.mdl", "\r\t"));
+    const std::string mobiles = read_bytes("world/mob/11.mob");
+    write_bytes("world/mob/11.mob", mobiles + "$" + std::string(997, '~'));
+    const std::string exit_marker = "D" + std::string(47, '0') + "3";
+    write_bytes("world/wld/11.wld",
+        "#1101\nDock~\n~\n0 0 0 0\n" + exit_marker
+            + "\nEast~\n~\n0 -1 1102 3\nS\n#1102\nB~\n~\n0 0 0 0\nS\n#99999\n$~\n");
+    load_definitions();
+
+    ASSERT_NE(nullptr, world[0].dir_option[3]);
+    EXPECT_STREQ("East", world[0].dir_option[3]->general_description);
+    ASSERT_EQ(0, top_of_mobt);
+    EXPECT_EQ(1105, mob_index[0].virt);
+    ASSERT_EQ(0, top_of_objt);
+    EXPECT_EQ(1106, obj_index[0].virt);
+    ASSERT_EQ(0, top_of_zone_table);
+    EXPECT_EQ(11, zone_table[0].number);
+    EXPECT_EQ(1, number_of_shops);
+    ASSERT_EQ(1, num_of_programs);
+    EXPECT_EQ(1101, mobile_program_zone[1]);
+}
+
+TEST_F(WorldBootDeathTest, ReadsTheLongestMarkersAndLeadingWhitespaceLikeTheServer)
+{
+    rots_tests::expect_world_fixture(check_accepted_markers);
+}
+
+// Boots a room file that starts with a space, using only the server's loader because the codec
+// refuses it.
+void check_room_after_space()
+{
+    ScratchWorld scratch;
+    ASSERT_NO_FATAL_FAILURE(scratch.prepare());
+    write_bytes("world/wld/11.wld",
+        " #1101\nDock~\n~\n0 0 0 0\nS\n#1102\nB~\n~\n0 0 0 0\nS\n#99999\n$~\n");
+    index_boot(DB_BOOT_ZON);
+    delete[] room_data::BASE_WORLD;
+    room_data::BASE_WORLD = nullptr;
+    index_boot(DB_BOOT_WLD);
+
+    ASSERT_EQ(2, top_of_world);
+    EXPECT_EQ(0, world[0].number);
+    EXPECT_STREQ(" #1101\n\rDock", world[0].name);
+    EXPECT_EQ(1102, world[1].number);
+}
+
+TEST_F(WorldBootDeathTest, RoomLoaderMissesANumberAfterLeadingWhitespace)
+{
+    rots_tests::expect_world_fixture(check_room_after_space);
+}
+
+// Loads a shop file that starts with a space. The server skips the shop's marker, reads the rest of
+// the file as text and leaves through fread_string's exit(0).
+void load_shop_after_space()
+{
+    const filesystem::path path = rots_tests::world_fixture("shp/11.shp");
+    const std::string bytes = " " + read_bytes(path.string().c_str());
+    std::FILE* file = std::tmpfile();
+    if (!file) {
+        std::_Exit(2);
+    }
+
+    std::fputs(bytes.c_str(), file);
+    std::rewind(file);
+    boot_the_shops(file, "11.shp");
+    std::_Exit(2);
+}
+
+TEST_F(WorldBootDeathTest, ShopLoaderMissesAShopAfterALeadingSpace)
+{
+    EXPECT_EXIT(load_shop_after_space(), testing::ExitedWithCode(0),
+        "format error at or near beginning of shop file");
 }
 
 TEST_F(WorldBootDeathTest, ReturningToAPreviousZoneReportsBothNumbers)
