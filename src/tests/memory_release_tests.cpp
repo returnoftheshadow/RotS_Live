@@ -124,6 +124,29 @@ TEST_F(MemoryReleaseTest, FreeingAMobWithNoPrototypeGivesBackItsKeywords)
     EXPECT_LT(growth, ALLOWED_GROWTH);
 }
 
+TEST_F(MemoryReleaseTest, FreeingACharacterGivesBackItsAliases)
+{
+    if (!allocated_bytes()) {
+        GTEST_SKIP() << "this allocator cannot report the bytes in use";
+    }
+
+    const std::size_t growth = growth_over_rounds([]() -> void {
+        char_data* character = nullptr;
+        CREATE1(character, char_data);
+        clear_char(character, MOB_VOID);
+        for (int alias = 0; alias < 2; ++alias) {
+            alias_list* added = nullptr;
+            CREATE1(added, alias_list);
+            CREATE(added->command, char, SMALLEST_LEAK_PER_ROUND);
+            added->next = character->specials.alias;
+            character->specials.alias = added;
+        }
+        free_char(character);
+    });
+
+    EXPECT_LT(growth, ALLOWED_GROWTH);
+}
+
 TEST_F(MemoryReleaseTest, AZoneResetGivingAMobAnotherScriptGivesBackItsOldScriptState)
 {
     if (!allocated_bytes()) {

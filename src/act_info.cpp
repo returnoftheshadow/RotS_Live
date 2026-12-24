@@ -3110,7 +3110,7 @@ ACMD(do_whois)
 
     /* Get all the information we need */
     t_retired = (char*)blank;
-    target = find_playing_char(P->idnum);
+    target = find_playing_char(P->idnum, P->name);
     if (target) {
         isplaying = 1;
         tt = target->desc->login_time;

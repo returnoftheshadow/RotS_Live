@@ -1662,6 +1662,16 @@ bool extract_worn_gear(char_data* wearer, gear_change change)
     return true;
 }
 
+void free_aliases(char_data& character)
+{
+    while (character.specials.alias != nullptr) {
+        alias_list* first = character.specials.alias;
+        character.specials.alias = first->next;
+        RELEASE(first->command);
+        RELEASE(first);
+    }
+}
+
 void extract_carried_objects(char_data* holder)
 {
     // extract_obj takes each object off the holder's list, so the list empties.

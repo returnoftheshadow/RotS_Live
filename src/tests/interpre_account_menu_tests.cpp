@@ -8,6 +8,7 @@
 #include "../limits.h"
 #include "../objects_json.h"
 #include "../owned_character.h"
+#include "../player_id_record.h"
 #include "../profs.h"
 #include "../spells.h"
 #include "../structs.h"
@@ -3927,6 +3928,7 @@ TEST(InterpreAccountMenu, ConfirmedAccountBackedDeleteReturnsToUsableAccountMenu
     register_pc_char(descriptor.character);
     descriptor.character->player.level = 10;
     descriptor.character->player.name = strdup("aragorn");
+    descriptor.character->specials2.idnum = 4242;
     descriptor.pos = create_entry(descriptor.character->player.name);
     ASSERT_GE(descriptor.pos, 0);
     const int deleted_player_index = descriptor.pos;
@@ -4036,6 +4038,7 @@ TEST(InterpreAccountMenu, SelectingAnotherLinkedCharacterAfterDeleteRecreatesDes
     descriptor.character->desc = &descriptor;
     descriptor.character->player.level = 10;
     descriptor.character->player.name = strdup("aragorn");
+    descriptor.character->specials2.idnum = 4242;
     descriptor.pos = create_entry(descriptor.character->player.name);
     ASSERT_GE(descriptor.pos, 0);
     player_table[descriptor.pos].flags = 0;
@@ -4132,6 +4135,7 @@ TEST(InterpreAccountMenu, FailedSelectionAfterDeleteDoesNotLeaveReplacementDescr
     descriptor.character->desc = &descriptor;
     descriptor.character->player.level = 10;
     descriptor.character->player.name = strdup("aragorn");
+    descriptor.character->specials2.idnum = 4242;
     descriptor.pos = create_entry(descriptor.character->player.name);
     ASSERT_GE(descriptor.pos, 0);
     player_table[descriptor.pos].flags = 0;
@@ -4208,6 +4212,7 @@ TEST(InterpreAccountMenu, CreatingNewCharacterAfterDeleteRecreatesDescriptorChar
     descriptor.character->desc = &descriptor;
     descriptor.character->player.level = 10;
     descriptor.character->player.name = strdup("aragorn");
+    descriptor.character->specials2.idnum = 4242;
     descriptor.pos = create_entry(descriptor.character->player.name);
     ASSERT_GE(descriptor.pos, 0);
     player_table[descriptor.pos].flags = 0;
@@ -4669,6 +4674,7 @@ TEST(InterpreAccountMenu, IntroduceCharForAccountBackedCharactersAvoidsLegacyFil
 
     ASSERT_EQ(mkdir("accounts", 0700), 0);
     ASSERT_EQ(mkdir("accounts/A-E", 0700), 0);
+    ASSERT_EQ(mkdir("misc", 0700), 0);
     ensure_test_world_room(1200);
     create_entry(const_cast<char*>("existingplayer"));
     create_entry(const_cast<char*>("secondplayer"));
@@ -4698,6 +4704,17 @@ TEST(InterpreAccountMenu, IntroduceCharForAccountBackedCharactersAvoidsLegacyFil
         const std::string stderr_output = stderr_redirect.read_contents();
         EXPECT_EQ(stderr_output.find("cannot remove"), std::string::npos) << stderr_output;
     }
+
+    EXPECT_EQ(player_id_record::recall(player_id_record::FILE_PATH), GET_IDNUM(descriptor.character))
+        << "A new character's ID must be remembered, or it could be given out again.";
+
+    // Entering the game loads the saved character, so what was rolled must be in the file already.
+    char_file_u saved_character {};
+    ASSERT_TRUE(account::read_account_character_file(".", "acct", "aragorn", &saved_character, &error_message)) << error_message;
+    EXPECT_EQ(saved_character.weight, GET_WEIGHT(descriptor.character));
+    EXPECT_EQ(saved_character.height, GET_HEIGHT(descriptor.character));
+    EXPECT_EQ(saved_character.constabilities.str, descriptor.character->constabilities.str);
+    EXPECT_EQ(saved_character.level, GET_LEVEL(descriptor.character));
 
     struct stat file_info {};
     EXPECT_NE(stat("players", &file_info), 0)

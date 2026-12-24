@@ -27,10 +27,11 @@ void boot_pkills();
 // Records a player kill, updates rankings, and persists it for a mortal PC death.
 void pkill_create(const struct char_data*);
 
-// Clears in-memory pkill references to c and removes c from ranking tables.
-void pkill_unref_character(const struct char_data* c);
+// Clears in-memory pkill references to c, a player loaded from the player index, and removes c from
+// the rankings.
+void pkill_unref_character(const char_data* c);
 // Clears in-memory pkill references to player_table index idx and removes it from rankings.
-void pkill_unref_character_by_index(int);
+void pkill_unref_character_by_index(int idx);
 
 // Returns the number of pkill records currently loaded in memory.
 int pkill_get_total();

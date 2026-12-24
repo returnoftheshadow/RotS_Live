@@ -11,19 +11,18 @@ namespace {
     // One entry per OptionId, in enum order.
     constexpr OptionSpec SCHEMA[] = {
         // The bank reads its two when used, and a vault already over a lowered limit still works.
-        { "bank_slots", 10, 1, 100, "item slots in each bank vault", false },
-        { "bank_coin_limit_gold", 1000, 0, 100000, "most gold a bank vault holds", false },
+        { "bank_slots", 10, 1, 100, "Item slots in each vault", false },
+        { "bank_coin_limit_gold", 1000, 0, 100000, "Most gold a vault holds", false },
         // Mid-run it could skip the reboot warnings, and move the bank's fee day under stored items.
-        { "daily_reboot_hour_utc", 10, 0, 23,
-            "hour (UTC) of the daily reboot and of the bank's fee day", true },
-        { "shape_copy", 0, 0, 1, "1: builders may use shape copy and shape reset here", false },
-        { "perf_timer", 1, 0, 1, "1: time each pulse and log slow ones (see perf)", false },
+        { "daily_reboot_hour_utc", 10, 0, 23, "Reboot/fee hour", true },
+        { "shape_copy", 0, 0, 1, "1 = shape copy/reset allowed", false },
+        { "perf_timer", 1, 0, 1, "1 = time pulses (see perf)", false },
     };
     static_assert(std::size(SCHEMA) == static_cast<std::size_t>(OptionId::COUNT));
 
     // One entry per TextOptionId, in enum order.
     constexpr TextOptionSpec TEXT_SCHEMA[] = {
-        { "live_lib", "live's lib directory, for object versions in shape copy and reset", false },
+        { "live_lib", "Live's lib directory, for object versions in shape copy and reset", false },
     };
     static_assert(std::size(TEXT_SCHEMA) == static_cast<std::size_t>(TextOptionId::COUNT));
 
@@ -95,6 +94,24 @@ std::string text_problem(std::string_view text)
     };
     if (std::any_of(text.begin(), text.end(), is_control)) {
         return "has a control character";
+    }
+    return "";
+}
+
+std::string object_folder(std::string_view lib)
+{
+    return std::string(lib) + "/world/obj";
+}
+
+std::string live_lib_problem(const LibFindings& findings)
+{
+    // This port's own lib would compare each object with itself, and nothing shape copy says would
+    // show it.
+    if (findings.is_own_lib) {
+        return "that is this port's own lib, not live's.";
+    }
+    if (!findings.has_readable_objects) {
+        return "no object files can be read in\n\r  " + findings.object_folder;
     }
     return "";
 }

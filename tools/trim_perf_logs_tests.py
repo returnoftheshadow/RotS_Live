@@ -27,7 +27,7 @@ def history_row(when: datetime.datetime) -> bytes:
 
 
 def log_line(when: datetime.datetime, text: str = "PERF: slow pulse 101ms") -> bytes:
-    return f"{when.ctime()[:19]} :: {text}\n".encode()
+    return f"{when:%Y-%m-%d %H:%M:%S} :: {text}\n".encode()
 
 
 def days_ago(days: float) -> datetime.datetime:
@@ -42,7 +42,7 @@ class TrimTest(unittest.TestCase):
         (self.port / "lib").mkdir()
         (self.port / "log").mkdir()
         self.history = self.port / "lib" / "perf_history"
-        self.log = self.port / "log" / "perf"
+        self.log = self.port / "lib" / "perf_log"
 
     def run_trim(self, *arguments: str, now: datetime.datetime = NOW) -> int:
         self.output = io.StringIO()
@@ -78,25 +78,9 @@ class TrimTest(unittest.TestCase):
 
         self.assertEqual(self.log.read_bytes(), kept)
 
-    def test_a_line_more_than_a_year_old_is_not_taken_for_this_year(self) -> None:
-        self.log.write_bytes(log_line(datetime.datetime(2025, 12, 15, 3, 0)) + log_line(days_ago(1)))
-
-        self.assertEqual(self.run_trim("--apply"), 0)
-
-        self.assertEqual(self.log.read_bytes(), log_line(days_ago(1)))
-
-    def test_a_hang_line_without_a_date_goes_with_the_next_dated_line(self) -> None:
-        hang = b"05:45:55 :: PERF: game is stuck, 5 seconds so far: in step: commands\n"
-        kept = hang + log_line(days_ago(10), "copied at restart")
-        self.log.write_bytes(hang + log_line(days_ago(100), "copied at restart") + kept + hang)
-
-        self.assertEqual(self.run_trim("--apply"), 0)
-
-        self.assertEqual(self.log.read_bytes(), kept + hang)
-
     def test_lines_whose_date_cannot_be_read_are_kept(self) -> None:
         rows = HEADER + b"garbage \xff\n2026-99-99 10:00\tx\n" + history_row(days_ago(1))
-        lines = b"Mon Dec 31 99:00:00 :: PERF: x\n"
+        lines = b"2026-12-31 99:00:00 :: PERF: x\n :: PERF: y\n"
         self.history.write_bytes(rows)
         self.log.write_bytes(lines)
 
@@ -169,7 +153,7 @@ class TrimTest(unittest.TestCase):
             self.assertEqual(self.run_trim("--apply"), 1)
 
         self.assertEqual(self.history.read_bytes(), content)
-        self.assertEqual(os.listdir(self.port / "lib"), ["perf_history"])
+        self.assertEqual(sorted(os.listdir(self.port / "lib")), ["perf_history", "perf_log"])
         self.assertEqual(self.log.read_bytes(), log_line(days_ago(1)))
 
     def test_a_link_is_refused(self) -> None:

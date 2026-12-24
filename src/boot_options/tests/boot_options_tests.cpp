@@ -318,3 +318,30 @@ TEST(BootOptionRules, AValueOfTheWrongKindMakesTheFileUnreadable)
         EXPECT_EQ(decoded.warnings[0], "BOOT OPTIONS: file unreadable - defaults used") << text;
     }
 }
+
+TEST(BootOptionRules, EveryDescriptionLeavesTheListingWithinTheScreen)
+{
+    constexpr std::size_t LONGEST_DESCRIPTION = 29;
+    const std::string reboot_mark = " (at reboot)";
+    for (std::size_t index = 0; index < static_cast<std::size_t>(OptionId::COUNT); ++index) {
+        const OptionSpec& spec = spec_for(static_cast<OptionId>(index));
+        std::string shown = spec.description;
+        if (spec.waits_for_reboot) {
+            shown += reboot_mark;
+        }
+        EXPECT_LE(shown.size(), LONGEST_DESCRIPTION) << spec.name;
+    }
+}
+
+TEST(BootOptionRules, LiveLibNeedsReadableObjectFilesThatAreNotThisPortsOwn)
+{
+    LibFindings findings;
+    findings.object_folder = object_folder("/live/lib");
+    EXPECT_EQ(live_lib_problem(findings), "no object files can be read in\n\r  /live/lib/world/obj");
+
+    findings.has_readable_objects = true;
+    EXPECT_EQ(live_lib_problem(findings), "");
+
+    findings.is_own_lib = true;
+    EXPECT_EQ(live_lib_problem(findings), "that is this port's own lib, not live's.");
+}

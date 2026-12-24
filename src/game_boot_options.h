@@ -35,7 +35,8 @@ public:
     // Save the value, by atomic replacement, for the next boot. Use it at once too unless its
     // spec's waits_for_reboot is set. On failure change neither and write the reason.
     [[nodiscard]] bool set(OptionId option, int value, std::string* out_error, const char* path = BOOT_OPTIONS_PATH);
-    // As above, for a text option. An empty value clears it.
+    // As above, for a text option. An empty value clears it. LIVE_LIB also refuses this port's own
+    // lib and a directory with no object files the game can read.
     [[nodiscard]] bool set(TextOptionId option, std::string_view value, std::string* out_error, const char* path = BOOT_OPTIONS_PATH);
     // Override the active value without writing the file in server tests.
     void set_running_for_tests(OptionId option, int value) { active[option] = value; }

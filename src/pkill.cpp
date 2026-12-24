@@ -581,23 +581,12 @@ void pkill_create(const struct char_data* victim)
     pkill_update_file(PKILL_FILE, &pkill_tab[start], opponents);
 }
 
-/*
- * Remove all references to the character 'c' in the pkill
- * table.  Leave the character table untouched.
- *
- * Also note: requires that 'c' be in the player table.
- */
-void pkill_unref_character(const struct char_data* c)
+void pkill_unref_character(const char_data* c)
 {
-    int idx;
-
-    idx = find_player_in_table("", c->specials2.idnum);
-    pkill_unref_character_by_index(idx);
+    // By position in the index, because another character can have the same player ID.
+    pkill_unref_character_by_index(GET_INDEX(c));
 }
 
-/*
- * See the notes for pkill_unref_character above.
- */
 void pkill_unref_character_by_index(int idx)
 {
     int i;

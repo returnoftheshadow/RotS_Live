@@ -1,9 +1,12 @@
 #include <cctype>
 #include <cerrno>
+#include <cstdio>
 #include <cstring>
+#include <dirent.h>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <sys/stat.h>
 
 #include "comm.h"
 #include "game_boot_options.h"
@@ -72,6 +75,45 @@ WriteResult save_options(const std::filesystem::path& path, std::string_view tex
     std::error_code ignored;
     std::filesystem::remove(temporary, ignored);
     return WriteResult::failure(error);
+}
+
+// True when folder holds at least one object file (*.obj) this game can read.
+bool has_readable_object_file(const std::string& folder)
+{
+    DIR* objects = opendir(folder.c_str());
+    if (!objects) {
+        return false;
+    }
+
+    bool found = false;
+    while (const dirent* entry = found ? nullptr : readdir(objects)) {
+        const std::string name = entry->d_name;
+        if (name.size() <= 4 || name.compare(name.size() - 4, 4, ".obj") != 0) {
+            continue;
+        }
+
+        FILE* file = fopen((folder + "/" + name).c_str(), "r");
+        if (!file) {
+            continue;
+        }
+        found = fgetc(file) != EOF; // A folder opens but does not read.
+        fclose(file);
+    }
+    closedir(objects);
+    return found;
+}
+
+// Looks at lib's object files. The game runs inside its own lib.
+rots::boot_options::LibFindings inspect_lib(std::string_view lib)
+{
+    rots::boot_options::LibFindings findings;
+    findings.object_folder = rots::boot_options::object_folder(lib);
+    struct stat offered { };
+    struct stat own { };
+    findings.is_own_lib = stat(findings.object_folder.c_str(), &offered) == 0
+        && stat("world/obj", &own) == 0 && offered.st_dev == own.st_dev && offered.st_ino == own.st_ino;
+    findings.has_readable_objects = has_readable_object_file(findings.object_folder);
+    return findings;
 }
 }
 
@@ -164,6 +206,13 @@ bool BootOptionsHostAdapter::set(TextOptionId option, std::string_view value, st
         *out_error = std::string(spec.name) + ": the value " + problem + ".";
         return false;
     }
+    if (option == TextOptionId::LIVE_LIB && !value.empty()) {
+        const std::string lib_problem = rots::boot_options::live_lib_problem(inspect_lib(value));
+        if (!lib_problem.empty()) {
+            *out_error = std::string(spec.name) + ": " + lib_problem;
+            return false;
+        }
+    }
     auto next = scheduled;
     next[option] = value;
     if (!save(next, out_error, path)) {
@@ -189,12 +238,11 @@ void show_text_option(char_data* ch, TextOptionId option)
     const auto shown = [](const std::string& text) -> std::string {
         return text.empty() ? "(empty)" : text;
     };
-    std::string text = std::string("\n\r") + spec.name + " (text, default empty)\n\r  " + spec.description
-        + reboot_mark(spec.waits_for_reboot) + "\n\r";
-    text += "  Now: " + shown(game_boot_options.running(option)) + "\n\r";
+    std::string text = std::string("\n\r") + spec.name + ": " + shown(game_boot_options.running(option)) + "\n\r";
     if (game_boot_options.pending(option) != game_boot_options.running(option)) {
         text += "  After reboot: " + shown(game_boot_options.pending(option)) + "\n\r";
     }
+    text += std::string("  ") + spec.description + reboot_mark(spec.waits_for_reboot) + "\n\r";
     send_to_char(text.c_str(), ch);
 }
 
@@ -240,19 +288,21 @@ ACMD(do_gameoptions)
                          "setting can be changed until the file is fixed or removed.\n\r\n\r",
                 ch);
         }
-        send_to_char("Setting                   Now  After reboot  Default  Range\n\r", ch);
+        send_to_char("Setting                  Now  Default  Range     What it does\n\r"
+                     "-----------------------------------------------------------------------------\n\r",
+            ch);
         for (std::size_t index = 0; index < static_cast<std::size_t>(OptionId::COUNT); ++index) {
             const auto option = static_cast<OptionId>(index);
             const auto& def = spec_for(option);
-            char pending[16] = "";
+            char range[32];
+            snprintf(range, sizeof(range), "%d-%d", def.min_value, def.max_value);
+            snprintf(line, sizeof(line), "%-21s %6d  %7d  %-8s  %s%s\n\r", def.name, game_boot_options.running(option),
+                def.default_value, range, def.description, reboot_mark(def.waits_for_reboot));
+            send_to_char(line, ch);
             if (game_boot_options.pending(option) != game_boot_options.running(option)) {
-                snprintf(pending, sizeof(pending), "%d", game_boot_options.pending(option));
+                snprintf(line, sizeof(line), "  After reboot: %d\n\r", game_boot_options.pending(option));
+                send_to_char(line, ch);
             }
-            snprintf(line, sizeof(line), "%-22s %6d  %12s  %7d  %d-%d\n\r", def.name, game_boot_options.running(option), pending,
-                def.default_value, def.min_value, def.max_value);
-            send_to_char(line, ch);
-            snprintf(line, sizeof(line), "  %s%s\n\r", def.description, reboot_mark(def.waits_for_reboot));
-            send_to_char(line, ch);
         }
         for (std::size_t index = 0; index < static_cast<std::size_t>(TextOptionId::COUNT); ++index) {
             show_text_option(ch, static_cast<TextOptionId>(index));

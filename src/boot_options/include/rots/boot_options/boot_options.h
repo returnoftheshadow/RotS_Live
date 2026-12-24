@@ -36,7 +36,9 @@ struct OptionSpec {
     int default_value; // Used when the file gives no usable value.
     int min_value; // Inclusive lower bound.
     int max_value; // Inclusive upper bound.
-    const char* description; // Staff-facing help.
+    // Staff-facing help: 29 characters at most, " (at reboot)" included, to keep the listing's line
+    // within 78.
+    const char* description;
     bool waits_for_reboot; // Whether a change is used only from the next boot.
 };
 
@@ -71,6 +73,13 @@ struct ParseResult {
     std::vector<std::string> warnings; // Ordered diagnostics, replaced on fatal failure.
 };
 
+// What the host found of a directory offered as live's lib.
+struct LibFindings {
+    std::string object_folder; // Where its object files should be, from object_folder().
+    bool is_own_lib = false; // Whether that is this port's own object folder, by any name.
+    bool has_readable_objects = false; // Whether the game can read at least one object file there.
+};
+
 // Look up metadata for a valid option.
 [[nodiscard]] const OptionSpec& spec_for(OptionId option);
 [[nodiscard]] const TextOptionSpec& spec_for(TextOptionId option);
@@ -82,6 +91,11 @@ struct ParseResult {
 [[nodiscard]] bool is_in_range(OptionId option, std::int64_t value);
 // Why text cannot be a text option's value, worded to follow "the value "; empty when it can.
 [[nodiscard]] std::string text_problem(std::string_view text);
+// The folder of a lib directory that holds its object files.
+[[nodiscard]] std::string object_folder(std::string_view lib);
+// Why the directory described by findings cannot be LIVE_LIB, as a sentence to follow
+// "live_lib: "; empty when it can.
+[[nodiscard]] std::string live_lib_problem(const LibFindings& findings);
 // Return the built-in configuration.
 [[nodiscard]] Values defaults();
 // Reads a JSON object of option keys with a whole number, or a string for a text option; blank

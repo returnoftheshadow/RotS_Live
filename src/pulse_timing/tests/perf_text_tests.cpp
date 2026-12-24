@@ -145,6 +145,8 @@ TEST_F(PerfText, ScreenMatchesTheSpec)
     PulseSample quiet = {};
     quiet.total_us = 2 * MS;
     set_step(quiet, PerfStep::Combat, 1 * MS);
+    set_step(quiet, PerfStep::Msdp, 999);
+    set_step(quiet, PerfStep::Input, 1);
     for (int i = 0; i < 398; ++i) {
         window.add(quiet, FIVE_IN_THE_MORNING);
     }
@@ -166,27 +168,35 @@ TEST_F(PerfText, ScreenMatchesTheSpec)
         64 * 1024, network));
     EXPECT_STREQ(out,
         "Server performance since Sat Dec 19 05:00 (build Dec 12 21:40)\n\r"
-        "Playing now: 14     Memory: 64 MB\n\r"
-        "Pulses: average 2.7ms, 99% under 2.1ms, worst 182ms at Dec 19 14:20\n\r"
-        "Slow pulses (100ms or more): 2     Over 250ms: 0\n\r"
-        "Network now: typical 62ms, worst 240ms\n\r"
         "\n\r"
-        "Step             Average    Worst\n\r"
-        "autosave           140ms    171ms\n\r"
-        "combat             1.0ms    1.0ms\n\r");
+        "Players       14 playing\n\r"
+        "Memory        64 MB\n\r"
+        "Network       62ms typical, 240ms worst\n\r"
+        "\n\r"
+        "Pulse time    2.7ms average, 2.1ms for 99% of pulses, 182ms worst\n\r"
+        "Worst pulse   Dec 19 14:20\n\r"
+        "Slow pulses   2 took 100ms or more, 0 took over 250ms\n\r"
+        "Hangs         0\n\r"
+        "\n\r"
+        "Step         Average     Worst  What it does\n\r"
+        "-----------------------------------------------------------------------------\n\r"
+        "autosave       140ms     171ms  Saving every player\n\r"
+        "combat         1.0ms     1.0ms  Fighting\n\r"
+        "\n\r"
+        "Under 1ms: msdp, input\n\r");
 }
 
-// The 99% and worst figures say "under", so the screen rounds them up, never down.
+// The 99% and worst figures are limits, so the screen rounds them up, never down.
 TEST_F(PerfText, ScreenRoundsTheNinetyNinePercentAndWorstUp)
 {
     const struct {
         int64_t pulse_us;
         const char* shown;
     } cases[] = {
-        { 26400, "99% under 27ms, worst 27ms" },
-        { 2650, "99% under 2.7ms, worst 2.7ms" },
-        { 9950, "99% under 10ms, worst 10ms" },
-        { 182 * MS, "99% under 182ms, worst 182ms" },
+        { 26400, "27ms for 99% of pulses, 27ms worst" },
+        { 2650, "2.7ms for 99% of pulses, 2.7ms worst" },
+        { 9950, "10ms for 99% of pulses, 10ms worst" },
+        { 182 * MS, "182ms for 99% of pulses, 182ms worst" },
     };
     for (const auto& one : cases) {
         PerfWindow window;
@@ -208,9 +218,9 @@ TEST_F(PerfText, ScreenOnAnEmptyWindow)
         PerfNetwork {}));
 
     const std::string screen = out;
-    EXPECT_NE(screen.find("Pulses: none timed yet\n\r"), std::string::npos) << screen;
-    EXPECT_NE(screen.find("Memory: unknown"), std::string::npos) << screen;
-    EXPECT_NE(screen.find("Network: not available\n\r"), std::string::npos) << screen;
+    EXPECT_NE(screen.find("Pulse time    none timed yet\n\rHangs         0\n\r"), std::string::npos) << screen;
+    EXPECT_NE(screen.find("Memory        unknown"), std::string::npos) << screen;
+    EXPECT_NE(screen.find("Network       not available\n\r"), std::string::npos) << screen;
     EXPECT_EQ(screen.find("nan"), std::string::npos) << screen;
     EXPECT_EQ(screen.find("inf"), std::string::npos) << screen;
 }
@@ -242,6 +252,30 @@ TEST_F(PerfText, ScreenWithEveryStepAndHugeNumbersFitsTheScreen)
     EXPECT_EQ(start, screen.size()) << "Expected the screen to end with a line break.";
 }
 
+// Every step quiet: no table, and the list of names wraps within the screen.
+TEST_F(PerfText, ScreenOnlyNamesQuietSteps)
+{
+    PerfWindow window;
+    PulseSample sample = {};
+    sample.total_us = 1 * MS;
+    for (int i = 0; i < PERF_STEP_COUNT; ++i) {
+        sample.step_us[i] = 999 - i;
+        sample.step_ran[i] = true;
+    }
+    window.add(sample, FIVE_IN_THE_MORNING);
+
+    ASSERT_TRUE(perf_screen(out, sizeof(out), FIVE_IN_THE_MORNING, "unknown", window, 0, 0,
+        PerfNetwork {}));
+
+    const std::string screen = out;
+    EXPECT_EQ(screen.find("What it does"), std::string::npos) << screen;
+    EXPECT_NE(screen.find("Hangs         0\n\r\n\r"
+                          "Under 1ms: connections, input, delayed, commands, output, prompts, zones,\n\r"
+                          "           mobs, combat, hourly, fast, msdp, autosave, other\n\r"),
+        std::string::npos)
+        << screen;
+}
+
 TEST_F(PerfText, ScreenShowsHangsApart)
 {
     PerfWindow window;
@@ -252,10 +286,10 @@ TEST_F(PerfText, ScreenShowsHangsApart)
     perf_screen(out, sizeof(out), FIVE_IN_THE_MORNING, "unknown", window, 0, 0, PerfNetwork {});
 
     const std::string screen = out;
-    EXPECT_NE(screen.find("Hangs (5 seconds or more): 1, longest 7200ms at Dec 19 06:00\n\r"),
+    EXPECT_NE(screen.find("Hangs         1 took 5 seconds or more, longest 7200ms at Dec 19 06:00\n\r"),
         std::string::npos)
         << screen;
-    EXPECT_NE(screen.find("Pulses: none timed yet"), std::string::npos) << screen;
+    EXPECT_NE(screen.find("Pulse time    none timed yet"), std::string::npos) << screen;
 }
 
 TEST_F(PerfText, ScreenWithNobodyToReadSaysSo)
@@ -265,7 +299,7 @@ TEST_F(PerfText, ScreenWithNobodyToReadSaysSo)
 
     perf_screen(out, sizeof(out), FIVE_IN_THE_MORNING, "unknown", PerfWindow(), 0, 0, network);
 
-    EXPECT_NE(std::string(out).find("Network now: nobody to read\n\r"), std::string::npos) << out;
+    EXPECT_NE(std::string(out).find("Network       nobody to read\n\r"), std::string::npos) << out;
 }
 
 TEST_F(PerfText, HangLineSaysItCarriedOn)
@@ -286,7 +320,7 @@ TEST_F(PerfText, StuckLineNamesTheCommandAndTheScript)
     PerfPlace place = {};
     place.step = static_cast<int>(PerfStep::Delayed);
     place.command = "force";
-    place.second_of_day = 23 * 3600 + 4 * 60 + 7;
+    place.local_time = FIVE_IN_THE_MORNING + 18 * 3600 + 4 * 60 + 7;
     place.script.kind = PerfScriptKind::Script;
     place.script.number = 2709;
     place.script.line = 12;
@@ -294,7 +328,7 @@ TEST_F(PerfText, StuckLineNamesTheCommandAndTheScript)
     const size_t length = perf_stuck_line(out, sizeof(out), place);
 
     EXPECT_STREQ(out,
-        "23:04:07 :: PERF: game is stuck, 5 seconds so far: command force, script #2709 line 12,"
+        "2026-12-19 23:04:07 :: PERF: game is stuck, 5 seconds so far: command force, script #2709 line 12,"
         " in step: delayed\n");
     EXPECT_EQ(length, strlen(out));
 }
@@ -302,7 +336,7 @@ TEST_F(PerfText, StuckLineNamesTheCommandAndTheScript)
 TEST_F(PerfText, StuckLineNamesAMobProgram)
 {
     PerfPlace place = {};
-    place.second_of_day = -1;
+    place.local_time = -1;
     place.step = static_cast<int>(PerfStep::Zones);
     place.script.kind = PerfScriptKind::MobProgram;
     place.script.number = 1540;
@@ -317,12 +351,26 @@ TEST_F(PerfText, StuckLineNamesAMobProgram)
 TEST_F(PerfText, StuckLineWithNothingKnown)
 {
     PerfPlace place = {};
-    place.second_of_day = 100000;
+    place.local_time = INT64_MAX;
     place.step = -1;
 
     perf_stuck_line(out, sizeof(out), place);
 
     EXPECT_STREQ(out, "PERF: game is stuck, 5 seconds so far: in step: unknown\n");
+}
+
+TEST_F(PerfText, StuckLineDatesAgreeWithTheLibrary)
+{
+    PerfPlace place = {};
+    // Every day until the 32-bit clock runs out, at its last second.
+    for (int64_t when = 86399; when <= INT32_MAX; when += 86400) {
+        const time_t library_time = static_cast<time_t>(when);
+        char expected[32];
+        strftime(expected, sizeof(expected), "%Y-%m-%d %H:%M:%S :: ", gmtime(&library_time));
+        place.local_time = when;
+        perf_stuck_line(out, sizeof(out), place);
+        ASSERT_EQ(std::string(out).compare(0, strlen(expected), expected), 0) << expected << out;
+    }
 }
 
 TEST_F(PerfText, StuckLineIsSafeInAnyBufferAndWithAnyNumber)

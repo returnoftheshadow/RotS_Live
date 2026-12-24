@@ -20,6 +20,7 @@
 #include "../spells.h" /* SPELL_RESIST_* for the affect-persistence tests */
 #include "../utils.h"
 #include "AccountRecordOnDiskBuilder.h"
+#include "scoped_global.h"
 #include "temporary_working_directory.h"
 #include "test_cleanup.h"
 #include "world_fixture.h"
@@ -72,6 +73,7 @@ int is_ok(char_data* keeper, char_data* customer, int shop_number);
 int trade_with(const obj_data* item, int shop_number);
 extern struct char_data* character_list;
 void build_player_index(void);
+extern long top_idnum;
 void save_player(struct char_data* ch, int load_room, int index_pos);
 void store_to_char(const struct char_file_u* st, struct char_data* ch);
 int Crash_alias_load(struct char_data* ch, FILE* fp);
@@ -251,17 +253,16 @@ private:
     int m_redirect_fd = -1;
 };
 
-// A player character the tests load, store and save. Loading gives it aliases and an
-// object-refresh entry that free_char leaves behind; this object clears both, then its
-// owned_character frees the character. The teardown stays here rather than in owned_character
-// because the game's login and logout clear them already: only a test stops in between.
+// A player character the tests load, store and save. Loading gives it an object-refresh entry that
+// free_char leaves behind; this object clears it, then its owned_character frees the character. The
+// teardown stays here rather than in owned_character because the game's login clears the entry
+// already: only a test stops in between.
 class LoadedCharacter {
 public:
     LoadedCharacter() = default;
 
     ~LoadedCharacter()
     {
-        release_aliases();
         // A descriptor set by the test is the test's own, and the refresh report below writes to
         // whatever descriptor the character still has.
         m_character->desc = nullptr;
@@ -281,19 +282,6 @@ public:
     char_data& operator*() const { return *m_character; }
 
 private:
-    // free_char leaves the alias list, so each alias is released the way do_alias removes one.
-    void release_aliases()
-    {
-        alias_list* alias = GET_ALIAS(m_character);
-        while (alias != nullptr) {
-            alias_list* next_alias = alias->next;
-            RELEASE(alias->command);
-            RELEASE(alias);
-            alias = next_alias;
-        }
-        GET_ALIAS(m_character) = nullptr;
-    }
-
     // The character under test, freed with free_char after this object's teardown has run.
     owned_character m_character;
 };
@@ -1369,6 +1357,100 @@ TEST_F(DbLoader, TheLongestPermittedEmailAndCharacterNameStillFitThePlayerIndexF
     char_file_u loaded_character {};
     ASSERT_EQ(load_player(lookup_name, &loaded_character), 1);
     EXPECT_EQ(loaded_character.specials2.idnum, 333);
+}
+
+TEST_F(DbLoader, BuildPlayerIndexWarnsAboutEverySharedPlayerIdAndKeepsTheCharacters)
+{
+    const rots_tests::TemporaryWorkingDirectory working_directory;
+    account_index::clear();
+    // Name, level, race, player ID, last login and flags; level 20 is never deleted at boot.
+    const std::vector<std::string> player_files = {
+        "players/A-E/boromir.20.1.42.1700000000.0",
+        "players/F-J/frodo.20.1.42.1700000000.0",
+        "players/K-O/legolas.20.1.42.1700000000.0",
+        "players/P-T/sam.20.1.43.1700000000.0",
+        "players/A-E/bilbo.20.1.43.1700000000." + std::to_string(PLR_DELETED),
+        "players/U-Z/wormtongue.20.1.0.1700000000.0",
+        "players/F-J/gollum.20.1.0.1700000000.0",
+    };
+    for (const std::string folder : { "A-E", "F-J", "K-O", "P-T", "U-Z" }) {
+        std::error_code error;
+        std::filesystem::create_directories("players/" + folder, error);
+        ASSERT_FALSE(error) << error.message();
+    }
+
+    for (const std::string& player_file : player_files) {
+        std::ofstream created(player_file);
+        ASSERT_TRUE(created) << player_file;
+    }
+
+    testing::internal::CaptureStderr();
+    build_player_index();
+    const std::string log_text = testing::internal::GetCapturedStderr();
+
+    EXPECT_EQ(top_of_p_table, 6);
+    EXPECT_NE(log_text.find("WARNING: boromir and frodo have the same player ID, 42."), std::string::npos) << log_text;
+    EXPECT_NE(log_text.find("WARNING: boromir and legolas have the same player ID, 42."), std::string::npos) << log_text;
+    // Two characters without an ID keep each other out as well.
+    EXPECT_NE(log_text.find("WARNING: gollum and wormtongue have the same player ID, 0."), std::string::npos) << log_text;
+    // Bilbo is deleted, so sam shares his ID with nobody.
+    EXPECT_EQ(log_text.find(", 43."), std::string::npos) << log_text;
+}
+
+TEST_F(DbLoader, BuildPlayerIndexUsesTheNameTheAccountListsForARenamedCharacter)
+{
+    const rots_tests::TemporaryWorkingDirectory working_directory;
+    account_index::clear();
+    std::string error_message;
+    ASSERT_TRUE(account::create_account(".", "acct", "player@example.com", "ValidPass1", 1700010101, nullptr, &error_message)) << error_message;
+    // The rename moved the file, but the character could not be saved under its new name yet.
+    char_file_u stored_character = make_stored_character("gandalf");
+    ASSERT_TRUE(account::write_account_character_file(".", "acct", stored_character, &error_message)) << error_message;
+    ASSERT_TRUE(account::write_default_account_object_file(".", "acct", "gandalf", &error_message)) << error_message;
+    ASSERT_TRUE(account::write_default_account_exploit_file(".", "acct", "gandalf", &error_message)) << error_message;
+    ASSERT_TRUE(account::admin_link_character(".", "acct", "gandalf", 1700010102, nullptr, &error_message)) << error_message;
+    ASSERT_TRUE(account::admin_rename_linked_character(".", "acct", "gandalf", "mithrandir", 1700010103, nullptr, &error_message)) << error_message;
+    account_index::clear();
+
+    build_player_index();
+
+    ASSERT_EQ(top_of_p_table, 0);
+    EXPECT_STRCASEEQ(player_table[0].name, "mithrandir");
+}
+
+TEST_F(DbLoader, IndexingARepairedCharacterRaisesTheHighestPlayerId)
+{
+    const rots_tests::ScopedGlobal<long> highest_id { top_idnum, 42 };
+    char_file_u repaired_character = make_stored_character("boromir");
+    repaired_character.specials2.idnum = 900;
+
+    ASSERT_TRUE(update_player_index_entry_from_store(&repaired_character, "boromir.character.json", nullptr));
+
+    EXPECT_EQ(top_idnum, 900);
+}
+
+TEST_F(DbLoader, APlayerIdIsNeverGivenAgainAfterItsCharactersFileIsGone)
+{
+    const rots_tests::TemporaryWorkingDirectory working_directory;
+    account_index::clear();
+    for (const std::string folder : { "players/A-E", "players/F-J", "players/K-O", "players/P-T", "players/U-Z", "misc" }) {
+        std::error_code error;
+        std::filesystem::create_directories(folder, error);
+        ASSERT_FALSE(error) << error.message();
+    }
+    const std::string newest_file = "players/A-E/boromir.20.1.900.1700000000.0";
+    std::ofstream(newest_file) << "";
+    std::ofstream("players/F-J/frodo.20.1.42.1700000000.0") << "";
+    build_player_index();
+    ASSERT_EQ(top_idnum, 900);
+
+    // Boromir is deleted, or his file cannot be indexed, and the game boots again.
+    std::error_code error;
+    std::filesystem::remove(newest_file, error);
+    ASSERT_FALSE(error) << error.message();
+    build_player_index();
+
+    EXPECT_EQ(top_idnum, 900);
 }
 
 TEST_F(DbLoader, BuildPlayerIndexKeepsTheAccountUsableWhenOneCharacterFileIsUnreadable)
