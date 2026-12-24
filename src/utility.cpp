@@ -35,6 +35,7 @@
 #include "freed_watch.h"
 #include "handler.h"
 #include "interpre.h"
+#include "perf_monitor.h"
 #include "rots_net.h"
 #include "spells.h"
 #include "structs.h"
@@ -1122,6 +1123,7 @@ void log(const char* str)
     ct = time(0);
     tmstr = asctime(localtime(&ct));
     *(tmstr + strlen(tmstr) - 1) = '\0';
+    const PerfLogWriteScope timed_write;
     fprintf(stderr, "%-19.19s :: %s\n", tmstr, str);
 }
 
@@ -1139,8 +1141,10 @@ void mudlog(const char* str, char type, sh_int level, byte file)
     // time_t ct(0);
     // char* tmp = asctime(localtime(&ct));
 
-    if (file)
+    if (file) {
+        const PerfLogWriteScope timed_write;
         fprintf(stderr, "%d, %-19.19s :: %s\n", type, tmp, str);
+    }
     if (level < 0)
         return;
 
