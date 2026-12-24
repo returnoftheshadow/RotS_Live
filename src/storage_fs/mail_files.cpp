@@ -13,7 +13,7 @@ namespace {
     bool belongs_to(MailStore::Recipient recipient, const MailStore::Records& records)
     {
         const auto* identifier = std::get_if<domain_ids::PersistentId>(&recipient);
-        for (const auto& letter : records.entries) {
+        for (const persistence_dto::MailMessage& letter : records.entries) {
             if (identifier) {
                 if (letter.recipient != *identifier) {
                     return false;
@@ -25,7 +25,7 @@ namespace {
                 return false;
             }
 
-            const auto folded = persistence_codec::folded_name(letter.recipient_name);
+            const persistence_codec::Result<std::string> folded = persistence_codec::folded_name(letter.recipient_name);
             if (!folded || *folded.value() != std::get<std::string_view>(recipient)) {
                 return false;
             }
@@ -38,7 +38,7 @@ namespace {
 std::filesystem::path mailbox_key(MailStore::Recipient recipient)
 {
     if (const auto* identifier = std::get_if<domain_ids::PersistentId>(&recipient)) {
-        const auto number = identifier->value();
+        const std::uint64_t number = identifier->value();
         if (number == 0) {
             return { };
         }
@@ -46,7 +46,7 @@ std::filesystem::path mailbox_key(MailStore::Recipient recipient)
     }
 
     const auto name = std::get<std::string_view>(recipient);
-    const auto folded = persistence_codec::folded_name(name);
+    const persistence_codec::Result<std::string> folded = persistence_codec::folded_name(name);
     if (!folded || *folded.value() != name) {
         return { };
     }
@@ -70,12 +70,12 @@ MailFiles::MailFiles(AtomicFileStore& files, std::size_t max_bytes, WriteOptions
 
 StoreResult<MailFiles::Records> MailFiles::load_mailbox(Recipient recipient) const
 {
-    const auto key = mailbox_key(recipient);
+    const std::filesystem::path key = mailbox_key(recipient);
     if (key.empty()) {
         return StoreResult<Records>::failure(StoreError::INVALID_ARGUMENT);
     }
 
-    auto loaded = detail::load_records<Records>(storage, key, limit, persistence_codec::decode_mailbox);
+    StoreResult<persistence_codec::MailRecords> loaded = detail::load_records<Records>(storage, key, limit, persistence_codec::decode_mailbox);
     if (loaded && !belongs_to(recipient, *loaded.value())) {
         return StoreResult<Records>::failure(StoreError::CORRUPT_DATA);
     }
@@ -84,7 +84,7 @@ StoreResult<MailFiles::Records> MailFiles::load_mailbox(Recipient recipient) con
 
 StoreStatus MailFiles::save_mailbox(TransactionGuard& batch, Recipient recipient, const Records& records)
 {
-    const auto key = mailbox_key(recipient);
+    const std::filesystem::path key = mailbox_key(recipient);
     if (key.empty() || !belongs_to(recipient, records)) {
         return detail::invalid_save(batch);
     }

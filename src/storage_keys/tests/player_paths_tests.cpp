@@ -16,7 +16,7 @@ TEST(StorageKeysPlayerFolder, FollowsTheFirstLetterInEitherCase)
         { "abcde", "A-E" }, { "fghij", "F-J" }, { "klmno", "K-O" }, { "pqrst", "P-T" },
         { "uvwxyz", "U-Z" }
     };
-    for (const auto& range : ranges) {
+    for (const std::pair<std::string, std::string_view>& range : ranges) {
         for (const char letter : range.first) {
             const std::string name = letter + std::string("Zz");
             EXPECT_EQ(player_folder(name), range.second) << name;
@@ -33,7 +33,7 @@ TEST(StorageKeysPlayerFolder, FilesEveryOtherFirstByteUnderZzz)
     for (int byte = 0; byte < 256; ++byte) {
         const std::string name = static_cast<char>(byte) + std::string("bob");
         const bool letter = (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z');
-        const auto folder = player_folder(name);
+        const std::string_view folder = player_folder(name);
         EXPECT_EQ(folder != OTHER_FOLDER, letter) << byte;
         EXPECT_NE(std::find(PLAYER_FOLDERS.begin(), PLAYER_FOLDERS.end(), folder),
             PLAYER_FOLDERS.end());

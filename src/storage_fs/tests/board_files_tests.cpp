@@ -13,6 +13,7 @@ using namespace rots::storage_ports;
 using testing_support::NEW_WITH_PARENTS;
 using testing_support::WITH_PARENTS;
 using BoardStorage = testing_support::ScratchTree;
+using GuardResult = StoreResult<std::unique_ptr<TransactionGuard>>;
 namespace disk = std::filesystem;
 
 constexpr std::int32_t NEWS = 1104;
@@ -36,23 +37,23 @@ TEST_F(BoardStorage, ReopensAnEmptyBoardWithItsCounterAndFreshProjections)
         AtomicFileStore store(root, *this);
         BoardFiles adapter(store, LIMIT, WITH_PARENTS);
         BoardStore& boards = adapter;
-        const auto first = store.begin_write();
+        const GuardResult first = store.begin_write();
         ASSERT_TRUE(first);
-        auto& initial = **first.value();
-        auto news = create_news();
+        TransactionGuard& initial = **first.value();
+        BoardStore::Records news = create_news();
         ASSERT_TRUE(boards.save_board(initial, NEWS, news));
         news.entries.clear();
-        const auto missing = boards.load_board(NEWS);
+        const StoreResult<BoardStore::Records> missing = boards.load_board(NEWS);
         ASSERT_FALSE(missing);
         EXPECT_EQ(*missing.error(), StoreError::NOT_FOUND);
         ASSERT_TRUE(initial.commit());
         EXPECT_NE(bytes(INDEX_FILE).find("Old title"), std::string::npos);
         EXPECT_NE(bytes(HTML_FILE).find("Old text"), std::string::npos);
-        const auto next = store.begin_write();
+        const GuardResult next = store.begin_write();
         ASSERT_TRUE(next);
-        auto& clearing = **next.value();
+        TransactionGuard& clearing = **next.value();
         ASSERT_TRUE(boards.save_board(clearing, NEWS, news));
-        const auto prior = boards.load_board(NEWS);
+        const StoreResult<BoardStore::Records> prior = boards.load_board(NEWS);
         ASSERT_TRUE(prior);
         ASSERT_EQ(prior.value()->entries.size(), 1u);
         EXPECT_EQ(prior.value()->entries.front().heading, "Old title");
@@ -66,19 +67,19 @@ TEST_F(BoardStorage, ReopensAnEmptyBoardWithItsCounterAndFreshProjections)
     AtomicFileStore reopened(root, *this);
     BoardFiles adapter(reopened, LIMIT, WITH_PARENTS);
     BoardStore& boards = adapter;
-    const auto saved = boards.load_board(NEWS);
+    const StoreResult<BoardStore::Records> saved = boards.load_board(NEWS);
     ASSERT_TRUE(saved);
     EXPECT_TRUE(saved.value()->entries.empty());
-    auto updated = *saved.value();
+    BoardStore::Records updated = *saved.value();
     ASSERT_EQ(updated.last_message, 8);
     ++updated.last_message;
     updated.entries.push_back({ updated.last_message, 456, "Next", "New text", 4 });
-    const auto next = reopened.begin_write();
+    const GuardResult next = reopened.begin_write();
     ASSERT_TRUE(next);
-    auto& posting = **next.value();
+    TransactionGuard& posting = **next.value();
     ASSERT_TRUE(boards.save_board(posting, NEWS, updated));
     ASSERT_TRUE(posting.commit());
-    const auto loaded = boards.load_board(NEWS);
+    const StoreResult<BoardStore::Records> loaded = boards.load_board(NEWS);
     ASSERT_TRUE(loaded);
     ASSERT_EQ(loaded.value()->entries.size(), 1u);
     EXPECT_EQ(loaded.value()->entries.front().message_number, 9);
@@ -98,27 +99,27 @@ TEST_F(BoardStorage, RejectsUnknownObjectsAndDamagedOrOversizedCommittedBoards)
     AtomicFileStore store(root, *this);
     BoardFiles adapter(store, LIMIT, WITH_PARENTS);
     BoardStore& boards = adapter;
-    const auto unknown = boards.load_board(1115);
+    const StoreResult<BoardStore::Records> unknown = boards.load_board(1115);
     ASSERT_FALSE(unknown);
     EXPECT_EQ(*unknown.error(), StoreError::INVALID_ARGUMENT);
-    const auto opened = store.begin_write();
+    const GuardResult opened = store.begin_write();
     ASSERT_TRUE(opened);
-    auto& batch = **opened.value();
+    TransactionGuard& batch = **opened.value();
     ASSERT_TRUE(store.stage(batch, "prior", "data"));
-    const auto save = boards.save_board(batch, 1115, { });
+    const StoreStatus save = boards.save_board(batch, 1115, { });
     ASSERT_FALSE(save);
     EXPECT_EQ(*save.error(), StoreError::INVALID_ARGUMENT);
-    const auto committed = batch.commit();
+    const StoreStatus committed = batch.commit();
     ASSERT_FALSE(committed);
     EXPECT_EQ(*committed.error(), StoreError::ABORTED);
     EXPECT_FALSE(present("prior"));
     ASSERT_TRUE(store.replace(JSON_FILE, "{}", NEW_WITH_PARENTS));
-    const auto damaged = boards.load_board(NEWS);
+    const StoreResult<BoardStore::Records> damaged = boards.load_board(NEWS);
     ASSERT_FALSE(damaged);
     EXPECT_EQ(*damaged.error(), StoreError::CORRUPT_DATA);
     ASSERT_TRUE(store.replace(JSON_FILE, R"({"schema_version":1,"last_message":8,"entries":[]})"));
     BoardFiles bounded(store, 16, WITH_PARENTS);
-    const auto excess = bounded.load_board(NEWS);
+    const StoreResult<BoardStore::Records> excess = bounded.load_board(NEWS);
     ASSERT_FALSE(excess);
     EXPECT_EQ(*excess.error(), StoreError::CORRUPT_DATA);
 }
@@ -127,29 +128,29 @@ TEST_F(BoardStorage, AbortsEarlierStagesOnEitherProjectionConflictOrExpansion)
 {
     AtomicFileStore store(root, *this);
     BoardFiles adapter(store, LIMIT, WITH_PARENTS);
-    for (const auto* key : { INDEX_FILE, HTML_FILE }) {
+    for (const char* key : { INDEX_FILE, HTML_FILE }) {
         SCOPED_TRACE(key);
-        const auto opened = store.begin_write();
+        const GuardResult opened = store.begin_write();
         ASSERT_TRUE(opened);
-        auto& batch = **opened.value();
+        TransactionGuard& batch = **opened.value();
         ASSERT_TRUE(store.stage(batch, key, "already staged", WITH_PARENTS));
-        const auto result = adapter.save_board(batch, NEWS, create_news());
+        const StoreStatus result = adapter.save_board(batch, NEWS, create_news());
         ASSERT_FALSE(result);
         EXPECT_EQ(*result.error(), StoreError::CONFLICT);
-        const auto committed = batch.commit();
+        const StoreStatus committed = batch.commit();
         ASSERT_FALSE(committed);
         EXPECT_EQ(*committed.error(), StoreError::ABORTED);
         EXPECT_FALSE(present("boards"));
     }
 
-    const auto guard = store.begin_write();
+    const GuardResult guard = store.begin_write();
     ASSERT_TRUE(guard);
-    auto& batch = **guard.value();
+    TransactionGuard& batch = **guard.value();
     ASSERT_TRUE(store.stage(batch, "prior", "data"));
-    auto record = create_news();
+    BoardStore::Records record = create_news();
     // The JSON fits in 4096 bytes but each newline expands to four bytes in the HTML.
     record.entries.front().body.assign(1200, '\n');
-    const auto result = adapter.save_board(batch, NEWS, record);
+    const StoreStatus result = adapter.save_board(batch, NEWS, record);
     ASSERT_FALSE(result);
     EXPECT_EQ(*result.error(), StoreError::INVALID_ARGUMENT);
     EXPECT_FALSE(batch.commit());
@@ -181,9 +182,9 @@ TEST_F(BoardStorage, RestoresAllThreePreviousFilesWhenEitherProjectionFailsToPub
 {
     AtomicFileStore store(root, *this);
     BoardFiles adapter(store, LIMIT, WITH_PARENTS);
-    const auto initial = store.begin_write();
+    const GuardResult initial = store.begin_write();
     ASSERT_TRUE(initial);
-    auto& creating = **initial.value();
+    TransactionGuard& creating = **initial.value();
     ASSERT_TRUE(adapter.save_board(creating, NEWS, create_news()));
     ASSERT_TRUE(creating.commit());
 
@@ -193,31 +194,31 @@ TEST_F(BoardStorage, RestoresAllThreePreviousFilesWhenEitherProjectionFailsToPub
     changes.reserve(TARGETS.size());
     previous.reserve(TARGETS.size());
     {
-        const auto replacement = store.begin_write();
+        const GuardResult replacement = store.begin_write();
         ASSERT_TRUE(replacement);
-        auto& batch = **replacement.value();
+        TransactionGuard& batch = **replacement.value();
         BoardStore::Records cleared;
         cleared.last_message = 8;
         ASSERT_TRUE(adapter.save_board(batch, NEWS, cleared));
-        for (const auto* key : TARGETS) {
+        for (const char* key : TARGETS) {
             previous.push_back(bytes(key));
-            const auto staged = store.read_for_update(batch, key);
+            const StoreResult<std::string> staged = store.read_for_update(batch, key);
             ASSERT_TRUE(staged);
             ASSERT_NE(*staged.value(), previous.back());
             changes.push_back({ key, *staged.value(), WITH_PARENTS });
         }
     }
 
-    for (const auto* key : { INDEX_FILE, HTML_FILE }) {
+    for (const char* key : { INDEX_FILE, HTML_FILE }) {
         SCOPED_TRACE(key);
         const RejectProjection fault(root / key);
-        const auto result = detail::commit_files(root, changes, fault);
+        const StoreStatus result = detail::commit_files(root, changes, fault);
         ASSERT_FALSE(result);
         EXPECT_EQ(*result.error(), StoreError::IO_FAILURE);
         for (std::size_t target = 0; target < TARGETS.size(); ++target) {
             EXPECT_EQ(bytes(TARGETS[target]), previous[target]);
         }
-        const auto reservations = store.inspect_recovery("boards");
+        const StoreResult<std::vector<Reservation>> reservations = store.inspect_recovery("boards");
         ASSERT_TRUE(reservations);
         EXPECT_TRUE(reservations.value()->empty());
     }

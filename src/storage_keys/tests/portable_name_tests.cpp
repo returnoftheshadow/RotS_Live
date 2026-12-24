@@ -16,11 +16,11 @@ TEST(StorageKeysPortableName, FindsEveryDeviceWhateverItsCaseOrExtension)
         devices.push_back(std::string("lpt") + digit);
     }
 
-    for (const auto& device : devices) {
+    for (const std::string& device : devices) {
         std::string capitalized = device;
         capitalized[0] = static_cast<char>(capitalized[0] - 'a' + 'A');
         for (const std::string name : { device, capitalized, device + ".txt", device + "  .a.b" }) {
-            const auto found = reserved_device_name(name);
+            const std::optional<std::string_view> found = reserved_device_name(name);
             ASSERT_TRUE(found) << name;
             EXPECT_EQ(*found, device) << name;
             EXPECT_FALSE(is_portable_name(name)) << name;

@@ -6,6 +6,7 @@ using namespace rots::storage_fs;
 using namespace rots::storage_ports;
 using rots::domain_ids::PersistentId;
 using PkillFilesTest = testing_support::ScratchTree;
+using GuardResult = StoreResult<std::unique_ptr<TransactionGuard>>;
 
 constexpr std::size_t MAX_BYTES = 1024;
 
@@ -22,7 +23,7 @@ TEST_F(PkillFilesTest, RetainsExpiredAndDuplicateRowsAndRejectsAnInvalidLastRow)
         PkillFiles adapter(files, MAX_BYTES, { });
         PkillStore& port = adapter;
         ASSERT_TRUE(files.replace("pklist.json", R"({"schema_version":1,"entries":[]})"));
-        const auto started = files.begin_write();
+        const GuardResult started = files.begin_write();
         ASSERT_TRUE(started);
         PkillStore::Records records;
         const rots::persistence_dto::PkillRecord old {
@@ -31,7 +32,7 @@ TEST_F(PkillFilesTest, RetainsExpiredAndDuplicateRowsAndRejectsAnInvalidLastRow)
         records.entries = { { PersistentId { 1u }, PersistentId { 2u }, 11, 4, 5, 9, -6 }, old, old };
         ASSERT_TRUE(port.save_kills(**started.value(), records));
         records.entries.clear();
-        const auto pending = port.load_kills();
+        const StoreResult<PkillStore::Records> pending = port.load_kills();
         ASSERT_TRUE(pending);
         EXPECT_TRUE(pending.value()->entries.empty());
         ASSERT_TRUE((*started.value())->commit());
@@ -45,20 +46,20 @@ TEST_F(PkillFilesTest, RetainsExpiredAndDuplicateRowsAndRejectsAnInvalidLastRow)
     AtomicFileStore reopened(root, *this);
     PkillFiles adapter(reopened, MAX_BYTES, { });
     PkillStore& port = adapter;
-    const auto saved = port.load_kills();
+    const StoreResult<PkillStore::Records> saved = port.load_kills();
     ASSERT_TRUE(saved);
     ASSERT_EQ(saved.value()->entries.size(), 3u);
     EXPECT_EQ(saved.value()->entries[0].occurred_at, -1);
     EXPECT_EQ(saved.value()->entries[1].occurred_at, -1);
     EXPECT_EQ(saved.value()->entries[2].occurred_at, 11);
-    const auto attempt = reopened.begin_write();
+    const GuardResult attempt = reopened.begin_write();
     ASSERT_TRUE(attempt);
-    auto invalid = *saved.value();
+    PkillStore::Records invalid = *saved.value();
     invalid.entries.back().victim = PersistentId { 0u };
-    const auto failed = port.save_kills(**attempt.value(), invalid);
+    const StoreStatus failed = port.save_kills(**attempt.value(), invalid);
     ASSERT_FALSE(failed);
     EXPECT_EQ(*failed.error(), StoreError::INVALID_ARGUMENT);
-    const auto result = (*attempt.value())->commit();
+    const StoreStatus result = (*attempt.value())->commit();
     ASSERT_FALSE(result);
     EXPECT_EQ(*result.error(), StoreError::ABORTED);
     EXPECT_EQ(bytes("pklist.json"), EXPECTED);

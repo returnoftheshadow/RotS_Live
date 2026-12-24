@@ -55,8 +55,8 @@ namespace {
     // True for a plain file name of letters, digits, '_' and '-' with the format's extension.
     bool valid(const Key& key)
     {
-        const auto extension = suffix(key.format);
-        const auto dot = key.entry.find('.');
+        const std::string_view extension = suffix(key.format);
+        const std::size_t dot = key.entry.find('.');
         if (extension.empty() || dot == key.entry.npos || dot == 0
             || key.entry.substr(dot + 1) != extension) {
             return false;
@@ -110,8 +110,8 @@ StoreResult<std::vector<Key>> WorldFiles::index(Format format) const
     } else if (selected == Index::NEW) {
         name = "index.new";
     }
-    const auto path = folder(format) / name;
-    const auto bytes = files.read(path);
+    const std::filesystem::path path = folder(format) / name;
+    const StoreResult<std::string> bytes = files.read(path);
     if (!bytes) {
         report_read_failure(diagnostics, path, *bytes.error());
         return Result::failure(*bytes.error());
@@ -121,15 +121,15 @@ StoreResult<std::vector<Key>> WorldFiles::index(Format format) const
     std::vector<Key> keys;
     std::set<std::string> names;
     while (true) {
-        const auto start = remaining.find_first_not_of(whitespace);
+        const std::size_t start = remaining.find_first_not_of(whitespace);
         if (start == remaining.npos) {
             report_problem(diagnostics, path, bytes.value()->size(), "missing index terminator");
             return Result::failure(StoreError::CORRUPT_DATA);
         }
         remaining.remove_prefix(start);
-        const auto offset = bytes.value()->size() - remaining.size();
-        const auto length = remaining.find_first_of(whitespace);
-        const auto token = remaining.substr(0, length);
+        const std::size_t offset = bytes.value()->size() - remaining.size();
+        const std::size_t length = remaining.find_first_of(whitespace);
+        const std::string_view token = remaining.substr(0, length);
         remaining.remove_prefix(token.size());
         // Both index_boot passes stop on the first dollar-prefixed token.
         if (token.front() == '$') {
@@ -145,8 +145,8 @@ StoreResult<std::vector<Key>> WorldFiles::index(Format format) const
             report_problem(diagnostics, path, offset, "invalid index entry");
             return Result::failure(StoreError::CORRUPT_DATA);
         }
-        auto folded = key.entry;
-        for (auto& value : folded) {
+        std::string folded = key.entry;
+        for (char& value : folded) {
             if (value >= 'A' && value <= 'Z') {
                 value += 'a' - 'A';
             }
@@ -166,13 +166,13 @@ StoreResult<WorldDocument> WorldFiles::load(const DocumentKey& key) const
     if (!valid(key)) {
         return Result::failure(StoreError::INVALID_ARGUMENT);
     }
-    const auto path = folder(key.format) / key.entry;
-    const auto bytes = files.read(path);
+    const std::filesystem::path path = folder(key.format) / key.entry;
+    const StoreResult<std::string> bytes = files.read(path);
     if (!bytes) {
         report_read_failure(diagnostics, path, *bytes.error());
         return Result::failure(*bytes.error());
     }
-    const auto parsed = world_codecs::parse(key.format, *bytes.value());
+    const world_codecs::Result<WorldDocument> parsed = world_codecs::parse(key.format, *bytes.value());
     if (!parsed) {
         report_problem(diagnostics, path, parsed.error()->offset, parsed.error()->reason);
         return Result::failure(StoreError::CORRUPT_DATA);
@@ -186,17 +186,17 @@ StoreStatus WorldFiles::save(
     if (!valid(key) || !matches(key.format, document)) {
         return abort_edit(batch, StoreError::INVALID_ARGUMENT);
     }
-    const auto target = folder(key.format) / key.entry;
-    const auto original = files.read_for_update(batch, target);
+    const std::filesystem::path target = folder(key.format) / key.entry;
+    const StoreResult<std::string> original = files.read_for_update(batch, target);
     if (!original) {
         return abort_edit(batch, *original.error());
     }
-    const auto& source = std::visit(
+    const std::string& source = std::visit(
         [](const auto& file) -> const std::string& { return file.source; }, document);
     if (source != *original.value()) {
         return abort_edit(batch, StoreError::CONFLICT);
     }
-    const auto encoded = world_codecs::serialize(document);
+    const world_codecs::Result<std::string> encoded = world_codecs::serialize(document);
     if (!encoded) {
         return abort_edit(batch, StoreError::INVALID_ARGUMENT);
     }

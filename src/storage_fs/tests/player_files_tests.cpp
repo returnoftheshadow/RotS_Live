@@ -9,6 +9,7 @@ using namespace rots::persistence_dto;
 namespace disk = std::filesystem;
 using testing_support::NEW_WITH_PARENTS;
 using PlayerStorage = testing_support::ScratchTree;
+using GuardResult = StoreResult<std::unique_ptr<TransactionGuard>>;
 
 constexpr CharacterKey HERO { "con.smith@example.com", "Aux" };
 constexpr std::string_view ACCOUNT_PATH = "accounts/u-con.smith@example.com/account.json";
@@ -40,7 +41,7 @@ std::vector<SnapshotFile> fixture()
 TEST_F(PlayerStorage, ImportsDeviceNamesAndAcceptsAnIdenticalSecondImport)
 {
     AtomicFileStore scratch(root, *this);
-    const auto original = fixture();
+    const std::vector<SnapshotFile> original = fixture();
     ASSERT_TRUE(migrate_players(scratch, original));
     EXPECT_EQ(bytes(ACCOUNT_PATH), original[0].bytes);
     EXPECT_EQ(bytes(VAULT_PATH), original[1].bytes);
@@ -48,19 +49,19 @@ TEST_F(PlayerStorage, ImportsDeviceNamesAndAcceptsAnIdenticalSecondImport)
     AtomicFileStore reopened(root, *this);
     ASSERT_TRUE(migrate_players(reopened, original));
     const PlayerFiles players(reopened);
-    const auto account = players.load_by_email(HERO.owner_email);
+    const StoreResult<AccountRecord> account = players.load_by_email(HERO.owner_email);
     ASSERT_TRUE(account);
     EXPECT_EQ(account.value()->account_name, "login");
-    const auto character = players.load_character(HERO);
+    const StoreResult<CharacterRecord> character = players.load_character(HERO);
     ASSERT_TRUE(character);
     EXPECT_EQ(character.value()->persistent_id.value(), 65432u);
     EXPECT_EQ(character.value()->name, "Aux");
-    const auto index = players.scan_summaries();
+    const StoreResult<std::vector<CharacterStore::Summary>> index = players.scan_summaries();
     ASSERT_TRUE(index);
     ASSERT_EQ(index.value()->size(), 1u);
     EXPECT_EQ(index.value()->front().level, 47);
     EXPECT_EQ(index.value()->front().owner_email, HERO.owner_email);
-    const auto history = players.load_history(HERO);
+    const StoreResult<ExploitHistory> history = players.load_history(HERO);
     ASSERT_TRUE(history);
     EXPECT_EQ(history.value()->entries.size(), 1u);
     EXPECT_FALSE(players.load_by_email("CON.smith@example.com"));
@@ -77,9 +78,9 @@ TEST_F(PlayerStorage, CreatesCharacterAndBothAssetsInOneBatchWithoutExposingPend
     character.name = "Aux";
     character.persistent_id = rots::domain_ids::PersistentId { 65u };
     const CharacterKey lower { HERO.owner_email, "aux" };
-    const auto guard = scratch.begin_write();
+    const GuardResult guard = scratch.begin_write();
     ASSERT_TRUE(guard);
-    auto& batch = **guard.value();
+    TransactionGuard& batch = **guard.value();
     ASSERT_TRUE(players.save_character(batch, HERO.owner_email, character));
     ASSERT_TRUE(players.save_inventory(batch, lower, { }));
     ASSERT_TRUE(players.append(batch, lower, { ExploitEntry { } }));
@@ -97,15 +98,15 @@ TEST_F(PlayerStorage, RejectsLateAssetsAfterDeletionAndAbortsOtherStagedWrites)
     AtomicFileStore scratch(root, *this);
     ASSERT_TRUE(migrate_players(scratch, fixture()));
     PlayerFiles players(scratch);
-    const auto erase = scratch.begin_write();
+    const GuardResult erase = scratch.begin_write();
     ASSERT_TRUE(erase);
     ASSERT_TRUE(players.delete_character(**erase.value(), HERO, CharacterStore::Removal::ERASE));
     ASSERT_TRUE((*erase.value())->commit());
     for (const bool history : { true, false }) {
         SCOPED_TRACE(history);
-        const auto write = scratch.begin_write();
+        const GuardResult write = scratch.begin_write();
         ASSERT_TRUE(write);
-        auto& batch = **write.value();
+        TransactionGuard& batch = **write.value();
         ASSERT_TRUE(scratch.stage(batch, "marker", "pending"));
         const auto stage_asset = [&]() -> StoreStatus {
             if (history) {
@@ -113,7 +114,7 @@ TEST_F(PlayerStorage, RejectsLateAssetsAfterDeletionAndAbortsOtherStagedWrites)
             }
             return players.save_inventory(batch, HERO, { });
         };
-        const auto result = stage_asset();
+        const StoreStatus result = stage_asset();
         ASSERT_FALSE(result);
         EXPECT_EQ(*result.error(), StoreError::NOT_FOUND);
         EXPECT_FALSE(batch.commit());
@@ -130,10 +131,10 @@ TEST_F(PlayerStorage, RejectsAssetsWithoutAMatchingReadableCharacter)
     CharacterRecord character;
     character.name = "Aux";
     character.persistent_id = rots::domain_ids::PersistentId { 65u };
-    const auto creation = scratch.begin_write();
+    const GuardResult creation = scratch.begin_write();
     ASSERT_TRUE(creation);
     ASSERT_TRUE(players.save_character(**creation.value(), HERO.owner_email, character));
-    const auto separate = scratch.begin_write();
+    const GuardResult separate = scratch.begin_write();
     ASSERT_TRUE(separate);
     EXPECT_FALSE(players.append(**separate.value(), HERO, { ExploitEntry { } }));
     EXPECT_FALSE((*separate.value())->commit());
@@ -141,7 +142,7 @@ TEST_F(PlayerStorage, RejectsAssetsWithoutAMatchingReadableCharacter)
     EXPECT_FALSE((*creation.value())->commit());
     EXPECT_FALSE(present("accounts"));
     ASSERT_TRUE(scratch.replace(PLAYER_PATH, "invalid", NEW_WITH_PARENTS));
-    const auto damaged = scratch.begin_write();
+    const GuardResult damaged = scratch.begin_write();
     ASSERT_TRUE(damaged);
     EXPECT_FALSE(players.save_inventory(**damaged.value(), HERO, { }));
     EXPECT_FALSE((*damaged.value())->commit());
@@ -151,11 +152,11 @@ TEST_F(PlayerStorage, AnUnsavedNameAndAStagedBackupCannotShareABatch)
 {
     AtomicFileStore scratch(root, *this);
     PlayerFiles players(scratch);
-    const auto backup = "accounts/u-con.smith@example.com/u-aux.migration.json";
+    const char* const backup = "accounts/u-con.smith@example.com/u-aux.migration.json";
     for (const bool backup_first : { false, true }) {
-        const auto guard = scratch.begin_write();
+        const GuardResult guard = scratch.begin_write();
         ASSERT_TRUE(guard);
-        auto& batch = **guard.value();
+        TransactionGuard& batch = **guard.value();
         if (backup_first) {
             ASSERT_TRUE(scratch.stage(batch, backup, "backup", NEW_WITH_PARENTS));
             EXPECT_FALSE(players.reserve_unsaved(batch, HERO));
@@ -177,15 +178,15 @@ TEST_F(PlayerStorage, BlocksNameReuseOverEachOrphanedAsset)
     character.persistent_id = rots::domain_ids::PersistentId { 66u };
     for (const std::string suffix : { ".objects.json", ".exploits.json", ".migration.json" }) {
         SCOPED_TRACE(suffix);
-        const auto orphan = "accounts/u-con.smith@example.com/u-aux" + suffix;
+        const std::string orphan = "accounts/u-con.smith@example.com/u-aux" + suffix;
         ASSERT_TRUE(scratch.replace(orphan, "orphan", NEW_WITH_PARENTS));
-        const auto removal = scratch.begin_write();
+        const GuardResult removal = scratch.begin_write();
         ASSERT_TRUE(removal);
         EXPECT_FALSE(players.reserve_unsaved(**removal.value(), HERO));
         EXPECT_FALSE((*removal.value())->commit());
-        const auto guard = scratch.begin_write();
+        const GuardResult guard = scratch.begin_write();
         ASSERT_TRUE(guard);
-        const auto saved = players.save_character(**guard.value(), HERO.owner_email, character);
+        const StoreStatus saved = players.save_character(**guard.value(), HERO.owner_email, character);
         ASSERT_FALSE(saved);
         EXPECT_EQ(*saved.error(), StoreError::CONFLICT);
         EXPECT_FALSE((*guard.value())->commit());
@@ -202,22 +203,22 @@ TEST_F(PlayerStorage, ArchivesReusedNamesSeparatelyWithoutInheritingOldAssets)
     ASSERT_TRUE(migrate_players(scratch, fixture()));
     PlayerFiles players(scratch);
     const auto archive = [&]() -> void {
-        const auto guard = scratch.begin_write();
+        const GuardResult guard = scratch.begin_write();
         ASSERT_TRUE(guard);
         ASSERT_TRUE(players.delete_character(
             **guard.value(), HERO, CharacterStore::Removal::ARCHIVE));
         ASSERT_TRUE((*guard.value())->commit());
     };
-    const auto first = bytes(PLAYER_PATH);
+    const std::string first = bytes(PLAYER_PATH);
     ASSERT_NO_FATAL_FAILURE(archive());
     CharacterRecord character;
     character.name = "Aux";
     character.persistent_id = rots::domain_ids::PersistentId { 65433u };
-    const auto create = scratch.begin_write();
+    const GuardResult create = scratch.begin_write();
     ASSERT_TRUE(create);
     ASSERT_TRUE(players.save_character(**create.value(), HERO.owner_email, character));
     ASSERT_TRUE((*create.value())->commit());
-    const auto second = bytes(PLAYER_PATH);
+    const std::string second = bytes(PLAYER_PATH);
     ASSERT_NO_FATAL_FAILURE(archive());
     EXPECT_EQ(bytes(disk::path("archive/65432") / PLAYER_PATH), first);
     EXPECT_EQ(bytes(disk::path("archive/65433") / PLAYER_PATH), second);
@@ -226,17 +227,17 @@ TEST_F(PlayerStorage, ArchivesReusedNamesSeparatelyWithoutInheritingOldAssets)
     EXPECT_FALSE(present(PLAYER_PATH));
 
     character.level = 9;
-    const auto restore = scratch.begin_write();
+    const GuardResult restore = scratch.begin_write();
     ASSERT_TRUE(restore);
     ASSERT_TRUE(players.save_character(**restore.value(), HERO.owner_email, character));
     ASSERT_TRUE((*restore.value())->commit());
-    const auto updated = bytes(PLAYER_PATH);
+    const std::string updated = bytes(PLAYER_PATH);
     ASSERT_NE(updated, second);
-    const auto duplicate = scratch.begin_write();
+    const GuardResult duplicate = scratch.begin_write();
     ASSERT_TRUE(duplicate);
     ASSERT_TRUE(
         players.delete_character(**duplicate.value(), HERO, CharacterStore::Removal::ARCHIVE));
-    const auto rejected = (*duplicate.value())->commit();
+    const StoreStatus rejected = (*duplicate.value())->commit();
     ASSERT_FALSE(rejected);
     EXPECT_EQ(*rejected.error(), StoreError::ALREADY_EXISTS);
     EXPECT_EQ(bytes(PLAYER_PATH), updated);
@@ -247,13 +248,13 @@ TEST_F(PlayerStorage, DistinguishesMissingRootsFromRecoveryAndKeepsFirstSavesQui
 {
     AtomicFileStore missing(root / "missing", *this);
     MigrationIssue issue { 3, MigrationIssue::Reason::INVALID_RECORD };
-    const auto source = fixture();
-    const auto migration = migrate_players(missing, source, &issue);
+    const std::vector<SnapshotFile> source = fixture();
+    const StoreStatus migration = migrate_players(missing, source, &issue);
     EXPECT_EQ(issue.position, 0u);
     EXPECT_EQ(issue.reason, MigrationIssue::Reason::NONE);
     ASSERT_FALSE(migration);
     EXPECT_EQ(*migration.error(), StoreError::NOT_FOUND);
-    const auto identity = allocate_player_id(missing);
+    const StoreResult<rots::domain_ids::PersistentId> identity = allocate_player_id(missing);
     ASSERT_FALSE(identity);
     EXPECT_EQ(*identity.error(), StoreError::NOT_FOUND);
     EXPECT_FALSE(present("missing"));
@@ -267,7 +268,7 @@ TEST_F(PlayerStorage, DistinguishesMissingRootsFromRecoveryAndKeepsFirstSavesQui
     CharacterRecord character;
     character.name = "Aux";
     character.persistent_id = rots::domain_ids::PersistentId { 65u };
-    const auto create = scratch.begin_write();
+    const GuardResult create = scratch.begin_write();
     ASSERT_TRUE(create);
     ASSERT_TRUE(players.save(**create.value(), account));
     ASSERT_TRUE(players.save_character(**create.value(), HERO.owner_email, character));
@@ -280,15 +281,15 @@ TEST_F(PlayerStorage, RefusesToAppendToAHistoryThatNamesAnUnissuedVictim)
     AtomicFileStore scratch(root, *this);
     ASSERT_TRUE(migrate_players(scratch, fixture()));
     PlayerFiles players(scratch);
-    auto original = bytes(EXPLOITS_PATH);
-    const auto position = original.find(R"("victim_id":0)");
+    std::string original = bytes(EXPLOITS_PATH);
+    const std::size_t position = original.find(R"("victim_id":0)");
     ASSERT_NE(position, original.npos);
     original.replace(position, 13, R"("victim_id":2147483648)");
     ASSERT_TRUE(scratch.replace(EXPLOITS_PATH, original));
     ASSERT_TRUE(players.load_history(HERO));
-    const auto guard = scratch.begin_write();
+    const GuardResult guard = scratch.begin_write();
     ASSERT_TRUE(guard);
-    const auto appended = players.append(**guard.value(), HERO, { ExploitEntry { } });
+    const StoreStatus appended = players.append(**guard.value(), HERO, { ExploitEntry { } });
     ASSERT_FALSE(appended);
     EXPECT_EQ(*appended.error(), StoreError::CONFLICT);
     EXPECT_FALSE((*guard.value())->commit());
@@ -299,7 +300,7 @@ TEST_F(PlayerStorage, ReportsTheInputPositionAndReasonWithoutLoggingNames)
 {
     AtomicFileStore scratch(root, *this);
     MigrationIssue issue;
-    auto snapshot = fixture();
+    std::vector<SnapshotFile> snapshot = fixture();
     snapshot.push_back(snapshot.front());
     EXPECT_FALSE(migrate_players(scratch, snapshot, &issue));
     EXPECT_EQ(issue.position, 6u);
@@ -339,20 +340,20 @@ TEST_F(PlayerStorage, ReportsTheInputPositionAndReasonWithoutLoggingNames)
 TEST_F(PlayerStorage, RejectsPaddedNamesBeforeImportAndResavesAcceptedCharacters)
 {
     AtomicFileStore scratch(root, *this);
-    auto snapshot = fixture();
-    auto& text = snapshot[2].bytes;
+    std::vector<SnapshotFile> snapshot = fixture();
+    std::string& text = snapshot[2].bytes;
     constexpr std::string_view name = "Aux";
-    const auto name_start = text.find(name);
+    const std::size_t name_start = text.find(name);
     text.insert(name_start + name.size(), " ");
     EXPECT_FALSE(migrate_players(scratch, snapshot));
     EXPECT_FALSE(present(PLAYER_PATH));
     ASSERT_TRUE(migrate_players(scratch, fixture()));
     PlayerFiles players(scratch);
-    const auto character = players.load_character(HERO);
+    const StoreResult<CharacterRecord> character = players.load_character(HERO);
     ASSERT_TRUE(character);
-    const auto guard = scratch.begin_write();
+    const GuardResult guard = scratch.begin_write();
     ASSERT_TRUE(guard);
-    auto& batch = **guard.value();
+    TransactionGuard& batch = **guard.value();
     ASSERT_TRUE(players.save_character(batch, HERO.owner_email, *character.value()));
     ASSERT_TRUE(batch.commit());
     EXPECT_TRUE(players.load_character(HERO));
@@ -361,7 +362,7 @@ TEST_F(PlayerStorage, RejectsPaddedNamesBeforeImportAndResavesAcceptedCharacters
 TEST_F(PlayerStorage, RejectsDuplicateAliasedMissingOrMixedInputsAndAConflictingDestination)
 {
     AtomicFileStore scratch(root, *this);
-    auto snapshot = fixture();
+    std::vector<SnapshotFile> snapshot = fixture();
     snapshot.push_back(snapshot.front());
     EXPECT_FALSE(migrate_players(scratch, snapshot));
     snapshot.back().key = "players/A-E/Aux";
@@ -382,11 +383,11 @@ TEST_F(PlayerStorage, RejectsDuplicateAliasedMissingOrMixedInputsAndAConflicting
 TEST_F(PlayerStorage, RequiresManualRecoveryForInterruptedImportEvenIfRemainingFilesMatch)
 {
     AtomicFileStore scratch(root, *this);
-    const auto source = fixture();
+    const std::vector<SnapshotFile> source = fixture();
     ASSERT_TRUE(scratch.replace(ACCOUNT_PATH, source.front().bytes, NEW_WITH_PARENTS));
     std::error_code error;
     ASSERT_TRUE(disk::create_directory(root / ".rots-txn-player-id", error));
-    const auto interrupted = migrate_players(scratch, source);
+    const StoreStatus interrupted = migrate_players(scratch, source);
     ASSERT_FALSE(interrupted);
     EXPECT_EQ(*interrupted.error(), StoreError::RECOVERY_REQUIRED);
     ASSERT_TRUE(scratch.release_empty_reservation("player-id"));
@@ -399,15 +400,15 @@ TEST_F(PlayerStorage, AllocatesAboveImportedReferencesAndNeverWrapsOrReseeds)
 {
     AtomicFileStore scratch(root, *this);
     EXPECT_FALSE(allocate_player_id(scratch));
-    auto snapshot = fixture();
+    std::vector<SnapshotFile> snapshot = fixture();
     snapshot[3] = { "accounts/A-E/con.smith@example.com/aux.exploits.json",
         R"({"version":1,"records":[{"victim_id":18446744073709551613,"type":7,"chtime":"","victim_name":"","victim_level":0,"killer_level":0,"int_param":1}]})" };
     ASSERT_TRUE(migrate_players(scratch, snapshot));
-    const auto allocated = allocate_player_id(scratch);
+    const StoreResult<rots::domain_ids::PersistentId> allocated = allocate_player_id(scratch);
     ASSERT_TRUE(allocated);
     EXPECT_EQ(allocated.value()->value(), UINT64_MAX - 1);
     AtomicFileStore restarted(root, *this);
-    const auto last = allocate_player_id(restarted);
+    const StoreResult<rots::domain_ids::PersistentId> last = allocate_player_id(restarted);
     ASSERT_TRUE(last);
     EXPECT_EQ(last.value()->value(), UINT64_MAX);
     EXPECT_FALSE(allocate_player_id(scratch));
@@ -420,19 +421,19 @@ TEST_F(PlayerStorage, AllocatesAboveImportedReferencesAndNeverWrapsOrReseeds)
 TEST_F(PlayerStorage, RejectsTwoOwnersSharingAnIdentityAndKeepsTheLegacyRangeReserved)
 {
     AtomicFileStore scratch(root, *this);
-    auto snapshot = fixture();
+    std::vector<SnapshotFile> snapshot = fixture();
     snapshot.push_back({ "accounts/A-E/alt.json",
         R"({"version":1,"account_name":"alt","normalized_email":"u-con.smith@example.com","characters":["Hero"]})" });
     snapshot.push_back({ "players/F-J/hero",
         "#player\nversion     1\nname        Hero\nidnum       65432\nend\n" });
     EXPECT_FALSE(migrate_players(scratch, snapshot));
     EXPECT_FALSE(present("player-id"));
-    auto& hero = snapshot.back().bytes;
+    std::string& hero = snapshot.back().bytes;
     constexpr std::string_view shared_id = "65432";
-    const auto id_start = hero.find(shared_id);
+    const std::size_t id_start = hero.find(shared_id);
     hero.replace(id_start, shared_id.size(), "65433");
     ASSERT_TRUE(migrate_players(scratch, snapshot));
-    const auto identity = allocate_player_id(scratch);
+    const StoreResult<rots::domain_ids::PersistentId> identity = allocate_player_id(scratch);
     ASSERT_TRUE(identity);
     EXPECT_EQ(identity.value()->value(), 2147483648ULL);
     const PlayerFiles players(scratch);
@@ -444,7 +445,7 @@ TEST_F(PlayerStorage, KeepsPercentEscapesLiteralAndEnforcesTheMaximumEmailLength
 {
     AtomicFileStore scratch(root, *this);
     PlayerFiles players(scratch);
-    const auto guard = scratch.begin_write();
+    const GuardResult guard = scratch.begin_write();
     ASSERT_TRUE(guard);
     AccountRecord account;
     account.account_name = "alpha";
@@ -458,7 +459,7 @@ TEST_F(PlayerStorage, KeepsPercentEscapesLiteralAndEnforcesTheMaximumEmailLength
     account.normalized_email = "a.b@example.com";
     ASSERT_TRUE(players.save(**guard.value(), account));
     ASSERT_TRUE((*guard.value())->commit());
-    const auto list = players.list_all();
+    const StoreResult<std::vector<AccountRecord>> list = players.list_all();
     ASSERT_TRUE(list);
     EXPECT_EQ(list.value()->size(), 3u);
     EXPECT_TRUE(players.load_by_email("a%2eb@example.com"));
@@ -470,9 +471,9 @@ TEST_F(PlayerStorage, StagesAllAssetsAndPrependsOneOrderedGroupWithoutOverwritin
     AtomicFileStore scratch(root, *this);
     ASSERT_TRUE(migrate_players(scratch, fixture()));
     PlayerFiles players(scratch);
-    const auto guard = scratch.begin_write();
+    const GuardResult guard = scratch.begin_write();
     ASSERT_TRUE(guard);
-    auto& batch = **guard.value();
+    TransactionGuard& batch = **guard.value();
     InventoryBundleRecord inventory;
     inventory.gold = 92;
     ASSERT_TRUE(players.save_inventory(batch, HERO, inventory));
@@ -484,26 +485,26 @@ TEST_F(PlayerStorage, StagesAllAssetsAndPrependsOneOrderedGroupWithoutOverwritin
     ExploitEntry second;
     second.type = 9;
     ASSERT_TRUE(players.append(batch, HERO, { first, second }));
-    const auto prior_inventory = players.load_inventory(HERO);
+    const StoreResult<InventoryBundleRecord> prior_inventory = players.load_inventory(HERO);
     ASSERT_TRUE(prior_inventory);
     EXPECT_EQ(prior_inventory.value()->rent_code, 1);
     EXPECT_EQ(prior_inventory.value()->gold, 0);
     ASSERT_TRUE(batch.commit());
-    const auto saved = players.load_inventory(HERO);
+    const StoreResult<InventoryBundleRecord> saved = players.load_inventory(HERO);
     ASSERT_TRUE(saved);
     EXPECT_EQ(saved.value()->gold, 92);
-    const auto loaded = players.load_vault("login", VaultStore::Side::DARK);
+    const StoreResult<BankVaultRecord> loaded = players.load_vault("login", VaultStore::Side::DARK);
     ASSERT_TRUE(loaded);
     EXPECT_EQ(loaded.value()->coins, 54);
-    const auto history = players.load_history(HERO);
+    const StoreResult<ExploitHistory> history = players.load_history(HERO);
     ASSERT_TRUE(history);
     ASSERT_EQ(history.value()->entries.size(), 3u);
     EXPECT_EQ(history.value()->entries[0].type, 4);
     EXPECT_EQ(history.value()->entries[1].type, 9);
     EXPECT_EQ(history.value()->entries[2].type, 0);
-    const auto original = players.load_character(HERO);
+    const StoreResult<CharacterRecord> original = players.load_character(HERO);
     ASSERT_TRUE(original);
-    const auto archive = scratch.begin_write();
+    const GuardResult archive = scratch.begin_write();
     ASSERT_TRUE(archive);
     ASSERT_TRUE(
         players.delete_character(**archive.value(), HERO, CharacterStore::Removal::ARCHIVE));
@@ -512,12 +513,12 @@ TEST_F(PlayerStorage, StagesAllAssetsAndPrependsOneOrderedGroupWithoutOverwritin
     EXPECT_FALSE(players.load_inventory(HERO));
     EXPECT_FALSE(players.load_history(HERO));
     EXPECT_TRUE(present("archive/65432/accounts/u-con.smith@example.com/u-aux.migration.json"));
-    const auto prior = bytes(disk::path("archive/65432") / PLAYER_PATH);
-    const auto restore = scratch.begin_write();
+    const std::string prior = bytes(disk::path("archive/65432") / PLAYER_PATH);
+    const GuardResult restore = scratch.begin_write();
     ASSERT_TRUE(restore);
     ASSERT_TRUE(players.save_character(**restore.value(), HERO.owner_email, *original.value()));
     ASSERT_TRUE((*restore.value())->commit());
-    const auto duplicate = scratch.begin_write();
+    const GuardResult duplicate = scratch.begin_write();
     ASSERT_TRUE(duplicate);
     EXPECT_FALSE(
         players.delete_character(**duplicate.value(), HERO, CharacterStore::Removal::ARCHIVE));
@@ -533,23 +534,23 @@ TEST_F(PlayerStorage, RefusesOrphanedOrConcurrentlyStagedArchiveAssets)
     CharacterRecord character;
     character.name = "Aux";
     character.persistent_id = rots::domain_ids::PersistentId { 65u };
-    const auto create = scratch.begin_write();
+    const GuardResult create = scratch.begin_write();
     ASSERT_TRUE(create);
     ASSERT_TRUE(players.save_character(**create.value(), HERO.owner_email, character));
     ASSERT_TRUE((*create.value())->commit());
-    const auto write = scratch.begin_write();
+    const GuardResult write = scratch.begin_write();
     ASSERT_TRUE(write);
-    auto& batch = **write.value();
+    TransactionGuard& batch = **write.value();
     ASSERT_TRUE(players.delete_character(batch, HERO, CharacterStore::Removal::ARCHIVE));
     EXPECT_FALSE(scratch.stage(batch, ARCHIVED_INVENTORY_PATH, "stale", NEW_WITH_PARENTS));
     ASSERT_FALSE(batch.commit());
     ASSERT_TRUE(players.load_character(HERO));
-    const auto orphan = scratch.begin_write();
+    const GuardResult orphan = scratch.begin_write();
     ASSERT_TRUE(orphan);
     ASSERT_TRUE(scratch.stage(
         **orphan.value(), ARCHIVED_INVENTORY_PATH, "stale", NEW_WITH_PARENTS));
     ASSERT_TRUE((*orphan.value())->commit());
-    const auto archive = scratch.begin_write();
+    const GuardResult archive = scratch.begin_write();
     ASSERT_TRUE(archive);
     EXPECT_FALSE(
         players.delete_character(**archive.value(), HERO, CharacterStore::Removal::ARCHIVE));
@@ -564,17 +565,17 @@ TEST_F(PlayerStorage, AbortsTheBatchOnPreflightErrorsAndRejectsCorruptScans)
     AtomicFileStore scratch(root, *this);
     ASSERT_TRUE(migrate_players(scratch, fixture()));
     PlayerFiles players(scratch);
-    const auto guard = scratch.begin_write();
+    const GuardResult guard = scratch.begin_write();
     ASSERT_TRUE(guard);
-    auto& batch = **guard.value();
+    TransactionGuard& batch = **guard.value();
     ASSERT_TRUE(players.save_inventory(batch, HERO, { }));
     BankVaultRecord invalid;
     invalid.coins = -1;
     EXPECT_FALSE(players.save_vault(batch, "login", VaultStore::Side::LIGHT, invalid));
-    const auto refused = batch.commit();
+    const StoreStatus refused = batch.commit();
     ASSERT_FALSE(refused);
     EXPECT_EQ(*refused.error(), StoreError::ABORTED);
-    const auto inventory = players.load_inventory(HERO);
+    const StoreResult<InventoryBundleRecord> inventory = players.load_inventory(HERO);
     ASSERT_TRUE(inventory);
     EXPECT_EQ(inventory.value()->rent_code, 1);
     ASSERT_TRUE(scratch.replace(PLAYER_PATH, "bad"));
@@ -588,7 +589,7 @@ TEST_F(PlayerStorage, RejectsDeletingAndStagingAssetsInOneBatchInEitherOrder)
 {
     AtomicFileStore scratch(root, *this);
     PlayerFiles players(scratch);
-    const auto guard = scratch.begin_write();
+    const GuardResult guard = scratch.begin_write();
     ASSERT_TRUE(guard);
     CharacterRecord character;
     character.name = "Aux";
@@ -597,9 +598,9 @@ TEST_F(PlayerStorage, RejectsDeletingAndStagingAssetsInOneBatchInEitherOrder)
     ASSERT_TRUE((*guard.value())->commit());
     for (const bool deleting_first : { true, false }) {
         SCOPED_TRACE(deleting_first);
-        const auto write = scratch.begin_write();
+        const GuardResult write = scratch.begin_write();
         ASSERT_TRUE(write);
-        auto& batch = **write.value();
+        TransactionGuard& batch = **write.value();
         if (deleting_first) {
             EXPECT_TRUE(players.delete_character(batch, HERO, CharacterStore::Removal::ARCHIVE));
             EXPECT_FALSE(players.append(batch, HERO, { ExploitEntry { } }));
@@ -622,20 +623,20 @@ TEST_F(PlayerStorage, RejectsUnissuedPlayerAndVictimIdsBeforeCommit)
     CharacterRecord character;
     character.name = "Hero";
     character.persistent_id = rots::domain_ids::PersistentId { 2147483648ULL };
-    const auto guard = scratch.begin_write();
+    const GuardResult guard = scratch.begin_write();
     ASSERT_TRUE(guard);
     EXPECT_FALSE(players.save_character(**guard.value(), HERO.owner_email, character));
     EXPECT_FALSE((*guard.value())->commit());
     ExploitEntry event;
     event.victim = character.persistent_id;
-    const auto attempt = scratch.begin_write();
+    const GuardResult attempt = scratch.begin_write();
     ASSERT_TRUE(attempt);
     EXPECT_FALSE(players.append(**attempt.value(), HERO, { event }));
     EXPECT_FALSE((*attempt.value())->commit());
-    const auto issued = allocate_player_id(scratch);
+    const StoreResult<rots::domain_ids::PersistentId> issued = allocate_player_id(scratch);
     ASSERT_TRUE(issued);
     EXPECT_EQ(*issued.value(), character.persistent_id);
-    const auto write = scratch.begin_write();
+    const GuardResult write = scratch.begin_write();
     ASSERT_TRUE(write);
     ASSERT_TRUE(players.save_character(**write.value(), HERO.owner_email, character));
     ASSERT_TRUE(players.append(**write.value(), HERO, { event }));
@@ -645,8 +646,8 @@ TEST_F(PlayerStorage, RejectsUnissuedPlayerAndVictimIdsBeforeCommit)
 TEST_F(PlayerStorage, RejectsUnownedLinksImportsBinaryInventoryAsSchemaOneAndScansPastForeignFiles)
 {
     AtomicFileStore scratch(root, *this);
-    auto snapshot = fixture();
-    auto& account = snapshot.front().bytes;
+    std::vector<SnapshotFile> snapshot = fixture();
+    std::string& account = snapshot.front().bytes;
     account
         = R"({"version":1,"account_name":"login","normalized_email":"con.smith@example.com","characters":[],"character_links":[{"character_name":"aux"}]})";
     EXPECT_FALSE(migrate_players(scratch, snapshot));
@@ -659,7 +660,7 @@ TEST_F(PlayerStorage, RejectsUnownedLinksImportsBinaryInventoryAsSchemaOneAndSca
     snapshot.push_back({ "plrobjs/A-E/aux.obj", binary });
     ASSERT_TRUE(migrate_players(scratch, snapshot));
     const PlayerFiles players(scratch);
-    const auto inventory = players.load_inventory(HERO);
+    const StoreResult<InventoryBundleRecord> inventory = players.load_inventory(HERO);
     ASSERT_TRUE(inventory);
     EXPECT_EQ(inventory.value()->schema_version, 1u);
     ASSERT_TRUE(scratch.replace(
@@ -672,19 +673,19 @@ TEST_F(PlayerStorage, RejectsUnownedLinksImportsBinaryInventoryAsSchemaOneAndSca
 TEST_F(PlayerStorage, ResolvesOnlyValidatedObjectSubdirectoriesFromSnapshotKeys)
 {
     AtomicFileStore scratch(root, *this);
-    auto snapshot = fixture();
+    std::vector<SnapshotFile> snapshot = fixture();
     snapshot.front().bytes
         = R"({"version":1,"account_name":"login","normalized_email":"con.smith@example.com","characters":["aux"],"character_links":[{"character_name":"aux","object_path":"../aux.objects.json"}]})";
     EXPECT_FALSE(migrate_players(scratch, snapshot));
-    auto& source = snapshot.front().bytes;
+    std::string& source = snapshot.front().bytes;
     constexpr std::string_view parent = "../";
-    const auto parent_start = source.find(parent);
+    const std::size_t parent_start = source.find(parent);
     source.replace(parent_start, parent.size(), "old/");
     snapshot.push_back({ "accounts/A-E/con.smith@example.com/old/aux.objects.json",
         R"({"version":2,"rent":{"gold":15},"objects":[],"board_points":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],"aliases":[],"followers":[]})" });
     ASSERT_TRUE(migrate_players(scratch, snapshot));
     const PlayerFiles players(scratch);
-    const auto inventory = players.load_inventory(HERO);
+    const StoreResult<InventoryBundleRecord> inventory = players.load_inventory(HERO);
     ASSERT_TRUE(inventory);
     EXPECT_EQ(inventory.value()->schema_version, 2u);
     EXPECT_EQ(inventory.value()->gold, 15);
@@ -695,9 +696,9 @@ TEST_F(PlayerStorage, RejectsHostContinuationsThatCouldOverrideSavedFields)
     for (const std::string continuation : { "name", "idnum", "level", "name\v", "idnum\f" }) {
         SCOPED_TRACE(continuation);
         AtomicFileStore scratch(root, *this);
-        auto snapshot = fixture();
-        auto& player = snapshot[2].bytes;
-        const auto terminator = player.find("end");
+        std::vector<SnapshotFile> snapshot = fixture();
+        std::string& player = snapshot[2].bytes;
+        const std::size_t terminator = player.find("end");
         player.insert(terminator, "host        example\n" + continuation + "\n");
         EXPECT_FALSE(migrate_players(scratch, snapshot));
         EXPECT_FALSE(present("accounts"));
@@ -711,9 +712,9 @@ TEST_F(PlayerStorage, RejectsAffectBitsThatWouldBeLostBeforePublishingAnyFiles)
     // Each value sets an affect bit the JSON record has no name for.
     for (const std::string flags : { "268435464", "16384" }) {
         SCOPED_TRACE(flags);
-        auto snapshot = fixture();
-        auto& player = snapshot[2].bytes;
-        const auto terminator = player.find("end");
+        std::vector<SnapshotFile> snapshot = fixture();
+        std::string& player = snapshot[2].bytes;
+        const std::size_t terminator = player.find("end");
         player.insert(terminator, "affect      0 5 10 0 0 " + flags + "\n");
         EXPECT_FALSE(migrate_players(scratch, snapshot));
         EXPECT_FALSE(present("accounts"));
@@ -729,8 +730,8 @@ TEST_F(PlayerStorage, RejectsVersionedIdsThatDisagreeWithTheRecordOrExceedLegacy
         // The zero-padded ID pushes the file name past the 79 bytes the legacy index reads.
         std::string(66, '0') + "65432"
     };
-    for (const auto& identifier : invalid_ids) {
-        auto snapshot = fixture();
+    for (const std::string& identifier : invalid_ids) {
+        std::vector<SnapshotFile> snapshot = fixture();
         snapshot[2].key += ".47.1." + identifier + ".1700010000.0";
         EXPECT_FALSE(migrate_players(scratch, snapshot)) << identifier;
         EXPECT_FALSE(present("accounts"));
@@ -744,13 +745,13 @@ TEST_F(PlayerStorage, RejectsVersionedNamesWithoutFiveNumbers)
     for (const std::string version : { "..1.65432.17.0", ".47.1..17.0", ".47.1.65432.17.",
              ".x.y.65432.z.w", ".47.1.65432.17", ".47.1.65432.17.0.0", ".47.1.65432.17.-1",
              ".47/aux.47.1.65432.17.0" }) {
-        auto snapshot = fixture();
+        std::vector<SnapshotFile> snapshot = fixture();
         snapshot[2].key += version;
         EXPECT_FALSE(migrate_players(scratch, snapshot)) << version;
         EXPECT_FALSE(present("accounts")) << version;
     }
 
-    auto snapshot = fixture();
+    std::vector<SnapshotFile> snapshot = fixture();
     snapshot[2].key += ".47.1.0065432.17.0";
     EXPECT_TRUE(migrate_players(scratch, snapshot));
 }
@@ -764,27 +765,27 @@ TEST_F(PlayerStorage, PreservesOriginalInventoryWhenAMoveExceedsTheDocumentDepth
     bundle.objects.emplace_back();
     bundle.followers.emplace_back();
     {
-        const auto guard = scratch.begin_write();
+        const GuardResult guard = scratch.begin_write();
         ASSERT_TRUE(guard);
-        auto& batch = **guard.value();
+        TransactionGuard& batch = **guard.value();
         ASSERT_TRUE(players.save_inventory(batch, HERO, bundle));
         ASSERT_TRUE(batch.commit());
     }
-    auto original = bytes(INVENTORY_PATH);
-    const auto position = original.find(R"("timer":)");
+    std::string original = bytes(INVENTORY_PATH);
+    const std::size_t position = original.find(R"("timer":)");
     ASSERT_NE(position, original.npos);
     // These arrays just fit the codec's depth limit here, and exceed it two levels down in a
     // follower.
     original.insert(
         position, R"("extension":)" + std::string(45, '[') + "0" + std::string(45, ']') + ",");
     std::ofstream(root / INVENTORY_PATH, std::ios::binary) << original;
-    const auto loaded = players.load_inventory(HERO);
+    const StoreResult<InventoryBundleRecord> loaded = players.load_inventory(HERO);
     ASSERT_TRUE(loaded);
-    auto edited = *loaded.value();
+    InventoryBundleRecord edited = *loaded.value();
     edited.followers.front().objects.swap(edited.objects);
-    const auto guard = scratch.begin_write();
+    const GuardResult guard = scratch.begin_write();
     ASSERT_TRUE(guard);
-    auto& batch = **guard.value();
+    TransactionGuard& batch = **guard.value();
     EXPECT_FALSE(players.save_inventory(batch, HERO, edited));
     EXPECT_FALSE(batch.commit());
     EXPECT_EQ(bytes(INVENTORY_PATH), original);
@@ -793,13 +794,13 @@ TEST_F(PlayerStorage, PreservesOriginalInventoryWhenAMoveExceedsTheDocumentDepth
 TEST_F(PlayerStorage, SelectsOneVersionedSaveAheadOfTheStaleFlatFile)
 {
     AtomicFileStore scratch(root, *this);
-    auto snapshot = fixture();
-    auto current = snapshot[2];
+    std::vector<SnapshotFile> snapshot = fixture();
+    SnapshotFile current = snapshot[2];
     current.key += ".47.1.65432.1700010000.0";
     {
-        auto& stale = snapshot[2].bytes;
+        std::string& stale = snapshot[2].bytes;
         constexpr std::string_view level = "47";
-        const auto level_start = stale.find(level);
+        const std::size_t level_start = stale.find(level);
         stale.replace(level_start, level.size(), "15");
     }
 
@@ -811,7 +812,7 @@ TEST_F(PlayerStorage, SelectsOneVersionedSaveAheadOfTheStaleFlatFile)
     snapshot.pop_back();
     ASSERT_TRUE(migrate_players(scratch, snapshot));
     const PlayerFiles players(scratch);
-    const auto record = players.load_character(HERO);
+    const StoreResult<CharacterRecord> record = players.load_character(HERO);
     ASSERT_TRUE(record);
     EXPECT_EQ(record.value()->level, 47);
     EXPECT_NE(snapshot[2].bytes.find("level       15"), std::string::npos);
@@ -826,18 +827,18 @@ TEST_F(PlayerStorage, RefusesToReplaceAnotherOwnersCredentialsOrUnreadableRecord
     PlayerFiles players(scratch);
     EXPECT_TRUE(players.list_all());
     ASSERT_TRUE(migrate_players(scratch, fixture()));
-    const auto original = bytes(ACCOUNT_PATH);
+    const std::string original = bytes(ACCOUNT_PATH);
     AccountRecord replacement;
     replacement.account_name = "impostor";
     replacement.normalized_email = HERO.owner_email;
     replacement.password_hash = "test";
-    const auto write = scratch.begin_write();
+    const GuardResult write = scratch.begin_write();
     ASSERT_TRUE(write);
     EXPECT_FALSE(players.save(**write.value(), replacement));
     EXPECT_FALSE((*write.value())->commit());
     EXPECT_EQ(bytes(ACCOUNT_PATH), original);
     ASSERT_TRUE(scratch.replace(ACCOUNT_PATH, "broken"));
-    const auto again = scratch.begin_write();
+    const GuardResult again = scratch.begin_write();
     ASSERT_TRUE(again);
     EXPECT_FALSE(players.save(**again.value(), replacement));
     EXPECT_FALSE((*again.value())->commit());
@@ -847,19 +848,19 @@ TEST_F(PlayerStorage, RefusesToReplaceAnotherOwnersCredentialsOrUnreadableRecord
 TEST_F(PlayerStorage, RejectsCharacterMaskOverflowBeforePublishingAnAccount)
 {
     AtomicFileStore original(root, *this);
-    auto snapshot = fixture();
+    std::vector<SnapshotFile> snapshot = fixture();
     ASSERT_TRUE(migrate_players(original, snapshot));
     snapshot[2].key = "accounts/A-E/con.smith@example.com/aux.character.json";
     snapshot[2].bytes = bytes(PLAYER_PATH);
     std::error_code error;
-    const auto destination = root / "another";
+    const disk::path destination = root / "another";
     ASSERT_TRUE(disk::create_directory(destination, error));
     AtomicFileStore scratch(destination, *this);
-    for (const auto* key : { R"("color_mask":)", R"("will_teach":)" }) {
+    for (const char* key : { R"("color_mask":)", R"("will_teach":)" }) {
         SCOPED_TRACE(key);
-        auto changed = snapshot;
-        auto& data = changed[2].bytes;
-        const auto position = data.find(key);
+        std::vector<SnapshotFile> changed = snapshot;
+        std::string& data = changed[2].bytes;
+        const std::size_t position = data.find(key);
         ASSERT_NE(position, data.npos);
         data.replace(position + std::string_view(key).size(), 1, "2147483648");
         EXPECT_FALSE(migrate_players(scratch, changed));
@@ -872,7 +873,7 @@ TEST_F(PlayerStorage, RejectsCharacterMaskOverflowBeforePublishingAnAccount)
 TEST_F(PlayerStorage, RejectsUnrepresentableVaultBalancesBeforePublication)
 {
     AtomicFileStore scratch(root, *this);
-    auto snapshot = fixture();
+    std::vector<SnapshotFile> snapshot = fixture();
     snapshot[1].bytes = R"({"version":1,"coins":2147483648,"slots":[]})";
     EXPECT_FALSE(migrate_players(scratch, snapshot));
     EXPECT_FALSE(present("accounts"));
@@ -883,26 +884,26 @@ TEST_F(PlayerStorage, RejectsUnrepresentableVaultBalancesBeforePublication)
 TEST_F(PlayerStorage, SeedsTheAllocatorFromVaultItemsAndChecksFollowerAndOwnerReferences)
 {
     AtomicFileStore scratch(root, *this);
-    auto snapshot = fixture();
+    std::vector<SnapshotFile> snapshot = fixture();
     snapshot[1].bytes
         = R"({"version":1,"coins":1,"slots":[{"deposited":1,"objects":[{"item_number":1122,"values":[0,0,0,0,-65432],"weight":1,"timer":0,"wear_pos":0,"loaded_by":9223372036854775808,"extra_flags":-65432,"bitvector":0,"affects":[{"location":0,"modifier":0},{"location":0,"modifier":0}]}]}]})";
     ASSERT_TRUE(migrate_players(scratch, snapshot));
     EXPECT_EQ(bytes(VAULT_PATH), snapshot[1].bytes);
     PlayerFiles players(scratch);
-    const auto allocated = allocate_player_id(scratch);
+    const StoreResult<rots::domain_ids::PersistentId> allocated = allocate_player_id(scratch);
     ASSERT_TRUE(allocated);
     EXPECT_EQ(allocated.value()->value(), 9223372036854775809ULL);
     const auto unissued = rots::domain_ids::PersistentId { UINT64_MAX };
     InventoryBundleRecord inventory;
     inventory.followers.emplace_back().objects.emplace_back().loaded_by = unissued;
-    const auto inventory_write = scratch.begin_write();
+    const GuardResult inventory_write = scratch.begin_write();
     ASSERT_TRUE(inventory_write);
     EXPECT_FALSE(players.save_inventory(**inventory_write.value(), HERO, inventory));
-    const auto loaded = players.load_character(HERO);
+    const StoreResult<CharacterRecord> loaded = players.load_character(HERO);
     ASSERT_TRUE(loaded);
-    auto character = *loaded.value();
+    CharacterRecord character = *loaded.value();
     character.owner = unissued;
-    const auto player_write = scratch.begin_write();
+    const GuardResult player_write = scratch.begin_write();
     ASSERT_TRUE(player_write);
     EXPECT_FALSE(players.save_character(**player_write.value(), HERO.owner_email, character));
 }

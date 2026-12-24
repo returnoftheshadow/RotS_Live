@@ -20,7 +20,7 @@ namespace detail {
         bool valid_component(const disk::path& component)
         {
             std::string name;
-            for (const auto unit : component.native()) {
+            for (const disk::path::value_type unit : component.native()) {
                 // Narrowing a wide character could turn it into an allowed one.
                 if (static_cast<unsigned int>(unit) > '~') {
                     return false;
@@ -35,7 +35,7 @@ namespace detail {
         // path NOT_FOUND. out_error receives the platform code.
         StoreStatus check_directory(const disk::path& directory, std::error_code& out_error)
         {
-            const auto status = disk::symlink_status(directory, out_error);
+            const disk::file_status status = disk::symlink_status(directory, out_error);
             if (out_error == std::errc::no_such_file_or_directory
                 || status.type() == disk::file_type::not_found) {
                 return StoreStatus::failure(StoreError::NOT_FOUND);
@@ -56,7 +56,7 @@ namespace detail {
         StoreStatus check_components(disk::path directory, const disk::path& components,
             const Operation& operation, const char* action)
         {
-            for (const auto& component : components) {
+            for (const disk::path& component : components) {
                 if (component.empty()) {
                     continue;
                 }
@@ -66,7 +66,7 @@ namespace detail {
                 }
                 directory /= component;
                 std::error_code error;
-                const auto checked = check_directory(directory, error);
+                const StoreStatus checked = check_directory(directory, error);
                 if (!checked) {
                     return report_failure<StoreStatus>(operation, action, *checked.error(), error);
                 }
@@ -84,7 +84,7 @@ namespace detail {
 
     StoreStatus check_root(const disk::path& root, const Operation& operation)
     {
-        const auto& native = root.native();
+        const disk::path::string_type& native = root.native();
         const bool embedded_nul
             = native.find(disk::path::value_type { }) != disk::path::string_type::npos;
         // A relative root would silently resolve against the process directory.
@@ -92,15 +92,15 @@ namespace detail {
             return report_failure<StoreStatus>(operation, "root", StoreError::INVALID_ARGUMENT);
         }
 
-        const auto directory = root.root_path();
-        const auto components = root.relative_path();
+        const disk::path directory = root.root_path();
+        const disk::path components = root.relative_path();
         return check_components(directory, components, operation, "root");
     }
 
     std::error_code restrict_directory(const disk::path& directory)
     {
         std::error_code error;
-        const auto permissions = disk::symlink_status(directory, error).permissions();
+        const disk::perms permissions = disk::symlink_status(directory, error).permissions();
         if (!error) {
             auto inherited = disk::perms::none;
             if (permissions != disk::perms::unknown) {
@@ -119,11 +119,11 @@ namespace detail {
                 operation, "target", StoreError::INVALID_ARGUMENT);
         }
         std::error_code error;
-        auto directory = root;
-        const auto parents = key.parent_path();
-        for (const auto& component : parents) {
+        disk::path directory = root;
+        const disk::path parents = key.parent_path();
+        for (const disk::path& component : parents) {
             directory /= component;
-            const auto checked = check_directory(directory, error);
+            const StoreStatus checked = check_directory(directory, error);
             if (checked) {
                 continue;
             }
@@ -133,8 +133,8 @@ namespace detail {
                     operation, "parent", *checked.error(), error);
             }
             // An interrupted erase may have left the only copy under the parent's name.
-            const auto reservation = reservation_path(directory);
-            const auto pending = disk::symlink_status(reservation, error);
+            const disk::path reservation = reservation_path(directory);
+            const disk::file_status pending = disk::symlink_status(reservation, error);
             if (error && error != std::errc::no_such_file_or_directory) {
                 return report_failure<StoreResult<bool>>(
                     operation, "parent_reservation", StoreError::IO_FAILURE, error);
@@ -157,7 +157,7 @@ namespace detail {
                     operation, "directory_permissions", StoreError::IO_FAILURE, error);
             }
         }
-        const auto status = disk::symlink_status(root / key, error);
+        const disk::file_status status = disk::symlink_status(root / key, error);
         if (error == std::errc::no_such_file_or_directory
             || status.type() == disk::file_type::not_found) {
             if (operation.lookup) {
@@ -270,13 +270,13 @@ namespace {
         if (!directory.empty() && !valid_key(directory)) {
             return report_failure<Listing>(operation, "list", StoreError::INVALID_ARGUMENT);
         }
-        const auto checked = check_root(root, { operation.logger, operation.issues, FileScope::ROOT, 0 });
+        const StoreStatus checked = check_root(root, { operation.logger, operation.issues, FileScope::ROOT, 0 });
         if (!checked) {
             return Listing::failure(*checked.error());
         }
 
         if (!directory.empty()) {
-            const auto child = check_components(root, directory, operation, "list");
+            const StoreStatus child = check_components(root, directory, operation, "list");
             if (!child) {
                 return Listing::failure(*child.error());
             }
@@ -295,7 +295,7 @@ namespace {
                 return report_failure<Listing>(operation, "list_limit", StoreError::CORRUPT_DATA);
             }
             name = cursor->path().filename();
-            const auto& native = name.native();
+            const disk::path::string_type& native = name.native();
             operation.child = native;
             const bool non_ascii = std::any_of(native.begin(), native.end(),
                 [](auto unit) -> bool { return static_cast<unsigned int>(unit) > 127; });
@@ -303,17 +303,17 @@ namespace {
                 return report_failure<Listing>(
                     operation, "list_name", StoreError::INVALID_ARGUMENT);
             }
-            auto target_name = name.string();
+            std::string target_name = name.string();
             const bool scratch = target_name.find(SCRATCH_PREFIX) == 0;
             if (scratch) {
                 target_name.erase(0, SCRATCH_PREFIX.size());
             }
-            const auto key = directory / target_name;
+            const disk::path key = directory / target_name;
             if (!valid_key(key)) {
                 return report_failure<Listing>(
                     operation, "list_name", StoreError::INVALID_ARGUMENT);
             }
-            const auto status = cursor->symlink_status(error);
+            const disk::file_status status = cursor->symlink_status(error);
             if (error) {
                 return report_failure<Listing>(operation, "list_type", StoreError::IO_FAILURE, error);
             }
@@ -379,31 +379,31 @@ Listing AtomicFileStore::list_bounded(
 
 Report AtomicFileStore::inspect_recovery(const disk::path& directory) const
 {
-    const auto reservations = scan(root, directory, ScanKind::RESERVATIONS,
+    const Listing reservations = scan(root, directory, ScanKind::RESERVATIONS,
         { &diagnostics, issues, FileScope::LISTING, 0 });
     if (!reservations) {
         return Report::failure(*reservations.error());
     }
     std::vector<Reservation> report;
-    const auto& entries = *reservations.value();
-    for (const auto& entry : entries) {
+    const std::vector<DirectoryEntry>& entries = *reservations.value();
+    for (const DirectoryEntry& entry : entries) {
         const Operation operation { &diagnostics, issues, FileScope::LISTING, report.size() + 1 };
-        const auto target = inspect(root, entry.key, operation);
+        const StoreResult<bool> target = inspect(root, entry.key, operation);
         if (!target) {
             return Report::failure(*target.error());
         }
         Reservation state { entry.key, true, *target.value() };
         std::error_code error;
-        const auto scratch = reservation_path(root / entry.key);
+        const disk::path scratch = reservation_path(root / entry.key);
         disk::directory_iterator cursor(scratch, error);
         const disk::directory_iterator end;
         for (; !error && cursor != end; cursor.increment(error)) {
             state.empty = false;
-            const auto status = cursor->symlink_status(error);
+            const disk::file_status status = cursor->symlink_status(error);
             if (error) {
                 break;
             }
-            const auto name = cursor->path().filename();
+            const disk::path name = cursor->path().filename();
             if (!disk::is_regular_file(status) || (name != "old" && name != "new")) {
                 return report_failure<Report>(
                     operation, "inspect_reservation", StoreError::RECOVERY_REQUIRED);
@@ -428,17 +428,17 @@ Report AtomicFileStore::inspect_recovery(const disk::path& directory) const
 StoreStatus AtomicFileStore::release_empty_reservation(const disk::path& key)
 {
     const Operation operation { &diagnostics, issues };
-    const auto checked = check_root(root, { &diagnostics, issues, FileScope::ROOT, 0 });
+    const StoreStatus checked = check_root(root, { &diagnostics, issues, FileScope::ROOT, 0 });
     if (!checked) {
         return checked;
     }
-    const auto target = inspect(root, key, operation);
+    const StoreResult<bool> target = inspect(root, key, operation);
     if (!target) {
         return StoreStatus::failure(*target.error());
     }
-    const auto scratch = reservation_path(root / key);
+    const disk::path scratch = reservation_path(root / key);
     std::error_code error;
-    const auto directory = check_directory(scratch, error);
+    const StoreStatus directory = check_directory(scratch, error);
     if (!directory) {
         return report_failure<StoreStatus>(operation, "release", *directory.error(), error);
     }
