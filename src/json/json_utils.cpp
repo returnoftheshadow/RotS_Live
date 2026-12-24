@@ -309,7 +309,7 @@ bool JsonReader::parse_long(long* value, std::string* error_message)
     while (m_position < m_input.size() && std::isdigit(static_cast<unsigned char>(m_input[m_position])))
         ++m_position;
 
-    const auto token = m_input.substr(start, m_position - start);
+    const std::string_view token = m_input.substr(start, m_position - start);
     return convert_long(token, value, error_message);
 }
 
@@ -320,13 +320,13 @@ bool JsonReader::parse_int64(std::int64_t* out_value, std::string* out_error_mes
 
 bool JsonReader::parse_uint64(std::uint64_t* out_value, std::string* out_error_message)
 {
-    const auto bytes = remaining();
+    const std::string_view bytes = remaining();
     if (!out_value || bytes.empty()) {
         set_error(out_error_message, "Expected unsigned integer.");
         return false;
     }
     std::uint64_t parsed = 0;
-    const auto result = std::from_chars(bytes.data(), bytes.data() + bytes.size(), parsed);
+    const std::from_chars_result result = std::from_chars(bytes.data(), bytes.data() + bytes.size(), parsed);
     if (result.ec != std::errc { }) {
         set_error(out_error_message, "Invalid unsigned integer.");
         return false;

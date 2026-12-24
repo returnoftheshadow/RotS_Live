@@ -62,7 +62,7 @@ std::string read_bytes(SocketType socket_handle, size_t expected_length)
 TEST(RotsNet, ListenerWouldBlockUntilAClientConnectsAndTransfersOwnership)
 {
     using socket_test_support::ScopedSocket;
-    const auto opened = rots_net::open_listener(loopback_address(), 0, 3);
+    const rots_net::ListenerResult opened = rots_net::open_listener(loopback_address(), 0, 3);
     ScopedSocket listener(opened.handle);
     ASSERT_TRUE(listener.is_valid()) << opened.operation << " error " << opened.error;
     EXPECT_EQ(nullptr, opened.operation);
@@ -98,14 +98,14 @@ TEST(RotsNet, ListenerWouldBlockUntilAClientConnectsAndTransfersOwnership)
 
 TEST(RotsNet, ListenerReportsOccupiedPortWithoutClosingTheOriginalSocket)
 {
-    const auto original = rots_net::open_listener(loopback_address(), 0, 1);
+    const rots_net::ListenerResult original = rots_net::open_listener(loopback_address(), 0, 1);
     socket_test_support::ScopedSocket listener(original.handle);
     ASSERT_TRUE(listener.is_valid());
     sockaddr_in endpoint {};
     socklen_t length = sizeof(endpoint);
     ASSERT_EQ(0, getsockname(listener.get(), reinterpret_cast<sockaddr*>(&endpoint), &length));
-    const auto port = ntohs(endpoint.sin_port);
-    const auto duplicate = rots_net::open_listener(loopback_address(), port, 1);
+    const std::uint16_t port = ntohs(endpoint.sin_port);
+    const rots_net::ListenerResult duplicate = rots_net::open_listener(loopback_address(), port, 1);
     socket_test_support::ScopedSocket rejected(duplicate.handle);
     EXPECT_FALSE(rejected.is_valid());
     EXPECT_TRUE(duplicate.bind_failed);

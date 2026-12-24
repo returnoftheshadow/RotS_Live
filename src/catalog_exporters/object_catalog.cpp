@@ -216,17 +216,17 @@ namespace {
     {
         std::array<LeafTableDef, LEAF_TABLE_COUNT> leaves { };
         std::size_t out = 0;
-        for (const auto& top : TOP_TYPES) {
+        for (const TopTypeDef& top : TOP_TYPES) {
             if (top.item_type == ITEM_WEAPON) {
                 for (std::size_t kind = 0; kind < WEAPON_KIND_COUNT; ++kind) {
-                    const auto& def = WEAPON_KINDS[kind];
+                    const WeaponKindDef& def = WEAPON_KINDS[kind];
                     leaves[out++] = { def.titles[0], ITEM_WEAPON, def.mask, HANDED_TWO_MASK, 0,
                         static_cast<std::int8_t>(kind) };
                     leaves[out++] = { def.titles[1], ITEM_WEAPON, def.mask, HANDED_ONE_MASK, 0,
                         static_cast<std::int8_t>(kind) };
                 }
             } else if (top.item_type == ITEM_ARMOR) {
-                for (const auto& slot : ARMOR_SLOTS) {
+                for (const ArmorSlotDef& slot : ARMOR_SLOTS) {
                     leaves[out++] = { slot.title, ITEM_ARMOR, 0, 0, slot.wear_mask, -1 };
                 }
             } else {
@@ -367,7 +367,7 @@ namespace {
     bool matches_any_armor_slot(const WorldObjDef& item)
     {
         const std::uint32_t wear = static_cast<std::uint32_t>(item.wear);
-        for (const auto& slot : ARMOR_SLOTS) {
+        for (const ArmorSlotDef& slot : ARMOR_SLOTS) {
             if ((slot.wear_mask & wear) != 0) {
                 return true;
             }
@@ -620,7 +620,7 @@ namespace {
             }
             out_data.armor_absorb = *absorb;
         }
-        for (const auto& affect : item.affects) {
+        for (const WorldObjDef::Affect& affect : item.affects) {
             if (affect.modifier == 0
                 || static_cast<std::size_t>(affect.location) == APPLY_TYPES.size()) {
                 continue;
@@ -719,7 +719,7 @@ namespace {
 
         out << "          <TD ALIGN=LEFT>";
         std::size_t found = 0;
-        for (const auto& affect : item.affects) {
+        for (const WorldObjDef::Affect& affect : item.affects) {
             if (affect.modifier == 0) {
                 continue;
             }
@@ -800,14 +800,14 @@ outcome::Outcome<CatalogSelection, CatalogFailure> select_tables(std::string_vie
             }
             if (TOP_TYPES[top].item_type == ITEM_WEAPON) {
                 for (std::size_t kind = 0; kind < WEAPON_KIND_COUNT; ++kind) {
-                    for (const auto candidate : WEAPON_KINDS[kind].keywords) {
+                    for (const std::string_view candidate : WEAPON_KINDS[kind].keywords) {
                         if (!candidate.empty() && candidate == word) {
                             kind_named[kind] = true;
                             ++matches;
                         }
                     }
                     for (std::size_t hand = 0; hand < HANDED_COUNT; ++hand) {
-                        for (const auto candidate : HANDED_KEYWORDS[hand]) {
+                        for (const std::string_view candidate : HANDED_KEYWORDS[hand]) {
                             if (candidate == word) {
                                 handed_named[hand] = true;
                                 ++matches;
@@ -948,7 +948,7 @@ outcome::Outcome<CatalogReport, CatalogFailure> render_objects(
     bool armor_selected = false;
     std::array<bool, WEAPON_KIND_COUNT> weapon_kind_selected { };
     for (const std::size_t key : selection.keys) {
-        const auto& leaf = LEAF_TABLES[key];
+        const LeafTableDef& leaf = LEAF_TABLES[key];
         if (leaf.item_type == ITEM_WEAPON) {
             weapon_selected = true;
             if (leaf.weapon_kind >= 0
@@ -963,7 +963,7 @@ outcome::Outcome<CatalogReport, CatalogFailure> render_objects(
     // Group skins by resolved parent index in one pass.
     std::unordered_map<std::size_t, std::vector<std::size_t>> skins_by_parent;
     for (std::size_t index = 0; index < objects.size(); ++index) {
-        const auto& item = objects[index];
+        const WorldObjDef& item = objects[index];
         if (is_skin(item)) {
             const int base_index = resolve_object_index(objects, item.skin_base);
             if (base_index >= 0) {
@@ -977,7 +977,7 @@ outcome::Outcome<CatalogReport, CatalogFailure> render_objects(
     std::vector<ProblemRow> problems;
 
     for (std::size_t index = 0; index < objects.size(); ++index) {
-        const auto& item = objects[index];
+        const WorldObjDef& item = objects[index];
         std::string problem;
         if (item.type == ITEM_WEAPON && !is_skin(item) && weapon_selected) {
             const int kind = weapon_kind_of(item);
@@ -1041,7 +1041,7 @@ outcome::Outcome<CatalogReport, CatalogFailure> render_objects(
     }
 
     // Sort each table stably by descending level, matching build_output() insertion order.
-    for (auto& rows : tables) {
+    for (std::vector<std::size_t>& rows : tables) {
         std::stable_sort(rows.begin(), rows.end(), [&](std::size_t left, std::size_t right) {
             return objects[left].level > objects[right].level;
         });
@@ -1054,11 +1054,11 @@ outcome::Outcome<CatalogReport, CatalogFailure> render_objects(
 
     CatalogReport report;
     for (std::size_t slot = 0; slot < selection.keys.size(); ++slot) {
-        const auto& rows = tables[slot];
+        const std::vector<std::size_t>& rows = tables[slot];
         if (rows.empty()) {
             continue;
         }
-        const auto& leaf = LEAF_TABLES[selection.keys[slot]];
+        const LeafTableDef& leaf = LEAF_TABLES[selection.keys[slot]];
         if (progress != nullptr) {
             progress->begin_table(leaf.title);
         }
@@ -1069,7 +1069,7 @@ outcome::Outcome<CatalogReport, CatalogFailure> render_objects(
 
         std::size_t position = 0;
         for (const std::size_t parent_index : rows) {
-            const auto& parent = objects[parent_index];
+            const WorldObjDef& parent = objects[parent_index];
             if (!write_object_row(destination, parent, row_data[parent_index])) {
                 return Result::failure({ CatalogError::OUTPUT_FAILED, std::nullopt });
             }
@@ -1083,7 +1083,7 @@ outcome::Outcome<CatalogReport, CatalogFailure> render_objects(
                 continue;
             }
             for (const std::size_t skin_index : skin_it->second) {
-                const auto& skin = objects[skin_index];
+                const WorldObjDef& skin = objects[skin_index];
                 if (is_gizmo(skin)) {
                     continue;
                 }
@@ -1120,8 +1120,8 @@ outcome::Outcome<CatalogReport, CatalogFailure> render_objects(
                        "          <TH ALIGN=LEFT> Item Name </TH>\n"
                        "          <TH ALIGN=LEFT> Problem </TH>\n"
                        "     </TR>\n";
-        for (const auto& problem : problems) {
-            const auto& item = objects[problem.object_index];
+        for (const ProblemRow& problem : problems) {
+            const WorldObjDef& item = objects[problem.object_index];
             destination << "     <TR ALIGN=RIGHT>\n"
                            "         <TD> "
                         << format_int(item.number.value())

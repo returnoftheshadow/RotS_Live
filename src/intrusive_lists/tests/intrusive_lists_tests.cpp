@@ -42,8 +42,8 @@ TEST(IntrusiveLists, OnlyLiveWalkFollowsAnInsertionAfterTheCurrentNode)
     Node first, inserted, last;
     first.next = &last;
     inserted.next = &last;
-    auto live = intrusive::each<&Node::next>(&first);
-    auto removable = intrusive::each_removable<&Node::next>(&first);
+    intrusive::list_view<&Node::next> live = intrusive::each<&Node::next>(&first);
+    intrusive::list_range<intrusive::removable_iterator<&Node::next>> removable = intrusive::each_removable<&Node::next>(&first);
     auto current = live.begin();
     auto saved = removable.begin();
     first.next = &inserted;

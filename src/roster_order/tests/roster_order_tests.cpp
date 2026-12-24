@@ -137,11 +137,11 @@ TEST(RosterOrder, TwoHundredRowsAreShownAfterSortingAndFiltering)
         rows.push_back(make_row("same", level, HUMAN));
         rows.back().points[profession] = 100;
     }
-    const auto unsorted = order_roster(rows, RosterSort::ACCOUNT, RosterFilter::NONE);
+    const std::vector<std::size_t> unsorted = order_roster(rows, RosterSort::ACCOUNT, RosterFilter::NONE);
     ASSERT_EQ(unsorted.size(), 200u);
     EXPECT_EQ(unsorted.front(), 0u);
     EXPECT_EQ(unsorted.back(), 199u);
-    const auto sorted = order_roster(rows, RosterSort::LEVEL, RosterFilter::WARRIOR);
+    const std::vector<std::size_t> sorted = order_roster(rows, RosterSort::LEVEL, RosterFilter::WARRIOR);
     ASSERT_EQ(sorted.size(), 200u);
     EXPECT_EQ(sorted.front(), 249u);
     EXPECT_EQ(sorted.back(), 50u);
@@ -192,7 +192,7 @@ TEST(RosterOrder, RandomRostersAreOrderedPairByPair)
 
         for (const RosterSort sort : ALL_SORTS) {
             for (const RosterFilter filter : ALL_FILTERS) {
-                const auto order = order_roster(rows, sort, filter);
+                const std::vector<std::size_t> order = order_roster(rows, sort, filter);
                 for (std::size_t place = 1; place < order.size(); ++place) {
                     const RosterRow& earlier = rows[order[place - 1]];
                     const RosterRow& later = rows[order[place]];

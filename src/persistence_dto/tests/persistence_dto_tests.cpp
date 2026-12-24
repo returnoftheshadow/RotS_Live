@@ -46,24 +46,24 @@ TEST(PersistenceDto, OwnsRosterEquipmentAndVaultSnapshotsIndependently)
 {
     AccountRecord account;
     account.characters.push_back("Mira");
-    auto copy = account;
+    AccountRecord copy = account;
     copy.characters.front().clear();
     EXPECT_EQ(account.characters.front(), "Mira");
     EXPECT_EQ(account.schema_version, 1u);
 
     InventoryBundleRecord inventory;
-    auto& item = inventory.objects.emplace_back();
+    ObjectRecord& item = inventory.objects.emplace_back();
     item.prototype = ObjVnum { 120 };
     item.enchants.push_back({ 3, 1, -12 });
     BankVaultRecord vault;
     vault.coins = 700;
     vault.slots.push_back({ 4'294'967'299LL, inventory.objects });
-    const auto snapshot = vault;
+    const BankVaultRecord snapshot = vault;
     vault.slots.front().deposited = 0;
     vault.coins = 0;
     EXPECT_EQ(snapshot.coins, 700);
     EXPECT_EQ(snapshot.slots.front().deposited, 4'294'967'299LL);
-    const auto& saved_objects = snapshot.slots.front().objects;
+    const std::vector<ObjectRecord>& saved_objects = snapshot.slots.front().objects;
     inventory.objects.clear();
     EXPECT_EQ(inventory.schema_version, 2u);
     ASSERT_EQ(saved_objects.size(), 1u);
@@ -76,13 +76,13 @@ TEST(PersistenceDto, RetainsRawWorldBytesAndOwnedRecordSpansAcrossCopies)
 {
     RoomFileDocument document;
     document.source = "* note\r\n#7\nHall  ~\r\n$\n";
-    auto& room = document.records.emplace_back();
+    RoomFileDocument::AnnotatedRecord& room = document.records.emplace_back();
     room.source = { 8, 12 };
     room.record.number = RoomVnum { 7 };
     room.record.name = "Hall";
-    auto edited = document;
+    RoomFileDocument edited = document;
     edited.records.front().record.name = "Garden";
-    const auto span = edited.records.front().source;
+    const RoomFileDocument::SourceSpan span = edited.records.front().source;
     EXPECT_EQ(edited.source.substr(span.offset, span.length), "#7\nHall  ~\r\n");
     EXPECT_EQ(document.records.front().record.name, "Hall");
     EXPECT_EQ(document.source, edited.source);
@@ -92,10 +92,10 @@ TEST(PersistenceDto, KeepsPostNumbersAndAllocationHistoryAfterDeletingTheLatestP
 {
     BoardRecord board;
     board.last_message = 19;
-    auto& post = board.entries.emplace_back();
+    BoardPost& post = board.entries.emplace_back();
     post.message_number = 7;
     post.posted_at = 4'294'967'298LL;
-    const auto saved = board;
+    const BoardRecord saved = board;
     board.entries.clear();
     EXPECT_EQ(board.last_message, 19);
     EXPECT_EQ(saved.schema_version, 1u);
@@ -110,7 +110,7 @@ TEST(PersistenceDto, RetainsMailNamesWithoutResolvableCharacters)
     letter.sender_name = "Former";
     letter.recipient_name = "mira";
     letter.body = "first\r\nsecond";
-    const auto saved = letter;
+    const MailMessage saved = letter;
     letter.sender_name.clear();
     EXPECT_FALSE(saved.sender);
     EXPECT_FALSE(saved.recipient);
@@ -128,7 +128,7 @@ TEST(PersistenceDto, KeepsTheLevelsAndWarpointsThatRankingsAreRebuiltFrom)
     kill.victim_level = 30;
     kill.killer_points = 1250;
     kill.victim_points = -1250;
-    const auto saved = kill;
+    const PkillRecord saved = kill;
     kill = { };
     EXPECT_EQ(saved.killer_level, 40);
     EXPECT_EQ(saved.victim_level, 30);

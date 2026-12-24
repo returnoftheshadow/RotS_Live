@@ -34,11 +34,11 @@ TEST(Clock, LapTimerUsesOnlyElapsedTimeAcrossWallClockJumps)
 TEST(Clock, SystemClockFollowsTheHostWallAndSteadyClocks)
 {
     rots::clocks::SystemClock clock;
-    const auto start = std::chrono::steady_clock::now();
+    const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
     EXPECT_GE(clock.steady_now(), start);
-    const auto epoch = std::chrono::system_clock::now().time_since_epoch();
+    const std::chrono::system_clock::duration epoch = std::chrono::system_clock::now().time_since_epoch();
     const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(epoch);
-    const auto observed_seconds = clock.now_epoch_seconds();
+    const std::int64_t observed_seconds = clock.now_epoch_seconds();
     EXPECT_GE(observed_seconds, seconds.count() - 2);
     EXPECT_LE(observed_seconds, seconds.count() + 2);
 }

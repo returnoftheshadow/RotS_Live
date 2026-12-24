@@ -29,7 +29,7 @@ Summary make_summary(const std::string& name, std::uint64_t number, int level,
 // Returns "owner id level" for name, or "unknown".
 std::string describe(const PlayerDirectory& directory, const std::string& name)
 {
-    const auto* const entry = directory.find(name);
+    const PlayerDirectory::Entry* const entry = directory.find(name);
     if (entry == nullptr) {
         return "unknown";
     }
@@ -42,7 +42,7 @@ std::string describe(const PlayerDirectory& directory, const std::string& name)
 PlayerDirectory make_directory()
 {
     PlayerDirectory directory;
-    const auto built
+    const rots::storage_ports::StoreStatus built
         = directory.rebuild({ make_account("one@example.com", { "aragorn", "legolas" }),
                                 make_account("two@example.com", { "gimli" }) },
             { make_summary("Gimli", 7, 30, "two@example.com"), make_summary("Aragorn", 5, 20) });
@@ -90,7 +90,7 @@ TEST(PlayerDirectory, RecordsThatDisagreeAreRefusedAndLeaveTheDirectoryAlone)
     for (const BadRecords& bad : cases) {
         SCOPED_TRACE(bad.name);
         PlayerDirectory directory = make_directory();
-        const auto rebuilt = directory.rebuild(bad.accounts, bad.characters);
+        const rots::storage_ports::StoreStatus rebuilt = directory.rebuild(bad.accounts, bad.characters);
         ASSERT_FALSE(rebuilt);
         EXPECT_EQ(*rebuilt.error(), bad.error);
         EXPECT_EQ(describe(directory, "aragorn"), "one@example.com 5 20");

@@ -75,7 +75,7 @@ AccountResult<AccountRecord> AccountService::load(std::string_view email) const
     }
 
     const std::string key = normalize_identity(email);
-    const auto loaded = services.accounts.load_by_email(key);
+    const storage_ports::StoreResult<AccountRecord> loaded = services.accounts.load_by_email(key);
     if (loaded) {
         return AccountOutcome::success(*loaded.value());
     }
@@ -88,19 +88,19 @@ AccountResult<AccountRecord> AccountService::load(std::string_view email) const
 
 AccountResult<AccountRecord> AccountService::save(const AccountRecord& account)
 {
-    const auto opened = services.transactions.begin_write();
+    const storage_ports::StoreResult<std::unique_ptr<storage_ports::TransactionGuard>> opened = services.transactions.begin_write();
     if (!opened) {
         return AccountOutcome::failure(storage_failure(*opened.error()));
     }
 
     storage_ports::TransactionGuard& batch = **opened.value();
-    const auto staged = services.accounts.save(batch, account);
+    const storage_ports::StoreStatus staged = services.accounts.save(batch, account);
     if (!staged) {
         return AccountOutcome::failure(storage_failure(*staged.error()));
     }
 
     // A commit that only failed to clean up has stored the account, so it is a success here.
-    const auto committed = services.transactions.commit_unindexed_change(batch);
+    const storage_ports::StoreStatus committed = services.transactions.commit_unindexed_change(batch);
     if (!storage_ports::published(committed)) {
         return AccountOutcome::failure(storage_failure(*committed.error()));
     }
@@ -111,7 +111,7 @@ AccountResult<std::string> AccountService::free_account_name(
     std::string_view normalized_email) const
 {
     using NameResult = AccountResult<std::string>;
-    const auto listed = services.accounts.list_all();
+    const storage_ports::StoreResult<std::vector<AccountRecord>> listed = services.accounts.list_all();
     if (!listed) {
         return NameResult::failure(storage_failure(*listed.error()));
     }
@@ -133,12 +133,12 @@ AccountResult<std::string> AccountService::free_account_name(
 
 std::optional<AccountService::NewCode> AccountService::make_code()
 {
-    const auto digits = services.secrets.six_digit_code();
+    const std::optional<std::string> digits = services.secrets.six_digit_code();
     if (!digits) {
         return std::nullopt;
     }
 
-    const auto secret = services.hasher.hash(*digits);
+    const std::optional<HashedSecret> secret = services.hasher.hash(*digits);
     if (!secret) {
         return std::nullopt;
     }
@@ -148,7 +148,7 @@ std::optional<AccountService::NewCode> AccountService::make_code()
 AccountResult<AccountRecord> AccountService::register_account(
     std::string_view email, std::string_view password, std::int64_t now)
 {
-    const auto existing = load(email);
+    const AccountOutcome existing = load(email);
     if (existing) {
         return AccountOutcome::failure(AccountError::ALREADY_EXISTS);
     }
@@ -163,12 +163,12 @@ AccountResult<AccountRecord> AccountService::register_account(
     }
 
     const std::string key = normalize_identity(email);
-    const auto account_name = free_account_name(key);
+    const AccountResult<std::string> account_name = free_account_name(key);
     if (!account_name) {
         return AccountOutcome::failure(*account_name.error());
     }
 
-    const auto secret = services.hasher.hash(password);
+    const std::optional<HashedSecret> secret = services.hasher.hash(password);
     if (!secret) {
         return AccountOutcome::failure(AccountError::SECRET_UNAVAILABLE);
     }
@@ -181,7 +181,7 @@ AccountResult<AccountRecord> AccountService::register_account(
 AccountResult<AccountRecord> AccountService::authenticate(
     std::string_view email, std::string_view password)
 {
-    const auto account = load(email);
+    const AccountOutcome account = load(email);
     if (!account) {
         if (*account.error() == AccountError::NOT_FOUND) {
             return AccountOutcome::failure(AccountError::REFUSED);
@@ -203,7 +203,7 @@ AccountResult<AccountRecord> AccountService::authenticate(
 AccountStatus AccountService::record_login_failure(
     std::string_view email, std::string_view host, std::int64_t now)
 {
-    const auto loaded = load(email);
+    const AccountOutcome loaded = load(email);
     if (!loaded) {
         if (no_such_account(*loaded.error())) {
             return done();
@@ -213,27 +213,27 @@ AccountStatus AccountService::record_login_failure(
 
     AccountRecord account = *loaded.value();
     add_login_failure(account, host, now);
-    const auto saved = save(account);
+    const AccountOutcome saved = save(account);
     return status_of(saved);
 }
 
 AccountStatus AccountService::clear_login_failures(std::string_view email)
 {
-    const auto loaded = load(email);
+    const AccountOutcome loaded = load(email);
     if (!loaded || !has_login_failures(*loaded.value())) {
         return status_of(loaded);
     }
 
     AccountRecord account = *loaded.value();
     forget_login_failures(account);
-    const auto saved = save(account);
+    const AccountOutcome saved = save(account);
     return status_of(saved);
 }
 
 AccountResult<AccountRecord> AccountService::start_verification(
     std::string_view email, std::int64_t now)
 {
-    const auto loaded = load(email);
+    const AccountOutcome loaded = load(email);
     if (!loaded || loaded.value()->email_verified) {
         return loaded;
     }
@@ -243,13 +243,13 @@ AccountResult<AccountRecord> AccountService::start_verification(
         return AccountOutcome::failure(AccountError::RESEND_TOO_SOON);
     }
 
-    const auto code = make_code();
+    const std::optional<NewCode> code = make_code();
     if (!code) {
         return AccountOutcome::failure(AccountError::SECRET_UNAVAILABLE);
     }
 
     store_verification_code(account, code->hash, now);
-    const auto saved = save(account);
+    const AccountOutcome saved = save(account);
     if (!saved) {
         return saved;
     }
@@ -265,7 +265,7 @@ AccountResult<std::int64_t> AccountService::verification_resend_wait(
     std::string_view email, std::int64_t now) const
 {
     using WaitResult = AccountResult<std::int64_t>;
-    const auto loaded = load(email);
+    const AccountOutcome loaded = load(email);
     if (!loaded) {
         return WaitResult::failure(*loaded.error());
     }
@@ -280,7 +280,7 @@ AccountResult<std::int64_t> AccountService::verification_resend_wait(
 AccountResult<AccountRecord> AccountService::confirm_verification(std::string_view email,
     std::string_view typed_code, std::string_view verified_by, std::int64_t now)
 {
-    const auto loaded = load(email);
+    const AccountOutcome loaded = load(email);
     if (!loaded) {
         return loaded;
     }
@@ -305,7 +305,7 @@ AccountResult<AccountRecord> AccountService::confirm_verification(std::string_vi
         break;
     }
 
-    const auto saved = save(account);
+    const AccountOutcome saved = save(account);
     if (!saved) {
         return saved;
     }
@@ -320,9 +320,9 @@ AccountResult<std::int64_t> AccountService::start_password_reset(
     using DeadlineResult = AccountResult<std::int64_t>;
     // Every success returns this, never a stored deadline, or the answer would show whether the
     // address has an account.
-    const auto answered = DeadlineResult::success(code_expiry(now));
+    const DeadlineResult answered = DeadlineResult::success(code_expiry(now));
 
-    const auto loaded = load(email);
+    const AccountOutcome loaded = load(email);
     if (!loaded) {
         if (no_such_account(*loaded.error())) {
             return answered;
@@ -335,13 +335,13 @@ AccountResult<std::int64_t> AccountService::start_password_reset(
         return answered;
     }
 
-    const auto code = make_code();
+    const std::optional<NewCode> code = make_code();
     if (!code) {
         return DeadlineResult::failure(AccountError::SECRET_UNAVAILABLE);
     }
 
     store_reset_code(account, code->hash, now);
-    const auto saved = save(account);
+    const AccountOutcome saved = save(account);
     if (!saved) {
         return DeadlineResult::failure(*saved.error());
     }
@@ -356,7 +356,7 @@ AccountResult<std::int64_t> AccountService::start_password_reset(
 AccountResult<AccountRecord> AccountService::accept_reset_code(
     std::string_view email, std::string_view typed_code, std::int64_t now)
 {
-    const auto loaded = load(email);
+    const AccountOutcome loaded = load(email);
     if (!loaded) {
         if (no_such_account(*loaded.error())) {
             return AccountOutcome::failure(AccountError::CODE_INVALID);
@@ -377,7 +377,7 @@ AccountResult<AccountRecord> AccountService::accept_reset_code(
 
     // A right code is written too, unchanged. Otherwise a store that cannot be written would tell
     // right guesses from wrong ones without counting any.
-    const auto saved = save(account);
+    const AccountOutcome saved = save(account);
     if (!saved || answer == CodeAnswer::ACCEPTED) {
         return saved;
     }
@@ -389,14 +389,14 @@ AccountResult<AccountRecord> AccountService::accept_reset_code(
 AccountStatus AccountService::check_reset_code(
     std::string_view email, std::string_view typed_code, std::int64_t now)
 {
-    const auto accepted = accept_reset_code(email, typed_code, now);
+    const AccountOutcome accepted = accept_reset_code(email, typed_code, now);
     return status_of(accepted);
 }
 
 AccountResult<AccountRecord> AccountService::complete_password_reset(std::string_view email,
     std::string_view typed_code, std::string_view new_password, std::int64_t now)
 {
-    const auto accepted = accept_reset_code(email, typed_code, now);
+    const AccountOutcome accepted = accept_reset_code(email, typed_code, now);
     if (!accepted) {
         return accepted;
     }
@@ -407,7 +407,7 @@ AccountResult<AccountRecord> AccountService::complete_password_reset(std::string
         return AccountOutcome::failure(AccountError::INVALID_INPUT);
     }
 
-    const auto secret = services.hasher.hash(new_password);
+    const std::optional<HashedSecret> secret = services.hasher.hash(new_password);
     if (!secret) {
         return AccountOutcome::failure(AccountError::SECRET_UNAVAILABLE);
     }
@@ -420,7 +420,7 @@ AccountResult<AccountRecord> AccountService::complete_password_reset(std::string
 AccountResult<AccountRecord> AccountService::verify_email(
     std::string_view email, std::string_view verified_by, std::int64_t now)
 {
-    const auto loaded = load(email);
+    const AccountOutcome loaded = load(email);
     if (!loaded) {
         return loaded;
     }
@@ -433,7 +433,7 @@ AccountResult<AccountRecord> AccountService::verify_email(
 AccountResult<AccountRecord> AccountService::unverify_email(
     std::string_view email, std::int64_t now)
 {
-    const auto loaded = load(email);
+    const AccountOutcome loaded = load(email);
     if (!loaded) {
         return loaded;
     }
@@ -447,7 +447,7 @@ AccountResult<AccountRecord> AccountService::unverify_email(
 AccountResult<AccountRecord> AccountService::block_account(
     std::string_view email, std::string_view blocked_by, std::string_view reason, std::int64_t now)
 {
-    const auto loaded = load(email);
+    const AccountOutcome loaded = load(email);
     if (!loaded) {
         return loaded;
     }
@@ -460,7 +460,7 @@ AccountResult<AccountRecord> AccountService::block_account(
 AccountResult<AccountRecord> AccountService::unblock_account(
     std::string_view email, std::int64_t now)
 {
-    const auto loaded = load(email);
+    const AccountOutcome loaded = load(email);
     if (!loaded) {
         return loaded;
     }
@@ -474,7 +474,7 @@ AccountResult<AccountRecord> AccountService::unblock_account(
 AccountResult<AccountRecord> AccountService::reset_password(std::string_view email,
     std::string_view new_password, std::string_view reset_by, std::int64_t now)
 {
-    const auto loaded = load(email);
+    const AccountOutcome loaded = load(email);
     if (!loaded) {
         return loaded;
     }
@@ -483,7 +483,7 @@ AccountResult<AccountRecord> AccountService::reset_password(std::string_view ema
         return AccountOutcome::failure(AccountError::INVALID_INPUT);
     }
 
-    const auto secret = services.hasher.hash(new_password);
+    const std::optional<HashedSecret> secret = services.hasher.hash(new_password);
     if (!secret) {
         return AccountOutcome::failure(AccountError::SECRET_UNAVAILABLE);
     }

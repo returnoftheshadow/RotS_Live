@@ -78,7 +78,7 @@ std::optional<TextOptionId> find_text_option(std::string_view name)
 
 bool is_in_range(OptionId option, std::int64_t value)
 {
-    const auto& spec = spec_for(option);
+    const OptionSpec& spec = spec_for(option);
     return value >= spec.min_value && value <= spec.max_value;
 }
 
@@ -128,7 +128,7 @@ ParseResult parse(std::string_view text)
     json::JsonReader reader(text);
     const auto read_entry = [&result, &rejected, &rejected_texts](const std::string& key,
                                 json::JsonReader* nested, std::string* out_error) -> bool {
-        const auto text_option = find_text_option(key);
+        const std::optional<TextOptionId> text_option = find_text_option(key);
         if (text_option) {
             std::string value;
             if (!nested->parse_string(&value, out_error)) {
@@ -145,7 +145,7 @@ ParseResult parse(std::string_view text)
             return true;
         }
 
-        const auto option = find_option(key);
+        const std::optional<OptionId> option = find_option(key);
         if (!option) {
             result.warnings.push_back("BOOT OPTIONS: " + key + ": unknown setting - ignored");
             return nested->skip_value(out_error);
@@ -159,7 +159,7 @@ ParseResult parse(std::string_view text)
         if (is_in_range(*option, value)) {
             result.values[*option] = static_cast<int>(value);
         } else {
-            const auto& spec = spec_for(*option);
+            const OptionSpec& spec = spec_for(*option);
             rejected.push_back({ result.warnings.size(), *option });
             result.warnings.push_back("BOOT OPTIONS: " + key + ": " + std::to_string(value)
                 + " out of range " + std::to_string(spec.min_value) + "-"
@@ -171,18 +171,18 @@ ParseResult parse(std::string_view text)
         return { defaults(), true, { "BOOT OPTIONS: file unreadable - defaults used" } };
     }
 
-    for (const auto& entry : rejected) {
+    for (const RejectedEntry<OptionId>& entry : rejected) {
         const int used = result.values[entry.option];
-        auto& warning = result.warnings[entry.warning];
+        std::string& warning = result.warnings[entry.warning];
         warning += " - ";
         if (used == spec_for(entry.option).default_value) {
             warning += "default ";
         }
         warning += std::to_string(used) + " used";
     }
-    for (const auto& entry : rejected_texts) {
+    for (const RejectedEntry<TextOptionId>& entry : rejected_texts) {
         const std::string& used = result.values[entry.option];
-        auto& warning = result.warnings[entry.warning];
+        std::string& warning = result.warnings[entry.warning];
         if (used.empty()) {
             warning += " - left empty";
         } else {

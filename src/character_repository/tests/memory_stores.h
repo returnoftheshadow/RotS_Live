@@ -39,7 +39,7 @@ inline std::string to_text(const Records& records)
             text << name << ",";
         }
         text << " links=";
-        for (const auto& link : account.character_links) {
+        for (const persistence_dto::AccountRecord::Link& link : account.character_links) {
             text << link.character_name << ":" << link.character_path << ":" << link.object_path
                  << ":" << link.exploits_path << ",";
         }
@@ -57,7 +57,7 @@ inline std::string to_text(const Records& records)
 
     for (const auto& [key, history] : records.histories) {
         text << "history " << key << " events=";
-        for (const auto& entry : history.entries) {
+        for (const persistence_dto::ExploitEntry& entry : history.entries) {
             text << entry.victim_name << ",";
         }
         text << "\n";
@@ -106,7 +106,7 @@ public:
         }
 
         std::vector<persistence_dto::AccountRecord> accounts;
-        for (const auto& entry : records.accounts) {
+        for (const std::pair<const std::string, persistence_dto::AccountRecord>& entry : records.accounts) {
             accounts.push_back(entry.second);
         }
         return Accounts::success(std::move(accounts));
@@ -131,7 +131,7 @@ public:
     StoreStatus save_character(TransactionGuard& batch, std::string_view owner_email,
         const persistence_dto::CharacterRecord& character) override
     {
-        const auto name = path({ owner_email, character.name });
+        const std::string name = path({ owner_email, character.name });
         if (reserved_names.count(name)) {
             batch.abort();
             return StoreStatus::failure(StoreError::CONFLICT);
@@ -150,7 +150,7 @@ public:
 
     StoreStatus reserve_unsaved(TransactionGuard& batch, CharacterKey key) override
     {
-        const auto name = path(key);
+        const std::string name = path(key);
         if (reserved_names.count(name) || staged.characters.count(name)
             || staged.inventories.count(name) || staged.histories.count(name)) {
             batch.abort();
@@ -182,8 +182,8 @@ public:
         }
 
         std::vector<Summary> summaries;
-        for (const auto& entry : records.characters) {
-            const auto& character = entry.second;
+        for (const std::pair<const std::string, persistence_dto::CharacterRecord>& entry : records.characters) {
+            const persistence_dto::CharacterRecord& character = entry.second;
             const std::string owner_email = entry.first.substr(0, entry.first.find('/'));
             summaries.push_back(
                 { character.persistent_id, character.name, character.level, owner_email });
@@ -220,7 +220,7 @@ public:
             return StoreStatus::failure(StoreError::NOT_FOUND);
         }
         return stage([&]() -> void {
-            auto& entries = staged.histories[path(key)].entries;
+            std::vector<persistence_dto::ExploitEntry>& entries = staged.histories[path(key)].entries;
             entries.insert(entries.begin(), events.begin(), events.end());
         });
     }
@@ -265,7 +265,7 @@ private:
                 return StoreStatus::failure(StoreError::IO_FAILURE);
             }
 
-            const auto& failure = stores.commit_failure;
+            const std::optional<StoreError>& failure = stores.commit_failure;
             if (!failure || *failure == StoreError::COMMITTED_CLEANUP_FAILED) {
                 stores.records = stores.staged;
             }

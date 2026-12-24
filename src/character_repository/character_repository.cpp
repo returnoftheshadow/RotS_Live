@@ -93,10 +93,10 @@ namespace {
 
     void remove_from_roster(AccountRecord& in_out_account, const std::string& character_name)
     {
-        auto& characters = in_out_account.characters;
+        std::vector<std::string>& characters = in_out_account.characters;
         characters.erase(
             std::remove(characters.begin(), characters.end(), character_name), characters.end());
-        auto& links = in_out_account.character_links;
+        std::vector<AccountRecord::Link>& links = in_out_account.character_links;
         links.erase(std::remove_if(links.begin(), links.end(),
                         [&character_name](const AccountRecord::Link& link) -> bool {
                             return link.character_name == character_name;
@@ -123,7 +123,7 @@ namespace {
                     = { object.affects[slot].location, object.affects[slot].modifier };
             }
 
-            const auto enchantment
+            const std::optional<ObjectRecord::Enchantment> enchantment
                 = persistence_codec::find_old_enchantment(traits, find_prototype);
             if (enchantment) {
                 object.enchants.push_back(*enchantment);
@@ -148,7 +148,7 @@ namespace {
         const PrototypeLookup find_prototype
             = [&prototypes, &prototype_missing](
                   std::int32_t item_number) -> std::optional<PrototypeTraits> {
-            const auto* const prototype
+            const persistence_dto::WorldObjDef* const prototype
                 = prototypes.find_object(domain_ids::ObjVnum { item_number });
             if (prototype == nullptr) {
                 prototype_missing = true;
@@ -197,14 +197,14 @@ namespace {
 
 StoreStatus CharacterRepository::rebuild_index()
 {
-    const auto accounts = stores.accounts.list_all();
+    const StoreResult<std::vector<AccountRecord>> accounts = stores.accounts.list_all();
     if (!accounts) {
         stores.transactions.invalidate_character_indexes();
         diagnostics.log(Severity::ERROR, "character index not rebuilt, accounts unreadable");
         return StoreStatus::failure(*accounts.error());
     }
 
-    const auto saved_characters = stores.characters.scan_summaries();
+    const StoreResult<std::vector<CharacterStore::Summary>> saved_characters = stores.characters.scan_summaries();
     if (!saved_characters) {
         stores.transactions.invalidate_character_indexes();
         diagnostics.log(Severity::ERROR, "character index not rebuilt, characters unreadable");
@@ -238,7 +238,7 @@ StoreResult<std::vector<RosterEntry>> CharacterRepository::roster(
     std::string_view owner_email, RosterSort sort, RosterFilter filter) const
 {
     using Roster = StoreResult<std::vector<RosterEntry>>;
-    const auto account = stores.accounts.load_by_email(owner_email);
+    const StoreResult<AccountRecord> account = stores.accounts.load_by_email(owner_email);
     if (!account) {
         return Roster::failure(*account.error());
     }
@@ -246,7 +246,7 @@ StoreResult<std::vector<RosterEntry>> CharacterRepository::roster(
     const std::vector<std::string>& names = account.value()->characters;
     std::vector<RosterRow> rows;
     for (const std::string& name : names) {
-        const auto character = stores.characters.load_character({ owner_email, name });
+        const StoreResult<CharacterRecord> character = stores.characters.load_character({ owner_email, name });
         RosterRow row;
         if (character) {
             row = make_row(*character.value());
@@ -267,17 +267,17 @@ StoreResult<std::vector<RosterEntry>> CharacterRepository::roster(
 StoreResult<PlayerAggregate> CharacterRepository::load_for_login(CharacterKey key) const
 {
     using Login = StoreResult<PlayerAggregate>;
-    const auto account = load_owner(key);
+    const StoreResult<AccountRecord> account = load_owner(key);
     if (!account) {
         return Login::failure(*account.error());
     }
 
-    const auto character = stores.characters.load_character(key);
+    const StoreResult<CharacterRecord> character = stores.characters.load_character(key);
     if (!character) {
         return Login::failure(*character.error());
     }
 
-    const auto inventory = stores.characters.load_inventory(key);
+    const StoreResult<InventoryBundleRecord> inventory = stores.characters.load_inventory(key);
     if (!inventory && !absent(inventory)) {
         return Login::failure(*inventory.error());
     }
@@ -312,7 +312,7 @@ StoreStatus CharacterRepository::create_character(std::string_view owner_email,
         return StoreStatus::failure(StoreError::CONFLICT);
     }
 
-    const auto loaded = stores.accounts.load_by_email(owner_email);
+    const StoreResult<AccountRecord> loaded = stores.accounts.load_by_email(owner_email);
     if (!loaded) {
         return StoreStatus::failure(*loaded.error());
     }
@@ -349,7 +349,7 @@ StoreStatus CharacterRepository::save(
     const auto stage = [&](TransactionGuard& batch) -> StoreStatus {
         return stage_character(batch, key.owner_email, character, inventory);
     };
-    const auto update_directory = index_update(key, character);
+    const StoreResult<std::function<void()>> update_directory = index_update(key, character);
     if (!update_directory) {
         return StoreStatus::failure(*update_directory.error());
     }
@@ -379,7 +379,7 @@ StoreStatus CharacterRepository::commit_bank_transaction(CharacterKey key, Vault
         return allowed;
     }
 
-    const auto account = load_owner(key);
+    const StoreResult<AccountRecord> account = load_owner(key);
     if (!account) {
         return StoreStatus::failure(*account.error());
     }
@@ -392,7 +392,7 @@ StoreStatus CharacterRepository::commit_bank_transaction(CharacterKey key, Vault
         }
         return stage_character(batch, key.owner_email, character, inventory);
     };
-    const auto update_directory = index_update(key, character);
+    const StoreResult<std::function<void()>> update_directory = index_update(key, character);
     if (!update_directory) {
         return StoreStatus::failure(*update_directory.error());
     }
@@ -406,7 +406,7 @@ StoreStatus CharacterRepository::record_last_played(CharacterKey key)
         return listed;
     }
 
-    const auto loaded = load_owner(key);
+    const StoreResult<AccountRecord> loaded = load_owner(key);
     if (!loaded) {
         return StoreStatus::failure(*loaded.error());
     }
@@ -440,22 +440,22 @@ StoreStatus CharacterRepository::rename_character(
         return StoreStatus::failure(StoreError::ALREADY_EXISTS);
     }
 
-    const auto owner = load_owner(key);
+    const StoreResult<AccountRecord> owner = load_owner(key);
     if (!owner) {
         return StoreStatus::failure(*owner.error());
     }
 
-    const auto saved = stores.characters.load_character(key);
+    const StoreResult<CharacterRecord> saved = stores.characters.load_character(key);
     if (!saved) {
         return StoreStatus::failure(*saved.error());
     }
 
-    const auto inventory = stores.characters.load_inventory(key);
+    const StoreResult<InventoryBundleRecord> inventory = stores.characters.load_inventory(key);
     if (!inventory && !absent(inventory)) {
         return StoreStatus::failure(*inventory.error());
     }
 
-    const auto history = stores.exploits.load_history(key);
+    const StoreResult<ExploitHistory> history = stores.exploits.load_history(key);
     if (!history && !absent(history)) {
         return StoreStatus::failure(*history.error());
     }
@@ -492,14 +492,14 @@ StoreStatus CharacterRepository::delete_character(
         return listed;
     }
 
-    const auto owner = load_owner(key);
+    const StoreResult<AccountRecord> owner = load_owner(key);
     if (!owner) {
         return StoreStatus::failure(*owner.error());
     }
 
     // Asked of the store, because files can disappear after they were indexed. A damaged character
     // is still there to delete.
-    const auto saved = stores.characters.load_character(key);
+    const StoreResult<CharacterRecord> saved = stores.characters.load_character(key);
     const bool unsaved = absent(saved);
     if (!saved && !unsaved && *saved.error() != StoreError::CORRUPT_DATA) {
         return StoreStatus::failure(*saved.error());
@@ -524,7 +524,7 @@ StoreStatus CharacterRepository::delete_character(
 StoreStatus CharacterRepository::commit(
     const StageChange& stage, const std::function<void()>& update_directory)
 {
-    const auto opened = stores.transactions.begin_write();
+    const StoreResult<std::unique_ptr<TransactionGuard>> opened = stores.transactions.begin_write();
     if (!opened) {
         return StoreStatus::failure(*opened.error());
     }
@@ -560,7 +560,7 @@ StoreResult<std::function<void()>> CharacterRepository::index_update(
         && listed->level == character.level) {
         // Another repository may have indexed the store while this character's file was missing or
         // different, so this index alone cannot show that nothing changes.
-        const auto stored = stores.characters.load_character(key);
+        const StoreResult<CharacterRecord> stored = stores.characters.load_character(key);
         if (!stored && !absent(stored)) {
             return Update::failure(*stored.error());
         }
@@ -577,7 +577,7 @@ StoreResult<std::function<void()>> CharacterRepository::index_update(
 
 StoreResult<AccountRecord> CharacterRepository::load_owner(CharacterKey key) const
 {
-    const auto account = stores.accounts.load_by_email(key.owner_email);
+    const StoreResult<AccountRecord> account = stores.accounts.load_by_email(key.owner_email);
     if (account && !lists(*account.value(), normalize(key.name))) {
         return StoreResult<AccountRecord>::failure(StoreError::NOT_FOUND);
     }

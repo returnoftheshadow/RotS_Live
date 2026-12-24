@@ -67,7 +67,7 @@ InitialCharacterBundle create(
 {
     ScriptedRandomSource random;
     script_creation(random, hit_point_coin, lucky_draws);
-    const auto created = CharacterInitializer(random).materialize(
+    const rots::outcome::Outcome<InitialCharacterBundle, CreationError> created = CharacterInitializer(random).materialize(
         draft, CHARACTER_ID, START_ROOM, CREATED_AT, CREATED_AT_TEXT);
     EXPECT_EQ(0u, random.unused_draws());
     if (!created) {
@@ -81,7 +81,7 @@ InitialCharacterBundle create(
 CreationError refusal_of(const CharacterCreationDraft& draft)
 {
     ScriptedRandomSource random;
-    const auto refused = CharacterInitializer(random).materialize(
+    const rots::outcome::Outcome<InitialCharacterBundle, CreationError> refused = CharacterInitializer(random).materialize(
         draft, CHARACTER_ID, START_ROOM, CREATED_AT, CREATED_AT_TEXT);
     if (refused) {
         ADD_FAILURE() << "The draft was accepted.";
@@ -195,7 +195,7 @@ TEST(CharacterInitializer, WarriorAndRangerPointsGiveTheirLevels)
     for (int draw = 0; draw < HIT_POINT_DRAWS; ++draw) {
         random.add_unit(0.0);
     }
-    const auto created
+    const rots::outcome::Outcome<InitialCharacterBundle, CreationError> created
         = CharacterInitializer(random).materialize(make_draft(RACE_HUMAN, "Swashbuckler"),
             CHARACTER_ID, START_ROOM, CREATED_AT, CREATED_AT_TEXT);
     ASSERT_TRUE(created);
@@ -252,7 +252,7 @@ TEST(CharacterInitializer, FillsInTheValuesEveryCharacterStartsWith)
 TEST(CharacterInitializer, KeepsTheChosenPointsPerProfession)
 {
     std::string error_message;
-    const auto points = ProfessionPoints::create({ 0, 10, 20, 30, 90 }, error_message);
+    const std::optional<ProfessionPoints> points = ProfessionPoints::create({ 0, 10, 20, 30, 90 }, error_message);
     ASSERT_TRUE(points) << error_message;
     const CharacterRecord character
         = create({ "Aragorn", SEX_FEMALE, RACE_HUMAN, *points }).character;
@@ -328,7 +328,7 @@ TEST(CharacterInitializer, TakesNamesOfThreeToTwelveLetters)
 
 TEST(CharacterInitializer, TakesExactlyThePlayableRaces)
 {
-    const auto& races = playable_races();
+    const std::array<PlayableRace, 10>& races = playable_races();
     for (int race = -1; race <= 40; ++race) {
         SCOPED_TRACE(race);
         bool is_playable = false;

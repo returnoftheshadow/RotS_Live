@@ -58,7 +58,7 @@ namespace {
                                             const RankedProfession& other) -> bool {
                 return other.coefficient == coefficient;
             };
-            const auto equal_count = std::count_if(current, ranked.end(), equals_current);
+            const std::ptrdiff_t equal_count = std::count_if(current, ranked.end(), equals_current);
             if (equal_count > 1) {
                 const int chosen = random.next_int(0, static_cast<int>(equal_count) - 1);
                 std::swap(*current, current[chosen]);

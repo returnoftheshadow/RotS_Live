@@ -7,8 +7,8 @@ using namespace rots::outcome;
 TEST(Outcome, DistinguishesIdenticalValueAndErrorTypesWithoutThrowing)
 {
     using Result = Outcome<int, int>;
-    const auto value = Result::success(7);
-    const auto error = Result::failure(7);
+    const Result value = Result::success(7);
+    const Result error = Result::failure(7);
     ASSERT_TRUE(value);
     EXPECT_EQ(nullptr, value.error());
     EXPECT_EQ(7, *value.value());
@@ -20,14 +20,14 @@ TEST(Outcome, DistinguishesIdenticalValueAndErrorTypesWithoutThrowing)
 TEST(Outcome, TransfersOwnershipAndPropagatesDistinctFailureReasons)
 {
     using Result = Outcome<std::unique_ptr<int>, ErrorCategory>;
-    const auto value = Result::success(std::make_unique<int>(42));
+    const Result value = Result::success(std::make_unique<int>(42));
     ASSERT_TRUE(value);
     EXPECT_EQ(42, **value.value());
     const ErrorCategory reasons[]
         = { ErrorCategory::REJECTED, ErrorCategory::IO, ErrorCategory::CONTRACT };
-    for (const auto reason : reasons) {
-        const auto failure = Result::failure(reason);
-        const auto status = Status::failure(*failure.error());
+    for (const ErrorCategory reason : reasons) {
+        const Result failure = Result::failure(reason);
+        const Status status = Status::failure(*failure.error());
         ASSERT_FALSE(status);
         EXPECT_EQ(reason, *status.error());
     }
